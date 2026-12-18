@@ -2,9 +2,7 @@ use crate::workspace::{model::followups, Options};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::json;
 type Result<T> = std::result::Result<T, String>;
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err;
 const READY:&str="SELECT j.id,coalesce(nullif(a.summary,''),'Generation '||g.state) AS summary FROM run_jobs j JOIN creative_jobs g ON g.id=json_extract(j.subject,'$.id') LEFT JOIN async_results a ON a.kind='generation' AND a.thread=g.thread AND a.target=g.id JOIN threads t ON t.id=j.thread JOIN spaces s ON s.id=t.space AND g.org=s.org WHERE j.subject IS NOT NULL AND json_extract(j.subject,'$.kind')='generation' AND j.result IS NULL AND t.archived=0 AND s.connected=1 AND g.state IN ('done','failed','cancelled','uncertain','blocked')";
 const BACKGROUND:&str="SELECT j.id,b.state,b.code,substr(b.output,-2000) AS tail FROM run_jobs j JOIN background_commands b ON b.id=json_extract(j.subject,'$.id') JOIN threads t ON t.id=j.thread JOIN spaces s ON s.id=t.space JOIN threads target ON target.id=b.thread JOIN spaces p ON p.id=target.space AND p.org=s.org WHERE j.subject IS NOT NULL AND json_extract(j.subject,'$.kind')='background' AND j.result IS NULL AND t.archived=0 AND s.connected=1 AND p.connected=1";
 const PENDING:&str="SELECT w.followup,w.lease,f.thread FROM (SELECT followup,lease FROM wait_resumes UNION ALL SELECT followup,lease FROM async_results WHERE followup IS NOT NULL) w JOIN followups f ON f.id=w.followup JOIN threads t ON t.id=f.thread JOIN spaces s ON s.id=t.space WHERE f.state IN ('ready','running') AND t.archived=0 AND s.connected=1";
@@ -171,13 +169,24 @@ pub(super) fn review_pending(db: &Connection, thread: &str) -> Result<bool> {
     if !exists(db, "bot_design_reviews")? {
         return Ok(false);
     }
-    db.query_row("SELECT EXISTS(SELECT 1 FROM bot_design_reviews WHERE design=? AND state IN ('checking','fixing'))",[thread],|r|r.get(0)).map_err(err)
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM bot_design_reviews r WHERE r.design=? AND (
+            r.state IN ('checking','fixing') OR
+            (r.state IN ('unclear','decide') AND EXISTS(
+                SELECT 1 FROM tasks t JOIN messages card ON card.thread=t.parent AND card.request=r.active
+                WHERE t.child=r.design AND card.role='assistant' AND NOT EXISTS(
+                    SELECT 1 FROM messages m WHERE m.thread=r.design AND m.role='user' AND m.id>card.id
+                )
+            ))
+        ))",
+        [thread], |r|r.get(0),
+    ).map_err(err)
 }
-pub(super) fn conversation_result(db: &Connection, thread: &str) -> Result<Option<String>> {
+pub(crate) fn conversation_result(db: &Connection, thread: &str) -> Result<Option<String>> {
     if review_pending(db, thread)? {
         return Ok(None);
     }
-    let latest:Option<(String,String)>=db.query_row("SELECT role,substr(body,1,3500) FROM messages WHERE thread=? AND role IN ('assistant','error') ORDER BY rowid DESC LIMIT 1",[thread],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)?;
+    let latest:Option<(String,String)>=db.query_row("SELECT role,body FROM messages WHERE thread=? AND role IN ('assistant','error') ORDER BY rowid DESC LIMIT 1",[thread],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)?;
     let Some((role, body)) = latest else {
         let terminal:Option<String>=db.query_row("SELECT json_extract(record,'$.state') FROM run_jobs WHERE thread=? AND json_extract(record,'$.state') IN ('succeeded','failed','cancelled','uncertain') ORDER BY rowid DESC LIMIT 1",[thread],|r|r.get(0)).optional().map_err(err)?;
         if let Some(status) = terminal {
@@ -195,7 +204,55 @@ pub(super) fn conversation_result(db: &Connection, thread: &str) -> Result<Optio
     } else {
         "completed"
     };
+    let report: Option<String> = db
+        .query_row(
+            "SELECT o.body FROM run_outcomes o WHERE o.thread=?1 AND o.request=(
+             SELECT id FROM run_jobs WHERE thread=?1 ORDER BY rowid DESC LIMIT 1)",
+            [thread],
+            |r| r.get(0),
+        )
+        .optional()
+        .unwrap_or_default();
+    let body = digest(&body, report.as_deref(), 3500);
     Ok(Some(format!("Conversation {status}: {body}")))
+}
+
+pub(crate) fn digest(body: &str, report: Option<&str>, limit: usize) -> String {
+    let report: serde_json::Value = report
+        .and_then(|text| serde_json::from_str(text).ok())
+        .unwrap_or_default();
+    let mut head = String::new();
+    if let Some(summary) = report["summary"].as_str() {
+        head = format!("Summary: {}\n", clip(summary, limit / 3));
+        for (name, key) in [("Remaining", "remaining"), ("Evidence", "evidence")] {
+            let items: Vec<&str> = report[key]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|item| item.as_str())
+                .collect();
+            if !items.is_empty() {
+                head.push_str(&format!("{name}: {}\n", clip(&items.join("; "), limit / 5)));
+            }
+        }
+        head.push_str("Full answer:\n");
+    }
+    let room = limit.saturating_sub(head.chars().count());
+    head.push_str(&clip(body, room));
+    head
+}
+
+pub(super) fn clip(text: &str, limit: usize) -> String {
+    const CUT: &str = "\n… (middle omitted; read it all with conversation_history) …\n";
+    let count = text.chars().count();
+    if count <= limit {
+        return text.to_owned();
+    }
+    let room = limit.saturating_sub(CUT.chars().count());
+    let start = room / 4;
+    let first: String = text.chars().take(start).collect();
+    let last: String = text.chars().skip(count - (room - start)).collect();
+    format!("{first}{CUT}{last}")
 }
 
 fn settled(db: &Connection) -> Result<Vec<(String, String)>> {
@@ -436,7 +493,7 @@ pub(super) fn dispatchable(db: &mut Connection, now: i64) -> Result<Vec<String>>
     Ok(threads)
 }
 
-pub(super) fn reserve(db: &Connection, thread: &str, kind: &str, target: &str) -> Result<()> {
+pub(crate) fn reserve(db: &Connection, thread: &str, kind: &str, target: &str) -> Result<()> {
     db.execute("DELETE FROM followups WHERE state='ready' AND id=(SELECT followup FROM async_results WHERE thread=? AND kind=? AND target=?)",params![thread,kind,target]).map_err(err)?;
     db.execute("INSERT INTO async_results(thread,kind,target,handled) VALUES(?,?,?,1) ON CONFLICT(thread,kind,target) DO UPDATE SET handled=1",params![thread,kind,target]).map_err(err)?;
     Ok(())
@@ -482,4 +539,25 @@ fn deliver(db: &Connection) -> Result<usize> {
         .map_err(err)?;
     }
     Ok(rows.len())
+}
+
+#[cfg(test)]
+mod digest_tests {
+    use super::digest;
+
+    #[test]
+    fn a_long_answer_keeps_its_summary_and_its_conclusion() {
+        let body = format!("I will look first.{}Nothing was pushed.", "x".repeat(9000));
+        let report = r#"{"summary":"Build passes","remaining":["push"],"evidence":["1296 tests"]}"#;
+        let text = digest(&body, Some(report), 3500);
+        assert!(text.chars().count() <= 3500);
+        assert!(text.starts_with("Summary: Build passes\nRemaining: push\n"));
+        assert!(text.contains("1296 tests") && text.contains("I will look first."));
+        assert!(text.ends_with("Nothing was pushed."));
+        assert_eq!(digest("short", None, 3500), "short");
+        assert_eq!(
+            digest("short", Some(r#"{"status":"unverified"}"#), 3500),
+            "short"
+        );
+    }
 }

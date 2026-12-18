@@ -1,5 +1,6 @@
 pub(crate) mod codemode_batch;
 mod core;
+pub(crate) use core::interruption;
 mod policy;
 mod resume;
 pub(crate) mod swarm_board;
@@ -33,6 +34,8 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 
+#[cfg(test)]
+mod contention_tests;
 #[cfg(test)]
 mod task_wait_tests;
 #[cfg(test)]
@@ -152,6 +155,7 @@ pub(crate) fn park_conversation_until(
     notify_wakes(root);
     Ok(())
 }
+pub(crate) use resume::{conversation_result, digest, reserve};
 pub(crate) fn clock() -> i64 {
     now()
 }
@@ -183,6 +187,7 @@ pub fn start_wakes(app: &AppHandle, root: &Path) {
     drop(roots);
     let root = root.to_owned();
     let app = app.clone();
+    let mut last_check = std::time::Instant::now();
     std::thread::spawn(move || loop {
         let wait = match registry.lock() {
             Ok(mut roots) => match next_due(&root) {
@@ -195,10 +200,22 @@ pub fn start_wakes(app: &AppHandle, root: &Path) {
             },
             Err(_) => return,
         };
-        if !wait.is_zero() && receive.recv_timeout(wait).is_ok() {
+        if !wait.is_zero()
+            && receive.recv_timeout(wait).is_ok()
+            && last_check.elapsed() < Duration::from_secs(10)
+        {
             continue;
         }
+        last_check = std::time::Instant::now();
         let result = database(&root).and_then(|mut db| {
+            let recovered = interruption::sweep(&root, &db)?;
+            let count = recovered.len();
+            for thread in recovered {
+                crate::workspace::schedule_drain(&app, thread);
+            }
+            if let Err(reason) = crate::workspace::scratch::clean(&root, &db, now()) {
+                eprintln!("Temporary file cleanup failed: {reason}");
+            }
             let archived = crate::workspace::model::delegation::archive_due(&db, now())?;
             let completed = archived + wake(&mut db, now())? + worker::tick_local(&root, now())?;
             crate::organizations::background::refill(&root, &db, &app)?;
@@ -213,7 +230,7 @@ pub fn start_wakes(app: &AppHandle, root: &Path) {
                     .await;
                 });
             }
-            Ok(completed)
+            Ok(completed + count)
         });
         match result {
             Ok(count) if count > 0 => {

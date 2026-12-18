@@ -12,13 +12,10 @@
   min-width: 0;
 }
 
-.transcript-meta,
-.project-workspace .reply-thinking,
 .project-workspace .followup-list {
   width: 100%;
-  max-width: 780px;
+  max-width: var(--chat-width);
   margin-inline: auto;
-  box-sizing: border-box;
 }
 .transcript-meta {
   padding: 0 0 8px;
@@ -37,7 +34,7 @@
   flex-direction: column;
   align-items: flex-end;
   max-width: min(85%, 680px);
-  margin: 8px max(0px, calc((100% - 780px) / 2)) 20px auto;
+  margin: 8px 0 20px auto;
   padding: 0;
   background: transparent;
 }
@@ -51,7 +48,7 @@
 .failed-message-actions {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--icon-gap);
   flex-shrink: 0;
 }
 .work-message.user.is-failed .markdown {
@@ -83,7 +80,7 @@
   font-size: 13px;
   line-height: 1.5;
 }
-.inquiry-progress-row svg {
+.inquiry-progress-row .lucide {
   flex-shrink: 0;
 }
 .inquiry-progress-row :is(span, [data-inline="span"]) {
@@ -95,37 +92,6 @@
 }
 .inquiry-progress-row.is-cancelled {
   color: var(--muted-foreground);
-}
-.project-workspace .inquiry-progress {
-  width: 100%;
-  max-width: 780px;
-  margin-inline: auto;
-  box-sizing: border-box;
-}
-.bot-task-approvals {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 8px 0;
-  min-width: 0;
-}
-.project-workspace .bot-task-approvals {
-  width: 100%;
-  max-width: 780px;
-  margin-inline: auto;
-  box-sizing: border-box;
-}
-.bot-task-approvals section {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-.bot-task-approvals-from {
-  margin: 0;
-  font-size: 12px;
-  color: var(--muted-foreground);
-  overflow-wrap: anywhere;
 }
 .transcript-day {
   display: flex;
@@ -141,8 +107,4 @@
   flex: 1;
   height: 1px;
   background: var(--border);
-}
-.project-workspace .transcript-day {
-  max-width: 780px;
-  margin-inline: auto;
 }

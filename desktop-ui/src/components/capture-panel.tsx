@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import {
   type CaptureRequest,
@@ -8,6 +9,7 @@ import {
   useCaptureRecords,
 } from "@/lib/capture-records";
 import { errorMessage } from "@/lib/error-text";
+import { formatDateTime } from "@/lib/format";
 import {
   type JournalEntry,
   type JournalPeriod,
@@ -73,7 +75,6 @@ const todoLabels: Record<TodoStatus, string> = {
   waiting: "대기",
   done: "완료",
 };
-
 function getTopicOptions(entries: JournalEntry[]) {
   return [
     { value: "all", label: "모든 주제" },
@@ -87,7 +88,6 @@ function getTopicOptions(entries: JournalEntry[]) {
     ).map((value) => ({ value, label: value })),
   ];
 }
-
 function ReminderList({
   routines,
   onSelect,
@@ -110,7 +110,7 @@ function ReminderList({
             <strong>{r.name}</strong>
             <span>
               {r.purpose === "reminder" ? "알림" : "작업"} · {r.enabled ? "예약 켜짐" : "예약 꺼짐"}{" "}
-              · {r.afterRoutine ? "선행 작업 완료 후" : new Date(r.nextRun).toLocaleString("ko-KR")}
+              · {r.afterRoutine ? "선행 작업 완료 후" : formatDateTime(r.nextRun)}
             </span>
           </Item>
         ))
@@ -202,12 +202,12 @@ function CapturePanel({ request, close }: { request: CaptureRequest; close: () =
         </TabsList>
       </Tabs>
       {error && (
-        <p role="alert">
+        <ErrorLine>
           기록을 모두 불러오지 못했어요. {error}
           <Button variant="ghost" onClick={() => void refreshCapture()}>
             다시 불러오기
           </Button>
-        </p>
+        </ErrorLine>
       )}
       {selected ? (
         <>
@@ -322,7 +322,7 @@ function EntryEditor({
                 close();
               }}
             >
-              <MessageSquare size={16} />
+              <MessageSquare />
             </Button>
           )}
         </div>
@@ -439,7 +439,7 @@ function EntryEditor({
         </ChatLink>
       )}
       {error && (
-        <div role="alert">
+        <ErrorLine>
           {error}
           <Button
             type="button"
@@ -452,7 +452,7 @@ function EntryEditor({
           >
             최신 내용 불러오기
           </Button>
-        </div>
+        </ErrorLine>
       )}
       {saved && <output>저장했어요. 채팅과 일지에도 같은 내용으로 표시돼요.</output>}
       {!readOnly && (
@@ -460,13 +460,13 @@ function EntryEditor({
           <Button disabled={busy || !draft.title.trim()}>저장</Button>
           <Button
             type="button"
-            variant="outline"
+            variant="destructive"
             size="icon"
             disabled={busy}
             aria-label="기록 삭제"
             onClick={() => setDeleting(true)}
           >
-            <Trash2 size={16} />
+            <Trash2 />
           </Button>
         </div>
       )}

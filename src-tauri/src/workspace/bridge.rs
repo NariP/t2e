@@ -12,10 +12,12 @@ use std::{
 };
 
 #[path = "run_report.rs"]
-mod run_report;
+pub(in crate::workspace) mod run_report;
 
 pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS thread_context(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,digest TEXT NOT NULL);CREATE TABLE IF NOT EXISTS thread_context_sections(thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,section TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(thread,runner,section));CREATE TABLE IF NOT EXISTS run_activities(id INTEGER PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,request TEXT NOT NULL,text TEXT NOT NULL,detail TEXT NOT NULL,at INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS run_activities_thread ON run_activities(thread,id);CREATE TABLE IF NOT EXISTS thread_sessions(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,remote TEXT NOT NULL,profile_id TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS run_models(run TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,model TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS live_decisions(decision TEXT PRIMARY KEY REFERENCES thread_decisions(id) ON DELETE CASCADE,thread TEXT NOT NULL,questions TEXT NOT NULL);";
+const LAST_EVENTS: Duration = Duration::from_secs(5);
 const LINE_CAP: u64 = 8 * 1024 * 1024;
 const REPLY_CAP: usize = 100_000;
 
@@ -31,6 +33,7 @@ pub struct Agent {
     pub bot: bool,
     pub allow: Vec<String>,
     pub read_only: bool,
+    pub task: String,
 }
 
 pub struct Finished {
@@ -169,6 +172,8 @@ fn label(section: &str) -> &'static str {
     match section {
         "bot_rules" => "Bot delegation rules",
         "bot_soul" => "Role and work context",
+        "bot_tasks" => "Bot tasks",
+        "bot_log" => "Work log",
         "workspace_memory" => "Saved memory",
         "pinned_notes" => "Pinned notes",
         "scripts" => "Scripts",
@@ -179,39 +184,50 @@ fn label(section: &str) -> &'static str {
 }
 
 const OPEN_ITEMS: usize = 10;
-fn open_items(
-    items: &[crate::today::open_threads::OpenThreadItem],
-    project: Option<&str>,
-) -> String {
-    let mut visible = items.iter().filter(|i| {
-        project.is_none() || i.project_id.is_none() || i.project_id.as_deref() == project
-    });
-    let mut lines: Vec<String> = visible
+pub(crate) fn item_lines(items: impl Iterator<Item = (String, String)>, hint: &str) -> String {
+    let mut items = items.peekable();
+    let mut lines: Vec<String> = items
         .by_ref()
         .take(OPEN_ITEMS)
-        .map(|i| {
-            let title: String = i.title.chars().take(80).collect();
-            match &i.due_at {
-                Some(due) => format!("- {title} (due {due}, {})", i.source_ref),
-                None => format!("- {title} ({})", i.source_ref),
-            }
+        .map(|(title, detail)| {
+            let title: String = title.chars().take(80).collect();
+            format!("- {title} ({detail})")
         })
         .collect();
-    let more = visible.count();
+    let more = items.count();
     if more > 0 {
-        lines.push(format!(
-            "- {more} more; read them with journal_list or notices."
-        ));
+        lines.push(format!("- {more} more; {hint}"));
     }
     lines.join("\n")
 }
 
-fn open_threads(db: &Connection, request: &Request) -> Result<Section, String> {
-    let name = "open_threads";
+fn open_items(
+    items: &[crate::today::open_threads::OpenThreadItem],
+    project: Option<&str>,
+) -> String {
+    let visible = items.iter().filter(|i| {
+        project.is_none() || i.project_id.is_none() || i.project_id.as_deref() == project
+    });
+    item_lines(
+        visible.map(|i| {
+            let detail = match &i.due_at {
+                Some(due) => format!("due {due}, {}", i.source_ref),
+                None => i.source_ref.clone(),
+            };
+            (i.title.clone(), detail)
+        }),
+        "read them with journal_list or notices.",
+    )
+}
+
+fn visible_open(
+    db: &Connection,
+    request: &Request,
+) -> Result<Vec<crate::today::open_threads::OpenThreadItem>, String> {
     let org = &request.agent.org;
     let hidden = hidden_organizations(request.root);
     if hidden.contains(org) || crate::today::bots::task_bot(db, request.thread)?.is_some() {
-        return Ok((name, String::new()));
+        return Ok(vec![]);
     }
     let project: Option<String> = db
         .query_row(
@@ -222,8 +238,20 @@ fn open_threads(db: &Connection, request: &Request) -> Result<Section, String> {
         .optional()
         .map_err(|e| e.to_string())?;
     let items = crate::today::open_threads::list(db, org, &hidden)?;
-    Ok((name, open_items(&items, project.as_deref())))
+    Ok(items
+        .into_iter()
+        .filter(|i| project.is_none() || i.project_id.is_none() || i.project_id == project)
+        .collect())
 }
+
+fn open_threads(db: &Connection, request: &Request) -> Result<Section, String> {
+    Ok((
+        "open_threads",
+        open_items(&visible_open(db, request)?, None),
+    ))
+}
+
+const REFETCHABLE: [(&str, &str); 1] = [("scripts", "script_list")];
 
 #[derive(Default)]
 struct ContextUpdate {
@@ -243,17 +271,26 @@ impl ContextUpdate {
         if !history && self.notice.is_none() && self.digests.is_empty() && !self.reset {
             return Ok(());
         }
-        let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
-            .map_err(|e| e.to_string())?;
+        let tx = super::model::completion_transaction(db, "대화 맥락 수신 상태를")?;
+        self.apply(&tx, request, history)?;
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    fn apply(&mut self, tx: &Connection, request: &Request, history: bool) -> Result<(), String> {
         if history {
             tx.execute(
                 "DELETE FROM thread_handoff WHERE thread=?",
                 [request.thread],
             )
             .map_err(|e| e.to_string())?;
+            tx.execute(
+                "DELETE FROM thread_compacted WHERE thread=?",
+                [request.thread],
+            )
+            .map_err(|e| e.to_string())?;
         }
         if let Some(through) = self.notice.take() {
-            super::model::relay::received(&tx, request.thread, through)?;
+            super::model::relay::received(tx, request.thread, through)?;
         }
         if std::mem::take(&mut self.reset) {
             tx.execute(
@@ -266,15 +303,15 @@ impl ContextUpdate {
             tx.execute("INSERT INTO thread_context_sections(thread,runner,section,digest) VALUES(?,?,?,?) ON CONFLICT(thread,runner,section) DO UPDATE SET digest=excluded.digest",
             params![request.thread,name(request.runner),section,digest]).map_err(|e|e.to_string())?;
         }
-        tx.commit().map_err(|e| e.to_string())
+        Ok(())
     }
 }
 fn prepare_update(
     db: &Connection,
     request: &Request,
     resuming: bool,
+    compacted: bool,
 ) -> Result<ContextUpdate, String> {
-    use sha2::{Digest, Sha256};
     let runner = name(request.runner);
     let open = open_threads(db, request)?;
     let mut update = ContextUpdate {
@@ -286,7 +323,7 @@ fn prepare_update(
     } else {
         let mut stmt = db
             .prepare(
-                "SELECT section,digest FROM thread_context_sections WHERE thread=? AND runner=?",
+                "SELECT section,digest FROM thread_context_sections WHERE thread=? AND runner=? AND section NOT LIKE 'help:%'",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
@@ -300,12 +337,20 @@ fn prepare_update(
     let mut parts = vec![];
     for (section, text) in request.agent.memory.iter().chain(std::iter::once(&open)) {
         let text = text.trim();
-        let digest = format!("{:x}", Sha256::digest(text.as_bytes()));
+        let digest = crate::sha256_hex(text.as_bytes());
         let before = known.get(*section);
         if before == Some(&digest) || (before.is_none() && text.is_empty()) {
             continue;
         }
         update.digests.push((*section, digest));
+        let refetch = REFETCHABLE.iter().find(|(name, _)| name == section);
+        if let (true, None, Some((_, tool))) = (compacted && !text.is_empty(), before, refetch) {
+            parts.push(format!(
+                "## {}\nUnchanged since before compaction; read it with {tool} when needed.",
+                label(section)
+            ));
+            continue;
+        }
         let body = if text.is_empty() { "(now empty)" } else { text };
         parts.push(format!("## {}\n{body}", label(section)));
     }
@@ -322,6 +367,21 @@ fn prepare_update(
     update.text = (!parts.is_empty()).then(|| parts.join("\n\n"));
     Ok(update)
 }
+fn given_help(
+    db: &Connection,
+    request: &Request,
+) -> Result<serde_json::Map<String, Value>, String> {
+    let mut stmt = db
+        .prepare("SELECT substr(section,6),digest FROM thread_context_sections WHERE thread=? AND runner=? AND section LIKE 'help:%' ORDER BY section")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![request.thread, name(request.runner)], |r| {
+            Ok((r.get::<_, String>(0)?, Value::String(r.get(1)?)))
+        })
+        .map_err(|e| e.to_string())?;
+    rows.collect::<rusqlite::Result<_>>()
+        .map_err(|e| e.to_string())
+}
 fn start(request: &Request, resume: Option<&str>, memory: Option<&str>, bot_task: bool) -> Value {
     let agent = request.agent;
     let mut start = json!({
@@ -331,6 +391,7 @@ fn start(request: &Request, resume: Option<&str>, memory: Option<&str>, bot_task
         "org":agent.org,
         "cwd":request.cwd,
         "prompt":agent.message,
+        "task":agent.task,
         "context":agent.preface,
         "actions":super::tools::offered(),
         "tools":super::tools::declared().unwrap_or_default(),
@@ -393,6 +454,41 @@ fn start(request: &Request, resume: Option<&str>, memory: Option<&str>, bot_task
         start["enableCodeMode"] = json!(true);
     }
     start
+}
+
+fn ran_with(db: &Connection, request: &Request, event: &Value) -> Result<(), String> {
+    let Some(model) = event["model"]
+        .as_str()
+        .filter(|model| !model.is_empty() && *model != "default")
+    else {
+        return Ok(());
+    };
+    db.execute(
+        "INSERT INTO run_models(run,thread,model) VALUES(?,?,?)
+         ON CONFLICT(run) DO UPDATE SET model=excluded.model WHERE model<>excluded.model",
+        params![request.request, request.thread, model],
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+fn bot_folder(db: &Connection, root: &Path, thread: &str) -> Result<Vec<PathBuf>, String> {
+    let parent: Option<String> = db
+        .query_row("SELECT parent FROM tasks WHERE child=?", [thread], |r| {
+            r.get(0)
+        })
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let homes = root.join("agent-home");
+    Ok(parent
+        .map(|id| homes.join(id))
+        .filter(|path| path.is_dir())
+        .and_then(|path| {
+            let real = path.canonicalize().ok()?;
+            (real == homes.canonicalize().ok()?.join(path.file_name()?)).then_some(path)
+        })
+        .into_iter()
+        .collect())
 }
 
 fn start_payload(
@@ -500,13 +596,14 @@ impl Drop for Registered<'_> {
     }
 }
 
-fn expire(db: &Connection, thread: &str) -> Result<(), String> {
+pub(crate) fn expire(db: &Connection, thread: &str) -> Result<(), String> {
     db.execute(
         "UPDATE followups SET state='failed',error=? WHERE thread=? AND state='sending'",
         params![UNCONFIRMED, thread],
     )
     .map_err(|e| e.to_string())?;
     db.execute("UPDATE thread_decisions SET state='denied',answer='expired' WHERE state='pending' AND id IN (SELECT decision FROM live_decisions WHERE thread=?)",[thread]).map_err(|e| e.to_string())?;
+    db.execute("UPDATE thread_decisions SET state='cancelled' WHERE thread=? AND kind='loginCode' AND state='pending'",[thread]).map_err(|e|e.to_string())?;
     db.execute("DELETE FROM live_decisions WHERE thread=?", [thread])
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -518,6 +615,13 @@ fn ask(db: &Connection, request: &Request, event: &Value) -> Result<(), String> 
     };
     let questions = event["questions"].as_array().cloned().unwrap_or_default();
     let question = event["kind"] == "question";
+    let presentation = event.get("presentation").filter(|p| {
+        event["kind"] == "permission"
+            && p["title"].is_string()
+            && p["reason"].is_string()
+            && p["targets"].is_array()
+            && p["blocks"].is_array()
+    });
     let (prompt, choices) = if question {
         let text = questions
             .iter()
@@ -537,12 +641,22 @@ fn ask(db: &Connection, request: &Request, event: &Value) -> Result<(), String> 
         };
         (text, choices)
     } else {
-        let title = event["title"].as_str().unwrap_or("Approval");
-        let details = event["details"].as_str().unwrap_or("");
-        (
-            format!("{title}\n{details}"),
-            vec!["approve".into(), "deny".into()],
-        )
+        let title = presentation.unwrap_or(event)["title"]
+            .as_str()
+            .unwrap_or("Approval");
+        let details = presentation
+            .map_or(&event["details"], |p| &p["reason"])
+            .as_str()
+            .unwrap_or("");
+        let groupable = presentation
+            .and_then(|p| p["runGrant"].as_str())
+            .is_some_and(|label| !label.trim().is_empty());
+        let choices = if groupable {
+            vec!["approve".into(), RUN_GRANT.into(), "deny".into()]
+        } else {
+            vec!["approve".into(), "deny".into()]
+        };
+        (format!("{title}\n{details}"), choices)
     };
     let prompt: String = prompt.trim().chars().take(2000).collect();
     let prompt = if prompt.is_empty() {
@@ -550,12 +664,15 @@ fn ask(db: &Connection, request: &Request, event: &Value) -> Result<(), String> 
     } else {
         prompt
     };
-    let options = match event["operation"].as_str() {
+    let mut options = match event["operation"].as_str() {
         Some(op @ ("read" | "create" | "update" | "delete")) if !question => {
             json!({"operation": op})
         }
         _ => json!({}),
     };
+    if let Some(card) = presentation {
+        options["presentation"] = card.clone();
+    }
     db.execute("INSERT OR IGNORE INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,?,?,?,?)",params![id,request.thread,format!("live:{id}"),request.request,if question {"question"} else {"approval"},prompt,json!(choices).to_string(),options.to_string()]).map_err(|e| e.to_string())?;
     db.execute(
         "INSERT OR IGNORE INTO live_decisions(decision,thread,questions) VALUES(?,?,?)",
@@ -571,6 +688,8 @@ fn resolved(db: &Connection, id: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     Ok(())
 }
+
+const RUN_GRANT: &str = "approve_run";
 
 pub(crate) enum Answer {
     NotLive,
@@ -664,10 +783,11 @@ pub(crate) fn answer(
     } else {
         serde_json::Map::new()
     };
-    send(
-        &pipe,
-        &json!({"type":"answer","id":id,"allow":!declined,"answers":answers}),
-    )?;
+    let mut reply = json!({"type":"answer","id":id,"allow":!declined,"answers":answers});
+    if text == RUN_GRANT {
+        reply["scope"] = json!("run");
+    }
+    send(&pipe, &reply)?;
     let state = if declined { "denied" } else { "answered" };
     db.execute(
         "UPDATE thread_decisions SET state=?,answer=? WHERE id=? AND state='pending'",
@@ -940,6 +1060,7 @@ enum OwnedEffect {
         options: super::Options,
     },
     Routines,
+    Workflows,
 }
 impl From<super::tools::Effect<'_>> for OwnedEffect {
     fn from(effect: super::tools::Effect<'_>) -> Self {
@@ -957,6 +1078,7 @@ impl From<super::tools::Effect<'_>> for OwnedEffect {
                 options,
             },
             super::tools::Effect::Routines => Self::Routines,
+            super::tools::Effect::Workflows => Self::Workflows,
         }
     }
 }
@@ -976,6 +1098,7 @@ impl OwnedEffect {
                 options,
             }),
             Self::Routines => notify(super::tools::Effect::Routines),
+            Self::Workflows => notify(super::tools::Effect::Workflows),
         }
     }
 }
@@ -1007,13 +1130,30 @@ pub(crate) fn run_with_tool(
         (profile_id, resume)
     };
     let accepts_context = !request.agent.message.trim_start().starts_with('/');
-    let mut handoff = if accepts_context {
+    let compacted = accepts_context
+        && resume.is_some()
+        && super::model::history::compacted(&db, request.thread)?;
+    let mut handoff = if compacted {
+        let open = visible_open(&db, request)?;
+        let shown = &open[..open.len().min(OPEN_ITEMS)];
+        Some(super::model::history::checkpoint(
+            &db,
+            request.thread,
+            request.request,
+            shown,
+        )?)
+    } else if accepts_context {
         super::model::history::handoff(&db, request.thread, request.request, resume.is_some())?
     } else {
         None
     };
     let mut update = if accepts_context {
-        prepare_update(&db, request, resume.is_some() && handoff.is_none())?
+        prepare_update(
+            &db,
+            request,
+            resume.is_some() && (compacted || handoff.is_none()),
+            compacted,
+        )?
     } else {
         ContextUpdate::default()
     };
@@ -1026,10 +1166,25 @@ pub(crate) fn run_with_tool(
         bot_task,
         &crate::organizations::vault::Keychain,
     )?;
+    if bot_task {
+        payload["workDirs"] = json!(bot_folder(&db, request.root, request.thread)?);
+    }
+    if resume.is_some() && !update.reset {
+        let given = given_help(&db, request)?;
+        if !given.is_empty() {
+            payload["givenHelp"] = Value::Object(given);
+        }
+    }
     if let Some(packet) = &handoff {
         payload["conversationHistory"] = json!(packet);
     }
+    let profile_dir = payload["runnerProfileDir"].as_str().map(str::to_owned);
     crate::runner_rpc::subscription_only(&mut cmd);
+    crate::heavy_gate::apply(&mut cmd, request.root, request.thread);
+    cmd.env(
+        "TMPDIR",
+        super::scratch::prepare(request.root, request.thread)?,
+    );
     let mut child = Process(
         cmd.current_dir(request.cwd)
             .process_group(0)
@@ -1088,8 +1243,22 @@ pub(crate) fn run_with_tool(
     });
     let mut commands = std::collections::HashMap::new();
     let mut transcript = Transcript::default();
+    let made_media = |remote: &str| {
+        let dir = profile_dir.as_deref().map(Path::new)?;
+        let made = request.runner.adapter().made_media(remote);
+        crate::storage::made_media::MadeMedia::new(request.root, request.thread, dir, made)
+    };
+    let mut media = None;
+    let keep = |media: &Option<crate::storage::made_media::MadeMedia>, event: &Value| {
+        let text = event["text"].as_str().unwrap_or("");
+        media
+            .as_ref()
+            .map_or_else(|| text.to_owned(), |m| m.keep(text))
+    };
     let mut usage = Meter::default();
+    let mut heavy = crate::heavy_gate::Watch::new();
     let mut stopping: Option<Instant> = None;
+    let mut exited: Option<Instant> = None;
     let (effect_tx, effect_rx) = mpsc::channel::<OwnedEffect>();
     let drain_effects = || {
         while let Ok(effect) = effect_rx.try_recv() {
@@ -1107,30 +1276,45 @@ pub(crate) fn run_with_tool(
         }
         let event = match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(event) => event?,
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
+            Err(mpsc::RecvTimeoutError::Timeout)
+                if child.0.try_wait().map_err(|e| e.to_string())?.is_none()
+                    || exited.get_or_insert_with(Instant::now).elapsed() < LAST_EVENTS =>
+            {
+                if heavy.started_waiting(request.thread) {
+                    note_fields(
+                        &db,
+                        request.thread,
+                        request.request,
+                        crate::heavy_gate::WAITING_ACTIVITY,
+                        "",
+                    )?;
+                }
+                continue;
+            }
+            Err(_) => {
                 return Err(if stopping.is_some() {
                     "사용자가 작업을 중단했어요.".into()
                 } else {
-                    "The runner ended without reporting a result.".into()
+                    crate::jobs::interruption::REASON.into()
                 })
             }
         };
         match event["type"].as_str().unwrap_or("") {
             "session" if !custom => {
                 if let Some(remote) = event["id"].as_str().filter(|id| !id.is_empty()) {
+                    media = made_media(remote);
                     db.execute("INSERT INTO thread_sessions(thread,runner,remote,profile_id) VALUES(?,?,?,?) ON CONFLICT(thread) DO UPDATE SET runner=excluded.runner,remote=excluded.remote,profile_id=excluded.profile_id",params![request.thread,name(request.runner),remote,&profile_id]).map_err(|e| e.to_string())?;
                 }
             }
             "message" => {
                 transcript.set(
                     event["id"].as_str().unwrap_or("reply"),
-                    event["text"].as_str().unwrap_or(""),
+                    &keep(&media, &event),
                 );
                 transcript.publish(&mut emit)?;
             }
             "result" => {
-                transcript.result(event["text"].as_str().unwrap_or(""));
+                transcript.result(&keep(&media, &event));
                 transcript.publish(&mut emit)?;
             }
             "approval" => {
@@ -1144,6 +1328,7 @@ pub(crate) fn run_with_tool(
             }
             "steer_ack" => steer_ack(&db, request.thread, &event)?,
             "usage" => meter(&event["data"], &mut usage),
+            "configuration" => ran_with(&db, request, &event)?,
             "diagnostic" => {
                 if let Some(text) = event["text"].as_str().filter(|v| !v.trim().is_empty()) {
                     note_fields(
@@ -1158,17 +1343,28 @@ pub(crate) fn run_with_tool(
             "context_received" if accepts_context => {
                 update.received(&db, request, handoff.take().is_some())?;
             }
+            "help_given" => {
+                if let (Some(action), Some(digest)) =
+                    (event["action"].as_str(), event["digest"].as_str())
+                {
+                    db.execute("INSERT INTO thread_context_sections(thread,runner,section,digest) VALUES(?,?,?,?) ON CONFLICT(thread,runner,section) DO UPDATE SET digest=excluded.digest",
+                    params![request.thread,name(request.runner),format!("help:{action}"),digest]).map_err(|e|e.to_string())?;
+                }
+            }
             "compaction" => {
                 handoff = None;
                 update.digests.clear();
                 update.reset = false;
-                super::model::history::mark(&db, request.thread)?;
+                super::model::history::mark_compacted(&db, request.thread)?;
                 usage = Meter::default();
                 db.execute(
                     "DELETE FROM thread_context_sections WHERE thread=?",
                     [request.thread],
                 )
                 .map_err(|e| e.to_string())?;
+            }
+            "task_answer" => {
+                super::model::delegation::answer(&db, request.thread, &event["outcome"])?
             }
             "activity" => note(&db, request, &event, &mut commands)?,
             "app_tool" => {
@@ -1231,8 +1427,10 @@ pub(crate) fn run_with_tool(
             }
             "done" => {
                 if event["status"] == "completed" {
-                    update.received(&db, request, false)?;
-                    run_report::save(&db, request, &event["outcome"])?;
+                    let tx = super::model::completion_transaction(&db, "실행 결과를")?;
+                    update.apply(&tx, request, false)?;
+                    run_report::save(&tx, request, &event["outcome"])?;
+                    tx.commit().map_err(|e| e.to_string())?;
                 }
                 return match event["status"].as_str() {
                     Some("completed") => Ok(Finished {
@@ -1240,6 +1438,9 @@ pub(crate) fn run_with_tool(
                         meter: std::mem::take(&mut usage),
                     }),
                     Some("stopped") => Err("사용자가 작업을 중단했어요.".into()),
+                    _ if event["code"] == "execution_interrupted" => {
+                        Err(crate::jobs::interruption::REASON.into())
+                    }
                     _ if event["code"] == "usage_limit" => {
                         Err(crate::workspace::USAGE_LIMIT.into())
                     }
@@ -1258,11 +1459,13 @@ pub(crate) fn run_with_tool(
     if outcome.is_err() {
         let partial = transcript.text();
         if !partial.is_empty() {
-            db.execute(
-                "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
-                params![request.thread, partial],
+            let tx = super::model::interrupted_transaction(&db)?;
+            tx.execute(
+                "INSERT INTO messages(thread,role,body,run) VALUES(?,'assistant',?,?)",
+                params![request.thread, partial, request.request],
             )
             .map_err(|e| e.to_string())?;
+            tx.commit().map_err(|e| e.to_string())?;
         }
     }
     outcome

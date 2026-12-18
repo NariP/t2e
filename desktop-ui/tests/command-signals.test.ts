@@ -73,8 +73,9 @@ test("payload topics take their detail from the call arguments", () => {
   assert.deepEqual(commandTopics("provider_save", {}), [
     { topic: "recordsChange", detail: "providers" },
   ]);
-  assert.deepEqual(commandTopics("provider_submit", {}), [
-    { topic: "recordsChange", detail: "api-jobs" },
+  assert.deepEqual(commandTopics("creative_action", { request: { op: "status" } }), []);
+  assert.deepEqual(commandTopics("creative_action", { request: { op: "cancel" } }), [
+    { topic: "workspaceChange", detail: undefined },
   ]);
 });
 

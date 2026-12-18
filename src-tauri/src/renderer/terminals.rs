@@ -19,7 +19,18 @@ struct Output {
     bytes: VecDeque<u8>,
     offset: u64,
 }
+#[derive(PartialEq, Eq)]
+pub(crate) struct CodeTarget {
+    owner: String,
+    pub(crate) prompt: String,
+    foreground: i32,
+    position: u64,
+    writes: u64,
+}
 struct Terminal {
+    owner: std::sync::OnceLock<String>,
+    writes: std::sync::atomic::AtomicU64,
+    mask: Mutex<Mask>,
     master: Mutex<Box<dyn MasterPty + Send>>,
     writer: Mutex<Box<dyn Write + Send>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
@@ -46,7 +57,7 @@ impl Terminals {
         project: String,
         provider: String,
         routing: Option<Routing>,
-        mut mask: Mask,
+        mask: Mask,
     ) -> Result<String, String> {
         let mut items = self.items.lock().map_err(|_| "터미널 상태 오류")?;
         if items.len() >= 20 {
@@ -71,6 +82,9 @@ impl Terminals {
             .map_err(|e| format!("터미널 실행 실패: {e}"))?;
         drop(pair.slave);
         let terminal = Arc::new(Terminal {
+            owner: Default::default(),
+            writes: Default::default(),
+            mask: Mutex::new(mask),
             master: Mutex::new(pair.master),
             writer: Mutex::new(writer),
             killer: Mutex::new(child.clone_killer()),
@@ -90,8 +104,16 @@ impl Terminals {
                     Ok(0) | Err(_) => (0, true),
                     Ok(n) => (n, false),
                 };
+                let Ok(mut mask) = output.mask.lock() else {
+                    break;
+                };
                 let mut safe = Vec::with_capacity(n);
                 mask.append(&buf[..n], &mut |bytes| safe.extend_from_slice(bytes));
+                zeroize::Zeroize::zeroize(&mut buf[..n]);
+                if eof {
+                    *mask = Mask::new(Vec::new());
+                }
+                drop(mask);
                 if let Ok(mut out) = output.output.lock() {
                     out.bytes.extend(safe);
                     while out.bytes.len() > MAX_BUFFER {
@@ -120,6 +142,81 @@ impl Terminals {
             .get(id)
             .cloned()
             .ok_or("터미널이 종료되었습니다.".into())
+    }
+    pub(crate) fn bind_thread(&self, id: &str, thread: &str) -> Result<(), String> {
+        self.get(id)?
+            .owner
+            .set(thread.into())
+            .map_err(|_| "Terminal already owned".into())
+    }
+    pub(crate) fn code_target(
+        &self,
+        id: &str,
+        project: &str,
+        thread: &str,
+    ) -> Result<CodeTarget, String> {
+        use nix::sys::termios::LocalFlags;
+        let t = self.get(id)?;
+        let fail = "Login prompt unavailable";
+        if t.owner.get().map(String::as_str) != Some(thread)
+            || t.project != project
+            || t.done.load(Ordering::Acquire)
+        {
+            return Err(fail.into());
+        }
+        let master = t.master.lock().map_err(|_| fail)?;
+        let flags = master.get_termios().ok_or(fail)?.local_flags;
+        let foreground = master
+            .process_group_leader()
+            .filter(|g| *g > 0)
+            .ok_or(fail)?;
+        if flags.contains(LocalFlags::ECHO) {
+            return Err(fail.into());
+        }
+        let out = t.output.lock().map_err(|_| fail)?;
+        let tail = out
+            .bytes
+            .iter()
+            .skip(out.bytes.len().saturating_sub(512))
+            .copied()
+            .collect::<Vec<_>>();
+        let text = String::from_utf8_lossy(&tail);
+        let prompt = text.trim_end().lines().last().unwrap_or("");
+        if prompt.is_empty() {
+            return Err(fail.into());
+        }
+        Ok(CodeTarget {
+            prompt: prompt.to_owned(),
+            owner: thread.into(),
+            foreground,
+            position: out.offset + out.bytes.len() as u64,
+            writes: t.writes.load(Ordering::SeqCst),
+        })
+    }
+    #[cfg(test)]
+    pub(crate) fn fill_code(&self, id: &str, bound: &CodeTarget, code: &str) -> Result<(), String> {
+        self.fill_secret(id, bound, code, true)
+    }
+    pub(crate) fn fill_secret(
+        &self,
+        id: &str,
+        bound: &CodeTarget,
+        code: &str,
+        submit: bool,
+    ) -> Result<(), String> {
+        let t = self.get(id)?;
+        let fail = "Login prompt changed";
+        let mut writer = t.writer.lock().map_err(|_| fail)?;
+        if &self.code_target(id, &t.project, &bound.owner)? != bound {
+            return Err(fail.into());
+        }
+        t.writes.fetch_add(1, Ordering::SeqCst);
+        t.mask.lock().map_err(|_| fail)?.protect(code);
+        let line = zeroize::Zeroizing::new(format!("{code}{}", if submit { "\n" } else { "" }));
+        writer
+            .write_all(line.as_bytes())
+            .and_then(|_| writer.flush())
+            .map_err(|_| fail.into())
     }
     pub fn project(&self, id: &str) -> Result<String, String> {
         Ok(self.get(id)?.project.clone())
@@ -159,6 +256,7 @@ impl Terminals {
             return Err("터미널 실행이 끝났습니다.".into());
         }
         let mut writer = t.writer.lock().map_err(|_| "입력 오류")?;
+        t.writes.fetch_add(1, Ordering::SeqCst);
         writer
             .write_all(text.as_bytes())
             .and_then(|_| writer.flush())

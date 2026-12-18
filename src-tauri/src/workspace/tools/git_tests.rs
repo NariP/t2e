@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::model::{self, database};
+use crate::test_support::{conversation, profile_database, project as create_project};
 use serde_json::json;
 use std::process::Command;
 
@@ -33,20 +33,14 @@ fn git(dir: &std::path::Path, args: &[&str]) -> String {
 }
 
 fn fixture() -> Fixture {
-    let profile = tempfile::tempdir().unwrap();
+    let (profile, mut db) = profile_database();
     let repo = tempfile::tempdir().unwrap();
     git(repo.path(), &["init", "-q", "-b", "main"]);
     std::fs::write(repo.path().join("notes.txt"), "first\n").unwrap();
     git(repo.path(), &["add", "notes.txt"]);
     git(repo.path(), &["commit", "-q", "-m", "First"]);
-    let mut db = database(profile.path()).unwrap();
-    let mut act =
-        |data: Value| model::mutate(&mut db, serde_json::from_value(data).unwrap()).unwrap();
-    let project = act(json!({"kind":"connectProject","path":repo.path(),"org":"personal"}));
-    let thread = act(json!({"kind":"newThread","space":project["id"],"title":"Code"}))["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let project = create_project(&mut db, repo.path(), "personal");
+    let thread = conversation(&mut db, &project, "Code");
     Fixture {
         profile,
         repo,

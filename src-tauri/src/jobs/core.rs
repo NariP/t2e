@@ -7,16 +7,13 @@ use agent_kit_task_queue::{self as kit, Job, State, Store};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     path::Path,
     sync::{Condvar, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 pub type Result<T> = std::result::Result<T, String>;
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err;
 pub fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -93,11 +90,8 @@ pub(super) fn enroll(
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
-    let fingerprint = format!(
-        "{:x}",
-        Sha256::digest(
-            serde_json::to_vec(&(&turn.id, &turn.text, runner, delegated)).map_err(err)?
-        )
+    let fingerprint = crate::sha256_hex(
+        serde_json::to_vec(&(&turn.id, &turn.text, runner, delegated)).map_err(err)?,
     );
     let kind = if delegated { "delegated" } else { "chat" };
     let job = kit::enqueue(
@@ -140,6 +134,8 @@ pub(super) fn keep_request(
     .map_err(err)?;
     Ok(())
 }
+#[path = "interruption.rs"]
+pub(crate) mod interruption;
 const LEASE: i64 = 1200;
 static LIVE: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
     std::sync::LazyLock::new(Mutex::default);
@@ -396,9 +392,7 @@ fn execute_bound(
                     short_wait(&mut db, &claimed.id, value)?;
                     std::thread::sleep(Duration::from_secs(value as u64));
                 }
-                let tx = db
-                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                    .map_err(err)?;
+                let tx = crate::workspace::model::completion_transaction(&db, "대기 완료 기록을")?;
                 tx.execute(
                     "INSERT INTO messages(thread,role,body) VALUES(?,'user',?)",
                     params![turn.id, turn.text],
@@ -412,9 +406,12 @@ fn execute_bound(
         },
         Err(error) => Err(error),
     };
-    let tx = db
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(err)?;
+    let tx = crate::workspace::model::completion_transaction(&db, "작업 완료 상태를")?;
+    if result.is_err() && interruption::finish(&tx, &turn.id, &turn.request)? {
+        tx.commit().map_err(err)?;
+        CHANGED.1.notify_all();
+        return Err(interruption::REASON.into());
+    }
     let pending:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM thread_decisions WHERE thread=? AND source=? AND state='pending')",params![turn.id,turn.request],|row|row.get(0)).map_err(err)?;
     let state = if pending {
         State::Waiting
@@ -424,6 +421,10 @@ fn execute_bound(
         State::Failed
     };
     let claimed = load(&tx, &claimed.id)?;
+    if claimed.state == State::Uncertain {
+        CHANGED.1.notify_all();
+        return result;
+    }
     kit::finish(
         &Selected {
             db: &tx,
@@ -468,7 +469,7 @@ fn settle_watchers(
                 0,
             )?;
         }
-        if job.kind == "delegated" {
+        if job.kind == "delegated" || state == State::Uncertain {
             signal_tx(
                 db,
                 &WaitFor::Background {
@@ -479,8 +480,9 @@ fn settle_watchers(
             )?;
         }
     }
-    if super::resume::review_pending(db, thread)?
-        || !crate::routines::model::agent_settled(db, thread)?
+    if state != State::Uncertain
+        && (super::resume::review_pending(db, thread)?
+            || !crate::routines::model::agent_settled(db, thread)?)
     {
         return Ok(());
     }
@@ -721,16 +723,31 @@ pub(super) fn next_due(root: &Path) -> Result<Option<i64>> {
     } else {
         None
     };
+    let scratch = if exists("runner_scratch")? {
+        db.query_row("SELECT min(due) FROM runner_scratch", [], |r| {
+            r.get::<_, Option<i64>>(0)
+        })
+        .map_err(err)?
+    } else {
+        None
+    };
     let archive = if exists("tasks")? {
         crate::workspace::model::delegation::next_archive_at(&db)?
     } else {
         None
     };
+    let check = if exists("run_jobs")? && exists("deliveries")? {
+        interruption::due(&db)?
+    } else {
+        None
+    };
     Ok(waits
         .into_iter()
+        .chain(check)
         .chain(super::resume::next(&db)?)
         .chain(crate::organizations::background::next(&db)?)
         .chain(archive)
+        .chain(scratch)
         .chain(super::worker::next(root)?)
         .min())
 }
@@ -1119,7 +1136,7 @@ pub(super) fn evaluate_group(db: &Connection, job_id: &str, time: i64) -> Result
     let settled = match policy {
         WaitPolicy::AllSettled => all_settled,
         WaitPolicy::FailFast => items.iter().any(|(s, _)| s == "failed") || all_settled,
-        WaitPolicy::Any => items.iter().any(|(s, _)| s == "done") || all_settled,
+        WaitPolicy::Any => items.iter().any(|(s, _)| s != "pending"),
     };
     if !settled {
         return Ok(());
@@ -1133,14 +1150,7 @@ pub(super) fn evaluate_group(db: &Connection, job_id: &str, time: i64) -> Result
             if snippet.is_empty() {
                 format!("#{i}:{s}")
             } else {
-                let length = snippet.chars().count();
-                let shown = if length > per_item {
-                    let head: String = snippet.chars().take(80).collect();
-                    let tail: String = snippet.chars().skip(length - (per_item - 81)).collect();
-                    format!("{head}…{tail}")
-                } else {
-                    snippet.to_owned()
-                };
+                let shown = super::resume::clip(snippet, per_item);
                 format!("#{i}({s}): {shown}")
             }
         })
@@ -1242,8 +1252,8 @@ pub(super) fn wake(db: &mut Connection, time: i64) -> Result<usize> {
         };
         kit::finish(&record, &job, State::Succeeded, json!({"wake":content}), 0)?;
         tx.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,'system',?)",
-            params![job.scope, content],
+            "INSERT INTO messages(thread,role,body,internal,request) VALUES(?1,'system',?2,EXISTS(SELECT 1 FROM wait_resumes WHERE job=?3),?3)",
+            params![job.scope, content, id],
         )
         .map_err(err)?;
         super::resume::queue(&tx, &id, &job.scope, &content)?;
@@ -1409,7 +1419,7 @@ fn performance_contract_wait_releases_capacity_and_resumes_once() -> Result<()> 
         "PRAGMA foreign_keys=ON;
          CREATE TABLE spaces(id TEXT PRIMARY KEY,org TEXT,connected INTEGER);
          CREATE TABLE threads(id TEXT PRIMARY KEY,space TEXT,archived INTEGER);
-         CREATE TABLE messages(thread TEXT,role TEXT,body TEXT);
+         CREATE TABLE messages(thread TEXT,role TEXT,body TEXT,internal INTEGER NOT NULL DEFAULT 0,request TEXT);
          CREATE TABLE deliveries(thread TEXT,state TEXT);
          CREATE TABLE thread_decisions(thread TEXT,state TEXT);
          CREATE TABLE conversation_mail(target TEXT,state TEXT);

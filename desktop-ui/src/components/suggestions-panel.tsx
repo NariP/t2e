@@ -1,7 +1,9 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { type Suggestion, refreshBots, useSuggestions, useWorkspacePart } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
+import { useAction } from "@/lib/use-action";
 import { call, remoteWorkspace } from "@/lib/workspace";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChatBot } from "./chat-blocks/bot";
@@ -171,27 +173,14 @@ function SuggestionCard({
   onDone,
   onBot,
 }: { item: Suggestion; canExecute: boolean; onDone: () => void; onBot: (id: string) => void }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, run: execute } = useAction("");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [script, setScript] = useState("");
   const [notice, setNotice] = useState("");
   const actionLabel = item.kind === "bot-change" ? "이렇게 바꾸기" : "만들기";
   const run = async (fn: () => Promise<void>) => {
     if (!canExecute || busy) return;
-    setBusy(true);
-    setError("");
-    await attempt(
-      async () => {
-        await fn();
-      },
-      (e) => {
-        setError(errorMessage(e, "제안을 처리하지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
-    );
+    await execute(fn, (e) => errorMessage(e, "제안을 처리하지 못했어요."));
   };
   const getDraft = () => call<Draft>("bot_suggestions", { operation: "draft", id: item.id });
   function patchOf(d: Draft | null): object {
@@ -346,11 +335,7 @@ function SuggestionCard({
         </form>
       )}
       {notice && <output className="bot-meta">{notice}</output>}
-      {error && (
-        <p role="alert" className="workspace-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       {!draft && (
         <div className="bot-actions">
           <Button size="sm" disabled={!canExecute || busy} onClick={() => void make()}>

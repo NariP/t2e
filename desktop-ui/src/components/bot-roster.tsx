@@ -360,7 +360,7 @@ export function BotNavigator({
               title="오늘 대화에서 봇 만들기"
               onClick={onCreate}
             >
-              <Plus size={15} />
+              <Plus />
             </Button>
           )}
           <Button
@@ -372,7 +372,7 @@ export function BotNavigator({
             aria-pressed={managing}
             onClick={onManage}
           >
-            <Settings2 size={15} />
+            <Settings2 />
           </Button>
         </>
       }

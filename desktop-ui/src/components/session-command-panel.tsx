@@ -1,8 +1,10 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { providerName } from "@/lib/providers";
 import { signals } from "@/lib/signals";
 import { themeColor } from "@/lib/theme-color";
+import { useAction } from "@/lib/use-action";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -170,9 +172,8 @@ function SessionCommand({
   );
   const [id, setId] = useState(["project", "assistant"].includes(location) ? currentId : "");
   const [title, setTitle] = useState("");
-  const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run: execute, setError } = useAction("");
   const [engines, setEngines] = useState<Engines | null>(null);
   const shownId = command === "remote-control" ? currentId : id;
   const shown = useSession(rows.some((s) => s.id === shownId) ? shownId : undefined);
@@ -197,13 +198,11 @@ function SessionCommand({
     return () => {
       live = false;
     };
-  }, [command]);
+  }, [setError, command]);
   async function action() {
     if (!session) return;
-    setBusy(true);
-    setError("");
     setMessage("");
-    await attempt(
+    await execute(
       async () => {
         if (command === "rename") {
           await call("manage_session", {
@@ -227,12 +226,7 @@ function SessionCommand({
           setMessage("압축을 요청했어요. 대화에서 진행 상태를 확인하세요.");
         }
       },
-      (e) => {
-        setError(errorMessage(e, "명령을 실행하지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
+      (e) => errorMessage(e, "명령을 실행하지 못했어요."),
     );
   }
   if (command === "remote-control")
@@ -265,8 +259,8 @@ function SessionCommand({
         <p>실행기에서 한 번 이상 진행한 대화가 필요해요.</p>
       )}
       {running && command === "compact" && <p>진행 중인 작업이 끝나면 실행할 수 있어요.</p>}
-      {syncError && <p role="alert">{syncError}</p>}
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{syncError}</ErrorLine>
+      <ErrorLine>{error}</ErrorLine>
       {message && <output>{message}</output>}
       {command === "rename" && (
         <>

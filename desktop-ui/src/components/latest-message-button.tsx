@@ -7,15 +7,16 @@ export function LatestMessageButton({
   className = "",
 }: { onClick: () => void; className?: string }) {
   return (
-    <Button
-      variant="outline"
-      size="icon"
-      type="button"
-      className={`latest-message-button ${className}`}
-      onClick={onClick}
-      aria-label="최신 메시지로 이동"
-    >
-      <ArrowDown size={20} aria-hidden="true" />
-    </Button>
+    <span className={`latest-message-button ${className}`}>
+      <Button
+        variant="ghost"
+        size="icon"
+        type="button"
+        onClick={onClick}
+        aria-label="최신 메시지로 이동"
+      >
+        <ArrowDown aria-hidden="true" />
+      </Button>
+    </span>
   );
 }

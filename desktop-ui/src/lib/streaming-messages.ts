@@ -1,12 +1,13 @@
+import { rowKey } from "./live-reply.ts";
 import type { Session } from "./workspace";
 type Messages = Session["messages"];
 export function advanceMessages(shown: Messages, target: Messages): Messages {
-  const previous = new Map(shown.map((m) => [m.id, m]));
+  const previous = new Map(shown.map((m) => [rowKey(m), m]));
   const lastUser = target.reduce((last, m, index) => (m.role === "user" ? index : last), -1);
   let pending = false;
   const result = target.map((m, index) => {
     if (m.role !== "assistant" || lastUser < 0 || index < lastUser) return m;
-    const old = previous.get(m.id)?.text ?? "";
+    const old = previous.get(rowKey(m))?.text ?? "";
     if (!m.text.startsWith(old)) return m;
     const rest = Array.from(m.text.slice(old.length));
     if (!rest.length) return m;
@@ -19,10 +20,10 @@ export function advanceMessages(shown: Messages, target: Messages): Messages {
 }
 
 export function createMessageRevealer(initial: Messages) {
-  const displayed = new Map(initial.map((m) => [m.id, m]));
+  const displayed = new Map(initial.map((m) => [rowKey(m), m]));
   return (target: Messages, immediate = false): Messages => {
     const next = immediate ? target : advanceMessages([...displayed.values()], target);
-    for (const message of next) displayed.set(message.id, message);
+    for (const message of next) displayed.set(rowKey(message), message);
     return next;
   };
 }

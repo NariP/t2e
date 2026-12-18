@@ -21,7 +21,6 @@ window.addEventListener("pagehide", speech.stop);
 function reset() {
   ++requests;
   el("workspace").hidden = true;
-  el("deployment-option").hidden = true;
   el("group").value = "";
   el("conversation").hidden = true;
   el("pair").hidden = false;
@@ -99,7 +98,7 @@ async function viewGroup() {
   el("conversation").hidden = true;
   el("dashboard").replaceChildren();
   el("status").textContent = "";
-  if (!["today", "board", "notices", "decisions", "deployments"].includes(kind)) {
+  if (!["today", "board", "notices", "decisions"].includes(kind)) {
     renderThreads();
     return;
   }
@@ -114,14 +113,7 @@ async function viewGroup() {
   if (epoch === requests)
     display(el("dashboard"), kind, data, (request) =>
       act(async () => {
-        if (request.kind === "resolveDeployment") {
-          const response = await post("/api/deployments/resolve", {
-            id: request.id,
-            approve: request.approve,
-          });
-          if (response.state === "unconfirmed" || response.state === "sending")
-            el("status").textContent = "Check the provider before taking further action.";
-        } else await post("/api/command", request);
+        await post("/api/command", request);
         if (epoch === requests) await viewGroup();
       }),
     );
@@ -131,8 +123,6 @@ async function refresh() {
   const data = await post("/api/command", { kind: "threads" });
   if (epoch !== requests) return;
   threads = data.threads;
-  el("deployment-option").hidden = !data.deploymentApprovals;
-  if (!data.deploymentApprovals && el("group").value === "deployments") el("group").value = "";
   el("pair").hidden = true;
   el("workspace").hidden = false;
   el("conversation").hidden = true;

@@ -235,3 +235,24 @@ fn a_token_echoed_in_account_metadata_is_never_published() {
     assert_eq!(events.last().unwrap()["state"], "failed");
     assert!(!tmp.path().join("vault.sqlite").exists());
 }
+
+#[test]
+fn device_login_expires_without_exposing_diagnostics() {
+    let tmp = tempfile::tempdir().unwrap();
+    let program = fake(tmp.path(), "sleep 10");
+    let session = register("team-expiry", "github.com").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let cli = Cli {
+        session: &session,
+        dir: dir.path(),
+        program: &program,
+        deadline: Instant::now() + Duration::from_millis(600),
+    };
+    let mut displayed = false;
+    let failure = cli
+        .login(|_, code| displayed = code == "ABCD-1234")
+        .unwrap_err();
+    assert!(displayed);
+    assert!(failure.contains("만료"));
+    sessions().lock().unwrap().remove(&session.id);
+}

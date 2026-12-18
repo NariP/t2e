@@ -38,6 +38,7 @@ impl Rpc<'_> {
                     let state = field(row, "state")?;
                     if row["action"] != "ask"
                         || matches!(state, "done" | "failed")
+                        || row["expired"] == true
                         || self.session(field(row, "target")?).is_err()
                     {
                         continue;
@@ -66,6 +67,45 @@ impl Rpc<'_> {
             }
             _ => Err("Unsupported command".into()),
         }
+    }
+    pub(super) fn today_drawer(&self) -> Result<Value> {
+        self.space("today")?;
+        let ids = |rows: Value| {
+            rows.as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|row| row["id"].as_str().map(str::to_owned))
+                .collect::<std::collections::HashSet<_>>()
+        };
+        let journal = ids(self.journal()?);
+        let routines = ids(self.routines()?);
+        let now = chrono::Local::now().timestamp();
+        let mut items = Vec::new();
+        let mut suggestions = Vec::new();
+        for org in &self.device.orgs {
+            let hidden = crate::today::dialogue::privacy(&self.root.0, org)?;
+            let threads = crate::today::open_threads::scoped(self.db, org, &hidden, now)?;
+            items.extend(threads.into_iter().filter(|item| {
+                match item.source_kind.as_str() {
+                    "journal" => journal.contains(&item.source_id),
+                    "routine" => routines.contains(&item.source_id),
+                    "notice" => true,
+                    "job" => item
+                        .project_id
+                        .as_deref()
+                        .is_some_and(|id| self.space(id).is_ok()),
+                    _ => false,
+                }
+            }));
+            suggestions.extend(crate::today::proposals::brief_items(
+                self.db,
+                Some(org),
+                &[],
+                &hidden,
+                true,
+            )?);
+        }
+        Ok(json!({"openThreads":items,"suggestions":suggestions}))
     }
     pub(super) fn journal(&self) -> Result<Value> {
         let mut entries = renderer::journal_entries(&self.root)?;

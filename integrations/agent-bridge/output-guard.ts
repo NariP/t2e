@@ -4,7 +4,7 @@ import {join} from 'node:path';
 
 export const OUTPUT_LIMIT=24000;
 const HEAD=6000,TAIL=2000,KEEP=1500;
-const pictures=new Set(['image','captchaApproval']);
+const pictures=new Set(['image']);
 const size=(value: unknown): number=>JSON.stringify(value)?.length ?? 0;
 const withoutImages=(value: unknown): unknown=>{
  if(Array.isArray(value))return value.map(withoutImages);

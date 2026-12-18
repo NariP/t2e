@@ -85,6 +85,14 @@ fn find(db: &Connection, scope: &Scope, key: &str) -> Result<Value> {
     .map_err(error)?
     .ok_or_else(|| "No saved script by that name here. Check script_list.".into())
 }
+pub(super) fn chosen(db: &Connection, scope: &Scope, args: &Value) -> Result<Value> {
+    setup(db)?;
+    let key = args["name"]
+        .as_str()
+        .or(args["id"].as_str())
+        .ok_or("name is required.")?;
+    find(db, scope, key)
+}
 fn placeholders(text: &str) -> Vec<String> {
     let mut out = vec![];
     let mut rest = text;
@@ -106,38 +114,44 @@ fn lookup<'a>(root: &'a Value, path: &str) -> Option<&'a Value> {
     }
     Some(cur)
 }
-fn render(value: &Value, env: &Value) -> Result<Value> {
+pub(super) fn render(value: &Value, env: &Value, preview: bool) -> Result<Value> {
     Ok(match value {
         Value::String(s) => {
-            let caps = placeholders(s);
-            if caps.is_empty() {
-                value.clone()
-            } else if caps.len() == 1 && s.trim() == format!("{{{{{}}}}}", caps[0]) {
-                lookup(env, &caps[0])
-                    .cloned()
-                    .ok_or_else(|| format!("No value for {}", caps[0]))?
-            } else {
-                let mut out = s.clone();
-                for c in caps {
-                    let v = lookup(env, &c).ok_or_else(|| format!("No value for {c}"))?;
-                    let text = v
-                        .as_str()
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| v.to_string());
-                    out = out.replace(&format!("{{{{{c}}}}}"), &text);
+            let mut out = String::new();
+            let mut rest = s.as_str();
+            while let Some(start) = rest.find("{{") {
+                let after = &rest[start + 2..];
+                let Some(end) = after.find("}}") else { break };
+                let path = after[..end].trim();
+                let raw = &rest[start..start + end + 4];
+                out.push_str(&rest[..start]);
+                if let Some(found) = lookup(env, path) {
+                    if s.trim() == raw {
+                        return Ok(found.clone());
+                    }
+                    match found.as_str() {
+                        Some(text) => out.push_str(text),
+                        None => out.push_str(&found.to_string()),
+                    }
+                } else if preview {
+                    out.push_str(raw);
+                } else {
+                    return Err(format!("No value for {path}"));
                 }
-                json!(out)
+                rest = &after[end + 2..];
             }
+            out.push_str(rest);
+            Value::String(out)
         }
         Value::Array(items) => Value::Array(
             items
                 .iter()
-                .map(|v| render(v, env))
+                .map(|v| render(v, env, preview))
                 .collect::<Result<_>>()?,
         ),
         Value::Object(map) => Value::Object(
             map.iter()
-                .map(|(k, v)| Ok((k.clone(), render(v, env)?)))
+                .map(|(k, v)| Ok((k.clone(), render(v, env, preview)?)))
                 .collect::<Result<_>>()?,
         ),
         other => other.clone(),
@@ -240,15 +254,22 @@ pub(super) fn save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
     )
 }
 pub(super) fn run(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
+    run_with(ctx, scope, args, |action, input| {
+        Ok(super::call(ctx, action, input))
+    })
+}
+
+pub(super) fn run_with(
+    ctx: &Context,
+    scope: &Scope,
+    args: &Value,
+    mut invoke: impl FnMut(&str, &Value) -> Result<Value>,
+) -> Result<Value> {
     if ctx.read_only {
         return Err("This conversation is read-only; it cannot run scripts.".into());
     }
     setup(ctx.db)?;
-    let key = args["name"]
-        .as_str()
-        .or(args["id"].as_str())
-        .ok_or("name is required.")?;
-    let script = find(ctx.db, scope, key)?;
+    let script = chosen(ctx.db, scope, args)?;
     let given = args["inputs"].as_object().cloned().unwrap_or_default();
     let mut inputs = Map::new();
     for (name, spec) in script["inputs"].as_object().into_iter().flatten() {
@@ -265,12 +286,12 @@ pub(super) fn run(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     let steps = script["steps"].as_array().cloned().unwrap_or_default();
     for (i, step) in steps.iter().enumerate() {
         let env = json!({"inputs": inputs, "steps": results});
-        let outcome = render(&step["input"], &env).and_then(|input| {
+        let outcome = render(&step["input"], &env, false).and_then(|input| {
             let action = step["action"].as_str().unwrap_or("");
             if NOT_STEPS.contains(&action) {
                 return Err(format!("{action} cannot run inside a script."));
             }
-            let value = super::call(ctx, action, &input);
+            let value = invoke(action, &input)?;
             if value["approvalRequired"].is_object() || value["approvalRequired"] == true {
                 approval = Some(value["approvalRequired"].clone());
                 return Err("Approval required. Wait for confirmation before continuing.".into());

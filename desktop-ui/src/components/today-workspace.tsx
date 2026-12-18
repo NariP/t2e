@@ -1,10 +1,9 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
-import { openCapture } from "@/lib/capture-records";
 import { answerWithRefresh } from "@/lib/decision-format";
 import { hasDeploymentActivity } from "@/lib/deployment-activity";
 import { clearDraft, flushDraft, readDraft, saveDraft } from "@/lib/draft-storage";
-import { errorMessage, ignoreOptional } from "@/lib/error-text";
-import { type JournalEntry, setTodoStatus } from "@/lib/journal-view";
+import { errorMessage } from "@/lib/error-text";
 import {
   OPEN_THREAD_DUE_META,
   OPEN_THREAD_SOURCE_LABEL,
@@ -13,24 +12,22 @@ import {
 } from "@/lib/open-threads";
 import { tagLabel } from "@/lib/orgs";
 import type { Provider } from "@/lib/providers";
-import { mutateRecord, readRecords } from "@/lib/records";
 import { setQuote, useQuote, withQuote } from "@/lib/reply-quote";
 import { sessionStatusLabel, shouldShowTodayStatus } from "@/lib/session-status";
 import { signals } from "@/lib/signals";
 import { readStoredJson, writeStoredJson } from "@/lib/stored";
 import { useUiRequest } from "@/lib/use-ui-request";
-import { CompactionNotice, ContextIndicator } from "./context-indicator";
+import { ChatComposer } from "./chat-composer";
+import { CompactionNotice } from "./context-indicator";
 import { deferred } from "./deferred";
 import { FollowupComposerContext, useFollowupComposer } from "./followup-composer";
-import { FollowupControls } from "./followup-controls";
 import { LatestMessageButton } from "./latest-message-button";
 import { ReplyChip } from "./reply-quote";
 import { InterruptedWorkBanner, extractInterruptedWorkForThread } from "./session-banners";
 import { type FailedEntry, SubmittedMessage, useSubmittedDraft } from "./submitted-draft";
-import { Textarea } from "./ui/input";
 import { Item, inputGroup } from "./ui/rows";
 import { StatusBadge } from "./ui/status-badge";
-import { VoiceInput } from "./voice-input";
+import { useThreadActions } from "./use-thread-actions";
 const DeploymentChatCard = deferred<
   React.ComponentProps<typeof import("./deployment-dashboard")["DeploymentChatCard"]>
 >(() => import("./deployment-dashboard").then((m) => ({ default: m.DeploymentChatCard })));
@@ -47,8 +44,8 @@ import {
 import { withKeys } from "@/lib/keys";
 import { type Preference, settingRequest } from "@/lib/settings";
 import { useAppToolEvents } from "@/lib/use-app-tool-events";
-import { useAutoGrow } from "@/lib/use-auto-grow";
 import {
+  currentToday,
   orgScope,
   useOrgSessions,
   useWorkspaceError,
@@ -56,24 +53,23 @@ import {
 } from "@/lib/use-workspace";
 import { type PermissionMode, call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { useRunError, workspaceStore } from "@/lib/workspace-store";
-import { ArrowRight, ArrowUp, FolderOpen, Square } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowRight, FolderOpen } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AgentMark } from "./agent-mark";
 import { ApprovalCard } from "./approval-card";
 import { useComposerAttachments } from "./composer-attachments";
-import { ComposerTools } from "./composer-tools";
+import { DecisionRenderer } from "./inline-decisions";
 import { JournalPanel } from "./journal-panel";
-import { ModelSettings, savedModelSelection, useChatRoute } from "./model-settings";
-import { PermissionControl } from "./permission-control";
+import { savedModelSelection, useChatRoute } from "./model-settings";
 import type { WorkSeed } from "./project-workspace";
-import { ProviderProfileSelect } from "./provider-profile-select";
 import { SettingsConfirmation } from "./settings-panel";
 import { useSlashLauncher } from "./slash-launcher";
-import { TodayBriefList } from "./today-brief-list";
 import { TodayBriefingPopover } from "./today-briefing-popover";
 import { NoticeGroups, useTodayNotices } from "./today-notices";
 import { StorageNotice } from "./today-storage-notice";
 import { Button } from "./ui/button";
+import { useFailureToast } from "./ui/toast";
+import { type Overview, useTodayOverview } from "./use-today-overview";
 import { VirtualMessages, useTranscriptFollow } from "./virtual-messages";
 import { LazyDetails } from "./work-activities";
 import { useWorkbench } from "./workbench";
@@ -125,7 +121,7 @@ export function OpenThreadsCard({
         <h2>Active Open Threads</h2>
         <StatusBadge tone={items.length ? "info" : "neutral"}>{items.length}개</StatusBadge>
       </div>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       {items.length ? (
         <ul className="open-threads-list">
           {items.map((item) => {
@@ -185,14 +181,6 @@ export function OpenThreadsCard({
   );
 }
 
-type Overview = {
-  projects: number;
-  waiting: number;
-  running: number;
-  cards: { thread: string; state: string }[];
-  openThreads?: OpenThreadItem[];
-  suggestions?: string[];
-};
 const activityKey = perWorkspace((data) =>
   data.sessions.map((s) => `${s.id}:${s.status}:${s.updatedAt}:${s.archived}`).join("|"),
 );
@@ -207,25 +195,7 @@ const useBriefing = () => {
       sameRows(a.cards, b.cards),
   );
   const key = useWorkspaceSelect(activityKey, Object.is);
-  const [refreshNonce, setRefreshNonce] = useState(0);
-  signals.recordsChange.useOn(() => setRefreshNonce((n) => n + 1));
-  signals.noticeChange.useOn(() => setRefreshNonce((n) => n + 1));
-  const [overviewState, setOverviewState] = useState<{ key: string; value: Overview } | null>(null);
-  useEffect(() => {
-    if (!nativeWorkspace || remoteWorkspace) return;
-    let live = true;
-    const marker = `${key}:${refreshNonce}`;
-    ignoreOptional(
-      call<Overview>("today_overview", { organization: null }).then((value) => {
-        if (live) setOverviewState({ key: marker, value });
-      }),
-    );
-    return () => {
-      live = false;
-    };
-  }, [key, refreshNonce]);
-  const refresh = () => setRefreshNonce((n) => n + 1);
-  const overview = overviewState?.value ?? null;
+  const { overview, refresh, overviewError } = useTodayOverview<Overview>(key);
   if (!overview)
     return {
       ...local,
@@ -233,6 +203,7 @@ const useBriefing = () => {
       suggestions: [] as string[],
       openThreads: [] as OpenThreadItem[],
       refresh,
+      overviewError,
     };
   const state = new Map(overview.cards.map((c) => [c.thread, c.state]));
   const rank = (id: string) => ["waiting", "running"].indexOf(state.get(id) ?? "") + 1 || 3;
@@ -243,6 +214,7 @@ const useBriefing = () => {
     suggestions: overview.suggestions ?? [],
     openThreads: overview.openThreads ?? [],
     refresh,
+    overviewError,
     cards: local.cards
       .map((c) => {
         const known = state.get(c.id) ?? "";
@@ -293,102 +265,15 @@ function TodayWelcome({ projects, waiting, running }: Briefing) {
 }
 function TodayBriefing({
   summary,
-  close,
   onOpen,
   onAgents,
-  onRoutines,
 }: {
   summary: ReturnType<typeof useBriefing>;
-  close?: () => void;
   onOpen: Launch;
   onAgents: () => void;
-  onRoutines: () => void;
 }) {
   const { projects, waiting, running, cards, openThreads, refresh } = summary;
-  const [threadBusy, setThreadBusy] = useState("");
-  const [threadError, setThreadError] = useState("");
-
-  function openSource(item: OpenThreadItem) {
-    if (item.routineId) {
-      onRoutines();
-      return;
-    }
-    if (/^https?:\/\//i.test(item.sourceRef)) {
-      close?.();
-      signals.openChatLink.send({ url: item.sourceRef, org: item.org });
-      return;
-    }
-    if (item.sourceKind === "notice") {
-      setThreadError("");
-      void attempt(
-        async () => {
-          await call("inbox_open", { org: item.org, id: item.sourceId });
-          close?.();
-        },
-        (e) => setThreadError(errorMessage(e, "원문 알림을 열지 못했어요.")),
-      );
-      return;
-    }
-    close?.();
-    openCapture({ view: "todo", id: item.sourceId });
-  }
-
-  async function updateThread(item: OpenThreadItem, action: "complete" | "archive") {
-    const archive = action === "archive";
-    setThreadBusy(item.id);
-    setThreadError("");
-    await attempt(
-      async () => {
-        if (item.sourceKind === "journal") {
-          const rows = await readRecords<JournalEntry[]>("journal", []);
-          const row = rows.find((r) => r.id === item.sourceId);
-          if (row) {
-            const next = archive ? null : setTodoStatus(row, "done", undefined, "오늘에서 완료");
-            await mutateRecord("journal", row.id, next, row);
-          }
-        } else if (item.sourceKind === "notice") {
-          const change = archive ? { archived: true } : { read: true };
-          await call("inbox_mark", { org: item.org, id: item.sourceId, ...change });
-        } else if (item.sourceKind === "routine") {
-          await call("chat_routine_toggle", {
-            id: item.routineId ?? item.sourceId,
-            enabled: false,
-            expected: true,
-          });
-        }
-        refresh();
-      },
-      (e) => {
-        const message = archive
-          ? "미결 과제를 보관하지 못했어요."
-          : "미결 과제를 완료하지 못했어요.";
-        setThreadError(errorMessage(e, message));
-      },
-      () => setThreadBusy(""),
-    );
-  }
-
-  if (close)
-    return (
-      <TodayBriefList
-        waiting={waiting}
-        running={running}
-        chats={cards}
-        openThreads={openThreads}
-        suggestions={summary.suggestions}
-        threadBusy={threadBusy}
-        threadError={threadError}
-        close={close}
-        onAgents={onAgents}
-        onOpenChat={(id) => {
-          const chat = cards.find((card) => card.id === id);
-          if (chat) onOpen("", chat.projectId, chat.id, chat.provider);
-        }}
-        onOpenSource={openSource}
-        onComplete={(item) => void updateThread(item, "complete")}
-        onArchive={(item) => void updateThread(item, "archive")}
-      />
-    );
+  const { threadBusy, threadError, openSource, updateThread } = useThreadActions(refresh);
   return (
     <>
       <div className="briefing-cards">
@@ -437,33 +322,38 @@ function TodayBriefing({
   );
 }
 export function TodayWorkspace({
+  historyId,
+  setHistoryId,
   org,
   composeBot = false,
   onDraftOpened,
   onProject,
 }: {
   org: string;
+  historyId: string;
+  setHistoryId: (id: string) => void;
   composeBot?: boolean;
   onDraftOpened?: () => void;
   onProject: (seed: WorkSeed) => void;
 }) {
   const notices = useTodayNotices();
   const [voiceActive, setVoiceActive] = useState(false);
-  const attachment = useComposerAttachments("today:all");
+  const draftKey = historyId ? `t2e.today.draft:${historyId}` : "t2e.today.draft";
+  const attachment = useComposerAttachments(`today:${historyId || "all"}`);
   const { assistantProjects } = useWorkspaceProjects("all");
   const assistantSessions = useOrgSessions("all", "assistant");
   const syncError = useWorkspaceError();
   const data = { assistantProjects, assistantSessions, error: syncError };
   const { open, setScope, pinMedia } = useWorkbench();
   const [prompt, setPrompt] = useState(() => {
-    const draft = readDraft("t2e.today.draft") || "";
+    const draft = readDraft(draftKey) || "";
     const prefix = "봇 만들어 줘: ";
     if (!composeBot || draft.split("\n\n").at(-1)?.startsWith(prefix)) return draft;
     return draft.trim() ? `${draft}\n\n${prefix}` : prefix;
   });
   useEffect(() => {
-    saveDraft("t2e.today.draft", prompt);
-  }, [prompt]);
+    saveDraft(draftKey, prompt);
+  }, [draftKey, prompt]);
   const chosenRunnerThread = useRef<string | null>(null);
   const [provider, setProvider] = useState<Provider>("claude");
   const [settings, setSettings] = useState(() => ({
@@ -491,18 +381,9 @@ export function TodayWorkspace({
     writeStoredJson("t2e.interrupted-work-acked", next);
   };
   const globalProject = data.assistantProjects.find((p) => p.org === org);
-  const [historyId, setHistoryId] = useState("");
-  signals.assistantResume.useOn((detail) =>
-    setHistoryId((detail as { sessionId: string }).sessionId),
-  );
-  const history = data.assistantSessions.find(
-    (s) => s.id === historyId && s.projectId !== globalProject?.id,
-  );
-  const assistant =
-    history ??
-    data.assistantSessions
-      .filter((s) => s.projectId === globalProject?.id && !s.archived && !s.kind)
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+  const current = currentToday(data.assistantSessions, globalProject?.id);
+  const history = data.assistantSessions.find((s) => s.id === historyId && s.id !== current?.id);
+  const assistant = history ?? current;
   useUiRequest(assistant?.projectId, assistant?.id, setPrompt);
   const assistantId = assistant?.id || "";
   const assistantProject = history
@@ -560,9 +441,9 @@ export function TodayWorkspace({
       : activeBots
           .filter((b) => b.name.toLowerCase().startsWith(mention.toLowerCase()))
           .slice(0, 6);
-  useAutoGrow(input, queueEdit.value ?? prompt);
   useAppToolEvents(assistant, true, open, pinMedia);
   const runError = useRunError(assistantId);
+  useFailureToast(`today-${useId()}`, error || runError.reason, "오늘 작업을 마치지 못했어요.");
   const submission = useSubmittedDraft(`today:${historyId || "all"}`, data.assistantSessions);
   const conversation =
     !!assistant?.messages.length || !!submission.pending.length || !!submission.failedItems.length;
@@ -596,7 +477,7 @@ export function TodayWorkspace({
       if (assistant) setQuote(assistant.id, null);
       setPrompt("");
       attachment.clear();
-      clearDraft("t2e.today.draft");
+      clearDraft(draftKey);
     }
     return await attempt(
       async () => {
@@ -730,25 +611,6 @@ export function TodayWorkspace({
     });
   };
   const summary = useBriefing();
-  const renderBriefing = (close?: () => void) => (
-    <TodayBriefing
-      summary={summary}
-      close={close}
-      onOpen={(...args) => {
-        if (!close) return launch(...args);
-        close();
-        openProject(...args);
-      }}
-      onAgents={() => {
-        close?.();
-        open("agents");
-      }}
-      onRoutines={() => {
-        close?.();
-        signals.navigate.send("routines");
-      }}
-    />
-  );
   const shouldShowStatus =
     assistant && shouldShowTodayStatus(assistant) && !submission.isPreviousFailure(assistant);
   const transcriptMeta = shouldShowStatus ? (
@@ -761,40 +623,14 @@ export function TodayWorkspace({
       </output>
     </div>
   ) : undefined;
-  useEffect(() => () => flushDraft("t2e.today.draft"), []);
-  function renderComposerAction() {
-    const hasRequest = !!prompt.trim() || attachment.files.length > 0;
-    const isInputBusy = voiceActive || busy || attachment.loading;
-    if (active && hasRequest) return <FollowupControls disabled={isInputBusy} />;
-    if (active)
-      return (
-        <Button
-          type="button"
-          aria-label="작업 중단"
-          onClick={() =>
-            assistant &&
-            void call("stop_work", { sessionId: assistant.id }).catch((e) =>
-              setError(errorMessage(e, "오늘 작업을 마치지 못했어요.")),
-            )
-          }
-        >
-          <Square size={16} />
-        </Button>
-      );
-    const canSubmit = hasRequest && !isInputBusy && !route.pending && !route.error;
-    return (
-      <Button type="submit" disabled={!canSubmit} aria-label="요청 보내기">
-        <ArrowUp size={18} />
-      </Button>
-    );
-  }
+  useEffect(() => () => flushDraft(draftKey), [draftKey]);
   return (
     <FollowupComposerContext.Provider value={queueEdit.context}>
       <section className={`today-workspace ${conversation ? "is-conversation" : ""}`}>
         <div className="today-scroll" ref={scroll} onScroll={follow.onScroll}>
           <div className="today-content">
             {!conversation && <TodayWelcome {...summary} />}
-            {data.error && <p role="alert">{data.error}</p>}
+            <ErrorLine>{data.error}</ErrorLine>
             <StorageNotice
               onCleanup={(request) => {
                 setPrompt((draft) => {
@@ -827,15 +663,42 @@ export function TodayWorkspace({
                 );
               })()}
               {assistant && (
-                <VirtualMessages
-                  key={assistant.id}
-                  session={assistant}
-                  projectId={assistant.projectId}
-                  name="티이"
-                  scrollRef={scroll}
-                  beforeReply={transcriptMeta}
-                  notices={notices}
-                />
+                <DecisionRenderer
+                  value={(a, sessionId) => (
+                    <ApprovalCard
+                      key={a.id}
+                      approval={a}
+                      onAnswer={async (allow, answers) => {
+                        await attempt(
+                          () =>
+                            answerWithRefresh(
+                              () =>
+                                call("answer_work", {
+                                  sessionId,
+                                  approvalId: a.id,
+                                  allow,
+                                  answers,
+                                }),
+                              () => workspaceStore.refresh(),
+                            ),
+                          (e) => {
+                            setError(errorMessage(e, "오늘 작업을 마치지 못했어요."));
+                          },
+                        );
+                      }}
+                    />
+                  )}
+                >
+                  <VirtualMessages
+                    key={assistant.id}
+                    session={assistant}
+                    projectId={assistant.projectId}
+                    name="티이"
+                    scrollRef={scroll}
+                    beforeReply={transcriptMeta}
+                    notices={notices}
+                  />
+                </DecisionRenderer>
               )}
               {!assistant && <NoticeGroups notices={notices} />}
               <SubmittedMessage
@@ -855,194 +718,112 @@ export function TodayWorkspace({
                 </Button>
               )}
               {hasDeploymentActivity(assistant) && <DeploymentChatCard session={assistant} />}
-              {assistant?.approvals.map((a) => (
-                <ApprovalCard
-                  key={a.id}
-                  approval={a}
-                  onAnswer={async (allow, answers) => {
-                    await attempt(
-                      () =>
-                        answerWithRefresh(
-                          () =>
-                            call("answer_work", {
-                              sessionId: assistant.id,
-                              approvalId: a.id,
-                              allow,
-                              answers,
-                            }),
-                          () => workspaceStore.refresh(),
-                        ),
-                      (e) => {
-                        setError(errorMessage(e, "오늘 작업을 마치지 못했어요."));
-                      },
-                    );
-                  }}
-                />
-              ))}
               {assistant?.error && !submission.isPreviousFailure(assistant) && (
-                <p role="alert">{errorMessage(assistant.error, "오늘 작업을 마치지 못했어요.")}</p>
+                <ErrorLine>
+                  {errorMessage(assistant.error, "오늘 작업을 마치지 못했어요.")}
+                </ErrorLine>
               )}
             </div>
-            {!conversation && renderBriefing()}
+            {!conversation && (
+              <TodayBriefing summary={summary} onOpen={launch} onAgents={() => open("agents")} />
+            )}
           </div>
         </div>
         <div className="today-composer-dock">
           {conversation && follow.away && (
             <LatestMessageButton className="transcript-latest" onClick={follow.latest} />
           )}
-          {conversation && (
-            <TodayBriefingPopover
-              waiting={summary.waiting}
-              running={summary.running}
-              openCount={summary.openThreads.length}
-            >
-              {renderBriefing}
-            </TodayBriefingPopover>
-          )}
-          <form
-            ref={editForm}
-            className={`today-composer ${inputGroup} ${attachment.dragging ? "attachment-dragging" : ""}`}
-            {...(queueEdit.editing ? {} : attachment.events)}
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (voiceActive) return;
-              if (queueEdit.editing) {
-                void queueEdit.save();
-                return;
-              }
-              if ((prompt.trim() || attachment.files.length) && !attachment.loading) launch(prompt);
-            }}
-          >
-            <CompactionNotice session={assistant} />
-            {route.error && <p role="alert">{route.error}</p>}
-            {(error || runError.reason) && (
-              <p className="attachment-error" role="alert">
-                {error || runError.reason}
-              </p>
-            )}
-            {quote && assistant && !queueEdit.editing && (
-              <ReplyChip sessionId={assistant.id} quote={quote} />
-            )}
-            {queueEdit.editing ? (
-              queueEdit.header
-            ) : (
+          <TodayBriefingPopover {...summary} />
+          <ChatComposer
+            formRef={editForm}
+            inputRef={input}
+            editor={queueEdit}
+            attachment={attachment}
+            className={`today-composer ${inputGroup}`}
+            toolbarClass="today-composebar"
+            label="T2E에게 요청"
+            placeholder="T2E에게 할 일을 알려주세요"
+            value={prompt}
+            onChange={setPrompt}
+            voiceActive={voiceActive}
+            onSend={() => launch(prompt)}
+            deferSend={route.pending ? route.submitWhenReady : undefined}
+            slash={slash}
+            header={
               <>
-                {attachment.picker}
-                {attachment.preview}
-                {slash.menu}
-                {!!mentionMatches.length && (
-                  <div className="slash-menu mention-menu" aria-label="봇 부르기">
-                    {mentionMatches.map((b) => (
-                      <Item
-                        size="sm"
-                        type="button"
-                        key={b.id}
-                        onClick={() => {
-                          setPrompt((p) => p.replace(/@[^\s@{}]*$/, `${mentionOf(b.name)} `));
-                          input.current?.focus();
-                        }}
-                      >
-                        <span>
-                          <strong>{mentionOf(b.name)}</strong>
-                          <small>{(b.responsibility.split("\n")[0] ?? "").slice(0, 60)}</small>
-                        </span>
-                      </Item>
-                    ))}
-                  </div>
-                )}
+                <CompactionNotice session={assistant} />
+                <ErrorLine>{route.error}</ErrorLine>
               </>
-            )}
-            <Textarea
-              bare
-              ref={input}
-              {...slash.inputProps}
-              aria-label="T2E에게 요청"
-              placeholder="T2E에게 할 일을 알려주세요"
-              value={queueEdit.value ?? prompt}
-              disabled={queueEdit.busy || voiceActive}
-              maxLength={queueEdit.editing ? 50000 : undefined}
-              onChange={(e) =>
-                queueEdit.editing ? queueEdit.change(e.target.value) : setPrompt(e.target.value)
-              }
-              onKeyDown={(e) => {
-                if (queueEdit.editing) {
-                  if (e.key === "Escape") {
-                    e.preventDefault();
-                    queueEdit.cancel();
-                  } else if (
-                    e.key === "Enter" &&
-                    !e.shiftKey &&
-                    !e.nativeEvent.isComposing &&
-                    e.keyCode !== 229
-                  ) {
-                    e.preventDefault();
-                    void queueEdit.save();
-                  }
-                  return;
-                }
-                if (slash.onKeyDown(e)) return;
-                if (
-                  e.key === "Enter" &&
-                  !e.shiftKey &&
-                  !e.nativeEvent.isComposing &&
-                  e.keyCode !== 229
-                ) {
-                  e.preventDefault();
-                  e.currentTarget.form?.requestSubmit();
-                }
-              }}
-            />
-            {queueEdit.editing ? (
-              queueEdit.actions
-            ) : (
-              <div className="today-composebar compact-composebar">
-                <ComposerTools onAttach={attachment.pick} />
-                <PermissionControl value={permission} onChange={setPermission} disabled={active} />
-                <ProviderProfileSelect
-                  onChooseRunner={() => {
-                    chosenRunnerThread.current = assistantId || null;
-                  }}
-                  provider={engine}
-                  disabled={active || busy || !!assistant?.followUps?.length}
-                  onChangeProvider={setProvider}
-                />
-                <fieldset
-                  data-block="div"
-                  className="composer-model-group"
-                  aria-label="컨텍스트와 모델"
-                >
-                  <ContextIndicator
-                    session={assistant?.provider === engine ? assistant : undefined}
-                  />
-                  <ModelSettings
-                    compact
-                    openRequest={modelRequest}
-                    provider={engine}
-                    {...selection}
-                    orgId={chatOrg === "all" ? null : chatOrg}
-                    disabled={active || busy || route.pending || !!assistant?.followUps?.length}
-                    newChat={!assistant}
-                    onChange={(next) => {
-                      route.choose(next);
-                      if (!next.customProviderId)
-                        setSettings((old) => ({
-                          ...old,
-                          [engine]: { model: next.model, effort: next.effort },
-                        }));
-                    }}
-                  />
-                </fieldset>
-                <VoiceInput
-                  scope={`today:${assistantId}`}
-                  value={prompt}
-                  onChange={setPrompt}
-                  onActiveChange={setVoiceActive}
-                  disabled={busy}
-                />
-                {renderComposerAction()}
-              </div>
-            )}
-          </form>
+            }
+            beforeFiles={quote && assistant && <ReplyChip sessionId={assistant.id} quote={quote} />}
+            afterFiles={
+              !!mentionMatches.length && (
+                <div className="slash-menu mention-menu" aria-label="봇 부르기">
+                  {mentionMatches.map((b) => (
+                    <Item
+                      size="sm"
+                      type="button"
+                      key={b.id}
+                      onClick={() => {
+                        setPrompt((p) => p.replace(/@[^\s@{}]*$/, `${mentionOf(b.name)} `));
+                        input.current?.focus();
+                      }}
+                    >
+                      <span>
+                        <strong>{mentionOf(b.name)}</strong>
+                        <small>{(b.responsibility.split("\n")[0] ?? "").slice(0, 60)}</small>
+                      </span>
+                    </Item>
+                  ))}
+                </div>
+              )
+            }
+            tools={{
+              permission: { value: permission, onChange: setPermission, disabled: active },
+              runner: {
+                onChooseRunner: () => {
+                  chosenRunnerThread.current = assistantId || null;
+                },
+                provider: engine,
+                disabled: active || busy || !!assistant?.followUps?.length,
+                onChangeProvider: setProvider,
+              },
+              context: assistant?.provider === engine ? assistant : undefined,
+              model: {
+                openRequest: modelRequest,
+                provider: engine,
+                ...selection,
+                orgId: chatOrg === "all" ? null : chatOrg,
+                disabled: active || busy || route.pending || !!assistant?.followUps?.length,
+                newChat: !assistant,
+                onChange: (next) => {
+                  route.choose(next);
+                  if (!next.customProviderId)
+                    setSettings((old) => ({
+                      ...old,
+                      [engine]: { model: next.model, effort: next.effort },
+                    }));
+                },
+              },
+              voice: {
+                scope: `today:${assistantId}`,
+                onActiveChange: setVoiceActive,
+                disabled: busy,
+              },
+            }}
+            actions={{
+              running: active,
+              busy,
+              sendDisabled: route.pending || !!route.error,
+              sendLabel: "요청 보내기",
+              onStop: () => {
+                if (assistant)
+                  void call("stop_work", { sessionId: assistant.id }).catch((e) =>
+                    setError(errorMessage(e, "오늘 작업을 마치지 못했어요.")),
+                  );
+              },
+            }}
+          />
         </div>
       </section>
     </FollowupComposerContext.Provider>
@@ -1059,7 +840,7 @@ export function AgentActivity({
     <div className="tool-pane">
       <h2>실행 현황</h2>
       <p>이 앱에서 실행한 작업과 도구 호출입니다.</p>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       {message && <output>{message}</output>}
       {!ids.length && <p>아직 실행한 작업이 없어요.</p>}
       {ids.map((id) => (

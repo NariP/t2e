@@ -1,0 +1,199 @@
+import {
+  type BotLesson,
+  type BotMemoryDraft,
+  type BotMemoryTab,
+  type BotMemoryTextSlot,
+  type BotMemoryView,
+  type BotOpenThread,
+  MEMORY_TABS,
+  draftFromView,
+  lessonSourceLabel,
+  lineChars,
+  openThreadLabel,
+  sectionsInput,
+} from "@/lib/bot-memory";
+import { formatDate, formatNumber } from "@/lib/format";
+import { call } from "@/lib/workspace";
+import { X } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
+import { BotWorkLog } from "./bot-work-log";
+import { Button } from "./ui/button";
+import { ErrorLine } from "./ui/error-line";
+import { Textarea } from "./ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
+
+export function useBotMemory(botId: string, revision: number) {
+  const [view, setView] = useState<BotMemoryView | null>(null);
+  const [draft, setDraft] = useState<BotMemoryDraft | null>(null);
+  const [failure, setFailure] = useState<unknown>(null);
+  useEffect(() => {
+    let live = true;
+    void call<BotMemoryView>("bot_control", {
+      projectId: "",
+      operation: "memory",
+      input: { id: botId, revision },
+    })
+      .then((next) => {
+        if (!live) return;
+        setView(next);
+        setDraft(draftFromView(next));
+      })
+      .catch((reason: unknown) => {
+        if (live) setFailure(reason);
+      });
+    return () => {
+      live = false;
+    };
+  }, [botId, revision]);
+  const overLimit = !!draft && lineChars(draft) > (view?.limits.lineChars ?? 8000);
+  const patch = draft ? { memorySections: sectionsInput(draft) } : {};
+  return { botId, view, draft, setDraft, failure, overLimit, patch };
+}
+
+function LessonList({
+  lessons,
+  disabled,
+  onRemove,
+}: {
+  lessons: BotLesson[];
+  disabled: boolean;
+  onRemove: (key: string) => void;
+}) {
+  if (!lessons.length)
+    return <p className="text-sm text-muted-foreground">아직 배운 점이 없어요.</p>;
+  return (
+    <ul className="flex flex-col gap-1.5 text-sm">
+      {lessons.map((lesson) => (
+        <li key={lesson.key} className="flex items-start gap-2">
+          <span className="flex-1">{lesson.text}</span>
+          <small className="shrink-0 text-muted-foreground">
+            {lessonSourceLabel(lesson.source)} · {formatDate(lesson.updatedAt * 1000)}
+          </small>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label={`배운 점 지우기: ${lesson.text}`}
+            disabled={disabled}
+            onClick={() => onRemove(lesson.key)}
+          >
+            <X />
+          </Button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function OpenThreadList({ items }: { items: BotOpenThread[] }) {
+  if (!items.length) return <p className="text-sm text-muted-foreground">남은 일이 없어요.</p>;
+  return (
+    <ul className="flex flex-col gap-1.5 text-sm" aria-label="남아 있는 일">
+      {items.map((item) => (
+        <li key={`${item.kind}-${item.id}`} className="flex flex-col">
+          <span>{item.title}</span>
+          <small className="text-muted-foreground">
+            {openThreadLabel(item.kind)}
+            {item.detail ? ` · ${item.detail}` : ""}
+          </small>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+type PanelProps = {
+  botId: string;
+  tab: BotMemoryTab;
+  label: string;
+  view: BotMemoryView;
+  draft: BotMemoryDraft;
+  disabled: boolean;
+  onDraft: (next: BotMemoryDraft) => void;
+};
+
+function MemoryPanel({ botId, tab, label, view, draft, disabled, onDraft }: PanelProps) {
+  if (tab === "openThreads") return <OpenThreadList items={view.openThreads} />;
+  if (tab === "workLog") return <BotWorkLog botId={botId} />;
+  if (tab === "lessons") {
+    const kept = view.sections.lessons.filter((lesson) => draft.lessonKeys.includes(lesson.key));
+    return (
+      <LessonList
+        lessons={kept}
+        disabled={disabled}
+        onRemove={(key) =>
+          onDraft({ ...draft, lessonKeys: draft.lessonKeys.filter((k) => k !== key) })
+        }
+      />
+    );
+  }
+  const slot: BotMemoryTextSlot = tab;
+  return (
+    <Textarea
+      aria-label={`${label} 기억`}
+      maxLength={view.limits.lineChars}
+      value={draft[slot]}
+      disabled={disabled}
+      onChange={(e) => onDraft({ ...draft, [slot]: e.target.value })}
+    />
+  );
+}
+
+type BodyProps = {
+  botId: string;
+  failure?: unknown;
+  view: BotMemoryView | null;
+  draft: BotMemoryDraft | null;
+  tab: BotMemoryTab;
+  disabled: boolean;
+  onTab: (tab: BotMemoryTab) => void;
+  onDraft: (next: BotMemoryDraft) => void;
+};
+
+function MemoryTabs({ botId, failure, view, draft, tab, disabled, onTab, onDraft }: BodyProps) {
+  if (failure) return <ErrorLine error={failure} failed="기억을 불러오지 못했어요." />;
+  if (!view || !draft)
+    return <p className="text-sm text-muted-foreground">기억을 불러오는 중이에요.</p>;
+  return (
+    <Tabs value={tab} onValueChange={(value) => onTab(value as BotMemoryTab)}>
+      <TabsList aria-label="봇 기억 칸">
+        {MEMORY_TABS.map((section) => (
+          <TabsTrigger key={section.key} value={section.key}>
+            {section.label}
+          </TabsTrigger>
+        ))}
+      </TabsList>
+      {MEMORY_TABS.map((section) => (
+        <TabsContent key={section.key} value={section.key} className="bot-memory-panel">
+          <small className="bot-memory-hint">{section.hint}</small>
+          <MemoryPanel
+            botId={botId}
+            tab={section.key}
+            label={section.label}
+            view={view}
+            draft={draft}
+            disabled={disabled}
+            onDraft={onDraft}
+          />
+        </TabsContent>
+      ))}
+    </Tabs>
+  );
+}
+
+export function BotMemoryFields(props: BodyProps & { children?: ReactNode }) {
+  const used = props.draft ? lineChars(props.draft) : 0;
+  const limit = props.view?.limits.lineChars ?? 8000;
+  return (
+    <fieldset className="bot-memory-fieldset">
+      <legend>
+        기억
+        <small className={used > limit ? "is-over" : ""}>
+          {formatNumber(used)} / {formatNumber(limit)}자
+        </small>
+      </legend>
+      {props.children}
+      <MemoryTabs {...props} />
+    </fieldset>
+  );
+}

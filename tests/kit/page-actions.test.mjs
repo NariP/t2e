@@ -292,3 +292,41 @@ test("popup saves a reviewable recipe and one redacted receipt after a deliberat
   assert.ok(!button("저장한 절차 보기"));
   win.close();
 });
+
+test("embedded login inspection identifies the challenge, never the code or a reflected heading", async () => {
+  const source = async (path) => (await readFile(path, "utf8")).trim().replace(/^export /, "");
+  const page = await source("integrations/chrome-extension/page-actions.mjs");
+  const fill = await source("integrations/browser-engine/src/login-code.mjs");
+  const url = "https://fixture.test/sign-in";
+  const dom = new JSDOM('<h1>Login</h1><input autocomplete="one-time-code">', {
+    url,
+    runScripts: "outside-only",
+  });
+  try {
+    const w = dom.window;
+    w.HTMLElement.prototype.getClientRects = () => [{ width: 100, height: 25 }];
+    const run = (fn, request) => w.eval(`(${fn})(${JSON.stringify(request)})`);
+    const inspect = () => run(page, { kind: "inspect", url });
+    assert.equal(inspect().loginCode, true);
+    const ticket = "single";
+    const target = run(fill, { action: "code_prepare", ticket });
+    assert.equal(target.address, "https://fixture.test");
+    const response = run(fill, { action: "code_fill", ticket, code: "7Q4X19" });
+    assert.equal(response.status, "filled");
+    const input = w.document.querySelector("input");
+    assert.equal(input.value, "7Q4X19");
+    w.document.querySelector("h1").textContent = input.value;
+    assert.doesNotMatch(JSON.stringify([response, inspect()]), /7Q4X19/);
+    assert.equal(inspect().heading, "[REDACTED]");
+    const heading = w.document.querySelector("h1");
+    heading.textContent = `Retry ${input.value} please`;
+    run(fill, { action: "code_screen" });
+    assert.equal(heading.textContent, "Retry •••••• please");
+    run(fill, { action: "code_restore" });
+    assert.equal(heading.textContent, `Retry ${input.value} please`);
+    assert.equal(inspect().heading, "Retry [REDACTED] please");
+    assert.equal(run(fill, { action: "code_fill", ticket, code: "7Q4X19" }).status, "changed");
+  } finally {
+    dom.window.close();
+  }
+});

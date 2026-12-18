@@ -2,47 +2,86 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
-import { build } from "esbuild";
+import { chromium } from "playwright-core";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
+import { buildUi as build } from "../../tests/support/ui.mjs";
+import { withQuote } from "../src/lib/reply-quote.ts";
+import { taskRows } from "../src/lib/task-list.ts";
+import { activityText, failureReason, progressLine } from "../src/lib/task-now.ts";
+import type { Session } from "../src/lib/workspace.ts";
 
 const src = resolve(import.meta.dirname, "../src");
 const component = (file: string) => readFileSync(resolve(src, "components", file), "utf8");
 
-test("bot chat keeps approvals in the timeline and mounts the task button just before the composer", () => {
+test("bot chat keeps task approvals in the timeline and mounts the task button just before the composer", () => {
   const timeline = component("virtual-messages.tsx");
-  assert.doesNotMatch(timeline, /BotFlowsLive/u);
-  assert.match(
-    timeline,
-    /session.kind === "bot-chat" && \(\s*<BotTaskApprovals sessionId=\{session.id\} canExecute=\{canExecute\}/u,
-  );
+  assert.doesNotMatch(timeline, /BotFlowsLive|BotTaskApprovals/u);
+  assert.match(timeline, /<DecisionSlot\s+entry=\{row\.decision\}/u);
+  assert.match(component("inline-decisions.tsx"), /taskSessions\(bot, data\.sessions\)/u);
   assert.match(
     component("project-workspace.tsx"),
-    /session\?\.kind === "bot-chat" && \(?\s*<BotTasksPopover sessionId=\{session.id\} \/>\s*\)?\}\s*<form\s+[^>]*work-compose/u,
+    /<ConversationStrip\s+[^>]+\/>\s*\)\}\s*<ChatComposer\s+[\s\S]*?work-compose/u,
   );
 });
 
-test("the floating task board uses the popover surface and bounded scrolling", () => {
-  const css = component("bot-tasks-popover.css");
-  const panel = css.match(/\.bot-tasks-popover\s*\{([^}]*)\}/u)?.[1];
-  assert.ok(panel);
-  assert.match(css, /\.bot-tasks-bar \+ \.work-compose\s*\{[^}]*margin-top:\s*0;/u);
-  assert.match(css, /\.bot-tasks-bar \+ \.work-compose::before\s*\{[^}]*content:\s*none;/u);
-  assert.match(panel, /background:\s*var\(--popover\);/u);
-  assert.match(panel, /max-height:\s*min\(60vh, 520px\);/u);
-  assert.match(panel, /overflow-y:\s*auto;/u);
-  assert.match(css, /\.bot-tasks-bar\s*\{[^}]*max-width:\s*780px;/u);
+test("the floating task board uses the popover surface and bounded scrolling", async (t) => {
+  const browser = await chromium.launch({
+    args: [
+      "--disable-background-networking",
+      "--disable-component-update",
+      "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+    ],
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1000, height: 1000 } });
+  await page.setContent(`<div class="bot-tasks-bar"></div><form class="work-compose"></form>
+    <div class="composer-drawer" style="--popover: #123456">
+      <div style="height: 800px">Task</div>
+    </div>`);
+  await page.addStyleTag({ content: ":root { --chat-width: 780px; }" });
+  for (const name of ["composer-strip.css", "chat-composer.css"]) {
+    await page.addStyleTag({ content: component(name) });
+  }
+  const drawer = page.locator(".composer-drawer");
+  const body = await drawer.evaluate((node) => ({
+    height: getComputedStyle(node).maxHeight,
+    background: getComputedStyle(node).backgroundColor,
+    scrolling: getComputedStyle(node).overflowY,
+    overflowing: node.scrollHeight > node.clientHeight,
+  }));
+  assert.deepEqual(body, {
+    height: "520px",
+    background: "rgb(18, 52, 86)",
+    scrolling: "auto",
+    overflowing: true,
+  });
+  await page.setViewportSize({ width: 1000, height: 600 });
+  assert.equal(await drawer.evaluate((node) => getComputedStyle(node).maxHeight), "360px");
+  assert.equal(
+    await page.locator(".bot-tasks-bar").evaluate((node) => getComputedStyle(node).maxWidth),
+    "780px",
+  );
+  assert.deepEqual(
+    await page
+      .locator(".work-compose")
+      .evaluate((node) => [
+        getComputedStyle(node).marginTop,
+        getComputedStyle(node, "::before").content,
+      ]),
+    ["0px", "none"],
+  );
 });
 
 const mocks: Record<string, string> = {
   "@/lib/bots": `
     export const useBotView = () => window.fixture;
-    export const useBotViewOfChat = useBotView;
+    export const useBotViewOfChat = id => id === "chat" ? window.fixture : { sessions: [] };
     export const sessionIndex = rows => new Map(rows.map(row => [row.id, row]));
     export const refreshBots = () => window.refreshed = true;
     export const duration = () => "";
   `,
   "@/lib/workspace": `
-    export const nativeWorkspace = true;
+    export const nativeWorkspace = true, remoteWorkspace = false;
     export const call = async (name, args) => window.answer = { name, ...args };
   `,
   "@/lib/capture-records": "export const openCaptureSource = () => {};",
@@ -121,8 +160,7 @@ function mount(t: TestContext, code: string) {
 
 async function taskButton(t: TestContext) {
   popover ??= bundle(`
-    import {BotTasksPopover, botTasksTriggerLabel} from "./components/bot-tasks-popover";
-    window.label = botTasksTriggerLabel;
+    import {BotTasksPopover} from "./components/bot-tasks-popover";
     window.render = () => root.render(<BotTasksPopover sessionId="chat" />);
   `);
   return mount(t, await popover);
@@ -131,28 +169,21 @@ async function taskButton(t: TestContext) {
 async function taskMessage(t: TestContext) {
   message ??= bundle(`
     import { ChatBotTasks } from "./components/chat-blocks/bot-tasks";
-    window.render = () => root.render(<ChatBotTasks id="bot" />);
+    window.render = () => root.render(<ChatBotTasks id="bot" sessionId={window.chat ?? "today"} />);
   `);
   return mount(t, await message);
 }
 
-test("task labels prioritize open states, then today's completions, then history", async (t) => {
-  const { w } = await taskButton(t);
-  const counts = { warn: 0, running: 0, waiting: 0, done: 0, today: 0 };
-  assert.equal(w.label(counts), "task · 열린 task 없음");
-  assert.equal(w.label({ ...counts, done: 7 }), "task · 완료 7");
-  assert.equal(w.label({ ...counts, done: 7, today: 2 }), "task · 오늘 완료 2");
-  assert.equal(w.label({ ...counts, running: 1 }), "task · 진행 중 1");
-  assert.equal(
-    w.label({ warn: 3, running: 1, waiting: 2, done: 7, today: 2 }),
-    "task · 확인 필요 3 · 진행 중 1 · 대기 2",
-  );
-});
-
 test("the button opens the live board despite the stored hide setting and closes on full view", async (t) => {
   const view = await taskButton(t);
   view.render([{ status: "running" }, { status: "queued" }]);
-  const trigger = await view.button("task · 진행 중 1 · 대기 1");
+  const trigger = await view.find(
+    () => view.doc.querySelector('button[aria-label="task, 진행 1, 대기 1"]'),
+    "task counts",
+  );
+  assert.equal(trigger.title, "task, 진행 1, 대기 1");
+  assert.equal(trigger.querySelector(".count-badge").textContent, "2");
+  assert.ok(trigger.closest(".composer-strip"));
   assert.ok(!view.doc.querySelector(".task-line"));
   trigger.click();
   const board = await view.find(() => view.doc.querySelector(".bot-tasks-popover"), "live board");
@@ -164,15 +195,19 @@ test("the button opens the live board despite the stored hide setting and closes
   assert.equal(view.w.target, "bot");
 });
 
-test("empty and historical boards remain accessible without open tasks", async (t) => {
+test("history alone keeps the task button without a badge and large open counts are capped", async (t) => {
   const view = await taskButton(t);
-  view.render([]);
-  await view.click("task · 열린 task 없음");
-  await view.button("크게 보기");
-  assert.match(view.doc.querySelector(".bot-tasks-popover").textContent, /열린 task가 없어요\./u);
+  view.render(Array.from({ length: 101 }, () => ({ status: "queued" })));
+  await view.find(
+    () => view.doc.querySelector(".count-badge")?.textContent === "99+",
+    "large count",
+  );
   view.render([{ status: "completed" }]);
-  await view.click("완료 1");
-  await view.find(() => view.doc.querySelector(".task-line"), "completed task");
+  const quiet = await view.find(
+    () => view.doc.querySelector('button[aria-label="task, 진행 중인 task 없음"]'),
+    "quiet task button",
+  );
+  assert.ok(!quiet.querySelector(".count-badge"));
 });
 
 test("a task message shows one summary, no task rows, and opens the full board", async (t) => {
@@ -215,6 +250,19 @@ test("task messages keep only pending approvals, including those beyond the old 
   assert.equal(view.w.answer.allow, false);
 });
 
+test("a task message in the bot's own chat leaves approvals to the timeline", async (t) => {
+  const view = await taskMessage(t);
+  const rows = [{ status: "waiting", approvals: [{ id: "pending", title: "확인 요청" }] }];
+  view.w.chat = "chat";
+  view.render(rows);
+  await view.button("크게 보기");
+  assert.match(view.doc.body.textContent, /확인 필요.*1/u);
+  assert.equal(view.doc.querySelectorAll(".approval-card").length, 0);
+  view.w.chat = "today";
+  view.render(rows);
+  await view.find(() => view.doc.querySelector(".approval-card"), "approval outside the bot chat");
+});
+
 test("embedded task rows ignore the saved collapse preference", async (t) => {
   const view = mount(
     t,
@@ -227,4 +275,71 @@ test("embedded task rows ignore the saved collapse preference", async (t) => {
   await view.button("크게 보기");
   assert.equal(view.doc.querySelectorAll(".task-line").length, 1);
   assert.doesNotMatch(view.doc.body.textContent, /펼치기|접기/u);
+});
+
+test("a failed task waits for a decision until it is put away", () => {
+  const session = (id: string, status: string, archived = false) =>
+    ({
+      id,
+      projectId: "p",
+      title: id,
+      status,
+      archived,
+      updatedAt: "2026-01-01T00:00:00Z",
+    }) as Session;
+  const sessions = [
+    session("broken", "failed"),
+    session("put away", "failed", true),
+    session("finished", "completed"),
+  ];
+  const info = { createdAt: "2025-01-01T00:00:00Z" };
+  const rows = taskRows(
+    {
+      sessionIds: sessions.map((s) => s.id),
+      taskInfo: Object.fromEntries(sessions.map((s) => [s.id, info])),
+    },
+    sessions,
+  );
+  assert.deepEqual(
+    rows.failed.map((row) => row.id),
+    ["broken"],
+  );
+  assert.deepEqual(rows.done.map((row) => row.id).sort(), ["finished", "put away"]);
+});
+
+test("a running task says what it is doing in words, not as a raw command", () => {
+  const shown: [string, string, string][] = [
+    ["/bin/zsh -lc 'ffmpeg -i a.mp4 b.mp4'", "실행 중", "영상·이미지 처리"],
+    ['/bin/zsh -lc "rg -n scene src"', "", "파일 살펴보기"],
+    ["Read", '{"file_path":"/work/docs/PLAN.md"}', "파일 읽기 · PLAN.md"],
+    ["run_command", '{"command":"pnpm test"}', "테스트 실행"],
+    ["파일 변경", "[]", "파일 변경"],
+  ];
+  for (const [text, detail, expected] of shown) assert.equal(activityText(text, detail), expected);
+  const progress = { text: "Read", detail: "{}", steps: 3 };
+  assert.equal(progressLine(progress), "파일 읽기");
+  assert.equal(
+    progressLine({ ...progress, said: "이제 **컷**을 맞춥니다.\n" }),
+    "이제 컷을 맞춥니다.",
+  );
+});
+
+test("a failure reason is one plain line", () => {
+  assert.equal(failureReason("Runner returned an empty reply."), "답이 비어 있었어요.");
+  assert.equal(failureReason("database is locked"), "저장이 잠시 막혀 멈췄어요.");
+  assert.equal(failureReason("권한이 없어 **멈췄어요**.\n자세한 기록"), "권한이 없어 멈췄어요.");
+  assert.equal(failureReason(""), "실패했어요.");
+});
+
+test("replying to a failed task tells the bot which task is meant", () => {
+  const quote = {
+    messageId: "t1",
+    author: "실패한 작업",
+    text: "원고 — 답이 비었어요.",
+    task: "t1",
+  };
+  assert.equal(
+    withQuote("다시 해줘", quote),
+    "> 실패한 작업 (sessionId: t1):\n> 원고 — 답이 비었어요.\n\n다시 해줘",
+  );
 });

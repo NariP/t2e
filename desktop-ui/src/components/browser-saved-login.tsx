@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { call } from "@/lib/workspace";
@@ -102,11 +103,7 @@ export function BrowserSavedLogin({
               로그인 정보를 입력했어요. 사이트에서 로그인과 추가 인증을 완료해 주세요.
             </output>
           )}
-          {error && (
-            <p role="alert" className="browser-autofill-error">
-              {error}
-            </p>
-          )}
+          <ErrorLine>{error}</ErrorLine>
           <div className="browser-session-actions">
             <Button variant="outline" disabled={busy} onClick={onClose}>
               {done ? "사이트 확인" : "닫기"}

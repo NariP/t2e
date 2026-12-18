@@ -139,8 +139,7 @@ pub(super) fn read(path: &Path) -> Result<Log> {
         let key = if let Some(id) = id {
             format!("id:{id}")
         } else {
-            use sha2::{Digest, Sha256};
-            let digest = format!("{:x}", Sha256::digest(line.trim_end().as_bytes()));
+            let digest = crate::sha256_hex(line.trim_end().as_bytes());
             let n = seen.entry(digest.clone()).or_insert(0);
             *n += 1;
             format!("sha:{digest}:{n}")

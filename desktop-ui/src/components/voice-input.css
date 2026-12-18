@@ -1,7 +1,7 @@
 .voice-input {
   position: relative;
   display: inline-flex;
-  flex: 0 0 32px;
+  flex: 0 0 var(--icon-cell);
   align-items: center;
   min-width: 0;
 }
@@ -17,9 +17,6 @@
   min-width: 0;
 }
 .voice-input .voice-input-round {
-  width: 44px;
-  height: 44px;
-  min-width: 44px;
   border-radius: 50%;
   padding: 0;
 }
@@ -93,9 +90,6 @@
   overflow-wrap: anywhere;
   font-size: 13px;
   line-height: 1.6;
-}
-.voice-input-preview[role="alert"] {
-  color: var(--status-error);
 }
 form:has(.voice-input[data-active="true"]) {
   border: 1px solid var(--border);

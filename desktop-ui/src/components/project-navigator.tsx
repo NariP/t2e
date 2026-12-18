@@ -1,4 +1,6 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
+import { groupByOrg } from "@/lib/bot-org";
 import {
   perWorkspace,
   sameList,
@@ -8,22 +10,22 @@ import {
   useWorkspaceSelect,
 } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
-import { type OrganizationTag, PERSONAL, visibleIn } from "@/lib/orgs";
+import { type OrganizationTag, PERSONAL, useOrganizations, visibleIn } from "@/lib/orgs";
 import { projectGroups } from "@/lib/project-navigation";
 import { useWorkspaceError } from "@/lib/use-workspace";
 import { type Project, call, nativeWorkspace } from "@/lib/workspace";
 import { workspaceLoaded, workspaceStore } from "@/lib/workspace-store";
-import { Folder, FolderPlus, Plus, Search, Unplug } from "lucide-react";
+import { FolderPlus, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { pickFolder } from "../features/workspace/api";
 import { OrganizationTagSelect } from "./organization-tag-select";
+import { ProjectNavItem } from "./project-nav-item";
 import { type NavRow, NavSessionRow } from "./project-nav-row";
 import type { WorkSeed } from "./project-workspace";
 import { SideNavigator } from "./side-navigator";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
-import { MenuButton } from "./ui/rows";
 let keptRows = new Map<string, NavRow>();
 const navRows = perWorkspace((data) => {
   const kept = new Map<string, NavRow>();
@@ -81,7 +83,6 @@ export function ProjectNavigator({
   const [selected, setSelected] = useState<string[]>([]);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
-
   const [removing, setRemoving] = useState<Project | null>(null);
   const [removingBusy, setRemovingBusy] = useState(false);
   async function disconnect() {
@@ -96,9 +97,7 @@ export function ProjectNavigator({
       (e) => {
         setError(errorMessage(e, "프로젝트 작업을 마치지 못했어요."));
       },
-      () => {
-        setRemovingBusy(false);
-      },
+      () => setRemovingBusy(false),
     );
   }
   const [adding, setAdding] = useState(false);
@@ -139,6 +138,20 @@ export function ProjectNavigator({
     [nav.ranked, grouping, archived],
   );
   const needle = query.toLowerCase();
+  const organizations = useOrganizations();
+  const listedProjects = grouping.roots
+    .filter((p) => visibleIn(p.org, org))
+    .map((project) => ({
+      project,
+      sessions: (listedByGroup.get(project.id) ?? []).filter((s) =>
+        `${project.name} ${s.title}`.toLowerCase().includes(needle),
+      ),
+    }))
+    .filter(
+      ({ project, sessions }) =>
+        !query || sessions.length || project.name.toLowerCase().includes(needle),
+    );
+  const groups = groupByOrg(listedProjects, ({ project }) => project.org, organizations);
   const selectSession = (id: string, on: boolean) =>
     setSelected((old) => (on ? [...old, id] : old.filter((x) => x !== id)));
   async function deleteSelected() {
@@ -196,7 +209,7 @@ export function ProjectNavigator({
           title="프로젝트 추가"
           onClick={() => (org === "all" ? setAdding(true) : void connect(org))}
         >
-          <FolderPlus size={15} />
+          <FolderPlus />
         </Button>
       }
       after={
@@ -218,7 +231,7 @@ export function ProjectNavigator({
                   <li key={s.id}>{s.title}</li>
                 ))}
               </ul>
-              {error && <p role="alert">{error}</p>}
+              <ErrorLine>{error}</ErrorLine>
               <div className="project-remove-actions">
                 <Button variant="outline" disabled={deleting} onClick={() => setDeleteOpen(false)}>
                   취소
@@ -244,7 +257,7 @@ export function ProjectNavigator({
                 {removing?.name}을 티투이 목록에서 제거할까요? 실제 폴더와 대화 기록은 남아요. 같은
                 폴더를 다시 연결하면 복원됩니다.
               </DialogDescription>
-              {error && <p role="alert">{error}</p>}
+              <ErrorLine>{error}</ErrorLine>
               <div className="project-remove-actions">
                 <Button variant="outline" disabled={removingBusy} onClick={() => setRemoving(null)}>
                   취소
@@ -308,64 +321,31 @@ export function ProjectNavigator({
         </div>
       )}
       <div className="project-nav-list">
-        {grouping.roots
-          .filter((p) => visibleIn(p.org, org))
-          .map((p) => {
-            const sessions = (listedByGroup.get(p.id) ?? []).filter((s) =>
-              `${p.name} ${s.title}`.toLowerCase().includes(needle),
-            );
-            if (query && !sessions.length && !p.name.toLowerCase().includes(needle)) return null;
-            return (
-              <details key={p.id} open>
-                <summary>
-                  <Folder size={14} />
-                  <MenuButton
-                    className="project-nav-project"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      onOpenProject(p.id, p.name);
-                    }}
-                  >
-                    {p.name}
-                  </MenuButton>
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label={`${p.name} 새 대화`}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      onOpen({
-                        projectId: p.id,
-                        provider: "claude",
-                        prompt: "",
-                        nonce: Date.now(),
-                      });
-                    }}
-                  >
-                    <Plus size={14} />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label={`${p.name} 프로젝트 제거`}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      setError("");
-                      setRemoving(p);
-                    }}
-                  >
-                    <Unplug size={14} />
-                  </Button>
-                </summary>
-                {(expanded[p.id] || query
-                  ? sessions
-                  : sessions.filter((s, index) => index < 4 || s.id === sessionId)
-                ).map((s) => (
+        {groups.map((group) => (
+          <section key={group.id} aria-label={group.label}>
+            {groups.length > 1 && <h4 className="project-nav-org">{group.label}</h4>}
+            {group.rows.map(({ project, sessions }) => (
+              <ProjectNavItem
+                key={project.id}
+                project={project}
+                sessions={sessions}
+                showAll={!!expanded[project.id] || !!query}
+                canFold={!query}
+                archived={archived}
+                sessionId={sessionId}
+                onOpen={onOpen}
+                onOpenProject={onOpenProject}
+                onToggle={() => setExpanded((v) => ({ ...v, [project.id]: !v[project.id] }))}
+                onRemove={() => {
+                  setError("");
+                  setRemoving(project);
+                }}
+                row={(s) => (
                   <NavSessionRow
                     key={s.id}
                     row={s}
                     current={s.id === sessionId}
-                    path={projects.find((project) => project.id === s.projectId)?.path}
+                    path={projects.find((p) => p.id === s.projectId)?.path}
                     bot={
                       s.kind === "bot-task" && s.botId
                         ? bots.find((x) => x.id === s.botId)
@@ -379,27 +359,13 @@ export function ProjectNavigator({
                     onError={setError}
                     onSelect={selectSession}
                   />
-                ))}
-                {sessions.length > 4 && !query && (
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    className="project-nav-more"
-                    aria-expanded={!!expanded[p.id]}
-                    aria-label={`${p.name} 대화 ${expanded[p.id] ? "접기" : "더 보기"}`}
-                    onClick={() => setExpanded((v) => ({ ...v, [p.id]: !v[p.id] }))}
-                  >
-                    {expanded[p.id] ? "접기" : "더 보기"}
-                  </Button>
                 )}
-                {!sessions.length && (
-                  <small>{archived ? "보관한 대화 없음" : "새 대화를 시작하세요"}</small>
-                )}
-              </details>
-            );
-          })}
+              />
+            ))}
+          </section>
+        ))}
       </div>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       <footer>
         <Button variant="ghost" size="xs" onClick={() => setArchived((v) => !v)}>
           {archived ? "활성 대화 보기" : "보관한 대화"}
@@ -411,7 +377,7 @@ export function ProjectNavigator({
           aria-label="프로젝트 연결"
           onClick={() => (org === "all" ? setAdding(true) : void connect(org))}
         >
-          <FolderPlus size={16} />
+          <FolderPlus />
         </Button>
       </footer>
     </SideNavigator>

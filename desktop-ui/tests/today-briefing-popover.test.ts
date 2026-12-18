@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { type TestContext, test } from "node:test";
-import { build } from "esbuild";
+import { test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
+import { buildUi as build } from "../../tests/support/ui.mjs";
 
 const src = resolve(import.meta.dirname, "../src");
 
@@ -46,42 +45,30 @@ async function bundle(contents: string) {
   return result.outputFiles[0].text;
 }
 
-let source: Promise<string> | undefined;
-async function popover(t: TestContext) {
-  source ??= bundle(`
-    import { briefingTriggerLabel, TodayBriefingPopover } from "./components/today-briefing-popover";
-    window.label = briefingTriggerLabel;
+test("Today drawers show no zero badges and close on an action, Escape or outside click", async (t) => {
+  const source = await bundle(`
+    import { TodayBriefingPopover } from "./components/today-briefing-popover";
     flushSync(() => root.render(
-      <TodayBriefingPopover waiting={1} running={0} openCount={3}>
-        {close => <button onClick={close}>프로젝트 열기</button>}
-      </TodayBriefingPopover>
+      <TodayBriefingPopover openThreads={[]} suggestions={[]} refresh={()=>{}} />
     ));
   `);
-  const view = mountDesktop(await source, {});
+  const view = mountDesktop(source, {
+    async invoke(name: string) {
+      if (name === "inbox_state") return { items: [], sources: [] };
+      return [];
+    },
+  });
   t.after(() => {
     view.doc.defaultView.unmount();
     view.close();
   });
-  return view;
-}
-
-test("the briefing label includes only positive counts in waiting, running, open order", async (t) => {
-  const { doc } = await popover(t);
-  const label = doc.defaultView.label;
-  assert.equal(label({ waiting: 0, running: 0, openCount: 0 }), "오늘 브리핑");
-  assert.equal(label({ waiting: 0, running: 2, openCount: 0 }), "오늘 브리핑 · 진행 2");
-  assert.equal(
-    label({ waiting: 1, running: 2, openCount: 3 }),
-    "오늘 브리핑 · 확인 1 · 진행 2 · 미결 3",
-  );
-});
-
-test("the briefing opens above the trigger and closes on an action, Escape or an outside click", async (t) => {
-  const view = await popover(t);
   const { doc } = view;
   const win = doc.defaultView;
-  const trigger = await view.button("오늘 브리핑 열기");
-  assert.equal(trigger.textContent, "오늘 브리핑 · 확인 1 · 미결 3");
+  assert.equal(doc.querySelectorAll(".today-briefing-bar button").length, 2);
+  const trigger = await view.button("할 일 열기");
+  assert.equal(trigger.textContent, "할 일");
+  assert.equal((await view.button("알림 열기")).textContent, "알림");
+  assert.ok(!doc.querySelector(".today-briefing-bar .count-badge"));
   const content = () => doc.querySelector(".today-briefing-popover");
   const open = async () => {
     trigger.click();
@@ -95,7 +82,8 @@ test("the briefing opens above the trigger and closes on an action, Escape or an
     );
   assert.ok(!content());
   await open();
-  await view.click("프로젝트 열기");
+  assert.ok(!content().querySelector(".count-badge"));
+  await view.click("추가");
   await closed();
   await open();
   doc.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -112,16 +100,7 @@ test("the briefing opens above the trigger and closes on an action, Escape or an
   await closed();
 });
 
-test("briefing details scroll within a height-limited popover surface", async () => {
-  const css = await readFile(resolve(src, "components/today-briefing-popover.css"), "utf8");
-  const panel = css.match(/\.today-briefing-popover\s*\{([^}]*)\}/u)?.[1];
-  assert.ok(panel);
-  assert.match(panel, /background:\s*var\(--popover\)/u);
-  assert.match(panel, /max-height:\s*min\(60vh,\s*520px\)/u);
-  assert.match(panel, /overflow-y:\s*auto/u);
-});
-
-test("Today shares one overview and moves the inline briefing above the composer when chat starts", async (t) => {
+test("Today merges overdue, current and remaining work by source and keeps suggestions last", async (t) => {
   const code = await bundle(`
     import { TodayWorkspace } from "./components/today-workspace";
     import { setAttachmentDraft } from "./components/composer-attachments";
@@ -132,9 +111,11 @@ test("Today shares one overview and moves the inline briefing above the composer
     flushSync(() => root.render(<TodayWorkspace org="all" onProject={seed => window.projects.push(seed)} />));
   `);
   let reads = 0;
-  const todo = { org: "shared", projectId: "", date: "2026-12-01", kind: "todo", content: "" };
+  const today = new Intl.DateTimeFormat("en-CA").format(new Date());
+  const todo = { org: "shared", projectId: "", date: "2000-01-01", kind: "todo", content: "" };
   let journal = [
     { ...todo, id: "reply", title: "답장 초안 쓰기", done: false, status: "in-progress" },
+    { ...todo, id: "both", date: today, title: "겹치는 일", done: false },
     { ...todo, id: "old", title: "끝난 일", done: true },
     { ...todo, id: "later", title: "나중 일", done: false, date: "2099-01-01" },
   ];
@@ -153,11 +134,25 @@ test("Today shares one overview and moves the inline briefing above the composer
             waiting: 2,
             running: 1,
             cards: [],
+            suggestions: ["다음 제안"],
             openThreads: [
+              ...journal
+                .filter((row) => row.id === "both" && !row.done)
+                .map((row) => ({
+                  id: "journal:2",
+                  sourceKind: "journal",
+                  sourceId: row.id,
+                  title: row.title,
+                  org: row.org,
+                  sourceRef: "journal:#2",
+                  dueAt: row.date,
+                })),
               {
                 id: "task",
                 title: "미결 항목",
                 sourceKind: "routine",
+                sourceId: "reminder",
+                dueAt: "2099-01-01",
                 routineId: "reminder",
                 org: "personal",
                 sourceRef: "todo",
@@ -201,7 +196,7 @@ test("Today shares one overview and moves the inline briefing above the composer
     "inline briefing",
   );
   assert.ok(doc.querySelector(".today-welcome"));
-  assert.ok(!doc.querySelector(".today-briefing-bar"));
+  assert.ok(!doc.querySelector(".composer-drawer"));
   const field = doc.querySelector(".today-composer textarea");
   Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")?.set?.call(
     field,
@@ -212,33 +207,45 @@ test("Today shares one overview and moves the inline briefing above the composer
   await view.find(() => doc.querySelector(".today-workspace.is-conversation"), "conversation");
   assert.ok(!doc.querySelector(".today-welcome, .today-content .briefing-cards"));
   assert.ok(doc.querySelector(".today-composer-dock > .today-briefing-bar + form.today-composer"));
-  const trigger = await view.button("오늘 브리핑 열기");
-  assert.equal(trigger.textContent, "오늘 브리핑 · 확인 2 · 진행 1 · 미결 1");
+  assert.ok(doc.querySelector(".composer-strip + form[data-slot=chat-composer]"));
+  assert.equal(doc.querySelectorAll(".today-briefing-bar button").length, 2);
+  const trigger = await view.button("할 일 열기");
+  await view.find(() => trigger.querySelector(".count-badge")?.textContent === "3", "merged count");
+  assert.equal(trigger.textContent, "할 일3");
   trigger.click();
   const panel = await view.find(
-    () => doc.querySelector(".today-briefing-popover"),
-    "floating briefing",
+    () => doc.querySelector('.composer-drawer[aria-label="할 일"]'),
+    "tasks",
   );
-  assert.ok(!panel.querySelector(".briefing-cards, .open-threads-card, .today-todos"));
-  const sections = () =>
-    [...panel.querySelectorAll(".brief-section h3")].map((el) => el.textContent);
-  await view.find(() => panel.textContent.includes("답장 초안 쓰기"), "today's to-do");
-  assert.deepEqual(sections(), ["미결", "오늘 할 일"]);
-  const rows = [...panel.querySelectorAll(".brief-row")].map(
-    (el) =>
-      `${el.querySelector(".brief-label").textContent}|${el.querySelector(".brief-title").textContent}`,
+  assert.equal(panel.querySelector("header .count-badge").textContent, "3");
+  assert.doesNotMatch(panel.textContent, /실행 중|확인 필요|최근 대화|미결 [0-9]/u);
+  assert.ok(panel.textContent.endsWith("다음 제안"));
+  const rows = () => [...panel.querySelectorAll(".brief-row")];
+  assert.deepEqual(
+    rows().map((el) => el.querySelector(".brief-title").textContent),
+    ["답장 초안 쓰기", "겹치는 일", "미결 항목"],
   );
-  assert.deepEqual(rows, ["리마인더|미결 항목", "진행 중|답장 초안 쓰기"]);
+  assert.deepEqual(
+    rows().map((el) => el.querySelector(".brief-meta").textContent),
+    ["01/01 지남", "오늘", "01/01"],
+  );
+  assert.deepEqual(
+    rows().map((el) => el.querySelector(".brief-label").textContent),
+    ["일지", "일지", "리마인더"],
+  );
+  await view.click("겹치는 일 완료");
+  await view.find(
+    () => rows().length === 2 && trigger.textContent === "할 일2",
+    "deduplicated completion",
+  );
+  assert.ok(journal.find((row) => row.id === "both")?.done);
+  assert.equal(panel.querySelector("header .count-badge").textContent, "2");
   await view.click("답장 초안 쓰기 완료");
-  await view.find(() => panel.querySelectorAll(".brief-row").length === 1, "finished to-do");
-  assert.ok(doc.querySelector(".today-briefing-popover"), "stays open after finishing an item");
+  await view.find(() => rows().length === 1, "finished to-do");
   const closed = () =>
     view.find(() => !doc.querySelector(".today-briefing-popover"), "closed briefing");
-  panel.querySelector(".brief-summary").click();
-  await closed();
   const routes: string[] = [];
   win.addEventListener("t2e:navigate", (event: CustomEvent<string>) => routes.push(event.detail));
-  trigger.click();
   await view.click("미결 항목");
   await closed();
   assert.deepEqual(routes, ["routines"]);
@@ -248,5 +255,129 @@ test("Today shares one overview and moves the inline briefing above the composer
   await closed();
   assert.equal(sends, 1);
   assert.match(doc.querySelector(".today-composer").textContent, /note\.txt/u);
-  assert.equal(reads, 2, "read once, and again after finishing an item");
+  assert.equal(reads, 3, "read once and once per completion");
+});
+
+test("a single click after 30 messages reveals every unread item and synchronizes both directions", async (t) => {
+  const code = await bundle(`
+   import {useRef} from "react";
+   import {ImportantNoticeBadge,useTodayNotices} from "./components/today-notices";
+   import {TodayBriefingPopover} from "./components/today-briefing-popover";
+   import {VirtualMessages} from "./components/virtual-messages";
+   function Thread({length}){
+     const scroll=useRef(null);
+     const notices=useTodayNotices();
+     const messages=Array.from({length},(_,i)=>({id:String(i+1),role:i%2?"assistant":"user",text:"Turn "+i}));
+     const session={id:"daily",status:"idle",messages,activities:[],approvals:[],settingsHistory:[],provider:"codex",projectId:"today"};
+     return <>
+       <ImportantNoticeBadge/>
+       <div ref={scroll} className="thread">
+         <VirtualMessages session={session} projectId="today" name="Test" scrollRef={scroll} notices={notices}/>
+       </div>
+       <TodayBriefingPopover openThreads={[]} suggestions={[]} refresh={()=>{}} />
+     </>;
+   }
+   window.show=length=>flushSync(()=>root.render(<Thread length={length}/>));
+   window.show(1);
+ `);
+  const sample = {
+    org: "one",
+    sourceId: "source",
+    service: "slack",
+    read: false,
+    important: true,
+    body: "Details",
+    url: "https://local.test/item",
+    timestamp: new Date().toISOString(),
+  };
+  const items = [
+    ...Array.from({ length: 7 }, (_, i) => ({ ...sample, id: String(i), title: `Arrival ${i}` })),
+    { ...sample, id: "7", service: "google-calendar", title: "Today event" },
+    { ...sample, id: "8", read: true, title: "Read" },
+    { ...sample, id: "9", important: false, title: "Filtered" },
+  ];
+  const marked: string[] = [];
+  const view = mountDesktop(
+    code,
+    {
+      async invoke(name: string, args: { id: string; org: string; read: boolean }) {
+        if (name === "inbox_state")
+          return {
+            items: structuredClone(items),
+            sources: [{ id: "source", org: "one", service: "google-calendar", enabled: true }],
+          };
+        if (name === "inbox_mark") {
+          assert.equal(args.org, "one");
+          marked.push(args.id);
+          items[Number(args.id)].read = args.read;
+        }
+        return [];
+      },
+    },
+    { visible: true },
+  );
+  const { doc } = view;
+  const win = doc.defaultView;
+  t.after(() => {
+    win.unmount();
+    view.close();
+  });
+  const side = () => doc.querySelector(".important-notice-badge")?.textContent;
+  await view.find(
+    () => side() === "8" && doc.querySelector(".thread .notice-group-more"),
+    "collapsed arrivals",
+  );
+  const anchor = () =>
+    JSON.parse(win.localStorage.getItem("t2e.notice-arrivals:v2:daily") || "{}")["0"]?.after;
+  await view.find(() => anchor() === "1", "arrival position");
+  const calendar = await view.find(
+    () => doc.querySelector('.thread [aria-label="캘린더 알림"]'),
+    "original calendar card",
+  );
+  calendar.querySelector('[aria-label="읽음으로 표시"]').click();
+  await view.find(() => side() === "7" && calendar.classList.contains("is-read"), "timeline read");
+  await view.click("알림 열기");
+  await view.find(
+    () => doc.querySelectorAll(".composer-drawer .notice-chat-card").length === 7,
+    "timeline read reflected in drawer",
+  );
+  assert.doesNotMatch(doc.querySelector(".composer-drawer").textContent, /Today event/);
+  await view.click("알림 열기");
+  await view.find(() => !doc.querySelector(".composer-drawer"), "closed");
+  calendar.querySelector('[aria-label="읽지 않음으로 표시"]').click();
+  await view.find(() => side() === "8", "restored event");
+  marked.length = 0;
+  win.show(31);
+  assert.ok(!doc.querySelector(".composer-drawer"));
+  assert.equal(doc.querySelectorAll(".today-briefing-bar button").length, 2);
+  const trigger = await view.button("알림 열기");
+  assert.equal(trigger.textContent, "알림8");
+  assert.equal(trigger.querySelector(".count-badge").dataset.tone, "warning");
+  trigger.click();
+  const panel = await view.find(
+    () => doc.querySelector('.composer-drawer[aria-label="알림"]'),
+    "notices",
+  );
+  const rows = () => panel.querySelectorAll(".notice-chat-card");
+  const synced = (n: number) =>
+    [
+      side(),
+      trigger.querySelector(".count-badge")?.textContent,
+      panel.querySelector("header .count-badge")?.textContent,
+    ].every((v) => v === (n ? String(n) : undefined)) && rows().length === n;
+  assert.ok(synced(8));
+  assert.equal(anchor(), "1");
+  assert.match(panel.textContent, /Arrival 0/);
+  assert.match(panel.textContent, /Today event/);
+  assert.doesNotMatch(panel.textContent, /더 보기|Filtered|Read/);
+  const actions = ["원문 보기", "답장하기", "할 일 추가", "읽음으로 표시"].map((label) =>
+    panel.querySelector(`.notice-card-actions [aria-label="${label}"]`),
+  );
+  assert.ok(actions.every((el) => el?.dataset.size === "icon-xs" && !el.textContent.trim()));
+  assert.ok(!panel.querySelector(".notice-chat-card footer"));
+  rows()[0].querySelector('[aria-label="읽음으로 표시"]').click();
+  await view.find(() => synced(7), "drawer read");
+  await view.click("모두 읽음");
+  await view.find(() => synced(0), "all read");
+  assert.deepEqual(marked.sort(), ["0", "1", "2", "3", "4", "5", "6", "7"]);
 });

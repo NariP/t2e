@@ -95,12 +95,12 @@ fn a_claimed_bot_task_is_settled_apart_from_the_step_that_claimed_it() {
     assert_eq!(state(&db, &start.job.turn.request), "blocked");
     let shown: String = db
         .query_row(
-            "SELECT body FROM messages WHERE thread=? AND role='error'",
+            "SELECT body FROM messages WHERE thread=? AND internal=0",
             [&start.job.turn.id],
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(shown, failure);
+    assert_eq!(shown, "Design complete");
 }
 #[test]
 fn a_bot_task_that_fails_before_it_starts_gives_its_place_back() {

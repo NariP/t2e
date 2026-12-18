@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { Select } from "@/components/ui/select";
 import { errorMessage } from "@/lib/error-text";
 import { useHide } from "@/lib/hide-mode";
@@ -60,9 +61,20 @@ export function useChatRoute(
     };
   }, [key, id, provider]);
   const current = state?.key === key ? state : undefined;
+  const pending = Boolean(id && !current);
+  const held = useRef<{ key: string; form: HTMLFormElement } | null>(null);
+  useEffect(() => {
+    if (pending) return;
+    const waiting = held.current;
+    held.current = null;
+    if (waiting?.key === key && waiting.form.isConnected) waiting.form.requestSubmit();
+  }, [pending, key]);
   return {
     selection: current?.selection,
-    pending: Boolean(id && !current),
+    pending,
+    submitWhenReady: (form: HTMLFormElement) => {
+      held.current = { key, form };
+    },
     error: current?.error,
     choose: (selection: ModelSelection) => setState({ key, selection }),
   };
@@ -104,7 +116,7 @@ function CustomProfiles({
   const selectedProfile = selection.customProfileId ? pinned : active;
   return (
     <div className="composer-profile-row">
-      {failure && <span role="alert">{failure}</span>}
+      <ErrorLine>{failure}</ErrorLine>
       {shouldShowProfiles && (
         <Select
           label="커스텀 프로필"
@@ -122,7 +134,7 @@ function CustomProfiles({
         />
       )}
       {profiles && !selectedProfile && (
-        <span role="alert">이 조직에서 사용할 수 있는 프로필을 선택해 주세요.</span>
+        <ErrorLine>이 조직에서 사용할 수 있는 프로필을 선택해 주세요.</ErrorLine>
       )}
       {pinned && <StatusBadge tone="info">고정 프로필 적용 중</StatusBadge>}
       <p className="composer-profile-hint">
@@ -304,7 +316,7 @@ export function ModelSettings({
       );
     if (error)
       return (
-        <span role="alert">
+        <ErrorLine>
           목록을 불러오지 못했어요.{" "}
           <Button
             variant="link"
@@ -315,7 +327,7 @@ export function ModelSettings({
           >
             다시 시도
           </Button>
-        </span>
+        </ErrorLine>
       );
     if (models) return null;
     return (
@@ -390,7 +402,7 @@ export function ModelSettings({
         collisionPadding={12}
         aria-label="모델 및 에포트 설정"
       >
-        {providerError && <span role="alert">{providerError}</span>}
+        <ErrorLine>{providerError}</ErrorLine>
         {(providers.length > 0 || customProviderId) && (
           <Select
             label="모델 제공자"

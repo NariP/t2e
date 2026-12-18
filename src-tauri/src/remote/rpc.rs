@@ -2,12 +2,14 @@ mod actions;
 mod bots;
 mod cards;
 mod deployment;
+mod generation;
 mod inbox;
 mod mobile;
 mod review;
 mod snapshot;
 mod transcript;
 use super::{previews, store::Device, Host};
+use crate::renderer::replies::{progress, Replies};
 use crate::{
     profile::ProfileRoot,
     workspace::model::{self, Query, Result},
@@ -134,9 +136,13 @@ impl Rpc<'_> {
     }
     fn execute(&mut self, cmd: &str, args: &Value) -> Result<Value> {
         match cmd {
+            "creative_action" | "creative_index" | "media_chunk" | "output_chunk" => {
+                self.generation(cmd, args)
+            }
             "workspace_state" | "workspace_sync" => {
                 self.snapshot(cmd == "workspace_sync", &args["request"])
             }
+            "workflow_card" => self.workflow_card(args),
             "ticket_review"
             | "ticket_cancel"
             | "ticket_commit"
@@ -160,7 +166,20 @@ impl Rpc<'_> {
                     args["pr"].as_bool(),
                 )
             }
+            "task_progress" => {
+                let ids: Vec<String> = parse(args["ids"].clone())?;
+                for id in &ids {
+                    self.session(id)?;
+                }
+                let replies = self.host.app.as_ref().map(|app| app.state::<Replies>());
+                progress(
+                    self.db,
+                    replies.as_deref().unwrap_or(&Replies::default()),
+                    &ids,
+                )
+            }
             "organizations" => self.organizations(),
+            "today_overview" => self.today_drawer(),
             "bots" => Ok(self.snapshot(false, &Value::Null)?["bots"].take()),
             "model_tiers" if args["operation"] == "get" => self.tiers(),
             "model_catalog" => self.models(args),
@@ -213,7 +232,16 @@ impl Rpc<'_> {
                 )
             }
             "bot_suggestions" => self.suggestions(args),
-            "bot_control" => self.bot(args),
+            "bot_control" => match self.bot(args) {
+                Err(error)
+                    if args["operation"] == "run"
+                        && args["input"]["waitForSlot"] == true
+                        && error == model::delegation::BOT_AT_CAPACITY =>
+                {
+                    Ok(json!({"waitingForSlot":true}))
+                }
+                result => result,
+            },
             "reply_snapshot" => {
                 let id = field(args, "sessionId")?;
                 self.session(id)?;

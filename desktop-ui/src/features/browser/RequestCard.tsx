@@ -1,9 +1,11 @@
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
+import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
+import { formatDateTime } from "@/lib/format";
 import { signals } from "@/lib/signals";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
-import { attempt } from "../attempt";
 import { PairedChrome } from "./PairedChrome";
 import { useMatchingBrowserTab } from "./open-tabs";
 import { type BrowserRequest, browserSteps, parseBrowserRequest } from "./request";
@@ -116,11 +118,7 @@ function HiddenTabStep({
       <Button variant="outline" disabled={busy || !!result} onClick={() => void run()}>
         {t("Run reviewed step in the hidden tab", "검토한 단계를 숨긴 탭에서 실행")}
       </Button>
-      {error && (
-        <p role="alert" className="text-[13px] text-destructive">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       {result && (
         <>
           <output className="text-[13px]">{result}</output>
@@ -201,7 +199,7 @@ export function BrowserRequestCard({
         <div className="flex flex-col items-start gap-2">
           <p className="text-[13px]">
             {t("Latest result shared in this conversation", "대화에서 공유한 최근 결과")} ·{" "}
-            {new Date(receipt.at * 1000).toLocaleString()} ·{" "}
+            {formatDateTime(receipt.at * 1000)} ·{" "}
             {[receipt.origin, receipt.step, receipt.state].join(" · ")}
           </p>
           <Button
@@ -217,11 +215,7 @@ export function BrowserRequestCard({
           {t("No matching result has been shared.", "공유된 결과가 없어요.")}
         </p>
       )}
-      {error && (
-        <p role="alert" className="text-[13px] text-destructive">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
     </section>
   );
 }

@@ -1,0 +1,216 @@
+.review-card header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.review-card header :is(small, [data-inline="small"]) {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.review-card h4 {
+  margin: 6px 0 2px;
+  font-size: 13px;
+}
+.review-summary {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+.review-chip {
+  display: inline-flex;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 18px;
+}
+.review-chip.is-ok {
+  background: var(--status-success-fill);
+}
+.review-chip.is-warn {
+  background: var(--status-warning-fill);
+}
+.review-chip.is-err {
+  background: var(--status-error-fill);
+}
+.review-issues {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+}
+.review-issues li {
+  margin: 4px 0;
+}
+.review-issues :is(small, [data-inline="small"]) {
+  display: block;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.review-actions {
+  display: flex;
+  gap: 4px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+.handoff-block {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  color: var(--foreground);
+}
+.handoff-block:hover {
+  background: var(--secondary);
+}
+.handoff-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.handoff-text :is(small, [data-inline="small"]) {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bot-task-context {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.bot-task-context.is-heavy {
+  color: var(--status-warning-strong);
+  font-weight: 600;
+}
+.soul-diff-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--secondary);
+}
+.soul-diff-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+.soul-diff-reason {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.soul-diff-lines {
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--background);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+.soul-diff-line {
+  display: flex;
+  gap: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.soul-diff-line.is-remove {
+  background: var(--status-error-surface);
+  color: var(--status-error);
+}
+.soul-diff-line.is-add {
+  background: var(--status-success-surface);
+  color: var(--status-success);
+}
+.soul-diff-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.soul-change-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--brand-subtle-border);
+  border-radius: 10px;
+  background: var(--brand-subtle);
+  font-size: 13px;
+}
+.soul-change-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.soul-change-actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+.soul-change-summary {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.before-after-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+}
+.before-after-card.is-regressed {
+  border-color: var(--status-warning);
+  background: var(--status-warning-surface);
+}
+.before-after-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.before-after-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+}
+.before-after-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--secondary);
+  font-size: 12px;
+}
+.before-after-metric span,
+.before-after-metric small {
+  color: var(--muted-foreground);
+}
+.before-after-diff {
+  margin: 0;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--background);
+  font-size: 11px;
+  overflow-x: auto;
+}
+.before-after-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}

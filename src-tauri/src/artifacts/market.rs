@@ -124,7 +124,6 @@ pub fn review_file(
     output: &std::path::Path,
     grant: Option<&str>,
 ) -> Result<Value, String> {
-    use sha2::{Digest, Sha256};
     use std::io::Write;
     let origin = git::remote(url)?;
     let bundle = git::at_commit(repository, commit)?;
@@ -133,7 +132,7 @@ pub fn review_file(
     }
     let payload = json!({"repository":origin,"commit":commit,"bundle":bundle});
     let bytes = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
-    let digest = format!("{:x}", Sha256::digest(bytes));
+    let digest = crate::sha256_hex(bytes);
     if op == "preview" {
         return Ok(json!({"repository":origin,"commit":commit,"reviewId":digest,"bundle":bundle}));
     }
@@ -210,6 +209,7 @@ pub async fn artifact_market(request: Market) -> Result<Value, String> {
                     &HttpAction {
                         auth: Default::default(),
                         response: Default::default(),
+                        own_server: false,
                         oracle_cli: false,
                         public_no_credentials: true,
                         url: url.clone(),

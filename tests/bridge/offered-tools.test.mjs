@@ -8,6 +8,7 @@ import {
   description,
   dynamicTool,
   fixedRules,
+  helpReader,
   isAction,
   needsAppToolApproval,
   offer,
@@ -51,7 +52,14 @@ test("dedicated tools and their instructions appear only when offered", () => {
 });
 
 test("the bridge offers exactly the start message's actions and takes help and approval from its declarations", () => {
-  const start = [...declared.map((tool) => tool.name), "help", "wait", "task_result", "ui_catalog"];
+  const start = [
+    ...declared.map((tool) => tool.name),
+    "help",
+    "wait",
+    "task_result",
+    "ui_catalog",
+    "approval_plan",
+  ];
   offer(start, declared);
   assert.deepEqual(dynamicTool().inputSchema.properties.action.enum, start);
   assert.deepEqual(toolHelp().actions, start);
@@ -289,7 +297,6 @@ test("remaining management and convenience tools declare proper help and approva
     "polish_text",
     "app_update",
     "desktop_pet",
-    "migration",
     "start_project",
     "external_sessions",
     "inbox_mark",
@@ -313,9 +320,6 @@ test("remaining management and convenience tools declare proper help and approva
   assert.equal(needsAppToolApproval("mutual_review", { action: "start" }), false);
   assert.equal(needsAppToolApproval("app_update", { action: "status" }), false);
   assert.equal(needsAppToolApproval("app_update", { action: "install" }), false);
-  assert.equal(needsAppToolApproval("migration", { action: "status" }), false);
-  assert.equal(needsAppToolApproval("migration", { action: "preview" }), true);
-  assert.equal(needsAppToolApproval("migration", { action: "apply" }), false);
   assert.equal(needsAppToolApproval("start_project", { action: "start" }), true);
   assert.equal(needsAppToolApproval("start_project", { action: "connect" }), false);
   assert.equal(needsAppToolApproval("external_sessions", { action: "search" }), false);
@@ -343,6 +347,16 @@ test("tool approval readOnlyActions, botChat membership, and profile settings fl
     needsAppToolApproval("settings", { changes: [{ key: "profile.claude", value: "work" }] }),
     false,
   );
+});
+
+test("bot chat can offer a GitHub connection card after a commit or push needs an account", () => {
+  offer(["github_connection"], declared, true);
+  assert.ok(isAction("github_connection"));
+  assert.equal(needsAppToolApproval("github_connection", { action: "status" }), false);
+  for (const action of ["connect", "bind", "unbind", "disconnect"])
+    assert.equal(needsAppToolApproval("github_connection", { action }), true);
+  assert.match(fixedRules({ botChat: true }), /commit\/push use github_connection/);
+  assert.match(toolHelp("github_connection").instructions, /connected\/account/);
 });
 
 test("bot chats can inspect both browsers and still need approval for writes", () => {
@@ -384,4 +398,50 @@ test("web guidance names the isolated browser and paired Chrome tools only", () 
   assert.doesNotMatch(toolHelp("open_links").instructions, /playwright_browser|agent_browser/u);
   offer(undefined, declared);
   assert.ok(!isAction("playwright_browser") && !isAction("agent_browser"));
+});
+
+test("help is given once per run and the quick forms follow the offered actions", () => {
+  offerAsApp(["sessions", "bots"]);
+  const help = helpReader();
+  const first = help("sessions");
+  assert.match(first.instructions, /sessions:/);
+  const second = help("sessions");
+  assert.ok(second.instructions.length < 200);
+  assert.equal(help("sessions", true).instructions, first.instructions);
+  assert.equal(helpReader()("sessions").instructions, first.instructions);
+  assert.ok(help().actions.includes("sessions"));
+  assert.match(description(), /sessions \{"query"/);
+  assert.doesNotMatch(description(), /bot_remember|memory_list \{/);
+});
+
+test("every run is told to start independent subtasks together and a bot chat how to wait once", () => {
+  offer(["bots", "bot_run", "wait_for"], declared, true);
+  const bot = fixedRules({ botChat: true });
+  assert.match(bot, /Start independent subtasks together \(subagents or tasks\), then wait once/);
+  assert.match(
+    bot,
+    /bot_run once per independent task, then one wait_for with targets of every sessionId \(policy allSettled\)/,
+  );
+  offerAsApp(["sessions", "wait_for", "bot_run"]);
+  const project = fixedRules({ botChat: false });
+  assert.match(project, /Start independent subtasks together/);
+  assert.doesNotMatch(project, /bot_run once per/);
+  assert.match(toolHelp("waiting").instructions, /ONE wait_for with targets/);
+});
+
+test("a bot chat gets bot_log for its work history and bot_remember sends work history there", () => {
+  offer(["bots", "bot_remember", "bot_log", "sessions"], declared, true);
+  assert.equal(isAction("bot_log"), true);
+  assert.equal(botChatActions.has("bot_log"), true);
+  for (const action of ["add", "list", "read", "search"])
+    assert.equal(needsAppToolApproval("bot_log", { action }), false, action);
+  const log = toolHelp("bot_log").instructions;
+  for (const form of ['action:"add"', 'action:"list"', 'action:"read"', 'action:"search"'])
+    assert.ok(log.includes(form), form);
+  assert.match(log, /latest 10 entries of the last 30 days/);
+  const remember = toolHelp("bot_remember").instructions;
+  assert.match(remember, /work history[^.]*bot_log/);
+  assert.match(remember, /memoryFull/);
+  offer(["bots", "bot_remember", "sessions"], declared, true);
+  assert.doesNotMatch(toolHelp("bot_remember").instructions, /bot_log/);
 });

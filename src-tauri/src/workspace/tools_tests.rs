@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::{conversation, folders, profile_database, project as create_project};
 use crate::workspace::model::{self, database};
 use tempfile::tempdir;
 
@@ -56,28 +57,13 @@ fn text(value: &Value) -> String {
     value.as_str().unwrap().to_owned()
 }
 fn fixture() -> Fixture {
-    let profile = tempdir().unwrap();
-    let folders = vec![tempdir().unwrap(), tempdir().unwrap()];
-    let mut db = database(profile.path()).unwrap();
-    let project = act(
-        &mut db,
-        json!({"kind":"connectProject","path":folders[0].path(),"org":"personal"}),
-    );
-    let other = act(
-        &mut db,
-        json!({"kind":"connectProject","path":folders[1].path(),"org":"personal"}),
-    );
-    let new = |db: &mut Connection, space: &Value, title: &str| {
-        text(
-            &act(
-                db,
-                json!({"kind":"newThread","space":space["id"],"title":title}),
-            )["id"],
-        )
-    };
-    let thread = new(&mut db, &project, "Release plan");
-    let sibling = new(&mut db, &project, "Contract review");
-    let foreign = new(&mut db, &other, "Private notes");
+    let (profile, mut db) = profile_database();
+    let folders = folders(2);
+    let project = create_project(&mut db, folders[0].path(), "personal");
+    let other = create_project(&mut db, folders[1].path(), "personal");
+    let thread = conversation(&mut db, &project, "Release plan");
+    let sibling = conversation(&mut db, &project, "Contract review");
+    let foreign = conversation(&mut db, &other, "Private notes");
     for (id, role, body) in [
         (&thread, "user", "Plan the release"),
         (&thread, "assistant", "Drafted the plan"),
@@ -98,7 +84,7 @@ fn fixture() -> Fixture {
         thread,
         sibling,
         foreign,
-        other: text(&other["id"]),
+        other,
     }
 }
 #[test]
@@ -437,6 +423,17 @@ fn a_task_is_handed_to_a_project_once_and_can_be_withdrawn_before_it_runs() {
         })
         .unwrap();
     assert_eq!(state, "cancelled");
+    let request = json!({"id":"any","sessionId":child});
+    assert!(call(&f.db, &f.foreign, "bot_stop", &request)["error"].is_string());
+    let away = call(&f.db, &f.thread, "bot_stop", &request);
+    assert_eq!(away["putAway"], true);
+    let archived: bool =
+        f.db.query_row("SELECT archived FROM threads WHERE id=?", [&child], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(archived);
+    assert!(call(&f.db, &f.thread, "bot_stop", &request)["error"].is_string());
     assert_eq!(
         call(&f.db, &f.thread, "bots", &json!({}))["bots"],
         json!([])
@@ -578,6 +575,51 @@ fn a_handed_off_task_runs_on_the_tier_the_bot_chose() {
         &json!({"requestId":"job-bad","projectId":f.other,"title":"Notes","prompt":"x","tier":"lead"})
     )["error"]
         .is_string());
+}
+#[test]
+fn a_task_runs_on_the_ai_the_user_named_without_changing_the_model_table() {
+    let f = fixture();
+    let preferences = json!({"tierRunners":{"build":"gemini"},"tiers":{"build":{"codex":{"model":"codex-build","effort":"low"}}}});
+    crate::profile::ProfileRoot(f.profile.path().to_owned())
+        .write("preferences", &preferences)
+        .unwrap();
+    let ready = |id: &str| json!({"installed":true,"subscription":id != "claude"});
+    std::fs::write(
+        f.profile.path().join("fixture-engines.json"),
+        json!({"claude":ready("claude"),"codex":ready("codex"),"gemini":ready("gemini")})
+            .to_string(),
+    )
+    .unwrap();
+    let started = std::cell::RefCell::new(vec![]);
+    let note = |effect: Effect| {
+        if let Effect::Start { options, .. } = effect {
+            let runner = serde_json::to_value(&options).unwrap()["runner"].clone();
+            started
+                .borrow_mut()
+                .push((runner, options.model().to_owned()));
+        }
+    };
+    let run = |request: &str, runner: Value, session: Value| {
+        let mut order = json!({"requestId":request,"projectId":f.other,"prompt":"Draw one image","runner":runner});
+        if !session.is_null() {
+            order["sessionId"] = session;
+        }
+        call_noting(&f.db, &f.thread, "bot_run", &order, &note)
+    };
+    let named = run("named", json!("codex"), Value::Null);
+    run("default", Value::Null, Value::Null);
+    let unavailable = run("missing", json!("claude"), Value::Null);
+    let reason = unavailable["error"].as_str().unwrap();
+    assert!(
+        reason.contains("Claude") && reason.contains("Ready: Codex, Gemini"),
+        "{reason}"
+    );
+    assert!(run("unknown", json!("other"), Value::Null)["error"].is_string());
+    assert!(run("again", json!("codex"), named["sessionId"].clone())["error"].is_string());
+    let started = started.borrow();
+    assert_eq!(started.len(), 2);
+    assert_eq!(started[0], (json!("codex"), "codex-build".to_owned()));
+    assert_eq!(started[1].0, json!("gemini"));
 }
 #[test]
 fn a_background_command_this_conversation_started_can_be_stopped() {
@@ -1101,6 +1143,7 @@ fn routine_manage_pauses_resumes_and_deletes_only_in_scope_and_notifies_schedule
 fn read_only_blocks_all_mutating_and_side_effect_tools() {
     let f = fixture();
     let cases = [
+        ("github_connection", json!({"action":"connect"})),
         ("memory_save", json!({"title":"t","content":"c"})),
         (
             "journal_save",
@@ -1520,5 +1563,137 @@ fn a_new_user_message_retires_the_parked_wait() {
         )
         .unwrap(),
         0
+    );
+}
+
+#[test]
+fn workflows_checkpoint_in_the_workspace_database() {
+    let dir = tempdir().unwrap();
+    let db = database(dir.path()).unwrap();
+    let count: i64 = db
+        .query_row("SELECT count(*) FROM workflow_runs", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[test]
+fn workflows_are_scoped_and_auto_mode_requires_the_user() {
+    let f = fixture();
+    f.db.execute(
+        "UPDATE spaces SET org=? WHERE id=?",
+        rusqlite::params!["outside", f.other],
+    )
+    .unwrap();
+    let org: String =
+        f.db.query_row(
+            "SELECT org FROM spaces WHERE id=(SELECT space FROM threads WHERE id=?)",
+            [&f.thread],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let id = uuid::Uuid::new_v4();
+    crate::artifacts::handle(f.profile.path(), json!({"op":"create","requestId":id,"context":{"organization":org},"bundle":{"manifest":{"schemaVersion":1,"kind":"workflow","packageId":id,"name":"Example","version":"1.0.0","steps":[{"id":"list","do":"sessions","input":{}}]}}})).unwrap();
+    let list = call(&f.db, &f.thread, "workflows", &json!({}));
+    assert_eq!(list["workflows"][0]["id"], json!(id), "{list}");
+    assert_eq!(list["workflows"][0]["auto"], false);
+    let foreign = call(&f.db, &f.foreign, "workflow_run", &json!({"id":id}));
+    assert!(foreign["error"].is_string());
+    let started = call(
+        &f.db,
+        &f.thread,
+        "workflow_run",
+        &json!({"id":id,"auto":true,"test":true}),
+    );
+    assert_eq!(started["run"]["auto"], false);
+    let run = started["run"]["id"].clone();
+    let request = json!({"action":"auto","runId":run,"enabled":true});
+    assert!(call(&f.db, &f.thread, "workflow_control", &request)["error"].is_string());
+    let direct =
+        super::workflows::user_call(f.profile.path(), &f.thread, &request, &|_| {}).unwrap();
+    assert_eq!(direct["auto"], true);
+    let say = |text: &str, request: Option<&str>| {
+        f.db.execute(
+            "INSERT INTO messages(thread,role,body,request) VALUES(?,'user',?,?)",
+            rusqlite::params![f.thread, text, request],
+        )
+        .unwrap();
+    };
+    let off = json!({"action":"auto","id":id,"enabled":false});
+    let on = json!({"action":"auto","id":id,"enabled":true});
+    say("Example 오토모드 꺼줘", None);
+    assert_eq!(
+        call(&f.db, &f.thread, "workflow_control", &off)["auto"],
+        false
+    );
+    assert!(call(&f.db, &f.thread, "workflow_control", &on)["error"].is_string());
+    say("다른 것도 오토모드로 해줘", None);
+    assert!(call(&f.db, &f.thread, "workflow_control", &on)["error"].is_string());
+    say("Example 오토모드로 해줘", Some("delegated"));
+    f.db.execute(
+        "INSERT INTO followups(thread,text,options,rank,state,request) VALUES(?,'x','{}',0,'running','delegated')",
+        [&f.thread],
+    )
+    .unwrap();
+    assert!(call(&f.db, &f.thread, "workflow_control", &on)["error"].is_string());
+    say("Example 오토모드로 해줘", None);
+    assert_eq!(
+        call(&f.db, &f.thread, "workflow_control", &on)["auto"],
+        true
+    );
+}
+
+#[test]
+fn workflow_routines_start_the_saved_steps_without_a_model_turn() {
+    let f = fixture();
+    let id = uuid::Uuid::new_v4();
+    crate::artifacts::handle(f.profile.path(), json!({"op":"create","requestId":id,"context":{"organization":"personal"},"bundle":{"manifest":{"schemaVersion":1,"kind":"workflow","packageId":id,"name":"Scheduled","version":"1.0.0","steps":[{"id":"list","do":"sessions","input":{}}]}}})).unwrap();
+    let toggled = crate::artifacts::handle(
+        f.profile.path(),
+        json!({"op":"workflowAuto","id":id,"enabled":true,"context":{"organization":"personal"}}),
+    )
+    .unwrap();
+    assert_eq!(toggled["auto"], true);
+    let saved = call(
+        &f.db,
+        &f.thread,
+        "routine_save",
+        &json!({"name":"Scheduled","workflowId":id,"nextRun":"2026-01-02T03:00:00Z","targetSessionId":f.thread}),
+    );
+    assert_eq!(saved["saved"], true, "{saved}");
+    let mut db = database(f.profile.path()).unwrap();
+    assert!(crate::routines::dispatch_due(
+        &mut db,
+        f.profile.path(),
+        || 1_800_000_000,
+        |_| {},
+        |_, _| panic!("runnable workflow must not start a model turn")
+    )
+    .unwrap());
+    let body: String = db
+        .query_row(
+            "SELECT body FROM workflow_runs WHERE thread=?",
+            [&f.thread],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let run: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(run["artifact"], json!(id));
+    assert_eq!(run["auto"], true);
+    assert_eq!(run["status"], "running");
+    crate::routines::model::reconcile(&mut db, 1_800_000_000, true).unwrap();
+    assert_eq!(
+        db.query_row("SELECT status FROM routine_runs", [], |r| r
+            .get::<_, String>(0))
+            .unwrap(),
+        "waiting"
+    );
+    db.execute("UPDATE workflow_runs SET state='done'", [])
+        .unwrap();
+    crate::routines::model::reconcile(&mut db, 1_800_000_000, false).unwrap();
+    assert_eq!(
+        db.query_row("SELECT status FROM routine_runs", [], |r| r
+            .get::<_, String>(0))
+            .unwrap(),
+        "succeeded"
     );
 }

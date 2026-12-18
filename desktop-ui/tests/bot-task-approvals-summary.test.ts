@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { test } from "node:test";
-import { build } from "esbuild";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
+import { buildUi as build } from "../../tests/support/ui.mjs";
 import { stateOf } from "../src/lib/task-list.ts";
 import type { Workspace } from "../src/lib/workspace.ts";
 
@@ -14,7 +14,8 @@ const bundle = build({
     contents: `
       import {createRoot} from "react-dom/client";
       import {flushSync} from "react-dom";
-      import {BotTaskApprovals} from "./components/bot-task-approvals";
+      import {DecisionRenderer, DecisionSlot, useDecisionEntries} from "./components/inline-decisions";
+      import {ApprovalCard} from "./components/approval-card";
       import {botTaskSummary, useBotTaskRows} from "./components/bot-flows-live";
       import {botState, useBotViewOfChat} from "./lib/bots";
       import {workspaceStore} from "./lib/workspace-store";
@@ -28,11 +29,20 @@ const bundle = build({
       function Summary() {
         const view = useBotViewOfChat("chat");
         const {counts} = useBotTaskRows(view);
+        const chat = view.sessions.find(s => s.id === "chat");
         return <>
           <span id="summary">{botTaskSummary(counts)}</span>
           <span id="status">{botState(view.bot, view.sessions).line}</span>
-          <BotTaskApprovals sessionId="chat" canExecute />
+          {chat && <Decisions chat={chat} />}
         </>;
+      }
+      function Decisions({chat}) {
+        const {entries, origin} = useDecisionEntries(chat);
+        return <DecisionRenderer value={a => <ApprovalCard approval={a} onAnswer={async () => {}} />}>
+          {entries.map(entry => (
+            <DecisionSlot key={entry.key} entry={entry} from={origin(entry.sessionId)} />
+          ))}
+        </DecisionRenderer>;
       }
       window.render = data => flushSync(() => {
         workspaceStore.setState({data});
@@ -83,7 +93,16 @@ for (const method of ["sync", "snapshot"] as const) {
         kind: "approval",
         prompt: "검토 요청\n작업 상세",
         choices: [],
-        options: { operation: "update" },
+        options: {
+          operation: "update",
+          presentation: {
+            title: "검토 요청",
+            reason: "작업을 확인해 주세요",
+            targets: [{ label: "파일", value: "sample.txt" }],
+            blocks: [],
+            expanded: false,
+          },
+        },
       },
       {
         id: "pick",
@@ -150,8 +169,11 @@ for (const method of ["sync", "snapshot"] as const) {
     assert.equal(stateOf(task), "warn");
     assert.equal(view.doc.querySelector("#summary")?.textContent, "확인 필요 1");
     assert.match(view.doc.querySelector("#status")?.textContent, /검토 요청 — 확인해 주세요/u);
-    const region = '[aria-label="task가 기다리는 확인"]';
+    const region = ".decision-slot";
     assert.equal(view.doc.querySelectorAll(`${region} .approval-card`).length, 2);
+    assert.equal(view.doc.querySelector(`${region} p`)?.textContent, "Project · Task");
+    assert.equal(view.doc.querySelectorAll(`${region} .approval-preview`).length, 1);
+    assert.match(view.doc.querySelector(`${region} .approval-preview`)?.textContent, /sample\.txt/);
     decisions.shift();
     assert.equal((await read()).approvals[0]?.id, "pick");
     assert.equal(view.doc.querySelectorAll(`${region} .approval-card`).length, 1);

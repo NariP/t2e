@@ -79,6 +79,14 @@ fn skills_are_listed_and_read_directly_and_changes_stay_in_scope() {
         .find(|r| r["name"] == "share-preview")
         .unwrap_or_else(|| panic!("{wide}"));
     assert_eq!(found["runner"], "codex");
+    for query in ["share preview", "preivew share skill"] {
+        let near = call(json!({"action":"list","query":query}), true);
+        assert_eq!(near["otherRunners"].as_array().unwrap().len(), 1, "{near}");
+        assert_eq!(near["otherRunners"][0]["name"], "share-preview");
+        assert_eq!(near["skills"], json!([]));
+    }
+    let none = call(json!({"action":"list","query":"unrelated"}), true);
+    assert_eq!(none["otherRunners"], json!([]));
     assert!(std::path::Path::new(found["path"].as_str().unwrap())
         .join("SKILL.md")
         .is_file());
@@ -187,4 +195,129 @@ fn corrections_create_scoped_proposals_and_regressions_recommend_rollback() {
     assert_eq!(ranked["proposals"][0]["target"], "skill");
     assert_eq!(ranked["proposals"][1]["verification"], verified);
     assert_eq!(verify(5)["rollback_recommended"], false);
+}
+
+#[test]
+fn a_skill_from_another_ai_is_followed_offered_or_added_with_its_files() {
+    let profile = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let mut db = database(profile.path()).unwrap();
+    let mut act =
+        |data: Value| model::mutate(&mut db, serde_json::from_value(data).unwrap()).unwrap();
+    let project = act(json!({"kind":"connectProject","path":folder.path(),"org":"personal"}));
+    let thread = act(json!({"kind":"newThread","space":project["id"],"title":"Skills"}))["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let options =
+        serde_json::from_value(json!({"runner":"gemini","model":"","effort":null})).unwrap();
+    let call = |args: Value, read_only: bool| {
+        super::super::call(
+            &Context {
+                db: &db,
+                root: profile.path(),
+                thread: &thread,
+                options: &options,
+                notify: &|_| {},
+                read_only,
+            },
+            "skills",
+            &args,
+        )
+    };
+    let source = folder.path().join(".claude/skills");
+    let write = |name: &str, file: &str, text: &str| {
+        let path = source.join(name).join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    for name in ["guide", "share-preview", "linked"] {
+        write(
+            name,
+            "SKILL.md",
+            &format!("---\nname: {name}\n---\nShare it."),
+        );
+    }
+    write("guide", "references/more.md", "More");
+    write("share-preview", "scripts/preview.py", "print('ok')");
+    std::fs::write(folder.path().join("private.txt"), "private").unwrap();
+    std::os::unix::fs::symlink(
+        folder.path().join("private.txt"),
+        source.join("linked/notes.txt"),
+    )
+    .unwrap();
+    let read = |name: &str, extra: Value| {
+        let mut args = json!({"action":"read","runner":"claude","scope":"project","folder":format!(".claude/skills:{name}")});
+        for (key, value) in extra.as_object().unwrap() {
+            args[key] = value.clone();
+        }
+        call(args, true)
+    };
+    let guide = read("guide", json!({}));
+    assert!(guide["offer"].is_null(), "{guide}");
+    assert!(guide["instruction"]
+        .as_str()
+        .unwrap()
+        .contains("without asking"));
+    let preview = read("share-preview", json!({}));
+    let block = preview["offer"]["show"].as_str().unwrap();
+    let options_shown: Value = serde_json::from_str(block.lines().nth(1).unwrap()).unwrap();
+    let labels: Vec<_> = options_shown["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| (o["type"].as_str().unwrap(), o["label"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        labels,
+        [("reply", "이번만 쓰기"), ("reply", "Gemini에 추가")]
+    );
+    assert!(read("share-preview", json!({"use":"once"}))["offer"].is_null());
+
+    let add = |name: &str, token: Value| {
+        call(
+            json!({"action":"add","from":"claude","scope":"project","folder":format!(".claude/skills:{name}"),"confirmToken":token}),
+            false,
+        )
+    };
+    let asked = add("share-preview", Value::Null);
+    let approval = &asked["approvalRequired"];
+    let details = approval["details"].as_str().unwrap();
+    assert!(
+        details.contains("scripts/preview.py") && details.contains("Gemini"),
+        "{asked}"
+    );
+    let target = folder.path().join(".gemini/skills/share-preview");
+    assert!(!target.exists());
+    let token = approval["token"].clone();
+    write("share-preview", "scripts/preview.py", "print('changed')");
+    assert!(add("share-preview", token)["error"].is_string());
+    let token = add("share-preview", Value::Null)["approvalRequired"]["token"].clone();
+    let added = add("share-preview", token.clone());
+    assert_eq!(added["added"], "share-preview", "{added}");
+    for file in ["SKILL.md", "scripts/preview.py"] {
+        assert_eq!(
+            std::fs::read(target.join(file)).unwrap(),
+            std::fs::read(source.join("share-preview").join(file)).unwrap()
+        );
+    }
+    assert!(add("share-preview", token)["error"].is_string());
+    assert!(add("share-preview", Value::Null)["error"]
+        .as_str()
+        .unwrap()
+        .contains("already"));
+    assert!(add("linked", Value::Null)["error"].is_string());
+    assert!(!folder.path().join(".gemini/skills/linked").exists());
+    for n in 0..201 {
+        write("guide", &format!("references/{n}.md"), "x");
+    }
+    assert!(add("guide", Value::Null)["error"]
+        .as_str()
+        .unwrap()
+        .contains("200"));
+    let refused = call(
+        json!({"action":"add","from":"claude","scope":"project","folder":".claude/skills:guide"}),
+        true,
+    );
+    assert!(refused["error"].as_str().unwrap().contains("read-only"));
 }

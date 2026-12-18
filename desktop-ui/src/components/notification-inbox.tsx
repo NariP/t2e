@@ -1,5 +1,8 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
+import { perWorkspace, useWorkspaceSelect } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
+import { formatDateTime } from "@/lib/format";
 import { type Notice, useInbox } from "@/lib/inbox-store";
 import { OrganizationName } from "@/lib/orgs";
 import { useState } from "react";
@@ -11,8 +14,10 @@ import { TelegramConnect } from "./telegram-connect";
 import { NoticeGroups } from "./today-notices";
 export { useInbox } from "@/lib/inbox-store";
 export type { NotificationSource, InboxState } from "@/lib/inbox-store";
-import { call, nativeWorkspace } from "@/lib/workspace";
+import { type Approval, call, nativeWorkspace } from "@/lib/workspace";
+import { workspaceStore } from "@/lib/workspace-store";
 import { Bell, RefreshCw, Settings2 } from "lucide-react";
+import { LoginCodeCard } from "./chat-blocks/login-code";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
@@ -54,12 +59,37 @@ function getVisibleNotices(items: Notice[], filter: string, service: string, sea
       .includes(query);
   });
 }
+type SecretCard = { sessionId: string; org?: string; approval: Approval };
+const secretCards = perWorkspace((data): SecretCard[] =>
+  data.sessions.flatMap((s) =>
+    s.approvals
+      .filter((a) => a.kind === "loginCode")
+      .map((approval) => ({
+        sessionId: s.id,
+        org: data.projects.find((p) => p.id === s.projectId)?.org,
+        approval,
+      })),
+  ),
+);
+function sameCards(a: SecretCard[], b: SecretCard[]) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
 export function NotificationInbox({
   org,
   onVault,
   remote = false,
+  refreshWorkspace,
   readOnly = false,
-}: { org: string; onVault?: () => void; remote?: boolean; readOnly?: boolean }) {
+}: {
+  refreshWorkspace?: () => Promise<unknown>;
+  org: string;
+  onVault?: () => void;
+  remote?: boolean;
+  readOnly?: boolean;
+}) {
+  const cards = useWorkspaceSelect(secretCards, sameCards).filter(
+    (card) => org === "all" || card.org === org,
+  );
   const { state, error, refresh } = useInbox(org);
   const [service, setService] = useState("all");
   const [filter, setFilter] = useState("unread");
@@ -99,6 +129,18 @@ export function NotificationInbox({
   const canSync = !busy && nativeWorkspace && state.sources.some((s) => s.enabled);
   return (
     <section className="notification-inbox tool-pane">
+      {cards.map(({ sessionId, approval }) => (
+        <LoginCodeCard
+          key={approval.id}
+          approval={approval}
+          disabled={readOnly}
+          onAnswer={async (allow, answers) => {
+            await call("answer_work", { sessionId, approvalId: approval.id, allow, answers });
+            if (refreshWorkspace) await refreshWorkspace();
+            else await workspaceStore.refresh();
+          }}
+        />
+      ))}
       <div className="inbox-heading">
         <div>
           <h2>알림함</h2>
@@ -157,7 +199,7 @@ export function NotificationInbox({
         />
         <span>{rows.length}개</span>
       </div>
-      {(error || message) && <p role="alert">{message || error}</p>}
+      {(error || message) && <ErrorLine>{message || error}</ErrorLine>}
       {!remote && settings && (
         <div className="inbox-settings">
           <h3>수집 계정</h3>
@@ -190,8 +232,8 @@ export function NotificationInbox({
           )}
           {state.collector && (
             <output>
-              백그라운드 수집기 확인: {new Date(state.collector.checkedAt).toLocaleString("ko-KR")}{" "}
-              · 활성 계정 {state.collector.enabledSources}개
+              백그라운드 수집기 확인: {formatDateTime(state.collector.checkedAt)} · 활성 계정{" "}
+              {state.collector.enabledSources}개
               {state.collector.errors > 0 ? ` · 연결 확인 필요 ${state.collector.errors}개` : ""}
             </output>
           )}
@@ -217,10 +259,12 @@ export function NotificationInbox({
               </span>
               <p>
                 {s.lastChecked
-                  ? `마지막 확인 ${new Date(s.lastChecked).toLocaleString("ko-KR")}`
+                  ? `마지막 확인 ${formatDateTime(s.lastChecked)}`
                   : "아직 수집하지 않았어요"}
               </p>
-              {s.error && <p role="alert">{errorMessage(s.error, "알림을 가져오지 못했어요.")}</p>}
+              {s.error && (
+                <ErrorLine>{errorMessage(s.error, "알림을 가져오지 못했어요.")}</ErrorLine>
+              )}
               <Button
                 variant="outline"
                 disabled={busy}

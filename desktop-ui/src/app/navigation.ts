@@ -1,5 +1,6 @@
 import { type ALL, type OrganizationTag, isTag } from "@/lib/orgs";
 import { readStored } from "@/lib/stored";
+import { useWindowEvent } from "@/lib/use-event";
 import {
   AudioLines,
   Bot,
@@ -19,8 +20,8 @@ import {
   Sparkles,
   Terminal,
   Vault,
-  WandSparkles,
 } from "lucide-react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 export type Page =
   | "deployments"
@@ -36,7 +37,6 @@ export type Page =
   | "home"
   | "tasks"
   | "inbox"
-  | "studio"
   | "usage"
   | "connections";
 export type Org = typeof ALL | OrganizationTag;
@@ -58,7 +58,6 @@ export const nav: { id: Page; label: string; icon: typeof Inbox }[] = [
   { id: "deployments", label: "배포 상황판", icon: Cloud },
   { id: "routines", label: "루틴", icon: RefreshCw },
   { id: "skills", label: "스킬 관리", icon: Sparkles },
-  { id: "studio", label: "크리에이티브", icon: WandSparkles },
   { id: "usage", label: "사용량", icon: ChartPie },
   { id: "vault", label: "계정·금고", icon: Vault },
   { id: "connectors", label: "커넥터", icon: Plug },
@@ -69,7 +68,6 @@ export const secondaryPages: Page[] = [
   "deployments",
   "routines",
   "skills",
-  "studio",
   "vault",
   "connectors",
 ];
@@ -77,7 +75,7 @@ export const navGroups = [
   { label: "작업 공간", pages: ["home", "projects"] },
   { label: "봇", pages: ["bots"] },
   { label: "알림과 사용량", pages: ["journal", "inbox", "usage"] },
-  { label: "작업 도구", pages: ["deployments", "routines", "skills", "studio"] },
+  { label: "작업 도구", pages: ["deployments", "routines", "skills"] },
   { label: "계정과 연결", pages: ["vault", "connectors"] },
 ];
 export const integrations = [
@@ -161,4 +159,42 @@ export function getTasks(): Task[] {
   } catch {
     return [];
   }
+}
+
+export function getInitialPage(target: string): Page {
+  if (target === "today" || target === "browser") return "home";
+  if (target === "connections") return "connections";
+  return nav.find((item) => item.id === target)?.id ?? "home";
+}
+
+export function usePageLinks(
+  page: Page,
+  setPage: (page: Page) => void,
+  openPanel: (panel: "browser" | "create") => void,
+) {
+  const show = useEffectEvent(() => openPanel("create"));
+  const [legacyStudio] = useState(() => location.hash === "#studio");
+  useEffect(() => {
+    if (!legacyStudio) return;
+    const timer = window.setTimeout(() => show(), 0);
+    return () => window.clearTimeout(timer);
+  }, [legacyStudio]);
+  useWindowEvent("hashchange", () => {
+    const target = location.hash.slice(1);
+    if (target === "studio") {
+      setPage("home");
+      history.replaceState(history.state, "", "#today");
+      window.setTimeout(() => openPanel("create"), 0);
+    } else if (target === "browser") openPanel("browser");
+    else if (target === "today" || target === "home") setPage("home");
+    else if (target === "connections") setPage("connections");
+    else {
+      const next = nav.find((item) => item.id === target);
+      if (next) setPage(next.id);
+    }
+  });
+  useEffect(() => {
+    const next = page === "home" ? "today" : page;
+    if (location.hash.slice(1) !== next) history.replaceState(history.state, "", `#${next}`);
+  }, [page]);
 }

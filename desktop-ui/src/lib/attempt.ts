@@ -1,7 +1,7 @@
-export async function attempt<T, E = void>(
+export async function attempt<T, E = never>(
   work: () => T | Promise<T>,
   onError?: (error: unknown) => E | Promise<E>,
-  after?: () => void,
+  after?: () => void | Promise<void>,
 ): Promise<T | E> {
   try {
     return await work();
@@ -9,10 +9,10 @@ export async function attempt<T, E = void>(
     if (!onError) throw error;
     return await onError(error);
   } finally {
-    after?.();
+    if (after) await after();
   }
 }
-export function attemptSync<T, E = void>(
+export function attemptSync<T, E = never>(
   work: () => T,
   onError?: (error: unknown) => E,
   after?: () => void,

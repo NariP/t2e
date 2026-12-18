@@ -32,8 +32,23 @@ test("applying and clearing window chrome updates only the root overlay attribut
   assert.equal(root.dataset.theme, "dark");
 });
 
-const layout = readFileSync(new URL("../src/shell-layout.css", import.meta.url), "utf8");
-const { window } = new JSDOM(`<style>${layout}</style>`);
+const layout = [
+  "shell-layout",
+  "app/brand",
+  "app/sidebar",
+  "components/workbench",
+  "components/today-notices",
+  "components/bot-roster",
+]
+  .map((name) => readFileSync(new URL(`../src/${name}.css`, import.meta.url), "utf8"))
+  .join("\n");
+const iconStyles = readFileSync(
+  new URL("../src/components/ui/icon-buttons.css", import.meta.url),
+  "utf8",
+);
+const { window } = new JSDOM(`<style>${layout}</style><style>${iconStyles}</style>`);
+const tokens = window.getComputedStyle(window.document.documentElement);
+const cell = Number.parseFloat(tokens.getPropertyValue("--icon-cell"));
 const rules = Array.from(window.document.styleSheets[0].cssRules);
 const desktop = "(min-width: 701px)";
 const narrow = "(max-width: 700px)";
@@ -72,11 +87,7 @@ test("the overlay header centers its date and actions on the macOS traffic light
     lightsCenter,
   );
   const reopen = ".workbench:has(.compact-shell) > .panel-reopen";
-  assert.equal(
-    Number.parseFloat(style(`${overlay} ${reopen}`).top) +
-      Number.parseFloat(style(reopen).height) / 2,
-    lightsCenter,
-  );
+  assert.equal(Number.parseFloat(style(`${overlay} ${reopen}`).top) + cell / 2, lightsCenter);
 });
 
 test("the compact topbar fits 28px actions and reserves space for reopening the panel", () => {
@@ -86,18 +97,15 @@ test("the compact topbar fits 28px actions and reserves space for reopening the 
   const reopen = style(".workbench:has(.compact-shell) > .panel-reopen");
   assert.equal(reopen.top, "6px");
   assert.equal(reopen.right, "8px");
-  assert.equal(reopen.width, "28px");
-  assert.equal(reopen.height, "28px");
-  assert.equal(style(`.workbench:has(> .panel-reopen) ${topbar}`).paddingRight, "40px");
-  for (const selector of [
-    ".compact-shell .topbar-right > button",
-    ".compact-shell .topbar-right .energy-trigger",
-  ]) {
-    const action = style(selector);
-    assert.equal(action.width, "28px");
-    assert.equal(action.height, "28px");
-    assert.equal(action.padding, "6px");
-  }
+  assert.equal(cell, 28);
+  assert.equal(
+    style(`.workbench:has(> .panel-reopen) ${topbar}`).paddingRight,
+    "calc(8px + var(--icon-cell) + var(--icon-group))",
+  );
+  assert.equal(style(".compact-shell .topbar-right").gap, "var(--icon-gap)");
+  assert.equal(style(".app-history").gap, "var(--icon-gap)");
+  assert.match(iconStyles, /width: var\(--icon-button-size\);/u);
+  assert.match(iconStyles, /height: var\(--icon-button-size\);/u);
 });
 
 test("the desktop rail and both panel modes start below the same 40px header", () => {
@@ -124,15 +132,16 @@ test("the icon rail is 44px wide and everything in it fits", () => {
     style(".workbench:has(.compact-shell)", desktop).getPropertyValue("--sidebar-size"),
     "44px",
   );
-  for (const selector of [`${rail} .nav-item`, `${rail} .rail-bot`])
-    assert.equal(style(selector, desktop).width, "36px", selector);
+  assert.equal(style(`${rail} .rail-bot`, desktop).width, "36px");
+  assert.equal(style(`${rail} .nav-item`, desktop).marginInline, "auto");
+  assert.ok(cell <= 44);
   const icons = readFileSync(
     new URL("../src/components/sidebar-icon.tsx", import.meta.url),
     "utf8",
   );
-  assert.match(icons, /size = 16/u);
+  assert.doesNotMatch(icons, /size=|strokeWidth=/u);
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
-  assert.match(app, /<SidebarIcon icon=\{Search\} size=\{17\}/u);
+  assert.match(app, /<SidebarIcon icon=\{Search\}/u);
   assert.match(app, /<SidebarIcon icon=\{Globe\}/u);
   assert.match(app, /className="nav-item"\s+aria-label="빠르게 찾기"/u);
 });

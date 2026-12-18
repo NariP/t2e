@@ -356,12 +356,15 @@ fn delegated_projects_obey_org_and_three_job_limit_and_report_to_origin() {
         text: "Prepare report".into(),
     };
     turn(&mut db, &run, |_| Ok("Report ready".into())).unwrap();
-    assert!(
-        lookup(&db, json!({"kind":"messages","id":parent}))[0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("Report ready")
-    );
+    let report = crate::today::bots::autonomy::claim(&mut db)
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.turn.id, parent);
+    turn(&mut db, &report.turn, |_| Ok("Summary".into())).unwrap();
+    let page = lookup(&db, json!({"kind":"messageFeed","id":parent}));
+    assert_eq!(page["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(page["messages"][0]["text"], "Summary");
+    assert_eq!(page["messages"][0]["reports"][0]["body"], "Report ready");
     assert!(delegate(&mut db, &project, "fourth").is_ok());
     assert_eq!(
         lookup(&db, json!({"kind":"relations","id":parent}))
@@ -946,6 +949,7 @@ fn an_agent_run_is_not_told_to_use_blocks_that_tools_replace() {
         assert!(!preface.contains("t2e-memory"));
         assert!(preface.contains("t2e-browser-request"));
         assert!(preface.contains("t2e-chrome-import"));
+        assert!(preface.contains("프로젝트 폴더 안에 git worktree를 만들지 마세요"));
         assert!(ctx.prompt.contains("t2e-decision"));
         Ok("Planned.".into())
     })
@@ -1783,7 +1787,6 @@ fn parity_storage_reader_opens_while_another_connection_owns_the_writer_slot() {
         "routines",
         "custom_providers",
         "swarm_boards",
-        "skill_routes",
         "renderer_connectors",
         "background_commands",
     ] {
@@ -1840,4 +1843,140 @@ fn parity_index_only_sends_changed_threads_and_invalidates_selected_details() {
         selected(&opened["revision"])["order"]["sessions"],
         json!(["a"])
     );
+}
+
+#[test]
+fn a_cancelled_inquiry_is_shown_for_half_an_hour_and_old_records_are_not() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(
+        "PRAGMA foreign_keys=ON;
+         CREATE TABLE conversation_mail(request TEXT PRIMARY KEY,source TEXT NOT NULL,target TEXT NOT NULL,
+            action TEXT NOT NULL,instruction TEXT NOT NULL,queue_request TEXT NOT NULL UNIQUE,state TEXT NOT NULL DEFAULT 'queued');",
+    )
+    .unwrap();
+    relay::install(&db).unwrap();
+    relay::install(&db).unwrap();
+    db.execute_batch(
+        "PRAGMA foreign_keys=OFF;
+         CREATE TABLE threads(id TEXT PRIMARY KEY,title TEXT);
+         CREATE TABLE followups(id INTEGER PRIMARY KEY,request TEXT,state TEXT);
+         INSERT INTO threads VALUES('from','From'),('to','To');
+         INSERT INTO conversation_mail(request,source,target,action,instruction,queue_request,state) VALUES
+            ('old','from','to','ask','Old','q0','cancelled'),('now','from','to','ask','Now','q1','queued'),
+            ('open','from','to','ask','Open','q2','queued');
+         INSERT INTO followups(request,state) VALUES('q1','ready'),('q2','ready');",
+    )
+    .unwrap();
+    let expired = || -> std::collections::BTreeMap<String, bool> {
+        let rows = relay::receipts(&db, "from").unwrap();
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                let request = row["request"].as_str().unwrap().to_owned();
+                (request, row["expired"].as_bool().unwrap())
+            })
+            .collect()
+    };
+    relay::cancel(&db, "from", "now").unwrap();
+    let shown = expired();
+    assert!(shown["old"] && !shown["now"] && !shown["open"]);
+    db.execute(
+        "UPDATE conversation_mail SET closed=closed-1801 WHERE request='now'",
+        [],
+    )
+    .unwrap();
+    assert!(expired()["now"]);
+}
+
+#[test]
+fn recent_decisions_stay_in_place_once_answered_and_reload_only_when_they_change() {
+    let profile = tempdir().unwrap();
+    let db = database(profile.path()).unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('builder','bot','Builder','shared'),('project','project','Project','shared');
+         INSERT INTO threads(id,space,title) VALUES('chat','builder','Chat'),('child','project','Task'),('other','project','Other');
+         INSERT INTO tasks(request,parent,child,prompt) VALUES('job','chat','child','Task');
+         INSERT INTO messages(thread,role,body,request) VALUES('chat','user','build it','r1');
+         INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
+         VALUES('first','chat','live:first','r1','approval','Run build\ncargo build','[\"approve\",\"approve_run\",\"deny\"]','{\"presentation\":{\"steps\":[]}}');
+         INSERT INTO messages(thread,role,body) VALUES('chat','assistant','started a task');
+         INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
+         VALUES('task','child','live:task','job','approval','Publish plan\nsteps','[]','{\"presentation\":{\"steps\":[{\"summary\":\"a\",\"target\":\"b\"}]}}');
+         INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
+         VALUES('elsewhere','other','live:elsewhere','x','question','Unrelated','[]','{}');
+         INSERT INTO messages(thread,role,body) VALUES('chat','assistant','later');",
+    )
+    .unwrap();
+    let ids: Vec<i64> = db
+        .prepare("SELECT id FROM messages WHERE thread='chat' ORDER BY id")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    let key = |id: &str| {
+        let mut rows = vec![json!({ "id": id })];
+        sync::mark_details(&db, &mut rows, &[id].into_iter().collect()).unwrap();
+        rows[0]["detailKey"].clone()
+    };
+    let recent = || {
+        query(
+            &db,
+            Query::RecentDecisions {
+                thread: "chat".into(),
+            },
+        )
+        .unwrap()
+    };
+    let before = recent();
+    assert_eq!(
+        before,
+        json!([
+            {"id":"first","thread":"chat","kind":"approval","state":"pending","answer":"","prompt":"Run build\ncargo build","plan":false,"after":ids[0]},
+            {"id":"task","thread":"child","kind":"approval","state":"pending","answer":"","prompt":"Publish plan\nsteps","plan":true,"after":ids[1]}
+        ])
+    );
+    let (chat, child) = (key("chat"), key("child"));
+    assert_eq!(key("chat"), chat);
+    db.execute_batch(
+        "UPDATE thread_decisions SET state='answered',answer='approve_run' WHERE id='first';
+         UPDATE thread_decisions SET state='denied',answer='expired' WHERE id='task';",
+    )
+    .unwrap();
+    assert_ne!(key("chat"), chat);
+    assert_ne!(key("child"), child);
+    let after = recent();
+    assert_eq!(after[0]["state"], "answered");
+    assert_eq!(after[0]["answer"], "approve_run");
+    assert_eq!(after[0]["after"], before[0]["after"]);
+    assert_eq!(after[1]["answer"], "expired");
+    for n in 0..60 {
+        db.execute(
+            "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options,state,answer) VALUES(?1,'chat',?1,'r1','question','Pick?','[]','{}','answered',?2)",
+            params![format!("q{n}"), "x".repeat(500)],
+        )
+        .unwrap();
+    }
+    db.execute_batch(
+        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES('card','chat','r2','r2','approval','Ship it?','[]','{}');
+         INSERT INTO messages(thread,role,body) VALUES('chat','assistant','Ship it?');",
+    )
+    .unwrap();
+    let reply = db.last_insert_rowid();
+    decisions::place_after_reply(&db, "chat", "r2", reply).unwrap();
+    let placed: i64 = db
+        .query_row(
+            "SELECT placed FROM thread_decisions WHERE id='card'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(placed, reply);
+    let bounded = recent();
+    let rows = bounded.as_array().unwrap();
+    assert_eq!(rows.len(), 50);
+    assert_eq!(rows[48]["id"], "q59");
+    assert_eq!(rows[48]["answer"].as_str().unwrap().chars().count(), 300);
+    assert_eq!(rows[49]["id"], "card");
 }

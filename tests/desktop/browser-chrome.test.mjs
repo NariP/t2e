@@ -193,7 +193,15 @@ test("F07-06 the browser screen pairs a Chrome profile to the chosen organizatio
       name,
     );
   (await inside("Chrome 프로필 연결")).click();
-  (await inside("Work")).click();
+  (
+    await view.find(
+      () =>
+        [...dialog.querySelectorAll("li")]
+          .find((row) => row.textContent.startsWith("Work"))
+          ?.querySelector("button:not(:disabled)"),
+      "Work row",
+    )
+  ).click();
   const code = await view.find(
     () =>
       [...dialog.querySelectorAll("output")]

@@ -140,6 +140,14 @@ fn parity_notification_once_then_resume_asking_thread() {
     }
     let first = capture(&f, RunnerId::Claude, "next", "next", RECEIVED);
     assert_eq!(first["resume"], "remote");
+    let runs: i64 = db
+        .query_row(
+            "SELECT count(*) FROM messages WHERE thread=? AND role<>'user' AND run='next'",
+            [&f.thread],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(runs, 1);
     let data = first["contextUpdate"].as_str().unwrap();
     assert!(
         !data.contains("news-0") && data.contains("news-3") && data.matches("news-").count() == 3
@@ -448,4 +456,262 @@ fn parity_delta_retries_without_replaying_unchanged_sections() {
     }
     let same = capture(&f, RunnerId::Claude, "unchanged", "continue", RECEIVED);
     assert!(same["contextUpdate"].is_null());
+}
+
+#[test]
+fn project_folder_runner_uses_a_private_temporary_directory() {
+    let f = fixture();
+    let out = tempdir().unwrap();
+    let cmd=fake(out.path(),&format!("IFS= read -r start\nprintf '%s' \"${{TMPDIR:-}}\" > \"$OUT/tmp\"\ncat <<'EOF'\n{RECEIVED}\nEOF"));
+    let mut db = database(f.profile.path()).unwrap();
+    let turn = model::Turn {
+        id: f.thread.clone(),
+        text: "test".into(),
+        request: "temp".into(),
+    };
+    model::turn_with_options(&mut db, &turn, &f.options, |ctx| {
+        let agent = ctx.agent.unwrap();
+        let mut req = request(&f, &agent, RunnerId::Claude);
+        req.request = "temp";
+        run(cmd, &req, |_, _| {}).map(|v| v.reply)
+    })
+    .unwrap();
+    let actual = fs::read_to_string(out.path().join("tmp")).unwrap();
+    assert_eq!(
+        Path::new(&actual),
+        crate::workspace::scratch::folder(f.profile.path(), &f.thread).unwrap()
+    );
+    assert!(Path::new(&actual).is_dir());
+}
+
+#[test]
+fn runner_scratch_path_has_no_spaces_and_leaves_room_for_sockets() {
+    let root = Path::new("/Users/someone/Library/Application Support/app.t2e.desktop.dev");
+    let thread = "0123456789abcdef0123456789abcdef";
+    let path = crate::workspace::scratch::folder(root, thread).unwrap();
+    let path = path.to_str().unwrap();
+    assert!(path.starts_with("/Users/someone/Library/Caches/app.t2e.desktop.dev/"));
+    assert!(!path.contains(' ') && path.len() <= 75, "{path}");
+    let other = crate::workspace::scratch::folder(root, "another").unwrap();
+    assert_ne!(other.to_str().unwrap(), path);
+}
+
+#[test]
+fn project_folder_scratch_retains_linked_files_and_waits_seven_days() {
+    let f = fixture();
+    let db = database(f.profile.path()).unwrap();
+    let scratch = crate::workspace::scratch::prepare(f.profile.path(), &f.thread).unwrap();
+    let keep = scratch.join("image one.png");
+    fs::write(&keep, "one").unwrap();
+    let discard = scratch.join("cache");
+    fs::write(&discard, "temp").unwrap();
+    db.execute(
+        "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
+        params![
+            f.thread,
+            format!("![image]({})", url::Url::from_file_path(&keep).unwrap())
+        ],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO deliveries VALUES('x',?,'work','submitted')",
+        [&f.thread],
+    )
+    .unwrap();
+    let sweep = |time| crate::workspace::scratch::clean(f.profile.path(), &db, time).unwrap();
+    let now = crate::jobs::clock();
+    sweep(now + 700000);
+    assert!(discard.exists());
+    db.execute("UPDATE deliveries SET state='done'", [])
+        .unwrap();
+    sweep(now + 604799);
+    assert!(discard.exists());
+    sweep(now + 604805);
+    assert!(!discard.exists());
+    assert!(keep.is_file());
+}
+
+#[test]
+fn a_saved_reply_names_the_model_that_really_wrote_it() {
+    let f = fixture();
+    let events = format!(
+        "{}\n{}\n{RECEIVED}",
+        r#"{"type":"configuration","model":"default"}"#,
+        r#"{"type":"configuration","model":"claude-opus-5-5","effort":"high"}"#
+    );
+    capture(&f, RunnerId::Claude, "named", "hello", &events);
+    let db = database(f.profile.path()).unwrap();
+    let saved: String = db
+        .query_row(
+            &format!(
+                "SELECT {} FROM messages m WHERE thread=? AND role='assistant'",
+                model::MESSAGE_JSON
+            ),
+            [&f.thread],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let saved: Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(saved["run"], "named");
+    assert_eq!(saved["model"], "claude-opus-5-5");
+}
+
+const CHECKPOINT_HEADINGS: [&str; 9] = [
+    "## Goal",
+    "## Pending asks",
+    "## In progress",
+    "## Next",
+    "## Done",
+    "## Decisions",
+    "## Constraints",
+    "## Exact identifiers",
+    "## Unverified",
+];
+
+fn long_conversation(f: &Fixture) -> i64 {
+    let db = database(f.profile.path()).unwrap();
+    capture(
+        f,
+        RunnerId::Codex,
+        "first",
+        "Build the release notes page",
+        RECEIVED,
+    );
+    db.execute(
+        "INSERT INTO messages(thread,role,body) VALUES(?,'user','constraint: never push to main')",
+        [&f.thread],
+    )
+    .unwrap();
+    for n in 0..60 {
+        let role = if n % 2 == 0 { "user" } else { "assistant" };
+        let body = format!(
+            "step {n}: edit src/app/page-{n}.tsx and run `pnpm test --filter notes` per https://example.test/doc/{n} {}",
+            "detail ".repeat(300)
+        );
+        db.execute(
+            "INSERT INTO messages(thread,role,body) VALUES(?,?,?)",
+            params![f.thread, role, body],
+        )
+        .unwrap();
+    }
+    db.execute(
+        "INSERT INTO journal(kind,org,day,tag,title,body) VALUES('todo','personal','','','Renew the domain certificate','')",
+        [],
+    )
+    .unwrap();
+    let todo = db.last_insert_rowid();
+    db.execute(
+        "INSERT INTO run_outcomes(thread,request,body) VALUES(?,'outcome',?)",
+        params![
+            f.thread,
+            json!({"source":"agent_report","status":"incomplete","summary":"Half of the notes page is done","remaining":["Renew the domain certificate","Write the migration note"],"evidence":[]}).to_string()
+        ],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options,state,answer) VALUES('decided',?,'decided-source','decided-root','choice','Which branch should we use?','[]','{}','answered','release')",
+        [&f.thread],
+    )
+    .unwrap();
+    todo
+}
+
+#[test]
+fn a_native_compaction_sends_a_checkpoint_and_a_runner_switch_keeps_the_full_packet() {
+    let f = fixture();
+    let todo = long_conversation(&f);
+    let full = capture(&f, RunnerId::Claude, "switch", "continue", RECEIVED);
+    let full_history = full["conversationHistory"].as_str().unwrap().to_owned();
+    let full_update = full["contextUpdate"].as_str().unwrap_or("").to_owned();
+    assert!(full_history.contains("userRequestsAndConstraints"));
+    let compact = r#"{"type":"compaction"}
+{"type":"done","status":"completed"}"#;
+    capture(&f, RunnerId::Claude, "compress", "/compact", compact);
+    let after = capture(&f, RunnerId::Claude, "after", "go on", RECEIVED);
+    assert_eq!(after["resume"], "remote");
+    let checkpoint = after["conversationHistory"].as_str().unwrap();
+    let update = after["contextUpdate"].as_str().unwrap_or("");
+    let mut at = 0;
+    for heading in CHECKPOINT_HEADINGS {
+        let found = checkpoint[at..]
+            .find(&format!("{heading}\n"))
+            .unwrap_or_else(|| panic!("{heading}"));
+        at += found + heading.len();
+    }
+    assert!(!checkpoint.contains("userRequestsAndConstraints"));
+    assert!(checkpoint.contains("Build the release notes page"));
+    assert!(checkpoint.contains("never push to main"));
+    assert!(checkpoint.contains(&format!("journal:#{todo}")));
+    assert!(!checkpoint.contains("Renew the domain certificate"));
+    assert!(checkpoint.contains("Write the migration note"));
+    assert!(checkpoint.contains("Half of the notes page is done"));
+    assert!(checkpoint.contains("Which branch should we use? → release"));
+    for id in [
+        "src/app/page-59.tsx",
+        "https://example.test/doc/59",
+        "pnpm test --filter notes",
+    ] {
+        assert!(checkpoint.contains(id), "{id}");
+    }
+    let recent = &checkpoint[checkpoint.find("## Recent\n").unwrap()..];
+    assert_eq!(recent.lines().filter(|l| l.starts_with("- ")).count(), 4);
+    assert!(update.contains("## Open items") && update.contains("Renew the domain certificate"));
+    assert!(!checkpoint.contains("분 전") && !checkpoint.contains(" ago"));
+    let before = full_history.len() + full_update.len();
+    let now = checkpoint.len() + update.len();
+    println!("post-compaction appended bytes: full packet {before} (history {}, sections {}), checkpoint {now} (history {}, sections {})", full_history.len(), full_update.len(), checkpoint.len(), update.len());
+    assert!(now * 3 < before, "{now} vs {before}");
+    let next = capture(&f, RunnerId::Claude, "next", "and then", RECEIVED);
+    assert_eq!(next["conversationHistory"], Value::Null);
+    capture(&f, RunnerId::Claude, "compress-again", "/compact", compact);
+    let switched = capture(&f, RunnerId::Codex, "switched", "switch now", RECEIVED);
+    let history = switched["conversationHistory"].as_str().unwrap();
+    assert!(history.contains("userRequestsAndConstraints") && !history.contains("## Goal\n"));
+}
+
+#[test]
+fn a_checkpoint_is_repeated_until_the_runner_acknowledges_it() {
+    let f = fixture();
+    long_conversation(&f);
+    capture(&f, RunnerId::Codex, "same", "more", RECEIVED);
+    let compact = r#"{"type":"compaction"}
+{"type":"done","status":"completed"}"#;
+    capture(&f, RunnerId::Codex, "compress", "/compact", compact);
+    let failed = r#"{"type":"session","id":"remote"}
+{"type":"done","status":"failed","error":"unavailable"}"#;
+    let first = capture(&f, RunnerId::Codex, "lost", "go", failed);
+    assert!(first["conversationHistory"]
+        .as_str()
+        .unwrap()
+        .contains("## Goal\n"));
+    let retry = capture(&f, RunnerId::Codex, "retry", "go", RECEIVED);
+    assert!(retry["conversationHistory"]
+        .as_str()
+        .unwrap()
+        .contains("## Goal\n"));
+    let later = capture(&f, RunnerId::Codex, "later", "go", RECEIVED);
+    assert_eq!(later["conversationHistory"], Value::Null);
+}
+
+#[test]
+fn given_help_is_remembered_per_runner_session_and_forgotten_on_compaction_or_switch() {
+    let f = fixture();
+    let given = r#"{"type":"session","id":"remote"}
+{"type":"context_received"}
+{"type":"help_given","action":"web","digest":"web-digest"}
+{"type":"result","text":"answer"}
+{"type":"done","status":"completed"}"#;
+    let first = capture(&f, RunnerId::Claude, "first", "hello", given);
+    assert_eq!(first["givenHelp"], Value::Null);
+    let second = capture(&f, RunnerId::Claude, "second", "again", RECEIVED);
+    assert_eq!(second["givenHelp"], json!({"web":"web-digest"}));
+    assert_eq!(second["contextUpdate"], Value::Null);
+    let switched = capture(&f, RunnerId::Codex, "switched", "other runner", RECEIVED);
+    assert_eq!(switched["givenHelp"], Value::Null);
+    capture(&f, RunnerId::Codex, "given", "again", given);
+    let compact = r#"{"type":"compaction"}
+{"type":"done","status":"completed"}"#;
+    capture(&f, RunnerId::Codex, "compress", "/compact", compact);
+    let after = capture(&f, RunnerId::Codex, "after", "go", RECEIVED);
+    assert_eq!(after["givenHelp"], Value::Null);
 }

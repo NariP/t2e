@@ -65,7 +65,7 @@ test("a bot composer follows the model table, keeps sign-in in place and lets on
     "Codex profile",
   );
   codex.click();
-  await until(() => shown("Codex", "지휘 · gpt-6-sol high"), "chosen AI");
+  await until(() => shown("Codex", "지휘 · GPT-6 Sol high"), "chosen AI");
 
   const count = runs().length;
   await s.say(await s.openBot("Planner"), "Second request");
@@ -73,7 +73,7 @@ test("a bot composer follows the model table, keeps sign-in in place and lets on
   assert.equal(runs().at(-1).args.manualRunner, true);
   assert.equal(runs().at(-1).args.options.runner, "codex");
   await until(
-    () => !runner()?.disabled && shown("Codex", "지휘 · gpt-6-sol high"),
+    () => !runner()?.disabled && shown("Codex", "지휘 · GPT-6 Sol high"),
     "choice kept after sending",
   );
 
@@ -84,7 +84,7 @@ test("a bot composer follows the model table, keeps sign-in in place and lets on
 });
 
 test("the project and bot composer uses the same button gap as Today", async () => {
-  const css = await readFile("desktop-ui/src/workspace.css", "utf8");
+  const css = await readFile("desktop-ui/src/components/chat-composer.css", "utf8");
   const spaced = [...css.matchAll(/([^{}]+)\{[^}]*\bgap:\s*12px/gu)].map(([, head]) => head.trim());
   for (const head of spaced.filter((head) => head.startsWith(".work-compose >")))
     assert.ok(head.includes(":not(.compact-composebar)"), head);
@@ -108,6 +108,10 @@ test("an asynchronous run failure appears only in the affected chat", async (t) 
   await until(() => s.text().includes("saving the result failed"), "run failure", 2500);
   await s.openBot("Reviewer");
   await until(() => s.text().includes("unrelated failure"), "other failure", 2500);
-  assert.ok(!s.text().includes("saving the result failed"));
+  await until(
+    () => !s.text().includes("saving the result failed"),
+    "the first chat's failure leaves with it",
+    2500,
+  );
   assert.deepEqual(noErrors(app), []);
 });

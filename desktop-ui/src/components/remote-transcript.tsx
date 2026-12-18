@@ -3,6 +3,7 @@ import { CaptureShortcuts } from "./capture-receipts";
 const emptyNotices: Notice[] = [];
 import type { Session } from "@/lib/workspace";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { DecisionRenderer, type RenderPendingDecision } from "./inline-decisions";
 import { LatestMessageButton } from "./latest-message-button";
 import { NoticeGroups, useTodayNotices } from "./today-notices";
 import { VirtualMessages, useTranscriptFollow } from "./virtual-messages";
@@ -17,7 +18,9 @@ export function RemoteTranscript({
   canExecute,
   today = false,
   top,
+  renderDecision,
 }: {
+  renderDecision?: RenderPendingDecision;
   top?: ReactNode;
   today?: boolean;
   canExecute: boolean;
@@ -51,16 +54,18 @@ export function RemoteTranscript({
           {top}
           {today && <CaptureShortcuts readOnly={!canExecute} />}
           {session && (
-            <VirtualMessages
-              canExecute={canExecute}
-              session={session}
-              projectId={projectId}
-              name={name}
-              scrollRef={scroll}
-              variant="remote"
-              beforeReply={beforeReply}
-              notices={notices}
-            />
+            <DecisionRenderer value={renderDecision}>
+              <VirtualMessages
+                canExecute={canExecute}
+                session={session}
+                projectId={projectId}
+                name={name}
+                scrollRef={scroll}
+                variant="remote"
+                beforeReply={beforeReply}
+                notices={notices}
+              />
+            </DecisionRenderer>
           )}
           {!session && <NoticeGroups notices={notices} readOnly={!canExecute} />}
           <div className="remote-transcript-status" aria-live="polite">

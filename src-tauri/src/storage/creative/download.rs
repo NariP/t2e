@@ -1,4 +1,4 @@
-use super::{err, Result};
+use super::{err, Download, ProfileRoot, Result};
 use std::{
     fs::File,
     io::{Read, Seek, Write},
@@ -7,7 +7,18 @@ use std::{
 };
 use url::Url;
 pub(super) const MAX: u64 = 256 * 1024 * 1024;
-pub(super) fn fetch(location: &str) -> Result<File> {
+pub(super) fn fetch(root: &ProfileRoot, wanted: &Download) -> Result<File> {
+    match &wanted.server {
+        Some(server) => {
+            let file = tempfile::tempfile().map_err(err)?;
+            let out = file.try_clone().map_err(err)?;
+            crate::artifacts::fetch_result(root, server, &wanted.url, out)?;
+            Ok(file)
+        }
+        None => fetch_public(&wanted.url),
+    }
+}
+fn fetch_public(location: &str) -> Result<File> {
     let url = Url::parse(location).map_err(|_| "Invalid generation result URL")?;
     if url.scheme() != "https"
         || url.port_or_known_default() != Some(443)

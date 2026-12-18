@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import {
   type BotRow,
@@ -25,6 +26,7 @@ import {
   lazy,
   useEffect,
   useEffectEvent,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -39,6 +41,7 @@ import { CopyIdButton } from "./copy-id-button";
 import { Timed } from "./render-probe";
 import { NoticeChatCard } from "./today-notices";
 import { Button } from "./ui/button";
+import { useFailureToast } from "./ui/toast";
 import { useWorkbench } from "./workbench";
 import "./bots.css";
 const ProjectWorkspace = lazy(() =>
@@ -95,6 +98,7 @@ export function BotHome({
     [bot, data.sessions],
   );
   const [error, setError] = useState("");
+  useFailureToast(`bot-${useId()}`, error, "봇 설정을 저장하지 못했어요.");
   const [chatId, setChatId] = useState("");
   const panel = useWorkbench();
   const panelScope = panel.scope;
@@ -242,13 +246,13 @@ export function BotHome({
                 <CopyIdButton id={bot.id} label="봇 ID" />
                 <Button
                   variant="ghost"
-                  size="icon-xs"
+                  size="icon"
                   type="button"
                   aria-label="봇 설정"
                   title="봇 설정"
                   onClick={() => onEdit?.()}
                 >
-                  <Settings2 size={14} />
+                  <Settings2 />
                 </Button>
               </div>
             </div>
@@ -264,11 +268,6 @@ export function BotHome({
                   writeStoredJson("t2e.soul-change-acked", next);
                 }}
               />
-            )}
-            {error && (
-              <p role="alert" className="workspace-error bot-home-error">
-                {error}
-              </p>
             )}
             <BotNextApproval bot={bot} canExecute={canExecute} />
             {sessionId && (chat || remoteWorkspace) ? (
@@ -347,11 +346,7 @@ export function BotSidePanel({
   return (
     <div className="tool-pane bot-side-panel">
       <h2>{bot.name}</h2>
-      {error && (
-        <p role="alert" className="workspace-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       {alerts.length > 0 && (
         <section className="bot-side-alerts" aria-label="새 알림">
           <h3>새 알림 {alerts.length}</h3>

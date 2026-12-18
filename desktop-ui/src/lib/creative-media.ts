@@ -1,3 +1,4 @@
+import { fileReference } from "./file-reference.ts";
 import type { Workspace } from "./workspace";
 export type MediaKind = "image" | "video" | "audio";
 export type MediaItem = {
@@ -12,6 +13,7 @@ export type MediaItem = {
   org?: string;
   source?: string;
   sessionTitle?: string;
+  mentioned?: boolean;
 };
 export const mediaMime: Record<string, string> = {
   png: "image/png",
@@ -53,7 +55,8 @@ export function mediaReference(
   if (value === null) return null;
   if (!value || [...value].some((c) => c.charCodeAt(0) < 0x20)) return null;
   const local = value.startsWith("/") && !value.startsWith("//");
-  const type = mediaKind(local ? value.replace(/[?#]/g, "_") : value) || kind;
+  const named = mediaKind(local ? value.replace(/[?#]/g, "_") : value);
+  const type = local ? named : named || kind;
   if (!type) return null;
   if (local)
     return {
@@ -86,17 +89,41 @@ function sharedMedia(text: string, projectId: string, sessionId?: string) {
       embedded ? "image" : undefined,
       sessionId,
     );
-    if (item) rows.push({ item, embedded });
+    if (item) rows.push({ item: { ...item, sessionId }, embedded });
   }
   return rows;
+}
+export function writtenMedia(raw: string, projectId: string, sessionId: string): MediaItem | null {
+  const text = raw.trim();
+  const absolute = /^(?:file:\/\/)?\/(?!\/)[^\n]+\.\w{2,5}$/iu.test(text);
+  if (absolute) {
+    const item = mediaReference(text, projectId, "", undefined, sessionId);
+    return item && { ...item, mentioned: true };
+  }
+  const path = fileReference(text)?.path;
+  const kind = path && mediaKind(path);
+  if (!kind) return null;
+  const name = path.split("/").pop() ?? path;
+  return { id: `${projectId}:${path}`, projectId, sessionId, path, name, kind, mentioned: true };
+}
+function mentions(text: string, projectId: string, sessionId: string, linked: MediaItem[]) {
+  const prose = text.replace(/```[\s\S]*?(?:```|$)/g, "");
+  return [...prose.matchAll(/`([^`\n]+)`/g)].flatMap((match) => {
+    const item = writtenMedia(match[1] ?? "", projectId, sessionId);
+    const path = item?.path;
+    if (!path) return [];
+    const isLinked = linked.some((row) => row.path === path || row.path?.endsWith(`/${path}`));
+    return isLinked ? [] : [item];
+  });
 }
 export function linkedMedia(text: string, projectId: string, sessionId: string): MediaItem[] {
   const rows = sharedMedia(text, projectId, sessionId);
   const embedded = new Set(rows.filter((row) => row.embedded).map((row) => row.item.id));
+  const linked = rows.map((row) => row.item);
   return uniqueMedia(
-    rows
-      .map((row) => row.item)
-      .filter((item) => item.path && item.kind !== "audio" && !embedded.has(item.id)),
+    [...linked, ...mentions(text, projectId, sessionId, linked)].filter(
+      (item) => item.path && item.kind !== "audio" && !embedded.has(item.id),
+    ),
   );
 }
 export function conversationMedia(data: Workspace): MediaItem[] {
@@ -112,6 +139,7 @@ export function conversationMedia(data: Workspace): MediaItem[] {
         rows.set(id, {
           id,
           projectId: project.id,
+          sessionId: session.id,
           attachmentId: file.id,
           name: file.name,
           kind: kind as MediaKind,

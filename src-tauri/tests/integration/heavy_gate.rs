@@ -1,0 +1,213 @@
+use std::{
+    fs,
+    io::Write,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    time::{Duration, Instant},
+};
+use t2e::heavy_gate::{install, parse_rules, Gate, Rules};
+
+struct Lab {
+    dir: tempfile::TempDir,
+    bin: PathBuf,
+    real: PathBuf,
+}
+
+fn executable(path: &Path, body: &str) {
+    fs::write(path, body).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn lab(slots: usize) -> Lab {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real");
+    let running = dir.path().join("running");
+    fs::create_dir_all(&real).unwrap();
+    fs::create_dir_all(&running).unwrap();
+    executable(
+        &real.join("cargo"),
+        &format!(
+            "#!/bin/sh\nrunning='{running}'\ntouch \"$running/$$\"\nls \"$running\" | wc -l | tr -d ' ' >> '{peak}'\nprintf '%s\\n' $$ >> '{pids}'\nsleep \"${{FAKE_SLEEP:-0.4}}\"\nrm -f \"$running/$$\"\nexit \"${{FAKE_EXIT:-0}}\"\n",
+            running = running.display(),
+            peak = dir.path().join("peak").display(),
+            pids = dir.path().join("pids").display(),
+        ),
+    );
+    executable(
+        &real.join("pnpm"),
+        "#!/bin/sh\ncargo build\nexit $(( $? + 1 ))\n",
+    );
+    executable(
+        &real.join("tsc"),
+        "#!/bin/sh\ncat\nprintf 'err\\n' >&2\nexit 3\n",
+    );
+    let rules = Rules {
+        slots,
+        rules: parse_rules("cargo build; pnpm test; tsc -b").unwrap(),
+    };
+    let bin = install(
+        &dir.path().join("shim"),
+        &rules,
+        &Gate {
+            exe: PathBuf::from(env!("CARGO_BIN_EXE_t2e")),
+            slots_dir: dir.path().join("slots"),
+        },
+    )
+    .unwrap();
+    Lab { dir, bin, real }
+}
+
+impl Lab {
+    fn command(&self, line: &str) -> Command {
+        let mut words = line.split_whitespace();
+        let mut cmd = Command::new(self.bin.join(words.next().unwrap()));
+        cmd.args(words)
+            .env_clear()
+            .env(
+                "PATH",
+                std::env::join_paths([
+                    self.bin.as_path(),
+                    self.real.as_path(),
+                    Path::new("/usr/bin"),
+                    Path::new("/bin"),
+                ])
+                .unwrap(),
+            )
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        cmd
+    }
+
+    fn peak(&self) -> usize {
+        fs::read_to_string(self.dir.path().join("peak"))
+            .unwrap_or_default()
+            .lines()
+            .map(|n| n.parse::<usize>().unwrap())
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn started(&self) -> Vec<i32> {
+        fs::read_to_string(self.dir.path().join("pids"))
+            .unwrap_or_default()
+            .lines()
+            .map(|n| n.parse().unwrap())
+            .collect()
+    }
+}
+
+fn finish(child: Child, limit: Duration) -> std::process::Output {
+    let started = Instant::now();
+    let mut child = child;
+    while child.try_wait().unwrap().is_none() {
+        if started.elapsed() > limit {
+            let _ = child.kill();
+            panic!("command did not finish within {limit:?}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn at_most_the_configured_number_of_heavy_commands_run_at_once() {
+    let lab = lab(2);
+    let children: Vec<Child> = (0..5)
+        .map(|i| {
+            lab.command("cargo build")
+                .env("FAKE_EXIT", (10 + i).to_string())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    let outputs: Vec<_> = children
+        .into_iter()
+        .map(|c| finish(c, Duration::from_secs(30)))
+        .collect();
+    for (i, out) in outputs.iter().enumerate() {
+        assert_eq!(out.status.code(), Some(10 + i as i32));
+    }
+    assert_eq!(lab.started().len(), 5);
+    assert_eq!(lab.peak(), 2);
+    let waited = outputs
+        .iter()
+        .filter(|o| {
+            String::from_utf8_lossy(&o.stderr)
+                .contains("다른 무거운 작업이 끝나길 기다리는 중 (2/2)")
+        })
+        .count();
+    assert!(waited >= 1, "a waiting command says so on stderr");
+    for out in &outputs {
+        let lines = String::from_utf8_lossy(&out.stderr)
+            .lines()
+            .filter(|l| l.contains("기다리는 중"))
+            .count();
+        assert!(lines <= 1, "the waiting line is printed once");
+    }
+}
+
+#[test]
+fn a_heavy_command_inside_a_held_slot_passes_through() {
+    let lab = lab(1);
+    let out = finish(
+        lab.command("pnpm test")
+            .env("FAKE_EXIT", "4")
+            .spawn()
+            .unwrap(),
+        Duration::from_secs(10),
+    );
+    assert_eq!(out.status.code(), Some(5));
+    assert_eq!(lab.started().len(), 1);
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("기다리는 중"));
+}
+
+#[test]
+fn a_slot_held_by_a_dead_gate_is_reclaimed() {
+    let lab = lab(1);
+    let holder = lab
+        .command("cargo build")
+        .env("FAKE_SLEEP", "30")
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    while lab.started().is_empty() {
+        assert!(started.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut holder = holder;
+    holder.kill().unwrap();
+    holder.wait().unwrap();
+    let next = Instant::now();
+    let out = finish(
+        lab.command("cargo build")
+            .env("FAKE_SLEEP", "0")
+            .spawn()
+            .unwrap(),
+        Duration::from_secs(10),
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert!(next.elapsed() < Duration::from_secs(5));
+    for pid in lab.started() {
+        let _ = Command::new("/bin/kill")
+            .arg(pid.to_string())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
+#[test]
+fn exit_code_and_standard_streams_pass_through_unchanged() {
+    let lab = lab(1);
+    let mut child = lab.command("tsc -b").stdin(Stdio::piped()).spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"line one\nline two\n")
+        .unwrap();
+    let out = finish(child, Duration::from_secs(10));
+    assert_eq!(out.status.code(), Some(3));
+    assert_eq!(out.stdout, b"line one\nline two\n");
+    assert_eq!(out.stderr, b"err\n");
+}

@@ -1,6 +1,6 @@
 use super::{
     clone::{self, BoundProfile},
-    git_actions::location,
+    git_actions::run_location,
     project_git,
 };
 use crate::{profile::ProfileRoot, workspace::model};
@@ -21,6 +21,8 @@ pub type Secret<'a> = &'a dyn Fn(&str) -> Result<Zeroizing<Vec<u8>>>;
 pub type Base<'a> = &'a dyn Fn(&str) -> Option<OsString>;
 
 pub const NOTICE: &str = "이 조직의 Git 프로필이 없어요";
+const FOLDER_DEPTH: usize = 2;
+const FOLDER_REPOSITORIES: usize = 32;
 const TOKEN_VARIABLES: [&str; 4] = [
     "GH_TOKEN",
     "GITHUB_TOKEN",
@@ -28,9 +30,7 @@ const TOKEN_VARIABLES: [&str; 4] = [
     "GITHUB_ENTERPRISE_TOKEN",
 ];
 
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err;
 
 pub struct Routing {
     variables: Vec<(String, Option<OsString>)>,
@@ -78,6 +78,34 @@ fn remotes(cwd: &Path) -> Vec<String> {
         .filter_map(|row| row.split_once('\n').map(|(_, url)| url.to_owned()))
         .filter(|url| !url.is_empty() && !url.chars().any(char::is_control))
         .collect();
+    urls.sort();
+    urls.dedup();
+    urls
+}
+
+fn local_auth(repo: &Path) -> bool {
+    let Ok(keys) = project_git::command(
+        repo,
+        &["config", "--local", "--includes", "--name-only", "--list"],
+        256 * 1024,
+    ) else {
+        return true;
+    };
+    String::from_utf8_lossy(&keys).lines().any(|key| {
+        let name = key.to_ascii_lowercase();
+        name.starts_with("credential.")
+            || (name.starts_with("http.") && name.ends_with(".extraheader"))
+            || name == "core.sshcommand"
+    })
+}
+
+fn folder_remotes(folder: &Path) -> Vec<String> {
+    let mut urls: Vec<String> =
+        project_git::repositories(folder, FOLDER_DEPTH, FOLDER_REPOSITORIES)
+            .iter()
+            .filter(|repo| !local_auth(repo))
+            .flat_map(|repo| remotes(repo))
+            .collect();
     urls.sort();
     urls.dedup();
     urls
@@ -151,16 +179,11 @@ fn private_file(path: &Path, body: &[u8], mode: u32) -> Result<()> {
 fn configure(file: &Path, entries: &[(String, String)]) -> Result<()> {
     for (key, value) in entries {
         let _slot = crate::git_pool::acquire();
-        let status = Command::new("/usr/bin/git")
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        let status = crate::git_pool::command()
             .arg("config")
             .arg("--file")
             .arg(file)
             .args(["--add", key, value])
-            .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
@@ -218,7 +241,7 @@ fn denial(reason: &str) -> String {
 }
 
 pub fn prepare(root: &Path, thread: &str, secret: Secret, base: Base) -> Result<Option<Routing>> {
-    let Ok(loc) = location(root, thread) else {
+    let Ok(loc) = run_location(root, thread) else {
         return Ok(None);
     };
     route(
@@ -249,11 +272,12 @@ pub fn prepare_project(
     let Ok(source) = PathBuf::from(&path).canonicalize() else {
         return Ok(None);
     };
-    let Ok(cwd) = project_git::line(&source, &["rev-parse", "--show-toplevel"])
-        .map(PathBuf::from)
-        .and_then(|top| top.canonicalize().map_err(err))
-    else {
-        return Ok(None);
+    let cwd = match project_git::line(&source, &["rev-parse", "--show-toplevel"]) {
+        Ok(top) => match PathBuf::from(top).canonicalize() {
+            Ok(top) => top,
+            Err(_) => return Ok(None),
+        },
+        Err(_) => source.clone(),
     };
     route(root, &org, &source, &cwd, None, secret, base)
 }
@@ -277,9 +301,11 @@ fn route(
         }
         Err(reason) => Err(reason),
     };
+    let folder =
+        project_git::line(cwd, &["rev-parse", "--is-inside-work-tree"]).as_deref() != Ok("true");
+    let identity = bound.as_ref().ok().and_then(BoundProfile::identity);
     let mut variables: Vec<(String, Option<OsString>)> = vec![];
-    if let Ok(bound) = &bound {
-        let (name, email) = bound.identity();
+    if let Some((name, email)) = identity.filter(|_| !folder) {
         for (key, value) in [
             ("GIT_AUTHOR_NAME", name),
             ("GIT_AUTHOR_EMAIL", email),
@@ -294,10 +320,13 @@ fn route(
         secret: None,
         _files: None,
     };
-    if bound.as_ref().is_ok_and(|b| !b.linked()) {
-        return Ok(Some(identity_only));
-    }
-    let checked: Vec<Remote> = remotes(cwd)
+    let linked = !bound.as_ref().is_ok_and(|b| !b.linked());
+    let found = match (linked, folder) {
+        (false, _) => vec![],
+        (true, true) => folder_remotes(cwd),
+        (true, false) => remotes(cwd),
+    };
+    let checked: Vec<Remote> = found
         .into_iter()
         .map(|raw| {
             let verdict = bound
@@ -307,7 +336,8 @@ fn route(
             Remote { raw, verdict }
         })
         .collect();
-    if checked.is_empty() {
+    let folder_identity = identity.filter(|_| folder);
+    if checked.is_empty() && folder_identity.is_none() {
         return Ok(Some(identity_only));
     }
     let parent = root.join("git-routing");
@@ -326,9 +356,14 @@ fn route(
                 .map(|p| ("include.path".to_owned(), p.to_owned()))
         })
         .collect();
+    if let Some((name, email)) = folder_identity {
+        entries.push(("user.name".into(), name.into()));
+        entries.push(("user.email".into(), email.into()));
+    }
     let mut key: Option<Zeroizing<Vec<u8>>> = None;
     let mut hosts: Vec<String> = vec![];
     let mut denied: Vec<String> = vec![];
+    let mut overrides = Vec::new();
     for remote in &checked {
         match &remote.verdict {
             Ok((url, value)) => {
@@ -341,6 +376,12 @@ fn route(
                     shell_quote(cred.to_str().ok_or("Unsupported profile path.")?)
                 );
                 for scope in scopes(url) {
+                    if bound.as_ref().is_ok_and(|b| b.explicit) {
+                        overrides.push((format!("http.{scope}.extraHeader"), String::new()));
+                        overrides.push((format!("credential.{scope}.helper"), String::new()));
+                        overrides.push((format!("credential.{scope}.helper"), helper.clone()));
+                        continue;
+                    }
                     entries.push((format!("credential.{scope}.helper"), String::new()));
                     entries.push((format!("credential.{scope}.helper"), helper.clone()));
                 }
@@ -357,6 +398,16 @@ fn route(
                 ));
                 denied.push(denial(reason));
             }
+        }
+    }
+    if !overrides.is_empty() {
+        variables.push((
+            "GIT_CONFIG_COUNT".into(),
+            Some(overrides.len().to_string().into()),
+        ));
+        for (i, (key, value)) in overrides.into_iter().enumerate() {
+            variables.push((format!("GIT_CONFIG_KEY_{i}"), Some(key.into())));
+            variables.push((format!("GIT_CONFIG_VALUE_{i}"), Some(value.into())));
         }
     }
     configure(&global, &entries)?;

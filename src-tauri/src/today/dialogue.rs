@@ -300,9 +300,7 @@ pub(crate) fn respond_started(
         }
         Ok::<_, String>(())
     })();
-    let tx = db
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(err)?;
+    let tx = workspace::model::completion_transaction(db, "오늘 대화의 답변과 처리 상태를")?;
     for (name, reply) in outputs {
         record_message(
             &tx,
@@ -449,7 +447,7 @@ pub fn build_continue_in_project_handoff(
     }
     let mut messages = tx
         .prepare(
-            "SELECT id,role,body FROM messages WHERE thread=?1 AND role IN ('user','assistant')
+            "SELECT id,role,body FROM messages WHERE thread=?1 AND internal=0 AND role IN ('user','assistant')
          AND trim(body)<>'' AND (?2='[]' OR id IN (SELECT value FROM json_each(?2)))
          ORDER BY id DESC LIMIT 8",
         )

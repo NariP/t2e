@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ensureGeminiProxy } from "../../integrations/agent-bridge/gemini-tools.ts";
-import { classifyAppTool, resetGrants } from "../../integrations/agent-bridge/risk.ts";
+import {
+  classifyAppTool,
+  classifyFileWrite,
+  resetGrants,
+} from "../../integrations/agent-bridge/risk.ts";
 
 test("guarded app tool risk catches settings mutations, journal_delete, script_save and browser evaluate without outward bypass", () => {
   resetGrants();
@@ -110,4 +114,12 @@ test("terminal commands retain their full risk unless explicitly classified as o
   const push = { action: "write", text: "git push origin main\n" };
   assert.equal(classifyAppTool("terminal", push, { outward: true }).risk, "low");
   assert.equal(classifyAppTool("terminal", push).risk, "high");
+});
+
+test("a delegated task writes in its bot's folder without asking but not beside it", () => {
+  const options = { workDirs: ["/profile/agent-home/bot"] };
+  const risk = (path) => classifyFileWrite(path, "/work/app", options).risk;
+  assert.equal(risk("/profile/agent-home/bot/plan.md"), "low");
+  assert.equal(risk("/profile/agent-home/bot/../other/plan.md"), "high");
+  assert.equal(risk("/profile/agent-home/bot-2/plan.md"), "high");
 });

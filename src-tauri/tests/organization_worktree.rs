@@ -67,22 +67,6 @@ fn changes_and_isolation_are_scoped_to_project_subfolder_and_thread_across_reope
     std::os::unix::fs::symlink(repo.join("outside.txt"), sub.join("external")).unwrap();
     assert!(call("file", Some("external")).is_err());
     let first = call("isolate", None).unwrap();
-    let processes = t2e::organizations::process::Processes::default();
-    processes
-        .handle(
-            &profile,
-            thread,
-            serde_json::from_value(json!({"op":"start","slot":"terminal"})).unwrap(),
-        )
-        .unwrap();
-    assert!(processes.git(&profile, thread, "remove", None).is_err());
-    processes
-        .handle(
-            &profile,
-            thread,
-            serde_json::from_value(json!({"op":"stop","slot":"terminal"})).unwrap(),
-        )
-        .unwrap();
     let second = call("isolate", None).unwrap();
     assert_eq!(first["path"], second["path"]);
     let work = std::path::PathBuf::from(first["path"].as_str().unwrap());

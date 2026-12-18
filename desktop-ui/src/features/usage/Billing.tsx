@@ -1,11 +1,12 @@
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { ErrorLine } from "@/components/ui/error-line";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
+import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
-import { attempt } from "../attempt";
 import { readProfileSection } from "../bridge/profile";
 import { currentBrowserTab } from "../browser/open-tabs";
 import type { ChromeProfile, GuideState } from "../onboarding/model";
@@ -161,11 +162,7 @@ export function ReadConsole({
             </Button>
           </div>
         )}
-        {error && (
-          <p role="alert" className="text-[13px] text-destructive">
-            {error}
-          </p>
-        )}
+        <ErrorLine>{error}</ErrorLine>
       </CardContent>
     </Card>
   );

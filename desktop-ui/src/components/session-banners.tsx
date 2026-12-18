@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { tagLabel } from "@/lib/orgs";
@@ -12,7 +13,6 @@ import { Button } from "./ui/button";
 import { Select } from "./ui/select";
 import { StatusBadge, type StatusTone } from "./ui/status-badge";
 import "./session-banners.css";
-
 export type InterruptedWorkItem = {
   id: string;
   threadId?: string;
@@ -169,7 +169,7 @@ function ThreadNotices({ thread, items = [], busy }: BannerProps) {
   }
   return (
     <>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       {!loading && (
         <InterruptedRows
           items={visible}
@@ -208,7 +208,7 @@ export function BuildLockBanner({ thread }: { thread: string }) {
     refresh();
   }, [refresh]);
   useVisibleInterval(refresh, 5000, { on: supported, first: false });
-  if (error) return <p role="alert">{error}</p>;
+  if (error) return <ErrorLine>{error}</ErrorLine>;
   if (!lock) return null;
   return (
     <section className="session-banner" aria-label="빌드 및 테스트 상태">

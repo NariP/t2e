@@ -1,7 +1,8 @@
-import { ignoreOptional } from "@/lib/error-text";
+import { CopyButton } from "@/components/copy-button";
 import { Check, Copy } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Button } from "./ui/button";
+import { appToast } from "./ui/toast";
+
 export function CopyIdButton({ id, label }: { id: string; label: string }) {
   const [done, setDone] = useState(false);
   useEffect(() => {
@@ -11,19 +12,18 @@ export function CopyIdButton({ id, label }: { id: string; label: string }) {
   }, [done]);
   if (!id) return null;
   return (
-    <Button
+    <CopyButton
       variant="ghost"
-      size="icon-xs"
-      type="button"
+      size="icon"
       className="copy-id-button"
       aria-label={done ? `${label} 복사됨` : `${label} 복사`}
       title={done ? "복사했어요" : `${label} 복사 · ${id}`}
-      onClick={(e) => {
-        e.stopPropagation();
-        ignoreOptional(navigator.clipboard.writeText(id).then(() => setDone(true)));
-      }}
+      text={id}
+      stopPropagation
+      onCopied={() => setDone(true)}
+      onFailure={() => appToast.error("복사하지 못했어요.")}
     >
-      {done ? <Check size={12} /> : <Copy size={12} />}
-    </Button>
+      {done ? <Check /> : <Copy />}
+    </CopyButton>
   );
 }

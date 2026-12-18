@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import { JSDOM } from "jsdom";
+import { applyStyles, renderComponent } from "../../tests/support/ui.mjs";
 import { promptTitle, rowTitle } from "../src/lib/task-list.ts";
 import { taskTitle } from "../src/lib/task-title.ts";
 import type { Session } from "../src/lib/workspace.ts";
@@ -52,15 +51,22 @@ test("rowTitle keeps meaningful English and short titles", () => {
   assert.equal(rowTitle({ title: "검토" } as Session), "검토");
 });
 
-test("the task title can shrink inside its grid cell and ellipsizes on a single line", (t) => {
-  const css = readFileSync(new URL("../src/components/bots.css", import.meta.url), "utf8");
-  const { window } = new JSDOM(`<style>${css}</style>
-    <button class="task-line-row"><span class="task-line-text"><b>${request}</b></span></button>`);
-  t.after(() => window.close());
+const taskLine = (t: Parameters<typeof renderComponent>[0]) =>
+  renderComponent(t, {
+    component: "<TaskLine row={row} all={[row]} sessions={[]} open={false} onToggle={() => {}} />",
+    setup: `
+      import { TaskLine } from "./components/bot-flows-live";
+      const row = { id: "task", state: "done", title: ${JSON.stringify(request)}, depth: 0 };
+    `,
+  });
+
+test("the task title can shrink inside its grid cell and ellipsizes on a single line", async (t) => {
+  const { doc } = await taskLine(t);
+  await applyStyles(doc, new URL("../src/components/bot-flows-live.css", import.meta.url));
   function style(selector: string) {
-    const element = window.document.querySelector(selector);
+    const element = doc.querySelector(selector);
     assert.ok(element, selector);
-    return window.getComputedStyle(element);
+    return doc.defaultView.getComputedStyle(element);
   }
   const row = style(".task-line-row");
   assert.equal(row.display, "grid");
@@ -72,12 +78,19 @@ test("the task title can shrink inside its grid cell and ellipsizes on a single 
   assert.equal(title.textOverflow, "ellipsis");
 });
 
-test("TaskLine exposes the same full title on hover", () => {
-  const source = readFileSync(
-    new URL("../src/components/bot-flows-live.tsx", import.meta.url),
-    "utf8",
-  );
-  const taskLine = source.split("export function TaskLine(")[1]?.split(/^}$/m)[0];
-  assert.ok(taskLine);
-  assert.match(taskLine, /<b title=\{row\.title\}>\{row\.title\}<\/b>/);
+test("TaskLine exposes the same full title on hover", async (t) => {
+  const { doc } = await taskLine(t);
+  const title = doc.querySelector(".task-line-text b");
+  assert.equal(title?.textContent, request);
+  assert.equal(title?.getAttribute("title"), request);
+});
+
+test("a title that starts with a path keeps the file name its particle belongs to", () => {
+  const titles: [string, string][] = [
+    ["docs/episodes/PLAN_V2.md를 직접 수정해 주세요.", "PLAN_V2.md를 직접 수정해 주세요"],
+    ["`demo/light-poc`에서 5초 영상을 제작해 주세요.", "light-poc에서 5초 영상을 제작해 주세요"],
+    ["~/work/app/ 폴더의 테스트 고치기", "app 폴더의 테스트 고치기"],
+    ["4/5 비율로 다시 렌더하기", "4/5 비율로 다시 렌더하기"],
+  ];
+  for (const [prompt, title] of titles) assert.equal(promptTitle(prompt), title);
 });

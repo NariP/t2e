@@ -61,7 +61,8 @@ impl BrowserHost for FakeBrowser {
             }
             Request::Back { org, tab }
             | Request::Forward { org, tab }
-            | Request::Reload { org, tab } => {
+            | Request::Reload { org, tab }
+            | Request::Sound { org, tab, .. } => {
                 if !tabs.iter().any(|(o, id, _, _)| o == &org && *id == tab) {
                     return Err("This tab is closed".into());
                 }
@@ -270,6 +271,15 @@ fn open_list_page_actions_and_receipts_enforce_url_org_and_read_only() {
     assert_eq!(receipts["receipts"].as_array().unwrap().len(), 1);
     assert_eq!(receipts["receipts"][0]["origin"], "https://example.invalid");
 
+    let tab = tab_id.parse().unwrap();
+    let sound = json!({"action":"sound","tabId":tab_id,"on":true});
+    assert_eq!(
+        call_with(&rw, &scope, &sound, &fake).unwrap()["sound"],
+        true
+    );
+    assert!(call_with(&ro, &scope, &sound, &fake).is_err());
+    assert!(super::opened_by(tab, "th"));
+    assert!(!super::opened_by(tab, "elsewhere"));
     assert!(call_with(
         &rw,
         &scope,
@@ -277,6 +287,7 @@ fn open_list_page_actions_and_receipts_enforce_url_org_and_read_only() {
         &fake
     )
     .is_ok());
+    assert!(!super::opened_by(tab, "th"));
     assert_eq!(
         call_with(&ro, &scope, &json!({"action": "list"}), &fake).unwrap()["tabs"]
             .as_array()

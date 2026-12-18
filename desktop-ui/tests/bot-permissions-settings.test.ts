@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
-import { build } from "esbuild";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
+import { buildUi as build } from "../../tests/support/ui.mjs";
 import type { BotAutonomy, BotScope } from "../src/lib/bots.ts";
 
 const src = resolve(import.meta.dirname, "../src");
@@ -23,7 +23,7 @@ const bundle = build({
         const {bots, projects} = await readWorkspace({details:{}});
         window.loaded = bots[0];
         root.render(<BotSettings bot={{...bots[0],scope}} projects={projects}
-          minimal={minimal} canExecute={canExecute} onDone={() => {}}/>);
+          minimal={minimal} canExecute={canExecute}/>);
       };
     `,
   },

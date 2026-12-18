@@ -1,5 +1,8 @@
 use super::{err, media_host, prepare, privacy, ProfileRoot, Result, THREADS};
-use crate::storage::media;
+use crate::{
+    artifacts::engine::{self, Engine},
+    storage::media,
+};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -11,6 +14,7 @@ pub(super) struct Request {
     pub thread: String,
     pub connector: Uuid,
     pub revision: u64,
+    #[serde(default)]
     pub account: String,
     pub kind: String,
     pub model: String,
@@ -29,13 +33,12 @@ pub(super) struct Reference {
 }
 impl Request {
     pub fn action(&self) -> &str {
-        if self.kind == "audio" {
-            "music"
-        } else {
-            &self.kind
-        }
+        engine::action_for(&self.kind)
     }
-    pub fn source(&self, root: &ProfileRoot) -> Result<Value> {
+    pub fn account(&self) -> Option<&str> {
+        Some(self.account.as_str()).filter(|id| !id.is_empty())
+    }
+    fn manifest(&self, root: &ProfileRoot) -> Result<Value> {
         let context = json!({"organization":self.organization});
         let item = crate::artifacts::handle(
             &root.0,
@@ -51,20 +54,28 @@ impl Request {
         {
             return Err("Review the selected generation connector and version again".into());
         }
+        Ok(m.clone())
+    }
+    pub fn source(&self, root: &ProfileRoot) -> Result<Value> {
+        let m = self.manifest(root)?;
+        self.authorize(root, &m)?;
+        Ok(m)
+    }
+    fn authorize(&self, root: &ProfileRoot, m: &Value) -> Result<()> {
         let url = url::Url::parse(m["baseUrl"].as_str().ok_or("Invalid service")?).map_err(err)?;
         let dir = root
             .read("organizations")
             .map_err(err)?
-            .ok_or("Connect an organization account")?;
+            .unwrap_or_else(|| json!({}));
         crate::organizations::connector::authorize_reference(
             &dir,
             &self.organization,
             &self.connector.to_string(),
             &url,
-            Some(&self.account),
-            true,
+            self.account(),
+            m["requiresAuth"] == true,
         )?;
-        Ok(m.clone())
+        Ok(())
     }
     pub fn visible(&self, root: &ProfileRoot, db: &Connection) -> Result<()> {
         let hidden = privacy(root, &self.organization)?;
@@ -95,24 +106,18 @@ impl Request {
         {
             return Err("Check model, prompt, aspect ratio and schedule".into());
         }
-        if self.kind == "video" {
-            let resolutions = if manifest["baseUrl"] == "https://api.minimax.io" {
-                ["768P", "2K"]
-            } else {
-                ["480p", "720p"]
-            };
-            if !(4..=15).contains(&self.duration)
-                || !resolutions.contains(&self.resolution.as_str())
-            {
-                return Err("Choose the duration and a supported video resolution".into());
-            }
+        let engine = engine_of(manifest)?;
+        let make = engine
+            .make(&self.kind)
+            .ok_or("This service does not make that kind of media")?;
+        if make
+            .duration
+            .is_some_and(|d| !(d.min..=d.max).contains(&i64::from(self.duration)))
+            || (!make.resolutions.is_empty() && !make.resolutions.contains(&self.resolution))
+        {
+            return Err("Choose the duration and a supported video resolution".into());
         }
-        let cap = match self.kind.as_str() {
-            "audio" => 0,
-            "image" => 1,
-            _ => 3,
-        };
-        if self.references.len() > cap {
+        if self.references.len() > make.references {
             return Err("Too many reference files for this provider".into());
         }
         let mut total = 0;
@@ -133,6 +138,36 @@ impl Request {
         Ok(())
     }
 }
+pub(super) fn engine_of(manifest: &Value) -> Result<Engine> {
+    engine::for_manifest(manifest).ok_or_else(|| "Unknown generation service".into())
+}
+pub(super) fn engines(root: &ProfileRoot, org: &str) -> Result<Vec<Value>> {
+    privacy(root, org)?;
+    let items =
+        crate::artifacts::handle(&root.0, json!({"op":"list","context":{"organization":org}}))?;
+    let settings = root
+        .read("organizations")
+        .map_err(err)?
+        .unwrap_or_else(|| json!({}));
+    let mut found = vec![];
+    for item in items.as_array().into_iter().flatten() {
+        let manifest = &item["bundle"]["manifest"];
+        let Some(engine) = engine::for_manifest(manifest) else {
+            continue;
+        };
+        let id = item["id"].as_str().unwrap_or("");
+        let account = crate::organizations::connector::account_choice(&settings, org, id)?
+            .and_then(|choice| choice.chosen);
+        let mut row = engine.choices();
+        row["connector"] = json!(id);
+        row["revision"] = item["revision"].clone();
+        row["name"] = manifest["name"].clone();
+        row["requiresAuth"] = json!(manifest["requiresAuth"] == true);
+        row["account"] = json!(account);
+        found.push(row);
+    }
+    Ok(found)
+}
 pub(super) fn mime(name: &str) -> Option<&'static str> {
     match name.rsplit('.').next()?.to_ascii_lowercase().as_str() {
         "png" => Some("image/png"),
@@ -145,18 +180,24 @@ pub(super) fn mime(name: &str) -> Option<&'static str> {
     }
 }
 pub(super) fn review(root: &ProfileRoot, input: Value, now: i64) -> Result<Value> {
-    crate::artifacts::require_installed(&root.0, &super::spec()?, "Creative studio")?;
     let r: Request = serde_json::from_value(input).map_err(err)?;
     let db = media_host::db(&root.0)?;
     prepare(&db)?;
     r.visible(root, &db)?;
-    let m = r.source(root)?;
+    let m = r.manifest(root)?;
+    let key = if m["requiresAuth"] == true && r.account().is_none() {
+        json!({"connectorId":r.connector,"organization":r.organization,"origin":m["baseUrl"]})
+    } else {
+        r.authorize(root, &m)?;
+        Value::Null
+    };
     r.validate(&db, &m, now)?;
     let id = Uuid::new_v4().to_string();
     db.execute("INSERT INTO creative_jobs(id,thread,org,input,state,due,created) VALUES(?,?,?,?,'draft',?,?)",params![id,r.thread,r.organization,serde_json::to_string(&r).map_err(err)?,r.schedule.max(now),now]).map_err(err)?;
-    Ok(json!({"id":id,"service":m["name"],"input":r}))
+    let asks = engine_of(&m)?.asks_first();
+    Ok(json!({"id":id,"service":m["name"],"input":r,"asksFirst":asks,"key":key}))
 }
-pub(super) fn confirm(root: &ProfileRoot, org: &str, id: &str, now: i64) -> Result<()> {
+pub(super) fn checked(root: &ProfileRoot, org: &str, id: &str, now: i64) -> Result<Request> {
     let db = media_host::db(&root.0)?;
     prepare(&db)?;
     let body: String = db
@@ -166,9 +207,26 @@ pub(super) fn confirm(root: &ProfileRoot, org: &str, id: &str, now: i64) -> Resu
             |r| r.get(0),
         )
         .map_err(|_| "This review is no longer pending")?;
-    let r: Request = serde_json::from_str(&body).map_err(err)?;
+    let mut r: Request = serde_json::from_str(&body).map_err(err)?;
+    let manifest = r.manifest(root)?;
+    if r.account().is_none() && manifest["requiresAuth"] == true {
+        let dir = root
+            .read("organizations")
+            .map_err(err)?
+            .unwrap_or_else(|| json!({}));
+        r.account =
+            crate::organizations::connector::account_choice(&dir, org, &r.connector.to_string())?
+                .and_then(|choice| choice.chosen)
+                .ok_or("생성 서비스에 사용할 키를 선택해 주세요.")?;
+    }
     r.visible(root, &db)?;
-    r.validate(&db, &r.source(root)?, now)?;
+    r.authorize(root, &manifest)?;
+    r.validate(&db, &manifest, now)?;
+    Ok(r)
+}
+pub(super) fn confirm(root: &ProfileRoot, org: &str, id: &str, now: i64) -> Result<()> {
+    let r = checked(root, org, id, now)?;
+    let db = media_host::db(&root.0)?;
     std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -177,8 +235,8 @@ pub(super) fn confirm(root: &ProfileRoot, org: &str, id: &str, now: i64) -> Resu
         .map_err(err)?;
     if db
         .execute(
-            "UPDATE creative_jobs SET state='queued' WHERE id=? AND state='draft'",
-            [id],
+            "UPDATE creative_jobs SET state='queued',input=? WHERE id=? AND org=? AND state='draft'",
+            params![serde_json::to_string(&r).map_err(err)?,id,org],
         )
         .map_err(err)?
         != 1

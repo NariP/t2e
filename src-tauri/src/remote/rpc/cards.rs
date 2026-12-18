@@ -7,6 +7,36 @@ use serde_json::Value;
 use tauri::Manager;
 
 impl Rpc<'_> {
+    pub(super) fn workflow_card(&self, args: &Value) -> Result<Value> {
+        let thread = field(args, "thread")?;
+        self.session(thread)?;
+        let req = &args["request"];
+        let action = req["action"].as_str().unwrap_or("status");
+        if !matches!(action, "status" | "list" | "flow") {
+            self.write()?;
+        }
+        if let Some(org) = req["org"].as_str() {
+            self.org(org)?;
+        }
+        if let Some(id) = req["runId"].as_str() {
+            let org: String = self
+                .db
+                .query_row(
+                    "SELECT org FROM workflow_runs WHERE id=? AND thread=?",
+                    rusqlite::params![id, thread],
+                    |r| r.get(0),
+                )
+                .map_err(|_| "Workflow run unavailable")?;
+            self.org(&org)?;
+        }
+        let root = &self.root.0;
+        crate::workspace::tools::workflows::user_call(root, thread, req, &|effect| {
+            if let Some(app) = &self.host.app {
+                crate::workspace::tools::workflows::notify(app, root, effect);
+            }
+        })
+    }
+
     pub(super) fn card(&self, cmd: &str, args: &Value) -> Result<Value> {
         if !cmd.ends_with("_review") {
             self.write()?;
@@ -29,19 +59,7 @@ impl Rpc<'_> {
                 match cmd {
                     "ticket_review" => tickets::review(root, ticket),
                     "ticket_cancel" => tickets::cancel(root, ticket),
-                    _ => {
-                        if let Some(app) = &self.host.app {
-                            return tickets::commit(
-                                root,
-                                &app.state::<crate::organizations::process::Processes>(),
-                                ticket,
-                            );
-                        }
-                        #[cfg(test)]
-                        return tickets::commit(root, &Default::default(), ticket);
-                        #[cfg(not(test))]
-                        Err("Desktop unavailable".into())
-                    }
+                    _ => tickets::commit(root, ticket),
                 }
             }
             "storage_review" | "storage_clean_reviewed" => {

@@ -3,8 +3,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 40px;
-  width: 100%;
+  min-height: var(--select-min-height, 40px);
+  width: var(--select-width, 100%);
   min-width: 0;
   padding: 9px 12px;
   border: 1px solid var(--border);
@@ -22,7 +22,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.select-trigger svg {
+.select-trigger .lucide {
   flex-shrink: 0;
   color: var(--muted-foreground);
 }
@@ -41,7 +41,7 @@
   background: var(--secondary);
 }
 .select-compact {
-  width: auto;
+  width: var(--select-width, auto);
   border-color: transparent;
   background: transparent;
   padding: 6px 8px;
@@ -61,6 +61,8 @@
   font-size: 15px;
 }
 .select-item {
+  --mark-size: 18px;
+  --mark-basis: 18px;
   position: relative;
   display: flex;
   align-items: center;
@@ -94,6 +96,8 @@
   margin-left: 0;
 }
 .select-value {
+  --mark-size: 18px;
+  --mark-basis: 18px;
   display: inline-flex;
   align-items: center;
   gap: var(--icon-label-gap-compact);
@@ -103,25 +107,13 @@
   gap: var(--icon-label-gap-compact);
 }
 .select-icon-only {
-  width: auto;
+  width: var(--select-width, auto);
   padding: 6px 9px;
   gap: var(--icon-label-gap-compact);
-}
-.select-value .agent-mark,
-.select-item .agent-mark {
-  width: 18px;
-  height: 18px;
-  flex: 0 0 18px;
-}
-.select-value .agent-mark img,
-.select-item .agent-mark img {
-  width: 100%;
-  height: 100%;
 }
 .select-item {
   line-height: 20px;
 }
-
 .select-trigger > :is(span, [data-inline="span"]):first-child {
   display: flex;
   align-items: center;
@@ -129,14 +121,125 @@
   line-height: 1;
 }
 .select-icon-only .select-value {
+  --mark-size: 24px;
+  --mark-basis: 24px;
   display: flex;
   align-items: center;
   line-height: 1;
 }
-.select-icon-only .agent-mark {
-  width: 24px;
-  height: 24px;
-  flex: 0 0 24px;
-  align-items: center;
-  justify-content: center;
+
+.model-settings .model-setting .select-trigger {
+  width: auto;
+  min-width: 0;
+  height: 38px;
+}
+.work-compose-toolbar > .select-trigger {
+  flex-shrink: 0;
+}
+@media (max-width: 700px) {
+  .model-settings .select-trigger {
+    padding-inline: 8px;
+    font-size: 13px;
+    gap: 4px;
+  }
+}
+.model-settings .model-setting:first-child .select-trigger {
+  width: 100%;
+}
+.project-workspace .workspace-picker .select-trigger {
+  width: 100%;
+  min-width: 0;
+  font-size: 13px;
+  height: 36px;
+}
+.build-region .select-trigger {
+  width: 100%;
+  min-width: 0;
+}
+.connection-guide .git-profile-settings .select-trigger {
+  width: auto;
+  max-width: 100%;
+}
+.journal-workspace .journal-filters > .select-trigger {
+  width: auto;
+  flex: 1 1 130px;
+}
+.notification-inbox > .tool-controls > .select-trigger {
+  width: 210px;
+  flex: 0 1 210px;
+}
+.local-tag-select > .select-trigger {
+  width: auto;
+  min-width: 112px;
+  min-height: 32px;
+  padding: 5px 10px;
+  font-size: 13px;
+  line-height: 20px;
+}
+.skills-page .skill-filters > .select-trigger {
+  width: auto;
+  flex: 0 0 auto;
+  min-width: 130px;
+}
+.today-composebar .model-settings .select-trigger {
+  width: 100%;
+  min-width: 0;
+  padding-left: 10px;
+  padding-right: 10px;
+}
+.settings-row > .select-trigger {
+  width: 220px;
+  max-width: 100%;
+}
+@media (max-width: 700px) {
+  .utility-page .settings-row > .select-trigger {
+    width: 100%;
+  }
+}
+.settings-panel .model-settings .select-trigger {
+  width: 100%;
+  min-height: 40px;
+  height: auto;
+}
+.settings-panel .settings-row > .select-trigger {
+  width: 100%;
+}
+.model-tier-cell .select-trigger {
+  width: auto;
+  max-width: 100%;
+  min-width: 96px;
+  min-height: 32px;
+  padding: 4px 8px;
+  gap: 6px;
+  font-size: 13px;
+  border-color: var(--border);
+  background: var(--card);
+}
+.compact-composebar > .select-trigger > .lucide {
+  display: none;
+}
+.composer-profile-row .select-trigger,
+.composer-settings-popover .model-settings .select-trigger {
+  width: 100%;
+  height: 34px;
+  min-height: 34px;
+  font-size: 13px;
+  padding: 6px 9px;
+}
+.compact-composebar > .select-trigger > :is(span, [data-inline="span"]):first-child {
+  flex: 0 0 18px;
+  width: 18px;
+  min-width: 18px;
+  overflow: visible;
+}
+.compact-composebar > .select-trigger .select-value {
+  flex: 0 0 18px;
+  width: 18px;
+  min-width: 18px;
+  gap: 0;
+  overflow: visible;
+}
+.simulator-toolbar > .select-trigger {
+  flex: 1;
+  min-width: 0;
 }

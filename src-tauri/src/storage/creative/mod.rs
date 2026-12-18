@@ -1,15 +1,15 @@
 mod download;
 mod engine;
 mod queue;
+mod status;
 use super::{media_host, outputs, Result};
-use crate::profile::ProfileRoot;
+use crate::err;
+use crate::{artifacts::ResultSource, profile::ProfileRoot};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use tauri::State;
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+#[cfg(test)]
 pub fn spec() -> Result<Value> {
     let manifest: Value = serde_json::from_str(include_str!(
         "../../../../addons/creative-studio/artifact.json"
@@ -47,7 +47,7 @@ fn privacy(root: &ProfileRoot, org: &str) -> Result<String> {
     Ok(p["privacy"]["bots"].to_string())
 }
 pub(crate) fn prepare(db: &Connection) -> Result<()> {
-    db.execute_batch("CREATE TABLE IF NOT EXISTS creative_jobs(id TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,org TEXT NOT NULL,input TEXT NOT NULL,state TEXT NOT NULL,due INTEGER NOT NULL,created INTEGER NOT NULL,remote TEXT NOT NULL DEFAULT '',outputs TEXT NOT NULL DEFAULT '[]',error TEXT NOT NULL DEFAULT '',attempts INTEGER NOT NULL DEFAULT 0); CREATE INDEX IF NOT EXISTS creative_jobs_due ON creative_jobs(state,due); CREATE TABLE IF NOT EXISTS creative_outputs(job TEXT NOT NULL,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,digest TEXT NOT NULL,name TEXT NOT NULL,PRIMARY KEY(job,digest,name));
+    db.execute_batch("CREATE TABLE IF NOT EXISTS creative_seen(job TEXT PRIMARY KEY,state TEXT NOT NULL); CREATE TABLE IF NOT EXISTS creative_jobs(id TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,org TEXT NOT NULL,input TEXT NOT NULL,state TEXT NOT NULL,due INTEGER NOT NULL,created INTEGER NOT NULL,remote TEXT NOT NULL DEFAULT '',outputs TEXT NOT NULL DEFAULT '[]',error TEXT NOT NULL DEFAULT '',attempts INTEGER NOT NULL DEFAULT 0); CREATE INDEX IF NOT EXISTS creative_jobs_due ON creative_jobs(state,due); CREATE TABLE IF NOT EXISTS creative_outputs(job TEXT NOT NULL,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,digest TEXT NOT NULL,name TEXT NOT NULL,PRIMARY KEY(job,digest,name));
     CREATE TRIGGER IF NOT EXISTS creative_receipt AFTER UPDATE OF state ON creative_jobs
     WHEN new.state<>old.state AND new.state IN ('done','failed','uncertain','blocked')
     AND EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=new.thread AND s.org=new.org)
@@ -61,8 +61,22 @@ pub(crate) fn prepare(db: &Connection) -> Result<()> {
     END;").map_err(err)
 }
 const THREADS:&str=" FROM threads t JOIN spaces s ON t.space=s.id WHERE s.org=?1 AND s.connected=1 AND t.archived=0 AND NOT EXISTS(SELECT 1 FROM json_each(?2) WHERE value=s.id)";
+#[cfg(test)]
 pub fn index(root: &ProfileRoot, org: &str, search: &str, offset: u32) -> Result<Value> {
-    crate::artifacts::require_installed(&root.0, &spec()?, "Creative studio")?;
+    results(root, org, search, offset, None, None)
+}
+pub(crate) fn results(
+    root: &ProfileRoot,
+    org: &str,
+    search: &str,
+    offset: u32,
+    thread: Option<&str>,
+    kind: Option<&str>,
+) -> Result<Value> {
+    if search.chars().count() > 200 {
+        return Err("Search is too long".into());
+    }
+
     let bots = privacy(root, org)?;
     let db = media_host::db(&root.0)?;
     prepare(&db)?;
@@ -95,9 +109,9 @@ pub fn index(root: &ProfileRoot, org: &str, search: &str, offset: u32) -> Result
         let (id, title, space) = row.map_err(err)?;
         threads.push(json!({"id":id,"title":title,"space":space}));
     }
-    let mut st=db.prepare(&format!("SELECT l.thread,l.digest,l.name,o.size,EXISTS(SELECT 1 FROM creative_outputs g WHERE g.thread=l.thread AND g.name=l.name AND g.digest=l.digest) FROM media_links l JOIN media_objects o ON l.digest=o.digest WHERE l.thread IN(SELECT t.id {THREADS}) AND instr(lower(l.name),lower(?3))>0 ORDER BY l.rowid DESC")).map_err(err)?;
+    let mut st=db.prepare(&format!("SELECT l.thread,l.digest,l.name,o.size,EXISTS(SELECT 1 FROM creative_outputs g WHERE g.thread=l.thread AND g.name=l.name AND g.digest=l.digest) FROM media_links l JOIN media_objects o ON l.digest=o.digest WHERE l.thread IN(SELECT t.id {THREADS}) AND instr(lower(l.name),lower(?3))>0 AND (?4 IS NULL OR l.thread=?4) ORDER BY l.rowid DESC")).map_err(err)?;
     for row in st
-        .query_map(params![org, bots, search], |r| {
+        .query_map(params![org, bots, search, thread], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -109,42 +123,47 @@ pub fn index(root: &ProfileRoot, org: &str, search: &str, offset: u32) -> Result
         .map_err(err)?
     {
         let (thread, digest, name, bytes, generated) = row.map_err(err)?;
-        if !matches!(
-            outputs::kind(std::path::Path::new(&name)),
-            Some("audio" | "image" | "video")
-        ) {
+        if kind.is_some() && outputs::kind(std::path::Path::new(&name)) != kind
+            || !matches!(
+                outputs::kind(std::path::Path::new(&name)),
+                Some("audio" | "image" | "video")
+            )
+        {
             continue;
         }
         add(
             &mut || json!({"thread":thread,"digest":digest,"name":name,"bytes":bytes,"category":if generated{"generated"}else{"attachment"}}),
         );
     }
-    let mut folders=db.prepare("SELECT id,path,name FROM spaces WHERE org=? AND kind='project' AND connected=1 ORDER BY name").map_err(err)?;
-    for r in folders
-        .query_map([org], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })
-        .map_err(err)?
-    {
-        let (project, path, name) = r.map_err(err)?;
-        let project_items = match outputs::outputs(&PathBuf::from(path)) {
-            Ok(v) => v,
-            Err(_) => {
-                unavailable.push(name);
-                continue;
-            }
-        };
-        for item in project_items
-            .into_iter()
-            .filter(|v| v.kind != "document" && v.name.to_lowercase().contains(&needle))
+    if thread.is_none() {
+        let mut folders=db.prepare("SELECT id,path,name FROM spaces WHERE org=? AND kind='project' AND connected=1 ORDER BY name").map_err(err)?;
+        for r in folders
+            .query_map([org], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(err)?
         {
-            add(
-                &mut || json!({"name":item.name,"bytes":item.bytes,"digest":item.version,"source":{"project":project,"item":item},"category":"project"}),
-            );
+            let (project, path, name) = r.map_err(err)?;
+            let project_items = match outputs::outputs(&PathBuf::from(path)) {
+                Ok(v) => v,
+                Err(_) => {
+                    unavailable.push(name);
+                    continue;
+                }
+            };
+            for item in project_items.into_iter().filter(|v| {
+                v.kind != "document"
+                    && kind.is_none_or(|k| k == v.kind)
+                    && v.name.to_lowercase().contains(&needle)
+            }) {
+                add(
+                    &mut || json!({"name":item.name,"bytes":item.bytes,"digest":item.version,"source":{"project":project,"item":item},"category":"project"}),
+                );
+            }
         }
     }
     Ok(json!({"items":items,"total":total,"threads":threads,"unavailable":unavailable}))
@@ -155,11 +174,17 @@ pub fn creative_index(
     organization: String,
     search: String,
     offset: u32,
+    thread: Option<String>,
+    kind: Option<String>,
 ) -> Result<Value> {
-    if search.chars().count() > 200 {
-        return Err("Search is too long".into());
-    }
-    index(&root, &organization, &search, offset)
+    results(
+        &root,
+        &organization,
+        &search,
+        offset,
+        thread.as_deref(),
+        kind.as_deref(),
+    )
 }
 #[cfg(test)]
 mod tests;
@@ -167,62 +192,55 @@ mod tests;
 #[derive(serde::Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Action {
-    Review { input: Value },
-    Confirm { organization: String, id: String },
-    Cancel { organization: String, id: String },
-    Retry { organization: String, id: String },
-    History { organization: String },
+    Engines {
+        organization: String,
+    },
+    Status {
+        organization: String,
+        thread: Option<String>,
+    },
+    Cancel {
+        organization: String,
+        id: String,
+    },
+    Retry {
+        organization: String,
+        id: String,
+    },
+    Acknowledge {
+        organization: String,
+        id: String,
+    },
 }
+pub(crate) use status::handle;
 pub(crate) fn draft(root: &ProfileRoot, input: Value) -> Result<Value> {
     queue::review(root, input, chrono::Utc::now().timestamp())
+}
+pub(crate) fn engines(root: &ProfileRoot, org: &str) -> Result<Vec<Value>> {
+    queue::engines(root, org)
 }
 pub(crate) fn enqueue(root: &ProfileRoot, org: &str, id: &str) -> Result<()> {
     queue::confirm(root, org, id, chrono::Utc::now().timestamp())
 }
-pub(crate) fn pending(root: &ProfileRoot, org: &str, id: &str) -> Result<bool> {
-    let db = media_host::db(&root.0)?;
-    prepare(&db)?;
-    db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM creative_jobs WHERE id=? AND org=? AND state='draft')",
-        params![id, org],
-        |r| r.get(0),
-    )
-    .map_err(err)
+pub(crate) fn check_draft(root: &ProfileRoot, org: &str, id: &str) -> Result<()> {
+    queue::checked(root, org, id, chrono::Utc::now().timestamp()).map(|_| ())
 }
 pub(crate) fn history(root: &ProfileRoot, org: &str) -> Result<Vec<Value>> {
     queue::list(root, org)
 }
 #[tauri::command(async)]
 pub fn creative_action(root: State<ProfileRoot>, request: Action) -> Result<Value> {
-    let now = chrono::Utc::now().timestamp();
-    match request {
-        Action::Review { input } => queue::review(&root, input, now),
-        Action::Confirm { organization, id } => {
-            queue::confirm(&root, &organization, &id, now)?;
-            Ok(Value::Null)
-        }
-        Action::History { organization } => Ok(json!(queue::list(&root, &organization)?)),
-        Action::Cancel { organization, id } => {
-            let db = media_host::db(&root.0)?;
-            prepare(&db)?;
-            privacy(&root, &organization)?;
-            if db.execute("UPDATE creative_jobs SET state='cancelled' WHERE org=? AND id=? AND state IN ('draft','queued')",params![organization,id]).map_err(err)?!=1{return Err("Only pending local submissions can be cancelled".into())}
-            Ok(Value::Null)
-        }
-        Action::Retry { organization, id } => {
-            let db = media_host::db(&root.0)?;
-            prepare(&db)?;
-            privacy(&root, &organization)?;
-            if db.execute("UPDATE creative_jobs SET state=CASE WHEN remote!='' THEN 'polling' ELSE 'saving' END,due=?,attempts=0,error='' WHERE org=? AND id=? AND state='blocked' AND (remote!='' OR outputs!='[]')",params![now,organization,id]).map_err(err)?!=1{return Err("There is no saved provider result to check".into())}
-            Ok(Value::Null)
-        }
-    }
+    handle(&root, request)
+}
+pub struct Download {
+    pub url: String,
+    pub server: Option<ResultSource>,
 }
 pub fn tick_with(
     root: &ProfileRoot,
     now: i64,
     mut call: impl FnMut(Value) -> Result<Value>,
-    mut fetch: impl FnMut(&str) -> Result<std::fs::File>,
+    mut fetch: impl FnMut(&Download) -> Result<std::fs::File>,
 ) -> Result<usize> {
     engine::tick(root, now, &mut call, &mut fetch)
 }
@@ -243,7 +261,7 @@ pub fn start(app: &tauri::AppHandle, path: &std::path::Path) {
                 &root,
                 chrono::Utc::now().timestamp(),
                 |c| crate::artifacts::run_local_action(&root, c),
-                download::fetch,
+                |wanted| download::fetch(&root, wanted),
             ) {
                 Ok(0) => {}
                 Ok(_) => {

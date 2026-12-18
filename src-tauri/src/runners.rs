@@ -5,7 +5,11 @@ use crate::{
 };
 use rusqlite::Connection;
 use serde_json::Value;
-use std::{path::Path, process::Command, str::FromStr};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    str::FromStr,
+};
 
 mod claude;
 mod codex;
@@ -73,6 +77,7 @@ pub(crate) trait RunnerAdapter: Sync {
     fn mcp_servers(&self, profile_dir: Option<&Path>) -> Result<Value>;
     fn bridge_path_key(&self) -> &'static str;
     fn job_seats(&self) -> JobSeats;
+    fn made_media(&self, remote: &str) -> Option<PathBuf>;
 }
 
 pub(crate) fn runner(id: RunnerId) -> &'static dyn RunnerAdapter {

@@ -84,6 +84,15 @@ export function selectedPage(call) {
     return links;
   }
   if (call.kind === "inspect") {
+    const codes = Array.from(
+      document.querySelectorAll('input[autocomplete="one-time-code"]'),
+    ).filter(visible);
+    const entries = document[Symbol.for("t2e.loginCode")]?.entries ?? [];
+    const hide = (text) =>
+      entries.reduce((s, { value }) => {
+        const hidden = s.replaceAll(value, "[REDACTED]");
+        return value.trim() ? hidden.replaceAll(value.trim(), "[REDACTED]") : hidden;
+      }, text);
     const links = reviewedLinks();
     let publish = null;
     delete window[key];
@@ -103,15 +112,16 @@ export function selectedPage(call) {
     return {
       ok: true,
       started,
-      title: document.title.slice(0, 160),
-      heading: (
-        Array.from(document.querySelectorAll("h1")).slice(0, 12).find(visible)?.textContent || ""
+      loginCode: codes.length > 0,
+      title: hide(document.title).slice(0, 160),
+      heading: hide(
+        Array.from(document.querySelectorAll("h1")).slice(0, 12).find(visible)?.textContent || "",
       )
         .trim()
         .slice(0, 160),
-      links,
+      links: links.filter((link) => hide(JSON.stringify(link)) === JSON.stringify(link)),
       buttons: actions
-        .map((item) => item.label)
+        .map((item) => hide(item.label))
         .filter((label, i, all) => all.indexOf(label) === i && all.lastIndexOf(label) === i),
       upload: !!form,
       publish,

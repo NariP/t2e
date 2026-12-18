@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
-import { build } from "esbuild";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
+import { buildUi as build } from "../../tests/support/ui.mjs";
 import { validateDiagram } from "../src/lib/chat-blocks.ts";
 
 const src = resolve(import.meta.dirname, "../src");
@@ -81,7 +81,7 @@ test("unterminated fences and mixed delimiters stay literal inside their own mes
     blocks,
     cases.map(([, expected]) => expected),
   );
-  assert.ok(!doc.querySelector(".agent-ui, .chat-block-error"));
+  assert.ok(!doc.querySelector(".agent-ui, .error-line"));
   intact();
 });
 
@@ -130,7 +130,7 @@ test("broken JSON, unknown nodes, missing props and excessive UI depth fail loca
   ];
   show([...cases, nested(8)].map((input) => fence("t2e-ui", input)).join("\n\n"));
   await find(() => doc.querySelector(".agent-ui p"), "valid card");
-  const errors = doc.querySelectorAll("output.chat-block-error");
+  const errors = doc.querySelectorAll(".error-line");
   assert.equal(errors.length, cases.length);
   for (const error of errors) assert.match(error.textContent, /화면 구성을 확인/);
   assert.equal(doc.querySelector(".agent-ui p").textContent, "valid depth");

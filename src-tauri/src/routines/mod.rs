@@ -98,6 +98,16 @@ fn execute(
     }
     if let Some(reference) = task.spec.artifact_ref.as_ref() {
         let steps = artifact::resolve(root, &task.org, Some(&task.spec.project), reference)?;
+        let bundle: Value = serde_json::from_str(&steps).map_err(crate::err)?;
+        if bundle["kind"] == "workflow" && bundle["steps"][0].get("do").is_some() {
+            return workspace::tools::workflows::begin_scheduled(
+                root,
+                db,
+                &task.turn,
+                &task.spec.options,
+                reference.id,
+            );
+        }
         task.turn.text.push_str("\n\n");
         task.turn.text.push_str(&steps);
     }
@@ -209,6 +219,21 @@ fn cycle(app: &AppHandle, root: &Path, first: bool) -> Result<Option<i64>> {
     let autonomy = crate::today::bots::autonomy::advance(app, root, &mut db, first)?;
     let flows = crate::flows::resume_due(app, root, &db)?.then(|| now() + 5);
     let suggestions = crate::today::scan_proposals(&mut db, now())?;
+    let preferences = crate::profile::ProfileRoot(root.to_owned())
+        .read("preferences")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let reactions = crate::today::feedback::tick(
+        &mut db,
+        now(),
+        crate::today::feedback::Thresholds::from_preferences(&preferences),
+    )?;
+    let stale = workspace::model::stale_tasks::sweep(
+        &mut db,
+        now(),
+        workspace::model::stale_tasks::hours(&preferences),
+    )?;
     let before = db.total_changes();
     let reports = crate::today::report_tick(&mut db, now())?;
     if !crate::today::pending_reports(&db)?.is_empty() {
@@ -246,12 +271,15 @@ fn cycle(app: &AppHandle, root: &Path, first: bool) -> Result<Option<i64>> {
         },
     )? {
         let _ = app.emit("t2e:jobs", ());
+        workspace::tools::workflows::start(app, root);
     }
     Ok(model::next(&db, now())?
         .into_iter()
         .chain(reminders)
         .chain(reports)
         .chain(suggestions)
+        .chain(stale)
+        .chain(reactions)
         .chain(autonomy)
         .chain(flows)
         .min())

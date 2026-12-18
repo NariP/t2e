@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
-import { build } from "esbuild";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
+import { buildUi as build } from "../../tests/support/ui.mjs";
 import * as git from "../src/features/organizations/git-policy.ts";
 import {
   type Directory,
@@ -52,7 +52,7 @@ test("edits validate the author and scope, unbinding restores the default and de
   assert.equal(git.removeGitProfile(removed, "personal", "first").git?.bindings.length, 1);
 });
 
-async function setup(t: TestContext) {
+async function setup(t: TestContext, logins: string[] = []) {
   let dir: Directory = initial();
   dir.current = "personal";
   const calls: { name: string; args: Record<string, unknown> }[] = [];
@@ -71,6 +71,7 @@ async function setup(t: TestContext) {
             { id: "p", org: "personal", name: "Sample", path: "/repo" },
             { id: "t", org: "team", name: "Other", path: "/other" },
           ];
+        if (name === "gh_accounts") return logins;
         if (name === "gh_login_start") return { id: "login", state: "starting" };
         if (name === "gh_login_cancel" || name === "gh_login_open") return;
         throw Error(name);
@@ -241,4 +242,23 @@ test("an HTTPS account is selectable only for the permitted organization", async
   await view.click("HTTPS 계정");
   await view.find(() => view.doc.querySelector('[role="option"]'), "account options");
   assert.doesNotMatch(view.doc.body.textContent, /@octo|Other author/);
+});
+
+test("choosing an existing CLI login saves only its name without starting device auth", async (t) => {
+  const view = await setup(t, ["active", "chosen"]);
+  await view.button("@active 연결");
+  await view.click("@chosen 연결");
+  await view.find(
+    () => git.routeGitProfile(view.dir(), "personal", null)?.cliLogin === "chosen",
+    "CLI connection",
+  );
+  assert.deepEqual(view.dir().accounts, []);
+  assert.ok(!view.calls.some((c) => ["store_key", "gh_login_start"].includes(c.name)));
+  await view.click("chosen 편집");
+  await view.field("작성자 이름", "Edited");
+  await view.click("변경 저장");
+  await view.button("Edited 편집");
+  assert.equal(git.routeGitProfile(view.dir(), "personal", null)?.cliLogin, "chosen");
+  assert.throws(() => git.connectCli(initial(), "team", "--invalid"));
+  assert.throws(() => git.connectCli(initial(), "team", "two\nlines"));
 });

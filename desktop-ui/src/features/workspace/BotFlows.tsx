@@ -1,13 +1,14 @@
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { Input, Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { errorMessage } from "@/lib/error-text";
 import { onChangeEventsReady, useHostEvent } from "@/lib/host-events";
 import { signals } from "@/lib/signals";
+import { useAction } from "@/lib/use-action";
 import { useInterval } from "@/lib/use-event";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { attempt } from "../attempt";
 import { useText } from "../organizations/language";
 import type { Project } from "./api";
 type Step = {
@@ -74,9 +75,7 @@ export function BotFlows({
   const [draft, setDraft] = useState(() =>
     JSON.stringify([{ kind: "work", title: "", project: projects[0]?.id ?? "" }], null, 2),
   );
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const lock = useRef(false);
+  const { busy, error, run: execute, setError } = useAction("");
   const generation = useRef(0);
   const reload = () => {
     const seq = ++generation.current;
@@ -113,24 +112,15 @@ export function BotFlows({
   useInterval(reload, 1000, busy && !heard);
   signals.workspaceChange.useOn(reload);
   async function act(action: () => Record<string, unknown>) {
-    if (readOnly || lock.current) return;
-    lock.current = true;
-    setBusy(true);
-    setError("");
-    await attempt(
+    if (readOnly) return;
+    await execute(
       async () => {
         const next = await invoke<Snapshot>("bot_flow", { thread, action: action() });
         generation.current++;
         setSnapshot(next);
         await onChange();
       },
-      async (e) => {
-        setError(errorMessage(e, "플로우를 처리하지 못했어요."));
-      },
-      async () => {
-        lock.current = false;
-        setBusy(false);
-      },
+      (e) => errorMessage(e, "플로우를 처리하지 못했어요."),
     );
   }
   return (
@@ -252,11 +242,7 @@ export function BotFlows({
                         {t("Open task", "작업 대화 열기")} · {s.title}
                       </Button>
                     )}
-                    {s.error && (
-                      <p role="alert" className="text-[13px] text-destructive">
-                        {s.error}
-                      </p>
-                    )}
+                    <ErrorLine>{s.error}</ErrorLine>
                   </li>
                 ))}
               </ol>
@@ -317,11 +303,7 @@ export function BotFlows({
             </article>
           );
         })}
-      {error && (
-        <p role="alert" className="text-[13px] text-destructive">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
     </section>
   );
 }

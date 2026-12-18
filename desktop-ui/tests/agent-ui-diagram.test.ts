@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import test from "node:test";
-import { build } from "esbuild";
 import { uiCatalog, uiInstructions } from "../../integrations/agent-bridge/agent-ui.ts";
+import { buildUi as build } from "../../tests/support/ui.mjs";
 
 async function loadParseAgentUi() {
   const result = await build({

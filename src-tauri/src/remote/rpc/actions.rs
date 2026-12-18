@@ -13,7 +13,23 @@ use tauri::Manager;
 use uuid::Uuid;
 
 fn decision(args: &Value) -> Result<String> {
-    if !args["allow"].as_bool().ok_or("Invalid request")? {
+    if args["approvalId"]
+        .as_str()
+        .is_some_and(|id| id.starts_with("git-connect:"))
+    {
+        return Err("Unsupported command".into());
+    }
+    let allow = args["allow"].as_bool().ok_or("Invalid request")?;
+    if args["approvalId"]
+        .as_str()
+        .is_some_and(|id| id.starts_with("login-code:"))
+    {
+        if !allow {
+            return Ok("@cancel".into());
+        }
+        return Ok(field(&args["answers"], "loginCode")?.into());
+    }
+    if !allow {
         return Ok("deny".into());
     }
     let mut answers = serde_json::Map::new();
@@ -48,7 +64,7 @@ fn decision(args: &Value) -> Result<String> {
 impl Rpc<'_> {
     pub(super) fn mutate(&mut self, mutation: Mutation) -> Result<Value> {
         if let Some(app) = &self.host.app {
-            workspace::workspace_mutate(app.clone(), app.state(), app.state(), mutation)
+            workspace::workspace_mutate(app.clone(), app.state(), mutation)
         } else {
             model::mutate(self.db, mutation)
         }

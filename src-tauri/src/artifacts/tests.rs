@@ -229,10 +229,9 @@ fn registration_retries_once_and_conflicting_payload_never_overwrites() {
 
 #[test]
 fn package_from_git_reads_only_declared_data_at_fetched_commit() {
-    use std::process::Command;
     let d = tempfile::tempdir().unwrap();
     let run = |args: &[&str]| {
-        let result = Command::new("git")
+        let result = crate::git_pool::command()
             .arg("-C")
             .arg(d.path())
             .args([
@@ -240,8 +239,6 @@ fn package_from_git_reads_only_declared_data_at_fetched_commit() {
                 "user.name=Fixture",
                 "-c",
                 "user.email=fixture@example.invalid",
-                "-c",
-                "core.hooksPath=/dev/null",
             ])
             .args(args)
             .output()
@@ -378,6 +375,7 @@ fn calendar_today_visits_selected_pages_and_conditional_crud_uses_stable_request
     let base = super::execution::HttpAction {
         auth: Default::default(),
         response: Default::default(),
+        own_server: false,
         oracle_cli: false,
         public_no_credentials: false,
         url: url::Url::parse("https://www.googleapis.com").unwrap(),
@@ -443,6 +441,7 @@ fn gmail_base() -> super::execution::HttpAction {
     super::execution::HttpAction {
         auth: Default::default(),
         response: Default::default(),
+        own_server: false,
         oracle_cli: false,
         public_no_credentials: false,
         url: url::Url::parse("https://www.googleapis.com").unwrap(),
@@ -736,6 +735,7 @@ fn comment_plan() -> super::execution::HttpAction {
     super::execution::HttpAction {
         auth: Default::default(),
         response: Default::default(),
+        own_server: false,
         oracle_cli: false,
         public_no_credentials: false,
         url: url::Url::parse("https://example.invalid").unwrap(),
@@ -1629,4 +1629,30 @@ fn personal_search_reports_only_my_reply_coordinates_including_dms() {
         data["ownReplies"],
         json!([{"channel":"C1","root":"20.0","ts":"22.0"},{"channel":"D1","root":"23.0","ts":"23.0"}])
     );
+}
+
+#[test]
+fn workflow_definition_validates_tools_and_previous_step_ids() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut value = bundle("workflow", "Example");
+    value["manifest"]["inputs"] = json!({"items":{"type":"list","label":"Items"}});
+    value["manifest"]["steps"] = json!([
+        {"id":"read","do":"sessions","each":"{{inputs.items}}","input":{"query":"{{item.query}}"}},
+        {"id":"review","check":"{{steps.read.results}}","redo":"read"}
+    ]);
+    let preview = |bundle: Value| request(dir.path(), json!({"op":"preview","bundle":bundle}));
+    assert_eq!(preview(value.clone()).unwrap(), value);
+    for invalid in [
+        json!({"id":"read","do":"sessions","input":{}}),
+        json!({"id":"other","do":"missing","input":{}}),
+        json!({"id":"other","do":"sessions","input":{"query":"{{steps.other.name}}"}}),
+        json!({"id":"other","do":"sessions","input":{"query":"{{inputs.missing}}"}}),
+        json!({"id":"other","check":"{{steps.read.results}}","redo":"missing"}),
+    ] {
+        let mut changed = value.clone();
+        changed["manifest"]["steps"][1] = invalid;
+        let error = preview(changed).unwrap_err();
+        assert!(error.contains("other") || error.contains("read"), "{error}");
+    }
+    assert!(preview(bundle("workflow", "Legacy")).is_ok());
 }

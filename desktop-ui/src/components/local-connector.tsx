@@ -1,5 +1,7 @@
-import { attempt } from "@/lib/attempt";
+import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
+import { gigabytes } from "@/lib/format";
+import { useAction } from "@/lib/use-action";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { useState } from "react";
 import { useDirectory } from "../features/organizations/store";
@@ -12,7 +14,6 @@ type SystemStatus = {
   diskTotal?: number | null;
   batteryPercent?: number | null;
 };
-const gb = (bytes: number) => (bytes / 1024 ** 3).toFixed(1);
 export function LocalConnector({ service, org }: { service: string; org: string }) {
   if (service === "keep-awake") return <EnergyControl />;
   if (service === "git-profiles") return <GitProfileSummary org={org} />;
@@ -27,7 +28,7 @@ function GitProfileSummary({ org }: { org: string }) {
       <p>
         이 조직에서 쓰는 Git 작성자와 계정입니다. 추가와 변경은 설정 → 조직 → Git 프로필에서 합니다.
       </p>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       {profiles.length ? (
         profiles.map((p) => (
           <p key={p.id}>
@@ -43,21 +44,13 @@ function GitProfileSummary({ org }: { org: string }) {
 }
 function SystemStatusCard() {
   const [data, setData] = useState<SystemStatus | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, run: execute } = useAction("");
   async function check() {
-    setBusy(true);
-    setError("");
-    await attempt(
+    await execute(
       async () => {
         setData(await call<SystemStatus>("system_status", {}));
       },
-      (e) => {
-        setError(errorMessage(e, "로컬 커넥터를 실행하지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
+      (e) => errorMessage(e, "로컬 커넥터를 실행하지 못했어요."),
     );
   }
   return (
@@ -69,15 +62,15 @@ function SystemStatusCard() {
           상태 확인
         </Button>
       </div>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       {data?.diskTotal ? (
         <p>
-          디스크 여유 {gb(data.diskAvailable ?? 0)} / {gb(data.diskTotal)} GB
+          디스크 여유 {gigabytes(data.diskAvailable ?? 0)} / {gigabytes(data.diskTotal)} GB
         </p>
       ) : null}
       {data?.memoryBytes ? (
         <p>
-          메모리 {gb(data.memoryUsed ?? 0)} / {gb(data.memoryBytes)} GB
+          메모리 {gigabytes(data.memoryUsed ?? 0)} / {gigabytes(data.memoryBytes)} GB
         </p>
       ) : null}
       {data?.batteryPercent != null && <p>배터리 {data.batteryPercent}%</p>}

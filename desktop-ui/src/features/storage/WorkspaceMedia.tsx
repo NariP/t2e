@@ -1,9 +1,11 @@
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { FileButton } from "@/components/ui/file-button";
+import { attempt } from "@/lib/attempt";
+import { formatBytes } from "@/lib/format";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { attempt } from "../attempt";
-import { formatBytes } from "./chat";
+import { readMediaChunk } from "./media-chunk";
 import "./media.css";
 
 import { type MessageFile, chunkSize, transfer } from "./transfer";
@@ -55,15 +57,9 @@ export function Preview({
     (async () => {
       const parts: ArrayBuffer[] = [];
       for (let index = 0; index * chunkSize < asset.bytes; index++) {
-        const result = asset.source
-          ? await invoke<ArrayBuffer | number[]>("output_chunk", { ...asset.source, index })
-          : await invoke<ArrayBuffer | number[]>("media_chunk", {
-              thread: asset.thread ?? thread,
-              digest: asset.digest,
-              index,
-            });
+        const bytes = await readMediaChunk(asset, thread, index);
         if (cancelled) return;
-        parts.push(Array.isArray(result) ? Uint8Array.from(result).buffer : result);
+        parts.push(bytes);
       }
       if (cancelled) return;
       url = URL.createObjectURL(new Blob(parts, { type }));
@@ -75,13 +71,8 @@ export function Preview({
       cancelled = true;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [asset.bytes, asset.digest, asset.source, asset.thread, thread, type]);
-  if (error)
-    return (
-      <p role="alert" className="text-[13px] text-destructive">
-        {error}
-      </p>
-    );
+  }, [asset, thread, type]);
+  if (error) return <ErrorLine>{error}</ErrorLine>;
   if (!src)
     return (
       <output className="text-[13px] text-muted-foreground">
@@ -343,11 +334,7 @@ export function WorkspaceMedia({
           {t("Saving attachments…", "첨부 저장 중…")}
         </output>
       )}
-      {error && (
-        <p role="alert" className="text-[13px] text-destructive">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       {drafts.length > 0 && (
         <section aria-label={t("Files for next message", "다음 메시지의 첨부")}>
           <p className="text-[13px] leading-relaxed text-muted-foreground">

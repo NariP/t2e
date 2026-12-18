@@ -37,7 +37,7 @@ impl Rpc<'_> {
         if cmd == "project_diff" {
             return renderer_git::diff_for(&self.root, field(args, "projectId")?);
         }
-        renderer_git::view_for(
+        renderer_git::remote_view_for(
             &self.root,
             session,
             project,
@@ -136,7 +136,7 @@ impl Rpc<'_> {
             let message = number(source, "messageId")?;
             self.db
                 .query_row(
-                    "SELECT 1 FROM messages WHERE id=? AND thread=?",
+                    "SELECT 1 FROM messages WHERE id=? AND thread=? AND internal=0",
                     rusqlite::params![message, session],
                     |_| Ok(()),
                 )

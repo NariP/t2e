@@ -8,7 +8,7 @@ pub(super) fn user_message(db: &Connection, thread: &str) -> Result<(i64, String
         bot_calls::current_request(db, thread)?.ok_or("A direct user request is required.")?;
     let client = followups::client_request(db, thread, &root)?;
     db.query_row("SELECT m.id,m.body FROM messages m
-        WHERE m.thread=?1 AND m.role='user' AND m.request=?3
+        WHERE m.thread=?1 AND m.internal=0 AND m.role='user' AND m.request=?3
         AND NOT EXISTS(SELECT 1 FROM bot_auto WHERE id=?2)
         AND NOT EXISTS(SELECT 1 FROM routine_runs WHERE id=?2)
         AND NOT EXISTS(SELECT 1 FROM conversation_mail WHERE queue_request=?2)
@@ -24,6 +24,22 @@ pub(super) fn handoff(ctx: &Context, scope: &Scope, args: &Value) -> Result<Valu
         return Err("Only a writable Today conversation can hand off a request.".into());
     }
     let bot = args["id"].as_str().ok_or("Choose a bot id.")?;
+    let visible_org: String = ctx
+        .db
+        .query_row(
+            "SELECT org FROM spaces WHERE id=? AND kind='bot' AND connected=1",
+            [bot],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(error)?
+        .ok_or("Choose an active bot in scope.")?;
+    if crate::today::dialogue::privacy(ctx.root, &visible_org)?
+        .iter()
+        .any(|id| id == bot)
+    {
+        return Err("Choose a visible bot.".into());
+    }
     let tx = rusqlite::Transaction::new_unchecked(ctx.db, TransactionBehavior::Immediate)
         .map_err(error)?;
     bot_calls::writable(&tx, ctx.thread)?;
@@ -36,10 +52,7 @@ pub(super) fn handoff(ctx: &Context, scope: &Scope, args: &Value) -> Result<Valu
          WHERE s.id=?1 AND s.kind='bot' AND s.connected=1 AND (src.org=s.org OR (src.id='today' AND src.org=''))
          AND NOT EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot=s.id AND paused=1)",
         params![bot,scope.space],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(error)?.ok_or("Choose an active bot in scope.")?;
-    if crate::today::dialogue::privacy(ctx.root, &org)?
-        .iter()
-        .any(|id| id == bot)
-    {
+    if org != visible_org {
         return Err("Choose a visible bot.".into());
     }
     let prior: Option<(String, String)> = tx

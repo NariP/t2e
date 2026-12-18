@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
-import { build } from "esbuild";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
+import { buildUi as build } from "../../tests/support/ui.mjs";
 import * as labels from "../src/lib/session-status.ts";
 
 test("Today shows only active session statuses", () => {
@@ -95,7 +95,10 @@ async function today(t: TestContext, status: string) {
     view.doc.defaultView.unmount();
     view.close();
   });
-  await view.find(() => view.doc.querySelector(".today-briefing-bar"), "Today conversation");
+  await view.find(
+    () => view.doc.querySelector(".is-conversation .today-briefing-bar"),
+    "Today conversation",
+  );
   return view.doc;
 }
 

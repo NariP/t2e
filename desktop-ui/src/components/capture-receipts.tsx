@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import {
   type SavedRoutine,
   belongsToMessage,
@@ -5,6 +6,7 @@ import {
   useCaptureRecords,
 } from "@/lib/capture-records";
 import { optionalSync } from "@/lib/error-text";
+import { formatDateTime } from "@/lib/format";
 import { type JournalEntry, dateKey } from "@/lib/journal-view";
 import { useNow } from "@/lib/use-now";
 import {
@@ -73,11 +75,7 @@ export function CaptureReceipts({
   if (!hasReceipts) return null;
   return (
     <div className="capture-receipts" aria-label="이 메시지의 저장 결과">
-      {failed && (
-        <p role="alert" className="capture-save-error">
-          저장하지 못한 항목이 있어요. 원문은 대화에 남아 있어요.
-        </p>
-      )}
+      {failed && <ErrorLine>저장하지 못한 항목이 있어요. 원문은 대화에 남아 있어요.</ErrorLine>}
       {notes.map((e) => {
         const isDetailed = e.kind === "todo" || !!e.reminderId || !!e.hasDate;
         const label = getReceiptLabel(e, running);
@@ -126,10 +124,7 @@ export function CaptureReceipts({
             {getReminderLabel(r)}
           </span>
           <strong>{r.name}</strong>
-          <span>
-            {r.afterRoutine ? "선행 작업 완료 후" : new Date(r.nextRun).toLocaleString("ko-KR")} ·
-            Mac
-          </span>
+          <span>{r.afterRoutine ? "선행 작업 완료 후" : formatDateTime(r.nextRun)} · Mac</span>
           <small>Mac과 티투이가 켜져 있을 때 실행</small>
         </Item>
       ))}
@@ -168,7 +163,7 @@ export function CaptureShortcuts({ readOnly = false }: { readOnly?: boolean }) {
         aria-label="메모 모아보기"
         onClick={() => openCapture({ view: "memo", readOnly })}
       >
-        <MoreHorizontal size={18} />
+        <MoreHorizontal />
       </Button>
     </nav>
   );

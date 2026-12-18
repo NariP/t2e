@@ -132,3 +132,26 @@ fn a_named_login_space_belongs_to_its_organization_whatever_the_add_on() {
         assert!(sub_space(bad).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn the_built_in_browser_names_the_safari_engine_it_uses() {
+    let agent = safari_agent(Some("27.0.1"));
+    assert!(
+        agent.contains("AppleWebKit/605.1.15") && agent.ends_with("Version/27.0.1 Safari/605.1.15")
+    );
+    for odd in [None, Some(""), Some("27\r\nX-Other: 1")] {
+        assert!(safari_agent(odd).ends_with("Version/26.0 Safari/605.1.15"));
+    }
+}
+
+#[test]
+fn ordinary_tabs_are_silent_until_their_sound_is_turned_on() {
+    let label = "sound-test-tab";
+    assert!(!super::has_sound("personal", label));
+    super::remember_sound(label, true);
+    assert!(super::has_sound("personal", label));
+    assert!(!super::has_sound("personal", "sound-test-other"));
+    super::remember_sound(label, false);
+    assert!(!super::has_sound("personal", label));
+    assert!(super::has_sound("player:personal:main", label));
+}

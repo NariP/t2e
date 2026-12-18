@@ -3,15 +3,12 @@ use rusqlite::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, String>;
 pub const TTL: i64 = 30 * 24 * 60 * 60;
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err;
 pub fn unix_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -19,7 +16,7 @@ pub fn unix_now() -> i64 {
         .as_secs() as i64
 }
 pub(super) fn hash(secret: &str) -> String {
-    format!("{:x}", Sha256::digest(secret.as_bytes()))
+    crate::sha256_hex(secret.as_bytes())
 }
 pub(super) fn schema(db: &Connection) -> Result<()> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS remote_codes(digest TEXT PRIMARY KEY,org TEXT NOT NULL,writable INTEGER NOT NULL,expires INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0);
@@ -260,7 +257,6 @@ pub enum Command {
     Board,
     Notices,
     Decisions,
-    Deployments,
     Answer {
         thread: String,
         id: String,
@@ -349,9 +345,6 @@ pub fn access(db: &mut Connection, token: &str, command: Command, time: i64) -> 
         Command::ClientRequest { thread, id, text } => {
             super::clients::incoming(&tx, &orgs, &device, &thread, id, &text, time)?
         }
-        Command::Deployments => {
-            json!({"writable":writable,"items":super::deploy::tickets(&tx,token,time)?})
-        }
         Command::Identity => {
             json!({"organization":orgs.first(),"organizations":orgs,"writable":writable})
         }
@@ -396,7 +389,7 @@ pub fn access(db: &mut Connection, token: &str, command: Command, time: i64) -> 
         }
         Command::Read { id } => {
             require_thread(&tx, &orgs, &id)?;
-            let mut stmt=tx.prepare("SELECT role,substr(body,1,32768),request FROM (SELECT role,body,request,id FROM messages WHERE thread=? ORDER BY id DESC LIMIT 80) ORDER BY id").map_err(err)?;
+            let mut stmt=tx.prepare("SELECT role,substr(body,1,32768),request FROM (SELECT role,body,request,id FROM messages WHERE internal=0 AND thread=? ORDER BY id DESC LIMIT 80) ORDER BY id").map_err(err)?;
             let rows = stmt
                 .query_map([&id], |r| {
                     Ok(json!({"role":r.get::<_,String>(0)?,"text":r.get::<_,String>(1)?,"request":r.get::<_,Option<String>>(2)?}))
@@ -406,7 +399,7 @@ pub fn access(db: &mut Connection, token: &str, command: Command, time: i64) -> 
                 .query_row("SELECT draft FROM threads WHERE id=?", [&id], |r| r.get(0))
                 .map_err(err)?;
             let messages = rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
-            let queue = crate::workspace::model::followups::list(&tx, &id)?;
+            let queue = crate::workspace::model::followups::visible(&tx, &id)?;
             json!({"messages":messages,"followUps":queue,"draft":draft,"writable":writable})
         }
         Command::Draft { id, text } => {

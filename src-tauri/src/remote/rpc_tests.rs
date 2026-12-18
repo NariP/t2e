@@ -159,6 +159,7 @@ async fn rpc_filters_snapshots_details_inbox_and_memories() {
         let source=crate::inbox::model::dispatch(&mut db,serde_json::from_value(json!({"kind":"saveSource","organization":org,"name":org,"service":"generic","connector":uuid::Uuid::new_v4(),"revision":1,"readAction":"list","target":"","place":""})).unwrap()).unwrap();
         db.execute("INSERT INTO notices(source,external,sender,title,body,place,reply_target,attention,important) VALUES(?1,'same','sender',?2,'','','',0,0)",rusqlite::params![source["id"].as_str(),org]).unwrap();
     }
+    db.execute_batch("INSERT INTO messages(thread,role,body,internal) VALUES('shared','user','private resume data',1);").unwrap();
     db.execute(
         "INSERT INTO bot_ask(bot,kind) VALUES('bot-shared','send'),('bot-private','merge')",
         [],
@@ -177,6 +178,9 @@ async fn rpc_filters_snapshots_details_inbox_and_memories() {
     )
     .await;
     assert_eq!(data["order"]["sessions"], json!(["shared"]));
+    assert_eq!(data["details"][0]["messageCount"], 1);
+    assert_eq!(data["details"][0]["metadata"]["decisions"], json!([]));
+    assert!(!data.to_string().contains("private resume data"));
     assert_eq!(
         data["details"][0]["metadata"]["activities"],
         json!([{"text":"check","detail":"first"},{"text":"check","detail":"second"}])
@@ -199,6 +203,7 @@ async fn rpc_filters_snapshots_details_inbox_and_memories() {
     )
     .unwrap();
     let update = rpc(&router, &token, "workspace_sync", sync, 200).await;
+    assert!(update["details"][0]["metadata"].get("decisions").is_none());
     assert_eq!(
         update["details"][0]["messages"].as_array().unwrap().len(),
         1
@@ -215,7 +220,16 @@ async fn rpc_filters_snapshots_details_inbox_and_memories() {
         [],
     )
     .unwrap();
+    db.execute("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options,state,answer) VALUES('done','shared','done','done','approval','Deploy\nprod','[]','{}','answered','approve')",[]).unwrap();
     let after=rpc(&router,&token,"workspace_sync",json!({"request":{"epoch":update["epoch"],"since":update["revision"],"details":{"shared":update["revision"]}}}),200).await;
+    assert_eq!(
+        after["details"][0]["metadata"]["decisions"][0]["id"],
+        "done"
+    );
+    assert_eq!(
+        after["details"][0]["metadata"]["decisions"][0]["state"],
+        "answered"
+    );
     assert_eq!(
         after["details"][0]["messages"][0]["message"]["text"],
         "edited"
@@ -625,6 +639,9 @@ async fn phone_today_requires_every_visible_and_hidden_organization() {
         INSERT INTO messages(thread,role,body) VALUES('desktop','user','Shared conversation');
         INSERT INTO thread_run_settings(thread,request,settings) VALUES('desktop','turn','{"runner":"codex","model":"fixture","effort":null}');
         INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES('ask','desktop','turn','turn','approval','Allow?','[]','{"runner":"codex","model":"fixture","effort":null}');"#).unwrap();
+    let presentation =
+        json!({"title":"Review","reason":"Confirm","targets":[],"blocks":[],"expanded":true});
+    db.execute("UPDATE thread_decisions SET options=json_set(options,'$.presentation',json(?)) WHERE id='ask'", [presentation.to_string()]).unwrap();
     let details = json!({"request":{"details":{"desktop":null}}});
     for token in [&full, &reader] {
         let data = rpc(&router, token, "workspace_sync", details.clone(), 200).await;
@@ -636,6 +653,10 @@ async fn phone_today_requires_every_visible_and_hidden_organization() {
             "Shared conversation"
         );
         assert_eq!(data["sessions"][0]["approvals"][0]["id"], "ask");
+        assert_eq!(
+            data["sessions"][0]["approvals"][0]["presentation"],
+            presentation
+        );
         let other = json!({"request":{"details":{"today:personal":null}}});
         let other = rpc(&router, token, "workspace_sync", other, 200).await;
         assert_eq!(other["details"], json!([]));
@@ -1027,7 +1048,7 @@ async fn mobile_code_and_git_use_the_reviewed_project_session() {
         "Example"
     );
     code["input"]["path"] = json!("../workspace.sqlite3");
-    rpc(&router, &reader, "code_view", code.clone(), 403).await;
+    rpc(&router, &reader, "code_view", code.clone(), 200).await;
     code["what"] = json!("files");
     code["projectId"] = json!("q");
     rpc(&router, &reader, "code_view", code, 403).await;
@@ -1166,3 +1187,176 @@ async fn p71_mobile_suggestions_enforce_all_orgs_and_share_desktop_decisions() {
 
 #[path = "rpc_stage_tests.rs"]
 mod stage;
+
+#[tokio::test]
+async fn generation_panel_respects_read_only_and_organization_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = database(dir.path()).unwrap();
+    let reader = phone(&mut db, false);
+    let writer = phone(&mut db, true);
+    let router = http::router(dir.path().into(), ORIGIN.into());
+    crate::profile::ProfileRoot(dir.path().into())
+        .write(
+            "organizations",
+            &json!({"organizations":[{"id":"shared"},{"id":"private"}]}),
+        )
+        .unwrap();
+    crate::storage::creative::prepare(&db).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','bot','bot','shared');INSERT INTO threads(id,space,title) VALUES('t','p','talk')").unwrap();
+    db.execute("INSERT INTO creative_jobs(id,thread,org,state,input,due,created) VALUES('j','t','shared','queued',?,1,1)",[json!({"prompt":"river","connector":"missing","model":"test"}).to_string()]).unwrap();
+    let saved =
+        crate::storage::media::store(&mut db, "t", "image.png", std::io::Cursor::new(b"fixture"))
+            .unwrap();
+    let gallery = rpc(
+        &router,
+        &reader,
+        "creative_index",
+        json!({"organization":"shared","thread":"t","search":"image","kind":"image","offset":0}),
+        200,
+    )
+    .await;
+    assert_eq!(gallery["items"][0]["digest"], saved.digest);
+    let chunk = rpc(
+        &router,
+        &reader,
+        "media_chunk",
+        json!({"thread":"t","digest":saved.digest,"index":0}),
+        200,
+    )
+    .await;
+    assert_eq!(chunk, "Zml4dHVyZQ==");
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('x','bot','other','private'); INSERT INTO threads(id,space,title) VALUES('other','x','outside')").unwrap();
+    rpc(
+        &router,
+        &writer,
+        "media_chunk",
+        json!({"thread":"other","digest":saved.digest,"index":0}),
+        403,
+    )
+    .await;
+    let list = json!({"request":{"op":"status","organization":"shared"}});
+    let cancel = json!({"request":{"op":"cancel","organization":"shared","id":"j"}});
+    assert_eq!(
+        rpc(&router, &reader, "creative_action", list.clone(), 200).await[0]["prompt"],
+        "river"
+    );
+    rpc(&router, &reader, "creative_action", cancel.clone(), 403).await;
+    rpc(
+        &router,
+        &writer,
+        "creative_action",
+        json!({"request":{"op":"status","organization":"private"}}),
+        403,
+    )
+    .await;
+    rpc(
+        &router,
+        &writer,
+        "creative_action",
+        json!({"request":{"op":"confirm","organization":"shared","id":"j"}}),
+        400,
+    )
+    .await;
+    rpc(
+        &router,
+        &reader,
+        "creative_index",
+        json!({"organization":"private","search":"","offset":0}),
+        403,
+    )
+    .await;
+    rpc(&router, &writer, "creative_action", cancel, 200).await;
+    assert_eq!(
+        rpc(&router, &reader, "creative_action", list, 200).await,
+        json!([])
+    );
+}
+
+#[tokio::test]
+async fn login_code_phone_only_a_writable_device_can_answer_and_only_status_is_returned() {
+    use crate::workspace::tools::{login_code, Context};
+    let root = tempfile::tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let reader = phone(&mut db, false);
+    let writer = phone(&mut db, true);
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('project','project','Project','shared');INSERT INTO threads(id,space,title) VALUES('conversation','project','Login');").unwrap();
+    let router = http::router(root.path().into(), ORIGIN.into());
+    let path = root.path().to_path_buf();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let task = tokio::task::spawn_blocking(move || {
+        let db = database(&path).unwrap();
+        let opts =
+            serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
+        let sender = std::cell::RefCell::new(Some(tx));
+        let notify = |_: crate::workspace::tools::Effect<'_>| {
+            if let Some(tx) = sender.take() {
+                tx.send(()).unwrap();
+            }
+        };
+        let ctx = Context {
+            db: &db,
+            root: &path,
+            thread: "conversation",
+            options: &opts,
+            notify: &notify,
+            read_only: false,
+        };
+        let card = json!({"kind":"secret","address":"https://fixture.test","fields":[{"name":"앞","label":"First"},{"name":"뒤","label":"Last"}]});
+        login_code::wait_fields(
+            &ctx,
+            "login-code:phone",
+            "Example · 본인 확인",
+            card,
+            10,
+            |values| {
+                values.is_some_and(|v| v.len() == 2 && *v[0] == " 7Q4X19!" && *v[1] == "A-@$&")
+            },
+        )
+        .unwrap()
+    });
+    rx.await.unwrap();
+    let snapshot = rpc(&router, &writer, "workspace_state", json!({}), 200).await;
+    let card = &snapshot["sessions"][0]["approvals"][0];
+    assert_eq!(card["kind"], "loginCode");
+    assert_eq!(card["code"]["address"], "https://fixture.test");
+    assert_eq!(card["code"]["fields"][1]["label"], "Last");
+    let private = json!([" 7Q4X19!", "A-@$&"]).to_string();
+    let args = json!({"sessionId":"conversation","approvalId":card["id"],"allow":true,"answers":{"loginCode":private}});
+    rpc(&router, &reader, "answer_work", args.clone(), 403).await;
+    let response = rpc(&router, &writer, "answer_work", args, 200).await;
+    assert!(!response.to_string().contains("7Q4X19"));
+    assert_eq!(task.await.unwrap(), json!({"status":"filled"}));
+    let summary = rpc(&router, &writer, "workspace_state", json!({}), 200).await;
+    assert!(!summary.to_string().contains("7Q4X19"));
+    assert_eq!(summary["sessions"][0]["approvals"], json!([]));
+}
+
+#[tokio::test]
+async fn github_connection_on_phone_is_status_only_even_for_writable_devices() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let writer = phone(&mut db, true);
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('project','project','Project','shared');INSERT INTO threads(id,space,title) VALUES('conversation','project','Login');").unwrap();
+    crate::profile::ProfileRoot(root.path().into()).write("organizations",&json!({"organizations":[{"id":"shared","name":"Example"}],"git":{"profiles":[{"id":"a","org":"shared","cliLogin":"chosen"}],"bindings":[{"org":"shared","repository":null,"profile":"a"}]}})).unwrap();
+    let opts = serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
+    crate::workspace::tools::github_connection::show(
+        &db,
+        "conversation",
+        "request",
+        "GitHub",
+        &opts,
+    )
+    .unwrap();
+    let router = http::router(root.path().into(), ORIGIN.into());
+    let snapshot = rpc(&router, &writer, "workspace_state", json!({}), 200).await;
+    let card = &snapshot["sessions"][0]["approvals"][0];
+    assert_eq!(card["kind"], "gitConnection");
+    assert_eq!(card["details"], "연결됨 · @chosen");
+    assert!(card["code"].is_null());
+    let args = json!({"sessionId":"conversation","approvalId":card["id"],"allow":true,"answers":{"org":"shared"}});
+    rpc(&router, &writer, "answer_work", args, 403).await;
+    assert_eq!(
+        crate::workspace::model::decisions::pending(&db, None, None).unwrap()[0]["state"],
+        "pending"
+    );
+}

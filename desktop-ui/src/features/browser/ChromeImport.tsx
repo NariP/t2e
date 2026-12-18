@@ -2,9 +2,9 @@ import { Button } from "@/components/ui/button";
 import { ErrorLine } from "@/components/ui/error-line";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
+import { attempt } from "@/lib/attempt";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
-import { attempt } from "../attempt";
 import { useDirectory } from "../organizations/store";
 
 type Profile = { id: string; label: string };

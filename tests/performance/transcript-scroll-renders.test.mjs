@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { waitFor } from "../support/ui.mjs";
 import { bundleScreen, countRenders, mountScreen } from "./render-harness.mjs";
 
 const counted = {
@@ -73,7 +74,7 @@ export function useStreamingMessages(...args) {
     );
   };
   await view.render("Host", {});
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  await waitFor(() => view.renders.CaptureReceipts > 0, "initial transcript rows");
   const shown = view.doc.querySelectorAll(".virtual-message").length;
   assert.ok(shown > 0 && shown < session.messages.length, `${shown} rows drawn`);
   assert.ok(view.renders.CaptureReceipts > 0, "receipts under user messages are drawn");
@@ -83,7 +84,8 @@ export function useStreamingMessages(...args) {
     scroller.dispatchEvent(new view.window.Event("scroll"));
     await view.settle();
   }
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  await waitFor(() => view.renders.transcript >= 2, "scroll rendering");
+  await view.settle();
   assert.equal(view.doc.querySelectorAll(".virtual-message").length, shown);
   const { transcript, ...children } = view.renders;
   assert.ok(transcript >= 2, `the transcript redrew ${transcript} times while scrolling`);

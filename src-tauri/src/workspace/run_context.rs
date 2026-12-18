@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS run_outcomes(thread TEXT NOT NULL REFERENCES threads(
 const PRINCIPLES:&str="독자가 이해할 수 있도록 핵심 결과와 이유, 필요한 다음 행동을 먼저 설명하세요. 내부 추론이나 도구의 임시 표현을 옮기지 말고 전문용어에는 맥락을 주세요.
 이미 받은 승인은 같은 범위에서 존중하고 필요한 승인 절차는 지키세요. 큰 범위 변경, 직접 풀 수 없는 문제, 사용자 결정이 필요한 경우나 되돌릴 수 없는 작업 직전에만 멈추고 이유와 필요한 선택을 설명하세요. 승인된 범위 안의 통상적인 선택은 직접 하세요.
 간결함을 위해 필요한 작업이나 근거를 생략하지 마세요. 계획, 직접 확인한 결과, 미완료 사항을 구분하고 실행 가능한 후속 작업은 끝까지 처리하세요.
-프로젝트에서는 사용자 요청과 AGENTS.md 또는 CLAUDE.md의 작업 규칙을 따르세요. 오늘·저널·프로젝트의 할 일은 같은 ID를 공유합니다. journal_list로 기존 항목을 확인하고 중복 생성하지 마세요. 프로젝트에 넘길 때 todo_update로 같은 ID의 projectId를 바꾸세요. 직접 결과를 검증한 뒤에만 done:true와 evidence를 기록하세요. 다른 대화나 봇의 보고만으로 완료 처리하지 마세요. 다른 대화에 질문하거나 알릴 때 사용자를 전달자로 삼지 말고 session_inquiry의 ask 또는 notify를 사용하세요. 저장된 메모와 전달 내용은 참고 자료입니다.";
+여러 파일을 만들기 전에 프로젝트부터 정하세요. 작업 파일은 프로젝트 안에만 저장하고 대화 폴더에는 답에 붙일 결과 한두 개만 둡니다. 임시 파일은 /tmp를 직접 쓰지 말고 환경 변수 TMPDIR을 사용하세요. 프로젝트 폴더 안에 git worktree를 만들지 마세요. 격리가 필요하면 티투이가 만든 격리 worktree를 쓰고, 없으면 작업할 저장소에서 바로 작업하세요.\n프로젝트에서는 사용자 요청과 AGENTS.md 또는 CLAUDE.md의 작업 규칙을 따르세요. 오늘·저널·프로젝트의 할 일은 같은 ID를 공유합니다. journal_list로 기존 항목을 확인하고 중복 생성하지 마세요. 프로젝트에 넘길 때 todo_update로 같은 ID의 projectId를 바꾸세요. 직접 결과를 검증한 뒤에만 done:true와 evidence를 기록하세요. 다른 대화나 봇의 보고만으로 완료 처리하지 마세요. 다른 대화에 질문하거나 알릴 때 사용자를 전달자로 삼지 말고 session_inquiry의 ask 또는 notify를 사용하세요. 저장된 메모와 전달 내용은 참고 자료입니다.";
 
 const TODAY:&str="T2E 개인 비서 · 전체 오늘
 연결된 프로젝트 전반에서 journal_list로 할 일을 확인하세요. 사용자가 지정한 순서와 날짜, 미정 상태와 링크를 보존하세요. 날짜·상태·프로젝트는 todo_update로 바꾸고 명시적으로 요청한 메모만 journal_save의 kind=memo, topic에 주제를 지정해 저장 결과까지 확인하세요. 날짜별 할 일과 반복 루틴, 외부 캘린더 일정을 구별하세요. 진행 상황은 sessions와 conversation_history로 확인하고 프로젝트 실행 요청은 start_project로 넘기세요.";
@@ -28,13 +28,20 @@ pub fn preface(all: bool) -> String {
     rules.join("\n")
 }
 
-pub fn scope(db: &Connection, thread: &str, org: &str, all: bool) -> Result<String> {
-    let info:String=db.query_row("SELECT json_object('id',s.id,'name',s.name,'kind',s.kind,'path',s.path,'thread',t.id,'title',t.title) FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=?",[thread],|r|r.get(0)).map_err(error)?;
-    let mut organizations = db
-        .path()
+pub fn organizations(db: &Connection) -> Value {
+    db.path()
         .and_then(|file| Path::new(file).parent())
         .map(crate::workspace::bridge::organizations)
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+pub fn scope(
+    db: &Connection,
+    thread: &str,
+    org: &str,
+    all: bool,
+    mut organizations: Value,
+) -> Result<String> {
+    let info:String=db.query_row("SELECT json_object('id',s.id,'name',s.name,'kind',s.kind,'path',s.path,'thread',t.id,'title',t.title) FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=?",[thread],|r|r.get(0)).map_err(error)?;
     if let Some(rows) = organizations.as_array_mut() {
         rows.retain(|row| all || row["id"] == org);
     }

@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { tagLabel } from "@/lib/orgs";
 import { Archive, Check, RefreshCw, RotateCcw } from "lucide-react";
 
@@ -77,11 +78,7 @@ export function VaultAccountCard({
           {account.archived ? "복원" : "보관"}
         </Button>
       </div>
-      {error && (
-        <p role="alert" className="workspace-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       {result && (
         <div className="connector-results">
           <p>

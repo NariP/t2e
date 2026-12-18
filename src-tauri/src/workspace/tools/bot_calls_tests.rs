@@ -1,4 +1,5 @@
 use super::super::{call as tool, Context};
+use crate::test_support::{folders, profile_database, project as create_project};
 use crate::today::bots::{autonomy, control, roster};
 use crate::workspace::model::{self, database, delegation};
 use rusqlite::{params, Connection};
@@ -39,26 +40,11 @@ fn act(db: &mut Connection, org: &str, operation: Value) -> Result<Value, String
     control(db, org, serde_json::from_value(operation).unwrap(), &[])
 }
 fn fixture() -> Fixture {
-    let profile = tempfile::tempdir().unwrap();
-    let folders = vec![
-        tempfile::tempdir().unwrap(),
-        tempfile::tempdir().unwrap(),
-        tempfile::tempdir().unwrap(),
-    ];
-    let mut db = database(profile.path()).unwrap();
-    let mut connect = |path: &std::path::Path, org: &str| -> String {
-        model::mutate(
-            &mut db,
-            serde_json::from_value(json!({"kind":"connectProject","path":path,"org":org})).unwrap(),
-        )
-        .unwrap()["id"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    let project = connect(folders[0].path(), "one");
-    let outside = connect(folders[1].path(), "one");
-    let foreign = connect(folders[2].path(), "two");
+    let (profile, mut db) = profile_database();
+    let folders = folders(3);
+    let project = create_project(&mut db, folders[0].path(), "one");
+    let outside = create_project(&mut db, folders[1].path(), "one");
+    let foreign = create_project(&mut db, folders[2].path(), "two");
     db.execute_batch(&format!("INSERT INTO spaces(id,kind,name,org) VALUES('b','bot','Planner','one'),('x','bot','Outsider','two');
 INSERT INTO bot_config(bot,definition,revision) VALUES('b','{{\"name\":\"Planner\",\"duty\":\"Plan releases\",\"skills\":[],\"projects\":[\"{project}\"],\"runner\":null}}',1);
 INSERT INTO threads(id,space,title) VALUES('chat','b','Plan'),('elsewhere','x','Other'),('work','{project}','Release'),('today-t','today','Today'),('review','{project}','Review'),('old','b','Old');
@@ -616,12 +602,21 @@ fn profile_revisions_and_mandatory_soul_notices_cover_structured_and_legacy_edit
 fn a_layer_edit_preserves_legacy_sections_and_cannot_smuggle_a_soul_heading() {
     let f = fixture();
     f.db.execute("UPDATE spaces SET memory=? WHERE id='b'",["## SOUL\nSteady\n## Curated Facts\nKeep facts\n## Do-Not Rules\nNo sending\n## Open Threads\nReview"]).unwrap();
+    let revision = {
+        let mut peer = database(f._profile.path()).unwrap();
+        let _lock = peer
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+        let listed = call(&f.db, "chat", "bots", json!({}));
+        listed["bots"][0]["revision"].as_i64().unwrap()
+    };
+    assert_eq!(revision, 1);
     let edit = |value: &str| {
         call(
             &f.db,
             "chat",
             "bot_remember",
-            json!({"id":"b","layer":"identity","value":value,"expectedRevision":0}),
+            json!({"id":"b","layer":"identity","value":value,"expectedRevision":revision}),
         )
     };
     refused(&edit("Name\n## SOUL\nOverwrite"));
@@ -721,14 +716,24 @@ fn bot_run_isolates_only_build_and_reuses_the_original_delegation() {
         })
         .unwrap();
     assert_eq!(draft, "");
-    let report: String =
-        f.db.query_row(
-            "SELECT body FROM messages WHERE thread='chat' ORDER BY id DESC LIMIT 1",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert!(report.contains(&format!("Worktree branch: {branch}")));
+    let report = autonomy::claim(&mut f.db).unwrap().unwrap();
+    assert!(report
+        .turn
+        .text
+        .contains(&format!("Worktree branch: {branch}")));
+    model::turn(&mut f.db, &report.turn, |_| Ok("Summary".into())).unwrap();
+    let page = model::feed::page(&f.db, "chat", None, None, None).unwrap();
+    let summary = page["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(summary["reports"][0]["body"], "Verified");
+    let result = call(
+        &f.db,
+        "chat",
+        "conversation_history",
+        json!({"reportMessage":summary["id"],"reportIndex":0}),
+    );
+    assert_eq!(result["text"], "Verified", "{result}");
+    let history = call(&f.db, "chat", "conversation_history", json!({}));
+    assert!(!history.to_string().contains("Verified"));
 }
 
 #[test]
@@ -750,5 +755,296 @@ fn bot_run_isolates_or_releases_the_slot_without_starting_in_the_source() {
     );
 }
 
+#[test]
+fn a_brief_names_the_task_and_is_handed_over_as_sections() {
+    let f = fixture();
+    core::direct(&f.db);
+    let missing = call(
+        &f.db,
+        "chat",
+        "bot_run",
+        json!({"requestId":"brief","projectId":f.project,"brief":{"title":"Tidy the plan","goal":"Make the plan scannable.","steps":["Split the table"]},"tier":"review"}),
+    );
+    assert!(
+        missing["error"].as_str().unwrap().contains("question"),
+        "{missing}"
+    );
+    let brief = json!({"title":"Tidy the plan","question":"Can the plan be read at a glance?","goal":"Make the plan scannable.","steps":["Split the table"],"doneWhen":["Saved"]});
+    let started = call(
+        &f.db,
+        "chat",
+        "bot_run",
+        json!({"requestId":"brief","projectId":f.project,"brief":brief,"tier":"review"}),
+    );
+    let child = started["sessionId"].as_str().expect("started task");
+    let (title, prompt): (String, String) =
+        f.db.query_row(
+            "SELECT t.title,k.prompt FROM tasks k JOIN threads t ON t.id=k.child WHERE k.child=?",
+            [child],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(title, "Tidy the plan");
+    assert_eq!(
+        prompt,
+        "Make the plan scannable.\n\n## Answer first\nCan the plan be read at a glance?\nAs soon as you have the answer, report it with task_result {status:\"partial\",answer,evidence,evidenceKind,basis} before the remaining steps. evidenceKind is direct when a source directly records the asked fact and inferred (shown as 추정) when a related fact stands in; basis names that source or what the inference rests on.\n\n## Steps\n1. Split the table\n\n## Done when\n- Saved"
+    );
+}
+
 #[path = "bot_core_tests.rs"]
 mod core;
+
+#[test]
+fn project_folder_blocks_outside_writes_before_start_or_resume_but_allows_references() {
+    let f = fixture();
+    core::direct(&f.db);
+    let run = |id: &str, prompt: &str, child: Option<&str>| {
+        let mut args = json!({"requestId":id,"projectId":f.project,"prompt":prompt});
+        if let Some(session) = child {
+            args["sessionId"] = json!(session);
+        }
+        call(&f.db, "chat", "bot_run", args)
+    };
+    std::os::unix::fs::symlink(f._folders[1].path(), f._folders[0].path().join("outside")).unwrap();
+    for prompt in [
+        "Save to /tmp/out.png",
+        "/private/Application Support/agent-home/other/out.png에 저장해",
+        "Write to file:///tmp/scene.png",
+        "cp ./in.png /tmp/copy.png",
+        "생성 위치: /tmp/art",
+        "Save to ./outside/result.png",
+        "../other/out.png에 저장해",
+        "Write into \"/private/Application Support/agent-home/other/final\"",
+        "결과는 ~/elsewhere/out.png에 만들어",
+    ] {
+        assert!(
+            refused(&run("bad", prompt, None)).contains("project"),
+            "{prompt}"
+        );
+    }
+    let reason = refused(&run("bad", "Save to /tmp/out.png", None));
+    assert!(
+        reason.contains("/tmp/out.png") && reason.contains("Read-only reference:"),
+        "{reason}"
+    );
+    assert_eq!(count(&f.db, "SELECT count(*) FROM tasks"), 0);
+    for prompt in [
+        "생성된 /tmp/clip.mp4를 분석해",
+        "결과 비교\nRead-only reference: /tmp/output/render.png",
+    ] {
+        assert!(
+            !super::super::write_paths::blocked(f._folders[0].path(), prompt),
+            "{prompt}"
+        );
+    }
+    let result = run(
+        "good",
+        "Read /tmp/input.png as reference and save to ./out.png",
+        None,
+    );
+    assert_eq!(result["started"], true, "{result}");
+    let child = result["sessionId"].as_str().unwrap();
+    assert!(refused(&run("outside", "save to /tmp/copy", Some(child))).contains("project"));
+    assert_eq!(count(&f.db, "SELECT count(*) FROM followups"), 0);
+}
+
+#[test]
+fn a_bot_starts_independent_tasks_together_and_waits_for_all_of_them_once() {
+    let f = fixture();
+    core::direct(&f.db);
+    let options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    let ctx = Context {
+        db: &f.db,
+        root: f._profile.path(),
+        thread: "chat",
+        options: &options,
+        read_only: false,
+        notify: &|_| {},
+    };
+    let sessions: Vec<String> = ["check-logs", "check-metrics", "check-alerts"]
+        .iter()
+        .map(|id| {
+            let started = tool(
+                &ctx,
+                "bot_run",
+                &json!({"requestId":id,"projectId":f.project,"prompt":format!("Investigate {id}"),"tier":"review"}),
+            );
+            assert_eq!(started["started"], true, "{started}");
+            started["sessionId"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    assert_eq!(
+        count(
+            &f.db,
+            "SELECT count(*) FROM tasks WHERE parent='chat' AND state='ready'"
+        ),
+        3
+    );
+    let targets: Vec<Value> = sessions
+        .iter()
+        .map(|id| json!({"kind":"session","target":id}))
+        .collect();
+    let parked = tool(
+        &ctx,
+        "wait_for",
+        &json!({"targets":targets,"policy":"allSettled","reason":"Compare the three findings"}),
+    );
+    assert_eq!(parked["waiting"], true, "{parked}");
+    let waiting = database(f._profile.path()).unwrap();
+    assert_eq!(count(&waiting, "SELECT count(*) FROM wait_group_items"), 3);
+}
+
+fn read_only_call(db: &Connection, thread: &str, action: &str, args: Value) -> Value {
+    let file = db.path().map(std::path::PathBuf::from).unwrap();
+    let options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    tool(
+        &Context {
+            db,
+            root: file.parent().unwrap(),
+            thread,
+            options: &options,
+            notify: &|_| {},
+            read_only: true,
+        },
+        action,
+        &args,
+    )
+}
+
+#[test]
+fn a_bot_and_its_delegated_tasks_keep_a_work_log_scoped_to_that_bot() {
+    let f = fixture();
+    f.db.execute_batch(
+        "INSERT INTO tasks(request,parent,child,prompt) VALUES('r-log','chat','work','Ship it');",
+    )
+    .unwrap();
+    let added = call(
+        &f.db,
+        "chat",
+        "bot_log",
+        json!({"action":"add","key":"v2-9","title":"v2.9 shipped","body":"Staging checked","source":"task:work"}),
+    );
+    assert_eq!(added["entry"]["key"], "v2-9", "{added}");
+    assert_eq!(added["updated"], false);
+    let from_task = call(
+        &f.db,
+        "work",
+        "bot_log",
+        json!({"action":"add","title":"Release notes drafted","body":"Draft in docs"}),
+    );
+    assert!(from_task["entry"]["key"].is_string(), "{from_task}");
+    let listed = call(&f.db, "chat", "bot_log", json!({"action":"list","limit":5}));
+    assert_eq!(listed["entries"].as_array().unwrap().len(), 2, "{listed}");
+    let read = call(
+        &f.db,
+        "work",
+        "bot_log",
+        json!({"action":"read","key":"v2-9"}),
+    );
+    assert_eq!(read["entry"]["body"], "Staging checked");
+    let found = call(
+        &f.db,
+        "chat",
+        "bot_log",
+        json!({"action":"search","query":"notes"}),
+    );
+    assert_eq!(found["entries"][0]["title"], "Release notes drafted");
+    let other = call(&f.db, "elsewhere", "bot_log", json!({"action":"list"}));
+    assert_eq!(other["entries"], json!([]));
+    refused(&call(&f.db, "review", "bot_log", json!({"action":"list"})));
+    refused(&call(
+        &f.db,
+        "chat",
+        "bot_log",
+        json!({"action":"add","title":"x"}),
+    ));
+    refused(&call(
+        &f.db,
+        "chat",
+        "bot_log",
+        json!({"action":"add","title":"x","body":"","bot":"x"}),
+    ));
+    refused(&read_only_call(
+        &f.db,
+        "chat",
+        "bot_log",
+        json!({"action":"add","title":"x","body":""}),
+    ));
+    let still = read_only_call(&f.db, "chat", "bot_log", json!({"action":"list"}));
+    assert_eq!(still["entries"].as_array().unwrap().len(), 2, "{still}");
+    let context = crate::today::bots::sections(&f.db, "chat").unwrap();
+    let index = &context
+        .iter()
+        .find(|(name, _)| *name == "bot_log")
+        .unwrap()
+        .1;
+    assert!(index.contains("v2-9 · v2.9 shipped · "), "{index}");
+    let task_context = crate::today::bots::sections(&f.db, "work").unwrap();
+    assert!(task_context
+        .iter()
+        .any(|(name, text)| *name == "bot_log" && text.contains("v2-9")));
+}
+
+#[test]
+fn a_full_memory_returns_json_naming_the_oldest_and_longest_lines_and_the_work_log_ones() {
+    let f = fixture();
+    let filler = "Keep reviews short and kind ".repeat(40);
+    let mut lines = vec![
+        "2026-12-01 v1.2 배포 완료".to_owned(),
+        "Release checklist lives in the wiki".to_owned(),
+        filler.trim().to_owned(),
+    ];
+    while lines.iter().map(|l| l.chars().count() + 1).sum::<usize>() < 7900 {
+        lines.push(format!("Fact {} about the release process", lines.len()));
+    }
+    f.db.execute(
+        "UPDATE spaces SET memory=? WHERE id='b'",
+        [lines.join("\n")],
+    )
+    .unwrap();
+    let before: String =
+        f.db.query_row("SELECT memory FROM spaces WHERE id='b'", [], |r| r.get(0))
+            .unwrap();
+    let full = call(
+        &f.db,
+        "chat",
+        "bot_remember",
+        json!({"id":"b","section":"facts","add":["x".repeat(400)]}),
+    );
+    let message = refused(&full);
+    assert!(message.contains("bot_log"), "{message}");
+    let report = &full["memoryFull"];
+    assert_eq!(report["maxChars"], 8000);
+    assert!(report["needToFree"].as_u64().unwrap() > 0);
+    assert!(report["afterChars"].as_u64().unwrap() > 8000);
+    let other = &report["sections"]["other"];
+    assert_eq!(other["oldest"][0]["index"], 0);
+    assert_eq!(other["oldest"][0]["excerpt"], "2026-12-01 v1.2 배포 완료");
+    assert_eq!(other["longest"][0]["index"], 2);
+    assert_eq!(other["longest"][0]["chars"], filler.trim().chars().count());
+    assert!(
+        other["longest"][0]["excerpt"]
+            .as_str()
+            .unwrap()
+            .chars()
+            .count()
+            <= 60
+    );
+    assert!(other["oldest"].as_array().unwrap().len() <= 5);
+    assert_eq!(report["workLog"][0]["section"], "other");
+    assert_eq!(report["workLog"][0]["index"], 0);
+    assert!(report["suggestion"].as_str().unwrap().contains("bot_log"));
+    let after: String =
+        f.db.query_row("SELECT memory FROM spaces WHERE id='b'", [], |r| r.get(0))
+            .unwrap();
+    assert_eq!(before, after);
+    let freed = call(
+        &f.db,
+        "chat",
+        "bot_remember",
+        json!({"id":"b","section":"facts","add":["x".repeat(400)],"remove":["Keep reviews short"]}),
+    );
+    assert!(freed.get("error").is_none(), "{freed}");
+}

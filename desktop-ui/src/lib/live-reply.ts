@@ -1,8 +1,21 @@
 import type { Session } from "./workspace";
 
-export type ReplyUpdate = Pick<Session, "runId" | "updatedAt" | "messages"> & { sessionId: string };
+type Messages = Session["messages"];
+export type ReplyUpdate = Pick<Session, "runId" | "updatedAt" | "messages"> & {
+  sessionId: string;
+  ended?: boolean;
+};
 
-function upsert(base: Session["messages"], changes: Session["messages"]) {
+const liveKeys = new Map<string, string>();
+const placed = new Set<string>();
+const keptKeys = 400;
+const active = new Set(["running", "waiting", "queued"]);
+const unfinished = new Set(["failed", "stopped"]);
+
+export const isLiveId = (id: string) => String(id).startsWith("live:");
+export const rowKey = (message: Messages[number]) => liveKeys.get(message.id) ?? message.id;
+
+function upsert(base: Messages, changes: Messages) {
   const changed = new Map(changes.map((m) => [m.id, m]));
   const result = base.map((m) => {
     const replacement = changed.get(m.id);
@@ -19,13 +32,32 @@ export function collectReply(previous: ReplyUpdate | null, next: ReplyUpdate): R
   return { ...next, messages: upsert(previous.messages, next.messages) };
 }
 
+function savedReply(messages: Messages, runId: string | undefined) {
+  return runId ? messages.find((m) => m.role === "assistant" && m.run === runId) : undefined;
+}
+
+function keepPlace(saved: string, live: string) {
+  if (liveKeys.has(saved) || placed.has(live)) return;
+  liveKeys.set(saved, live);
+  placed.add(live);
+  const [oldest] = liveKeys;
+  if (liveKeys.size > keptKeys && oldest) {
+    liveKeys.delete(oldest[0]);
+    placed.delete(oldest[1]);
+  }
+}
+
 export function visibleMessages(session: Session, live: ReplyUpdate | null) {
-  if (
-    !live ||
-    live.sessionId !== session.id ||
-    live.runId !== session.runId ||
-    live.updatedAt <= session.updatedAt
-  )
+  if (!live || live.sessionId !== session.id || live.runId !== session.runId)
     return session.messages;
+  const saved = savedReply(session.messages, live.runId);
+  const draft = live.messages.find((m) => isLiveId(m.id));
+  if (saved && draft) {
+    keepPlace(saved.id, draft.id);
+    return session.messages;
+  }
+  if (live.ended && unfinished.has(session.status)) return session.messages;
+  const isWriting = !!draft && active.has(session.status);
+  if (!isWriting && live.updatedAt <= session.updatedAt) return session.messages;
   return upsert(session.messages, live.messages);
 }

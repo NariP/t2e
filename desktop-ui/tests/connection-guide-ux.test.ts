@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
-import { build } from "esbuild";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
+import { buildUi as build } from "../../tests/support/ui.mjs";
 import type { GuideState } from "../src/features/onboarding/model.ts";
 
 const src = resolve(import.meta.dirname, "../src");
@@ -374,7 +374,9 @@ test("a previously paired Chrome profile continues to Git without pairing again"
   const view = await setup(t, { runner: "codex", language: "ko", chrome });
   await view.button("이전");
   await view.button("연결 해제");
-  const row = view.doc.querySelector(".guide-body .guide-chrome-list .guide-chrome-row");
+  const row = [...view.doc.querySelectorAll(".guide-body li")].find((item) =>
+    item.textContent?.includes("Personal"),
+  );
   assert.ok(row?.textContent.includes("Personal"));
   assert.ok(!view.doc.querySelector('.connection-guide [data-slot="card"]'));
   const action = view.doc.querySelector(".guide-actions button:last-child");

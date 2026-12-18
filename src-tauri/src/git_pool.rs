@@ -1,5 +1,5 @@
 use std::{
-    process::Command,
+    process::{Command, Stdio},
     sync::{Condvar, Mutex},
     time::{Duration, Instant},
 };
@@ -68,6 +68,18 @@ pub(crate) fn acquire_until(deadline: Instant) -> Result<Slot<'static>, String> 
         .ok_or_else(|| "GitHub CLI query timed out waiting for a slot.".into())
 }
 
+pub(crate) fn command() -> Command {
+    let mut cmd = Command::new("/usr/bin/git");
+    cmd.env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args(["-c", "core.hooksPath=/dev/null"])
+        .stdin(Stdio::null());
+    cmd
+}
+
 pub(crate) fn query(cmd: &mut Command) -> Result<String, String> {
     let deadline = Instant::now() + QUERY_LIMIT;
     let _slot = acquire_until(deadline)?;
@@ -84,6 +96,30 @@ pub(crate) fn query(cmd: &mut Command) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn git_starts_without_user_settings_hooks_or_prompts() {
+        let cmd = command();
+        let envs: Vec<_> = cmd
+            .get_envs()
+            .map(|(k, v)| (k.to_owned(), v.map(ToOwned::to_owned)))
+            .collect();
+        for (key, value) in [
+            ("PATH", "/usr/bin:/bin"),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_TERMINAL_PROMPT", "0"),
+        ] {
+            assert!(envs.contains(&(key.into(), Some(value.into()))), "{key}");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let out = command()
+            .current_dir(dir.path())
+            .args(["config", "--list", "--show-scope"])
+            .output()
+            .unwrap();
+        let listed = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(listed.trim(), "command\tcore.hookspath=/dev/null");
+    }
     #[test]
     fn github_queries_find_companion_programs_unless_the_caller_fixed_the_path() {
         use std::os::unix::fs::PermissionsExt;

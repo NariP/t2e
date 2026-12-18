@@ -39,9 +39,21 @@ export function codePlaces(
     .slice(0, RECENT_TASKS);
   const opened = current && names.has(current.projectId) ? [current] : [];
   const sessions = [...new Map([...opened, ...tasks].map((s) => [s.id, s])).values()];
+  const own =
+    current && !names.has(current.projectId)
+      ? [
+          {
+            value: `session:${current.id}`,
+            label: "이 대화 폴더",
+            sessionId: current.id,
+            projectId: current.projectId,
+          },
+        ]
+      : [];
   return {
     direct: null,
     places: [
+      ...own,
       ...sessions.map((s) => ({
         value: `session:${s.id}`,
         label: `${s.title} · ${names.get(s.projectId)}`,

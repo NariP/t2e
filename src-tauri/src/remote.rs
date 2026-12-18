@@ -3,7 +3,6 @@ mod assets;
 mod client_tests;
 mod clients;
 mod dashboard;
-pub mod deploy;
 mod http;
 #[cfg(all(test, unix))]
 #[path = "../examples/support/phone_journey.rs"]

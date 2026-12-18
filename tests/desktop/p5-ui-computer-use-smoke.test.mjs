@@ -5,7 +5,7 @@ import test from "node:test";
 import { chromium } from "playwright-core";
 
 const origin = "http://127.0.0.1";
-const dist = resolve("dist");
+const dist = resolve(process.env.T2E_TEST_WEB_DIST ?? "dist");
 const types = {
   ".html": "text/html",
   ".js": "text/javascript",
@@ -153,6 +153,45 @@ test("home, projects, bots, usage and settings stay usable through sidebar and k
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
   await checkPage(page, "today", composer(page));
+});
+
+test("the header keeps run status and omits settings shortcuts", async (t) => {
+  const page = await openHome(t);
+  await page.getByRole("button", { name: "화면 도구 더 보기" }).click();
+  const menu = page.getByRole("menu");
+  const runs = menu.getByRole("menuitem", { name: "실행 현황" });
+  await runs.waitFor();
+  assert.deepEqual(await menu.getByRole("menuitem").allTextContents(), ["실행 현황"]);
+  await runs.click();
+  await page.getByRole("tab", { name: "실행 현황", selected: true }).waitFor();
+});
+
+test("the collapsed rail and narrow menu open settings with a guide on every tab", async (t) => {
+  const page = await openHome(t);
+  const settings = page.locator("main .settings-panel");
+  const title = settings.getByRole("heading", { name: "설정", exact: true });
+  const guide = settings.getByRole("button", { name: "티투이 연결 가이드" });
+  const sidebar = page.locator("#main-navigation");
+  assert.ok(await page.locator(".sidebar-collapsed #main-navigation").isVisible());
+  await navigate(page, "연결 및 설정", "connections", title);
+  assert.equal(await guide.count(), 1);
+  await navigate(page, "오늘", "today", composer(page));
+  await page.setViewportSize({ width: 390, height: 660 });
+  await sidebar.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "메뉴 열기", exact: true }).click();
+  await navigate(page, "연결 및 설정", "connections", title);
+  await sidebar.waitFor({ state: "hidden" });
+  for (const name of ["원격 연결", "애드온"]) {
+    await settings.getByRole("tab", { name, exact: true }).click();
+    await settings.getByRole("tabpanel", { name, exact: true }).waitFor();
+    await checkLayout(page, settings, name);
+  }
+  await guide.click();
+  const dialog = page.getByRole("dialog", { name: "티투이 연결 가이드" });
+  await dialog.waitFor();
+  await dialog.getByRole("button", { name: "닫기", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await settings.getByRole("tab", { name: "애드온", selected: true }).waitFor();
 });
 
 async function checkPanel(page, name, heading) {

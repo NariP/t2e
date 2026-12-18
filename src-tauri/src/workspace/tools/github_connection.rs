@@ -1,0 +1,183 @@
+use super::{error, organization, scope as thread_scope, Context, Effect, Result, Scope};
+use crate::{
+    organizations::gh_accounts::valid_login,
+    profile::ProfileRoot,
+    workspace::{model::decisions, Options},
+};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Value};
+use std::path::Path;
+
+pub(crate) const TITLE: &str = "GitHub 연결";
+pub(crate) fn requested(text: &str) -> bool {
+    let normalized = text
+        .trim_end_matches(['.', '!', '?'])
+        .to_ascii_lowercase()
+        .replace(' ', "");
+    matches!(
+        normalized.as_str(),
+        "깃허브연결해줘"
+            | "github연결해줘"
+            | "깃허브연결"
+            | "github연결"
+            | "connectgithub"
+            | "깃허브연결해주세요"
+            | "github연결해주세요"
+    )
+}
+
+fn rows(value: &Value) -> impl Iterator<Item = &Value> {
+    value.as_array().into_iter().flatten()
+}
+
+pub(crate) fn status(root: &ProfileRoot, org: &str, repository: Option<&str>) -> Result<Value> {
+    let dir = root
+        .read("organizations")
+        .map_err(error)?
+        .unwrap_or_default();
+    let git = &dir["git"];
+    let binding = |path: Option<&str>| {
+        rows(&git["bindings"]).find(|b| b["org"] == org && b["repository"].as_str() == path)
+    };
+    let account = binding(repository)
+        .or_else(|| binding(None))
+        .and_then(|b| rows(&git["profiles"]).find(|p| p["org"] == org && p["id"] == b["profile"]))
+        .and_then(|p| {
+            if let Some(login) = p["cliLogin"].as_str() {
+                return Some(login);
+            }
+            let id = p["account"].as_str()?;
+            let account = rows(&dir["accounts"]).find(|a| {
+                a["id"] == id
+                    && a["service"] == crate::organizations::github_cli::ORIGIN
+                    && a["archived"] != true
+                    && a["needsReconnect"] != true
+                    && rows(&a["scope"]).any(|s| s == org)
+            })?;
+            account["identity"].as_str()?.strip_prefix('@')
+        })
+        .filter(|s| valid_login(s));
+    Ok(json!({"connected":account.is_some(),"account":account}))
+}
+
+pub(crate) fn show(
+    db: &Connection,
+    thread: &str,
+    root: &str,
+    title: &str,
+    options: &Options,
+) -> Result<()> {
+    let mut resume = options.clone();
+    resume.attachments.clear();
+    let id = format!("git-connect:{}", uuid::Uuid::new_v4());
+    db.execute("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
+ SELECT ?1,?2,?1,?3,'gitConnection',?4,'[]',?5 WHERE NOT EXISTS(SELECT 1 FROM thread_decisions WHERE thread=?2 AND kind='gitConnection' AND state='pending')",params![id,thread,root,title,json!(resume).to_string()]).map_err(error)?;
+    Ok(())
+}
+
+pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
+    let action = args["action"].as_str().unwrap_or("connect");
+    let allowed = args.as_object().is_some_and(|fields| {
+        fields
+            .keys()
+            .all(|key| matches!(key.as_str(), "action" | "org"))
+    });
+    if !allowed {
+        return Err("Only action and org are accepted.".into());
+    }
+    let global = scope.org.is_empty() && args.get("org").is_none();
+    if !global {
+        let org = organization(ctx.root, scope, args)?;
+        if matches!(action, "status" | "connect") {
+            let path = if scope.project {
+                ctx.db
+                    .query_row("SELECT path FROM spaces WHERE id=?", [&scope.space], |r| {
+                        r.get::<_, Option<String>>(0)
+                    })
+                    .map_err(error)?
+            } else {
+                None
+            };
+            let mut current = status(&ProfileRoot(ctx.root.into()), &org, path.as_deref())?;
+            if action == "status" {
+                return Ok(current);
+            }
+            if current["connected"] == true {
+                current["note"] = json!("GitHub is already connected for this organization; no card was shown. A failing git push or gh call is not fixed by connecting again: report the exact error and the folder it ran in.");
+                return Ok(current);
+            }
+        }
+    }
+    if ctx.read_only {
+        return Err(
+            "This conversation is read-only. Choose an organization to check GitHub status.".into(),
+        );
+    }
+    let title = match action {
+        "connect" | "status" => TITLE,
+        "bind" => "GitHub 저장소별 계정 지정",
+        "unbind" => "GitHub 저장소별 지정 해제",
+        "disconnect" => "GitHub 연결 해제",
+        _ => return Err("Unknown GitHub connection action.".into()),
+    };
+    let run: String = ctx
+        .db
+        .query_row(
+            "SELECT request FROM thread_run_settings WHERE thread=?",
+            [ctx.thread],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(error)?
+        .unwrap_or_default();
+    let root = decisions::root_request(ctx.db, ctx.thread, &run)?;
+    show(ctx.db, ctx.thread, &root, title, ctx.options)?;
+    (ctx.notify)(Effect::Routines);
+    Ok(json!({"pending":true}))
+}
+
+pub(crate) fn answer(db: &Connection, thread: &str, input: &str) -> Result<String> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Choice {
+        org: String,
+        repository: Option<String>,
+    }
+    let choice: Choice =
+        serde_json::from_str(input).map_err(|_| "Invalid GitHub connection choice.")?;
+    let root = db
+        .path()
+        .and_then(|s| Path::new(s).parent())
+        .ok_or("Profile unavailable.")?;
+    let scope = thread_scope(db, thread)?;
+    let org = organization(root, &scope, &json!({"org":choice.org}))?;
+    let result = status(
+        &ProfileRoot(root.into()),
+        &org,
+        choice.repository.as_deref(),
+    )?;
+    Ok(result.to_string())
+}
+
+pub(crate) fn transcript<'a>(
+    db: &Connection,
+    turn: &crate::workspace::model::Turn,
+    text: &'a str,
+) -> Result<std::borrow::Cow<'a, str>> {
+    if !text.starts_with('{') {
+        return Ok(text.into());
+    }
+    let verified:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM thread_decisions WHERE resume=? AND thread=? AND kind='gitConnection' AND answer=?)",params![turn.request,turn.id,text],|r|r.get(0)).map_err(error)?;
+    if !verified {
+        return Ok(text.into());
+    }
+    let result: Value = serde_json::from_str(text).map_err(error)?;
+    Ok(match result["account"].as_str() {
+        Some(login) => format!("연결됨 · @{login}").into(),
+        None => "GitHub 연결 해제됨".into(),
+    })
+}
+
+#[cfg(test)]
+#[path = "github_connection_tests.rs"]
+mod tests;

@@ -6,6 +6,7 @@ export type ConfirmRow = { label: string; value: string };
 export type ConfirmTicket = {
   ticket: string;
   kind: string;
+  generationKey?: import("../features/organizations/connector-policy").BindingContext;
   title: string;
   summary?: string;
   rows: ConfirmRow[];

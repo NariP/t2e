@@ -42,12 +42,17 @@ pub(super) fn save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
         None => serde_json::to_value(ctx.options.runner).map_err(error)?,
     };
     let id = args["id"].as_str().filter(|id| !id.is_empty());
+    let workflow = if args["workflowId"].is_null() {
+        Value::Null
+    } else {
+        super::workflows::routine_reference(ctx, scope, args)?
+    };
     let action: Action = serde_json::from_value(json!({
         "enabled":args["enabled"].as_bool().unwrap_or(true),
         "id":id,
         "kind":"save",
         "spec":{
-            "artifactRef":null,
+            "artifactRef":workflow,
             "name":args["name"].as_str().unwrap_or(""),
             "options":{"effort":null,"model":"","runner":runner},
             "project":scope.space,

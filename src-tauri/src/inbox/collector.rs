@@ -19,9 +19,7 @@ pub(super) fn checked(db: &Connection, source: &str, now: i64) -> Result<()> {
     Ok(())
 }
 
-fn error(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err as error;
 pub(super) struct CollectionLock(File);
 impl Drop for CollectionLock {
     fn drop(&mut self) {

@@ -14,8 +14,9 @@ export type ChangedFile = {
   deleted: number | null;
   status: "modified" | "untracked" | "deleted";
 };
-type Side = { text?: string; skipped?: "binary" | "too-large" };
+type Side = { text?: string; skipped?: "binary" | "too-large"; truncated?: boolean };
 export type FilePair = { path: string; from?: string; before?: Side; after: Side };
+export type FileList = { files: string[]; git?: boolean; truncated?: boolean };
 const useTarget = create<CodeTarget>(() => ({ nonce: 0 }));
 const set = (next: Partial<CodeTarget>) =>
   useTarget.setState((old) => ({ ...old, ...next, nonce: old.nonce + 1 }), true);
@@ -36,7 +37,7 @@ export function useCodeTarget() {
 }
 export function codeView<T>(
   t: { sessionId?: string; projectId?: string },
-  what: "changes" | "files" | "file",
+  what: "changes" | "files" | "file" | "reveal",
   input: Record<string, unknown> = {},
 ) {
   return call<T>("code_view", {

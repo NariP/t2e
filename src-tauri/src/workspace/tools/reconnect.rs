@@ -1,10 +1,8 @@
-use super::{error, Context, Result, Scope};
+use super::{approval, error, Context, Result, Scope};
 use crate::profile::ProfileRoot;
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::Path;
-
-const APPROVAL_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS project_reconnect_approvals(token TEXT PRIMARY KEY,thread TEXT NOT NULL,call TEXT NOT NULL,expires INTEGER NOT NULL);DELETE FROM project_reconnect_approvals WHERE expires<unixepoch()";
 
 fn org_hidden(root: &Path, org: &str) -> Result<bool> {
     let preferences = ProfileRoot(root.to_path_buf())
@@ -125,7 +123,6 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
     if other_org {
         return Err("Folder already belongs to another organization.".into());
     }
-    ctx.db.execute_batch(APPROVAL_SCHEMA).map_err(error)?;
     let call_key = json!({
         "id": id,
         "org": org,
@@ -133,18 +130,7 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
     })
     .to_string();
     if let Some(token) = args["confirmToken"].as_str() {
-        let used: Option<String> = ctx
-            .db
-            .query_row(
-                "DELETE FROM project_reconnect_approvals WHERE token=? AND thread=? AND call=? AND expires>=unixepoch() RETURNING token",
-                params![token, ctx.thread, call_key],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(error)?;
-        if used.is_none() {
-            return Err("This approval expired or does not match the request. Ask again.".into());
-        }
+        approval::check(ctx, "reconnect", token, &call_key)?;
         crate::workspace::model::imported_folders::connect(ctx.db, &org, canonical, Some(id))?;
         return Ok(json!({
             "reconnected": {
@@ -155,24 +141,20 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
             }
         }));
     }
-    let token = uuid::Uuid::new_v4().to_string();
-    ctx.db
-        .execute(
-            "INSERT INTO project_reconnect_approvals(token,thread,call,expires) VALUES(?,?,?,unixepoch()+600)",
-            params![token, ctx.thread, call_key],
-        )
-        .map_err(error)?;
-    Ok(json!({
-        "approvalRequired": {
-            "title": format!("이관 프로젝트 다시 연결 · {name}"),
-            "details": format!(
+    approval::ask(
+        ctx,
+        approval::Ask {
+            tool: "reconnect",
+            call: &call_key,
+            title: format!("이관 프로젝트 다시 연결 · {name}"),
+            details: format!(
                 "조직: {org}\n이전 경로: {}\n새 폴더: {canonical}",
                 saved_path.as_deref().unwrap_or("")
             ),
-            "operation": "update",
-            "token": token,
-        }
-    }))
+            operation: "update",
+        },
+        None,
+    )
 }
 
 #[cfg(test)]

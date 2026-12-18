@@ -1,0 +1,19 @@
+.count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  background: var(--muted-foreground);
+  color: var(--background);
+  font-variant-numeric: tabular-nums;
+}
+.count-badge[data-tone="warning"] {
+  background: var(--status-error-fill);
+  color: var(--status-fill-foreground);
+}

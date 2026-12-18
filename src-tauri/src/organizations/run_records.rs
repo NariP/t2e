@@ -2,9 +2,7 @@ use rusqlite::{params, Connection};
 use serde_json::Value;
 use std::path::Path;
 type Result<T> = std::result::Result<T, String>;
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err;
 pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS automatic_run_records(memory INTEGER PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,origin TEXT NOT NULL CHECK(origin='automatic'),request TEXT NOT NULL UNIQUE,created_at INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS automatic_run_date ON automatic_run_records(created_at);CREATE TABLE IF NOT EXISTS automatic_prune(id INTEGER PRIMARY KEY CHECK(id=1),day INTEGER NOT NULL);";
 fn days(value: Option<&Value>) -> i64 {
     value
@@ -18,7 +16,10 @@ pub fn prune(db: &Connection, days: i64) -> Result<()> {
     }
     Ok(())
 }
-pub fn prune_due(db: &Connection, root: &Path) -> Result<()> {
+pub(crate) fn pending_retention(db: &Connection) -> Result<Option<i64>> {
+    let Some(root) = db.path().and_then(|path| Path::new(path).parent()) else {
+        return Ok(None);
+    };
     let due: bool = db
         .query_row(
             "SELECT NOT EXISTS(SELECT 1 FROM automatic_prune WHERE id=1 AND day=unixepoch()/86400)",
@@ -30,7 +31,13 @@ pub fn prune_due(db: &Connection, root: &Path) -> Result<()> {
         let pref = crate::profile::ProfileRoot(root.to_owned())
             .read("preferences")
             .map_err(err)?;
-        prune(db, days(pref.as_ref()))?;
+        return Ok(Some(days(pref.as_ref())));
+    }
+    Ok(None)
+}
+pub(crate) fn prune_due(db: &Connection, retention: Option<i64>) -> Result<()> {
+    if let Some(days) = retention {
+        prune(db, days)?;
         db.execute("INSERT INTO automatic_prune VALUES(1,unixepoch()/86400) ON CONFLICT(id) DO UPDATE SET day=excluded.day",[]).map_err(err)?;
     }
     Ok(())
@@ -56,10 +63,9 @@ pub fn record(
     request: &str,
     input: &str,
     answer: &str,
+    retention: Option<i64>,
 ) -> Result<()> {
-    if let Some(root) = db.path().and_then(|path| Path::new(path).parent()) {
-        prune_due(db, root)?;
-    }
+    prune_due(db, retention)?;
     let space:Option<String>=rusqlite::OptionalExtension::optional(db.query_row("SELECT s.id FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=?1 AND s.kind='project' AND s.connected=1 AND t.archived=0 AND NOT EXISTS(SELECT 1 FROM automatic_run_records WHERE request=?2)",params![thread,request],|r|r.get(0))).map_err(err)?;
     let Some(space) = space else { return Ok(()) };
     let compact = |s: &str, n: usize| {

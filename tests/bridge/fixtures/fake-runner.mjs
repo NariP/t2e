@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -10,6 +10,10 @@ const record = (entry) =>
 const write = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 const keepAlive = () => setInterval(() => {}, 1 << 30);
 record({ pid: process.pid, argv, env: Object.keys(process.env) });
+if (process.env.FAKE_MODE === "refuse" && argv[0] !== "auth") {
+  console.error("The selected model is not available");
+  process.exit(1);
+}
 
 function claude() {
   if (argv[0] === "auth") {
@@ -101,21 +105,56 @@ function codex() {
     "account/read": () => ({ account: { type: "chatgpt" } }),
     "thread/start": (params) => {
       record({
+        instructions: [params.baseInstructions, params.developerInstructions].join("\n"),
         threadTools: (params.dynamicTools ?? []).map((tool) => tool.name),
         threadActions: params.dynamicTools?.[0]?.inputSchema?.properties?.action?.enum ?? [],
       });
       return { thread: { id: thread }, model: "fake-model", reasoningEffort: "medium" };
     },
-    "turn/start": () => {
+    "thread/resume": (params) => {
+      record({ resumed: params.threadId });
+      return { thread: { id: params.threadId }, model: "fake-model", reasoningEffort: "medium" };
+    },
+    "turn/start": (params) => {
+      record({ turnText: (params.input ?? []).map((part) => part.text ?? "").join("\n") });
       setImmediate(() => {
+        if (process.env.FAKE_COMPACTION)
+          notify("item/completed", { item: { type: "contextCompaction", id: "compaction" } });
         notify("turn/started", { turn: { id: turn } });
         notify("item/agentMessage/delta", { itemId: "codex-message", delta: "fake reply" });
         notify("item/completed", {
           item: { type: "agentMessage", id: "codex-message", text: "fake reply" },
         });
+        if (process.env.FAKE_IMAGE)
+          notify("item/completed", {
+            item: { type: "imageGeneration", id: "img", savedPath: process.env.FAKE_IMAGE },
+          });
+        for (const item of JSON.parse(process.env.FAKE_ITEMS ?? "[]"))
+          notify("item/completed", { item });
         notify("thread/tokenUsage/updated", {
           tokenUsage: { total: { inputTokens: 3, outputTokens: 2 } },
         });
+        if (process.env.FAKE_PATCH) {
+          const changes = JSON.parse(process.env.FAKE_PATCH).map((path) => ({
+            path,
+            kind: { type: "update" },
+            diff: "",
+          }));
+          notify("item/started", {
+            item: { type: "fileChange", id: "exec-1", changes, status: "inProgress" },
+          });
+          write({
+            id: "tool-call",
+            method: "item/fileChange/requestApproval",
+            params: { threadId: thread, turnId: turn, itemId: "exec-1", reason: null },
+          });
+          return;
+        }
+        if (process.env.FAKE_SEQUENCE) {
+          sequence = JSON.parse(process.env.FAKE_SEQUENCE);
+          nextInSequence();
+          return;
+        }
         if (process.env.FAKE_TOOL_CALL) {
           write({
             id: "tool-call",
@@ -134,9 +173,29 @@ function codex() {
       return {};
     },
   };
+  let sequence = [];
+  let step = 0;
+  const nextInSequence = () => {
+    const request = sequence[step];
+    if (!request) {
+      notify("turn/completed", { turn: { id: turn, status: "completed" } });
+      return;
+    }
+    write({
+      id: `sequence-${step}`,
+      method: request.method,
+      params: { threadId: thread, turnId: turn, ...request.params },
+    });
+  };
   const lines = createInterface({ input: process.stdin });
   lines.on("line", (line) => {
     const message = JSON.parse(line);
+    if (message.id === `sequence-${step}`) {
+      record({ sequenceResult: step, result: message.result });
+      step += 1;
+      nextInSequence();
+      return;
+    }
     if (message.id === "tool-call") {
       record({ toolResult: message.result });
       notify("turn/completed", { turn: { id: turn, status: "completed" } });
@@ -154,13 +213,85 @@ function codex() {
   lines.on("close", () => process.exit(0));
 }
 
-function gemini() {
+async function gemini() {
   const usage = { input_tokens: 3, output_tokens: 2 };
+  const resumed = argv.includes("--conversation");
+  const step = (value) => write({ event: "step_update", step_update: value });
+  const tool = (state) =>
+    step({
+      step_type: "tool",
+      step_index: 1,
+      state,
+      tool_name: "run_command",
+      tool_info: { parameters: { CommandLine: "make film" } },
+    });
+  if (resumed && process.env.FAKE_RESUME === "fail") {
+    write({ event: "result", result: { status: "ERROR", error: "fake quota" } });
+    process.exitCode = 3;
+    return;
+  }
+  if (hold && !resumed)
+    process.on("SIGINT", () => {
+      record({ interrupted: true });
+      write({ event: "result", result: { status: "INTERRUPTED" } });
+      process.exit(1);
+    });
   write({ event: "init", conversation_id: "gemini-conversation", init: { model: "fake-model" } });
+  const think = process.env.FAKE_THINK_FILE;
+  while (think && !resumed && !existsSync(think))
+    await new Promise((resolve) => setTimeout(resolve, 20));
   write({
     event: "step_update",
-    step_update: { step_type: "agent_response", step_index: 0, text_delta: "fake reply", usage },
+    step_update: {
+      step_type: "agent_response",
+      step_index: 0,
+      text_delta: resumed ? "resumed reply" : "fake reply",
+      usage,
+    },
   });
+  if (process.env.FAKE_DENY_WRITE) {
+    process.stderr.write(
+      'no output produced — a tool required the "write_file" permission that headless mode cannot prompt for, so it was auto-denied.',
+    );
+    write({ event: "result", result: { status: "SUCCESS", response: "" } });
+    return;
+  }
+  if (process.env.FAKE_DENY && !argv.join(" ").includes("command(make film)")) {
+    step({
+      step_type: "tool",
+      step_index: 9,
+      state: "ACTIVE",
+      tool_info: { parameters: { CommandLine: "serve in background" } },
+    });
+    tool("ACTIVE");
+    step({
+      step_type: "tool",
+      step_index: 1,
+      state: "ERROR",
+      tool_info: {
+        parameters: { CommandLine: "make film" },
+        error: { message: "permission check failed: user denied permission to run command" },
+      },
+    });
+    process.stderr.write(
+      'no output produced — a tool required the "command" permission that headless mode cannot prompt for, so it was auto-denied.',
+    );
+    write({ event: "result", result: { status: "SUCCESS", response: "" } });
+    return;
+  }
+  if (resumed) {
+    write({ event: "result", result: { status: "SUCCESS", response: "resumed reply", usage } });
+    return;
+  }
+  if (process.env.FAKE_TOOL_FILE) {
+    tool("ACTIVE");
+    const timer = setInterval(() => {
+      if (!existsSync(process.env.FAKE_TOOL_FILE)) return;
+      clearInterval(timer);
+      record({ toolDone: true });
+      tool("DONE");
+    }, 20);
+  }
   if (hold) {
     keepAlive();
     return;
@@ -168,4 +299,4 @@ function gemini() {
   write({ event: "result", result: { status: "SUCCESS", response: "fake reply", usage } });
 }
 
-({ claude, codex, gemini })[kind]();
+await { claude, codex, gemini }[kind]();

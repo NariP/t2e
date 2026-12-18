@@ -5,17 +5,22 @@ import {
   type TaskRow,
   dayBucket,
   isOpen,
+  noTasks,
   stateLabel,
   stateTone,
   taskRows,
   trail,
 } from "@/lib/task-list";
+import { progressLine } from "@/lib/task-now";
 import { showTaskPanel } from "@/lib/task-panel";
 import { useNow } from "@/lib/use-now";
+import { useTaskProgress } from "@/lib/use-task-progress";
 import type { Session } from "@/lib/workspace";
 import { ChevronDown } from "lucide-react";
 import { useMemo, useState } from "react";
 import { TaskModelChip } from "./bot-task-board";
+import { FailedTasks } from "./failed-tasks";
+import { OpenProjectFolder } from "./project-folders";
 import { Fold } from "./ui/accordion";
 import { Button } from "./ui/button";
 import { Item } from "./ui/rows";
@@ -25,6 +30,7 @@ import "./bots.css";
 
 export type BotTaskCounts = {
   warn: number;
+  failed?: number;
   running: number;
   waiting: number;
   done: number;
@@ -33,14 +39,15 @@ export type BotTaskCounts = {
 
 export function useBotTaskRows({ bot, sessions }: BotView) {
   const rows = useMemo(() => {
-    const { open, done } = bot ? taskRows(bot, sessions) : { open: [], done: [] };
+    const { open, failed, done } = bot ? taskRows(bot, sessions) : noTasks;
     const warn = open.filter((row) => row.state === "warn");
     const busy = open.filter((row) => row.state !== "warn");
     const waiting = busy.filter((row) => row.state === "wait").length;
-    return { open, done, warn, busy, waiting };
+    return { open, done, warn, busy, waiting, failed };
   }, [bot, sessions]);
   const counts = {
     warn: rows.warn.length,
+    failed: rows.failed.length,
     running: rows.busy.length - rows.waiting,
     waiting: rows.waiting,
     done: rows.done.length,
@@ -49,15 +56,24 @@ export function useBotTaskRows({ bot, sessions }: BotView) {
   return { ...rows, counts };
 }
 
-export function botTaskSummary({ warn, running, waiting, done, today }: BotTaskCounts) {
+export function botTaskParts({ warn, failed = 0, running, waiting, done, today }: BotTaskCounts) {
   const parts = [];
-  if (warn > 0) parts.push(`확인 필요 ${warn}`);
-  if (running > 0) parts.push(`진행 중 ${running}`);
-  if (waiting > 0) parts.push(`대기 ${waiting}`);
-  if (parts.length) return parts.join(" · ");
-  if (today > 0) return `오늘 완료 ${today}`;
-  if (done > 0) return `완료 ${done}`;
-  return "열린 task 없음";
+  if (warn > 0) parts.push({ label: "확인 필요", count: warn });
+  if (failed > 0) parts.push({ label: "실패", count: failed });
+  if (running > 0) parts.push({ label: "진행 중", count: running });
+  if (waiting > 0) parts.push({ label: "대기", count: waiting });
+  if (parts.length) return parts;
+  if (today > 0) return [{ label: "오늘 완료", count: today }];
+  if (done > 0) return [{ label: "완료", count: done }];
+  return [];
+}
+
+export function botTaskSummary(counts: BotTaskCounts) {
+  return (
+    botTaskParts(counts)
+      .map(({ label, count }) => `${label} ${count}`)
+      .join(" · ") || "열린 task 없음"
+  );
 }
 
 export function BotFlowsLive({
@@ -68,19 +84,19 @@ export function BotFlowsLive({
   const data = useBotViewOfChat(sessionId);
   const bot = data.bot;
   const workbench = useWorkbench();
-  const { open, done, warn, busy, counts } = useBotTaskRows(data);
+  const { open, done, warn, failed, busy, counts } = useBotTaskRows(data);
   const [hide, setHide] = useStored(HIDE_KEY);
   const hidden = !embedded && hide === "1";
   const [showDone, setShowDone] = useState(false);
   const [picked, setPicked] = useState("");
-  if (!bot || (!embedded && !open.length && !counts.today)) return null;
+  if (!bot || (!embedded && !open.length && !failed.length && !counts.today)) return null;
   const toggleHidden = () => setHide(hidden ? "0" : "1");
   const openFull = () => {
     showTaskPanel({ botId: bot.id });
     workbench.open("tasks");
     onOpenFull?.();
   };
-  const all = [...open, ...done];
+  const all = [...open, ...failed, ...done];
   const row = (r: TaskRow, flat = false) => (
     <TaskLine
       key={r.id}
@@ -109,9 +125,10 @@ export function BotFlowsLive({
       </div>
       {!hidden && (
         <>
-          {!open.length && !done.length && (
+          {!open.length && !failed.length && !done.length && (
             <p className="bot-tasklist-empty">열린 task가 없어요.</p>
           )}
+          <FailedTasks rows={failed} bot={bot} onReply={onOpenFull} />
           {warn.map((r) => row(r, true))}
           {busy.map((r) => row(r))}
           {done.length > 0 && (
@@ -158,6 +175,8 @@ export function TaskLine({
       ? duration(Math.max(0, end - start))
       : "";
   const flow = open ? trail(row, all) : "";
+  const progress = useTaskProgress(row.sessionId, running);
+  const doing = progressLine(progress) || row.now;
   return (
     <div className={`task-line${open ? " is-open" : ""}`}>
       <Item
@@ -176,7 +195,19 @@ export function TaskLine({
             </span>
           )}
           <b title={row.title}>{row.title}</b>
-          {row.stage && <small>{row.stage}</small>}
+          <span className="flex min-w-0 flex-wrap">
+            {session ? (
+              <TaskModelChip session={session} stage={row.stage} />
+            ) : (
+              <small>{row.stage}</small>
+            )}
+          </span>
+          {running && session && (
+            <small title={doing}>
+              {doing}
+              {!!progress?.steps && ` · ${progress.steps}단계째`}
+            </small>
+          )}
         </span>
         {elapsed && <small className="task-line-time">{elapsed}</small>}
       </Item>
@@ -184,11 +215,11 @@ export function TaskLine({
         <div className="task-line-detail">
           {flow && <p className="task-line-flow">{flow}</p>}
           <p>
-            <b>지금:</b> {row.now}
+            <b>지금:</b> {doing}
           </p>
           {session && (
             <div className="task-line-actions">
-              <TaskModelChip session={session} />
+              <OpenProjectFolder project={session.projectId} thread={session.id} />
               <Button
                 size="sm"
                 variant="outline"

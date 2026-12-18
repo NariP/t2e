@@ -1,12 +1,16 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
+import { formatDateTime } from "@/lib/format";
 import { type Notice, isTodayUnread, useInbox } from "@/lib/inbox-store";
 import { type NoticeGroup, groupNotices, noticeCardDisplay } from "@/lib/notice-display";
 import { type TalkBucket, talkBucket } from "@/lib/notice-policy";
+import { useAction } from "@/lib/use-action";
 import { useNow } from "@/lib/use-now";
 import { call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { useMemo, useState } from "react";
 import { BotNoticeChip } from "./bot-notice-chip";
+import { CountBadge } from "./count-badge";
 import { NoticeActions } from "./notice-actions";
 import { NoticeReply } from "./notice-reply";
 import { NoticeAccount, NoticeService } from "./notice-service";
@@ -25,16 +29,16 @@ const services: Record<string, string> = {
 };
 export function ImportantNoticeBadge() {
   const { error } = useInbox("all");
-  const count = useTodayNotices().filter((n) => !n.read).length;
-  return count > 0 ? (
-    <b
+  const count = useUnreadTodayNotices().length;
+  return (
+    <CountBadge
+      count={count}
+      tone="warning"
       className="important-notice-badge"
       aria-label={`읽지 않은 오늘 알림 ${count}개${error ? " · 갱신 확인 필요" : ""}`}
       title={`읽지 않은 오늘 알림 ${count}개`}
-    >
-      {count > 99 ? "99+" : count}
-    </b>
-  ) : null;
+    />
+  );
 }
 export function useTodayNotices() {
   const { state } = useInbox("all");
@@ -48,6 +52,10 @@ export function useTodayNotices() {
       ].sort((a, b) => a.timestamp.localeCompare(b.timestamp)),
     [state],
   );
+}
+export function useUnreadTodayNotices() {
+  const notices = useTodayNotices();
+  return useMemo(() => notices.filter((notice) => !notice.read), [notices]);
 }
 export function noticeAge(timestamp: string, now = Date.now()) {
   const elapsed = Math.floor((now - Date.parse(timestamp)) / 1000);
@@ -88,33 +96,24 @@ function getRelation(n: Notice, context: Notice["context"]) {
   }
 }
 
-export function NoticeChatCard({
-  notice: n,
-  readOnly = false,
-  grouped = false,
-  showOriginalLabel = false,
-}: { notice: Notice; readOnly?: boolean; grouped?: boolean; showOriginalLabel?: boolean }) {
+export function noticeServiceLabel(service: string) {
+  return services[service] || service;
+}
+
+export function useNoticeCard(n: Notice) {
   const { refresh } = useInbox("all");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, run: execute, setError } = useAction("");
   const now = useNow(60000);
-  const { context, title, body, action, summaryState } = noticeCardDisplay(n);
+  const display = noticeCardDisplay(n);
   const bucket = talkBucket(n);
   const badge = bucket && bucket !== "low" ? talkBadges[bucket] : undefined;
-  const relation = getRelation(n, context);
   async function mark(change: { read?: boolean; archived?: boolean }) {
-    setBusy(true);
-    await attempt(
+    await execute(
       async () => {
         await call("inbox_mark", { org: n.org, id: n.id, ...change });
         await refresh();
       },
-      (e) => {
-        setError(errorMessage(e, "알림을 처리하지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
+      (e) => errorMessage(e, "알림을 처리하지 못했어요."),
     );
   }
   async function open() {
@@ -128,41 +127,69 @@ export function NoticeChatCard({
     );
   }
   const parsedTimestamp = n.timestamp ? Date.parse(n.timestamp) : Number.NaN;
-  const timeTitle = Number.isFinite(parsedTimestamp)
-    ? new Date(parsedTimestamp).toLocaleString("ko-KR")
-    : undefined;
+  const validTime = Number.isFinite(parsedTimestamp);
+  return {
+    ...display,
+    busy,
+    error,
+    badge,
+    relation: getRelation(n, display.context),
+    time: {
+      dateTime: validTime ? n.timestamp : undefined,
+      title: validTime ? formatDateTime(parsedTimestamp) : undefined,
+      label: noticeAge(n.timestamp, now),
+    },
+    mark: (change: { read?: boolean; archived?: boolean }) => void mark(change),
+    onOpen: (e: React.MouseEvent<HTMLAnchorElement>) => {
+      if (nativeWorkspace && !remoteWorkspace) {
+        e.preventDefault();
+        void open();
+      }
+    },
+  };
+}
+
+export function NoticeChatCard({
+  notice: n,
+  readOnly = false,
+  grouped = false,
+  showOriginalLabel = false,
+}: { notice: Notice; readOnly?: boolean; grouped?: boolean; showOriginalLabel?: boolean }) {
+  const {
+    context,
+    title,
+    body,
+    action,
+    summaryState,
+    busy,
+    error,
+    badge,
+    relation,
+    time,
+    mark,
+    onOpen,
+  } = useNoticeCard(n);
   return (
     <article
       className={`notice-chat-card${grouped ? " is-grouped" : ""}${n.read ? " is-read" : ""}`}
-      aria-label={`${services[n.service] || n.service} 알림`}
+      aria-label={`${noticeServiceLabel(n.service)} 알림`}
     >
       <header>
         <div className="notice-source-meta">
-          {!grouped && (
-            <NoticeService service={n.service} label={services[n.service] || n.service} />
-          )}
+          {!grouped && <NoticeService service={n.service} label={noticeServiceLabel(n.service)} />}
           <NoticeAccount org={n.org} />
           {n.service !== "google-calendar" && <BotNoticeChip notice={n} />}
         </div>
-        <time
-          className="notice-chat-time"
-          dateTime={Number.isFinite(parsedTimestamp) ? n.timestamp : undefined}
-          title={timeTitle}
-        >
-          {noticeAge(n.timestamp, now)}
+        <time className="notice-chat-time" dateTime={time.dateTime} title={time.title}>
+          {time.label}
         </time>
         <NoticeActions
           notice={n}
           showOriginalLabel={showOriginalLabel}
           busy={busy}
           readOnly={readOnly}
-          onMark={(change) => void mark(change)}
-          onOpen={(e) => {
-            if (nativeWorkspace && !remoteWorkspace) {
-              e.preventDefault();
-              void open();
-            }
-          }}
+          onMark={mark}
+          onOpen={onOpen}
         />
       </header>
       {n.service !== "google-calendar" && (
@@ -202,7 +229,7 @@ export function NoticeChatCard({
           <NoticeReply notice={n} />
         </footer>
       )}
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
     </article>
   );
 }

@@ -1,13 +1,10 @@
 import { attemptSync } from "@/lib/attempt";
-import {
-  type RecordSource,
-  captureSourceTarget,
-  clearCaptureSource,
-  useCaptureRecords,
-} from "@/lib/capture-records";
+import { captureSourceTarget, clearCaptureSource, useCaptureRecords } from "@/lib/capture-records";
 import { ignoreOptional } from "@/lib/error-text";
 import { useInbox } from "@/lib/inbox-store";
 import type { Notice } from "@/lib/inbox-store";
+import { isLiveId } from "@/lib/live-reply";
+import { modelLabel } from "@/lib/model-tiers";
 import {
   type NoticeAnchors,
   type TranscriptRow,
@@ -29,30 +26,29 @@ import {
   memo,
   useCallback,
   useEffect,
-  useEffectEvent,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { BotTaskApprovals as BotTaskApprovalsView } from "./bot-task-approvals";
 import { CaptureReceipts as CaptureReceiptsView } from "./capture-receipts";
 import { ChatMarkdown } from "./chat-blocks/markdown";
 import { ChatProgress } from "./chat-progress";
 import { MessageAttachments } from "./composer-attachments";
 import { FollowupList as FollowupListView } from "./followup-controls";
+import { DecisionSlot, useDecisionEntries } from "./inline-decisions";
 import { InquiryProgress as InquiryProgressView } from "./inquiry-progress";
 import { type Feedback, MessageFeedback } from "./message-feedback";
 import { ReplyButton } from "./reply-quote";
 import { SessionServers } from "./session-servers";
+import { TaskResults, thinkingLabel } from "./task-results";
 import { NoticePlatformGroup as NoticePlatformGroupView } from "./today-notices";
 import "./virtual-messages.css";
 import "./bots.css";
 import { type BotRow, earlierChatIds, useBots, useSessionsById } from "@/lib/bots";
+import { type DecisionEntry, placeDecisions } from "@/lib/decision-timeline";
 import type { Session } from "@/lib/workspace";
 import { BotAvatar, normalizeAvatar } from "./bot-avatar";
 
-const BotTaskApprovals = memo(BotTaskApprovalsView);
 const CaptureReceipts = memo(CaptureReceiptsView);
 const FollowupList = memo(FollowupListView);
 const InquiryProgress = memo(InquiryProgressView);
@@ -60,7 +56,11 @@ const NoticePlatformGroup = memo(NoticePlatformGroupView);
 type Message = Session["messages"][number];
 const noNotices: Notice[] = [];
 const noFeedback = () => {};
-type Row = (TranscriptRow & { from?: Session }) | { key: string; divider: string };
+type Row =
+  | (TranscriptRow & { from?: Session })
+  | { key: string; divider: string }
+  | { key: string; decision: DecisionEntry };
+const rowMessageId = (row: Row) => ("message" in row ? row.message.id : undefined);
 const dayLabel = (iso: string) => {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "이전 대화" : `${d.getMonth() + 1}월 ${d.getDate()}일 대화`;
@@ -87,7 +87,9 @@ const MessageRow = memo(
     variant: "desktop" | "remote";
     bot?: BotRow;
   }) {
-    if (message.author === "system") {
+    const isNextNotice =
+      message.role === "system" && /^[^\n]+\n```t2e-next\n[^\n]+\n```$/u.test(message.text);
+    if (message.author === "system" || isNextNotice) {
       const cut = message.text.indexOf("\n");
       const head = cut < 0 ? message.text : message.text.slice(0, cut);
       const rest = cut < 0 ? "" : message.text.slice(cut + 1).trim();
@@ -137,6 +139,7 @@ const MessageRow = memo(
           )
         )}
         <div className="markdown">
+          <TaskResults reports={message.reports} />
           <MessageAttachments files={message.attachments} projectId={projectId} />
           <ChatMarkdown
             text={message.text}
@@ -193,6 +196,7 @@ const MessageRow = memo(
     a.variant === b.variant &&
     a.message.id === b.message.id &&
     a.message.text === b.message.text &&
+    a.message.reports === b.message.reports &&
     a.message.role === b.message.role &&
     JSON.stringify(a.message.attachments) === JSON.stringify(b.message.attachments),
 );
@@ -267,7 +271,9 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
     useLiveReply(session, scrollRef),
     session.status === "running" && !session.summaryOnly,
   );
-  const replyName = (index: number) => {
+  const replyName = (message: Message, index: number) => {
+    const ran = isLiveId(message.id) ? session.runModel : message.model;
+    if (ran && message.role === "assistant") return modelLabel(ran);
     if (name !== "Claude Code" && name !== "Codex") return name;
     const change = session.settingsHistory?.find(
       (h) =>
@@ -331,8 +337,17 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
     () => earlierSessions.filter((s) => !s.summaryOnly && s.messages.length > 0),
     [earlierSessions],
   );
+  const decisions = useDecisionEntries(session);
+  const currentRows = useMemo<Row[]>(
+    () =>
+      placeDecisions<Row>(currentTimeline.rows, rowMessageId, decisions.entries, (decision) => ({
+        key: decision.key,
+        decision,
+      })),
+    [currentTimeline.rows, decisions.entries],
+  );
   const rows = useMemo<Row[]>(() => {
-    if (!earlier.length) return currentTimeline.rows;
+    if (!earlier.length) return currentRows;
     const before = earlier.flatMap((s) => [
       { key: `day:${s.id}`, divider: dayLabel(s.updatedAt) },
       ...noticeTimeline(s.messages, [], {}, noticeLookup).rows.map((r) => ({
@@ -341,8 +356,8 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
         from: s,
       })),
     ]);
-    return [...before, { key: "day:now", divider: "지금 이어지는 대화" }, ...currentTimeline.rows];
-  }, [earlier, currentTimeline.rows, noticeLookup]);
+    return [...before, { key: "day:now", divider: "지금 이어지는 대화" }, ...currentRows];
+  }, [earlier, currentRows, noticeLookup]);
   useEffect(() => {
     if (!session.summaryOnly) writeStoredJson(anchorKey, currentTimeline.anchors);
   }, [anchorKey, currentTimeline.anchors, session.summaryOnly]);
@@ -361,13 +376,22 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
     scrollToCaptureSource(rows, session.id, virtual);
   }, [rows, session.id, virtual]);
   signals.captureSource.useOn(() => scrollToCaptureSource(rows, session.id, virtual));
-  const thinking = session.status === "running" && messages.at(-1)?.role === "user";
+  const thinking =
+    session.reporting || (session.status === "running" && messages.at(-1)?.role === "user");
   function renderRow(row: Row) {
     if ("divider" in row)
       return (
         <p className="transcript-day">
           <span>{row.divider}</span>
         </p>
+      );
+    if ("decision" in row)
+      return (
+        <DecisionSlot
+          entry={row.decision}
+          from={decisions.origin(row.decision.sessionId)}
+          release={messages.length}
+        />
       );
     if ("group" in row)
       return <NoticePlatformGroup group={row.group} readOnly={!canExecute} chronological />;
@@ -394,7 +418,7 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
           sessionId={session.id}
           message={row.message}
           projectId={projectId}
-          name={replyName(row.index)}
+          name={replyName(row.message, row.index)}
           variant={variant}
           canExecute={canExecute}
         />
@@ -444,15 +468,12 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
       </div>
       {replyIndex < 0 && beforeReply}
       <InquiryProgress sessionId={session.id} />
-      {session.kind === "bot-chat" && (
-        <BotTaskApprovals sessionId={session.id} canExecute={canExecute} />
-      )}
       {thinking && (
         <div className="reply-thinking">
           <ChatProgress>
             {session.status === "queued"
               ? "동시에 돌릴 수 있는 수가 차서 순서를 기다리는 중이에요…"
-              : thinkingLabel(messages.at(-1))}
+              : thinkingLabel(messages.at(-1), session.reporting)}
           </ChatProgress>
         </div>
       )}
@@ -461,85 +482,7 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
   );
 });
 
-function thinkingLabel(last?: { internal?: boolean; text: string }) {
-  if (last?.internal && /^\[봇 보고\]/.test(last.text)) {
-    const n = /맡긴 일 (\d+)건/.exec(last.text)?.[1];
-    return `task${n && n !== "1" ? ` ${n}개` : ""}가 끝났어요. 결과를 정리하는 중…`;
-  }
-  if (last?.internal && /^\[맡긴 알림\]/.test(last.text))
-    return "새 알림을 읽고 할 일을 정리하는 중…";
-  return "생각 중…";
-}
-export function useTranscriptFollow(
-  scrollRef: RefObject<HTMLDivElement | null>,
-  stickRef: RefObject<boolean>,
-  identity: string,
-  revision: unknown,
-) {
-  const jumpingTo = (id: string) => {
-    const target = captureSourceTarget();
-    return !!target && id.includes(target.sessionId);
-  };
-  const [mark, setMark] = useState<{ identity: string; away: boolean } | null>(null);
-  const away = mark?.identity === identity ? mark.away : jumpingTo(identity);
-  const setAway = useCallback((value: boolean) => setMark({ identity, away: value }), [identity]);
-  const lastIdentity = useRef(identity);
-  const lastRevision = useRef(revision);
-  const latest = useCallback(() => {
-    stickRef.current = true;
-    setAway(false);
-    const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [scrollRef, stickRef, setAway]);
-  signals.captureSource.useOn((detail) => {
-    const target = detail as RecordSource | undefined;
-    if (target && identity.includes(target.sessionId)) {
-      stickRef.current = false;
-      setAway(true);
-    }
-  });
-  const jumpingNow = useEffectEvent(jumpingTo);
-  useLayoutEffect(() => {
-    if (jumpingNow(identity)) {
-      lastIdentity.current = identity;
-      lastRevision.current = revision;
-      stickRef.current = false;
-      return;
-    }
-    if (lastIdentity.current !== identity) {
-      lastIdentity.current = identity;
-      stickRef.current = true;
-    }
-    lastRevision.current = revision;
-    if (!stickRef.current) return;
-    const frame = requestAnimationFrame(latest);
-    return () => cancelAnimationFrame(frame);
-  }, [identity, revision, latest, stickRef]);
-  useLayoutEffect(() => {
-    const el = scrollRef.current;
-    if (!el || !identity) return;
-    let frame = 0;
-    const observer = new ResizeObserver(() => {
-      if (stickRef.current) {
-        cancelAnimationFrame(frame);
-        frame = requestAnimationFrame(latest);
-      }
-    });
-    for (const child of el.children) observer.observe(child);
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-    };
-  }, [identity, latest, scrollRef, stickRef]);
-  const onScroll = () => {
-    const el = scrollRef.current;
-    if (!el) return;
-    stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    setAway(!stickRef.current);
-  };
-  return { away, latest, onScroll };
-}
-
+export { useTranscriptFollow } from "@/lib/reading-positions";
 export const VirtualMessages = memo(function VirtualMessages(
   props: React.ComponentProps<typeof LoadedVirtualMessages>,
 ) {

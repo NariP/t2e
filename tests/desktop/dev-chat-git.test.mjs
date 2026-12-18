@@ -27,6 +27,11 @@ const approval = (view, text) =>
     `${text} approval card`,
   );
 
+const receipts = (view) =>
+  [...view.doc.querySelectorAll(".work-transcript .decision-receipt button")].map((el) =>
+    el.textContent.trim(),
+  );
+
 test("F13-02 chat git tool reads state and diff without approval and amends only after approving the reviewed plan, rendering t2e-git", async (t) => {
   const app = await conversationApp(t, { organizations: gitDirectory });
   const path = await folder(app, "sample-app", { "notes.txt": "first\n" });
@@ -74,6 +79,10 @@ test("F13-02 chat git tool reads state and diff without approval and amends only
 
   await ui.send("마지막 커밋 메시지 고쳐줘");
   const firstCard = await approval(view, "Git · amend");
+  assert.ok(
+    firstCard.closest(".work-transcript .decision-slot"),
+    "pending card sits in the conversation",
+  );
   assert.equal(firstCard.querySelector("strong").textContent, "Git · amend");
   assert.equal(firstCard.querySelector(".status-badge").textContent, "수정");
   assert.match(firstCard.querySelector("pre").textContent, /"operation": "amend"/);
@@ -82,6 +91,10 @@ test("F13-02 chat git tool reads state and diff without approval and amends only
 
   button(firstCard, "거절").click();
   await until(() => !view.doc.querySelector(".approval-card"), "denied approval closes");
+  await until(
+    () => receipts(view).includes("✕ 거절됨 — Git · amend"),
+    "denied card stays as a receipt",
+  );
   assert.equal(
     git(path, "log", "-1", "--format=%s"),
     "First",
@@ -92,6 +105,10 @@ test("F13-02 chat git tool reads state and diff without approval and amends only
   const secondCard = await approval(view, "Git · amend");
   button(secondCard, "이번만 허용").click();
   await until(() => !view.doc.querySelector(".approval-card"), "approved card closes");
+  await until(
+    () => receipts(view).includes("✓ 실행됨 · 이번만 허용 — Git · amend"),
+    "approved card stays as a receipt",
+  );
   await until(
     () => git(path, "log", "-1", "--format=%s") === "First, reworded",
     "commit message amended",

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import test from "node:test";
-import { build } from "esbuild";
+import { buildUi as build } from "../support/ui.mjs";
 import { mountDesktop } from "./dom-fixture.mjs";
 
 const fixture = build({
@@ -11,6 +11,10 @@ const fixture = build({
     import { createRoot } from "react-dom/client";
     import { ChatMarkdown } from "./desktop-ui/src/components/chat-blocks/markdown";
     import { CHAT_CARDS } from "./desktop-ui/src/components/chat-blocks/cards";
+    import { publishRemoteWorkspace } from "./desktop-ui/src/lib/bots";
+    window.publishWorkspace = publishRemoteWorkspace;
+    import { signals } from "./desktop-ui/src/lib/signals";
+    window.signals = signals;
     const root = createRoot(document.getElementById("root"));
     window.cardLanguages = CHAT_CARDS.map((card) => card.language);
     window.renderReply = (text, assistant = true) =>
@@ -100,6 +104,10 @@ const SAMPLES = {
   "t2e-chrome-import": { valid: "{}", invalid: null },
   "t2e-browser-request": { valid: json({ url: "https://example.invalid" }), invalid: null },
   "t2e-storage": { valid: ticket, invalid: [json({ ticket: "ticket-1", extra: 1 }), "code"] },
+  "t2e-workflow": {
+    valid: id("f5035e19-b4f1-4606-b5d0-4cf8d15aa8b1"),
+    invalid: [id(""), "unreadable"],
+  },
   "t2e-confirm": { valid: ticket, invalid: [json({ ticket: "" }), "code"] },
   "t2e-connector-draft": { valid: id("draft-1"), invalid: [json({ id: "draft-1", x: 1 }), "code"] },
   "t2e-addon-draft": {
@@ -148,4 +156,180 @@ test("F01-21 unregistered languages and legacy prefixes follow the registry", as
   assert.equal(show("t2e-unknown", "{}"), "code");
   assert.equal(show("soffy-confirm", ticket), "card");
   assert.equal(show("soffy-confirm", "{}"), "code");
+});
+
+const nextKey = "t2e.next-choice:session-1:message-1";
+const reply = (label) => ({ type: "reply", label, prompt: label });
+const task = (label, sessionId) => ({
+  type: "bot_run",
+  label,
+  prompt: label,
+  botId: "b",
+  projectId: "p",
+  sessionId,
+});
+async function nextCard(t, block, storage = {}, respond = () => ({}), path = "/remote") {
+  const ui = mountDesktop(await fixture, { invoke: async () => ({}) }, { path, storage });
+  t.after(ui.close);
+  const w = ui.doc.defaultView;
+  const calls = [];
+  w.fetch = async (url, { body }) => {
+    assert.equal(url, "/api/rpc");
+    const { command, args } = JSON.parse(body);
+    if (command === "workspace_sync")
+      return { ok: true, json: async () => ({ result: { projects: [], sessions: [] } }) };
+    calls.push([command, args.input ?? args]);
+    const result = respond(command, args);
+    return { ok: true, json: async () => ({ result }) };
+  };
+  w.publishWorkspace({
+    projects: [{ id: "p", name: "Example", org: "personal", path: "" }],
+    sessions: [],
+    bots: [
+      {
+        id: "b",
+        name: "Writer",
+        org: "personal",
+        scope: { kind: "all" },
+        status: "active",
+        sessionIds: [],
+        chatHistory: [],
+        taskInfo: {},
+        plans: [],
+        order: 0,
+      },
+    ],
+  });
+  const render = () => w.renderReply(fence("t2e-next", json(block)));
+  render();
+  const get = (label) =>
+    [...ui.doc.querySelectorAll(".chat-next button")].find((el) => el.textContent.trim() === label);
+  return { ...ui, get, calls, w, render };
+}
+
+test("F01-20 phone toggles replies and sends once in display order, including after reload", async (t) => {
+  const options = [reply("first"), reply("second"), reply("third")];
+  const ui = await nextCard(t, options);
+  assert.equal(ui.get("second").getAttribute("aria-pressed"), "false");
+  ui.get("second").focus();
+  assert.ok(ui.doc.activeElement === ui.get("second"));
+  await ui.click("second");
+  assert.ok(ui.get("보내기"));
+  await ui.click("second");
+  assert.ok(!ui.get("보내기"));
+  await ui.click("third");
+  await ui.click("first");
+  assert.equal(ui.calls.length, 0);
+  const send = ui.get("2개 보내기");
+  send.click();
+  send.click();
+  await ui.find(() => ui.w.localStorage.getItem(nextKey), "saved choices");
+  assert.deepEqual(
+    ui.calls.map(([cmd, args]) => [cmd, args.prompt]),
+    [["submit_followup", "1. first\n2. third"]],
+  );
+  const fresh = await nextCard(t, options, { [nextKey]: ui.w.localStorage.getItem(nextKey) });
+  for (const name of ["first", "third"]) {
+    assert.equal(fresh.get(name).getAttribute("aria-pressed"), "true");
+    assert.ok(fresh.get(name).disabled);
+  }
+  assert.ok(fresh.get("second").disabled);
+  const old = await nextCard(t, options, { [nextKey]: "0" });
+  assert.equal(old.get("first").getAttribute("aria-pressed"), "true");
+  assert.ok(old.get("second").disabled);
+});
+
+test("F01-20 only exclusive questions send immediately and open leaves pending choices intact", async (t) => {
+  const options = [reply("yes"), reply("no")];
+  const invalid = await nextCard(t, { options, exclusive: "true" });
+  assert.match(invalid.doc.body.textContent, new RegExp(UNREADABLE));
+  const exclusive = await nextCard(t, { options, exclusive: true });
+  await exclusive.click("no");
+  assert.equal(exclusive.calls[0][1].prompt, "no");
+  assert.ok(exclusive.get("yes").disabled);
+  const ui = await nextCard(
+    t,
+    [...options, { type: "open", panel: "routines", label: "open" }],
+    {},
+    undefined,
+    "/",
+  );
+  let opened = 0;
+  ui.w.signals.openRoutine.on(() => opened++);
+  await ui.click("yes");
+  await ui.click("open");
+  assert.equal(opened, 1);
+  assert.ok(ui.get("보내기"));
+  assert.equal(ui.w.localStorage.getItem(nextKey), null);
+  const phone = await nextCard(t, [reply("go"), { type: "open", panel: "memory", label: "open" }]);
+  let page = "";
+  phone.w.signals.openRemotePage.on((name) => {
+    page = name;
+  });
+  await phone.click("go");
+  await phone.click("보내기");
+  await phone.click("open");
+  assert.equal(page, "memory");
+  assert.deepEqual(
+    phone.calls.map(([, args]) => args.prompt),
+    ["go"],
+  );
+});
+
+test("F01-20 continued work waits for capacity with a stable request without holding the reply", async (t) => {
+  let busy = true;
+  const ui = await nextCard(
+    t,
+    [reply("reply"), task("one", "child"), task("two", "child")],
+    {},
+    (cmd) => {
+      if (cmd === "bot_control" && busy) {
+        busy = false;
+        return { waitingForSlot: true };
+      }
+      return { sessionId: "child" };
+    },
+  );
+  for (const name of ["two", "reply", "one"]) await ui.click(name);
+  await ui.click("3개 보내기");
+  assert.match(ui.doc.body.textContent, /대기/);
+  ui.render();
+  assert.ok(ui.get("one").disabled);
+  await ui.find(() => ui.calls.length === 3, "slot");
+  assert.deepEqual(
+    ui.calls.map(([cmd, args]) => [cmd, args.prompt]),
+    [
+      ["bot_control", "1. one\n2. two"],
+      ["submit_followup", "reply"],
+      ["bot_control", "1. one\n2. two"],
+    ],
+  );
+  assert.equal(ui.calls[0][1].sessionId, "child");
+  assert.ok(ui.calls[0][1].waitForSlot);
+  assert.equal(ui.calls[0][1].requestId, ui.calls[2][1].requestId);
+});
+
+test("F01-20 independent assignments stay separate and only failures can be retried after remount", async (t) => {
+  let fail = true;
+  const ui = await nextCard(t, [task("one"), task("two"), reply("reply")], {}, (_, args) => {
+    if (args.input?.prompt === "two" && fail) {
+      fail = false;
+      throw Error("failed");
+    }
+    return { sessionId: "child" };
+  });
+  for (const name of ["reply", "two", "one"]) await ui.click(name);
+  await ui.click("3개 보내기");
+  assert.ok(ui.doc.querySelector('[role="alert"]'));
+  ui.render();
+  assert.ok(ui.get("one").disabled);
+  assert.ok(ui.get("reply").disabled);
+  assert.ok(!ui.get("two").disabled);
+  await ui.click("two");
+  await ui.click("보내기");
+  assert.deepEqual(
+    ui.calls.map(([, args]) => args.prompt),
+    ["one", "two", "reply", "two"],
+  );
+  assert.ok(ui.get("two").disabled);
 });

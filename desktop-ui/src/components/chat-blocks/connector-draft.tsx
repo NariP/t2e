@@ -1,4 +1,4 @@
-import { type DraftReview, isOperation } from "@/lib/connector-actions";
+import { type DraftReview, draftDetails, isOperation } from "@/lib/connector-actions";
 import { signals } from "@/lib/signals";
 import { call, remoteWorkspace } from "@/lib/workspace";
 import { useState } from "react";
@@ -53,6 +53,11 @@ export function ChatConnectorDraft({ id, canExecute }: { id: string; canExecute:
       {review && manifest && (
         <>
           {review.region && <p className="connector-draft-line">지역 {review.region}</p>}
+          {draftDetails(review).map((line) => (
+            <p key={line} className="connector-draft-line">
+              {line}
+            </p>
+          ))}
           <ul className="connector-draft-actions" aria-label="동작">
             {(manifest.actions ?? []).map((action) => (
               <li key={action.id}>

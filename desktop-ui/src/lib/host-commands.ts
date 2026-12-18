@@ -153,10 +153,17 @@ export async function hostCommand(command: string, args: Record<string, unknown>
       return engineCapabilities(args);
     case "inquiry_progress": {
       const rows = await invoke<
-        { request: string; title: string; state: string; action: string; instruction: string }[]
+        {
+          request: string;
+          title: string;
+          state: string;
+          action: string;
+          instruction: string;
+          expired: boolean;
+        }[]
       >("workspace_query", { request: { kind: "relayReceipts", id: args.sessionId } });
       return rows
-        .filter((r) => r.action === "ask" && !["done", "failed"].includes(r.state))
+        .filter((r) => r.action === "ask" && !r.expired && !["done", "failed"].includes(r.state))
         .map((r) => ({
           id: r.request,
           targetTitle: r.title,
@@ -219,14 +226,21 @@ export async function hostCommand(command: string, args: Record<string, unknown>
       return value;
     }
     case "answer_work": {
+      const answers = args.answers as Record<string, string | string[]> | undefined;
+      let answer: string;
+      if (String(args.approvalId).startsWith("git-connect:")) {
+        answer = args.allow
+          ? JSON.stringify({ org: answers?.org, repository: answers?.repository })
+          : "deny";
+      } else if (String(args.approvalId).startsWith("login-code:")) {
+        if (args.allow && typeof answers?.loginCode !== "string") throw Error("입력값 확인 필요");
+        answer = args.allow ? String(answers?.loginCode) : "@cancel";
+      } else answer = formatDecisionAnswer(Boolean(args.allow), answers);
       const result = await mutate({
         kind: "answerDecision",
         thread: args.sessionId,
         id: args.approvalId,
-        answer: formatDecisionAnswer(
-          Boolean(args.allow),
-          args.answers as Record<string, string | string[]> | undefined,
-        ),
+        answer,
       });
       ignoreOptional(invoke("workspace_drain", { id: args.sessionId }));
       return result;
@@ -408,6 +422,8 @@ export async function hostCommand(command: string, args: Record<string, unknown>
           request: { ...request, bounds, url, hidden: hidden === true },
         });
       if (kind === "navigate") return invoke("browser_control", { request: { ...request, url } });
+      if (kind === "sound")
+        return invoke("browser_control", { request: { ...request, on: args.on === true } });
       return invoke("browser_control", { request });
     }
     case "browser_login_accounts": {
@@ -494,6 +510,7 @@ export async function hostCommand(command: string, args: Record<string, unknown>
             requestId?: string;
             sessionId?: string;
             prompt?: string;
+            query?: string;
           }
         | undefined;
       if (args.operation === "reorder" && input?.org && input.ids)
@@ -559,6 +576,19 @@ export async function hostCommand(command: string, args: Record<string, unknown>
             action: {
               kind: "bot",
               operation: { kind: "decideNext", bot, id: input.gateId, approve: input.approve },
+            },
+          });
+        if (operation === "memory")
+          return invoke("today_control", {
+            organization,
+            action: { kind: "bot", operation: { kind: "memoryView", bot } },
+          });
+        if (operation === "log")
+          return invoke("today_control", {
+            organization,
+            action: {
+              kind: "bot",
+              operation: { kind: "logList", bot, query: input.query, limit: 50 },
             },
           });
         if (["save", "pause", "activate", "get"].includes(operation))

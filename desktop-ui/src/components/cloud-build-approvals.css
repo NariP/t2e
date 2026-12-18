@@ -48,20 +48,6 @@
   background: var(--background);
   color: var(--foreground);
 }
-.build-approval-error {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 12px;
-  border-radius: 8px;
-  background: var(--status-error-surface);
-  color: var(--status-error);
-  font-size: 12px;
-  line-height: 1.7;
-}
-.build-approval-error svg {
-  margin-top: 3px;
-}
 .build-approval-warning {
   color: var(--status-warning);
   background: var(--status-warning-surface);
@@ -146,16 +132,10 @@
 .build-approval-outcome :is(p, output:not([data-inline], [data-block])) {
   margin: 0;
 }
-
 .build-approval-dialog {
   max-height: 85vh;
   overflow-y: auto;
   overflow-wrap: anywhere;
-}
-
-.build-region .select-trigger {
-  width: 100%;
-  min-width: 0;
 }
 .build-region {
   flex-wrap: wrap;
@@ -168,5 +148,30 @@
   font-size: 14px;
 }
 .build-approval-note {
+  font-size: 13px;
+}
+
+.remote-app .build-approvals {
+  min-width: 0;
+  max-width: 100%;
+}
+.remote-app .build-region input {
+  font-size: 16px;
+}
+@media (max-width: 520px) {
+  .build-approval-dialog {
+    max-width: calc(100vw - 24px);
+    max-height: calc(100dvh - 24px);
+    overflow-y: auto;
+  }
+  .build-approval-details > :is(div, [data-block="div"]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .build-approval-details dd {
+    overflow-wrap: anywhere;
+  }
+}
+
+.deployment-dashboard .build-approval-note {
   font-size: 13px;
 }

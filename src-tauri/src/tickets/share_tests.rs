@@ -1,7 +1,6 @@
 use super::super::{commit, review};
-use crate::organizations::process::Processes;
 use crate::profile::ProfileRoot;
-use crate::workspace::model::{self, database};
+use crate::test_support::{conversation, profile_database, project as create_project};
 use crate::workspace::tools::{self, Context};
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -18,20 +17,12 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    let profile = tempfile::tempdir().unwrap();
+    let (profile, mut db) = profile_database();
     let folders: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
-    let mut db = database(profile.path()).unwrap();
-    let mut act =
-        |data: Value| model::mutate(&mut db, serde_json::from_value(data).unwrap()).unwrap();
-    let personal = act(json!({"kind":"connectProject","path":folders[0].path(),"org":"personal"}));
-    let marketing = act(json!({"kind":"connectProject","path":folders[1].path(),"org":"company"}));
-    let sales = act(json!({"kind":"connectProject","path":folders[2].path(),"org":"company"}));
-    let mut thread = |space: &Value| {
-        act(json!({"kind":"newThread","space":space["id"],"title":"Work"}))["id"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
+    let personal = create_project(&mut db, folders[0].path(), "personal");
+    let marketing = create_project(&mut db, folders[1].path(), "company");
+    let sales = create_project(&mut db, folders[2].path(), "company");
+    let mut thread = |space: &str| conversation(&mut db, space, "Work");
     let mine = thread(&personal);
     let marketing_thread = thread(&marketing);
     let sales_thread = thread(&sales);
@@ -42,8 +33,8 @@ fn fixture() -> Fixture {
         )
         .unwrap();
     Fixture {
-        space: personal["id"].as_str().unwrap().to_owned(),
-        marketing: marketing["id"].as_str().unwrap().to_owned(),
+        space: personal,
+        marketing,
         profile,
         _folders: folders,
         db,
@@ -109,7 +100,7 @@ fn sharing_waits_for_the_card_and_lets_the_target_project_edit_the_same_original
     assert!(card["rows"].to_string().contains("Company"));
     let listed = |thread: &str| call(&f, thread, "addon_draft", json!({}))["packages"].clone();
     assert_eq!(listed(&f.marketing_thread), json!([]));
-    let done = commit(f.profile.path(), &Processes::default(), &ticket).unwrap();
+    let done = commit(f.profile.path(), &ticket).unwrap();
     assert_eq!(done["state"], "done");
     assert_eq!(listed(&f.marketing_thread)[0]["artifactId"], id.as_str());
     assert_eq!(listed(&f.sales_thread), json!([]));
@@ -178,7 +169,7 @@ fn only_the_owning_organization_can_share_and_a_changed_original_needs_a_new_car
             "bundle":{"manifest":{"schemaVersion":1,"packageId":"weekly","name":"Weekly report","version":"1.1.0","kind":"workflow","steps":["Changed"]}}}),
     )
     .unwrap();
-    let stale = commit(f.profile.path(), &Processes::default(), &ticket).unwrap_err();
+    let stale = commit(f.profile.path(), &ticket).unwrap_err();
     assert!(stale.contains("다시 확인해 주세요"), "{stale}");
     assert_eq!(
         review(f.profile.path(), &ticket).unwrap()["state"],

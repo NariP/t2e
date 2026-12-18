@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 use t2e::{
-    artifacts, chrome, dev, migration, onboarding, organizations,
+    artifacts, chrome, dev, onboarding, organizations,
     profile::{self, ProfileRoot},
     remote, storage, workspace,
 };
@@ -19,6 +19,9 @@ fn raise_file_limit() {
 }
 
 fn main() {
+    if let Some(code) = t2e::heavy_gate::headless() {
+        std::process::exit(code);
+    }
     raise_file_limit();
     if let Some(result) = organizations::background::headless() {
         if let Err(e) = result {
@@ -41,12 +44,13 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(t2e::renderer::replies::Replies::default())
-        .manage(organizations::process::Processes::default())
         .manage(storage::Maintenance::default())
         .manage(t2e::simulator::Simulator::shared().clone())
         .manage(t2e::external_logs::Monitor::default())
         .manage(t2e::desktop_pet::Pet::default())
         .manage(remote::Remote::shared().clone())
+        .menu(t2e::app_menu::build)
+        .on_menu_event(|app, event| t2e::app_menu::handle(app, &event))
         .setup(|app| {
             storage::attach_updater(app.handle().clone());
             let path = dev::profile_path(
@@ -62,6 +66,9 @@ fn main() {
                 app.path()
                     .resource_dir()?
                     .join("agent-desktop/agent-desktop"),
+            );
+            t2e::chrome::engine::use_engine(
+                app.path().resource_dir()?.join("browser-engine/engine.mjs"),
             );
             t2e::workspace::dev_servers::use_helper(
                 app.path()
@@ -83,6 +90,7 @@ fn main() {
             storage::creative::start(app.handle(), &root.0);
             t2e::jobs::start_wakes(app.handle(), &root.0);
             t2e::routines::start(app.handle(), &root.0);
+            t2e::workspace::tools::workflows::start(app.handle(), &root.0);
             t2e::changes::start(app.handle(), &root.0);
             {
                 use tauri::Listener;
@@ -150,9 +158,9 @@ fn main() {
                 t2e::external_logs::search_external_sessions,
                 t2e::external_logs::sync_external_session,
                 t2e::external_logs::external_sources,
-                t2e::external_logs::external_stop,
                 t2e::simulator::simulator_control,
                 t2e::jobs::jobs_control,
+                t2e::workspace::tools::workflows::workflow_card,
                 t2e::p2_commands::custom_providers_list,
                 t2e::p2_commands::custom_provider_register,
                 t2e::p2_commands::custom_provider_delete,
@@ -181,26 +189,16 @@ fn main() {
                 t2e::today::today_control,
                 t2e::today::balance::usage_balances,
                 t2e::usage::catalog::model_catalog,
-                t2e::usage::usage_tokens,
                 t2e::usage::renderer_report::get_usage,
                 t2e::usage::quota::usage_refresh_quota,
                 t2e::browser::billing::billing_selection,
                 t2e::today::dialogue::today_dialogue,
                 remote::remote_control,
-                remote::deploy::remote_deployment_ticket,
-                remote::previews::remote_share_preview,
                 remote::previews::preview_create,
                 remote::previews::preview_list,
                 remote::previews::preview_open,
-                migration::migration_preview,
-                migration::migration_last_report,
-                migration::migration_id_page,
-                migration::migration_apply,
-                migration::migration_cancel,
                 artifacts::run_artifact_action,
                 artifacts::artifact_library,
-                artifacts::templates::connector_templates,
-                artifacts::templates::connector_template_bundle,
                 t2e::workspace::tools::connector_drafts::connector_draft_review,
                 t2e::workspace::tools::connector_drafts::connector_draft_decide,
                 t2e::workspace::tools::addon_drafts::addon_draft_review,
@@ -213,7 +211,6 @@ fn main() {
                 artifacts::mcp::mcp_connections,
                 artifacts::script::artifact_script,
                 t2e::flows::bot_flow,
-                t2e::skill_delivery::skill_delivery,
                 artifacts::market::artifact_market,
                 artifacts::preview_artifact_git,
                 artifacts::pick_artifact_folder,
@@ -229,9 +226,6 @@ fn main() {
                 t2e::browser::page::browser_page,
                 t2e::browser::page_script::addon_page_script,
                 chrome::chrome_pair_revoke,
-                t2e::renderer::comfy::provider_check,
-                t2e::renderer::comfy::provider_submit,
-                t2e::renderer::comfy::provider_status,
                 t2e::renderer::discovery::discover_connector,
                 t2e::renderer::deployment::commands::deployment_dashboard,
                 t2e::renderer::deployment::commands::cloud_build_regions,
@@ -257,6 +251,7 @@ fn main() {
                 t2e::renderer::terminals::terminal_list,
                 t2e::renderer::terminals::mcp_login,
                 t2e::renderer::replies::reply_snapshot,
+                t2e::renderer::replies::task_progress,
                 t2e::renderer::feedback::message_feedback,
                 t2e::renderer::read_app_data,
                 t2e::renderer::save_app_data,
@@ -273,10 +268,10 @@ fn main() {
                 onboarding::onboarding_login_cancel,
                 onboarding::onboarding_login_submit_code,
                 onboarding::onboarding_candidates,
+                organizations::gh_accounts::gh_accounts,
                 organizations::gh_login::gh_login_start,
                 organizations::gh_login::gh_login_cancel,
                 organizations::gh_login::gh_login_open,
-                organizations::clone::clone_git_repository,
                 organizations::store_key,
                 organizations::vault::vault_control,
                 organizations::vault_transfer::choose_vault_transfer,
@@ -285,16 +280,11 @@ fn main() {
                 organizations::renderer_git::session_git,
                 organizations::renderer_git::code_view,
                 organizations::project_git::project_git,
-                organizations::process::project_process,
                 t2e::workspace::dev_servers::dev_servers,
-                organizations::background::project_background,
                 organizations::git_actions::project_git_action,
-                organizations::github_cli::project_github_account,
                 organizations::env_import::choose_env_credentials,
                 organizations::env_import::choose_password_csv,
                 organizations::env_import::import_env_credentials,
-                organizations::choose_git_repository,
-                organizations::apply_git_profile,
                 storage::renderer_files::project_artifacts,
                 storage::renderer_files::artifact_preview,
                 storage::renderer_files::attachment_image,
@@ -306,7 +296,6 @@ fn main() {
                 storage::media_host::media_selection,
                 storage::media_host::media_list,
                 storage::media_host::media_chunk,
-                storage::media_host::archived_report,
                 storage::media_host::archived_preview,
                 storage::media_host::archived_clean,
                 t2e::tickets::ticket_review,
@@ -328,21 +317,15 @@ fn main() {
                 t2e::inbox::collector::collector_status,
                 t2e::inbox::collector::collector_set,
                 t2e::inbox::inbox_sync,
-                t2e::inbox::automation::inbox_automation,
                 t2e::inbox::inbox_reply,
-                storage::project_host::output_list,
                 storage::project_host::output_chunk,
                 storage::project_host::output_reveal,
                 storage::project_host::output_review,
                 storage::project_host::output_trash,
-                storage::storage_report,
-                storage::storage_preview,
-                storage::storage_clean,
                 storage::storage_notice,
                 storage::storage_review,
                 storage::storage_clean_reviewed,
                 storage::sleep_settings,
-                storage::sleep_save,
                 storage::sleep_manual,
                 storage::release_status,
                 storage::release_install,
@@ -351,6 +334,7 @@ fn main() {
                 workspace::workspace_query,
                 workspace::workspace_mutate,
                 workspace::workspace_pick_folder,
+                workspace::tools::projects::folders::workspace_project_folder,
                 workspace::stop_work,
                 workspace::model::fallback::workspace_run,
                 workspace::workspace_drain,
@@ -386,14 +370,14 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("Could not start t2e")
-        .run(|app, event| {
+        .run(|_, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 t2e::renderer::terminals::Terminals::shared().shutdown();
                 onboarding::login::Logins::shared().shutdown();
                 organizations::gh_login::shutdown();
+                t2e::workspace::tools::workflows::shutdown();
                 t2e::simulator::Simulator::shared().shutdown();
                 t2e::remote::Remote::shared().shutdown();
-                app.state::<organizations::process::Processes>().shutdown();
             }
         });
 }

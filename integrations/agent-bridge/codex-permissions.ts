@@ -12,7 +12,7 @@ export function codexPermissions(config: RunConfig) {
   };
   return {
     approvalPolicy: 'on-request', sandbox: 'workspace-write',
-    sandboxPolicy: {type: 'workspaceWrite', writableRoots: [config.cwd], networkAccess: false,
+    sandboxPolicy: {type: 'workspaceWrite', writableRoots: [config.cwd, ...config.workDirs ?? []], networkAccess: false,
       excludeTmpdirEnvVar: false, excludeSlashTmp: false},
   };
 }

@@ -23,6 +23,7 @@ const tools = [
   ["deployments", "배포 상황판", Cloud],
   ["browser", "브라우저", Globe],
   ["artifacts", "결과물", FileText],
+  ["create", "생성 현황", Image],
   ["media", "소재 보기", Image],
   ["memory", "메모리", Brain],
   ["review", "상호 리뷰", GitCompare],
@@ -49,7 +50,7 @@ export function ComposerTools({ onAttach }: { onAttach?: () => void }) {
           className="composer-tools-trigger"
           aria-label="추가 메뉴"
         >
-          <Plus size={18} />
+          <Plus />
         </Button>
       </PopoverTrigger>
       <PopoverContent

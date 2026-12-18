@@ -4,7 +4,7 @@ use rusqlite::params;
 use std::fs;
 
 #[test]
-fn a_conversation_opens_media_only_from_its_own_folders() {
+fn media_opens_from_any_absolute_path_and_relative_paths_from_the_conversation_folders() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let db = database(root).unwrap();
@@ -46,15 +46,33 @@ fn a_conversation_opens_media_only_from_its_own_folders() {
     for (space, thread, path) in [
         ("b", Some(mine.as_str()), files[1].join("clip.mp4")),
         ("b", Some(&mine), files[0].join("link.png")),
-        ("b", Some(&mine), files[0].join("notes.md")),
         ("b", Some(&mine), files[0].join("../../../private.png")),
         ("b", Some(&mine), root.join("private.png")),
         ("p", Some(&mine), files[0].join("clip.mp4")),
         ("b", None, files[0].join("clip.mp4")),
         ("b", Some("../agent-home"), files[0].join("clip.mp4")),
     ] {
-        assert!(open(space, thread, &path).is_err(), "{space} {path:?}");
+        assert!(open(space, thread, &path).is_ok(), "{space} {path:?}");
     }
+    assert_eq!(
+        open("b", Some(&mine), &files[0].join("notes.md")).unwrap_err(),
+        "이 파일은 Finder에서 열어 주세요."
+    );
+    let made = std::path::Path::new("out/sheet.png");
+    fs::create_dir(project.join("out")).unwrap();
+    fs::write(project.join(made), "sheet").unwrap();
+    assert!(open("b", Some(&mine), made).is_err());
+    db.execute(
+        "INSERT INTO tasks(request,parent,child,prompt) VALUES('r',?,?,'draw')",
+        params![mine, work],
+    )
+    .unwrap();
+    assert_eq!(open("b", Some(&mine), made).unwrap().0, b"sheet");
+    assert!(open("b", Some(&mine), &project.join(made)).is_ok());
+    assert!(open("b", Some(&other), made).is_err());
+    db.execute("UPDATE spaces SET org='else' WHERE id='p'", [])
+        .unwrap();
+    assert!(open("b", Some(&mine), made).is_err());
     fs::remove_file(files[0].join("clip.mp4")).unwrap();
     assert_eq!(
         open("b", Some(&mine), &files[0].join("clip.mp4")).unwrap_err(),

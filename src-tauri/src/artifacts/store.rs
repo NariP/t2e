@@ -4,6 +4,8 @@ mod calendar;
 mod comments;
 #[path = "deployment.rs"]
 mod deployment;
+#[path = "engine.rs"]
+pub mod engine;
 #[path = "execution.rs"]
 pub mod execution;
 #[path = "generation.rs"]
@@ -26,6 +28,10 @@ pub mod resources;
 pub mod script;
 #[path = "weather.rs"]
 pub mod weather;
+#[path = "workflow.rs"]
+pub(crate) mod workflow;
+#[path = "workflow_definition.rs"]
+pub(crate) mod workflow_definition;
 use manifest::{Bundle, Content, Manifest};
 use rustix::fs::{flock, renameat_with, FlockOperation, RenameFlags, CWD};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -108,6 +114,11 @@ pub enum Request {
         bundle: Bundle,
         context: Option<Context>,
     },
+    WorkflowAuto {
+        id: Uuid,
+        context: Context,
+        enabled: bool,
+    },
     Export {
         id: Uuid,
         context: Option<Context>,
@@ -119,6 +130,8 @@ struct Meta {
     id: Uuid,
     revision: u64,
     owner: Option<String>,
+    #[serde(default)]
+    auto: bool,
     grants: Vec<Context>,
     origin: Option<String>,
 }
@@ -398,6 +411,7 @@ fn create(
     let meta = Meta {
         id,
         owner,
+        auto: false,
         grants: vec![],
         origin: None,
         revision: 1,
@@ -505,7 +519,9 @@ pub fn dispatch(root: &Path, request: Request) -> Result<Value, String> {
         return serde_json::to_value(bundle).map_err(|e| e.to_string());
     }
     let context = match &request {
-        Request::Share { context, .. } => Some(context.clone()),
+        Request::Share { context, .. } | Request::WorkflowAuto { context, .. } => {
+            Some(context.clone())
+        }
         Request::List { context }
         | Request::Get { context, .. }
         | Request::Create { context, .. }
@@ -591,6 +607,25 @@ pub fn dispatch(root: &Path, request: Request) -> Result<Value, String> {
             save(&record.path, &bundle, Some(&record.meta), None, true)?;
             record.item(bundle)
         }
+        Request::WorkflowAuto { id, enabled, .. } => {
+            let mut record = lookup(id)?;
+            let bundle = read_bundle(&record.path)?;
+            if !record.meta.owns(ctx)
+                || record.meta.origin.is_some()
+                || !matches!(
+                    bundle.manifest.content,
+                    Content::Workflow {
+                        steps: workflow_definition::Steps::Sequence(_),
+                        ..
+                    }
+                )
+            {
+                return Err("Only the owner of this workflow can change auto mode.".into());
+            }
+            record.meta.auto = enabled;
+            save(&record.path, &bundle, Some(&record.meta), None, true)?;
+            record.item(bundle)
+        }
         Request::Copy { id, request_id, .. } => {
             let r = lookup(id)?;
             let mut bundle = read_bundle(&r.path)?;
@@ -667,6 +702,7 @@ pub fn dispatch(root: &Path, request: Request) -> Result<Value, String> {
                 owner,
                 revision: 1,
                 origin: Some(origin),
+                auto: false,
                 grants: vec![],
             };
             save(&path, &bundle, Some(&meta), None, false)?;
@@ -681,6 +717,9 @@ mod adapters_tests;
 #[cfg(test)]
 #[path = "credentials_tests.rs"]
 mod credentials_tests;
+#[cfg(test)]
+#[path = "engine_tests.rs"]
+mod engine_tests;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;

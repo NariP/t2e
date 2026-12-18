@@ -7,18 +7,15 @@ pub mod quota;
 pub mod renderer_report;
 #[cfg(test)]
 mod tests;
-use crate::{onboarding::RunnerId, profile::ProfileRoot};
+use crate::onboarding::RunnerId;
 use chrono::{Days, Local, TimeZone};
 use logs::scan;
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde_json::{json, Value};
 use std::path::Path;
-use tauri::State;
 use uuid::Uuid;
 type Result<T> = std::result::Result<T, String>;
-fn err(e: impl ToString) -> String {
-    e.to_string()
-}
+use crate::err;
 fn open(root: &Path) -> Result<Connection> {
     crate::workspace::model::database(root)
 }
@@ -255,8 +252,7 @@ pub(crate) fn record_app(
     raw: &str,
     at: i64,
 ) -> Result<()> {
-    let tx =
-        rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate).map_err(err)?;
+    let tx = crate::workspace::model::completion_transaction(db, "실행 사용량을")?;
     runner.adapter().record_receipt(&tx, model, raw, at)?;
     tx.commit().map_err(err)
 }
@@ -428,18 +424,4 @@ pub fn read(root: &Path, logs: Option<&Path>, now: i64) -> Result<Value> {
         scan(&mut db, home, now)?;
     }
     report_for(&db, now, logs.is_some())
-}
-#[tauri::command(async)]
-pub fn usage_tokens(root: State<ProfileRoot>, include_direct: bool) -> Result<Value> {
-    let home = if include_direct {
-        if std::env::var_os("T2E_PROFILE_ROOT").is_some() || crate::dev::isolated() {
-            return Err("Personal CLI usage is disabled in isolated profiles.".into());
-        }
-        Some(std::path::PathBuf::from(
-            std::env::var_os("HOME").ok_or("Home folder unavailable")?,
-        ))
-    } else {
-        None
-    };
-    read(&root.0, home.as_deref(), chrono::Utc::now().timestamp())
 }

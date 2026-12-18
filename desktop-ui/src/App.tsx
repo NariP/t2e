@@ -1,6 +1,8 @@
 import { IntegrationDialog, SearchDialog, TaskDialog } from "@/app/dialogs";
+import { getInitialPage, usePageLinks } from "@/app/navigation";
 import { TasksPage, UsageHistory, UsageInfo } from "@/app/pages";
 import { NotificationInbox, ProviderBalances, SubscriptionLimits } from "@/app/panels";
+import { historySeed, useAppHistory } from "@/app/use-app-history";
 import { EnergyPopover } from "@/components/energy-control";
 import { JournalPanel } from "@/components/journal-panel";
 import { OrganizationTagSelect } from "@/components/organization-tag-select";
@@ -22,6 +24,7 @@ import {
 import { attempt } from "@/lib/attempt";
 import { captureSourceTarget } from "@/lib/capture-records";
 import { errorMessage } from "@/lib/error-text";
+import { formatDate } from "@/lib/format";
 import { hidesOrg, setHide, useHide } from "@/lib/hide-mode";
 import {
   ALL,
@@ -32,13 +35,14 @@ import {
   useOrganizations,
   visibleIn,
 } from "@/lib/orgs";
+import { ReadingPositions } from "@/lib/reading-positions";
 import { usePersistentPreferences } from "@/lib/settings";
 import { signals } from "@/lib/signals";
 import { readStored, writeStored, writeStoredJson } from "@/lib/stored";
 import { useDocumentEvent, useWindowEvent } from "@/lib/use-event";
 import { usePetOpen } from "@/lib/use-pet-open";
+import { todayHistoryId } from "@/lib/use-workspace";
 import { workspaceStore } from "@/lib/workspace-store";
-import { ConnectionGuideLabel } from "./components/connection-guide";
 import { Timed } from "./components/render-probe";
 import { Pressable } from "./components/ui/rows";
 import { MenuButton } from "./components/ui/rows";
@@ -67,8 +71,6 @@ import {
   Puzzle,
   Search,
   Settings,
-  Settings2,
-  Smartphone,
   X,
 } from "lucide-react";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
@@ -89,7 +91,6 @@ import { panelRegistry } from "@/app/panel-registry";
 import {
   BotsPanel,
   ConnectorPanel,
-  CreativePanel,
   DeploymentDashboard,
   ProjectDesk,
   ProviderPanel,
@@ -98,13 +99,15 @@ import {
   VaultPanel,
   WorkerLocations,
 } from "@/app/panels";
-function getInitialPage(target: string): Page {
-  if (target === "today" || target === "browser") return "home";
-  if (target === "connections") return "connections";
-  return nav.find((item) => item.id === target)?.id ?? "home";
-}
-
 export default function App() {
+  const [positions] = useState(() => new Map<string, number>());
+  return (
+    <ReadingPositions.Provider value={positions}>
+      <DesktopApp />
+    </ReadingPositions.Provider>
+  );
+}
+function DesktopApp() {
   const ORGS = useOrganizations();
   usePersistentPreferences();
   const [settingsTab, setSettingsTab] = useState("general");
@@ -148,6 +151,34 @@ export default function App() {
     () => readStored("my-agent.sidebar-collapsed") === "true",
   );
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [todaySession, setTodaySession] = useState("");
+  const tabs: Partial<Record<Page, string>> = { connections: settingsTab, vault: vaultTab };
+  const navigation = useAppHistory(
+    {
+      page,
+      org,
+      tab: tabs[page],
+      botId: page === "bots" ? botId : undefined,
+      sessionId: page === "home" ? todaySession : undefined,
+    },
+    (target) => {
+      setPageTags((tags) => ({ ...tags, [target.page]: target.org }));
+      setPage(target.page);
+      setSidebarOpen(false);
+      setWorkSeed(historySeed(target));
+      if (target.page === "bots") setBotId(target.botId || "");
+      if (target.page === "home") setTodaySession(target.sessionId || "");
+      if (target.page === "connections") setSettingsTab(target.tab || "general");
+      if (target.page === "vault") setVaultTab(target.tab || "accounts");
+    },
+  );
+  const resumeToday = (id: string) => {
+    setTodaySession(todayHistoryId(pageTags.home ?? currentOrg, id));
+    setPage("home");
+  };
+  signals.assistantResume.useOn((detail) =>
+    resumeToday((detail as { sessionId: string }).sessionId),
+  );
   signals.openBot.useOn((detail) => {
     const id =
       typeof detail === "string"
@@ -257,21 +288,9 @@ export default function App() {
       setHide({ on: !hide.on });
     }
   });
-  useWindowEvent("hashchange", () => {
-    const target = location.hash.slice(1);
-    if (target === "browser") openPanel("browser");
-    else if (target === "today" || target === "home") setPage("home");
-    else if (target === "connections") setPage("connections");
-    else {
-      const next = nav.find((item) => item.id === target);
-      if (next) setPage(next.id);
-    }
-  });
-  useEffect(() => {
-    const next = page === "home" ? "today" : page;
-    if (location.hash.slice(1) !== next) history.replaceState(history.state, "", `#${next}`);
-  }, [page]);
+  usePageLinks(page, setPage, openPanel);
   const navigate = (next: Page, service?: string) => {
+    if (next === "home") setTodaySession("");
     if (next === "connections") setSettingsTab("general");
     if (next === "bots") setBotId("");
     if (next === "vault" || next === "providers") setConnectorService(service);
@@ -291,6 +310,11 @@ export default function App() {
     window.scrollTo({ top: 0 });
   };
   signals.navigate.useOn((id) => {
+    if (id === "studio") {
+      navigate("home");
+      window.setTimeout(() => openPanel("create"), 0);
+      return;
+    }
     if (nav.some((n) => n.id === id)) navigate(id as Page);
   });
   signals.remoteSettings.useOn(() => {
@@ -310,9 +334,11 @@ export default function App() {
     const session = data.sessions.find((s) => s.id === target.sessionId);
     if (!session) return;
     const project = data.projects.find((p) => p.id === session.projectId);
-    if (project?.assistant) {
-      setPage("home");
-      setTimeout(() => signals.assistantResume.send({ sessionId: session.id }), 0);
+    if (session.kind === "bot-chat" && session.botId) {
+      setBotId(session.botId);
+      setPage("bots");
+    } else if (project?.assistant) {
+      resumeToday(session.id);
     } else {
       setWorkSeed({
         prompt: "",
@@ -465,11 +491,7 @@ export default function App() {
                   aria-expanded={!sidebarCollapsed}
                   onClick={() => setSidebarCollapsed((value) => !value)}
                 >
-                  {sidebarCollapsed ? (
-                    <ChevronsRight size={16} strokeWidth={1.6} />
-                  ) : (
-                    <ChevronsLeft size={16} strokeWidth={1.6} />
-                  )}
+                  {sidebarCollapsed ? <ChevronsRight /> : <ChevronsLeft />}
                 </Button>
               </SidebarTooltip>
 
@@ -480,7 +502,7 @@ export default function App() {
                 aria-label="메뉴 닫기"
                 onClick={() => setSidebarOpen(false)}
               >
-                <X size={22} />
+                <X />
               </Button>
             </div>
             <div className="sidebar-navigation">
@@ -540,7 +562,7 @@ export default function App() {
                   aria-label="빠르게 찾기"
                   onClick={() => setSearchOpen(true)}
                 >
-                  <SidebarIcon icon={Search} size={17} />
+                  <SidebarIcon icon={Search} />
                   <span>빠르게 찾기</span>
                   <kbd>⌘ K</kbd>
                 </MenuButton>
@@ -610,6 +632,7 @@ export default function App() {
         <div className="main-shell">
           <header className="topbar" data-tauri-drag-region>
             <div className="breadcrumb" data-tauri-drag-region>
+              {navigation.controls}
               <Button
                 variant="ghost"
                 size="icon"
@@ -619,11 +642,11 @@ export default function App() {
                 aria-expanded={sidebarOpen}
                 aria-controls="main-navigation"
               >
-                <Menu size={20} />
+                <Menu />
               </Button>
             </div>
             <time className="header-date" data-tauri-drag-region>
-              {new Date().toLocaleDateString("ko-KR", {
+              {formatDate(new Date(), {
                 month: "long",
                 day: "numeric",
                 weekday: "long",
@@ -669,7 +692,7 @@ export default function App() {
                     size="icon"
                     aria-label="화면 도구 더 보기"
                   >
-                    <MoreHorizontal size={18} />
+                    <MoreHorizontal />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent
@@ -678,27 +701,9 @@ export default function App() {
                   sideOffset={6}
                   collisionPadding={8}
                 >
-                  <DropdownMenuItem
-                    onSelect={() => {
-                      navigate("connections");
-                      setSettingsTab("remote");
-                    }}
-                  >
-                    <Smartphone />
-                    <span>원격 연결</span>
-                  </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => openPanel("agents")}>
                     <AudioLines />
                     <span>실행 현황</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onSelect={() => {
-                      navigate("connections");
-                      setSettingsTab("addons");
-                    }}
-                  >
-                    <Puzzle />
-                    <span>애드온</span>
                   </DropdownMenuItem>
                   {headerItems
                     .filter((item) => item.placement === "menu")
@@ -708,16 +713,6 @@ export default function App() {
                         <span>{item.title}</span>
                       </DropdownMenuItem>
                     ))}
-                  <DropdownMenuItem onSelect={() => navigate("connections")}>
-                    <Settings />
-                    <span>연결 및 설정</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => signals.openGuide.send()}>
-                    <Settings2 />
-                    <span>
-                      <ConnectionGuideLabel />
-                    </span>
-                  </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
@@ -747,7 +742,7 @@ export default function App() {
                 </div>
                 {page === "home" && (
                   <div className="page-date">
-                    {new Date().toLocaleDateString("ko-KR", {
+                    {formatDate(new Date(), {
                       month: "long",
                       day: "numeric",
                       weekday: "long",
@@ -757,7 +752,7 @@ export default function App() {
               </div>
             </div>
 
-            {["vault", "connectors", "inbox", "studio"].includes(page) && (
+            {["vault", "connectors", "inbox"].includes(page) && (
               <OrganizationTagSelect
                 allowAll
                 value={org}
@@ -809,12 +804,15 @@ export default function App() {
             )}
             {page === "projects" && (
               <Timed id="projects-page">
-                <ProjectDesk key={org} org={org} seed={workSeed} />
+                <ProjectDesk record={navigation.record} key={org} org={org} seed={workSeed} />
               </Timed>
             )}
             {page === "home" && (
               <Timed id="today">
                 <TodayWorkspace
+                  key={todaySession}
+                  historyId={todaySession}
+                  setHistoryId={setTodaySession}
                   org={org}
                   composeBot={composeBot}
                   onDraftOpened={() => setComposeBot(false)}
@@ -896,8 +894,9 @@ export default function App() {
             {page === "inbox" && (
               <NotificationInbox org={org} onVault={() => navigate("providers")} />
             )}
-            {page === "studio" && <CreativePanel org={org} />}
-            {page === "connections" && <SettingsPanel initialTab={settingsTab} />}
+            {page === "connections" && (
+              <SettingsPanel initialTab={settingsTab} onTabChange={setSettingsTab} />
+            )}
           </main>
         </div>
         <SearchDialog

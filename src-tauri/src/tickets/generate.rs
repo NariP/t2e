@@ -1,4 +1,4 @@
-use super::{Draft, Env, Kind, Origin, Result, AGAIN};
+use super::{Draft, Env, Kind, Origin, Result};
 use crate::profile::ProfileRoot;
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -30,7 +30,7 @@ fn organization(root: &Path, origin: &Origin, args: &Value) -> Result<String> {
     Ok(org.to_owned())
 }
 
-fn prepare(root: &Path, _: &Connection, origin: &Origin, args: &Value) -> Result<Draft> {
+pub(crate) fn review(root: &Path, origin: &Origin, args: &Value) -> Result<(String, Value)> {
     let org = organization(root, origin, args)?;
     let profile = ProfileRoot(root.to_path_buf());
     let mut input = args.clone();
@@ -44,15 +44,54 @@ fn prepare(root: &Path, _: &Connection, origin: &Origin, args: &Value) -> Result
     fields
         .entry("schedule")
         .or_insert_with(|| json!(chrono::Utc::now().timestamp()));
-    if !fields.contains_key("revision") {
-        let connector = crate::artifacts::handle(
-            root,
-            json!({"op":"get","id":fields.get("connector").cloned().unwrap_or(Value::Null),"context":{"organization":org}}),
-        )
-        .map_err(|_| "Choose a generation connector available to this organization.".to_owned())?;
-        fields.insert("revision".into(), connector["revision"].clone());
+    let engines = crate::storage::creative::engines(&profile, &org)?;
+    let engine = engines
+        .iter()
+        .find(|e| Some(&e["connector"]) == fields.get("connector"))
+        .ok_or("Choose a generation connector available to this organization.")?;
+    let make = engine["makes"]
+        .as_array()
+        .and_then(|makes| {
+            makes
+                .iter()
+                .find(|m| Some(&m["kind"]) == fields.get("kind"))
+        })
+        .ok_or("Choose a kind this generation connector makes.")?;
+    let first = |options: &Value| options[0].as_str().unwrap_or("").to_owned();
+    for (name, value) in [
+        ("revision", engine["revision"].clone()),
+        ("account", json!(engine["account"].as_str().unwrap_or(""))),
+        ("model", json!(first(&make["models"]))),
+        ("ratio", json!("1:1")),
+        (
+            "duration",
+            json!(make["duration"]["min"].as_i64().unwrap_or(0)),
+        ),
+        ("resolution", json!(first(&make["resolutions"]))),
+    ] {
+        fields.entry(name).or_insert(value);
     }
     let review = crate::storage::creative::draft(&profile, input)?;
+    Ok((org, review))
+}
+
+fn options(request: &Value) -> String {
+    let seconds = request["duration"]
+        .as_i64()
+        .filter(|n| request["kind"] == "video" && *n > 0)
+        .map(|n| format!("{n}초"));
+    let resolution = request["resolution"]
+        .as_str()
+        .filter(|r| request["kind"] == "video" && !r.is_empty());
+    [request["ratio"].as_str(), seconds.as_deref(), resolution]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+fn prepare(root: &Path, _: &Connection, origin: &Origin, args: &Value) -> Result<Draft> {
+    let (org, review) = review(root, origin, args)?;
     let request = &review["input"];
     let text = |key: &str| request[key].as_str().unwrap_or("").to_owned();
     let prompt: String = text("prompt").chars().take(300).collect();
@@ -64,15 +103,7 @@ fn prepare(root: &Path, _: &Connection, origin: &Origin, args: &Value) -> Result
         ("종류".to_owned(), text("kind")),
         ("모델".to_owned(), text("model")),
         ("설명".to_owned(), prompt),
-        (
-            "옵션".to_owned(),
-            format!(
-                "{} · {}초 · {}",
-                text("ratio"),
-                request["duration"],
-                text("resolution")
-            ),
-        ),
+        ("옵션".to_owned(), options(request)),
     ];
     let references = request["references"].as_array().map_or(0, Vec::len);
     if references > 0 {
@@ -82,31 +113,28 @@ fn prepare(root: &Path, _: &Connection, origin: &Origin, args: &Value) -> Result
         title: format!("‘{}’로 생성", review["service"].as_str().unwrap_or("")),
         summary: None,
         rows,
-        warnings: vec![
-            "유료 생성일 수 있어요. 확정하면 생성 대기열에 들어가 공급자에게 요청을 보내요.".into(),
-        ],
+        warnings: if review["asksFirst"] == false {
+            vec![]
+        } else {
+            vec![
+                "유료 생성일 수 있어요. 확정하면 생성 대기열에 들어가 공급자에게 요청을 보내요."
+                    .into(),
+            ]
+        },
         confirm: "생성".into(),
         danger: false,
-        payload: json!({"org": org, "job": review["id"]}),
+        payload: json!({"org": org, "job": review["id"],"key":review["key"]}),
     })
 }
 
 fn check(env: &Env, _: &Connection, _: &Origin, payload: &Value) -> Result<()> {
     let profile = ProfileRoot(env.root.to_path_buf());
-    let pending = crate::storage::creative::pending(
+    crate::storage::creative::check_draft(
         &profile,
         payload["org"].as_str().unwrap_or(""),
         payload["job"].as_str().unwrap_or(""),
-    )?;
-    if pending {
-        Ok(())
-    } else {
-        Err(format!(
-            "이 생성 요청은 더 이상 대기 중이 아니에요. {AGAIN}"
-        ))
-    }
+    )
 }
-
 fn commit(env: &Env, _: &mut Connection, payload: &Value) -> Result<(String, Value)> {
     let profile = ProfileRoot(env.root.to_path_buf());
     let org = payload["org"].as_str().unwrap_or("");

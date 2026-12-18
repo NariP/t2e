@@ -1,7 +1,8 @@
-import { attempt } from "@/lib/attempt";
+import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
 import { visibleIn } from "@/lib/orgs";
 import { signals } from "@/lib/signals";
+import { useAction } from "@/lib/use-action";
 import { call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { LockKeyhole, ShieldCheck, UnlockKeyhole } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
@@ -36,8 +37,7 @@ function getVaultView({ store, migrated }: Status) {
 
 export function VaultStorage({ org }: { org: string }) {
   const [status, setStatus] = useState<Status | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, run: execute, setError } = useAction("");
   const [expanded, setExpanded] = useState(false);
   const local = nativeWorkspace && !remoteWorkspace;
   const refresh = () => {
@@ -52,18 +52,11 @@ export function VaultStorage({ org }: { org: string }) {
   signals.vaultChange.useOn(refresh, local);
   async function run(action: string, id?: string) {
     if (busy) return;
-    setBusy(true);
-    setError("");
-    await attempt(
+    await execute(
       async () => {
         setStatus(await call<Status>("local_vault_action", { action, id: id ?? null }));
       },
-      (e) => {
-        setError(errorMessage(e, "저장 위치를 바꾸지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
+      (e) => errorMessage(e, "저장 위치를 바꾸지 못했어요."),
     );
   }
   if (!nativeWorkspace || remoteWorkspace) return null;
@@ -124,11 +117,7 @@ export function VaultStorage({ org }: { org: string }) {
         </Fold>
       )}
       {busy && <output>금고 작업 중…</output>}
-      {error && (
-        <p role="alert" className="workspace-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
     </div>
   );
 }

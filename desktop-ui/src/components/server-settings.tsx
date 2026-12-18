@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import {
   type Location,
   servers,
@@ -13,11 +14,11 @@ import {
   formatWorkerSource,
   workerConnectorOptions,
 } from "@/features/jobs/worker-policy";
-import { attempt } from "@/lib/attempt";
 import type { Connector } from "@/lib/connector-spec";
 import { errorMessage } from "@/lib/error-text";
 import { ALL, currentOrg, useOrganizations } from "@/lib/orgs";
-import { type FormEvent, useRef, useState } from "react";
+import { useAction } from "@/lib/use-action";
+import { type FormEvent, useState } from "react";
 import builtin from "../../connectors/registry.json";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -88,27 +89,14 @@ function OrganizationServers({ org }: { org: string }) {
   const [manualAlias, setManualAlias] = useState("");
   const [customName, setCustomName] = useState<string | null>(null);
   const [status, setStatus] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const lock = useRef(false);
+  const { busy, error, run: execute } = useAction("");
   const manual = !hosts.length || host === MANUAL_HOST_OPTION;
   const selected = hosts.find((item) => item.alias === host);
   const alias = manual ? manualAlias : (selected?.alias ?? "");
   const name = customName ?? selected?.alias.slice(0, 80) ?? "";
   const act = (work: () => Promise<void>) => {
-    if (lock.current) return;
-    lock.current = true;
-    setBusy(true);
-    setError("");
     setStatus("");
-    void attempt(
-      work,
-      (e) => setError(errorMessage(e, "서버 설정을 저장하지 못했어요.")),
-      () => {
-        lock.current = false;
-        setBusy(false);
-      },
-    );
+    void execute(work, (e) => errorMessage(e, "서버 설정을 저장하지 못했어요."));
   };
   const connect = (e: FormEvent) => {
     e.preventDefault();
@@ -127,7 +115,7 @@ function OrganizationServers({ org }: { org: string }) {
   };
   return (
     <>
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       {status && <output>{status}</output>}
       {remote.length ? (
         <ul className="server-list" aria-label="연결된 클라우드 서버">

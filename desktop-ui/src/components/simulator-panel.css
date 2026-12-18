@@ -12,13 +12,12 @@
 .simulator-toolbar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--icon-gap);
   flex-shrink: 0;
 }
 .simulator-toolbar > :is(span, [data-inline="span"]),
 .simulator-toolbar > input,
-.simulator-toolbar > select,
-.simulator-toolbar > .select-trigger {
+.simulator-toolbar > select {
   flex: 1;
   min-width: 0;
 }
@@ -79,11 +78,5 @@
 .simulator-message {
   font-size: 13px;
   color: var(--muted-foreground);
-  margin: 0;
-}
-.simulator-error {
-  font-size: 13px;
-  color: var(--status-error);
-  overflow-wrap: anywhere;
   margin: 0;
 }

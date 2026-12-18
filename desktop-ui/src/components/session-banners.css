@@ -23,7 +23,7 @@
   flex-wrap: wrap;
   gap: 8px;
 }
-.session-banner-head > button:last-child {
+.session-banner-head > [data-slot="button"]:last-child {
   margin-left: auto;
 }
 .session-banner-list {

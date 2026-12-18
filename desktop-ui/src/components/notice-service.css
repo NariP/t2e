@@ -49,13 +49,10 @@
 .notice-card-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--icon-gap);
   margin-left: auto;
+  margin-right: calc(-1 * var(--icon-small-inset));
   flex: none;
-}
-.notice-card-actions [aria-pressed="true"] {
-  background: var(--secondary);
-  color: var(--muted-foreground);
 }
 .notice-action-menu {
   z-index: 120;

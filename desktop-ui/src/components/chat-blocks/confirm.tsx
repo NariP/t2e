@@ -1,3 +1,4 @@
+import { ConnectorKeySettings } from "@/features/organizations/ConnectorKeySettings";
 import {
   CONFIRM_STATES,
   type ConfirmOutcome,
@@ -5,6 +6,7 @@ import {
   applyTicketOutcome,
 } from "@/lib/confirm-ticket";
 import { errorMessage } from "@/lib/error-text";
+import { formatTime } from "@/lib/format";
 import { call } from "@/lib/workspace";
 import { Button } from "../ui/button";
 import { ErrorLine } from "../ui/error-line";
@@ -46,7 +48,7 @@ export function ChatConfirm({ ticket, canExecute }: { ticket: string; canExecute
     actionError ??
     (review?.state === "failed" ? errorMessage(review.error, "작업을 완료하지 못했어요.") : null);
   const until = review
-    ? new Date(review.expires * 1000).toLocaleTimeString("ko-KR", {
+    ? formatTime(review.expires * 1000, {
         hour: "2-digit",
         minute: "2-digit",
       })
@@ -81,6 +83,12 @@ export function ChatConfirm({ ticket, canExecute }: { ticket: string; canExecute
               ))}
             </ul>
           )}
+          {pending && review.generationKey && canExecute && (
+            <div>
+              <p>생성 서비스에 사용할 키를 연결해 주세요.</p>
+              <ConnectorKeySettings {...review.generationKey} onSaved={refresh} />
+            </div>
+          )}
           {pending && <small>{until}까지 확인할 수 있어요.</small>}
         </>
       )}
@@ -89,7 +97,7 @@ export function ChatConfirm({ ticket, canExecute }: { ticket: string; canExecute
           <Button
             size="sm"
             variant={review.danger ? "destructive" : "default"}
-            disabled={busy}
+            disabled={busy || !!review.generationKey}
             onClick={() => void act("ticket_commit")}
           >
             {review.confirmLabel}

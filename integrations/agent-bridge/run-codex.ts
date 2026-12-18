@@ -1,16 +1,43 @@
+import {pathToFileURL} from 'node:url';
 
-import {toolContent} from './captcha-tools.ts';
+import {toolContent} from './tool-content.ts';
 import {executionApproval} from './execution-approval.ts';
+import {runApprovals} from './run-grants.ts';
 import {rateLimited, RATE_WAIT_MS} from './limit-detect.ts';
 import {runners} from './runners.ts';
 import {codexPermissions} from './codex-permissions.ts';
 import {codexStorage,openPrivateThread} from './codex-storage.ts';
-import {contextPrompt} from "./context.ts";
+import {contextPrompt,toolNoticeNeeded} from "./context.ts";
+import {createHash} from "node:crypto";
 import {dynamicTool} from './app-tools.ts';
 import {attachmentText, codexImages} from "./attachments.ts";
 import {spawn} from "node:child_process";
 import { createInterface } from "node:readline";
 import type {EngineMessage, RunHost} from './run-host.ts';
+const imageLink = (path: string) => pathToFileURL(path).href.replaceAll("(", "%28").replaceAll(")", "%29");
+
+const detail = (value: unknown) => JSON.stringify(value ?? {}).slice(0, 10000);
+function parsed(input: unknown): unknown {
+  if (typeof input !== "string") return input;
+  try { return JSON.parse(input); } catch { return input; }
+}
+export function toolActivity(call: {action?: unknown; input?: unknown} = {}) {
+  return {type: "activity", text: `mcp__t2e__${String(call.action ?? "")}`, detail: detail(parsed(call.input))};
+}
+export function itemActivity(item: EngineMessage | undefined) {
+  switch (item?.type) {
+    case "mcpToolCall":
+      return {type: "activity", text: `mcp__${item.server}__${item.tool}`, detail: detail(item.arguments)};
+    case "collabAgentToolCall":
+    case "collabToolCall":
+      return {type: "activity", text: "Agent", detail: detail({tool: item.tool, prompt: item.prompt ?? "", agents: item.receiverThreadIds ?? []})};
+    case "webSearch":
+      return {type: "activity", text: "WebSearch", detail: detail({query: item.query ?? ""})};
+    default:
+      return undefined;
+  }
+}
+
 export async function runCodex(host: RunHost) {
   const {emit,appTool,steerAck,finish,ask,fullContext,cleanEnv}=host;
   const config=host.config;
@@ -22,6 +49,7 @@ export async function runCodex(host: RunHost) {
   });
   host.cleanup = () => child.kill();
   const requests = new Map<number, {resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout}>();
+  const patches = new Map<string, string[]>();
   let seq = 0,
     threadId: string | undefined,
     turnId: string | undefined;
@@ -46,7 +74,8 @@ export async function runCodex(host: RunHost) {
     emit({ type: "diagnostic", text: String(data).slice(-2000) }),
   );
   child.on("error", (err) => finish("failed", err.message));
-  child.on("exit", () => {
+  child.on("exit", (code, signal) => {
+    const killed = !!signal || !code || code >= 128;
     for (const r of requests.values()) {
       clearTimeout(r.timer);
       r.reject(new Error("Codex 실행기가 종료되었습니다."));
@@ -55,6 +84,7 @@ export async function runCodex(host: RunHost) {
       finish(
         host.stopped ? "stopped" : "failed",
         "Codex 실행기가 완료 결과 없이 종료되었습니다.",
+        killed && !host.stopped ? "execution_interrupted" : undefined,
       );
   });
   async function codexSkillInputs(prompt: string){
@@ -65,7 +95,7 @@ export async function runCodex(host: RunHost) {
     if(!skill?.path)throw new Error("이 프로젝트에서 사용할 수 있는 스킬이 아닙니다. 목록을 새로고침해 주세요.");
     return [{type:"skill",name:skill.name,path:skill.path}];
   }
-  host.steer=async packet=>{
+  host.acceptInput=async packet=>{
     if(!threadId||!turnId){steerAck(packet.id,"defer");return}
     try{
       await request("turn/steer",{threadId,expectedTurnId:turnId,input:[
@@ -102,18 +132,20 @@ export async function runCodex(host: RunHost) {
             "item/fileChange/requestApproval",
           ].includes(m.method)
         ) {
+          const paths = patches.get(p.itemId);
           const decision = await executionApproval(
-            config, ask, m.method, p,
+            config, ask, m.method, paths ? { ...p, paths } : p,
             m.method.includes("commandExecution")
               ? "명령 실행 승인"
               : "파일 변경 승인",
-            p.command || p.reason || JSON.stringify(p),
+            [...texts.values()].at(-1) ?? "",
           );
           send({
             id: m.id,
             result: { decision },
           });
         } else if (m.method === "item/tool/call" && p.tool === "t2e") {
+          emit(toolActivity(p.arguments));
           const value=await appTool(p.arguments);send({id:m.id,result:{success:!value.error,contentItems:toolContent(value,'codex')}});
         } else if (m.method === "item/tool/requestUserInput") {
           const answer = await ask(
@@ -156,6 +188,7 @@ export async function runCodex(host: RunHost) {
       const first = !texts.has(p.itemId);
       const text = (texts.get(p.itemId) || "") + p.delta;
       texts.set(p.itemId, text);
+      runApprovals.noteProgress(text);
       if (first || Date.now() - lastTextEmit > 120) {
         emit({ type: "message", id: p.itemId, text });
         lastTextEmit = Date.now();
@@ -163,9 +196,12 @@ export async function runCodex(host: RunHost) {
     }
     if (m.method === "item/completed") {
       const i = p.item;
+      const logged = itemActivity(i);
       if (i?.type === "agentMessage")
         emit({ type: "message", id: i.id, text: i.text });
-      else if (i?.type === "contextCompaction") {emit({type:"activity",text:"대화 최적화 완료",detail:"t2e:compaction:end"});emit({type:"compaction",data:{provider:"codex"}});emit({type:"activity",text:"대화 압축 완료",detail:"Codex contextCompaction"});}
+      else if (i?.type === "imageGeneration" && typeof i.savedPath === "string")
+        emit({ type: "message", id: i.id, text: `![이미지](${imageLink(i.savedPath)})` });
+      else if (i?.type === "contextCompaction") {if(threadId)storage.update(threadId,{toolNotice:undefined});emit({type:"activity",text:"대화 최적화 완료",detail:"t2e:compaction:end"});emit({type:"compaction",data:{provider:"codex"}});emit({type:"activity",text:"대화 압축 완료",detail:"Codex contextCompaction"});}
       else if (i?.type === "commandExecution")
         emit({
           type: "activity",
@@ -173,6 +209,8 @@ export async function runCodex(host: RunHost) {
           text: i.command,
           detail: (i.aggregatedOutput || "").slice(-16000),
         });
+      else if (logged)
+        emit(logged);
       else if (i?.type === "fileChange")
         emit({
           type: "activity",
@@ -180,6 +218,9 @@ export async function runCodex(host: RunHost) {
           detail: JSON.stringify(i.changes).slice(0, 16000),
         });
     }
+    if (m.method === "item/started" && p.item?.type === "fileChange")
+      patches.set(p.item.id, (p.item.changes || []).flatMap((c: EngineMessage) => [c.path, c.kind?.move_path]).filter((path: unknown) => typeof path === "string" && path));
+    if (m.method === "item/completed") patches.delete(p.item?.id);
     if (m.method === "item/started" && p.item?.type === "contextCompaction")
       emit({type:"activity",text:"대화 최적화 중",detail:"t2e:compaction:start"});
     if (m.method === "item/started" && p.item?.type === "commandExecution")
@@ -280,9 +321,13 @@ export async function runCodex(host: RunHost) {
     approvalsReviewer: "user",
     sandbox: permissions.sandbox,
   };
+  const offered = config.appTools && !config.readOnly;
+  const toolDigest = offered ? createHash("sha256").update(JSON.stringify(dynamicTool())).digest("hex") : "";
+  const toolNotice = Boolean(config.resume && offered && toolNoticeNeeded(storage.lookup(config.resume), toolDigest));
   const result = await openPrivateThread({storage,request,resume:config.resume,
-    params:{...params,...(!config.resume && config.appTools && !config.readOnly ? {dynamicTools:[dynamicTool()]} : {})},
+    params:{...params,...(!config.resume && offered ? {dynamicTools:[dynamicTool()]} : {})},
   });
+  if (!config.resume && offered) storage.update(result.thread.id, {tools: toolDigest});
   emit({
     type: "configuration",
     model: result.model,
@@ -305,7 +350,7 @@ export async function runCodex(host: RunHost) {
       ...codexImages(config.attachments),
       {
         type: "text",
-        text: attachmentText(contextPrompt(config),config.attachments),
+        text: attachmentText(contextPrompt(config,{toolNotice}),config.attachments),
         text_elements: [],
       },
     ],
@@ -315,5 +360,6 @@ export async function runCodex(host: RunHost) {
     sandboxPolicy: permissions.sandboxPolicy,
   });
   turnId = turn.turn.id;
+  if (toolNotice) storage.update(threadId, {toolNotice: toolDigest});
   if((config.conversationHistory || config.contextUpdate) && !prompt.trim().startsWith('/')) emit({type:"context_received"});
 }

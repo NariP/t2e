@@ -7,9 +7,7 @@ use std::{
 };
 type Result<T> = std::result::Result<T, String>;
 pub const CHUNK: usize = 256 * 1024;
-fn error(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err as error;
 
 pub fn mime(name: &str) -> Option<&'static str> {
     let ext = std::path::Path::new(name)
@@ -157,7 +155,7 @@ pub fn list(db: &Connection, id: &str) -> Result<Vec<Media>> {
 pub fn read_chunk(db: &Connection, thread: &str, digest: &str, index: i64) -> Result<Vec<u8>> {
     db.query_row("SELECT data FROM media_chunks WHERE digest=?1 AND sequence=?2 AND EXISTS(SELECT 1 FROM media_links WHERE thread=?3 AND digest=?1)",params![digest,index,thread],|r|r.get(0)).optional().map_err(error)?.ok_or_else(||"Attachment is unavailable".into())
 }
-pub fn archived(db: &Connection) -> Result<Vec<Session>> {
+pub(super) fn archived(db: &Connection) -> Result<Vec<Session>> {
     let queued:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='creative_jobs')",[],|r|r.get(0)).map_err(error)?;
     let guard = if queued {
         " AND NOT EXISTS(SELECT 1 FROM creative_jobs g WHERE g.thread=t.id AND g.state IN ('queued','submitting','polling','saving','blocked','uncertain'))"

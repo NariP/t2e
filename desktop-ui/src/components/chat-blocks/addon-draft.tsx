@@ -1,7 +1,13 @@
 import { AddonFrame } from "@/features/addons/AddonFrame";
 import { isAddonView } from "@/features/addons/frame-document";
 import { library } from "@/features/artifacts/client";
-import { type AddonDraftReview, KIND_NAMES, draftChanges, draftRows } from "@/lib/addon-draft";
+import {
+  type AddonDraftReview,
+  KIND_NAMES,
+  draftChanges,
+  draftRows,
+  flowSteps,
+} from "@/lib/addon-draft";
 import { call, remoteWorkspace } from "@/lib/workspace";
 import { useState } from "react";
 import { requestSettingsTab } from "../settings-panel";
@@ -9,6 +15,8 @@ import { Button } from "../ui/button";
 import { ErrorLine } from "../ui/error-line";
 import { StatusBadge, type StatusTone } from "../ui/status-badge";
 import { reviewBadge, useReviewCard } from "./use-review-card";
+import { FlowButton } from "./workflow-flow";
+import { CodeFold } from "./workflow-parts";
 import "./addon-draft.css";
 
 const STATES: Record<AddonDraftReview["state"], { tone: StatusTone; label: string }> = {
@@ -64,6 +72,7 @@ export function ChatAddonDraft({ id, canExecute }: { id: string; canExecute: boo
   const kind = review ? KIND_NAMES[review.kind] : "제작물";
   const rows = review ? draftRows(review.bundle) : [];
   const changes = review?.previous ? draftChanges(review.previous, review.bundle) : [];
+  const flow = flowSteps(manifest?.steps);
   const panel = manifest?.panels?.[0];
   const view = panel && review ? review.bundle.files[panel.entry] : undefined;
   return (
@@ -72,6 +81,12 @@ export function ChatAddonDraft({ id, canExecute }: { id: string; canExecute: boo
         <strong>{manifest ? `${manifest.name} ${manifest.version}` : kind}</strong>
         {review && <StatusBadge tone="neutral">{kind}</StatusBadge>}
         {badge && <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>}
+        {flow.length > 0 && (
+          <FlowButton
+            title={manifest?.name ?? kind}
+            load={async () => ({ title: manifest?.name ?? kind, steps: flow })}
+          />
+        )}
       </header>
       {!review && !loadError && <output>초안을 확인하는 중…</output>}
       {review?.base && (
@@ -85,7 +100,10 @@ export function ChatAddonDraft({ id, canExecute }: { id: string; canExecute: boo
             // biome-ignore lint/suspicious/noArrayIndexKey: 초안 내용은 순서가 바뀌지 않는 고정 목록이다
             <div key={index} className="contents">
               <dt>{row.label}</dt>
-              <dd>{row.value}</dd>
+              <dd>
+                {row.value}
+                {row.code && <CodeFold title="코드 보기" source={row.code} />}
+              </dd>
             </div>
           ))}
         </dl>

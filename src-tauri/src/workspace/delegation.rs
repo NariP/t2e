@@ -60,6 +60,7 @@ pub fn create(
     .map_err(error)?;
     Ok(json!({"id":id}))
 }
+pub(crate) const BOT_AT_CAPACITY: &str = "This bot already has three active assignments.";
 fn check_bot(db: &Connection, space: &str, org: &str, project: &str, except: &str) -> Result<()> {
     let paused: bool = db
         .query_row(
@@ -76,7 +77,7 @@ fn check_bot(db: &Connection, space: &str, org: &str, project: &str, except: &st
     }
     let count:i64=db.query_row("SELECT count(*) FROM tasks JOIN threads ON tasks.parent=threads.id WHERE threads.space=? AND state='ready' AND child<>?",params![space,except],|r|r.get(0)).map_err(error)?;
     if count >= 3 {
-        return Err("This bot already has three active assignments.".into());
+        return Err(BOT_AT_CAPACITY.into());
     }
     Ok(())
 }
@@ -231,6 +232,16 @@ pub fn abandon(db: &Connection, child: &str, key: &str, reason: &str) -> Result<
     }
     Ok(())
 }
+pub fn put_away(db: &Connection, parent: &str, child: &str) -> Result<bool> {
+    db.execute(
+        "UPDATE threads SET archived=1 WHERE id=?2 AND archived=0
+         AND EXISTS(SELECT 1 FROM tasks WHERE parent=?1 AND child=?2 AND state IN ('failed','cancelled'))
+         AND NOT EXISTS(SELECT 1 FROM deliveries WHERE thread=?2 AND state='submitted')",
+        params![parent, child],
+    )
+    .map(|changed| changed > 0)
+    .map_err(error)
+}
 pub fn stop(db: &Connection, parent: &str, child: &str) -> Result<i64> {
     let key: String = db
         .query_row(
@@ -255,6 +266,55 @@ pub fn stop(db: &Connection, parent: &str, child: &str) -> Result<i64> {
 pub fn cancel(db: &Connection, parent: &str, key: &str) -> Result<Value> {
     changed(db.execute("UPDATE tasks SET state='cancelled',finished=unixepoch() WHERE parent=? AND request=? AND state='ready' AND NOT EXISTS(SELECT 1 FROM deliveries WHERE deliveries.request=tasks.request)",params![parent,key]).map_err(error)?)
 }
+pub fn answer(db: &Connection, child: &str, outcome: &Value) -> Result<()> {
+    if outcome["status"] != "partial" || !crate::workspace::bridge::run_report::valid(outcome) {
+        return Ok(());
+    }
+    let task: Option<(String, String)> = db
+        .query_row(
+            "SELECT k.parent,t.title FROM tasks k JOIN threads t ON t.id=k.child WHERE k.child=? AND k.state='ready'",
+            [child],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(error)?;
+    let (Some((parent, title)), Some(line)) = (
+        task,
+        crate::workspace::bridge::run_report::evidence_line(outcome),
+    ) else {
+        return Ok(());
+    };
+    let body = format!(
+        "먼저 답 · {title}\n{}\n{line}",
+        outcome["answer"].as_str().unwrap_or_default()
+    );
+    db.execute(
+        "INSERT INTO messages(thread,role,body) SELECT ?1,'assistant',?2
+        WHERE NOT EXISTS(SELECT 1 FROM messages WHERE thread=?1 AND body=?2)",
+        params![parent, body],
+    )
+    .map_err(error)?;
+    Ok(())
+}
+fn with_evidence(db: &Connection, child: &str, body: &str) -> Result<String> {
+    let outcome: Option<String> = db
+        .query_row(
+            "SELECT body FROM run_outcomes WHERE thread=? ORDER BY rowid DESC LIMIT 1",
+            [child],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(error)?;
+    Ok(
+        match outcome
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .and_then(|o| crate::workspace::bridge::run_report::evidence_line(&o))
+        {
+            Some(line) => format!("{body}\n{line}"),
+            None => body.to_owned(),
+        },
+    )
+}
 pub fn report(db: &Connection, child: &str, key: &str, body: &str, status: &str) -> Result<()> {
     let target:Option<(String,String)>=db.query_row("UPDATE tasks SET state=?1,finished=unixepoch()
         WHERE child=?3 AND state='ready' AND NOT EXISTS(
@@ -263,8 +323,13 @@ pub fn report(db: &Connection, child: &str, key: &str, body: &str, status: &str)
         AND (request=?2 OR EXISTS(SELECT 1 FROM task_continuations WHERE child=?3 AND delivery=?2))
         RETURNING parent,coalesce((SELECT prompt FROM task_continuations WHERE child=?3 AND delivery=?2),prompt)",params![status,key,child],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(error)?;
     if let Some((parent, prompt)) = target {
+        let labelled = with_evidence(db, child, body)?;
+        let body = labelled.as_str();
         db.execute("UPDATE tasks SET state='ready',finished=NULL WHERE child=?1 AND EXISTS(
             SELECT 1 FROM task_continuations k JOIN followups f ON f.request=k.delivery WHERE k.child=?1 AND f.state IN ('ready','sending','held'))",[child]).map_err(error)?;
+        if super::super::tools::workflows::state::owns(db, &parent, child)? {
+            return Ok(());
+        }
         let managed: bool = db
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM bot_flow_jobs WHERE request=?)",

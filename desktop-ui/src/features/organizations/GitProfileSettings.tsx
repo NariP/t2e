@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { attempt } from "@/lib/attempt";
@@ -23,7 +24,7 @@ import { updateDirectory, useDirectory } from "./store";
 type Save = (change: (dir: Directory) => Directory) => Promise<void>;
 type Scope = { directory: Directory; org: string; busy: boolean; save: Save };
 
-function RepositoryBindings({ directory, org, busy, save }: Scope) {
+export function useRepositories(directory: Directory, org: string) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -49,8 +50,12 @@ function RepositoryBindings({ directory, org, busy, save }: Scope) {
   const bindings = directory.git?.bindings.filter((b) => b.org === org) ?? [];
   for (const b of bindings)
     if (b.repository && !paths.has(b.repository)) paths.set(b.repository, b.repository);
+  return { paths, error, bindings };
+}
+function RepositoryBindings({ directory, org, busy, save }: Scope) {
+  const { paths, error, bindings } = useRepositories(directory, org);
   const profiles = directory.git?.profiles.filter((p) => p.org === org) ?? [];
-  if (error) return <p role="alert">{error}</p>;
+  if (error) return <ErrorLine>{error}</ErrorLine>;
   if (!paths.size)
     return (
       <p className="text-muted-foreground">
@@ -98,7 +103,9 @@ function AuthorEditor({
 }: Scope & { editing: GitProfile | null; close: () => void; ko: boolean; quick: boolean }) {
   const [name, setName] = useState(editing?.name ?? "");
   const [email, setEmail] = useState(editing?.email ?? "");
-  const [account, setAccount] = useState(editing?.account ?? "");
+  const cli = editing?.cliLogin;
+  const cliValue = cli ? `cli:${cli}` : "";
+  const [account, setAccount] = useState(editing?.account ?? cliValue);
   const accounts = directory.accounts.filter(
     (a) => !a.archived && !a.needsReconnect && a.scope.includes(org) && isGitService(a.service),
   );
@@ -116,7 +123,8 @@ function AuthorEditor({
           name,
           email,
           id: editing?.id ?? crypto.randomUUID(),
-          account: account || undefined,
+          account: account === cliValue ? undefined : account || undefined,
+          cliLogin: account === cliValue ? cli : undefined,
         };
         void save((s) => (editing ? updateGitProfile(s, profile) : addAuthor(s, profile)));
       }}
@@ -139,6 +147,7 @@ function AuthorEditor({
           onValueChange={setAccount}
           options={[
             { value: "", label: "계정 연결 안 함" },
+            ...(cli ? [{ value: cliValue, label: `@${cli} (gh)` }] : []),
             ...accounts.map((a) => ({ value: a.id, label: `${a.label} · ${a.service}` })),
           ]}
         />
@@ -174,7 +183,7 @@ export function GitProfileSettings({ ko = true, initialOrg = "", onStatus }: Pro
   useEffect(() => {
     onStatus?.({ ready, busy });
   }, [ready, busy, onStatus]);
-  if (error) return <p role="alert">{error}</p>;
+  if (error) return <ErrorLine>{error}</ErrorLine>;
   if (!directory) return <output>{ko ? "조직 불러오는 중…" : "Loading organizations…"}</output>;
   const defaultId = routeGitProfile(directory, org, null)?.id;
   const close = () => {
@@ -245,7 +254,7 @@ export function GitProfileSettings({ ko = true, initialOrg = "", onStatus }: Pro
               quick={quick}
             />
           )}
-          {failure && <p role="alert">{failure}</p>}
+          <ErrorLine>{failure}</ErrorLine>
           {profiles.map((p) => (
             <div
               key={p.id}
@@ -261,6 +270,7 @@ export function GitProfileSettings({ ko = true, initialOrg = "", onStatus }: Pro
                   )}
                 </strong>
                 <span className="truncate text-muted-foreground">{p.email}</span>
+                {p.cliLogin && <span>@{p.cliLogin}</span>}
                 {p.account && (
                   <span className="truncate">
                     {directory.accounts.find((a) => a.id === p.account)?.label}

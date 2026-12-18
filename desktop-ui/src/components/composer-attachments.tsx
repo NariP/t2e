@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { call } from "@/lib/workspace";
@@ -176,11 +177,7 @@ export function useComposerAttachments(key: string) {
           </div>
         )}
         {loading && <output data-inline="small">첨부 파일 읽는 중…</output>}
-        {error && (
-          <span className="attachment-error" role="alert" data-inline="small">
-            {error}
-          </span>
-        )}
+        <ErrorLine>{error}</ErrorLine>
       </>
     ),
   };
@@ -202,14 +199,14 @@ export function AttachmentChip({
       <span>{name}</span>
       {remove && (
         <Button
-          variant="ghost"
+          variant="destructive"
           size="icon-xs"
           type="button"
           className="attachment-remove"
           aria-label={`${name} 첨부 제거`}
           onClick={remove}
         >
-          <X size={12} />
+          <X />
         </Button>
       )}
     </div>

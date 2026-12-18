@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { ChromeImport } from "@/features/browser/ChromeImport";
 import { publishBrowserTabs } from "@/features/browser/open-tabs";
 import { attempt, attemptSync } from "@/lib/attempt";
@@ -11,22 +12,12 @@ import { onKeptDrop, useKept } from "@/lib/kept-state";
 import { tagLabel } from "@/lib/orgs";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { listen } from "@tauri-apps/api/event";
-import {
-  ArrowLeft,
-  ArrowRight,
-  ArrowUpRight,
-  Download,
-  Globe,
-  KeyRound,
-  Plus,
-  RotateCw,
-  UserRoundPen,
-  X,
-} from "lucide-react";
+import { ArrowUpRight, Download, Globe, KeyRound, Plus, UserRoundPen, X } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import connectors from "../../connectors/registry.json";
 import { BrowserAutofill } from "./browser-autofill";
 import { BrowserExtensionPanel } from "./browser-extension-panel";
+import { BrowserPageButtons } from "./browser-page-buttons";
 import { BrowserSavedLogin } from "./browser-saved-login";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
@@ -35,7 +26,7 @@ import { Pressable } from "./ui/rows";
 import { Select } from "./ui/select";
 import "@/browser.css";
 
-type BrowserTab = { id: string; url: string; title: string };
+type BrowserTab = { id: string; url: string; title: string; sound?: boolean };
 export type BrowserSeed = {
   autofill?: boolean;
   id?: string;
@@ -43,7 +34,7 @@ export type BrowserSeed = {
   url: string;
   nonce: number;
 };
-type Update = { org: string; id: string; url?: string; title?: string };
+type Update = { org: string; id: string; url?: string; title?: string; sound?: boolean };
 type Popup = { org: string; url: string };
 const blank = (): BrowserTab => ({ id: crypto.randomUUID(), url: "", title: "새 탭" });
 let visibleOwner: symbol | null = null;
@@ -215,6 +206,7 @@ export function BrowserWorkspace({
               ...tab,
               ...(payload.url ? { url: payload.url } : {}),
               ...(payload.title ? { title: payload.title } : {}),
+              ...(payload.sound !== undefined ? { sound: payload.sound } : {}),
             }
           : tab,
       ),
@@ -229,6 +221,7 @@ export function BrowserWorkspace({
       listen<{ org: string; tab: string; url: string }>("t2e:browser-address", ({ payload }) =>
         onUpdate({ org: payload.org, id: payload.tab, url: payload.url }),
       ),
+      listen<Update>("t2e:browser-sound", ({ payload }) => onUpdate(payload)),
       listen<Update>("t2e:browser-title", ({ payload }) => onUpdate(payload)),
       listen<Popup>("t2e:browser-popup", ({ payload }) => onPopup(payload)),
     ];
@@ -310,12 +303,12 @@ export function BrowserWorkspace({
     changingLogin,
   ]);
 
-  async function act(action: string, url?: string) {
+  async function act(action: string, url?: string, more: { on?: boolean } = {}) {
     setError("");
     return await attempt(
       async () => {
         if (!selected) return;
-        await command({ action, org, tab: selected.id, url });
+        await command({ action, org, tab: selected.id, url, ...more });
       },
       (e) => {
         setError(errorMessage(e, "브라우저 동작을 마치지 못했어요."));
@@ -391,46 +384,24 @@ export function BrowserWorkspace({
             </Pressable>
             <Button
               variant="ghost"
-              size="icon-xs"
+              size="icon"
               aria-label={`${tab.title} 탭 닫기`}
               onClick={() => closeTab(tab.id)}
             >
-              <X size={14} />
+              <X />
             </Button>
           </div>
         ))}
         <Button variant="ghost" size="icon-sm" aria-label="새 탭" onClick={() => openTab(org)}>
-          <Plus size={18} />
+          <Plus />
         </Button>
       </div>
       <div className="browser-toolbar" ref={toolbar}>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="뒤로"
+        <BrowserPageButtons
           disabled={!nativeWorkspace || !hasUrl}
-          onClick={() => void act("back")}
-        >
-          <ArrowLeft size={17} />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="앞으로"
-          disabled={!nativeWorkspace || !hasUrl}
-          onClick={() => void act("forward")}
-        >
-          <ArrowRight size={17} />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="새로고침"
-          disabled={!nativeWorkspace || !hasUrl}
-          onClick={() => void act("reload")}
-        >
-          <RotateCw size={16} />
-        </Button>
+          sound={!!selected?.sound}
+          act={(action, more) => void act(action, undefined, more)}
+        />
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -483,7 +454,7 @@ export function BrowserWorkspace({
             disabled={!hasUrl}
             onClick={() => setSavedLoginOpen(true)}
           >
-            <KeyRound size={17} />
+            <KeyRound />
           </Button>
         )}
         {nativeWorkspace && (
@@ -495,7 +466,7 @@ export function BrowserWorkspace({
             disabled={!hasUrl}
             onClick={() => setFormOpen(true)}
           >
-            <UserRoundPen size={17} />
+            <UserRoundPen />
           </Button>
         )}
         {nativeWorkspace && (
@@ -506,7 +477,7 @@ export function BrowserWorkspace({
             title="Chrome 프로필 연결"
             onClick={() => setImportOpen(true)}
           >
-            <Download size={17} />
+            <Download />
           </Button>
         )}
         <Button
@@ -517,14 +488,10 @@ export function BrowserWorkspace({
           disabled={!nativeWorkspace || !hasUrl}
           onClick={() => void act("external", selectedUrl)}
         >
-          <ArrowUpRight size={17} />
+          <ArrowUpRight />
         </Button>
       </div>
-      {error && (
-        <p role="alert" className="browser-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       <div className="browser-host" ref={host}>
         {(!hasUrl || !nativeWorkspace) && (
           <div className="browser-start">

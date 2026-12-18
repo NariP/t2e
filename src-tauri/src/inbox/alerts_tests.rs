@@ -1,0 +1,114 @@
+use super::{alert_in_context, confirmation, requires_confirmation, HANDOFF};
+use crate::test_support::{bot, conversation, folders, profile_database, project};
+use rusqlite::{params, Connection};
+
+struct Fixture {
+    _profile: tempfile::TempDir,
+    _folders: Vec<tempfile::TempDir>,
+    db: Connection,
+    chat: String,
+    project: String,
+}
+
+fn fixture() -> Fixture {
+    let (profile, mut db) = profile_database();
+    crate::inbox::model::setup(&db).unwrap();
+    let folders = folders(1);
+    let space = bot(&mut db, "work", "Inbox");
+    let project = project(&mut db, folders[0].path(), "work");
+    let chat = conversation(&mut db, &space, "Inbox");
+    Fixture {
+        _profile: profile,
+        _folders: folders,
+        db,
+        chat,
+        project,
+    }
+}
+
+fn say(f: &Fixture, thread: &str, role: &str, body: &str, internal: bool) -> i64 {
+    f.db.execute(
+        "INSERT INTO messages(thread,role,body,internal) VALUES(?,?,?,?)",
+        params![thread, role, body, internal],
+    )
+    .unwrap();
+    f.db.last_insert_rowid()
+}
+
+fn alert(f: &Fixture, thread: &str) -> i64 {
+    let id = say(f, thread, "assistant", "알림 #1 · sender · request", false);
+    f.db.execute("INSERT INTO inbox_alert_messages VALUES(?)", [id])
+        .unwrap();
+    id
+}
+
+fn delegate(f: &mut Fixture, key: &str) -> String {
+    let child = conversation(&mut f.db, &f.project.clone(), "Task");
+    f.db.execute(
+        "INSERT INTO tasks(request,parent,child,prompt) VALUES(?,?,?,'brief')",
+        params![key, f.chat, child],
+    )
+    .unwrap();
+    child
+}
+
+#[test]
+fn a_bot_chat_asks_every_step_only_until_the_user_writes_after_the_alert() {
+    let f = fixture();
+    assert!(!requires_confirmation(&f.db, &f.chat).unwrap());
+    alert(&f, &f.chat);
+    assert!(requires_confirmation(&f.db, &f.chat).unwrap());
+    assert!(!confirmation(&f.db, &f.chat, true).unwrap());
+    say(&f, &f.chat, "user", "resume with this receipt", true);
+    say(
+        &f,
+        &f.chat,
+        "user",
+        &format!("{HANDOFF} #1 propose a reply"),
+        false,
+    );
+    assert!(requires_confirmation(&f.db, &f.chat).unwrap());
+    say(&f, &f.chat, "user", "who made the blog branch?", false);
+    assert!(!requires_confirmation(&f.db, &f.chat).unwrap());
+    assert!(alert_in_context(&f.db, &f.chat).unwrap());
+    say(&f, &f.chat, "user", "resume with this receipt", true);
+    assert!(!requires_confirmation(&f.db, &f.chat).unwrap());
+    alert(&f, &f.chat);
+    assert!(requires_confirmation(&f.db, &f.chat).unwrap());
+    let last: i64 =
+        f.db.query_row("SELECT max(id) FROM messages", [], |r| r.get(0))
+            .unwrap();
+    f.db.execute(
+        "INSERT INTO thread_checkpoints(thread,through,summary) VALUES(?,?,'')",
+        params![f.chat, last],
+    )
+    .unwrap();
+    assert!(!requires_confirmation(&f.db, &f.chat).unwrap());
+}
+
+#[test]
+fn a_task_follows_how_its_parent_stood_when_the_task_started() {
+    let mut f = fixture();
+    alert(&f, &f.chat);
+    say(&f, &f.chat, "user", "who made the blog branch?", false);
+    let asked = delegate(&mut f, "asked");
+    assert!(!requires_confirmation(&f.db, &asked).unwrap());
+    assert!(alert_in_context(&f.db, &asked).unwrap());
+    let child = asked.clone();
+    say(&f, &child, "user", "brief", false);
+    alert(&f, &f.chat);
+    assert!(!requires_confirmation(&f.db, &asked).unwrap());
+    assert!(!confirmation(&f.db, &asked, false).unwrap());
+    let own = delegate(&mut f, "own");
+    assert!(requires_confirmation(&f.db, &own).unwrap());
+    assert!(confirmation(&f.db, &own, true).unwrap());
+    say(
+        &f,
+        &f.chat,
+        "user",
+        &format!("{HANDOFF} #2 propose a reply"),
+        false,
+    );
+    let handed = delegate(&mut f, "handed");
+    assert!(requires_confirmation(&f.db, &handed).unwrap());
+}

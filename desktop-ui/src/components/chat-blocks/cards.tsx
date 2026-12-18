@@ -36,6 +36,7 @@ import { ChatReview, reviewSchema } from "./review";
 import { ChatRoutine } from "./routine";
 import { ChatStorage } from "./storage";
 import { ChatTelegram } from "./telegram";
+import { SavedWorkflow, WorkflowCard } from "./workflow";
 
 const ChatAgentUi = lazy(() => import("./agent-ui").then((m) => ({ default: m.ChatAgentUi })));
 const ChatDiagram = lazy(() => import("./diagram"));
@@ -71,6 +72,11 @@ function card<P>(
 
 const asText = (source: string) => source;
 const routineId = (source: string) => parseBlock(routineReferenceSchema, source).id;
+
+const workflowBlock = z.union([
+  z.object({ id: z.string().uuid() }).strict(),
+  z.object({ flow: z.string().uuid(), org: z.string().min(1).max(200) }).strict(),
+]);
 
 export const CHAT_CARDS: readonly ChatCard[] = [
   card("mermaid", asText, (source) => (
@@ -117,15 +123,18 @@ export const CHAT_CARDS: readonly ChatCard[] = [
       />
     </Suspense>
   )),
-  card("t2e-bot-tasks", routineId, (id) => <ChatBotTasks id={id} />),
+  card("t2e-bot-tasks", routineId, (id, { sessionId }) => (
+    <ChatBotTasks id={id} sessionId={sessionId} />
+  )),
   card("t2e-flow", cardReference, (id, { sessionId, canExecute }) => (
     <ChatFlow thread={sessionId} id={id} canExecute={canExecute} />
   )),
   card(
     "t2e-next",
-    (source) => parseBlock(nextSchema, source).options,
-    (options, { sessionId, messageId, canExecute }) => (
+    (source) => parseBlock(nextSchema, source),
+    ({ options, exclusive }, { sessionId, messageId, canExecute }) => (
       <ChatNext
+        exclusive={exclusive}
         options={options}
         sessionId={sessionId}
         messageId={messageId}
@@ -204,6 +213,21 @@ export const CHAT_CARDS: readonly ChatCard[] = [
   card("t2e-storage", storageTicket, (ticket, { sessionId, canExecute }) => (
     <ChatStorage ticket={ticket} sessionId={sessionId} canExecute={canExecute} />
   )),
+  card(
+    "t2e-workflow",
+    (source) => parseBlock(workflowBlock, source),
+    (block, { sessionId, projectId, canExecute }) =>
+      "id" in block ? (
+        <WorkflowCard
+          id={block.id}
+          thread={sessionId}
+          projectId={projectId}
+          canExecute={canExecute}
+        />
+      ) : (
+        <SavedWorkflow id={block.flow} org={block.org} thread={sessionId} projectId={projectId} />
+      ),
+  ),
   card("t2e-confirm", confirmTicketId, (ticket, { canExecute }) => (
     <ChatConfirm ticket={ticket} canExecute={canExecute} />
   )),

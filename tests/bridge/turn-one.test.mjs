@@ -26,6 +26,8 @@ import {
 } from "../../integrations/agent-bridge/app-tools.ts";
 import { contextPrompt } from "../../integrations/agent-bridge/context.ts";
 import { OutputGuard } from "../../integrations/agent-bridge/output-guard.ts";
+import { isolatedEnv } from "../support/isolated-env.mjs";
+import { killGroup } from "../support/processes.mjs";
 
 const bridge = fileURLToPath(new URL("../../integrations/agent-bridge/agent.ts", import.meta.url));
 const fake = fileURLToPath(new URL("./fixtures/fake-runner.mjs", import.meta.url));
@@ -48,19 +50,12 @@ async function run(t, config = {}, setup = () => {}, { kind = "claude", env = {}
     cwd: dirs.work,
     detached: true,
     stdio: ["pipe", "pipe", "inherit"],
-    env: {
-      PATH: process.env.PATH,
-      HOME: dirs.home,
-      FAKE_DIR: dirs.log,
-      FAKE_MODE: "complete",
-      ...env,
-    },
+    env: isolatedEnv({
+      home: dirs.home,
+      extra: { FAKE_DIR: dirs.log, FAKE_MODE: "complete", ...env },
+    }),
   });
-  t.after(() => {
-    try {
-      process.kill(-child.pid, "SIGKILL");
-    } catch {}
-  });
+  t.after(() => killGroup(child));
   const done = new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(Error("the bridge did not finish")), 20000);
     createInterface({ input: child.stdout }).on("line", (line) => {
@@ -80,7 +75,7 @@ async function run(t, config = {}, setup = () => {}, { kind = "claude", env = {}
       cwd: dirs.work,
       prompt: "hello",
       context: "",
-      actions: [...names, "help", "wait", "task_result", "ui_catalog"],
+      actions: [...names, "help", "wait", "task_result", "ui_catalog", "approval_plan"],
       tools: declared,
       appTools: true,
       permissionMode: "bypass",
@@ -225,6 +220,7 @@ test("a bot gets one managed project card and only approval forwards its token",
     details: "조직: work",
     operation: "create",
     token: "one-time",
+    projectDecision: "project-approval-1",
   };
   for (const allow of [true, false]) {
     const calls = [];
@@ -236,7 +232,7 @@ test("a bot gets one managed project card and only approval forwards its token",
       },
       respond(event) {
         if (event.type === "approval") {
-          approvals.push([event.title, event.details, event.operation]);
+          approvals.push([event.id, event.title, event.details, event.operation]);
           return { type: "answer", id: event.id, allow };
         }
         if (event.type === "app_tool") {
@@ -248,7 +244,7 @@ test("a bot gets one managed project card and only approval forwards its token",
         }
       },
     });
-    assert.deepEqual(approvals, [[card.title, card.details, card.operation]]);
+    assert.deepEqual(approvals, [[card.projectDecision, card.title, card.details, card.operation]]);
     const expected = [["start_project", args]];
     if (allow) expected.push(["start_project", { ...args, confirmToken: card.token }]);
     assert.deepEqual(calls, expected);
@@ -337,4 +333,18 @@ test("the first in-app browser result gives bots the same web guidance as help",
   assert.match(text, /browserRules/u);
   assert.doesNotMatch(text, /playwright_browser|agent_browser/u);
   assert.match(text, /chrome_profile/u);
+});
+
+test("a bot editing its own memory is never asked and leaves a visible activity line", async () => {
+  assert.equal(needsAppToolApproval("bot_remember", { id: "bot", add: ["note"] }), false);
+  const { memoryActivity } = await import("../../integrations/agent-bridge/app-tools.ts");
+  const line = memoryActivity({
+    id: "bot",
+    add: ["new note"],
+    replace: [{ from: "old", to: "newer" }],
+  });
+  assert.equal(line.text, "기억 고침");
+  assert.match(line.detail, /\+ new note/);
+  assert.match(line.detail, /old → newer/);
+  assert.ok(line.detail.length <= 600);
 });

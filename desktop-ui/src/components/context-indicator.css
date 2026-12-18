@@ -1,26 +1,8 @@
-.composer-model-group > .context-indicator {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 28px;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  margin: 0;
-  border: 0;
-  border-radius: 7px;
-  background: none;
-  color: var(--muted-foreground);
-  cursor: pointer;
-}
-.composer-model-group > .context-indicator + .composer-model-trigger {
-  margin-left: 0;
-}
 .context-ring-track,
 .context-ring-value {
   fill: none;
   stroke: currentColor;
-  stroke-width: 2;
+  stroke-width: var(--icon-stroke);
 }
 .context-ring-track {
   opacity: 0.25;
@@ -170,7 +152,7 @@
   font-size: 12px;
   line-height: 1.5;
 }
-.compaction-notice svg {
+.compaction-notice .lucide {
   flex-shrink: 0;
   animation: context-breathe 1.6s ease-in-out infinite;
 }
@@ -180,7 +162,7 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .compaction-notice svg {
+  .compaction-notice .lucide {
     animation: none;
   }
   .context-ring-value {

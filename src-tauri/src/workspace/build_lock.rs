@@ -185,6 +185,13 @@ fn monitor(terminals: &Terminals, id: &str, marker: &[u8]) {
     }
 }
 
+pub(super) fn marked(input: &str, token: Uuid) -> String {
+    format!(
+        "{{ {}\n}}; (rc=$?; printf '\\036%s %s\\037' '{token}' \"$rc\"; exit $rc)\n",
+        input.trim_end()
+    )
+}
+
 pub(super) fn write(
     db: &Connection,
     root: &Path,
@@ -192,6 +199,18 @@ pub(super) fn write(
     id: &str,
     input: &str,
     command: &str,
+) -> Result<Value> {
+    write_marked(db, root, owner, id, input, command, Uuid::new_v4())
+}
+
+pub(super) fn write_marked(
+    db: &Connection,
+    root: &Path,
+    owner: &str,
+    id: &str,
+    input: &str,
+    command: &str,
+    token: Uuid,
 ) -> Result<Value> {
     if !input.ends_with(['\n', '\r']) || input.trim_end().ends_with('&') {
         return Err(
@@ -206,11 +225,7 @@ pub(super) fn write(
     } else {
         Value::Null
     };
-    let token = Uuid::new_v4();
-    let marked = format!(
-        "{{ {}\n}}; (rc=$?; printf '\\036%s\\037' '{token}'; exit $rc)\n",
-        input.trim_end()
-    );
+    let marked = marked(input, token);
     if marked.len() > 65536 {
         return Err("The build command exceeds the terminal input limit.".into());
     }
@@ -228,7 +243,7 @@ pub(super) fn write(
             let sent = result.is_ok();
             let _ = send.send(result);
             if sent {
-                monitor(terminals, &id, format!("\x1e{token}\x1f").as_bytes())
+                monitor(terminals, &id, format!("\x1e{token} ").as_bytes())
             }
             drop(lock);
         })

@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import {
@@ -175,7 +176,7 @@ export function VoiceInput({
             title="취소"
             onClick={dismiss}
           >
-            <X size={20} />
+            <X />
           </Button>
           <span className="voice-input-wave-area">
             <span
@@ -208,7 +209,7 @@ export function VoiceInput({
             disabled={state === "starting" || state === "stopping"}
             onClick={() => run.current?.session?.stop()}
           >
-            <Square size={17} fill="currentColor" />
+            <Square fill="currentColor" />
           </Button>
         </fieldset>
       ) : (
@@ -222,14 +223,12 @@ export function VoiceInput({
           title={microphoneHint(available)}
           onClick={() => void start()}
         >
-          <Mic size={18} />
+          <Mic />
         </Button>
       )}
       {error && (
         <fieldset data-inline="span" className="voice-input-feedback" aria-label="음성 입력 안내">
-          <span className="voice-input-preview" role="alert">
-            {error}
-          </span>
+          <ErrorLine>{error}</ErrorLine>
           {preview && (
             <>
               <span className="voice-input-preview">{preview}</span>
@@ -266,7 +265,7 @@ export function VoiceInput({
               aria-label="음성 입력 안내 닫기"
               onClick={dismiss}
             >
-              <X size={16} />
+              <X />
             </Button>
           </span>
         </fieldset>

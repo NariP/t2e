@@ -167,7 +167,7 @@ test("a message sent first that the runner never confirms is kept as failed with
     "Stop after the build",
   ]);
   const reason = (text) =>
-    [...(item(text)?.querySelectorAll(".followup-error") ?? [])].map((el) => el.textContent);
+    [...(item(text)?.querySelectorAll(".error-line") ?? [])].map((el) => el.textContent);
   await press("Stop after the build", "지금 반영");
   await until(() => heading("Stop after the build")?.startsWith("전달 중"), "passing on");
 
@@ -213,23 +213,21 @@ test("a message sent first that the runner never confirms is kept as failed with
   assert.deepEqual(problems(app), []);
 });
 
-test("a waiting message that is being sent after the run reads as being sent, not as being passed to the running agent", async (t) => {
-  const { app, queue, heading, usable, sent } = await running(t, [
+test("a waiting message leaves the waiting list as soon as it enters the conversation", async (t) => {
+  const { app, item, queue, heading, usable, sent, said } = await running(t, [
     "Fixture slow follow-up: tests",
     "Wait in line",
   ]);
   await release(app);
-  await until(
-    async () => (await queue())[0]?.[1] === "running",
-    "the first waiting message taken after the run",
-  );
-  await until(() => heading("Fixture slow follow-up: tests") === "보내는 중…", "being sent");
-  assert.deepEqual(usable("Fixture slow follow-up: tests"), []);
+  await until(async () => (await sent()).length === 2, "the first waiting message taken");
+  await until(() => !item("Fixture slow follow-up: tests"), "gone from the waiting list");
+  assert.deepEqual(await queue(), [["Wait in line", "ready"]]);
+  assert.equal(said().filter(([, text]) => text === "Fixture slow follow-up: tests").length, 1);
   assert.equal(heading("Wait in line"), "대기 중");
   assert.ok(usable("Wait in line").includes("지금 반영"));
-  assert.deepEqual(await sent(), ["Fixture long run: build", "Fixture slow follow-up: tests"]);
 
   await releaseFollowup(app);
+  await until(async () => (await sent()).length === 3, "the last waiting message sent");
   await until(async () => (await queue()).length === 0, "queue empty");
   assert.deepEqual(await sent(), [
     "Fixture long run: build",

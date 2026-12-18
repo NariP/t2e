@@ -5,8 +5,9 @@ fn text(value: &Value) -> bool {
         .as_str()
         .is_some_and(|s| !s.trim().is_empty() && s.chars().count() <= 1000)
 }
-fn valid(outcome: &Value) -> bool {
-    if outcome["source"] != "agent_report" || !text(&outcome["summary"]) {
+pub(in crate::workspace) fn valid(outcome: &Value) -> bool {
+    let summarized = text(&outcome["summary"]) || outcome["status"] == "partial";
+    if outcome["source"] != "agent_report" || !summarized {
         return false;
     }
     let (Some(evidence), Some(remaining)) = (
@@ -21,7 +22,12 @@ fn valid(outcome: &Value) -> bool {
     {
         return false;
     }
+    let labelled = matches!(
+        outcome["evidenceKind"].as_str(),
+        Some("direct" | "inferred")
+    ) && text(&outcome["basis"]);
     match outcome["status"].as_str() {
+        Some("partial") => text(&outcome["answer"]) && !evidence.is_empty() && labelled,
         Some("completed") => !evidence.is_empty() && remaining.is_empty(),
         Some("incomplete" | "needs_input") => !remaining.is_empty(),
         _ => false,
@@ -29,7 +35,7 @@ fn valid(outcome: &Value) -> bool {
 }
 pub fn save(db: &Connection, request: &Request, outcome: &Value) -> Result<(), String> {
     let report = if valid(outcome) {
-        serde_json::json!({"source":"agent_report","status":outcome["status"],"summary":outcome["summary"],"remaining":outcome["remaining"],"evidence":outcome["evidence"]})
+        serde_json::json!({"source":"agent_report","status":outcome["status"],"summary":outcome["summary"],"answer":outcome["answer"],"remaining":outcome["remaining"],"evidence":outcome["evidence"],"evidenceKind":outcome["evidenceKind"],"basis":outcome["basis"]})
     } else {
         serde_json::json!({"status":"unverified"})
     };
@@ -39,6 +45,14 @@ pub fn save(db: &Connection, request: &Request, outcome: &Value) -> Result<(), S
     )
     .map_err(|e| e.to_string())?;
     Ok(())
+}
+pub(in crate::workspace) fn evidence_line(outcome: &Value) -> Option<String> {
+    let label = match outcome["evidenceKind"].as_str()? {
+        "direct" => "직접 확인",
+        "inferred" => "추정",
+        _ => return None,
+    };
+    Some(format!("근거: {label} · {}", outcome["basis"].as_str()?))
 }
 pub fn diagnostic(raw: &str) -> String {
     let lower = raw.to_ascii_lowercase();

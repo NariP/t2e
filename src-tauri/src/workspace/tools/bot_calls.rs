@@ -140,7 +140,7 @@ fn propose(ctx: &Context, args: &Value) -> Result<Value> {
             .ok_or("messageIds must be message IDs from conversation_history.")?;
         let user: bool = db
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM messages WHERE id=? AND thread=? AND role='user')",
+                "SELECT EXISTS(SELECT 1 FROM messages WHERE id=? AND thread=? AND internal=0 AND role='user')",
                 params![id, thread],
                 |r| r.get(0),
             )
@@ -197,7 +197,7 @@ fn soul_diff(before: &str, after: &str) -> String {
 }
 
 fn remember(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
-    use super::bots::{install_profiles, notices, revision, Profile};
+    use super::bots::{notices, revision, Profile};
     let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
         .map_err(error)?;
     let (bot, org) = calls::remembering_bot(&tx, thread)?
@@ -205,13 +205,12 @@ fn remember(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
     if args["id"].as_str() != Some(bot.as_str()) {
         return Err(format!("id must be this conversation's bot ({bot})."));
     }
-    install_profiles(&tx)?;
     if let Some(id) = args.get("acknowledge") {
         own_bot(&tx, thread, args)?;
         user_turn(&tx, thread)?;
         let n=tx.execute("UPDATE soul_change_notice SET acknowledged=1
             WHERE id=? AND bot=? AND org=? AND acknowledged=0 AND EXISTS(
-                SELECT 1 FROM messages m WHERE m.thread=? AND m.request=? AND m.role='user' AND m.id>soul_change_notice.message)",
+                SELECT 1 FROM messages m WHERE m.thread=? AND m.request=? AND m.internal=0 AND m.role='user' AND m.id>soul_change_notice.message)",
             params![id.as_i64().ok_or("Choose a notice id.")?,bot,org,thread,current_request(&tx,thread)?]).map_err(error)?;
         if n != 1 {
             return Err("Choose a pending notice from a later user turn.".into());
@@ -236,12 +235,8 @@ fn remember(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
             return Err("Bot memory changed. Read the current revision before editing.".into());
         }
         let updated = profile.edit(&edit.layer, &edit.value)?;
-        tx.execute(
-            "UPDATE spaces SET memory=? WHERE id=? AND org=?",
-            params![updated, bot, org],
-        )
-        .map_err(error)?;
-        json!({"memory":updated})
+        let stored = crate::today::bots::memory::save_text(&tx, &org, &bot, &updated)?;
+        json!({"memory":stored})
     } else {
         let mut patch = args.clone();
         patch
@@ -250,6 +245,9 @@ fn remember(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
             .remove("id");
         let result = calls::remember(&tx, &org, &bot, patch)
             .map_err(|e| format!("{e} Use add, remove or replace:[{{from,to}}]."))?;
+        if result.get("error").is_some() {
+            return Ok(result);
+        }
         profile = Profile::parse(result["memory"].as_str().unwrap_or_default());
         result
     };
@@ -434,4 +432,24 @@ pub(super) fn call(ctx: &Context, action: &str, args: &Value) -> Result<Value> {
         _ => Err("this tool is not available.".into()),
     });
     outcome.map_err(|e| format!("{action}: {e}"))
+}
+
+pub(super) fn log(ctx: &Context, args: &Value) -> Result<Value> {
+    use crate::today::bots::log as work_log;
+    let outcome = (|| {
+        let (bot, org) = calls::remembering_bot(ctx.db, ctx.thread)?
+            .ok_or("only a bot conversation or a task it handed off can use this tool.")?;
+        let input: work_log::Call = parse(args)?;
+        if matches!(input, work_log::Call::Add { .. }) {
+            if ctx.read_only {
+                return Err(
+                    "this is a read-only conversation, so it cannot add to the work log.".into(),
+                );
+            }
+            writable(ctx.db, ctx.thread)?;
+        }
+        let now = chrono::Local::now();
+        work_log::call(ctx.db, &org, &bot, input, now.timestamp(), now.date_naive())
+    })();
+    outcome.map_err(|e: String| format!("bot_log: {e}"))
 }

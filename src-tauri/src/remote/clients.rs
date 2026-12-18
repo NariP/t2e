@@ -4,9 +4,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, String>;
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err;
 pub(super) fn setup(db: &Connection) -> Result<()> {
     super::store::schema(db)?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS client_requests(id TEXT PRIMARY KEY, org TEXT NOT NULL, device TEXT NOT NULL, thread TEXT, prompt TEXT NOT NULL, state TEXT NOT NULL, response TEXT, expires INTEGER NOT NULL);

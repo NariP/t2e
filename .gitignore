@@ -12,6 +12,7 @@ src-tauri/gen/
 !.env.example
 *.local
 .npmrc
+/.cargo/
 .out/
 
 # Credentials and signing material

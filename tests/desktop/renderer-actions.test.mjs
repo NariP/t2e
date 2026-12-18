@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
-import { build } from "esbuild";
 import { registeredCommands } from "../../scripts/desktop-commands.mjs";
+import { buildUi as build } from "../support/ui.mjs";
 import { mountDesktop as mountWithProfile } from "./dom-fixture.mjs";
 
 import { argumentContracts } from "../../scripts/tauri-arguments.mjs";

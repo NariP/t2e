@@ -452,3 +452,143 @@ test("Today queues Enter and followup controls while the current run's model set
     route.resolve({ lastRun: null });
   }
 });
+
+test("Today completes a single merged task in the journal and open threads without closing the drawer", async (t) => {
+  const app = await openApp(t, { language: "ko", visible: true });
+  await app.view.button("오늘");
+  const id = randomUUID();
+  const title = "Check draft";
+  const date = new Intl.DateTimeFormat("en-CA").format(new Date());
+  await app.backend.invoke("mutate_app_record", {
+    key: "journal",
+    id,
+    value: {
+      id,
+      title,
+      date,
+      kind: "todo",
+      org: "personal",
+      projectId: "",
+      content: "",
+      done: false,
+    },
+    expected: null,
+  });
+  const overview = () => app.backend.invoke("today_overview", { organization: null });
+  assert.ok((await overview()).openThreads.some((item) => item.sourceId === id));
+  const view = await app.restart();
+  await view.click("오늘");
+  const count = () =>
+    view.doc.querySelector('.today-briefing-bar [aria-label="할 일 열기"] .count-badge');
+  await view.find(() => count()?.textContent === "1", "one merged task");
+  assert.ok(!view.doc.querySelector(".composer-drawer"));
+  await view.click("할 일 열기");
+  const panel = await view.find(
+    () => view.doc.querySelector('.composer-drawer[aria-label="할 일"]'),
+    "task drawer",
+  );
+  assert.equal(panel.querySelectorAll(".brief-row").length, 1);
+  await view.click(`${title} 완료`);
+  await view.find(() => !count() && !panel.querySelector(".brief-row"), "empty drawer");
+  assert.ok(panel.isConnected);
+  const records = await app.backend.invoke("read_app_data", { key: "journal" });
+  assert.equal(records.find((entry) => entry.id === id)?.done, true);
+  assert.ok(!(await overview()).openThreads.some((item) => item.sourceId === id));
+});
+
+test("Today opens with a closed drawer, shows the original and reads only the listed notices", async (t) => {
+  const opened = [];
+  const app = await openApp(t, {
+    language: "ko",
+    visible: true,
+    commands: { chrome_open_url: (args) => opened.push(args.url) },
+  });
+  await app.view.button("오늘");
+  await app.backend.invoke("inbox_action", {
+    request: { kind: "sources", organization: "personal" },
+  });
+  const db = new DatabaseSync(join(app.root, "workspace.sqlite3"), { timeout: 5000 });
+  try {
+    const config = {
+      name: "Fixture",
+      service: "slack",
+      connector: randomUUID(),
+      revision: 1,
+      readAction: "read",
+      replyAction: "reply",
+      target: "room",
+      place: "room",
+    };
+    db.prepare(
+      "INSERT INTO inbox_sources(id,org,name,config) VALUES('fixture','personal','Fixture',?)",
+    ).run(JSON.stringify(config));
+    db.exec(`INSERT INTO notices(source,external,sender,title,body,place,reply_target,attention,important,unread,at,url) VALUES
+      ('fixture','n1','Sender','Action needed','Question','room','t1',1,1,1,unixepoch(),'https://fixture.invalid/1'),
+      ('fixture','n3','Sender','More work','Reminder','room','t3',1,1,1,unixepoch(),'https://fixture.invalid/3'),
+      ('fixture','n2','Sender','Other item','Update','room','',0,0,1,unixepoch(),'')`);
+  } finally {
+    db.close();
+  }
+  const view = await app.restart();
+  const { doc } = view;
+  const side = () => doc.querySelector(".important-notice-badge");
+  await view.find(() => side()?.textContent === "2", "two unread");
+  await view.click("오늘");
+  const trigger = await view.button("알림 열기");
+  assert.equal(trigger.textContent, "알림2");
+  assert.ok(!doc.querySelector(".composer-drawer"));
+  trigger.click();
+  const panel = await view.find(
+    () => doc.querySelector('.composer-drawer[aria-label="알림"]'),
+    "drawer",
+  );
+  assert.match(panel.textContent, /Action needed/);
+  assert.doesNotMatch(panel.textContent, /Other item/);
+  const target = [...panel.querySelectorAll(".notice-chat-card")].find((card) =>
+    card.textContent.includes("Action needed"),
+  );
+  target.querySelector('a[aria-label="원문 보기"]').click();
+  await view.find(() => opened[0] === "https://fixture.invalid/1", "mock original");
+  const action = (name) => target.querySelector(`button[aria-label="${name}"]`).click();
+  action("답장하기");
+  await view.find(() => doc.querySelector(".notice-reply-dialog textarea"), "reply editor");
+  doc.dispatchEvent(new doc.defaultView.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await view.find(() => !doc.querySelector(".notice-reply-dialog"), "reply cancelled");
+  action("할 일 추가");
+  await view.find(
+    () => doc.querySelector(".notice-todo-dialog form input:not(:disabled)"),
+    "task form",
+  );
+  await view.click("추가");
+  await view.find(
+    () => doc.querySelector(".notice-todo-saved") || !target.isConnected,
+    "task saved",
+  );
+  if (doc.querySelector(".notice-todo-saved")) await view.click("닫기");
+  await view.find(() => !doc.querySelector(".notice-todo-dialog"), "task saved and closed");
+  const entries = await app.backend.invoke("read_app_data", { key: "journal" });
+  assert.ok(entries.some((entry) => entry.title === "Action needed" && !entry.done));
+  assert.equal(trigger.textContent, "알림1", "conversion updates unread counts before polling");
+  assert.ok(!target.isConnected);
+  assert.equal(side()?.textContent, "1");
+  assert.ok(panel.isConnected);
+  await view.click("모두 읽음");
+  await view.find(
+    () => !side() && !doc.querySelector(".notice-chat-card") && trigger.textContent === "알림",
+    "read in both",
+  );
+  const unread = await app.backend.invoke("inbox_action", {
+    request: {
+      kind: "list",
+      organization: "personal",
+      search: "",
+      unread: true,
+      includeHidden: false,
+      offset: 0,
+    },
+  });
+  assert.deepEqual(
+    unread.map((row) => row.title),
+    ["Other item"],
+  );
+});

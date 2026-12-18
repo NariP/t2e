@@ -70,7 +70,7 @@
   flex-direction: column;
   gap: 1px;
 }
-.code-view-list button {
+.code-view-list [data-slot="menu-button"] {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -81,10 +81,10 @@
   text-align: left;
   min-width: 0;
 }
-.code-view-list button:hover {
+.code-view-list [data-slot="menu-button"]:hover {
   background: var(--secondary);
 }
-.code-view-list button[aria-current] {
+.code-view-list [data-slot="menu-button"][aria-current] {
   background: var(--status-info-surface);
   color: var(--status-info);
 }

@@ -135,7 +135,7 @@ pub(crate) struct TestDefaultReadiness;
 thread_local! {pub(super) static CHECK_WRITE:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
 #[cfg(test)]
 impl RunnerReadiness for TestDefaultReadiness {
-    fn is_ready(&self, profile: Option<&Path>, _: RunnerId) -> bool {
+    fn is_ready(&self, profile: Option<&Path>, runner: RunnerId) -> bool {
         if CHECK_WRITE.get() {
             let db = super::database(profile.unwrap()).unwrap();
             db.busy_timeout(std::time::Duration::ZERO).unwrap();
@@ -143,7 +143,7 @@ impl RunnerReadiness for TestDefaultReadiness {
                 .expect("readiness must not hold the profile writer");
             CHECK_WRITE.set(false);
         }
-        true
+        LocalRunnerReadiness::ready_with_probe(profile, runner, true, || true)
     }
 }
 

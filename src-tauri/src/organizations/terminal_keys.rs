@@ -108,6 +108,17 @@ pub struct Mask {
     pending: Zeroizing<Vec<u8>>,
 }
 impl Mask {
+    pub(crate) fn protect(&mut self, value: &str) {
+        if !value.is_empty()
+            && !self
+                .patterns
+                .iter()
+                .any(|v| v.as_slice() == value.as_bytes())
+        {
+            self.patterns
+                .push(Zeroizing::new(value.as_bytes().to_vec()));
+        }
+    }
     pub fn new(patterns: Vec<Zeroizing<Vec<u8>>>) -> Self {
         Self {
             patterns,

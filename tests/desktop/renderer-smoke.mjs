@@ -94,8 +94,9 @@ try {
           .querySelector(`main.page-${expected === "today" ? "home" : expected}`)
           ?.innerText.trim().length > 0 &&
         !document.querySelector("main")?.innerText.includes("불러오는 중…"),
-      route,
+      route === "studio" ? "today" : route,
     );
+    if (route === "studio") await workbench.getByRole("tab", { name: "생성 현황" }).waitFor();
     if (route === "projects")
       await page.getByRole("textbox", { name: "프로젝트·대화 검색" }).waitFor();
     if (route === "bots") {
@@ -139,16 +140,13 @@ try {
   await page.goto(`${origin}/#today`);
   const input = page.getByRole("textbox", { name: "T2E에게 요청" });
   const menu = page.getByRole("listbox", { name: "명령어 선택" });
-  for (const [panel, name] of [
-    ["swarm", "협업 보드"],
-    ["insights", "로컬 인사이트"],
+  for (const [panel, name, view] of [
+    ["board", "협업 보드", "swarm"],
+    ["insights", "로컬 인사이트", "insights"],
   ]) {
     await input.fill(`/${panel}`);
     await menu.getByText(`/${panel}`, { exact: true }).click();
-    await workbench
-      .locator(`.${panel}-panel`)
-      .getByRole("heading", { name, exact: true })
-      .waitFor();
+    await workbench.locator(`.${view}-panel`).getByRole("heading", { name, exact: true }).waitFor();
     assert.deepEqual(errors, [], panel);
     console.log(`/${panel} OK`);
   }

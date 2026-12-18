@@ -21,8 +21,20 @@ pub fn add(db: &Connection, thread: &str, text: &str, options: Options) -> Resul
     let id:i64=db.query_row("INSERT INTO followups(thread,text,options,rank) SELECT id,?2,?3,coalesce((SELECT max(rank)+1 FROM followups WHERE thread=?1),0) FROM threads WHERE id=?1 AND archived=0 RETURNING id",params![thread,text,serde_json::to_string(&options).map_err(error)?],|r|r.get(0)).map_err(error)?;
     Ok(json!({"id":id}))
 }
+pub(super) fn is_internal(db: &Connection, thread: &str, request: &str) -> Result<bool> {
+    db.query_row("SELECT EXISTS(SELECT 1 FROM bot_auto WHERE id=?2 AND parent=?1 AND kind IN ('report','review'))
+        OR EXISTS(SELECT 1 FROM followups f WHERE thread=?1 AND request=?2 AND
+        (EXISTS(SELECT 1 FROM wait_resumes w WHERE w.followup=f.id) OR EXISTS(SELECT 1 FROM async_results a WHERE a.followup=f.id)))",params![thread,request],|r|r.get(0)).map_err(error)
+}
+pub fn visible(db: &Connection, thread: &str) -> Result<Value> {
+    let mut queue = list(db, thread)?;
+    if let Some(items) = queue.as_array_mut() {
+        items.retain(|item| item["internal"] != 1);
+    }
+    Ok(queue)
+}
 pub fn list(db: &Connection, thread: &str) -> Result<Value> {
-    rows(db,&format!("SELECT json_object('id',f.id,'text',f.text,'state',f.state,'error',f.error,'request',{CLIENT_REQUEST}) FROM followups f WHERE f.thread=? ORDER BY f.rank,f.id"),[thread])
+    rows(db,&format!("SELECT json_object('id',f.id,'text',f.text,'state',f.state,'error',f.error,'request',{CLIENT_REQUEST},'internal',EXISTS(SELECT 1 FROM wait_resumes WHERE followup=f.id) OR EXISTS(SELECT 1 FROM async_results WHERE followup=f.id)) FROM followups f WHERE f.thread=? AND NOT(f.state='running' AND EXISTS(SELECT 1 FROM messages m WHERE m.thread=f.thread AND m.role='user' AND m.request={CLIENT_REQUEST})) ORDER BY f.rank,f.id"),[thread])
 }
 pub fn client_request(db: &Connection, thread: &str, request: &str) -> Result<String> {
     let found: Option<String> = db
@@ -108,7 +120,7 @@ pub fn control(
         Control::Delete => {
             super::delegation::close_revision(db, &original, "cancelled")?;
             db.execute(
-                "UPDATE conversation_mail SET state='cancelled' WHERE queue_request=?",
+                "UPDATE conversation_mail SET state='cancelled',closed=unixepoch() WHERE queue_request=?",
                 [original],
             )
             .map_err(error)?;
@@ -147,14 +159,15 @@ fn claim_next(db: &mut Connection, thread: &str, wanted: Option<&str>) -> Result
     Ok(value)
 }
 pub fn finish(db: &Connection, item: &Claim, result: std::result::Result<(), &str>) -> Result<()> {
+    let tx = super::completion_transaction(db, "대기 메시지의 처리 상태를")?;
     match result{
-        Ok(())=>db.execute("DELETE FROM followups WHERE id=? AND request=? AND state='running'",params![item.id,item.request]),
-        Err(reason)=>db.execute("UPDATE followups SET state='failed',error=? WHERE id=? AND request=? AND state='running'",params![reason,item.id,item.request])
+        Ok(())=>tx.execute("DELETE FROM followups WHERE id=? AND request=? AND state='running'",params![item.id,item.request]),
+        Err(reason)=>tx.execute("UPDATE followups SET state='failed',error=? WHERE id=? AND request=? AND state='running'",params![reason,item.id,item.request])
     }.map_err(error)?;
     if result.is_err() {
-        super::delegation::close_revision(db, &item.request, "failed")?;
+        super::delegation::close_revision(&tx, &item.request, "failed")?;
     }
-    Ok(())
+    tx.commit().map_err(error)
 }
 pub fn recover(db: &Connection, thread: &str) -> Result<()> {
     db.execute("DELETE FROM followups WHERE thread=? AND state='running' AND EXISTS(SELECT 1 FROM deliveries d WHERE d.request=followups.request AND d.state='done')",[thread]).map_err(error)?;

@@ -35,8 +35,10 @@ try {
     child.once("error", fail);
     child.once("close", (code) => ok(code ?? 1));
   });
+  if (site.unmocked.length)
+    console.log(`Host commands answered with an error: ${site.unmocked.join(", ")}`);
   if (site.violations.length)
-    throw Error(`Unexpected browser fixture operations: ${site.violations.join(", ")}`);
+    throw Error(`Blocked by the security policy: ${site.violations.join(", ")}`);
 } finally {
   if (server) await new Promise((done) => server.close(done));
   await rm(root, { recursive: true, force: true });

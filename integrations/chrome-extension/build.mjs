@@ -33,6 +33,9 @@ export async function buildExtension(output = join(root, ".out")) {
     for (const file of [
       "client.mjs",
       "open-tab.mjs",
+      "wake-tabs.mjs",
+      "control.mjs",
+      "control-tabs.mjs",
       "background.mjs",
       "page-actions.mjs",
       "selected-tab.mjs",
@@ -63,14 +66,28 @@ export async function buildExtension(output = join(root, ".out")) {
       join(folder, "protocol.mjs"),
       "export { PROTOCOL, httpUrl } from './agent-kit/packages/browser-core/src/protocol.mjs';\n",
     );
+    const kitSource = await readFile(join(source, "kit.mjs"), "utf8");
+    await writeFile(
+      join(folder, "kit.mjs"),
+      kitSource.replaceAll("../../vendor/agent-kit/", "./agent-kit/"),
+    );
     const manifest = {
       manifest_version: 3,
       minimum_chrome_version: "125",
       name: "T2E Browser",
-      version: "0.1.0",
+      version: "0.2.0",
       description: "Pair this Chrome profile with your local T2E desktop app.",
-      optional_permissions: ["scripting", "tabGroups"],
-      permissions: ["nativeMessaging", "storage", "activeTab", "alarms", "contextMenus"],
+      optional_permissions: ["scripting"],
+      permissions: [
+        "nativeMessaging",
+        "storage",
+        "activeTab",
+        "alarms",
+        "contextMenus",
+        "debugger",
+        "tabs",
+        "tabGroups",
+      ],
       background: { service_worker: "background.mjs", type: "module" },
       action: {
         default_popup: "popup.html",

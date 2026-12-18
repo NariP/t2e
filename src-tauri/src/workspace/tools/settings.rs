@@ -1,11 +1,8 @@
-use super::{error, Context, Result};
+use super::{approval, error, Context, Result};
 use crate::artifacts::manifest::{Content, SettingKind};
 use crate::profile::ProfileRoot;
-use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
-
-const APPROVAL_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS settings_approvals(token TEXT PRIMARY KEY,thread TEXT NOT NULL,call TEXT NOT NULL,expires INTEGER NOT NULL);DELETE FROM settings_approvals WHERE expires<unixepoch()";
 
 const TIERS: [&str; 5] = ["lead", "design", "review", "build", "light"];
 const EFFORTS: [&str; 9] = [
@@ -165,6 +162,27 @@ fn catalog(
         item("sleep.during-work", "작업 중 잠자기 방지", "on | off"),
         item("sleep.window", "잠자기 방지 시간", "HH:MM-HH:MM | off"),
         item("jobs.stall-minutes", "멈춤 경고 (분)", "1-1440"),
+        item("tasks.stale-hours", "멈춘 맡긴 일 정리 (시간)", "1-168"),
+        item(
+            "learning.low-score",
+            "대화 반응 낮음 기준 (고침으로 봄)",
+            "0-99",
+        ),
+        item(
+            "learning.high-score",
+            "대화 반응 높음 기준 (통한 방법으로 봄)",
+            "1-100",
+        ),
+        item(
+            "runs.heavy-slots",
+            "무거운 명령 동시 실행 수",
+            "0-8 (0 = 끄기)",
+        ),
+        item(
+            "runs.heavy-commands",
+            "무거운 명령 규칙",
+            "default | 프로그램 하위명령·옵션… ; …",
+        ),
     ]);
     for org in orgs_doc["organizations"].as_array().into_iter().flatten() {
         let Some(id) = org["id"].as_str() else {
@@ -534,6 +552,19 @@ where
             }
             .into(),
             "debug.stalls" => on(p["debug"] == true),
+            "tasks.stale-hours" => crate::workspace::model::stale_tasks::hours(p).to_string(),
+            "learning.low-score" => crate::today::feedback::Thresholds::from_preferences(p)
+                .low
+                .to_string(),
+            "learning.high-score" => crate::today::feedback::Thresholds::from_preferences(p)
+                .high
+                .to_string(),
+            "runs.heavy-slots" => crate::heavy_gate::Rules::with_preferences(p)
+                .slots
+                .to_string(),
+            "runs.heavy-commands" => {
+                crate::heavy_gate::rules_text(&crate::heavy_gate::Rules::with_preferences(p).rules)
+            }
             "privacy.enabled" => on(p["privacy"]["enabled"] == true),
             "privacy.organizations" => list_text(&p["privacy"]["organizations"]),
             "privacy.bots" => list_text(&p["privacy"]["bots"]),
@@ -781,6 +812,50 @@ where
                 p["firstReviewer"] = json!(first);
             }
             "debug.stalls" => p["debug"] = json!(truth(raw)?),
+            "learning.low-score" | "learning.high-score" => {
+                let current = crate::today::feedback::Thresholds::from_preferences(p);
+                let value = raw
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|n| (0..=100).contains(n))
+                    .ok_or("0에서 100 사이의 점수로 알려 주세요.")?;
+                let (low, high) = if key == "learning.low-score" {
+                    (value, current.high)
+                } else {
+                    (current.low, value)
+                };
+                if low >= high {
+                    return Err("낮음 기준은 높음 기준보다 작아야 해요.".into());
+                }
+                p["learning"] = json!({"low":low,"high":high});
+                return Ok("다음 점수 매기기부터 적용");
+            }
+            "tasks.stale-hours" => {
+                match raw.parse::<u8>() {
+                    Ok(hours) if (1..=168).contains(&hours) => p["taskStaleHours"] = json!(hours),
+                    _ => return Err("1에서 168 사이의 시간으로 알려 주세요.".into()),
+                }
+                return Ok("다음 확인부터 적용");
+            }
+            "runs.heavy-slots" => {
+                match raw.parse::<u8>() {
+                    Ok(slots) if slots <= 8 => p["heavySlots"] = json!(slots),
+                    _ => return Err("0에서 8 사이의 수로 알려 주세요 (0 = 끄기).".into()),
+                }
+                return Ok("다음 실행부터 적용");
+            }
+            "runs.heavy-commands" => {
+                if matches!(raw, "default" | "자동" | "기본값") {
+                    p["heavyCommands"] = Value::Null;
+                } else {
+                    let rules = crate::heavy_gate::parse_rules(raw)?;
+                    p["heavyCommands"] = json!(rules
+                        .iter()
+                        .map(|rule| crate::heavy_gate::rules_text(std::slice::from_ref(rule)))
+                        .collect::<Vec<_>>());
+                }
+                return Ok("다음 실행부터 적용");
+            }
             "privacy.enabled" => p["privacy"]["enabled"] = json!(truth(raw)?),
             "privacy.shared" => p["privacy"]["shared"] = json!(truth(raw)?),
             "privacy.organizations" | "privacy.bots" => {
@@ -1094,37 +1169,16 @@ pub(super) fn call_with_remote(
         rows.push(json!({"key":key,"label":name,"before":old,"value":value,"applied":scope}));
     }
     if needs_approval {
-        ctx.db.execute_batch(APPROVAL_SCHEMA).map_err(error)?;
         let call_key = json!({"changes": changes}).to_string();
-        if let Some(token) = args["confirmToken"].as_str() {
-            let used: Option<String> = ctx
-                .db
-                .query_row(
-                    "DELETE FROM settings_approvals WHERE token=? AND thread=? AND call=? AND expires>=unixepoch() RETURNING token",
-                    params![token, ctx.thread, call_key],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(error)?;
-            if used.is_none() {
-                return Err(
-                    "This approval expired or does not match the request. Ask again.".into(),
-                );
-            }
-        } else {
-            let token = uuid::Uuid::new_v4().to_string();
-            ctx.db
-                .execute(
-                    "INSERT INTO settings_approvals(token,thread,call,expires) VALUES(?,?,?,unixepoch()+600)",
-                    params![token, ctx.thread, call_key],
-                )
-                .map_err(error)?;
-            return Ok(json!({"approvalRequired": {
-                "title": "티투이 설정 변경",
-                "details": preview.join("\n"),
-                "operation": "update",
-                "token": token,
-            }}));
+        let request = approval::Ask {
+            tool: "settings",
+            call: &call_key,
+            title: "티투이 설정 변경".into(),
+            details: preview.join("\n"),
+            operation: "update",
+        };
+        if let Some(ask) = approval::granted(ctx, args, request)? {
+            return Ok(ask);
         }
     }
     store.save()?;

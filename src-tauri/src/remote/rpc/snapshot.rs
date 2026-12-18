@@ -14,6 +14,7 @@ struct Feed {
     cursor: Value,
     ids: Vec<i64>,
     history: u64,
+    decisions: u64,
 }
 static FEEDS: Mutex<VecDeque<(u64, Feed)>> = Mutex::new(VecDeque::new());
 fn task_owners(threads: &[Value]) -> HashMap<&str, &str> {
@@ -69,7 +70,7 @@ fn summary(t: &Value, approvals: Vec<Value>, owner: Option<&str>) -> Value {
     };
     json!({"id":t["id"],"projectId":t["projectId"],"title":t["title"],"archived":t["archived"],
         "provider":t["runner"].as_str().unwrap_or("claude"),"model":t["model"],"effort":t["effort"],"botId":bot,
-        "kind":kind,"status":status,"runId":t["runId"],"updatedAt":t["updatedAt"].as_str().unwrap_or(""),
+        "kind":kind,"status":status,"runId":t["runId"],"runModel":t["runModel"],"loginCodeStatus":t["loginCodeStatus"],"updatedAt":t["updatedAt"].as_str().unwrap_or(""),
         "permissionMode":mode,"summaryOnly":true,"settingsHistory":[],"messages":[],"activities":[],"approvals":approvals,
         "remoteId":t["remoteId"],"reviewOnly":t["reviewOnly"],"context":"","usage":null,"error":null})
 }
@@ -138,6 +139,9 @@ fn bot(
 
 fn approval(d: &Value) -> Value {
     let prompt = d["prompt"].as_str().unwrap_or_default();
+    if d["kind"] == "loginCode" {
+        return json!({"id":d["id"],"kind":"loginCode","title":prompt,"details":"","code":d["options"]["code"]});
+    }
     if d["kind"] == "question" {
         let mut questions = rows(&d["questions"]).to_vec();
         if questions.is_empty() {
@@ -164,7 +168,11 @@ fn approval(d: &Value) -> Value {
         return json!({"id":d["id"],"kind":"question","title":prompt,"details":"","questions":questions});
     }
     let (title, details) = prompt.split_once('\n').unwrap_or((prompt, ""));
-    json!({"id":d["id"],"kind":d["kind"],"title":title,"details":details.trim(),"operation":d["options"]["operation"]})
+    let mut item = json!({"id":d["id"],"kind":d["kind"],"title":title,"details":details.trim(),"operation":d["options"]["operation"]});
+    if let Some(card) = d["options"].get("presentation") {
+        item["presentation"] = card.clone();
+    }
+    item
 }
 
 impl Rpc<'_> {
@@ -185,10 +193,28 @@ impl Rpc<'_> {
         };
         let mut approvals_by_thread: HashMap<&str, Vec<Value>> = HashMap::new();
         for decision in rows(&index["approvals"]) {
+            let mut item = approval(decision);
+            if decision["kind"] == "gitConnection" {
+                let org = decision["org"].as_str().unwrap_or_default();
+                let status = if !org.is_empty() && self.org(org).is_ok() {
+                    crate::workspace::tools::github_connection::status(
+                        &self.root,
+                        org,
+                        decision["options"]["repository"].as_str(),
+                    )?
+                } else {
+                    Value::Null
+                };
+                item["details"] = json!(match status["account"].as_str() {
+                    Some(login) => format!("연결됨 · @{login}"),
+                    None if org.is_empty() => "조직 선택 필요".to_owned(),
+                    None => "연결 안 됨".to_owned(),
+                });
+            }
             approvals_by_thread
                 .entry(field(decision, "thread")?)
                 .or_default()
-                .push(approval(decision));
+                .push(item);
         }
         let mut sessions = Vec::new();
         let mut task_rows = HashMap::new();
@@ -320,6 +346,9 @@ impl Rpc<'_> {
             if pages.is_empty() || !reset {
                 feed.cursor = page["cursor"].take();
             }
+            if pages.is_empty() {
+                metadata["reporting"] = page["reporting"].take();
+            }
             if pages.is_empty() && !page["context"].is_null() {
                 let c = &page["context"];
                 metadata["usage"] = json!({"context":{"usedTokens":c["used"],"windowTokens":c["window"]},"cache_read_input_tokens":c["cached"],"input_tokens":c["input"]});
@@ -346,14 +375,20 @@ impl Rpc<'_> {
                     index
                 }
             };
-            let message = json!({"id":mid.to_string(),"role":m["role"],"text":m["text"],"request":m["request"],"internal":m["internal"],"attachments":m["attachments"]});
+            let message = json!({"id":mid.to_string(),"role":m["role"],"text":m["text"],"request":m["request"],"run":m["run"],"model":m["model"],"internal":m["internal"],"attachments":m["attachments"],"reports":m["reports"]});
             messages.push(json!({"index":index,"message":message}));
         }
-        let queue = model::followups::list(self.db, id)?;
+        let queue = model::followups::visible(self.db, id)?;
         metadata["followUps"]=Value::Array(rows(&queue).iter().map(|q|{
             let state=match q["state"].as_str().unwrap_or_default(){"ready"=>"pending","held"=>"editing",other=>other};
             json!({"message":{"id":q["id"].to_string(),"role":"user","text":q["text"],"request":q["request"]},"state":state,"immediate":false,"error":q["error"]})
         }).collect());
+        let decisions = model::query(self.db, Query::RecentDecisions { thread: id.into() })?;
+        let mark = sync::fingerprint(&decisions);
+        if reset || feed.decisions != mark {
+            feed.decisions = mark;
+            metadata["decisions"] = decisions;
+        }
         let activities = model::query(self.db, Query::Activities { id: id.into() })?;
         metadata["activities"] = Value::Array(
             rows(&activities)

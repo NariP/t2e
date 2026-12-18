@@ -1,5 +1,14 @@
+#[path = "task_brief.rs"]
+mod task_brief;
 use super::{error, Context, Effect, Result, Scope};
-use crate::{organizations::project_git, workspace::model::delegation};
+use crate::{
+    onboarding::RunnerId,
+    organizations::project_git,
+    workspace::model::{
+        delegation,
+        fallback::{self, RunnerReadiness},
+    },
+};
 use serde_json::{json, Value};
 pub(super) fn list(ctx: &Context, scope: &Scope) -> Result<Value> {
     let hidden = crate::today::dialogue::privacy(ctx.root, &scope.org)?;
@@ -18,7 +27,6 @@ pub(super) fn list(ctx: &Context, scope: &Scope) -> Result<Value> {
         }
         return Ok(json!({"bots":bots}));
     }
-    install_profiles(ctx.db)?;
     let tx = rusqlite::Transaction::new_unchecked(ctx.db, rusqlite::TransactionBehavior::Deferred)
         .map_err(error)?;
     let mut stmt = tx
@@ -46,17 +54,56 @@ pub(super) fn list(ctx: &Context, scope: &Scope) -> Result<Value> {
     tx.commit().map_err(error)?;
     Ok(json!({"bots":rows}))
 }
+fn chosen_runner(ctx: &Context, args: &Value) -> Result<Option<RunnerId>> {
+    if args["runner"].is_null() {
+        return Ok(None);
+    }
+    let wanted: RunnerId = args["runner"]
+        .as_str()
+        .and_then(|name| name.parse().ok())
+        .ok_or("runner must be claude, codex or gemini.")?;
+    if !args["sessionId"].is_null() {
+        return Err(
+            "A task keeps its AI. Start a new task without sessionId to use another one.".into(),
+        );
+    }
+    #[cfg(not(test))]
+    let readiness = fallback::LocalRunnerReadiness;
+    #[cfg(test)]
+    let readiness = fallback::TestDefaultReadiness;
+    let ready = |id: RunnerId| readiness.is_ready(Some(ctx.root), id);
+    if ready(wanted) {
+        return Ok(Some(wanted));
+    }
+    let others: Vec<_> = RunnerId::ALL
+        .into_iter()
+        .filter(|id| *id != wanted && ready(*id))
+        .map(|id| id.adapter().label())
+        .collect();
+    Err(format!(
+        "{} is not installed or signed in here. Ready: {}. Tell the user and offer one of those.",
+        wanted.adapter().label(),
+        if others.is_empty() {
+            "none".into()
+        } else {
+            others.join(", ")
+        },
+    ))
+}
 pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
     if ctx.read_only {
         return Err("This conversation is read-only; it cannot start bot tasks.".into());
     }
     let request = args["requestId"].as_str().unwrap_or("");
     let project = args["projectId"].as_str().unwrap_or("");
-    let prompt = args["prompt"].as_str().unwrap_or("");
+    let brief = task_brief::read(args)?;
+    let prompt = brief.text.as_str();
+    super::write_paths::check(ctx.db, project, prompt)?;
     let tier = args["tier"].as_str().unwrap_or("build");
     if !["design", "review", "build"].contains(&tier) {
         return Err("tier must be design, review or build.".into());
     }
+    let chosen = chosen_runner(ctx, args)?;
     if let Some(session) = args.get("sessionId") {
         let child = session.as_str().ok_or("Choose a task sessionId.")?;
         let tx =
@@ -97,15 +144,27 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
         None
     };
     if !known {
+        if let Some(title) = &brief.title {
+            ctx.db
+                .execute(
+                    "UPDATE threads SET title=? WHERE id=?",
+                    rusqlite::params![title, child],
+                )
+                .map_err(error)?;
+        }
         let text = match &isolation {
             Some(info) => format!("{prompt}\n\n{}", project_git::worktree_instruction(info)),
-            None => prompt.to_owned(),
+            None => brief.text.clone(),
         };
         (ctx.notify)(Effect::Start {
             thread: child,
             request,
             text: &text,
-            options: ctx.options.fresh().with_tier(ctx.root, tier),
+            options: match chosen {
+                Some(runner) => crate::workspace::Options::builtin(runner)
+                    .apply_tier_for_current_runner(ctx.root, tier),
+                None => ctx.options.fresh().with_tier(ctx.root, tier),
+            },
         });
     }
     let mut result = json!({
@@ -123,12 +182,15 @@ pub(super) fn stop(ctx: &Context, args: &Value) -> Result<Value> {
         return Err("This conversation is read-only; it cannot stop bot tasks.".into());
     }
     let child = args["sessionId"].as_str().unwrap_or("");
+    if delegation::put_away(ctx.db, ctx.thread, child)? {
+        return Ok(json!({"putAway":true,"sessionId":child}));
+    }
     let dropped = delegation::stop(ctx.db, ctx.thread, child)?;
     let _ = crate::workspace::cancel::stop_work(child.to_owned());
     Ok(json!({"droppedQueued":dropped,"sessionId":child,"stopped":true}))
 }
 
-pub(super) fn install_profiles(db: &rusqlite::Connection) -> Result<()> {
+pub(in crate::workspace) fn install_profiles(db: &rusqlite::Connection) -> Result<()> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS bot_profile_revisions(
         bot TEXT PRIMARY KEY REFERENCES spaces(id) ON DELETE CASCADE,revision INTEGER NOT NULL);

@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { AddonsManager } from "@/features/addons/AddonsManager";
 import { attemptSync } from "@/lib/attempt";
 import { useBots } from "@/lib/bots";
@@ -19,11 +20,12 @@ import { OrganizationManager } from "./organization-manager";
 import { RemoteSettings } from "./remote-settings";
 import { RunnerProfilesSection } from "./runner-profiles-section";
 import { ServerSettings } from "./server-settings";
+import { SettingsTabs } from "./settings-tabs";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import { Select } from "./ui/select";
 import { Switch } from "./ui/switch";
-import { AppTabPanel, AppTabs } from "./ui/tabs";
+import { AppTabPanel } from "./ui/tabs";
 import { notifyFailure } from "./ui/toast";
 const readMotion = () => (readStored("t2e.bot-motion") === "off" ? "off" : "on");
 let requestedTab = "";
@@ -108,7 +110,10 @@ const takeRequestedTab = () => {
   requestedTab = "";
   return t;
 };
-export function SettingsPanel({ initialTab = "general" }: { initialTab?: string }) {
+export function SettingsPanel({
+  initialTab = "general",
+  onTabChange,
+}: { initialTab?: string; onTabChange?: (tab: string) => void }) {
   const [motion, setMotion] = useState(readMotion);
   const [pet, setPet] = useState(false);
   const [petError, setPetError] = useState("");
@@ -167,19 +172,12 @@ export function SettingsPanel({ initialTab = "general" }: { initialTab?: string 
   }
   return (
     <div className="tool-pane settings-panel">
-      <h2>설정</h2>
-      <AppTabs
-        value={tab}
-        onValueChange={setTab}
-        label="설정 종류"
-        items={[
-          { id: "general", label: "일반" },
-          ...(!remoteWorkspace ? [{ id: "organizations", label: "조직" }] : []),
-          { id: "agents", label: "AI · 프로필" },
-          { id: "remote", label: "원격 연결" },
-          ...(!remoteWorkspace ? [{ id: "servers", label: "클라우드 서버" }] : []),
-          ...(!remoteWorkspace ? [{ id: "addons", label: "애드온" }] : []),
-        ]}
+      <SettingsTabs
+        tab={tab}
+        setTab={(next) => {
+          setTab(next);
+          onTabChange?.(next);
+        }}
       >
         <AppTabPanel value="general">
           <section className="settings-section">
@@ -274,7 +272,7 @@ export function SettingsPanel({ initialTab = "general" }: { initialTab?: string 
                   }}
                 />
               </div>
-              {petError && <p role="alert">{petError}</p>}
+              <ErrorLine>{petError}</ErrorLine>
             </section>
           )}
           <p className="utility-note">
@@ -365,7 +363,7 @@ export function SettingsPanel({ initialTab = "general" }: { initialTab?: string 
             <AddonsManager />
           </AppTabPanel>
         )}
-      </AppTabs>
+      </SettingsTabs>
     </div>
   );
 }
@@ -382,7 +380,7 @@ export function SettingsConfirmation({
           {i.label}: {readStored(i.key) || "기본값"} → <strong>{i.value || "자동"}</strong>
         </p>
       ))}
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       <Button
         onClick={() => {
           attemptSync(

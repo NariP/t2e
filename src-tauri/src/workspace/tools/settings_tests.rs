@@ -492,3 +492,71 @@ fn settings_tool_lists_and_manually_switches_runner_profile_respecting_hidden_or
         invoke(json!({"changes":[{"key":"profile.claude","value":company.label}]}));
     assert!(hidden_blocked.get("error").is_some());
 }
+
+#[test]
+fn heavy_command_slots_and_rules_are_read_and_changed_through_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(value(dir.path(), "runs.heavy-slots"), "2");
+    assert!(value(dir.path(), "runs.heavy-commands").starts_with("cargo build"));
+    let refused = run(
+        dir.path(),
+        json!({"changes":[{"key":"runs.heavy-slots","value":"9"}]}),
+    );
+    assert!(refused["error"].as_str().unwrap().contains("0에서 8"));
+    let refused = run(
+        dir.path(),
+        json!({"changes":[{"key":"runs.heavy-commands","value":"cargo $(x)"}]}),
+    );
+    assert!(refused["error"].is_string());
+    run(
+        dir.path(),
+        json!({"changes":[{"key":"runs.heavy-slots","value":"0"},{"key":"runs.heavy-commands","value":"make all; ffmpeg"}]}),
+    );
+    assert_eq!(value(dir.path(), "runs.heavy-slots"), "0");
+    assert_eq!(value(dir.path(), "runs.heavy-commands"), "make all; ffmpeg");
+    let rules = crate::heavy_gate::Rules::for_profile(dir.path());
+    assert_eq!(rules.slots, 0);
+    assert!(rules.is_heavy("make", &["all"]));
+    run(
+        dir.path(),
+        json!({"changes":[{"key":"runs.heavy-commands","value":"default"}]}),
+    );
+    assert_eq!(
+        crate::heavy_gate::Rules::for_profile(dir.path()).rules,
+        crate::heavy_gate::Rules::declared().rules
+    );
+}
+
+#[test]
+fn stale_task_hours_default_to_six_and_accept_one_to_a_week() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(value(dir.path(), "tasks.stale-hours"), "6");
+    let refused = run(
+        dir.path(),
+        json!({"changes":[{"key":"tasks.stale-hours","value":"0"}]}),
+    );
+    assert!(refused["error"].as_str().unwrap().contains("1에서 168"));
+    run(
+        dir.path(),
+        json!({"changes":[{"key":"tasks.stale-hours","value":"12"}]}),
+    );
+    assert_eq!(value(dir.path(), "tasks.stale-hours"), "12");
+}
+
+#[test]
+fn reaction_score_thresholds_default_to_forty_and_eighty_and_stay_ordered() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(value(dir.path(), "learning.low-score"), "40");
+    assert_eq!(value(dir.path(), "learning.high-score"), "80");
+    let refused = run(
+        dir.path(),
+        json!({"changes":[{"key":"learning.low-score","value":"85"}]}),
+    );
+    assert!(refused["error"].as_str().unwrap().contains("낮음 기준"));
+    run(
+        dir.path(),
+        json!({"changes":[{"key":"learning.low-score","value":"30"},{"key":"learning.high-score","value":"90"}]}),
+    );
+    assert_eq!(value(dir.path(), "learning.low-score"), "30");
+    assert_eq!(value(dir.path(), "learning.high-score"), "90");
+}

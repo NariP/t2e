@@ -2,12 +2,16 @@ use crate::jobs::codemode_batch as batch;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 pub mod addon_drafts;
+pub(super) mod approval;
 mod background;
 mod bot_calls;
 mod bot_handoff;
 mod bots;
+mod write_paths;
+pub(super) use bots::install_profiles;
 mod briefing;
 mod browser;
+mod browser_control;
 mod chrome;
 pub mod connector_drafts;
 mod connectors;
@@ -18,18 +22,19 @@ mod deploy_writes;
 mod external;
 mod flow_calls;
 mod git;
+pub(crate) mod github_connection;
 mod inbox;
 mod inbox_manage;
 mod inquiries;
 mod journal;
+pub(crate) mod login_code;
 pub(super) mod memory;
-mod migration;
 mod mobile;
 mod panels;
 mod pet;
 mod polish;
 mod previews;
-mod projects;
+pub mod projects;
 mod reads;
 mod reconnect;
 mod releases;
@@ -46,6 +51,7 @@ mod tests;
 mod tickets;
 mod waits;
 mod weather;
+pub mod workflows;
 pub(super) type Result<T> = std::result::Result<T, String>;
 pub enum Effect<'a> {
     Drain(&'a str),
@@ -56,6 +62,7 @@ pub enum Effect<'a> {
         options: super::Options,
     },
     Routines,
+    Workflows,
 }
 pub struct Context<'a> {
     pub db: &'a Connection,
@@ -67,9 +74,7 @@ pub struct Context<'a> {
 }
 pub(super) const TEXT_PAGE: usize = 4000;
 pub(super) const SUMMARY: usize = 200;
-pub(super) fn error(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+pub(super) use crate::err as error;
 pub(super) struct Scope {
     pub space: String,
     pub name: String,
@@ -176,7 +181,7 @@ pub fn is_available(name: &str) -> bool {
         .iter()
         .any(|t| t.name == name)
 }
-pub const IN_BRIDGE: [&str; 4] = ["help", "wait", "task_result", "ui_catalog"];
+pub const IN_BRIDGE: [&str; 5] = ["help", "wait", "task_result", "ui_catalog", "approval_plan"];
 pub fn offered() -> Vec<&'static str> {
     let mut names = available();
     names.extend(IN_BRIDGE);
@@ -240,6 +245,7 @@ dispatch! { ctx, scope, action, args;
     "bots" => bots::list(ctx, scope),
     "bot_handoff" => bot_handoff::handoff(ctx, scope, args),
     "bot_run" => bot_calls::run_step(ctx, args),
+    "bot_log" => bot_calls::log(ctx, args),
     "bot_propose" | "bot_remember" | "bot_suggest_change" | "bot_allow" | "bot_plan" | "bot_next" => bot_calls::call(ctx, action, args),
     "flows" | "flow_propose" | "flow_cancel" => flow_calls::call(ctx, action, args),
     "bot_stop" => bots::stop(ctx, args),
@@ -251,6 +257,10 @@ dispatch! { ctx, scope, action, args;
     "script_list" => scripts::list(ctx.db, scope),
     "script_save" => scripts::save(ctx, scope, args),
     "script_run" => scripts::run(ctx, scope, args),
+    "workflows" => workflows::list(ctx, scope, args),
+    "workflow_save" => workflows::draft(ctx, scope, args),
+    "workflow_run" => workflows::begin(ctx, scope, args),
+    "workflow_control" => workflows::control(ctx, scope, args, false),
     "storage" => storage::call(ctx, args),
     "connector" => connectors::call(ctx, scope, args),
     "weather" => weather::forecast(args),
@@ -274,6 +284,9 @@ dispatch! { ctx, scope, action, args;
     "session_inquiry" => inquiries::call(ctx, scope, args),
     "project_reconnect" => reconnect::call(ctx, scope, args),
     "browser" => browser::call(ctx, scope, args),
+    "github_connection" => github_connection::call(ctx,scope,args),
+    "ask_secret" => login_code::call(ctx,scope,args),
+    "browser_control" => browser_control::call(ctx, scope, args),
     "open_links" => chrome::open_links(ctx,scope,args),
     "chrome_profile" => chrome::call(ctx, scope, args),
     "mobile" => mobile::call(ctx, scope, args),
@@ -283,7 +296,6 @@ dispatch! { ctx, scope, action, args;
     "polish_text" => polish::call(ctx, scope, args),
     "app_update" => releases::call(ctx, args),
     "desktop_pet" => pet::call(ctx, args),
-    "migration" => migration::call(ctx, args),
     "start_project" => projects::call(ctx, scope, args),
     "external_sessions" => external::call(ctx, scope, args),
     "inbox_mark" | "inbox_todo" => inbox_manage::call(ctx, scope, action, args),
@@ -300,3 +312,7 @@ pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
     });
     outcome.unwrap_or_else(|message| json!({"error":message}))
 }
+
+#[cfg(test)]
+#[path = "tools/login_code_tests.rs"]
+pub(crate) mod login_code_tests;

@@ -1,9 +1,10 @@
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { type PanelId, useWorkbench } from "@/components/workbench";
-import { attempt } from "@/lib/attempt";
 import { ORGS, PERSONAL } from "@/lib/orgs";
+import { useAction } from "@/lib/use-action";
 import { useEffect, useState } from "react";
 import type { Artifact } from "../artifacts/author";
 import {
@@ -17,7 +18,7 @@ import { useDirectory } from "../organizations/store";
 import { AddonSettingsSection } from "./AddonSettingsSection";
 import { addonPanelId, builtinOf, useInstalledAddons } from "./model";
 
-const panelBuiltins: string[] = ["simulator", "deployments", "create", "polish", "usage"];
+const panelBuiltins: string[] = ["simulator", "deployments", "polish", "usage"];
 function openTargets(item: Artifact): { id: PanelId; title: string }[] {
   const m = item.bundle.manifest;
   const builtin = builtinOf(item);
@@ -127,18 +128,11 @@ export function AddonsManager() {
   const [url, setUrl] = useState("");
   const [preview, setPreview] = useState<SourcePreview | null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, run: execute } = useAction("");
   const [done, setDone] = useState("");
   const run = (task: () => Promise<void>) => {
-    setBusy(true);
-    setError("");
     setDone("");
-    void attempt(
-      task,
-      (e) => setError(e instanceof Error ? e.message : String(e)),
-      () => setBusy(false),
-    );
+    void execute(task, (e) => (e instanceof Error ? e.message : String(e)));
   };
   const loadCatalog = () =>
     run(async () => {
@@ -263,11 +257,7 @@ export function AddonsManager() {
         />
       )}
       {done && <output className="text-[13px] text-muted-foreground">{done}</output>}
-      {error && (
-        <p role="alert" className="text-[13px] text-destructive">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
     </div>
   );
 }

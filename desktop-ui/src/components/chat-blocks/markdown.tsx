@@ -1,7 +1,10 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attemptSync } from "@/lib/attempt";
 import { blockLanguage } from "@/lib/chat-blocks";
 import { fileReference, showInCodeView } from "@/lib/code-view";
-import { mediaReference } from "@/lib/creative-media";
+import { mediaReference, writtenMedia } from "@/lib/creative-media";
+import { linkedFile } from "@/lib/file-reference";
+import { isLiveId } from "@/lib/live-reply";
 import { Children, Component, type ReactNode, isValidElement, useCallback, useMemo } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -19,9 +22,7 @@ class BlockBoundary extends Component<{ children: ReactNode }, { failed: boolean
   }
   render() {
     return this.state.failed ? (
-      <p className="chat-block-error" role="alert">
-        블록을 불러오지 못했어요. 대화를 다시 열어 주세요.
-      </p>
+      <ErrorLine>블록을 불러오지 못했어요. 대화를 다시 열어 주세요.</ErrorLine>
     ) : (
       this.props.children
     );
@@ -55,9 +56,22 @@ function Block({ draw, source, ...context }: BlockContext & { draw: DrawCard; so
     () => <Unreadable source={source} />,
   );
 }
+type FileTarget = { path: string; line?: number };
+function FileLink({
+  file,
+  open,
+  children,
+}: { file: FileTarget; open: (file: FileTarget) => void; children?: ReactNode }) {
+  return (
+    <Pressable type="button" className="file-ref" title="코드에서 보기" onClick={() => open(file)}>
+      {children}
+    </Pressable>
+  );
+}
 function linkUrl(url: string) {
   const localRoot = url.startsWith("/") && !url.startsWith("//");
-  const localMedia = /^file:/i.test(url) && mediaReference(url, "", "") !== null;
+  const localMedia =
+    /^file:/i.test(url) && (mediaReference(url, "", "") !== null || linkedFile(url) !== null);
   return localRoot || localMedia ? url : defaultUrlTransform(url);
 }
 export function ChatMarkdown({
@@ -103,6 +117,13 @@ export function ChatMarkdown({
               sessionId,
             )
           : null;
+        const file = !item && href ? linkedFile(href) : null;
+        if (file)
+          return (
+            <FileLink file={file} open={openFile}>
+              {children}
+            </FileLink>
+          );
         return item ? (
           <MediaPreviewButton item={item}>{children}</MediaPreviewButton>
         ) : (
@@ -115,6 +136,13 @@ export function ChatMarkdown({
         const item = src
           ? mediaReference(src, projectId, alt || "이미지", "image", sessionId)
           : null;
+        const file = !item && src ? linkedFile(src) : null;
+        if (file)
+          return (
+            <FileLink file={file} open={openFile}>
+              {alt || file.path}
+            </FileLink>
+          );
         if (!item) return <span>{alt || "이미지 주소를 확인해 주세요."}</span>;
         if (item.path) return <MediaThumb item={item} />;
         return (
@@ -124,8 +152,15 @@ export function ChatMarkdown({
         );
       },
       code: ({ children, className }: { children?: ReactNode; className?: string }) => {
-        const ref =
-          !className && sessionId && typeof children === "string" ? fileReference(children) : null;
+        const written = !className && sessionId && typeof children === "string" ? children : "";
+        const media = writtenMedia(written, projectId, sessionId);
+        if (media)
+          return (
+            <MediaPreviewButton item={media} className="file-ref">
+              <code>{children}</code>
+            </MediaPreviewButton>
+          );
+        const ref = fileReference(written);
         return ref ? (
           <Pressable
             type="button"
@@ -169,7 +204,9 @@ export function ChatMarkdown({
       <ReactMarkdown urlTransform={linkUrl} remarkPlugins={[remarkGfm]} components={components}>
         {text}
       </ReactMarkdown>
-      {assistant && <MediaGallery text={text} projectId={projectId} sessionId={sessionId} />}
+      {assistant && !isLiveId(messageId) && (
+        <MediaGallery text={text} projectId={projectId} sessionId={sessionId} />
+      )}
     </>
   );
 }

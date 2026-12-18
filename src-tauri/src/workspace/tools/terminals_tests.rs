@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::model::{self, database};
+use crate::test_support::{conversation, folders, profile_database, project as create_project};
 use rusqlite::Connection;
 use std::cell::Cell;
 
@@ -13,37 +13,18 @@ struct Fixture {
     terminals: Terminals,
 }
 
-fn act(db: &mut Connection, data: Value) -> Value {
-    model::mutate(db, serde_json::from_value(data).unwrap()).unwrap()
-}
-
 fn fixture() -> Fixture {
-    let profile = tempfile::tempdir().unwrap();
-    let folders = vec![tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
-    let mut db = database(profile.path()).unwrap();
-    let project = act(
-        &mut db,
-        json!({"kind":"connectProject","path":folders[0].path(),"org":"personal"}),
-    );
-    let other = act(
-        &mut db,
-        json!({"kind":"connectProject","path":folders[1].path(),"org":"personal"}),
-    );
-    let mut thread = |space: &Value| {
-        act(
-            &mut db,
-            json!({"kind":"newThread","space":space["id"],"title":"Shell"}),
-        )["id"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
+    let (profile, mut db) = profile_database();
+    let folders = folders(2);
+    let project = create_project(&mut db, folders[0].path(), "personal");
+    let other = create_project(&mut db, folders[1].path(), "personal");
+    let mut thread = |space: &str| conversation(&mut db, space, "Shell");
     let (thread, foreign) = (thread(&project), thread(&other));
     Fixture {
         profile,
         _folders: folders,
         db,
-        project: project["id"].as_str().unwrap().to_owned(),
+        project,
         thread,
         foreign,
         terminals: Terminals::default(),
@@ -243,4 +224,125 @@ fn chosen_vault_keys_are_passed_to_the_new_shell_and_listed_without_values() {
     assert!(malformed.contains("accountId"), "{malformed}");
     assert_eq!(opened.get(), 0);
     assert!(run(&f, &f.thread, json!({"action":"resize"}), false, &opened).is_err());
+}
+
+#[cfg(unix)]
+fn shell(f: &Fixture) -> String {
+    f.terminals
+        .start_program(std::path::Path::new("/bin/sh"), &f.project)
+        .unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn run_waits_for_the_command_and_returns_its_exit_code_and_output_tail() {
+    let f = fixture();
+    let opened = Cell::new(0);
+    let id = shell(&f);
+    let started = std::time::Instant::now();
+    let done = run(
+        &f,
+        &f.thread,
+        json!({"action":"run","id":id,"text":"sleep 1; printf 'out-%s\\n' 7; false"}),
+        false,
+        &opened,
+    )
+    .unwrap();
+    assert!(started.elapsed() >= std::time::Duration::from_millis(900));
+    assert_eq!(done["done"], true);
+    assert_eq!(done["exitCode"], 1);
+    assert_eq!(done["timedOut"], false);
+    let output = done["tail"].as_str().unwrap();
+    assert!(output.contains("out-7"), "{output}");
+    assert!(
+        !output.contains('\u{1e}') && !output.contains('\u{1f}'),
+        "{output}"
+    );
+    assert!(done["next"].as_u64().unwrap() > 0);
+    let ok = run(
+        &f,
+        &f.thread,
+        json!({"action":"run","id":id,"text":"for n in 1 2; do echo loop-$n; done | tail -n 1\n"}),
+        false,
+        &opened,
+    )
+    .unwrap();
+    assert_eq!(ok["exitCode"], 0);
+    assert!(ok["tail"].as_str().unwrap().contains("loop-2"));
+    f.terminals.shutdown();
+}
+
+#[cfg(unix)]
+#[test]
+fn run_returns_still_running_when_the_wait_ends_first_and_the_command_keeps_going() {
+    let f = fixture();
+    let opened = Cell::new(0);
+    let id = shell(&f);
+    let started = std::time::Instant::now();
+    let waiting = run(
+        &f,
+        &f.thread,
+        json!({"action":"run","id":id,"text":"echo begun; sleep 3; echo finished-late","timeoutSeconds":1}),
+        false,
+        &opened,
+    )
+    .unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_millis(2500));
+    assert_eq!(waiting["done"], false);
+    assert_eq!(waiting["running"], true);
+    assert_eq!(waiting["timedOut"], true);
+    assert!(waiting["exitCode"].is_null());
+    assert!(waiting["note"].as_str().unwrap().contains("still running"));
+    let next = waiting["next"].as_u64().unwrap();
+    let mut text = String::new();
+    for _ in 0..200 {
+        let read = run(
+            &f,
+            &f.thread,
+            json!({"action":"read","id":id,"since":next}),
+            false,
+            &opened,
+        )
+        .unwrap();
+        text.push_str(read["text"].as_str().unwrap());
+        if text.contains("finished-late") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    assert!(text.contains("finished-late"), "{text}");
+    f.terminals.shutdown();
+}
+
+#[test]
+fn run_needs_text_clamps_its_wait_and_is_refused_in_read_only_conversations() {
+    let f = fixture();
+    let opened = Cell::new(0);
+    let id = run(&f, &f.thread, json!({"action":"open"}), false, &opened).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let refused = run(
+        &f,
+        &f.thread,
+        json!({"action":"run","id":id,"text":"ls"}),
+        true,
+        &opened,
+    )
+    .unwrap_err();
+    assert!(refused.contains("read-only"), "{refused}");
+    let empty = run(
+        &f,
+        &f.thread,
+        json!({"action":"run","id":id,"text":"  \n"}),
+        false,
+        &opened,
+    )
+    .unwrap_err();
+    assert!(empty.contains("command"), "{empty}");
+    assert_eq!(super::wait_seconds(&json!({})), 120);
+    assert_eq!(super::wait_seconds(&json!({"timeoutSeconds":0})), 1);
+    assert_eq!(super::wait_seconds(&json!({"timeoutSeconds":5000})), 600);
+    assert_eq!(super::wait_seconds(&json!({"timeoutSeconds":30})), 30);
+    f.terminals.shutdown();
 }

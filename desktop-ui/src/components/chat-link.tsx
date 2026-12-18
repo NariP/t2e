@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { type BotRow, currentBots, scopeProjects, sessionIndex } from "@/lib/bots";
 import { chatLinkTarget, chatWebUrl, linkOrg, profilePrompt } from "@/lib/chat-link";
 import { errorMessage } from "@/lib/error-text";
@@ -93,10 +94,10 @@ export function ChatLink({
         {children}
       </a>
       {error && (
-        <span role="alert" data-inline="small">
+        <ErrorLine>
           {error}
           {choice !== null && <LinkProfiles org={choice} onSelected={() => external(choice)} />}
-        </span>
+        </ErrorLine>
       )}
     </>
   );

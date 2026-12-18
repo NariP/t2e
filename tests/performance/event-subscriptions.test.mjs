@@ -7,9 +7,9 @@ import { desktopCode, openApp } from "../desktop/app.mjs";
 import { botApp, screen } from "../desktop/bot-helpers.mjs";
 import { mountDesktop } from "../desktop/dom-fixture.mjs";
 import { cleanup } from "../desktop/fixture-host.mjs";
+import { uiClock } from "../support/ui-clock.mjs";
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
-const idle = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function liveStore(withReady = false) {
   let reads = 0;
@@ -123,7 +123,9 @@ const indexReads = (calls) =>
 
 test("the conversation list stops its one-second poll once change events flow and a write shows after exactly one extra list read", async (t) => {
   const calls = [];
+  const clock = uiClock({ intervals: true });
   const app = await openApp(t, {
+    configureWindow: clock.attach,
     language: "ko",
     visible: true,
     commands: {
@@ -135,25 +137,32 @@ test("the conversation list stops its one-second poll once change events flow an
   });
   const view = app.view;
   await view.click("프로젝트");
+  await view.find(() => clock.scheduled(1000), "fast poll registered");
   const polled = indexReads(calls);
-  await idle(3200);
+  for (let i = 1; i <= 2; i++) {
+    await clock.advance(1000);
+    await view.find(() => indexReads(calls) >= polled + i, "fast poll read");
+    await view.find(() => clock.scheduled(1000), "next fast poll registered");
+  }
   assert.ok(indexReads(calls) - polled >= 2, "polls every second before any event");
+  const beforeEvent = indexReads(calls);
   view.emit("t2e:workspace-changed", null);
-  await view.find(() => indexReads(calls) > polled, "read after the first event");
-  await idle(300);
+  await view.find(() => indexReads(calls) === beforeEvent + 1, "read after the first event");
+  await view.find(() => !clock.scheduled(1000), "fast poll stopped");
+  await settle();
   const quiet = indexReads(calls);
-  await idle(3200);
+  await clock.advance(3200);
   assert.equal(indexReads(calls), quiet);
   await app.backend.invoke("workspace_mutate", {
     request: { kind: "connectProject", org: "personal", path: app.root },
   });
   const name = basename(app.root);
-  await idle(1200);
+  await clock.advance(1200);
   assert.equal(indexReads(calls), quiet);
   assert.ok(!view.doc.body.textContent.includes(name));
   view.emit("t2e:workspace-changed", null);
   await view.find(() => view.doc.body.textContent.includes(name), "new project listed");
-  await idle(300);
+  await settle();
   assert.equal(indexReads(calls), quiet + 1);
 });
 
@@ -173,6 +182,7 @@ async function installPet(backend) {
 }
 
 test("the pet window re-reads exactly once per pet update and stops its two-second poll once events flow", async (t) => {
+  const clock = uiClock({ intervals: true });
   const app = await openApp(t, { language: "ko" });
   await installPet(app.backend);
   const calls = [];
@@ -180,33 +190,38 @@ test("the pet window re-reads exactly once per pet update and stops its two-seco
     await desktopCode(),
     {
       invoke: (command, args) => {
+        if (command === "change_events_active") return Promise.resolve(false);
         calls.push(command);
         return app.backend.invoke(command, args);
       },
     },
-    { events: true, path: "/?pet=1" },
+    { events: true, path: "/?pet=1", configureWindow: clock.attach },
   );
   cleanup(t, () => pet.close());
   const reads = () => calls.filter((c) => c === "pet_status").length;
   await pet.find(() => pet.doc.querySelector(".pet-caption")?.textContent === "티이", "pet");
+  await pet.find(() => clock.scheduled(2000), "pet fast poll registered");
   const polled = reads();
-  await idle(4200);
-  assert.ok(reads() - polled >= 1, "polls before any event");
+  await clock.advance(2000);
+  await pet.find(() => reads() > polled, "polls before any event");
   pet.emit("t2e:pet-update", null);
   await pet.find(() => reads() > polled + 1, "read after the event");
-  await idle(300);
+  await settle();
   const quiet = reads();
+  let expected = quiet;
   for (const name of ["t2e:pet-update", "t2e:jobs", "t2e:workspace-changed"]) {
+    expected++;
     pet.emit(name, null);
-    await idle(300);
+    await pet.find(() => reads() === expected, "read after the update");
   }
   assert.equal(reads(), quiet + 3);
-  await idle(4200);
+  await clock.advance(4200);
   assert.equal(reads(), quiet + 3);
 });
 
 test("bot flows do not reload on a timer while idle and reload once per job update", async (t) => {
-  const app = await botApp(t);
+  const clock = uiClock({ intervals: true });
+  const app = await botApp(t, { configureWindow: clock.attach });
   const s = screen(app);
   await app.backend.invoke("workspace_mutate", {
     request: { kind: "newBot", org: "personal", name: "Flow Watcher" },
@@ -216,13 +231,13 @@ test("bot flows do not reload on a timer while idle and reload once per job upda
     app.backend.calls.filter((c) => c.command === "bot_flow" && c.args.action?.op === "list")
       .length;
   await s.view().find(() => lists() > 0, "flows listed");
-  await idle(300);
+  await settle();
   const quiet = lists();
-  await idle(3200);
+  await clock.advance(3200);
   assert.equal(lists(), quiet);
   s.view().emit("t2e:jobs", null);
   await s.view().find(() => lists() > quiet, "reload after a job update");
-  await idle(300);
+  await settle();
   assert.equal(lists(), quiet + 1);
 });
 
@@ -244,7 +259,9 @@ test("a live poll store with ready signal performs 0 fast polls while idle and s
 
 test("when change events are active, idle conversation list and pet window do not fast-poll before any event", async (t) => {
   const calls = [];
+  const clock = uiClock({ intervals: true });
   const app = await openApp(t, {
+    configureWindow: clock.attach,
     language: "ko",
     visible: true,
     commands: {
@@ -257,9 +274,9 @@ test("when change events are active, idle conversation list and pet window do no
   });
   const view = app.view;
   await view.click("프로젝트");
-  await idle(300);
+  await settle();
   const quiet = indexReads(calls);
-  await idle(3200);
+  await clock.advance(3200);
   assert.equal(indexReads(calls), quiet, "no 1s idle polling when change events are active");
   view.emit("t2e:workspace-changed", null);
   await view.find(() => indexReads(calls) > quiet, "read on workspace change event");
@@ -275,14 +292,14 @@ test("when change events are active, idle conversation list and pet window do no
         return app.backend.invoke(command, args);
       },
     },
-    { events: true, path: "/?pet=1" },
+    { events: true, path: "/?pet=1", configureWindow: clock.attach },
   );
   cleanup(t, () => pet.close());
   const petReads = () => petCalls.filter((c) => c === "pet_status").length;
   await pet.find(() => pet.doc.querySelector(".pet-caption")?.textContent === "티이", "pet");
-  await idle(300);
+  await settle();
   const petQuiet = petReads();
-  await idle(3200);
+  await clock.advance(3200);
   assert.equal(petReads(), petQuiet, "no 2s pet idle polling when change events are active");
   pet.emit("t2e:pet-update", null);
   await pet.find(() => petReads() > petQuiet, "pet reads on update event");

@@ -1,8 +1,10 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { useWorkspaceSelect } from "@/lib/bots";
 import { type CodePlace, type CodeScope, codePlaces, samePlaces } from "@/lib/code-places";
 import {
   type ChangedFile,
   type DiffMode,
+  type FileList,
   type FilePair,
   codeView,
   readDiffMode,
@@ -27,9 +29,10 @@ import { MenuButton } from "../ui/rows";
 import { Select } from "../ui/select";
 import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 import "./code-view.css";
+import { BinaryFile, PlainFolderNote, TruncatedList, TruncatedText } from "./file-notes";
 const CodeEditor = lazy(() => import("./editor"));
 type Tab = "changes" | "files";
-type Changes = { base: string | null; files: ChangedFile[] };
+type Changes = { base: string | null; files: ChangedFile[]; git?: boolean };
 const skippedText = {
   binary: "바이너리 파일이라 내용을 보여 주지 않아요.",
   "too-large": "파일이 너무 커서 보여 주지 않아요.",
@@ -133,11 +136,14 @@ function CodeBrowser({
   const target = useCodeTarget();
   const { sessionId, projectId } = scope;
   const where = useMemo(() => ({ sessionId, projectId }), [sessionId, projectId]);
-  const [tab, setTab] = useState<Tab>("changes");
+  const [chosenTab, setTab] = useState<Tab>("changes");
   const [mode, setMode] = useState<DiffMode>(readDiffMode);
   const [whole, setWhole] = useState(false);
   const [changes, setChanges] = useState<Changes | null>(null);
-  const [files, setFiles] = useState<string[] | null>(null);
+  const [listing, setFiles] = useState<FileList | null>(null);
+  const files = listing?.files ?? null;
+  const plain = changes?.git === false;
+  const tab: Tab = plain ? "files" : chosenTab;
   const [query, setQuery] = useState("");
   const [path, setPath] = useState("");
   const [line, setLine] = useState<number>();
@@ -187,9 +193,9 @@ function CodeBrowser({
   useEffect(() => {
     if (tab !== "files" || files) return;
     let live = true;
-    void codeView<{ files: string[] }>(where, "files")
+    void codeView<FileList>(where, "files")
       .then((v) => {
-        if (live) setFiles(v.files);
+        if (live) setFiles(v);
       })
       .catch((e) => {
         if (live) setError(errorMessage(e, "파일을 불러오지 못했어요."));
@@ -243,10 +249,12 @@ function CodeBrowser({
   function renderEditor() {
     if (!path) return null;
     if (!pair) return error ? null : <output>불러오는 중…</output>;
+    if (pair.after.skipped === "binary") return <BinaryFile where={where} path={path} />;
     const skipped = pair.after.skipped || pair.before?.skipped;
     if (skipped) return <p>{skippedText[skipped]}</p>;
     return (
       <Suspense fallback={<output>코드 화면 준비 중…</output>}>
+        {pair.after.truncated && <TruncatedText />}
         <CodeEditor
           path={path}
           after={pair.after.text || ""}
@@ -261,14 +269,18 @@ function CodeBrowser({
     <div className="code-view">
       <aside className="code-view-side">
         {picker}
-        <Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)}>
-          <TabsList aria-label="보기">
-            <TabsTrigger value="changes">
-              Changes{changes ? ` ${changes.files.length}` : ""}
-            </TabsTrigger>
-            <TabsTrigger value="files">Files</TabsTrigger>
-          </TabsList>
-        </Tabs>
+        {plain ? (
+          <PlainFolderNote />
+        ) : (
+          <Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)}>
+            <TabsList aria-label="보기">
+              <TabsTrigger value="changes">
+                Changes{changes ? ` ${changes.files.length}` : ""}
+              </TabsTrigger>
+              <TabsTrigger value="files">Files</TabsTrigger>
+            </TabsList>
+          </Tabs>
+        )}
         {tab === "changes" ? (
           <>
             <p className="code-view-meta">
@@ -306,6 +318,7 @@ function CodeBrowser({
                 ))}
               </ul>
             )}
+            {listing?.truncated && <TruncatedList shown={files?.length ?? 0} />}
             {files && files.length > shown.length && !query && (
               <p className="code-view-meta">
                 {files.length}개 중 {shown.length}개. 이름으로 찾아 주세요.
@@ -348,7 +361,7 @@ function CodeBrowser({
             </>
           )}
         </header>
-        {error && <p role="alert">{error}</p>}
+        <ErrorLine>{error}</ErrorLine>
         {renderEditor()}
       </section>
     </div>

@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::model::{self, database};
+use crate::test_support::{conversation, profile_database, project as create_project};
 
 struct Fixture {
     profile: tempfile::TempDir,
@@ -10,16 +10,10 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    let profile = tempfile::tempdir().unwrap();
+    let (profile, mut db) = profile_database();
     let folder = tempfile::tempdir().unwrap();
-    let mut db = database(profile.path()).unwrap();
-    let mut act =
-        |data: Value| model::mutate(&mut db, serde_json::from_value(data).unwrap()).unwrap();
-    let project = act(json!({"kind":"connectProject","path":folder.path(),"org":"personal"}));
-    let thread = act(json!({"kind":"newThread","space":project["id"],"title":"Analytics"}))["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let project = create_project(&mut db, folder.path(), "personal");
+    let thread = conversation(&mut db, &project, "Analytics");
     ProfileRoot(profile.path().to_path_buf())
         .write(
             "organizations",
@@ -34,7 +28,7 @@ fn fixture() -> Fixture {
         )
         .unwrap();
     Fixture {
-        space: project["id"].as_str().unwrap().to_owned(),
+        space: project,
         profile,
         _folder: folder,
         db,
@@ -160,4 +154,52 @@ fn without_arguments_it_lists_the_templates_the_model_can_start_from() {
     assert_eq!(templates[0]["regions"], json!(["us", "eu", "in"]));
     assert_eq!(templates[1]["actions"][0]["operation"], "read");
     assert!(templates[0].get("manifest").is_none());
+}
+
+#[test]
+fn an_engine_is_added_and_changed_from_chat_only_after_the_card_shows_where_it_sends() {
+    let f = fixture();
+    let context = json!({"organization":"personal","project":null});
+    let mut manifest = draft(&f, json!({"example":"workflow"})).unwrap()["manifest"].clone();
+    assert!(draft(&f, json!({"example":"other"})).is_err());
+    let made = draft(&f, json!({"manifest":manifest})).unwrap();
+    let id = made["draft"]["id"].as_str().unwrap();
+    let shown = review(f.profile.path(), id).unwrap();
+    assert_eq!(shown["origin"], "http://127.0.0.1:8188");
+    assert_eq!(shown["engine"]["paid"], false);
+    assert_eq!(shown["engine"]["ownServer"], true);
+    assert_eq!(shown["engine"]["workflow"], true);
+    assert_eq!(shown["engine"]["makes"][0]["kind"], "image");
+    let root = ProfileRoot(f.profile.path().to_path_buf());
+    let engines = || crate::storage::creative::engines(&root, "personal").unwrap();
+    assert!(engines().is_empty());
+    let done = decide(f.profile.path(), id, "register", None, &context).unwrap();
+    let connector = done["artifactId"].as_str().unwrap().to_owned();
+    assert_eq!(engines()[0]["connector"], connector.as_str());
+
+    manifest["baseUrl"] = json!("https://render.example");
+    manifest["requiresAuth"] = json!(true);
+    manifest["auth"] = json!("basic");
+    let change = draft(&f, json!({"manifest":manifest,"connectorId":connector})).unwrap();
+    let change = change["draft"]["id"].as_str().unwrap();
+    let shown = review(f.profile.path(), change).unwrap();
+    assert_eq!(shown["changes"]["origin"], "http://127.0.0.1:8188");
+    assert_eq!(shown["origin"], "https://render.example");
+    assert_eq!(engines()[0]["requiresAuth"], false);
+    let changed = decide(
+        f.profile.path(),
+        change,
+        "register",
+        Some("key-1"),
+        &context,
+    )
+    .unwrap();
+    assert_eq!(changed["artifactId"], connector.as_str());
+    assert_eq!(engines().len(), 1);
+    assert_eq!(engines()[0]["account"], "key-1");
+    assert_eq!(engines()[0]["revision"], 2);
+
+    let mut foreign = manifest.clone();
+    foreign["packageId"] = json!("another");
+    assert!(draft(&f, json!({"manifest":foreign,"connectorId":connector})).is_err());
 }

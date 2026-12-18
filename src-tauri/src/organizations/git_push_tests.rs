@@ -70,3 +70,68 @@ fn a_rewritten_branch_is_pushed_with_a_lease_and_never_over_unseen_work() {
     assert!(push(home.path(), remote).is_err());
     assert_eq!(tip(), other);
 }
+
+#[test]
+fn reviewed_transfers_keep_the_matching_repository_header_without_reading_the_org_secret() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("repository");
+    std::fs::create_dir(&dir).unwrap();
+    repository(&dir);
+    let root = ProfileRoot(tmp.path().to_owned());
+    root.write("organizations",&json!({"accounts":[],"git":{"profiles":[{"id":"p","org":"org","name":"Org","email":"org@example.test","account":"missing"}],"bindings":[{"org":"org","repository":null,"profile":"p"}]}})).unwrap();
+    let url = Url::parse("https://github.com/sample/repo.git").unwrap();
+    git(
+        &dir,
+        &[
+            "config",
+            "http.https://github.com/sample/.extraHeader",
+            "Authorization: Basic synthetic",
+        ],
+    );
+    let before = std::fs::read(dir.join(".git/config")).unwrap();
+    let header =
+        clone::bound_header_with(&root, "org", &dir, &url, |_| panic!("used org credential"))
+            .unwrap();
+    assert_eq!(
+        header.as_deref().map(String::as_str),
+        Some("Authorization: Basic synthetic")
+    );
+    assert_eq!(std::fs::read(dir.join(".git/config")).unwrap(), before);
+    let other = Url::parse("https://github.com/other/repo.git").unwrap();
+    let auth = || clone::transfer_auth(&root, "org", &dir, &other, |_| panic!("unexpected secret"));
+    assert!(matches!(auth(), Ok(clone::TransferAuth::Anonymous)));
+    git(
+        &dir,
+        &[
+            "config",
+            "credential.https://github.com.helper",
+            "!gh auth git-credential",
+        ],
+    );
+    assert!(matches!(auth(), Ok(clone::TransferAuth::GitHubCli)));
+    git(
+        &dir,
+        &[
+            "config",
+            "credential.https://github.com.helper",
+            "!untrusted",
+        ],
+    );
+    assert!(auth().is_err());
+    let pinned = |login: &str| {
+        format!("!f() {{ t=$(gh auth token --user '{login}') && [ -n \"$t\" ] || exit 1; GH_TOKEN=\"$t\" gh auth git-credential \"$@\"; }}; f")
+    };
+    let login = |helper: &str| clone::pinned_login(helper).map(str::to_owned);
+    assert_eq!(
+        login(&pinned("sample-user")).as_deref(),
+        Some("sample-user")
+    );
+    for helper in [
+        pinned("bad'; rm x; '"),
+        pinned("-x"),
+        pinned("a").replace("gh auth git-credential", "cat"),
+        format!("{} {}", pinned("a"), pinned("b")),
+    ] {
+        assert_eq!(login(&helper), None, "{helper}");
+    }
+}

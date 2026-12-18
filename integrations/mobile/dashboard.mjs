@@ -23,27 +23,7 @@ export function display(panel, kind, data, dispatch) {
       title.textContent = item.prompt;
       detail.textContent = item.kind === "approval" ? "Approval" : "Question";
     }
-    if (kind === "deployments") {
-      title.textContent = item.repository;
-      detail.textContent = `Run ${item.run} · Environment ${item.environment} · ${item.account} · ${item.commit} · ${item.state}`;
-    }
     row.append(title, detail);
-    if (kind === "deployments" && data.writable && item.state === "pending") {
-      for (const approved of [true, false]) {
-        const button = doc.createElement("button");
-        button.type = "button";
-        button.textContent = approved ? "Approve deployment" : "Decline request";
-        button.onclick = () => {
-          for (const b of row.querySelectorAll("button")) b.disabled = true;
-          Promise.resolve(
-            dispatch({ kind: "resolveDeployment", id: item.id, approve: approved }),
-          ).finally(() => {
-            for (const b of row.querySelectorAll("button")) b.disabled = false;
-          });
-        };
-        row.append(button);
-      }
-    }
     if (kind === "decisions" && data.writable) {
       const form = doc.createElement("form");
       const label = doc.createElement("label");

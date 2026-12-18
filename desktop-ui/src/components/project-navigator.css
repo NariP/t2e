@@ -1,0 +1,278 @@
+.project-navigator {
+  display: flex;
+  flex-direction: column;
+  --project-nav-width: 224px;
+  width: var(--project-nav-width);
+  flex: 0 0 auto;
+  transition: width 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  border-right: 1px solid var(--border);
+  background: var(--sidebar);
+  min-height: 0;
+  overflow: hidden;
+}
+.project-navigator.collapsed {
+  width: 32px;
+}
+.project-navigator header {
+  height: 40px;
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 28px;
+  align-items: center;
+  padding: 0 12px;
+  transition: padding 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.project-navigator.collapsed header {
+  padding: 0 1.5px;
+}
+.project-navigator header strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+aside.project-navigator :where([data-slot="button"], .ui-menu-button, .ui-pressable) {
+  border: 0;
+  background: none;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  border-radius: 6px;
+  padding: 6px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+aside.project-navigator :where([data-slot="button"], .ui-menu-button, .ui-pressable):hover {
+  background: var(--secondary);
+  color: var(--foreground);
+}
+.project-nav-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 8px 10px;
+  padding: 7px 9px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--muted-foreground);
+}
+.project-nav-search input {
+  min-width: 0;
+  width: 100%;
+  outline: 0;
+  background: none;
+  border: 0;
+  font-size: 13px;
+}
+.project-nav-list {
+  overflow: auto;
+  flex: 1;
+  padding: 0 8px;
+}
+.project-nav-list summary {
+  padding: 7px 3px;
+  font-size: 13px;
+  gap: var(--icon-gap);
+}
+.project-nav-list summary :is(span, [data-inline="span"]) {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-nav-list :is(small, [data-inline="small"]) {
+  display: block;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  padding: 8px 12px;
+}
+.project-nav-session {
+  --mark-size: 15px;
+  --mark-basis: 15px;
+  width: 100%;
+  text-align: left;
+  font-size: 13px;
+  min-height: 34px;
+  margin: 2px 0;
+}
+.project-nav-session > :is(span, [data-inline="span"]):not([aria-hidden]) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.project-nav-session.selected {
+  background: var(--secondary);
+  color: var(--foreground);
+}
+.project-nav-session i {
+  height: 5px;
+  width: 5px;
+  border-radius: 50%;
+  background: var(--nav-session-running);
+}
+.project-nav-session i.waiting {
+  background: var(--nav-session-waiting);
+}
+.project-nav-session i.failed {
+  background: var(--nav-session-failed);
+}
+.project-navigator footer {
+  border-top: 1px solid var(--border);
+  padding: 8px;
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+}
+.project-nav-content > :is(p, output:not([data-inline], [data-block])) {
+  padding: 10px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  .project-navigator {
+    --project-nav-width: 180px;
+  }
+  .header-date {
+    font-size: 12px;
+  }
+  .topbar-right :where([data-slot="button"]) :is(span, [data-inline="span"]) {
+    display: none;
+  }
+}
+.project-navigator header strong {
+  flex: 1;
+}
+.project-nav-row {
+  display: flex;
+  align-items: center;
+  border-radius: 6px;
+  gap: 2px;
+  padding-right: 5px;
+}
+.project-nav-row.selected,
+.project-nav-row:hover {
+  background: var(--secondary);
+}
+.project-nav-row .project-nav-session {
+  min-width: 0;
+  flex: 1;
+  gap: 6px;
+  padding: 6px 8px;
+  min-height: 32px;
+  margin: 0;
+}
+.project-nav-row .project-nav-session:hover {
+  background: none;
+}
+.project-nav-row .session-archive {
+  opacity: 0;
+  pointer-events: none;
+  flex-shrink: 0;
+}
+.project-nav-row:hover .session-archive,
+.project-nav-row:focus-within .session-archive {
+  opacity: 1;
+  pointer-events: auto;
+}
+.project-nav-row .session-spinner {
+  display: block;
+  width: 14px;
+  height: 14px;
+  color: var(--muted-foreground);
+  flex: 0 0 14px;
+  margin-right: 3px;
+  transform-box: view-box;
+  transform-origin: 50% 50%;
+  animation: session-spin 1s linear infinite;
+}
+.session-waiting {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--nav-session-waiting);
+  margin-right: 6px;
+}
+.project-navigator .project-nav-more {
+  font-size: 12px;
+  margin-left: 25px;
+  color: var(--muted-foreground);
+}
+@keyframes session-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (hover: none) {
+  .project-nav-row .session-archive {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .session-spinner {
+    animation: none;
+  }
+}
+.project-nav-heading {
+  display: flex;
+  gap: var(--icon-gap);
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  opacity: 1;
+  transition: opacity 140ms ease, visibility 0s;
+}
+.project-nav-heading > :where([data-slot="button"]) {
+  flex-shrink: 0;
+}
+.project-nav-toggle .lucide {
+  display: block;
+  flex-shrink: 0;
+}
+.project-nav-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  width: calc(var(--project-nav-width) - 1px);
+  opacity: 1;
+  transform: translateX(0);
+  transition: opacity 160ms ease, transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s;
+}
+.project-navigator.collapsed .project-nav-heading,
+.project-navigator.collapsed .project-nav-content {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition-delay: 0s, 0s, 240ms;
+}
+.project-navigator.collapsed .project-nav-content {
+  transform: translateX(-8px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .project-navigator,
+  .project-navigator header,
+  .project-nav-heading,
+  .project-nav-content {
+    transition: none;
+  }
+}
+.project-navigator.collapsed .project-nav-heading {
+  transition-delay: 0s, 140ms;
+}
+aside.project-navigator :where([data-slot="button"], .ui-menu-button, .ui-pressable):disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+.project-nav-row .archive-session-checkbox {
+  flex: 0 0 16px;
+  margin: 0 4px;
+  gap: 0;
+}
+.project-nav-org {
+  margin: 8px 6px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}

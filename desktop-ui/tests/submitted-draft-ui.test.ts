@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
-import { build } from "esbuild";
+import { JSDOM } from "jsdom";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
+import { buildUi as build } from "../../tests/support/ui.mjs";
 
 const src = resolve(import.meta.dirname, "../src");
 const item = {
@@ -125,3 +126,22 @@ for (const name of ["today", "project"]) {
     assert.match(timeline, /onDismiss=/u);
   });
 }
+
+test("a message being sent uses the same bubble rules as the saved one", async () => {
+  const css = await readFile(resolve(src, "components/transcript.css"), "utf8");
+  const { window } = new JSDOM(`<style>${css}</style>
+    <div class="project-workspace"><div class="virtual-message">
+      <article class="work-message user"><div class="markdown"><p>text</p></div></article></div>
+      <article class="work-message user" data-submitted-message="x"><div class="markdown"><p>text</p></div></article>
+    </div>`);
+  const look = (article: Element) =>
+    [article, article.querySelector(".markdown")].map((node) => {
+      const style = window.getComputedStyle(node);
+      return ["display", "width", "maxWidth", "padding", "background", "borderRadius"].map(
+        (key) => style[key],
+      );
+    });
+  const [saved, sending] = window.document.querySelectorAll("article");
+  assert.equal(look(saved)[0][1], "fit-content");
+  assert.deepEqual(look(sending), look(saved));
+});

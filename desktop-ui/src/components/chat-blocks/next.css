@@ -1,0 +1,57 @@
+.work-message > strong.bot-author,
+.remote-message > strong.bot-author {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.system-notice {
+  margin: 8px auto;
+  max-width: 80%;
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.system-notice-body {
+  margin: 0 0 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.chat-next {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+}
+.chat-next > [data-slot="button"] {
+  max-width: 100%;
+  height: auto;
+  min-height: 36px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.chat-next > [data-slot="button"][aria-pressed="true"] {
+  outline: 2px solid currentColor;
+  outline-offset: -4px;
+}
+@media (pointer: coarse) {
+  .chat-next > [data-slot="button"] {
+    min-height: 44px;
+  }
+}
+.chat-next :is(small, [data-inline="small"]) {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.chat-next .chat-next-task {
+  flex-basis: 100%;
+  margin-top: 6px;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+}

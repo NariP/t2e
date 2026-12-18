@@ -9,12 +9,42 @@ use crate::profile::ProfileRoot;
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::{path::Path, sync::OnceLock};
+use std::{
+    collections::HashSet,
+    path::Path,
+    sync::{LazyLock, Mutex, OnceLock},
+};
 use tauri::{
     webview::{NewWindowResponse, WebviewBuilder},
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Webview, WebviewUrl,
 };
 use uuid::Uuid;
+
+pub(crate) fn login_code(
+    org: &str,
+    tab: Uuid,
+    mut args: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let app = app_handle().ok_or("Browser unavailable")?;
+    let view = app
+        .get_webview(&tab_label(scope(&app, org)?, tab))
+        .ok_or("Login tab unavailable")?;
+    let url = view.url().map_err(|_| "Login page unavailable")?;
+    if url.scheme() != "https" {
+        return Err("HTTPS required".into());
+    }
+    let payload = args.to_string();
+    crate::workspace::tools::login_code::wipe(&mut args);
+    let result = isolated::evaluate(
+        &view,
+        include_str!("../../../integrations/browser-engine/src/login-code.mjs"),
+        payload,
+    )?;
+    if result["status"] == "ready" && result["address"] != url.origin().ascii_serialization() {
+        return Err("Login tab changed".into());
+    }
+    Ok(result)
+}
 
 const PREFIX: &str = "t2e-site-";
 
@@ -45,6 +75,22 @@ pub fn shell_navigation(url: &url::Url, development: bool) -> bool {
             && url.scheme() == "http"
             && url.port().is_none())
         || (development && url.origin().ascii_serialization() == "http://127.0.0.1:1431")
+}
+fn safari_version() -> Option<String> {
+    plist::Value::from_file("/Applications/Safari.app/Contents/Info.plist")
+        .ok()?
+        .as_dictionary()?
+        .get("CFBundleShortVersionString")?
+        .as_string()
+        .map(str::to_owned)
+}
+fn safari_agent(version: Option<&str>) -> String {
+    let version = version
+        .filter(|v| {
+            !v.is_empty() && v.len() <= 16 && v.bytes().all(|c| c.is_ascii_digit() || c == b'.')
+        })
+        .unwrap_or("26.0");
+    format!("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/{version} Safari/605.1.15")
 }
 pub(crate) fn web_url(raw: &str) -> Result<url::Url, String> {
     let url = url::Url::parse(raw).map_err(|_| "Enter a complete HTTP(S) address")?;
@@ -118,10 +164,48 @@ pub enum Request {
         org: String,
         tab: Uuid,
     },
+    Sound {
+        org: String,
+        tab: Uuid,
+        on: bool,
+    },
     Close {
         org: String,
         tab: Uuid,
     },
+}
+static SOUND: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+fn keeps_own_sound(org: &str) -> bool {
+    org.contains(':')
+}
+fn has_sound(org: &str, label: &str) -> bool {
+    keeps_own_sound(org) || SOUND.lock().is_ok_and(|on| on.contains(label))
+}
+fn remember_sound(label: &str, on: bool) {
+    if let Ok(mut tabs) = SOUND.lock() {
+        if on {
+            tabs.insert(label.to_owned());
+        } else {
+            tabs.remove(label);
+        }
+    }
+}
+#[cfg(target_os = "macos")]
+fn set_muted(view: &Webview, muted: bool) -> Result<(), String> {
+    view.with_webview(move |native| unsafe {
+        let wk: &objc2_web_kit::WKWebView = &*native.inner().cast();
+        let action = objc2::sel!(_setPageMuted:);
+        let supported: bool = objc2::msg_send![wk, respondsToSelector: action];
+        if supported {
+            let state = usize::from(muted);
+            let _: () = objc2::msg_send![wk, _setPageMuted: state];
+        }
+    })
+    .map_err(|e| e.to_string())
+}
+#[cfg(not(target_os = "macos"))]
+fn set_muted(_: &Webview, _: bool) -> Result<(), String> {
+    Ok(())
 }
 fn hide(app: &AppHandle) -> Result<(), String> {
     for (name, view) in app.webviews() {
@@ -207,6 +291,7 @@ fn display(
         let main = app.clone();
         let builder = WebviewBuilder::new(&label, WebviewUrl::External(url))
             .focused(!hidden)
+            .user_agent(&safari_agent(safari_version().as_deref()))
             .data_store_identifier(store)
             .on_navigation(|url| web_url(url.as_str()).is_ok())
             .on_document_title_changed(move |view, title| {
@@ -240,6 +325,7 @@ fn display(
             .add_child(builder, rect.position, rect.size)
             .map_err(|e| e.to_string())?
     };
+    set_muted(&view, !has_sound(org, &label))?;
     view.set_bounds(rect)
         .and_then(|_| if hidden { view.hide() } else { view.show() })
         .map_err(|e| e.to_string())
@@ -276,6 +362,7 @@ pub(crate) fn apply(app: &AppHandle, request: Request) -> Result<(), String> {
         | Request::Back { org, tab }
         | Request::Forward { org, tab }
         | Request::Reload { org, tab }
+        | Request::Sound { org, tab, .. }
         | Request::Close { org, tab } => (org, *tab),
     };
     let label = tab_label(scope(app, org)?, tab);
@@ -291,7 +378,19 @@ pub(crate) fn apply(app: &AppHandle, request: Request) -> Result<(), String> {
         Request::Back { .. } => return history(view, true),
         Request::Forward { .. } => return history(view, false),
         Request::Reload { .. } => view.reload(),
-        Request::Close { .. } => view.close(),
+        Request::Sound { org, tab, on } => {
+            set_muted(&view, !on)?;
+            remember_sound(&label, on);
+            view.emit_to(
+                "main",
+                "t2e:browser-sound",
+                json!({"org":org,"id":tab,"sound":on}),
+            )
+        }
+        Request::Close { .. } => {
+            remember_sound(&label, false);
+            view.close()
+        }
         _ => unreachable!(),
     }
     .map_err(|e| e.to_string())

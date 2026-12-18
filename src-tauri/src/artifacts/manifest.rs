@@ -1,4 +1,6 @@
+use super::workflow_definition::{self, Steps};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 use url::Url;
@@ -42,6 +44,8 @@ pub enum Content {
         provider: Option<Provider>,
         #[serde(default, skip_serializing_if = "Auth::is_bearer")]
         auth: Auth,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        engine: Option<Box<super::engine::Engine>>,
         actions: Vec<Action>,
     },
     Addon {
@@ -57,7 +61,9 @@ pub enum Content {
         settings: Vec<AddonSetting>,
     },
     Workflow {
-        steps: Vec<String>,
+        steps: Steps,
+        #[serde(default, skip_serializing_if = "Map::is_empty")]
+        inputs: Map<String, Value>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         calls: Vec<ToolStep>,
     },
@@ -310,11 +316,6 @@ pub enum Document {
         topic: String,
         prefix: String,
     },
-    #[serde(rename = "inboxLookup")]
-    InboxLookup {
-        prefix: String,
-        field: String,
-    },
     Simulator {
         label: String,
         min: u32,
@@ -452,7 +453,14 @@ impl Manifest {
                 provider,
                 requires_auth,
                 auth,
+                engine,
             } => {
+                if engine.is_some() && *provider != Some(Provider::Generation) {
+                    return Err("Only generation connectors declare an engine".into());
+                }
+                if let Some(engine) = engine {
+                    engine.validate(actions)?;
+                }
                 if let Auth::Header { header } = auth {
                     if header.is_empty()
                         || header.len() > 64
@@ -466,7 +474,7 @@ impl Manifest {
                     }
                 }
                 if provider.as_ref().is_some_and(|p| {
-                    !p.accepts(auth)
+                    (engine.is_none() && !p.accepts(auth))
                         || actions.iter().any(|a| {
                             !a.inputs.is_empty()
                                 || a.span.is_some()
@@ -484,7 +492,9 @@ impl Manifest {
                             a.id == "lookup" && a.operation == Operation::Read
                         }
                         Provider::CloudResources => super::resources::allowed(base_url, a),
-                        Provider::Generation => super::generation::allowed(base_url, a),
+                        Provider::Generation => {
+                            super::engine::allowed(base_url, engine.as_deref(), a)
+                        }
                         Provider::Deployment => super::deployment::allowed(base_url, a),
                         Provider::Telegram => {
                             base_url == "https://telegram.org"
@@ -527,14 +537,14 @@ impl Manifest {
                                 )
                         }
                     };
-                    if *requires_auth == matches!(adapter, Provider::OpenMeteo)
-                        || !actions.iter().all(allowed)
-                    {
+                    let fixed_auth = *requires_auth == matches!(adapter, Provider::OpenMeteo);
+                    if (engine.is_none() && fixed_auth) || !actions.iter().all(allowed) {
                         return Err("Invalid service endpoint or action".into());
                     }
                 }
                 let base = Url::parse(base_url).map_err(|_| "Invalid connector base URL")?;
-                if base.scheme() != "https"
+                let own_server = engine.as_ref().is_some_and(|e| e.own_server);
+                if !(base.scheme() == "https" || own_server && base.scheme() == "http")
                     || base.host_str().is_none()
                     || !base.username().is_empty()
                     || base.password().is_some()
@@ -567,15 +577,34 @@ impl Manifest {
                     }
                 }
             }
-            Content::Script { steps, calls } | Content::Workflow { steps, calls }
-                if !valid_calls(steps, calls) =>
-            {
+            Content::Script { steps, calls }
+            | Content::Workflow {
+                steps: Steps::Legacy(steps),
+                calls,
+                ..
+            } if !valid_calls(steps, calls) => {
                 return Err("Choose one valid connector action per script step (up to 30).".into())
             }
-            Content::Workflow { steps, .. } | Content::Script { steps, .. } => {
+            Content::Workflow {
+                steps: Steps::Legacy(steps),
+                ..
+            }
+            | Content::Script { steps, .. } => {
                 if steps.is_empty() || !lines(steps) {
                     return Err("Specify at least one valid step".into());
                 }
+            }
+            Content::Workflow {
+                steps: Steps::Sequence(steps),
+                inputs,
+                calls,
+            } => {
+                if !calls.is_empty() {
+                    return Err(
+                        "Legacy connector calls cannot be mixed with workflow steps.".into(),
+                    );
+                }
+                workflow_definition::validate(steps, inputs)?;
             }
             Content::Addon {
                 panels,
@@ -748,9 +777,6 @@ impl Bundle {
                         && prefix.len() <= 128
                         && !prefix.chars().any(char::is_control)
                 }
-                Document::InboxLookup { prefix, field } => {
-                    identifier(prefix) && prefix.len() <= 24 && identifier(field)
-                }
                 Document::List { items } => lines(items),
                 Document::Steps { steps, calls } => lines(steps) && valid_calls(steps, calls),
                 Document::Table { columns, rows } => {
@@ -773,11 +799,7 @@ impl Bundle {
             for path in scripts {
                 if !matches!(
                     self.files.get(path),
-                    Some(
-                        Document::JournalEvent { .. }
-                            | Document::Steps { .. }
-                            | Document::InboxLookup { .. }
-                    )
+                    Some(Document::JournalEvent { .. } | Document::Steps { .. })
                 ) {
                     return Err(format!("Expected steps in {path}"));
                 }
@@ -785,11 +807,7 @@ impl Bundle {
             for panel in panels {
                 if matches!(
                     self.files.get(&panel.entry),
-                    Some(
-                        Document::JournalEvent { .. }
-                            | Document::Steps { .. }
-                            | Document::InboxLookup { .. }
-                    )
+                    Some(Document::JournalEvent { .. } | Document::Steps { .. })
                 ) {
                     return Err(format!("Expected view in {}", panel.entry));
                 }

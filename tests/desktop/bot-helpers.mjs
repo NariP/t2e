@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openApp } from "./app.mjs";
-import { waitScale } from "./wait-scale.mjs";
+import { waitFor } from "./dom-fixture.mjs";
 
 export const organizations = {
   organizations: [
@@ -28,15 +28,7 @@ export async function botApp(t, extra = {}) {
 }
 
 export const pause = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
-export async function until(read, name, ms = 30000) {
-  const end = Date.now() + ms * waitScale;
-  for (;;) {
-    const value = await read();
-    if (value) return value;
-    if (Date.now() > end) throw Error(`Timed out waiting for ${name}`);
-    await pause(25);
-  }
-}
+export const until = (read, name, timeout) => waitFor(read, name, { timeout });
 
 export function helpers(app) {
   const act = (request) => app.backend.invoke("workspace_mutate", { request });

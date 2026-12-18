@@ -41,7 +41,13 @@ function subscribe(id: string, receive: (update: ReplyUpdate) => void) {
           if (d.done) {
             frame = null;
             signals.workspaceChange.send();
-            receive({ sessionId: id, runId: undefined, updatedAt: d.updatedAt, messages: [] });
+            receive({
+              sessionId: id,
+              runId: d.runId,
+              updatedAt: d.updatedAt,
+              messages: [],
+              ended: true,
+            });
             return;
           }
           if (

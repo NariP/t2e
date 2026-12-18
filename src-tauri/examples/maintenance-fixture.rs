@@ -74,15 +74,6 @@ fn pick_artifact_folder(root: tauri::State<ProfileRoot>) -> Result<Value, String
     serde_json::to_value(preview).map_err(|e| e.to_string())
 }
 #[tauri::command]
-fn migration_preview(root: tauri::State<ProfileRoot>) -> Result<Value, String> {
-    let source = root.0.parent().ok_or("No fixture parent")?.join("legacy");
-    if !source.join("fixture-marker").is_file() {
-        return Err("Missing synthetic backup marker".into());
-    }
-    serde_json::to_value(t2e::migration::preview_selected(&root.0, &source)?)
-        .map_err(|e| e.to_string())
-}
-#[tauri::command]
 fn simulator_control(request: Value) -> Result<Value, String> {
     if request["op"] == "list" || request["kind"] == "list" || request["op"] == "inventory" {
         Ok(json!([]))
@@ -137,18 +128,12 @@ fn main() -> Result<(), String> {
         .manage(root)
         .manage(maintenance)
         .manage(t2e::remote::Remote::default())
-        .manage(t2e::organizations::process::Processes::default())
         .invoke_handler(tauri::generate_handler![
             artifacts::artifact_library,
             inbox::inbox_action,
             simulator_control,
             t2e::remote::remote_control,
-            migration_preview,
             pick_artifact_folder,
-            t2e::migration::migration_apply,
-            t2e::migration::migration_last_report,
-            t2e::migration::migration_id_page,
-            t2e::migration::migration_cancel,
             storage::creative::creative_index,
             storage::creative::creative_action,
             creative_fixture::creative_fixture_tick,
@@ -159,12 +144,8 @@ fn main() -> Result<(), String> {
             inbox_reply,
             profile::read_profile_section,
             profile::write_profile_section,
-            storage::storage_report,
-            storage::storage_preview,
-            storage::storage_clean,
             storage::storage_notice,
             storage::sleep_settings,
-            storage::sleep_save,
             storage::sleep_manual,
             system_status,
             update_fixture::release_status,
@@ -176,10 +157,8 @@ fn main() -> Result<(), String> {
             media_host::media_selection,
             media_host::media_list,
             media_host::media_chunk,
-            media_host::archived_report,
             media_host::archived_preview,
             media_host::archived_clean,
-            project_host::output_list,
             project_host::output_chunk,
             project_host::output_reveal,
             project_host::output_review,

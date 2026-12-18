@@ -1,12 +1,13 @@
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { ErrorLine } from "@/components/ui/error-line";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { errorMessage } from "@/lib/error-text";
+import { useAction } from "@/lib/use-action";
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState } from "react";
-import { attempt } from "../attempt";
+import { useEffect, useState } from "react";
 import { type Completed, PullStack } from "./PullStack";
 import type { Language } from "./language";
 const failed = { ko: "Git 작업을 마치지 못했어요.", en: "The Git action did not finish." };
@@ -85,9 +86,7 @@ function Operations({ thread, language }: { thread: string; language: Language }
   const [card, setCard] = useState<Preview | null>(null);
   const [done, setDone] = useState<Completed | null>(null);
   const [receipt, setReceipt] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const locked = useRef(false);
+  const { busy, error, run: execute, setError } = useAction("");
   useEffect(() => {
     let mounted = true;
     invokeGit<GitState>(thread, { kind: "overview" })
@@ -100,24 +99,14 @@ function Operations({ thread, language }: { thread: string; language: Language }
     return () => {
       mounted = false;
     };
-  }, [thread]);
+  }, [setError, thread]);
   async function work(action: () => Promise<void>) {
-    if (locked.current) return;
-    locked.current = true;
-    setBusy(true);
-    setError("");
     setReceipt("");
-    await attempt(
+    await execute(
       async () => {
         await action();
       },
-      async (e) => {
-        setError(errorMessage(e, failed));
-      },
-      async () => {
-        locked.current = false;
-        setBusy(false);
-      },
+      (e) => errorMessage(e, failed),
     );
   }
   async function preview(operation: Operation, base = target, upstream = "") {
@@ -238,11 +227,7 @@ function Operations({ thread, language }: { thread: string; language: Language }
           </fieldset>
         )}
         {receipt && <output className="text-[13px] text-muted-foreground">{receipt}</output>}
-        {error && (
-          <p role="alert" className="text-[13px] text-destructive">
-            {error}
-          </p>
-        )}
+        <ErrorLine>{error}</ErrorLine>
       </CardContent>
     </Card>
   );

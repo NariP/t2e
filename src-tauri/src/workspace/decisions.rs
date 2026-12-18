@@ -111,7 +111,41 @@ pub(super) fn record_card(
     Ok(Some(card.prompt))
 }
 pub fn pending(db: &Connection, org: Option<&str>, thread: Option<&str>) -> Result<Value> {
-    rows(db,"SELECT json_object('id',d.id,'thread',d.thread,'org',s.org,'kind',d.kind,'prompt',d.prompt,'choices',json(d.choices),'options',json(d.options),'questions',coalesce(json(l.questions),json('[]')),'state',d.state,'answer',d.answer) FROM thread_decisions d JOIN threads t ON t.id=d.thread JOIN spaces s ON s.id=t.space LEFT JOIN live_decisions l ON l.decision=d.id WHERE d.state='pending' AND t.archived=0 AND s.connected=1 AND (?1 IS NULL OR s.org=?1) AND (?2 IS NULL OR t.id=?2) ORDER BY d.rowid",params![org,thread])
+    rows(db,"SELECT json_object('id',d.id,'thread',d.thread,'org',s.org,'kind',d.kind,'prompt',d.prompt,'choices',json(d.choices),'options',json(CASE WHEN d.kind='gitConnection' THEN json_object('repository',s.path) WHEN d.kind='loginCode' THEN json_remove(d.options,'$.resume') ELSE d.options END),'questions',coalesce(json(l.questions),json('[]')),'state',d.state,'answer',d.answer) FROM thread_decisions d JOIN threads t ON t.id=d.thread JOIN spaces s ON s.id=t.space LEFT JOIN live_decisions l ON l.decision=d.id WHERE (d.state='pending' OR (d.kind='loginCode' AND d.state='expired')) AND t.archived=0 AND s.connected=1 AND (?1 IS NULL OR s.org=?1) AND (?2 IS NULL OR t.id=?2) ORDER BY d.rowid",params![org,thread])
+}
+pub fn migrate(db: &Connection) -> Result<()> {
+    let placed = |db: &Connection| {
+        db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('thread_decisions') WHERE name='placed')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(error)
+    };
+    if !placed(db)? {
+        let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+            .map_err(error)?;
+        if !placed(&tx)? {
+            tx.execute_batch("ALTER TABLE thread_decisions ADD COLUMN placed INTEGER;
+                UPDATE thread_decisions SET placed=coalesce((SELECT max(m.id) FROM messages m WHERE m.thread=thread_decisions.thread AND m.request=thread_decisions.root),(SELECT max(m.id) FROM messages m WHERE m.thread=thread_decisions.thread),0);").map_err(error)?;
+        }
+        tx.commit().map_err(error)?;
+    }
+    db.execute_batch("CREATE TRIGGER IF NOT EXISTS decision_placed AFTER INSERT ON thread_decisions WHEN new.placed IS NULL
+        BEGIN UPDATE thread_decisions SET placed=coalesce((SELECT max(id) FROM messages),0) WHERE id=new.id; END;").map_err(error)
+}
+pub fn place_after_reply(db: &Connection, thread: &str, root: &str, reply: i64) -> Result<()> {
+    db.execute("UPDATE thread_decisions SET placed=?1 WHERE thread=?2 AND root=?3 AND state='pending' AND placed<?1
+        AND NOT EXISTS(SELECT 1 FROM messages m WHERE m.thread=?2 AND m.id>thread_decisions.placed AND m.id<?1)",params![reply,thread,root]).map_err(error)?;
+    Ok(())
+}
+pub fn recent(db: &Connection, thread: &str) -> Result<Value> {
+    rows(db,"SELECT json_object('id',d.id,'thread',d.thread,'kind',d.kind,'state',d.state,'answer',CASE WHEN d.kind IN ('loginCode','gitConnection') THEN '' ELSE substr(d.answer,1,300) END,'prompt',substr(d.prompt,1,600),'plan',json(CASE WHEN coalesce(json_array_length(d.options,'$.presentation.steps'),0)>0 THEN 'true' ELSE 'false' END),'after',coalesce(d.placed,0))
+        FROM (SELECT d.rowid AS position,d.* FROM thread_decisions d JOIN threads t ON t.id=d.thread
+            WHERE (d.thread=?1 OR (EXISTS(SELECT 1 FROM threads c JOIN spaces s ON s.id=c.space WHERE c.id=?1 AND s.kind='bot')
+                AND d.thread IN (SELECT child FROM tasks WHERE parent=?1 UNION SELECT g.child FROM tasks g JOIN tasks p ON g.parent=p.child WHERE p.parent=?1)))
+            AND (d.state<>'pending' OR t.archived=0)
+            ORDER BY d.rowid DESC LIMIT 50) d ORDER BY d.position",[thread])
 }
 #[derive(Deserialize)]
 struct Stored {
@@ -134,7 +168,17 @@ pub fn answer(db: &Connection, thread: &str, id: &str, input: &str) -> Result<Va
     }
 }
 pub fn answer_in_tx(db: &Connection, thread: &str, id: &str, input: &str) -> Result<Resolution> {
-    let result = required(input, 4000)?;
+    if id.starts_with("login-code:") {
+        return crate::workspace::tools::login_code::answer(db, thread, id, input)
+            .map(Resolution::Done);
+    }
+    let verified;
+    let result = if id.starts_with("git-connect:") && input != "deny" {
+        verified = crate::workspace::tools::github_connection::answer(db, thread, input)?;
+        verified.as_str()
+    } else {
+        required(input, 4000)?
+    };
     match crate::workspace::bridge::answer(db, thread, id, result)? {
         crate::workspace::bridge::Answer::Done(done) => return Ok(Resolution::Done(done)),
         crate::workspace::bridge::Answer::Expired(message) => {
@@ -142,7 +186,7 @@ pub fn answer_in_tx(db: &Connection, thread: &str, id: &str, input: &str) -> Res
         }
         crate::workspace::bridge::Answer::NotLive => {}
     }
-    let raw:String=db.query_row("SELECT json_object('state',d.state,'kind',d.kind,'answer',d.answer,'prompt',d.prompt,'choices',json(d.choices),'options',json(d.options),'root',d.root) FROM thread_decisions d JOIN threads t ON t.id=d.thread JOIN spaces s ON s.id=t.space WHERE d.id=? AND t.id=? AND t.archived=0 AND s.connected=1",params![id,thread],|r|r.get(0)).optional().map_err(error)?.ok_or("Decision unavailable.")?;
+    let raw:String=db.query_row("SELECT json_object('state',d.state,'kind',d.kind,'answer',d.answer,'prompt',d.prompt,'choices',json(d.choices),'options',json_remove(d.options,'$.presentation'),'root',d.root) FROM thread_decisions d JOIN threads t ON t.id=d.thread JOIN spaces s ON s.id=t.space WHERE d.id=? AND t.id=? AND t.archived=0 AND s.connected=1",params![id,thread],|r|r.get(0)).optional().map_err(error)?.ok_or("Decision unavailable.")?;
     let card: Stored = serde_json::from_str(&raw).map_err(error)?;
     if card.state != "pending" {
         return if card.answer == result {
@@ -154,9 +198,13 @@ pub fn answer_in_tx(db: &Connection, thread: &str, id: &str, input: &str) -> Res
     if !card.choices.is_empty() && !card.choices.iter().any(|v| v == result) {
         return Err("Choose one of the displayed answers.".into());
     }
-    let denied = card.kind == "approval" && result == "deny";
+    let denied = matches!(card.kind.as_str(), "approval" | "gitConnection") && result == "deny";
     let state = if denied { "denied" } else { "answered" };
-    let text = format!("{}\n{}", card.prompt, result);
+    let text = if card.kind == "gitConnection" && !denied {
+        result.to_owned()
+    } else {
+        format!("{}\n{}", card.prompt, result)
+    };
     let mut resume = None::<String>;
     if denied {
         crate::jobs::decision_denied(db, thread, &card.root)?;

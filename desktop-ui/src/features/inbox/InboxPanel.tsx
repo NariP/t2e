@@ -1,15 +1,17 @@
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { ErrorLine } from "@/components/ui/error-line";
 import { Input, Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
+import { attempt } from "@/lib/attempt";
+import { localDateKey } from "@/lib/format";
 import { publishOnSuccess } from "@/lib/signals";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Artifact } from "../artifacts/author";
 import { library } from "../artifacts/client";
-import { attempt } from "../attempt";
 import type { Account } from "../organizations/policy";
 import { useDirectory } from "../organizations/store";
 import { Collector } from "./Collector";
@@ -252,11 +254,7 @@ export function Sources({
             </Button>
           </>
         )}
-        {error && (
-          <p role="alert" className="text-[13px] text-destructive">
-            {error}
-          </p>
-        )}
+        <ErrorLine>{error}</ErrorLine>
       </CardContent>
     </Card>
   );
@@ -530,11 +528,7 @@ function OrganizationInbox({
       >
         {t("Include hidden", "숨긴 알림 포함")}
       </Checkbox>
-      {error && (
-        <p role="alert" className="text-[13px] text-destructive">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       {!notices.length && (
         <p className="text-[13px] leading-relaxed text-muted-foreground">
           {t("No matching notifications.", "조건에 맞는 알림이 없어요.")}
@@ -583,12 +577,7 @@ function OrganizationInbox({
                     disabled={busy || Boolean(n.todo)}
                     onClick={() =>
                       void task(() => {
-                        const now = new Date();
-                        const day = [
-                          now.getFullYear(),
-                          String(now.getMonth() + 1).padStart(2, "0"),
-                          String(now.getDate()).padStart(2, "0"),
-                        ].join("-");
+                        const day = localDateKey();
                         return local("todo", { id: n.id, day });
                       })
                     }
@@ -713,11 +702,7 @@ export default function InboxPanel({ language = "en" }: { language?: Language })
           </Label>
         </div>
       </div>
-      {error && (
-        <p role="alert" className="text-[13px] text-destructive">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       {org && directory && (
         <OrganizationInbox key={org} org={org} language={language} accounts={directory.accounts} />
       )}

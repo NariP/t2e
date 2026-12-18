@@ -6,13 +6,13 @@ import {
   CodeViewPanel,
   EnvImport,
   FigmaConnectionPanel,
+  GenerationPanel,
   GoogleConnect,
   InsightsPanel,
   McpPanel,
   PolishPanel,
   ProjectContextPanel,
   ProviderBalances,
-  ProviderPanel,
   ReviewPanel,
   ScopedDeploymentDashboard,
   SecretEntry,
@@ -26,6 +26,7 @@ import {
   WeatherPanel,
 } from "@/app/panels";
 import type { BrowserSeed } from "@/components/browser-workspace";
+import { WorkflowList } from "@/components/chat-blocks/workflow-list";
 import { JournalPanel } from "@/components/journal-panel";
 import type { WorkSeed } from "@/components/project-workspace";
 import { SettingsPanel } from "@/components/settings-panel";
@@ -114,6 +115,18 @@ const usagePane: PanelRender = (p) => (
 );
 
 const panelRenderers: Record<RenderedPanelId, PanelRender> = {
+  workflow: (p) => {
+    const [, , projectId = "", thread = ""] = p.scope.split(":");
+    return (
+      <WorkflowList
+        key={thread}
+        thread={thread}
+        org={p.org}
+        projectId={projectId}
+        canExecute={!p.suspended}
+      />
+    );
+  },
   swarm: (p) => <SwarmBoardPanel scope={p.scope} />,
   tasks: () => <TaskPanel />,
   changes: (p) => <CodeViewPanel projectId={p.scope.split(":")[2] || ""} />,
@@ -125,9 +138,14 @@ const panelRenderers: Record<RenderedPanelId, PanelRender> = {
   "remote-control": sessionCommand("remote-control"),
   todo: journal("todo"),
   journal: journal("journal"),
-  create: (p) => (
-    <ProviderPanel org={p.org} mode="create" onVault={() => p.navigate("providers")} />
-  ),
+  create: (p) =>
+    p.active && (
+      <GenerationPanel
+        key={p.scope}
+        botId={p.scope.endsWith(":bots") ? p.botId : undefined}
+        thread={p.scope.split(":")[3] || ""}
+      />
+    ),
   deployments: (p) => (
     <ScopedDeploymentDashboard
       scope={p.scope}

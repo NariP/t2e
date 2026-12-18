@@ -9,7 +9,10 @@ use crate::{
 };
 use rusqlite::Connection;
 use serde_json::Value;
-use std::{path::Path, process::Command};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 pub(super) struct Claude;
 
@@ -192,6 +195,9 @@ impl RunnerAdapter for Claude {
     }
     fn bridge_path_key(&self) -> &'static str {
         "claudePath"
+    }
+    fn made_media(&self, _remote: &str) -> Option<PathBuf> {
+        None
     }
     fn job_seats(&self) -> JobSeats {
         JobSeats {

@@ -2,6 +2,7 @@
 mod conversation_file_tests;
 pub mod creative;
 mod disk;
+pub(crate) mod made_media;
 pub(crate) mod maintenance;
 pub(crate) mod media;
 pub mod media_host;
@@ -21,7 +22,7 @@ mod tests;
 
 use crate::profile::ProfileRoot;
 use chrono::{Local, Timelike};
-use disk::{Plan, Report, Result};
+use disk::{Report, Result};
 use power::{Mode, SleepSettings};
 use serde::Serialize;
 use std::{
@@ -35,15 +36,9 @@ use tauri::{AppHandle, Manager, State};
 pub struct Maintenance {
     output: Mutex<Option<project_host::Confirmed>>,
     media: Mutex<media_host::MediaState>,
-    disk: Mutex<DiskState>,
+    disk: Mutex<()>,
     power: Mutex<PowerState>,
     distribution: Mutex<DistributionState>,
-}
-
-#[derive(Default)]
-struct DiskState {
-    counter: u64,
-    plan: Option<(u64, Plan)>,
 }
 
 #[derive(Default)]
@@ -265,11 +260,6 @@ pub fn clean_reviewed(root: &std::path::Path, ticket: &str) -> Result<()> {
     disk::clean(root, &plan)
 }
 #[tauri::command(async)]
-pub fn storage_report(root: State<ProfileRoot>, state: State<Maintenance>) -> Result<Report> {
-    let _guard = lock(&state.disk)?;
-    report(&root.0)
-}
-#[tauri::command(async)]
 pub fn storage_review(root: State<ProfileRoot>, ticket: String) -> Result<serde_json::Value> {
     review_items(&root.0, &ticket)
 }
@@ -281,42 +271,6 @@ pub fn storage_clean_reviewed(
 ) -> Result<()> {
     let _guard = lock(&state.disk)?;
     clean_reviewed(&root.0, &ticket)
-}
-#[derive(Serialize)]
-pub struct Review {
-    ticket: u64,
-    items: Vec<disk::Item>,
-}
-#[tauri::command(async)]
-pub fn storage_preview(
-    root: State<ProfileRoot>,
-    state: State<Maintenance>,
-    selected: Vec<String>,
-) -> Result<Review> {
-    let mut disk = lock(&state.disk)?;
-    let plan = disk::preview(&root.0, &selected)?;
-    disk.counter = disk
-        .counter
-        .checked_add(1)
-        .ok_or("Cleanup request limit reached")?;
-    let ticket = disk.counter;
-    let items = plan.items.clone();
-    disk.plan = Some((ticket, plan));
-    Ok(Review { ticket, items })
-}
-#[tauri::command(async)]
-pub fn storage_clean(
-    root: State<ProfileRoot>,
-    state: State<Maintenance>,
-    ticket: u64,
-) -> Result<()> {
-    let _maintenance = maintenance::exclusive(&root.0)?;
-    let mut disk = lock(&state.disk)?;
-    if Some(ticket) != disk.plan.as_ref().map(|(id, _)| *id) {
-        return Err("Review this selection again".into());
-    }
-    let (_, plan) = disk.plan.take().ok_or("Missing selection")?;
-    disk::clean(&root.0, &plan)
 }
 #[tauri::command(async)]
 pub fn storage_notice(root: State<ProfileRoot>, state: State<Maintenance>) -> Result<Option<u64>> {
@@ -366,22 +320,6 @@ pub(crate) fn sleep_preference(
         settings.during_work,
         settings.window.map(|w| (w.start, w.end)),
     ))
-}
-#[tauri::command(async)]
-pub fn sleep_save(
-    root: State<ProfileRoot>,
-    state: State<Maintenance>,
-    settings: SleepSettings,
-) -> Result<PowerView> {
-    if !settings.window.as_ref().is_none_or(|w| w.valid()) {
-        return Err("Choose different start and end times".into());
-    }
-    let mut power = lock(&state.power)?;
-    disk::save(&root.0, "sleep-settings.json", &settings)?;
-    power.settings = settings;
-    power.update(isolated())?;
-    power.error = None;
-    Ok(view(&power))
 }
 #[tauri::command(async)]
 pub fn sleep_manual(state: State<Maintenance>, mode: Mode, hour: bool) -> Result<PowerView> {
@@ -651,8 +589,11 @@ mod assertion_acceptance {
         assert_eq!(inspect(pid), expected);
     }
     #[test]
-    #[ignore = "opt-in macOS acceptance uses a temporary real idle-sleep assertion"]
+    #[ignore = "opt-in macOS acceptance uses a temporary real idle-sleep assertion; set T2E_POWER_ACCEPTANCE=1"]
     fn local_jobs_and_midnight_window_have_one_real_system_assertion_and_no_display_assertion() {
+        if std::env::var_os("T2E_POWER_ACCEPTANCE").is_none() {
+            return;
+        }
         let mut state = PowerState::default();
         state.apply_at(600, Instant::now(), false).unwrap();
         assert!(state.assertion.is_none());

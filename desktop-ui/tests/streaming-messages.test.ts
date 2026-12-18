@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { visibleMessages } from "../src/lib/live-reply.ts";
 import { advanceMessages, createMessageRevealer } from "../src/lib/streaming-messages.ts";
+import type { Session } from "../src/lib/workspace.ts";
 const message = (id: string, text: string, role = "assistant") => ({ id, text, role });
 test("new response reveals progressively, preserves user message and converges to exact markdown", () => {
   const user = message("q", "질문", "user");
@@ -56,4 +58,20 @@ test("a completed latest answer omitted by a snapshot does not replay when resto
     message("a2", "새 답변 ".repeat(100)),
   ];
   assert.ok(reveal(next)[3].text.length < next[3].text.length);
+});
+
+test("the saved copy of a streamed reply is not typed out again", () => {
+  const asked = { ...message("q9", "질문", "user"), request: "run-9" };
+  const text = "긴 답변 ".repeat(200);
+  const live = message("live:run-9", text);
+  const reveal = createMessageRevealer([asked, live]);
+  const session = { id: "s", runId: "run-9", status: "running", updatedAt: "1" };
+  const messages = [asked, { ...message("a9", text), run: "run-9" }];
+  const shown = visibleMessages({ ...session, messages } as Session, {
+    sessionId: "s",
+    runId: "run-9",
+    updatedAt: "2",
+    messages: [live],
+  });
+  assert.equal(reveal(shown), shown);
 });

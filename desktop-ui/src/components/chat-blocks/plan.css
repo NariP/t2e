@@ -44,7 +44,7 @@
   flex-direction: column;
   gap: 2px;
 }
-.plan-step button {
+.plan-step [data-slot="item"] {
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -57,10 +57,10 @@
   text-align: left;
   cursor: pointer;
 }
-.plan-step button:disabled {
+.plan-step [data-slot="item"]:disabled {
   cursor: default;
 }
-.plan-step button:not(:disabled):hover {
+.plan-step [data-slot="item"]:not(:disabled):hover {
   background: var(--secondary);
 }
 .plan-step-head {

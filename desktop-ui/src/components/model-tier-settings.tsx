@@ -1,16 +1,16 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { TIERS, type TierKey, type TierTable, modelLabel } from "@/lib/model-tiers";
 import { PROVIDERS, type Provider, isProvider, providerName } from "@/lib/providers";
+import tierDefaults from "@/lib/tier-defaults.json";
 import { type ModelChoice, call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "./ui/button";
 import { Select } from "./ui/select";
+import { notify } from "./ui/toast";
 
-const runnerOptions = [
-  { value: "", label: "봇 기본" },
-  ...PROVIDERS.map((value) => ({ value, label: providerName(value, true) })),
-];
+const runnerOptions = PROVIDERS.map((value) => ({ value, label: providerName(value, true) }));
 const CLAUDE_EFFORTS = ["", "low", "medium", "high", "xhigh", "max"];
 const CODEX_EFFORTS = ["low", "medium", "high", "xhigh"];
 const effortOptions = (list: string[]) => list.map((v) => ({ value: v, label: v || "기본" }));
@@ -23,7 +23,19 @@ function families(models: ModelChoice[] | null) {
   return [...seen].map((f) => ({ value: f, label: modelLabel(f) }));
 }
 
+const defaultTiers = Object.fromEntries(
+  TIERS.map(({ key }) => [key, { preferred: PROVIDERS[0], ...tierDefaults[key] }]),
+) as TierTable;
+const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
+const canonical = (value: unknown) =>
+  JSON.stringify(value, (_, item) =>
+    item && typeof item === "object"
+      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))
+      : item,
+  );
+
 export function ModelTierSettings() {
+  const [saved, setSaved] = useState<TierTable | null>(null);
   const [table, setTable] = useState<TierTable | null>(null);
   const [claude, setClaude] = useState<ModelChoice[] | null>(null);
   const [codex, setCodex] = useState<ModelChoice[] | null>(null);
@@ -34,8 +46,11 @@ export function ModelTierSettings() {
   useEffect(() => {
     if (!usable) return;
     void call<TierTable>("model_tiers", { operation: "get" })
-      .then(setTable)
-      .catch((e) => setError(errorMessage(e, "모델 등급표를 저장하지 못했어요.")));
+      .then((next) => {
+        setSaved(next);
+        setTable(next);
+      })
+      .catch((e) => setError(errorMessage(e, "모델 등급표를 불러오지 못했어요.")));
     void call<ModelChoice[]>("model_catalog", { provider: "claude" })
       .then(setClaude)
       .catch(() => setClaude([]));
@@ -61,12 +76,19 @@ export function ModelTierSettings() {
     ],
     [codex],
   );
-  async function save(next: TierTable, operation = "save") {
+  const changed = !same(saved, table);
+  async function save() {
+    const operation = same(table, defaultTiers) ? "reset" : "save";
     setSaving(true);
     setError("");
     await attempt(
       async () => {
-        setTable(await call<TierTable>("model_tiers", { operation, input: next }));
+        const next = await call<TierTable>("model_tiers", { operation, input: table });
+        setSaved(next);
+        setTable(next);
+        notify(
+          "저장했어요. 다음 답과 새로 맡기는 일부터 적용돼요. 진행 중인 일은 원래 모델로 끝내요.",
+        );
       },
       (e) => {
         setError(errorMessage(e, "모델 등급표를 저장하지 못했어요."));
@@ -78,7 +100,7 @@ export function ModelTierSettings() {
   }
   function changeRunner(tier: TierKey, preferred: string) {
     if (!table || (preferred !== "" && !isProvider(preferred))) return;
-    void save({ ...table, [tier]: { ...table[tier], preferred } });
+    setTable({ ...table, [tier]: { ...table[tier], preferred } });
   }
   function change(
     tier: TierKey,
@@ -87,12 +109,10 @@ export function ModelTierSettings() {
     value: string,
   ) {
     if (!table) return;
-    const next = {
+    setTable({
       ...table,
       [tier]: { ...table[tier], [provider]: { ...table[tier][provider], [key]: value } },
-    };
-    setTable(next);
-    void save(next);
+    });
   }
   if (!usable) return null;
   const withCurrent = (options: { value: string; label: string }[], value: string) =>
@@ -104,14 +124,9 @@ export function ModelTierSettings() {
       <h3>모델 등급표</h3>
       <p className="settings-hint">
         등급별 우선 AI를 고르면 역할마다 다른 AI를 섞어 쓸 수 있고, 한도에 걸리면 같은 등급 행의
-        다른 연결된 AI로 자동 전환돼요. 변경 사항은 새로 맡기는 일부터 적용돼요(봇 대화는 다음
-        답부터).
+        다른 연결된 AI로 자동 전환돼요. 저장하면 새로 맡기는 일부터 적용돼요(봇 대화는 다음 답부터).
       </p>
-      {error && (
-        <p role="alert" className="workspace-error">
-          {error}
-        </p>
-      )}
+      <ErrorLine>{error}</ErrorLine>
       {!table ? (
         <output className="settings-hint">불러오는 중…</output>
       ) : (
@@ -138,7 +153,7 @@ export function ModelTierSettings() {
                     <Select
                       compact
                       label={`${t.label} 우선 AI`}
-                      value={row.preferred ?? ""}
+                      value={row.preferred || PROVIDERS[0]}
                       disabled={saving}
                       onValueChange={(v) => changeRunner(t.key, v)}
                       options={runnerOptions}
@@ -217,17 +232,19 @@ export function ModelTierSettings() {
           </tbody>
         </table>
       )}
-      <div className="model-tier-actions">
+      <div className="model-tier-actions flex flex-wrap items-center gap-2">
+        {changed && <span className="settings-hint">저장하지 않은 변경이 있어요</span>}
         <Button
           type="button"
           variant="outline"
           size="sm"
           disabled={saving || !table}
-          onClick={() => {
-            if (table) void save(table, "reset");
-          }}
+          onClick={() => setTable(defaultTiers)}
         >
           기본값으로 되돌리기
+        </Button>
+        <Button type="button" size="sm" disabled={saving || !changed} onClick={() => void save()}>
+          저장
         </Button>
       </div>
     </section>

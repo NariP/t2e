@@ -17,13 +17,20 @@ export type BotRoute = {
   reset: () => void;
 };
 
-function leadLabel(provider: Provider, answer?: Answer) {
+const isSameModel = (ran: string, next: string) =>
+  ran === next || ran.split("-").includes(next) || ran.startsWith(`${next}-`);
+
+function leadLabel(provider: Provider, answer?: Answer, writing?: string | null) {
   const model = answer?.model ? modelLabel(answer.model) : `${providerName(provider)} 기본 모델`;
+  if (writing && answer?.model && !isSameModel(writing, answer.model))
+    return `지금 ${modelLabel(writing)} → 다음부터 ${model}`;
   return `지휘 · ${model}${answer?.effort ? ` ${answer.effort}` : ""}`;
 }
 
 export function useBotRoute(
-  session: Pick<Session, "id" | "provider" | "status" | "kind" | "permissionMode"> | undefined,
+  session:
+    | Pick<Session, "id" | "provider" | "status" | "kind" | "permissionMode" | "runModel">
+    | undefined,
 ): BotRoute | undefined {
   const id = session?.kind === "bot-chat" ? session.id : "";
   const last = session?.provider ?? "claude";
@@ -57,7 +64,7 @@ export function useBotRoute(
   return {
     provider,
     pinned: manual,
-    label: leadLabel(provider, answer),
+    label: leadLabel(provider, answer, session?.status === "running" ? session.runModel : null),
     permission: session?.permissionMode === "ask" ? "ask" : "guarded",
     send: { provider: runner, manualRunner: manual, model: "", effort: "" },
     choose: (next) => save(next),

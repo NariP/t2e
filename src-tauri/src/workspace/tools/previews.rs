@@ -1,10 +1,10 @@
-use super::{error, organization, word, Context, Result, Scope};
+use super::{approval, error, organization, word, Context, Result, Scope};
 use crate::storage::{outputs, project_host};
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::Path;
 
-const PREVIEW_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS chat_previews(id TEXT PRIMARY KEY,org TEXT NOT NULL,project TEXT,source TEXT NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL,bytes INTEGER NOT NULL DEFAULT 0,content TEXT,url TEXT,expires INTEGER,created INTEGER NOT NULL DEFAULT(unixepoch()));CREATE TABLE IF NOT EXISTS preview_approvals(token TEXT PRIMARY KEY,thread TEXT NOT NULL,call TEXT NOT NULL,expires INTEGER NOT NULL);DELETE FROM preview_approvals WHERE expires<unixepoch()";
+const PREVIEW_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS chat_previews(id TEXT PRIMARY KEY,org TEXT NOT NULL,project TEXT,source TEXT NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL,bytes INTEGER NOT NULL DEFAULT 0,content TEXT,url TEXT,expires INTEGER,created INTEGER NOT NULL DEFAULT(unixepoch()));";
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_INLINE_BYTES: usize = 256 * 1024;
 
@@ -357,43 +357,28 @@ fn open(ctx: &Context, scope: &Scope, org: &str, args: &Value) -> Result<Value> 
 }
 
 fn consume_approval(ctx: &Context, token: &str, call_key: &str) -> Result<()> {
-    let used: Option<String> = ctx
-        .db
-        .query_row(
-            "DELETE FROM preview_approvals WHERE token=? AND thread=? AND call=? AND expires>=unixepoch() RETURNING token",
-            params![token, ctx.thread, call_key],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(error)?;
-    if used.is_none() {
-        return Err("This approval expired or does not match the request. Ask again.".into());
-    }
-    Ok(())
+    approval::check(ctx, "previews", token, call_key).map(drop)
 }
 
 fn request_approval(
     ctx: &Context,
-    call_key: &str,
+    call: &str,
     title: String,
     details: String,
     operation: &str,
 ) -> Result<Value> {
-    let token = uuid::Uuid::new_v4().to_string();
-    ctx.db
-        .execute(
-            "INSERT INTO preview_approvals(token,thread,call,expires) VALUES(?,?,?,unixepoch()+600)",
-            params![token, ctx.thread, call_key],
-        )
-        .map_err(error)?;
-    Ok(json!({
-        "approvalRequired": {
-            "title": title,
-            "details": details,
-            "operation": operation,
-            "token": token,
-        }
-    }))
+    let tool = "previews";
+    approval::ask(
+        ctx,
+        approval::Ask {
+            tool,
+            call,
+            title,
+            details,
+            operation,
+        },
+        None,
+    )
 }
 
 fn share(ctx: &Context, scope: &Scope, org: &str, args: &Value, host: &dyn Host) -> Result<Value> {

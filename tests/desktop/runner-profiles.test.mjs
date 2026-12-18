@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
-import { build } from "esbuild";
 import { registeredCommands } from "../../scripts/desktop-commands.mjs";
 import { argumentContracts } from "../../scripts/tauri-arguments.mjs";
+import { buildUi as build } from "../support/ui.mjs";
 import { ui } from "./addon-helpers.mjs";
 import { mountDesktop } from "./dom-fixture.mjs";
 
@@ -233,6 +233,12 @@ test("input-bar switcher shows active profile, switches manually, invalidates mo
     await view.find(
       () => claudeCatalogCalls > beforeSwitchCalls,
       "model catalog invalidated and refetched after profile switch",
+    );
+    await view.find(
+      () =>
+        !view.doc.querySelector('[aria-label="실행기 및 프로필"]') &&
+        view.doc.activeElement === trigger,
+      "runner picker closed and gave focus back",
     );
     model.click();
     const popover = await view.find(

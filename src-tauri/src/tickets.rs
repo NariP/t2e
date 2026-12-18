@@ -1,9 +1,10 @@
-use crate::{organizations::process::Processes, profile::ProfileRoot};
+use crate::profile::ProfileRoot;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 use std::{path::Path, sync::OnceLock};
 use tauri::State;
 mod generate;
+pub(crate) use generate::review as review_generation;
 mod sessions;
 mod share;
 #[cfg(test)]
@@ -16,9 +17,7 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS tickets(ticket TEXT PRIMARY KEY
 CREATE INDEX IF NOT EXISTS tickets_by_thread ON tickets(thread)";
 const UNCONFIRMED: &str = "확인되지 않은 실행: 실행 도중 앱이 꺼져 결과를 확인하지 못했어요. 대상의 상태를 직접 확인해 주세요.";
 
-fn error(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err as error;
 
 pub(crate) struct Origin {
     pub thread: String,
@@ -39,7 +38,6 @@ pub(crate) struct Draft {
 
 pub(crate) struct Env<'a> {
     pub root: &'a Path,
-    pub processes: &'a Processes,
 }
 
 pub(crate) struct Kind {
@@ -212,6 +210,19 @@ pub fn review(root: &Path, ticket: &str) -> Result<Value> {
     if let (Value::Object(card), Value::Object(state)) = (&mut card, outcome(&row, false)) {
         card.extend(state);
     }
+    if row.kind == "creative.generate" && card["state"] == "pending" {
+        let payload: Value = serde_json::from_str(&row.payload).map_err(error)?;
+        if !payload["key"].is_null()
+            && crate::storage::creative::check_draft(
+                &crate::profile::ProfileRoot(root.to_owned()),
+                payload["org"].as_str().unwrap_or_default(),
+                payload["job"].as_str().unwrap_or_default(),
+            )
+            .is_err()
+        {
+            card["generationKey"] = payload["key"].clone();
+        }
+    }
     Ok(card)
 }
 
@@ -242,7 +253,7 @@ fn origin(db: &Connection, row: &Row) -> Result<Origin> {
     .ok_or_else(|| format!("이 카드를 만든 대화가 보관되었거나 없어졌어요. {AGAIN}"))
 }
 
-pub fn commit(root: &Path, processes: &Processes, ticket: &str) -> Result<Value> {
+pub fn commit(root: &Path, ticket: &str) -> Result<Value> {
     let mut db = crate::workspace::model::database(root)?;
     setup(&db)?;
     let row = read(&db, ticket)?;
@@ -253,7 +264,7 @@ pub fn commit(root: &Path, processes: &Processes, ticket: &str) -> Result<Value>
     }
     let kind = kind(&row.kind)?;
     let payload: Value = serde_json::from_str(&row.payload).map_err(error)?;
-    let env = Env { root, processes };
+    let env = Env { root };
     let from = origin(&db, &row)?;
     (kind.check)(&env, &db, &from, &payload)?;
     let claimed = db
@@ -301,12 +312,8 @@ pub fn ticket_review(root: State<ProfileRoot>, ticket: String) -> Result<Value> 
 }
 
 #[tauri::command(async)]
-pub fn ticket_commit(
-    root: State<ProfileRoot>,
-    processes: State<Processes>,
-    ticket: String,
-) -> Result<Value> {
-    commit(&root.0, &processes, &ticket)
+pub fn ticket_commit(root: State<ProfileRoot>, ticket: String) -> Result<Value> {
+    commit(&root.0, &ticket)
 }
 
 #[tauri::command(async)]

@@ -161,7 +161,7 @@ fn p66_role_rules_and_scoped_recent_tasks_are_shared_without_expanding_child_per
     let lead = crate::today::bots::prompt(&f.db, "chat").unwrap();
     let child = crate::today::bots::prompt(&f.db, &id).unwrap();
     for context in [&lead, &child] {
-        for n in 1..=22 {
+        for n in 1..=25 {
             assert!(context.contains(&format!("\n{n}. ")), "rule {n}");
         }
         for rule in [
@@ -180,18 +180,75 @@ fn p66_role_rules_and_scoped_recent_tasks_are_shared_without_expanding_child_per
             "bot_allow",
             "session_inquiry",
             "flow_propose",
+            "only what is needed to answer the user's question",
+            "brief.question",
+            "더 볼까요?",
+            "status \"partial\"",
+            "먼저 답",
+            "directly records",
+            "추정",
         ] {
             assert!(context.contains(rule), "{rule}");
         }
     }
     assert!(
         lead.contains(&id)
-            && lead.contains("latest reply")
+            && !lead.contains("latest reply")
             && lead.contains("task-01")
             && !lead.contains("task-00")
     );
     assert!(!lead.contains(&f.foreign) && !lead.contains(&f.outside));
     assert!(!child.contains("latest reply"));
+}
+
+#[test]
+fn bot_tasks_leave_the_role_section_and_change_only_a_few_lines() {
+    let f = fixture();
+    let section = |name: &str| -> String {
+        crate::today::bots::sections(&f.db, "chat")
+            .unwrap()
+            .into_iter()
+            .find(|(section, _)| *section == name)
+            .map(|(_, text)| text)
+            .unwrap_or_default()
+    };
+    let mut ids = vec![];
+    for i in 0..12 {
+        let key = format!("item-{i}");
+        let id = delegation::create(&f.db, "chat", &f.project, &format!("task-{i:02}"), &key)
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        if i < 11 {
+            delegation::report(&f.db, &id, &key, "done", "done").unwrap();
+        }
+        ids.push((id, key));
+    }
+    let soul = section("bot_soul");
+    let tasks = section("bot_tasks");
+    assert!(!soul.contains("task-") && !soul.contains(&ids[11].0));
+    let lines: Vec<&str> = tasks.lines().collect();
+    assert_eq!(lines.len(), 11, "{tasks}");
+    assert!(
+        lines[0].starts_with("- ")
+            && lines[0].contains("task-11")
+            && lines[0].contains(&format!("(ready, task:#{})", ids[11].0))
+    );
+    assert!(lines[1].contains("task-10") && lines[1].contains("(done, task:#"));
+    assert!(lines[10].contains("2 more") && !tasks.contains("task-00"));
+    assert!(lines.iter().all(|line| line.chars().count() < 200));
+    f.db.execute(
+        "INSERT INTO messages(thread,role,body) VALUES(?,'assistant','progress')",
+        [&ids[3].0],
+    )
+    .unwrap();
+    assert_eq!(section("bot_tasks"), tasks);
+    delegation::report(&f.db, &ids[11].0, &ids[11].1, "done", "done").unwrap();
+    assert_eq!(section("bot_soul"), soul);
+    let changed = section("bot_tasks");
+    assert_ne!(changed, tasks);
+    assert!(changed.contains(&format!("(done, task:#{})", ids[11].0)));
 }
 
 #[test]
@@ -271,7 +328,7 @@ fn p66_existing_database_keeps_the_original_task_and_serializes_pending_revision
     assert_eq!(
         count(
             &db,
-            "SELECT count(*) FROM messages WHERE thread='chat' AND body LIKE '%revised'"
+            "SELECT count(*) FROM bot_receipts WHERE parent='chat' AND body='revised'"
         ),
         2
     );
@@ -318,11 +375,14 @@ fn p66_fixed_lead_and_worker_rules_are_cached_separately_from_changing_task_data
             sections
                 .iter()
                 .find(|(name, _)| *name == key)
-                .unwrap()
-                .1
-                .clone()
+                .map(|(_, text)| text.clone())
+                .unwrap_or_default()
         };
-        (section("bot_rules"), section("bot_soul"))
+        (
+            section("bot_rules"),
+            section("bot_soul"),
+            section("bot_tasks"),
+        )
     };
     let before = delivery(&mut f.db, "chat", "first");
     let child = delegation::create(&f.db, "chat", &f.project, "Draft", "draft").unwrap()["id"]
@@ -334,8 +394,9 @@ fn p66_fixed_lead_and_worker_rules_are_cached_separately_from_changing_task_data
     assert!(before.0.contains("shared core") && before.0.contains("once after the final merge"));
     assert_eq!(before.0, worker.0);
     assert_eq!(before.0, after.0);
-    assert!(!before.1.contains(&child) && after.1.contains(&child));
-    assert!(!after.1.contains("shared core"));
+    assert_eq!(before.1, after.1);
+    assert!(!before.2.contains(&child) && after.2.contains(&child));
+    assert!(!after.1.contains("shared core") && !after.2.contains("shared core"));
 }
 
 #[test]
@@ -392,7 +453,7 @@ fn p66_revision_failure_before_delivery_releases_the_slot_and_retry_still_report
     assert_eq!(
         count(
             &f.db,
-            "SELECT count(*) FROM messages WHERE thread='chat' AND body LIKE '%retry finished'"
+            "SELECT count(*) FROM bot_receipts WHERE parent='chat' AND body='retry finished'"
         ),
         1
     );
@@ -469,4 +530,46 @@ fn p66_unstarted_task_accepts_a_revision_without_creating_a_second_task() {
     let resumed = model::followups::claim(&mut f.db, child).unwrap().unwrap();
     assert_eq!(resumed.options.model(), "selected");
     assert_eq!(resumed.text, "Edit");
+}
+
+#[test]
+fn a_finished_task_report_carries_its_evidence_label_into_the_parent_chat() {
+    let f = fixture();
+    let ask = |key: &str, outcome: Value| -> String {
+        let child = delegation::create(&f.db, "chat", &f.project, "Who opened the branch", key)
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        f.db.execute(
+            "INSERT INTO run_outcomes(thread,request,body) VALUES(?,?,?)",
+            params![child, key, outcome.to_string()],
+        )
+        .unwrap();
+        delegation::report(&f.db, &child, key, "account-b opened it", "done").unwrap();
+        f.db.query_row(
+            "SELECT body FROM bot_receipts WHERE child=?",
+            [&child],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    let inferred = ask(
+        "inferred",
+        json!({"source":"agent_report","status":"completed","summary":"account-b","evidence":["log"],"remaining":[],"evidenceKind":"inferred","basis":"first commit author"}),
+    );
+    assert_eq!(
+        inferred,
+        "account-b opened it\n근거: 추정 · first commit author"
+    );
+    let direct = ask(
+        "direct",
+        json!({"source":"agent_report","status":"completed","summary":"account-b","evidence":["record"],"remaining":[],"evidenceKind":"direct","basis":"branch creation record"}),
+    );
+    assert!(
+        direct.ends_with("\n근거: 직접 확인 · branch creation record"),
+        "{direct}"
+    );
+    let unlabelled = ask("plain", json!({"status":"unverified"}));
+    assert_eq!(unlabelled, "account-b opened it");
 }

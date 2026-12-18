@@ -1,24 +1,26 @@
+import { ErrorLine } from "@/components/ui/error-line";
+import { ConversationStrip } from "@/features/creative/Progress";
 import { attemptSync, attempt as settle } from "@/lib/attempt";
 import { useBotRoute } from "@/lib/bot-route";
 import { answerWithRefresh } from "@/lib/decision-format";
 import { hasDeploymentActivity } from "@/lib/deployment-activity";
 import { clearDraft, flushDraft, readDraft, saveDraft } from "@/lib/draft-storage";
 import { errorMessage } from "@/lib/error-text";
+import { formatTime } from "@/lib/format";
 import { tagLabel, visibleIn } from "@/lib/orgs";
 import { type Provider, providerName } from "@/lib/providers";
 import { setQuote, useQuote, withQuote } from "@/lib/reply-quote";
 import { sessionStatusLabel } from "@/lib/session-status";
 import { signals } from "@/lib/signals";
 import { readStored, readStoredJson, writeStored, writeStoredJson } from "@/lib/stored";
+import { useAction } from "@/lib/use-action";
 import { useExternalSessionSync } from "@/lib/use-external-session-sync";
 import { useUiRequest } from "@/lib/use-ui-request";
-import { BotTasksPopover } from "./bot-tasks-popover";
-import { BotTierButton } from "./bot-tier-button";
+import { ChatComposer } from "./chat-composer";
 import { ConnectProjectDialog } from "./connect-project-dialog";
-import { CompactionNotice, ContextIndicator } from "./context-indicator";
+import { CompactionNotice } from "./context-indicator";
 import { deferred } from "./deferred";
 import { FollowupComposerContext, useFollowupComposer } from "./followup-composer";
-import { FollowupControls } from "./followup-controls";
 import { LatestMessageButton } from "./latest-message-button";
 import { ProjectDiffTab, ProjectMemoryDialog, ProjectMemoryTab } from "./project-tabs";
 import { ReplyChip } from "./reply-quote";
@@ -33,13 +35,11 @@ import { type FailedEntry, SubmittedMessage, useSubmittedDraft } from "./submitt
 import { Checkbox } from "./ui/checkbox";
 import { Input, Textarea } from "./ui/input";
 import { Pressable, inputGroup } from "./ui/rows";
-import { VoiceInput } from "./voice-input";
 import { LazyDetails, WorkActivities } from "./work-activities";
 const DeploymentChatCard = deferred<
   React.ComponentProps<typeof import("./deployment-dashboard")["DeploymentChatCard"]>
 >(() => import("./deployment-dashboard").then((m) => ({ default: m.DeploymentChatCard })));
 import { AgentMark } from "@/components/agent-mark";
-import { ProviderProfileSelect } from "@/components/provider-profile-select";
 import { Select } from "@/components/ui/select";
 import { claimAddonText, readInstalledAddons } from "@/features/addons/model";
 import {
@@ -52,26 +52,24 @@ import {
 } from "@/lib/bots";
 import { type Preference, settingRequest } from "@/lib/settings";
 import { useAppToolEvents } from "@/lib/use-app-tool-events";
-import { useAutoGrow } from "@/lib/use-auto-grow";
 import { useWorkspaceError } from "@/lib/use-workspace";
 import { useRunError, workspaceStore } from "@/lib/workspace-store";
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
 import { ApprovalCard } from "./approval-card";
 import {
   type DraftAttachment,
   moveAttachmentDraft,
   useComposerAttachments,
 } from "./composer-attachments";
-import { ComposerTools } from "./composer-tools";
-import { PermissionControl } from "./permission-control";
 import { ProjectArtifacts } from "./project-artifacts";
 import { Timed } from "./render-probe";
 import { SettingsConfirmation } from "./settings-panel";
 import { useSlashLauncher } from "./slash-launcher";
+import { useFailureToast } from "./ui/toast";
 import { VirtualMessages, useTranscriptFollow } from "./virtual-messages";
 import { useWorkbench } from "./workbench";
 
-import { ModelSettings, savedModelSelection, useChatRoute } from "@/components/model-settings";
+import { savedModelSelection, useChatRoute } from "@/components/model-settings";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -90,16 +88,18 @@ import {
   call,
   nativeWorkspace,
 } from "@/lib/workspace";
-import { ArrowUp, ChevronRight, FolderPlus, Plus, RefreshCw, Square } from "lucide-react";
+import { ChevronRight, FolderPlus, Plus, RefreshCw } from "lucide-react";
 import "@/workspace.css";
 import { setCodeViewSession } from "@/lib/code-view";
 import { withKeys } from "@/lib/keys";
 import { useProjectMemories } from "@/lib/project-memories";
 import { useSessionGit } from "@/lib/session-git";
 import { GitActions } from "./git-actions";
+import { DecisionRenderer } from "./inline-decisions";
 import { SessionGitLine } from "./session-git-line";
 
 export type WorkSeed = {
+  historyPane?: string;
   projectId?: string;
   sessionId?: string;
   prompt: string;
@@ -184,7 +184,7 @@ function SettingsHistory({ entries }: { entries: SettingsEntry[] }) {
       {open &&
         withKeys(entries, (s) => JSON.stringify(s)).map(({ key, item: s }) => (
           <p key={key}>
-            {new Date(s.at).toLocaleTimeString("ko-KR")} · {describeSetting(s)}
+            {formatTime(s.at)} · {describeSetting(s)}
           </p>
         ))}
     </details>
@@ -333,8 +333,7 @@ export function ProjectWorkspace({
     storePinned(pinned);
   }, [pinned]);
   const [tab, setTab] = useState<"chat" | "diff" | "memory" | "artifacts">("chat");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run: execute, setError } = useAction("");
   const [dismissedPromos, setDismissedPromos] = useState<string[]>(() =>
     readStoredJson<string[]>("t2e.skill-promo-dismissed", []),
   );
@@ -374,7 +373,7 @@ export function ProjectWorkspace({
     return () => {
       alive = false;
     };
-  }, []);
+  }, [setError]);
   const [seenSeed, setSeenSeed] = useState<WorkSeed | null | undefined>(undefined);
   const [seedDraft, setSeedDraft] = useState<{ key: string; text: string } | null>(null);
   if (seenSeed !== seed) {
@@ -385,7 +384,7 @@ export function ProjectWorkspace({
         setSeedDraft({ key, text: seed.prompt });
         setShownDraftKey(key);
       }
-      setPrompt(seed.prompt || readStored(key) || "");
+      setPrompt(seed.prompt || readDraft(key) || "");
       setProvider(seed.provider);
       setModel(seed.model ?? savedModelSelection(seed.provider).model);
       setEffort(seed.effort ?? savedModelSelection(seed.provider).effort);
@@ -537,7 +536,6 @@ export function ProjectWorkspace({
   useEffect(() => {
     if (quote) composerInput.current?.focus();
   }, [quote]);
-  useAutoGrow(composerInput, queueEdit.value ?? prompt);
   const active =
     session && ["running", "waiting", "queued"].includes(session.status) ? session : undefined;
   const memories = useProjectMemories(project?.id, memoryRevision, tab === "memory");
@@ -552,6 +550,7 @@ export function ProjectWorkspace({
     (a, b) => paused || sameList(a, b),
   );
   const runError = useRunError(session?.id);
+  useFailureToast(`workspace-${useId()}`, error || runError.reason, "대화 작업을 마치지 못했어요.");
   const submission = useSubmittedDraft(draftKey, landing);
   if (awaiting !== submission.pending.length > 0) setAwaiting(submission.pending.length > 0);
   const follow = useTranscriptFollow(
@@ -561,19 +560,7 @@ export function ProjectWorkspace({
     submission.pending.length ? submission.pending : session?.messages,
   );
   async function attempt(fn: () => Promise<void>) {
-    setError("");
-    setBusy(true);
-    await settle(
-      async () => {
-        await fn();
-      },
-      (e) => {
-        setError(errorMessage(e, "대화 작업을 마치지 못했어요."));
-      },
-      () => {
-        setBusy(false);
-      },
-    );
+    await execute(fn, (e) => errorMessage(e, "대화 작업을 마치지 못했어요."));
   }
   const selectSession = (
     s: Pick<Session, "id" | "projectId" | "provider" | "model" | "effort">,
@@ -614,7 +601,6 @@ export function ProjectWorkspace({
   const sendDraft = async (retry?: FailedEntry, immediate = false) => {
     if (voiceActive || (!active && route.pending) || route.error) return;
     if (!retry) {
-      if (queueEdit.editing) return queueEdit.save();
       if (submission.sending() || (!prompt.trim() && !attachment.files.length)) return;
       if (slash.execute(prompt)) return;
       if (!active && !session?.followUps?.length) {
@@ -739,6 +725,10 @@ export function ProjectWorkspace({
       : null;
   const sessionStatus = session?.status;
   const compactionNotice = <CompactionNotice session={session} />;
+  const hasProvider =
+    !!selection.customProviderId ||
+    !!engines?.[bot?.provider || session?.provider || provider].subscription;
+  const providerLocked = !!active || busy || sending || !!session?.followUps?.length;
   const transcriptMeta = useMemo(() => {
     const settings = (settingsHistory || []).filter(
       (s) => !["owned_run_stopped", "owned_run_ended", "task_outcome"].includes(s.event || ""),
@@ -764,49 +754,6 @@ export function ProjectWorkspace({
   }, [activities, settingsHistory, context, statusText, sessionStatus]);
   useEffect(() => () => flushDraft(draftKey), [draftKey]);
 
-  function renderComposerAction() {
-    const hasDraft = !!prompt.trim() || attachment.files.length > 0;
-    const isComposing = voiceActive || busy || sending || attachment.loading;
-    if (active && hasDraft) return <FollowupControls disabled={isComposing} />;
-    if (active) {
-      return (
-        <Button
-          type="button"
-          className="work-send"
-          aria-label="작업 중단"
-          disabled={busy}
-          onClick={() =>
-            void attempt(async () => {
-              await call("stop_work", { sessionId: active.id });
-              await refresh();
-            })
-          }
-        >
-          <Square size={12} fill="currentColor" />
-        </Button>
-      );
-    }
-    const hasProvider =
-      !!selection.customProviderId ||
-      !!engines?.[bot?.provider || session?.provider || provider].subscription;
-    const canSubmit =
-      hasDraft &&
-      !isComposing &&
-      engines?.nodeFound &&
-      hasProvider &&
-      !route.pending &&
-      !route.error;
-    return (
-      <Button
-        type="submit"
-        className="work-send"
-        aria-label={session ? "이어서 실행" : "실행"}
-        disabled={!canSubmit}
-      >
-        <ArrowUp size={17} />
-      </Button>
-    );
-  }
   return (
     <FollowupComposerContext.Provider value={queueEdit.context}>
       <div className="project-workspace">
@@ -834,7 +781,7 @@ export function ProjectWorkspace({
                 </Pressable>
                 <Button
                   variant="ghost"
-                  size="icon-xs"
+                  size="icon"
                   aria-label={`${s.title} 탭 닫기`}
                   onClick={() => {
                     setPinned((old) => old.filter((id) => id !== s.id));
@@ -856,12 +803,7 @@ export function ProjectWorkspace({
           </div>
         )}
 
-        {route.error && <p role="alert">{route.error}</p>}
-        {(error || runError.reason) && (
-          <div role="alert" className="workspace-error">
-            {error || runError.reason}
-          </div>
-        )}
+        <ErrorLine>{route.error}</ErrorLine>
         <div className="work-layout">
           <div className="workspace-toolbar" hidden={compact}>
             {projects.length > 0 && (
@@ -900,14 +842,14 @@ export function ProjectWorkspace({
             )}
             <Button
               variant="ghost"
+              size="icon"
               aria-label="프로젝트 연결"
-              title="프로젝트 연결"
               disabled={!nativeWorkspace}
               onClick={() => {
                 setConnecting(true);
               }}
             >
-              <FolderPlus size={16} />
+              <FolderPlus />
             </Button>
           </div>
           <details className="session-management" hidden={compact && !settingsOpen}>
@@ -1073,14 +1015,37 @@ export function ProjectWorkspace({
                       )}
                       {session && (
                         <Timed id="transcript">
-                          <VirtualMessages
-                            key={session.id}
-                            session={session}
-                            projectId={project.id}
-                            name={providerName(session.provider, true)}
-                            scrollRef={scroll}
-                            beforeReply={transcriptMeta}
-                          />
+                          <DecisionRenderer
+                            value={(a, sessionId) => (
+                              <ApprovalCard
+                                key={a.id}
+                                approval={a}
+                                onAnswer={(allow, answers) =>
+                                  attempt(() =>
+                                    answerWithRefresh(
+                                      () =>
+                                        call("answer_work", {
+                                          sessionId,
+                                          approvalId: a.id,
+                                          allow,
+                                          answers,
+                                        }),
+                                      refresh,
+                                    ),
+                                  )
+                                }
+                              />
+                            )}
+                          >
+                            <VirtualMessages
+                              key={session.id}
+                              session={session}
+                              projectId={project.id}
+                              name={providerName(session.provider, true)}
+                              scrollRef={scroll}
+                              beforeReply={transcriptMeta}
+                            />
+                          </DecisionRenderer>
                         </Timed>
                       )}
                       <SubmittedMessage
@@ -1096,30 +1061,10 @@ export function ProjectWorkspace({
                       />
                       {hasDeploymentActivity(session) && <DeploymentChatCard session={session} />}
                       {session?.error && !submission.isPreviousFailure(session) && (
-                        <div className="workspace-error">
+                        <ErrorLine>
                           {errorMessage(session.error, "대화 작업을 마치지 못했어요.")}
-                        </div>
+                        </ErrorLine>
                       )}
-                      {session?.approvals.map((a) => (
-                        <ApprovalCard
-                          key={a.id}
-                          approval={a}
-                          onAnswer={(allow, answers) =>
-                            attempt(() =>
-                              answerWithRefresh(
-                                () =>
-                                  call("answer_work", {
-                                    sessionId: session.id,
-                                    approvalId: a.id,
-                                    allow,
-                                    answers,
-                                  }),
-                                refresh,
-                              ),
-                            )
-                          }
-                        />
-                      ))}
                     </div>
                     {pendingSettings && (
                       <SettingsConfirmation
@@ -1127,160 +1072,108 @@ export function ProjectWorkspace({
                         onDone={() => setPendingSettings(null)}
                       />
                     )}
-                    {session?.kind === "bot-chat" && <BotTasksPopover sessionId={session.id} />}
-                    <form
-                      ref={editForm}
-                      className={`work-compose ${inputGroup} ${attachment.dragging ? "attachment-dragging" : ""}`}
-                      {...(queueEdit.editing ? {} : attachment.events)}
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        void sendDraft();
-                      }}
-                    >
-                      {follow.away && (
-                        <LatestMessageButton
-                          className="transcript-latest"
-                          onClick={follow.latest}
-                        />
-                      )}
-                      {compactionNotice}
-                      {queueEdit.editing ? (
-                        queueEdit.header
-                      ) : (
-                        <>
-                          {attachment.picker}
-                          {attachment.preview}
-                          {slash.menu}
-                        </>
-                      )}
-                      {quote && session && !queueEdit.editing && (
-                        <ReplyChip sessionId={session.id} quote={quote} />
-                      )}
-                      <Textarea
-                        bare
-                        ref={composerInput}
-                        {...slash.inputProps}
-                        aria-label="프로젝트 작업 요청"
-                        placeholder={
-                          session ? "이어서 요청하세요" : "이 프로젝트에서 할 일을 입력하세요"
-                        }
-                        value={queueEdit.value ?? prompt}
-                        disabled={queueEdit.busy || voiceActive}
-                        maxLength={queueEdit.editing ? 50000 : undefined}
-                        onChange={(e) => {
-                          if (queueEdit.editing) queueEdit.change(e.target.value);
-                          else {
-                            setPrompt(e.target.value);
-                            saveDraft(draftKey, e.target.value);
-                          }
-                        }}
-                        onKeyDown={(e) => {
-                          if (queueEdit.editing) {
-                            if (e.key === "Escape") {
-                              e.preventDefault();
-                              queueEdit.cancel();
-                              return;
-                            }
-                            if (
-                              e.key === "Enter" &&
-                              !e.shiftKey &&
-                              !e.nativeEvent.isComposing &&
-                              e.keyCode !== 229
-                            ) {
-                              e.preventDefault();
-                              void queueEdit.save();
-                            }
-                            return;
-                          }
-                          if (slash.onKeyDown(e)) return;
-                          if (
-                            e.key === "Enter" &&
-                            !e.shiftKey &&
-                            !e.nativeEvent.isComposing &&
-                            e.keyCode !== 229
-                          ) {
-                            e.preventDefault();
-                            if (
-                              (prompt.trim() || attachment.files.length) &&
-                              !attachment.loading &&
-                              !busy
-                            )
-                              void sendDraft();
-                          }
-                        }}
+                    {!paused && session && project && (
+                      <ConversationStrip
+                        key={session.id}
+                        sessionId={session.id}
+                        org={project.org}
+                        bot={session.kind === "bot-chat"}
                       />
-                      {queueEdit.editing ? (
-                        queueEdit.actions
-                      ) : (
-                        <div className="work-compose-toolbar compact-composebar">
-                          <ComposerTools onAttach={attachment.pick} />
-                          {!bot && (
-                            <PermissionControl
-                              value={session?.reviewOnly ? "ask" : permission}
-                              onChange={setPermission}
-                              disabled={!!active || !!session?.reviewOnly}
+                    )}
+                    <ChatComposer
+                      formRef={editForm}
+                      inputRef={composerInput}
+                      editor={queueEdit}
+                      attachment={attachment}
+                      className={`work-compose ${inputGroup}`}
+                      toolbarClass="work-compose-toolbar"
+                      label="프로젝트 작업 요청"
+                      placeholder={
+                        session ? "이어서 요청하세요" : "이 프로젝트에서 할 일을 입력하세요"
+                      }
+                      value={prompt}
+                      onChange={(text) => {
+                        setPrompt(text);
+                        saveDraft(draftKey, text);
+                      }}
+                      voiceActive={voiceActive}
+                      onSend={() => void sendDraft()}
+                      deferSend={route.pending ? route.submitWhenReady : undefined}
+                      slash={slash}
+                      header={
+                        <>
+                          {follow.away && (
+                            <LatestMessageButton
+                              className="transcript-latest"
+                              onClick={follow.latest}
                             />
                           )}
-                          <ProviderProfileSelect
-                            onChooseRunner={() => {
-                              chosenRunnerThread.current = session?.id || null;
-                            }}
-                            label="실행기 선택"
-                            provider={provider}
-                            disabled={!!active || busy || sending || !!session?.followUps?.length}
-                            onChangeProvider={changeProvider}
-                            onFollowTable={bot?.pinned ? bot.reset : undefined}
-                          />
-                          <fieldset
-                            data-block="div"
-                            className="composer-model-group"
-                            aria-label="컨텍스트와 모델"
-                          >
-                            <ContextIndicator
-                              session={session?.provider === provider ? session : undefined}
-                            />
-                            {bot ? (
-                              <BotTierButton {...bot} openRequest={modelRequest} />
-                            ) : (
-                              <ModelSettings
-                                openRequest={modelRequest}
-                                compact
-                                provider={provider}
-                                {...selection}
-                                orgId={project.org || null}
-                                newChat={!session}
-                                disabled={
-                                  !!active ||
-                                  busy ||
-                                  sending ||
-                                  route.pending ||
-                                  !!session?.followUps?.length
+                          {compactionNotice}
+                        </>
+                      }
+                      afterFiles={
+                        quote && session && <ReplyChip sessionId={session.id} quote={quote} />
+                      }
+                      tools={{
+                        permission: bot
+                          ? undefined
+                          : {
+                              value: session?.reviewOnly ? "ask" : permission,
+                              onChange: setPermission,
+                              disabled: !!active || !!session?.reviewOnly,
+                            },
+                        runner: {
+                          onChooseRunner: () => {
+                            chosenRunnerThread.current = session?.id || null;
+                          },
+                          label: "실행기 선택",
+                          provider,
+                          disabled: providerLocked,
+                          onChangeProvider: changeProvider,
+                          onFollowTable: bot?.pinned ? bot.reset : undefined,
+                        },
+                        context: session?.provider === provider ? session : undefined,
+                        model: bot
+                          ? { tier: { ...bot, openRequest: modelRequest } }
+                          : {
+                              openRequest: modelRequest,
+                              provider,
+                              ...selection,
+                              orgId: project.org || null,
+                              newChat: !session,
+                              disabled: providerLocked || route.pending,
+                              onChange: (next) => {
+                                route.choose(next);
+                                if (!next.customProviderId) {
+                                  setModel(next.model);
+                                  setEffort(next.effort);
                                 }
-                                onChange={(next) => {
-                                  route.choose(next);
-                                  if (!next.customProviderId) {
-                                    setModel(next.model);
-                                    setEffort(next.effort);
-                                  }
-                                }}
-                              />
-                            )}
-                          </fieldset>
-
-                          <VoiceInput
-                            scope={draftKey}
-                            value={prompt}
-                            onChange={(text) => {
-                              setPrompt(text);
-                              saveDraft(draftKey, text);
-                            }}
-                            onActiveChange={setVoiceActive}
-                            disabled={busy || sending || !!session?.reviewOnly}
-                          />
-                          {renderComposerAction()}
-                        </div>
-                      )}
-                    </form>
+                              },
+                            },
+                        voice: {
+                          scope: draftKey,
+                          onActiveChange: setVoiceActive,
+                          disabled: busy || sending || !!session?.reviewOnly,
+                        },
+                      }}
+                      actions={{
+                        running: !!active,
+                        busy: busy || sending,
+                        sendDisabled:
+                          !engines?.nodeFound || !hasProvider || route.pending || !!route.error,
+                        sendLabel: session ? "이어서 실행" : "실행",
+                        className: "work-send",
+                        stopDisabled: busy,
+                        stopFill: "currentColor",
+                        onStop: () => {
+                          if (active)
+                            void attempt(async () => {
+                              await call("stop_work", { sessionId: active.id });
+                              await refresh();
+                            });
+                        },
+                      }}
+                    />
                   </>
                 )}
                 {tab === "artifacts" && (

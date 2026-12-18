@@ -428,7 +428,7 @@ fn p71_hundred_subscribed_notices_use_only_light_then_reply_with_context() {
     crate::workspace::model::turn_with_options(&mut db, &turn, &opts, |ctx| {
         let agent = ctx.agent.unwrap();
         lead += 1;
-        assert_eq!(agent.permission, "ask");
+        assert_eq!(agent.permission, "allow");
         assert!(agent.allow.is_empty());
         assert!(agent.history.contains("요약") && agent.history.contains("답장 초안 확인"));
         Ok("done".into())

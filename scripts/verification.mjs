@@ -5,7 +5,8 @@ import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { sourceStamp } from "./source-snapshot.mjs";
 const base = ".out/verification";
 const cwd = process.cwd();
-const pathInRepo = (file) => (isAbsolute(file) ? relative(cwd, file) : file);
+const root = process.env.T2E_TEST_REPO_ROOT ?? cwd;
+const pathInRepo = (file) => (isAbsolute(file) ? relative(root, file) : file);
 const shell = (value) =>
   /^[\w./:=+-]+$/u.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -44,16 +45,18 @@ export function nodeObservation({ type, data }) {
     name: data.name,
     status,
     durationMs: data.details?.duration_ms ?? null,
-    replay: [
-      "node",
-      "--import",
-      "./tests/fixtures/network-guard.mjs",
-      "--test",
-      ...(data.nesting > 0 ? [] : ["--test-name-pattern", `^${escapeRegex(data.name)}$`]),
-      file,
-    ]
-      .map(shell)
-      .join(" "),
+    replay:
+      (cwd === root ? "" : `cd ${shell(relative(root, cwd))} && `) +
+      [
+        "node",
+        "--import",
+        cwd === root ? "./tests/fixtures/network-guard.mjs" : "../tests/fixtures/network-guard.mjs",
+        "--test",
+        ...(data.nesting > 0 ? [] : ["--test-name-pattern", `^${escapeRegex(data.name)}$`]),
+        cwd === root ? file : relative(cwd, join(root, file)),
+      ]
+        .map(shell)
+        .join(" "),
   };
   if (data.line) row.line = data.line;
   if (status === "failed") {
@@ -283,13 +286,18 @@ if (import.meta.main) {
     let status = 0;
     const phases = [];
     const checks = [];
-    for (const [cmd, args] of [
-      ["pnpm", ["build"]],
+    const preflight = [
+      [process.execPath, ["scripts/toolchain.mjs", "format"]],
       ["pnpm", ["lint"]],
+      ["pnpm", ["typecheck"]],
+    ];
+    for (const [index, [cmd, args]] of [
+      ...preflight,
+      ["pnpm", ["build"]],
       ["pnpm", ["compiler:report"]],
       ["pnpm", ["test"]],
       [process.execPath, ["scripts/toolchain.mjs", "verify"]],
-    ]) {
+    ].entries()) {
       const startedAt = Date.now();
       const p = spawnSync(cmd, args, { stdio: "inherit", env });
       const exit = p.status ?? 1;
@@ -301,13 +309,14 @@ if (import.meta.main) {
         durationMs,
         problem: p.error?.message ?? null,
       });
-      if (cmd === "pnpm" && ["build", "lint", "compiler:report"].includes(args[0])) {
+      if (cmd === "pnpm" && ["build", "lint", "typecheck", "compiler:report"].includes(args[0])) {
         checks.push(checkObservation("package.json", argv, exit, durationMs));
         await saveSuite(run, "check-node", checks.find((row) => row.exit)?.exit ?? 0, checks);
       }
       await atomic(join(run.dir, "phases.json"), { kind: "verification-phases", phases });
       if (p.error) console.error(p.error.message);
-      status ||= p.status ?? 1;
+      status ||= exit;
+      if (exit && index < preflight.length) break;
     }
     const summary = await summarize(run);
     const end = await sourceStamp();
@@ -318,6 +327,23 @@ if (import.meta.main) {
       sourceSha256: end.sourceSha256,
       changedWhileRunning,
     });
+    try {
+      const changed = await readJson(join(base, "changed", `${end.sourceSha256}.json`));
+      const fullNode = await readJson(join(run.dir, "node.json"));
+      const skipped = [
+        ...new Set(
+          fullNode.rows
+            .filter((row) => row.status === "failed" && !changed.selected.includes(row.file))
+            .map((row) => row.file),
+        ),
+      ];
+      for (const file of skipped)
+        console.error(
+          `verify:changed missed ${file}. Check dependencies from: ${changed.changes.join(", ")}`,
+        );
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
     const invalid = summary.records.filter((r) => r.status !== "passed" && r.status !== "unmapped");
     if (invalid.length) console.error(invalid.map((r) => `${r.id} ${r.status}`).join("\n"));
     console.log(`Source verification: ${join(run.dir, "summary.json")}`);

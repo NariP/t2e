@@ -66,7 +66,7 @@ export function DatePicker({
             aria-label="이전 달"
             onClick={() => move(-1)}
           >
-            <ChevronLeft size={14} />
+            <ChevronLeft />
           </Button>
           {view.y}년 {view.m + 1}월
           <Button
@@ -76,7 +76,7 @@ export function DatePicker({
             aria-label="다음 달"
             onClick={() => move(1)}
           >
-            <ChevronRight size={14} />
+            <ChevronRight />
           </Button>
         </div>
         <div className="ui-calendar-grid">

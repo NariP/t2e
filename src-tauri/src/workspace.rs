@@ -17,6 +17,7 @@ pub mod dev_servers;
 pub mod model;
 #[path = "workspace/review.rs"]
 pub mod review;
+pub(crate) mod scratch;
 pub(crate) mod stream;
 mod tiers;
 pub mod tools;
@@ -86,7 +87,6 @@ fn renderer_summary(root: &Path, known: Option<&str>) -> Result<Value, String> {
 #[tauri::command(async)]
 pub fn workspace_mutate<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
-    processes: State<'_, crate::organizations::process::Processes>,
     profile: State<'_, ProfileRoot>,
     request: Mutation,
 ) -> Result<Value, String> {
@@ -97,7 +97,7 @@ pub fn workspace_mutate<R: tauri::Runtime>(
             "This conversation is running. Finish the current reply before archiving it.".to_owned()
         })?;
         model::recover_interrupted(&mut db, id)?;
-        return processes.mutate(&mut db, request);
+        return model::mutate(&mut db, request);
     }
     let journal = matches!(
         &request,
@@ -129,7 +129,7 @@ pub fn workspace_mutate<R: tauri::Runtime>(
         Mutation::ResumeTask { child, .. } => Some(child.clone()),
         _ => None,
     };
-    let value = processes.mutate(&mut db, request)?;
+    let value = model::mutate(&mut db, request)?;
     if let (Some(child), Some(queue)) = (resumed, value["queue"].as_i64()) {
         bridge::steer(&profile.0, &db, &child, queue)?;
     }
@@ -433,6 +433,7 @@ fn execute_agent(
             notify: &|effect| match effect {
                 tools::Effect::Drain(thread) => schedule_drain(app, thread.to_owned()),
                 tools::Effect::Routines => crate::routines::start(app, root),
+                tools::Effect::Workflows => tools::workflows::start(app, root),
                 tools::Effect::Start {
                     thread,
                     request,
@@ -516,6 +517,10 @@ fn execute_stream(
 ) -> Result<String, String> {
     let plain = |e: std::io::Error| e.to_string();
     crate::runner_rpc::subscription_only(&mut cmd);
+    crate::heavy_gate::apply(&mut cmd, root, thread.unwrap_or(""));
+    if let Some(id) = thread {
+        cmd.env("TMPDIR", scratch::prepare(root, id)?);
+    }
     let scratch = tempfile::tempdir_in(root).map_err(plain)?;
     cmd.current_dir(ctx.cwd.as_deref().map(Path::new).unwrap_or(scratch.path()));
     let last = scratch.path().join("response");
@@ -634,6 +639,7 @@ impl TurnRuntime for tauri::Wry {
         options: Options,
         turn: &Turn,
     ) -> Result<String, String> {
+        crate::jobs::start_wakes(app, root);
         let _guard = crate::storage::local_work(app);
         execute(root, ctx, options, app, turn)
     }
@@ -746,7 +752,7 @@ pub(crate) fn thread_lock(root: &Path, id: &str) -> Result<std::fs::File, String
         .map_err(|e| e.to_string())?;
     Ok(lock)
 }
-fn schedule_drain<R: TurnRuntime>(app: &tauri::AppHandle<R>, thread: String) {
+pub(crate) fn schedule_drain<R: TurnRuntime>(app: &tauri::AppHandle<R>, thread: String) {
     use tauri::Manager;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {

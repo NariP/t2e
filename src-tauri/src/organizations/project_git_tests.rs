@@ -198,3 +198,129 @@ fn project_git_task_never_attaches_a_branch_to_an_unrelated_checkout() {
     assert_eq!(line(&other, &["branch", "--show-current"]).unwrap(), "");
     assert_eq!(registered(&db, THREAD).unwrap(), None);
 }
+
+#[test]
+fn repositories_lists_child_repositories_two_levels_deep_and_skips_hidden_and_dependencies() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path();
+    for rel in [
+        "alpha",
+        "group/beta",
+        "group/deep/gamma",
+        ".hidden/delta",
+        "node_modules/epsilon",
+    ] {
+        fs::create_dir_all(folder.join(rel)).unwrap();
+        line(&folder.join(rel), &["init", "-q", "-b", "trunk"]).unwrap();
+    }
+    fs::create_dir_all(folder.join("notes")).unwrap();
+    let found: Vec<String> = repositories(folder, 2, 32)
+        .iter()
+        .map(|p| {
+            p.strip_prefix(folder)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(found, ["alpha", "group/beta"]);
+    assert_eq!(repositories(folder, 1, 32).len(), 1);
+    assert_eq!(repositories(folder, 2, 1).len(), 1);
+}
+
+#[test]
+fn project_git_task_isolates_each_repository_of_a_plain_project_folder_under_one_thread_folder() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let source = folder.path();
+    for name in ["alpha", "beta", ".hidden"] {
+        fs::create_dir(source.join(name)).unwrap();
+        repository(&source.join(name));
+    }
+    fs::create_dir(source.join("unborn")).unwrap();
+    line(&source.join("unborn"), &["init", "-q", "-b", "trunk"]).unwrap();
+    fs::write(source.join("notes.md"), "shared").unwrap();
+    let db = project(home.path(), source);
+    let info = isolate_for_task(home.path(), &db, THREAD).unwrap().unwrap();
+    let tree = home
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("worktrees")
+        .join(THREAD);
+    assert_eq!(info.branch, "bot/abcdef01");
+    assert_eq!(Path::new(&info.path), tree);
+    assert_eq!(
+        info.folder.as_deref(),
+        Some(source.canonicalize().unwrap().to_str().unwrap())
+    );
+    let instruction = worktree_instruction(&info);
+    assert!(instruction.contains(&info.path));
+    assert!(instruction.contains(info.folder.as_deref().unwrap()));
+    for name in ["alpha", "beta"] {
+        assert_eq!(
+            fs::read_to_string(tree.join(name).join("example")).unwrap(),
+            "original"
+        );
+        assert_eq!(
+            line(&tree.join(name), &["branch", "--show-current"]).unwrap(),
+            "bot/abcdef01"
+        );
+        assert_eq!(
+            line(&source.join(name), &["branch", "--show-current"]).unwrap(),
+            "trunk"
+        );
+    }
+    for name in [".hidden", "unborn", "notes.md"] {
+        assert!(!tree.join(name).exists(), "{name}");
+    }
+    assert_eq!(
+        active_branch(&db, THREAD).unwrap().as_deref(),
+        Some("bot/abcdef01")
+    );
+    assert_eq!(
+        run_directory(&db, THREAD, Some(source.to_string_lossy().into_owned()))
+            .unwrap()
+            .as_deref(),
+        Some(info.path.as_str())
+    );
+    fs::write(tree.join("alpha/example"), "work").unwrap();
+    assert_eq!(
+        isolate_for_task(home.path(), &db, THREAD).unwrap(),
+        Some(info.clone())
+    );
+    assert_eq!(
+        handle(home.path(), THREAD, "changes", None).unwrap(),
+        json!([{"path":"alpha/example","status":" M"}])
+    );
+    let file = handle(home.path(), THREAD, "file", Some("alpha/example")).unwrap();
+    assert_eq!(file["text"], "work");
+    assert!(file["diff"].as_str().unwrap().contains("+work"));
+    assert!(handle(home.path(), THREAD, "remove", None).is_err());
+    line(&tree.join("alpha"), &["checkout", "--", "example"]).unwrap();
+    fs::write(tree.join("stray.txt"), "left").unwrap();
+    assert!(handle(home.path(), THREAD, "remove", None).is_err());
+    fs::remove_file(tree.join("stray.txt")).unwrap();
+    handle(home.path(), THREAD, "remove", None).unwrap();
+    assert!(!tree.exists());
+    assert_eq!(registered(&db, THREAD).unwrap().as_deref(), Some("source"));
+    line(
+        &source.join("alpha"),
+        &["rev-parse", "--verify", "bot/abcdef01"],
+    )
+    .unwrap();
+}
+
+#[test]
+fn project_git_task_never_adopts_an_unrelated_checkout_inside_a_folder_isolation() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    fs::create_dir(folder.path().join("alpha")).unwrap();
+    repository(&folder.path().join("alpha"));
+    let db = project(home.path(), folder.path());
+    let other = home.path().join("worktrees").join(THREAD).join("alpha");
+    fs::create_dir_all(&other).unwrap();
+    repository(&other);
+    assert!(isolate_for_task(home.path(), &db, THREAD).is_err());
+    assert_eq!(registered(&db, THREAD).unwrap(), None);
+}

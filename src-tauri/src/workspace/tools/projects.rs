@@ -3,9 +3,9 @@ use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::Path;
 
+pub mod folders;
 mod managed;
-
-const APPROVAL_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS project_manage_approvals(token TEXT PRIMARY KEY,thread TEXT NOT NULL,call TEXT NOT NULL,expires INTEGER NOT NULL);DELETE FROM project_manage_approvals WHERE expires<unixepoch()";
+mod transfer;
 
 pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     if ctx.read_only {
@@ -13,15 +13,16 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
     }
     let action = word(args, "action");
     let bot = crate::today::bots::calls::this_bot(ctx.db, ctx.thread)?;
-    if bot.is_some() && action != "create" {
-        return Err("Bot chats can only create managed projects. Use bot_run to delegate work; connecting or disconnecting folders is unavailable.".into());
+    if bot.is_some() && !matches!(action.as_str(), "create" | "folder") {
+        return Err("Bot chats can only create projects or set their default folder. Use bot_run to delegate work; connecting or disconnecting folders is unavailable.".into());
     }
     match action.as_str() {
+        "folder" => folders::change(ctx, scope, args),
         "create" => managed::create(ctx, scope, args, bot.as_ref().map(|(id, _)| id.as_str())),
         "" | "start" => start(ctx, scope, args),
         "connect" => connect(ctx, scope, args),
         "disconnect" => disconnect(ctx, scope, args),
-        _ => Err("Choose action: start, create, connect or disconnect.".into()),
+        _ => Err("Choose action: start, create, folder, connect or disconnect.".into()),
     }
 }
 
@@ -209,31 +210,27 @@ fn start(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
 fn approval(
     ctx: &Context,
     args: &Value,
-    call_key: &str,
+    call: &str,
     title: String,
     details: String,
     operation: &str,
 ) -> Result<Option<Value>> {
-    ctx.db.execute_batch(APPROVAL_SCHEMA).map_err(error)?;
-    if let Some(value) = args.get("confirmToken").filter(|v| !v.is_null()) {
-        let token = value.as_str().ok_or("Invalid approval token.")?;
-        let used = ctx.db.execute(
-            "DELETE FROM project_manage_approvals WHERE token=? AND thread=? AND call=? AND expires>=unixepoch()",
-            params![token, ctx.thread, call_key],
-        ).map_err(error)?;
-        if used != 1 {
-            return Err("This approval expired or does not match the request. Ask again.".into());
-        }
-        return Ok(None);
+    let token = args.get("confirmToken").filter(|v| !v.is_null());
+    if token.is_some_and(|v| !v.is_string()) {
+        return Err("Invalid approval token.".into());
     }
-    let token = uuid::Uuid::new_v4().to_string();
-    ctx.db.execute(
-        "INSERT INTO project_manage_approvals(token,thread,call,expires) VALUES(?,?,?,unixepoch()+600)",
-        params![token, ctx.thread, call_key],
-    ).map_err(error)?;
-    Ok(Some(json!({"approvalRequired": {
-        "title": title, "details": details, "operation": operation, "token": token,
-    }})))
+    let tool = "projects";
+    super::approval::granted(
+        ctx,
+        args,
+        super::approval::Ask {
+            tool,
+            call,
+            title,
+            details,
+            operation,
+        },
+    )
 }
 
 fn connect(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {

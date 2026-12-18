@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { openCapture } from "@/lib/capture-records";
 import { errorMessage } from "@/lib/error-text";
@@ -26,7 +27,6 @@ import { Select } from "./ui/select";
 import { StatusBadge, type StatusTone } from "./ui/status-badge";
 import { Tabs, TabsList, TabsTrigger } from "./ui/tabs";
 import "./journal-panel.css";
-
 export type MemoryScopeKind = "personal" | "org" | "project" | "person";
 export type MemoryNamespace = "fact" | "preference" | "do_not";
 export type ScopedJournalEntry = Entry & {
@@ -34,7 +34,6 @@ export type ScopedJournalEntry = Entry & {
   namespace?: MemoryNamespace;
   sourceRef?: string;
 };
-
 const SCOPE_LABELS: Record<MemoryScopeKind, string> = {
   personal: "개인",
   org: "조직",
@@ -314,10 +313,11 @@ export function JournalPanel({
         <ChatLink org={e.org} href={sourceRef}>
           <span
             className={compactLink ? "journal-brief-source" : "journal-source-ref"}
+            data-icon-button={compactLink ? "small" : undefined}
             aria-label="원문 열기"
             title={sourceRef}
           >
-            <ExternalLink size={compactLink ? 15 : 14} />
+            <ExternalLink size={14} />
           </span>
         </ChatLink>
       );
@@ -355,7 +355,7 @@ export function JournalPanel({
             {e.tentative && <span>미정</span>}
             {!readOnly && (
               <Button
-                variant="ghost"
+                variant="destructive"
                 size="icon"
                 className="journal-brief-remove"
                 disabled={busy}
@@ -365,7 +365,7 @@ export function JournalPanel({
                   void persist(null, e).then(() => setRemoved(e));
                 }}
               >
-                <X size={15} />
+                <X />
               </Button>
             )}
           </div>
@@ -598,7 +598,7 @@ export function JournalPanel({
           </p>
         </>
       )}
-      {error && <p role="alert">{error}</p>}
+      <ErrorLine>{error}</ErrorLine>
       {view === "all" && <JournalCalendar tag={tag} range={range} />}
       {draft && (
         <form

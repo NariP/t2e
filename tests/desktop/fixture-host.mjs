@@ -5,6 +5,10 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
+import { cargoEnv } from "../../scripts/cargo-target.mjs";
+import { isolatedEnv } from "../support/isolated-env.mjs";
+import { stopChild } from "../support/processes.mjs";
+import { waitScale } from "./wait-scale.mjs";
 const cleanups = new WeakMap();
 export function cleanup(t, task) {
   let tasks = cleanups.get(t);
@@ -21,11 +25,13 @@ export function cleanup(t, task) {
 }
 export function host(binary, root, env = {}) {
   const proc = spawn(binary, [root], {
-    env: { ...process.env, ...env, T2E_PROFILE_ROOT: root },
+    env: isolatedEnv({ home: join(root, "test-home"), extra: { ...env, T2E_PROFILE_ROOT: root } }),
     stdio: ["pipe", "pipe", "inherit"],
+    detached: true,
   });
   const closed = new Promise((resolve) => proc.once("close", resolve));
   let closing = false;
+  let stopping;
   let failed;
   const waiters = [];
   const calls = [];
@@ -49,8 +55,9 @@ export function host(binary, root, env = {}) {
       if (!closing) {
         closing = true;
         proc.stdin.end();
+        stopping = stopChild(proc, closed, 15000 * waitScale);
       }
-      return closed;
+      return stopping;
     },
     invoke(command, args = {}) {
       if (failed) return Promise.reject(failed);
@@ -109,7 +116,7 @@ export function buildFixtureBinary(name, folder) {
     ],
     {
       env: {
-        ...process.env,
+        ...cargoEnv(),
         PATH: [process.env.PATH, join(homedir(), ".cargo/bin")].join(delimiter),
       },
       encoding: "utf8",
@@ -144,6 +151,21 @@ export async function makeWorkspaceHost(t, env = {}) {
   return { ...bridge, root };
 }
 
+export async function workerEnv(data, docker) {
+  let executable = docker;
+  if (!executable) {
+    executable = join(data, "failing-docker");
+    await writeFile(
+      executable,
+      "#!/bin/sh\necho 'synthetic docker is not available' >&2\nexit 1\n",
+      {
+        mode: 0o755,
+      },
+    );
+  }
+  return { T2E_WORKER_ROOT: data, T2E_WORKER_DOCKER: executable };
+}
+
 export function buildWorkerBinary(folder) {
   const ready = prepared("t2e-worker");
   if (ready) return ready;
@@ -164,7 +186,7 @@ export function buildWorkerBinary(folder) {
       encoding: "utf8",
       maxBuffer: 12 * 1024 * 1024,
       env: {
-        ...process.env,
+        ...cargoEnv(),
         PATH: [process.env.PATH, join(homedir(), ".cargo/bin")].join(delimiter),
       },
     },

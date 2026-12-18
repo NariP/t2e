@@ -1,5 +1,5 @@
+import { attemptSync } from "@/lib/attempt";
 import { z } from "zod";
-import { attemptSync } from "../attempt";
 
 export const browserSteps = {
   inspect: ["Review page details", "페이지 정보 검토"],

@@ -17,12 +17,6 @@
     "compute.googleapis.com",
     "run.googleapis.com"
   ],
-  "src-tauri/src/artifacts/generation.rs": [
-    "api.minimax.io",
-    "api.mureka.ai",
-    "ark.ap-southeast.bytepluses.com",
-    "ark.cn-beijing.volces.com"
-  ],
   "src-tauri/src/artifacts/github.rs": [
     "api.github.com"
   ],
@@ -62,9 +56,6 @@
   "src-tauri/src/organizations/github_cli.rs": [
     "github.com"
   ],
-  "src-tauri/src/remote/deploy/mod.rs": [
-    "api.github.com"
-  ],
   "src-tauri/src/renderer/deployment/cloud_builds.rs": [
     "console.cloud.google.com"
   ],
@@ -73,7 +64,6 @@
     "vercel.com"
   ],
   "src-tauri/src/renderer/deployment/deployments.rs": [
-    "api.vercel.com",
     "cloud.oracle.com",
     "console.cloud.google.com",
     "vercel.com"
@@ -84,8 +74,5 @@
   ],
   "src-tauri/src/renderer/deployment/vault.rs": [
     "api.vercel.com"
-  ],
-  "src-tauri/src/storage/creative/queue.rs": [
-    "api.minimax.io"
   ]
 }

@@ -122,3 +122,50 @@ test("the bot renders a decision card after two design checks and does not start
   assert.match(card.textContent, /여기서 멈추기/);
   assert.deepEqual(noErrors(app), []);
 });
+
+for (const proceed of [true, false]) {
+  test(`missing review asks once before the user chooses to ${proceed ? "continue" : "stop"}`, async (t) => {
+    const { app, h, bot } = await planner(t);
+    const project = await h.project("sample");
+    await h.control("personal", { kind: "autonomy", enabled: true, bot });
+    const { sessionId: from } = await h.control("personal", { kind: "openChat", bot });
+    const text = "Plan a release";
+    const { id } = await h.act({ kind: "delegate", from, project, text, request: "plan" });
+    await app.backend.invoke("workspace_run", {
+      request: { id, request: "plan", text },
+      options: { ...options, tier: "design" },
+    });
+    const tick = (reply) => app.backend.invoke("fixture_bot_tick", { reply, tools: [] });
+    assert.ok(await tick(""));
+    assert.ok(await tick("판단을 보류합니다."));
+    assert.equal(await tick("Unexpected work"), null);
+    await app.restart();
+    const s = screen(app);
+    await s.openBot("Planner");
+    const cards = () => s.all('.bot-chat-pane [aria-label="설계 점검 결과"]');
+    const card = await until(() => cards()[0], "missing review choice", 5000);
+    assert.equal(cards().length, 1);
+    assert.match(card.textContent, /Plan a release/);
+    assert.match(card.textContent, /설계서.*완성/);
+    assert.match(card.textContent, /확인하지 못/);
+    assert.match(card.textContent, /점검 없이 진행/);
+    assert.match(card.textContent, /여기서 멈추기/);
+    const replies = async () =>
+      (await h.feed(from)).filter((m) => m.role === "user" && m.text.includes(id));
+    assert.equal((await replies()).length, 0);
+    const choice = proceed ? "점검 없이 진행" : "여기서 멈추기";
+    const button = [...card.querySelectorAll("button")].find(
+      (el) => el.textContent.trim() === choice,
+    );
+    assert.ok(button.isConnected);
+    assert.equal(button.disabled, false);
+    button.click();
+    button.click();
+    await until(async () => (await replies()).length === 1, "explicit review reply", 5000);
+    const [sent] = await replies();
+    assert.match(sent.text, proceed ? /점검 없이/ : /맡기지 마/);
+    assert.equal(await tick("Unexpected automatic work"), null);
+    assert.equal((await replies()).length, 1);
+    assert.deepEqual(noErrors(app), []);
+  });
+}

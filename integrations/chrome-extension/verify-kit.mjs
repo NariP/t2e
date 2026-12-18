@@ -2,15 +2,25 @@ import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 
+const modules = /\b(?:import|export)\s*(?:\(\s*)?(?:[^;"'()]*?\sfrom\s*)?["']([^"']+)["']/gu;
+
 export function verifyBoundary(source) {
-  if (/\b(?:import|export)\s*(?:\(|["']|[^;]*?\sfrom\s*["'])/.test(source)) {
-    throw new Error("Unexpected dependency in standalone protocol module");
-  }
+  for (const [, name] of source.matchAll(modules))
+    if (!/^\.\/[\w-]+\.mjs$/u.test(name))
+      throw new Error(`Unexpected dependency in standalone Kit module: ${name}`);
 }
 
 export async function verifyKit(directory) {
   const manifest = JSON.parse(await readFile(join(directory, "manifest.json"), "utf8"));
-  const allowed = ["LICENSE", "NOTICE", "packages/browser-core/src/protocol.mjs"];
+  const allowed = [
+    "LICENSE",
+    "NOTICE",
+    "packages/browser-core/src/page-functions.json",
+    "packages/browser-core/src/protocol.mjs",
+    "packages/browser-core/src/tabs.mjs",
+    "packages/browser-extension/src/relay.mjs",
+    "packages/contracts/src/recipe.mjs",
+  ];
   if (JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(allowed))
     throw new Error("Unexpected files in Kit manifest");
   const actual = [];

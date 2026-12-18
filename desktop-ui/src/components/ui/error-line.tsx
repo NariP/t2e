@@ -15,18 +15,26 @@ export function ErrorDetail({ detail }: { detail?: string }) {
 }
 
 export function ErrorLine({
+  children,
   error,
   failed,
   onRetry,
   retryLabel,
   className,
 }: {
-  error: unknown;
+  children?: ReactNode;
+  error?: unknown;
   failed?: Copy;
   onRetry?: () => void;
   retryLabel?: string;
   className?: string;
 }) {
+  if (children)
+    return (
+      <span className="error-line" role="alert">
+        {children}
+      </span>
+    );
   if (error == null || error === "" || error === false) return null;
   const { text, detail } = errorText(error, failed);
   return (

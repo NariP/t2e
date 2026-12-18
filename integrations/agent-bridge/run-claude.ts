@@ -8,8 +8,10 @@ import {isSupersededClaudeResult} from "./claude-result.ts";
 import {ClaudeBackgroundTasks,ClaudeSubagents,backgroundCompletionPrompt} from './claude-background.ts';
 import {taggedBrowserHook} from './chrome-routing.ts';
 import {claudeContext} from './context-meter.ts';
+import {presentApproval} from './approval-presentation.ts';
 import {classifyClaudeTool} from './risk.ts';
 import {grant} from './risk.ts';
+import {approvalStep, runApprovals} from './run-grants.ts';
 import {contextPrompt} from "./context.ts";
 import {claudeLimits} from './limits.ts';
 import {claudeTools} from './app-tools.ts';
@@ -146,7 +148,7 @@ export async function runClaude(host: RunHost) {
       else await new Promise<void>(resolve=>{wake=resolve});
     }
   }
-  host.steer=async packet=>{
+  host.acceptInput=async packet=>{
     const uuid=(packet.id ?? '').replace(/^remote-/,"");
     const content=claudeContent(packet.prompt,packet.attachments);
     awaiting.add(uuid);submitted.add(uuid);latestInputId=uuid;
@@ -171,6 +173,7 @@ export async function runClaude(host: RunHost) {
       ...(config.model ? { model: config.model } : {}),
       ...(config.effort ? { effort: config.effort as EffortLevel } : {}),
       settingSources: config.botChat ? [] : config.botTask ? ["project", "local"] : ["user", "project", "local"],
+      ...(config.workDirs?.length ? { additionalDirectories: config.workDirs } : {}),
       ...(config.resume ? { resume: config.resume } : {}),
       includePartialMessages: true,
       hooks: {PreToolUse:[{matcher:"Bash",hooks:claudeBashHooks(config).map(hook=>sdkHook(hook))},...(!config.readOnly&&config.permissionMode==='bypass'&&!config.botChat?[{matcher:'AskUserQuestion',timeout:86400,hooks:[sdkHook(questionHook(ask,runAbort.signal))]}]:[])]},
@@ -183,19 +186,18 @@ export async function runClaude(host: RunHost) {
         if(config.readOnly) return ["Read","Glob","Grep"].includes(tool) ? {behavior:"allow",updatedInput:args} : {behavior:"deny",message:"읽기 전용 리뷰입니다."};
         if(tool.startsWith("mcp__t2e__")) return {behavior:"allow",updatedInput:args};
         if(config.botChat && !["Read","Glob","Grep","WebSearch","WebFetch","AskUserQuestion"].includes(tool)) return {behavior:"deny",message:"봇 대화에서는 파일을 바꾸거나 명령을 실행하지 않아요. bot_run으로 프로젝트에 맡기세요."};
+        let approvalReason: string | undefined;
         if(tool!=="AskUserQuestion" && (config.permissionMode==="guarded"||config.botChat)){
-          const risk=classifyClaudeTool(tool,args,config.cwd,{outward:true,allowed:config.allowActions});
+          const risk=classifyClaudeTool(tool,args,config.cwd,{outward:true,allowed:config.allowActions,workDirs:config.workDirs});
           if(risk.risk==="low") return {behavior:"allow",updatedInput:args};
-          args={...args};Object.defineProperty(args,"__t2eReason",{value:risk.reason,enumerable:false});Object.defineProperty(args,"__t2eAsk",{value:risk.ask,enumerable:false});
+          approvalReason=risk.reason;
+          args={...args};Object.defineProperty(args,"__t2eAsk",{value:risk.ask,enumerable:false});
         }
         if (options.signal.aborted)
           return { behavior: "deny", message: "작업이 중단되었습니다." };
-        const answer = await ask(
-          tool === "AskUserQuestion" ? "question" : "permission",
-          tool,
-          args.__t2eReason ? JSON.stringify({reason:args.__t2eReason,input:args}, null, 2) : JSON.stringify(args, null, 2),
-          tool === "AskUserQuestion" ? args.questions as unknown[] : undefined,
-        );
+        const answer = tool === "AskUserQuestion"
+          ? await ask("question", tool, undefined, args.questions as unknown[])
+          : await runApprovals.approve(ask, tool, presentApproval(tool,args,{reason:approvalReason,cwd:config.cwd}), approvalStep(tool,args,{cwd:config.cwd,workDirs:config.workDirs}));
         if (answer.allow) grant(args.__t2eAsk as string | undefined);
         if (answer.allow)
           return {
@@ -207,7 +209,7 @@ export async function runClaude(host: RunHost) {
           };
         return {
           behavior: "deny",
-          message: "사용자가 이 작업을 거절했습니다.",
+          message: answer.refusal ? JSON.stringify(answer.refusal) : "사용자가 이 작업을 거절했습니다.",
         };
       },
       stderr: (text) => emit({ type: "diagnostic", text: text.slice(-2000) }),
@@ -283,6 +285,8 @@ export async function runClaude(host: RunHost) {
     if (message.type === "assistant" && !awaiting.has(initialInputId) && !foreignTurn) {
       if (!message.parent_tool_use_id) {
         lastContextMessage = message.message;
+        if (message.message.model && !message.message.model.startsWith("<"))
+          emit({type:"configuration",model:message.message.model,effort:config.effort || "default"});
         emit({type:"usage",data:{context:claudeContext(lastContextMessage,contextModels)}});
       }
       const text = message.message.content
@@ -290,6 +294,7 @@ export async function runClaude(host: RunHost) {
         .map((c: EngineMessage) => c.text)
         .join("\n");
       if (text) emit({ type: "message", id: message.message.id, text });
+      if (text && !message.parent_tool_use_id) runApprovals.noteProgress(text);
       for (const block of message.message.content)
         if (block.type === "tool_use")
           emit({
@@ -324,5 +329,6 @@ export async function runClaude(host: RunHost) {
     finish(
       host.stopped ? "stopped" : "failed",
       "실행기가 완료 결과 없이 종료되었습니다.",
+      host.stopped ? undefined : "execution_interrupted",
     );
 }

@@ -1,0 +1,413 @@
+use super::*;
+use crate::workspace::model::{self, Mutation, Query};
+use rusqlite::{Connection, TransactionBehavior};
+use std::{
+    io::{BufRead, BufReader, Write},
+    process::{Child, Command, Stdio},
+};
+use tempfile::tempdir;
+
+fn conversation(db: &mut Connection) -> Turn {
+    let thread = model::mutate(
+        db,
+        Mutation::NewThread {
+            space: "today".into(),
+            title: "Fixture".into(),
+        },
+    )
+    .unwrap();
+    Turn {
+        id: thread["id"].as_str().unwrap().into(),
+        request: "busy-request".into(),
+        text: "input".into(),
+    }
+}
+
+#[test]
+fn peer_writer() {
+    let Some(hold) = std::env::var_os("T2E_TEST_PEER_WRITER") else {
+        return;
+    };
+    let path = std::env::current_dir().unwrap();
+    assert!(path.starts_with(std::env::temp_dir().canonicalize().unwrap()));
+    let mut db = Connection::open_with_flags(
+        path.join("workspace.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+    )
+    .unwrap();
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .unwrap();
+    tx.execute(
+        "UPDATE threads SET title='changed' WHERE title='Fixture'",
+        [],
+    )
+    .unwrap();
+    println!("writer acquired");
+    std::io::stdout().flush().unwrap();
+    if hold == "hold" {
+        std::thread::sleep(Duration::from_secs(6));
+    }
+    tx.commit().unwrap();
+}
+
+struct Writer(Child);
+impl Writer {
+    fn start(root: &Path, hold: bool) -> Self {
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.args([
+            "--exact",
+            "jobs::contention_tests::peer_writer",
+            "--nocapture",
+        ])
+        .current_dir(root)
+        .env("T2E_TEST_PEER_WRITER", if hold { "hold" } else { "commit" })
+        .stdout(Stdio::piped());
+        let mut writer = Self(cmd.spawn().unwrap());
+        assert!(BufReader::new(writer.0.stdout.as_mut().unwrap())
+            .lines()
+            .any(|line| line.unwrap().contains("writer acquired")));
+        writer
+    }
+    fn finish(mut self) {
+        assert!(self.0.wait().unwrap().success());
+    }
+}
+impl Drop for Writer {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn completed_once(lock_answer: bool) {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let turn = conversation(&mut db);
+    let options = serde_json::from_value(
+        json!({"runner":crate::onboarding::RunnerId::Codex,"model":"fixture","effort":"low"}),
+    )
+    .unwrap();
+    let mut calls = 0;
+    let mut writer = None;
+    let result = with_options(root.path(), &turn, &options, false, || {
+        model::turn_with_options(&mut db, &turn, &options, |_| {
+            calls += 1;
+            if lock_answer {
+                writer = Some(Writer::start(root.path(), true));
+            }
+            Ok("answer".into())
+        })?;
+        if !lock_answer {
+            writer = Some(Writer::start(root.path(), true));
+        }
+        Ok(())
+    });
+    writer.unwrap().finish();
+    result.unwrap();
+    with_options(root.path(), &turn, &options, false, || panic!("replayed")).unwrap();
+    assert_eq!(calls, 1);
+    assert_eq!(list(&db).unwrap()["jobs"][0]["state"], "succeeded");
+    let status: String = db
+        .query_row(
+            "SELECT state FROM deliveries WHERE request=?",
+            [&turn.request],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(status, "done");
+    let messages: Vec<(String, String)> = db
+        .prepare("SELECT role,body FROM messages WHERE thread=? ORDER BY id")
+        .unwrap()
+        .query_map([&turn.id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        messages,
+        [
+            ("user".into(), "input".into()),
+            ("assistant".into(), "answer".into())
+        ]
+    );
+}
+
+#[test]
+fn answer_survives_six_second_writer() {
+    completed_once(true)
+}
+#[test]
+fn job_state_survives_six_second_writer() {
+    completed_once(false)
+}
+
+#[test]
+fn stale_read_cannot_be_upgraded_after_peer_commit() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let turn = conversation(&mut db);
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Deferred)
+        .unwrap();
+    assert_eq!(
+        tx.query_row("SELECT title FROM threads WHERE id=?", [&turn.id], |r| {
+            r.get::<_, String>(0)
+        })
+        .unwrap(),
+        "Fixture"
+    );
+    Writer::start(root.path(), false).finish();
+    let e = tx
+        .execute("UPDATE threads SET title='stale' WHERE id=?", [&turn.id])
+        .unwrap_err();
+    assert_eq!(
+        e.sqlite_error().unwrap().extended_code,
+        rusqlite::ffi::SQLITE_BUSY_SNAPSHOT
+    );
+}
+
+#[test]
+fn readers_do_not_need_the_writer_even_before_first_observation() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let turn = conversation(&mut db);
+    db.busy_timeout(Duration::ZERO).unwrap();
+    let mut peer = database(root.path()).unwrap();
+    let _lock = peer
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .unwrap();
+    model::query(&db, Query::RendererIndex).unwrap();
+    model::feed::page(&db, &turn.id, None, None, None).unwrap();
+    for action in ["proposals", "rank"] {
+        let data = crate::skill_improvement::handle(
+            &db,
+            "org",
+            "today",
+            &turn.id,
+            &json!({"action":action}),
+        )
+        .unwrap();
+        assert_eq!(data, json!({"proposals":[]}));
+    }
+}
+
+#[test]
+fn exhausted_answer_lock_reports_what_to_check_without_replay() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let turn = conversation(&mut db);
+    db.busy_timeout(Duration::from_millis(10)).unwrap();
+    let mut peer = database(root.path()).unwrap();
+    let mut lock = None;
+    let reason = model::turn(&mut db, &turn, |_| {
+        lock = Some(
+            peer.transaction_with_behavior(TransactionBehavior::Immediate)
+                .unwrap(),
+        );
+        Ok("answer".into())
+    })
+    .unwrap_err();
+    assert!(
+        reason.contains("답") && reason.contains("저장") && reason.contains("확인"),
+        "{reason}"
+    );
+    assert!(!reason.contains("database is locked"));
+    drop(lock);
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM messages WHERE role='assistant'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn bridge_completion_survives_writer_after_last_chunk() {
+    use crate::workspace::bridge;
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let turn = conversation(&mut db);
+    let options = serde_json::from_value(
+        json!({"runner":crate::onboarding::RunnerId::Codex,"model":"fixture","effort":"low"}),
+    )
+    .unwrap();
+    let mut writer = None;
+    let result = model::turn_with_options(&mut db, &turn, &options, |ctx| {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.env_clear().args([
+            "-c",
+            r#"read -r start
+printf '%s\n' '{"type":"result","text":"complete"}' '{"type":"done","status":"completed"}'"#,
+        ]);
+        let req = bridge::Request {
+            root: root.path(),
+            thread: &turn.id,
+            request: &turn.request,
+            runner: options.runner,
+            model: "fixture",
+            effort: None,
+            cwd: root.path(),
+            agent: ctx.agent.as_ref().unwrap(),
+            attachments: vec![],
+            options: &options,
+            notify: &|_| {},
+        };
+        let finished = bridge::run(cmd, &req, |_, text| {
+            assert_eq!(text, "complete");
+            assert!(writer.is_none());
+            writer = Some(Writer::start(root.path(), true));
+        })?;
+        Ok(finished.reply)
+    });
+    writer.unwrap().finish();
+    result.unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM run_outcomes WHERE request=?",
+            [&turn.request],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM messages WHERE role='assistant' AND body='complete'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn worktree_check_does_not_wait_for_workspace_writer() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let turn = conversation(&mut db);
+    db.execute(
+        "INSERT INTO project_worktrees(thread,state) VALUES(?,'active')",
+        [&turn.id],
+    )
+    .unwrap();
+    db.busy_timeout(Duration::ZERO).unwrap();
+    let mut peer = database(root.path()).unwrap();
+    let _lock = peer
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .unwrap();
+    let reason = model::turn(&mut db, &turn, |_| panic!("invalid worktree")).unwrap_err();
+    assert_eq!(reason, "Project unavailable.");
+}
+
+#[test]
+fn bot_inspection_does_not_contend_with_a_writer() {
+    use crate::today::bots::{self, Action};
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    db.execute(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('b','bot','Fixture','org')",
+        [],
+    )
+    .unwrap();
+    db.busy_timeout(Duration::ZERO).unwrap();
+    let mut peer = database(root.path()).unwrap();
+    let _lock = peer
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .unwrap();
+    for action in [
+        Action::Details { bot: "b".into() },
+        Action::RendererSettings {
+            bot: "b".into(),
+            op: "get".into(),
+            revision: None,
+            patch: None,
+        },
+        Action::Proposals { dismissed: false },
+        Action::DismissedCreations,
+    ] {
+        bots::control(&mut db, "org", action, &[]).unwrap();
+    }
+}
+
+#[test]
+fn briefing_survives_another_process_saving() {
+    use crate::today::dialogue;
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let thread = model::new_thread(&db, "today:org", "Fixture").unwrap();
+    let req = dialogue::Request {
+        thread,
+        request: "brief".into(),
+        text: "/briefing".into(),
+        organization: "org".into(),
+        language: "ko".into(),
+        kind: dialogue::Kind::Briefing,
+    };
+    let mut writer = None;
+    let result = dialogue::respond(&mut db, &req, &[], |_| {
+        assert!(writer.is_none());
+        writer = Some(Writer::start(root.path(), true));
+        Ok("summary".into())
+    });
+    writer.unwrap().finish();
+    result.unwrap();
+    dialogue::respond(&mut db, &req, &[], |_| panic!("duplicate briefing")).unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM messages WHERE role='assistant' AND body LIKE '%summary%'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn interrupted_saves_do_not_block_the_next_message_or_replay_the_first() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let mut turn = conversation(&mut db);
+    turn.request = "interrupted-save".into();
+    let opts: crate::workspace::Options =
+        serde_json::from_value(json!({"runner":"codex","model":"fixture"})).unwrap();
+    let mut writer = None;
+    db.busy_timeout(Duration::from_millis(80)).unwrap();
+    let start = std::time::Instant::now();
+    let result = with_options(root.path(), &turn, &opts, false, || {
+        model::turn_with_options(&mut db, &turn, &opts, |_| {
+            model::followups::add(&database(root.path())?, &turn.id, "queued", opts.clone())?;
+            writer = Some(Writer::start(root.path(), true));
+            Ok("already executed".into())
+        })
+    });
+    assert!(result.is_err());
+    writer.unwrap().finish();
+    assert!(start.elapsed() < Duration::from_secs(60));
+    let (job,state):(String,String)=db.query_row("SELECT json_extract(j.record,'$.state'),d.state FROM run_jobs j JOIN deliveries d ON j.id=d.request WHERE j.id=?",[&turn.request],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+    assert_eq!(
+        (job, state),
+        ("uncertain".to_owned(), "uncertain".to_owned())
+    );
+    let answers:i64=db.query_row("SELECT count(*) FROM messages WHERE thread=? AND role='assistant' AND body='already executed'",[&turn.id],|r|r.get(0)).unwrap();
+    assert_eq!(answers, 1);
+    let mut ran = vec![];
+    model::followups::drain(
+        &mut db,
+        &turn.id,
+        |db, next, options| {
+            model::turn_with_options(db, next, &options, |_| {
+                ran.push(next.text.clone());
+                Ok("next answer".into())
+            })
+        },
+        || {},
+    )
+    .unwrap();
+    assert_eq!(ran, ["queued"]);
+    assert!(with_options(root.path(), &turn, &opts, false, || panic!("replayed")).is_err());
+}

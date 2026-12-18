@@ -4,10 +4,13 @@ pub mod oci;
 mod store;
 pub mod telegram;
 pub mod templates;
-pub use store::execution::{public_host, send_http, HttpAction, NEEDS_CONFIRMATION};
+pub use store::execution::{
+    public_host, send_http, unconfirmed, HttpAction, NEEDS_CONFIRMATION, UNCONFIRMED,
+};
 pub use store::git::{at_commit, at_commit_at, InstallPreview};
 pub use store::weather;
-pub use store::{manifest, market, script};
+pub(crate) use store::workflow_definition;
+pub use store::{engine, manifest, market, script};
 
 pub(crate) fn require_installed(
     root: &std::path::Path,
@@ -119,7 +122,7 @@ pub fn run_local_action(
         )?;
         if action.method.starts_with("CLI-") {
             let (_, bytes) = credential.ok_or("Bind the selected service account first.")?;
-            return store::resources::cli(action, &bytes);
+            return store::resources::cli(action, &bytes).map_err(store::execution::unconfirmed);
         }
         if action.auth == store::manifest::Auth::Basic {
             let (_, raw) = credential.ok_or("Connect the service account first.")?;
@@ -137,7 +140,7 @@ pub fn run_local_action(
         }
         if action.oracle_cli {
             let (_, profile) = credential.ok_or("Connect an Oracle CLI profile.")?;
-            return oci::invoke(action, &profile);
+            return oci::invoke(action, &profile).map_err(store::execution::unconfirmed);
         }
         let bearer = credential
             .map(|(id, bytes)| {
@@ -152,6 +155,75 @@ pub fn run_local_action(
             .transpose()?;
         store::execution::send_http(action, bearer.as_deref().map(String::as_str))
     })
+}
+
+pub struct ResultSource {
+    pub connector: String,
+    pub organization: String,
+    pub account: Option<String>,
+}
+pub fn fetch_result(
+    root: &crate::profile::ProfileRoot,
+    source: &ResultSource,
+    location: &str,
+    out: std::fs::File,
+) -> Result<(), String> {
+    let item = handle(
+        &root.0,
+        serde_json::json!({"op":"get","id":source.connector,"context":{"organization":source.organization}}),
+    )?;
+    let bundle: manifest::Bundle =
+        serde_json::from_value(item["bundle"].clone()).map_err(|e| e.to_string())?;
+    let manifest::Content::Connector {
+        base_url,
+        requires_auth,
+        auth,
+        engine: Some(engine),
+        ..
+    } = bundle.manifest.content
+    else {
+        return Err("Choose a generation connector".into());
+    };
+    let url = url::Url::parse(location).map_err(|_| "Invalid generation result URL")?;
+    let home = url::Url::parse(&base_url).map_err(|_| "Invalid endpoint")?;
+    if !engine.own_server || url.origin() != home.origin() {
+        return Err("This result is not on the registered server".into());
+    }
+    let action = HttpAction {
+        own_server: true,
+        oracle_cli: false,
+        public_no_credentials: false,
+        url,
+        organization: source.organization.clone(),
+        connector_id: source.connector.clone(),
+        account: source.account.clone(),
+        requires_auth,
+        method: "GET",
+        etag: None,
+        body: None,
+        auth,
+        response: Default::default(),
+        headers: vec![],
+    };
+    let credential = crate::organizations::connector::connector_secret(
+        root,
+        &action.organization,
+        &action.connector_id,
+        &action.url,
+        action.account.as_deref(),
+        requires_auth,
+    )?;
+    let bearer = credential
+        .map(|(_, raw)| {
+            if action.auth == store::manifest::Auth::Basic {
+                return store::execution::basic(&raw);
+            }
+            std::str::from_utf8(&raw)
+                .map(|value| zeroize::Zeroizing::new(value.to_owned()))
+                .map_err(|_| "Invalid bearer credential".to_owned())
+        })
+        .transpose()?;
+    store::execution::download(&action, bearer.as_deref().map(String::as_str), out)
 }
 
 #[tauri::command]

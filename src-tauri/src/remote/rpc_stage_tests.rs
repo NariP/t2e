@@ -373,3 +373,64 @@ async fn c7_scoped_draft_reviews_and_storage() {
     assert!(!root.join("managed/cache/old.bin").exists());
     rpc(&f.router, &f.writer, "storage_clean_reviewed", args, 400).await;
 }
+
+#[tokio::test]
+async fn next_actions_wait_only_for_a_full_bot() {
+    let f = Phone::new();
+    use crate::workspace::model::delegation;
+    let prior = delegation::create(&f.db, "bot", "p", "previous", "old").unwrap();
+    delegation::cancel(&f.db, "bot", "old").unwrap();
+    for i in 0..3 {
+        delegation::create(&f.db, "bot", "p", "task", &format!("task{i}")).unwrap();
+    }
+    let args = json!({"operation":"run","input":{"id":"b","projectId":"p","prompt":"next","requestId":"four","waitForSlot":true}});
+    rpc(&f.router, &f.reader, "bot_control", args.clone(), 403).await;
+    rpc(&f.router, &f.other, "bot_control", args.clone(), 403).await;
+    let waiting = json!({"waitingForSlot":true});
+    assert_eq!(f.send("bot_control", args.clone()).await, waiting);
+    let mut resume = args;
+    resume["input"]["sessionId"] = prior["id"].clone();
+    assert_eq!(f.send("bot_control", resume.clone()).await, waiting);
+    delegation::cancel(&f.db, "bot", "task0").unwrap();
+    let accepted = f.send("bot_control", resume.clone()).await;
+    assert_eq!(accepted["sessionId"], prior["id"]);
+    assert_eq!(accepted["started"], true);
+    assert_eq!(f.send("bot_control", resume).await["started"], false);
+}
+
+#[tokio::test]
+async fn today_drawer_only_returns_visible_work_to_devices_with_today_access() {
+    let f = Phone::new();
+    f.db.execute_batch(
+        "INSERT INTO journal(kind,org,day,tag,title,body) VALUES
+        ('todo','personal','2026-12-17','','Visible',''),
+        ('todo','outside','2026-12-17','','Private','');
+        INSERT INTO today_proposals VALUES(5,'personal','Plan','pending');",
+    )
+    .unwrap();
+    rpc(&f.router, &f.other, "today_overview", json!({}), 403).await;
+    let result = rpc(&f.router, &f.reader, "today_overview", json!({}), 200).await;
+    assert_eq!(result["openThreads"].as_array().unwrap().len(), 1);
+    assert_eq!(result["openThreads"][0]["title"], "Visible");
+    assert!(!result.to_string().contains("Private"));
+    assert_eq!(result["suggestions"].as_array().unwrap().len(), 1);
+    assert_eq!(result.as_object().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn workflow_card_uses_the_paired_device_scope_and_write_permission() {
+    let f = Phone::new();
+    let id = uuid::Uuid::new_v4();
+    crate::artifacts::handle(f.dir.path(), json!({"op":"create","requestId":id,"context":{"organization":"personal"},"bundle":{"manifest":{"schemaVersion":1,"kind":"workflow","packageId":id,"name":"Example","version":"1.0.0","steps":[{"id":"read","do":"sessions","input":{}}]}}})).unwrap();
+    let start = json!({"thread":"work","request":{"action":"run","id":id,"test":true}});
+    rpc(&f.router, &f.reader, "workflow_card", start.clone(), 403).await;
+    let run = f.send("workflow_card", start).await["run"]["id"].clone();
+    let status = json!({"thread":"work","request":{"action":"status","runId":run}});
+    rpc(&f.router, &f.other, "workflow_card", status.clone(), 403).await;
+    let card = rpc(&f.router, &f.reader, "workflow_card", status, 200).await;
+    assert_eq!(card["state"], "running");
+    assert_eq!(card["auto"], false);
+    let toggle = json!({"thread":"work","request":{"action":"auto","runId":run,"enabled":true}});
+    rpc(&f.router, &f.reader, "workflow_card", toggle.clone(), 403).await;
+    assert_eq!(f.send("workflow_card", toggle).await["auto"], true);
+}

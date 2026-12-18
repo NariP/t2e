@@ -132,7 +132,7 @@ pub fn authorize_reference(
         return Ok(None);
     };
     if !settings.organizations.iter().any(|o| o.id == org)
-        || url.scheme() != "https"
+        || !matches!(url.scheme(), "https" | "http")
         || url.username() != ""
         || url.password().is_some()
         || url.origin().ascii_serialization() != binding.origin

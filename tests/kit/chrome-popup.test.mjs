@@ -95,7 +95,6 @@ test("Korean T2E popup has a branded header, accessible controls and both color 
   assert.match(el("pair").textContent, /티투이에 연결/);
   assert.ok(el("controls").contains(el("page-actions")));
   for (const [id, label] of Object.entries({
-    allowGroups: "대화 탭 그룹 허용",
     inspect: "이 탭 검토",
     shareTab: "현재 사이트 공유",
     pause: "일시정지",
@@ -158,11 +157,7 @@ test("sharing exposes only the site origin and permission prompts have Korean fe
   await el("shareTab").onclick();
   assert.equal(el("error").textContent, "웹페이지(HTTP/HTTPS) 탭에서 열어 주세요.");
   assert.equal(messages.filter((m) => m.action === "shareTab").length, 1);
-  await el("allowGroups").onclick();
-  assert.equal(el("error").textContent, "대화 탭 그룹을 허용했어요.");
   chrome.permissions.request = async () => false;
-  await el("allowGroups").onclick();
-  assert.equal(el("error").textContent, "탭 그룹 권한이 거절됐어요.");
   await el("inspect").onclick();
   assert.match(el("error").textContent, /권한/);
 });

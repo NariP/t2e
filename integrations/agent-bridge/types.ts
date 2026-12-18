@@ -1,3 +1,5 @@
+import type {ApprovalPresentation} from './approval-shape.ts';
+
 export type ToolDeclaration = {
   name: string;
   description: string;
@@ -22,6 +24,7 @@ export interface RunConfig {
   api?: ApiConfig;
   cwd?: string;
   prompt?: string;
+  task?: string;
   context?: string;
   systemHint?: string;
   attachments?: Attachment[];
@@ -54,12 +57,14 @@ export interface RunConfig {
   runnerProfileDir?: string;
   runnerProfileDirs?: Partial<Record<'claude' | 'codex' | 'gemini', string>>;
   allowActions?: string[];
+  workDirs?: string[];
   catalog?: boolean;
   limits?: boolean;
   capabilities?: boolean;
   contextRevision?: unknown;
   contextUpdate?: string;
   conversationHistory?: unknown;
+  givenHelp?: Record<string, string>;
 }
 
 export interface BridgeEvent {
@@ -74,13 +79,16 @@ export interface SubagentEvent extends BridgeEvent {
   status: 'running' | 'completed' | 'failed' | 'cancelled';
 }
 export type Emit = (event: BridgeEvent) => void;
-export type Finish = (status: 'completed' | 'failed' | 'stopped', error?: string) => void;
+export type Finish = (status: 'completed' | 'failed' | 'stopped', error?: string, reason?: 'execution_interrupted') => void;
 
 export interface TaskOutcome {
-  status: 'completed' | 'incomplete' | 'needs_input';
+  status: 'completed' | 'partial' | 'incomplete' | 'needs_input';
   summary: string;
+  answer?: string;
   evidence: string[];
   remaining: string[];
+  evidenceKind?: 'direct' | 'inferred';
+  basis?: string;
   source?: 'agent_report';
 }
 export interface Attachment {
@@ -102,8 +110,10 @@ export interface LimitBucket {
 export interface AskReply {
   allow: boolean;
   answers?: Record<string, string>;
+  scope?: 'run';
+  refusal?: {error: string; code: 'plan_required'; useInstead: 'approval_plan'};
 }
-export type Ask = (kind: 'permission' | 'question' | 'captcha', title: string, details?: string, questions?: unknown[], id?: string, signal?: AbortSignal) => Promise<AskReply>;
+export type Ask = (kind: 'permission' | 'question', title: string, details?: string | ApprovalPresentation, questions?: unknown[], id?: string, signal?: AbortSignal) => Promise<AskReply>;
 
 export type AppRequest = (action: string, input: unknown, timeoutMs?: number) => Promise<unknown>;
 

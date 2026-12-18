@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::{conversation, profile_database, project as create_project};
 use crate::workspace::model::{self, database};
 use rusqlite::OptionalExtension;
 use std::{fs, os::unix::fs::PermissionsExt};
@@ -9,7 +10,7 @@ fn context_update(
     request: &Request,
     resuming: bool,
 ) -> Result<Option<String>, String> {
-    let mut update = prepare_update(db, request, resuming)?;
+    let mut update = prepare_update(db, request, resuming, false)?;
     update.received(db, request, false)?;
     Ok(update.text)
 }
@@ -21,23 +22,10 @@ struct Fixture {
     options: crate::workspace::Options,
 }
 fn fixture() -> Fixture {
-    let profile = tempdir().unwrap();
+    let (profile, mut db) = profile_database();
     let folder = tempdir().unwrap();
-    let mut db = database(profile.path()).unwrap();
-    let act = |db: &mut Connection, data: Value| {
-        model::mutate(db, serde_json::from_value(data).unwrap()).unwrap()
-    };
-    let project = act(
-        &mut db,
-        json!({"kind":"connectProject","path":folder.path(),"org":"personal"}),
-    );
-    let thread = act(
-        &mut db,
-        json!({"kind":"newThread","space":project["id"],"title":"Bridge"}),
-    )["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let project = create_project(&mut db, folder.path(), "personal");
+    let thread = conversation(&mut db, &project, "Bridge");
     Fixture {
         profile,
         folder,
@@ -61,6 +49,7 @@ fn agent(permission: &str) -> Agent {
         bot: false,
         allow: vec!["publish".into()],
         read_only: false,
+        task: "Release checklist".into(),
     }
 }
 fn fake(dir: &Path, body: &str) -> Command {
@@ -142,6 +131,7 @@ printf '%s\n' '{"type":"done","status":"completed"}'
         .starts_with("memory_save:"));
     assert_eq!(memory["mutating"], true);
     assert_eq!(start["prompt"], "Fix the failing check");
+    assert_eq!(start["task"], "Release checklist");
     assert_eq!(start["context"], "Follow the workspace rules.");
     assert_eq!(start["allowActions"], json!(["publish"]));
     assert_eq!(start["conversationHistory"], agent.history);
@@ -239,6 +229,54 @@ fn a_resumed_turn_gets_only_the_changed_sections_and_is_told_when_one_empties() 
 }
 
 #[test]
+fn the_work_log_index_is_its_own_section_sent_again_only_when_it_changes() {
+    let fixture = fixture();
+    let db = database(fixture.profile.path()).unwrap();
+    let mut current = agent("allow");
+    current
+        .memory
+        .push(("bot_log", "- v2-9 · v2.9 shipped · 2026-12-18".into()));
+    let update = |agent: &Agent, resuming| {
+        context_update(&db, &request(&fixture, agent, RunnerId::Claude), resuming).unwrap()
+    };
+    let first = update(&current, false).unwrap();
+    assert!(first.contains("## Work log\n- v2-9 · v2.9 shipped · 2026-12-18"), "{first}");
+    assert_eq!(update(&current, true), None);
+    current.memory[3].1 = "- v3-0 · v3.0 shipped · 2026-12-19\n- v2-9 · v2.9 shipped · 2026-12-18".into();
+    let changed = update(&current, true).unwrap();
+    assert!(changed.contains("## Work log\n- v3-0"), "{changed}");
+    assert!(!changed.contains("Plan releases"));
+}
+
+#[test]
+fn after_a_native_compaction_the_scripts_list_is_left_to_its_tool() {
+    let fixture = fixture();
+    let db = database(fixture.profile.path()).unwrap();
+    let mut current = agent("allow");
+    current.memory[2].1 = "- build".into();
+    let mut update = prepare_update(
+        &db,
+        &request(&fixture, &current, RunnerId::Claude),
+        true,
+        true,
+    )
+    .unwrap();
+    update
+        .received(&db, &request(&fixture, &current, RunnerId::Claude), false)
+        .unwrap();
+    let text = update.text.unwrap();
+    assert!(text.contains("Plan releases") && text.contains("## Pinned notes"));
+    assert!(!text.contains("- build") && text.contains("script_list"));
+    let again = context_update(&db, &request(&fixture, &current, RunnerId::Claude), true).unwrap();
+    assert_eq!(again, None);
+    current.memory[2].1 = "- build\n- lint".into();
+    let changed = context_update(&db, &request(&fixture, &current, RunnerId::Claude), true)
+        .unwrap()
+        .unwrap();
+    assert!(changed.contains("- lint"));
+}
+
+#[test]
 fn open_items_stay_within_the_project_and_are_capped() {
     let item = |n: usize, project: Option<&str>| crate::today::open_threads::OpenThreadItem {
         id: n.to_string(),
@@ -300,6 +338,51 @@ printf '%s\n' '{"type":"message","id":"a","text":"ok"}' '{"type":"done","status"
     assert_eq!(task["strictMcp"], true);
     assert_eq!(task["context"], plain["context"]);
     assert_eq!(task["actions"], plain["actions"]);
+}
+
+#[test]
+fn a_run_wide_allow_is_offered_only_for_groupable_cards_and_reaches_the_runner() {
+    let fixture = fixture();
+    let out = tempdir().unwrap();
+    let cmd = fake(
+        out.path(),
+        r#"IFS= read -r start
+printf '%s\n' '{"type":"approval","id":"22222222-2222-4222-8222-222222222222","kind":"permission","title":"Bash","presentation":{"title":"Run","reason":"Ask","targets":[],"blocks":[],"expanded":false,"runGrant":"Read commands"}}'
+IFS= read -r answer
+printf '%s' "$answer" > "$OUT/answer"
+printf '%s\n' '{"type":"resolved","id":"22222222-2222-4222-8222-222222222222"}' '{"type":"message","id":"a","text":"Done"}' '{"type":"done","status":"completed"}'
+"#,
+    );
+    let root = fixture.profile.path().to_path_buf();
+    let thread = fixture.thread.clone();
+    let answering = std::thread::spawn(move || {
+        let mut db = database(&root).unwrap();
+        for _ in 0..200 {
+            let pending = model::query(
+                &db,
+                serde_json::from_value(json!({"kind":"pendingDecisions","thread":thread})).unwrap(),
+            )
+            .unwrap();
+            if let Some(card) = pending.as_array().and_then(|rows| rows.first()) {
+                assert_eq!(card["choices"], json!(["approve", "approve_run", "deny"]));
+                return model::mutate(
+                    &mut db,
+                    serde_json::from_value(json!({"kind":"answerDecision","thread":thread,"id":card["id"],"answer":"approve_run"}))
+                        .unwrap(),
+                )
+                .unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        panic!("The approval card did not appear");
+    });
+    let agent = agent("ask");
+    run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
+    assert_eq!(answering.join().unwrap()["state"], "answered");
+    let answer: Value =
+        serde_json::from_str(&fs::read_to_string(out.path().join("answer")).unwrap()).unwrap();
+    assert_eq!(answer["allow"], true);
+    assert_eq!(answer["scope"], "run");
 }
 
 #[test]
@@ -564,10 +647,7 @@ printf '%s\n' '{"type":"done","status":"failed","error":"limit","code":"usage_li
         &request(&fixture, &agent, RunnerId::Claude),
         |_, _| {},
     );
-    assert_eq!(
-        silent.err().unwrap(),
-        "The runner ended without reporting a result."
-    );
+    assert_eq!(silent.err().unwrap(), crate::jobs::interruption::REASON);
 }
 #[test]
 fn a_tool_result_that_opens_a_panel_is_recorded_for_the_screen() {
@@ -1074,12 +1154,8 @@ fn start_message_names_the_runner_and_carries_every_runner_path() {
             .filter(|key| key.ends_with("Path"))
             .collect();
         assert_eq!(keys, ["agyPath", "claudePath", "codexPath"]);
-        for (key, runner) in [
-            ("claudePath", RunnerId::Claude),
-            ("codexPath", RunnerId::Codex),
-            ("agyPath", RunnerId::Gemini),
-        ] {
-            assert_eq!(start[key], serde_json::json!(runner.executable().ok()));
+        for key in ["claudePath", "codexPath", "agyPath"] {
+            assert!(start[key].is_null());
         }
         assert!(start["runnerProfileId"]
             .as_str()
@@ -1339,4 +1415,317 @@ fn two_requests_show_only_current_activities_pairing_by_command_identity() {
         .unwrap(),
         1
     );
+}
+
+#[test]
+fn an_image_the_runner_made_opens_from_the_reply_after_the_profile_is_gone() {
+    let fixture = fixture();
+    let out = tempdir().unwrap();
+    let root = fixture.profile.path();
+    let profile = crate::onboarding::profiles::active_profile(root, RunnerId::Gemini).unwrap();
+    let made = profile
+        .dir
+        .join(".gemini/antigravity-cli/brain/talk/apple 1.png");
+    fs::create_dir_all(made.parent().unwrap()).unwrap();
+    fs::write(&made, "apple").unwrap();
+    let link = tauri::Url::from_file_path(&made).unwrap();
+    let events = [
+        json!({"type":"session","id":"talk"}),
+        json!({"type":"message","id":"a","text":format!("Made [apple]({link})")}),
+        json!({"type":"done","status":"completed"}),
+    ];
+    let lines: String = events.iter().map(|event| format!("{event}\n")).collect();
+    fs::write(out.path().join("events"), lines).unwrap();
+    let cmd = fake(out.path(), "IFS= read -r start\ncat \"$OUT/events\"\n");
+    let agent = agent("ask");
+    let reply = run(cmd, &request(&fixture, &agent, RunnerId::Gemini), |_, _| {})
+        .unwrap()
+        .reply;
+    fs::remove_dir_all(&profile.dir).unwrap();
+    let shown = reply
+        .strip_prefix("Made [apple](")
+        .unwrap()
+        .strip_suffix(')')
+        .unwrap();
+    let path = tauri::Url::parse(shown).unwrap().to_file_path().unwrap();
+    let space: String = database(root)
+        .unwrap()
+        .query_row(
+            "SELECT space FROM threads WHERE id=?",
+            [&fixture.thread],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let opened = crate::storage::renderer_files::conversation_media(
+        root,
+        &space,
+        Some(&fixture.thread),
+        path.to_str().unwrap(),
+    );
+    assert_eq!(opened.unwrap(), (b"apple".to_vec(), "image/png"));
+}
+
+#[test]
+fn interrupted_bridge_or_runner_preserves_partial_reply_and_closes_both_records() {
+    let runner_exit = r#"sh -c 'exit 7' || printf '%s\n' '{"type":"done","status":"failed","code":"execution_interrupted"}'"#;
+    for script in ["sleep 20 & exit 1", runner_exit] {
+        let f = fixture();
+        let root = f.profile.path();
+        let agent = agent("allow");
+        let mut req = request(&f, &agent, RunnerId::Claude);
+        req.request = "bridge-interrupted";
+        let turn = model::Turn {
+            id: f.thread.clone(),
+            request: req.request.into(),
+            text: "fixture".into(),
+        };
+        let cmd=fake(root,&format!("IFS= read -r start\nprintf '%s\\n' '{{\"type\":\"message\",\"text\":\"partial\"}}'\n{script}"));
+        let mut db = database(root).unwrap();
+        let start = Instant::now();
+        let result = crate::jobs::with_options(root, &turn, &f.options, false, || {
+            model::turn_with_options(&mut db, &turn, &f.options, |_| {
+                model::followups::add(&database(root)?, &turn.id, "queued", f.options.clone())?;
+                run(cmd, &req, |_, _| {}).map(|v| v.reply)
+            })
+        });
+        assert!(result.is_err());
+        let state:(String,String,String)=db.query_row("SELECT d.state,json_extract(j.record,'$.state'),json_extract(j.record,'$.result.reason') FROM deliveries d JOIN run_jobs j ON j.id=d.request WHERE j.id=?",[req.request],|r|Ok((r.get(0)?,r.get(1)?,r.get::<_,Option<String>>(2)?.unwrap_or_default()))).unwrap();
+        assert_eq!(
+            state,
+            (
+                "uncertain".into(),
+                "uncertain".into(),
+                "execution_interrupted".into()
+            )
+        );
+        assert!(start.elapsed() < Duration::from_secs(10));
+        let text: String = db
+            .query_row(
+                "SELECT group_concat(body) FROM messages WHERE thread=?",
+                [&f.thread],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(text.matches("partial").count(), 1);
+        assert_eq!(text.matches("이어서 진행").count(), 1);
+        let mut ran = vec![];
+        model::followups::drain(
+            &mut db,
+            &turn.id,
+            |db, next, options| {
+                model::turn_with_options(db, next, &options, |_| {
+                    ran.push(next.text.clone());
+                    Ok("follow-up".into())
+                })
+            },
+            || {},
+        )
+        .unwrap();
+        assert_eq!(ran, ["queued"]);
+    }
+}
+
+#[test]
+fn a_result_that_arrives_just_after_the_bridge_exits_is_kept() {
+    let f = fixture();
+    let agent = agent("allow");
+    let cmd = fake(
+        f.profile.path(),
+        "IFS= read -r start\n(sleep 1; printf '%s\\n' '{\"type\":\"message\",\"id\":\"a\",\"text\":\"ready\"}' '{\"type\":\"done\",\"status\":\"completed\"}') &\nexit 0",
+    );
+    let finished = run(cmd, &request(&f, &agent, RunnerId::Claude), |_, _| {});
+    assert_eq!(finished.map(|done| done.reply).as_deref(), Ok("ready"));
+}
+
+#[test]
+fn login_code_fake_runner_receives_only_status_and_no_record_contains_the_value() {
+    use crate::renderer::terminals::Terminals;
+    use crate::workspace::tools::login_code_tests::no_secret;
+    let f = fixture();
+    let out = tempdir().unwrap();
+    let db = database(f.profile.path()).unwrap();
+    let project: String = db
+        .query_row("SELECT space FROM threads WHERE id=?", [&f.thread], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let terminals = Terminals::shared();
+    let id = terminals
+        .start_program(Path::new("/bin/sh"), &project)
+        .unwrap();
+    terminals.bind_thread(&id, &f.thread).unwrap();
+    terminals
+        .write(
+            &id,
+            "stty -echo; printf 'Login code: '; read -r reply; exit\n",
+        )
+        .unwrap();
+    for _ in 0..150 {
+        if terminals.code_target(&id, &project, &f.thread).is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let tool = json!({"type":"app_tool","id":"challenge","action":"ask_secret","args":{"service":"Example","kind":"code","name":"문자","length":6,"ttlSeconds":6,"target":{"kind":"terminal","id":id}}});
+    let cmd = fake(
+        out.path(),
+        &format!(
+            r#"IFS= read -r start
+printf '%s' "$start" > "$OUT/start"
+printf '%s\n' '{tool}'
+IFS= read -r result
+printf '%s' "$result" > "$OUT/result"
+printf '%s\n' '{{"type":"message","id":"a","text":"Finished"}}' '{{"type":"done","status":"completed"}}'
+"#
+        ),
+    );
+    let root = f.profile.path().to_path_buf();
+    let thread = f.thread.clone();
+    let answering = std::thread::spawn(move || {
+        let mut db = database(&root).unwrap();
+        for _ in 0..200 {
+            let cards = model::decisions::pending(&db, None, Some(&thread)).unwrap();
+            if let Some(card) = cards.as_array().unwrap().first() {
+                assert_eq!(card["kind"], "loginCode");
+                return model::mutate(
+                    &mut db,
+                    model::Mutation::AnswerDecision {
+                        thread,
+                        id: card["id"].as_str().unwrap().into(),
+                        answer: "7Q4X19".into(),
+                    },
+                )
+                .unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("Missing login card");
+    });
+    let agent = agent("ask");
+    let finished = run(cmd, &request(&f, &agent, RunnerId::Claude), |_, _| {});
+    terminals.close(&id).unwrap();
+    assert_eq!(answering.join().unwrap()["state"], "received");
+    assert_eq!(finished.unwrap().reply, "Finished");
+    assert!(f.profile.path().join("workspace.sqlite3").is_file());
+    assert!(out.path().join("start").is_file());
+    no_secret(f.profile.path(), "7Q4X19");
+    no_secret(out.path(), "7Q4X19");
+    let result: Value =
+        serde_json::from_slice(&fs::read(out.path().join("result")).unwrap()).unwrap();
+    assert_eq!(result["result"], json!({"status":"filled"}));
+}
+
+#[test]
+fn approval_presentation_survives_the_short_prompt_limit() {
+    let f = fixture();
+    let db = database(f.profile.path()).unwrap();
+    let presentation = json!({"title":"Change file","reason":"Review","targets":[],"expanded":true,"blocks":[{"kind":"code","label":"input","body":"x".repeat(4096)}]});
+    ask(&db, &request(&f,&agent("ask"),RunnerId::Codex),&json!({"id":"preview","kind":"permission","title":"Tool","presentation":presentation,"operation":"update"})).unwrap();
+    let pending = model::query(
+        &db,
+        serde_json::from_value(json!({"kind":"pendingDecisions","thread":f.thread})).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(pending[0]["options"]["operation"], "update");
+    assert_eq!(
+        pending[0]["options"]["presentation"]["blocks"][0]["body"]
+            .as_str()
+            .map(str::len),
+        Some(4096)
+    );
+    assert_eq!(pending[0]["prompt"], "Change file\nReview");
+}
+
+fn delegated(fixture: &Fixture) -> Connection {
+    let db = database(fixture.profile.path()).unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('bot','bot','Inbox','personal');
+        INSERT INTO threads(id,space,title) VALUES('bot-chat','bot','Chat');",
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO tasks(request,parent,child,prompt,state) VALUES('task-1','bot-chat',?,'Find who made the branch','ready')",
+        [&fixture.thread],
+    )
+    .unwrap();
+    db
+}
+
+fn parent_lines(db: &Connection) -> Vec<(String, String)> {
+    let mut rows = db
+        .prepare("SELECT role,body FROM messages WHERE thread='bot-chat' ORDER BY id")
+        .unwrap();
+    rows.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap()
+}
+
+#[test]
+fn an_answer_reported_first_reaches_the_parent_chat_once_while_the_task_keeps_running() {
+    let fixture = fixture();
+    let out = tempdir().unwrap();
+    let db = delegated(&fixture);
+    let answer = r#"{"type":"task_answer","outcome":{"status":"partial","answer":"The branch was made by account-b.","evidence":["creation record"],"evidenceKind":"inferred","basis":"author of the first commit after the base branch","remaining":["linked pull requests"],"source":"agent_report"}}"#;
+    let script = format!(
+        r#"IFS= read -r start
+printf '%s\n' '{answer}' '{answer}'
+sleep 0.3
+printf '%s\n' '{{"type":"message","id":"a","text":"Still checking pull requests"}}'
+sleep 0.3
+printf '%s\n' '{{"type":"done","status":"completed"}}'
+"#
+    );
+    let agent = agent("allow");
+    let seen = std::sync::Mutex::new(None);
+    run(
+        fake(out.path(), &script),
+        &request(&fixture, &agent, RunnerId::Claude),
+        |_, _| {
+            let mut first = seen.lock().unwrap();
+            if first.is_none() {
+                *first = Some(parent_lines(&db));
+            }
+        },
+    )
+    .unwrap();
+    let before_reply = seen.lock().unwrap().clone().unwrap();
+    assert_eq!(before_reply.len(), 1, "{before_reply:?}");
+    assert_eq!(before_reply[0].0, "assistant");
+    assert_eq!(
+        before_reply[0].1,
+        "먼저 답 · Bridge\nThe branch was made by account-b.\n근거: 추정 · author of the first commit after the base branch"
+    );
+    assert_eq!(parent_lines(&db).len(), 1);
+    let state: String = db
+        .query_row("SELECT state FROM tasks WHERE request='task-1'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(state, "ready");
+}
+
+#[test]
+fn an_answer_from_a_conversation_that_is_not_a_task_is_kept_to_itself() {
+    let fixture = fixture();
+    let out = tempdir().unwrap();
+    let script = r#"IFS= read -r start
+printf '%s\n' '{"type":"task_answer","outcome":{"status":"partial","answer":"Done.","evidence":["seen"],"evidenceKind":"direct","basis":"log","remaining":[],"source":"agent_report"}}' '{"type":"done","status":"completed"}'
+"#;
+    let agent = agent("allow");
+    run(
+        fake(out.path(), script),
+        &request(&fixture, &agent, RunnerId::Claude),
+        |_, _| {},
+    )
+    .unwrap();
+    let db = database(fixture.profile.path()).unwrap();
+    let count: i64 = db
+        .query_row(
+            "SELECT count(*) FROM messages WHERE body LIKE '먼저 답%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
 }

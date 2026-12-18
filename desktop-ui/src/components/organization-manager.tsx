@@ -1,3 +1,4 @@
+import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
 import { nativeWorkspace } from "@/lib/workspace";
 import { type FormEvent, useRef, useState } from "react";
@@ -11,6 +12,7 @@ import {
 import { updateDirectory, useDirectory } from "../features/organizations/store";
 import { attempt } from "../lib/attempt";
 import { LinkProfiles } from "./link-profiles";
+import { DefaultProjectFolder } from "./project-folders";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
@@ -81,7 +83,7 @@ function Editor({ row, close }: { row: Organization | null; close: () => void })
               />
             </label>
           )}
-          {error && <p role="alert">{error}</p>}
+          <ErrorLine>{error}</ErrorLine>
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" disabled={busy} onClick={close}>
               취소
@@ -116,6 +118,7 @@ export function OrganizationManager() {
             </span>
             {row.name}
           </span>
+          <DefaultProjectFolder org={row.id} />
           <Button variant="ghost" aria-label={`${row.name} 편집`} onClick={() => setEditing(row)}>
             편집
           </Button>

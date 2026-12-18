@@ -6,7 +6,7 @@
   margin-bottom: 16px;
   color: var(--foreground);
 }
-.capture-shortcuts button {
+.capture-shortcuts [data-slot="button"] {
   gap: 8px;
 }
 .capture-shortcuts :is(span, [data-inline="span"]) {
@@ -59,7 +59,7 @@
   gap: 6px;
   min-width: 0;
 }
-.capture-line svg {
+.capture-line .lucide {
   flex-shrink: 0;
 }
 .capture-badge {
@@ -207,10 +207,6 @@
   align-items: center;
   padding-top: 8px;
 }
-.capture-panel [role="alert"] {
-  color: var(--status-error);
-  overflow-wrap: anywhere;
-}
 .capture-panel :is([role="status"], output) {
   color: var(--muted-foreground);
 }
@@ -229,7 +225,7 @@
   .capture-shortcuts {
     gap: 4px;
   }
-  .capture-shortcuts button {
+  .capture-shortcuts [data-slot="button"] {
     font-size: 12px;
   }
   .capture-receipt-card {
@@ -244,11 +240,4 @@
   background: var(--card);
   padding-bottom: 8px;
   flex-shrink: 0;
-}
-
-.capture-save-error {
-  width: 100%;
-  font-size: 13px;
-  color: var(--status-error);
-  text-align: right;
 }

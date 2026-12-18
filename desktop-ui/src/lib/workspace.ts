@@ -1,5 +1,6 @@
 import type { Provider } from "@/lib/providers";
 import { isTauri } from "@tauri-apps/api/core";
+import type { ApprovalPresentation } from "../../../integrations/agent-bridge/approval-shape";
 import type { BotRow, Suggestion } from "./bots";
 import type { Operation } from "./connector-actions";
 import { useHide, withoutHiddenOrgs } from "./hide-mode";
@@ -20,6 +21,17 @@ export type Memory = {
   updatedAt: string;
 };
 export type Approval = {
+  presentation?: ApprovalPresentation;
+  repository?: string;
+  org?: string;
+  code?: {
+    address: string;
+    frames?: string[];
+    length?: number | null;
+    expiresAt: number;
+    kind?: "secret" | "code";
+    fields?: { name: string; label: string; length?: number | null }[];
+  };
   id: string;
   kind: string;
   title: string;
@@ -32,6 +44,16 @@ export type Approval = {
     options?: { label: string; description?: string }[];
   }[];
 };
+export type DecisionRecord = {
+  id: string;
+  thread: string;
+  kind: string;
+  state: string;
+  answer: string;
+  prompt: string;
+  plan: boolean;
+  after: number;
+};
 export type ModelChoice = {
   id: string;
   name: string;
@@ -40,7 +62,10 @@ export type ModelChoice = {
 };
 export type Session = {
   summaryOnly?: boolean;
+  loginCodeStatus?: string;
+  reporting?: boolean;
   runId?: string;
+  runModel?: string | null;
   followUps?: {
     message: Session["messages"][number];
     immediate: boolean;
@@ -81,14 +106,24 @@ export type Session = {
   messages: {
     author?: string;
     internal?: boolean;
+    reports?: {
+      title: string;
+      body: string;
+      child: string;
+      status?: string;
+      branch?: string | null;
+    }[];
     id: string;
     role: string;
     text: string;
     request?: string | null;
+    run?: string | null;
+    model?: string | null;
     attachments?: { id: string; name: string; mime: string; size: number }[];
   }[];
   activities: { text: string; detail: string }[];
   approvals: Approval[];
+  decisions?: DecisionRecord[];
   error: string | null;
   updatedAt: string;
   context: string;

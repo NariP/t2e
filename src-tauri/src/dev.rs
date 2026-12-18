@@ -91,7 +91,6 @@ pub fn permits(command: &str) -> bool {
         command,
         "inbox_action"
             | "collector_status"
-            | "usage_tokens"
             | "get_usage"
             | "usage_refresh_quota"
             | "usage_balances"
@@ -109,9 +108,6 @@ pub fn permits(command: &str) -> bool {
             | "runner_profiles_status"
             | "onboarding_candidates"
             | "chrome_pair_status"
-            | "storage_report"
-            | "storage_preview"
-            | "storage_clean"
             | "storage_notice"
             | "system_status"
             | "change_events_active"
@@ -124,7 +120,6 @@ pub fn permits(command: &str) -> bool {
             | "media_selection"
             | "media_list"
             | "media_chunk"
-            | "archived_report"
             | "archived_preview"
             | "archived_clean"
             | "ticket_review"
@@ -183,8 +178,6 @@ mod tests {
             "onboarding_login_submit_code",
             "chrome_pair_start",
             "store_key",
-            "clone_git_repository",
-            "project_github_account",
             "release_install",
             "run_artifact_action",
             "sleep_manual",

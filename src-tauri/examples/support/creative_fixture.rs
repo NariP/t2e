@@ -48,7 +48,7 @@ pub fn creative_fixture_tick(root: tauri::State<ProfileRoot>, now: i64) -> Resul
             })
         },
         |url| {
-            let data: &[u8] = match url {
+            let data: &[u8] = match url.url.as_str() {
                 "https://fixture.example/slide.png" => {
                     include_bytes!("../../../tests/creative/fixtures/slide.png")
                 }

@@ -1,12 +1,14 @@
-import { attempt } from "@/lib/attempt";
+import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
 import { type Notice, refreshInbox } from "@/lib/inbox-store";
 import { noticeCardDisplay } from "@/lib/notice-display";
 import { OrganizationName } from "@/lib/orgs";
+import { useAction } from "@/lib/use-action";
 import { call } from "@/lib/workspace";
 import { Check, ExternalLink, MessageSquareReply, Send } from "lucide-react";
 import { useState } from "react";
 import { ChatLink } from "./chat-link";
+import { Hint } from "./notice-actions";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import { Textarea } from "./ui/input";
@@ -24,10 +26,9 @@ function replyActionLabel(busy: boolean, draft: Draft | null) {
   if (busy) return "처리 중";
   return draft ? "확인 후 전송" : "답장 검토";
 }
-export function NoticeReply({ notice }: { notice: Notice }) {
+export function NoticeReply({ notice, compact = false }: { notice: Notice; compact?: boolean }) {
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, run: execute, setError } = useAction("");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [body, setBody] = useState("");
   const display = noticeCardDisplay(notice);
@@ -44,9 +45,7 @@ export function NoticeReply({ notice }: { notice: Notice }) {
   }
   async function send() {
     if (!body.trim() || busy) return;
-    setBusy(true);
-    setError("");
-    await attempt(
+    await execute(
       async () => {
         if (!draft) {
           const reviewed = await call<{
@@ -76,18 +75,32 @@ export function NoticeReply({ notice }: { notice: Notice }) {
         }
       },
       (e) => {
-        setError(errorMessage(e, "답장을 보내지 못했어요."));
         if (draft) setDraft({ ...draft, status: "needs_check" });
+        return errorMessage(e, "답장을 보내지 못했어요.");
       },
-      () => setBusy(false),
     );
   }
   return (
     <>
-      <Button type="button" variant="outline" size="sm" onClick={begin} disabled={busy}>
-        <MessageSquareReply size={14} />
-        답장하기
-      </Button>
+      {compact ? (
+        <Hint label="답장하기">
+          <Button
+            type="button"
+            variant="outline"
+            size="icon-xs"
+            aria-label="답장하기"
+            onClick={begin}
+            disabled={busy}
+          >
+            <MessageSquareReply />
+          </Button>
+        </Hint>
+      ) : (
+        <Button type="button" variant="outline" size="sm" onClick={begin} disabled={busy}>
+          <MessageSquareReply size={14} />
+          답장하기
+        </Button>
+      )}
       <Dialog
         open={open}
         onOpenChange={(value) => {
@@ -138,9 +151,9 @@ export function NoticeReply({ notice }: { notice: Notice }) {
             </output>
           )}
           {draft?.status === "needs_check" && (
-            <p role="alert">서비스에서 전송 결과를 확인해 주세요.</p>
+            <ErrorLine>서비스에서 전송 결과를 확인해 주세요.</ErrorLine>
           )}
-          {error && <p role="alert">{error}</p>}
+          <ErrorLine>{error}</ErrorLine>
           <div className="notice-todo-actions">
             <Button variant="outline" disabled={busy} onClick={close}>
               {draft?.status === "sent" ? "닫기" : "취소"}

@@ -1,5 +1,6 @@
 import { attempt } from "@/lib/attempt";
-import { type StorageItem, type StorageReview, storageItemLabel, storageSize } from "@/lib/storage";
+import { formatBytes, formatTime } from "@/lib/format";
+import { type StorageItem, type StorageReview, storageItemLabel } from "@/lib/storage";
 import { call } from "@/lib/workspace";
 import { useState } from "react";
 import { Button } from "../ui/button";
@@ -20,7 +21,7 @@ function Rows({ items, label }: { items: StorageItem[]; label: string }) {
             <span>
               <small>{group}</small> {name}
             </span>
-            <span>{item.busy ? "사용 중이라 빼요" : storageSize(item.bytes)}</span>
+            <span>{item.busy ? "사용 중이라 빼요" : formatBytes(item.bytes)}</span>
           </li>
         );
       })}
@@ -50,7 +51,7 @@ export function ChatStorage({
   const busy = review?.items.filter((i) => i.busy) ?? [];
   const total = [...chosen, ...along].reduce((sum, i) => sum + i.bytes, 0);
   const until = review
-    ? new Date(review.expires * 1000).toLocaleTimeString("ko-KR", {
+    ? formatTime(review.expires * 1000, {
         hour: "2-digit",
         minute: "2-digit",
       })
@@ -104,7 +105,7 @@ export function ChatStorage({
           )}
           {busy.length > 0 && <Rows items={busy} label="사용 중이라 제외" />}
           <p className="storage-card-line">
-            모두 {storageSize(total)} · 다른 대화가 함께 쓰는 첨부와 사용 중인 파일은 남겨요.
+            모두 {formatBytes(total)} · 다른 대화가 함께 쓰는 첨부와 사용 중인 파일은 남겨요.
           </p>
           {!done && (
             <small>{until}까지 승인할 수 있어요. 확인하고 15분이 지나면 다시 확인해야 해요.</small>
@@ -118,7 +119,7 @@ export function ChatStorage({
           </Button>
         </div>
       )}
-      {done && <output data-inline="small">정리했어요. 모두 {storageSize(total)} 비웠어요.</output>}
+      {done && <output data-inline="small">정리했어요. 모두 {formatBytes(total)} 비웠어요.</output>}
       {failed != null && (
         <ErrorLine
           error={failed}

@@ -10,7 +10,11 @@ use crate::{
 };
 use rusqlite::Connection;
 use serde_json::{json, Value};
-use std::{path::Path, process::Command, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
 
 pub(super) struct Codex;
 
@@ -161,6 +165,9 @@ impl RunnerAdapter for Codex {
     }
     fn bridge_path_key(&self) -> &'static str {
         "codexPath"
+    }
+    fn made_media(&self, remote: &str) -> Option<PathBuf> {
+        Some(Path::new("generated_images").join(remote))
     }
     fn job_seats(&self) -> JobSeats {
         JobSeats {

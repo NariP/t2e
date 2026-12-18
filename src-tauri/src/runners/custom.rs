@@ -136,9 +136,7 @@ pub(crate) struct CapabilityRequest {
     pub code_mode: bool,
 }
 
-fn err(e: impl ToString) -> String {
-    e.to_string()
-}
+use crate::err;
 
 fn valid_id(id: &str) -> Result<String> {
     let trimmed = id.trim();

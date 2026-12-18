@@ -322,15 +322,23 @@ fn p67_wait_registered_during_batch_delay_consumes_the_receipt() {
     assert!(claim(&mut db).unwrap().is_none());
 }
 #[test]
-fn p67_malformed_verdict_reports_failure_and_never_schedules_build() {
+fn p67_malformed_verdict_asks_before_proceeding_and_never_schedules_build() {
     let (_home, mut db) = profile("auto");
     design(&mut db);
     let check = claim(&mut db).unwrap().unwrap();
     run(&mut db, &check.turn, "review", "not a verdict", true);
-    let report = claim(&mut db).unwrap().unwrap();
-    assert_eq!(report.kind, "report");
-    assert!(report.turn.text.contains("실패"));
+    let retry = claim(&mut db).unwrap().unwrap();
+    assert_eq!(retry.kind, "check");
+    run(&mut db, &retry.turn, "review", "still no verdict", true);
     assert!(claim(&mut db).unwrap().is_none());
+    assert_eq!(
+        count(
+            &db,
+            "SELECT count(*) FROM bot_design_reviews WHERE state='unclear'"
+        ),
+        1
+    );
+    assert_eq!(count(&db,"SELECT count(*) FROM messages WHERE thread='parent' AND body LIKE '%설계서%완성%' AND body LIKE '%확인하지 못%' AND body LIKE '%Prepare notes%'"),1);
 }
 #[test]
 fn p67_approval_is_only_reported_once_per_run_without_waking_a_quiet_bot() {
@@ -347,7 +355,7 @@ fn p67_approval_is_only_reported_once_per_run_without_waking_a_quiet_bot() {
         )
         .unwrap();
     }
-    assert_eq!(count(&db,"SELECT count(*) FROM messages WHERE thread='parent' AND role='system' AND body LIKE '%승인 대기%'"),1);
+    assert_eq!(count(&db,"SELECT count(*) FROM messages WHERE thread='parent' AND role='system' AND body='Approve'"),1);
 }
 
 #[test]
@@ -403,4 +411,446 @@ fn p67_wait_on_delegated_request_during_batch_delay_consumes_only_its_result() {
         ),
         1
     );
+}
+
+#[test]
+fn review_accepts_clear_answers_without_the_exact_fence() {
+    for reply in [
+        r#"{"verdict":"PASS","summary":"Ready"}"#,
+        "검토했어요.\n```json\n{\"verdict\":\" pass \",\"issues\":[]}\n```",
+        "``` T2E-REVIEW\n{\"verdict\":\"통과\"}\n```",
+        "**판정:** 통과",
+        "PASS",
+    ] {
+        let (_home, mut db) = profile("auto");
+        design(&mut db);
+        let check = claim(&mut db).unwrap().unwrap();
+        run(&mut db, &check.turn, "review", reply, true);
+        assert_eq!(
+            count(
+                &db,
+                "SELECT count(*) FROM bot_design_reviews WHERE state='passed' AND round=1"
+            ),
+            1,
+            "{reply}"
+        );
+        assert_eq!(claim(&mut db).unwrap().unwrap().kind, "review");
+        assert!(claim(&mut db).unwrap().is_none());
+    }
+}
+
+#[test]
+fn review_never_discards_problems_even_when_the_verdict_conflicts() {
+    for reply in [
+        r#"{"verdict":"pass","issues":[{"text":"Missing input","where":"form"}]}"#,
+        "```t2e-review\n{\"verdict\":\"fix\",\"summary\":\"Missing input\",\"issues\":[]}\n```",
+        "```json\n{\"verdict\":\"FIX\",\"issues\":[\"Missing input\"]}\n```",
+        "판정: 수정 필요\n- Missing input",
+    ] {
+        let (_home, mut db) = profile("auto");
+        let id = design(&mut db);
+        let check = claim(&mut db).unwrap().unwrap();
+        run(&mut db, &check.turn, "review", reply, true);
+        let fix = claim(&mut db).unwrap().unwrap();
+        assert_eq!(fix.kind, "fix", "{reply}");
+        assert_eq!(fix.turn.id, id);
+        assert!(fix.turn.text.contains("Missing input"));
+        assert!(claim(&mut db).unwrap().is_none());
+    }
+}
+
+fn missing_check(reply: Result<String>, reason: &str) {
+    let (home, mut db) = profile("auto");
+    design(&mut db);
+    let first = claim(&mut db).unwrap().unwrap();
+    let options =
+        serde_json::from_value(json!({"runner":"codex","model":"fixture","tier":"review"}))
+            .unwrap();
+    let attempt = |db: &mut Connection, turn: &Turn| {
+        model::turn_with_options(db, turn, &options, |ctx| {
+            assert!(ctx.agent.unwrap().read_only);
+            reply.clone()
+        })
+        .unwrap_err();
+    };
+    attempt(&mut db, &first.turn);
+    model::delegation::report(
+        &db,
+        &first.turn.id,
+        &first.turn.request,
+        "duplicate",
+        "failed",
+    )
+    .unwrap();
+    drop(db);
+    let mut db = model::database(home.path()).unwrap();
+    let retry = claim(&mut db).unwrap().expect("retry");
+    assert_eq!(retry.kind, "check");
+    assert_eq!(retry.phase, "review");
+    assert_eq!(retry.turn.text, first.turn.text);
+    assert_eq!(retry.turn.id, first.turn.id);
+    assert_ne!(retry.turn.request, first.turn.request);
+    assert!(claim(&mut db).unwrap().is_none());
+    attempt(&mut db, &retry.turn);
+    assert!(claim(&mut db).unwrap().is_none());
+    assert_eq!(
+        count(&db, "SELECT count(*) FROM bot_auto WHERE kind='check'"),
+        2
+    );
+    assert_eq!(
+        count(
+            &db,
+            "SELECT count(*) FROM bot_design_reviews WHERE state='unclear' AND round=1"
+        ),
+        1
+    );
+    let card: String = db
+        .query_row(
+            "SELECT body FROM messages WHERE thread='parent' AND body LIKE '%t2e-review%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(card.contains(reason), "{card}");
+    assert!(!card.contains("private-error"));
+}
+
+#[test]
+fn review_failure_retries_only_the_check_once() {
+    missing_check(Err("private-error".into()), "실패");
+}
+
+#[test]
+fn review_cancelled_by_runner_retries_only_the_check_once() {
+    missing_check(Err("사용자가 작업을 중단했어요.".into()), "중단");
+}
+
+#[test]
+fn review_blank_reply_retries_only_the_check_once() {
+    missing_check(Ok("  ".into()), "비어");
+}
+
+#[test]
+fn review_retry_uses_the_corrected_design_and_keeps_the_second_round_limit() {
+    let (_home, mut db) = profile("auto");
+    design(&mut db);
+    let fix = "```t2e-review\n{\"verdict\":\"fix\",\"issues\":[\"Missing input\"]}\n```";
+    let check = claim(&mut db).unwrap().unwrap();
+    run(&mut db, &check.turn, "review", "unclear", true);
+    let retry = claim(&mut db).unwrap().unwrap();
+    assert_eq!(retry.kind, "check");
+    run(&mut db, &retry.turn, "review", fix, true);
+    let correction = claim(&mut db).unwrap().unwrap();
+    run(
+        &mut db,
+        &correction.turn,
+        "design",
+        "Corrected design",
+        false,
+    );
+    let second = claim(&mut db).unwrap().unwrap();
+    run(&mut db, &second.turn, "review", "no verdict", true);
+    let again = claim(&mut db).unwrap().unwrap();
+    assert_eq!(again.turn.text, second.turn.text);
+    assert!(again.turn.text.contains("Corrected design"));
+    run(&mut db, &again.turn, "review", fix, true);
+    assert!(claim(&mut db).unwrap().is_none());
+    assert_eq!(
+        count(
+            &db,
+            "SELECT count(*) FROM bot_design_reviews WHERE state='decide' AND round=2"
+        ),
+        1
+    );
+    assert_eq!(
+        count(&db, "SELECT count(*) FROM bot_auto WHERE kind='fix'"),
+        1
+    );
+}
+
+#[test]
+fn review_failure_before_start_retries_once_and_can_still_pass() {
+    let (_home, mut db) = profile("auto");
+    design(&mut db);
+    let first = claim(&mut db).unwrap().unwrap();
+    conclude(&db, &first, Err("runner unavailable".into())).unwrap();
+    let retry = claim(&mut db).unwrap().unwrap();
+    assert_eq!(retry.kind, "check");
+    assert_eq!(retry.turn.text, first.turn.text);
+    run(&mut db, &retry.turn, "review", "판정: PASS", true);
+    assert_eq!(
+        count(
+            &db,
+            "SELECT count(*) FROM bot_design_reviews WHERE state='passed' AND round=1"
+        ),
+        1
+    );
+    assert_eq!(claim(&mut db).unwrap().unwrap().kind, "review");
+    assert!(claim(&mut db).unwrap().is_none());
+}
+
+#[test]
+fn review_cancellation_ignores_partial_verdict_and_does_not_restart_a_fix() {
+    let (_home, mut db) = profile("auto");
+    design(&mut db);
+    let first = claim(&mut db).unwrap().unwrap();
+    model::delegation::report(
+        &db,
+        &first.turn.id,
+        &first.turn.request,
+        "PASS",
+        "cancelled",
+    )
+    .unwrap();
+    let retry = claim(&mut db).unwrap().unwrap();
+    assert_eq!(retry.kind, "check");
+    run(
+        &mut db,
+        &retry.turn,
+        "review",
+        "판정: 수정 필요\n- Missing input",
+        true,
+    );
+    let fix = claim(&mut db).unwrap().unwrap();
+    assert_eq!(fix.kind, "fix");
+    conclude(&db, &fix, Err("correction failed".into())).unwrap();
+    assert!(claim(&mut db).unwrap().is_none());
+    assert_eq!(
+        count(
+            &db,
+            "SELECT count(*) FROM bot_design_reviews WHERE state='decide'"
+        ),
+        1
+    );
+    assert_eq!(count(&db,"SELECT count(*) FROM messages WHERE thread='parent' AND body LIKE '%Missing input%' AND body LIKE '%decide%'"),1);
+}
+
+#[test]
+fn review_ambiguous_or_broken_payloads_cannot_approve_implementation() {
+    for reply in [
+        "통과 여부를 판단할 수 없습니다.",
+        "not a PASS",
+        "PASS\n- Missing input",
+        r#"{"verdict":"pass","issues":[{"unknown":"Missing input"}]}"#,
+        r#"{"verdict":"pass","issues":["Missing input"]"#,
+    ] {
+        let (_home, mut db) = profile("auto");
+        design(&mut db);
+        let first = claim(&mut db).unwrap().unwrap();
+        run(&mut db, &first.turn, "review", reply, true);
+        assert_eq!(
+            count(
+                &db,
+                "SELECT count(*) FROM bot_design_reviews WHERE state='passed'"
+            ),
+            0,
+            "{reply}"
+        );
+        assert_eq!(
+            count(&db, "SELECT count(*) FROM bot_receipts WHERE status='done'"),
+            0
+        );
+    }
+}
+
+#[test]
+fn report_visibility_one_summary_for_a_batch_even_after_restart() {
+    let (home, mut db) = profile("suggest");
+    for (key, state) in [("first", "done"), ("second", "failed")] {
+        let child = task(&db, key);
+        model::delegation::report(&db, &child, key, "raw result", state).unwrap();
+    }
+    let visible = "SELECT count(*) FROM messages WHERE thread='parent' AND internal=0";
+    assert_eq!(count(&db, visible), 0);
+    let report = claim(&mut db).unwrap().unwrap();
+    assert!(report.turn.text.contains("2건"));
+    run(&mut db, &report.turn, "lead", "summary", false);
+    conclude(&db, &report, Ok(())).unwrap();
+    drop(db);
+    let mut db = model::database(home.path()).unwrap();
+    assert!(claim(&mut db).unwrap().is_none());
+    assert_eq!(count(&db, visible), 1);
+    assert_eq!(
+        count(
+            &db,
+            "SELECT count(*) FROM messages WHERE thread='parent' AND internal=1 AND role='user'"
+        ),
+        1
+    );
+    assert_eq!(
+        count(
+            &db,
+            "SELECT count(*) FROM messages WHERE thread='parent' AND body='summary' AND internal=0"
+        ),
+        1
+    );
+}
+
+#[test]
+fn report_visibility_falls_back_without_instructions() {
+    for mode in ["suggest", "quiet", "paused", "limited"] {
+        let (_home, mut db) = profile(mode);
+        let child = task(&db, "first");
+        if mode == "paused" {
+            db.execute_batch("UPDATE bot_renderer_settings SET paused=1")
+                .unwrap();
+        }
+        model::delegation::report(&db, &child, "first", "original", "done").unwrap();
+        let job = claim(&mut db).unwrap();
+        if mode == "suggest" {
+            conclude(&db, &job.unwrap(), Err("limit".into())).unwrap();
+        } else if mode == "limited" {
+            let job = job.unwrap();
+            let outcome = model::turn(&mut db, &job.turn, |_| {
+                Err(crate::workspace::USAGE_LIMIT.into())
+            });
+            assert!(outcome.is_err());
+            conclude(&db, &job, outcome).unwrap();
+            assert_eq!(count(&db, "SELECT count(*) FROM followups"), 0);
+        } else {
+            assert!(job.is_none());
+        }
+        assert!(claim(&mut db).unwrap().is_none());
+        assert_eq!(count(&db,"SELECT count(*) FROM messages WHERE thread='parent' AND internal=0 AND body='original'"),1);
+        assert_eq!(
+            count(
+                &db,
+                "SELECT count(*) FROM messages WHERE thread='parent' AND internal=0"
+            ),
+            1
+        );
+    }
+}
+
+#[test]
+fn report_visibility_runner_error_and_approval_have_one_result() {
+    for failed in [true, false] {
+        let (_home, mut db) = profile("suggest");
+        let child = task(&db, "first");
+        db.execute("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)VALUES('approval',?,'first','first','approval','allow this?','[]','{}')",[child]).unwrap();
+        db.execute_batch("UPDATE bot_receipts SET due=0").unwrap();
+        let report = claim(&mut db).unwrap().unwrap();
+        let outcome = model::turn(&mut db, &report.turn, |_| {
+            if failed {
+                Err("runner failed".into())
+            } else {
+                Ok("needs approval".into())
+            }
+        });
+        conclude(&db, &report, outcome).unwrap();
+        let page = model::feed::page(&db, "parent", None, None, None).unwrap();
+        assert_eq!(page["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            page["messages"][0]["text"],
+            if failed {
+                "allow this?"
+            } else {
+                "needs approval"
+            }
+        );
+        if !failed {
+            assert_eq!(page["messages"][0]["reports"][0]["body"], "allow this?");
+        }
+        assert!(claim(&mut db).unwrap().is_none());
+    }
+}
+
+#[test]
+fn report_visibility_migrates_only_linked_messages_and_excludes_them_from_context() {
+    let (_home, db) = profile("suggest");
+    let child = task(&db, "job");
+    db.execute("UPDATE tasks SET state='done' WHERE child=?1", [&child])
+        .unwrap();
+    db.execute(
+        "INSERT INTO messages(thread,role,body) VALUES(?,'assistant','original')",
+        [&child],
+    )
+    .unwrap();
+    let text = format!("[봇 보고] 1건\ninternal\n완료 · Prepare notes (p, {child})\noriginal");
+    db.execute("INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state,target) VALUES('receipt','receipt','b','parent','p','report','review',?,'','done','parent')",[&text]).unwrap();
+    db.execute(
+        "INSERT INTO deliveries VALUES('receipt','parent',?,'done')",
+        [&text],
+    )
+    .unwrap();
+    db.execute("INSERT INTO messages(thread,role,body,request) VALUES('parent','assistant','done'||char(10)||'Prepare notes'||char(10)||'original',NULL),('parent','user',?,'receipt'),('parent','assistant','summary',NULL),('parent','user','[봇 보고] 직접 쓴 글','own')",[&text]).unwrap();
+    results::migrate(&db).unwrap();
+    results::migrate(&db).unwrap();
+    assert_eq!(
+        count(&db, "SELECT count(*) FROM messages WHERE thread='parent'"),
+        4
+    );
+    assert_eq!(
+        count(
+            &db,
+            "SELECT count(*) FROM messages WHERE thread='parent' AND internal=1"
+        ),
+        2
+    );
+    for context in [
+        model::history::context(&db, "parent", false).unwrap().text,
+        model::history::handoff(&db, "parent", "next", false)
+            .unwrap()
+            .unwrap(),
+    ] {
+        assert!(context.contains("직접 쓴 글") && context.contains("summary"));
+        assert!(!context.contains("original"));
+    }
+}
+
+#[test]
+fn report_visibility_restart_during_summary_restores_only_original() {
+    let (home, mut db) = profile("suggest");
+    let child = task(&db, "job");
+    let original = "full result ".repeat(200);
+    model::delegation::report(&db, &child, "job", &original, "done").unwrap();
+    let job = claim(&mut db).unwrap().unwrap();
+    db.execute(
+        "INSERT INTO deliveries VALUES(?,'parent',?,'submitted')",
+        params![job.turn.request, job.turn.text],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO messages(thread,role,body,request,internal) VALUES('parent','user',?,?,1)",
+        params![job.turn.text, job.turn.request],
+    )
+    .unwrap();
+    db.execute("INSERT INTO run_activities(thread,request,text,detail,at) VALUES('parent',?,'test','test',unixepoch())",[&job.turn.request]).unwrap();
+    db.execute("INSERT INTO thread_run_settings VALUES('parent',?,'{\"runner\":\"codex\",\"model\":\"\"}')",[&job.turn.request]).unwrap();
+    assert_eq!(
+        model::feed::page(&db, "parent", None, None, None).unwrap()["reporting"],
+        true
+    );
+    for _ in 0..2 {
+        assert!(model::recover_after_restart(home.path())
+            .unwrap()
+            .is_empty());
+        assert!(begin(home.path(), &mut db, true).unwrap().is_none());
+        let page = model::feed::page(&db, "parent", None, None, None).unwrap();
+        assert_eq!(page["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(page["messages"][0]["text"], original);
+        assert_eq!(page["reporting"], false);
+    }
+}
+#[test]
+fn report_visibility_restores_the_hidden_flag_of_imported_notes_only() {
+    let (_home, db) = profile("suggest");
+    db.execute_batch("CREATE TABLE IF NOT EXISTS migration_ids(kind TEXT NOT NULL,source TEXT NOT NULL,target TEXT NOT NULL,digest BLOB NOT NULL,PRIMARY KEY(kind,source));
+        INSERT INTO messages(id,thread,role,body) VALUES
+        (901,'parent','user','[봇 보고] 맡긴 일 1건의 결과예요.\nraw'),
+        (902,'parent','assistant','[맡긴 일 결과 원문]\nraw'),
+        (903,'parent','user','[깨움] 기다린 시간이 지났어요.'),
+        (904,'parent','user','[봇 보고] 이 말이 왜 보여?'),
+        (905,'parent','user','[봇 보고] 맡긴 일 1건의 결과예요. 직접 쓴 글'),
+        (906,'parent','user','[맡긴 알림] 알림 ID: 1');
+        INSERT INTO migration_ids VALUES('message','a','901',x''),('message','b','902',x''),('message','c','903',x''),('message','d','904',x''),('message','f','906',x'');").unwrap();
+    results::migrate(&db).unwrap();
+    let hidden: String = db
+        .query_row(
+            "SELECT group_concat(id) FROM (SELECT id FROM messages WHERE thread='parent' AND internal=1 ORDER BY id)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(hidden, "901,902,903");
 }

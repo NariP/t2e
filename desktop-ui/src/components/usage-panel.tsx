@@ -1,7 +1,9 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ErrorLine } from "@/components/ui/error-line";
 import { useDirectory } from "@/features/organizations/store";
 import { localDay } from "@/lib/calendar-agenda";
+import { formatDateTime, formatNumber } from "@/lib/format";
 import { hidesOrg, useHide } from "@/lib/hide-mode";
 import { providerName } from "@/lib/providers";
 import {
@@ -202,14 +204,14 @@ export function UsageOverview({
             disabled={loading}
             aria-label="사용량 새로고침"
           >
-            <RefreshCw size={15} className={loading ? "spin" : ""} />
+            <RefreshCw className={loading ? "spin" : ""} />
           </Button>
         </div>
         {error && (
-          <div className="inline-error">
+          <ErrorLine>
             <Info size={16} />
             {error}
-          </div>
+          </ErrorLine>
         )}
         {!error && (
           <>
@@ -243,7 +245,7 @@ export function UsageOverview({
                   <dd>
                     <strong>{dollars(total.appCost)}</strong>
                     {total.cost > 0 && ` · ${Math.round((total.appCost / total.cost) * 100)}%`} ·{" "}
-                    {shortNumber(total.appTotal)} 토큰 · 요청 {total.appRequests.toLocaleString()}회
+                    {shortNumber(total.appTotal)} 토큰 · 요청 {formatNumber(total.appRequests)}회
                   </dd>
                 </div>
                 <div>
@@ -251,7 +253,7 @@ export function UsageOverview({
                   <dd>
                     <strong>{dollars(Math.max(0, total.cost - total.appCost))}</strong> ·{" "}
                     {shortNumber(Math.max(0, total.total - total.appTotal))} 토큰 · 요청{" "}
-                    {Math.max(0, total.requests - total.appRequests).toLocaleString()}회
+                    {formatNumber(Math.max(0, total.requests - total.appRequests))}회
                   </dd>
                 </div>
               </dl>
@@ -276,7 +278,7 @@ export function UsageOverview({
                           <strong>{estimateLabel(p.estimatedUsd, p.hasUnpriced)}</strong>
                           <span>
                             {shortNumber(tokenTotal(p.tokens))} 토큰 · 요청{" "}
-                            {p.requests.toLocaleString()}회
+                            {formatNumber(p.requests)}회
                           </span>
                         </div>
                       </li>
@@ -304,7 +306,7 @@ export function UsageOverview({
               <div className="panel token-stat" key={label}>
                 <span>{label}</span>
                 <strong>{shortNumber(Number(value))}</strong>
-                <small>{Number(value).toLocaleString()} tokens</small>
+                <small>{formatNumber(Number(value))} tokens</small>
               </div>
             ))}
           </div>
@@ -338,7 +340,7 @@ export function UsageOverview({
                       </td>
                       <td>{shortNumber(m.input + m.cached + m.writes)}</td>
                       <td>{shortNumber(m.output)}</td>
-                      <td>{m.requests.toLocaleString()}</td>
+                      <td>{formatNumber(m.requests)}</td>
                       <td>{estimateLabel(m.priced ? m.cost : null, m.unpriced > 0)}</td>
                     </tr>
                   ))}
@@ -363,8 +365,8 @@ export function UsageOverview({
             </p>
             <p>
               단가 확인: {report?.pricingDate ?? "—"} · 마지막 수집:{" "}
-              {report ? new Date(report.collectedAt).toLocaleString("ko-KR") : "아직 없음"} · 확인한
-              로그 {report?.filesScanned ?? 0}개
+              {report ? formatDateTime(report.collectedAt) : "아직 없음"} · 확인한 로그{" "}
+              {report?.filesScanned ?? 0}개
             </p>
             {report?.warnings.map((w) => (
               <p key={w}>{w}</p>

@@ -31,13 +31,15 @@ Download the signed and notarized `.dmg` from [GitHub Releases](https://github.c
 4. **Git profile (optional)**\
    Choose an organization, then sign in to GitHub with an isolated `gh` profile or enter a Git author name and email for that organization.
 
-To use a custom model, register a provider under **Settings → AI · Profiles**, then choose the provider and model in the composer's **Model settings**.
+Open **Connections and settings** at the bottom of the sidebar to reopen the **T2E connection guide** or switch to the **Remote connection** and **Add-ons** tabs. In the collapsed sidebar, use the gear icon. In a narrow window, open the menu at the top left first.
+
+To use a custom model, register a provider under **Connections and settings → AI · Profiles**, then choose the provider and model in the composer's **Model settings**.
 
 For native desktop controls, grant t2e access under **System Settings → Privacy & Security → Accessibility**. In-app updates use `tauri-plugin-updater` to verify the release signature before installation.
 
 ### Install optional connectors
 
-Open **Settings → Add-ons → Recommended**, refresh the list, and select a connector. Review its source, commit, and actions, choose the organization that will use it, then select **Install**.
+Open **Connections and settings → Add-ons → Recommended**, refresh the list, and select a connector. Review its source, commit, and actions, choose the organization that will use it, then select **Install**.
 
 The app includes Mixpanel templates. The six connectors below install separately for each organization. [The catalog](marketplace/recommended.json) pins each package ID and subdirectory to a reviewed commit of [NariP/t2e-registry](https://github.com/NariP/t2e-registry/tree/80fff4c4892685cb80c75b75694864e1909ce325/packages).
 
@@ -138,7 +140,7 @@ flowchart LR
 | `pnpm package:release` | Build the release `.app`, `.dmg`, and updater artifacts with signing configured |
 | `pnpm release:macos --repo NariP/t2e` | Prepare a signed, notarized macOS release and updater metadata with release credentials |
 
-The GitHub Actions workflow [`release.yml`](.github/workflows/release.yml) starts on a `v*` tag push or a manual run.
+The GitHub Actions workflow [`release.yml`](.github/workflows/release.yml) builds, signs, and notarizes the app when a `release/*` branch is pushed. Pushing a `v*` tag on the same commit publishes those files once the build and checks have passed.
 
 </details>
 

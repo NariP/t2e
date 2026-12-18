@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::model::{self, database};
+use crate::test_support::{conversation, profile_database, project as create_project};
 use rusqlite::Connection;
 use std::{cell::RefCell, path::PathBuf};
 
@@ -13,44 +13,15 @@ struct Fixture {
     today: String,
 }
 
-fn act(db: &mut Connection, data: Value) -> Value {
-    model::mutate(db, serde_json::from_value(data).unwrap()).unwrap()
-}
-
 fn fixture() -> Fixture {
-    let profile = tempfile::tempdir().unwrap();
+    let (profile, mut db) = profile_database();
     let project_dir = tempfile::tempdir().unwrap();
     let other_dir = tempfile::tempdir().unwrap();
-    let mut db = database(profile.path()).unwrap();
-    let p1 = act(
-        &mut db,
-        json!({"kind":"connectProject","path":project_dir.path(),"org":"personal"}),
-    );
-    let p2 = act(
-        &mut db,
-        json!({"kind":"connectProject","path":other_dir.path(),"org":"personal"}),
-    );
-    let thread = act(
-        &mut db,
-        json!({"kind":"newThread","space":p1["id"],"title":"Outputs"}),
-    )["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let other_thread = act(
-        &mut db,
-        json!({"kind":"newThread","space":p2["id"],"title":"Other"}),
-    )["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let today = act(
-        &mut db,
-        json!({"kind":"newThread","space":"today","title":"Today"}),
-    )["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let p1 = create_project(&mut db, project_dir.path(), "personal");
+    let p2 = create_project(&mut db, other_dir.path(), "personal");
+    let thread = conversation(&mut db, &p1, "Outputs");
+    let other_thread = conversation(&mut db, &p2, "Other");
+    let today = conversation(&mut db, "today", "Today");
     Fixture {
         profile,
         project_dir,
@@ -249,7 +220,7 @@ fn trash_rejects_expired_token_and_changed_file() {
         .unwrap()
         .to_owned();
     f.db.execute(
-        "UPDATE project_output_approvals SET expires=unixepoch()-1 WHERE token=?",
+        "UPDATE tool_approvals SET expires=unixepoch()-1 WHERE token=?",
         [&token],
     )
     .unwrap();

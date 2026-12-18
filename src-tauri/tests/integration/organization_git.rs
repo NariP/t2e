@@ -32,6 +32,9 @@ fn first_commit_uses_selected_repository_identity_and_preserves_other_config() {
         "Test Developer <dev@example.invalid>"
     );
     assert_eq!(git(&["config", "custom.preserve"]), "untouched");
+    let config = std::fs::read(repo.join(".git/config")).unwrap();
+    write_identity(&repo, "Other", "other@example.invalid").unwrap();
+    assert_eq!(std::fs::read(repo.join(".git/config")).unwrap(), config);
     assert!(write_identity(&repo, "New Name", "bad\nemail").is_err());
     assert_eq!(git(&["config", "user.name"]), "Test Developer");
     std::fs::write(repo.join(".git/config.lock"), b"other git process").unwrap();

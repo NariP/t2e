@@ -1,10 +1,13 @@
+import { GitConnectionCard } from "@/features/organizations/GitConnectionCard";
 import { attempt } from "@/lib/attempt";
 import { withKeys } from "@/lib/keys";
 import { questionParts } from "@/lib/question-format";
 import type { Approval } from "@/lib/workspace";
 import { Check } from "lucide-react";
 import { useState } from "react";
-import { OperationBadge } from "./operation-badge";
+import { ApprovalContent } from "./approval-content";
+import { LoginCodeCard } from "./chat-blocks/login-code";
+import { ProjectCreationCard, localFolders } from "./project-folders";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 function QuestionText({ text }: { text: string }) {
@@ -38,11 +41,17 @@ export function ApprovalCard({
 }) {
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
-  const respond = async (allow: boolean) => {
+  if (localFolders && a.kind === "approval" && a.title.startsWith("작업용 프로젝트 만들기 · "))
+    return <ProjectCreationCard key={a.id} decision={a.id} title={a.title} onAnswer={onAnswer} />;
+  if (a.kind === "gitConnection")
+    return <GitConnectionCard key={a.id} approval={a} onAnswer={onAnswer} />;
+  if (a.kind === "loginCode") return <LoginCodeCard key={a.id} approval={a} onAnswer={onAnswer} />;
+  const runGrant = a.kind === "question" ? undefined : a.presentation?.runGrant;
+  const respond = async (allow: boolean, grant?: string) => {
     setPending(true);
     await attempt(
       async () => {
-        await onAnswer(allow, answers);
+        await onAnswer(allow, grant ? { grant } : answers);
       },
       undefined,
       () => {
@@ -52,9 +61,7 @@ export function ApprovalCard({
   };
   return (
     <div className="approval-card">
-      <strong>{a.title}</strong>
-      {a.operation && <OperationBadge operation={a.operation} />}
-      {a.details && <pre>{a.details}</pre>}
+      <ApprovalContent approval={a} />
       {a.questions?.map((q) => {
         const key = q.id || q.question;
         return (
@@ -102,7 +109,22 @@ export function ApprovalCard({
           <Check size={14} />
           {a.kind === "question" ? "답변 보내기" : "이번만 허용"}
         </Button>
+        {runGrant && (
+          <Button
+            variant="outline"
+            disabled={pending}
+            title={runGrant}
+            onClick={() => void respond(true, "approve_run")}
+          >
+            이 작업 동안 허용
+          </Button>
+        )}
       </div>
+      {runGrant && (
+        <small className="block text-muted-foreground text-xs">
+          이 작업 동안 허용하면 묻지 않음: {runGrant}
+        </small>
+      )}
     </div>
   );
 }

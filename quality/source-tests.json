@@ -1,5 +1,61 @@
 [
   {
+    "suite": "node",
+    "file": "tests/support/ui.test.mjs",
+    "name": "a component receives fixture commands and exposes rendered output",
+    "ids": [
+      "F17-05"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "test_support::workspace_fixture_keeps_seeded_records_in_its_own_profile",
+    "ids": [
+      "F17-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/test-batches.test.mjs",
+    "name": "the test runner isolates shared resources and runs timing tests after parallel files",
+    "ids": [
+      "F17-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/staged-check.test.mjs",
+    "name": "the commit check formats the index and preserves partially staged files",
+    "ids": [
+      "F17-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/verify-changed.test.mjs",
+    "name": "changed verification follows bundle aliases, spawned scripts and folder scans",
+    "ids": [
+      "F17-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/verify-changed.test.mjs",
+    "name": "global and unresolved dependencies fall back to every test",
+    "ids": [
+      "F17-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/verification.test.mjs",
+    "name": "the release verifier stops before build and tests when a preflight check fails",
+    "ids": [
+      "F17-05"
+    ]
+  },
+  {
     "suite": "check",
     "file": "integrations/chrome-host/Cargo.toml",
     "name": "cargo clippy --locked --all-targets --manifest-path integrations/chrome-host/Cargo.toml -- -D warnings",
@@ -51,6 +107,14 @@
     "suite": "check",
     "file": "package.json",
     "name": "pnpm lint",
+    "ids": [
+      "static-checks"
+    ]
+  },
+  {
+    "suite": "check",
+    "file": "package.json",
+    "name": "pnpm typecheck",
     "ids": [
       "static-checks"
     ]
@@ -338,14 +402,6 @@
     "name": "a reviewed login fills one empty login form at the exact HTTPS document and cannot submit or export a saved password",
     "ids": [
       "F07-03"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/kit/mobile-dashboard.test.mjs",
-    "name": "a deployment requires choosing the reviewed repository, run and commit on the authorized phone",
-    "ids": [
-      "F11-05"
     ]
   },
   {
@@ -985,15 +1041,6 @@
   },
   {
     "suite": "rust",
-    "file": "src-tauri/tests/organization_clone.rs",
-    "name": "credential_is_selected_for_the_exact_origin_before_clone_and_never_saved_to_the_repository",
-    "ids": [
-      "N-04",
-      "F08-17"
-    ]
-  },
-  {
-    "suite": "rust",
     "file": "src-tauri/src/lib.rs",
     "name": "organizations::git_routing::tests::a_project_run_commits_as_the_org_profile_and_leaves_the_repository_config_unchanged",
     "ids": [
@@ -1273,27 +1320,9 @@
   },
   {
     "suite": "node",
-    "file": "tests/desktop/migration.test.mjs",
-    "name": "migration_preview and migration_apply preserve reviewed account scopes, conversations and the ID report",
+    "file": "tests/desktop/imported-data.test.mjs",
+    "name": "a key account kept from an earlier import is listed for its organization only as registered without a key, and entering the key again in the vault makes it usable",
     "ids": [
-      "N-15"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/migration-screens.test.mjs",
-    "name": "after migration_apply, reconnecting the folder restores conversations, bot, paused routine and finished todo",
-    "ids": [
-      "N-15",
-      "AC-25"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/migration-screens.test.mjs",
-    "name": "a key account copied from a backup is listed for its organization only as registered without a key, and entering the key again in the vault makes it usable",
-    "ids": [
-      "N-15",
       "AC-27"
     ]
   },
@@ -1561,7 +1590,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/conversation-send-first.test.mjs",
-    "name": "a waiting message that is being sent after the run reads as being sent, not as being passed to the running agent",
+    "name": "a waiting message leaves the waiting list as soon as it enters the conversation",
     "ids": [
       "F01-06"
     ]
@@ -1694,6 +1723,137 @@
     "name": "a bot edits its memory line by line through bot_remember up to 8,000 characters and the settings screen shows the result",
     "ids": [
       "F03-12"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "today::bots::log::tests::entries_are_added_updated_by_key_read_and_kept_per_bot_and_org",
+    "ids": [
+      "F03-22"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "today::bots::log::tests::arguments_are_checked_against_the_schema",
+    "ids": [
+      "F03-22"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "today::bots::log::tests::list_pages_newest_first_and_search_finds_old_entries",
+    "ids": [
+      "F03-22"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "today::bots::log::tests::the_index_holds_ten_recent_entries_in_a_fixed_order_and_old_ones_drop_out",
+    "ids": [
+      "F03-22"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "today::bots::log::tests::rules_and_tool_help_send_work_history_to_the_log_and_keep_memory_for_lasting_facts",
+    "ids": [
+      "F03-12",
+      "F03-22"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "today::bots::migration::tests::the_classifier_marks_dated_status_versions_and_task_ids_as_work_log_and_keeps_rules_and_facts",
+    "ids": [
+      "F03-12"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "today::bots::migration::tests::a_preview_lists_moves_and_keeps_with_reasons_and_writes_nothing",
+    "ids": [
+      "F03-12"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "today::bots::migration::tests::apply_moves_lines_into_the_log_in_one_transaction_and_running_it_again_changes_nothing",
+    "ids": [
+      "F03-12",
+      "F03-22"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "today::bots::migration::tests::a_failed_apply_leaves_memory_and_log_untouched",
+    "ids": [
+      "F03-12"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::bot_calls::tests::a_bot_and_its_delegated_tasks_keep_a_work_log_scoped_to_that_bot",
+    "ids": [
+      "F03-22"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::bot_calls::tests::a_full_memory_returns_json_naming_the_oldest_and_longest_lines_and_the_work_log_ones",
+    "ids": [
+      "F03-12"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::bridge::tests::the_work_log_index_is_its_own_section_sent_again_only_when_it_changes",
+    "ids": [
+      "F03-22"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "desktop-ui/tests/bot-work-log.test.ts",
+    "name": "the work log tab lists title, date and source newest first and reads only",
+    "ids": [
+      "F03-22"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "desktop-ui/tests/bot-work-log.test.ts",
+    "name": "searching the work log asks again with the query and shows the matches",
+    "ids": [
+      "F03-22"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "desktop-ui/tests/bot-work-log.test.ts",
+    "name": "an empty log says so instead of showing a list",
+    "ids": [
+      "F03-22"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/offered-tools.test.mjs",
+    "name": "a bot chat gets bot_log for its work history and bot_remember sends work history there",
+    "ids": [
+      "F03-12",
+      "F03-22"
     ]
   },
   {
@@ -2383,7 +2543,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/creative-generation.test.mjs",
-    "name": "an image request with a saved MiniMax key and a reference file is reviewed, sent once after approval, and the result is copied into the conversation and the studio list",
+    "name": "a new conversation selects a key, queues once and shows progress across conversations until results arrive",
     "ids": [
       "F09-01",
       "F09-03"
@@ -2782,11 +2942,10 @@
   },
   {
     "suite": "node",
-    "file": "tests/desktop/migration-screens.test.mjs",
+    "file": "tests/desktop/imported-data.test.mjs",
     "name": "project_reconnect lists disconnected imported projects, requires approval card confirmation, keeps project disconnected on deny, and preserves ID and history on approve",
     "ids": [
-      "AC-25",
-      "N-15"
+      "AC-25"
     ]
   },
   {
@@ -2890,15 +3049,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/provider-check.test.mjs",
-    "name": "F08-15 a local ComfyUI connection is saved from the AI connections tab and checked only when the button is pressed, showing the devices the server reports (ComfyUI stood in at the provider_check boundary)",
-    "ids": [
-      "F08-15"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/desktop/provider-check.test.mjs",
-    "name": "F08-15 a failed connection check shows a plain message instead of the transport error, clears on the next success and asks with the connection's own organization from the All scope",
+    "name": "stored local generation connections stay visible without a submission form or server check",
     "ids": [
       "F08-15"
     ]
@@ -3023,6 +3174,14 @@
     "name": "today::bots::autonomy::tests::a_paused_bot_does_not_hand_off_work_or_report",
     "ids": [
       "F03-20"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "today::feedback::tests::a_daily_batch_scores_each_reply_reaction_once_through_a_validated_schema",
+    "ids": [
+      "F03-21"
     ]
   },
   {
@@ -3240,7 +3399,7 @@
   {
     "suite": "node",
     "file": "tests/bridge/runner-contract.test.mjs",
-    "name": "claude: a message sent during the run is acknowledged as received or deferred",
+    "name": "claude: a message sent during the run is taken into that run",
     "ids": [
       "F01-06"
     ]
@@ -3272,7 +3431,7 @@
   {
     "suite": "node",
     "file": "tests/bridge/runner-contract.test.mjs",
-    "name": "codex: a message sent during the run is acknowledged as received or deferred",
+    "name": "codex: a message sent during the run is taken into that run",
     "ids": [
       "F01-06"
     ]
@@ -3304,7 +3463,7 @@
   {
     "suite": "node",
     "file": "tests/bridge/runner-contract.test.mjs",
-    "name": "gemini: a message sent during the run is acknowledged as received or deferred",
+    "name": "gemini: a message sent during the run is taken into that run",
     "ids": [
       "F01-06"
     ]

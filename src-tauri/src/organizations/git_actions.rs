@@ -10,16 +10,14 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     sync::Mutex,
     time::{Duration, Instant},
 };
 use url::Url;
 use uuid::Uuid;
 type Result<T> = std::result::Result<T, String>;
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
+use crate::err;
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -57,16 +55,22 @@ pub(super) struct Location {
     project: String,
 }
 pub(super) fn location(root: &Path, thread: &str) -> Result<Location> {
+    place(root, thread, false)
+}
+pub(super) fn run_location(root: &Path, thread: &str) -> Result<Location> {
+    place(root, thread, true)
+}
+fn place(root: &Path, thread: &str, folder: bool) -> Result<Location> {
     let db = model::database(root)?;
     let (project,org,space):(String,String,String)=db.query_row("SELECT s.path,s.org,s.id FROM spaces s JOIN threads t ON t.space=s.id WHERE t.id=?1 AND t.archived=0 AND s.connected=1 AND s.kind='project'",[thread],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|_|"Select an active project conversation.")?;
     let source = PathBuf::from(&project).canonicalize().map_err(err)?;
     let current = run_directory(&db, thread, Some(project))?.ok_or("No project folder.")?;
-    let cwd = PathBuf::from(line(
-        Path::new(&current),
-        &["rev-parse", "--show-toplevel"],
-    )?)
-    .canonicalize()
-    .map_err(err)?;
+    let top = match line(Path::new(&current), &["rev-parse", "--show-toplevel"]) {
+        Ok(top) => top,
+        Err(_) if folder => current,
+        Err(reason) => return Err(reason),
+    };
+    let cwd = PathBuf::from(top).canonicalize().map_err(err)?;
     Ok(Location {
         source,
         cwd,
@@ -285,30 +289,46 @@ fn remote_transfer(
     Ok(Some(sha))
 }
 fn send(root: &ProfileRoot, r: RemoteTransfer) -> Result<()> {
-    let cred = clone::bound_header(root, r.org, r.source, &r.url)?;
-    let mut cmd = Command::new("/usr/bin/git");
-    cmd.env_clear()
-        .env("PATH", "/bin:/usr/bin")
-        .env("HOME", r.stage)
+    use clone::TransferAuth;
+    let cred = clone::transfer_auth(root, r.org, r.source, &r.url, |id| {
+        super::vault::read_secret(&root.0, &super::vault::Keychain, id)
+    })?;
+    let mut cmd = crate::git_pool::command();
+    cmd.env("HOME", r.stage)
         .env("GIT_ALLOW_PROTOCOL", "https")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null");
-    if let Some(header) = cred {
-        cmd.env("GIT_CONFIG_COUNT", "1")
-            .env(
-                "GIT_CONFIG_KEY_0",
-                format!("http.{}/.extraHeader", r.url.origin().ascii_serialization()),
-            )
-            .env("GIT_CONFIG_VALUE_0", header.as_str());
+        .args(["-c", "credential.helper="]);
+    match cred {
+        TransferAuth::Header(header) => {
+            cmd.env("GIT_CONFIG_COUNT", "1")
+                .env(
+                    "GIT_CONFIG_KEY_0",
+                    format!("http.{}/.extraHeader", r.url.origin().ascii_serialization()),
+                )
+                .env("GIT_CONFIG_VALUE_0", header.as_str());
+        }
+        TransferAuth::GitHubCli => {
+            cmd.env("PATH","/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin")
+               .env("GH_PROMPT_DISABLED","1")
+               .env("GH_NO_UPDATE_NOTIFIER","1")
+               .args(["-c",r#"credential.helper=!f() { test "$1" = get && gh auth git-credential get; }; f"#]);
+            let config = std::env::var_os("GH_CONFIG_DIR")
+                .map(PathBuf::from)
+                .or_else(|| {
+                    std::env::var_os("XDG_CONFIG_HOME").map(|p| PathBuf::from(p).join("gh"))
+                })
+                .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".config/gh")));
+            if let Some(dir) = config {
+                cmd.env("GH_CONFIG_DIR", dir);
+            }
+        }
+        TransferAuth::Keychain => {
+            cmd.args(["-c",r#"credential.helper=!f() { test "$1" = get && git credential-osxkeychain get; }; f"#]);
+        }
+        TransferAuth::Anonymous => {}
     }
     cmd.current_dir(r.stage).args([
         "-c",
         "http.followRedirects=false",
-        "-c",
-        "credential.helper=",
-        "-c",
-        "core.hooksPath=/dev/null",
         "-c",
         "http.lowSpeedLimit=1",
         "-c",
@@ -327,7 +347,6 @@ fn send(root: &ProfileRoot, r: RemoteTransfer) -> Result<()> {
         .arg("--")
         .arg(r.url.as_str())
         .arg(r.spec)
-        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
@@ -380,8 +399,8 @@ impl Cards {
             &["rev-parse", "--path-format=absolute", "--git-common-dir"],
         )?;
         let lock = root.join(format!(
-            "git-action-{:x}.lock",
-            Sha256::digest(common.as_bytes())
+            "git-action-{}.lock",
+            crate::sha256_hex(common.as_bytes())
         ));
         let file = fs::OpenOptions::new()
             .create(true)
@@ -416,7 +435,7 @@ impl Cards {
         let bound = clone::bound_profile(&ProfileRoot(root.to_owned()), &loc.org, &loc.source)
             .ok()
             .flatten();
-        let who = bound.as_ref().map(|b| b.identity());
+        let who = bound.as_ref().and_then(|b| b.identity());
         let command = |cwd: &Path, args: &[&str], limit| command_as(cwd, args, limit, who);
         let outcome = match op {
             Operation::Push | Operation::Pull => match remote_transfer(&loc, &plan, send)? {

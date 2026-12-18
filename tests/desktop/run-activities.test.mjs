@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { Script, createContext } from "node:vm";
-import { build } from "esbuild";
+import { buildUi as build } from "../support/ui.mjs";
 import { cleanup, makeWorkspaceHost } from "./fixture-host.mjs";
 
 async function adapter(backend) {

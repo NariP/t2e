@@ -1,5 +1,5 @@
+import { attempt } from "@/lib/attempt";
 import { invoke } from "@tauri-apps/api/core";
-import { attempt } from "../attempt";
 export type MessageFile = { digest: string; name: string };
 export const chunkSize = 256 * 1024;
 export async function transfer(thread: string, file: File) {

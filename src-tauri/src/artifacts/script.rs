@@ -1,12 +1,12 @@
 use super::{
     dirs, dispatch,
     manifest::{Bundle, Content, Document, ToolStep},
+    workflow_definition::Steps,
     Context, Request,
 };
 use crate::profile::ProfileRoot;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs::OpenOptions, io::Write, path::Path};
 use uuid::Uuid;
 
@@ -18,7 +18,6 @@ pub struct Run {
     revision: u64,
     context: Context,
     entry: Option<String>,
-    route_guard: Option<crate::skill_delivery::Guard>,
     #[serde(default)]
     inputs: BTreeMap<String, Value>,
     #[serde(default)]
@@ -48,7 +47,15 @@ fn registered(root: &Path, id: Uuid, context: &Context, revision: u64) -> Result
 fn steps(root: &Path, req: &Run) -> Result<Vec<ToolStep>, String> {
     let package = registered(root, req.id, &req.context, req.revision)?;
     let defined = match (package.manifest.content, req.entry.as_deref()) {
-        (Content::Script { calls, .. } | Content::Workflow { calls, .. }, None) => calls,
+        (
+            Content::Script { calls, .. }
+            | Content::Workflow {
+                steps: Steps::Legacy(_),
+                calls,
+                ..
+            },
+            None,
+        ) => calls,
         (Content::Addon { scripts, .. }, Some(entry)) if scripts.iter().any(|s| s == entry) => {
             match package.files.get(entry) {
                 Some(Document::Steps { calls, .. }) => calls.clone(),
@@ -120,19 +127,6 @@ pub fn handle(
     req: Run,
     mut send: impl FnMut(Value) -> Result<Value, String>,
 ) -> Result<Value, String> {
-    let permitted = || {
-        if let Some(g) = &req.route_guard {
-            crate::skill_delivery::guard(
-                root,
-                g,
-                req.id,
-                &req.context.organization,
-                req.context.project.as_deref(),
-            )?;
-        }
-        Ok::<(), String>(())
-    };
-    permitted()?;
     let defined = steps(&root.0, &req)?;
     let rows = plan(root, &req, &defined)?;
     let bytes = serde_json::to_vec(&json!([
@@ -140,11 +134,10 @@ pub fn handle(
         req.revision,
         req.context,
         req.entry,
-        req.route_guard,
         &rows
     ]))
     .map_err(|e| e.to_string())?;
-    let digest = format!("{:x}", Sha256::digest(bytes));
+    let digest = crate::sha256_hex(bytes);
     if matches!(req.op, Phase::Review) {
         return Ok(json!({"ticket":digest,"runId":Uuid::new_v4(),"steps":rows}));
     }
@@ -172,9 +165,7 @@ pub fn handle(
         if !row["input"].is_null() {
             call["body"] = row["input"].clone();
         }
-        let res = permitted()
-            .and_then(|_| steps(&root.0, &req))
-            .and_then(|_| send(call));
+        let res = steps(&root.0, &req).and_then(|_| send(call));
         match res {
             Ok(result) => {
                 results.push(result);
