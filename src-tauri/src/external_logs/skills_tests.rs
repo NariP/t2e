@@ -224,9 +224,7 @@ fn creating_first_user_skill_syncs_symlink_into_existing_isolated_profiles() {
         crate::onboarding::profiles::active_profile(&profile_root, RunnerId::Claude).unwrap();
     assert!(!claude_prof.dir.join("skills").exists());
 
-    let prev_root = std::env::var_os("T2E_PROFILE_ROOT");
-    std::env::set_var("T2E_PROFILE_ROOT", &profile_root);
-    let res = handle(
+    handle(
         &ProfileRoot(profile_root.clone()),
         None,
         "claude".into(),
@@ -238,13 +236,8 @@ fn creating_first_user_skill_syncs_symlink_into_existing_isolated_profiles() {
             "revision": ""
         }))
         .unwrap(),
-    );
-    if let Some(v) = prev_root {
-        std::env::set_var("T2E_PROFILE_ROOT", v);
-    } else {
-        std::env::remove_var("T2E_PROFILE_ROOT");
-    }
-    res.unwrap();
+    )
+    .unwrap();
 
     assert!(claude_prof.dir.join("skills/first-skill/SKILL.md").exists());
 }

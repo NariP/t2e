@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { testPacing } from "../../scripts/test-load.mjs";
 import { evaluate, nodeObservation, rustObservations } from "../../scripts/verification.mjs";
+import { git, isolatedGitEnv } from "../support/git.mjs";
 
 test("source verification distinguishes failed, skipped and missing mapped tests, including similarly named tests in another file", () => {
   const plan = [
@@ -115,13 +116,13 @@ test("the actual Node reporter captures pass, todo, skip and failure; its failur
 });
 
 test("the release verifier stops before build and tests when a preflight check fails", async (t) => {
-  const { execFileSync, spawnSync } = await import("node:child_process");
+  const { spawnSync } = await import("node:child_process");
   const { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
   const { dirname, join, delimiter } = await import("node:path");
   const directory = await mkdtemp(join(tmpdir(), "source-phases-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  execFileSync("git", ["init", "--quiet"], { cwd: directory });
+  git(directory, "init", "--quiet");
   for (const name of ["scripts", "quality", "bin"]) await mkdir(join(directory, name));
   await writeFile(join(directory, ".gitignore"), ".out/\n");
   await writeFile(
@@ -147,7 +148,7 @@ test("the release verifier stops before build and tests when a preflight check f
   const result = spawnSync(process.execPath, ["scripts/verification.mjs", "verify"], {
     cwd: directory,
     env: {
-      ...process.env,
+      ...isolatedGitEnv(),
       T2E_VERIFICATION_RUN: id,
       PATH: [join(directory, "bin"), dirname(process.execPath), process.env.PATH].join(delimiter),
     },
@@ -175,7 +176,7 @@ test("the release verifier stops before build and tests when a preflight check f
   const replay = spawnSync(process.execPath, ["scripts/verification.mjs", "verify"], {
     cwd: directory,
     env: {
-      ...process.env,
+      ...isolatedGitEnv(),
       T2E_VERIFICATION_RUN: "changed-run",
       PATH: [join(directory, "bin"), process.env.PATH].join(delimiter),
     },
@@ -195,7 +196,7 @@ test("a source snapshot includes executable mode and file type while ignoring ge
   const { join } = await import("node:path");
   const dir = await mkdtemp(join(tmpdir(), "source-stamp-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  execFileSync("git", ["init", "--quiet"], { cwd: dir });
+  git(dir, "init", "--quiet");
   const name = join(dir, "example");
   await writeFile(join(dir, ".gitignore"), "cache.txt\n");
   await writeFile(name, "target");
@@ -208,7 +209,7 @@ test("a source snapshot includes executable mode and file type while ignoring ge
         "-e",
         `import {sourceStamp} from ${JSON.stringify(url)};console.log((await sourceStamp()).sourceSha256)`,
       ],
-      { cwd: dir, encoding: "utf8" },
+      { cwd: dir, encoding: "utf8", env: isolatedGitEnv() },
     ).trim();
   const file = digest();
   await writeFile(join(dir, "cache.txt"), "ignored");
@@ -273,4 +274,23 @@ test("a busy machine runs fewer test files at once and waits longer, and explici
   });
   assert.deepEqual([chosen.concurrency, chosen.waitScale], [3, 1]);
   assert.equal(testPacing({ load: 5, cores: 0 }).concurrency, 4);
+});
+
+test("load the run's own build steps cause does not slow its tests, while outside load still does", () => {
+  const afterBuild = { load: 30, cores: 10 };
+  assert.deepEqual(
+    [
+      testPacing({ ...afterBuild, before: [3] }),
+      testPacing({ ...afterBuild, before: [25], env: { T2E_TEST_BASE_LOAD: "4" } }),
+    ].map((p) => [p.concurrency, p.waitScale]),
+    [
+      [4, 1],
+      [4, 1],
+    ],
+  );
+  const busyBefore = testPacing({ ...afterBuild, before: [22] });
+  assert.deepEqual([busyBefore.concurrency, busyBefore.waitScale], [1, 3]);
+  const settled = testPacing({ load: 12, cores: 10, before: [25] });
+  assert.deepEqual([settled.concurrency, settled.waitScale], [2, 2]);
+  assert.equal(testPacing({ ...afterBuild, env: { T2E_TEST_BASE_LOAD: "junk" } }).concurrency, 1);
 });

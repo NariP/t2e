@@ -120,7 +120,7 @@ fn ensure_dir(path: &Path) -> Result<(), String> {
 }
 
 pub fn personal_home() -> Option<PathBuf> {
-    if crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
+    if cfg!(test) || crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
         None
     } else {
         std::env::var_os("HOME").map(PathBuf::from)

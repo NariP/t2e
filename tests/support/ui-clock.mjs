@@ -1,4 +1,4 @@
-export function uiClock({ minimum = 500, intervals = false } = {}) {
+export function uiClock({ minimum = 500, intervals = false, dates = false } = {}) {
   let now = 0;
   let next = -1;
   const timers = new Map();
@@ -6,7 +6,8 @@ export function uiClock({ minimum = 500, intervals = false } = {}) {
     const schedule = (name, repeat) => {
       const original = window[name].bind(window);
       window[name] = (fn, delay, ...args) => {
-        if (delay < minimum || typeof fn !== "function") return original(fn, delay, ...args);
+        if (!(Number(delay) >= minimum) || typeof fn !== "function")
+          return original(fn, delay, ...args);
         const id = next--;
         timers.set(id, { fn, args, delay, at: now + delay, repeat, window });
         return id;
@@ -19,6 +20,17 @@ export function uiClock({ minimum = 500, intervals = false } = {}) {
         else original(id);
       };
     };
+    if (dates) {
+      const Real = window.Date;
+      window.Date = class extends Real {
+        constructor(...args) {
+          super(...(args.length ? args : [Real.now() + now]));
+        }
+        static now() {
+          return Real.now() + now;
+        }
+      };
+    }
     schedule("setTimeout", false);
     clear("clearTimeout");
     if (intervals) {

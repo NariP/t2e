@@ -27,8 +27,10 @@ test("conversations are listed under their project, found by search, archived, r
   const alpha = await projectWith(app, "alpha-app");
   const beta = await projectWith(app, "beta-app");
   const invoice = await conversation(app, alpha.id, "Invoice export");
-  const second = Math.floor(Date.now() / 1000);
-  await until(() => Math.floor(Date.now() / 1000) > second, "the next second");
+  await app.backend.invoke("fixture_thread_activity", {
+    id: invoice,
+    updated: "2000-01-01T00:00:00.000Z",
+  });
   const login = await conversation(app, alpha.id, "Login page copy");
   const release = await conversation(app, beta.id, "Release checklist");
   await act(app, { kind: "saveMemory", id: null, space: alpha.id, category: "note", text: "Keep" });

@@ -162,3 +162,19 @@ fn docker_with_runs_injected_executable_for_config_and_up() {
         r#"{"services":{}}"#
     );
 }
+
+#[test]
+fn a_configured_docker_path_never_falls_back_to_the_system_docker() {
+    let dir = std::env::temp_dir().join(format!("t2e-docker-path-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let system = dir.join("system-docker");
+    let stub = dir.join("stub-docker");
+    std::fs::write(&system, "").unwrap();
+    std::fs::write(&stub, "").unwrap();
+    let path = t2e_worker::compose::docker_path;
+    assert_eq!(path(Some(stub.clone()), &[&system]).unwrap(), stub);
+    assert!(path(Some(dir.join("missing")), &[&system]).is_err());
+    assert_eq!(path(None, &[&system]).unwrap(), system);
+    assert!(path(None, &[&dir.join("absent")]).is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

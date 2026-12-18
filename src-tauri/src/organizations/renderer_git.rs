@@ -170,7 +170,7 @@ fn reveal(
     project: Option<&str>,
     input: &Value,
 ) -> Result<Value, String> {
-    if crate::dev::isolated() {
+    if cfg!(test) || crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
         return Err("격리된 프로필에서는 Finder를 열지 않아요.".into());
     }
     let path = input["path"].as_str().ok_or("파일을 선택해 주세요.")?;

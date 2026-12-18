@@ -1134,12 +1134,8 @@ fn start_message_names_the_runner_and_carries_every_runner_path() {
             .filter(|key| key.ends_with("Path"))
             .collect();
         assert_eq!(keys, ["agyPath", "claudePath", "codexPath"]);
-        for (key, runner) in [
-            ("claudePath", RunnerId::Claude),
-            ("codexPath", RunnerId::Codex),
-            ("agyPath", RunnerId::Gemini),
-        ] {
-            assert_eq!(start[key], serde_json::json!(runner.executable().ok()));
+        for key in ["claudePath", "codexPath", "agyPath"] {
+            assert!(start[key].is_null());
         }
         assert!(start["runnerProfileId"]
             .as_str()

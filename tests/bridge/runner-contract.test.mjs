@@ -15,6 +15,7 @@ import { createInterface } from "node:readline";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { PROVIDERS } from "../../integrations/agent-bridge/runners.ts";
+import { isolatedEnv } from "../support/isolated-env.mjs";
 
 const bridge = fileURLToPath(new URL("../../integrations/agent-bridge/agent.ts", import.meta.url));
 const fake = fileURLToPath(new URL("./fixtures/fake-runner.mjs", import.meta.url));
@@ -91,15 +92,16 @@ function launch(
     cwd: dirs.work,
     detached: true,
     stdio: ["pipe", "pipe", "pipe"],
-    env: {
-      PATH: process.env.PATH,
-      HOME: dirs.home,
-      T2E_PROFILE_ROOT: join(dirs.root, "profile"),
-      FAKE_DIR: dirs.log,
-      FAKE_MODE: hold ? "hold" : "complete",
-      ...env,
-      ...Object.fromEntries(secrets.map((key) => [key, "app-secret"])),
-    },
+    env: isolatedEnv({
+      home: dirs.home,
+      extra: {
+        T2E_PROFILE_ROOT: join(dirs.root, "profile"),
+        FAKE_DIR: dirs.log,
+        FAKE_MODE: hold ? "hold" : "complete",
+        ...env,
+        ...Object.fromEntries(secrets.map((key) => [key, "app-secret"])),
+      },
+    }),
   });
   const events = [];
   const waiters = new Set();

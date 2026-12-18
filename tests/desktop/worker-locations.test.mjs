@@ -7,7 +7,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
-import { buildWorkerBinary, cleanup } from "./fixture-host.mjs";
+import { buildWorkerBinary, cleanup, workerEnv } from "./fixture-host.mjs";
+import { waitScale } from "./wait-scale.mjs";
 
 const org = "personal";
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -18,7 +19,8 @@ async function server(t) {
   assert.ok(binary, "worker binary");
   const data = join(root, "server");
   await mkdir(data, { recursive: true });
-  const service = spawn(binary, ["serve"], { env: { T2E_WORKER_ROOT: data }, stdio: "ignore" });
+  const env = await workerEnv(data);
+  const service = spawn(binary, ["serve"], { env, stdio: "ignore" });
   const stopped = new Promise((done) => service.once("close", done));
   cleanup(t, async () => {
     service.kill("SIGCONT");
@@ -28,7 +30,7 @@ async function server(t) {
   });
   const run = (args, input = "") => {
     const out = spawnSync(binary, args, {
-      env: { T2E_WORKER_ROOT: data },
+      env,
       input,
       encoding: "utf8",
     });
@@ -293,7 +295,7 @@ test("a routine and an always-on add-on placed on the cloud server run while the
     "cloud server account required",
   );
   assert.deepEqual(radioNames(view, "실행할 위치"), []);
-  const at = Math.ceil(Date.now() / 1000) + 6;
+  const at = Math.ceil(Date.now() / 1000) + 2 * waitScale;
   await routine(view, "Nightly report", at);
   assert.deepEqual(radioNames(view, "실행할 위치"), ["이 Mac", CLOUD]);
   assert.equal(checked(view, "실행할 위치"), "이 Mac");

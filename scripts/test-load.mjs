@@ -5,8 +5,16 @@ function testConcurrency(wanted, busy) {
   return 4;
 }
 
-export function testPacing({ load, cores, env = {} }) {
-  const busy = cores > 0 ? load / cores : 0;
+export function externalLoad(load, before = [], env = {}) {
+  const samples = [load, ...before, Number(env.T2E_TEST_BASE_LOAD)].filter(
+    (value) => Number.isFinite(value) && value >= 0,
+  );
+  return samples.length ? Math.min(...samples) : 0;
+}
+
+export function testPacing({ load, before = [], cores, env = {} }) {
+  const external = externalLoad(load, before, env);
+  const busy = cores > 0 ? external / cores : 0;
   const wanted = Number(env.T2E_TEST_CONCURRENCY);
   const concurrency = testConcurrency(wanted, busy);
   const scaled = Number(env.T2E_TEST_WAIT_SCALE);

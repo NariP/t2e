@@ -6,7 +6,6 @@ use super::{
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
-    io::Read,
     sync::{Mutex, OnceLock},
     time::Duration,
 };
@@ -224,33 +223,35 @@ fn vercel_get(token: &str, path: &str, team: Option<&str>) -> Result<Value, Stri
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| "연결 초기화 실패")?;
-    let mut url = reqwest::Url::parse(&format!("https://api.vercel.com{path}"))
+    let mut url = reqwest::Url::parse(&format!("{}{path}", super::cloud_releases::vercel_base()))
         .map_err(|_| "조회 경로 오류")?;
     if let Some(t) = team {
         url.query_pairs_mut().append_pair("teamId", t);
     }
-    let response = client
-        .get(url)
-        .bearer_auth(token)
-        .send()
-        .map_err(|_| "Vercel에 연결하지 못했어요. 네트워크를 확인해 주세요.")?;
-    let code = response.status().as_u16();
-    if code != 200 {
-        return Err(match code {
+    let reply = super::http::send(
+        &client,
+        &super::http::Request {
+            method: "GET",
+            url: url.as_str(),
+            bearer: token,
+            body: None,
+        },
+        &[],
+        2_000_000,
+    )
+    .map_err(|failure| match failure {
+        super::http::Failure::Send => "Vercel에 연결하지 못했어요. 네트워크를 확인해 주세요.",
+        super::http::Failure::Read => "Vercel 응답 읽기 실패",
+        super::http::Failure::TooLarge => "Vercel 응답이 너무 커요.",
+    })?;
+    if reply.status != 200 {
+        return Err(match reply.status {
             401 | 403 => "Vercel 토큰 만료 또는 팀 조회 권한을 확인해 주세요.".into(),
             429 => "Vercel 조회 한도에 도달했어요. 잠시 후 다시 시도해 주세요.".into(),
-            _ => format!("Vercel 조회 실패 (HTTP {code})"),
+            code => format!("Vercel 조회 실패 (HTTP {code})"),
         });
     }
-    let mut bytes = Vec::new();
-    response
-        .take(2_000_001)
-        .read_to_end(&mut bytes)
-        .map_err(|_| "Vercel 응답 읽기 실패")?;
-    if bytes.len() > 2_000_000 {
-        return Err("Vercel 응답이 너무 커요.".into());
-    }
-    serde_json::from_slice(&bytes).map_err(|_| "Vercel 응답 형식 오류".into())
+    serde_json::from_slice(&reply.body).map_err(|_| "Vercel 응답 형식 오류".into())
 }
 fn team_id(teams: &Value, scope: &str) -> Result<String, String> {
     let matches: Vec<_> = teams["teams"]

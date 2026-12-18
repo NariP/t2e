@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { git } from "../support/git.mjs";
 import {
   act,
   ask,
@@ -13,13 +13,6 @@ import {
   problems,
   until,
 } from "./conversation-helpers.mjs";
-
-const git = (cwd, ...args) =>
-  execFileSync(
-    "git",
-    ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
-    { cwd },
-  );
 
 test("/review runs a read-only first review and a cross check by the other runner on the current changes and records both in a review conversation", async (t) => {
   const app = await conversationApp(t);
@@ -55,7 +48,7 @@ test("/review runs a read-only first review and a cross check by the other runne
   assert.equal(threads.length, 1);
   await ui.shows("Codex confirmed the Claude finding");
   assert.equal(
-    execFileSync("git", ["diff", "--stat"], { cwd: path, encoding: "utf8" }).includes("src/app.ts"),
+    git(path, "diff", "--stat").includes("src/app.ts"),
     true,
     "the review leaves the change untouched",
   );

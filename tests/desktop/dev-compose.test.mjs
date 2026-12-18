@@ -8,14 +8,14 @@ import test from "node:test";
 import { ui as panels } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
 import { dom, organizations, until } from "./conversation-helpers.mjs";
-import { buildWorkerBinary, cleanup } from "./fixture-host.mjs";
+import { buildWorkerBinary, cleanup, workerEnv } from "./fixture-host.mjs";
 
 async function cloudServer(t, { docker } = {}) {
   const root = await mkdtemp(join(tmpdir(), "t2e-compose-"));
   const binary = buildWorkerBinary();
   const data = join(root, "server");
   await mkdir(data, { recursive: true });
-  const env = { T2E_WORKER_ROOT: data, ...(docker ? { T2E_WORKER_DOCKER: docker } : {}) };
+  const env = await workerEnv(data, docker);
   const service = spawn(binary, ["serve"], { env, stdio: "ignore" });
   const stopped = new Promise((done) => service.once("close", done));
   cleanup(t, async () => {
@@ -25,7 +25,7 @@ async function cloudServer(t, { docker } = {}) {
   });
   const run = (args, input = "") => {
     const out = spawnSync(binary, args, {
-      env: { T2E_WORKER_ROOT: data },
+      env,
       input,
       encoding: "utf8",
     });

@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
+import { isolatedGitEnv, git as runGit } from "../support/git.mjs";
 
 test("the commit check formats the index and preserves partially staged files", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "staged-check-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" });
+  const git = (...args) => runGit(root, ...args);
   git("init", "--quiet");
   await mkdir(join(root, "tests"));
   await copyFile(resolve("biome.json"), join(root, "biome.json"));
@@ -25,6 +26,7 @@ test("the commit check formats the index and preserves partially staged files", 
   const result = spawnSync(process.execPath, [resolve("scripts/staged-check.mjs")], {
     cwd: root,
     encoding: "utf8",
+    env: isolatedGitEnv(),
   });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(git("show", ":tests/staged.mjs"), "export const count = 1;\n");

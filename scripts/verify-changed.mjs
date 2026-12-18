@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
+import { loadavg } from "node:os";
 import { isAbsolute } from "node:path";
 import { parseArgs } from "node:util";
 import { ensureCargoConfig } from "./cargo-target.mjs";
@@ -54,6 +55,7 @@ if (values.json) {
   if (!values.plan) {
     ensureCargoConfig();
     const stamp = await sourceStamp();
+    const env = { ...process.env, T2E_TEST_BASE_LOAD: String(loadavg()[0]) };
     const steps = [
       [process.execPath, "scripts/toolchain.mjs", "format"],
       ["pnpm", "lint"],
@@ -68,7 +70,7 @@ if (values.json) {
       steps.push([process.execPath, "scripts/toolchain.mjs", "verify-crates", ...plan.crates]);
     let exit = 0;
     for (const [index, [program, ...args]] of steps.entries()) {
-      const result = spawnSync(program, args, { stdio: "inherit" });
+      const result = spawnSync(program, args, { stdio: "inherit", env });
       if (result.error) throw result.error;
       exit ||= result.status ?? 1;
       if (exit && index < preflight) break;

@@ -199,18 +199,25 @@ pub fn execute_with(
     }
     Ok(json!({"revision":revision,"services":services}))
 }
+pub fn docker_path(configured: Option<PathBuf>, system: &[&Path]) -> Result<PathBuf> {
+    match configured {
+        Some(path) if path.is_file() => Ok(path),
+        Some(_) => Err("The configured Docker executable is missing".into()),
+        None => system
+            .iter()
+            .find(|p| p.is_file())
+            .map(|p| p.to_path_buf())
+            .ok_or_else(|| "Install Docker with Compose v2 on the server".into()),
+    }
+}
 pub fn docker(file: &Path, config: Option<&[u8]>) -> Result<Vec<u8>> {
-    let executable = std::env::var_os("T2E_WORKER_DOCKER")
-        .map(std::path::PathBuf::from)
-        .filter(|p| p.is_file())
-        .or_else(|| {
-            ["/usr/bin/docker", "/usr/local/bin/docker"]
-                .iter()
-                .map(Path::new)
-                .find(|p| p.is_file())
-                .map(Path::to_path_buf)
-        })
-        .ok_or("Install Docker with Compose v2 on the server")?;
+    let executable = docker_path(
+        std::env::var_os("T2E_WORKER_DOCKER").map(PathBuf::from),
+        &[
+            Path::new("/usr/bin/docker"),
+            Path::new("/usr/local/bin/docker"),
+        ],
+    )?;
     docker_with(&executable, file, config)
 }
 pub fn docker_with(executable: &Path, file: &Path, config: Option<&[u8]>) -> Result<Vec<u8>> {

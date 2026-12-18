@@ -25,6 +25,7 @@ const release =
 const env = {
   ...cargoEnv(process.env, { release }),
   CARGO_TERM_COLOR: "never",
+  TZ: "Asia/Seoul",
   ...(["verify", "verify-crates", "test-records"].includes(command)
     ? { CARGO_INCREMENTAL: process.env.CARGO_INCREMENTAL ?? "0" }
     : {}),

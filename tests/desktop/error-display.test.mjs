@@ -3,25 +3,36 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { bindConnector } from "../../desktop-ui/src/features/organizations/connector-policy.ts";
 import { emptyDirectory, saveAccount } from "../../desktop-ui/src/features/organizations/policy.ts";
+import { uiClock } from "../support/ui-clock.mjs";
 import { buildUi as build } from "../support/ui.mjs";
-import { openConversation, pause, seedConversation } from "./addon-helpers.mjs";
+import { openConversation, seedConversation } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
 import { mountDesktop } from "./dom-fixture.mjs";
 
 const RAW_SYNC =
   "Error: sync_external_session failed: ENOENT: no such file or directory, open '/Users/someone/.claude/projects/7f3c2a1b.jsonl' token=ghp_abcdefghijklmnop1234";
+const frame = (view) =>
+  new Promise((resolve) => view.doc.defaultView.requestAnimationFrame(resolve));
+async function settledRender(view, request) {
+  await request;
+  await frame(view);
+  await frame(view);
+}
 const toasts = (doc, type) => [
   ...doc.querySelectorAll(`[data-sonner-toast]${type ? `[data-type="${type}"]` : ""}`),
 ];
 
 test("a failed external conversation refresh shows one error toast in plain words that stays until closed and is not raised again for the same cause", async (t) => {
+  const clock = uiClock({ dates: true });
   let syncs = 0;
+  let lastSync = Promise.resolve();
   let linked = "";
   const withRemote = (rows) => {
     for (const row of rows?.sessions ?? []) if (row.id === linked) row.remoteId = "remote-7";
   };
   const app = await openApp(t, {
     language: "ko",
+    configureWindow: clock.attach,
     commands: {
       workspace_query: async (args, forward) => {
         const out = await forward();
@@ -30,7 +41,9 @@ test("a failed external conversation refresh shows one error toast in plain word
       },
       sync_external_session: () => {
         syncs++;
-        return Promise.reject(RAW_SYNC);
+        const failed = Promise.reject(RAW_SYNC);
+        lastSync = failed.catch(() => {});
+        return failed;
       },
     },
   });
@@ -60,19 +73,20 @@ test("a failed external conversation refresh shows one error toast in plain word
   for (const hidden of ["sync_external_session", "Error", "/Users/", "7f3c2a1b"])
     assert.ok(!title.includes(hidden), `${hidden} in ${title}`);
   const first = syncs;
-  await pause(3200);
+  await clock.advance(3200);
   view.doc.defaultView.dispatchEvent(new view.doc.defaultView.Event("focus"));
   await view.find(() => syncs > first, "a second refresh attempt");
-  await pause(1500);
+  await settledRender(view, lastSync);
+  await clock.advance(1500);
   assert.equal(toasts(view.doc, "error").length, 1, "the same cause stays a single toast");
   assert.ok(toast.isConnected, "the error toast is still shown after more than four seconds");
   toast.querySelector("[data-close-button]").click();
   await view.find(() => toasts(view.doc, "error").length === 0, "the closed toast leaves");
   const second = syncs;
-  await pause(3200);
+  await clock.advance(3200);
   view.doc.defaultView.dispatchEvent(new view.doc.defaultView.Event("focus"));
   await view.find(() => syncs > second, "a third refresh attempt");
-  await pause(300);
+  await settledRender(view, lastSync);
   assert.equal(toasts(view.doc, "error").length, 0, "a closed cause is not raised again");
   assert.equal(toasts(view.doc, "success").length, 0);
 });
@@ -160,7 +174,8 @@ function directory() {
 
 test("a failed connector credential change is told next to the form in plain words and never as a success toast", async (t) => {
   const saved = directory();
-  const ui = mountDesktop(await fixture, {
+  const clock = uiClock();
+  const profile = {
     async invoke(command, args) {
       if (command === "read_profile_section")
         return args.section === "organizations" ? saved : null;
@@ -168,7 +183,8 @@ test("a failed connector credential change is told next to the form in plain wor
         throw "Error: write_profile_section failed: EACCES: permission denied, open '/Users/someone/Library/t2e/profile.json'";
       return null;
     },
-  });
+  };
+  const ui = mountDesktop(await fixture, profile, { configureWindow: clock.attach });
   t.after(ui.close);
   await ui.click("Connector credentials");
   await ui.click("Disconnect credentials");
@@ -189,7 +205,9 @@ test("a failed connector credential change is told next to the form in plain wor
   assert.equal(toasts(ui.doc, "success").length, 0);
   await ui.click("Confirm");
   await ui.find(() => toasts(ui.doc, "success").length === 1, "the success confirmation");
-  await pause(4600);
+  await clock.advance(3900);
+  assert.equal(toasts(ui.doc, "success").length, 1, "the confirmation is still shown before 4s");
+  await clock.advance(700);
   await ui.find(() => toasts(ui.doc, "success").length === 0, "the confirmation leaves after 4s");
 });
 

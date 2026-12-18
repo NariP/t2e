@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { git } from "../support/git.mjs";
 import {
   act,
   conversationApp,
@@ -20,7 +20,7 @@ test("a link in a reply opens in the organization's Chrome, ⌘-click opens it i
   const path = await folder(app, "sample-app", {
     "src/app.ts": "const first = 1;\nconst second = 2;\nexport const third = first + second;\n",
   });
-  execFileSync("git", ["init", "-q"], { cwd: path });
+  git(path, "init", "-q");
   await act(app, { kind: "connectProject", org: "company", path });
   await writeFile(
     join(app.root, "fixture-replies.json"),

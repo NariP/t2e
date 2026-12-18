@@ -589,8 +589,11 @@ mod assertion_acceptance {
         assert_eq!(inspect(pid), expected);
     }
     #[test]
-    #[ignore = "opt-in macOS acceptance uses a temporary real idle-sleep assertion"]
+    #[ignore = "opt-in macOS acceptance uses a temporary real idle-sleep assertion; set T2E_POWER_ACCEPTANCE=1"]
     fn local_jobs_and_midnight_window_have_one_real_system_assertion_and_no_display_assertion() {
+        if std::env::var_os("T2E_POWER_ACCEPTANCE").is_none() {
+            return;
+        }
         let mut state = PowerState::default();
         state.apply_at(600, Instant::now(), false).unwrap();
         assert!(state.assertion.is_none());

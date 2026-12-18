@@ -12,6 +12,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { isolatedEnv } from "../../support/isolated-env.mjs";
+import { killGroup } from "../../support/processes.mjs";
 
 const bridge = fileURLToPath(
   new URL("../../../integrations/agent-bridge/agent.ts", import.meta.url),
@@ -49,18 +51,13 @@ export function launch(t, { steps = [], config = {}, env = {}, reply } = {}) {
     cwd: dirs.work,
     detached: true,
     stdio: ["pipe", "pipe", "ignore"],
-    env: {
-      PATH: process.env.PATH,
-      HOME: dirs.home,
-      FAKE_DIR: dirs.log,
-      FAKE_SCRIPT: JSON.stringify(steps),
-      ...env,
-    },
+    env: isolatedEnv({
+      home: dirs.home,
+      extra: { FAKE_DIR: dirs.log, FAKE_SCRIPT: JSON.stringify(steps), ...env },
+    }),
   });
   t.after(() => {
-    try {
-      process.kill(-child.pid, "SIGKILL");
-    } catch {}
+    killGroup(child);
     rmSync(root, { recursive: true, force: true });
   });
   const send = (value) => child.stdin.write(`${JSON.stringify(value)}\n`);

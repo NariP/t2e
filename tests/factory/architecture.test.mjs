@@ -8,6 +8,7 @@ import {
   inspectComments,
   inspectSources,
 } from "../../scripts/architecture.mjs";
+import { gitResult } from "../support/git.mjs";
 
 test("static checks distinguish actual runtime cycles, product SDK coupling and suppression comments from literal strings or type-only edges", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "t2e-structure-"));
@@ -70,7 +71,7 @@ test("domain policies reject ambiguous nested selections and the type gate rejec
   await copyFile("biome.json", join(dir, "biome.json"));
   await mkdir(join(dir, "desktop-ui/src/features/organizations"), { recursive: true });
   await mkdir(join(dir, "desktop-ui/src/features/workspace"), { recursive: true });
-  spawnSync("git", ["init", "--quiet"], { cwd: dir });
+  gitResult(dir, "init", "--quiet");
   const lint = async (file, body) => {
     await writeFile(join(dir, file), body);
     return spawnSync(resolve("node_modules/.bin/biome"), ["lint", file], {
