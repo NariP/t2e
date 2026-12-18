@@ -88,7 +88,7 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
     let global = scope.org.is_empty() && args.get("org").is_none();
     if !global {
         let org = organization(ctx.root, scope, args)?;
-        if action == "status" {
+        if matches!(action, "status" | "connect") {
             let path = if scope.project {
                 ctx.db
                     .query_row("SELECT path FROM spaces WHERE id=?", [&scope.space], |r| {
@@ -98,7 +98,14 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
             } else {
                 None
             };
-            return status(&ProfileRoot(ctx.root.into()), &org, path.as_deref());
+            let mut current = status(&ProfileRoot(ctx.root.into()), &org, path.as_deref())?;
+            if action == "status" {
+                return Ok(current);
+            }
+            if current["connected"] == true {
+                current["note"] = json!("GitHub is already connected for this organization; no card was shown. A failing git push or gh call is not fixed by connecting again: report the exact error and the folder it ran in.");
+                return Ok(current);
+            }
         }
     }
     if ctx.read_only {

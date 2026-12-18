@@ -22,7 +22,7 @@ export function GitConnectionCard({ approval, onAnswer }: Props) {
   const org = approval.org || selected;
   const visible = directory?.organizations.find((o) => o.id === org);
   return (
-    <article className="tool-card grid gap-2">
+    <article className="tool-card grid min-w-0 max-w-full gap-2 [&_.select-trigger>span]:min-w-0 [&_.select-trigger>span]:overflow-hidden [&_.select-value]:block [&_.select-value]:truncate">
       <h3>{approval.title}</h3>
       {error && <ErrorLine>조직 정보를 읽지 못했어요.</ErrorLine>}
       {directory && !approval.org && (
