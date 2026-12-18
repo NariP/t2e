@@ -986,3 +986,65 @@ fn a_bot_and_its_delegated_tasks_keep_a_work_log_scoped_to_that_bot() {
         .iter()
         .any(|(name, text)| *name == "bot_log" && text.contains("v2-9")));
 }
+
+#[test]
+fn a_full_memory_returns_json_naming_the_oldest_and_longest_lines_and_the_work_log_ones() {
+    let f = fixture();
+    let filler = "Keep reviews short and kind ".repeat(40);
+    let mut lines = vec![
+        "2026-12-01 v1.2 배포 완료".to_owned(),
+        "Release checklist lives in the wiki".to_owned(),
+        filler.trim().to_owned(),
+    ];
+    while lines.iter().map(|l| l.chars().count() + 1).sum::<usize>() < 7900 {
+        lines.push(format!("Fact {} about the release process", lines.len()));
+    }
+    f.db.execute(
+        "UPDATE spaces SET memory=? WHERE id='b'",
+        [lines.join("\n")],
+    )
+    .unwrap();
+    let before: String =
+        f.db.query_row("SELECT memory FROM spaces WHERE id='b'", [], |r| r.get(0))
+            .unwrap();
+    let full = call(
+        &f.db,
+        "chat",
+        "bot_remember",
+        json!({"id":"b","section":"facts","add":["x".repeat(400)]}),
+    );
+    let message = refused(&full);
+    assert!(message.contains("bot_log"), "{message}");
+    let report = &full["memoryFull"];
+    assert_eq!(report["maxChars"], 8000);
+    assert!(report["needToFree"].as_u64().unwrap() > 0);
+    assert!(report["afterChars"].as_u64().unwrap() > 8000);
+    let other = &report["sections"]["other"];
+    assert_eq!(other["oldest"][0]["index"], 0);
+    assert_eq!(other["oldest"][0]["excerpt"], "2026-12-01 v1.2 배포 완료");
+    assert_eq!(other["longest"][0]["index"], 2);
+    assert_eq!(other["longest"][0]["chars"], filler.trim().chars().count());
+    assert!(
+        other["longest"][0]["excerpt"]
+            .as_str()
+            .unwrap()
+            .chars()
+            .count()
+            <= 60
+    );
+    assert!(other["oldest"].as_array().unwrap().len() <= 5);
+    assert_eq!(report["workLog"][0]["section"], "other");
+    assert_eq!(report["workLog"][0]["index"], 0);
+    assert!(report["suggestion"].as_str().unwrap().contains("bot_log"));
+    let after: String =
+        f.db.query_row("SELECT memory FROM spaces WHERE id='b'", [], |r| r.get(0))
+            .unwrap();
+    assert_eq!(before, after);
+    let freed = call(
+        &f.db,
+        "chat",
+        "bot_remember",
+        json!({"id":"b","section":"facts","add":["x".repeat(400)],"remove":["Keep reviews short"]}),
+    );
+    assert!(freed.get("error").is_none(), "{freed}");
+}

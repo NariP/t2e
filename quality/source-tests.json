@@ -1810,6 +1810,14 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::bot_calls::tests::a_full_memory_returns_json_naming_the_oldest_and_longest_lines_and_the_work_log_ones",
+    "ids": [
+      "F03-12"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
     "name": "workspace::bridge::tests::the_work_log_index_is_its_own_section_sent_again_only_when_it_changes",
     "ids": [
       "F03-22"

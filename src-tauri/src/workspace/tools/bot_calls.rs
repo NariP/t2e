@@ -245,6 +245,9 @@ fn remember(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
             .remove("id");
         let result = calls::remember(&tx, &org, &bot, patch)
             .map_err(|e| format!("{e} Use add, remove or replace:[{{from,to}}]."))?;
+        if result.get("error").is_some() {
+            return Ok(result);
+        }
         profile = Profile::parse(result["memory"].as_str().unwrap_or_default());
         result
     };

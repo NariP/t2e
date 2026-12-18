@@ -441,6 +441,7 @@ test("a bot chat gets bot_log for its work history and bot_remember sends work h
   assert.match(log, /latest 10 entries of the last 30 days/);
   const remember = toolHelp("bot_remember").instructions;
   assert.match(remember, /work history[^.]*bot_log/);
+  assert.match(remember, /memoryFull/);
   offer(["bots", "bot_remember", "sessions"], declared, true);
   assert.doesNotMatch(toolHelp("bot_remember").instructions, /bot_log/);
 });

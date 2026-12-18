@@ -69,11 +69,65 @@ fn full(prior: &Memory, size: usize) -> String {
         .collect::<Vec<_>>();
     longest.sort_by_key(|s| std::cmp::Reverse(s.chars().count()));
     format!(
-        "Bot memory is full: this edit would make it {size} characters. {} Retry once with one call that also frees at least {} characters: list stale lines in remove, or use replace to swap a long line for a shorter summary. Longest lines:{}",
+        "Bot memory is full: this edit would make it {size} characters. {} Retry once with one call that also frees at least {} characters: list stale lines in remove, or use replace to swap a long line for a shorter summary. Move work history and status lines to bot_log first. Longest lines:{}",
         usage(prior),
         size - LINES_MAX_CHARS,
         listing(longest.into_iter())
     )
+}
+const REPORTED: usize = 5;
+fn slot_name(slot: Slot) -> &'static str {
+    match slot {
+        Slot::Soul => "soul",
+        Slot::Facts => "facts",
+        Slot::DoNot => "doNot",
+        Slot::Lessons => "lessons",
+        Slot::Other => "other",
+    }
+}
+fn described(i: usize, line: &str) -> Value {
+    json!({"index":i,"chars":line.chars().count(),"excerpt":line.chars().take(60).collect::<String>()})
+}
+fn full_report(prior: &Memory, size: usize) -> Value {
+    let mut sections = serde_json::Map::new();
+    for slot in [Slot::Other, Slot::Soul, Slot::Facts, Slot::DoNot] {
+        let lines = prior.lines(slot).cloned().unwrap_or_default();
+        if lines.is_empty() {
+            continue;
+        }
+        let mut longest: Vec<(usize, &String)> = lines.iter().enumerate().collect();
+        longest.sort_by_key(|(i, l)| (std::cmp::Reverse(l.chars().count()), *i));
+        sections.insert(
+            slot_name(slot).into(),
+            json!({
+                "oldest": lines.iter().enumerate().take(REPORTED).map(|(i, l)| described(i, l)).collect::<Vec<_>>(),
+                "longest": longest.into_iter().take(REPORTED).map(|(i, l)| described(i, l)).collect::<Vec<_>>(),
+            }),
+        );
+    }
+    let work_log: Vec<Value> = prior
+        .all_lines()
+        .into_iter()
+        .filter_map(|(slot, i, l)| {
+            let (log, reason) = super::migration::classify(l, false);
+            log.then(|| {
+                let mut item = described(i, l);
+                item["section"] = json!(slot_name(slot));
+                item["reason"] = json!(reason);
+                item
+            })
+        })
+        .take(10)
+        .collect();
+    json!({
+        "usedChars": prior.line_chars(),
+        "maxChars": LINES_MAX_CHARS,
+        "afterChars": size,
+        "needToFree": size - LINES_MAX_CHARS,
+        "sections": sections,
+        "workLog": work_log,
+        "suggestion": "Nothing was changed. In this same turn, copy work history and status lines (see workLog) into bot_log add, then retry bot_remember once with remove for those lines, or replace a long line with a shorter one, together with your add. Excerpts are the first 60 characters and can be used as remove text.",
+    })
 }
 fn index(memory: &Memory, query: &str) -> Result<(Slot, usize)> {
     let q = line(query)?;
@@ -193,6 +247,23 @@ pub(crate) fn record_lesson(
 }
 
 pub(super) fn apply(db: &Connection, org: &str, id: &str, patch: Patch) -> Result<()> {
+    edit(db, org, id, patch)?.map_err(|(message, _)| message)
+}
+
+pub(super) fn apply_reporting(
+    db: &Connection,
+    org: &str,
+    id: &str,
+    patch: Patch,
+) -> Result<Option<Value>> {
+    Ok(edit(db, org, id, patch)?
+        .err()
+        .map(|(message, report)| json!({"error":message,"memoryFull":report})))
+}
+
+type Edited = std::result::Result<(), (String, Value)>;
+
+fn edit(db: &Connection, org: &str, id: &str, patch: Patch) -> Result<Edited> {
     basic(db, org, id)?;
     let prior = load(db, id)?;
     let mut memory = prior.clone();
@@ -218,7 +289,7 @@ pub(super) fn apply(db: &Connection, org: &str, id: &str, patch: Patch) -> Resul
         for lesson in &patch.lessons {
             memory.upsert_lesson(&lesson.key, &lesson.text, "bot", now())?;
         }
-        return store(db, org, id, &memory).map(|_| ());
+        return store(db, org, id, &memory).map(|_| Ok(()));
     }
     if !patch.lessons.is_empty() {
         return Err("Send lessons with section \"lessons\".".into());
@@ -241,9 +312,9 @@ pub(super) fn apply(db: &Connection, org: &str, id: &str, patch: Patch) -> Resul
     }
     let size = memory.line_chars();
     if size > LINES_MAX_CHARS {
-        return Err(full(&prior, size));
+        return Ok(Err((full(&prior, size), full_report(&prior, size))));
     }
-    store(db, org, id, &memory).map(|_| ())
+    store(db, org, id, &memory).map(|_| Ok(()))
 }
 
 pub(crate) fn open_threads(db: &Connection, bot: &str) -> Result<Value> {
