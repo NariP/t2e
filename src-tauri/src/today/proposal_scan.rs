@@ -123,7 +123,7 @@ fn known(db: &Connection, org: &str, item: &Candidate, key: &str) -> Result<bool
     Ok(false)
 }
 
-fn remaining(db: &Connection, day: &str) -> Result<bool> {
+pub(super) fn remaining(db: &Connection, day: &str) -> Result<bool> {
     db.query_row(
         "SELECT count(*)<3 FROM proposal_details WHERE day=?",
         [day],

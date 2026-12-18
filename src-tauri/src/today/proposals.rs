@@ -37,11 +37,17 @@ pub(crate) fn last_words(db: &Connection, thread: &str) -> Result<Option<String>
 }
 
 pub fn note(db: &Connection, id: i64, at: i64) -> Result<()> {
-    db.execute(
-        &format!("INSERT OR IGNORE INTO proposal_activity SELECT m.id,?2 FROM messages m WHERE m.id=?1 AND {DIRECT_REQUEST}"),
-        params![id, at],
-    )
-    .map_err(err)?;
+    let noted = db
+        .execute(
+            &format!("INSERT OR IGNORE INTO proposal_activity SELECT m.id,?2 FROM messages m WHERE m.id=?1 AND {DIRECT_REQUEST}"),
+            params![id, at],
+        )
+        .map_err(err)?;
+    if noted == 1 {
+        if let Err(reason) = super::feedback::on_user_message(db, id, at) {
+            eprintln!("Correction check failed: {reason}");
+        }
+    }
     Ok(())
 }
 pub fn validate_context(
@@ -263,6 +269,58 @@ mod cards;
 #[cfg(test)]
 use cards::pending;
 pub use cards::{brief_items, card, choose, decide};
+
+#[cfg(test)]
+pub(crate) fn pending_for_tests(db: &Connection, org: &str) -> Vec<(String, String)> {
+    pending(db, org, &[])
+        .unwrap()
+        .into_iter()
+        .map(|p| (p.kind, p.title))
+        .collect()
+}
+
+pub(crate) struct Improvement<'a> {
+    pub org: &'a str,
+    pub day: &'a str,
+    pub id: i64,
+    pub space: &'a str,
+    pub title: &'a str,
+    pub procedure: &'a str,
+    pub message: i64,
+}
+
+pub(crate) fn surface_improvement(db: &Connection, item: &Improvement) -> Result<bool> {
+    let key = format!("improvement:{}", item.id);
+    let known: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM proposal_data WHERE org=? AND fingerprint=?)",
+            params![item.org, key],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    if known || !scan::remaining(db, item.day)? {
+        return Ok(false);
+    }
+    db.execute(
+        "INSERT INTO today_proposals(org,title,state) VALUES(?,?,'pending')",
+        params![item.org, item.title],
+    )
+    .map_err(err)?;
+    let id = db.last_insert_rowid();
+    db.execute(
+        "INSERT INTO proposal_data VALUES(?,?,'skill',?,?,'[]')",
+        params![id, item.org, key, json!([item.space]).to_string()],
+    )
+    .map_err(err)?;
+    let details = json!({"summary":"대화 반응에서 나온 고칠 점","procedure":item.procedure,
+        "evidence":[{"message":item.message,"text":item.title}]});
+    db.execute(
+        "INSERT INTO proposal_details VALUES(?,?,?)",
+        params![id, item.day, details.to_string()],
+    )
+    .map_err(err)?;
+    Ok(true)
+}
 
 pub(crate) fn json_body(text: &str) -> &str {
     let text = text.trim();

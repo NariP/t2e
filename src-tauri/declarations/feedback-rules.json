@@ -1,0 +1,70 @@
+{
+  "positivity": 10,
+  "maxChars": 400,
+  "corrections": [
+    {
+      "text": "아니 ",
+      "at": "start"
+    },
+    {
+      "text": "아니,",
+      "at": "start"
+    },
+    {
+      "text": "아니요",
+      "at": "start"
+    },
+    {
+      "text": "아니야",
+      "at": "start"
+    },
+    {
+      "text": "아냐",
+      "at": "start"
+    },
+    {
+      "text": "다시 해",
+      "at": "anywhere"
+    },
+    {
+      "text": "다시해",
+      "at": "anywhere"
+    },
+    {
+      "text": "말고",
+      "at": "anywhere"
+    },
+    {
+      "text": "틀렸",
+      "at": "anywhere"
+    },
+    {
+      "text": "그게 아니라",
+      "at": "anywhere"
+    },
+    {
+      "text": "잘못했",
+      "at": "anywhere"
+    },
+    {
+      "text": "잘못 했",
+      "at": "anywhere"
+    },
+    {
+      "text": "그거 아니",
+      "at": "anywhere"
+    },
+    {
+      "text": "no,",
+      "at": "start"
+    },
+    {
+      "text": "that's wrong",
+      "at": "anywhere"
+    },
+    {
+      "text": "not what i asked",
+      "at": "anywhere"
+    }
+  ]
+}

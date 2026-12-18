@@ -542,3 +542,21 @@ fn stale_task_hours_default_to_six_and_accept_one_to_a_week() {
     );
     assert_eq!(value(dir.path(), "tasks.stale-hours"), "12");
 }
+
+#[test]
+fn reaction_score_thresholds_default_to_forty_and_eighty_and_stay_ordered() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(value(dir.path(), "learning.low-score"), "40");
+    assert_eq!(value(dir.path(), "learning.high-score"), "80");
+    let refused = run(
+        dir.path(),
+        json!({"changes":[{"key":"learning.low-score","value":"85"}]}),
+    );
+    assert!(refused["error"].as_str().unwrap().contains("낮음 기준"));
+    run(
+        dir.path(),
+        json!({"changes":[{"key":"learning.low-score","value":"30"},{"key":"learning.high-score","value":"90"}]}),
+    );
+    assert_eq!(value(dir.path(), "learning.low-score"), "30");
+    assert_eq!(value(dir.path(), "learning.high-score"), "90");
+}

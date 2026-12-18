@@ -224,6 +224,11 @@ fn cycle(app: &AppHandle, root: &Path, first: bool) -> Result<Option<i64>> {
         .ok()
         .flatten()
         .unwrap_or_default();
+    let reactions = crate::today::feedback::tick(
+        &mut db,
+        now(),
+        crate::today::feedback::Thresholds::from_preferences(&preferences),
+    )?;
     let stale = workspace::model::stale_tasks::sweep(
         &mut db,
         now(),
@@ -274,6 +279,7 @@ fn cycle(app: &AppHandle, root: &Path, first: bool) -> Result<Option<i64>> {
         .chain(reports)
         .chain(suggestions)
         .chain(stale)
+        .chain(reactions)
         .chain(autonomy)
         .chain(flows)
         .min())
