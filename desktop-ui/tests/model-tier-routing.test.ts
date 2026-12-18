@@ -78,7 +78,8 @@ test("the five grade selectors change nothing until saved, keep model cells and 
     selectors.map((el) => el.getAttribute("aria-label")),
     ["지휘", "설계", "점검", "실행", "가벼움"].map((name) => `${name} 우선 AI`),
   );
-  assert.ok(selectors.every((el) => el.textContent === "봇 기본"));
+  assert.ok(selectors.every((el) => el.textContent === "Claude Code"));
+  assert.ok(!doc.body.textContent.includes("봇 기본"));
   const design = selectors[1];
   design.click();
   const option = await find(
@@ -99,7 +100,7 @@ test("the five grade selectors change nothing until saved, keep model cells and 
   assert.deepEqual(state.tierRunners, { design: "gemini" });
   assert.equal(state.tiers.review?.claude?.fallback, "opus");
   await view.click("기본값으로 되돌리기");
-  await find(() => design.textContent === "봇 기본", "draft reset");
+  await find(() => design.textContent === "Claude Code", "draft reset");
   assert.deepEqual(state.tierRunners, { design: "gemini" });
   await view.click("저장");
   await find(() => !doc.body.textContent.includes("저장하지 않은 변경이 있어요"), "saved reset");

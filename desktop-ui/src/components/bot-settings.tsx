@@ -31,7 +31,6 @@ import { Checkbox } from "./ui/checkbox";
 import { Input, Textarea } from "./ui/input";
 import { Radio, RadioGroup } from "./ui/radio-group";
 import { Pressable } from "./ui/rows";
-import { Select } from "./ui/select";
 import { StatusBadge } from "./ui/status-badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 import "./bots.css";
@@ -334,7 +333,6 @@ type Draft = {
   name: string;
   responsibility: string;
   memorySections: BotMemorySections;
-  provider: BotRow["provider"];
   scope: BotScope;
   ask: BotAskKind[];
   avatar: BotAvatarSpec;
@@ -346,7 +344,6 @@ const draftOf = (bot: BotRow, own: Project[]): Draft => ({
   name: bot.name,
   responsibility: bot.responsibility,
   memorySections: parseBotMemory(bot.memory),
-  provider: bot.provider,
   scope: normalizeBotScope(bot, own),
   ask: bot.ask ?? [],
   avatar: normalizeAvatar(bot.avatar, bot.id),
@@ -450,7 +447,6 @@ export function BotSettings({
       : {
           name: draft.name.trim(),
           responsibility: draft.responsibility.trim(),
-          provider: draft.provider,
           memory: serializedMemory,
           scope: draft.scope,
           ask: draft.ask,
@@ -666,20 +662,6 @@ export function BotSettings({
               </Button>
             </div>
           </fieldset>
-          <div className="bot-settings-row">
-            <span>실행기</span>
-            <Select
-              label="실행기"
-              value={draft.provider}
-              disabled={!canExecute}
-              onValueChange={(v) => set("provider", v as Draft["provider"])}
-              options={[
-                { value: "claude", label: "Claude Code" },
-                { value: "codex", label: "Codex" },
-                { value: "gemini", label: "Gemini" },
-              ]}
-            />
-          </div>
         </>
       )}
       <fieldset>
