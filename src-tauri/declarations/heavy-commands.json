@@ -1,0 +1,15 @@
+{
+  "slots": 2,
+  "commands": [
+    "cargo build b test t check c clippy run r bench nextest",
+    "pnpm test build verify*",
+    "npm test build verify*",
+    "yarn test build verify*",
+    "bun test build verify*",
+    "vite build",
+    "tsc -b --build",
+    "xcodebuild",
+    "ffmpeg",
+    "docker build"
+  ]
+}

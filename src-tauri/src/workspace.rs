@@ -517,6 +517,7 @@ fn execute_stream(
 ) -> Result<String, String> {
     let plain = |e: std::io::Error| e.to_string();
     crate::runner_rpc::subscription_only(&mut cmd);
+    crate::heavy_gate::apply(&mut cmd, root, thread.unwrap_or(""));
     if let Some(id) = thread {
         cmd.env("TMPDIR", scratch::prepare(root, id)?);
     }

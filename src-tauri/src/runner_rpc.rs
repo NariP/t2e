@@ -26,6 +26,13 @@ pub(crate) fn ensure_program_path(cmd: &mut Command) {
     let program = Path::new(cmd.get_program());
     let real = program.canonicalize().ok();
     let mut paths = Vec::new();
+    if let Some(shims) = base
+        .as_ref()
+        .and_then(|base| env::split_paths(base).next())
+        .filter(|dir| crate::heavy_gate::is_shim_dir(dir))
+    {
+        paths.push(shims);
+    }
     let mut append = |dir: &Path| {
         if !paths.iter().any(|path| path == dir) {
             paths.push(dir.to_owned());
@@ -269,6 +276,45 @@ mod tests {
         assert_eq!(
             env::split_paths(path).collect::<Vec<_>>(),
             [bin, real, "/usr/bin".into(), "/bin".into()]
+        );
+    }
+
+    #[test]
+    fn heavy_command_shims_stay_ahead_of_the_runner_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let bin = root.join("runner");
+        fs::create_dir(&bin).unwrap();
+        fs::write(bin.join("codex"), "#!/bin/sh\nexit 0\n").unwrap();
+        let gate = crate::heavy_gate::Gate {
+            exe: root.join("gate"),
+            slots_dir: root.join("slots"),
+        };
+        let mut cmd = Command::new(bin.join("codex"));
+        cmd.env("PATH", "/usr/bin:/bin");
+        crate::heavy_gate::apply_with(
+            &mut cmd,
+            &root.join("shims"),
+            &crate::heavy_gate::Rules::declared(),
+            &gate,
+            "thread",
+        )
+        .unwrap();
+        subscription_only(&mut cmd);
+        let path = cmd
+            .get_envs()
+            .find(|(key, _)| *key == "PATH")
+            .unwrap()
+            .1
+            .unwrap();
+        assert_eq!(
+            env::split_paths(path).collect::<Vec<_>>(),
+            [
+                root.join("shims/bin"),
+                bin,
+                "/usr/bin".into(),
+                "/bin".into()
+            ]
         );
     }
 }

@@ -1179,6 +1179,7 @@ pub(crate) fn run_with_tool(
     }
     let profile_dir = payload["runnerProfileDir"].as_str().map(str::to_owned);
     crate::runner_rpc::subscription_only(&mut cmd);
+    crate::heavy_gate::apply(&mut cmd, request.root, request.thread);
     cmd.env(
         "TMPDIR",
         super::scratch::prepare(request.root, request.thread)?,
@@ -1254,6 +1255,7 @@ pub(crate) fn run_with_tool(
             .map_or_else(|| text.to_owned(), |m| m.keep(text))
     };
     let mut usage = Meter::default();
+    let mut heavy = crate::heavy_gate::Watch::new();
     let mut stopping: Option<Instant> = None;
     let mut exited: Option<Instant> = None;
     let (effect_tx, effect_rx) = mpsc::channel::<OwnedEffect>();
@@ -1277,7 +1279,16 @@ pub(crate) fn run_with_tool(
                 if child.0.try_wait().map_err(|e| e.to_string())?.is_none()
                     || exited.get_or_insert_with(Instant::now).elapsed() < LAST_EVENTS =>
             {
-                continue
+                if heavy.started_waiting(request.thread) {
+                    note_fields(
+                        &db,
+                        request.thread,
+                        request.request,
+                        crate::heavy_gate::WAITING_ACTIVITY,
+                        "",
+                    )?;
+                }
+                continue;
             }
             Err(_) => {
                 return Err(if stopping.is_some() {

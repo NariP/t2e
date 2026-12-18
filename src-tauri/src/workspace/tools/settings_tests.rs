@@ -492,3 +492,37 @@ fn settings_tool_lists_and_manually_switches_runner_profile_respecting_hidden_or
         invoke(json!({"changes":[{"key":"profile.claude","value":company.label}]}));
     assert!(hidden_blocked.get("error").is_some());
 }
+
+#[test]
+fn heavy_command_slots_and_rules_are_read_and_changed_through_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(value(dir.path(), "runs.heavy-slots"), "2");
+    assert!(value(dir.path(), "runs.heavy-commands").starts_with("cargo build"));
+    let refused = run(
+        dir.path(),
+        json!({"changes":[{"key":"runs.heavy-slots","value":"9"}]}),
+    );
+    assert!(refused["error"].as_str().unwrap().contains("0에서 8"));
+    let refused = run(
+        dir.path(),
+        json!({"changes":[{"key":"runs.heavy-commands","value":"cargo $(x)"}]}),
+    );
+    assert!(refused["error"].is_string());
+    run(
+        dir.path(),
+        json!({"changes":[{"key":"runs.heavy-slots","value":"0"},{"key":"runs.heavy-commands","value":"make all; ffmpeg"}]}),
+    );
+    assert_eq!(value(dir.path(), "runs.heavy-slots"), "0");
+    assert_eq!(value(dir.path(), "runs.heavy-commands"), "make all; ffmpeg");
+    let rules = crate::heavy_gate::Rules::for_profile(dir.path());
+    assert_eq!(rules.slots, 0);
+    assert!(rules.is_heavy("make", &["all"]));
+    run(
+        dir.path(),
+        json!({"changes":[{"key":"runs.heavy-commands","value":"default"}]}),
+    );
+    assert_eq!(
+        crate::heavy_gate::Rules::for_profile(dir.path()).rules,
+        crate::heavy_gate::Rules::declared().rules
+    );
+}

@@ -318,12 +318,15 @@ fn execute(
             .filter(|p| p.is_absolute()),
     );
     paths.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].map(PathBuf::from));
-    let mut child = Command::new("/bin/sh")
+    let mut command = Command::new("/bin/sh");
+    command
         .args(["-c", script])
         .current_dir(actual)
         .env_clear()
         .env("HOME", home)
-        .env("PATH", std::env::join_paths(paths).map_err(err)?)
+        .env("PATH", std::env::join_paths(paths).map_err(err)?);
+    crate::heavy_gate::apply(&mut command, root, thread);
+    let mut child = command
         .env("NPM_CONFIG_OFFLINE", "true")
         .env("COREPACK_ENABLE_NETWORK", "0")
         .env("LANG", "en_US.UTF-8")
