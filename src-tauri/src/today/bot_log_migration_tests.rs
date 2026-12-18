@@ -77,6 +77,166 @@ fn the_classifier_marks_dated_status_versions_and_task_ids_as_work_log_and_keeps
 }
 
 #[test]
+fn rule_signals_anywhere_in_a_line_keep_it_even_with_a_date_and_a_status_word() {
+    for line in [
+        "12/9 링크 열기: 브라우저 도구는 대화당 3탭 제한 → 새 탭 대신 기존 탭 재사용",
+        "- PR 본문: 두괄식. 요약·리뷰 포인트 → 마지막에 확인 항목",
+        "[사용자 지시 12/3] 커밋 전에 항상 테스트",
+        "12/4 배포 확인 후 보고는 반드시 한 줄로",
+        "2026-12-01 v2.1 완료 보고에는 링크를 넣지 말 것",
+        "12/5 리뷰 완료 => 다음부터 요약 먼저",
+        "12/6 스크린샷 확인은 한 번에 두 장까지 제한",
+        "12/7 release check: never deploy on Friday",
+        "2026-12-02 PR #12 merged, do not squash release branches",
+        "12/8 deploy done; always tag the commit first",
+        "- 보고 형식: 제목 한 줄, 본문 세 줄",
+        "- Report format: title line, then three bullets",
+        "- 사용자 결정(11/30): 랜딩 문구는 그대로 둠(다시 묻지 않기)",
+        "- 증상: 빈 배열 → 화면 파싱 실패 → 로딩 유지",
+        "12/7 배포 확인은 모의 화면만으로 끝내지 말고 실제 앱에서 본다",
+    ] {
+        let (log, reason) = classify(line, false);
+        assert!(!log, "{line} should stay: {reason}");
+    }
+    for line in [
+        "- 커밋 메시지: 영어 명령형, 50자 이내",
+        "Review comments: answer each one in the thread",
+    ] {
+        let (log, reason) = classify(line, true);
+        assert!(!log, "{line} should stay: {reason}");
+    }
+    for line in [
+        "2026-12-18 v2.8 검수: 앞면 반사 90→52% 개선",
+        "12/2 PR #12 머지 → 배포 대기",
+        "[테스트 세트] 12/2 시작, 12/4 둘 다 끔. 분석(f5549ed0) → 인계",
+    ] {
+        let (log, reason) = classify(line, false);
+        assert!(log, "{line} should move: {reason}");
+    }
+    let (_, reason) = classify("12/9 링크 열기: 대화당 3탭 제한 → 기존 탭 재사용", false);
+    assert!(reason.contains("rule"), "{reason}");
+}
+
+#[test]
+fn undated_status_lines_with_a_concrete_object_move_and_bare_status_lines_stay() {
+    for line in [
+        "결제 화면 v2.3 배포됨",
+        "PR #123 머지됨",
+        "이슈 #45 진행 중",
+        "PAY-210 대기 중, 디자인 답 기다림",
+        "feat/bot-log 브랜치 반영됨",
+        "src/today/bot_log.rs 정리 끝남",
+        "\"온보딩 개편\" 작업 보류",
+        "Checkout v1.4 shipped",
+        "Issue #77 blocked by design review",
+        "OPS-12 in progress",
+        "fix/login-timeout merged",
+        "docs/setup.md update done",
+        "“Pricing page” deployed",
+    ] {
+        let (log, reason) = classify(line, false);
+        assert!(log, "{line} should move: {reason}");
+    }
+    for line in [
+        "배포 완료",
+        "디자인 검토 진행 중",
+        "done",
+        "결제 화면 v2.3 배포됨 → 다음 버전부터는 체인지로그 먼저",
+        "PR #123 머지됨, 머지 전에 반드시 리뷰",
+        "Issue #77 blocked: never reopen without a repro",
+        "https://example.test/a/12/10/done",
+    ] {
+        let (log, reason) = classify(line, false);
+        assert!(!log, "{line} should stay: {reason}");
+    }
+}
+
+#[test]
+fn template_lines_under_a_dated_heading_stay_and_keep_the_heading() {
+    let text = "## 12/9 주간 보고
+- 1. 지난주 완료 항목 정리
+- 2. 배포 완료 버전 확인
+- 형식: 제목 / 완료 / 다음
+- 예시: v2.3 배포 완료
+- 템플릿 완료 칸은 비워 둔다
+## 2026-12-10 배포
+- 결제 화면 배포 완료
+- v2.4 released
+## Release notes template 12/11
+- 1. deployed version
+- 2. done items";
+    let memory = Memory::parse(text, &[], 0);
+    let plan = plan("b", &memory, day("2026-12-18"));
+    let moved: Vec<&str> = plan.moved.iter().map(|j| j.line.as_str()).collect();
+    assert_eq!(
+        moved,
+        [
+            "## 2026-12-10 배포",
+            "- 결제 화면 배포 완료",
+            "- v2.4 released"
+        ]
+    );
+    assert!(plan.after.other.contains(&"## 12/9 주간 보고".to_owned()));
+    assert!(plan
+        .after
+        .other
+        .contains(&"- 2. 배포 완료 버전 확인".to_owned()));
+    assert!(plan
+        .after
+        .other
+        .contains(&"- 예시: v2.3 배포 완료".to_owned()));
+    assert!(plan
+        .after
+        .other
+        .contains(&"## Release notes template 12/11".to_owned()));
+    assert!(plan.after.other.contains(&"- 2. done items".to_owned()));
+    assert!(classify("- 2026-12-09 1. v2.3 배포 완료", true).0);
+}
+
+#[test]
+fn applying_every_bot_in_a_profile_database_creates_the_log_table_and_is_idempotent() {
+    let (home, db) = fixture();
+    db.execute_batch(
+        "DROP TABLE bot_log; DROP TABLE bot_memory_sections; PRAGMA journal_mode=WAL;",
+    )
+    .unwrap();
+    let path = home.path().join("workspace.sqlite3");
+    let first = apply_profile(&path, day("2026-12-18"), 5).unwrap();
+    let bots: Vec<&str> = first
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["bot"].as_str().unwrap())
+        .collect();
+    assert_eq!(bots, ["b", "c", "x"]);
+    let b = &first[0];
+    assert_eq!(b["moved"], 8);
+    assert_eq!(b["entries"], 3);
+    assert!(b["kept"].as_u64().unwrap() > 0);
+    assert!(b["afterChars"].as_u64().unwrap() < b["beforeChars"].as_u64().unwrap());
+    assert_eq!(first[1]["moved"], 0);
+    assert_eq!(first[2]["moved"], 1);
+    let logged: i64 = db
+        .query_row("SELECT count(*) FROM bot_log", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(logged, 4);
+    let far: String = db
+        .query_row("SELECT org FROM bot_log WHERE bot='x'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(far, "two");
+    let again = apply_profile(&path, day("2026-12-18"), 6).unwrap();
+    assert!(again
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|b| b["moved"] == 0 && b["beforeChars"] == b["afterChars"]));
+    let count: i64 = db
+        .query_row("SELECT count(*) FROM bot_log", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 4);
+}
+
+#[test]
 fn a_preview_lists_moves_and_keeps_with_reasons_and_writes_nothing() {
     let (home, db) = fixture();
     let before: String = db
@@ -232,5 +392,24 @@ fn preview_a_profile_database_read_only() {
     )
     .unwrap();
     let value = preview_all(&db, chrono::Local::now().date_naive()).unwrap();
+    std::fs::write(out, serde_json::to_string_pretty(&value).unwrap()).unwrap();
+}
+
+#[test]
+#[ignore = "writes to a profile database named by T2E_BOT_LOG_APPLY_DB"]
+fn apply_a_profile_database() {
+    let (Ok(path), Ok(out)) = (
+        std::env::var("T2E_BOT_LOG_APPLY_DB"),
+        std::env::var("T2E_BOT_LOG_APPLY_OUT"),
+    ) else {
+        return;
+    };
+    let now = chrono::Utc::now().timestamp();
+    let value = apply_profile(
+        std::path::Path::new(&path),
+        chrono::Local::now().date_naive(),
+        now,
+    )
+    .unwrap();
     std::fs::write(out, serde_json::to_string_pretty(&value).unwrap()).unwrap();
 }
