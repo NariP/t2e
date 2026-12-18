@@ -3046,6 +3046,14 @@
     ]
   },
   {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "today::feedback::tests::a_daily_batch_scores_each_reply_reaction_once_through_a_validated_schema",
+    "ids": [
+      "F03-21"
+    ]
+  },
+  {
     "suite": "node",
     "file": "tests/desktop/review-card-hook.test.mjs",
     "name": "review card hook sends one decision for a double click and allows the next one only after it settles",

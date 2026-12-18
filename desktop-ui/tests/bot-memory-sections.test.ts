@@ -62,5 +62,5 @@ test("open threads are read-only items from live work", async (t) => {
   const { doc } = await fields(t, "openThreads");
   const panel = doc.querySelector('[role="tabpanel"][data-state="active"]');
   assert.match(panel?.textContent ?? "", /Draft copy.*입력 필요 · Which headline\?/);
-  assert.equal(panel?.querySelector("textarea"), null);
+  assert.ok(!panel?.querySelector("textarea"));
 });

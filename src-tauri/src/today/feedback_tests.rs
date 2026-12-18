@@ -213,7 +213,7 @@ fn low_scores_observe_and_teach_the_bot_while_high_scores_keep_the_methods_used(
         serde_json::from_str::<Value>(&methods).unwrap(),
         json!(["mcp__t2e__bots", "Read"])
     );
-    assert_eq!(feedback(&db, complaint).unwrap().1, true);
+    assert!(feedback(&db, complaint).unwrap().1);
     assert_eq!(
         count(
             &db,
