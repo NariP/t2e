@@ -63,6 +63,7 @@ export interface RunConfig {
   contextRevision?: unknown;
   contextUpdate?: string;
   conversationHistory?: unknown;
+  givenHelp?: Record<string, string>;
 }
 
 export interface BridgeEvent {

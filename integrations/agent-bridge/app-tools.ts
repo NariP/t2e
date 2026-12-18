@@ -4,6 +4,7 @@ import {uiInstructions} from './agent-ui.ts';
 import {toolContent} from './tool-content.ts';
 import {createSdkMcpServer,tool} from '@anthropic-ai/claude-agent-sdk';
 import {z} from 'zod';
+import {createHash} from 'node:crypto';
 import {MAX_WAITS_PER_RUN,MAX_WAIT_SECONDS_PER_RUN,continuationInstructions} from './task-wait.ts';
 import {adaptiveWorkInstructions} from './adaptive-work.ts';
 import {outcomeInstructions} from './task-outcome.ts';
@@ -110,15 +111,20 @@ export function toolHelp(action?: string): ToolHelp {
  const guide=help.action?guideFor[help.action]:undefined;
  return guide?{...help,guide}:help;
 }
-export function helpReader(): (action?: string,again?: boolean)=>ToolHelp {
- const given=new Map<string,string>();
- return (action,again=false)=>{
+export const HELP_ALREADY_GIVEN='Already given earlier in this session; use it. If it is no longer visible, call help again with again:true.';
+export type HelpReader=((action?: string,again?: boolean)=>ToolHelp)&{reset(): void};
+export function helpReader(seed: Record<string,string>={},onGive: (action: string,digest: string)=>void=()=>{}): HelpReader {
+ const given=new Map<string,string>(Object.entries(seed));
+ const read=(action?: string,again=false): ToolHelp=>{
   const help=toolHelp(action);
   if(!action||!help.instructions)return help;
-  if(!again&&given.get(action)===help.instructions)return {action,instructions:'Already given earlier in this run; use it. If it is no longer visible, call help again with again:true.'};
-  given.set(action,help.instructions);
+  const digest=createHash('sha256').update(help.instructions).digest('hex');
+  if(!again&&given.get(action)===digest)return {action,instructions:HELP_ALREADY_GIVEN};
+  if(given.get(action)!==digest)onGive(action,digest);
+  given.set(action,digest);
   return help;
  };
+ return Object.assign(read,{reset:()=>given.clear()});
 }
 function actionHelp(action?: string): ToolHelp {
  if(action&&Object.hasOwn(guides,action)) return {action,instructions:onlyOffered(guides[action]())};

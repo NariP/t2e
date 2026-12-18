@@ -27,11 +27,12 @@ import {runApi} from './run-api.ts';
 import {answerLight} from './light.ts';
 import {externalSessions} from './external-sessions.ts';
 import {composeFullContext} from './context.ts';
-import {botChatActions, needsAppToolApproval, browserEnvironmentError, isAction, helpReader, sharedTodoAction, offer} from './app-tools.ts';
+import {botChatActions, needsAppToolApproval, browserEnvironmentError, isAction, helpReader, HELP_ALREADY_GIVEN, sharedTodoAction, offer} from './app-tools.ts';
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
-const emit = (event: BridgeEvent) => { process.stdout.write(JSON.stringify(event) + "\n"); };
+let helpOnce=helpReader();
+const emit = (event: BridgeEvent) => { if(event.type==="compaction")helpOnce.reset(); process.stdout.write(JSON.stringify(event) + "\n"); };
 const pending = new Map<string, (reply: AskReply) => void>();
 const appRequests = new Map<string, {resolve: (result: ToolResult) => void; timer: NodeJS.Timeout}>();
 const runAbort = new AbortController();
@@ -86,12 +87,11 @@ function approvalRequired(result: ToolResult): {title: string; details: string; 
 async function appRequest(action: string,parsed: unknown,timeoutMs=action==="ask_secret"?17*60_000:120000): Promise<ToolResult>{
  const id=randomUUID();return await new Promise<ToolResult>(resolve=>{const timer=setTimeout(()=>{appRequests.delete(id);resolve({error:'도구 응답 시간 초과. 변경 요청을 자동 재시도하지 마세요.'})},timeoutMs);appRequests.set(id,{resolve,timer});emit({type:'app_tool',id,action,args:parsed,requestedAt:Date.now()});});
 }
-const helpOnce=helpReader();
-let browserRulesSent=false;
 function withBrowserRules(action: string,result: ToolResult): ToolResult{
- if(browserRulesSent||!['browser','chrome_profile','browser_control'].includes(action)||!result||typeof result!=='object')return result;
- browserRulesSent=true;
- return {...result,browserRules:helpOnce("web").instructions};
+ if(!['browser','chrome_profile','browser_control'].includes(action)||!result||typeof result!=='object')return result;
+ const rules=helpOnce("web").instructions;
+ if(!rules||rules===HELP_ALREADY_GIVEN)return result;
+ return {...result,browserRules:rules};
 }
 let acceptInput: RunHost["acceptInput"];
 const steerAck=(id: string | undefined,status: string)=>emit({type:"steer_ack",id,status});
@@ -136,6 +136,7 @@ input.on("line", async (line) => {
     if (!config && ["start", "catalog", "capabilities", "limits", "external_sessions", "session_inquiry", "light"].includes(message.type)) {
       config = message as RunConfig;
       offer(config.actions, config.tools, Boolean(config.botChat));
+      helpOnce=helpReader(config.givenHelp??{},(action,digest)=>emit({type:"help_given",action,digest}));
       if(message.type==="light"){try{emit({type:"light",data:await answerLight(config as Parameters<typeof answerLight>[0],cleanEnv(),claudeQuery)})}catch(error){emit({type:"light",data:{error:errorText(error),code:(error as {code?: string}).code||null}})}finish("completed");return;}
       if(message.type==="session_inquiry"){emit({type:"session_inquiry",data:await answerInquiry(config,cleanEnv(),claudeQuery)});finish("completed");return;}
       if(message.type==="external_sessions"){emit({type:"external_sessions",data:await externalSessions(config)});finish("completed");return;}

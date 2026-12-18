@@ -674,3 +674,26 @@ fn a_checkpoint_is_repeated_until_the_runner_acknowledges_it() {
     let later = capture(&f, RunnerId::Codex, "later", "go", RECEIVED);
     assert_eq!(later["conversationHistory"], Value::Null);
 }
+
+#[test]
+fn given_help_is_remembered_per_runner_session_and_forgotten_on_compaction_or_switch() {
+    let f = fixture();
+    let given = r#"{"type":"session","id":"remote"}
+{"type":"context_received"}
+{"type":"help_given","action":"web","digest":"web-digest"}
+{"type":"result","text":"answer"}
+{"type":"done","status":"completed"}"#;
+    let first = capture(&f, RunnerId::Claude, "first", "hello", given);
+    assert_eq!(first["givenHelp"], Value::Null);
+    let second = capture(&f, RunnerId::Claude, "second", "again", RECEIVED);
+    assert_eq!(second["givenHelp"], json!({"web":"web-digest"}));
+    assert_eq!(second["contextUpdate"], Value::Null);
+    let switched = capture(&f, RunnerId::Codex, "switched", "other runner", RECEIVED);
+    assert_eq!(switched["givenHelp"], Value::Null);
+    capture(&f, RunnerId::Codex, "given", "again", given);
+    let compact = r#"{"type":"compaction"}
+{"type":"done","status":"completed"}"#;
+    capture(&f, RunnerId::Codex, "compress", "/compact", compact);
+    let after = capture(&f, RunnerId::Codex, "after", "go", RECEIVED);
+    assert_eq!(after["givenHelp"], Value::Null);
+}

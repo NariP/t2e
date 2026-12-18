@@ -321,7 +321,7 @@ fn prepare_update(
     } else {
         let mut stmt = db
             .prepare(
-                "SELECT section,digest FROM thread_context_sections WHERE thread=? AND runner=?",
+                "SELECT section,digest FROM thread_context_sections WHERE thread=? AND runner=? AND section NOT LIKE 'help:%'",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
@@ -364,6 +364,21 @@ fn prepare_update(
     }
     update.text = (!parts.is_empty()).then(|| parts.join("\n\n"));
     Ok(update)
+}
+fn given_help(
+    db: &Connection,
+    request: &Request,
+) -> Result<serde_json::Map<String, Value>, String> {
+    let mut stmt = db
+        .prepare("SELECT substr(section,6),digest FROM thread_context_sections WHERE thread=? AND runner=? AND section LIKE 'help:%' ORDER BY section")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![request.thread, name(request.runner)], |r| {
+            Ok((r.get::<_, String>(0)?, Value::String(r.get(1)?)))
+        })
+        .map_err(|e| e.to_string())?;
+    rows.collect::<rusqlite::Result<_>>()
+        .map_err(|e| e.to_string())
 }
 fn start(request: &Request, resume: Option<&str>, memory: Option<&str>, bot_task: bool) -> Value {
     let agent = request.agent;
@@ -1143,6 +1158,12 @@ pub(crate) fn run_with_tool(
     if bot_task {
         payload["workDirs"] = json!(bot_folder(&db, request.root, request.thread)?);
     }
+    if resume.is_some() && !update.reset {
+        let given = given_help(&db, request)?;
+        if !given.is_empty() {
+            payload["givenHelp"] = Value::Object(given);
+        }
+    }
     if let Some(packet) = &handoff {
         payload["conversationHistory"] = json!(packet);
     }
@@ -1299,6 +1320,14 @@ pub(crate) fn run_with_tool(
             }
             "context_received" if accepts_context => {
                 update.received(&db, request, handoff.take().is_some())?;
+            }
+            "help_given" => {
+                if let (Some(action), Some(digest)) =
+                    (event["action"].as_str(), event["digest"].as_str())
+                {
+                    db.execute("INSERT INTO thread_context_sections(thread,runner,section,digest) VALUES(?,?,?,?) ON CONFLICT(thread,runner,section) DO UPDATE SET digest=excluded.digest",
+                    params![request.thread,name(request.runner),format!("help:{action}"),digest]).map_err(|e|e.to_string())?;
+                }
             }
             "compaction" => {
                 handoff = None;
