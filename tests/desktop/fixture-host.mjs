@@ -5,6 +5,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
+import { cargoEnv } from "../../scripts/cargo-target.mjs";
 const cleanups = new WeakMap();
 export function cleanup(t, task) {
   let tasks = cleanups.get(t);
@@ -109,7 +110,7 @@ export function buildFixtureBinary(name, folder) {
     ],
     {
       env: {
-        ...process.env,
+        ...cargoEnv(),
         PATH: [process.env.PATH, join(homedir(), ".cargo/bin")].join(delimiter),
       },
       encoding: "utf8",
@@ -164,7 +165,7 @@ export function buildWorkerBinary(folder) {
       encoding: "utf8",
       maxBuffer: 12 * 1024 * 1024,
       env: {
-        ...process.env,
+        ...cargoEnv(),
         PATH: [process.env.PATH, join(homedir(), ".cargo/bin")].join(delimiter),
       },
     },

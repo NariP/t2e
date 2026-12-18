@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { parseArgs } from "node:util";
+import { ensureCargoConfig } from "./cargo-target.mjs";
 import { sourceStamp } from "./source-snapshot.mjs";
 import { discoverNodeTests } from "./test-batches.mjs";
 import {
@@ -51,6 +52,7 @@ if (values.json) {
     console.log(`${run ? "RUN " : "SKIP"} ${file} — ${reason}`);
   for (const manifest of plan.crates) console.log(`RUN  ${manifest} — Rust crate affected`);
   if (!values.plan) {
+    ensureCargoConfig();
     const stamp = await sourceStamp();
     const steps = [
       [process.execPath, "scripts/toolchain.mjs", "format"],

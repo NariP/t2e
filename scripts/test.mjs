@@ -4,6 +4,7 @@ import { availableParallelism, loadavg, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { buildDesktop } from "../tests/desktop/dom-fixture.mjs";
 import { buildFixtureBinary, buildWorkerBinary } from "../tests/desktop/fixture-host.mjs";
+import { cargoEnv, ensureCargoConfig } from "./cargo-target.mjs";
 import { discoverNodeTests, selectedTests, testBatches } from "./test-batches.mjs";
 import { testPacing } from "./test-load.mjs";
 import { openRun, saveSuite, summarize } from "./verification.mjs";
@@ -18,7 +19,8 @@ let resultCode = 0;
 let problem = null;
 const root = await mkdtemp(join(tmpdir(), "t2e-test-build-"));
 try {
-  const env = { ...process.env, T2E_TEST_REPO_ROOT: process.cwd() };
+  ensureCargoConfig();
+  const env = { ...cargoEnv(), T2E_TEST_REPO_ROOT: process.cwd() };
   if (prepare) {
     const inputs = new Map([
       ["tests/desktop/dev-servers.test.mjs", "integrations/agent-bridge/build.mjs"],
