@@ -58,6 +58,14 @@ export async function inspectReview(guard, args, shows) {
     }
   }
   const pause = () => new Promise((resolve) => setTimeout(resolve, 40));
+  const painted = () =>
+    new Promise((resolve) => {
+      const cap = setTimeout(() => resolve(false), 2000);
+      requestAnimationFrame(() => {
+        clearTimeout(cap);
+        resolve(true);
+      });
+    });
   const start = Date.now();
   async function walk(visit) {
     visit(readItems());
@@ -68,6 +76,7 @@ export async function inspectReview(guard, args, shows) {
         for (;;) {
           if (Date.now() - start > 15000 || !container.isConnected) return false;
           container.scrollTo({ top: pos, behavior: "instant" });
+          if (!(await painted())) return false;
           await pause();
           visit(readItems());
           if (container.scrollTop + container.clientHeight >= container.scrollHeight - 1) break;
@@ -76,6 +85,7 @@ export async function inspectReview(guard, args, shows) {
         }
       } finally {
         container.scrollTo({ top: saved, behavior: "instant" });
+        await painted();
         await pause();
       }
     }
