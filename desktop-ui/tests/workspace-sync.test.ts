@@ -322,3 +322,49 @@ test("a status-only poll keeps the activity array, so views keyed on it skip wor
   assert.notEqual(third.activities, first.activities);
   assert.equal(third.activities.length, 2);
 });
+
+test("answered decisions are sent only when they change and survive summary and detail updates", async () => {
+  const replies: SyncResponse[] = [];
+  const client = createWorkspaceSync(async () => replies.shift()!);
+  const record = (state: string) => ({
+    id: "d",
+    thread: "a",
+    kind: "approval",
+    state,
+    answer: state === "answered" ? "approve" : "",
+    prompt: "Run build",
+    plan: false,
+    after: 1,
+  });
+  const meta = (decisions?: Session["decisions"]) =>
+    ({
+      ...summary("a"),
+      activities: [],
+      approvals: [],
+      ...(decisions ? { decisions } : {}),
+    }) as unknown as Session;
+  const detail = (decisions?: Session["decisions"]) => ({
+    id: "a",
+    reset: false,
+    metadata: meta(decisions),
+    messageCount: 0,
+    messages: [],
+  });
+  replies.push({
+    ...response(),
+    reset: true,
+    sessions: [summary("a"), summary("b")],
+    details: [{ ...detail([record("pending")]), reset: true }],
+  });
+  const first = (await client.read(["a"])).sessions[0];
+  assert.equal(first.decisions?.[0]?.state, "pending");
+  replies.push({ ...response(1), details: [detail([record("answered")])] });
+  const answered = (await client.read(["a"])).sessions[0];
+  assert.equal(answered.decisions?.[0]?.state, "answered");
+  replies.push({ ...response(2), sessions: [summary("a")], details: [detail()] });
+  const quiet = (await client.read(["a"])).sessions[0];
+  assert.equal(quiet.decisions, answered.decisions);
+  replies.push({ ...response(3), sessions: [summary("a")] });
+  const hidden = (await client.read([])).sessions[0];
+  assert.equal(hidden.decisions, answered.decisions);
+});

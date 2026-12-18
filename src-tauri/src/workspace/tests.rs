@@ -1888,3 +1888,95 @@ fn a_cancelled_inquiry_is_shown_for_half_an_hour_and_old_records_are_not() {
     .unwrap();
     assert!(expired()["now"]);
 }
+
+#[test]
+fn recent_decisions_stay_in_place_once_answered_and_reload_only_when_they_change() {
+    let profile = tempdir().unwrap();
+    let db = database(profile.path()).unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('builder','bot','Builder','shared'),('project','project','Project','shared');
+         INSERT INTO threads(id,space,title) VALUES('chat','builder','Chat'),('child','project','Task'),('other','project','Other');
+         INSERT INTO tasks(request,parent,child,prompt) VALUES('job','chat','child','Task');
+         INSERT INTO messages(thread,role,body,request) VALUES('chat','user','build it','r1');
+         INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
+         VALUES('first','chat','live:first','r1','approval','Run build\ncargo build','[\"approve\",\"approve_run\",\"deny\"]','{\"presentation\":{\"steps\":[]}}');
+         INSERT INTO messages(thread,role,body) VALUES('chat','assistant','started a task');
+         INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
+         VALUES('task','child','live:task','job','approval','Publish plan\nsteps','[]','{\"presentation\":{\"steps\":[{\"summary\":\"a\",\"target\":\"b\"}]}}');
+         INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
+         VALUES('elsewhere','other','live:elsewhere','x','question','Unrelated','[]','{}');
+         INSERT INTO messages(thread,role,body) VALUES('chat','assistant','later');",
+    )
+    .unwrap();
+    let ids: Vec<i64> = db
+        .prepare("SELECT id FROM messages WHERE thread='chat' ORDER BY id")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    let key = |id: &str| {
+        let mut rows = vec![json!({ "id": id })];
+        sync::mark_details(&db, &mut rows, &[id].into_iter().collect()).unwrap();
+        rows[0]["detailKey"].clone()
+    };
+    let recent = || {
+        query(
+            &db,
+            Query::RecentDecisions {
+                thread: "chat".into(),
+            },
+        )
+        .unwrap()
+    };
+    let before = recent();
+    assert_eq!(
+        before,
+        json!([
+            {"id":"first","thread":"chat","kind":"approval","state":"pending","answer":"","prompt":"Run build\ncargo build","plan":false,"after":ids[0]},
+            {"id":"task","thread":"child","kind":"approval","state":"pending","answer":"","prompt":"Publish plan\nsteps","plan":true,"after":ids[1]}
+        ])
+    );
+    let (chat, child) = (key("chat"), key("child"));
+    assert_eq!(key("chat"), chat);
+    db.execute_batch(
+        "UPDATE thread_decisions SET state='answered',answer='approve_run' WHERE id='first';
+         UPDATE thread_decisions SET state='denied',answer='expired' WHERE id='task';",
+    )
+    .unwrap();
+    assert_ne!(key("chat"), chat);
+    assert_ne!(key("child"), child);
+    let after = recent();
+    assert_eq!(after[0]["state"], "answered");
+    assert_eq!(after[0]["answer"], "approve_run");
+    assert_eq!(after[0]["after"], before[0]["after"]);
+    assert_eq!(after[1]["answer"], "expired");
+    for n in 0..60 {
+        db.execute(
+            "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options,state,answer) VALUES(?1,'chat',?1,'r1','question','Pick?','[]','{}','answered',?2)",
+            params![format!("q{n}"), "x".repeat(500)],
+        )
+        .unwrap();
+    }
+    db.execute_batch(
+        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES('card','chat','r2','r2','approval','Ship it?','[]','{}');
+         INSERT INTO messages(thread,role,body) VALUES('chat','assistant','Ship it?');",
+    )
+    .unwrap();
+    let reply = db.last_insert_rowid();
+    decisions::place_after_reply(&db, "chat", "r2", reply).unwrap();
+    let placed: i64 = db
+        .query_row(
+            "SELECT placed FROM thread_decisions WHERE id='card'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(placed, reply);
+    let bounded = recent();
+    let rows = bounded.as_array().unwrap();
+    assert_eq!(rows.len(), 50);
+    assert_eq!(rows[48]["id"], "q59");
+    assert_eq!(rows[48]["answer"].as_str().unwrap().chars().count(), 300);
+    assert_eq!(rows[49]["id"], "card");
+}

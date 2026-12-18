@@ -33,6 +33,14 @@
   align-items: center;
   gap: 8px;
 }
+.transcript-latest {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  margin: 0;
+}
 .work-transcript > * {
   overflow-wrap: anywhere;
 }

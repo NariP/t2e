@@ -35,6 +35,7 @@ import { ChatMarkdown } from "./chat-blocks/markdown";
 import { ChatProgress } from "./chat-progress";
 import { MessageAttachments } from "./composer-attachments";
 import { FollowupList as FollowupListView } from "./followup-controls";
+import { DecisionSlot, type RenderPendingDecision, useDecisionEntries } from "./inline-decisions";
 import { InquiryProgress as InquiryProgressView } from "./inquiry-progress";
 import { type Feedback, MessageFeedback } from "./message-feedback";
 import { ReplyButton } from "./reply-quote";
@@ -44,6 +45,7 @@ import { NoticePlatformGroup as NoticePlatformGroupView } from "./today-notices"
 import "./virtual-messages.css";
 import "./bots.css";
 import { type BotRow, earlierChatIds, useBots, useSessionsById } from "@/lib/bots";
+import { type DecisionEntry, placeDecisions } from "@/lib/decision-timeline";
 import type { Session } from "@/lib/workspace";
 import { BotAvatar, normalizeAvatar } from "./bot-avatar";
 
@@ -54,7 +56,11 @@ const NoticePlatformGroup = memo(NoticePlatformGroupView);
 type Message = Session["messages"][number];
 const noNotices: Notice[] = [];
 const noFeedback = () => {};
-type Row = (TranscriptRow & { from?: Session }) | { key: string; divider: string };
+type Row =
+  | (TranscriptRow & { from?: Session })
+  | { key: string; divider: string }
+  | { key: string; decision: DecisionEntry };
+const rowMessageId = (row: Row) => ("message" in row ? row.message.id : undefined);
 const dayLabel = (iso: string) => {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "이전 대화" : `${d.getMonth() + 1}월 ${d.getDate()}일 대화`;
@@ -225,7 +231,9 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
   canExecute = true,
   beforeReply,
   notices = noNotices,
+  renderDecision,
 }: {
+  renderDecision?: RenderPendingDecision;
   notices?: Notice[];
   beforeReply?: ReactNode;
   canExecute?: boolean;
@@ -331,8 +339,17 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
     () => earlierSessions.filter((s) => !s.summaryOnly && s.messages.length > 0),
     [earlierSessions],
   );
+  const decisions = useDecisionEntries(session);
+  const currentRows = useMemo<Row[]>(
+    () =>
+      placeDecisions<Row>(currentTimeline.rows, rowMessageId, decisions.entries, (decision) => ({
+        key: decision.key,
+        decision,
+      })),
+    [currentTimeline.rows, decisions.entries],
+  );
   const rows = useMemo<Row[]>(() => {
-    if (!earlier.length) return currentTimeline.rows;
+    if (!earlier.length) return currentRows;
     const before = earlier.flatMap((s) => [
       { key: `day:${s.id}`, divider: dayLabel(s.updatedAt) },
       ...noticeTimeline(s.messages, [], {}, noticeLookup).rows.map((r) => ({
@@ -341,8 +358,8 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
         from: s,
       })),
     ]);
-    return [...before, { key: "day:now", divider: "지금 이어지는 대화" }, ...currentTimeline.rows];
-  }, [earlier, currentTimeline.rows, noticeLookup]);
+    return [...before, { key: "day:now", divider: "지금 이어지는 대화" }, ...currentRows];
+  }, [earlier, currentRows, noticeLookup]);
   useEffect(() => {
     if (!session.summaryOnly) writeStoredJson(anchorKey, currentTimeline.anchors);
   }, [anchorKey, currentTimeline.anchors, session.summaryOnly]);
@@ -369,6 +386,15 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
         <p className="transcript-day">
           <span>{row.divider}</span>
         </p>
+      );
+    if ("decision" in row)
+      return (
+        <DecisionSlot
+          entry={row.decision}
+          from={decisions.origin(row.decision.sessionId)}
+          renderPending={renderDecision}
+          release={messages.length}
+        />
       );
     if ("group" in row)
       return <NoticePlatformGroup group={row.group} readOnly={!canExecute} chronological />;

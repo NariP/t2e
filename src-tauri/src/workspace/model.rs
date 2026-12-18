@@ -180,6 +180,7 @@ fn initialize(db: &mut Connection) -> Result<()> {
     crate::onboarding::profiles::ensure_schema(db)?;
     feed::migrate(db)?;
     add_message_columns(db)?;
+    decisions::migrate(db)?;
     migrate_memories(db)?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS renderer_queue_submissions(request TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,body TEXT NOT NULL,row_id INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS renderer_submissions(request TEXT PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE);
         CREATE TABLE IF NOT EXISTS thread_activity(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,updated TEXT NOT NULL);
@@ -399,6 +400,9 @@ pub enum Query {
     PendingDecisions {
         org: Option<String>,
         thread: Option<String>,
+    },
+    RecentDecisions {
+        thread: String,
     },
     RelayTargets {
         id: String,
@@ -648,6 +652,7 @@ pub fn query(db: &Connection, q: Query) -> Result<Value> {
     match q {
         Query::LatestReview{id}=>Ok(rows(db,"SELECT json_object('request',request,'stage',stage,'paths',json(selection)) FROM peer_reviews WHERE thread=? ORDER BY rowid DESC LIMIT 1",[id])?.as_array_mut().and_then(|a|a.pop()).unwrap_or(Value::Null)),
         Query::PendingDecisions{org,thread}=>decisions::pending(db,org.as_deref(),thread.as_deref()),
+        Query::RecentDecisions{thread}=>decisions::recent(db,&thread),
         Query::RelayTargets{id}=>relay::targets(db,&id),
         Query::RelayReceipts{id}=>relay::receipts(db,&id),
         Query::MessageFeed{id,cursor,before,oldest}=>feed::page(db,&id,cursor,before,oldest),
@@ -1505,6 +1510,9 @@ pub fn turn_with_options(
     )
     .map_err(error)?;
     let reply_id = tx.last_insert_rowid();
+    if pending.is_some() {
+        decisions::place_after_reply(&tx, &request.id, &root, reply_id)?;
+    }
     tx.execute(
         "UPDATE deliveries SET state=? WHERE request=?",
         params![status, request.request],

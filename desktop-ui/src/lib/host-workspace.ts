@@ -5,7 +5,7 @@ import { type DecisionRow, decisionQuestions } from "./decision-format";
 
 import { ORGS, currentOrg, subscribeOrganizations } from "./orgs";
 import type { Provider } from "./providers";
-import type { Project, Session } from "./workspace";
+import type { DecisionRecord, Project, Session } from "./workspace";
 import type { SyncRequest, SyncResponse } from "./workspace-sync";
 
 type Thread = {
@@ -100,6 +100,7 @@ type History = {
   messages: Message[];
   positions: Map<string, number>;
   controls?: string;
+  decisions?: string;
 };
 const epoch = crypto.randomUUID();
 const histories = new Map<string, History>();
@@ -317,7 +318,7 @@ async function readDetail(
     return;
   const read = (args: Record<string, unknown>) => query<Page>({ kind: "messageFeed", id, ...args });
   const pageRequest = read(prior ? feedCursor(prior, prior.cursor) : {});
-  const [firstPage, queue, decisions, reported] = await Promise.all([
+  const [firstPage, queue, decisions, reported, recent] = await Promise.all([
     pageRequest,
     query<{ id: number; text: string; state: string; error: string; request?: string | null }[]>({
       kind: "followups",
@@ -328,6 +329,7 @@ async function readDetail(
       thread: id,
     }),
     query<{ id: number; text: string; detail: string }[]>({ kind: "activities", id }),
+    query<DecisionRecord[]>({ kind: "recentDecisions", thread: id }),
   ]);
   let page = firstPage;
   const followUps = queue.map((row) => ({
@@ -353,7 +355,15 @@ async function readDetail(
       }
     : null;
   const reporting = firstPage.reporting;
-  const controlVersion = JSON.stringify([reporting, usage, followUps, approvals, activities]);
+  const decisionVersion = JSON.stringify(recent);
+  const controlVersion = JSON.stringify([
+    reporting,
+    usage,
+    followUps,
+    approvals,
+    activities,
+    decisionVersion,
+  ]);
   let cursor = page.cursor;
   const chunks = [page.messages];
   while (page.more && page.messages.length) {
@@ -401,9 +411,19 @@ async function readDetail(
   histories.set(id, history);
   if (prior && !changes.size && !metaChanged && history.controls === controlVersion) return;
   history.controls = controlVersion;
+  const decisionsChanged = !prior || history.decisions !== decisionVersion;
+  history.decisions = decisionVersion;
   return {
     id,
-    metadata: { ...metadata, reporting, followUps, approvals, activities, usage },
+    metadata: {
+      ...metadata,
+      reporting,
+      followUps,
+      approvals,
+      activities,
+      usage,
+      ...(decisionsChanged ? { decisions: recent } : {}),
+    },
     reset: !prior,
     messageCount: history.messages.length,
     messages: [...changes].map(([index, message]) => ({ index, message })),

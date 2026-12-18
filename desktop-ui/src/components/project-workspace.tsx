@@ -56,14 +56,11 @@ import { useWorkspaceError } from "@/lib/use-workspace";
 import { useRunError, workspaceStore } from "@/lib/workspace-store";
 import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
 import { ApprovalCard } from "./approval-card";
-import { BotTaskApprovals } from "./bot-task-approvals";
-import { LoginCodeStatus } from "./chat-blocks/login-code";
 import {
   type DraftAttachment,
   moveAttachmentDraft,
   useComposerAttachments,
 } from "./composer-attachments";
-import { PendingDock } from "./pending-dock";
 import { ProjectArtifacts } from "./project-artifacts";
 import { Timed } from "./render-probe";
 import { SettingsConfirmation } from "./settings-panel";
@@ -1024,6 +1021,26 @@ export function ProjectWorkspace({
                             name={providerName(session.provider, true)}
                             scrollRef={scroll}
                             beforeReply={transcriptMeta}
+                            renderDecision={(a, sessionId) => (
+                              <ApprovalCard
+                                key={a.id}
+                                approval={a}
+                                onAnswer={(allow, answers) =>
+                                  attempt(() =>
+                                    answerWithRefresh(
+                                      () =>
+                                        call("answer_work", {
+                                          sessionId,
+                                          approvalId: a.id,
+                                          allow,
+                                          answers,
+                                        }),
+                                      refresh,
+                                    ),
+                                  )
+                                }
+                              />
+                            )}
                           />
                         </Timed>
                       )}
@@ -1051,34 +1068,6 @@ export function ProjectWorkspace({
                         onDone={() => setPendingSettings(null)}
                       />
                     )}
-                    <PendingDock
-                      latest={follow.away && <LatestMessageButton onClick={follow.latest} />}
-                    >
-                      <LoginCodeStatus status={session?.loginCodeStatus} />
-                      {session?.kind === "bot-chat" && (
-                        <BotTaskApprovals sessionId={session.id} canExecute />
-                      )}
-                      {session?.approvals.map((a) => (
-                        <ApprovalCard
-                          key={a.id}
-                          approval={a}
-                          onAnswer={(allow, answers) =>
-                            attempt(() =>
-                              answerWithRefresh(
-                                () =>
-                                  call("answer_work", {
-                                    sessionId: session.id,
-                                    approvalId: a.id,
-                                    allow,
-                                    answers,
-                                  }),
-                                refresh,
-                              ),
-                            )
-                          }
-                        />
-                      ))}
-                    </PendingDock>
                     {!paused && session && project && (
                       <ConversationStrip
                         key={session.id}
@@ -1107,7 +1096,17 @@ export function ProjectWorkspace({
                       onSend={() => void sendDraft()}
                       deferSend={route.pending ? route.submitWhenReady : undefined}
                       slash={slash}
-                      header={compactionNotice}
+                      header={
+                        <>
+                          {follow.away && (
+                            <LatestMessageButton
+                              className="transcript-latest"
+                              onClick={follow.latest}
+                            />
+                          )}
+                          {compactionNotice}
+                        </>
+                      }
                       afterFiles={
                         quote && session && <ReplyChip sessionId={session.id} quote={quote} />
                       }

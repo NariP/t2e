@@ -179,6 +179,7 @@ async fn rpc_filters_snapshots_details_inbox_and_memories() {
     .await;
     assert_eq!(data["order"]["sessions"], json!(["shared"]));
     assert_eq!(data["details"][0]["messageCount"], 1);
+    assert_eq!(data["details"][0]["metadata"]["decisions"], json!([]));
     assert!(!data.to_string().contains("private resume data"));
     assert_eq!(
         data["details"][0]["metadata"]["activities"],
@@ -202,6 +203,7 @@ async fn rpc_filters_snapshots_details_inbox_and_memories() {
     )
     .unwrap();
     let update = rpc(&router, &token, "workspace_sync", sync, 200).await;
+    assert!(update["details"][0]["metadata"].get("decisions").is_none());
     assert_eq!(
         update["details"][0]["messages"].as_array().unwrap().len(),
         1
@@ -218,7 +220,16 @@ async fn rpc_filters_snapshots_details_inbox_and_memories() {
         [],
     )
     .unwrap();
+    db.execute("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options,state,answer) VALUES('done','shared','done','done','approval','Deploy\nprod','[]','{}','answered','approve')",[]).unwrap();
     let after=rpc(&router,&token,"workspace_sync",json!({"request":{"epoch":update["epoch"],"since":update["revision"],"details":{"shared":update["revision"]}}}),200).await;
+    assert_eq!(
+        after["details"][0]["metadata"]["decisions"][0]["id"],
+        "done"
+    );
+    assert_eq!(
+        after["details"][0]["metadata"]["decisions"][0]["state"],
+        "answered"
+    );
     assert_eq!(
         after["details"][0]["messages"][0]["message"]["text"],
         "edited"

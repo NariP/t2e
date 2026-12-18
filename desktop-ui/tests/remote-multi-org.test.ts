@@ -566,7 +566,7 @@ test("a bot link opens next approvals and answers delegated tasks on the right t
   view.doc.querySelector(".bot-next-approval button").click();
   await view.find(() => view.decisions.includes("gate"), "gate decision");
   await view.find(() => view.doc.body.textContent.includes("Nested task?"), "nested approval");
-  await view.click("이번만 허용");
+  await view.click("승인·답변");
   await view.find(() => view.decisions.includes("nested"), "nested decision");
 });
 test("source links reset model and permission before sending", async (t) => {
