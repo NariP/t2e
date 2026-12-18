@@ -16,6 +16,7 @@ type PairCode = { id: string; code: string; expires: number };
 type Status = {
   pendingCodeId: string | null;
   enabled: boolean;
+  restoreOnLaunch: boolean;
   listening: boolean;
   url: string | null;
   localUrl: string;
@@ -44,6 +45,12 @@ function pairingHelp(status: Status | null, hasSelection: boolean) {
   if (!status.enabled) return "먼저 원격 연결을 켜 주세요.";
   if (!hasSelection) return "위에서 공유할 조직을 선택하면 코드를 만들 수 있어요.";
   return "코드는 5분 동안 한 번만 사용할 수 있어요.";
+}
+
+function restoreHelp(status: Status | null) {
+  if (status?.restoreOnLaunch) return "앱을 다시 열면 같은 주소로 원격 연결을 다시 켜요.";
+  if (status?.enabled) return "앱을 다시 열면 원격 연결이 꺼진 채로 시작해요.";
+  return "원격 연결을 켜면 자동 시작도 함께 켜져요.";
 }
 
 function devicePermission(device: RemoteDevice) {
@@ -189,6 +196,16 @@ export function RemoteSettings() {
         </Button>
       </div>
       {connection && <output>{connection}</output>}
+      <div className="remote-access">
+        <Checkbox
+          checked={status?.restoreOnLaunch === true}
+          disabled={busy || !nativeWorkspace || !(status?.enabled || status?.restoreOnLaunch)}
+          onChange={(on) => void act(() => call("remote_restore", { enabled: on }))}
+        >
+          <span>앱을 열 때 원격 연결 자동 시작</span>
+        </Checkbox>
+        <p>{restoreHelp(status)}</p>
+      </div>
       {status?.url && (
         <p className="remote-address">
           <a href={status.url} target="_blank" rel="noreferrer">

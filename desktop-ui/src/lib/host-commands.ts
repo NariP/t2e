@@ -288,10 +288,12 @@ export async function hostCommand(command: string, args: Record<string, unknown>
           expires: number;
         }[];
         pendingCodeId: string | null;
+        restoreOnLaunch?: boolean;
         restoreError?: string;
       }>("remote_control", { action: { kind: "status" } });
       return {
         enabled: !!s.url,
+        restoreOnLaunch: s.restoreOnLaunch === true,
         listening: !!s.url,
         url: s.url,
         localUrl: s.url,
@@ -315,6 +317,10 @@ export async function hostCommand(command: string, args: Record<string, unknown>
     }
     case "remote_enable":
       return invoke("remote_control", { action: { kind: args.enabled ? "enable" : "disable" } });
+    case "remote_restore":
+      return invoke("remote_control", {
+        action: { kind: "restoreOnLaunch", enabled: args.enabled === true },
+      });
     case "remote_revoke":
       return invoke("remote_control", { action: { kind: "revoke", id: args.id } });
     case "remote_tailscale": {
