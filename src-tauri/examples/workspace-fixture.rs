@@ -976,9 +976,7 @@ fn main() -> Result<(), String> {
                         let binary=std::env::var_os("T2E_FIXTURE_WORKER_BIN").ok_or("No synthetic worker binary configured")?;
                         let mut cmd=std::process::Command::new(binary);
                         cmd.arg("rpc").env_clear().env("T2E_WORKER_ROOT",root.0.join("server"));
-                        if let Some(docker)=std::env::var_os("T2E_WORKER_DOCKER"){
-                            cmd.env("T2E_WORKER_DOCKER",docker);
-                        }
+                        cmd.env("T2E_WORKER_DOCKER",std::env::var_os("T2E_WORKER_DOCKER").unwrap_or_else(||root.0.join("no-docker").into()));
                         let mut proc=cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().map_err(|e|e.to_string())?;
                         serde_json::to_writer(proc.stdin.take().ok_or("Missing fixture RPC stdin")?,&input).map_err(|e|e.to_string())?;
                         let out=proc.wait_with_output().map_err(|e|e.to_string())?;

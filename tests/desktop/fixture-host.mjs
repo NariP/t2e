@@ -150,6 +150,21 @@ export async function makeWorkspaceHost(t, env = {}) {
   return { ...bridge, root };
 }
 
+export async function workerEnv(data, docker) {
+  let executable = docker;
+  if (!executable) {
+    executable = join(data, "failing-docker");
+    await writeFile(
+      executable,
+      "#!/bin/sh\necho 'synthetic docker is not available' >&2\nexit 1\n",
+      {
+        mode: 0o755,
+      },
+    );
+  }
+  return { T2E_WORKER_ROOT: data, T2E_WORKER_DOCKER: executable };
+}
+
 export function buildWorkerBinary(folder) {
   const ready = prepared("t2e-worker");
   if (ready) return ready;
