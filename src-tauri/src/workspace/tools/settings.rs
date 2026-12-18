@@ -162,6 +162,7 @@ fn catalog(
         item("sleep.during-work", "작업 중 잠자기 방지", "on | off"),
         item("sleep.window", "잠자기 방지 시간", "HH:MM-HH:MM | off"),
         item("jobs.stall-minutes", "멈춤 경고 (분)", "1-1440"),
+        item("tasks.stale-hours", "멈춘 맡긴 일 정리 (시간)", "1-168"),
         item(
             "runs.heavy-slots",
             "무거운 명령 동시 실행 수",
@@ -541,6 +542,7 @@ where
             }
             .into(),
             "debug.stalls" => on(p["debug"] == true),
+            "tasks.stale-hours" => crate::workspace::model::stale_tasks::hours(p).to_string(),
             "runs.heavy-slots" => crate::heavy_gate::Rules::with_preferences(p)
                 .slots
                 .to_string(),
@@ -794,6 +796,13 @@ where
                 p["firstReviewer"] = json!(first);
             }
             "debug.stalls" => p["debug"] = json!(truth(raw)?),
+            "tasks.stale-hours" => {
+                match raw.parse::<u8>() {
+                    Ok(hours) if (1..=168).contains(&hours) => p["taskStaleHours"] = json!(hours),
+                    _ => return Err("1에서 168 사이의 시간으로 알려 주세요.".into()),
+                }
+                return Ok("다음 확인부터 적용");
+            }
             "runs.heavy-slots" => {
                 match raw.parse::<u8>() {
                     Ok(slots) if slots <= 8 => p["heavySlots"] = json!(slots),

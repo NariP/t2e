@@ -24,6 +24,8 @@ pub mod relay;
 pub mod reminders;
 #[path = "run_context.rs"]
 mod run_context;
+#[path = "stale_tasks.rs"]
+pub mod stale_tasks;
 #[path = "sync.rs"]
 pub(crate) mod sync;
 use rusqlite::{params, Connection, OptionalExtension, Params};

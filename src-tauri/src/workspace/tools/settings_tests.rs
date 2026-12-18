@@ -526,3 +526,19 @@ fn heavy_command_slots_and_rules_are_read_and_changed_through_settings() {
         crate::heavy_gate::Rules::declared().rules
     );
 }
+
+#[test]
+fn stale_task_hours_default_to_six_and_accept_one_to_a_week() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(value(dir.path(), "tasks.stale-hours"), "6");
+    let refused = run(
+        dir.path(),
+        json!({"changes":[{"key":"tasks.stale-hours","value":"0"}]}),
+    );
+    assert!(refused["error"].as_str().unwrap().contains("1에서 168"));
+    run(
+        dir.path(),
+        json!({"changes":[{"key":"tasks.stale-hours","value":"12"}]}),
+    );
+    assert_eq!(value(dir.path(), "tasks.stale-hours"), "12");
+}
