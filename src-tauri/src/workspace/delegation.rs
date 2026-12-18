@@ -266,6 +266,36 @@ pub fn stop(db: &Connection, parent: &str, child: &str) -> Result<i64> {
 pub fn cancel(db: &Connection, parent: &str, key: &str) -> Result<Value> {
     changed(db.execute("UPDATE tasks SET state='cancelled',finished=unixepoch() WHERE parent=? AND request=? AND state='ready' AND NOT EXISTS(SELECT 1 FROM deliveries WHERE deliveries.request=tasks.request)",params![parent,key]).map_err(error)?)
 }
+pub fn answer(db: &Connection, child: &str, outcome: &Value) -> Result<()> {
+    if outcome["status"] != "partial" || !crate::workspace::bridge::run_report::valid(outcome) {
+        return Ok(());
+    }
+    let task: Option<(String, String)> = db
+        .query_row(
+            "SELECT k.parent,t.title FROM tasks k JOIN threads t ON t.id=k.child WHERE k.child=? AND k.state='ready'",
+            [child],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(error)?;
+    let (Some((parent, title)), Some(line)) = (
+        task,
+        crate::workspace::bridge::run_report::evidence_line(outcome),
+    ) else {
+        return Ok(());
+    };
+    let body = format!(
+        "먼저 답 · {title}\n{}\n{line}",
+        outcome["answer"].as_str().unwrap_or_default()
+    );
+    db.execute(
+        "INSERT INTO messages(thread,role,body) SELECT ?1,'assistant',?2
+        WHERE NOT EXISTS(SELECT 1 FROM messages WHERE thread=?1 AND body=?2)",
+        params![parent, body],
+    )
+    .map_err(error)?;
+    Ok(())
+}
 pub fn report(db: &Connection, child: &str, key: &str, body: &str, status: &str) -> Result<()> {
     let target:Option<(String,String)>=db.query_row("UPDATE tasks SET state=?1,finished=unixepoch()
         WHERE child=?3 AND state='ready' AND NOT EXISTS(

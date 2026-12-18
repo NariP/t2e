@@ -1615,3 +1615,97 @@ fn approval_presentation_survives_the_short_prompt_limit() {
     );
     assert_eq!(pending[0]["prompt"], "Change file\nReview");
 }
+
+fn delegated(fixture: &Fixture) -> Connection {
+    let db = database(fixture.profile.path()).unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('bot','bot','Inbox','personal');
+        INSERT INTO threads(id,space,title) VALUES('bot-chat','bot','Chat');",
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO tasks(request,parent,child,prompt,state) VALUES('task-1','bot-chat',?,'Find who made the branch','ready')",
+        [&fixture.thread],
+    )
+    .unwrap();
+    db
+}
+
+fn parent_lines(db: &Connection) -> Vec<(String, String)> {
+    let mut rows = db
+        .prepare("SELECT role,body FROM messages WHERE thread='bot-chat' ORDER BY id")
+        .unwrap();
+    rows.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap()
+}
+
+#[test]
+fn an_answer_reported_first_reaches_the_parent_chat_once_while_the_task_keeps_running() {
+    let fixture = fixture();
+    let out = tempdir().unwrap();
+    let db = delegated(&fixture);
+    let answer = r#"{"type":"task_answer","outcome":{"status":"partial","answer":"The branch was made by account-b.","evidence":["creation record"],"evidenceKind":"inferred","basis":"author of the first commit after the base branch","remaining":["linked pull requests"],"source":"agent_report"}}"#;
+    let script = format!(
+        r#"IFS= read -r start
+printf '%s\n' '{answer}' '{answer}'
+sleep 0.3
+printf '%s\n' '{{"type":"message","id":"a","text":"Still checking pull requests"}}'
+sleep 0.3
+printf '%s\n' '{{"type":"done","status":"completed"}}'
+"#
+    );
+    let agent = agent("allow");
+    let seen = std::sync::Mutex::new(None);
+    run(
+        fake(out.path(), &script),
+        &request(&fixture, &agent, RunnerId::Claude),
+        |_, _| {
+            let mut first = seen.lock().unwrap();
+            if first.is_none() {
+                *first = Some(parent_lines(&db));
+            }
+        },
+    )
+    .unwrap();
+    let before_reply = seen.lock().unwrap().clone().unwrap();
+    assert_eq!(before_reply.len(), 1, "{before_reply:?}");
+    assert_eq!(before_reply[0].0, "assistant");
+    assert_eq!(
+        before_reply[0].1,
+        "먼저 답 · Bridge\nThe branch was made by account-b.\n근거: 추정 · author of the first commit after the base branch"
+    );
+    assert_eq!(parent_lines(&db).len(), 1);
+    let state: String = db
+        .query_row("SELECT state FROM tasks WHERE request='task-1'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(state, "ready");
+}
+
+#[test]
+fn an_answer_from_a_conversation_that_is_not_a_task_is_kept_to_itself() {
+    let fixture = fixture();
+    let out = tempdir().unwrap();
+    let script = r#"IFS= read -r start
+printf '%s\n' '{"type":"task_answer","outcome":{"status":"partial","answer":"Done.","evidence":["seen"],"evidenceKind":"direct","basis":"log","remaining":[],"source":"agent_report"}}' '{"type":"done","status":"completed"}'
+"#;
+    let agent = agent("allow");
+    run(
+        fake(out.path(), script),
+        &request(&fixture, &agent, RunnerId::Claude),
+        |_, _| {},
+    )
+    .unwrap();
+    let db = database(fixture.profile.path()).unwrap();
+    let count: i64 = db
+        .query_row(
+            "SELECT count(*) FROM messages WHERE body LIKE '먼저 답%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+}

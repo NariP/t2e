@@ -93,7 +93,12 @@ pub(super) fn read(args: &Value) -> Result<Task> {
             "Report",
         ]
     };
-    text.push_str(&format!("\n\n## {}\n{question}", names[0]));
+    let first = if korean {
+        "답을 얻는 즉시 남은 일보다 먼저 task_result {status:\"partial\",answer,evidence,evidenceKind,basis}로 보고한다."
+    } else {
+        "As soon as you have the answer, report it with task_result {status:\"partial\",answer,evidence,evidenceKind,basis} before the remaining steps."
+    };
+    text.push_str(&format!("\n\n## {}\n{question}\n{first}", names[0]));
     for (heading, items, numbered) in [
         (names[1], &brief.background, false),
         (names[2], &brief.steps, true),
@@ -125,7 +130,7 @@ mod tests {
         assert_eq!(task.title.as_deref(), Some("컷 재구성"));
         assert_eq!(
             task.text,
-            "스토리보드를 85컷으로 고친다.\n\n## 먼저 답할 질문\n85컷으로 나눌 수 있어?\n\n## 할 일\n1. 표를 나눈다\n2. 길이를 적는다\n\n## 하지 말 것\n- 렌더 실행"
+            "스토리보드를 85컷으로 고친다.\n\n## 먼저 답할 질문\n85컷으로 나눌 수 있어?\n답을 얻는 즉시 남은 일보다 먼저 task_result {status:\"partial\",answer,evidence,evidenceKind,basis}로 보고한다.\n\n## 할 일\n1. 표를 나눈다\n2. 길이를 적는다\n\n## 하지 말 것\n- 렌더 실행"
         );
     }
 

@@ -12,7 +12,7 @@ use std::{
 };
 
 #[path = "run_report.rs"]
-mod run_report;
+pub(in crate::workspace) mod run_report;
 
 pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS thread_context(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,digest TEXT NOT NULL);CREATE TABLE IF NOT EXISTS thread_context_sections(thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,section TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(thread,runner,section));CREATE TABLE IF NOT EXISTS run_activities(id INTEGER PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,request TEXT NOT NULL,text TEXT NOT NULL,detail TEXT NOT NULL,at INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS run_activities_thread ON run_activities(thread,id);CREATE TABLE IF NOT EXISTS thread_sessions(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,remote TEXT NOT NULL,profile_id TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS run_models(run TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,model TEXT NOT NULL);
@@ -1361,6 +1361,9 @@ pub(crate) fn run_with_tool(
                     [request.thread],
                 )
                 .map_err(|e| e.to_string())?;
+            }
+            "task_answer" => {
+                super::model::delegation::answer(&db, request.thread, &event["outcome"])?
             }
             "activity" => note(&db, request, &event, &mut commands)?,
             "app_tool" => {

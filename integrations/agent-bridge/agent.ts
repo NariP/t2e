@@ -40,6 +40,7 @@ const appRequests = new Map<string, {resolve: (result: ToolResult) => void; time
 const runAbort = new AbortController();
 const waitBudget = newWaitBudget();
 let outcome: TaskOutcome | null=null;
+let relayedAnswer: string | undefined;
 const browserLearning = new BrowserLearningBatch();
 const outputGuard = new OutputGuard();
 const BOT_CHAT_REFUSAL='봇 대화에서는 이 도구를 쓰지 않아요. 폴더나 외부 작업이 필요하면 bot_run으로 범위 안 프로젝트에 맡기세요.';
@@ -51,7 +52,7 @@ async function runAppTool(args: {action: string; input: string}): Promise<ToolRe
  if(!config.appTools || !isAction(args.action)) return {error:'T2E 도구를 사용할 수 없습니다.'};
  let parsed: any;try{parsed=JSON.parse(args.input)}catch{return {error:'input은 JSON 문자열이어야 합니다.'}};
  if(args.action==='task_result'||args.action==='help'&&parsed.action==='task_result'&&parsed.status){
-  try{outcome=taskOutcome(parsed);return {recorded:true,outcome}}catch(e){return {error:errorText(e)}}
+  try{outcome=taskOutcome(parsed);if(outcome.status==='partial'){const fresh=relayedAnswer!==outcome.answer;relayedAnswer=outcome.answer;if(fresh)emit({type:'task_answer',outcome});return {recorded:true,relayed:true,outcome}}return {recorded:true,outcome}}catch(e){return {error:errorText(e),code:'invalid_task_result'}}
  }
  if(args.action==='approval_plan')return proposePlan(parsed,config,ask);
  if(args.action==="wait" || args.action==="help" && parsed.action==="wait" && parsed.seconds!==undefined)

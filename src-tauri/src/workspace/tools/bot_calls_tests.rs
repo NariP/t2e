@@ -787,7 +787,7 @@ fn a_brief_names_the_task_and_is_handed_over_as_sections() {
     assert_eq!(title, "Tidy the plan");
     assert_eq!(
         prompt,
-        "Make the plan scannable.\n\n## Answer first\nCan the plan be read at a glance?\n\n## Steps\n1. Split the table\n\n## Done when\n- Saved"
+        "Make the plan scannable.\n\n## Answer first\nCan the plan be read at a glance?\nAs soon as you have the answer, report it with task_result {status:\"partial\",answer,evidence,evidenceKind,basis} before the remaining steps.\n\n## Steps\n1. Split the table\n\n## Done when\n- Saved"
     );
 }
 

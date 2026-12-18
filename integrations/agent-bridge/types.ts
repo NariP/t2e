@@ -82,10 +82,13 @@ export type Emit = (event: BridgeEvent) => void;
 export type Finish = (status: 'completed' | 'failed' | 'stopped', error?: string, reason?: 'execution_interrupted') => void;
 
 export interface TaskOutcome {
-  status: 'completed' | 'incomplete' | 'needs_input';
+  status: 'completed' | 'partial' | 'incomplete' | 'needs_input';
   summary: string;
+  answer?: string;
   evidence: string[];
   remaining: string[];
+  evidenceKind?: 'direct' | 'inferred';
+  basis?: string;
   source?: 'agent_report';
 }
 export interface Attachment {
