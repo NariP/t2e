@@ -161,7 +161,7 @@ fn p66_role_rules_and_scoped_recent_tasks_are_shared_without_expanding_child_per
     let lead = crate::today::bots::prompt(&f.db, "chat").unwrap();
     let child = crate::today::bots::prompt(&f.db, &id).unwrap();
     for context in [&lead, &child] {
-        for n in 1..=24 {
+        for n in 1..=25 {
             assert!(context.contains(&format!("\n{n}. ")), "rule {n}");
         }
         for rule in [
@@ -185,6 +185,8 @@ fn p66_role_rules_and_scoped_recent_tasks_are_shared_without_expanding_child_per
             "더 볼까요?",
             "status \"partial\"",
             "먼저 답",
+            "directly records",
+            "추정",
         ] {
             assert!(context.contains(rule), "{rule}");
         }
@@ -528,4 +530,46 @@ fn p66_unstarted_task_accepts_a_revision_without_creating_a_second_task() {
     let resumed = model::followups::claim(&mut f.db, child).unwrap().unwrap();
     assert_eq!(resumed.options.model(), "selected");
     assert_eq!(resumed.text, "Edit");
+}
+
+#[test]
+fn a_finished_task_report_carries_its_evidence_label_into_the_parent_chat() {
+    let f = fixture();
+    let ask = |key: &str, outcome: Value| -> String {
+        let child = delegation::create(&f.db, "chat", &f.project, "Who opened the branch", key)
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        f.db.execute(
+            "INSERT INTO run_outcomes(thread,request,body) VALUES(?,?,?)",
+            params![child, key, outcome.to_string()],
+        )
+        .unwrap();
+        delegation::report(&f.db, &child, key, "account-b opened it", "done").unwrap();
+        f.db.query_row(
+            "SELECT body FROM bot_receipts WHERE child=?",
+            [&child],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    let inferred = ask(
+        "inferred",
+        json!({"source":"agent_report","status":"completed","summary":"account-b","evidence":["log"],"remaining":[],"evidenceKind":"inferred","basis":"first commit author"}),
+    );
+    assert_eq!(
+        inferred,
+        "account-b opened it\n근거: 추정 · first commit author"
+    );
+    let direct = ask(
+        "direct",
+        json!({"source":"agent_report","status":"completed","summary":"account-b","evidence":["record"],"remaining":[],"evidenceKind":"direct","basis":"branch creation record"}),
+    );
+    assert!(
+        direct.ends_with("\n근거: 직접 확인 · branch creation record"),
+        "{direct}"
+    );
+    let unlabelled = ask("plain", json!({"status":"unverified"}));
+    assert_eq!(unlabelled, "account-b opened it");
 }

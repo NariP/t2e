@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { offer, toolHelp } from "../../integrations/agent-bridge/app-tools.ts";
+import { fixedRules, offer, toolHelp } from "../../integrations/agent-bridge/app-tools.ts";
 import { taskOutcome } from "../../integrations/agent-bridge/task-outcome.ts";
 import { launch } from "./fixtures/scripted-run.mjs";
 
@@ -57,4 +57,30 @@ test("an answer reported mid-run reaches the app at once and the run keeps going
   const order = run.events.map((event) => event.type);
   assert.ok(order.indexOf("task_answer") < order.indexOf("approval"));
   assert.equal(done.outcome.status, "completed");
+});
+
+test("a completed report must say whether it rests on direct evidence or an inference", () => {
+  const done = {
+    status: "completed",
+    summary: "The branch was opened by account-b.",
+    evidence: ["first commit after the base branch is by account-b"],
+    remaining: [],
+  };
+  assert.throws(() => taskOutcome(done), /evidenceKind/);
+  assert.throws(() => taskOutcome({ ...done, evidenceKind: "inferred" }), /basis/);
+  const labelled = taskOutcome({ ...done, evidenceKind: "inferred", basis: "first commit author" });
+  assert.equal(labelled.evidenceKind, "inferred");
+  assert.equal(labelled.basis, "first commit author");
+  assert.equal(
+    taskOutcome({ status: "incomplete", summary: "Blocked", evidence: [], remaining: ["sign in"] })
+      .status,
+    "incomplete",
+  );
+});
+
+test("task_result help asks for direct evidence first and explains the inference label", () => {
+  offer(["help", "wait", "task_result"], [], false);
+  const help = toolHelp("task_result").instructions;
+  assert.match(help, /directly records/);
+  assert.match(help, /추정/);
 });

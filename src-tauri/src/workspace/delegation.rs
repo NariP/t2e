@@ -296,6 +296,25 @@ pub fn answer(db: &Connection, child: &str, outcome: &Value) -> Result<()> {
     .map_err(error)?;
     Ok(())
 }
+fn with_evidence(db: &Connection, child: &str, body: &str) -> Result<String> {
+    let outcome: Option<String> = db
+        .query_row(
+            "SELECT body FROM run_outcomes WHERE thread=? ORDER BY rowid DESC LIMIT 1",
+            [child],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(error)?;
+    Ok(
+        match outcome
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .and_then(|o| crate::workspace::bridge::run_report::evidence_line(&o))
+        {
+            Some(line) => format!("{body}\n{line}"),
+            None => body.to_owned(),
+        },
+    )
+}
 pub fn report(db: &Connection, child: &str, key: &str, body: &str, status: &str) -> Result<()> {
     let target:Option<(String,String)>=db.query_row("UPDATE tasks SET state=?1,finished=unixepoch()
         WHERE child=?3 AND state='ready' AND NOT EXISTS(
@@ -304,6 +323,8 @@ pub fn report(db: &Connection, child: &str, key: &str, body: &str, status: &str)
         AND (request=?2 OR EXISTS(SELECT 1 FROM task_continuations WHERE child=?3 AND delivery=?2))
         RETURNING parent,coalesce((SELECT prompt FROM task_continuations WHERE child=?3 AND delivery=?2),prompt)",params![status,key,child],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(error)?;
     if let Some((parent, prompt)) = target {
+        let labelled = with_evidence(db, child, body)?;
+        let body = labelled.as_str();
         db.execute("UPDATE tasks SET state='ready',finished=NULL WHERE child=?1 AND EXISTS(
             SELECT 1 FROM task_continuations k JOIN followups f ON f.request=k.delivery WHERE k.child=?1 AND f.state IN ('ready','sending','held'))",[child]).map_err(error)?;
         if super::super::tools::workflows::state::owns(db, &parent, child)? {
