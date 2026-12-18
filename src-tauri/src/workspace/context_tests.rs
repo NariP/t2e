@@ -570,7 +570,13 @@ const CHECKPOINT_HEADINGS: [&str; 9] = [
 
 fn long_conversation(f: &Fixture) -> i64 {
     let db = database(f.profile.path()).unwrap();
-    capture(&f, RunnerId::Codex, "first", "Build the release notes page", RECEIVED);
+    capture(
+        f,
+        RunnerId::Codex,
+        "first",
+        "Build the release notes page",
+        RECEIVED,
+    );
     db.execute(
         "INSERT INTO messages(thread,role,body) VALUES(?,'user','constraint: never push to main')",
         [&f.thread],
@@ -627,7 +633,9 @@ fn a_native_compaction_sends_a_checkpoint_and_a_runner_switch_keeps_the_full_pac
     let update = after["contextUpdate"].as_str().unwrap_or("");
     let mut at = 0;
     for heading in CHECKPOINT_HEADINGS {
-        let found = checkpoint[at..].find(&format!("{heading}\n")).unwrap_or_else(|| panic!("{heading}"));
+        let found = checkpoint[at..]
+            .find(&format!("{heading}\n"))
+            .unwrap_or_else(|| panic!("{heading}"));
         at += found + heading.len();
     }
     assert!(!checkpoint.contains("userRequestsAndConstraints"));
@@ -638,7 +646,11 @@ fn a_native_compaction_sends_a_checkpoint_and_a_runner_switch_keeps_the_full_pac
     assert!(checkpoint.contains("Write the migration note"));
     assert!(checkpoint.contains("Half of the notes page is done"));
     assert!(checkpoint.contains("Which branch should we use? → release"));
-    for id in ["src/app/page-59.tsx", "https://example.test/doc/59", "pnpm test --filter notes"] {
+    for id in [
+        "src/app/page-59.tsx",
+        "https://example.test/doc/59",
+        "pnpm test --filter notes",
+    ] {
         assert!(checkpoint.contains(id), "{id}");
     }
     let recent = &checkpoint[checkpoint.find("## Recent\n").unwrap()..];
@@ -668,9 +680,15 @@ fn a_checkpoint_is_repeated_until_the_runner_acknowledges_it() {
     let failed = r#"{"type":"session","id":"remote"}
 {"type":"done","status":"failed","error":"unavailable"}"#;
     let first = capture(&f, RunnerId::Codex, "lost", "go", failed);
-    assert!(first["conversationHistory"].as_str().unwrap().contains("## Goal\n"));
+    assert!(first["conversationHistory"]
+        .as_str()
+        .unwrap()
+        .contains("## Goal\n"));
     let retry = capture(&f, RunnerId::Codex, "retry", "go", RECEIVED);
-    assert!(retry["conversationHistory"].as_str().unwrap().contains("## Goal\n"));
+    assert!(retry["conversationHistory"]
+        .as_str()
+        .unwrap()
+        .contains("## Goal\n"));
     let later = capture(&f, RunnerId::Codex, "later", "go", RECEIVED);
     assert_eq!(later["conversationHistory"], Value::Null);
 }
