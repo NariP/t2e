@@ -20,11 +20,13 @@ const sourcePath = /\.(?:[cm]?[jt]sx?|css|html|json|sql|rs|toml|yml|yaml|md|txt|
 const scriptPath = /\.(?:[cm]?[jt]sx?|css|html)$/u;
 const globalInputs = [
   /^tests\/(?:fixtures|support)\//u,
-  /(?:^|\/)(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|Cargo\.lock|schema\.sql|core-tools\.json)$/u,
+  /(?:^|\/)(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|Cargo\.lock|schema\.sql)$/u,
   /(?:^|\/)(?:vite\.config|tsconfig|biome|build|tauri\.conf)\.[^/]+$/u,
   /^scripts\/(?:verification|verify-changed[^/]*|test(?:-[^/]*)?|toolchain|source-snapshot|react-compiler|node-reporter)\.mjs$/u,
   /^tests\/desktop\/(?:app|fixture-host|dom-fixture|wait-scale)\.mjs$/u,
 ];
+const declarationPath = /^src-tauri\/declarations\/[^/]+\.json$/u;
+const declarationSuites = /^tests\/bridge\//u;
 
 export async function readPlanningSources() {
   const files = new Set(gitPaths("ls-files", "--cached", "--others", "--exclude-standard", "-z"));
@@ -111,6 +113,10 @@ function links(file, source, sources, names, folders) {
   if (file === "tests/kit/coexistence.test.mjs")
     deps.add("integrations/chrome-extension/build.mjs");
   if (source.includes("fixture-host.mjs")) deps.add("src-tauri/Cargo.toml");
+  for (const [, name] of source.matchAll(/\.out\/agent-bridge\/([\w-]+)\.mjs/gu)) {
+    const entry = `integrations/agent-bridge/${name}.ts`;
+    if (sources.has(entry)) deps.add(entry);
+  }
   if (source.includes("mountScreen(") && source.includes("render-harness.mjs"))
     deps.add("scripts/react-compiler.mjs");
   return deps;
@@ -160,16 +166,18 @@ export function changedTestPlan(sources, files, changes) {
   let unresolved;
   for (const change of changes) {
     const paths = impacted(reversed, changeOrigins(change));
+    const declaration = declarationPath.test(change);
     for (const manifest of crates) {
-      if (change.startsWith(`${dirname(manifest)}/`))
+      if (!declaration && change.startsWith(`${dirname(manifest)}/`))
         for (const file of impacted(reversed, [manifest])) paths.add(file);
     }
     for (const file of files) {
-      if (paths.has(file)) related.set(file, [...(related.get(file) ?? []), change]);
+      if (paths.has(file) || (declaration && declarationSuites.test(file)))
+        related.set(file, [...(related.get(file) ?? []), change]);
     }
     const named = impacted(reversed, [change]);
-    if (!/\.md$/u.test(change) && !files.some((file) => named.has(file)) && !reversed.has(change))
-      unresolved ??= change;
+    const known = declaration || /\.md$/u.test(change) || reversed.has(change);
+    if (!known && !files.some((file) => named.has(file))) unresolved ??= change;
   }
   const fallback = globalFile
     ? `shared input ${globalFile}`

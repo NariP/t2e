@@ -1,4 +1,5 @@
 mod integration {
+    mod heavy_gate;
     mod organization_connector_key;
     mod organization_env;
     mod organization_git;

@@ -7,6 +7,7 @@ pub mod chrome;
 pub mod dev;
 pub mod flows;
 mod git_pool;
+pub mod heavy_gate;
 pub mod jobs;
 pub mod native_controls;
 pub mod onboarding;

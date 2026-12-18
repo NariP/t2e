@@ -162,6 +162,16 @@ fn catalog(
         item("sleep.during-work", "작업 중 잠자기 방지", "on | off"),
         item("sleep.window", "잠자기 방지 시간", "HH:MM-HH:MM | off"),
         item("jobs.stall-minutes", "멈춤 경고 (분)", "1-1440"),
+        item(
+            "runs.heavy-slots",
+            "무거운 명령 동시 실행 수",
+            "0-8 (0 = 끄기)",
+        ),
+        item(
+            "runs.heavy-commands",
+            "무거운 명령 규칙",
+            "default | 프로그램 하위명령·옵션… ; …",
+        ),
     ]);
     for org in orgs_doc["organizations"].as_array().into_iter().flatten() {
         let Some(id) = org["id"].as_str() else {
@@ -531,6 +541,12 @@ where
             }
             .into(),
             "debug.stalls" => on(p["debug"] == true),
+            "runs.heavy-slots" => crate::heavy_gate::Rules::with_preferences(p)
+                .slots
+                .to_string(),
+            "runs.heavy-commands" => {
+                crate::heavy_gate::rules_text(&crate::heavy_gate::Rules::with_preferences(p).rules)
+            }
             "privacy.enabled" => on(p["privacy"]["enabled"] == true),
             "privacy.organizations" => list_text(&p["privacy"]["organizations"]),
             "privacy.bots" => list_text(&p["privacy"]["bots"]),
@@ -778,6 +794,25 @@ where
                 p["firstReviewer"] = json!(first);
             }
             "debug.stalls" => p["debug"] = json!(truth(raw)?),
+            "runs.heavy-slots" => {
+                match raw.parse::<u8>() {
+                    Ok(slots) if slots <= 8 => p["heavySlots"] = json!(slots),
+                    _ => return Err("0에서 8 사이의 수로 알려 주세요 (0 = 끄기).".into()),
+                }
+                return Ok("다음 실행부터 적용");
+            }
+            "runs.heavy-commands" => {
+                if matches!(raw, "default" | "자동" | "기본값") {
+                    p["heavyCommands"] = Value::Null;
+                } else {
+                    let rules = crate::heavy_gate::parse_rules(raw)?;
+                    p["heavyCommands"] = json!(rules
+                        .iter()
+                        .map(|rule| crate::heavy_gate::rules_text(std::slice::from_ref(rule)))
+                        .collect::<Vec<_>>());
+                }
+                return Ok("다음 실행부터 적용");
+            }
             "privacy.enabled" => p["privacy"]["enabled"] = json!(truth(raw)?),
             "privacy.shared" => p["privacy"]["shared"] = json!(truth(raw)?),
             "privacy.organizations" | "privacy.bots" => {

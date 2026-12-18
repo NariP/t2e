@@ -19,6 +19,9 @@ fn raise_file_limit() {
 }
 
 fn main() {
+    if let Some(code) = t2e::heavy_gate::headless() {
+        std::process::exit(code);
+    }
     raise_file_limit();
     if let Some(result) = organizations::background::headless() {
         if let Err(e) = result {

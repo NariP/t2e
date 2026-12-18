@@ -11,25 +11,26 @@ import {
   summarize,
 } from "./verification.mjs";
 
+import { cargoEnv } from "./cargo-target.mjs";
 import { locateRustSources } from "./source-snapshot.mjs";
 import { manifests as crates } from "./verify-changed-plan.mjs";
 
 const [command, ...args] = process.argv.slice(2);
+const release =
+  (command === "tauri" &&
+    args[0] === "build" &&
+    !args.includes("--debug") &&
+    !args.includes("-d")) ||
+  (command === "cargo" && args[0] === "build" && args.includes("--release"));
 const env = {
-  ...process.env,
+  ...cargoEnv(process.env, { release }),
   CARGO_TERM_COLOR: "never",
   ...(["verify", "verify-crates", "test-records"].includes(command)
     ? { CARGO_INCREMENTAL: process.env.CARGO_INCREMENTAL ?? "0" }
     : {}),
   PATH: [process.env.PATH, join(homedir(), ".cargo", "bin")].join(delimiter),
 };
-if (
-  (command === "tauri" &&
-    args[0] === "build" &&
-    !args.includes("--debug") &&
-    !args.includes("-d")) ||
-  (command === "cargo" && args[0] === "build" && args.includes("--release"))
-) {
+if (release) {
   const project = process.cwd();
   const roots = new Map();
   for (const [path, label] of [
