@@ -14,6 +14,7 @@ struct Feed {
     cursor: Value,
     ids: Vec<i64>,
     history: u64,
+    decisions: u64,
 }
 static FEEDS: Mutex<VecDeque<(u64, Feed)>> = Mutex::new(VecDeque::new());
 fn task_owners(threads: &[Value]) -> HashMap<&str, &str> {
@@ -382,6 +383,12 @@ impl Rpc<'_> {
             let state=match q["state"].as_str().unwrap_or_default(){"ready"=>"pending","held"=>"editing",other=>other};
             json!({"message":{"id":q["id"].to_string(),"role":"user","text":q["text"],"request":q["request"]},"state":state,"immediate":false,"error":q["error"]})
         }).collect());
+        let decisions = model::query(self.db, Query::RecentDecisions { thread: id.into() })?;
+        let mark = sync::fingerprint(&decisions);
+        if reset || feed.decisions != mark {
+            feed.decisions = mark;
+            metadata["decisions"] = decisions;
+        }
         let activities = model::query(self.db, Query::Activities { id: id.into() })?;
         metadata["activities"] = Value::Array(
             rows(&activities)

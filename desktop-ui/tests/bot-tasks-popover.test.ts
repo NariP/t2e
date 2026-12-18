@@ -13,13 +13,11 @@ import type { Session } from "../src/lib/workspace.ts";
 const src = resolve(import.meta.dirname, "../src");
 const component = (file: string) => readFileSync(resolve(src, "components", file), "utf8");
 
-test("bot chat keeps task approvals in the dock and mounts the task button just before the composer", () => {
+test("bot chat keeps task approvals in the timeline and mounts the task button just before the composer", () => {
   const timeline = component("virtual-messages.tsx");
   assert.doesNotMatch(timeline, /BotFlowsLive|BotTaskApprovals/u);
-  assert.match(
-    component("project-workspace.tsx"),
-    /<PendingDock[\s\S]*?session\?\.kind === "bot-chat" && \(\s*<BotTaskApprovals sessionId=\{session.id\} canExecute/u,
-  );
+  assert.match(timeline, /<DecisionSlot\s+entry=\{row\.decision\}/u);
+  assert.match(component("inline-decisions.tsx"), /taskSessions\(view\.bot, view\.sessions\)/u);
   assert.match(
     component("project-workspace.tsx"),
     /<ConversationStrip\s+[^>]+\/>\s*\)\}\s*<ChatComposer\s+[\s\S]*?work-compose/u,

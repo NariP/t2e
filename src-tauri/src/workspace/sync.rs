@@ -13,6 +13,19 @@ pub(super) fn install(db: &Connection) -> Result<()> {
         AFTER UPDATE OF body,role,request ON messages
         WHEN new.edit_version=old.edit_version AND (new.body IS NOT old.body OR new.role IS NOT old.role OR new.request IS NOT old.request)
         BEGIN UPDATE messages SET edit_version=1+(SELECT max(edit_version) FROM messages WHERE thread=new.thread) WHERE id=new.id; END;").map_err(error)?;
+    for action in ["INSERT", "UPDATE OF state,answer"] {
+        let name = action
+            .split_whitespace()
+            .next()
+            .unwrap_or(action)
+            .to_lowercase();
+        db.execute_batch(&format!("CREATE TRIGGER IF NOT EXISTS detail_thread_decisions_{name} AFTER {action} ON thread_decisions
+            BEGIN INSERT INTO detail_versions(thread,controls) SELECT id,1 FROM threads WHERE id IN(new.thread,
+                (SELECT parent FROM tasks WHERE child=new.thread),
+                (SELECT p.parent FROM tasks p WHERE p.child=(SELECT parent FROM tasks WHERE child=new.thread)))
+            ON CONFLICT(thread) DO UPDATE SET controls=controls+1; END;"))
+        .map_err(error)?;
+    }
     for (table, column, actions) in [
         ("conversation_context", "controls", "insert update delete"),
         ("followups", "controls", "insert update delete"),

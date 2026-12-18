@@ -14,7 +14,8 @@ const bundle = build({
     contents: `
       import {createRoot} from "react-dom/client";
       import {flushSync} from "react-dom";
-      import {BotTaskApprovals} from "./components/bot-task-approvals";
+      import {DecisionSlot, useDecisionEntries} from "./components/inline-decisions";
+      import {ApprovalCard} from "./components/approval-card";
       import {botTaskSummary, useBotTaskRows} from "./components/bot-flows-live";
       import {botState, useBotViewOfChat} from "./lib/bots";
       import {workspaceStore} from "./lib/workspace-store";
@@ -28,11 +29,19 @@ const bundle = build({
       function Summary() {
         const view = useBotViewOfChat("chat");
         const {counts} = useBotTaskRows(view);
+        const chat = view.sessions.find(s => s.id === "chat");
         return <>
           <span id="summary">{botTaskSummary(counts)}</span>
           <span id="status">{botState(view.bot, view.sessions).line}</span>
-          <BotTaskApprovals sessionId="chat" canExecute />
+          {chat && <Decisions chat={chat} />}
         </>;
+      }
+      function Decisions({chat}) {
+        const {entries, origin} = useDecisionEntries(chat);
+        return entries.map(entry => (
+          <DecisionSlot key={entry.key} entry={entry} from={origin(entry.sessionId)}
+            renderPending={a => <ApprovalCard approval={a} onAnswer={async () => {}} />} />
+        ));
       }
       window.render = data => flushSync(() => {
         workspaceStore.setState({data});
@@ -159,8 +168,9 @@ for (const method of ["sync", "snapshot"] as const) {
     assert.equal(stateOf(task), "warn");
     assert.equal(view.doc.querySelector("#summary")?.textContent, "확인 필요 1");
     assert.match(view.doc.querySelector("#status")?.textContent, /검토 요청 — 확인해 주세요/u);
-    const region = '[aria-label="task가 기다리는 확인"]';
+    const region = ".decision-slot";
     assert.equal(view.doc.querySelectorAll(`${region} .approval-card`).length, 2);
+    assert.equal(view.doc.querySelector(`${region} p`)?.textContent, "Project · Task");
     assert.equal(view.doc.querySelectorAll(`${region} .approval-preview`).length, 1);
     assert.match(view.doc.querySelector(`${region} .approval-preview`)?.textContent, /sample\.txt/);
     decisions.shift();

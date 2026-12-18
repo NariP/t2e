@@ -57,11 +57,9 @@ import { ArrowRight, FolderOpen } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AgentMark } from "./agent-mark";
 import { ApprovalCard } from "./approval-card";
-import { LoginCodeStatus } from "./chat-blocks/login-code";
 import { useComposerAttachments } from "./composer-attachments";
 import { JournalPanel } from "./journal-panel";
 import { savedModelSelection, useChatRoute } from "./model-settings";
-import { PendingDock } from "./pending-dock";
 import type { WorkSeed } from "./project-workspace";
 import { SettingsConfirmation } from "./settings-panel";
 import { useSlashLauncher } from "./slash-launcher";
@@ -672,6 +670,30 @@ export function TodayWorkspace({
                   scrollRef={scroll}
                   beforeReply={transcriptMeta}
                   notices={notices}
+                  renderDecision={(a, sessionId) => (
+                    <ApprovalCard
+                      key={a.id}
+                      approval={a}
+                      onAnswer={async (allow, answers) => {
+                        await attempt(
+                          () =>
+                            answerWithRefresh(
+                              () =>
+                                call("answer_work", {
+                                  sessionId,
+                                  approvalId: a.id,
+                                  allow,
+                                  answers,
+                                }),
+                              () => workspaceStore.refresh(),
+                            ),
+                          (e) => {
+                            setError(errorMessage(e, "오늘 작업을 마치지 못했어요."));
+                          },
+                        );
+                      }}
+                    />
+                  )}
                 />
               )}
               {!assistant && <NoticeGroups notices={notices} />}
@@ -704,35 +726,9 @@ export function TodayWorkspace({
           </div>
         </div>
         <div className="today-composer-dock">
-          <PendingDock
-            latest={conversation && follow.away && <LatestMessageButton onClick={follow.latest} />}
-          >
-            <LoginCodeStatus status={assistant?.loginCodeStatus} />
-            {assistant?.approvals.map((a) => (
-              <ApprovalCard
-                key={a.id}
-                approval={a}
-                onAnswer={async (allow, answers) => {
-                  await attempt(
-                    () =>
-                      answerWithRefresh(
-                        () =>
-                          call("answer_work", {
-                            sessionId: assistant.id,
-                            approvalId: a.id,
-                            allow,
-                            answers,
-                          }),
-                        () => workspaceStore.refresh(),
-                      ),
-                    (e) => {
-                      setError(errorMessage(e, "오늘 작업을 마치지 못했어요."));
-                    },
-                  );
-                }}
-              />
-            ))}
-          </PendingDock>
+          {conversation && follow.away && (
+            <LatestMessageButton className="transcript-latest" onClick={follow.latest} />
+          )}
           <TodayBriefingPopover {...summary} />
           <ChatComposer
             formRef={editForm}

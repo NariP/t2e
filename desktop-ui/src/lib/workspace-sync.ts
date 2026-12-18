@@ -47,6 +47,7 @@ function stable(prev: Session | undefined, next: Session): Session {
     ...next,
     activities: keep(prev.activities, next.activities, sameActivity),
     approvals: keep(prev.approvals, next.approvals, sameJson),
+    ...(next.decisions ? { decisions: keep(prev.decisions, next.decisions, sameJson) } : {}),
     settingsHistory: keep(prev.settingsHistory, next.settingsHistory, sameJson),
   };
 }
@@ -125,6 +126,7 @@ export function createWorkspaceSync(fetch: (request: SyncRequest) => Promise<Syn
           stable(old, {
             ...patch.metadata,
             settingsHistory: patch.metadata.settingsHistory ?? old?.settingsHistory ?? [],
+            decisions: patch.metadata.decisions ?? old?.decisions ?? [],
             messages,
             summaryOnly: false,
           }),

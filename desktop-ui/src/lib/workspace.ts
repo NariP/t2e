@@ -44,6 +44,16 @@ export type Approval = {
     options?: { label: string; description?: string }[];
   }[];
 };
+export type DecisionRecord = {
+  id: string;
+  thread: string;
+  kind: string;
+  state: string;
+  answer: string;
+  prompt: string;
+  plan: boolean;
+  after: number;
+};
 export type ModelChoice = {
   id: string;
   name: string;
@@ -113,6 +123,7 @@ export type Session = {
   }[];
   activities: { text: string; detail: string }[];
   approvals: Approval[];
+  decisions?: DecisionRecord[];
   error: string | null;
   updatedAt: string;
   context: string;

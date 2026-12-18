@@ -74,9 +74,45 @@ const sessions = ["first", "second", "chat", "today"].map((id, i) => ({
   reviewOnly: false,
   context: "",
   messages: [
-    { id: `${id}q`, role: "user", text: "목록 확인" },
-    { id: `${id}a`, role: "assistant", text: "확인한 **항목**입니다." },
+    { id: id === "first" ? "1" : `${id}q`, role: "user", text: "목록 확인" },
+    { id: id === "first" ? "2" : `${id}a`, role: "assistant", text: "확인한 **항목**입니다." },
   ],
+  ...(id === "first"
+    ? {
+        decisions: [
+          {
+            id: "read",
+            thread: id,
+            kind: "approval",
+            state: "answered",
+            answer: "approve_run",
+            prompt: "파일 읽기\n작업 폴더의 목록을 읽어요.",
+            plan: false,
+            after: 2,
+          },
+          {
+            id: "tone",
+            thread: id,
+            kind: "question",
+            state: "answered",
+            answer: "짧게",
+            prompt: "답을 어떤 길이로 쓸까요?",
+            plan: false,
+            after: 2,
+          },
+          ...["git", "command"].map((decision) => ({
+            id: decision,
+            thread: id,
+            kind: decision === "git" ? "gitConnection" : "approval",
+            state: "pending",
+            answer: "",
+            prompt: "",
+            plan: false,
+            after: 2,
+          })),
+        ],
+      }
+    : {}),
   ...(i === 2 ? { kind: "bot-chat", botId: "helper" } : {}),
 }));
 const bots = [
