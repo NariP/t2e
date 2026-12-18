@@ -193,6 +193,8 @@ pub async fn onboarding_login_submit_code(id: String, code: String) -> Result<()
 pub struct ChromeProfile {
     id: String,
     name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    account: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -209,6 +211,16 @@ struct ChromeDirectory {
 #[derive(Deserialize)]
 struct ChromeName {
     name: Option<String>,
+    user_name: Option<String>,
+}
+
+fn masked_account(email: &str) -> Option<String> {
+    let (local, domain) = email.trim().split_once('@')?;
+    let first = local.chars().next()?;
+    if domain.is_empty() {
+        return None;
+    }
+    Some(format!("{first}•••@{domain}"))
 }
 
 fn list_profiles(directory: &Path) -> Result<Vec<ChromeProfile>, String> {
@@ -233,7 +245,8 @@ fn list_profiles(directory: &Path) -> Result<Vec<ChromeProfile>, String> {
             {
                 return None;
             }
-            Some(ChromeProfile { id, name })
+            let account = profile.user_name.as_deref().and_then(masked_account);
+            Some(ChromeProfile { id, name, account })
         })
         .collect())
 }
@@ -257,13 +270,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn chrome_discovery_returns_only_profile_ids_and_names_from_chosen_directory() {
+    fn chrome_discovery_returns_profile_ids_names_and_masked_accounts_from_chosen_directory() {
         let dir = tempfile::tempdir().unwrap();
         assert!(list_profiles(dir.path()).unwrap().is_empty());
         fs::write(dir.path().join("Local State"),r#"{"profile":{"info_cache":{"Profile 1":{"name":"Work","user_name":"omitted@example.test"},"Default":{"name":"Personal"},"../profile":{"name":"Wrong"},"System Profile":{}}}}"#).unwrap();
         assert_eq!(
             serde_json::to_value(list_profiles(dir.path()).unwrap()).unwrap(),
-            serde_json::json!([{"id":"Default","name":"Personal"},{"id":"Profile 1","name":"Work"}])
+            serde_json::json!([{"id":"Default","name":"Personal"},{"id":"Profile 1","name":"Work","account":"o•••@example.test"}])
         );
         fs::write(dir.path().join("Local State"), "{").unwrap();
         assert!(list_profiles(dir.path()).is_err());

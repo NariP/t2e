@@ -89,10 +89,14 @@ test("the guide continues in the same dialog after the AI connects; choosing the
     "nothing pairs before the user chooses",
   );
   await view.click("Chrome 프로필 연결");
-  await view.button("Personal");
+  await view.find(() => dialog.textContent.includes("Personal"), "profile rows");
   assert.ok(!dialog.querySelector('[data-slot="card"]'));
-  assert.equal(dialog.querySelectorAll(".guide-chrome-list .guide-chrome-row").length, 2);
-  await view.click("Work");
+  const profileRows = [...dialog.querySelectorAll("li")];
+  assert.equal(profileRows.length, 2);
+  profileRows
+    .find((row) => row.textContent.includes("Work"))
+    .querySelector("button")
+    .click();
   await view.find(
     () => dialog.textContent.includes("Work에서 티투이 확장을 열고 코드를 입력하세요"),
     "pairing code prompt",
@@ -189,10 +193,13 @@ test("deferring Chrome and Git finishes the guide; the browser screen and the gu
     () => browserPicker.textContent.includes("연결할 Chrome 프로필을 고르세요."),
     "candidates",
   );
-  const browserChoices = [...browserPicker.querySelectorAll("button")].map((b) =>
-    b.textContent.trim(),
+  const browserChoices = [...browserPicker.querySelectorAll("li")].map((row) =>
+    row.textContent.trim(),
   );
-  assert.ok(browserChoices.includes("Personal") && browserChoices.includes("Work"));
+  assert.ok(
+    browserChoices.some((row) => row.startsWith("Personal")) &&
+      browserChoices.some((row) => row.startsWith("Work")),
+  );
   [...browserPicker.querySelectorAll("button")]
     .find((b) => b.textContent.trim() === "취소")
     .click();
@@ -231,8 +238,11 @@ test("deferring Chrome and Git finishes the guide; the browser screen and the gu
     () => panel.textContent.includes("연결할 Chrome 프로필을 고르세요."),
     "chat picker",
   );
-  const chatChoices = [...panel.querySelectorAll("button")].map((b) => b.textContent.trim());
-  assert.ok(chatChoices.includes("Personal") && chatChoices.includes("Work"));
+  const chatChoices = [...panel.querySelectorAll("li")].map((row) => row.textContent.trim());
+  assert.ok(
+    chatChoices.some((row) => row.startsWith("Personal")) &&
+      chatChoices.some((row) => row.startsWith("Work")),
+  );
   await pause(20);
   assert.ok(!app.backend.calls.some((call) => call.command === "chrome_pair_start"));
   assert.deepEqual(
