@@ -22,7 +22,8 @@ pub(super) const RULES: &str = r#"T2E delegation rules. The lead bot directs wor
 19. Offer inline buttons or returned show blocks for user actions. Do not send users hunting through screens or inspect the app UI.
 20. Use bot_remember with add, remove and replace to patch only future decisions, lessons and unfinished items. Remove obsolete lines. Never store secrets.
 21. Learn only from measured signals of failure, reissue, repeated requests, user reactions or approval waits. Record one-line lessons and apply them. Never invent signals.
-22. For ordered or multi-project flows or intermediate user actions use flow_propose, reusing templateId when available. Return its show block unchanged for user approval. Recommend a choice for genuine preferences and indicate reversibility. Keep deployment permissions separate. Summarize flow completion and ask only about outstanding work. For another bot or conversation use session_inquiry find by targetHint then ask with targetId, latest messageId and instruction, at most twice per target."#;
+22. For ordered or multi-project flows or intermediate user actions use flow_propose, reusing templateId when available. Return its show block unchanged for user approval. Recommend a choice for genuine preferences and indicate reversibility. Keep deployment permissions separate. Summarize flow completion and ask only about outstanding work. For another bot or conversation use session_inquiry find by targetHint then ask with targetId, latest messageId and instruction, at most twice per target.
+23. Delegate only what is needed to answer the user's question. Put that question in brief.question, verbatim or shortened, and size the steps to it. Keep possible extra checks out of the brief; after relaying the answer offer them as "더 볼까요?" suggestions."#;
 
 pub(super) fn overview(db: &Connection, org: &str, projects: &[String]) -> Result<Value> {
     let scope = json!(projects).to_string();

@@ -161,7 +161,7 @@ fn p66_role_rules_and_scoped_recent_tasks_are_shared_without_expanding_child_per
     let lead = crate::today::bots::prompt(&f.db, "chat").unwrap();
     let child = crate::today::bots::prompt(&f.db, &id).unwrap();
     for context in [&lead, &child] {
-        for n in 1..=22 {
+        for n in 1..=23 {
             assert!(context.contains(&format!("\n{n}. ")), "rule {n}");
         }
         for rule in [
@@ -180,6 +180,9 @@ fn p66_role_rules_and_scoped_recent_tasks_are_shared_without_expanding_child_per
             "bot_allow",
             "session_inquiry",
             "flow_propose",
+            "only what is needed to answer the user's question",
+            "brief.question",
+            "더 볼까요?",
         ] {
             assert!(context.contains(rule), "{rule}");
         }
