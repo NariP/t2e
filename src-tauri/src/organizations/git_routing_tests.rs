@@ -783,3 +783,135 @@ git push origin HEAD:main > "$OUT/push" 2>&1; printf '%s' "$?" > "$OUT/status""#
     assert_eq!(requests, f.server.seen.lock().unwrap().requests);
     FAKE.set(None);
 }
+
+fn child(f: &Fixture, folder: &Path, rel: &str, origin: &str) -> PathBuf {
+    let dir = folder.join(rel);
+    let parent = dir.parent().unwrap();
+    fs::create_dir_all(parent).unwrap();
+    git(
+        parent,
+        &[
+            "clone",
+            "-q",
+            f.repo.to_str().unwrap(),
+            dir.file_name().unwrap().to_str().unwrap(),
+        ],
+    );
+    git(&dir, &["remote", "set-url", "origin", origin]);
+    dir
+}
+
+fn use_folder(f: &Fixture, folder: &Path) {
+    model::database(&f.root)
+        .unwrap()
+        .execute(
+            "UPDATE spaces SET path=?1 WHERE id='p'",
+            [folder.to_str().unwrap()],
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_project_folder_of_repositories_routes_each_child_repository_and_its_worktrees() {
+    let f = fixture();
+    let folder = f.home.join("workspace");
+    let origin = format!("{}/acme/app.git", f.server.origin);
+    let first = child(&f, &folder, "repo-a", &origin);
+    let nested = child(&f, &folder, "group/repo-b", &origin);
+    git(&nested, &["config", "user.name", "Local"]);
+    git(&nested, &["config", "user.email", "local@example.invalid"]);
+    let elsewhere = f.home.join("elsewhere-tree");
+    git(
+        &first,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "side",
+            elsewhere.to_str().unwrap(),
+        ],
+    );
+    let before = fs::read(first.join(".git/config")).unwrap();
+    use_folder(&f, &folder);
+    let mut script = String::new();
+    for (dir, name) in [(&first, "a"), (&nested, "b"), (&elsewhere, "tree")] {
+        script.push_str(&format!(
+            "(cd {} && git commit -q --allow-empty -m routed && git log -1 --format='%an|%cn' >> \"$OUT/identity\" && git push -q origin HEAD:refs/heads/{name} >> \"$OUT/push\" 2>&1; printf '%s\\n' \"$?\" >> \"$OUT/status\")\n",
+            shell_quote(dir.to_str().unwrap())
+        ));
+    }
+    script.push_str("env > \"$OUT/env\"");
+    let outcome = run_in(&f, &folder, &script);
+    assert!(outcome.reply.is_ok(), "{:?}", outcome.reply);
+    assert_eq!(
+        outcome.files["status"],
+        "0\n0\n0\n",
+        "{}",
+        outcome.files.get("push").cloned().unwrap_or_default()
+    );
+    assert_eq!(
+        outcome.files["identity"],
+        "Work Author|Work Author\nLocal|Local\nWork Author|Work Author\n"
+    );
+    for name in ["a", "b", "tree"] {
+        git(
+            &f.remote,
+            &["rev-parse", "--verify", &format!("refs/heads/{name}")],
+        );
+    }
+    let expected = format!(
+        "Basic {}",
+        STANDARD.encode(format!("x-access-token:{TOKEN}"))
+    );
+    let seen = f.server.seen.lock().unwrap();
+    assert!(!seen.authorized.is_empty());
+    assert!(seen.authorized.iter().all(|value| value == &expected));
+    drop(seen);
+    assert!(!outcome
+        .env
+        .iter()
+        .any(|v| v.starts_with("GIT_AUTHOR_NAME=")));
+    for body in [outcome.env.join("\n"), outcome.files["env"].clone()] {
+        assert!(!body.contains(TOKEN));
+    }
+    assert_eq!(fs::read(first.join(".git/config")).unwrap(), before);
+    let lookup = |_: &str| None;
+    let read = secret(&f);
+    let terminal = prepare_project(&f.root, "p", &read, &lookup)
+        .unwrap()
+        .unwrap();
+    assert!(terminal
+        .variables()
+        .iter()
+        .any(|(name, _)| name == "GIT_CONFIG_GLOBAL"));
+    assert_eq!(terminal.masks().len(), 1);
+}
+
+#[test]
+fn a_project_folder_refuses_child_remotes_outside_the_profile_before_any_request() {
+    let f = fixture();
+    let folder = f.home.join("workspace");
+    let outside = child(
+        &f,
+        &folder,
+        "repo-c",
+        "https://elsewhere.example.invalid/acme/app.git",
+    );
+    use_folder(&f, &folder);
+    let outcome = run_in(
+        &f,
+        &folder,
+        &format!(
+            "cd {} && git push origin HEAD:main > \"$OUT/push\" 2>&1; printf '%s' \"$?\" > \"$OUT/status\"",
+            shell_quote(outside.to_str().unwrap())
+        ),
+    );
+    assert_ne!(outcome.files["status"], "0");
+    assert!(
+        outcome.files["push"].contains("does not match the account service"),
+        "{}",
+        outcome.files["push"]
+    );
+    assert_eq!(f.server.seen.lock().unwrap().requests, 0);
+}
