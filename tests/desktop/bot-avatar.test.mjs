@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ui } from "./addon-helpers.mjs";
-import { botApp, helpers, noErrors, options, pause, screen, until } from "./bot-helpers.mjs";
+import { botApp, helpers, noErrors, options, screen, until } from "./bot-helpers.mjs";
 
 test("each bot's floating spirit follows its work state and stops moving everywhere when motion is turned off, after reopening too", async (t) => {
   const app = await botApp(t);
@@ -66,11 +66,23 @@ test("each bot's floating spirit follows its work state and stops moving everywh
       count++;
       return original(fn);
     };
-    return () => count;
+    const pass = async (n) => {
+      for (let i = 0; i < n; i++) await new Promise((resolve) => original(resolve));
+    };
+    return { count: () => count, pass };
   };
-  let counted = frames();
-  await pause(300);
-  assert.ok(counted() > 0, "spirits move while motion is on");
+  const still = async () => {
+    let requested = 0;
+    for (let round = 0; round < 60; round++) {
+      const watched = frames();
+      await watched.pass(10);
+      requested = watched.count();
+      if (requested === 0) break;
+    }
+    return requested;
+  };
+  const moving = frames();
+  await until(() => moving.count() > 0, "spirits move while motion is on");
   const u = ui(app.view);
   const panel = await u.openSettingsTab("일반");
   const trigger = await until(
@@ -87,10 +99,7 @@ test("each bot's floating spirit follows its work state and stops moving everywh
   );
   off.click();
   await until(() => trigger.textContent.includes("끄기"), "motion off chosen");
-  await pause(100);
-  counted = frames();
-  await pause(300);
-  assert.equal(counted(), 0, "spirits stand still with motion off");
+  assert.equal(await still(), 0, "spirits stand still with motion off");
   await app.restart();
   const again = await ui(app.view).openSettingsTab("일반");
   await until(
@@ -103,10 +112,7 @@ test("each bot's floating spirit follows its work state and stops moving everywh
     "motion off after reopening",
   );
   await s.openBot("Moody");
-  await until(() => rail(), "rail after reopening");
-  await pause(1000);
-  counted = frames();
-  await pause(300);
-  assert.equal(counted(), 0, "motion stays off after reopening");
+  await until(() => rail()?.querySelector("canvas.bot-avatar"), "spirit after reopening");
+  assert.equal(await still(), 0, "motion stays off after reopening");
   assert.deepEqual(noErrors(app), []);
 });

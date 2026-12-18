@@ -8,6 +8,7 @@ import test from "node:test";
 import { ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
 import { buildWorkerBinary, cleanup, workerEnv } from "./fixture-host.mjs";
+import { waitScale } from "./wait-scale.mjs";
 
 const org = "personal";
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -294,7 +295,7 @@ test("a routine and an always-on add-on placed on the cloud server run while the
     "cloud server account required",
   );
   assert.deepEqual(radioNames(view, "실행할 위치"), []);
-  const at = Math.ceil(Date.now() / 1000) + 6;
+  const at = Math.ceil(Date.now() / 1000) + 2 * waitScale;
   await routine(view, "Nightly report", at);
   assert.deepEqual(radioNames(view, "실행할 위치"), ["이 Mac", CLOUD]);
   assert.equal(checked(view, "실행할 위치"), "이 Mac");

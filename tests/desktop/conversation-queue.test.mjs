@@ -4,7 +4,6 @@ import {
   ask,
   conversationApp,
   dom,
-  pause,
   problems,
   projectWith,
   release,
@@ -206,16 +205,20 @@ test("inline retry and cancellation preserve queued order and discard a late fai
 test("Enter pressed while the last model is still being checked sends once the check ends", async (t) => {
   let release = () => {};
   let hold = false;
+  let checking = 0;
   const app = await conversationApp(
     t,
     {},
     {
       commands: {
         workspace_query: async (args, forward) => {
-          if (hold && args?.request?.kind === "thread")
+          if (hold && args?.request?.kind === "thread") {
+            checking++;
             await new Promise((resolve) => {
               release = resolve;
             });
+            checking--;
+          }
           return forward();
         },
       },
@@ -235,12 +238,16 @@ test("Enter pressed while the last model is still being checked sends once the c
     async () => (await ask(app, { kind: "messages", id: thread.id })).length === 2,
     "first reply",
   );
-  await pause(1500);
+  await until(() => checking > 0, "the last model check is still running");
   const box = await ui.send("Second request");
   assert.equal(box.value, "Second request");
   hold = false;
   release();
   await until(async () => (await sent()).length === 2, "second run");
-  await pause(300);
+  await until(() => box.value === "", "the waiting draft was sent");
+  await until(
+    async () => (await ask(app, { kind: "messages", id: thread.id })).length === 4,
+    "second reply",
+  );
   assert.deepEqual(await sent(), ["First request", "Second request"]);
 });
