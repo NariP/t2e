@@ -213,8 +213,178 @@ pub(crate) fn conversation_result(db: &Connection, thread: &str) -> Result<Optio
         )
         .optional()
         .unwrap_or_default();
-    let body = digest(&body, report.as_deref(), 3500);
+    let body = wire_packet(thread, status, report.as_deref()).unwrap_or_else(|| {
+        let compact_limit = if has_structured_summary(report.as_deref()) {
+            900
+        } else {
+            3500
+        };
+        digest(&body, report.as_deref(), compact_limit)
+    });
     Ok(Some(format!("Conversation {status}: {body}")))
+}
+
+pub(crate) fn wire_packet(thread: &str, status: &str, report: Option<&str>) -> Option<String> {
+    let parsed: serde_json::Value = serde_json::from_str(report?).ok()?;
+    let summary = parsed["summary"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let mut packet = serde_json::Map::new();
+    packet.insert("t2ePacket".into(), json!("task_outcome/v1"));
+    packet.insert(
+        "status".into(),
+        json!(parsed["status"].as_str().unwrap_or(status)),
+    );
+    packet.insert("summary".into(), json!(clip(summary, 320)));
+    if let Some(answer) = parsed["answer"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        packet.insert("answer".into(), json!(clip(answer, 320)));
+    }
+    if let Some(kind) = parsed["evidenceKind"].as_str().filter(|s| !s.is_empty()) {
+        packet.insert("evidenceKind".into(), json!(kind));
+    }
+    if let Some(basis) = parsed["basis"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        packet.insert("basis".into(), json!(clip(basis, 240)));
+    }
+    for (key, max_items) in [
+        ("evidence", 8usize),
+        ("caveats", 6usize),
+        ("remaining", 8usize),
+    ] {
+        let items: Vec<serde_json::Value> = parsed[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item.as_str().map(str::trim).filter(|s| !s.is_empty()))
+            .take(max_items)
+            .map(|item| json!(clip(item, 160)))
+            .collect();
+        if !items.is_empty() {
+            packet.insert(key.into(), serde_json::Value::Array(items));
+        }
+    }
+    if parsed["counts"].is_object() {
+        packet.insert("counts".into(), parsed["counts"].clone());
+    }
+    packet.insert("ref".into(), json!(format!("thread:{thread}")));
+    serde_json::to_string(&serde_json::Value::Object(packet)).ok()
+}
+
+fn strip_conversation_prefix(raw: &str) -> &str {
+    for prefix in [
+        "Conversation completed: ",
+        "Conversation failed: ",
+        "Conversation cancelled: ",
+        "Conversation uncertain: ",
+        "Conversation succeeded: ",
+    ] {
+        if let Some(rest) = raw.strip_prefix(prefix) {
+            return rest.trim();
+        }
+    }
+    raw.trim()
+}
+
+fn compact_packet_object(
+    obj: &serde_json::Map<String, serde_json::Value>,
+    limit: usize,
+    drop_lists: bool,
+) -> serde_json::Value {
+    let mut out = serde_json::Map::new();
+    let text_cap = (limit / 2).max(24);
+    for (k, v) in obj {
+        if drop_lists && matches!(k.as_str(), "evidence" | "caveats" | "remaining") {
+            continue;
+        }
+        match v {
+            serde_json::Value::String(s) => {
+                if matches!(k.as_str(), "t2ePacket" | "status" | "evidenceKind" | "ref") {
+                    out.insert(k.clone(), json!(s));
+                } else {
+                    out.insert(k.clone(), json!(clip(s, text_cap)));
+                }
+            }
+            serde_json::Value::Array(items) => {
+                let shrunk: Vec<serde_json::Value> = items
+                    .iter()
+                    .take(3)
+                    .map(|item| match item.as_str() {
+                        Some(s) => json!(clip(s, (text_cap / 2).max(20))),
+                        None => item.clone(),
+                    })
+                    .collect();
+                out.insert(k.clone(), serde_json::Value::Array(shrunk));
+            }
+            _ => {
+                out.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    serde_json::Value::Object(out)
+}
+
+fn encode_group_packet(items: &[(String, String)], per_item: usize, drop_lists: bool) -> String {
+    let rows: Vec<serde_json::Value> = items
+        .iter()
+        .enumerate()
+        .map(|(i, (state, out))| {
+            let slot = format!("#{i}({state})");
+            let trimmed = strip_conversation_prefix(out);
+            let outcome = match serde_json::from_str::<serde_json::Value>(trimmed) {
+                Ok(serde_json::Value::Object(obj)) if obj.contains_key("t2ePacket") => {
+                    if drop_lists && per_item <= 80 {
+                        let summary = obj
+                            .get("summary")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or(trimmed);
+                        json!(clip(summary, per_item))
+                    } else {
+                        compact_packet_object(&obj, per_item, drop_lists)
+                    }
+                }
+                _ => json!(clip(trimmed, per_item)),
+            };
+            json!({"slot":slot,"state":state,"outcome":outcome})
+        })
+        .collect();
+    serde_json::json!({"t2ePacket":"wait_group/v1","items":rows}).to_string()
+}
+
+pub(crate) fn group_wire_packet(items: &[(String, String)]) -> String {
+    if items.is_empty() {
+        return serde_json::json!({"t2ePacket":"wait_group/v1","items":[]}).to_string();
+    }
+    let first_budget = (3600 / items.len()).max(120);
+    let encoded = encode_group_packet(items, first_budget, false);
+    if encoded.chars().count() <= 4096 {
+        return encoded;
+    }
+    let tight_budget = (2400 / items.len()).max(48);
+    let compact = encode_group_packet(items, tight_budget, true);
+    if compact.chars().count() <= 4096 {
+        return compact;
+    }
+    let minimal: Vec<serde_json::Value> = items
+        .iter()
+        .enumerate()
+        .map(|(i, (state, _))| json!({"slot":format!("#{i}({state})"),"state":state}))
+        .collect();
+    serde_json::json!({"t2ePacket":"wait_group/v1","items":minimal}).to_string()
+}
+
+fn has_structured_summary(report: Option<&str>) -> bool {
+    report
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+        .and_then(|value| value["summary"].as_str().map(|s| !s.trim().is_empty()))
+        .unwrap_or(false)
 }
 
 pub(crate) fn digest(body: &str, report: Option<&str>, limit: usize) -> String {
@@ -222,9 +392,16 @@ pub(crate) fn digest(body: &str, report: Option<&str>, limit: usize) -> String {
         .and_then(|text| serde_json::from_str(text).ok())
         .unwrap_or_default();
     let mut head = String::new();
-    if let Some(summary) = report["summary"].as_str() {
+    if let Some(summary) = report["summary"].as_str().filter(|s| !s.trim().is_empty()) {
         head = format!("Summary: {}\n", clip(summary, limit / 3));
-        for (name, key) in [("Remaining", "remaining"), ("Evidence", "evidence")] {
+        if let Some(answer) = report["answer"].as_str().filter(|s| !s.trim().is_empty()) {
+            head.push_str(&format!("Answer: {}\n", clip(answer, limit / 3)));
+        }
+        for (name, key) in [
+            ("Remaining", "remaining"),
+            ("Evidence", "evidence"),
+            ("Caveats", "caveats"),
+        ] {
             let items: Vec<&str> = report[key]
                 .as_array()
                 .into_iter()
@@ -232,8 +409,20 @@ pub(crate) fn digest(body: &str, report: Option<&str>, limit: usize) -> String {
                 .filter_map(|item| item.as_str())
                 .collect();
             if !items.is_empty() {
-                head.push_str(&format!("{name}: {}\n", clip(&items.join("; "), limit / 5)));
+                head.push_str(&format!("{name}: {}\n", clip(&items.join("; "), limit / 4)));
             }
+        }
+        if limit <= 1200 {
+            let room = limit.saturating_sub(head.chars().count());
+            if room >= 48 {
+                let tail = clip(body, room.min(260));
+                if !tail.trim().is_empty() {
+                    head.push_str(&format!(
+                        "Transcript note (read conversation_history if needed):\n{tail}"
+                    ));
+                }
+            }
+            return head.trim_end().to_owned();
         }
         head.push_str("Full answer:\n");
     }
@@ -559,5 +748,62 @@ mod digest_tests {
             digest("short", Some(r#"{"status":"unverified"}"#), 3500),
             "short"
         );
+    }
+
+    #[test]
+    fn compact_structured_digest_keeps_summary_answer_caveats_and_skips_long_dump() {
+        let body = format!("Opening chatter.{}Final line.", "x".repeat(4000));
+        let report = r#"{"summary":"Adopted session","answer":"6b7762d0 active","evidence":["DB query"],"caveats":["Meta rate limited"],"remaining":[]}"#;
+        let text = digest(&body, Some(report), 900);
+        assert!(text.chars().count() <= 900);
+        assert!(text.contains("Summary: Adopted session"));
+        assert!(text.contains("Answer: 6b7762d0 active"));
+        assert!(text.contains("Caveats: Meta rate limited"));
+        assert!(!text.contains("Full answer:"));
+        assert!(text.contains("conversation_history"));
+        let wire = super::wire_packet("t-1", "completed", Some(report)).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&wire).unwrap();
+        assert_eq!(parsed["t2ePacket"], "task_outcome/v1");
+        assert_eq!(parsed["ref"], "thread:t-1");
+        assert_eq!(parsed["answer"], "6b7762d0 active");
+        assert_eq!(parsed["caveats"], serde_json::json!(["Meta rate limited"]));
+        assert!(
+            super::wire_packet("t-1", "completed", Some(r#"{"status":"unverified"}"#)).is_none()
+        );
+    }
+
+    #[test]
+    fn group_wire_packet_keeps_valid_json_and_slot_labels_under_4096_chars() {
+        let long_outcome = super::wire_packet(
+            "child-1",
+            "completed",
+            Some(&format!(
+                r#"{{"summary":"{}","evidence":["{}"]}}"#,
+                "a".repeat(280),
+                "b".repeat(140)
+            )),
+        )
+        .unwrap();
+        let items = (0..12)
+            .map(|i| {
+                if i == 0 {
+                    (
+                        "failed".to_owned(),
+                        "Background failed\nerror details".to_owned(),
+                    )
+                } else {
+                    (
+                        "done".to_owned(),
+                        format!("Conversation completed: {long_outcome}"),
+                    )
+                }
+            })
+            .collect::<Vec<_>>();
+        let encoded = super::group_wire_packet(&items);
+        assert!(encoded.chars().count() <= 4096, "len={}", encoded.len());
+        let parsed: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(parsed["t2ePacket"], "wait_group/v1");
+        assert_eq!(parsed["items"][0]["slot"], "#0(failed)");
+        assert_eq!(parsed["items"][1]["slot"], "#1(done)");
     }
 }

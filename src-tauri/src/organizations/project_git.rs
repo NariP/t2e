@@ -679,6 +679,142 @@ pub fn active_branch(db: &Connection, thread: &str) -> Result<Option<String>> {
 }
 
 pub fn worktree_instruction(info: &WorktreeIsolation) -> String {
+    worktree_instruction_with_merge(info, false)
+}
+
+pub(crate) fn read_repo(
+    dir: &Path,
+    operation: &str,
+    target: Option<&str>,
+    query: Option<&str>,
+    limit: usize,
+) -> Result<Value> {
+    let top = PathBuf::from(line(dir, &["rev-parse", "--show-toplevel"])?);
+    match operation {
+        "state" => {
+            let branch = line(&top, &["branch", "--show-current"]).unwrap_or_default();
+            let head = line(&top, &["rev-parse", "HEAD"]).ok();
+            let raw_status = String::from_utf8_lossy(&command(
+                &top,
+                &["status", "--short", "--", "."],
+                FILE_LIMIT,
+            )?)
+            .into_owned();
+            let changed = raw_status.lines().filter(|l| !l.trim().is_empty()).count();
+            Ok(json!({
+                "branch": branch,
+                "head": head,
+                "changed": changed,
+                "status": raw_status,
+            }))
+        }
+        "diff" | "changes" => {
+            let status = String::from_utf8_lossy(&command(
+                &top,
+                &["status", "--short", "--", "."],
+                FILE_LIMIT,
+            )?)
+            .into_owned();
+            let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "--relative"];
+            if line(&top, &["rev-parse", "HEAD"]).is_ok() {
+                args.push("HEAD");
+            }
+            args.extend(["--", "."]);
+            let diff = String::from_utf8_lossy(&command(&top, &args, FILE_LIMIT)?).into_owned();
+            Ok(json!({"status": status, "diff": diff}))
+        }
+        "branches" => {
+            let cap = limit.clamp(1, 50);
+            let raw = String::from_utf8_lossy(&command(
+                &top,
+                &[
+                    "for-each-ref",
+                    "--sort=-committerdate",
+                    "--format=%(refname:short)\t%(authorname)\t%(authoremail)\t%(committerdate:iso-strict)\t%(subject)",
+                    "refs/heads",
+                    "refs/remotes",
+                ],
+                FILE_LIMIT,
+            )?)
+            .into_owned();
+            let filter = query
+                .map(|q| q.trim().to_lowercase())
+                .filter(|q| !q.is_empty());
+            let mut items = Vec::new();
+            let mut total = 0usize;
+            for entry in raw.lines() {
+                let mut cols = entry.splitn(5, '\t');
+                let name = cols.next().unwrap_or("");
+                if name.is_empty() {
+                    continue;
+                }
+                let author = cols.next().unwrap_or("");
+                let email = cols.next().unwrap_or("");
+                let date = cols.next().unwrap_or("");
+                let subject = cols.next().unwrap_or("");
+                if let Some(q) = &filter {
+                    let hay = format!("{name} {author} {email} {subject}").to_lowercase();
+                    if !hay.contains(q) {
+                        continue;
+                    }
+                }
+                total += 1;
+                if items.len() < cap {
+                    items.push(json!({
+                        "name": name,
+                        "author": author,
+                        "email": email,
+                        "date": date,
+                        "subject": subject,
+                    }));
+                }
+            }
+            Ok(json!({"branches": items, "total": total}))
+        }
+        "log" => {
+            let cap = limit.clamp(1, 30);
+            let count_arg = format!("-n{cap}");
+            let mut args = vec![
+                "log",
+                count_arg.as_str(),
+                "--date=iso-strict",
+                "--format=%H\t%an\t%ae\t%ad\t%s",
+            ];
+            if let Some(t) = target.map(str::trim).filter(|s| !s.is_empty()) {
+                if t.starts_with('-') || t.contains('\0') {
+                    return Err("Invalid git log target.".into());
+                }
+                args.push(t);
+            }
+            let raw = String::from_utf8_lossy(&command(&top, &args, FILE_LIMIT)?).into_owned();
+            let commits: Vec<Value> = raw
+                .lines()
+                .filter_map(|entry| {
+                    let mut cols = entry.splitn(5, '\t');
+                    let sha = cols.next()?.trim();
+                    if sha.is_empty() {
+                        return None;
+                    }
+                    Some(json!({
+                        "sha": sha,
+                        "author": cols.next().unwrap_or(""),
+                        "email": cols.next().unwrap_or(""),
+                        "date": cols.next().unwrap_or(""),
+                        "subject": cols.next().unwrap_or(""),
+                    }))
+                })
+                .collect();
+            Ok(json!({"commits": commits}))
+        }
+        _ => Err(format!("Unsupported git read operation: {operation}")),
+    }
+}
+
+pub(crate) fn thread_repo_dir(root: &Path, thread: &str) -> Result<PathBuf> {
+    Ok(super::git_actions::run_location(root, thread)?.cwd)
+}
+
+pub fn worktree_instruction_with_merge(info: &WorktreeIsolation, merge_allowed: bool) -> String {
     let WorktreeIsolation {
         branch,
         path,
@@ -691,11 +827,17 @@ pub fn worktree_instruction(info: &WorktreeIsolation) -> String {
         ),
         None => format!("Work only in the isolated Git worktree {path} on branch {branch}."),
     };
-    format!(
-        "{place} Do not create other Git worktrees. \
-         Commit verified changes to {branch}. Do not merge directly into main or the base branch. \
-         Include the branch in your completion report for review and user approval before merging."
-    )
+    let merge = if merge_allowed {
+        format!(
+            "Commit verified changes to {branch}. Standing approval allows fast-forward merging verified changes into main or the base branch without force-push; stop and report if conflicts or unrelated test failures appear."
+        )
+    } else {
+        format!(
+            "Commit verified changes to {branch}. Do not merge directly into main or the base branch. \
+             Include the branch in your completion report for review and user approval before merging."
+        )
+    };
+    format!("{place} Do not create other Git worktrees. {merge}")
 }
 
 pub fn handle(root: &Path, thread: &str, action: &str, rel: Option<&str>) -> Result<Value> {

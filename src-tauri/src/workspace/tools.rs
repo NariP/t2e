@@ -271,6 +271,7 @@ dispatch! { ctx, scope, action, args;
     "artifact_share" => tickets::share(ctx, scope, args),
     "skills" => skills::call(ctx, scope, args),
     "git" => git::call(ctx, args),
+    "run_evidence" => super::bridge::run_evidence::tool_read(ctx, args),
     "dev_servers" => crate::workspace::dev_servers::chat(ctx.root, ctx.thread, ctx.read_only, args),
     "generate" => tickets::generate(ctx, scope, args),
     "generation_status" => tickets::generations(ctx, scope, args),

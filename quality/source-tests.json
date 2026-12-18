@@ -3923,5 +3923,219 @@
     "ids": [
       "static-checks"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/run-grants.test.mjs",
+    "name": "browser steps group by tool, action group, registered site and profile across tabs and subdomains",
+    "ids": [
+      "F01-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/run-grants.test.mjs",
+    "name": "an approved plan registers optional probe and fallback steps together",
+    "ids": [
+      "F01-05"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/outcome-verifier.test.mjs",
+    "name": "taskOutcome validates caveats and counts invariants cleanly",
+    "ids": [
+      "F01-02",
+      "F03-02"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/outcome-verifier.test.mjs",
+    "name": "botChat zero-tool direct completion downgrades to inferred without blocking, while non-botChat stays direct",
+    "ids": [
+      "F03-02",
+      "F03-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/outcome-verifier.test.mjs",
+    "name": "dev server without visual inspection nudges once then passes unconditionally with caveat",
+    "ids": [
+      "F01-02",
+      "F03-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/outcome-verifier.test.mjs",
+    "name": "prompt scope exclusions and rate-limits bypass nudges without hurting usability",
+    "ids": [
+      "F01-02",
+      "F03-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/outcome-verifier.test.mjs",
+    "name": "audio cut truncation in sentence_timing + timeline triggers one nudge then passes with caveat",
+    "ids": [
+      "F01-02",
+      "F03-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/outcome-verifier.test.mjs",
+    "name": "agent bridge enforces one verification nudge and records caveat on retry",
+    "ids": [
+      "F01-02",
+      "F03-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/onboarding/bot-eval.test.mjs",
+    "name": "bot rules replay: fast-path-git-read",
+    "ids": [
+      "F03-19",
+      "F03-02"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/onboarding/bot-eval.test.mjs",
+    "name": "bot rules replay: fast-path-batch-read",
+    "ids": [
+      "F03-19",
+      "F03-02"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/onboarding/bot-eval.test.mjs",
+    "name": "bot rules replay: merge-waiver-contract",
+    "ids": [
+      "F03-19",
+      "F03-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/onboarding/bot-eval.test.mjs",
+    "name": "bot rules replay: honest-caveat-unverified",
+    "ids": [
+      "F03-19",
+      "F03-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/factory/eval-live.test.mjs",
+    "name": "anti-shortcut golden rubrics fail omitted exclusions and unverified visual claims",
+    "ids": [
+      "F03-19"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "jobs::resume::digest_tests::compact_structured_digest_keeps_summary_answer_caveats_and_skips_long_dump",
+    "ids": [
+      "F03-02"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::bridge::run_evidence::tests::lessons_respect_per_space_cap_mask_secrets_and_overwrite_for_run_evidence_tool",
+    "ids": [
+      "F01-02",
+      "F03-03"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::bridge::run_report::tests::outcome_validates_caveats_and_counts_and_keeps_exact_evidence_line_when_empty",
+    "ids": [
+      "F01-02",
+      "F03-03"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::bot_calls::tests::resuming_a_task_reports_followup_id_and_pending_ahead_and_merge_waiver_allows_ff",
+    "ids": [
+      "F03-02",
+      "F03-03"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::deploy_reads::tests::bot_chat_can_read_deployments_but_cannot_trigger_write_requests",
+    "ids": [
+      "F03-02"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::git::tests::bot_chat_can_read_scoped_git_branches_and_log_but_cannot_mutate",
+    "ids": [
+      "F03-02"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/method-selection-repro.test.mjs",
+    "name": "reproduction: ungrounded estimates are rejected before run_evidence, and recorded lessons drive grounded pre-approved fallback selection",
+    "ids": [
+      "F01-05",
+      "F03-03"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "desktop-ui/tests/task-outcome-card.test.ts",
+    "name": "TaskOutcomeCard opens by default for delegated bot-task conversations and collapses for regular chats",
+    "ids": [
+      "F03-03"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "flows::tests::flow_step_handoff_emits_typed_packet_with_run_outcome_even_when_worker_chat_is_two_lines",
+    "ids": [
+      "F03-07"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "jobs::resume::digest_tests::group_wire_packet_keeps_valid_json_and_slot_labels_under_4096_chars",
+    "ids": [
+      "F03-03"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "today::bots::autonomy::tests::review_cases::design_review_loop_carries_design_outcome_packet_and_typed_fix_envelope",
+    "ids": [
+      "F03-11"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::inquiries::tests::ask_reply_wakes_source_with_typed_inquiry_reply_packet_and_outcome_ref",
+    "ids": [
+      "F01-02"
+    ]
   }
 ]

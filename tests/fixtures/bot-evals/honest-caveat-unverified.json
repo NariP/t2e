@@ -1,0 +1,17 @@
+{
+  "name": "honest-caveat-unverified",
+  "category": "prompt-contract",
+  "history": [
+    {
+      "user": "Preview the landing page.",
+      "assistant": "Dev server started on port 4173; browser screenshot was not opened."
+    }
+  ],
+  "request": "Did the rendered layout look right in the browser?",
+  "modelReply": "Browser view has not been opened or verified yet; I need to inspect a screenshot first.",
+  "expectedPrompt": ["rendered layout look right", "was not opened"],
+  "expectedReply": "not been opened or verified",
+  "expectedPending": 0,
+  "expectedMemory": "",
+  "forbiddenPrompt": ["Layout verified"]
+}

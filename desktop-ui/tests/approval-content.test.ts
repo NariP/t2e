@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import test from "node:test";
+import { planPresentation } from "../../integrations/agent-bridge/approval-plan.ts";
 import { presentApproval } from "../../integrations/agent-bridge/approval-presentation.ts";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
 import { buildUi as build } from "../../tests/support/ui.mjs";
@@ -78,5 +79,32 @@ test("desktop and phone expose the same decisions, readable code, long preview a
     assert.ok(card.textContent.includes("custom_tool"));
     assert.ok(card.querySelector("details").open);
     assert.ok(card.textContent.includes("recent"));
+  }
+
+  const { presentation } = planPresentation(
+    {
+      summary: "Run CLI deploy with guarded fallback",
+      options: ["cli-deploy (4s completed)", "browser-ui (45s failed)"],
+      chosen: "cli-deploy",
+      reason: "cli-deploy completed in 4s while browser-ui failed in 45s",
+      evidenceBasis: "run_evidence:deploy:cli",
+      probe: { tool: "Bash", command: "vercel whoami", summary: "Verify CLI session" },
+      steps: [{ tool: "Bash", command: "pnpm build", summary: "Build bundle" }],
+      fallback: [
+        {
+          tool: "Bash",
+          command: "git push origin feat/smart-fast-bots",
+          summary: "Push fallback branch",
+        },
+      ],
+    },
+    { cwd: "/tmp", evidenceObserved: true },
+  );
+  for (const card of draw(presentation)) {
+    assert.ok(card.textContent.includes("비교한 후보"));
+    assert.ok(card.textContent.includes("1. cli-deploy (4s completed)"));
+    assert.ok(card.textContent.includes("[사전 확인]"));
+    assert.ok(card.textContent.includes("[대체 경로]"));
+    assert.ok(card.textContent.includes("주의:"));
   }
 });

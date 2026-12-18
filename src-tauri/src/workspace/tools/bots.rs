@@ -90,6 +90,36 @@ fn chosen_runner(ctx: &Context, args: &Value) -> Result<Option<RunnerId>> {
         },
     ))
 }
+fn resolve_task_grants(
+    db: &rusqlite::Connection,
+    thread: &str,
+    requested: Option<&[String]>,
+) -> Result<(Vec<String>, bool)> {
+    let bot_has_merge = crate::today::bots::allowed_actions(db, thread)?
+        .iter()
+        .any(|kind| kind == "merge");
+    match requested {
+        Some(items) => {
+            let asks_merge = items.iter().any(|g| g == "merge" || g == "ff_merge");
+            if asks_merge && !bot_has_merge {
+                return Err(
+                    "Cannot grant merge: merge is not enabled in this bot's standing permissions."
+                        .into(),
+                );
+            }
+            Ok((items.to_vec(), asks_merge))
+        }
+        None => Ok((
+            if bot_has_merge {
+                vec!["ff_merge".to_owned()]
+            } else {
+                vec![]
+            },
+            bot_has_merge,
+        )),
+    }
+}
+
 pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
     if ctx.read_only {
         return Err("This conversation is read-only; it cannot start bot tasks.".into());
@@ -104,6 +134,8 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
         return Err("tier must be design, review or build.".into());
     }
     let chosen = chosen_runner(ctx, args)?;
+    let (effective_grants, merge_allowed) =
+        resolve_task_grants(ctx.db, ctx.thread, brief.grants.as_deref())?;
     if let Some(session) = args.get("sessionId") {
         let child = session.as_str().ok_or("Choose a task sessionId.")?;
         let tx =
@@ -112,9 +144,12 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
         let (bot, _) = crate::today::bots::calls::this_bot(&tx, ctx.thread)?
             .ok_or("Only the assigning bot can resume a task.")?;
         let mut result = delegation::resume(&tx, &bot, project, child, prompt, request)?;
+        if brief.grants.is_some() || !brief.refs.is_empty() {
+            delegation::save_envelope(&tx, child, &effective_grants, &brief.refs)?;
+        }
         tx.commit().map_err(error)?;
-        if let Some(queue) = result["queue"].as_i64() {
-            let sent = crate::workspace::bridge::steer(ctx.root, ctx.db, child, queue)?;
+        if let Some(followup_id) = result["followupId"].as_i64() {
+            let sent = crate::workspace::bridge::steer(ctx.root, ctx.db, child, followup_id)?;
             (ctx.notify)(Effect::Drain(child));
             result["delivery"] = json!(if sent { "steered" } else { "queued" });
         }
@@ -152,8 +187,14 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
                 )
                 .map_err(error)?;
         }
+        if !effective_grants.is_empty() || !brief.refs.is_empty() {
+            delegation::save_envelope(ctx.db, child, &effective_grants, &brief.refs)?;
+        }
         let text = match &isolation {
-            Some(info) => format!("{prompt}\n\n{}", project_git::worktree_instruction(info)),
+            Some(info) => format!(
+                "{prompt}\n\n{}",
+                project_git::worktree_instruction_with_merge(info, merge_allowed)
+            ),
             None => brief.text.clone(),
         };
         (ctx.notify)(Effect::Start {

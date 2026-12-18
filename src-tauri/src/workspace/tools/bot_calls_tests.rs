@@ -1048,3 +1048,108 @@ fn a_full_memory_returns_json_naming_the_oldest_and_longest_lines_and_the_work_l
     );
     assert!(freed.get("error").is_none(), "{freed}");
 }
+
+#[test]
+fn resuming_a_task_reports_followup_id_and_pending_ahead_and_merge_waiver_allows_ff() {
+    let f = fixture();
+    core::direct(&f.db);
+    crate::organizations::project_git::tests::repository(f._folders[0].path());
+    let starts = std::cell::RefCell::new(Vec::<(String, String)>::new());
+    let options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    let ctx = Context {
+        db: &f.db,
+        root: f._profile.path(),
+        thread: "chat",
+        options: &options,
+        notify: &|effect| {
+            if let super::super::Effect::Start { thread, text, .. } = effect {
+                starts
+                    .borrow_mut()
+                    .push((thread.to_owned(), text.to_owned()));
+            }
+        },
+        read_only: false,
+    };
+    let allow = tool(&ctx, "bot_allow", &json!({"id":"b","allow":["merge"]}));
+    assert_eq!(allow["allow"], json!(["merge"]));
+    let started = tool(
+        &ctx,
+        "bot_run",
+        &json!({"requestId":"ff-1","projectId":f.project,"prompt":"Fix bug","tier":"build"}),
+    );
+    assert_eq!(started["started"], true, "{started}");
+    let child = started["sessionId"].as_str().unwrap();
+    let start_text = &starts.borrow()[0].1;
+    assert!(
+        start_text.contains("fast-forward merging verified changes"),
+        "{start_text}"
+    );
+    assert!(
+        !start_text.contains("Do not merge directly into main"),
+        "{start_text}"
+    );
+    for idx in 1..=30 {
+        f.db.execute(
+            "INSERT INTO followups(thread,text,options,rank,state) VALUES(?1,?2,'{}',?3,'sent')",
+            rusqlite::params![child, format!("old {idx}"), idx],
+        )
+        .unwrap();
+    }
+    let resumed = tool(
+        &ctx,
+        "bot_run",
+        &json!({"requestId":"ff-2","projectId":f.project,"sessionId":child,"prompt":"Deploy"}),
+    );
+    assert_eq!(resumed["started"], true, "{resumed}");
+    assert!(resumed.get("queue").is_none(), "{resumed}");
+    assert!(resumed["followupId"].as_i64().unwrap() >= 31, "{resumed}");
+    assert_eq!(resumed["pendingAhead"], 0, "{resumed}");
+    let with_envelope = tool(
+        &ctx,
+        "bot_run",
+        &json!({
+            "requestId":"ff-3",
+            "projectId":f.project,
+            "sessionId":child,
+            "prompt":"Verify",
+            "grants":["ff_merge"],
+            "refs":["commit:eda4b64"]
+        }),
+    );
+    assert_eq!(with_envelope["started"], true, "{with_envelope}");
+    let queued_text: String =
+        f.db.query_row(
+            "SELECT text FROM followups WHERE id=?",
+            [with_envelope["followupId"].as_i64().unwrap()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(!queued_text.contains("[t2e-envelope]"), "{queued_text}");
+    let envelope = crate::workspace::model::delegation::read_envelope(&f.db, child)
+        .unwrap()
+        .expect("expected structured task envelope");
+    assert_eq!(envelope.grants, vec!["ff_merge".to_owned()]);
+    assert_eq!(envelope.refs, vec!["commit:eda4b64".to_owned()]);
+
+    f.db.execute("DELETE FROM bot_ask WHERE bot='b'", [])
+        .unwrap();
+    let denied = tool(
+        &ctx,
+        "bot_run",
+        &json!({
+            "requestId":"ff-4",
+            "projectId":f.project,
+            "sessionId":child,
+            "prompt":"Verify",
+            "grants":["ff_merge"]
+        }),
+    );
+    assert!(
+        denied["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Cannot grant merge"),
+        "{denied}"
+    );
+}

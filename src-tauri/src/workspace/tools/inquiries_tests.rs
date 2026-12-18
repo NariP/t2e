@@ -231,3 +231,77 @@ fn read_only_conversations_can_find_and_read_status_but_not_mutate() {
         assert!(out["error"].is_string(), "{op}");
     }
 }
+
+#[test]
+fn ask_reply_wakes_source_with_typed_inquiry_reply_packet_and_outcome_ref() {
+    let f = fixture();
+    let drained = RefCell::new(vec![]);
+    run(
+        &f,
+        &f.source,
+        json!({
+            "operation": "ask",
+            "targetId": f.target,
+            "instruction": "Did contract sign-off finish?",
+            "requestId": "req-packet-ask"
+        }),
+        false,
+        &drained,
+    );
+    let queue_req: String =
+        f.db.query_row(
+            "SELECT queue_request FROM conversation_mail WHERE request='req-packet-ask'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    f.db.execute(
+        "INSERT INTO messages(thread,role,body) VALUES(?,'assistant','Signed by legal team.')",
+        [&f.target],
+    )
+    .unwrap();
+    let reply_msg_id = f.db.last_insert_rowid();
+    f.db.execute(
+        "INSERT INTO run_outcomes(thread,request,body) VALUES(?,?,?)",
+        params![
+            f.target,
+            queue_req,
+            json!({
+                "source":"agent_report",
+                "status":"completed",
+                "summary":"Signed by legal at 14:00",
+                "evidence":["email confirmation"],
+                "remaining":[],
+                "evidenceKind":"direct",
+                "basis":"mail log"
+            })
+            .to_string()
+        ],
+    )
+    .unwrap();
+    crate::workspace::model::relay::report(
+        &f.db,
+        &f.target,
+        &queue_req,
+        "Signed by legal team.",
+        "done",
+    )
+    .unwrap();
+    let wake_text: String =
+        f.db.query_row(
+            "SELECT text FROM followups WHERE thread=? ORDER BY id DESC LIMIT 1",
+            [&f.source],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let json_line = wake_text.lines().last().unwrap();
+    let packet: Value = serde_json::from_str(json_line).unwrap();
+    assert_eq!(packet["t2ePacket"], "inquiry_reply/v1");
+    assert_eq!(
+        packet["ref"],
+        format!("thread:{}#msg:{reply_msg_id}", f.target)
+    );
+    assert_eq!(packet["outcome"]["t2ePacket"], "task_outcome/v1");
+    assert_eq!(packet["outcome"]["summary"], "Signed by legal at 14:00");
+    assert_eq!(packet["reply"], "Signed by legal team.");
+}

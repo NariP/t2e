@@ -854,3 +854,58 @@ fn report_visibility_restores_the_hidden_flag_of_imported_notes_only() {
         .unwrap();
     assert_eq!(hidden, "901,902,903");
 }
+
+#[test]
+fn design_review_loop_carries_design_outcome_packet_and_typed_fix_envelope() {
+    let (_home, mut db) = profile("auto");
+    let id = task(&db, "plan");
+    db.execute(
+        "INSERT INTO run_outcomes(thread,request,body) VALUES(?,'plan',?)",
+        params![
+            id,
+            json!({
+                "source":"agent_report",
+                "status":"completed",
+                "summary":"Architecture spec saved in docs/design.md",
+                "evidence":["wrote docs/design.md"],
+                "remaining":[],
+                "evidenceKind":"direct",
+                "basis":"design output"
+            })
+            .to_string()
+        ],
+    )
+    .unwrap();
+    run(
+        &mut db,
+        &Turn {
+            id: id.clone(),
+            request: "plan".into(),
+            text: "Prepare notes".into(),
+        },
+        "design",
+        "Design document",
+        false,
+    );
+    let first = claim(&mut db).unwrap().expect("review turn");
+    let meta_json = first
+        .turn
+        .text
+        .split_once("메타 패킷\n")
+        .and_then(|(_, rest)| rest.lines().next())
+        .unwrap();
+    let check_packet: Value = serde_json::from_str(meta_json).unwrap();
+    assert_eq!(check_packet["t2ePacket"], "design_check/v1");
+    assert_eq!(check_packet["ref"], format!("thread:{id}"));
+    assert_eq!(check_packet["outcome"]["t2ePacket"], "task_outcome/v1");
+
+    let fix = "```t2e-review\n{\"verdict\":\"fix\",\"summary\":\"Missing validation\",\"issues\":[{\"text\":\"Handle empty form\",\"where\":\"form.rs\"}]}\n```";
+    run(&mut db, &first.turn, "review", fix, true);
+    let correction = claim(&mut db).unwrap().expect("fix turn");
+    let review_json = correction.turn.text.lines().last().unwrap();
+    let review_packet: Value = serde_json::from_str(review_json).unwrap();
+    assert_eq!(review_packet["t2ePacket"], "design_review/v1");
+    assert_eq!(review_packet["round"], 1);
+    assert_eq!(review_packet["ref"], format!("thread:{}", first.turn.id));
+    assert_eq!(review_packet["issues"][0]["text"], "Handle empty form");
+}

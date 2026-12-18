@@ -178,6 +178,8 @@ fn initialize(db: &mut Connection) -> Result<()> {
     db.execute_batch(history::SCHEMA).map_err(error)?;
     db.execute_batch(crate::workspace::bridge::SCHEMA)
         .map_err(error)?;
+    db.execute_batch(super::bridge::run_evidence::SCHEMA)
+        .map_err(error)?;
     add_thread_session_profile(db)?;
     crate::onboarding::profiles::ensure_schema(db)?;
     feed::migrate(db)?;

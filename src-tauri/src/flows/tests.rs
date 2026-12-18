@@ -325,3 +325,77 @@ fn a_flow_waits_quietly_until_its_bot_has_a_free_seat() {
         .unwrap();
     assert_eq!(advance::due(&db).unwrap().1.len(), 1);
 }
+
+#[test]
+fn flow_step_handoff_emits_typed_packet_with_run_outcome_even_when_worker_chat_is_two_lines() {
+    let home = tempfile::tempdir().unwrap();
+    let db = model::database(home.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',0);").unwrap();
+    let id = Uuid::new_v4();
+    let draft = json!({
+        "title":"Packet flow",
+        "steps":[
+            {"kind":"work","project":"p","title":"Inspect build"},
+            {"kind":"work","project":"p","title":"Publish release"}
+        ]
+    });
+    let act = |v| serde_json::from_value(v).unwrap();
+    handle(
+        home.path(),
+        "parent",
+        act(json!({"op":"propose","id":id,"draft":draft,"options":{"runner":"claude","model":""}})),
+        |_, _| panic!(),
+    )
+    .unwrap();
+    let mut step_prompts = Vec::new();
+    handle(
+        home.path(),
+        "parent",
+        act(json!({"op":"approve","id":id,"rev":1})),
+        |turn, _| {
+            step_prompts.push(turn.text.clone());
+            if step_prompts.len() == 1 {
+                db.execute(
+                    "INSERT INTO messages(thread,role,body) VALUES(?,'assistant','Build verified.')",
+                    [&turn.id],
+                )
+                .unwrap();
+                db.execute(
+                    "INSERT INTO run_outcomes(thread,request,body) VALUES(?,?,?)",
+                    params![
+                        turn.id,
+                        turn.request,
+                        json!({
+                            "source":"agent_report",
+                            "status":"completed",
+                            "summary":"All 42 checks passed on artifact v1.2",
+                            "evidence":["cargo test 42/42"],
+                            "remaining":[],
+                            "evidenceKind":"direct",
+                            "basis":"CI log"
+                        })
+                        .to_string()
+                    ],
+                )
+                .unwrap();
+            }
+            model::delegation::report(&db, &turn.id, &turn.request, "Build verified.", "done")
+        },
+    )
+    .unwrap();
+    assert_eq!(step_prompts.len(), 2);
+    let second = &step_prompts[1];
+    let packet_line = second
+        .split_once("Prior step result:\n")
+        .map(|(_, rest)| rest.lines().next().unwrap_or(""))
+        .unwrap();
+    let parsed: Value = serde_json::from_str(packet_line).unwrap();
+    assert_eq!(parsed["t2ePacket"], "flow_step_outcome/v1");
+    assert_eq!(parsed["title"], "Inspect build");
+    assert_eq!(parsed["outcome"]["t2ePacket"], "task_outcome/v1");
+    assert_eq!(
+        parsed["outcome"]["summary"],
+        "All 42 checks passed on artifact v1.2"
+    );
+    assert_eq!(parsed["text"], "Build verified.");
+}

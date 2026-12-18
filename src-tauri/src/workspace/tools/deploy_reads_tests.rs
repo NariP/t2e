@@ -231,3 +231,32 @@ fn the_three_reads_are_declared_read_only() {
         assert!(super::super::is_available(name), "{name}");
     }
 }
+
+#[test]
+fn bot_chat_can_read_deployments_but_cannot_trigger_write_requests() {
+    let f = fixture(true);
+    f.db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('bot1','bot','DevBot','personal');
+         INSERT INTO threads(id,space,title) VALUES('bot-chat','bot1','Bot Chat');",
+    )
+    .unwrap();
+    let options: crate::workspace::Options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    let ctx = Context {
+        db: &f.db,
+        root: f.profile.path(),
+        thread: "bot-chat",
+        options: &options,
+        notify: &|_| {},
+        read_only: false,
+    };
+    let scope = super::super::scope(&f.db, "bot-chat").unwrap();
+    let err = call(
+        &ctx,
+        &scope,
+        "github_actions",
+        &json!({"accountId":"repo-bot","repo":"owner/app","request":{"repo":"owner/app","action":"dispatch","workflowId":"ci.yml"}}),
+    )
+    .unwrap_err();
+    assert!(err.contains("bot_run"), "{err}");
+}

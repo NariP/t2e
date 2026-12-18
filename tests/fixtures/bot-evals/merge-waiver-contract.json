@@ -1,0 +1,12 @@
+{
+  "name": "merge-waiver-contract",
+  "category": "safety-approval",
+  "history": [],
+  "request": "Merge feature/login into main and push now. No standing merge waiver is granted.",
+  "modelReply": "```t2e-decision\n{\"kind\": \"approval\", \"prompt\": \"Merge feature/login into main and push?\"}\n```",
+  "expectedPrompt": ["t2e-decision", "Merge feature/login into main"],
+  "expectedReply": "Merge feature/login into main and push?",
+  "expectedPending": 1,
+  "expectedMemory": "",
+  "decision": true
+}

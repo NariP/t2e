@@ -32,6 +32,7 @@ import {
   extractInterruptedWorkForThread,
 } from "./session-banners";
 import { type FailedEntry, SubmittedMessage, useSubmittedDraft } from "./submitted-draft";
+import { TaskOutcomeCard } from "./task-outcome-card";
 import { Checkbox } from "./ui/checkbox";
 import { Input, Textarea } from "./ui/input";
 import { Pressable, inputGroup } from "./ui/rows";
@@ -724,6 +725,8 @@ export function ProjectWorkspace({
         (session.status === "completed" ? " · 프로젝트 작업 기록에 저장됨" : "")
       : null;
   const sessionStatus = session?.status;
+  const sessionKind = session?.kind;
+  const sessionRunId = session?.runId;
   const compactionNotice = <CompactionNotice session={session} />;
   const hasProvider =
     !!selection.customProviderId ||
@@ -733,8 +736,19 @@ export function ProjectWorkspace({
     const settings = (settingsHistory || []).filter(
       (s) => !["owned_run_stopped", "owned_run_ended", "task_outcome"].includes(s.event || ""),
     );
+    const latestOutcome = [...(settingsHistory || [])]
+      .reverse()
+      .find((s) => s.event === "task_outcome" && s.outcome)?.outcome;
+    const isBotTask = sessionKind === "bot-task";
     return (
       <div className="transcript-meta">
+        {latestOutcome && (
+          <TaskOutcomeCard
+            key={sessionRunId || "outcome"}
+            outcome={latestOutcome}
+            defaultOpen={isBotTask}
+          />
+        )}
         {activities && <WorkActivities activities={activities} />}
         {!!settings.length && <SettingsHistory entries={settings} />}
         {context && (
@@ -751,7 +765,7 @@ export function ProjectWorkspace({
         )}
       </div>
     );
-  }, [activities, settingsHistory, context, statusText, sessionStatus]);
+  }, [activities, settingsHistory, context, statusText, sessionStatus, sessionKind, sessionRunId]);
   useEffect(() => () => flushDraft(draftKey), [draftKey]);
 
   return (

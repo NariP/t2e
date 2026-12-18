@@ -5,6 +5,11 @@ use serde_json::{json, Value};
 
 pub(super) fn call(ctx: &Context, scope: &Scope, action: &str, args: &Value) -> Result<Value> {
     if args.get("request").is_some() {
+        if crate::today::bots::calls::this_bot(ctx.db, ctx.thread)?.is_some() {
+            return Err(
+                "Bot chats can only read deployment status; delegate changes with bot_run.".into(),
+            );
+        }
         return super::deploy_writes::call(ctx, scope, action, args);
     }
     call_with(ctx, scope, action, args, None)
