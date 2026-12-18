@@ -18,9 +18,11 @@ use crate::{profile::ProfileRoot, workspace::model::database};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
+    ffi::OsStr,
     net::{Ipv4Addr, TcpListener},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
+    time::Duration,
 };
 use tauri::{Manager, State};
 
@@ -62,14 +64,25 @@ struct Host {
 }
 struct Active {
     previews: previews::Shared,
-    proxy: serve::Proxy,
+    proxy: Arc<serve::Proxy>,
     task: tokio::task::JoinHandle<()>,
+    health: Option<tokio::task::JoinHandle<()>>,
 }
 impl Drop for Active {
     fn drop(&mut self) {
         self.task.abort();
+        if let Some(health) = &self.health {
+            health.abort();
+        }
     }
 }
+const HEALTH_INTERVAL: Duration = Duration::from_secs(60);
+const RESTORE_BACKOFF: [Duration; 4] = [
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+    Duration::from_secs(30),
+];
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Action {
@@ -129,19 +142,38 @@ fn normalize_issue_orgs(
 fn isolated_profile() -> bool {
     crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some()
 }
-fn connect(host: Host, root: &Path) -> Result<Active, String> {
-    connect_with(host, root, isolated_profile())
+fn tailscale() -> Option<&'static OsStr> {
+    (!isolated_profile()).then(serve::cli)
 }
-fn connect_with(host: Host, root: &Path, isolated: bool) -> Result<Active, String> {
-    let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .map_err(|e| format!("Could not open loopback listener: {e}"))?;
+fn bind_local(saved: Option<u16>) -> Result<TcpListener, String> {
+    if let Some(port) = saved {
+        for attempt in 0..10 {
+            if let Ok(socket) = TcpListener::bind((Ipv4Addr::LOCALHOST, port)) {
+                return Ok(socket);
+            }
+            if attempt < 9 {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+    TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .map_err(|e| format!("Could not open loopback listener: {e}"))
+}
+fn connect_with(
+    host: Host,
+    root: &Path,
+    db: &rusqlite::Connection,
+    tailscale: Option<&OsStr>,
+) -> Result<Active, String> {
+    let saved = preference::ports(db)?;
+    let socket = bind_local(saved.0)?;
     socket.set_nonblocking(true).map_err(|e| e.to_string())?;
     let port = socket.local_addr().map_err(|e| e.to_string())?.port();
-    let proxy = if isolated {
-        serve::Proxy::loopback(port)
-    } else {
-        serve::Proxy::open(port)?
-    };
+    let proxy = Arc::new(match tailscale {
+        None => serve::Proxy::loopback(port),
+        Some(binary) => serve::Proxy::with_cli(binary, port, saved)?,
+    });
+    preference::save_ports(db, port, proxy.external)?;
     let previews = previews::Shared::default();
     let router = http::with_assets(
         root.to_owned(),
@@ -155,11 +187,23 @@ fn connect_with(host: Host, root: &Path, isolated: bool) -> Result<Active, Strin
             let _ = axum::serve(listener, router).await;
         }
     });
+    let health = tailscale.map(|_| watch(Arc::clone(&proxy), HEALTH_INTERVAL));
     Ok(Active {
         proxy,
         task,
         previews,
+        health,
     })
+}
+fn watch(proxy: Arc<serve::Proxy>, every: Duration) -> tokio::task::JoinHandle<()> {
+    let tauri::async_runtime::JoinHandle::Tokio(task) = tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(every).await;
+            let proxy = Arc::clone(&proxy);
+            let _ = tokio::task::spawn_blocking(move || proxy.ensure()).await;
+        }
+    });
+    task
 }
 fn control(
     host: Option<Host>,
@@ -167,20 +211,17 @@ fn control(
     root: PathBuf,
     action: Action,
 ) -> Result<Value, String> {
-    control_with(host, lock, root, action, isolated_profile())
+    control_with(host, lock, root, action, tailscale())
 }
 fn control_with(
     host: Option<Host>,
     lock: &Mutex<Option<Active>>,
     root: PathBuf,
     action: Action,
-    isolated: bool,
+    tailscale: Option<&OsStr>,
 ) -> Result<Value, String> {
     let mut session = lock.lock().map_err(|_| "Remote session unavailable")?;
-    if session
-        .as_mut()
-        .is_some_and(|a| a.task.is_finished() || !a.proxy.active())
-    {
+    if session.as_ref().is_some_and(|a| a.task.is_finished()) {
         session.take();
     }
     let mut db = database(&root)?;
@@ -205,14 +246,19 @@ fn control_with(
                 *session = Some(connect_with(
                     host.ok_or("Remote service is unavailable in an isolated host")?,
                     &root,
-                    isolated,
+                    &db,
+                    tailscale,
                 )?);
+            }
+            if tailscale.is_some() {
+                preference::set(&db, true, true)?;
             }
         }
         Action::Disable => {
             preference::set(&db, false, false)?;
-            session.take();
+            let closed = session.take().map(|active| active.proxy.close());
             store::invalidate_codes(&db)?;
+            closed.transpose()?;
         }
         Action::Issue {
             organizations,
@@ -251,7 +297,11 @@ fn control_with(
         }
         Action::Revoke { id } => store::revoke(&mut db, &id)?,
     }
-    let (restore, error) = preference::read(&db)?;
+    let (restore, saved_error) = preference::read(&db)?;
+    let error = session
+        .as_ref()
+        .and_then(|s| s.proxy.fault())
+        .or(saved_error);
     Ok(
         json!({"pendingCodeId":store::pending_code(&db,store::unix_now())?,"url":session.as_ref().map(|s|s.proxy.origin.clone()),"devices":store::devices(&db)?,"restoreOnLaunch":restore,"restoreError":error}),
     )
@@ -261,10 +311,7 @@ pub(crate) fn is_enabled() -> bool {
     let Ok(mut session) = shared.0.lock() else {
         return false;
     };
-    if session
-        .as_mut()
-        .is_some_and(|a| a.task.is_finished() || !a.proxy.active())
-    {
+    if session.as_ref().is_some_and(|a| a.task.is_finished()) {
         session.take();
     }
     session.is_some()
@@ -309,33 +356,64 @@ pub fn restore(app: &tauri::AppHandle, root: &Path) {
         app: Some(app.clone()),
     };
     app.state::<Remote>().set_host(host.clone());
-    let isolated = isolated_profile();
-    if isolated || !root.join("workspace.sqlite3").is_file() {
+    let Some(binary) = tailscale() else {
+        return;
+    };
+    if !root.join("workspace.sqlite3").is_file() {
         return;
     }
     let root = root.to_owned();
     let lock = app.state::<Remote>().0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let result = (|| -> Result<(), String> {
-            let db = database(&root)?;
-            let mut active = lock.lock().map_err(|_| "Remote session unavailable")?;
-            if active.is_some() || !preference::should_restore(&db, isolated)? {
-                return Ok(());
-            }
-            store::invalidate_codes(&db)?;
-            match connect(host, &root) {
-                Ok(session) => {
-                    *active = Some(session);
-                    preference::set(&db, true, true)?;
-                }
-                Err(error) => preference::failed(&db, &error)?,
-            }
-            Ok(())
-        })();
-        if result.is_err() {
+        let done = retry_restore(&RESTORE_BACKOFF, std::thread::sleep, || {
+            restore_once(&host, &root, &lock, binary)
+        });
+        if done.is_err() {
             eprintln!("Could not restore the private remote connection");
         }
     });
+}
+fn restore_once(
+    host: &Host,
+    root: &Path,
+    lock: &Mutex<Option<Active>>,
+    binary: &OsStr,
+) -> Result<bool, String> {
+    let db = database(root)?;
+    let mut active = lock.lock().map_err(|_| "Remote session unavailable")?;
+    if active.is_some() || !preference::should_restore(&db, false)? {
+        return Ok(true);
+    }
+    store::invalidate_codes(&db)?;
+    match connect_with(host.clone(), root, &db, Some(binary)) {
+        Ok(session) => {
+            *active = Some(session);
+            preference::set(&db, true, true)?;
+            Ok(true)
+        }
+        Err(error) => {
+            preference::failed(&db, &error)?;
+            Ok(false)
+        }
+    }
+}
+fn retry_restore(
+    backoff: &[Duration],
+    mut sleep: impl FnMut(Duration),
+    mut attempt: impl FnMut() -> Result<bool, String>,
+) -> Result<usize, String> {
+    let mut last = Ok(0);
+    for round in 0..=backoff.len() {
+        if round > 0 {
+            sleep(backoff[round - 1]);
+        }
+        match attempt() {
+            Ok(true) => return Ok(round + 1),
+            Ok(false) => last = Ok(round + 1),
+            Err(error) => last = Err(error),
+        }
+    }
+    last
 }
 pub(crate) fn share_preview(
     org: &str,

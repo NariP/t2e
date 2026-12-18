@@ -75,7 +75,8 @@ file="${0%/*}/route"
 case "$1:$2" in
 status:--json) printf '%s' '{"BackendState":"Running","Self":{"DNSName":"phone.example.ts.net."}}';;
 serve:status) if test -f "$file"; then cat "$file"; else printf '{}'; fi;;
-serve:--https=8443) printf '{"Web":{"phone.example.ts.net:8443":{"Handlers":{"/":{"Proxy":"%s"}}}}}' "$3" > "$file"; exec sleep 90;;
+serve:--bg) test "$3" = --https=8443; printf '{"TCP":{"8443":{"HTTPS":true}},"Web":{"phone.example.ts.net:8443":{"Handlers":{"/":{"Proxy":"%s"}}}}}' "$4" > "$file";;
+serve:--https=8443) test "$3" = off; rm -f "$file";;
 *) exit 2;;
 esac
 "#).unwrap();
@@ -115,14 +116,15 @@ esac
                 let action: Action = serde_json::from_value(msg["action"].clone()).unwrap();
                 if matches!(action, Action::Enable) {
                     let socket = listener.take().unwrap();
-                    let proxy = Proxy::with_cli(cli.as_os_str(), port).unwrap();
+                    let proxy = Proxy::with_cli(cli.as_os_str(), port, (None, None)).unwrap();
                     let router = http::router(root.0.clone(), proxy.origin.clone());
                     let task =
                         tokio::spawn(async move { axum::serve(socket, router).await.unwrap() });
                     *connection.lock().unwrap() = Some(Active {
-                        proxy,
+                        proxy: std::sync::Arc::new(proxy),
                         task,
                         previews: Default::default(),
+                        health: None,
                     });
                 }
                 control(None, &connection, root.0.clone(), action).unwrap()
