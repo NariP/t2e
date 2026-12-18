@@ -178,7 +178,14 @@ pub(crate) fn resume(
             params![child,text],|r|r.get(0)).map_err(error)?
     };
     db.execute("INSERT INTO task_continuations(request,child,prompt,delivery) SELECT ?,thread,?,request FROM followups WHERE id=?",params![key,text,queue]).map_err(error)?;
-    Ok(json!({"sessionId":child,"started":true,"queue":queue}))
+    let pending_ahead: i64 = db
+        .query_row(
+            "SELECT count(*) FROM followups WHERE thread=?1 AND id<?2 AND state IN ('ready','sending','running','awaiting_start')",
+            params![child, queue],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
+    Ok(json!({"sessionId":child,"started":true,"followupId":queue,"pendingAhead":pending_ahead}))
 }
 pub fn relations(db: &Connection, id: &str) -> Result<Value> {
     rows(db,"SELECT json_object('request',a.request,'parent',a.parent,'child',a.child,'parentSpace',p.space,'childSpace',c.space,'parentTitle',p.title,'childTitle',c.title,'state',a.state) FROM tasks a JOIN threads p ON p.id=a.parent JOIN threads c ON c.id=a.child WHERE a.parent=?1 OR a.child=?1 ORDER BY a.rowid",[id])

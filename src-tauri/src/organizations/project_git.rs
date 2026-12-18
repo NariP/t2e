@@ -679,6 +679,10 @@ pub fn active_branch(db: &Connection, thread: &str) -> Result<Option<String>> {
 }
 
 pub fn worktree_instruction(info: &WorktreeIsolation) -> String {
+    worktree_instruction_with_merge(info, false)
+}
+
+pub fn worktree_instruction_with_merge(info: &WorktreeIsolation, merge_allowed: bool) -> String {
     let WorktreeIsolation {
         branch,
         path,
@@ -691,11 +695,17 @@ pub fn worktree_instruction(info: &WorktreeIsolation) -> String {
         ),
         None => format!("Work only in the isolated Git worktree {path} on branch {branch}."),
     };
-    format!(
-        "{place} Do not create other Git worktrees. \
-         Commit verified changes to {branch}. Do not merge directly into main or the base branch. \
-         Include the branch in your completion report for review and user approval before merging."
-    )
+    let merge = if merge_allowed {
+        format!(
+            "Commit verified changes to {branch}. Standing approval allows fast-forward merging verified changes into main or the base branch without force-push; stop and report if conflicts or unrelated test failures appear."
+        )
+    } else {
+        format!(
+            "Commit verified changes to {branch}. Do not merge directly into main or the base branch. \
+             Include the branch in your completion report for review and user approval before merging."
+        )
+    };
+    format!("{place} Do not create other Git worktrees. {merge}")
 }
 
 pub fn handle(root: &Path, thread: &str, action: &str, rel: Option<&str>) -> Result<Value> {

@@ -213,8 +213,20 @@ pub(crate) fn conversation_result(db: &Connection, thread: &str) -> Result<Optio
         )
         .optional()
         .unwrap_or_default();
-    let body = digest(&body, report.as_deref(), 3500);
+    let compact_limit = if has_structured_summary(report.as_deref()) {
+        900
+    } else {
+        3500
+    };
+    let body = digest(&body, report.as_deref(), compact_limit);
     Ok(Some(format!("Conversation {status}: {body}")))
+}
+
+fn has_structured_summary(report: Option<&str>) -> bool {
+    report
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+        .and_then(|value| value["summary"].as_str().map(|s| !s.trim().is_empty()))
+        .unwrap_or(false)
 }
 
 pub(crate) fn digest(body: &str, report: Option<&str>, limit: usize) -> String {
@@ -222,9 +234,16 @@ pub(crate) fn digest(body: &str, report: Option<&str>, limit: usize) -> String {
         .and_then(|text| serde_json::from_str(text).ok())
         .unwrap_or_default();
     let mut head = String::new();
-    if let Some(summary) = report["summary"].as_str() {
+    if let Some(summary) = report["summary"].as_str().filter(|s| !s.trim().is_empty()) {
         head = format!("Summary: {}\n", clip(summary, limit / 3));
-        for (name, key) in [("Remaining", "remaining"), ("Evidence", "evidence")] {
+        if let Some(answer) = report["answer"].as_str().filter(|s| !s.trim().is_empty()) {
+            head.push_str(&format!("Answer: {}\n", clip(answer, limit / 3)));
+        }
+        for (name, key) in [
+            ("Remaining", "remaining"),
+            ("Evidence", "evidence"),
+            ("Caveats", "caveats"),
+        ] {
             let items: Vec<&str> = report[key]
                 .as_array()
                 .into_iter()
@@ -232,8 +251,20 @@ pub(crate) fn digest(body: &str, report: Option<&str>, limit: usize) -> String {
                 .filter_map(|item| item.as_str())
                 .collect();
             if !items.is_empty() {
-                head.push_str(&format!("{name}: {}\n", clip(&items.join("; "), limit / 5)));
+                head.push_str(&format!("{name}: {}\n", clip(&items.join("; "), limit / 4)));
             }
+        }
+        if limit <= 1200 {
+            let room = limit.saturating_sub(head.chars().count());
+            if room >= 48 {
+                let tail = clip(body, room.min(260));
+                if !tail.trim().is_empty() {
+                    head.push_str(&format!(
+                        "Transcript note (read conversation_history if needed):\n{tail}"
+                    ));
+                }
+            }
+            return head.trim_end().to_owned();
         }
         head.push_str("Full answer:\n");
     }
@@ -559,5 +590,18 @@ mod digest_tests {
             digest("short", Some(r#"{"status":"unverified"}"#), 3500),
             "short"
         );
+    }
+
+    #[test]
+    fn compact_structured_digest_keeps_summary_answer_caveats_and_skips_long_dump() {
+        let body = format!("Opening chatter.{}Final line.", "x".repeat(4000));
+        let report = r#"{"summary":"Adopted session","answer":"6b7762d0 active","evidence":["DB query"],"caveats":["Meta rate limited"],"remaining":[]}"#;
+        let text = digest(&body, Some(report), 900);
+        assert!(text.chars().count() <= 900);
+        assert!(text.contains("Summary: Adopted session"));
+        assert!(text.contains("Answer: 6b7762d0 active"));
+        assert!(text.contains("Caveats: Meta rate limited"));
+        assert!(!text.contains("Full answer:"));
+        assert!(text.contains("conversation_history"));
     }
 }

@@ -154,7 +154,17 @@ fn deliver(db: &Connection, parent: &str, now: i64) -> Result<()> {
             )
             .optional()
             .unwrap_or_default();
-        let excerpt = crate::jobs::digest(&body, report.as_deref(), 1800);
+        let digest_limit = if report
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+            .and_then(|v| v["summary"].as_str().map(|s| !s.trim().is_empty()))
+            .unwrap_or(false)
+        {
+            900
+        } else {
+            1800
+        };
+        let excerpt = crate::jobs::digest(&body, report.as_deref(), digest_limit);
         lines.push(format!(
             "{label} · {title} ({space}, {child})\n{excerpt}{handoff}"
         ));
