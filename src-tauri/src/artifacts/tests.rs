@@ -229,10 +229,9 @@ fn registration_retries_once_and_conflicting_payload_never_overwrites() {
 
 #[test]
 fn package_from_git_reads_only_declared_data_at_fetched_commit() {
-    use std::process::Command;
     let d = tempfile::tempdir().unwrap();
     let run = |args: &[&str]| {
-        let result = Command::new("git")
+        let result = crate::git_pool::command()
             .arg("-C")
             .arg(d.path())
             .args([
@@ -240,8 +239,6 @@ fn package_from_git_reads_only_declared_data_at_fetched_commit() {
                 "user.name=Fixture",
                 "-c",
                 "user.email=fixture@example.invalid",
-                "-c",
-                "core.hooksPath=/dev/null",
             ])
             .args(args)
             .output()
