@@ -1141,24 +1141,7 @@ pub(super) fn evaluate_group(db: &Connection, job_id: &str, time: i64) -> Result
     if !settled {
         return Ok(());
     }
-    let per_item = 4096 / items.len() - 24;
-    let summary = items
-        .iter()
-        .enumerate()
-        .map(|(i, (s, out))| {
-            let snippet = out.trim();
-            if snippet.is_empty() {
-                format!("#{i}:{s}")
-            } else {
-                let shown = super::resume::clip(snippet, per_item);
-                format!("#{i}({s}): {shown}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" | ")
-        .chars()
-        .take(4096)
-        .collect::<String>();
+    let summary = super::resume::group_wire_packet(&items);
     db.execute(
         "UPDATE run_jobs SET result=?,record=json_set(record,'$.nextAt',?) WHERE id=? AND result IS NULL",
         params![summary, time, job_id],

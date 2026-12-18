@@ -54,14 +54,33 @@ fn prompt(f: &Flow, i: usize) -> String {
             text.push_str(&format!("\nUser decision: {answer}"));
         }
         if let Some(body) = &s.result {
-            let chunk: String = body.chars().take(budget).collect();
+            let chunk = fit_step_result(body, budget);
             if !chunk.is_empty() {
                 text.push_str(&format!("\nPrior step result:\n{chunk}"));
-                budget -= chunk.chars().count();
+                budget = budget.saturating_sub(chunk.chars().count());
             }
         }
     }
     text.chars().take(20000).collect()
+}
+
+fn fit_step_result(body: &str, budget: usize) -> String {
+    if budget == 0 {
+        return String::new();
+    }
+    if body.chars().count() <= budget {
+        return body.to_owned();
+    }
+    if let Ok(mut value) = serde_json::from_str::<serde_json::Value>(body) {
+        if let Some(obj) = value.as_object_mut() {
+            obj.remove("text");
+            let trimmed = serde_json::Value::Object(obj.clone()).to_string();
+            if trimmed.chars().count() <= budget {
+                return trimmed;
+            }
+        }
+    }
+    body.chars().take(budget).collect()
 }
 
 fn start(db: &Connection, thread: &str, f: &Flow, i: usize) -> Result<Turn> {
@@ -105,7 +124,46 @@ fn settle(db: &Connection, s: &mut Step) -> Result<()> {
         })
         .map_err(err)?;
     if matches!(state.as_str(), "done" | "archived") {
-        s.result=db.query_row("SELECT substr(body,1,2000) FROM messages WHERE thread=? AND role='assistant' ORDER BY id DESC LIMIT 1",[child],|r|r.get(0)).optional().map_err(err)?;
+        let body = db
+            .query_row(
+                "SELECT body FROM messages WHERE thread=? AND role='assistant' ORDER BY id DESC LIMIT 1",
+                [child],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(err)?;
+        let report = db
+            .query_row(
+                "SELECT body FROM run_outcomes WHERE thread=? ORDER BY rowid DESC LIMIT 1",
+                [child],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(err)?;
+        let outcome = crate::jobs::wire_packet(child, "completed", report.as_deref())
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+        let text_cap = if outcome.is_some() { 400 } else { 1600 };
+        let excerpt: String = body
+            .as_deref()
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(text_cap)
+            .collect();
+        let mut packet = serde_json::Map::new();
+        packet.insert(
+            "t2ePacket".into(),
+            serde_json::json!("flow_step_outcome/v1"),
+        );
+        packet.insert("title".into(), serde_json::json!(s.seed.title));
+        packet.insert("ref".into(), serde_json::json!(format!("thread:{child}")));
+        if let Some(outcome_val) = outcome {
+            packet.insert("outcome".into(), outcome_val);
+        }
+        if !excerpt.is_empty() {
+            packet.insert("text".into(), serde_json::json!(excerpt));
+        }
+        s.result = Some(serde_json::Value::Object(packet).to_string());
         s.state = "done".into();
         s.error = None;
     } else if state == "failed" && s.attempts == 1 {

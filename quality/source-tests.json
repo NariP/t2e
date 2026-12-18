@@ -4105,5 +4105,37 @@
     "ids": [
       "F03-03"
     ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "flows::tests::flow_step_handoff_emits_typed_packet_with_run_outcome_even_when_worker_chat_is_two_lines",
+    "ids": [
+      "F03-07"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "jobs::resume::digest_tests::group_wire_packet_keeps_valid_json_and_slot_labels_under_4096_chars",
+    "ids": [
+      "F03-03"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "today::bots::autonomy::tests::review_cases::design_review_loop_carries_design_outcome_packet_and_typed_fix_envelope",
+    "ids": [
+      "F03-11"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::inquiries::tests::ask_reply_wakes_source_with_typed_inquiry_reply_packet_and_outcome_ref",
+    "ids": [
+      "F01-02"
+    ]
   }
 ]

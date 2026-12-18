@@ -278,6 +278,108 @@ pub(crate) fn wire_packet(thread: &str, status: &str, report: Option<&str>) -> O
     serde_json::to_string(&serde_json::Value::Object(packet)).ok()
 }
 
+fn strip_conversation_prefix(raw: &str) -> &str {
+    for prefix in [
+        "Conversation completed: ",
+        "Conversation failed: ",
+        "Conversation cancelled: ",
+        "Conversation uncertain: ",
+        "Conversation succeeded: ",
+    ] {
+        if let Some(rest) = raw.strip_prefix(prefix) {
+            return rest.trim();
+        }
+    }
+    raw.trim()
+}
+
+fn compact_packet_object(
+    obj: &serde_json::Map<String, serde_json::Value>,
+    limit: usize,
+    drop_lists: bool,
+) -> serde_json::Value {
+    let mut out = serde_json::Map::new();
+    let text_cap = (limit / 2).max(24);
+    for (k, v) in obj {
+        if drop_lists && matches!(k.as_str(), "evidence" | "caveats" | "remaining") {
+            continue;
+        }
+        match v {
+            serde_json::Value::String(s) => {
+                if matches!(k.as_str(), "t2ePacket" | "status" | "evidenceKind" | "ref") {
+                    out.insert(k.clone(), json!(s));
+                } else {
+                    out.insert(k.clone(), json!(clip(s, text_cap)));
+                }
+            }
+            serde_json::Value::Array(items) => {
+                let shrunk: Vec<serde_json::Value> = items
+                    .iter()
+                    .take(3)
+                    .map(|item| match item.as_str() {
+                        Some(s) => json!(clip(s, (text_cap / 2).max(20))),
+                        None => item.clone(),
+                    })
+                    .collect();
+                out.insert(k.clone(), serde_json::Value::Array(shrunk));
+            }
+            _ => {
+                out.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    serde_json::Value::Object(out)
+}
+
+fn encode_group_packet(items: &[(String, String)], per_item: usize, drop_lists: bool) -> String {
+    let rows: Vec<serde_json::Value> = items
+        .iter()
+        .enumerate()
+        .map(|(i, (state, out))| {
+            let slot = format!("#{i}({state})");
+            let trimmed = strip_conversation_prefix(out);
+            let outcome = match serde_json::from_str::<serde_json::Value>(trimmed) {
+                Ok(serde_json::Value::Object(obj)) if obj.contains_key("t2ePacket") => {
+                    if drop_lists && per_item <= 80 {
+                        let summary = obj
+                            .get("summary")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or(trimmed);
+                        json!(clip(summary, per_item))
+                    } else {
+                        compact_packet_object(&obj, per_item, drop_lists)
+                    }
+                }
+                _ => json!(clip(trimmed, per_item)),
+            };
+            json!({"slot":slot,"state":state,"outcome":outcome})
+        })
+        .collect();
+    serde_json::json!({"t2ePacket":"wait_group/v1","items":rows}).to_string()
+}
+
+pub(crate) fn group_wire_packet(items: &[(String, String)]) -> String {
+    if items.is_empty() {
+        return serde_json::json!({"t2ePacket":"wait_group/v1","items":[]}).to_string();
+    }
+    let first_budget = (3600 / items.len()).max(120);
+    let encoded = encode_group_packet(items, first_budget, false);
+    if encoded.chars().count() <= 4096 {
+        return encoded;
+    }
+    let tight_budget = (2400 / items.len()).max(48);
+    let compact = encode_group_packet(items, tight_budget, true);
+    if compact.chars().count() <= 4096 {
+        return compact;
+    }
+    let minimal: Vec<serde_json::Value> = items
+        .iter()
+        .enumerate()
+        .map(|(i, (state, _))| json!({"slot":format!("#{i}({state})"),"state":state}))
+        .collect();
+    serde_json::json!({"t2ePacket":"wait_group/v1","items":minimal}).to_string()
+}
+
 fn has_structured_summary(report: Option<&str>) -> bool {
     report
         .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
@@ -668,5 +770,40 @@ mod digest_tests {
         assert!(
             super::wire_packet("t-1", "completed", Some(r#"{"status":"unverified"}"#)).is_none()
         );
+    }
+
+    #[test]
+    fn group_wire_packet_keeps_valid_json_and_slot_labels_under_4096_chars() {
+        let long_outcome = super::wire_packet(
+            "child-1",
+            "completed",
+            Some(&format!(
+                r#"{{"summary":"{}","evidence":["{}"]}}"#,
+                "a".repeat(280),
+                "b".repeat(140)
+            )),
+        )
+        .unwrap();
+        let items = (0..12)
+            .map(|i| {
+                if i == 0 {
+                    (
+                        "failed".to_owned(),
+                        "Background failed\nerror details".to_owned(),
+                    )
+                } else {
+                    (
+                        "done".to_owned(),
+                        format!("Conversation completed: {long_outcome}"),
+                    )
+                }
+            })
+            .collect::<Vec<_>>();
+        let encoded = super::group_wire_packet(&items);
+        assert!(encoded.chars().count() <= 4096, "len={}", encoded.len());
+        let parsed: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(parsed["t2ePacket"], "wait_group/v1");
+        assert_eq!(parsed["items"][0]["slot"], "#0(failed)");
+        assert_eq!(parsed["items"][1]["slot"], "#1(done)");
     }
 }
