@@ -65,6 +65,9 @@ pub(crate) fn find_program(executable: &str, bundles: &[&str]) -> Result<PathBuf
 }
 impl RunnerId {
     pub(crate) fn executable(self) -> Result<PathBuf, String> {
+        if cfg!(test) {
+            return Err("Unit tests do not look up installed runner CLIs.".into());
+        }
         auth::auth_adapter(self).locate()
     }
 }
