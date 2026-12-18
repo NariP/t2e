@@ -1054,3 +1054,31 @@ fn slack_resync_refreshes_the_original_sender_title_and_body_in_place() {
 
 #[path = "analysis_tests.rs"]
 mod analysis_tests;
+
+#[test]
+fn a_read_slack_notice_stays_read_when_only_the_mention_spelling_changes() {
+    let (_p, mut db) = profile();
+    let src = source(&mut db, "work");
+    let row = |text: &str| json!({"messages":[{"ts":"1797559025.225349","user":"U01AAAA","senderName":"Teammate","text":text}]});
+    ingest(&mut db, "work", &src, &row("@Owner release finished")).unwrap();
+    let id = notices(&mut db, "work")[0]["id"].as_i64().unwrap();
+    action(
+        &mut db,
+        json!({"kind":"mark","organization":"work","id":id,"action":"read"}),
+    );
+    assert_eq!(notices(&mut db, "work")[0]["unread"], false);
+    ingest(&mut db, "work", &src, &row("<@U02BBBB> release finished")).unwrap();
+    let kept = &notices(&mut db, "work")[0];
+    assert_eq!(kept["unread"], false, "{kept}");
+    assert_eq!(kept["body"], "@Owner release finished");
+    ingest(&mut db, "work", &src, &row("@Owner release finished")).unwrap();
+    assert_eq!(notices(&mut db, "work")[0]["unread"], false);
+    ingest(
+        &mut db,
+        "work",
+        &src,
+        &row("@Owner release finished and verified"),
+    )
+    .unwrap();
+    assert_eq!(notices(&mut db, "work")[0]["unread"], true);
+}
