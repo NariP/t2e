@@ -8,6 +8,7 @@ import { discoverNodeTests, selectedTests, testBatches } from "./test-batches.mj
 import { testPacing } from "./test-load.mjs";
 import { openRun, saveSuite, summarize } from "./verification.mjs";
 
+const loadBeforeBuilds = loadavg()[0];
 const args = process.argv.slice(2);
 const prepare = args[0] === "--prepare";
 const tests = selectedTests(await discoverNodeTests(), args.slice(prepare ? 1 : 0));
@@ -18,7 +19,7 @@ let resultCode = 0;
 let problem = null;
 const root = await mkdtemp(join(tmpdir(), "t2e-test-build-"));
 try {
-  const env = { ...process.env, T2E_TEST_REPO_ROOT: process.cwd() };
+  const env = { ...process.env, TZ: "Asia/Seoul", T2E_TEST_REPO_ROOT: process.cwd() };
   if (prepare) {
     const inputs = new Map([
       ["tests/desktop/dev-servers.test.mjs", "integrations/agent-bridge/build.mjs"],
@@ -53,6 +54,7 @@ try {
   }
   const pacing = testPacing({
     load: loadavg()[0],
+    before: [loadBeforeBuilds],
     cores: availableParallelism(),
     env,
   });

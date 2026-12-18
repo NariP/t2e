@@ -275,3 +275,22 @@ test("a busy machine runs fewer test files at once and waits longer, and explici
   assert.deepEqual([chosen.concurrency, chosen.waitScale], [3, 1]);
   assert.equal(testPacing({ load: 5, cores: 0 }).concurrency, 4);
 });
+
+test("load the run's own build steps cause does not slow its tests, while outside load still does", () => {
+  const afterBuild = { load: 30, cores: 10 };
+  assert.deepEqual(
+    [
+      testPacing({ ...afterBuild, before: [3] }),
+      testPacing({ ...afterBuild, before: [25], env: { T2E_TEST_BASE_LOAD: "4" } }),
+    ].map((p) => [p.concurrency, p.waitScale]),
+    [
+      [4, 1],
+      [4, 1],
+    ],
+  );
+  const busyBefore = testPacing({ ...afterBuild, before: [22] });
+  assert.deepEqual([busyBefore.concurrency, busyBefore.waitScale], [1, 3]);
+  const settled = testPacing({ load: 12, cores: 10, before: [25] });
+  assert.deepEqual([settled.concurrency, settled.waitScale], [2, 2]);
+  assert.equal(testPacing({ ...afterBuild, env: { T2E_TEST_BASE_LOAD: "junk" } }).concurrency, 1);
+});
