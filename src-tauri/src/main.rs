@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 use t2e::{
-    artifacts, chrome, dev, migration, onboarding, organizations,
+    artifacts, chrome, dev, onboarding, organizations,
     profile::{self, ProfileRoot},
     remote, storage, workspace,
 };
@@ -41,7 +41,6 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(t2e::renderer::replies::Replies::default())
-        .manage(organizations::process::Processes::default())
         .manage(storage::Maintenance::default())
         .manage(t2e::simulator::Simulator::shared().clone())
         .manage(t2e::external_logs::Monitor::default())
@@ -156,7 +155,6 @@ fn main() {
                 t2e::external_logs::search_external_sessions,
                 t2e::external_logs::sync_external_session,
                 t2e::external_logs::external_sources,
-                t2e::external_logs::external_stop,
                 t2e::simulator::simulator_control,
                 t2e::jobs::jobs_control,
                 t2e::workspace::tools::workflows::workflow_card,
@@ -193,16 +191,9 @@ fn main() {
                 t2e::browser::billing::billing_selection,
                 t2e::today::dialogue::today_dialogue,
                 remote::remote_control,
-                remote::deploy::remote_deployment_ticket,
-                remote::previews::remote_share_preview,
                 remote::previews::preview_create,
                 remote::previews::preview_list,
                 remote::previews::preview_open,
-                migration::migration_preview,
-                migration::migration_last_report,
-                migration::migration_id_page,
-                migration::migration_apply,
-                migration::migration_cancel,
                 artifacts::run_artifact_action,
                 artifacts::artifact_library,
                 t2e::workspace::tools::connector_drafts::connector_draft_review,
@@ -217,7 +208,6 @@ fn main() {
                 artifacts::mcp::mcp_connections,
                 artifacts::script::artifact_script,
                 t2e::flows::bot_flow,
-                t2e::skill_delivery::skill_delivery,
                 artifacts::market::artifact_market,
                 artifacts::preview_artifact_git,
                 artifacts::pick_artifact_folder,
@@ -279,7 +269,6 @@ fn main() {
                 organizations::gh_login::gh_login_start,
                 organizations::gh_login::gh_login_cancel,
                 organizations::gh_login::gh_login_open,
-                organizations::clone::clone_git_repository,
                 organizations::store_key,
                 organizations::vault::vault_control,
                 organizations::vault_transfer::choose_vault_transfer,
@@ -288,7 +277,6 @@ fn main() {
                 organizations::renderer_git::session_git,
                 organizations::renderer_git::code_view,
                 organizations::project_git::project_git,
-                organizations::process::project_process,
                 t2e::workspace::dev_servers::dev_servers,
                 organizations::git_actions::project_git_action,
                 organizations::env_import::choose_env_credentials,
@@ -326,7 +314,6 @@ fn main() {
                 t2e::inbox::collector::collector_status,
                 t2e::inbox::collector::collector_set,
                 t2e::inbox::inbox_sync,
-                t2e::inbox::automation::inbox_automation,
                 t2e::inbox::inbox_reply,
                 storage::project_host::output_chunk,
                 storage::project_host::output_reveal,
@@ -380,7 +367,7 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("Could not start t2e")
-        .run(|app, event| {
+        .run(|_, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 t2e::renderer::terminals::Terminals::shared().shutdown();
                 onboarding::login::Logins::shared().shutdown();
@@ -388,7 +375,6 @@ fn main() {
                 t2e::workspace::tools::workflows::shutdown();
                 t2e::simulator::Simulator::shared().shutdown();
                 t2e::remote::Remote::shared().shutdown();
-                app.state::<organizations::process::Processes>().shutdown();
             }
         });
 }

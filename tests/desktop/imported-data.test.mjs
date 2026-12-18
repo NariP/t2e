@@ -1,130 +1,67 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import {
-  acceptDirectory,
-  initialAccountScope,
-} from "../../desktop-ui/src/features/onboarding/mapping.ts";
-import { ask, conversationApp, dom, nextFolder, problems, until } from "./conversation-helpers.mjs";
-import { cleanup } from "./fixture-host.mjs";
-import { fullBackup } from "./legacy-backup.mjs";
+  act,
+  ask,
+  conversationApp,
+  dom,
+  folder,
+  problems,
+  until,
+} from "./conversation-helpers.mjs";
 
 const directory = (app) => app.backend.invoke("read_profile_section", { section: "organizations" });
 const calls = (app, name) => app.backend.calls.filter((c) => c.command === name);
 
-async function migrated(t) {
-  const home = await realpath(await mkdtemp(join(tmpdir(), "t2e-garden-")));
-  cleanup(t, () => rm(home, { recursive: true, force: true }));
-  const backup = await fullBackup(t, home);
-  const source = await readFile(join(backup, "workspace.sqlite"));
-  const app = await conversationApp(t, {}, { env: { T2E_FIXTURE_BACKUP: backup } });
-  const preview = await app.backend.invoke("migration_preview");
-  const { counts, ticket, accounts } = preview;
-  assert.deepEqual(counts, {
-    account: 1,
-    attachmentReference: 1,
-    bot: 1,
-    journal: 1,
-    message: 3,
-    project: 1,
-    routine: 1,
-    session: 1,
-  });
-  assert.equal(preview.attachedMessages, 1);
-  assert.deepEqual(preview.organizations, ["hobby"]);
-  const organizations = { hobby: "personal" };
-  const reviewed = accounts.map((item) => ({
-    ...item,
-    ...initialAccountScope(item, organizations),
-  }));
+async function imported(t) {
+  const app = await conversationApp(t);
+  const before = await folder(app, "Garden notes");
+  const { id: project } = await act(app, { kind: "connectProject", org: "personal", path: before });
+  const db = new DatabaseSync(join(app.root, "workspace.sqlite3"), { timeout: 5000 });
+  const thread = "6a1f0c2e9b7d4e3a8c5b2f1e0d9c8b7a";
+  db.prepare("INSERT INTO threads(id,space,title) VALUES(?,?,?)").run(thread, project, "Seed plan");
+  const message = db.prepare("INSERT INTO messages(thread,role,body) VALUES(?,?,?)");
+  message.run(thread, "user", "Plan the spring beds");
+  message.run(thread, "assistant", "Start with herbs");
+  db.prepare("INSERT INTO imported_project_folders(project) VALUES(?)").run(project);
+  db.prepare("UPDATE spaces SET connected=0 WHERE id=?").run(project);
+  db.close();
+  await rm(before, { recursive: true, force: true });
+  const current = await directory(app);
   await app.backend.invoke("write_profile_section", {
     section: "organizations",
-    value: acceptDirectory(await directory(app), [], organizations, reviewed),
+    value: {
+      ...current,
+      accounts: [
+        ...current.accounts,
+        {
+          id: "imported-home-github",
+          label: "Home GitHub",
+          service: "github",
+          owner: "personal",
+          archived: false,
+          needsReconnect: true,
+          kind: "api-key",
+          scope: ["personal"],
+        },
+      ],
+    },
   });
-  const added = await app.backend.invoke("migration_apply", { ticket, organizations });
-  for (const [kind, count] of Object.entries(counts)) {
-    if (kind !== "account") assert.equal(added[kind], count, kind);
-  }
   const view = await app.restart();
-  assert.deepEqual(await readFile(join(backup, "workspace.sqlite")), source, "source unchanged");
+  const home = await folder(app, "garden-moved");
   return { app, view, ui: dom(view), home };
 }
 
-test("after migration_apply, reconnecting the folder restores conversations, bot, paused routine and finished todo", async (t) => {
-  const { app, view, ui, home } = await migrated(t);
-  await ui.openProjects();
-  assert.deepEqual(await ask(app, { kind: "projects" }), [], "the project waits for its folder");
-  assert.ok(!ui.text().includes("Garden notes"));
-  await nextFolder(app, home);
-  await ui.click("프로젝트 추가");
-  await ui.shows("프로젝트에 붙일 태그를 선택하세요.");
-  await ui.click("폴더 선택");
-  const project = await until(
-    async () => (await ask(app, { kind: "projects" })).find((row) => row.path === home),
-    "project connected",
-  );
-  assert.equal(project.name, "Garden notes");
-  assert.equal(project.org, "personal");
-  assert.equal((await ask(app, { kind: "projects" })).length, 1, "no second project is made");
-  await ui.openSession("Seed plan");
-  await ui.shows("Start with herbs");
-  assert.ok(!ui.text().includes("Internal planning instruction"));
-  assert.deepEqual(
-    ui.all("article.work-message .markdown p").map((el) => el.textContent),
-    ["Plan the spring beds", "Start with herbs"],
-  );
-  assert.deepEqual(
-    ui.all("article.work-message .sent-attachments").map((el) => el.textContent),
-    ["beds.txt"],
-  );
-
-  ui.w.location.hash = "bots";
-  await ui.shows("Garden Helper");
-  await ui.shows("Plan the beds");
-
-  ui.w.location.hash = "routines";
-  await ui.shows("Watering report");
-  await ui.shows("일시정지 · Garden notes");
-  await ui.shows("기존 대화 · Seed plan");
-  await ui.shows("List what to water");
-
-  ui.w.location.hash = "journal";
-  await until(() => view.doc.querySelector(".journal-page"), "journal page");
-  const calendar = await until(() => {
-    const trigger = view.doc.querySelector('button[aria-label^="일지 날짜:"]');
-    if (trigger?.getAttribute("aria-expanded") === "false") trigger.click();
-    return view.doc.querySelector(".ui-calendar");
-  }, "calendar");
-  for (let i = 0; i < 24 && !calendar.textContent.includes("2026년 1월"); i++) {
-    calendar.querySelector('button[aria-label="이전 달"]').click();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  }
-  [...calendar.querySelectorAll(".ui-calendar-grid button")]
-    .find((b) => b.textContent === "15")
-    .click();
-  const entry = await until(
-    () =>
-      ui
-        .all("article.journal-entry")
-        .find((a) => a.querySelector("strong")?.textContent === "Order seeds"),
-    "migrated todo",
-  );
-  assert.match(entry.textContent, /Basil and thyme/);
-  assert.match(entry.textContent, /Garden notes/);
-  assert.match(entry.textContent, /Receipt saved/);
-  assert.equal(entry.closest(".journal-column").querySelector("h3").firstChild.textContent, "완료");
-  assert.deepEqual(problems(app), []);
-});
-
-test("a key account copied from a backup is listed for its organization only as registered without a key, and entering the key again in the vault makes it usable", async (t) => {
-  const { app, view, ui } = await migrated(t);
+test("a key account kept from an earlier import is listed for its organization only as registered without a key, and entering the key again in the vault makes it usable", async (t) => {
+  const { app, view, ui } = await imported(t);
   const before = (await directory(app)).accounts;
   assert.equal(before.length, 1);
   assert.equal(before[0].needsReconnect, true);
   assert.deepEqual([...before[0].scope], ["personal"]);
-  assert.equal(calls(app, "store_key").length, 0, "no secret is copied from the backup");
+  assert.equal(calls(app, "store_key").length, 0, "no secret is kept from the import");
 
   ui.w.location.hash = "vault";
   await ui.choose("조직 태그", "Company");
@@ -174,7 +111,7 @@ test("a key account copied from a backup is listed for its organization only as 
 });
 
 test("project_reconnect lists disconnected imported projects, requires approval card confirmation, keeps project disconnected on deny, and preserves ID and history on approve", async (t) => {
-  const { app, view, ui, home } = await migrated(t);
+  const { app, view, ui, home } = await imported(t);
 
   assert.deepEqual(await ask(app, { kind: "projects" }), [], "project starts disconnected");
   const pendingBefore = await ask(app, { kind: "importedProjects", org: "personal" });
@@ -264,14 +201,9 @@ test("project_reconnect lists disconnected imported projects, requires approval 
   await ui.shows("Garden notes");
   await ui.openSession("Seed plan");
   await ui.shows("Start with herbs");
-  assert.ok(!ui.text().includes("Internal planning instruction"));
   assert.deepEqual(
     ui.all("article.work-message .markdown p").map((el) => el.textContent),
     ["Plan the spring beds", "Start with herbs"],
-  );
-  assert.deepEqual(
-    ui.all("article.work-message .sent-attachments").map((el) => el.textContent),
-    ["beds.txt"],
   );
   assert.deepEqual(problems(app), []);
 });

@@ -1,5 +1,4 @@
 use super::*;
-use crate::organizations::process::Processes;
 use crate::test_support::{conversation, folders, profile_database, project as create_project};
 use crate::workspace::model::{self, database};
 use crate::workspace::tools::{self, Context};
@@ -85,7 +84,6 @@ fn prepare(f: &Fixture, action: &str, ids: &[&String]) -> String {
 fn archiving_from_the_conversation_waits_for_the_card_and_runs_once() {
     let f = fixture();
     let root = f.profile.path();
-    let processes = Processes::default();
     let ticket = prepare(&f, "archive", &[&f.sibling]);
     assert_eq!(
         archived(&f, &f.sibling),
@@ -108,7 +106,7 @@ fn archiving_from_the_conversation_waits_for_the_card_and_runs_once() {
         )
         .unwrap();
     assert_eq!(card["expires"], created + 86_400);
-    let done = commit(root, &processes, &ticket).unwrap();
+    let done = commit(root, &ticket).unwrap();
     assert_eq!(done["state"], "done", "{done}");
     assert!(done["message"].as_str().unwrap().contains("보관했어요"));
     assert_eq!(archived(&f, &f.sibling), Some(true));
@@ -116,7 +114,7 @@ fn archiving_from_the_conversation_waits_for_the_card_and_runs_once() {
         &mut database(root).unwrap(),
         json!({"kind":"archiveThread","id":f.sibling,"archived":false}),
     );
-    assert_eq!(commit(root, &processes, &ticket).unwrap(), done);
+    assert_eq!(commit(root, &ticket).unwrap(), done);
     assert_eq!(archived(&f, &f.sibling), Some(false), "a ticket runs once");
     let outcome = call(&f, &f.thread, "ticket", json!({"ticket":ticket}));
     assert_eq!(outcome["state"], "done");
@@ -157,15 +155,14 @@ fn deleting_takes_only_archived_conversations_of_the_same_project_and_is_dangero
     assert_eq!(card["danger"], true);
     assert_eq!(card["kind"], "session.delete");
     assert!(!card["warnings"].as_array().unwrap().is_empty());
-    let processes = Processes::default();
-    assert_eq!(commit(&root, &processes, &ticket).unwrap()["state"], "done");
+    assert_eq!(commit(&root, &ticket).unwrap()["state"], "done");
     assert_eq!(archived(&f, &f.sibling), None);
     let changed = prepare(&f, "delete", &[&f.third]);
     act(
         &mut f.db,
         json!({"kind":"archiveThread","id":f.third,"archived":false}),
     );
-    let error = commit(&root, &processes, &changed).unwrap_err();
+    let error = commit(&root, &changed).unwrap_err();
     assert!(error.ends_with("다시 확인해 주세요."), "{error}");
     assert_eq!(archived(&f, &f.third), Some(false));
     assert_eq!(review(&root, &changed).unwrap()["state"], "pending");
@@ -175,14 +172,13 @@ fn deleting_takes_only_archived_conversations_of_the_same_project_and_is_dangero
 fn expired_tickets_and_archived_origins_ask_to_check_again() {
     let mut f = fixture();
     let root = f.profile.path().to_owned();
-    let processes = Processes::default();
     let ticket = prepare(&f, "archive", &[&f.sibling]);
     f.db.execute(
         "UPDATE tickets SET expires=unixepoch()-1 WHERE ticket=?",
         [&ticket],
     )
     .unwrap();
-    let error = commit(&root, &processes, &ticket).unwrap_err();
+    let error = commit(&root, &ticket).unwrap_err();
     assert!(error.ends_with("다시 확인해 주세요."), "{error}");
     assert_eq!(review(&root, &ticket).unwrap()["state"], "expired");
     let ticket = prepare(&f, "archive", &[&f.sibling]);
@@ -190,7 +186,7 @@ fn expired_tickets_and_archived_origins_ask_to_check_again() {
         &mut f.db,
         json!({"kind":"archiveThread","id":f.thread,"archived":true}),
     );
-    let error = commit(&root, &processes, &ticket).unwrap_err();
+    let error = commit(&root, &ticket).unwrap_err();
     assert!(error.ends_with("다시 확인해 주세요."), "{error}");
     assert_eq!(archived(&f, &f.sibling), Some(false));
 }
@@ -199,13 +195,9 @@ fn expired_tickets_and_archived_origins_ask_to_check_again() {
 fn cancelled_tickets_never_run_and_interrupted_runs_become_unconfirmed_failures() {
     let f = fixture();
     let root = f.profile.path();
-    let processes = Processes::default();
     let ticket = prepare(&f, "archive", &[&f.sibling]);
     assert_eq!(cancel(root, &ticket).unwrap(), json!({"state":"cancelled"}));
-    assert_eq!(
-        commit(root, &processes, &ticket).unwrap()["state"],
-        "cancelled"
-    );
+    assert_eq!(commit(root, &ticket).unwrap()["state"], "cancelled");
     assert_eq!(archived(&f, &f.sibling), Some(false));
     let other = prepare(&f, "archive", &[&f.sibling]);
     f.db.execute(
@@ -226,7 +218,6 @@ fn cancelled_tickets_never_run_and_interrupted_runs_become_unconfirmed_failures(
 fn a_replying_conversation_is_warned_about_and_kept_until_it_finishes() {
     let f = fixture();
     let root = f.profile.path();
-    let processes = Processes::default();
     let lock = crate::workspace::thread_lock(root, &f.sibling).unwrap();
     lock.try_lock().unwrap();
     let ticket = prepare(&f, "archive", &[&f.sibling, &f.third]);
@@ -235,12 +226,12 @@ fn a_replying_conversation_is_warned_about_and_kept_until_it_finishes() {
         card["warnings"][0].as_str().unwrap().contains("Old draft"),
         "{card}"
     );
-    let error = commit(root, &processes, &ticket).unwrap_err();
+    let error = commit(root, &ticket).unwrap_err();
     assert!(error.ends_with("다시 확인해 주세요."), "{error}");
     assert_eq!(archived(&f, &f.third), Some(false));
     assert_eq!(review(root, &ticket).unwrap()["state"], "pending");
     drop(lock);
-    assert_eq!(commit(root, &processes, &ticket).unwrap()["state"], "done");
+    assert_eq!(commit(root, &ticket).unwrap()["state"], "done");
     assert_eq!(archived(&f, &f.sibling), Some(true));
     assert_eq!(archived(&f, &f.third), Some(true));
 }
@@ -262,7 +253,7 @@ fn restoring_takes_only_archived_conversations() {
     );
     let ticket = prepare(&f, "restore", &[&f.sibling]);
     assert_eq!(review(&root, &ticket).unwrap()["confirmLabel"], "복원");
-    let done = commit(&root, &Processes::default(), &ticket).unwrap();
+    let done = commit(&root, &ticket).unwrap();
     assert_eq!(done["state"], "done", "{done}");
     assert_eq!(archived(&f, &f.sibling), Some(false));
 }

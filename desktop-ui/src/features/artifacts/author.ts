@@ -8,7 +8,6 @@ export type Action = {
 export type ToolStep = { connector: string; revision: number; action: string; input?: string };
 export type Document =
   | { type: "journalEvent"; topic: string; prefix: string }
-  | { type: "inboxLookup"; prefix: string; field: string }
   | {
       type: "simulator";
       label: string;

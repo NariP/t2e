@@ -1,10 +1,7 @@
 use super::*;
 use crate::{
     onboarding::RunnerId,
-    organizations::{
-        process::{Action, Processes},
-        vault::{read_secret, write_secret, WrappingKey},
-    },
+    organizations::vault::{read_secret, write_secret, WrappingKey},
     workspace::bridge::{self, Agent, Request},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -584,24 +581,27 @@ fn a_remote_outside_the_profile_account_or_a_revoked_account_is_refused_before_a
 #[test]
 fn the_project_terminal_gets_the_same_identity_and_credential() {
     let f = fixture();
-    let processes = Processes::default();
-    let call = |action: Value| {
-        processes.handle_with(
+    let terminals = crate::renderer::terminals::Terminals::default();
+    let id = terminals
+        .open_shell(
             &f.root,
-            THREAD,
-            serde_json::from_value::<Action>(action).unwrap(),
+            "p",
+            Path::new("/bin/sh"),
+            &["-c", "git commit -q --allow-empty -m terminal && git --no-pager log -1 --format='who=%an|%ce' && git push -q origin HEAD:main; printf 'pushed=%s\\n' \"$?\"; exec cat"],
             &TestKey,
+            &[],
         )
-    };
-    call(json!({"op":"start","slot":"terminal"})).unwrap();
-    call(json!({"op":"input","text":"git commit -q --allow-empty -m terminal && git --no-pager log -1 --format='who=%an|%ce' && git push -q origin HEAD:main; printf 'pushed=%s\\n' \"$?\"\n"})).unwrap();
+        .unwrap();
     let start = Instant::now();
     let output = loop {
-        let status = call(json!({"op":"status"})).unwrap();
-        let text = status["sessions"][0]["output"]
-            .as_str()
-            .unwrap_or("")
-            .to_owned();
+        let read = terminals.read(&id, 0).unwrap();
+        let bytes: Vec<u8> = read["bytes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b.as_u64().unwrap() as u8)
+            .collect();
+        let text = String::from_utf8_lossy(&bytes).into_owned();
         if text.lines().any(|l| {
             l.trim()
                 .strip_prefix("pushed=")
@@ -630,7 +630,7 @@ fn the_project_terminal_gets_the_same_identity_and_credential() {
         .authorized
         .iter()
         .all(|v| v.ends_with(&STANDARD.encode(format!("x-access-token:{TOKEN}")))));
-    processes.shutdown();
+    terminals.shutdown();
 }
 
 #[test]

@@ -316,11 +316,6 @@ pub enum Document {
         topic: String,
         prefix: String,
     },
-    #[serde(rename = "inboxLookup")]
-    InboxLookup {
-        prefix: String,
-        field: String,
-    },
     Simulator {
         label: String,
         min: u32,
@@ -782,9 +777,6 @@ impl Bundle {
                         && prefix.len() <= 128
                         && !prefix.chars().any(char::is_control)
                 }
-                Document::InboxLookup { prefix, field } => {
-                    identifier(prefix) && prefix.len() <= 24 && identifier(field)
-                }
                 Document::List { items } => lines(items),
                 Document::Steps { steps, calls } => lines(steps) && valid_calls(steps, calls),
                 Document::Table { columns, rows } => {
@@ -807,11 +799,7 @@ impl Bundle {
             for path in scripts {
                 if !matches!(
                     self.files.get(path),
-                    Some(
-                        Document::JournalEvent { .. }
-                            | Document::Steps { .. }
-                            | Document::InboxLookup { .. }
-                    )
+                    Some(Document::JournalEvent { .. } | Document::Steps { .. })
                 ) {
                     return Err(format!("Expected steps in {path}"));
                 }
@@ -819,11 +807,7 @@ impl Bundle {
             for panel in panels {
                 if matches!(
                     self.files.get(&panel.entry),
-                    Some(
-                        Document::JournalEvent { .. }
-                            | Document::Steps { .. }
-                            | Document::InboxLookup { .. }
-                    )
+                    Some(Document::JournalEvent { .. } | Document::Steps { .. })
                 ) {
                     return Err(format!("Expected view in {}", panel.entry));
                 }

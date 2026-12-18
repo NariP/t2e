@@ -46,35 +46,3 @@ test("paired phone views display only scoped results and offer actions only for 
   );
   assert.match(root.textContent, /Review/);
 });
-
-test("a deployment requires choosing the reviewed repository, run and commit on the authorized phone", async (t) => {
-  const { display } = await import("../../integrations/mobile/dashboard.mjs");
-  const dom = new JSDOM("<main></main>");
-  t.after(() => dom.window.close());
-  const panel = dom.window.document.querySelector("main");
-  const actions = [];
-  const items = [
-    {
-      id: "ticket",
-      repository: "work/site",
-      run: "42",
-      environment: 88,
-      commit: "a".repeat(40),
-      state: "pending",
-      account: "Team",
-    },
-  ];
-  display(panel, "deployments", { writable: false, items }, (p) => actions.push(p));
-  assert.ok(!panel.querySelector("button"));
-  display(panel, "deployments", { writable: true, items }, (p) => actions.push(p));
-  assert.match(panel.textContent, /work\/site/);
-  assert.match(panel.textContent, /42/);
-  assert.match(panel.textContent, /a{40}/);
-  assert.deepEqual(actions, []);
-  const allow = [...panel.querySelectorAll("button")].find(
-    (el) => el.textContent === "Approve deployment",
-  );
-  assert.ok(allow);
-  allow.click();
-  assert.deepEqual(actions, [{ kind: "resolveDeployment", id: "ticket", approve: true }]);
-});

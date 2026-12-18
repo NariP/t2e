@@ -1,4 +1,4 @@
-use super::process::directory;
+use super::project_git;
 use crate::workspace::model;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::Deserialize;
@@ -15,6 +15,18 @@ use std::{
 use uuid::Uuid;
 type Result<T> = std::result::Result<T, String>;
 use crate::err;
+pub(crate) fn directory(root: &Path, thread: &str) -> Result<(PathBuf, String)> {
+    let db = model::database(root)?;
+    let (path,org):(String,String)=db.query_row("SELECT s.path,s.org FROM spaces s JOIN threads t ON t.space=s.id WHERE t.id=?1 AND s.kind='project' AND s.connected=1 AND t.archived=0",[thread],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|_|"Choose an active conversation in a connected project.")?;
+    Ok((
+        PathBuf::from(
+            project_git::run_directory(&db, thread, Some(path))?.ok_or("Project unavailable.")?,
+        )
+        .canonicalize()
+        .map_err(err)?,
+        org,
+    ))
+}
 pub(crate) const SCHEMA:&str="CREATE TABLE IF NOT EXISTS background_commands(id TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,recipe TEXT NOT NULL,script TEXT NOT NULL,cwd TEXT NOT NULL,state TEXT NOT NULL,pid INTEGER,started INTEGER,output TEXT NOT NULL DEFAULT '',code INTEGER);CREATE INDEX IF NOT EXISTS background_queue ON background_commands(state);
 CREATE TRIGGER IF NOT EXISTS background_receipt AFTER UPDATE OF state ON background_commands
 WHEN old.state IN ('running','starting') AND new.state IN ('complete','failed','interrupted')

@@ -575,18 +575,6 @@
     "description": "desktop_pet:{enabled?:boolean} reads or toggles the local screen companion preference."
   },
   {
-    "name": "migration",
-    "batch": {"actions": ["", "status", "id_page"], "safety": "approval_required"},
-    "mutating": true,
-    "description": "migration:{action?:status|id_page|preview|apply|cancel,kind?,after?,path?,organizations?,confirmToken?} reads migration reports or ID history, stages a backup preview, cancels a staged backup, or applies migration with the preview id after user approval.",
-    "readOnlyActions": [
-      "",
-      "status",
-      "id_page",
-      "apply"
-    ]
-  },
-  {
     "name": "start_project",
     "botChat": true,
     "batch": {"safety": "approval_required"},

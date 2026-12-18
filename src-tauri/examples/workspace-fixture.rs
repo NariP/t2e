@@ -599,16 +599,6 @@ fn bundled_simulator(root: &Path) -> Result<Value, String> {
     }
 }
 #[tauri::command]
-async fn migration_preview(root: tauri::State<'_, ProfileRoot>) -> Result<Option<Value>, String> {
-    let Some(source) = std::env::var_os("T2E_FIXTURE_BACKUP").map(PathBuf::from) else {
-        return Ok(None);
-    };
-    let preview = t2e::migration::preview_selected(&root.0, &source)?;
-    serde_json::to_value(preview)
-        .map(Some)
-        .map_err(|e| e.to_string())
-}
-#[tauri::command]
 fn chrome_pair_start(
     root: tauri::State<'_, ProfileRoot>,
     organization_id: String,
@@ -624,7 +614,6 @@ fn forwarder(path: &Path) -> Result<Forwarder, String> {
     let app = mock_builder()
         .manage(ProfileRoot::open(path.to_owned()).map_err(|e| e.to_string())?)
         .manage(t2e::storage::Maintenance::default())
-        .manage(t2e::organizations::process::Processes::default())
         .manage(t2e::renderer::replies::Replies::default())
         .manage(remote)
         .invoke_handler(tauri::generate_handler![
@@ -664,11 +653,6 @@ fn forwarder(path: &Path) -> Result<Forwarder, String> {
             t2e::chrome::chrome_pair_status,
             t2e::chrome::links::chrome_link_settings,
             t2e::chrome::chrome_pair_revoke,
-            migration_preview,
-            t2e::migration::migration_apply,
-            t2e::migration::migration_last_report,
-            t2e::migration::migration_id_page,
-            t2e::migration::migration_cancel,
             t2e::storage::creative::creative_index,
             t2e::storage::creative::creative_action,
             t2e::storage::renderer_files::attachment_image,
@@ -812,7 +796,6 @@ fn main() -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .is_some_and(|v| v["enabled"] == true);
     let git_cards = t2e::organizations::git_actions::Cards::default();
-    let processes = t2e::organizations::process::Processes::default();
     let held = conversation_fixture::held();
     let terminals = t2e::renderer::terminals::Terminals::default();
     for line in std::io::stdin().lock().lines() {
@@ -878,9 +861,6 @@ fn main() -> Result<(), String> {
                     &root.0.join("fixture-package"),
                 )?)
                 .map_err(|e| e.to_string()),
-                "skill_delivery"=>t2e::skill_delivery::handle(&root,serde_json::from_value(component).map_err(|e|e.to_string())?,|_,_,_,prompt|{
-                    if prompt.contains("personal reporting instructions"){Ok("personal reporting output".into())}else if prompt.contains("work reporting instructions"){Ok("work reporting output".into())}else{Err("Unexpected project skill".into())}
-                }),
                 "fixture_archive_tick" => t2e::workspace::model::delegation::archive_due(&db,args["at"].as_i64().ok_or("Specify fixture time")?).map(|n|json!(n)),
                 "fixture_report_tick" => t2e::today::report_tick(&mut db,args["at"].as_i64().ok_or("Specify fixture time")?).map(|next|json!(next)),
                 "fixture_flow_autonomy"=> {
@@ -931,12 +911,6 @@ fn main() -> Result<(), String> {
                 }),|id,bytes|t2e::organizations::vault::write_secret(&root.0,&organization_fixture::TestKey,id,bytes)),
 
                 "project_background"=>t2e::organizations::background::handle(&root.0,args["thread"].as_str().ok_or("Missing thread")?,serde_json::from_value(args["action"].clone()).map_err(|e|e.to_string())?,&std::env::current_exe().map_err(|e|e.to_string())?),
-                "project_process" => processes.handle_with(
-                    &root.0,
-                    args["thread"].as_str().ok_or("Thread required")?,
-                    serde_json::from_value(args["action"].clone()).map_err(|e| e.to_string())?,
-                    &organization_fixture::TestKey,
-                ),
                 "project_git_action" => git_cards.handle(
                     &root.0,
                     args["thread"].as_str().ok_or("Thread required")?,
@@ -961,7 +935,7 @@ fn main() -> Result<(), String> {
                     args["action"].as_str().ok_or("Action required")?,
                     args["id"].as_str(),
                 ),
-                "project_git" => processes.git(
+                "project_git" => t2e::organizations::project_git::handle(
                     &root.0,
                     args["thread"].as_str().ok_or("Thread ID required")?,
                     args["action"].as_str().ok_or("Action required")?,
@@ -1081,7 +1055,6 @@ fn main() -> Result<(), String> {
                     &root,
                     serde_json::from_value(component).map_err(|e| e.to_string())?,
                 ),
-                "inbox_automation" => t2e::inbox::automation::act(&root,serde_json::from_value(component).map_err(|e|e.to_string())?),
                 "inbox_sync" => t2e::inbox::sync_with(
                     &root,
                     args["organization"]
@@ -1126,7 +1099,7 @@ fn main() -> Result<(), String> {
                     }
                     let thread = component["thread"].as_str().map(str::to_owned);
                     let id = component["id"].as_i64();
-                    let value = processes.mutate(
+                    let value = t2e::workspace::model::mutate(
                         &mut db,
                         serde_json::from_value(component.clone()).map_err(|e| e.to_string())?,
                     )?;

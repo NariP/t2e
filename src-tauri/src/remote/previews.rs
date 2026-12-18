@@ -1,14 +1,12 @@
-use crate::browser;
 use std::{
     collections::HashMap,
     fs::OpenOptions,
     io::Read,
-    net::{Ipv4Addr, Ipv6Addr},
     os::unix::fs::OpenOptionsExt,
     path::Path,
     sync::{Arc, Mutex},
 };
-use tauri::{AppHandle, Manager, State};
+use tauri::State;
 use uuid::Uuid;
 const LIMIT: usize = 8 * 1024 * 1024;
 pub(crate) type Shared = Arc<Mutex<Bank>>;
@@ -140,131 +138,6 @@ impl Bank {
         self.0.remove(id);
     }
 }
-pub(super) fn local_site(raw: &str) -> bool {
-    let Ok(url) = browser::web_url(raw) else {
-        return false;
-    };
-    match url.host() {
-        Some(url::Host::Ipv4(ip)) => ip == Ipv4Addr::LOCALHOST,
-        Some(url::Host::Ipv6(ip)) => ip == Ipv6Addr::LOCALHOST,
-        Some(url::Host::Domain("localhost")) => true,
-        _ => false,
-    }
-}
-#[cfg(target_os = "macos")]
-fn snapshot(view: tauri::Webview) -> Result<Payload, String> {
-    use std::{sync::mpsc, time::Duration};
-    let original = view.url().map_err(|_| "No active local site")?;
-    if !local_site(original.as_str()) {
-        return Err("Select an open loopback site".into());
-    }
-    let (tx, rx) = mpsc::sync_channel(1);
-    view.with_webview(move |native| unsafe {
-        let wk: &objc2_web_kit::WKWebView = &*native.inner().cast();
-        let callback = block2::RcBlock::new(
-            move |data: *mut objc2_foundation::NSData, error: *mut objc2_foundation::NSError| {
-                let result = if !error.is_null() || data.is_null() {
-                    Err("Could not capture this local page")
-                } else {
-                    let bytes = &*data;
-                    if bytes.len() > LIMIT {
-                        Err("Local page snapshot exceeds 8 MiB")
-                    } else {
-                        Ok(bytes.to_vec())
-                    }
-                };
-                let _ = tx.try_send(result);
-            },
-        );
-        wk.createPDFWithConfiguration_completionHandler(None, &callback);
-    })
-    .map_err(|_| "Local browser tab unavailable")?;
-    let bytes = rx
-        .recv_timeout(Duration::from_secs(10))
-        .map_err(|_| "Local site capture timed out")??;
-    if view.url().map_err(|_| "Local tab closed")? != original || !bytes.starts_with(b"%PDF-") {
-        return Err("Local site changed during capture".into());
-    }
-    Ok(Payload {
-        bytes: bytes.into(),
-        mime: "application/pdf",
-    })
-}
-#[cfg(not(target_os = "macos"))]
-fn snapshot(_: tauri::Webview) -> Result<Payload, String> {
-    Err("Local site snapshots require macOS".into())
-}
-#[derive(serde::Serialize)]
-pub struct Link {
-    id: Uuid,
-    url: String,
-    minutes: u16,
-}
-#[tauri::command]
-pub async fn remote_share_preview(
-    app: AppHandle,
-    remote: State<'_, super::Remote>,
-    org: String,
-    minutes: u16,
-    tab: Option<Uuid>,
-) -> Result<Option<Link>, String> {
-    if !(1..=60).contains(&minutes) {
-        return Err("Choose a duration from 1 to 60 minutes".into());
-    }
-    let store = browser::scope(&app, &org)?;
-    let (origin, bank) = {
-        let active = remote.0.lock().map_err(|_| "Remote service unavailable")?;
-        let s = active
-            .as_ref()
-            .ok_or("Turn on private remote access first")?;
-        (s.proxy.origin.clone(), s.previews.clone())
-    };
-    let payload = if let Some(id) = tab {
-        let view = app
-            .get_webview(&browser::tab_label(store, id))
-            .ok_or("This site tab is closed")?;
-        tauri::async_runtime::spawn_blocking(move || snapshot(view))
-            .await
-            .map_err(|e| e.to_string())??
-    } else {
-        if std::env::var_os("T2E_PROFILE_ROOT").is_some() {
-            return Err("Desktop file selection is disabled in an isolated profile".into());
-        }
-        let Some(file) = rfd::AsyncFileDialog::new()
-            .add_filter(
-                "Preview",
-                &[
-                    "txt", "md", "csv", "json", "html", "pdf", "png", "jpg", "jpeg",
-                ],
-            )
-            .pick_file()
-            .await
-        else {
-            return Ok(None);
-        };
-        let path = file.path().to_owned();
-        tauri::async_runtime::spawn_blocking(move || Payload::file(&path))
-            .await
-            .map_err(|e| e.to_string())??
-    };
-    let active = remote.0.lock().map_err(|_| "Remote service unavailable")?;
-    if active
-        .as_ref()
-        .is_none_or(|s| !Arc::ptr_eq(&s.previews, &bank))
-    {
-        return Err("Remote session changed. Share the snapshot again".into());
-    }
-    let id = bank
-        .lock()
-        .map_err(|_| "Preview service unavailable")?
-        .publish(&org, payload, minutes, super::store::unix_now())?;
-    Ok(Some(Link {
-        id,
-        url: format!("{origin}/api/preview/{id}"),
-        minutes,
-    }))
-}
-
 fn project_org(root: &std::path::Path, project: &str) -> Result<String, String> {
     let db = crate::workspace::model::database(root)?;
     let org: String = db

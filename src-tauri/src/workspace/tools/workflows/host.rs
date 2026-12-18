@@ -17,7 +17,7 @@ use std::{
     sync::LazyLock,
     time::Duration,
 };
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
 
 const REPEATABLE: &str = "repeatableCode";
@@ -87,7 +87,7 @@ pub(super) fn code_folder(
     thread: &str,
 ) -> Result<PathBuf> {
     if scope.project {
-        return crate::organizations::process::directory(root, thread).map(|(path, _)| path);
+        return crate::organizations::background::directory(root, thread).map(|(path, _)| path);
     }
     let home = root.join("agent-home").join(thread);
     std::fs::create_dir_all(&home).map_err(crate::err)?;
@@ -404,8 +404,7 @@ fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -
                 json!({"title":review["title"],"details":review["rows"]}),
             ));
         }
-        let processes = app.state::<crate::organizations::process::Processes>();
-        if let Err(reason) = crate::tickets::commit(root, &processes, ticket) {
+        if let Err(reason) = crate::tickets::commit(root, ticket) {
             return Ok(Outcome::Failed(reason));
         }
         let report = crate::tickets::read_for(&db, &run.thread, ticket)?;

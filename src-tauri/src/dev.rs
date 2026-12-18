@@ -178,7 +178,6 @@ mod tests {
             "onboarding_login_submit_code",
             "chrome_pair_start",
             "store_key",
-            "clone_git_repository",
             "release_install",
             "run_artifact_action",
             "sleep_manual",

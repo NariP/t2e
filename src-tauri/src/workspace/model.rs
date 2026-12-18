@@ -203,23 +203,18 @@ fn initialize(db: &mut Connection) -> Result<()> {
     let retention = crate::organizations::run_records::pending_retention(db)?;
     crate::organizations::run_records::prune_due(db, retention)?;
     imported_folders::setup(db)?;
-    crate::migration::recover_imported_bots(db)?;
     sync::install(db)?;
     crate::usage::setup(db)?;
     crate::tickets::setup(db)?;
     crate::inbox::model::setup(db)?;
-    db.execute_batch(crate::inbox::automation::SCHEMA)
-        .map_err(error)?;
     crate::runners::custom::ensure_schema(db)?;
     crate::jobs::swarm_board::ensure_schema(db)?;
     crate::jobs::prepare_overview(db)?;
     crate::today::bots::autonomy::install(db)?;
     crate::routines::model::install(db)?;
-    db.execute_batch(crate::skill_delivery::improvement::SCHEMA)
+    db.execute_batch(crate::skill_improvement::SCHEMA)
         .map_err(error)?;
     super::tools::install_profiles(db)?;
-    db.execute_batch(crate::skill_delivery::SCHEMA)
-        .map_err(error)?;
     db.execute_batch(crate::organizations::background::SCHEMA)
         .map_err(error)?;
     db.execute_batch(crate::renderer::catalog::SCHEMA)

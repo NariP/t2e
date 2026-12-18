@@ -352,20 +352,10 @@ fn a_conversation_generation_waits_for_its_confirmation_card_before_anything_is_
     assert!(queue::due(&db, i64::MAX / 2).unwrap().is_empty());
     assert_eq!(call("generation_status", json!({}))["jobs"], json!([]));
     assert_eq!(card["generationKey"]["connectorId"], id);
-    assert!(crate::tickets::commit(
-        &root.0,
-        &crate::organizations::process::Processes::default(),
-        &ticket
-    )
-    .is_err());
+    assert!(crate::tickets::commit(&root.0, &ticket).is_err());
     assert!(queue::due(&db, i64::MAX / 2).unwrap().is_empty());
     root.write("organizations",&json!({"organizations":[{"id":"personal"}],"connectorBindings":[{"organization":"personal","connectorId":id,"service":"mureka","origin":"https://api.mureka.ai","keyId":"account"}],"accounts":[{"id":"account","scope":["personal"],"service":"mureka"}]})).unwrap();
-    let done = crate::tickets::commit(
-        &root.0,
-        &crate::organizations::process::Processes::default(),
-        &ticket,
-    )
-    .unwrap();
+    let done = crate::tickets::commit(&root.0, &ticket).unwrap();
     assert_eq!(done["state"], "done");
     assert_eq!(queue::due(&db, i64::MAX / 2).unwrap().len(), 1);
     let history = call("generation_status", json!({}));

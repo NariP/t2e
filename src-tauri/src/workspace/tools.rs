@@ -29,7 +29,6 @@ mod inquiries;
 mod journal;
 pub(crate) mod login_code;
 pub(super) mod memory;
-mod migration;
 mod mobile;
 mod panels;
 mod pet;
@@ -296,7 +295,6 @@ dispatch! { ctx, scope, action, args;
     "polish_text" => polish::call(ctx, scope, args),
     "app_update" => releases::call(ctx, args),
     "desktop_pet" => pet::call(ctx, args),
-    "migration" => migration::call(ctx, args),
     "start_project" => projects::call(ctx, scope, args),
     "external_sessions" => external::call(ctx, scope, args),
     "inbox_mark" | "inbox_todo" => inbox_manage::call(ctx, scope, action, args),

@@ -1,11 +1,7 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
-use rustix::fs::{renameat_with, RenameFlags, CWD};
 use serde::Deserialize;
 use serde_json::Value;
-use std::{
-    path::{Path, PathBuf},
-    process::{Command, Stdio},
-};
+use std::path::Path;
 use url::Url;
 use zeroize::Zeroizing;
 
@@ -312,94 +308,4 @@ pub fn bound_header_with(
         TransferAuth::Header(header) => Some(header),
         _ => None,
     })
-}
-pub fn clone_with(
-    root: &Path,
-    settings: &Value,
-    org: &str,
-    profile_id: &str,
-    remote_url: &str,
-    secret: impl FnOnce(&str) -> Result<Zeroizing<Vec<u8>>, String>,
-    run: impl FnOnce(&mut Command, &Path) -> Result<(), String>,
-) -> Result<PathBuf, String> {
-    let (url, leaf) = remote(remote_url)?;
-    let settings: Settings =
-        serde_json::from_value(settings.clone()).map_err(|_| "No Git profiles are configured.")?;
-    let profile = settings
-        .git
-        .profiles
-        .iter()
-        .find(|p| p.id == profile_id && p.org == org)
-        .ok_or("Choose a Git profile in this organization.")?;
-    let origin = url.origin().ascii_serialization();
-    let dest = root.join(leaf);
-    if dest.try_exists().map_err(|e| e.to_string())? {
-        return Err("The destination folder already exists.".into());
-    }
-    let stage = tempfile::Builder::new()
-        .prefix(".t2e-clone-")
-        .tempdir_in(root)
-        .map_err(|e| e.to_string())?;
-    let work = stage.path().join("repo");
-    let empty = stage.path().join("template");
-    std::fs::create_dir(&empty).map_err(|e| e.to_string())?;
-    let key = if let Some(login) = &profile.cli_login {
-        super::gh_accounts::token(&url, login)?
-    } else {
-        let id = profile
-            .account
-            .as_deref()
-            .ok_or("Link an HTTPS service account to the Git profile.")?;
-        credential(&settings, org, id, &url, secret)?
-    };
-    let header = http_header(&key);
-    let mut cmd = crate::git_pool::command();
-    cmd.env("HOME", stage.path())
-        .env("GIT_ALLOW_PROTOCOL", "https")
-        .env("GIT_CONFIG_COUNT", "1")
-        .env("GIT_CONFIG_KEY_0", format!("http.{origin}/.extraHeader"))
-        .env("GIT_CONFIG_VALUE_0", header.as_str())
-        .env("GIT_TEMPLATE_DIR", &empty)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .args([
-            "-c",
-            "http.followRedirects=false",
-            "-c",
-            "credential.helper=",
-            "clone",
-            "--no-recurse-submodules",
-            "--",
-            url.as_str(),
-        ])
-        .arg(&work);
-    run(&mut cmd, &work)?;
-    super::git::write_identity(&work, &profile.name, &profile.email)?;
-    renameat_with(CWD, &work, CWD, &dest, RenameFlags::NOREPLACE)
-        .map_err(|_| "Could not install the clone. The destination may already exist.")?;
-    Ok(dest)
-}
-
-#[tauri::command]
-pub async fn clone_git_repository(
-    root: tauri::State<'_, crate::profile::ProfileRoot>,
-    organization: String,
-    profile: String,
-    url: String,
-) -> Result<Option<PathBuf>, String> {
-    let root = root.0.clone();
-    let Some(parent) = rfd::AsyncFileDialog::new()
-        .set_title("Choose the parent folder for the cloned repository")
-        .pick_folder()
-        .await
-    else {
-        return Ok(None);
-    };
-    tauri::async_runtime::spawn_blocking(move||{
-        let settings=crate::profile::ProfileRoot(root.clone()).read("organizations").map_err(|e|e.to_string())?.ok_or("No Git profiles.")?;
-        clone_with(parent.path(),&settings,&organization,&profile,&url,|id|super::vault::read_secret(&root,&super::vault::Keychain,id),|cmd,_|{
-            let _slot = crate::git_pool::acquire();
-            if cmd.status().map_err(|_|"Could not start Git.")?.success(){Ok(())}else{Err("Clone failed. Check the repository address and the selected account’s access.".into())}
-        }).map(Some)
-    }).await.map_err(|e|e.to_string())?
 }

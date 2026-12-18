@@ -161,41 +161,6 @@ async fn preview(
         _ => deny(StatusCode::NOT_FOUND, "Preview unavailable"),
     }
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ReleaseDecision {
-    id: uuid::Uuid,
-    approve: bool,
-}
-async fn release(
-    State(c): State<Context>,
-    headers: HeaderMap,
-    Json(decision): Json<ReleaseDecision>,
-) -> Response {
-    let Some(token) = device_token(&headers) else {
-        return deny(StatusCode::UNAUTHORIZED, "Pair this phone");
-    };
-    let secret = token.clone();
-    match tokio::task::spawn_blocking(move || {
-        let outcome = super::deploy::resolve(&c.root, &secret, decision.id, decision.approve);
-        if outcome.is_err() {
-            let mut db = database(&c.root)?;
-            store::access(&mut db, &secret, store::Command::Threads, store::unix_now())?;
-        }
-        outcome
-    })
-    .await
-    {
-        Ok(Ok(data)) => session(data, &token),
-        Ok(Err(error)) if error == "Device disconnected" => {
-            deny(StatusCode::UNAUTHORIZED, "Device disconnected")
-        }
-        _ => deny(
-            StatusCode::FORBIDDEN,
-            "This device cannot confirm this ticket. Refresh deployment approvals.",
-        ),
-    }
-}
 async fn command(
     State(c): State<Context>,
     headers: HeaderMap,
@@ -206,21 +171,12 @@ async fn command(
     };
     let secret = token.clone();
     match tokio::task::spawn_blocking(move || {
-        let listing = matches!(cmd, store::Command::Threads);
-        let deployments = matches!(cmd, store::Command::Deployments);
         let decision = match &cmd {store::Command::Answer{thread,id,..}=>Some((thread.clone(),id.clone())),_=>None};
         let mut db = database(&c.root)?;
-        let mut data = store::access(&mut db, &secret, cmd, store::unix_now())?;
+        let data = store::access(&mut db, &secret, cmd, store::unix_now())?;
         if let Some((thread,id))=decision {
             let ready:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM thread_decisions d JOIN followups f ON d.resume=f.request AND d.thread=f.thread WHERE d.thread=? AND d.id=? AND d.state='answered' AND f.state='ready')",rusqlite::params![thread,id],|r|r.get(0)).map_err(|e|e.to_string())?;
             if ready {(c.host.resume)(thread);}
-        }
-        if deployments {
-            super::deploy::require(&c.root)?;
-        }
-        if listing {
-            data["deploymentApprovals"] =
-                json!(data["writable"] == true && super::deploy::require(&c.root).is_ok());
         }
         Ok::<_, String>(data)
     })
@@ -560,7 +516,6 @@ fn routes(router: Router<Context>, ctx: Context) -> Router {
         )
         .route("/api/pair", post(pair))
         .route("/api/command", post(command))
-        .route("/api/deployments/resolve", post(release))
         .layer(DefaultBodyLimit::max(65536))
         .layer(middleware::from_fn_with_state(ctx.clone(), protect))
         .with_state(ctx)

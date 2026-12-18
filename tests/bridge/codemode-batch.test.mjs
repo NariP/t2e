@@ -264,7 +264,6 @@ test("mixed tools, indirect writes, approval actions and recursion never dispatc
     ["cloud_releases", { request: "$prev.s" }],
     ["preview_share", { action: "share" }],
     ["project_outputs", { action: "trash" }],
-    ["migration", { action: "apply" }],
     ["browser", { action: "login_fill" }],
     ["app_update", { action: "install" }],
     ["external_sessions", { action: "import" }],

@@ -64,7 +64,7 @@ fn decision(args: &Value) -> Result<String> {
 impl Rpc<'_> {
     pub(super) fn mutate(&mut self, mutation: Mutation) -> Result<Value> {
         if let Some(app) = &self.host.app {
-            workspace::workspace_mutate(app.clone(), app.state(), app.state(), mutation)
+            workspace::workspace_mutate(app.clone(), app.state(), mutation)
         } else {
             model::mutate(self.db, mutation)
         }

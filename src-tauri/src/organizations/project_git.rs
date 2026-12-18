@@ -534,20 +534,15 @@ pub fn handle(root: &Path, thread: &str, action: &str, rel: Option<&str>) -> Res
 }
 #[tauri::command]
 pub async fn project_git(
-    app: tauri::AppHandle,
     root: tauri::State<'_, ProfileRoot>,
     thread: String,
     action: String,
     path: Option<String>,
 ) -> Result<Value> {
     let root = root.0.clone();
-    use tauri::Manager;
-    tauri::async_runtime::spawn_blocking(move || {
-        app.state::<super::process::Processes>()
-            .git(&root, &thread, &action, path.as_deref())
-    })
-    .await
-    .map_err(err)?
+    tauri::async_runtime::spawn_blocking(move || handle(&root, &thread, &action, path.as_deref()))
+        .await
+        .map_err(err)?
 }
 
 #[cfg(test)]

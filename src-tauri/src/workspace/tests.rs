@@ -1786,7 +1786,6 @@ fn parity_storage_reader_opens_while_another_connection_owns_the_writer_slot() {
         "routines",
         "custom_providers",
         "swarm_boards",
-        "skill_routes",
         "renderer_connectors",
         "background_commands",
     ] {

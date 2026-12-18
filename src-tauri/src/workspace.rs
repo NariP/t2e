@@ -87,7 +87,6 @@ fn renderer_summary(root: &Path, known: Option<&str>) -> Result<Value, String> {
 #[tauri::command(async)]
 pub fn workspace_mutate<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
-    processes: State<'_, crate::organizations::process::Processes>,
     profile: State<'_, ProfileRoot>,
     request: Mutation,
 ) -> Result<Value, String> {
@@ -98,7 +97,7 @@ pub fn workspace_mutate<R: tauri::Runtime>(
             "This conversation is running. Finish the current reply before archiving it.".to_owned()
         })?;
         model::recover_interrupted(&mut db, id)?;
-        return processes.mutate(&mut db, request);
+        return model::mutate(&mut db, request);
     }
     let journal = matches!(
         &request,
@@ -130,7 +129,7 @@ pub fn workspace_mutate<R: tauri::Runtime>(
         Mutation::ResumeTask { child, .. } => Some(child.clone()),
         _ => None,
     };
-    let value = processes.mutate(&mut db, request)?;
+    let value = model::mutate(&mut db, request)?;
     if let (Some(child), Some(queue)) = (resumed, value["queue"].as_i64()) {
         bridge::steer(&profile.0, &db, &child, queue)?;
     }
