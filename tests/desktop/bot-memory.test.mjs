@@ -48,9 +48,7 @@ test("a bot edits its memory line by line through bot_remember up to 8,000 chara
   factsTab.click();
   const field = await until(
     () =>
-      s
-        .all(".bot-settings textarea")
-        .find((el) => el.getAttribute("aria-label") === "기타 기억"),
+      s.all(".bot-settings textarea").find((el) => el.getAttribute("aria-label") === "기타 기억"),
     "memory field",
   );
   assert.equal(field.value, `Reply in three lines\n${long}`);
