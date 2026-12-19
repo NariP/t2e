@@ -1,24 +1,49 @@
 .early-answer-card {
   border: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
   border-radius: 12px;
-  box-shadow: var(--shadow-row);
+  box-shadow: var(--shadow-card);
 }
 
 .early-answer-head {
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
-  background: color-mix(in srgb, var(--muted) 35%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+  background: color-mix(in srgb, var(--status-info-surface) 58%, var(--background));
 }
 
-.early-answer-badge,
-.early-answer-kind.is-direct {
-  background: color-mix(in srgb, var(--primary) 12%, transparent);
-  color: var(--primary);
+.early-answer-badge {
+  background: var(--status-info-surface);
+  color: var(--status-info);
+}
+
+.early-code-chip {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: var(--foreground);
 }
 
 .early-answer-plan {
-  background: color-mix(in srgb, var(--muted) 45%, transparent);
+  background: color-mix(in srgb, var(--brand-subtle) 48%, var(--card));
+  border: 1px solid var(--brand-subtle-border);
+}
+
+.early-answer-plan-title {
+  color: var(--brand);
 }
 
 .early-answer-foot {
-  border-top: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+  background: color-mix(in srgb, var(--secondary) 40%, var(--card));
+}
+
+.early-answer-kind.is-direct {
+  background: var(--status-success-surface);
+  color: var(--status-success);
+}
+
+.early-answer-kind.is-inferred {
+  background: var(--status-warning-surface);
+  color: var(--status-warning);
 }

@@ -7,6 +7,23 @@ import { buildUi as build, computedStyles } from "../../tests/support/ui.mjs";
 
 const src = resolve(import.meta.dirname, "../src");
 
+test("settings rows use full-width flex layout inside grouped cards without section dividers", async (t) => {
+  const style = await computedStyles(
+    t,
+    '<div class="settings-panel"><section class="settings-section"></section><section class="settings-section"><div class="settings-card"><div class="settings-row"><span>Label</span></div></div></section></div>',
+    resolve(src, "utility-pages.css"),
+  );
+  assert.equal(style(".settings-row").display, "flex");
+  assert.equal(style(".settings-row").justifyContent, "space-between");
+  assert.equal(style(".settings-section + .settings-section").borderTopWidth, "0px");
+  const selectStyle = await computedStyles(
+    t,
+    '<div class="settings-panel"><div class="settings-row"><button class="select-trigger">Pick</button></div></div>',
+    resolve(src, "components/ui/select.css"),
+  );
+  assert.notEqual(selectStyle(".select-trigger").width, "100%");
+});
+
 test("model tier cells reset the dashboard borders and header background", async (t) => {
   const style = await computedStyles(
     t,

@@ -197,12 +197,15 @@
   }
 }
 .settings-panel .model-settings .select-trigger {
-  width: 100%;
-  min-height: 40px;
+  width: auto;
+  min-width: 136px;
+  min-height: 36px;
   height: auto;
 }
 .settings-panel .settings-row > .select-trigger {
-  width: 100%;
+  width: auto;
+  min-width: 160px;
+  max-width: 280px;
 }
 .model-tier-cell .select-trigger {
   width: auto;

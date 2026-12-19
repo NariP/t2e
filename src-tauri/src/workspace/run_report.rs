@@ -69,6 +69,28 @@ fn valid_lesson(value: &Value) -> bool {
         && short_text(obj.get("summary").unwrap_or(&Value::Null), 180)
         && valid_outcome
 }
+fn valid_items(value: &Value, required: bool) -> bool {
+    if value.is_null() {
+        return !required;
+    }
+    value.as_array().is_some_and(|items| {
+        !items.is_empty()
+            && items.len() <= 12
+            && items.iter().all(|item| {
+                let Some(obj) = item.as_object() else {
+                    return false;
+                };
+                if obj
+                    .keys()
+                    .any(|k| !matches!(k.as_str(), "label" | "detail"))
+                {
+                    return false;
+                }
+                short_text(obj.get("label").unwrap_or(&Value::Null), 80)
+                    && short_text(obj.get("detail").unwrap_or(&Value::Null), 400)
+            })
+    })
+}
 pub(in crate::workspace) fn valid(outcome: &Value) -> bool {
     let summarized = text(&outcome["summary"]) || outcome["status"] == "partial";
     if outcome["source"] != "agent_report" || !summarized {
@@ -77,6 +99,8 @@ pub(in crate::workspace) fn valid(outcome: &Value) -> bool {
     if !valid_caveats(&outcome["caveats"])
         || !valid_counts(&outcome["counts"])
         || !valid_lesson(&outcome["lesson"])
+        || !(outcome["lead"].is_null() || short_text(&outcome["lead"], 220))
+        || !(outcome["plan"].is_null() || short_text(&outcome["plan"], 300))
     {
         return false;
     }
@@ -97,9 +121,16 @@ pub(in crate::workspace) fn valid(outcome: &Value) -> bool {
         Some("direct" | "inferred")
     ) && text(&outcome["basis"]);
     match outcome["status"].as_str() {
-        Some("partial") => text(&outcome["answer"]) && !evidence.is_empty() && labelled,
-        Some("completed") => !evidence.is_empty() && remaining.is_empty(),
-        Some("incomplete" | "needs_input") => !remaining.is_empty(),
+        Some("partial") => {
+            let has_lead = short_text(&outcome["lead"], 220) || short_text(&outcome["answer"], 220);
+            has_lead && valid_items(&outcome["items"], true) && !evidence.is_empty() && labelled
+        }
+        Some("completed") => {
+            valid_items(&outcome["items"], false) && !evidence.is_empty() && remaining.is_empty()
+        }
+        Some("incomplete" | "needs_input") => {
+            valid_items(&outcome["items"], false) && !remaining.is_empty()
+        }
         _ => false,
     }
 }
@@ -116,6 +147,15 @@ pub fn save(db: &Connection, request: &Request, outcome: &Value) -> Result<(), S
             "basis":outcome["basis"]
         });
         if let Some(map) = obj.as_object_mut() {
+            if outcome["lead"].is_string() {
+                map.insert("lead".into(), outcome["lead"].clone());
+            }
+            if outcome["items"].is_array() {
+                map.insert("items".into(), outcome["items"].clone());
+            }
+            if outcome["plan"].is_string() {
+                map.insert("plan".into(), outcome["plan"].clone());
+            }
             if outcome["caveats"].is_array() {
                 map.insert("caveats".into(), outcome["caveats"].clone());
             }
@@ -367,5 +407,94 @@ mod tests {
         let saved: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(saved["counts"]["excluded"], 3);
         assert_eq!(saved["caveats"][0], "브라우저 실화면 미검증");
+    }
+
+    #[test]
+    fn partial_outcome_requires_structured_items_and_persists_lead_items_plan() {
+        let prose_only = json!({
+            "source": "agent_report",
+            "status": "partial",
+            "answer": "Unstructured paragraph without items",
+            "evidence": ["checked db"],
+            "remaining": [],
+            "evidenceKind": "direct",
+            "basis": "db query"
+        });
+        assert!(!valid(&prose_only));
+
+        let empty_items = json!({
+            "source": "agent_report",
+            "status": "partial",
+            "lead": "Short conclusion",
+            "items": [],
+            "evidence": ["checked db"],
+            "remaining": [],
+            "evidenceKind": "direct",
+            "basis": "db query"
+        });
+        assert!(!valid(&empty_items));
+
+        let structured = json!({
+            "source": "agent_report",
+            "status": "partial",
+            "lead": "Short conclusion",
+            "items": [
+                {"label": "Cause 1", "detail": "Fixed synth waveform"},
+                {"label": "Cause 2", "detail": "Only 5 camera presets"}
+            ],
+            "plan": "Update synth and add camera presets",
+            "evidence": ["checked db"],
+            "remaining": ["render v5"],
+            "evidenceKind": "direct",
+            "basis": "db query"
+        });
+        assert!(valid(&structured));
+
+        let dir = tempdir().unwrap();
+        let db = database(dir.path()).unwrap();
+        db.execute_batch(
+            "INSERT INTO spaces(id,kind,name,org) VALUES('p1','project','Proj','org1');
+             INSERT INTO threads(id,space,title) VALUES('t1','p1','Task 1');",
+        )
+        .unwrap();
+        let agent = Agent {
+            message: String::new(),
+            preface: String::new(),
+            memory: vec![],
+            history: String::new(),
+            permission: String::new(),
+            org: "org1".into(),
+            bot: false,
+            allow: vec![],
+            read_only: false,
+            task: String::new(),
+        };
+        let options: Options =
+            serde_json::from_value(json!({"runner":"claude","model":""})).unwrap();
+        let req = Request {
+            root: dir.path(),
+            thread: "t1",
+            request: "r2",
+            runner: RunnerId::Claude,
+            model: "",
+            effort: None,
+            cwd: dir.path(),
+            agent: &agent,
+            attachments: vec![],
+            options: &options,
+            notify: &|_| {},
+        };
+        save(&db, &req, &structured).unwrap();
+        let body: String = db
+            .query_row(
+                "SELECT body FROM run_outcomes WHERE thread='t1' AND request='r2'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let saved: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(saved["lead"], "Short conclusion");
+        assert_eq!(saved["items"][0]["label"], "Cause 1");
+        assert_eq!(saved["plan"], "Update synth and add camera presets");
     }
 }

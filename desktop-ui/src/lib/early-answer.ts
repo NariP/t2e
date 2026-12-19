@@ -9,11 +9,14 @@ export type EarlyAnswer = {
   intro: string;
   items: EarlyAnswerItem[];
   plan?: string;
+  planLabel?: string;
   confidence?: string;
   basis?: string;
+  caveats?: string[];
 };
 
 const PREFIX = "먼저 답 ·";
+const BLOCK_RE = /^```t2e-early-answer\s*\n([\s\S]*?)\n```$/;
 
 export function cleanEarlyDashes(text: string): string {
   return text
@@ -21,6 +24,49 @@ export function cleanEarlyDashes(text: string): string {
     .replaceAll("—", "-")
     .replaceAll(" -- ", " - ")
     .replaceAll("--", "-");
+}
+
+function asCleanString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = cleanEarlyDashes(value.trim());
+  return trimmed || undefined;
+}
+
+function parseJsonBlock(fallbackTask: string, body: string): EarlyAnswer | null {
+  const match = BLOCK_RE.exec(body.trim());
+  if (!match?.[1]) return null;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(match[1]);
+  } catch {
+    return null;
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  const rawItems = Array.isArray(record.items) ? record.items : [];
+  const items: EarlyAnswerItem[] = [];
+  for (const entry of rawItems) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const item = entry as Record<string, unknown>;
+    const detail = asCleanString(item.detail) ?? asCleanString(item.description);
+    if (!detail) continue;
+    const label = asCleanString(item.label);
+    items.push({ index: String(items.length + 1), label, description: detail });
+  }
+  const rawCaveats = Array.isArray(record.caveats) ? record.caveats : [];
+  const caveats = rawCaveats.map(asCleanString).filter((v): v is string => Boolean(v));
+  const planKind = asCleanString(record.planKind);
+  const planLabel = planKind === "remaining" ? "남은 확인" : undefined;
+  return {
+    task: asCleanString(record.task) ?? fallbackTask,
+    intro: asCleanString(record.lead) ?? asCleanString(record.intro) ?? "",
+    items,
+    plan: asCleanString(record.plan),
+    planLabel,
+    confidence: asCleanString(record.confidence),
+    basis: asCleanString(record.basis),
+    caveats: caveats.length > 0 ? caveats : undefined,
+  };
 }
 
 function splitEvidence(text: string): {
@@ -64,6 +110,35 @@ function parseItemBody(raw: string, index?: string): EarlyAnswerItem {
   return { index, label, description };
 }
 
+function parseLabelColonItems(content: string): {
+  intro: string;
+  items: EarlyAnswerItem[];
+} | null {
+  const pattern = /(?:^|(?<=[.!?])\s+)([가-힣A-Za-z0-9][가-힣A-Za-z0-9\s·/_()-]{0,28}):\s+/g;
+  const matches = [...content.matchAll(pattern)].filter((m) => {
+    const label = (m[1] ?? "").trim();
+    return label.length >= 2 && !/^https?$/i.test(label);
+  });
+  if (matches.length < 2) return null;
+  const first = matches[0];
+  if (!first || first.index === undefined) return null;
+  const intro = cleanEarlyDashes(content.slice(0, first.index).trim());
+  const items: EarlyAnswerItem[] = [];
+  for (let i = 0; i < matches.length; i++) {
+    const current = matches[i];
+    if (!current || current.index === undefined) continue;
+    const label = cleanEarlyDashes((current[1] ?? "").trim());
+    const start = current.index + current[0].length;
+    const nextStart = matches[i + 1]?.index ?? content.length;
+    const description = cleanEarlyDashes(content.slice(start, nextStart).trim());
+    if (description) {
+      items.push({ index: String(items.length + 1), label, description });
+    }
+  }
+  if (items.length < 2) return null;
+  return { intro, items };
+}
+
 function parseItems(content: string): {
   intro: string;
   items: EarlyAnswerItem[];
@@ -71,7 +146,7 @@ function parseItems(content: string): {
   const matches = [...content.matchAll(/(?:^|\n|\s)(\d+[.)])\s+/g)];
   const firstMatch = matches[0];
   if (!firstMatch) {
-    return { intro: cleanEarlyDashes(content), items: [] };
+    return parseLabelColonItems(content) ?? { intro: cleanEarlyDashes(content), items: [] };
   }
   const firstStart = firstMatch.index ?? 0;
   const intro = cleanEarlyDashes(content.slice(0, firstStart).trim());
@@ -93,6 +168,13 @@ export function parseEarlyAnswer(text: string): EarlyAnswer | null {
   if (!trimmed.startsWith(PREFIX)) return null;
   const afterPrefix = trimmed.slice(PREFIX.length).trim();
   if (!afterPrefix) return null;
+
+  const firstNewline = afterPrefix.indexOf("\n");
+  if (firstNewline !== -1) {
+    const headerTask = cleanEarlyDashes(afterPrefix.slice(0, firstNewline).trim());
+    const jsonCard = parseJsonBlock(headerTask, afterPrefix.slice(firstNewline + 1));
+    if (jsonCard) return jsonCard;
+  }
 
   const { body: withoutEvidence, confidence, basis } = splitEvidence(afterPrefix);
   const newlineIdx = withoutEvidence.indexOf("\n");

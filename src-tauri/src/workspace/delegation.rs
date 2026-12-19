@@ -324,21 +324,87 @@ pub fn answer(db: &Connection, child: &str, outcome: &Value) -> Result<()> {
         )
         .optional()
         .map_err(error)?;
-    let (Some((parent, title)), Some(line)) = (
-        task,
-        crate::workspace::bridge::run_report::evidence_line(outcome),
-    ) else {
+    let Some((parent, title)) = task else {
         return Ok(());
     };
     let clean = |s: &str| {
-        s.replace(" — ", " - ")
+        s.trim()
+            .replace(" — ", " - ")
             .replace('—', "-")
             .replace(" -- ", " - ")
             .replace("--", "-")
     };
-    let answer_text = clean(outcome["answer"].as_str().unwrap_or_default());
-    let evidence_text = clean(&line);
-    let body = format!("먼저 답 · {title}\n{answer_text}\n{evidence_text}");
+    let confidence = match outcome["evidenceKind"].as_str() {
+        Some("direct") => "직접 확인",
+        Some("inferred") => "추정",
+        _ => return Ok(()),
+    };
+    let task_title = clean(&title);
+    let lead = clean(
+        outcome["lead"]
+            .as_str()
+            .or_else(|| outcome["answer"].as_str())
+            .unwrap_or_default(),
+    );
+    let items: Vec<Value> = outcome["items"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(|item| {
+                    let label = clean(item["label"].as_str()?);
+                    let detail = clean(item["detail"].as_str()?);
+                    if label.is_empty() || detail.is_empty() {
+                        return None;
+                    }
+                    Some(serde_json::json!({"label": label, "detail": detail}))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let basis = clean(outcome["basis"].as_str().unwrap_or_default());
+    let mut payload = serde_json::json!({
+        "task": task_title,
+        "lead": lead,
+        "items": items,
+        "confidence": confidence,
+        "basis": basis,
+    });
+    if let Some(map) = payload.as_object_mut() {
+        if let Some(plan) = outcome["plan"]
+            .as_str()
+            .map(clean)
+            .filter(|s| !s.is_empty())
+        {
+            map.insert("plan".into(), Value::String(plan));
+            map.insert("planKind".into(), Value::String("plan".into()));
+        } else {
+            let remaining: Vec<String> = outcome["remaining"]
+                .as_array()
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|v| v.as_str().map(clean).filter(|s| !s.is_empty()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !remaining.is_empty() {
+                map.insert("plan".into(), Value::String(remaining.join(" · ")));
+                map.insert("planKind".into(), Value::String("remaining".into()));
+            }
+        }
+        let caveats: Vec<String> = outcome["caveats"]
+            .as_array()
+            .map(|list| {
+                list.iter()
+                    .filter_map(|v| v.as_str().map(clean).filter(|s| !s.is_empty()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !caveats.is_empty() {
+            map.insert("caveats".into(), serde_json::json!(caveats));
+        }
+    }
+    let encoded = serde_json::to_string(&payload).map_err(error)?;
+    let body = format!("먼저 답 · {task_title}\n```t2e-early-answer\n{encoded}\n```");
     db.execute(
         "INSERT INTO messages(thread,role,body) SELECT ?1,'assistant',?2
         WHERE NOT EXISTS(SELECT 1 FROM messages WHERE thread=?1 AND body=?2)",

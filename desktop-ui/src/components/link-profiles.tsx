@@ -137,7 +137,14 @@ export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: (
     const placeholder = onSelected ? "프로필 선택" : label;
     return (
       <span className="settings-row" key={id}>
-        {!onSelected && <span className="settings-label">{title}</span>}
+        {!onSelected && (
+          <span className="settings-label">
+            {title}
+            {!id && (
+              <small>오늘(Today) 등 특정 조직이 지정되지 않은 링크를 열 때 사용합니다.</small>
+            )}
+          </span>
+        )}
         <Select
           label={`${ariaTitle} Chrome 프로필`}
           value={selected}
@@ -167,87 +174,102 @@ export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: (
     );
   }
 
-  const orgMap = new Map((directory?.organizations ?? []).map((o) => [o.id, o.name]));
+  const orgMap = new Map((directory?.organizations ?? []).map((o) => [o.id, o]));
   const profileOrgs = data?.profiles.map((p) => p.org) ?? [];
   const orgIds = [...new Set([...orgMap.keys(), ...profileOrgs])];
 
   return (
     <section className="settings-section">
-      <div className="settings-head-group">
-        <h3>조직별 Chrome 프로필</h3>
-        <p className="settings-hint">
-          조직마다 여러 Chrome 프로필을 연결하고 기본 링크 프로필을 고를 수 있어요.
-        </p>
+      <div className="settings-group-head">
+        <div className="settings-head-group">
+          <h3>Chrome 프로필 (조직별 연결)</h3>
+          <p className="settings-hint">
+            조직별로 여러 크롬 프로필을 연결합니다. 채팅에서 따로 언급하지 않으면 ★ 기본 링크용
+            프로필로 열립니다.
+          </p>
+        </div>
       </div>
       <div className="flex flex-col gap-3">
         {orgIds.map((id) => {
           const items = (data?.profiles ?? []).filter((p) => p.org === id);
           const defaultId = data?.organizations[id];
+          const orgInfo = orgMap.get(id);
+          const countLabel = items.length ? `${items.length}개 연결됨` : "연결 없음";
           return (
-            <div
-              className="flex flex-col gap-2.5 rounded-xl border border-border/60 bg-card p-3.5"
-              key={id}
-            >
-              <div className="flex items-center justify-between gap-2.5">
-                <strong>{orgMap.get(id) ?? orgName(id)}</strong>
+            <div className="settings-card overflow-hidden" key={id}>
+              <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
+                <span className="inline-flex items-center gap-2 text-sm font-semibold">
+                  <span
+                    className="size-2 shrink-0 rounded-full bg-muted-foreground"
+                    style={orgInfo?.color ? { backgroundColor: orgInfo.color } : undefined}
+                    aria-hidden="true"
+                  />
+                  <span>{orgInfo?.name ?? orgName(id)}</span>
+                  <span className="text-xs font-normal text-muted-foreground">{countLabel}</span>
+                </span>
                 <Button variant="outline" size="xs" onClick={() => open("chrome", id)}>
                   <Plus size={13} />
                   프로필 추가
                 </Button>
               </div>
               {items.length ? (
-                <div className="flex flex-col gap-1.5">
-                  {items.map((item) => {
-                    const isDefault =
-                      defaultId === item.profileId || (!defaultId && items.length === 1);
-                    const name = item.profileName || item.label;
-                    const meta = [item.account, item.paused ? "일시정지" : ""]
-                      .filter(Boolean)
-                      .join(" · ");
-                    return (
-                      <div
-                        className="flex items-center justify-between gap-2.5 rounded-lg bg-muted/45 px-2.5 py-2"
-                        key={`${item.org}:${item.profileId}`}
-                      >
-                        <div className="flex min-w-0 flex-col gap-0.5">
-                          <strong className="text-[13px] font-semibold">{name}</strong>
-                          {meta && <small className="text-xs text-muted-foreground">{meta}</small>}
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <Button
-                            type="button"
-                            size="xs"
-                            variant={isDefault ? "secondary" : "outline"}
-                            disabled={busy || item.paused || isDefault}
-                            onClick={() => change(id, item)}
-                          >
-                            <Star size={12} />
-                            {isDefault ? "기본 링크용" : "기본으로 지정"}
-                          </Button>
-                          <Button
-                            type="button"
-                            size="icon-sm"
-                            variant="ghost"
-                            disabled={busy}
-                            aria-label={`${name} 연결 해제`}
-                            title={`${name} 연결 해제`}
-                            onClick={() => revoke(item)}
-                          >
-                            <Unlink />
-                          </Button>
-                        </div>
+                items.map((item) => {
+                  const isDefault =
+                    defaultId === item.profileId || (!defaultId && items.length === 1);
+                  const name = item.profileName || item.label;
+                  const meta = [item.profileId, item.account].filter(Boolean).join(" · ");
+                  return (
+                    <div className="settings-row" key={`${item.org}:${item.profileId}`}>
+                      <div className="settings-label">
+                        <span className="inline-flex flex-wrap items-center gap-1.5">
+                          <span>{name}</span>
+                          {isDefault && (
+                            <span className="settings-pill is-brand">★ 기본 링크용</span>
+                          )}
+                          <span className={item.paused ? "settings-pill" : "settings-pill is-ok"}>
+                            {item.paused ? "일시정지" : "연결됨"}
+                          </span>
+                        </span>
+                        {meta && <small>{meta}</small>}
                       </div>
-                    );
-                  })}
-                </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Button
+                          type="button"
+                          size="icon-sm"
+                          variant="ghost"
+                          className={isDefault ? "text-primary" : "text-muted-foreground"}
+                          disabled={busy || item.paused || isDefault}
+                          aria-label={isDefault ? "기본 링크용" : "기본 링크용으로 지정"}
+                          title={isDefault ? "기본 링크용" : "기본 링크용으로 지정"}
+                          onClick={() => change(id, item)}
+                        >
+                          <Star />
+                        </Button>
+                        <Button
+                          type="button"
+                          size="icon-sm"
+                          variant="ghost"
+                          disabled={busy}
+                          aria-label={`${name} 연결 해제`}
+                          title={`${name} 연결 해제`}
+                          onClick={() => revoke(item)}
+                        >
+                          <Unlink />
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })
               ) : (
-                <p className="settings-hint">연결된 Chrome 프로필이 없어요.</p>
+                <div className="settings-row">
+                  <p className="settings-hint">연결된 Chrome 프로필이 없어요.</p>
+                </div>
               )}
             </div>
           );
         })}
+        {data && <div className="settings-card">{picker("")}</div>}
       </div>
-      {picker("")}
       <ErrorLine>{error}</ErrorLine>
     </section>
   );

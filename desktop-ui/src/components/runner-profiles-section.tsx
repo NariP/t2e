@@ -12,32 +12,25 @@ import { type Provider, providerName } from "@/lib/providers";
 import {
   type RunnerProfile,
   activateRunnerProfile,
-  cancelProfileLogin,
   createRunnerProfile,
   deleteRunnerProfile,
   displayProfileMeta,
   filterVisibleProfiles,
   logoutRunnerProfile,
   startProfileLogin,
-  submitProfileLoginCode,
   updateRunnerProfile,
   useRunnerProfiles,
 } from "@/lib/runner-profiles";
 import { isTauri } from "@tauri-apps/api/core";
 import { Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
-
-type ActiveLogin = {
-  id: string;
-  profileId: string;
-  state: string;
-  url?: string;
-};
-
-const loginMessages: Record<string, string> = {
-  starting: "로그인을 준비하고 있어요…",
-  needs_code: "브라우저에 표시된 인증 코드를 아래에 입력해 주세요.",
-};
+import { type ActiveLogin, RunnerProfileLoginCard } from "./runner-profile-login";
+function orgOptions(orgs: { id: string; name: string }[]) {
+  return [
+    { value: "", label: "조직 표시 없음" },
+    ...orgs.map((o) => ({ value: o.id, label: o.name })),
+  ];
+}
 export function RunnerProfilesSection({ provider }: { provider: Provider }) {
   const { status, refresh } = useRunnerProfiles();
   const hide = useHide();
@@ -196,9 +189,17 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
   }
 
   return (
-    <div className="runner-profiles-box">
-      <div className="runner-profiles-head">
-        <span className="runner-profiles-title">프로필 (외부 터미널과 분리 · 수동 전환)</span>
+    <div className="divide-y divide-border">
+      <div className="settings-row">
+        <span className="settings-label">
+          <span className="inline-flex flex-wrap items-center gap-1.5">
+            <span>격리 프로필</span>
+            <span className="settings-pill is-brand">
+              {providerName(provider, true)} · {visibleProfiles.length}개
+            </span>
+          </span>
+          <small>외부 터미널 로그인과 분리된 전용 인증 홈을 사용합니다.</small>
+        </span>
         {!adding && (
           <Button
             type="button"
@@ -213,13 +214,15 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
       </div>
 
       {!state.installed && (
-        <p className="settings-hint">
-          이 Mac에서 {providerName(provider, true)} CLI를 찾지 못했어요. CLI 설치 후 로그인할 수
-          있어요.
-        </p>
+        <div className="settings-row">
+          <p className="settings-hint">
+            이 Mac에서 {providerName(provider, true)} CLI를 찾지 못했어요. CLI 설치 후 로그인할 수
+            있어요.
+          </p>
+        </div>
       )}
 
-      <ul className="runner-profiles-list">
+      <ul className="m-0 flex list-none flex-col divide-y divide-border p-0">
         {visibleProfiles.map((profile) => {
           const isEditing = editingId === profile.id;
           const shown = displayProfileMeta(profile, hide);
@@ -227,7 +230,7 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
           return (
             <li
               key={profile.id}
-              className={`runner-profile-row${profile.isActive ? " is-active" : ""}`}
+              className={`runner-profile-row settings-row${profile.isActive ? " is-active" : ""}`}
             >
               {isEditing ? (
                 <form
@@ -248,10 +251,7 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
                       label="조직 표시"
                       value={editOrg}
                       onValueChange={setEditOrg}
-                      options={[
-                        { value: "", label: "조직 표시 없음" },
-                        ...orgs.map((o) => ({ value: o.id, label: o.name })),
-                      ]}
+                      options={orgOptions(orgs)}
                     />
                   )}
                   <Button type="submit" size="xs" disabled={busy || !editLabel.trim()}>
@@ -346,76 +346,23 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
       </ul>
 
       {login && (
-        <div className="runner-profile-login">
-          <output>{loginMessages[login.state] ?? "브라우저에서 로그인을 완료해 주세요…"}</output>
-          {login.state === "needs_code" && (
-            <form
-              className="runner-profile-code-form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!code.trim()) return;
-                void attempt(
-                  async () => {
-                    await submitProfileLoginCode(login.id, code.trim());
-                    setCode("");
-                  },
-                  (cause) =>
-                    notifyFailure(
-                      `runner-login-${provider}`,
-                      cause,
-                      "인증 코드를 보내지 못했어요.",
-                    ),
-                );
-              }}
-            >
-              <Input
-                aria-label="인증 코드"
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                placeholder="인증 코드 붙여넣기"
-              />
-              <Button type="submit" size="xs" disabled={!code.trim()}>
-                확인
-              </Button>
-            </form>
-          )}
-          <div className="runner-profile-actions">
-            {safeUrl && (
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                onClick={() => window.open(safeUrl, "_blank", "noopener,noreferrer")}
-              >
-                링크 열기
-              </Button>
-            )}
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              onClick={() => {
-                const currentId = login.id;
-                loginRef.current = null;
-                setLogin(null);
-                setCode("");
-                void attempt(
-                  () => cancelProfileLogin(currentId),
-                  async (cause) => {
-                    notifyFailure(`runner-login-${provider}`, cause, "로그인을 취소하지 못했어요.");
-                  },
-                );
-              }}
-            >
-              취소
-            </Button>
-          </div>
-        </div>
+        <RunnerProfileLoginCard
+          provider={provider}
+          login={login}
+          code={code}
+          safeUrl={safeUrl}
+          setCode={setCode}
+          onCancel={() => {
+            loginRef.current = null;
+            setLogin(null);
+            setCode("");
+          }}
+        />
       )}
 
       {adding && (
         <form
-          className="runner-profile-add-form"
+          className="runner-profile-add-form px-4 py-3"
           onSubmit={(e) => {
             e.preventDefault();
             void handleCreate();
@@ -432,10 +379,7 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
               label="조직 표시"
               value={newOrg}
               onValueChange={setNewOrg}
-              options={[
-                { value: "", label: "조직 표시 없음" },
-                ...orgs.map((o) => ({ value: o.id, label: o.name })),
-              ]}
+              options={orgOptions(orgs)}
             />
           )}
           <Button type="submit" size="xs" disabled={busy || !newLabel.trim()}>

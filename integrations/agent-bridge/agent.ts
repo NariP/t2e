@@ -30,7 +30,7 @@ import {runApi} from './run-api.ts';
 import {answerLight} from './light.ts';
 import {externalSessions} from './external-sessions.ts';
 import {composeFullContext} from './context.ts';
-import {botChatActions, needsAppToolApproval, quietSelfEdits, memoryActivity, browserEnvironmentError, isAction, helpReader, HELP_ALREADY_GIVEN, sharedTodoAction, offer} from './app-tools.ts';
+import {botChatActions, isMutatingAppTool, needsAppToolApproval, quietSelfEdits, memoryActivity, browserEnvironmentError, isAction, helpReader, HELP_ALREADY_GIVEN, sharedTodoAction, offer} from './app-tools.ts';
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
@@ -54,7 +54,7 @@ async function runAppTool(args: {action: string; input: string}): Promise<ToolRe
  if(!config.appTools || !isAction(args.action)) return {error:'T2E 도구를 사용할 수 없습니다.'};
  let parsed: any;try{parsed=JSON.parse(args.input)}catch{return {error:'input은 JSON 문자열이어야 합니다.'}};
  if(args.action==='task_result'||args.action==='help'&&parsed.action==='task_result'&&parsed.status){
-  try{const candidate=taskOutcome(parsed);const checked=verifier.verify(candidate);if(!checked.ok)return {error:checked.error,code:checked.code};outcome=checked.outcome;if(outcome.status==='partial'){const fresh=relayedAnswer!==outcome.answer;relayedAnswer=outcome.answer;if(fresh)emit({type:'task_answer',outcome});return {recorded:true,relayed:true,outcome}}return {recorded:true,outcome}}catch(e){return {error:errorText(e),code:'invalid_task_result'}}
+  try{const candidate=taskOutcome(parsed);const checked=verifier.verify(candidate);if(!checked.ok)return {error:checked.error,code:checked.code};outcome=checked.outcome;if(outcome.status==='partial'){const answerKey=JSON.stringify([outcome.lead??outcome.answer,outcome.items,outcome.plan]);const fresh=relayedAnswer!==answerKey;relayedAnswer=answerKey;if(fresh)emit({type:'task_answer',outcome});return {recorded:true,relayed:true,outcome}}return {recorded:true,outcome}}catch(e){return {error:errorText(e),code:'invalid_task_result'}}
  }
  if(args.action==='approval_plan')return proposePlan(parsed,config,ask,{evidenceObserved:verifier.hasObservedEvidence()});
  if(args.action==="wait" || args.action==="help" && parsed.action==="wait" && parsed.seconds!==undefined)
@@ -69,7 +69,7 @@ async function runAppTool(args: {action: string; input: string}): Promise<ToolRe
  const environmentError=browserEnvironmentError(args.action,parsed);
  if(environmentError)return {error:environmentError};
  if(config.botChat && !botChatActions.has(args.action))return {error:BOT_CHAT_REFUSAL};
- if(config.readOnly && (needsAppToolApproval(args.action,parsed)||quietSelfEdits.has(args.action)))return {error:'읽기 전용 대화에서는 변경 작업을 실행할 수 없습니다.'};
+ if(config.readOnly && isMutatingAppTool(args.action,parsed))return {error:'읽기 전용 대화에서는 변경 작업을 실행할 수 없습니다.'};
  if(args.action==='ask_secret'||args.action==='github_connection')return appRequest(args.action,parsed);
  if(quietSelfEdits.has(args.action)){}
  else if(config.permissionMode==='guarded'){

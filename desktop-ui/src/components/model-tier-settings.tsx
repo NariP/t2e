@@ -140,133 +140,140 @@ export function ModelTierSettings() {
       : [...options, { value, label: modelLabel(value) }];
   return (
     <section className="settings-section model-tier-settings" aria-label="모델 등급표">
-      <h3>모델 등급표</h3>
-      <p className="settings-hint">
-        등급별 우선 AI를 고르면 역할마다 다른 AI를 섞어 쓸 수 있고, 한도에 걸리면 같은 등급 행의
-        다른 연결된 AI로 자동 전환돼요. 저장하면 새로 맡기는 일부터 적용돼요(봇 대화는 다음 답부터).
-      </p>
+      <div className="settings-group-head">
+        <div className="settings-head-group">
+          <h3>작업 등급별 모델 배정 (모델 등급표)</h3>
+          <p className="settings-hint">
+            등급별 우선 AI를 고르면 역할마다 다른 AI를 섞어 쓸 수 있고, 한도에 걸리면 같은 등급 행의
+            다른 연결된 AI로 자동 전환돼요. 저장하면 새로 맡기는 일부터 적용돼요(봇 대화는 다음
+            답부터).
+          </p>
+        </div>
+      </div>
       <ErrorLine>{error}</ErrorLine>
-      {!table ? (
-        <output className="settings-hint model-tier-placeholder" aria-busy="true">
-          불러오는 중…
-        </output>
-      ) : (
-        <table className="model-tier-table" aria-label="등급별 모델">
-          <thead>
-            <tr className="model-tier-head">
-              <th scope="col">등급</th>
-              <th scope="col">우선 AI</th>
-              <th scope="col">Claude Code</th>
-              <th scope="col">Codex</th>
-              <th scope="col">Gemini</th>
-            </tr>
-          </thead>
-          <tbody>
-            {TIERS.map((t) => {
-              const row = table[t.key];
-              return (
-                <tr key={t.key} className="model-tier-row">
-                  <td className="model-tier-name">
-                    <strong>{t.label}</strong>
-                    <small>{t.use}</small>
-                  </td>
-                  <td className="model-tier-cell">
-                    <Select
-                      compact
-                      label={`${t.label} 우선 AI`}
-                      value={row.preferred || PROVIDERS[0]}
-                      disabled={saving}
-                      onValueChange={(v) => changeRunner(t.key, v)}
-                      options={runnerOptions}
-                    />
-                  </td>
-                  <td className="model-tier-cell">
-                    <Select
-                      compact
-                      label={`${t.label} Claude 모델`}
-                      disabled={saving}
-                      value={row.claude.model}
-                      onValueChange={(v) => change(t.key, "claude", "model", v)}
-                      options={withCurrent(claudeOptions, row.claude.model)}
-                    />
-                    <Select
-                      compact
-                      label={`${t.label} Claude 에포트`}
-                      disabled={saving}
-                      value={row.claude.effort}
-                      onValueChange={(v) => change(t.key, "claude", "effort", v)}
-                      options={effortOptions(CLAUDE_EFFORTS)}
-                    />
-                    {row.claude.fallback !== undefined && (
-                      <small className="model-tier-fallback">
-                        없거나 한도면 →{" "}
-                        <Select
-                          compact
-                          label={`${t.label} 대체 모델`}
-                          disabled={saving}
-                          value={row.claude.fallback}
-                          onValueChange={(v) => change(t.key, "claude", "fallback", v)}
-                          options={withCurrent(claudeOptions, row.claude.fallback)}
-                        />
-                      </small>
-                    )}
-                  </td>
-                  <td className="model-tier-cell">
-                    <Select
-                      compact
-                      label={`${t.label} Codex 모델`}
-                      disabled={saving}
-                      value={row.codex.model}
-                      onValueChange={(v) => change(t.key, "codex", "model", v)}
-                      options={withCurrent(codexOptions, row.codex.model)}
-                    />
-                    <Select
-                      compact
-                      label={`${t.label} Codex 에포트`}
-                      disabled={saving}
-                      value={row.codex.effort}
-                      onValueChange={(v) => change(t.key, "codex", "effort", v)}
-                      options={effortOptions(CODEX_EFFORTS)}
-                    />
-                  </td>
-                  <td className="model-tier-cell">
-                    <Select
-                      compact
-                      label={`${t.label} Gemini 모델`}
-                      disabled={saving}
-                      value={row.gemini.model}
-                      onValueChange={(v) => change(t.key, "gemini", "model", v)}
-                      options={withCurrent(geminiOptions, row.gemini.model)}
-                    />
-                    <Select
-                      compact
-                      label={`${t.label} Gemini 에포트`}
-                      disabled={saving}
-                      value={row.gemini.effort}
-                      onValueChange={(v) => change(t.key, "gemini", "effort", v)}
-                      options={effortOptions(CODEX_EFFORTS)}
-                    />
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      )}
-      <div className="model-tier-actions flex flex-wrap items-center gap-2">
-        {changed && <span className="settings-hint">저장하지 않은 변경이 있어요</span>}
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={saving || !table}
-          onClick={() => setTable(defaultTiers)}
-        >
-          기본값으로 되돌리기
-        </Button>
-        <Button type="button" size="sm" disabled={saving || !changed} onClick={() => void save()}>
-          저장
-        </Button>
+      <div className="settings-card overflow-hidden">
+        {!table ? (
+          <output className="settings-hint model-tier-placeholder" aria-busy="true">
+            불러오는 중…
+          </output>
+        ) : (
+          <table className="model-tier-table" aria-label="등급별 모델">
+            <thead>
+              <tr className="model-tier-head">
+                <th scope="col">등급</th>
+                <th scope="col">우선 AI</th>
+                <th scope="col">Claude Code</th>
+                <th scope="col">Codex</th>
+                <th scope="col">Gemini</th>
+              </tr>
+            </thead>
+            <tbody>
+              {TIERS.map((t) => {
+                const row = table[t.key];
+                return (
+                  <tr key={t.key} className="model-tier-row">
+                    <td className="model-tier-name">
+                      <strong>{t.label}</strong>
+                      <small>{t.use}</small>
+                    </td>
+                    <td className="model-tier-cell">
+                      <Select
+                        compact
+                        label={`${t.label} 우선 AI`}
+                        value={row.preferred || PROVIDERS[0]}
+                        disabled={saving}
+                        onValueChange={(v) => changeRunner(t.key, v)}
+                        options={runnerOptions}
+                      />
+                    </td>
+                    <td className="model-tier-cell">
+                      <Select
+                        compact
+                        label={`${t.label} Claude 모델`}
+                        disabled={saving}
+                        value={row.claude.model}
+                        onValueChange={(v) => change(t.key, "claude", "model", v)}
+                        options={withCurrent(claudeOptions, row.claude.model)}
+                      />
+                      <Select
+                        compact
+                        label={`${t.label} Claude 에포트`}
+                        disabled={saving}
+                        value={row.claude.effort}
+                        onValueChange={(v) => change(t.key, "claude", "effort", v)}
+                        options={effortOptions(CLAUDE_EFFORTS)}
+                      />
+                      {row.claude.fallback !== undefined && (
+                        <small className="model-tier-fallback">
+                          없거나 한도면 →{" "}
+                          <Select
+                            compact
+                            label={`${t.label} 대체 모델`}
+                            disabled={saving}
+                            value={row.claude.fallback}
+                            onValueChange={(v) => change(t.key, "claude", "fallback", v)}
+                            options={withCurrent(claudeOptions, row.claude.fallback)}
+                          />
+                        </small>
+                      )}
+                    </td>
+                    <td className="model-tier-cell">
+                      <Select
+                        compact
+                        label={`${t.label} Codex 모델`}
+                        disabled={saving}
+                        value={row.codex.model}
+                        onValueChange={(v) => change(t.key, "codex", "model", v)}
+                        options={withCurrent(codexOptions, row.codex.model)}
+                      />
+                      <Select
+                        compact
+                        label={`${t.label} Codex 에포트`}
+                        disabled={saving}
+                        value={row.codex.effort}
+                        onValueChange={(v) => change(t.key, "codex", "effort", v)}
+                        options={effortOptions(CODEX_EFFORTS)}
+                      />
+                    </td>
+                    <td className="model-tier-cell">
+                      <Select
+                        compact
+                        label={`${t.label} Gemini 모델`}
+                        disabled={saving}
+                        value={row.gemini.model}
+                        onValueChange={(v) => change(t.key, "gemini", "model", v)}
+                        options={withCurrent(geminiOptions, row.gemini.model)}
+                      />
+                      <Select
+                        compact
+                        label={`${t.label} Gemini 에포트`}
+                        disabled={saving}
+                        value={row.gemini.effort}
+                        onValueChange={(v) => change(t.key, "gemini", "effort", v)}
+                        options={effortOptions(CODEX_EFFORTS)}
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+        <div className="tier-actions-bar">
+          {changed && <span className="settings-hint mr-auto">저장하지 않은 변경이 있어요</span>}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={saving || !table}
+            onClick={() => setTable(defaultTiers)}
+          >
+            기본값으로 되돌리기
+          </Button>
+          <Button type="button" size="sm" disabled={saving || !changed} onClick={() => void save()}>
+            저장
+          </Button>
+        </div>
       </div>
     </section>
   );

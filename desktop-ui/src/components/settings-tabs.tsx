@@ -17,7 +17,7 @@ export function SettingsTabs({
   return (
     <>
       <div className="tool-controls">
-        <h2>설정</h2>
+        <h2>연결 및 설정</h2>
         {!remoteWorkspace && (
           <Button variant="outline" size="sm" onClick={() => signals.openGuide.send()}>
             <ConnectionGuideLabel />

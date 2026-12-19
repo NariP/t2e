@@ -380,8 +380,8 @@ test("Settings AI · 프로필 tab supports add, in-app login with code, rename,
     const h = ui(view);
     const claudeSection = await view.find(
       () =>
-        [...view.doc.querySelectorAll(".settings-section")].find((s) =>
-          s.querySelector("h3")?.textContent?.includes("Claude Code"),
+        [...view.doc.querySelectorAll('[role="tabpanel"]')].find(
+          (s) => s.getAttribute("aria-label") === "Claude Code",
         ),
       "Claude section in Settings",
     );

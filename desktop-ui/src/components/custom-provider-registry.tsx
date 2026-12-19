@@ -12,6 +12,7 @@ import {
 import { readStoredJson, writeStoredJson } from "@/lib/stored";
 import { Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { CapabilityWarnings } from "./custom-provider-warnings";
 import { MultiProfileSwitcher } from "./multi-profile-switcher";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
@@ -39,6 +40,13 @@ export type CustomLlmProvider = {
 };
 
 const STORAGE_KEY = "t2e.custom-llm-providers";
+
+const PROTOCOL_OPTIONS: { value: ProviderProtocol; label: string }[] = [
+  { value: "openai-compatible", label: "OpenAI-Compatible" },
+  { value: "anthropic-api", label: "Anthropic API" },
+  { value: "ollama-lmstudio", label: "Ollama" },
+  { value: "lm-studio", label: "LM Studio" },
+];
 
 export const PROTOCOL_DEFAULT_CAPABILITIES: Record<ProviderProtocol, ProviderCapability[]> = {
   "openai-compatible": ["tools", "vision"],
@@ -110,35 +118,6 @@ function fromNative(item: RegisteredProvider): CustomLlmProvider {
     apiKeyVaultAlias: "",
     capabilities,
   };
-}
-
-function CapabilityWarnings({ providerId }: { providerId: string }) {
-  const [warnings, setWarnings] = useState<string[]>([]);
-  useEffect(() => {
-    let live = true;
-    void p2
-      .customProviderCheckCapabilities(providerId, { tools: true, vision: true, codeMode: true })
-      .then(
-        (result) => {
-          if (live) setWarnings(result ?? []);
-        },
-        (cause) => {
-          if (live) setWarnings([errorMessage(cause, "지원 기능을 확인하지 못했어요.")]);
-        },
-      );
-    return () => {
-      live = false;
-    };
-  }, [providerId]);
-  return (
-    <>
-      {warnings.map((warning) => (
-        <output className="custom-provider-desc" key={warning}>
-          {warning}
-        </output>
-      ))}
-    </>
-  );
 }
 
 export function CustomProviderRegistry({
@@ -320,145 +299,150 @@ export function CustomProviderRegistry({
       className="settings-section custom-provider-registry"
       aria-label="커스텀 LLM 제공자 레지스트리"
     >
-      <div className="custom-provider-head">
-        <div>
+      <div className="settings-group-head">
+        <div className="settings-head-group">
           <h3>커스텀 LLM 제공자</h3>
-          <p className="custom-provider-desc">
+          <p className="settings-hint">
             OpenAI-Compatible, Anthropic API, Ollama / LM Studio 엔드포인트를 등록합니다. API 키는
             평문 대신 금고(Vault) 별칭으로만 연결됩니다.
           </p>
         </div>
       </div>
-
-      {providers.length > 0 ? (
-        <ul className="custom-provider-list">
-          {providers.map((item) => {
-            const supportsCodeMode = item.capabilities.includes("codeMode");
-            return (
-              <li key={item.id} className="custom-provider-item">
-                <div className="custom-provider-item-top">
-                  <div className="custom-provider-identity">
-                    <strong>{item.name}</strong>
-                    <StatusBadge tone="neutral">{PROTOCOL_LABELS[item.protocol]}</StatusBadge>
-                    <code>{item.modelId}</code>
+      <div className="settings-card divide-y divide-border overflow-hidden">
+        {providers.length > 0 ? (
+          <ul className="m-0 flex list-none flex-col divide-y divide-border p-0">
+            {providers.map((item) => {
+              const supportsCodeMode = item.capabilities.includes("codeMode");
+              return (
+                <li key={item.id} className="custom-provider-item">
+                  <div className="custom-provider-item-top">
+                    <div className="custom-provider-identity">
+                      <strong>{item.name}</strong>
+                      <StatusBadge tone="neutral">{PROTOCOL_LABELS[item.protocol]}</StatusBadge>
+                      <code>{item.modelId}</code>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="icon-xs"
+                      aria-label={`${item.name} 삭제`}
+                      disabled={busy}
+                      onClick={() => handleRemove(item.id)}
+                    >
+                      <Trash2 />
+                    </Button>
                   </div>
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    size="icon-xs"
-                    aria-label={`${item.name} 삭제`}
-                    disabled={busy}
-                    onClick={() => handleRemove(item.id)}
-                  >
-                    <Trash2 />
-                  </Button>
-                </div>
-                <div className="custom-provider-meta">
-                  <span>{item.baseUrl}</span>
-                  {item.apiKeyVaultAlias && <span>Vault: {item.apiKeyVaultAlias}</span>}
-                </div>
-                <div className="custom-provider-caps">
-                  {item.capabilities.map((cap) => {
-                    const meta = CAPABILITY_META[cap];
-                    return (
-                      <StatusBadge key={cap} tone={meta.tone}>
-                        {meta.label}
+                  <div className="custom-provider-meta">
+                    <span>{item.baseUrl}</span>
+                    {item.apiKeyVaultAlias && <span>Vault: {item.apiKeyVaultAlias}</span>}
+                  </div>
+                  <div className="custom-provider-caps">
+                    {item.capabilities.map((cap) => {
+                      const meta = CAPABILITY_META[cap];
+                      return (
+                        <StatusBadge key={cap} tone={meta.tone}>
+                          {meta.label}
+                        </StatusBadge>
+                      );
+                    })}
+                    {!supportsCodeMode && (
+                      <StatusBadge tone="warning">
+                        Code Mode 미지원 · 채팅/도구 제한 모드
                       </StatusBadge>
-                    );
-                  })}
-                  {!supportsCodeMode && (
-                    <StatusBadge tone="warning">Code Mode 미지원 · 채팅/도구 제한 모드</StatusBadge>
+                    )}
+                  </div>
+                  {live && (
+                    <>
+                      <CapabilityWarnings providerId={item.id} />
+                      <MultiProfileSwitcher
+                        runner={item.name}
+                        providerId={item.id}
+                        disabled={busy}
+                      />
+                    </>
                   )}
-                </div>
-                {live && (
-                  <>
-                    <CapabilityWarnings providerId={item.id} />
-                    <MultiProfileSwitcher runner={item.name} providerId={item.id} disabled={busy} />
-                  </>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        <p className="custom-provider-empty">
-          {native && loading ? "제공자를 불러오는 중…" : "등록된 커스텀 제공자가 없어요."}
-        </p>
-      )}
-
-      <form className="custom-provider-form" onSubmit={handleAdd}>
-        <div className="custom-provider-grid">
-          <label className="custom-provider-field">
-            <span>표시 이름</span>
-            <Input
-              value={name}
-              placeholder="예: Local Ollama"
-              onChange={(e) => setName(e.target.value)}
-            />
-          </label>
-          <div className="custom-provider-field">
-            <span>프로토콜</span>
-            <Select
-              label="커스텀 제공자 프로토콜"
-              value={protocol}
-              onValueChange={(value) => handleProtocolChange(value as ProviderProtocol)}
-              options={[
-                { value: "openai-compatible", label: "OpenAI-Compatible" },
-                { value: "anthropic-api", label: "Anthropic API" },
-                { value: "ollama-lmstudio", label: "Ollama" },
-                { value: "lm-studio", label: "LM Studio" },
-              ]}
-            />
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <div className="settings-row">
+            <p className="settings-hint">
+              {native && loading ? "제공자를 불러오는 중…" : "등록된 커스텀 제공자가 없어요."}
+            </p>
           </div>
-          <label className="custom-provider-field">
-            <span>Base URL</span>
-            <Input
-              value={baseUrl}
-              placeholder="https://api.example.invalid/v1"
-              onChange={(e) => setBaseUrl(e.target.value)}
-            />
-          </label>
-          <label className="custom-provider-field">
-            <span>모델 ID</span>
-            <Input
-              value={modelId}
-              placeholder="예: qwen2.5-coder:32b"
-              onChange={(e) => setModelId(e.target.value)}
-            />
-          </label>
-          <label className="custom-provider-field">
-            <span>Vault 키 별칭 (로컬은 선택)</span>
-            <Input
-              value={apiKeyVaultAlias}
-              placeholder="예: team.model"
-              onChange={(e) => setApiKeyVaultAlias(e.target.value)}
-            />
-          </label>
-        </div>
-
-        <div className="custom-provider-cap-checks">
-          <span>지원 기능</span>
-          <div className="custom-provider-check-row">
-            {ALL_CAPABILITIES.map((cap) => (
-              <Checkbox
-                key={cap}
-                checked={capabilities.includes(cap)}
-                onChange={(checked) => toggleCapability(cap, checked)}
-              >
-                {CAPABILITY_META[cap].label}
-              </Checkbox>
-            ))}
+        )}
+        <form className="custom-provider-form" onSubmit={handleAdd}>
+          <div className="custom-provider-grid">
+            <label className="custom-provider-field">
+              <span>표시 이름</span>
+              <Input
+                value={name}
+                placeholder="예: Local Ollama"
+                onChange={(e) => setName(e.target.value)}
+              />
+            </label>
+            <div className="custom-provider-field">
+              <span>프로토콜</span>
+              <Select
+                label="커스텀 제공자 프로토콜"
+                value={protocol}
+                onValueChange={(value) => handleProtocolChange(value as ProviderProtocol)}
+                options={PROTOCOL_OPTIONS}
+              />
+            </div>
+            <label className="custom-provider-field">
+              <span>Base URL</span>
+              <Input
+                value={baseUrl}
+                placeholder="https://api.example.invalid/v1"
+                onChange={(e) => setBaseUrl(e.target.value)}
+              />
+            </label>
+            <label className="custom-provider-field">
+              <span>모델 ID</span>
+              <Input
+                value={modelId}
+                placeholder="예: qwen2.5-coder:32b"
+                onChange={(e) => setModelId(e.target.value)}
+              />
+            </label>
+            <label className="custom-provider-field">
+              <span>Vault 키 별칭 (로컬은 선택)</span>
+              <Input
+                value={apiKeyVaultAlias}
+                placeholder="예: team.model"
+                onChange={(e) => setApiKeyVaultAlias(e.target.value)}
+              />
+            </label>
           </div>
-        </div>
-
-        <ErrorLine>{error}</ErrorLine>
-
-        <div className="custom-provider-submit">
-          <Button type="submit" size="sm" variant="outline" disabled={busy || (native && loading)}>
-            커스텀 제공자 추가
-          </Button>
-        </div>
-      </form>
+          <div className="custom-provider-cap-checks">
+            <span>지원 기능</span>
+            <div className="custom-provider-check-row">
+              {ALL_CAPABILITIES.map((cap) => (
+                <Checkbox
+                  key={cap}
+                  checked={capabilities.includes(cap)}
+                  onChange={(checked) => toggleCapability(cap, checked)}
+                >
+                  {CAPABILITY_META[cap].label}
+                </Checkbox>
+              ))}
+            </div>
+          </div>
+          <ErrorLine>{error}</ErrorLine>
+          <div className="custom-provider-submit">
+            <Button
+              type="submit"
+              size="sm"
+              variant="outline"
+              disabled={busy || (native && loading)}
+            >
+              커스텀 제공자 추가
+            </Button>
+          </div>
+        </form>
+      </div>
     </section>
   );
 }

@@ -36,6 +36,64 @@ describe("early-answer parser", () => {
     assert.equal(parsed.basis, "author of commit");
   });
 
+  it("parses structured t2e-early-answer JSON block with lead, items, plan, evidence, and caveats", () => {
+    const payload = {
+      task: "파로: 못 올라간 광고 목록",
+      lead: "지시서에 예산과 기존 테스트 종료 기준이 빠져 있어요.",
+      items: [
+        { label: "DB 기록 기준", detail: "원본 하루 6,000, 관찰 4,000" },
+        { label: "여성 세트", detail: "하루 예산 14,000, 진행 중 테스트 없음" },
+      ],
+      plan: "부족한 값을 확인한 뒤 수동 업로드 자료를 다시 뽑아요.",
+      confidence: "직접 확인",
+      basis: "운영 DB 읽기 전용 조회",
+      caveats: ["메타 실시간 상태는 미조회"],
+    };
+    const raw = `먼저 답 · 파로: 못 올라간 광고 목록\n\`\`\`t2e-early-answer\n${JSON.stringify(payload)}\n\`\`\``;
+    const parsed = parseEarlyAnswer(raw);
+    assert.ok(parsed);
+    assert.equal(parsed.task, "파로: 못 올라간 광고 목록");
+    assert.equal(parsed.intro, "지시서에 예산과 기존 테스트 종료 기준이 빠져 있어요.");
+    assert.equal(parsed.items.length, 2);
+    assert.deepEqual(parsed.items[0], {
+      index: "1",
+      label: "DB 기록 기준",
+      description: "원본 하루 6,000, 관찰 4,000",
+    });
+    assert.deepEqual(parsed.items[1], {
+      index: "2",
+      label: "여성 세트",
+      description: "하루 예산 14,000, 진행 중 테스트 없음",
+    });
+    assert.equal(parsed.plan, "부족한 값을 확인한 뒤 수동 업로드 자료를 다시 뽑아요.");
+    assert.equal(parsed.confidence, "직접 확인");
+    assert.equal(parsed.basis, "운영 DB 읽기 전용 조회");
+    assert.deepEqual(parsed.caveats, ["메타 실시간 상태는 미조회"]);
+  });
+
+  it("splits legacy prose wall-of-text label-colon sentences into structured items", () => {
+    const raw =
+      "먼저 답 · 파로: 못 올라간 광고 목록과 수동 업로드 자료 뽑기(조회만)\n" +
+      "맞습니다. 지금 지시서는 광고를 꺼짐으로 만드는 것까지만 있고 예산·기간·기존 테스트 종료·원본이 빠져 있습니다. " +
+      "DB 기록 기준: 설정은 기본값과 같음(원본 하루 6,000·관찰 4,000). " +
+      "여성 세트: 하루 예산 14,000, 진행 중 테스트 없음. " +
+      "짝사랑 세트: 예산 20,000, 원본 테스트C. " +
+      "남성 세트: 예산 16,000, 사용자 확인 필요.\n" +
+      "근거: 직접 확인 · 운영 DB 읽기 전용 조회이며 메타 실시간 상태가 아닌 기록입니다.";
+    const parsed = parseEarlyAnswer(raw);
+    assert.ok(parsed);
+    assert.equal(
+      parsed.intro,
+      "맞습니다. 지금 지시서는 광고를 꺼짐으로 만드는 것까지만 있고 예산·기간·기존 테스트 종료·원본이 빠져 있습니다.",
+    );
+    assert.deepEqual(
+      parsed.items.map((item) => item.label),
+      ["DB 기록 기준", "여성 세트", "짝사랑 세트", "남성 세트"],
+    );
+    assert.equal(parsed.confidence, "직접 확인");
+    assert.equal(parsed.basis, "운영 DB 읽기 전용 조회이며 메타 실시간 상태가 아닌 기록입니다.");
+  });
+
   it("returns null for normal assistant messages", () => {
     assert.equal(parseEarlyAnswer("일반 응답입니다."), null);
     assert.equal(cleanEarlyDashes("하나 — 둘 -- 셋"), "하나 - 둘 - 셋");

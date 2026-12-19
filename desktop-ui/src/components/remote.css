@@ -1,9 +1,6 @@
 .remote-settings {
-  border: 1px solid var(--border);
-  border-radius: 18px;
-  padding: 24px;
-  margin: 24px 0;
-  background: var(--card);
+  padding: 0;
+  margin: 0;
 }
 .remote-settings h2 {
   display: flex;
@@ -243,22 +240,23 @@
 .remote-organizations {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
-  margin-bottom: 12px;
+  gap: 8px;
 }
 .remote-organizations label {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: var(--icon-label-gap, 8px);
-  padding: 10px 14px;
+  gap: 6px;
+  padding: 5px 11px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 999px;
   cursor: pointer;
   background: var(--card);
+  font-size: 12.5px;
 }
 .remote-organizations label.selected {
-  border-color: var(--primary);
-  background: var(--secondary);
+  border-color: var(--brand-subtle-border);
+  background: var(--sidebar-accent);
+  color: var(--sidebar-accent-foreground);
 }
 .remote-organizations input,
 .remote-permission input {
@@ -298,12 +296,12 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px 20px;
+  gap: 12px 16px;
   margin: 0;
-  padding: 18px 20px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--secondary);
+  padding: 14px 16px;
+  background: color-mix(in srgb, var(--secondary) 45%, var(--card));
+  border-bottom-left-radius: 12px;
+  border-bottom-right-radius: 12px;
 }
 .pair-code > .lucide {
   flex-shrink: 0;

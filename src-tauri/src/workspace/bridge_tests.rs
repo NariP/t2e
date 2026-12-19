@@ -1670,7 +1670,7 @@ fn an_answer_reported_first_reaches_the_parent_chat_once_while_the_task_keeps_ru
     let fixture = fixture();
     let out = tempdir().unwrap();
     let db = delegated(&fixture);
-    let answer = r#"{"type":"task_answer","outcome":{"status":"partial","answer":"The branch was made by account-b.","evidence":["creation record"],"evidenceKind":"inferred","basis":"author of the first commit after the base branch","remaining":["linked pull requests"],"source":"agent_report"}}"#;
+    let answer = r#"{"type":"task_answer","outcome":{"status":"partial","lead":"The branch was made by account-b.","items":[{"label":"Creator","detail":"first commit after base branch is account-b"}],"plan":"Check linked pull requests next.","evidence":["creation record"],"evidenceKind":"inferred","basis":"author of the first commit after the base branch","remaining":["linked pull requests"],"source":"agent_report"}}"#;
     let script = format!(
         r#"IFS= read -r start
 printf '%s\n' '{answer}' '{answer}'
@@ -1696,9 +1696,25 @@ printf '%s\n' '{{"type":"done","status":"completed"}}'
     let before_reply = seen.lock().unwrap().clone().unwrap();
     assert_eq!(before_reply.len(), 1, "{before_reply:?}");
     assert_eq!(before_reply[0].0, "assistant");
+    let body = &before_reply[0].1;
+    assert!(
+        body.starts_with("먼저 답 · Bridge\n```t2e-early-answer\n"),
+        "{body}"
+    );
+    let json_text = body
+        .split("```t2e-early-answer\n")
+        .nth(1)
+        .and_then(|rest| rest.split("\n```").next())
+        .expect("early answer json block");
+    let payload: Value = serde_json::from_str(json_text).unwrap();
+    assert_eq!(payload["task"], "Bridge");
+    assert_eq!(payload["lead"], "The branch was made by account-b.");
+    assert_eq!(payload["items"][0]["label"], "Creator");
+    assert_eq!(payload["plan"], "Check linked pull requests next.");
+    assert_eq!(payload["confidence"], "추정");
     assert_eq!(
-        before_reply[0].1,
-        "먼저 답 · Bridge\nThe branch was made by account-b.\n근거: 추정 · author of the first commit after the base branch"
+        payload["basis"],
+        "author of the first commit after the base branch"
     );
     assert_eq!(parent_lines(&db).len(), 1);
     let state: String = db
@@ -1714,7 +1730,7 @@ fn an_answer_from_a_conversation_that_is_not_a_task_is_kept_to_itself() {
     let fixture = fixture();
     let out = tempdir().unwrap();
     let script = r#"IFS= read -r start
-printf '%s\n' '{"type":"task_answer","outcome":{"status":"partial","answer":"Done.","evidence":["seen"],"evidenceKind":"direct","basis":"log","remaining":[],"source":"agent_report"}}' '{"type":"done","status":"completed"}'
+printf '%s\n' '{"type":"task_answer","outcome":{"status":"partial","lead":"Done.","items":[{"label":"Result","detail":"seen"}],"evidence":["seen"],"evidenceKind":"direct","basis":"log","remaining":[],"source":"agent_report"}}' '{"type":"done","status":"completed"}'
 "#;
     let agent = agent("allow");
     run(
@@ -1735,12 +1751,12 @@ printf '%s\n' '{"type":"task_answer","outcome":{"status":"partial","answer":"Don
 }
 
 #[test]
-fn early_answer_normalizes_double_and_em_dashes_to_single_hyphen() {
+fn early_answer_normalizes_double_and_em_dashes_to_single_hyphen_and_rejects_prose_only() {
     let fixture = fixture();
     let out = tempdir().unwrap();
     let db = delegated(&fixture);
     let script = r#"IFS= read -r start
-printf '%s\n' '{"type":"task_answer","outcome":{"status":"partial","answer":"1) 원인 — 요약 -- 세부","evidence":["checked"],"evidenceKind":"direct","basis":"log -- trace","remaining":[],"source":"agent_report"}}' '{"type":"done","status":"completed"}'
+printf '%s\n' '{"type":"task_answer","outcome":{"status":"partial","answer":"prose only","evidence":["checked"],"evidenceKind":"direct","basis":"log","remaining":[],"source":"agent_report"}}' '{"type":"task_answer","outcome":{"status":"partial","lead":"원인 — 요약 -- 세부","items":[{"label":"항목 -- 1","detail":"설명 — 세부"}],"plan":"계획 -- 실행","evidence":["checked"],"evidenceKind":"direct","basis":"log -- trace","remaining":[],"source":"agent_report"}}' '{"type":"done","status":"completed"}'
 "#;
     let agent = agent("allow");
     run(
@@ -1749,6 +1765,14 @@ printf '%s\n' '{"type":"task_answer","outcome":{"status":"partial","answer":"1) 
         |_, _| {},
     )
     .unwrap();
+    let count: i64 = db
+        .query_row(
+            "SELECT count(*) FROM messages WHERE body LIKE '먼저 답%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 1);
     let body: String = db
         .query_row(
             "SELECT body FROM messages WHERE body LIKE '먼저 답%' ORDER BY rowid DESC LIMIT 1",
@@ -1756,7 +1780,11 @@ printf '%s\n' '{"type":"task_answer","outcome":{"status":"partial","answer":"1) 
             |r| r.get(0),
         )
         .unwrap();
-    assert!(body.contains("1) 원인 - 요약 - 세부"), "{body}");
+    assert!(body.contains("원인 - 요약 - 세부"), "{body}");
+    assert!(body.contains("항목 - 1"), "{body}");
+    assert!(body.contains("설명 - 세부"), "{body}");
+    assert!(body.contains("계획 - 실행"), "{body}");
+    assert!(body.contains("log - trace"), "{body}");
     assert!(!body.contains("—"), "{body}");
     assert!(!body.contains("--"), "{body}");
 }

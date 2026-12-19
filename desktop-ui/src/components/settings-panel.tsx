@@ -101,106 +101,130 @@ export function SettingsPanel({
       >
         <AppTabPanel value="general">
           <section className="settings-section">
-            <h3>화면</h3>
-            <div className="settings-row">
-              <span className="settings-label">테마</span>
-              <Select
-                label="테마"
-                value={theme}
-                onValueChange={(v) => {
-                  setTheme(v);
-                  update("my-agent.theme", v);
-                }}
-                options={[
-                  { value: "light", label: "라이트" },
-                  { value: "dark", label: "다크" },
-                ]}
-              />
+            <div className="settings-group-head">
+              <div className="settings-head-group">
+                <h3>화면 및 동작</h3>
+                <p className="settings-hint">
+                  앱 화면 배색과 기본 레이아웃, 바탕화면 펫 표시를 정합니다.
+                </p>
+              </div>
             </div>
-            <div className="settings-row">
-              <span className="settings-label">사이드바 기본 상태</span>
-              <Select
-                label="사이드바"
-                value={collapsed}
-                onValueChange={(v) => {
-                  setCollapsed(v);
-                  update("my-agent.sidebar-collapsed", v);
-                }}
-                options={[
-                  { value: "false", label: "펼치기" },
-                  { value: "true", label: "접기" },
-                ]}
-              />
-            </div>
-            <div className="settings-row">
-              <span className="settings-label">봇 애니메이션</span>
-              <Switch
-                label="봇 애니메이션"
-                checked={motion === "on"}
-                onChange={(checked) => {
-                  const next = checked ? "on" : "off";
-                  setMotion(next);
-                  writeStored("t2e.bot-motion", next);
-                  setBotMotionEnabled(checked);
-                }}
-              />
-            </div>
-          </section>
-          <section className="settings-section">
-            <h3>기록</h3>
-            <div className="settings-row">
-              <span className="settings-label">실행 기록 보관</span>
-              <Select
-                label="실행 기록 보관 기간"
-                value={recordDays}
-                onValueChange={(v) => {
-                  setRecordDays(v);
-                  update("t2e.run-records.days", v);
-                }}
-                options={[
-                  { value: "30", label: "30일" },
-                  { value: "90", label: "90일" },
-                  { value: "365", label: "1년" },
-                  { value: "0", label: "계속 보관" },
-                ]}
-              />
-            </div>
-            <p className="settings-hint">
-              대화가 끝날 때마다 자동으로 남는 실행 기록만 지워요. 직접 저장한 메모는 그대로예요.
-            </p>
-          </section>
-          {nativeWorkspace && !remoteWorkspace && (
-            <section className="settings-section">
-              <h3>데스크톱 펫</h3>
+            <div className="settings-card">
               <div className="settings-row">
-                <span className="settings-label">바탕화면에서 보기</span>
+                <span className="settings-label">
+                  테마
+                  <small>화면 전체 색상 모드를 바꿉니다.</small>
+                </span>
+                <Select
+                  label="테마"
+                  value={theme}
+                  onValueChange={(v) => {
+                    setTheme(v);
+                    update("my-agent.theme", v);
+                  }}
+                  options={[
+                    { value: "light", label: "라이트" },
+                    { value: "dark", label: "다크" },
+                  ]}
+                />
+              </div>
+              <div className="settings-row">
+                <span className="settings-label">
+                  사이드바 기본 상태
+                  <small>앱을 처음 열 때 왼쪽 메뉴를 펼칠지 접을지 정합니다.</small>
+                </span>
+                <Select
+                  label="사이드바"
+                  value={collapsed}
+                  onValueChange={(v) => {
+                    setCollapsed(v);
+                    update("my-agent.sidebar-collapsed", v);
+                  }}
+                  options={[
+                    { value: "false", label: "펼치기" },
+                    { value: "true", label: "접기" },
+                  ]}
+                />
+              </div>
+              <div className="settings-row">
+                <span className="settings-label">
+                  봇 애니메이션
+                  <small>작업 상태에 따라 봇 아바타가 움직입니다.</small>
+                </span>
                 <Switch
-                  label="바탕화면에서 보기"
-                  checked={pet}
-                  onChange={(enabled) => {
-                    setPetError("");
-                    void call<{ enabled: boolean }>("desktop_pet_set", { enabled })
-                      .then((v) => setPet(v.enabled))
-                      .catch((e) => {
-                        const message = errorMessage(e, "설정을 바꾸지 못했어요.");
-                        setPetError(message);
-                        notifyFailure("desktop-pet-set", e, "설정을 바꾸지 못했어요.");
-                      });
+                  label="봇 애니메이션"
+                  checked={motion === "on"}
+                  onChange={(checked) => {
+                    const next = checked ? "on" : "off";
+                    setMotion(next);
+                    writeStored("t2e.bot-motion", next);
+                    setBotMotionEnabled(checked);
                   }}
                 />
               </div>
-              <ErrorLine>{petError}</ErrorLine>
-            </section>
-          )}
+              {nativeWorkspace && !remoteWorkspace && (
+                <div className="settings-row">
+                  <span className="settings-label">
+                    바탕화면 펫
+                    <small>바탕화면 위에 떠서 작업 현황과 확인 대기 알림을 보여 줍니다.</small>
+                    <ErrorLine>{petError}</ErrorLine>
+                  </span>
+                  <Switch
+                    label="바탕화면에서 보기"
+                    checked={pet}
+                    onChange={(enabled) => {
+                      setPetError("");
+                      void call<{ enabled: boolean }>("desktop_pet_set", { enabled })
+                        .then((v) => setPet(v.enabled))
+                        .catch((e) => {
+                          const message = errorMessage(e, "설정을 바꾸지 못했어요.");
+                          setPetError(message);
+                          notifyFailure("desktop-pet-set", e, "설정을 바꾸지 못했어요.");
+                        });
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+          </section>
           <HideSettings />
           <section className="settings-section">
-            <h3>디버그</h3>
-            <div className="settings-row">
-              <span className="settings-label">
-                막힘 측정 켜기
-                <small>화면이 멈칫한 순간과 입력 지연을 기록해요. 평소에는 꺼 두세요.</small>
-              </span>
-              <Switch label="막힘 측정 켜기" checked={debug} onChange={setDebug} />
+            <div className="settings-group-head">
+              <div className="settings-head-group">
+                <h3>기록 및 진단</h3>
+              </div>
+            </div>
+            <div className="settings-card">
+              <div className="settings-row">
+                <span className="settings-label">
+                  실행 기록 보관
+                  <small>
+                    대화가 끝날 때마다 자동으로 남는 실행 기록만 정리합니다. 직접 저장한 메모는
+                    유지됩니다.
+                  </small>
+                </span>
+                <Select
+                  label="실행 기록 보관 기간"
+                  value={recordDays}
+                  onValueChange={(v) => {
+                    setRecordDays(v);
+                    update("t2e.run-records.days", v);
+                  }}
+                  options={[
+                    { value: "30", label: "30일" },
+                    { value: "90", label: "90일" },
+                    { value: "365", label: "1년" },
+                    { value: "0", label: "계속 보관" },
+                  ]}
+                />
+              </div>
+              <div className="settings-row">
+                <span className="settings-label">
+                  막힘 측정 켜기
+                  <small>화면이 멈칫한 순간과 입력 지연을 기록해요. 평소에는 꺼 두세요.</small>
+                </span>
+                <Switch label="막힘 측정 켜기" checked={debug} onChange={setDebug} />
+              </div>
             </div>
           </section>
         </AppTabPanel>

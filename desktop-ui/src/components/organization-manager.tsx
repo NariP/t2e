@@ -104,39 +104,49 @@ export function OrganizationManager() {
   const [editing, setEditing] = useState<Organization | null | undefined>(undefined);
   if (!directory) return <output>{error ?? "조직을 불러오는 중…"}</output>;
   return (
-    <section className="settings-section">
-      <div className="settings-row">
-        <div className="settings-head-group">
-          <h3>조직</h3>
-          <p className="settings-hint">조직별 기본 작업 폴더와 Chrome 연결을 관리해요.</p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => setEditing(null)}>
-          <Plus size={14} />새 조직
-        </Button>
-      </div>
-      {directory.organizations.map((row) => (
-        <div className="settings-row" key={row.id}>
-          <span className="flex items-center gap-2">
-            <span aria-hidden="true" style={{ color: row.color }}>
-              ●
-            </span>
-            {row.name}
-          </span>
-          <DefaultProjectFolder org={row.id} />
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={`${row.name} 편집`}
-            title={`${row.name} 편집`}
-            onClick={() => setEditing(row)}
-          >
-            <Pencil />
+    <>
+      <section className="settings-section">
+        <div className="settings-group-head">
+          <div className="settings-head-group">
+            <h3>조직 및 기본 프로젝트 폴더</h3>
+            <p className="settings-hint">
+              조직별로 색상과 새 프로젝트가 저장될 기본 폴더를 정합니다.
+            </p>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => setEditing(null)}>
+            <Plus size={14} />새 조직
           </Button>
         </div>
-      ))}
+        <div className="settings-card">
+          {directory.organizations.map((row) => (
+            <div className="settings-row" key={row.id}>
+              <span className="settings-label">
+                <span className="inline-flex items-center gap-2 font-medium">
+                  <span aria-hidden="true" style={{ color: row.color }}>
+                    ●
+                  </span>
+                  {row.name}
+                </span>
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <DefaultProjectFolder org={row.id} />
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`${row.name} 편집`}
+                  title={`${row.name} 편집`}
+                  onClick={() => setEditing(row)}
+                >
+                  <Pencil />
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
       <GitProfileSettings />
       {nativeWorkspace && <LinkProfiles />}
       {editing !== undefined && <Editor row={editing} close={() => setEditing(undefined)} />}
-    </section>
+    </>
   );
 }

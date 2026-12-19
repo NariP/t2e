@@ -67,11 +67,11 @@ function RepositoryBindings({ directory, org, busy, save }: Scope) {
     ...profiles.map((p) => ({ value: p.id, label: `${p.name} · ${p.email}` })),
   ];
   return (
-    <div className="grid gap-2">
-      <h4 className="font-medium">저장소별 예외</h4>
+    <div className="flex flex-col gap-2">
+      <h4 className="text-[13px] font-semibold">저장소별 예외</h4>
       {Array.from(paths, ([path, name]) => (
-        <div className="grid min-w-0 gap-1" key={path}>
-          <span className="truncate" title={path}>
+        <div className="flex flex-wrap items-center justify-between gap-2" key={path}>
+          <span className="min-w-0 truncate text-[13px]" title={path}>
             {name}
           </span>
           <Select
@@ -210,11 +210,10 @@ export function GitProfileSettings({ ko = true, initialOrg = "", onStatus }: Pro
     );
   };
   const scope = { org, directory, busy, save };
-  return (
-    <section className="git-profile-settings grid min-w-0 gap-3 text-[13px]">
-      {!quick && <h3 className="font-semibold">Git 프로필</h3>}
-      <div className="flex flex-wrap items-center gap-2">
-        <span>{ko ? "조직" : "Organization"}</span>
+  const body = (
+    <>
+      <div className={quick ? "flex flex-wrap items-center gap-2" : "settings-row"}>
+        <span className={quick ? undefined : "settings-label"}>{ko ? "조직" : "Organization"}</span>
         <Select
           label={ko ? "조직 선택" : "Choose organization"}
           value={org}
@@ -230,52 +229,76 @@ export function GitProfileSettings({ ko = true, initialOrg = "", onStatus }: Pro
       {org && (
         <>
           {editing === undefined && (
-            <div className="flex flex-wrap items-start gap-2">
-              <GitHubLogin key={org} org={org} ko={ko} busy={busy} onBusy={setBusy} />
-              <Button
-                variant="outline"
-                disabled={busy}
-                onClick={() => {
-                  close();
-                  setEditing(null);
-                }}
-              >
-                {ko ? "작성자 추가" : "Add author"}
-              </Button>
+            <div className={quick ? "flex flex-wrap items-start gap-2" : "settings-row"}>
+              {!quick && (
+                <span className="settings-label">
+                  GitHub 연결 및 작성자
+                  <small>조직에 연결된 GitHub 계정으로 커밋·PR·저장소 인증을 수행합니다.</small>
+                </span>
+              )}
+              <div className="flex flex-wrap items-start gap-2">
+                <GitHubLogin key={org} org={org} ko={ko} busy={busy} onBusy={setBusy} />
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => {
+                    close();
+                    setEditing(null);
+                  }}
+                >
+                  {ko ? "작성자 추가" : "Add author"}
+                </Button>
+              </div>
             </div>
           )}
           {editing !== undefined && (
-            <AuthorEditor
-              key={editing?.id ?? "new"}
-              {...scope}
-              editing={editing}
-              close={close}
-              ko={ko}
-              quick={quick}
-            />
+            <div className={quick ? undefined : "border-t border-border px-4 py-3.5"}>
+              <AuthorEditor
+                key={editing?.id ?? "new"}
+                {...scope}
+                editing={editing}
+                close={close}
+                ko={ko}
+                quick={quick}
+              />
+            </div>
           )}
-          <ErrorLine>{failure}</ErrorLine>
+          {failure && (
+            <div className={quick ? undefined : "border-t border-border px-4 py-2"}>
+              <ErrorLine>{failure}</ErrorLine>
+            </div>
+          )}
           {profiles.map((p) => (
             <div
               key={p.id}
-              className="flex flex-wrap items-center justify-between gap-2 border-b pb-2"
+              className={
+                quick
+                  ? "flex flex-wrap items-center justify-between gap-2 border-b pb-2"
+                  : "settings-row"
+              }
             >
-              <div className="grid min-w-0 gap-1">
-                <strong className="truncate">
-                  {p.name}{" "}
+              <div className={quick ? "grid min-w-0 gap-1" : "settings-label"}>
+                <span className="inline-flex flex-wrap items-center gap-1.5 font-medium">
+                  <strong className="truncate font-semibold">{p.name}</strong>
                   {p.id === defaultId && (
-                    <span className="text-xs text-muted-foreground">
+                    <span
+                      className={quick ? "text-xs text-muted-foreground" : "settings-pill is-ok"}
+                    >
                       {ko ? "조직 기본" : "Default"}
                     </span>
                   )}
-                </strong>
-                <span className="truncate text-muted-foreground">{p.email}</span>
-                {p.cliLogin && <span>@{p.cliLogin}</span>}
-                {p.account && (
-                  <span className="truncate">
-                    {directory.accounts.find((a) => a.id === p.account)?.label}
-                  </span>
-                )}
+                </span>
+                <small className="truncate text-muted-foreground">
+                  {[
+                    p.email,
+                    p.cliLogin ? `@${p.cliLogin}` : "",
+                    p.account
+                      ? (directory.accounts.find((a) => a.id === p.account)?.label ?? "")
+                      : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </small>
               </div>
               {!quick && (
                 <div className="flex flex-wrap gap-1">
@@ -327,7 +350,7 @@ export function GitProfileSettings({ ko = true, initialOrg = "", onStatus }: Pro
                 </div>
               )}
               {deleting === p.id && (
-                <div className="flex w-full flex-wrap items-center gap-2">
+                <div className="flex w-full flex-wrap items-center gap-2 pt-2 text-[13px]">
                   작성자와 저장소 지정을 삭제할까요?
                   <Button size="sm" disabled={busy} variant="outline" onClick={close}>
                     취소
@@ -344,9 +367,31 @@ export function GitProfileSettings({ ko = true, initialOrg = "", onStatus }: Pro
               )}
             </div>
           ))}
-          {!quick && ready && <RepositoryBindings {...scope} />}
+          {!quick && ready && (
+            <div className="border-t border-border px-4 py-3.5">
+              <RepositoryBindings {...scope} />
+            </div>
+          )}
         </>
       )}
+    </>
+  );
+  if (quick) {
+    return (
+      <section className="git-profile-settings grid min-w-0 gap-3 text-[13px]">{body}</section>
+    );
+  }
+  return (
+    <section className="settings-section git-profile-settings">
+      <div className="settings-group-head">
+        <div className="settings-head-group">
+          <h3>Git 프로필</h3>
+          <p className="settings-hint">
+            조직별로 커밋·PR·저장소 인증에 쓸 Git 작성자와 GitHub 계정을 연결합니다.
+          </p>
+        </div>
+      </div>
+      <div className="settings-card">{body}</div>
     </section>
   );
 }

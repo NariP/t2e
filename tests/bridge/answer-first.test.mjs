@@ -6,19 +6,71 @@ import { launch } from "./fixtures/scripted-run.mjs";
 
 const answer = {
   status: "partial",
-  answer: "The blog branches were created by account-b.",
+  lead: "The blog branches were created by account-b.",
+  items: [
+    {
+      label: "Branch creator",
+      detail: "branch creation record lists account-b",
+    },
+  ],
+  plan: "List the linked pull requests next.",
   evidence: ["branch creation record lists account-b"],
   evidenceKind: "direct",
   basis: "the hosting service's branch creation record",
   remaining: ["list the linked pull requests"],
 };
 
-test("a partial report carries the answer and its evidence kind as JSON fields", () => {
-  assert.equal(taskOutcome(answer).status, "partial");
-  assert.equal(taskOutcome(answer).answer, answer.answer);
+test("a partial report requires structured JSON lead and items and rejects prose-only answer", () => {
+  const parsed = taskOutcome(answer);
+  assert.equal(parsed.status, "partial");
+  assert.equal(parsed.lead, answer.lead);
+  assert.equal(parsed.answer, answer.lead);
+  assert.deepEqual(parsed.items, answer.items);
+  assert.equal(parsed.plan, answer.plan);
   assert.equal(taskOutcome({ ...answer, remaining: [] }).status, "partial");
+  assert.equal(
+    taskOutcome({
+      ...answer,
+      lead: undefined,
+      answer: "Short lead via answer field",
+    }).lead,
+    "Short lead via answer field",
+  );
+  assert.throws(
+    () =>
+      taskOutcome({
+        status: "partial",
+        answer: "Long unstructured prose without items...",
+        evidence: ["seen"],
+        evidenceKind: "direct",
+        basis: "log",
+        remaining: [],
+      }),
+    /items/,
+  );
+  const dashed = taskOutcome({
+    ...answer,
+    lead: "Summary — part -- detail",
+    items: [{ label: "Cause -- A", detail: "Detail — B" }],
+    plan: "Fix — now -- verify",
+  });
+  assert.equal(dashed.lead, "Summary - part - detail");
+  assert.deepEqual(dashed.items, [{ label: "Cause - A", detail: "Detail - B" }]);
+  assert.equal(dashed.plan, "Fix - now - verify");
   for (const broken of [
-    { ...answer, answer: "" },
+    { ...answer, lead: "", answer: "" },
+    { ...answer, lead: "a".repeat(221) },
+    { ...answer, items: [] },
+    {
+      ...answer,
+      items: Array.from({ length: 13 }, (_, i) => ({ label: `L${i}`, detail: `D${i}` })),
+    },
+    { ...answer, items: [{ label: "", detail: "detail" }] },
+    { ...answer, items: [{ label: "a".repeat(81), detail: "detail" }] },
+    { ...answer, items: [{ label: "label", detail: "" }] },
+    { ...answer, items: [{ label: "label", detail: "a".repeat(401) }] },
+    { ...answer, items: [{ label: "label", detail: "detail", extra: true }] },
+    { ...answer, plan: "a".repeat(301) },
     { ...answer, evidence: [] },
     { ...answer, evidenceKind: "likely" },
     { ...answer, basis: "" },
@@ -27,10 +79,19 @@ test("a partial report carries the answer and its evidence kind as JSON fields",
     assert.throws(() => taskOutcome(broken));
 });
 
-test("task_result help names the partial report and its JSON fields", () => {
+test("task_result help names the partial report and its structured JSON fields", () => {
   offer(["help", "wait", "task_result"], [], false);
   const help = toolHelp("task_result").instructions;
-  for (const field of ["partial", "answer", "evidenceKind", "basis"])
+  for (const field of [
+    "partial",
+    "lead",
+    "items",
+    "label",
+    "detail",
+    "plan",
+    "evidenceKind",
+    "basis",
+  ])
     assert.match(help, new RegExp(field));
 });
 
@@ -44,7 +105,7 @@ test("an answer reported mid-run reaches the app at once and the run keeps going
       {
         app: {
           action: "task_result",
-          input: { ...answer, status: "completed", summary: answer.answer, remaining: [] },
+          input: { ...answer, status: "completed", summary: answer.lead, remaining: [] },
         },
       },
     ],
@@ -52,7 +113,9 @@ test("an answer reported mid-run reaches the app at once and the run keeps going
   const done = await run.done();
   const relayed = run.events.filter((event) => event.type === "task_answer");
   assert.equal(relayed.length, 1);
-  assert.equal(relayed[0].outcome.answer, answer.answer);
+  assert.equal(relayed[0].outcome.lead, answer.lead);
+  assert.equal(relayed[0].outcome.answer, answer.lead);
+  assert.deepEqual(relayed[0].outcome.items, answer.items);
   assert.equal(relayed[0].outcome.evidenceKind, "direct");
   const order = run.events.map((event) => event.type);
   assert.ok(order.indexOf("task_answer") < order.indexOf("approval"));

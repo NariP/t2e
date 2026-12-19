@@ -167,32 +167,48 @@ test("settings keep custom providers with their capability limits, and refuse an
 test("settings switch the active profile and say that running work is not interrupted", async (t) => {
   const app = await conversationApp(t);
   const { ui } = await providerSettings(app.view);
-  const section = (name) =>
-    ui.all(".settings-section").find((el) => el.querySelector("h3")?.textContent === name);
+  const switchProvider = async (name) => {
+    const tab = await until(
+      () =>
+        ui
+          .all('[aria-label="AI 실행기 선택"] [role="tab"]')
+          .find((el) => el.textContent.trim() === name),
+      `${name} provider tab`,
+    );
+    tab.click();
+    return until(
+      () => ui.all('[role="tabpanel"]').find((el) => el.getAttribute("aria-label") === name),
+      `${name} panel`,
+    );
+  };
   for (const name of ["Claude Code", "Codex", "Gemini"]) {
-    await until(() => section(name)?.querySelector(".runner-profile-row"), `${name} profiles`);
+    const panel = await switchProvider(name);
+    await until(() => panel.querySelector(".runner-profile-row"), `${name} profiles`);
     assert.match(
-      section(name).textContent,
+      app.view.doc.querySelector(".settings-panel").textContent,
       /새 실행부터 적용되며 실행 중인 세션은 중단되지 않아요/,
       name,
     );
   }
+  const section = () =>
+    ui.all('[role="tabpanel"]').find((el) => el.getAttribute("aria-label") === "Claude Code");
+  await switchProvider("Claude Code");
   const button = (name, root) => {
     const found = ui.all("button", root).find((el) => el.textContent.trim() === name);
     assert.ok(found, name);
     return found;
   };
   const rows = () =>
-    ui.all(".runner-profile-row", section("Claude Code")).map((el) => ({
+    ui.all(".runner-profile-row", section()).map((el) => ({
       el,
       name: el.querySelector("strong").textContent,
       active: el.classList.contains("is-active"),
     }));
   const [first] = rows();
   assert.equal(first.active, true);
-  button("+ 프로필 추가", section("Claude Code")).click();
+  button("+ 프로필 추가", section()).click();
   const label = await until(
-    () => section("Claude Code").querySelector('[aria-label="새 프로필 이름"]'),
+    () => section().querySelector('[aria-label="새 프로필 이름"]'),
     "new profile form",
   );
   ui.type(label, "Second profile");
@@ -206,14 +222,22 @@ test("settings switch the active profile and say that running work is not interr
     "second profile",
   );
   assert.equal(second.active, false);
-  const others = () =>
-    ["Codex", "Gemini"].map((name) => section(name).querySelector(".is-active strong").textContent);
-  const before = others();
-  await until(() => !button("전환", second.el).disabled, "switch ready");
-  button("전환", second.el).click();
-  await until(() => rows().find((row) => row.name === "Second profile").active, "switched");
+  const others = async () => {
+    const result = [];
+    for (const name of ["Codex", "Gemini"]) {
+      const panel = await switchProvider(name);
+      result.push(panel.querySelector(".is-active strong").textContent);
+    }
+    await switchProvider("Claude Code");
+    return result;
+  };
+  const before = await others();
+  const target = () => rows().find((row) => row.name === "Second profile");
+  await until(() => !button("전환", target().el).disabled, "switch ready");
+  button("전환", target().el).click();
+  await until(() => target()?.active, "switched");
   assert.equal(rows().filter((row) => row.active).length, 1);
-  assert.deepEqual(others(), before);
+  assert.deepEqual(await others(), before);
   const status = await app.backend.invoke("runner_profiles_status", {});
   const claude = status.providers.claude;
   assert.equal(
