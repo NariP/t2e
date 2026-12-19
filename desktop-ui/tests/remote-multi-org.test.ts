@@ -1009,3 +1009,117 @@ test("phone keeps browser history and does not handle the desktop navigation sho
   await view.find(() => w.location.href === before, "browser back");
   assert.ok(view.doc.body.textContent.includes("From desktop"));
 });
+
+test("a failed phone send keeps the composer unlocked and offers restore and dismiss on network failure", async (t) => {
+  const view = await paired(t, true, true);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "desktop conversation");
+  await view.click("승인·답변");
+  await view.find(() => !view.doc.body.textContent.includes("Approve?"), "approval cleared");
+  const w = view.doc.defaultView;
+  const set = Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype, "value")?.set;
+  const typeText = (text: string) => {
+    const input = view.doc.querySelector(".remote-compose-dock textarea");
+    set?.call(input, text);
+    input.dispatchEvent(new w.Event("input", { bubbles: true }));
+    return input;
+  };
+  const baseFetch = w.fetch;
+  let failOnce = true;
+  w.fetch = async (url: string, init: RequestInit) => {
+    if (url === "/api/rpc") {
+      const { command } = JSON.parse(String(init.body));
+      if (command === "start_work" && failOnce) {
+        failOnce = false;
+        throw new w.TypeError("Failed to fetch");
+      }
+    }
+    return baseFetch(url, init);
+  };
+  typeText("First attempt");
+  await view.click("전송");
+  await view.find(
+    () => view.doc.body.textContent.includes("Mac의 전송 확인을 받지 못했어요."),
+    "failed send message",
+  );
+  assert.ok(view.doc.querySelector(".remote-outgoing"));
+  for (const label of ["다시 보내기", "입력창으로", "전송 취소"]) {
+    const button = [...view.doc.querySelectorAll(".remote-outgoing button")].find(
+      (el) => el.textContent?.trim() === label,
+    );
+    assert.ok(button, label);
+  }
+  typeText("Second attempt");
+  const sendButton = view.doc.querySelector('button[aria-label="전송"]');
+  assert.ok(sendButton);
+  assert.equal(sendButton.disabled, false);
+  await view.click("전송");
+  await view.find(() => view.sent.some((s) => s.prompt === "Second attempt"), "second send");
+  await view.find(() => view.doc.body.textContent.includes("Second attempt"), "second message");
+  await view.click("입력창으로");
+  await view.find(
+    () => view.doc.querySelector(".remote-compose-dock textarea")?.value === "First attempt",
+    "restored failed draft",
+  );
+  typeText("");
+  failOnce = true;
+  typeText("Third attempt");
+  await view.click("전송");
+  await view.find(() => view.doc.body.textContent.includes("Third attempt"), "third failed bubble");
+  await view.find(
+    () => view.doc.body.textContent.includes("Mac의 전송 확인을 받지 못했어요."),
+    "third failed error",
+  );
+  await view.click("전송 취소");
+  await view.find(() => !view.doc.querySelector(".remote-outgoing"), "dismissed failed bubble");
+});
+
+test("an archived conversation on a writable phone explains the state and restores before sending", async (t) => {
+  const view = await paired(t, true, true, true);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "paired");
+  const w = view.doc.defaultView;
+  const baseFetch = w.fetch;
+  let sourceArchived = true;
+  const managed: unknown[] = [];
+  w.fetch = async (url: string, init: RequestInit) => {
+    if (url === "/api/rpc") {
+      const { command, args } = JSON.parse(String(init.body));
+      if (command === "manage_session") {
+        managed.push(args);
+        if (args.sessionId === "source" && typeof args.archived === "boolean") {
+          sourceArchived = args.archived;
+        }
+        return { ok: true, json: async () => ({ result: {} }) };
+      }
+      if (command === "workspace_sync") {
+        const res = await baseFetch(url, init);
+        const payload = await res.json();
+        const sessions = payload.result.sessions.map((s: { id: string; archived: boolean }) =>
+          s.id === "source" ? { ...s, archived: sourceArchived } : s,
+        );
+        return { ok: true, json: async () => ({ result: { ...payload.result, sessions } }) };
+      }
+    }
+    return baseFetch(url, init);
+  };
+  w.dispatchEvent(new w.Event("online"));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  w.openCaptureSource({ sessionId: "source", messageId: "1" });
+  const input = await view.find(() => {
+    const box = view.doc.querySelector(".remote-compose-dock textarea");
+    return box?.getAttribute("placeholder")?.includes("보관된 대화예요") ? box : null;
+  }, "archived placeholder");
+  const set = Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype, "value")?.set;
+  set?.call(input, "After restore");
+  input.dispatchEvent(new w.Event("input", { bubbles: true }));
+  const sendButton = view.doc.querySelector('button[aria-label="전송"]');
+  assert.equal(sendButton?.disabled, true);
+  await view.click("대화 복원");
+  await view.find(() => managed.length === 1, "manage_session called");
+  assert.deepEqual(managed[0], { sessionId: "source", archived: false });
+  await view.find(
+    () => view.doc.querySelector('button[aria-label="전송"]')?.disabled === false,
+    "send unlocked after restore",
+  );
+  await view.click("전송");
+  await view.find(() => view.sent.some((s) => s.prompt === "After restore"), "sent after restore");
+});

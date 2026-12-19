@@ -31,12 +31,14 @@ export function RemoteOutgoingMessage({
   canEdit,
   onRetry,
   onEdit,
+  onDismiss,
 }: {
   item: Outgoing;
   canRetry: boolean;
   canEdit: boolean;
   onRetry: () => void;
   onEdit: () => void;
+  onDismiss: () => void;
 }) {
   return (
     <div className="remote-outgoing">
@@ -60,15 +62,16 @@ export function RemoteOutgoingMessage({
       </article>
       {item.phase === "failed" && <ErrorLine>{item.error}</ErrorLine>}
       {item.phase === "failed" && (
-        <div>
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
           <Button variant="outline" size="xs" type="button" disabled={!canRetry} onClick={onRetry}>
             다시 보내기
           </Button>
-          {item.rejected && (
-            <Button variant="ghost" size="xs" type="button" disabled={!canEdit} onClick={onEdit}>
-              입력창으로
-            </Button>
-          )}
+          <Button variant="ghost" size="xs" type="button" disabled={!canEdit} onClick={onEdit}>
+            입력창으로
+          </Button>
+          <Button variant="ghost" size="xs" type="button" disabled={!canRetry} onClick={onDismiss}>
+            전송 취소
+          </Button>
         </div>
       )}
     </div>
