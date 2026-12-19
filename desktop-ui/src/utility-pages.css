@@ -301,7 +301,6 @@
 }
 .server-list {
   display: grid;
-  gap: 6px;
   margin: 0;
   padding: 0;
   list-style: none;

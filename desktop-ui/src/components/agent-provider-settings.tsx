@@ -56,7 +56,7 @@ export function AgentProviderSettings({
         </div>
         <div className="settings-card" role="tabpanel" aria-label={providerName(selected, true)}>
           <RunnerProfilesSection key={selected} provider={selected} />
-          <div className="settings-row border-t border-border">
+          <div className="settings-row">
             <span className="settings-label">
               기본 모델 및 에포트
               <small>특수 지정이 없을 때 새 대화에 적용되는 기본값입니다.</small>

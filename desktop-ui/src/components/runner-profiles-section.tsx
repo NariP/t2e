@@ -222,128 +222,130 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
         </div>
       )}
 
-      <ul className="m-0 flex list-none flex-col divide-y divide-border p-0">
-        {visibleProfiles.map((profile) => {
-          const isEditing = editingId === profile.id;
-          const shown = displayProfileMeta(profile, hide);
-          const orgName = orgLabel(shown.orgId);
-          return (
-            <li
-              key={profile.id}
-              className={`runner-profile-row settings-row${profile.isActive ? " is-active" : ""}`}
-            >
-              {isEditing ? (
-                <form
-                  className="runner-profile-edit"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void handleRename(profile);
-                  }}
-                >
-                  <Input
-                    aria-label="프로필 이름"
-                    value={editLabel}
-                    onChange={(e) => setEditLabel(e.target.value)}
-                    placeholder="프로필 이름"
-                  />
-                  {orgs.length > 0 && (
-                    <Select
-                      label="조직 표시"
-                      value={editOrg}
-                      onValueChange={setEditOrg}
-                      options={orgOptions(orgs)}
-                    />
-                  )}
-                  <Button type="submit" size="xs" disabled={busy || !editLabel.trim()}>
-                    저장
-                  </Button>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    onClick={() => setEditingId(null)}
+      {visibleProfiles.length > 0 && (
+        <ul className="m-0 flex list-none flex-col divide-y divide-border p-0">
+          {visibleProfiles.map((profile) => {
+            const isEditing = editingId === profile.id;
+            const shown = displayProfileMeta(profile, hide);
+            const orgName = orgLabel(shown.orgId);
+            return (
+              <li
+                key={profile.id}
+                className={`runner-profile-row settings-row${profile.isActive ? " is-active" : ""}`}
+              >
+                {isEditing ? (
+                  <form
+                    className="runner-profile-edit"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void handleRename(profile);
+                    }}
                   >
-                    취소
-                  </Button>
-                </form>
-              ) : (
-                <>
-                  <div className="runner-profile-info">
-                    <div className="runner-profile-name-line">
-                      <strong>{shown.label}</strong>
-                      {profile.isActive && <span className="settings-pill is-ok">사용 중</span>}
-                      {orgName && <Badge variant="outline">{orgName}</Badge>}
-                      {!profile.connected && <span className="settings-pill">로그인 필요</span>}
-                    </div>
-                    <span className="runner-profile-hint">
-                      {profile.connected
-                        ? `로그인됨 · ${shown.accountHint || "전용 인증 홈 사용 중"}`
-                        : shown.accountHint || "외부 터미널과 분리된 독립 프로필"}
-                    </span>
-                  </div>
-                  <div className="runner-profile-actions">
-                    {!profile.isActive && (
-                      <Button
-                        type="button"
-                        size="xs"
-                        disabled={busy}
-                        onClick={() => void handleActivate(profile)}
-                      >
-                        전환
-                      </Button>
+                    <Input
+                      aria-label="프로필 이름"
+                      value={editLabel}
+                      onChange={(e) => setEditLabel(e.target.value)}
+                      placeholder="프로필 이름"
+                    />
+                    {orgs.length > 0 && (
+                      <Select
+                        label="조직 표시"
+                        value={editOrg}
+                        onValueChange={setEditOrg}
+                        options={orgOptions(orgs)}
+                      />
                     )}
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      disabled={busy || !!login || !state.installed}
-                      onClick={() => void handleLogin(profile)}
-                    >
-                      {profile.connected ? "다시 로그인" : "로그인"}
+                    <Button type="submit" size="xs" disabled={busy || !editLabel.trim()}>
+                      저장
                     </Button>
                     <Button
                       type="button"
                       size="xs"
                       variant="ghost"
-                      disabled={busy}
-                      onClick={() => {
-                        setEditingId(profile.id);
-                        setEditLabel(profile.label);
-                        setEditOrg(profile.orgId ?? "");
-                      }}
+                      onClick={() => setEditingId(null)}
                     >
-                      편집
+                      취소
                     </Button>
-                    {profile.connected && (
+                  </form>
+                ) : (
+                  <>
+                    <div className="runner-profile-info">
+                      <div className="runner-profile-name-line">
+                        <strong>{shown.label}</strong>
+                        {profile.isActive && <span className="settings-pill is-ok">사용 중</span>}
+                        {orgName && <Badge variant="outline">{orgName}</Badge>}
+                        {!profile.connected && <span className="settings-pill">로그인 필요</span>}
+                      </div>
+                      <span className="runner-profile-hint">
+                        {profile.connected
+                          ? `로그인됨 · ${shown.accountHint || "전용 인증 홈 사용 중"}`
+                          : shown.accountHint || "외부 터미널과 분리된 독립 프로필"}
+                      </span>
+                    </div>
+                    <div className="runner-profile-actions">
+                      {!profile.isActive && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          disabled={busy}
+                          onClick={() => void handleActivate(profile)}
+                        >
+                          전환
+                        </Button>
+                      )}
                       <Button
                         type="button"
                         size="xs"
                         variant="outline"
-                        disabled={busy}
-                        onClick={() => void handleLogout(profile)}
+                        disabled={busy || !!login || !state.installed}
+                        onClick={() => void handleLogin(profile)}
                       >
-                        로그아웃
+                        {profile.connected ? "다시 로그인" : "로그인"}
                       </Button>
-                    )}
-                    <Button
-                      type="button"
-                      size="icon-sm"
-                      variant="ghost"
-                      className="settings-icon-danger"
-                      disabled={busy}
-                      aria-label={`${shown.label} 삭제`}
-                      title="프로필 삭제"
-                      onClick={() => void handleDelete(profile)}
-                    >
-                      <Trash2 />
-                    </Button>
-                  </div>
-                </>
-              )}
-            </li>
-          );
-        })}
-      </ul>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={() => {
+                          setEditingId(profile.id);
+                          setEditLabel(profile.label);
+                          setEditOrg(profile.orgId ?? "");
+                        }}
+                      >
+                        편집
+                      </Button>
+                      {profile.connected && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() => void handleLogout(profile)}
+                        >
+                          로그아웃
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        size="icon-sm"
+                        variant="ghost"
+                        className="settings-icon-danger"
+                        disabled={busy}
+                        aria-label={`${shown.label} 삭제`}
+                        title="프로필 삭제"
+                        onClick={() => void handleDelete(profile)}
+                      >
+                        <Trash2 />
+                      </Button>
+                    </div>
+                  </>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
 
       {login && (
         <RunnerProfileLoginCard

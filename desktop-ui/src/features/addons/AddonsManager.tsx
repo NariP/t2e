@@ -215,36 +215,38 @@ export function AddonsManager() {
               <p className="settings-hint">아직 등재된 애드온이나 커넥터가 없어요.</p>
             </div>
           )}
-          <ul className="flex w-full flex-col divide-y divide-border empty:hidden">
-            {catalog?.packages.map((p) => (
-              <li key={p.packageId} className="settings-row">
-                <div className="settings-label">
-                  <span>
-                    {p.name}
-                    <span className="sr-only"> · </span>
-                  </span>
-                  <small>
-                    {p.repository}
-                    {p.path && `/${p.path}`} · {p.commit.slice(0, 12)}
-                  </small>
-                </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={busy}
-                  aria-label={`${p.name} 확인`}
-                  onClick={() =>
-                    run(async () => {
-                      setPreview(await reviewedPackage(p.packageId));
-                    })
-                  }
-                >
-                  설치 확인
-                </Button>
-              </li>
-            ))}
-          </ul>
-          <div className="settings-row border-t border-border">
+          {(catalog?.packages.length ?? 0) > 0 && (
+            <ul className="flex w-full flex-col divide-y divide-border">
+              {catalog?.packages.map((p) => (
+                <li key={p.packageId} className="settings-row">
+                  <div className="settings-label">
+                    <span>
+                      {p.name}
+                      <span className="sr-only"> · </span>
+                    </span>
+                    <small>
+                      {p.repository}
+                      {p.path && `/${p.path}`} · {p.commit.slice(0, 12)}
+                    </small>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    aria-label={`${p.name} 확인`}
+                    onClick={() =>
+                      run(async () => {
+                        setPreview(await reviewedPackage(p.packageId));
+                      })
+                    }
+                  >
+                    설치 확인
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="settings-row">
             <div className="settings-label">
               <span>Git 주소 · 로컬 폴더로 직접 설치</span>
               <small>사전 권한 검토 카드에서 변경 범위를 확인한 뒤 설치합니다.</small>

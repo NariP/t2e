@@ -168,7 +168,7 @@ function OrganizationServers({
           </div>
         </div>
         <form
-          className="settings-card divide-y divide-border overflow-hidden"
+          className="settings-card overflow-hidden"
           aria-label="클라우드 서버 연결"
           onSubmit={connect}
         >
@@ -255,7 +255,7 @@ function OrganizationServers({
               </label>
             </div>
           )}
-          <div className="flex items-center justify-end px-4 py-3">
+          <div className="flex items-center justify-end border-t border-border px-4 py-3">
             <Button type="submit" size="sm" disabled={busy || !org || !alias || !name.trim()}>
               클라우드 서버 연결
             </Button>

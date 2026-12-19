@@ -142,3 +142,34 @@ test("today content holds the chat column and reply-thinking fills it", async (t
   assert.equal(style(".today-content").maxWidth, "calc(var(--chat-width) + 80px)");
   assert.equal(style("output").maxWidth, "none");
 });
+
+test("settings cards never stack bottom and top dividers between adjacent rows", async () => {
+  const linkProfiles = await readFile(resolve(src, "components/link-profiles.tsx"), "utf8");
+  const chromeHead = linkProfiles.match(/<div className="([^"]*rounded-t-xl[^"]*)"[^>]*>/u)?.[1];
+  assert.ok(chromeHead);
+  assert.doesNotMatch(chromeHead, /\bborder-b\b/u);
+
+  const serverSettings = await readFile(resolve(src, "components/server-settings.tsx"), "utf8");
+  const serverForm = serverSettings.match(
+    /<form\s+className="([^"]*)"\s+aria-label="클라우드 서버 연결"/u,
+  )?.[1];
+  assert.ok(serverForm);
+  assert.doesNotMatch(serverForm, /\bdivide-y\b/u);
+  assert.match(serverSettings, /border-t border-border px-4 py-3/u);
+
+  const agentSettings = await readFile(
+    resolve(src, "components/agent-provider-settings.tsx"),
+    "utf8",
+  );
+  assert.doesNotMatch(agentSettings, /className="settings-row border-t/u);
+
+  const addons = await readFile(resolve(src, "features/addons/AddonsManager.tsx"), "utf8");
+  assert.doesNotMatch(addons, /className="settings-row border-t/u);
+  assert.match(addons, /\(catalog\?\.packages\.length \?\? 0\) > 0 &&/u);
+
+  const runnerProfiles = await readFile(
+    resolve(src, "components/runner-profiles-section.tsx"),
+    "utf8",
+  );
+  assert.match(runnerProfiles, /visibleProfiles\.length > 0 &&/u);
+});

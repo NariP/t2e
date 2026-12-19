@@ -197,7 +197,7 @@ export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: (
           const countLabel = items.length ? `${items.length}개 연결됨` : "연결 없음";
           return (
             <div className="settings-card overflow-hidden" key={id}>
-              <div className="flex items-center justify-between gap-3 rounded-t-xl border-b border-border bg-secondary/50 px-4 py-2.5">
+              <div className="flex items-center justify-between gap-3 rounded-t-xl bg-secondary/50 px-4 py-2.5">
                 <span className="inline-flex items-center gap-2 text-[13.5px] font-semibold">
                   <span
                     className="size-2 shrink-0 rounded-full bg-muted-foreground"
