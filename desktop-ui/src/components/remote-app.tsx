@@ -216,7 +216,10 @@ export default function RemoteApp() {
             );
         } else {
           setProjectId((id) =>
-            workspace.projects.some((p) => p.id === id) ? id : workspace.projects[0]?.id || "",
+            workspace.projects.some((p) => p.id === id) ||
+            workspace.sessions.some((s) => s.id === detailId.current && s.projectId === id)
+              ? id
+              : workspace.projects[0]?.id || "",
           );
         }
       },

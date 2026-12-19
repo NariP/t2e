@@ -275,7 +275,6 @@ async function paired(
     model: "opus",
     permissionMode: "ask",
   };
-  if (withBot) projects.push({ id: "writer", org: first, path: "", name: "Writer" });
   const sessions = full ? [session] : [];
   if (withBot) sessions.push(task, botChat, source);
   const decisions: string[] = [];
@@ -572,6 +571,17 @@ test("a bot link opens next approvals and answers delegated tasks on the right t
   await view.find(() => view.doc.body.textContent.includes("Nested task?"), "nested approval");
   await view.click("승인·답변");
   await view.find(() => view.decisions.includes("nested"), "nested decision");
+});
+test("a bot chat stays open across syncs when its space is not a listed project", async (t) => {
+  const view = await paired(t, true, true, true);
+  const w = view.doc.defaultView;
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  w.openBotPage("writer");
+  await view.find(() => w.location.search.includes("session=chat"), "bot chat");
+  w.dispatchEvent(new w.Event("online"));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.doesNotMatch(view.doc.body.textContent, /이 대화를 열 수 없어요/);
+  assert.match(w.location.search, /project=writer&session=chat/);
 });
 test("source links reset model and permission before sending", async (t) => {
   const view = await paired(t, true, true, true);
