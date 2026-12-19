@@ -1578,3 +1578,29 @@ fn f04_05_swarm_board_wait_parks_and_resumes_when_board_integrates() {
         "{text}"
     );
 }
+
+#[test]
+fn f03_03_wire_packet_forwards_structured_lead_items_and_plan() {
+    let report = json!({
+        "source": "agent_report",
+        "status": "partial",
+        "summary": "Investigated root cause",
+        "lead": "Two bottlenecks found in synthesis.",
+        "items": [
+            { "label": "Synth", "detail": "Fixed sine oscillator" },
+            { "label": "Camera", "detail": "Only 5 presets" }
+        ],
+        "plan": "Add presets and wavetable variation",
+        "evidence": ["checked render.rs"],
+        "evidenceKind": "direct",
+        "basis": "source read",
+        "remaining": ["render v5"]
+    })
+    .to_string();
+    let encoded = resume::wire_packet("t1", "running", Some(&report)).unwrap();
+    let decoded: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded["lead"], "Two bottlenecks found in synthesis.");
+    assert_eq!(decoded["plan"], "Add presets and wavetable variation");
+    assert_eq!(decoded["items"][0]["label"], "Synth");
+    assert_eq!(decoded["items"][1]["detail"], "Only 5 presets");
+}

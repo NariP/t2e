@@ -36,9 +36,6 @@ export function onlyOffered(text: string): string{
   return line.split(/(?<=[.!?])\s+/).filter((sentence,index)=>(owner&&index===0)||named(sentence).every(a=>a===owner||offeredList.includes(a))).join(' ');
  }).filter(line=>line.trim()!=='').join('\n');
 }
-<<<<<<< HEAD
-interface ToolInput { action?: unknown; operation?: unknown; enabled?: unknown; id?: unknown; kind?: unknown; done?: unknown; status?: unknown; projectId?: unknown; changes?: unknown; confirmToken?: unknown; url?: unknown; urls?: unknown; steps?: unknown; dryRun?: unknown }
-=======
 interface ToolInput {
   action?: unknown;
   operation?: unknown;
@@ -52,9 +49,9 @@ interface ToolInput {
   confirmToken?: unknown;
   url?: unknown;
   urls?: unknown;
+  steps?: unknown;
   dryRun?: unknown;
 }
->>>>>>> 13096bf (Feat(bots): Implement bot ecosystem pillars M1-M5)
 type AppToolCall = (args: {action: string; input: string}) => Promise<unknown>;
 export const fullDescription=`For cross-project questions or notifications explicitly requested by the user, use session_inquiry with real user message evidence. Use T2E app data/tools, scoped to the current project's organization. action and input (JSON string) required.
 ui_catalog:{components?:string[]} returns the allowed T2E UI component catalog. Compose saved-record cards, text, charts and local input forms in fenced t2e-ui blocks. No arbitrary code or tool calls. RequestButton only fills the composer; user sends it.
@@ -302,7 +299,6 @@ export function needsAppToolApproval(action: string, input: ToolInput): boolean 
     return true;
   }
   return decl?.mutating ?? mutating.has(action);
-}
 }
 const dedicatedNames=['desktop'] as const;
 export const claudeToolNames=(): string[]=>['t2e',...dedicatedNames.filter(name=>offeredList.includes(name))];

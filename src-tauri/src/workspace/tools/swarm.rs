@@ -401,14 +401,17 @@ fn spawn_member_worker(
             org_id: caller.org_id.clone(),
             repo_root: caller.repo_root.clone(),
         };
-        swarm_board::claim_task_conn(
+        if let Err(reason) = swarm_board::claim_task_conn(
             ctx.db,
             &worker_actor,
             &status.board.id,
             tid,
             DEFAULT_LEASE_SECS,
             now,
-        )?;
+        ) {
+            let _ = delegation::abandon(ctx.db, &child, request_id, &reason);
+            return Err(reason);
+        }
         if let Some(info) = &isolation {
             swarm_board::set_task_branch(ctx.db, &status.board.id, tid, Some(&info.branch))?;
         }
@@ -698,6 +701,7 @@ fn post_action(ctx: &Context, args: &Value) -> Result<Value> {
     let body = args["body"].as_str().unwrap_or("");
     let mentions = string_list(&args["mentions"]);
     let artifacts = string_list(&args["artifactPaths"]);
+    let now = now_secs();
     let msg = swarm_board::post_message_conn(
         ctx.db,
         &caller.actor,
@@ -706,23 +710,27 @@ fn post_action(ctx: &Context, args: &Value) -> Result<Value> {
         body,
         mentions,
         artifacts,
-        now_secs(),
+        now,
     )?;
+    let _ = swarm_board::reconcile_members_with_tasks(ctx.db, &board_id, now);
 
     let mut woken = Vec::new();
     for handle in &msg.mentions {
-        let target: Option<String> = ctx
+        let target: Option<(Option<String>, String, i64)> = ctx
             .db
             .query_row(
-                "SELECT thread_id FROM swarm_members WHERE board_id=?1 AND handle=?2",
+                "SELECT m.thread_id, m.state, coalesce(t.archived, 0)
+                 FROM swarm_members m LEFT JOIN threads t ON t.id = m.thread_id
+                 WHERE m.board_id=?1 AND m.handle=?2",
                 params![board_id, handle],
-                |r| r.get::<_, Option<String>>(0),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()
-            .map_err(error)?
-            .flatten();
-        if let Some(target_thread) = target {
+            .map_err(error)?;
+        if let Some((Some(target_thread), member_state, archived)) = target {
             if target_thread != ctx.thread
+                && archived == 0
+                && !matches!(member_state.as_str(), "stopped" | "interrupted" | "failed")
                 && crate::routines::model::agent_settled(ctx.db, &target_thread).unwrap_or(false)
             {
                 let wake_req = format!("swarm-wake-{}-{}", msg.id, handle);
@@ -1314,5 +1322,147 @@ mod tests {
             super::run_git(r, &["branch", "--show-current"]).unwrap(),
             base_branch
         );
+    }
+
+    #[test]
+    fn f03_04_interrupted_or_rehanded_board_worker_frees_slot_and_syncs_state() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = tempfile::tempdir().unwrap();
+        let db = database(home.path()).unwrap();
+        let repo_str = repo.path().to_string_lossy().into_owned();
+        db.execute_batch(&format!(
+            "INSERT INTO spaces(id,kind,name,org,path,memory) VALUES
+             ('p1','project','Main Repo','one','{}',''),
+             ('lead-b','bot','Lead Bot','one','bot:lead-sync','');
+             INSERT INTO bot_config(bot,definition,revision) VALUES
+             ('lead-b','{{\"name\":\"Lead Bot\",\"duty\":\"Orchestrate\",\"skills\":[],\"projects\":[\"p1\"],\"runner\":null}}',1);
+             INSERT INTO threads(id,space,title) VALUES('lead-chat','lead-b','Lead Home');",
+            repo_str.replace('\'', "''"),
+        ))
+        .unwrap();
+
+        let created = call_noting(
+            &db,
+            "lead-chat",
+            "swarm_board",
+            &json!({
+                "action":"create",
+                "boardId":"team-sync",
+                "projectId":"p1",
+                "title":"Sync Team",
+                "maxConcurrent":1,
+                "tasks":[{"id":"t-api","title":"Build API"}]
+            }),
+            &|_| {},
+        );
+        assert_eq!(created["created"], true, "{created}");
+
+        let w1 = call_noting(
+            &db,
+            "lead-chat",
+            "swarm_board",
+            &json!({
+                "action":"spawn_worker",
+                "boardId":"team-sync",
+                "handle":"api-dev",
+                "taskId":"t-api",
+                "prompt":"Build API",
+                "tier":"design",
+                "requestId":"req-w1"
+            }),
+            &|_| {},
+        );
+        assert_eq!(w1["spawned"], true, "{w1}");
+        let w1_thread = w1["sessionId"].as_str().unwrap().to_owned();
+
+        crate::workspace::model::delegation::interrupt(&db, &w1_thread, "req-w1", "broken")
+            .unwrap();
+
+        let after_interrupt = call_noting(
+            &db,
+            "lead-chat",
+            "swarm_board",
+            &json!({"action":"status","boardId":"team-sync"}),
+            &|_| {},
+        );
+        let api_dev = after_interrupt["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["handle"] == "api-dev")
+            .unwrap();
+        assert_eq!(api_dev["state"], "interrupted", "{after_interrupt}");
+        let task = after_interrupt["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["id"] == "t-api")
+            .unwrap();
+        assert_eq!(task["status"], "open", "{after_interrupt}");
+        assert!(task["claimedBy"].is_null(), "{after_interrupt}");
+
+        let mention_interrupted = call_noting(
+            &db,
+            "lead-chat",
+            "swarm_board",
+            &json!({
+                "action":"post",
+                "boardId":"team-sync",
+                "body":"@api-dev ping",
+                "mentions":["api-dev"]
+            }),
+            &|_| {},
+        );
+        assert_eq!(mention_interrupted["posted"], true, "{mention_interrupted}");
+        assert!(
+            mention_interrupted["woken"].as_array().unwrap().is_empty(),
+            "{mention_interrupted}"
+        );
+
+        let w2 = call_noting(
+            &db,
+            "lead-chat",
+            "swarm_board",
+            &json!({
+                "action":"spawn_worker",
+                "boardId":"team-sync",
+                "handle":"api-dev-2",
+                "taskId":"t-api",
+                "prompt":"Retry API",
+                "tier":"design",
+                "requestId":"req-w2"
+            }),
+            &|_| {},
+        );
+        assert_eq!(w2["spawned"], true, "{w2}");
+
+        db.execute(
+            "UPDATE tasks SET state='ready' WHERE child=?1",
+            [&w1_thread],
+        )
+        .unwrap();
+        let interrupted_flag: i64 = db
+            .query_row(
+                "SELECT interrupted FROM tasks WHERE child=?1",
+                [&w1_thread],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(interrupted_flag, 0);
+
+        let after_rehand = call_noting(
+            &db,
+            "lead-chat",
+            "swarm_board",
+            &json!({"action":"status","boardId":"team-sync"}),
+            &|_| {},
+        );
+        let api_dev_rehanded = after_rehand["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["handle"] == "api-dev")
+            .unwrap();
+        assert_eq!(api_dev_rehanded["state"], "running", "{after_rehand}");
     }
 }

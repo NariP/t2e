@@ -237,12 +237,47 @@ pub(crate) fn wire_packet(thread: &str, status: &str, report: Option<&str>) -> O
         json!(parsed["status"].as_str().unwrap_or(status)),
     );
     packet.insert("summary".into(), json!(clip(summary, 320)));
+    if let Some(lead) = parsed["lead"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        packet.insert("lead".into(), json!(clip(lead, 320)));
+    }
     if let Some(answer) = parsed["answer"]
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
         packet.insert("answer".into(), json!(clip(answer, 320)));
+    }
+    if let Some(plan) = parsed["plan"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        packet.insert("plan".into(), json!(clip(plan, 240)));
+    }
+    if let Some(raw_items) = parsed["items"].as_array() {
+        let items: Vec<serde_json::Value> = raw_items
+            .iter()
+            .filter_map(|item| {
+                let obj = item.as_object()?;
+                let label = obj.get("label")?.as_str()?.trim();
+                let detail = obj.get("detail")?.as_str()?.trim();
+                if label.is_empty() || detail.is_empty() {
+                    return None;
+                }
+                Some(json!({
+                    "label": clip(label, 80),
+                    "detail": clip(detail, 180),
+                }))
+            })
+            .take(8)
+            .collect();
+        if !items.is_empty() {
+            packet.insert("items".into(), serde_json::Value::Array(items));
+        }
     }
     if let Some(kind) = parsed["evidenceKind"].as_str().filter(|s| !s.is_empty()) {
         packet.insert("evidenceKind".into(), json!(kind));
@@ -301,7 +336,7 @@ fn compact_packet_object(
     let mut out = serde_json::Map::new();
     let text_cap = (limit / 2).max(24);
     for (k, v) in obj {
-        if drop_lists && matches!(k.as_str(), "evidence" | "caveats" | "remaining") {
+        if drop_lists && matches!(k.as_str(), "evidence" | "caveats" | "remaining" | "items") {
             continue;
         }
         match v {

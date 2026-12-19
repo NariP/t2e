@@ -1272,13 +1272,105 @@ pub(crate) fn set_board_state(
     tx.commit().map_err(err)
 }
 
+pub(crate) fn reconcile_members_with_tasks(
+    db: &Connection,
+    board_id: &str,
+    now: i64,
+) -> Result<()> {
+    let has_tables: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='threads')
+                AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='tasks')
+                AND EXISTS(SELECT 1 FROM pragma_table_info('tasks') WHERE name='interrupted')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    if !has_tables {
+        return Ok(());
+    }
+
+    let mut stmt = db
+        .prepare(
+            "SELECT m.handle, m.state, t.archived, k.state, coalesce(k.interrupted, 0)
+             FROM swarm_members m
+             JOIN threads t ON t.id = m.thread_id
+             LEFT JOIN tasks k ON k.child = m.thread_id
+             WHERE m.board_id = ?1 AND m.role <> 'lead' AND m.thread_id IS NOT NULL",
+        )
+        .map_err(err)?;
+    let rows = stmt
+        .query_map([board_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, i64>(4)?,
+            ))
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    drop(stmt);
+
+    let mut updates: Vec<(String, String, bool)> = Vec::new();
+    for (handle, current_state, archived, task_state, interrupted) in rows {
+        let next_state = if archived != 0 || task_state.as_deref() == Some("cancelled") {
+            Some("stopped")
+        } else if task_state.as_deref() == Some("failed") && interrupted != 0 {
+            Some("interrupted")
+        } else if task_state.as_deref() == Some("failed") {
+            Some("failed")
+        } else if task_state.as_deref() == Some("done") && current_state == "running" {
+            Some("idle")
+        } else if task_state.as_deref() == Some("ready")
+            && matches!(current_state.as_str(), "interrupted" | "failed" | "stopped")
+        {
+            Some("running")
+        } else {
+            None
+        };
+        if let Some(next) = next_state {
+            if next != current_state {
+                let release_lease = matches!(next, "stopped" | "interrupted" | "failed");
+                updates.push((handle, next.to_owned(), release_lease));
+            }
+        }
+    }
+    if updates.is_empty() {
+        return Ok(());
+    }
+
+    let tx =
+        rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate).map_err(err)?;
+    for (handle, next, release_lease) in updates {
+        tx.execute(
+            "UPDATE swarm_members SET state=?1, updated_at=?2 WHERE board_id=?3 AND handle=?4",
+            params![next, now, board_id, handle],
+        )
+        .map_err(err)?;
+        if release_lease {
+            tx.execute(
+                "UPDATE swarm_tasks
+                 SET status='open', claimed_by=NULL, lease_until=NULL, updated_at=?1
+                 WHERE board_id=?2 AND status='claimed' AND claimed_by=?3",
+                params![now, board_id, handle],
+            )
+            .map_err(err)?;
+        }
+    }
+    tx.commit().map_err(err)
+}
+
 pub(crate) fn board_status(
     db: &Connection,
     actor: &ActorContext,
     board_id: &str,
-    _now: i64,
+    now: i64,
 ) -> Result<SwarmBoardStatus> {
     let board = assert_board_scope(db, board_id, actor)?;
+    reconcile_members_with_tasks(db, &board.id, now)?;
     let (state, project_id, lead_thread, lead_bot, staging_branch, staging_path, max_concurrent, max_depth, summary): (
         String,
         String,

@@ -4310,5 +4310,21 @@
     "ids": [
       "F04-01"
     ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::swarm::tests::f03_04_interrupted_or_rehanded_board_worker_frees_slot_and_syncs_state",
+    "ids": [
+      "F03-04"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "jobs::tests::f03_03_wire_packet_forwards_structured_lead_items_and_plan",
+    "ids": [
+      "F03-03"
+    ]
   }
 ]
