@@ -5,7 +5,7 @@ import { TAGS, tagLabel } from "@/lib/orgs";
 import { useAction } from "@/lib/use-action";
 import { useVisibleInterval } from "@/lib/use-event";
 import { type Project, type Workspace, call, nativeWorkspace } from "@/lib/workspace";
-import { Eye, EyeOff, Link2, RefreshCw } from "lucide-react";
+import { Check, Copy, Link2, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { RemoteQrCode } from "./remote-qr-code";
 import {
@@ -28,6 +28,7 @@ export function RemoteSettings() {
   const [code, setCode] = useState<PairCode | null>(null);
   const [codeVisible, setCodeVisible] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [urlCopied, setUrlCopied] = useState(false);
   const { busy, error, run: perform, setError } = useAction("");
   const [connection, setConnection] = useState("");
   const [now, setNow] = useState(() => Date.now());
@@ -129,46 +130,57 @@ export function RemoteSettings() {
           <div className="settings-row">
             <div className="settings-label">
               <span>원격 연결 활성화</span>
-              <small className="remote-address">
+              <small className="remote-address inline-flex items-center gap-1.5">
                 {status?.url ? (
-                  <a href={status.url} target="_blank" rel="noreferrer">
-                    {status.url}
-                  </a>
+                  <>
+                    <a href={status.url} target="_blank" rel="noreferrer">
+                      {status.url}
+                    </a>
+                    <CopyButton
+                      variant="ghost"
+                      size="icon-xs"
+                      text={status.url}
+                      aria-label="원격 주소 복사"
+                      title="원격 주소 복사"
+                      onCopied={() => setUrlCopied(true)}
+                      onFailure={() => setError("복사하지 못했어요.")}
+                    >
+                      {urlCopied ? <Check /> : <Copy />}
+                    </CopyButton>
+                  </>
                 ) : (
                   "휴대폰이나 에이전트에서 이 Mac의 티투이에 연결해요."
                 )}
               </small>
             </div>
-            <Button
-              size="sm"
-              variant={status?.enabled ? "outline" : "default"}
+            <Switch
+              label={toggleLabel}
+              checked={Boolean(status?.enabled)}
               disabled={busy || !nativeWorkspace}
-              onClick={() =>
+              onChange={(enabled) =>
                 void act(async () => {
-                  await call("remote_enable", { enabled: !status?.enabled });
+                  await call("remote_enable", { enabled });
                   setCode(null);
                 })
               }
-            >
-              {toggleLabel}
-            </Button>
+            />
           </div>
-          <div className="settings-row">
-            <div className="settings-label">
-              <span>Tailscale 라우트</span>
-              <small>{connection || "휴대폰도 같은 Tailscale 계정에 연결해 주세요."}</small>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={busy || !status?.enabled}
-                onClick={() => void act(() => check(true))}
-              >
-                <Link2 size={14} />
-                Tailscale 연결
-              </Button>
-              {!isConnected && (
+          {status?.enabled && !isConnected && (
+            <div className="settings-row">
+              <div className="settings-label">
+                <span>Tailscale 라우트</span>
+                <small>{connection || "휴대폰도 같은 Tailscale 계정에 연결해 주세요."}</small>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy || !status?.enabled}
+                  onClick={() => void act(() => check(true))}
+                >
+                  <Link2 size={14} />
+                  Tailscale 연결
+                </Button>
                 <Button
                   variant="outline"
                   size="sm"
@@ -178,9 +190,9 @@ export function RemoteSettings() {
                   <RefreshCw size={14} />
                   연결 확인
                 </Button>
-              )}
+              </div>
             </div>
-          </div>
+          )}
           <div className="settings-row">
             <div className="settings-label">
               <span>앱을 열 때 원격 연결 자동 시작</span>
@@ -193,20 +205,6 @@ export function RemoteSettings() {
               onChange={(on) => void act(() => call("remote_restore", { enabled: on }))}
             />
           </div>
-          <details className="border-t border-border px-4 py-2.5 text-xs text-muted-foreground">
-            <summary className="cursor-pointer">이 Mac에서 연결 화면 확인</summary>
-            <p className="m-0 pt-2">
-              {status?.listening ? "원격 서버 실행 중" : "원격 서버 확인 필요"}
-              {status?.localUrl && (
-                <>
-                  {" · "}
-                  <a href={status.localUrl} target="_blank" rel="noreferrer">
-                    {status.localUrl}
-                  </a>
-                </>
-              )}
-            </p>
-          </details>
         </div>
       </section>
 
@@ -229,13 +227,13 @@ export function RemoteSettings() {
               {organizations.map((org) => (
                 <Checkbox
                   key={org.id}
-                  className={selected.includes(org.id) ? "selected" : ""}
+                  className={selected.includes(org.id) ? "settings-chip selected" : "settings-chip"}
                   checked={selected.includes(org.id)}
                   onChange={(on) =>
                     setSelected((current) => toggleOrganization(current, org.id, on))
                   }
                 >
-                  <span>{org.name}</span>
+                  <span>● {org.name}</span>
                 </Checkbox>
               ))}
             </div>
@@ -257,6 +255,7 @@ export function RemoteSettings() {
             <div className="remote-pair-actions p-0">
               <Button
                 size="sm"
+                variant={code ? "outline" : "default"}
                 aria-describedby="remote-code-help"
                 disabled={!canCreateCode}
                 onClick={() => void createCode()}
@@ -267,10 +266,9 @@ export function RemoteSettings() {
                 <Button
                   type="button"
                   size="sm"
-                  variant="outline"
+                  variant={codeVisible ? "outline" : "default"}
                   onClick={() => setCodeVisible((visible) => !visible)}
                 >
-                  {codeVisible ? <EyeOff size={14} /> : <Eye size={14} />}
                   {codeVisible ? "코드 숨기기" : "코드 보기"}
                 </Button>
               )}
@@ -283,29 +281,39 @@ export function RemoteSettings() {
                   {status?.url && (
                     <RemoteQrCode
                       value={`${status.url}/remote#code=${code.code}`}
-                      size={120}
+                      size={88}
                       title="휴대폰 연결 QR 코드"
                     />
                   )}
                   <div className="pair-digits">
-                    <strong>
-                      {code.code.slice(0, 4)} {code.code.slice(4)}
-                    </strong>
-                    <CopyButton
-                      variant="outline"
-                      size="sm"
-                      text={code.code}
-                      onCopied={() => setCopied(true)}
-                      onFailure={() => setError("복사하지 못했어요. 숫자를 직접 입력해 주세요.")}
-                    >
-                      {copied ? "복사 완료" : "코드 복사"}
-                    </CopyButton>
+                    <div className="inline-flex items-center gap-1.5">
+                      <strong>
+                        {code.code.slice(0, 4)} {code.code.slice(4)}
+                      </strong>
+                      <CopyButton
+                        variant="ghost"
+                        size="icon-sm"
+                        text={code.code}
+                        aria-label="코드 복사"
+                        title="코드 복사"
+                        onCopied={() => setCopied(true)}
+                        onFailure={() => setError("복사하지 못했어요. 숫자를 직접 입력해 주세요.")}
+                      >
+                        {copied ? <Check /> : <Copy />}
+                      </CopyButton>
+                    </div>
                     <span className="pair-countdown" role="timer" aria-label="연결 코드 남은 시간">
                       남은 시간{" "}
                       <b>
                         {String(Math.floor(remaining / 60)).padStart(2, "0")}:
                         {String(remaining % 60).padStart(2, "0")}
                       </b>
+                      {" · "}
+                      {selected
+                        .map((id) => organizations.find((o) => o.id === id)?.name ?? id)
+                        .join(", ")}
+                      {" · "}
+                      {execute ? "실행 허용" : "조회 전용"}
                     </span>
                   </div>
                 </>

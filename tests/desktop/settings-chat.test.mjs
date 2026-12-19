@@ -172,7 +172,13 @@ test("chat reports every user setting, changes each one, and the settings screen
 
   const check = async (v) => {
     await settingsScreen(v);
-    assert.equal(await trigger(v, "테마"), "다크");
+    await v.find(
+      () =>
+        [...v.doc.querySelectorAll('[aria-label="테마"] button')]
+          .find((el) => el.getAttribute("aria-pressed") === "true")
+          ?.textContent.trim() === "다크",
+      "dark theme pressed",
+    );
     assert.equal(await trigger(v, "사이드바"), "접기");
     await v.find(
       () =>
@@ -410,7 +416,10 @@ test("AC-33 chat settings tool updates org name/color, shared account scope with
     );
     const orgRow = homeEdit.closest(".settings-row");
     assert.ok(orgRow.textContent.includes("Home"));
-    assert.equal(orgRow.querySelector('span[aria-hidden="true"]').style.color, "rgb(18, 52, 86)");
+    assert.equal(
+      orgRow.querySelector('span[aria-hidden="true"]').style.backgroundColor,
+      "rgb(18, 52, 86)",
+    );
   };
   const setTextInput = (v, label, nextValue) => {
     const input = v.doc.querySelector(`input[aria-label="${label}"]`);

@@ -197,8 +197,8 @@ export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: (
           const countLabel = items.length ? `${items.length}개 연결됨` : "연결 없음";
           return (
             <div className="settings-card overflow-hidden" key={id}>
-              <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
-                <span className="inline-flex items-center gap-2 text-sm font-semibold">
+              <div className="flex items-center justify-between gap-3 rounded-t-xl border-b border-border bg-secondary/50 px-4 py-2.5">
+                <span className="inline-flex items-center gap-2 text-[13.5px] font-semibold">
                   <span
                     className="size-2 shrink-0 rounded-full bg-muted-foreground"
                     style={orgInfo?.color ? { backgroundColor: orgInfo.color } : undefined}
@@ -237,7 +237,11 @@ export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: (
                           type="button"
                           size="icon-sm"
                           variant="ghost"
-                          className={isDefault ? "text-primary" : "text-muted-foreground"}
+                          className={
+                            isDefault
+                              ? "settings-icon-star is-active disabled:opacity-100"
+                              : "text-muted-foreground"
+                          }
                           disabled={busy || item.paused || isDefault}
                           aria-label={isDefault ? "기본 링크용" : "기본 링크용으로 지정"}
                           title={isDefault ? "기본 링크용" : "기본 링크용으로 지정"}
@@ -249,6 +253,7 @@ export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: (
                           type="button"
                           size="icon-sm"
                           variant="ghost"
+                          className="settings-icon-danger"
                           disabled={busy}
                           aria-label={`${name} 연결 해제`}
                           title={`${name} 연결 해제`}

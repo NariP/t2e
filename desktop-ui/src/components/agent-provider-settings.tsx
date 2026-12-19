@@ -18,7 +18,7 @@ export function AgentProviderSettings({
   return (
     <>
       <section className="settings-section">
-        <div className="settings-group-head flex-col items-start gap-2.5">
+        <div className="flex flex-col items-start gap-2.5 px-0.5">
           <div className="settings-head-group">
             <h3>AI 실행기 및 계정 프로필</h3>
             <p className="settings-hint">
@@ -27,7 +27,7 @@ export function AgentProviderSettings({
             </p>
           </div>
           <div
-            className="provider-segmented inline-flex items-center gap-1 self-start rounded-xl bg-muted/65 p-1"
+            className="inline-flex gap-0.5 self-start rounded-[10px] border border-border bg-secondary p-[3px]"
             role="tablist"
             aria-label="AI 실행기 선택"
           >
@@ -39,8 +39,12 @@ export function AgentProviderSettings({
                   type="button"
                   role="tab"
                   size="sm"
-                  variant={active ? "secondary" : "ghost"}
-                  className={active ? "is-active" : undefined}
+                  variant="ghost"
+                  className={
+                    active
+                      ? "h-auto rounded-[7px] bg-card px-3 py-1.5 text-[12.5px] font-semibold text-foreground shadow-[0_1px_2px_var(--shadow-row)] hover:bg-card"
+                      : "h-auto rounded-[7px] px-3 py-1.5 text-[12.5px] font-medium text-muted-foreground hover:text-foreground"
+                  }
                   aria-selected={active}
                   onClick={() => setSelected(provider)}
                 >
@@ -68,8 +72,8 @@ export function AgentProviderSettings({
           </div>
         </div>
       </section>
-      <CustomProviderRegistry />
       <ModelTierSettings />
+      <CustomProviderRegistry />
     </>
   );
 }

@@ -1,7 +1,7 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
 import { nativeWorkspace } from "@/lib/workspace";
-import { Pencil, Plus } from "lucide-react";
+import { FolderOpen, Pencil, Plus } from "lucide-react";
 import { type FormEvent, useRef, useState } from "react";
 import { GitProfileSettings } from "../features/organizations/GitProfileSettings";
 import {
@@ -13,7 +13,7 @@ import {
 import { updateDirectory, useDirectory } from "../features/organizations/store";
 import { attempt } from "../lib/attempt";
 import { LinkProfiles } from "./link-profiles";
-import { DefaultProjectFolder } from "./project-folders";
+import { localFolders, useDefaultProjectFolder } from "./project-folders";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
@@ -99,6 +99,61 @@ function Editor({ row, close }: { row: Organization | null; close: () => void })
   );
 }
 
+function OrganizationRow({
+  row,
+  onEdit,
+}: {
+  row: Organization;
+  onEdit: () => void;
+}) {
+  const { path, shortPath, busy, error, change } = useDefaultProjectFolder(row.id);
+  return (
+    <div className="settings-row">
+      <span className="settings-label">
+        <span className="inline-flex items-center gap-2 font-medium">
+          <span
+            className="size-2 shrink-0 rounded-full bg-muted-foreground"
+            style={row.color ? { backgroundColor: row.color } : undefined}
+            aria-hidden="true"
+          />
+          {row.name}
+        </span>
+        {localFolders && (
+          <small title={path || undefined}>
+            {shortPath ? `기본 폴더: ${shortPath}` : "기본 폴더: 불러오는 중…"}
+          </small>
+        )}
+        <ErrorLine>{error}</ErrorLine>
+      </span>
+      <div className="flex items-center gap-1">
+        {localFolders && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            disabled={busy}
+            aria-label={`${row.name} 기본 폴더 변경`}
+            title="기본 폴더 변경"
+            onClick={change}
+          >
+            <FolderOpen />
+          </Button>
+        )}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={`${row.name} 편집`}
+          title={`${row.name} 편집`}
+          onClick={onEdit}
+        >
+          <Pencil />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function OrganizationManager() {
   const { directory, error } = useDirectory();
   const [editing, setEditing] = useState<Organization | null | undefined>(undefined);
@@ -119,28 +174,7 @@ export function OrganizationManager() {
         </div>
         <div className="settings-card">
           {directory.organizations.map((row) => (
-            <div className="settings-row" key={row.id}>
-              <span className="settings-label">
-                <span className="inline-flex items-center gap-2 font-medium">
-                  <span aria-hidden="true" style={{ color: row.color }}>
-                    ●
-                  </span>
-                  {row.name}
-                </span>
-              </span>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <DefaultProjectFolder org={row.id} />
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={`${row.name} 편집`}
-                  title={`${row.name} 편집`}
-                  onClick={() => setEditing(row)}
-                >
-                  <Pencil />
-                </Button>
-              </div>
-            </div>
+            <OrganizationRow key={row.id} row={row} onEdit={() => setEditing(row)} />
           ))}
         </div>
       </section>

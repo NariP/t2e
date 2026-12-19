@@ -249,8 +249,8 @@ export function AddonsManager() {
               <span>Git 주소 · 로컬 폴더로 직접 설치</span>
               <small>사전 권한 검토 카드에서 변경 범위를 확인한 뒤 설치합니다.</small>
             </div>
-            <div className="flex flex-1 flex-wrap items-center justify-end gap-1.5">
-              <label className="min-w-48 max-w-64 flex-1">
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              <label className="w-52">
                 <span className="sr-only">Git 주소</span>
                 <Input
                   value={url}

@@ -115,18 +115,38 @@ export function SettingsPanel({
                   테마
                   <small>화면 전체 색상 모드를 바꿉니다.</small>
                 </span>
-                <Select
-                  label="테마"
-                  value={theme}
-                  onValueChange={(v) => {
-                    setTheme(v);
-                    update("my-agent.theme", v);
-                  }}
-                  options={[
+                <fieldset
+                  data-block="div"
+                  className="m-0 inline-flex gap-0.5 rounded-[10px] border border-border bg-secondary p-[3px]"
+                  aria-label="테마"
+                >
+                  {[
                     { value: "light", label: "라이트" },
                     { value: "dark", label: "다크" },
-                  ]}
-                />
+                  ].map((option) => {
+                    const active = theme === option.value;
+                    return (
+                      <Button
+                        key={option.value}
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        aria-pressed={active}
+                        className={
+                          active
+                            ? "h-auto rounded-[7px] bg-card px-3 py-1.5 text-[12.5px] font-semibold text-foreground shadow-[0_1px_2px_var(--shadow-row)] hover:bg-card"
+                            : "h-auto rounded-[7px] px-3 py-1.5 text-[12.5px] font-medium text-muted-foreground hover:text-foreground"
+                        }
+                        onClick={() => {
+                          setTheme(option.value);
+                          update("my-agent.theme", option.value);
+                        }}
+                      >
+                        {option.label}
+                      </Button>
+                    );
+                  })}
+                </fieldset>
               </div>
               <div className="settings-row">
                 <span className="settings-label">

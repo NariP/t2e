@@ -219,31 +219,43 @@ function OrganizationServers({
               />
             </div>
           )}
-          <label className="settings-row">
-            <span className="settings-label">클라우드 서버 이름</span>
-            <Input
-              className="max-w-56"
-              required
-              disabled={busy}
-              maxLength={80}
-              value={name}
-              onChange={(e) => setCustomName(e.target.value)}
-            />
-          </label>
-          {manual && (
-            <label className="settings-row">
-              <span className="settings-label">SSH 호스트 별칭</span>
+          <div className="settings-row">
+            <span className="settings-label">
+              클라우드 서버 이름
+              <small>목록에 표시할 이름 (예: tokyo-worker-01)</small>
+            </span>
+            <label className="w-full max-w-56">
+              <span className="sr-only">클라우드 서버 이름</span>
               <Input
-                className="max-w-56"
                 required
                 disabled={busy}
-                maxLength={128}
-                value={manualAlias}
-                onChange={(e) => setManualAlias(e.target.value)}
+                maxLength={80}
+                value={name}
+                placeholder="tokyo-worker-01"
+                onChange={(e) => setCustomName(e.target.value)}
               />
             </label>
+          </div>
+          {manual && (
+            <div className="settings-row">
+              <span className="settings-label">
+                SSH 호스트 별칭
+                <small>~/.ssh/config 에 정의된 Host 별칭</small>
+              </span>
+              <label className="w-full max-w-56">
+                <span className="sr-only">SSH 호스트 별칭</span>
+                <Input
+                  required
+                  disabled={busy}
+                  maxLength={128}
+                  value={manualAlias}
+                  placeholder="prod-tokyo"
+                  onChange={(e) => setManualAlias(e.target.value)}
+                />
+              </label>
+            </div>
           )}
-          <div className="settings-row justify-end">
+          <div className="flex items-center justify-end px-4 py-3">
             <Button type="submit" size="sm" disabled={busy || !org || !alias || !name.trim()}>
               클라우드 서버 연결
             </Button>

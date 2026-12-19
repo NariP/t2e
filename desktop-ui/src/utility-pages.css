@@ -16,11 +16,11 @@
   border-bottom: 0;
   color: var(--muted-foreground);
 }
-.utility-page .settings-panel [role="tabpanel"]:not([hidden]) {
+.utility-page > .settings-panel > .settings-tabs > [role="tabpanel"]:not([hidden]) {
   display: flex;
   flex-direction: column;
   gap: 36px;
-  padding: 24px 0 40px;
+  padding: 28px 28px 40px;
   max-width: 980px;
 }
 .settings-row {
@@ -96,47 +96,19 @@
   margin: 0;
   color: var(--foreground);
 }
-.settings-panel [role="tabpanel"]:not([hidden]) {
+.settings-panel > .settings-tabs > [role="tabpanel"]:not([hidden]) {
   display: flex;
   flex-direction: column;
   gap: 28px;
   padding-top: 16px;
-}
-.runner-profiles-box {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.runner-profiles-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.runner-profiles-title {
-  font-size: 12px;
-  color: var(--muted-foreground);
-}
-.runner-profiles-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }
 .runner-profile-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--card);
-}
-.runner-profile-row.is-active {
-  border-color: var(--brand);
+  padding: 13px 16px;
+  background: transparent;
 }
 .runner-profile-info {
   display: flex;
@@ -257,9 +229,12 @@
 .model-tier-head,
 .model-tier-row {
   display: grid;
-  grid-template-columns: minmax(120px, 1.1fr) minmax(120px, 1fr) repeat(3, minmax(96px, 1fr));
-  gap: 12px;
-  align-items: start;
+  grid-template-columns: minmax(108px, 0.72fr) minmax(124px, 0.78fr) minmax(172px, 1.12fr) minmax(
+      192px,
+      1.24fr
+    ) minmax(220px, 1.44fr);
+  gap: 8px;
+  align-items: center;
 }
 .model-tier-head {
   font-size: 12px;
@@ -270,7 +245,6 @@
 }
 .model-tier-row {
   padding: 11px 16px;
-  border-top: 0;
   border-bottom: 1px solid var(--border);
 }
 .model-tier-row:last-child {

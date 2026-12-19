@@ -93,7 +93,7 @@ export function HideSettings() {
                         {orgBots.map((bot) => (
                           <Checkbox
                             key={`${id}:${bot.id}`}
-                            className="rounded-full border border-border bg-card px-2.5 py-1 text-xs"
+                            className="settings-chip"
                             disabled={orgHidden}
                             checked={orgHidden || hide.bots.includes(bot.id)}
                             onChange={(on) => toggle("bots", bot.id, on)}
@@ -113,7 +113,7 @@ export function HideSettings() {
                     {unscopedBots.map((bot) => (
                       <Checkbox
                         key={bot.id}
-                        className="rounded-full border border-border bg-card px-2.5 py-1 text-xs"
+                        className="settings-chip"
                         checked={hide.bots.includes(bot.id)}
                         onChange={(on) => toggle("bots", bot.id, on)}
                       >

@@ -64,10 +64,12 @@ test("choosing an organization default in settings changes where the bot creates
   );
   tab.dispatchEvent(new (s.w().MouseEvent)("mousedown", { bubbles: true, button: 0 }));
   const row = (await s.button("Personal 편집")).closest(".settings-row");
-  await s.click("기본 폴더", () => row);
   await nextFolder(app, parent);
-  await s.click("폴더 변경", () => row);
-  await until(() => row.textContent.includes(parent), "saved parent");
+  await s.click("Personal 기본 폴더 변경", () => row);
+  await until(
+    () => row.textContent.includes(parent.replace(/^\/Users\/[^/]+(?=\/|$)/u, "~")),
+    "saved parent",
+  );
   await h.tools({
     "새 폴더 만들어 줘": [
       { action: "start_project", args: { action: "create", name: "Pages", requestId: "pages" } },

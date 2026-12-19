@@ -97,7 +97,7 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
   if (!isTauri()) return null;
   if (!state)
     return (
-      <output className="settings-hint runner-profiles-placeholder" aria-busy="true">
+      <output className="settings-hint flex min-h-[112px] items-center p-4" aria-busy="true">
         프로필을 불러오는 중…
       </output>
     );
@@ -271,14 +271,14 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
                   <div className="runner-profile-info">
                     <div className="runner-profile-name-line">
                       <strong>{shown.label}</strong>
-                      {profile.isActive && <Badge>활성</Badge>}
+                      {profile.isActive && <span className="settings-pill is-ok">사용 중</span>}
                       {orgName && <Badge variant="outline">{orgName}</Badge>}
-                      <Badge variant={profile.connected ? "secondary" : "outline"}>
-                        {profile.connected ? "연결됨" : "로그인 필요"}
-                      </Badge>
+                      {!profile.connected && <span className="settings-pill">로그인 필요</span>}
                     </div>
                     <span className="runner-profile-hint">
-                      {shown.accountHint || "외부 터미널과 분리된 독립 프로필"}
+                      {profile.connected
+                        ? `로그인됨 · ${shown.accountHint || "전용 인증 홈 사용 중"}`
+                        : shown.accountHint || "외부 터미널과 분리된 독립 프로필"}
                     </span>
                   </div>
                   <div className="runner-profile-actions">
@@ -286,7 +286,6 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
                       <Button
                         type="button"
                         size="xs"
-                        variant="outline"
                         disabled={busy}
                         onClick={() => void handleActivate(profile)}
                       >
@@ -319,7 +318,7 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
                       <Button
                         type="button"
                         size="xs"
-                        variant="ghost"
+                        variant="outline"
                         disabled={busy}
                         onClick={() => void handleLogout(profile)}
                       >
@@ -328,14 +327,15 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
                     )}
                     <Button
                       type="button"
-                      size="xs"
+                      size="icon-sm"
                       variant="ghost"
+                      className="settings-icon-danger"
                       disabled={busy}
                       aria-label={`${shown.label} 삭제`}
+                      title="프로필 삭제"
                       onClick={() => void handleDelete(profile)}
                     >
-                      <Trash2 size={13} />
-                      삭제
+                      <Trash2 />
                     </Button>
                   </div>
                 </>

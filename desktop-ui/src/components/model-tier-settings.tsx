@@ -153,7 +153,7 @@ export function ModelTierSettings() {
       <ErrorLine>{error}</ErrorLine>
       <div className="settings-card overflow-hidden">
         {!table ? (
-          <output className="settings-hint model-tier-placeholder" aria-busy="true">
+          <output className="settings-hint flex min-h-[360px] items-center p-4" aria-busy="true">
             불러오는 중…
           </output>
         ) : (
@@ -259,7 +259,7 @@ export function ModelTierSettings() {
             </tbody>
           </table>
         )}
-        <div className="tier-actions-bar">
+        <div className="flex flex-wrap items-center justify-end gap-2 rounded-b-xl border-t border-border bg-secondary/35 px-4 py-[11px]">
           {changed && <span className="settings-hint mr-auto">저장하지 않은 변경이 있어요</span>}
           <Button
             type="button"
