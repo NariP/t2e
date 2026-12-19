@@ -44,5 +44,8 @@
 }
 .connector-draft-buttons {
   display: flex;
+  justify-content: flex-end;
   gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
 }

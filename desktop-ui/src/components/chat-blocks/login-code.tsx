@@ -158,17 +158,19 @@ export function LoginCodeCard({
               />
             </label>
           ))}
-          <Button
-            type="button"
-            size="sm"
-            disabled={disabled || busy}
-            onClick={() => void send(true)}
-          >
-            입력하기
-          </Button>
-          <time>
-            {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, "0")}
-          </time>
+          <div className="inline-card-actions">
+            <time>
+              {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, "0")}
+            </time>
+            <Button
+              type="button"
+              size="sm"
+              disabled={disabled || busy}
+              onClick={() => void send(true)}
+            >
+              입력하기
+            </Button>
+          </div>
         </div>
       )}
       {failed && <ErrorLine>입력값 확인 필요</ErrorLine>}

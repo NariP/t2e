@@ -165,7 +165,7 @@ test("every surface passes its pending card into the transcript instead of a doc
   );
   assert.match(
     component("project-workspace.tsx"),
-    /header=\{\s*<>\s*\{follow\.away && \(\s*<LatestMessageButton\s+className="transcript-latest"/u,
+    /header=\{\s*(?:<>\s*\{)?follow\.away && \(\s*<LatestMessageButton\s+className="transcript-latest"/u,
   );
   assert.match(
     component("today-workspace.tsx"),

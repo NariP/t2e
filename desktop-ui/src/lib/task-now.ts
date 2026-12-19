@@ -71,6 +71,13 @@ export function activityText(text: string, detail = ""): string {
 
 const plain = (text: string) =>
   text
+    .replace(/\[([^\]\n]+)\]\([^)\n]+\)/g, "$1")
+    .replace(/\[([^\]\n]+)\]\([^)\n]*$/g, "$1")
+    .replace(/^(?:진행\s*중|진행중)\s*[:：]\s*/u, "")
+    .replaceAll(" — ", " - ")
+    .replaceAll("—", "-")
+    .replaceAll(" -- ", " - ")
+    .replaceAll("--", "-")
     .replace(/[*`#>]/g, "")
     .replace(/\s+/g, " ")
     .trim();

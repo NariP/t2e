@@ -62,7 +62,6 @@ import { SidebarTooltip } from "@/components/ui/sidebar-tooltip";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { type UsageReport, readUsage } from "@/lib/usage";
 import {
-  AudioLines,
   ChevronsLeft,
   ChevronsRight,
   Globe,
@@ -681,40 +680,40 @@ function DesktopApp() {
                   ),
                 )}
               <EnergyPopover />
-              <DropdownMenu
-                open={overflowMenu === "header"}
-                onOpenChange={(value) => setOverflowMenu(value ? "header" : null)}
-              >
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    className="header-overflow-trigger"
-                    variant="ghost"
-                    size="icon"
-                    aria-label="화면 도구 더 보기"
+              {(() => {
+                const menuHeaderItems = headerItems.filter((item) => item.placement === "menu");
+                if (!menuHeaderItems.length) return null;
+                return (
+                  <DropdownMenu
+                    open={overflowMenu === "header"}
+                    onOpenChange={(value) => setOverflowMenu(value ? "header" : null)}
                   >
-                    <MoreHorizontal />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  className="shell-overflow-menu"
-                  align="end"
-                  sideOffset={6}
-                  collisionPadding={8}
-                >
-                  <DropdownMenuItem onSelect={() => openPanel("agents")}>
-                    <AudioLines />
-                    <span>실행 현황</span>
-                  </DropdownMenuItem>
-                  {headerItems
-                    .filter((item) => item.placement === "menu")
-                    .map((item) => (
-                      <DropdownMenuItem key={item.key} onSelect={() => openPanel(item.target)}>
-                        <Puzzle />
-                        <span>{item.title}</span>
-                      </DropdownMenuItem>
-                    ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        className="header-overflow-trigger"
+                        variant="ghost"
+                        size="icon"
+                        aria-label="화면 도구 더 보기"
+                      >
+                        <MoreHorizontal />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      className="shell-overflow-menu"
+                      align="end"
+                      sideOffset={6}
+                      collisionPadding={8}
+                    >
+                      {menuHeaderItems.map((item) => (
+                        <DropdownMenuItem key={item.key} onSelect={() => openPanel(item.target)}>
+                          <Puzzle />
+                          <span>{item.title}</span>
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                );
+              })()}
             </div>
           </header>
           <main

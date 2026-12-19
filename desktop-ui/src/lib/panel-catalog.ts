@@ -27,8 +27,6 @@ export const panelCatalog = {
   create: { title: "생성 현황", agent: true },
   browser: { title: "브라우저", agent: true, accountTag: "own" },
   usage: { title: "사용량", agent: true },
-  agents: { title: "실행 현황", agent: true },
-  media: { title: "소재 뷰어", agent: true },
   polish: { title: "윤문", agent: true, accountTag: "toolbar" },
   skills: { title: "도구·스킬", agent: true },
   review: { title: "상호 리뷰", agent: true },

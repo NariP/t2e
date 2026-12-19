@@ -292,10 +292,15 @@ pub fn answer(db: &Connection, child: &str, outcome: &Value) -> Result<()> {
     ) else {
         return Ok(());
     };
-    let body = format!(
-        "먼저 답 · {title}\n{}\n{line}",
-        outcome["answer"].as_str().unwrap_or_default()
-    );
+    let clean = |s: &str| {
+        s.replace(" — ", " - ")
+            .replace('—', "-")
+            .replace(" -- ", " - ")
+            .replace("--", "-")
+    };
+    let answer_text = clean(outcome["answer"].as_str().unwrap_or_default());
+    let evidence_text = clean(&line);
+    let body = format!("먼저 답 · {title}\n{answer_text}\n{evidence_text}");
     db.execute(
         "INSERT INTO messages(thread,role,body) SELECT ?1,'assistant',?2
         WHERE NOT EXISTS(SELECT 1 FROM messages WHERE thread=?1 AND body=?2)",

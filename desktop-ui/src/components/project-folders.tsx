@@ -190,7 +190,7 @@ export function ProjectCreationCard({
         </>
       )}
       <ErrorLine>{error}</ErrorLine>
-      <div>
+      <div className="approval-actions inline-card-actions">
         <Button type="button" variant="outline" disabled={pending} onClick={() => answer(false)}>
           거절
         </Button>

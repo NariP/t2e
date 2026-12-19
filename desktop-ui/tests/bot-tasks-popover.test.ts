@@ -322,6 +322,44 @@ test("a running task says what it is doing in words, not as a raw command", () =
     progressLine({ ...progress, said: "이제 **컷**을 맞춥니다.\n" }),
     "이제 컷을 맞춥니다.",
   );
+  assert.equal(
+    progressLine({
+      ...progress,
+      said: "진행 중: [index.html](file:///work/index.html) 수정 — 2단계 -- 완료",
+    }),
+    "index.html 수정 - 2단계 - 완료",
+  );
+});
+
+test("bot task drawer uses icon-only collapse toggle, tier badge, and step pill", async (t) => {
+  const view = mount(
+    t,
+    await bundle(`
+    import {BotFlowsLive} from "./components/bot-flows-live";
+    window.render = () => root.render(<BotFlowsLive sessionId="chat" />);
+  `),
+  );
+  view.render([
+    {
+      id: "task-1",
+      status: "running",
+      title: "긴 작업 제목 줄바꿈 확인",
+      settingsHistory: [{ event: "tier", tier: "design" }],
+    },
+  ]);
+  await view.button("크게 보기");
+  const expand = view.doc.querySelector('button[aria-label="펼치기"]') as HTMLButtonElement | null;
+  assert.ok(expand);
+  assert.equal(expand.textContent?.trim(), "");
+  expand.click();
+  const collapse = await view.find(
+    () => view.doc.querySelector('button[aria-label="접기"]'),
+    "collapse icon toggle",
+  );
+  assert.ok(collapse);
+  assert.equal(collapse.textContent?.trim(), "");
+  assert.match(view.doc.body.textContent ?? "", /설계/);
+  assert.ok(view.doc.querySelector(".bot-tasklist-count"));
 });
 
 test("a failure reason is one plain line", () => {

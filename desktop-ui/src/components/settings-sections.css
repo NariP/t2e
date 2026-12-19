@@ -1,0 +1,29 @@
+.settings-head-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.provider-segmented .is-active {
+  background: var(--background);
+  box-shadow: var(--shadow-row);
+}
+
+.runner-profiles-placeholder {
+  min-height: 112px;
+  display: flex;
+  align-items: center;
+}
+
+.model-tier-placeholder {
+  min-height: 360px;
+  display: flex;
+  align-items: center;
+}
+
+.inline-tool-card,
+.settings-confirmation.tool-card {
+  border: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+  border-radius: 12px;
+  box-shadow: var(--shadow-row);
+}

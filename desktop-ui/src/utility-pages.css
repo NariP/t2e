@@ -20,9 +20,9 @@
   padding-top: 8px;
 }
 .utility-page .settings-section {
-  padding: 24px 0;
+  padding: 36px 0;
   border-bottom: 1px solid var(--border);
-  gap: 16px;
+  gap: 18px;
 }
 .settings-row {
   display: flex;
@@ -84,8 +84,8 @@
 .settings-panel .settings-section {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 24px 0;
+  gap: 18px;
+  padding: 36px 0;
   border: 0;
 }
 .settings-panel .settings-section + .settings-section {
@@ -324,25 +324,11 @@
     grid-template-columns: 1fr;
   }
 }
-.settings-row > :is(label, .settings-label) > :is(small, [data-inline="small"]),
-.hide-pick > :is(span, [data-inline="span"]) > :is(small, [data-inline="small"]) {
+.settings-row > :is(label, .settings-label) > :is(small, [data-inline="small"]) {
   display: block;
   font-size: 12px;
   color: var(--muted-foreground);
   font-weight: 400;
-}
-.hide-pick {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.hide-pick > :is(span, [data-inline="span"]) {
-  font-size: 14px;
-}
-.hide-pick > :is(div, [data-block="div"]) {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 18px;
 }
 .server-list {
   display: grid;

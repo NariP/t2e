@@ -29,12 +29,3 @@
   position: relative;
   flex: none;
 }
-.media-stage .image-zoom-canvas img {
-  position: absolute;
-  max-width: none;
-  max-height: none;
-  object-fit: contain;
-  user-select: none;
-  -webkit-user-select: none;
-  pointer-events: none;
-}

@@ -247,11 +247,19 @@ export function BotTaskBoard({
   );
 }
 
-export function TaskModelChip({ session, stage = "" }: { session: Session; stage?: string }) {
+export function TaskModelChip({
+  session,
+  stage = "",
+  modelOnly = false,
+}: { session: Session; stage?: string; modelOnly?: boolean }) {
   const m = taskModel(session);
-  const effort = m.effort ? ` · ${m.effort}` : "";
-  const ran = m.model ? modelLabel(m.model) : providerName(session.provider, true);
-  const text = [stage || tierLabel(m.tier), `${ran}${effort}`].filter(Boolean).join(" · ");
+  const effort = !modelOnly && m.effort ? ` · ${m.effort}` : "";
+  const fallbackModel = modelOnly ? "" : providerName(session.provider, true);
+  const ran = m.model ? modelLabel(m.model) : fallbackModel;
+  const text = modelOnly
+    ? `${ran}${effort}`
+    : [stage || tierLabel(m.tier), `${ran}${effort}`].filter(Boolean).join(" · ");
+  if (!text) return null;
   return (
     <span
       className="bot-task-model"

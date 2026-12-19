@@ -85,30 +85,20 @@ test("each bot's floating spirit follows its work state and stops moving everywh
   await until(() => moving.count() > 0, "spirits move while motion is on");
   const u = ui(app.view);
   const panel = await u.openSettingsTab("일반");
-  const trigger = await until(
-    () =>
-      [...panel.querySelectorAll('[role="combobox"]')].find((el) =>
-        (el.getAttribute("aria-label") ?? "").startsWith("봇 움직임"),
-      ),
-    "motion select",
+  const motionSwitch = await until(
+    () => panel.querySelector('button[role="switch"][aria-label="봇 애니메이션"]'),
+    "motion switch",
   );
-  trigger.dispatchEvent(new (s.w().KeyboardEvent)("keydown", { bubbles: true, key: "Enter" }));
-  const off = await until(
-    () => s.all('[role="option"]').find((el) => el.textContent.trim() === "끄기"),
-    "off option",
-  );
-  off.click();
-  await until(() => trigger.textContent.includes("끄기"), "motion off chosen");
+  motionSwitch.click();
+  await until(() => motionSwitch.getAttribute("aria-checked") === "false", "motion off chosen");
   assert.equal(await still(), 0, "spirits stand still with motion off");
   await app.restart();
   const again = await ui(app.view).openSettingsTab("일반");
   await until(
     () =>
-      [...again.querySelectorAll('[role="combobox"]')].find(
-        (el) =>
-          (el.getAttribute("aria-label") ?? "").startsWith("봇 움직임") &&
-          el.textContent.includes("끄기"),
-      ),
+      again
+        .querySelector('button[role="switch"][aria-label="봇 애니메이션"]')
+        ?.getAttribute("aria-checked") === "false",
     "motion off after reopening",
   );
   await s.openBot("Moody");

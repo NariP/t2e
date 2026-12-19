@@ -151,11 +151,40 @@ fn start_validates_inputs_and_refuses_read_only() {
         &f,
         &f.thread,
         false,
-        json!({"action":"start","paths":["app.txt"],"first":"gemini"}),
+        json!({"action":"start","paths":["app.txt"],"first":"gemini","second":"gemini"}),
         &calls
     )
     .is_err());
     assert!(calls.borrow().is_empty());
+}
+
+#[test]
+fn start_supports_gemini_as_first_or_second_reviewer() {
+    let f = fixture();
+    std::fs::write(f.repo.path().join("app.txt"), "v1\nv2\n").unwrap();
+    let calls = RefCell::new(vec![]);
+    let args = json!({
+        "action": "start",
+        "paths": ["app.txt"],
+        "instruction": "Check with Gemini",
+        "second": "gemini",
+        "claudeModel": "claude-opus-4-6",
+        "geminiModel": "gemini-2.5-pro"
+    });
+    let asked = run_tool(&f, &f.thread, false, args.clone(), &calls).unwrap();
+    assert_eq!(asked["approvalRequired"]["operation"], "create");
+    let token = asked["approvalRequired"]["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut approved = args;
+    approved["confirmToken"] = json!(token);
+    let done = run_tool(&f, &f.thread, false, approved, &calls).unwrap();
+    assert_eq!(done["stage"], "complete");
+    let recorded = calls.borrow();
+    assert_eq!(recorded.len(), 2);
+    assert_eq!(recorded[0].0, RunnerId::Claude);
+    assert_eq!(recorded[1].0, RunnerId::Gemini);
 }
 
 #[test]

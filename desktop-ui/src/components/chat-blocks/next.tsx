@@ -18,7 +18,6 @@ const panels: PanelId[] = [
   "weather",
   "deployments",
   "usage",
-  "agents",
   "memory",
   "artifacts",
   "settings",

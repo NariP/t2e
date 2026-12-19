@@ -4,7 +4,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 use std::path::Path;
 
-pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS peer_reviews(request TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,selection TEXT NOT NULL,snapshot TEXT NOT NULL,stage TEXT NOT NULL,first_reply TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS peer_reviews_by_thread ON peer_reviews(thread); CREATE TABLE IF NOT EXISTS peer_review_order(request TEXT PRIMARY KEY REFERENCES peer_reviews(request) ON DELETE CASCADE,first_reviewer TEXT NOT NULL CHECK(first_reviewer IN ('claude','codex')));";
+pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS peer_reviews(request TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,selection TEXT NOT NULL,snapshot TEXT NOT NULL,stage TEXT NOT NULL,first_reply TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS peer_reviews_by_thread ON peer_reviews(thread); CREATE TABLE IF NOT EXISTS peer_review_order(request TEXT PRIMARY KEY REFERENCES peer_reviews(request) ON DELETE CASCADE,first_reviewer TEXT NOT NULL CHECK(first_reviewer IN ('claude','codex'))); CREATE TABLE IF NOT EXISTS peer_review_pair(request TEXT PRIMARY KEY REFERENCES peer_reviews(request) ON DELETE CASCADE,first_reviewer TEXT NOT NULL,second_reviewer TEXT NOT NULL);";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
@@ -13,11 +13,15 @@ pub struct Request {
     paths: Vec<String>,
     first: Option<RunnerId>,
     #[serde(default)]
+    second: Option<RunnerId>,
+    #[serde(default)]
     instruction: String,
     #[serde(rename = "claudeModel")]
     claude_model: Option<String>,
     #[serde(rename = "codexModel")]
     codex_model: Option<String>,
+    #[serde(rename = "geminiModel", default)]
+    gemini_model: Option<String>,
 }
 
 use crate::err as error;
@@ -78,6 +82,9 @@ pub fn run(
     if r.instruction.len() > 8000
         || r.first
             .is_some_and(|id| !id.adapter().supports_peer_review())
+        || r.second
+            .is_some_and(|id| !id.adapter().supports_peer_review())
+        || r.first.zip(r.second).is_some_and(|(a, b)| a == b)
     {
         return Err("Invalid review options.".into());
     }
@@ -119,23 +126,55 @@ pub fn run(
         let prefs = crate::profile::ProfileRoot(root.to_owned())
             .read("preferences")
             .map_err(error)?;
-        let reviewer = if r.first == Some(RunnerId::Codex)
-            || r.first.is_none()
-                && prefs
-                    .as_ref()
-                    .is_some_and(|p| p["firstReviewer"] == "codex")
-        {
-            "codex"
-        } else {
-            "claude"
+        let parse_pref = |key: &str| -> Option<RunnerId> {
+            prefs
+                .as_ref()
+                .and_then(|p| p[key].as_str())
+                .and_then(|s| s.parse::<RunnerId>().ok())
+                .filter(|id| id.adapter().supports_peer_review())
+        };
+        let initial_id = match (r.first, r.second) {
+            (Some(first), _) => first,
+            (None, Some(second)) => match parse_pref("firstReviewer") {
+                Some(pref) if pref != second => pref,
+                _ => {
+                    if second == RunnerId::Claude {
+                        RunnerId::Codex
+                    } else {
+                        RunnerId::Claude
+                    }
+                }
+            },
+            (None, None) => parse_pref("firstReviewer").unwrap_or(RunnerId::Claude),
+        };
+        let peer_id = match r.second {
+            Some(second) if second != initial_id => second,
+            Some(_) => return Err("First and second reviewer must be different.".into()),
+            None => match parse_pref("secondReviewer") {
+                Some(pref) if pref != initial_id => pref,
+                _ => {
+                    if initial_id == RunnerId::Codex {
+                        RunnerId::Claude
+                    } else {
+                        RunnerId::Codex
+                    }
+                }
+            },
         };
         let tx = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(error)?;
         tx.execute("INSERT INTO peer_reviews(request,thread,selection,snapshot,stage) VALUES(?,?,?,?,'first')",params![r.request,r.thread,selected,changes]).map_err(error)?;
+        if matches!(initial_id, RunnerId::Claude | RunnerId::Codex) {
+            tx.execute(
+                "INSERT INTO peer_review_order VALUES(?,?)",
+                params![r.request, initial_id.name()],
+            )
+            .map_err(error)?;
+        }
         tx.execute(
-            "INSERT INTO peer_review_order VALUES(?,?)",
-            params![r.request, reviewer],
+            "INSERT INTO peer_review_pair VALUES(?,?,?)",
+            params![r.request, initial_id.name(), peer_id.name()],
         )
         .map_err(error)?;
         tx.commit().map_err(error)?;
@@ -144,11 +183,36 @@ pub fn run(
     if stage == "complete" {
         return Ok(());
     }
-    let first_codex:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM peer_review_order WHERE request=? AND first_reviewer='codex')",[&r.request],|v|v.get(0)).map_err(error)?;
-    let (initial, peer) = if first_codex {
-        (RunnerId::Codex, RunnerId::Claude)
+    let stored_pair: Option<(String, String)> = db
+        .query_row(
+            "SELECT first_reviewer, second_reviewer FROM peer_review_pair WHERE request=?",
+            [&r.request],
+            |v| Ok((v.get(0)?, v.get(1)?)),
+        )
+        .optional()
+        .map_err(error)?;
+    let (initial, peer) = if let Some((first_name, second_name)) = stored_pair {
+        (
+            first_name
+                .parse::<RunnerId>()
+                .map_err(|_| "Invalid review options.".to_owned())?,
+            second_name
+                .parse::<RunnerId>()
+                .map_err(|_| "Invalid review options.".to_owned())?,
+        )
     } else {
-        (RunnerId::Claude, RunnerId::Codex)
+        let first_codex: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM peer_review_order WHERE request=? AND first_reviewer='codex')",
+                [&r.request],
+                |v| v.get(0),
+            )
+            .map_err(error)?;
+        if first_codex {
+            (RunnerId::Codex, RunnerId::Claude)
+        } else {
+            (RunnerId::Claude, RunnerId::Codex)
+        }
     };
     for (pending, engine, next) in [("first", initial, "peer"), ("peer", peer, "complete")] {
         let name = engine.adapter().label();
@@ -231,6 +295,10 @@ pub async fn workspace_review(
             (
                 RunnerId::Codex,
                 request.codex_model.clone().unwrap_or_default(),
+            ),
+            (
+                RunnerId::Gemini,
+                request.gemini_model.clone().unwrap_or_default(),
             ),
         ];
         run(&root, request, |turn, ctx, runner| {

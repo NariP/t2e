@@ -24,6 +24,7 @@ import {
   useRunnerProfiles,
 } from "@/lib/runner-profiles";
 import { isTauri } from "@tauri-apps/api/core";
+import { Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 
 type ActiveLogin = {
@@ -54,7 +55,6 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
   const [login, setLogin] = useState<ActiveLogin | null>(null);
   const [code, setCode] = useState("");
   const loginRef = useRef<ActiveLogin | null>(null);
-
   async function loginSucceeded(label?: string) {
     loginRef.current = null;
     setLogin(null);
@@ -101,12 +101,17 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
     setLogin(next);
   });
 
-  if (!isTauri() || !state) return null;
+  if (!isTauri()) return null;
+  if (!state)
+    return (
+      <output className="settings-hint runner-profiles-placeholder" aria-busy="true">
+        프로필을 불러오는 중…
+      </output>
+    );
 
   const safeUrl = login?.url && /^https?:\/\//i.test(login.url) ? login.url : undefined;
   const orgLabel = (id: string | null) => (id ? (orgs.find((o) => o.id === id)?.name ?? id) : null);
   const visibleProfiles = filterVisibleProfiles(state.profiles, hide);
-
   async function runBusy(failureId: string, fallback: string, work: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
@@ -139,7 +144,6 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
       appToast.success(`'${created.label}' 프로필을 추가했어요.`);
     });
   }
-
   async function handleActivate(profile: RunnerProfile) {
     await runBusy("runner-profile-activate", "프로필을 전환하지 못했어요.", async () => {
       const next = await activateRunnerProfile({ runner: provider, profileId: profile.id });
@@ -327,8 +331,10 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
                       size="xs"
                       variant="ghost"
                       disabled={busy}
+                      aria-label={`${shown.label} 삭제`}
                       onClick={() => void handleDelete(profile)}
                     >
+                      <Trash2 size={13} />
                       삭제
                     </Button>
                   </div>

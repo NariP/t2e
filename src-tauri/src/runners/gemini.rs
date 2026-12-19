@@ -109,7 +109,7 @@ impl RunnerAdapter for Gemini {
         &[]
     }
     fn supports_peer_review(&self) -> bool {
-        false
+        true
     }
     fn supports_external_sessions(&self) -> bool {
         false

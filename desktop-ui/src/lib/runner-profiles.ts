@@ -104,9 +104,16 @@ function callProfile<T>(command: string, args: Record<string, unknown>) {
   return publishOnSuccess(command, args, invoke<T>(command, args));
 }
 
+let cachedStatus: RunnerProfilesStatus | null = null;
+
 export async function fetchRunnerProfilesStatus(): Promise<RunnerProfilesStatus | null> {
   if (!isTauri()) return null;
-  return optionalRead(() => invoke<RunnerProfilesStatus>("runner_profiles_status"), null);
+  const next = await optionalRead(
+    () => invoke<RunnerProfilesStatus>("runner_profiles_status"),
+    null,
+  );
+  if (next) cachedStatus = next;
+  return next;
 }
 
 export function createRunnerProfile(input: {
@@ -197,7 +204,7 @@ function readSharedStatus() {
 }
 
 export function useRunnerProfiles() {
-  const [status, setStatus] = useState<RunnerProfilesStatus | null>(null);
+  const [status, setStatus] = useState<RunnerProfilesStatus | null>(() => cachedStatus);
   const refresh = useCallback(async () => {
     const next = await readSharedStatus();
     setStatus(next);

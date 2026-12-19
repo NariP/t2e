@@ -103,7 +103,7 @@ test("remote settings retain both checks, remove just one and issue the selected
   assert.equal(create.disabled, true);
   await toggle(0);
   await toggle(1);
-  await view.click("연결 코드 만들기");
+  await view.click("코드 발급");
   assert.deepEqual(view.issued, [
     { action: { kind: "issue", organizations: ["personal", "work"], writable: false } },
   ]);
@@ -143,7 +143,7 @@ test("remote settings render the pairing URL as a QR and copy the raw digits", a
   w.mount();
   await view.button("원격 연결 끄기");
   view.doc.querySelector('.remote-organizations [role="checkbox"]').click();
-  await view.click("연결 코드 만들기");
+  await view.click("코드 발급");
   const code = await view.find(() => view.doc.querySelector(".pair-code strong"), "pairing code");
   assert.equal(code.textContent, "1234 5678");
   const expected = view.doc.createElement("div");
@@ -155,6 +155,10 @@ test("remote settings render the pairing URL as a QR and copy the raw digits", a
   assert.equal(modules(view.doc.querySelector(".pair-code")), modules(expected));
   await view.click("코드 복사");
   assert.equal(copied, "12345678");
+  await view.click("코드 숨기기");
+  await view.find(() => !view.doc.querySelector(".pair-code"), "pairing code hidden");
+  await view.click("코드 보기");
+  await view.find(() => view.doc.querySelector(".pair-code strong"), "pairing code shown again");
 });
 
 test("RemoteApp fills leading zeros and scrubs pairing credentials without losing deep links", async (t) => {

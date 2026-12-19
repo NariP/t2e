@@ -63,7 +63,12 @@ export function ReviewPanel({
   const options = [
     { value: "codex", label: "Codex" },
     { value: "claude", label: "Claude Code" },
+    { value: "gemini", label: "Gemini" },
   ];
+  const fallbackPeer = (chosen: string) => {
+    const alt = options.find((o) => o.value !== chosen)?.value;
+    return alt || "claude";
+  };
   return (
     <div className="tool-pane">
       <h2>상호 리뷰</h2>
@@ -81,6 +86,11 @@ export function ReviewPanel({
           onValueChange={(v) => {
             setFirst(v);
             writeStored("t2e.review.first", v);
+            if (v === second) {
+              const nextSecond = fallbackPeer(v);
+              setSecond(nextSecond);
+              writeStored("t2e.review.second", nextSecond);
+            }
           }}
           options={options}
         />
@@ -91,13 +101,18 @@ export function ReviewPanel({
           onValueChange={(v) => {
             setSecond(v);
             writeStored("t2e.review.second", v);
+            if (v === first) {
+              const nextFirst = fallbackPeer(v);
+              setFirst(nextFirst);
+              writeStored("t2e.review.first", nextFirst);
+            }
           }}
           options={options}
         />
       </div>
       <Textarea aria-label="리뷰 요청" value={prompt} onChange={(e) => setPrompt(e.target.value)} />
       <Button
-        disabled={!nativeWorkspace || !id || busy || !prompt.trim()}
+        disabled={!nativeWorkspace || !id || busy || !prompt.trim() || first === second}
         onClick={() => void start()}
       >
         상호 리뷰 시작

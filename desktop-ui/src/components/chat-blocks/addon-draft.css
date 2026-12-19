@@ -40,8 +40,10 @@
 }
 .addon-draft-buttons {
   display: flex;
+  justify-content: flex-end;
   gap: 8px;
   flex-wrap: wrap;
+  margin-top: 6px;
 }
 .addon-draft-card .addon-frame {
   width: 100%;

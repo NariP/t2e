@@ -103,12 +103,18 @@ export function RepeatSuggestion({
       {item.procedure && <p>{item.procedure}</p>}
       {item.steps?.length ? <p>{item.steps.join(" → ")}</p> : null}
       <ErrorLine>{error}</ErrorLine>
-      <Button disabled={!canExecute || busy} onClick={() => void decide("save")}>
-        {actions[item.kind]}
-      </Button>
-      <Button variant="ghost" disabled={!canExecute || busy} onClick={() => void decide("dismiss")}>
-        숨기기
-      </Button>
+      <div className="inline-card-actions">
+        <Button
+          variant="outline"
+          disabled={!canExecute || busy}
+          onClick={() => void decide("dismiss")}
+        >
+          숨기기
+        </Button>
+        <Button disabled={!canExecute || busy} onClick={() => void decide("save")}>
+          {actions[item.kind]}
+        </Button>
+      </div>
     </article>
   );
 }

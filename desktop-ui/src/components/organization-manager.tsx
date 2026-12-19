@@ -1,6 +1,7 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
 import { nativeWorkspace } from "@/lib/workspace";
+import { Pencil, Plus } from "lucide-react";
 import { type FormEvent, useRef, useState } from "react";
 import { GitProfileSettings } from "../features/organizations/GitProfileSettings";
 import {
@@ -105,9 +106,12 @@ export function OrganizationManager() {
   return (
     <section className="settings-section">
       <div className="settings-row">
-        <h3>조직</h3>
-        <Button variant="outline" onClick={() => setEditing(null)}>
-          새 조직
+        <div className="settings-head-group">
+          <h3>조직</h3>
+          <p className="settings-hint">조직별 기본 작업 폴더와 Chrome 연결을 관리해요.</p>
+        </div>
+        <Button variant="outline" size="sm" onClick={() => setEditing(null)}>
+          <Plus size={14} />새 조직
         </Button>
       </div>
       {directory.organizations.map((row) => (
@@ -119,8 +123,14 @@ export function OrganizationManager() {
             {row.name}
           </span>
           <DefaultProjectFolder org={row.id} />
-          <Button variant="ghost" aria-label={`${row.name} 편집`} onClick={() => setEditing(row)}>
-            편집
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={`${row.name} 편집`}
+            title={`${row.name} 편집`}
+            onClick={() => setEditing(row)}
+          >
+            <Pencil />
           </Button>
         </div>
       ))}

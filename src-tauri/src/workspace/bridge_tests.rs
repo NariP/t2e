@@ -240,9 +240,13 @@ fn the_work_log_index_is_its_own_section_sent_again_only_when_it_changes() {
         context_update(&db, &request(&fixture, agent, RunnerId::Claude), resuming).unwrap()
     };
     let first = update(&current, false).unwrap();
-    assert!(first.contains("## Work log\n- v2-9 · v2.9 shipped · 2026-12-18"), "{first}");
+    assert!(
+        first.contains("## Work log\n- v2-9 · v2.9 shipped · 2026-12-18"),
+        "{first}"
+    );
     assert_eq!(update(&current, true), None);
-    current.memory[3].1 = "- v3-0 · v3.0 shipped · 2026-12-19\n- v2-9 · v2.9 shipped · 2026-12-18".into();
+    current.memory[3].1 =
+        "- v3-0 · v3.0 shipped · 2026-12-19\n- v2-9 · v2.9 shipped · 2026-12-18".into();
     let changed = update(&current, true).unwrap();
     assert!(changed.contains("## Work log\n- v3-0"), "{changed}");
     assert!(!changed.contains("Plan releases"));
@@ -1728,4 +1732,31 @@ printf '%s\n' '{"type":"task_answer","outcome":{"status":"partial","answer":"Don
         )
         .unwrap();
     assert_eq!(count, 0);
+}
+
+#[test]
+fn early_answer_normalizes_double_and_em_dashes_to_single_hyphen() {
+    let fixture = fixture();
+    let out = tempdir().unwrap();
+    let db = delegated(&fixture);
+    let script = r#"IFS= read -r start
+printf '%s\n' '{"type":"task_answer","outcome":{"status":"partial","answer":"1) 원인 — 요약 -- 세부","evidence":["checked"],"evidenceKind":"direct","basis":"log -- trace","remaining":[],"source":"agent_report"}}' '{"type":"done","status":"completed"}'
+"#;
+    let agent = agent("allow");
+    run(
+        fake(out.path(), script),
+        &request(&fixture, &agent, RunnerId::Claude),
+        |_, _| {},
+    )
+    .unwrap();
+    let body: String = db
+        .query_row(
+            "SELECT body FROM messages WHERE body LIKE '먼저 답%' ORDER BY rowid DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(body.contains("1) 원인 - 요약 - 세부"), "{body}");
+    assert!(!body.contains("—"), "{body}");
+    assert!(!body.contains("--"), "{body}");
 }

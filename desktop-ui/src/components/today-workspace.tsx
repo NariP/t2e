@@ -32,16 +32,7 @@ const DeploymentChatCard = deferred<
   React.ComponentProps<typeof import("./deployment-dashboard")["DeploymentChatCard"]>
 >(() => import("./deployment-dashboard").then((m) => ({ default: m.DeploymentChatCard })));
 import { claimAddonText, readInstalledAddons } from "@/features/addons/model";
-import {
-  mentionOf,
-  perWorkspace,
-  sameList,
-  sameRows,
-  useBots,
-  useSession,
-  useWorkspaceSelect,
-} from "@/lib/bots";
-import { withKeys } from "@/lib/keys";
+import { mentionOf, perWorkspace, sameRows, useBots, useWorkspaceSelect } from "@/lib/bots";
 import { type Preference, settingRequest } from "@/lib/settings";
 import { useAppToolEvents } from "@/lib/use-app-tool-events";
 import {
@@ -55,7 +46,6 @@ import { type PermissionMode, call, nativeWorkspace, remoteWorkspace } from "@/l
 import { useRunError, workspaceStore } from "@/lib/workspace-store";
 import { ArrowRight, FolderOpen } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AgentMark } from "./agent-mark";
 import { ApprovalCard } from "./approval-card";
 import { useComposerAttachments } from "./composer-attachments";
 import { DecisionRenderer } from "./inline-decisions";
@@ -71,7 +61,6 @@ import { Button } from "./ui/button";
 import { useFailureToast } from "./ui/toast";
 import { type Overview, useTodayOverview } from "./use-today-overview";
 import { VirtualMessages, useTranscriptFollow } from "./virtual-messages";
-import { LazyDetails } from "./work-activities";
 import { useWorkbench } from "./workbench";
 export { classifyOpenThreadDue };
 type Launch = (text: string, projectId?: string, sessionId?: string, provider?: Provider) => void;
@@ -266,13 +255,11 @@ function TodayWelcome({ projects, waiting, running }: Briefing) {
 function TodayBriefing({
   summary,
   onOpen,
-  onAgents,
 }: {
   summary: ReturnType<typeof useBriefing>;
   onOpen: Launch;
-  onAgents: () => void;
 }) {
-  const { projects, waiting, running, cards, openThreads, refresh } = summary;
+  const { projects, cards, openThreads, refresh } = summary;
   const { threadBusy, threadError, openSource, updateThread } = useThreadActions(refresh);
   return (
     <>
@@ -311,10 +298,6 @@ function TodayBriefing({
         onArchive={(item) => void updateThread(item, "archive")}
       />
       <JournalPanel org="all" compact />
-      <Button variant="ghost" size="xs" className="today-status" onClick={onAgents}>
-        실행 중 {running} · 확인 대기 {waiting}
-        <ArrowRight size={15} />
-      </Button>
       {summary.suggestions.map((line) => (
         <p key={line}>{line}</p>
       ))}
@@ -344,7 +327,7 @@ export function TodayWorkspace({
   const assistantSessions = useOrgSessions("all", "assistant");
   const syncError = useWorkspaceError();
   const data = { assistantProjects, assistantSessions, error: syncError };
-  const { open, setScope, pinMedia } = useWorkbench();
+  const { open, setScope } = useWorkbench();
   const [prompt, setPrompt] = useState(() => {
     const draft = readDraft(draftKey) || "";
     const prefix = "봇 만들어 줘: ";
@@ -441,7 +424,7 @@ export function TodayWorkspace({
       : activeBots
           .filter((b) => b.name.toLowerCase().startsWith(mention.toLowerCase()))
           .slice(0, 6);
-  useAppToolEvents(assistant, true, open, pinMedia);
+  useAppToolEvents(assistant, true, open);
   const runError = useRunError(assistantId);
   useFailureToast(`today-${useId()}`, error || runError.reason, "오늘 작업을 마치지 못했어요.");
   const submission = useSubmittedDraft(`today:${historyId || "all"}`, data.assistantSessions);
@@ -724,15 +707,14 @@ export function TodayWorkspace({
                 </ErrorLine>
               )}
             </div>
-            {!conversation && (
-              <TodayBriefing summary={summary} onOpen={launch} onAgents={() => open("agents")} />
-            )}
+            {!conversation && <TodayBriefing summary={summary} onOpen={launch} />}
           </div>
         </div>
         <div className="today-composer-dock">
           {conversation && follow.away && (
             <LatestMessageButton className="transcript-latest" onClick={follow.latest} />
           )}
+          <CompactionNotice session={assistant} />
           <TodayBriefingPopover {...summary} />
           <ChatComposer
             formRef={editForm}
@@ -749,12 +731,7 @@ export function TodayWorkspace({
             onSend={() => launch(prompt)}
             deferSend={route.pending ? route.submitWhenReady : undefined}
             slash={slash}
-            header={
-              <>
-                <CompactionNotice session={assistant} />
-                <ErrorLine>{route.error}</ErrorLine>
-              </>
-            }
+            header={<ErrorLine>{route.error}</ErrorLine>}
             beforeFiles={quote && assistant && <ReplyChip sessionId={assistant.id} quote={quote} />}
             afterFiles={
               !!mentionMatches.length && (
@@ -827,84 +804,5 @@ export function TodayWorkspace({
         </div>
       </section>
     </FollowupComposerContext.Provider>
-  );
-}
-export function AgentActivity({
-  org,
-  onProject,
-}: { org: string; onProject: (seed: WorkSeed) => void }) {
-  const ids = useWorkspaceSelect((data) => orgScope(org, data).sessions.map((s) => s.id), sameList);
-  const error = useWorkspaceError();
-  const [message, setMessage] = useState("");
-  return (
-    <div className="tool-pane">
-      <h2>실행 현황</h2>
-      <p>이 앱에서 실행한 작업과 도구 호출입니다.</p>
-      <ErrorLine>{error}</ErrorLine>
-      {message && <output>{message}</output>}
-      {!ids.length && <p>아직 실행한 작업이 없어요.</p>}
-      {ids.map((id) => (
-        <AgentActivityCard
-          key={id}
-          id={id}
-          org={org}
-          onProject={onProject}
-          onMessage={setMessage}
-        />
-      ))}
-    </div>
-  );
-}
-function AgentActivityCard({
-  id,
-  org,
-  onProject,
-  onMessage,
-}: {
-  id: string;
-  org: string;
-  onProject: (seed: WorkSeed) => void;
-  onMessage: (text: string) => void;
-}) {
-  const s = useSession(id);
-  const { projects } = useWorkspaceProjects(org);
-  if (!s) return null;
-  return (
-    <article className="tool-card">
-      <div className="briefing-meta">
-        <AgentMark provider={s.provider} />
-        {sessionStatusLabel(s)} · {projects.find((p) => p.id === s.projectId)?.name}
-      </div>
-      <h3>{s.title}</h3>
-      {withKeys(s.activities.slice(-5), (a) => `${a.text}:${a.detail}`).map(({ key, item: a }) => (
-        <LazyDetails key={key} summary={a.text} text={a.detail} />
-      ))}
-      <Button
-        variant="outline"
-        onClick={() =>
-          onProject({
-            prompt: "",
-            provider: s.provider,
-            projectId: s.projectId,
-            sessionId: s.id,
-            nonce: Date.now(),
-          })
-        }
-      >
-        대화 열기
-      </Button>
-      {["running", "waiting"].includes(s.status) && (
-        <Button
-          variant="ghost"
-          onClick={() =>
-            void call("stop_work", { sessionId: s.id })
-              .then(() => onMessage("작업을 중단했습니다."))
-              .catch((e) => onMessage(errorMessage(e, "오늘 작업을 마치지 못했어요.")))
-          }
-        >
-          중단
-        </Button>
-      )}
-    </article>
   );
 }

@@ -1,6 +1,5 @@
 import type { PanelId } from "@/components/workbench";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
-import { type MediaItem, mediaReference } from "./creative-media";
+import { useEffect, useEffectEvent, useRef } from "react";
 import { optionalSync } from "./error-text.ts";
 import { isOpenablePanel } from "./open-panel";
 import { type Preference, applyPreferences } from "./settings";
@@ -9,17 +8,11 @@ import { readSession, readStored, writeSession, writeStored } from "./stored";
 import { requestTerminalFocus } from "./terminal-focus";
 import type { Session } from "./workspace";
 type ToolEventContext = {
-  session: Session | undefined;
   historical: boolean;
-  firstObservation: boolean;
   active: boolean;
   open: (id: PanelId, org?: string) => void;
-  showMedia?: (item: MediaItem) => void;
 };
-function applyToolEvent(
-  detail: string,
-  { session, historical, firstObservation, active, open, showMedia }: ToolEventContext,
-) {
+function applyToolEvent(detail: string, { historical, active, open }: ToolEventContext) {
   optionalSync(() => {
     const event = JSON.parse(detail);
     if (event.event !== "t2e-tool" || !event.result || typeof event.id !== "string") return;
@@ -41,20 +34,9 @@ function applyToolEvent(
     if (
       active &&
       !["journal_save", "todo_update", "routine_save"].includes(event.action) &&
-      (event.result.panel !== "agents" || (event.action === "open_panel" && !firstObservation)) &&
       isOpenablePanel(event.result.panel)
     ) {
-      const media =
-        event.result.panel === "media" && session && ui.media
-          ? mediaReference(
-              ui.media.path || ui.media.url || "",
-              session.projectId,
-              ui.media.name || "",
-              ui.media.kind,
-            )
-          : null;
-      if (media && showMedia) showMedia(media);
-      else open(event.result.panel, event.result.targetOrg);
+      open(event.result.panel, event.result.targetOrg);
     }
   });
 }
@@ -62,13 +44,8 @@ export function useAppToolEvents(
   session: Session | undefined,
   active: boolean,
   open: (id: PanelId, org?: string) => void,
-  openMedia?: (item: MediaItem) => void,
 ) {
   const initialized = useRef(new Set<string>());
-  const mediaRef = useRef(openMedia);
-  useLayoutEffect(() => {
-    mediaRef.current = openMedia;
-  });
   const activities = session?.activities;
   const apply = useEffectEvent(
     (
@@ -83,12 +60,9 @@ export function useAppToolEvents(
       for (const activity of list || []) {
         if (activity.detail.includes("t2e-tool"))
           applyToolEvent(activity.detail, {
-            session,
             historical,
-            firstObservation,
             active: isActive,
             open: openPanel,
-            showMedia: mediaRef.current,
           });
       }
     },

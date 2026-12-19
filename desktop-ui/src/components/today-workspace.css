@@ -98,15 +98,6 @@
   padding: 4px 8px;
   border-radius: 6px;
 }
-.today-status {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  margin: 20px 0;
-  border: 0;
-  color: var(--muted-foreground);
-  background: none;
-}
 .today-composer-dock {
   position: absolute;
   bottom: 0;

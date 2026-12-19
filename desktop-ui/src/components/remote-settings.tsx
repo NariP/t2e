@@ -6,7 +6,7 @@ import { TAGS, tagLabel } from "@/lib/orgs";
 import { useAction } from "@/lib/use-action";
 import { useVisibleInterval } from "@/lib/use-event";
 import { type Project, type Workspace, call, nativeWorkspace } from "@/lib/workspace";
-import { Link2, RefreshCw, Smartphone } from "lucide-react";
+import { Eye, EyeOff, Link2, RefreshCw, Smartphone } from "lucide-react";
 import { useEffect, useState } from "react";
 import { RemoteQrCode } from "./remote-qr-code";
 import { Button } from "./ui/button";
@@ -72,6 +72,7 @@ export function RemoteSettings() {
   const [selected, setSelected] = useState<string[]>([]);
   const [execute, setExecute] = useState(false);
   const [code, setCode] = useState<PairCode | null>(null);
+  const [codeVisible, setCodeVisible] = useState(true);
   const [copied, setCopied] = useState(false);
   const { busy, error, run: perform, setError } = useAction("");
   const [connection, setConnection] = useState("");
@@ -130,6 +131,7 @@ export function RemoteSettings() {
       const next = await call<PairCode>("remote_code", { organizations: selected, execute });
       setNow(Date.now());
       setCopied(false);
+      setCodeVisible(true);
       setCode(next);
     });
   }
@@ -141,6 +143,7 @@ export function RemoteSettings() {
         : "Tailscale은 켜져 있어요. 연결 버튼을 눌러 원격 주소를 연결해 주세요.",
     );
   }
+  const isConnected = Boolean(status?.enabled && status?.listening && status?.url);
   const hasSelection = selected.length > 0;
   const canCreateCode = !busy && status?.enabled && hasSelection;
   return (
@@ -186,14 +189,16 @@ export function RemoteSettings() {
           <Link2 size={16} />
           Tailscale 연결
         </Button>
-        <Button
-          variant="ghost"
-          disabled={busy || !nativeWorkspace}
-          onClick={() => void act(() => check(false))}
-        >
-          <RefreshCw size={16} />
-          연결 확인
-        </Button>
+        {!isConnected && (
+          <Button
+            variant="outline"
+            disabled={busy || !nativeWorkspace}
+            onClick={() => void act(() => check(false))}
+          >
+            <RefreshCw size={16} />
+            연결 확인
+          </Button>
+        )}
       </div>
       {connection && <output>{connection}</output>}
       <div className="remote-access">
@@ -276,13 +281,23 @@ export function RemoteSettings() {
             disabled={!canCreateCode}
             onClick={() => void createCode()}
           >
-            {code ? "새 코드 발급" : "연결 코드 만들기"}
+            {code ? "새 코드 발급" : "코드 발급"}
           </Button>
+          {code && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setCodeVisible((visible) => !visible)}
+            >
+              {codeVisible ? <EyeOff size={15} /> : <Eye size={15} />}
+              {codeVisible ? "코드 숨기기" : "코드 보기"}
+            </Button>
+          )}
           <span id="remote-code-help" aria-live="polite">
             {pairingHelp(status, hasSelection)}
           </span>
         </div>
-        {code && (
+        {code && codeVisible && (
           <div className={`pair-code${remaining === 0 ? " expired" : ""}`}>
             {remaining > 0 ? (
               <>

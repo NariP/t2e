@@ -94,7 +94,7 @@ export function ApprovalCard({
           </label>
         );
       })}
-      <div>
+      <div className="approval-actions inline-card-actions">
         <Button variant="outline" disabled={pending} onClick={() => void respond(false)}>
           거절
         </Button>
@@ -121,9 +121,7 @@ export function ApprovalCard({
         )}
       </div>
       {runGrant && (
-        <small className="block text-muted-foreground text-xs">
-          이 작업 동안 허용하면 묻지 않음: {runGrant}
-        </small>
+        <small className="inline-card-note">이 작업 동안 허용하면 묻지 않음: {runGrant}</small>
       )}
     </div>
   );

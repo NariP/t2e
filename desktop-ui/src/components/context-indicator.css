@@ -152,6 +152,13 @@
   font-size: 12px;
   line-height: 1.5;
 }
+.project-workspace .compaction-notice,
+.today-composer-dock .compaction-notice {
+  width: 100%;
+  max-width: var(--chat-width);
+  margin-inline: auto;
+  padding: 6px 4px;
+}
 .compaction-notice .lucide {
   flex-shrink: 0;
   animation: context-breathe 1.6s ease-in-out infinite;

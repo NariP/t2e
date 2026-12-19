@@ -68,7 +68,16 @@ pub(super) fn open_links(ctx: &Context, scope: &Scope, args: &Value) -> Result<V
     } else {
         None
     };
-    match links::open(ctx.root, org.as_deref(), None, &urls) {
+    let profile = match args.get("profileId").filter(|v| !v.is_null()) {
+        Some(v) => Some(
+            v.as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("profileId must be a non-empty string.")?,
+        ),
+        None => None,
+    };
+    match links::open(ctx.root, org.as_deref(), profile, &urls) {
         Ok(result) => Ok(result),
         Err(error) => {
             let Some(reason) = links::guidance(&error) else {
@@ -121,7 +130,42 @@ pub(super) fn call_with(
                     "lastOrigin": host.last_origin(ctx.root, &org, profile)?,
                 }));
             }
-            let profiles = host.profiles(ctx.root, &org)?;
+            let mut profiles = host.profiles(ctx.root, &org)?;
+            let onboarding = crate::profile::ProfileRoot(ctx.root.to_owned())
+                .read("onboarding")
+                .ok()
+                .flatten()
+                .unwrap_or(Value::Null);
+            let link_settings = t2e_chrome_host::link_settings(ctx.root).ok();
+            let default_id = link_settings
+                .as_ref()
+                .and_then(|s| s["organizations"][&org].as_str())
+                .map(str::to_owned);
+            let single = profiles.len() == 1;
+            for item in &mut profiles {
+                let id = item["id"]
+                    .as_str()
+                    .or_else(|| item["profileId"].as_str())
+                    .unwrap_or_default()
+                    .to_owned();
+                let entry = onboarding["chrome"][&org]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|p| p["id"] == id);
+                let name = entry
+                    .and_then(|p| p["name"].as_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&id);
+                item["name"] = json!(name);
+                item["account"] = entry
+                    .and_then(|p| p["account"].as_str())
+                    .map(|a| json!(a))
+                    .unwrap_or(Value::Null);
+                item["isDefault"] = json!(
+                    default_id.as_deref() == Some(id.as_str()) || (default_id.is_none() && single)
+                );
+            }
             let connected = profiles.iter().any(|p| p["status"] == "paired");
             Ok(json!({
                 "org": org,

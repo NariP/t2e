@@ -270,7 +270,7 @@ export function ProjectWorkspace({
 }) {
   const [voiceActive, setVoiceActive] = useState(false);
   const [pendingSettings, setPendingSettings] = useState<Preference[] | null>(null);
-  const { open: openPanel, setScope, pinMedia } = useWorkbench();
+  const { open: openPanel, setScope } = useWorkbench();
   const allProjects = useWorkspaceSelect((data) => data.projects, sameList);
   const workspaceError = useWorkspaceError();
   const [engines, setEngines] = useState<Engines | null>(null);
@@ -483,7 +483,7 @@ export function ProjectWorkspace({
       })),
   ];
   useExternalSessionSync(session, () => workspaceStore.refresh());
-  useAppToolEvents(session, controlsPanel, openPanel, pinMedia);
+  useAppToolEvents(session, controlsPanel, openPanel);
   const bot = useBotRoute(session);
   const provider = bot?.provider ?? chosenProvider;
   const sessionKey = `${session?.id ?? ""}\n${session?.provider ?? ""}`;
@@ -1086,6 +1086,7 @@ export function ProjectWorkspace({
                         onDone={() => setPendingSettings(null)}
                       />
                     )}
+                    {compactionNotice}
                     {!paused && session && project && (
                       <ConversationStrip
                         key={session.id}
@@ -1115,15 +1116,12 @@ export function ProjectWorkspace({
                       deferSend={route.pending ? route.submitWhenReady : undefined}
                       slash={slash}
                       header={
-                        <>
-                          {follow.away && (
-                            <LatestMessageButton
-                              className="transcript-latest"
-                              onClick={follow.latest}
-                            />
-                          )}
-                          {compactionNotice}
-                        </>
+                        follow.away && (
+                          <LatestMessageButton
+                            className="transcript-latest"
+                            onClick={follow.latest}
+                          />
+                        )
                       }
                       afterFiles={
                         quote && session && <ReplyChip sessionId={session.id} quote={quote} />

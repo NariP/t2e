@@ -1,6 +1,6 @@
 import type { MediaItem } from "@/lib/creative-media";
 import { useMediaSource } from "@/lib/use-media-source";
-import { ChevronLeft, ChevronRight, PanelRight, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { MediaContent, kindName } from "./media-content";
 import { Button } from "./ui/button";
@@ -12,8 +12,7 @@ export function MediaLightbox({
   items,
   start,
   onClose,
-  onPin,
-}: { items: MediaItem[]; start: string; onClose: () => void; onPin: (item: MediaItem) => void }) {
+}: { items: MediaItem[]; start: string; onClose: () => void }) {
   const [selected, setSelected] = useState(start);
   const [zoom, setZoom] = useState(1);
   const index = Math.max(
@@ -55,17 +54,6 @@ export function MediaLightbox({
                 `${kindName[current.kind]} 크게 보기`}
             </DialogDescription>
           </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              onPin(current);
-              onClose();
-            }}
-          >
-            <PanelRight size={16} />
-            패널에 두기
-          </Button>
           <DialogClose asChild>
             <Button variant="ghost" size="icon-sm" aria-label="닫기">
               <X />

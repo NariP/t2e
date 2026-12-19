@@ -173,28 +173,30 @@ export function BrowserRequestCard({
   return (
     <section
       aria-label={t("Proposed browser step", "제안한 브라우저 작업")}
-      className="flex flex-col items-start gap-3 rounded-xl border border-border bg-card p-4"
+      className="flex flex-col items-stretch gap-3 rounded-xl border border-border/50 bg-card p-4 shadow-[var(--shadow-row)]"
     >
       <p className="text-[13px] font-medium">
         {browserSteps[request.action][ko ? 1 : 0]} · {request.url}
       </p>
       {detail && <p className="text-[13px] text-muted-foreground">{detail}</p>}
-      {!isChromeOnly && (
-        <Button onClick={() => signals.openChatLink.send({ url: request.url, org })}>
-          {t("Review proposed browser step", "제안한 브라우저 작업 검토")}
+      <div className="inline-card-actions">
+        {!isChromeOnly && (
+          <Button onClick={() => signals.openChatLink.send({ url: request.url, org })}>
+            {t("Review proposed browser step", "제안한 브라우저 작업 검토")}
+          </Button>
+        )}
+        <PairedChrome
+          org={org}
+          thread={sessionId}
+          url={request.url}
+          ko={ko}
+          label={t("Review in conversation Chrome group", "대화 Chrome 그룹에서 검토")}
+        />
+        <Button variant="outline" disabled={busy} onClick={() => void receipts()}>
+          {t("Check shared Chrome results", "Chrome 작업 결과 확인")}
         </Button>
-      )}
+      </div>
       <HiddenTabStep key={source + org} request={request} org={org} ko={ko} onDraft={draft} />
-      <PairedChrome
-        org={org}
-        thread={sessionId}
-        url={request.url}
-        ko={ko}
-        label={t("Review in conversation Chrome group", "대화 Chrome 그룹에서 검토")}
-      />
-      <Button variant="ghost" disabled={busy} onClick={() => void receipts()}>
-        {t("Check shared Chrome results", "Chrome 작업 결과 확인")}
-      </Button>
       {receipt && (
         <div className="flex flex-col items-start gap-2">
           <p className="text-[13px]">

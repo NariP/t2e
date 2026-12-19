@@ -34,12 +34,21 @@ const canonical = (value: unknown) =>
       : item,
   );
 
+let cachedTierTable: TierTable | null = null;
+const cachedTierCatalogs = new Map<Provider, ModelChoice[]>();
+
 export function ModelTierSettings() {
-  const [saved, setSaved] = useState<TierTable | null>(null);
-  const [table, setTable] = useState<TierTable | null>(null);
-  const [claude, setClaude] = useState<ModelChoice[] | null>(null);
-  const [codex, setCodex] = useState<ModelChoice[] | null>(null);
-  const [gemini, setGemini] = useState<ModelChoice[] | null>(null);
+  const [saved, setSaved] = useState<TierTable | null>(() => cachedTierTable);
+  const [table, setTable] = useState<TierTable | null>(() => cachedTierTable);
+  const [claude, setClaude] = useState<ModelChoice[] | null>(
+    () => cachedTierCatalogs.get("claude") ?? null,
+  );
+  const [codex, setCodex] = useState<ModelChoice[] | null>(
+    () => cachedTierCatalogs.get("codex") ?? null,
+  );
+  const [gemini, setGemini] = useState<ModelChoice[] | null>(
+    () => cachedTierCatalogs.get("gemini") ?? null,
+  );
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const usable = nativeWorkspace && !remoteWorkspace;
@@ -47,19 +56,29 @@ export function ModelTierSettings() {
     if (!usable) return;
     void call<TierTable>("model_tiers", { operation: "get" })
       .then((next) => {
+        cachedTierTable = next;
         setSaved(next);
         setTable(next);
       })
       .catch((e) => setError(errorMessage(e, "모델 등급표를 불러오지 못했어요.")));
     void call<ModelChoice[]>("model_catalog", { provider: "claude" })
-      .then(setClaude)
-      .catch(() => setClaude([]));
+      .then((list) => {
+        cachedTierCatalogs.set("claude", list);
+        setClaude(list);
+      })
+      .catch(() => setClaude((prev) => prev ?? []));
     void call<ModelChoice[]>("model_catalog", { provider: "codex" })
-      .then(setCodex)
-      .catch(() => setCodex([]));
+      .then((list) => {
+        cachedTierCatalogs.set("codex", list);
+        setCodex(list);
+      })
+      .catch(() => setCodex((prev) => prev ?? []));
     void call<ModelChoice[]>("model_catalog", { provider: "gemini" })
-      .then(setGemini)
-      .catch(() => setGemini([]));
+      .then((list) => {
+        cachedTierCatalogs.set("gemini", list);
+        setGemini(list);
+      })
+      .catch(() => setGemini((prev) => prev ?? []));
   }, [usable]);
   const claudeOptions = useMemo(() => families(claude), [claude]);
   const geminiOptions = useMemo(
@@ -128,7 +147,9 @@ export function ModelTierSettings() {
       </p>
       <ErrorLine>{error}</ErrorLine>
       {!table ? (
-        <output className="settings-hint">불러오는 중…</output>
+        <output className="settings-hint model-tier-placeholder" aria-busy="true">
+          불러오는 중…
+        </output>
       ) : (
         <table className="model-tier-table" aria-label="등급별 모델">
           <thead>

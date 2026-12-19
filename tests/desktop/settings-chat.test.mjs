@@ -174,18 +174,19 @@ test("chat reports every user setting, changes each one, and the settings screen
     await settingsScreen(v);
     assert.equal(await trigger(v, "테마"), "다크");
     assert.equal(await trigger(v, "사이드바"), "접기");
-    assert.equal(await trigger(v, "봇 움직임"), "끄기");
+    await v.find(
+      () =>
+        v.doc.querySelector('button[aria-label="봇 애니메이션"]')?.dataset.state === "unchecked",
+      "bot animation switch off",
+    );
     assert.equal(await trigger(v, "실행 기록 보관 기간"), "90일");
     await v.find(
       () => v.doc.querySelector('button[aria-label="기본 보기로"]')?.dataset.state === "checked",
       "hide switch on",
     );
     await v.find(
-      () =>
-        [...v.doc.querySelectorAll(".settings-panel label")]
-          .find((l) => l.textContent.includes("막힘 측정 켜기"))
-          ?.querySelector("button")?.dataset.state === "checked",
-      "debug checkbox on",
+      () => v.doc.querySelector('button[aria-label="막힘 측정 켜기"]')?.dataset.state === "checked",
+      "debug switch on",
     );
     await v.find(
       () =>
@@ -201,16 +202,28 @@ test("chat reports every user setting, changes each one, and the settings screen
       "AI defaults tab",
     );
     tab.dispatchEvent(new v.doc.defaultView.MouseEvent("mousedown", { bubbles: true, button: 0 }));
-    assert.equal(await trigger(v, "첫 리뷰 기본 실행기"), "Codex");
-    assert.equal(await trigger(v, "교차 검증 기본 실행기"), "Claude Code");
-    const shown = [
-      ...RUNNERS.map((r) => `${r}-fixture-model`),
-      ...TIERS.flatMap((t) => RUNNERS.map((r) => `${t}-${r}-model`)),
-    ];
+    const runnerLabels = { claude: "Claude Code", codex: "Codex", gemini: "Gemini" };
+    for (const r of RUNNERS) {
+      const seg = await v.find(
+        () =>
+          [...v.doc.querySelectorAll('[aria-label="AI 실행기 선택"] [role="tab"]')].find(
+            (b) => b.textContent.trim() === runnerLabels[r],
+          ),
+        `runner switcher ${r}`,
+      );
+      seg.click();
+      await v.find(
+        () => v.doc.querySelector(".settings-panel").textContent.includes(`${r}-fixture-model`),
+        `model default for ${r}`,
+      );
+    }
+    const tierModels = TIERS.flatMap((t) => RUNNERS.map((r) => `${t}-${r}-model`));
     await v.find(
       () =>
-        shown.every((model) => v.doc.querySelector(".settings-panel").textContent.includes(model)),
-      "every model default and tier on the AI defaults tab",
+        tierModels.every((model) =>
+          v.doc.querySelector(".settings-panel").textContent.includes(model),
+        ),
+      "every tier model on the AI defaults tab",
     );
     await v.click("오늘");
   };

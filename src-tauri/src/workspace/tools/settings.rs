@@ -104,8 +104,12 @@ fn catalog(
             "실행 기록 보관 일수",
             "0-3650 (0 = 계속 보관)",
         ),
-        item("review.first", "첫 리뷰 실행기", "claude | codex"),
-        item("review.second", "교차 리뷰 실행기", "claude | codex"),
+        item("review.first", "첫 리뷰 실행기", "claude | codex | gemini"),
+        item(
+            "review.second",
+            "교차 리뷰 실행기",
+            "claude | codex | gemini",
+        ),
     ];
     for runner_id in crate::onboarding::RunnerId::ALL {
         let adapter = runner_id.adapter();
@@ -545,12 +549,15 @@ where
             "bot.motion" => on(p["botMotion"] != false),
             "history.days" => p["runHistoryDays"].to_string(),
             "review.first" => default_text(&p["firstReviewer"]),
-            "review.second" => if p["firstReviewer"] == "codex" {
-                "claude"
-            } else {
-                "codex"
+            "review.second" => {
+                let first = p["firstReviewer"].as_str().unwrap_or("claude");
+                match p["secondReviewer"].as_str() {
+                    Some(second @ ("claude" | "codex" | "gemini")) if second != first => second,
+                    _ if first == "codex" => "claude",
+                    _ => "codex",
+                }
+                .into()
             }
-            .into(),
             "debug.stalls" => on(p["debug"] == true),
             "tasks.stale-hours" => crate::workspace::model::stale_tasks::hours(p).to_string(),
             "learning.low-score" => crate::today::feedback::Thresholds::from_preferences(p)
@@ -802,14 +809,24 @@ where
                 Ok(days) if days <= 3650 => p["runHistoryDays"] = json!(days),
                 _ => return Err("0에서 3650 사이의 일수로 알려 주세요.".into()),
             },
-            "review.first" | "review.second" => {
-                let first = match (key, raw) {
-                    ("review.first", "claude" | "codex") => raw,
-                    ("review.second", "claude") => "codex",
-                    ("review.second", "codex") => "claude",
-                    _ => return Err("claude 또는 codex로 알려 주세요.".into()),
-                };
-                p["firstReviewer"] = json!(first);
+            "review.first" => {
+                if !matches!(raw, "claude" | "codex" | "gemini") {
+                    return Err("claude, codex 또는 gemini로 알려 주세요.".into());
+                }
+                p["firstReviewer"] = json!(raw);
+                if p["secondReviewer"].as_str() == Some(raw) {
+                    p["secondReviewer"] = json!(if raw == "claude" { "codex" } else { "claude" });
+                }
+            }
+            "review.second" => {
+                if !matches!(raw, "claude" | "codex" | "gemini") {
+                    return Err("claude, codex 또는 gemini로 알려 주세요.".into());
+                }
+                let current_first = p["firstReviewer"].as_str().unwrap_or("claude").to_owned();
+                if current_first == raw {
+                    p["firstReviewer"] = json!(if raw == "claude" { "codex" } else { "claude" });
+                }
+                p["secondReviewer"] = json!(raw);
             }
             "debug.stalls" => p["debug"] = json!(truth(raw)?),
             "learning.low-score" | "learning.high-score" => {

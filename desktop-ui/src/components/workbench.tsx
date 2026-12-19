@@ -23,7 +23,6 @@ import {
   useState,
 } from "react";
 import { MediaLightbox } from "./media-lightbox";
-import { MediaViewer } from "./media-viewer";
 import { Timed } from "./render-probe";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/rows";
@@ -82,7 +81,6 @@ function savedWindows(): Record<string, WindowState> {
 const Context = createContext<{
   scope: string;
   openMedia?: (item: MediaItem, siblings?: MediaItem[]) => void;
-  pinMedia?: (item: MediaItem) => void;
   open: (id: PanelId, org?: string) => void;
   active: PanelId | null;
   tabs: PanelId[];
@@ -109,7 +107,6 @@ export function Workbench({
   const addonTitles = new Map(addonTabs(installed).map((tab) => [tab.id, tab.title]));
   const label = (id: PanelId) =>
     isAddonPanel(id) ? (addonTitles.get(id) ?? "애드온") : panelCatalog[id].title;
-  const [media, setMedia] = useState<Record<string, MediaItem>>({});
   const [lightbox, setLightbox] = useState<{ items: MediaItem[]; start: string } | null>(null);
   const [scope, setScope] = useState("today");
   const [windows, setWindows] = useState<Record<string, WindowState>>(savedWindows);
@@ -193,10 +190,6 @@ export function Workbench({
         ? { ...w, tabs: w.tabs.includes(id) ? w.tabs : [...w.tabs, id], active: id, lastActive: id }
         : w;
     });
-  const pinMedia = (item: MediaItem) => {
-    setMedia((old) => ({ ...old, [scope]: { ...item } }));
-    open("media");
-  };
   return (
     <Context.Provider
       value={{
@@ -210,7 +203,6 @@ export function Workbench({
             items: siblings?.some((i) => i.id === item.id) ? siblings : [item],
             start: item.id,
           }),
-        pinMedia,
       }}
     >
       {lightbox && (
@@ -219,7 +211,6 @@ export function Workbench({
           items={lightbox.items}
           start={lightbox.start}
           onClose={() => setLightbox(null)}
-          onPin={pinMedia}
         />
       )}
       <div
@@ -321,21 +312,17 @@ export function Workbench({
               role="tabpanel"
               aria-label={label(active)}
             >
-              {active === "media" ? (
-                <MediaViewer request={media[scope]} active />
-              ) : (
-                <KeptScope value={`${scope}:${active}`}>
-                  <Timed id={`panel:${active}`}>
-                    {render(
-                      active,
-                      true,
-                      current.orgs?.[active]
-                        ? [current.orgs[active], ...scope.split(":").slice(1)].join(":")
-                        : scope,
-                    )}
-                  </Timed>
-                </KeptScope>
-              )}
+              <KeptScope value={`${scope}:${active}`}>
+                <Timed id={`panel:${active}`}>
+                  {render(
+                    active,
+                    true,
+                    current.orgs?.[active]
+                      ? [current.orgs[active], ...scope.split(":").slice(1)].join(":")
+                      : scope,
+                  )}
+                </Timed>
+              </KeptScope>
             </div>
           )}
           {mounted.map((id) => (

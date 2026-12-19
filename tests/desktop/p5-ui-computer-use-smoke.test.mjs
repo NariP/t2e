@@ -144,7 +144,7 @@ test("home, projects, bots, usage and settings stay usable through sidebar and k
   );
   await settings.getByRole("tab", { name: "AI · 프로필" }).click();
   await settings.getByRole("tab", { name: "AI · 프로필", selected: true }).waitFor();
-  await settings.getByRole("heading", { name: "상호 리뷰", exact: true }).waitFor();
+  await settings.getByRole("heading", { name: "AI · 프로필", exact: true }).waitFor();
   await checkLayout(page, settings, "AI profiles");
   await navigate(page, "오늘", "today", composer(page));
   await page.keyboard.press("Control+k");
@@ -155,15 +155,9 @@ test("home, projects, bots, usage and settings stay usable through sidebar and k
   await checkPage(page, "today", composer(page));
 });
 
-test("the header keeps run status and omits settings shortcuts", async (t) => {
+test("the header omits empty overflow menu and retired run status shortcuts", async (t) => {
   const page = await openHome(t);
-  await page.getByRole("button", { name: "화면 도구 더 보기" }).click();
-  const menu = page.getByRole("menu");
-  const runs = menu.getByRole("menuitem", { name: "실행 현황" });
-  await runs.waitFor();
-  assert.deepEqual(await menu.getByRole("menuitem").allTextContents(), ["실행 현황"]);
-  await runs.click();
-  await page.getByRole("tab", { name: "실행 현황", selected: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "화면 도구 더 보기" }).count(), 0);
 });
 
 test("the collapsed rail and narrow menu open settings with a guide on every tab", async (t) => {
