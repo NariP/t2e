@@ -271,15 +271,25 @@ test("browser, chrome_profile, and mobile allow read actions without approval an
     assert.ok(offered.includes(name), name);
     assert.match(toolHelp(name).instructions, new RegExp(`^${name}:`));
   }
-  for (const action of ["", "list", "snapshot", "inspect", "receipts", "login_accounts"])
+  for (const action of [
+    "",
+    "list",
+    "snapshot",
+    "inspect",
+    "receipts",
+    "login_accounts",
+    "open",
+    "navigate",
+    "scroll",
+    "close",
+  ])
     assert.equal(needsAppToolApproval("browser", { action }), false, action);
-  for (const action of ["open", "navigate", "button", "autofill", "login_fill", "close"])
+  for (const action of ["button", "autofill", "login_fill"])
     assert.equal(needsAppToolApproval("browser", { action }), true, action);
 
-  for (const action of ["", "status", "receipts"])
+  for (const action of ["", "status", "receipts", "open"])
     assert.equal(needsAppToolApproval("chrome_profile", { action }), false, action);
-  for (const action of ["open", "revoke"])
-    assert.equal(needsAppToolApproval("chrome_profile", { action }), true, action);
+  assert.equal(needsAppToolApproval("chrome_profile", { action: "revoke" }), true);
 
   assert.equal(needsAppToolApproval("mobile", {}), false);
   assert.equal(needsAppToolApproval("mobile", { operation: "status" }), false);
@@ -359,7 +369,7 @@ test("bot chat can offer a GitHub connection card after a commit or push needs a
   assert.match(toolHelp("github_connection").instructions, /connected\/account/);
 });
 
-test("bot chats can inspect both browsers and still need approval for writes", () => {
+test("bot chats can inspect browsers and open http(s) links without prompting while still gating writes", () => {
   offer(["browser", "chrome_profile", "terminal"], declared, true);
   for (const [name, read] of [
     ["browser", "snapshot"],
@@ -369,8 +379,10 @@ test("bot chats can inspect both browsers and still need approval for writes", (
     assert.ok(isAction(name), name);
     assert.equal(toolHelp(name).guide, "web");
     assert.equal(needsAppToolApproval(name, { action: read }), false);
-    assert.equal(needsAppToolApproval(name, { action: "open" }), true);
+    assert.equal(needsAppToolApproval(name, { action: "open", url: "https://example.com" }), false);
   }
+  assert.equal(needsAppToolApproval("browser", { action: "login_fill" }), true);
+  assert.equal(needsAppToolApproval("chrome_profile", { action: "revoke" }), true);
   assert.equal(isAction("terminal"), false);
   assert.match(fixedRules({ botChat: true }), /never with shell open/i);
 });

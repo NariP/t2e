@@ -25,16 +25,18 @@ import { LatestMessageButton } from "./latest-message-button";
 import { ReplyChip } from "./reply-quote";
 import { InterruptedWorkBanner, extractInterruptedWorkForThread } from "./session-banners";
 import { type FailedEntry, SubmittedMessage, useSubmittedDraft } from "./submitted-draft";
-import { Item, inputGroup } from "./ui/rows";
+import { Button } from "./ui/button";
+import { inputGroup } from "./ui/rows";
 import { StatusBadge } from "./ui/status-badge";
 import { useThreadActions } from "./use-thread-actions";
 const DeploymentChatCard = deferred<
   React.ComponentProps<typeof import("./deployment-dashboard")["DeploymentChatCard"]>
 >(() => import("./deployment-dashboard").then((m) => ({ default: m.DeploymentChatCard })));
 import { claimAddonText, readInstalledAddons } from "@/features/addons/model";
-import { mentionOf, perWorkspace, sameRows, useBots, useWorkspaceSelect } from "@/lib/bots";
+import { perWorkspace, sameRows, useBots, useWorkspaceSelect } from "@/lib/bots";
 import { type Preference, settingRequest } from "@/lib/settings";
 import { useAppToolEvents } from "@/lib/use-app-tool-events";
+import { applyMention, useBotMentions } from "@/lib/use-bot-mentions";
 import {
   currentToday,
   orgScope,
@@ -45,8 +47,9 @@ import {
 import { type PermissionMode, call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { useRunError, workspaceStore } from "@/lib/workspace-store";
 import { ArrowRight, FolderOpen } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ApprovalCard } from "./approval-card";
+import { BotMentionPopover } from "./bot-mention-popover";
 import { useComposerAttachments } from "./composer-attachments";
 import { DecisionRenderer } from "./inline-decisions";
 import { JournalPanel } from "./journal-panel";
@@ -57,7 +60,6 @@ import { useSlashLauncher } from "./slash-launcher";
 import { TodayBriefingPopover } from "./today-briefing-popover";
 import { NoticeGroups, useTodayNotices } from "./today-notices";
 import { StorageNotice } from "./today-storage-notice";
-import { Button } from "./ui/button";
 import { useFailureToast } from "./ui/toast";
 import { type Overview, useTodayOverview } from "./use-today-overview";
 import { VirtualMessages, useTranscriptFollow } from "./virtual-messages";
@@ -416,14 +418,8 @@ export function TodayWorkspace({
     onDraftOpened?.();
   }, [composeBot, onDraftOpened]);
   const bots = useBots();
-  const activeBots = useMemo(() => bots.filter((b) => b.status === "active"), [bots]);
-  const mention = /(?:^|\s)@([^\s@{}]*)$/.exec(prompt)?.[1];
-  const mentionMatches =
-    mention === undefined || queueEdit.editing
-      ? []
-      : activeBots
-          .filter((b) => b.name.toLowerCase().startsWith(mention.toLowerCase()))
-          .slice(0, 6);
+  const activeBots = bots.filter((b) => b.status === "active");
+  const mentionMatches = useBotMentions(prompt, { disabled: queueEdit.editing });
   useAppToolEvents(assistant, true, open);
   const runError = useRunError(assistantId);
   useFailureToast(`today-${useId()}`, error || runError.reason, "오늘 작업을 마치지 못했어요.");
@@ -734,26 +730,13 @@ export function TodayWorkspace({
             header={<ErrorLine>{route.error}</ErrorLine>}
             beforeFiles={quote && assistant && <ReplyChip sessionId={assistant.id} quote={quote} />}
             afterFiles={
-              !!mentionMatches.length && (
-                <div className="slash-menu mention-menu" aria-label="봇 부르기">
-                  {mentionMatches.map((b) => (
-                    <Item
-                      size="sm"
-                      type="button"
-                      key={b.id}
-                      onClick={() => {
-                        setPrompt((p) => p.replace(/@[^\s@{}]*$/, `${mentionOf(b.name)} `));
-                        input.current?.focus();
-                      }}
-                    >
-                      <span>
-                        <strong>{mentionOf(b.name)}</strong>
-                        <small>{(b.responsibility.split("\n")[0] ?? "").slice(0, 60)}</small>
-                      </span>
-                    </Item>
-                  ))}
-                </div>
-              )
+              <BotMentionPopover
+                bots={mentionMatches}
+                onPick={(b) => {
+                  setPrompt((p) => applyMention(p, b.name));
+                  input.current?.focus();
+                }}
+              />
             }
             tools={{
               permission: { value: permission, onChange: setPermission, disabled: active },

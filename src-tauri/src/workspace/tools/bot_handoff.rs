@@ -20,8 +20,10 @@ pub(super) fn user_message(db: &Connection, thread: &str) -> Result<(i64, String
 }
 
 pub(super) fn handoff(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
-    if ctx.read_only || !(scope.space == "today" || scope.space.starts_with("today:")) {
-        return Err("Only a writable Today conversation can hand off a request.".into());
+    if ctx.read_only
+        || (!scope.project && !(scope.space == "today" || scope.space.starts_with("today:")))
+    {
+        return Err("Only a writable Today or project conversation can hand off a request.".into());
     }
     let bot = args["id"].as_str().ok_or("Choose a bot id.")?;
     let visible_org: String = ctx
@@ -48,13 +50,37 @@ pub(super) fn handoff(ctx: &Context, scope: &Scope, args: &Value) -> Result<Valu
     let (name,org,runner):(String,String,Option<String>)=tx.query_row(
         "SELECT s.name,s.org,json_extract(c.definition,'$.runner') FROM spaces s
          LEFT JOIN bot_config c ON c.bot=s.id
-         JOIN spaces src ON src.id=?2 AND src.kind='today'
+         JOIN spaces src ON src.id=?2 AND src.kind IN ('today','project')
          WHERE s.id=?1 AND s.kind='bot' AND s.connected=1 AND (src.org=s.org OR (src.id='today' AND src.org=''))
          AND NOT EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot=s.id AND paused=1)",
         params![bot,scope.space],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(error)?.ok_or("Choose an active bot in scope.")?;
     if org != visible_org {
         return Err("Choose a visible bot.".into());
     }
+    if scope.project && !crate::today::bots::covers(&tx, bot, &visible_org, &scope.space)? {
+        return Err("This project is outside the bot’s approved scope.".into());
+    }
+    let queued_text = if scope.project {
+        let project_name: String = tx
+            .query_row("SELECT name FROM spaces WHERE id=?", [&scope.space], |r| {
+                r.get(0)
+            })
+            .map_err(error)?;
+        let branch = crate::organizations::project_git::active_branch(&tx, ctx.thread)
+            .ok()
+            .flatten();
+        let packet = json!({
+            "t2ePacket": "project_handoff/v1",
+            "projectId": scope.space,
+            "projectName": project_name,
+            "sourceThread": ctx.thread,
+            "branch": branch,
+            "instruction": text,
+        });
+        format!("Project handoff context (JSON): {packet}\nUser instruction:\n{text}")
+    } else {
+        text.clone()
+    };
     let prior: Option<(String, String)> = tx
         .query_row(
             "SELECT bot,thread FROM bot_handoffs WHERE source=? AND request=?",
@@ -86,7 +112,7 @@ pub(super) fn handoff(ctx: &Context, scope: &Scope, args: &Value) -> Result<Valu
         if let Some(value) = runner {
             options.runner = serde_json::from_value(json!(value)).map_err(error)?;
         }
-        let row = followups::add(&tx, &target, &text, options)?;
+        let row = followups::add(&tx, &target, &queued_text, options)?;
         tx.execute(
             "UPDATE followups SET request=? WHERE id=?",
             params![request, row["id"].as_i64()],

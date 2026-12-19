@@ -29,12 +29,31 @@ pub(super) fn save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
             "parent":parent,
         }),
         None => {
-            let at = args["nextRun"]
+            if let Some(expr) = args["cron"]
                 .as_str()
-                .and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
-                .ok_or("nextRun must be an ISO 8601 time with an offset.")?
-                .timestamp();
-            json!({"at":at,"kind":"clock","repeat":args["repeat"].as_str().unwrap_or("once")})
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                json!({
+                    "kind":"cron",
+                    "expr":expr,
+                    "tz":args["tz"].as_str().filter(|s| !s.is_empty()),
+                })
+            } else if let Some(minutes) = args["intervalMinutes"].as_u64() {
+                let anchor = args["nextRun"]
+                    .as_str()
+                    .and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
+                    .map(|dt| dt.timestamp())
+                    .unwrap_or_else(|| chrono::Utc::now().timestamp() + (minutes as i64) * 60);
+                json!({"kind":"interval","minutes":minutes,"anchor":anchor})
+            } else {
+                let at = args["nextRun"]
+                    .as_str()
+                    .and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
+                    .ok_or("nextRun must be an ISO 8601 time with an offset.")?
+                    .timestamp();
+                json!({"at":at,"kind":"clock","repeat":args["repeat"].as_str().unwrap_or("once")})
+            }
         }
     };
     let runner = match args["provider"].as_str() {
@@ -58,6 +77,7 @@ pub(super) fn save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
             "project":scope.space,
             "prompt":args["prompt"].as_str().unwrap_or(""),
             "purpose":args["purpose"].as_str().filter(|p| !p.is_empty()),
+            "precheck":args.get("precheck").cloned().unwrap_or(Value::Null),
             "thread":args["targetSessionId"].as_str().filter(|id| !id.is_empty()),
             "trigger":trigger,
             "whenBusy":args.get("whenBusy").cloned().unwrap_or(json!("queue")),

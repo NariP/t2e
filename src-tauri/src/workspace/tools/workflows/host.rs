@@ -38,6 +38,9 @@ fn reads_connector(root: &Path, context: &Value, input: &Value) -> bool {
 }
 
 pub(super) fn read_only(root: &Path, context: &Value, action: &str, input: &Value) -> bool {
+    if action == "bot_team" {
+        return false;
+    }
     if action == "connector" && !input["action"].is_null() {
         return reads_connector(root, context, input);
     }
@@ -46,7 +49,7 @@ pub(super) fn read_only(root: &Path, context: &Value, action: &str, input: &Valu
             == codemode_batch::ToolSafetyClass::ReadOnly
 }
 
-fn await_result(action: &str, raw: Value) -> Outcome {
+pub(super) fn await_result(action: &str, raw: Value) -> Outcome {
     let wait = match action {
         "background_run" => raw["jobId"]
             .as_str()
@@ -57,6 +60,23 @@ fn await_result(action: &str, raw: Value) -> Outcome {
         "bot_run" => raw["sessionId"]
             .as_str()
             .map(|id| WaitFor::Conversation { id: id.into() }),
+        "bot_consult" if raw["awaitReply"].as_bool() == Some(true) && raw["dryRun"] != true => raw
+            ["sessionId"]
+            .as_str()
+            .map(|id| WaitFor::Conversation { id: id.into() }),
+        "bot_team" => raw["board"]["id"]
+            .as_str()
+            .or_else(|| raw["boardId"].as_str())
+            .map(|id| WaitFor::SwarmBoard { id: id.into() }),
+        "swarm_board"
+            if raw["waitingForBoard"].as_bool() == Some(true)
+                || (raw["created"].as_bool() == Some(true) && raw["state"] == "active") =>
+        {
+            raw["board"]["id"]
+                .as_str()
+                .or_else(|| raw["boardId"].as_str())
+                .map(|id| WaitFor::SwarmBoard { id: id.into() })
+        }
         _ => None,
     };
     if let Some(target) = wait {
@@ -147,7 +167,12 @@ fn start_code(
     })
 }
 
-fn lookup_result(db: &Connection, run: &Run, kind: &str, id: &str) -> Result<Option<Outcome>> {
+pub(super) fn lookup_result(
+    db: &Connection,
+    run: &Run,
+    kind: &str,
+    id: &str,
+) -> Result<Option<Outcome>> {
     if matches!(kind, CODE | REPEATABLE) {
         return Ok(observe_code(kind, id));
     }
@@ -212,6 +237,27 @@ fn lookup_result(db: &Connection, run: &Run, kind: &str, id: &str) -> Result<Opt
                 return Ok(None);
             }
             (Some(child.status.name().to_owned()), child.view())
+        }
+        "swarmBoard" => {
+            let row: Option<(String, Option<String>, Option<String>)> = db
+                .query_row(
+                    "SELECT state, staging_branch, summary FROM swarm_boards WHERE id=?1 AND org_id=?2",
+                    params![id, run.org],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()
+                .map_err(crate::err)?;
+            match row {
+                Some((state, staging_branch, summary)) => (
+                    Some(state),
+                    json!({
+                        "boardId": id,
+                        "stagingBranch": staging_branch,
+                        "summary": summary,
+                    }),
+                ),
+                None => (None, Value::Null),
+            }
         }
         _ => return Ok(Some(Outcome::Uncertain("Unknown result type.".into()))),
     };
@@ -393,6 +439,19 @@ fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -
         return Ok(Outcome::Approval(json!({"title":action,"details":input})));
     }
     let dispatch = |tool: &str, args: &Value| {
+        if tool == "bot_team" {
+            let mut team_args = args.clone();
+            if let Some(obj) = team_args.as_object_mut() {
+                obj.entry("action").or_insert_with(|| json!("create"));
+                obj.entry("title").or_insert_with(|| json!("Team Workflow"));
+                if scope.project {
+                    obj.entry("projectId").or_insert_with(|| json!(scope.space));
+                }
+            }
+            return route(&ctx, &scope, "swarm_board", &team_args)
+                .unwrap_or_else(|| Err("Workflow tool is unavailable.".into()))
+                .unwrap_or_else(|error| json!({"error":error}));
+        }
         route(&ctx, &scope, tool, args)
             .unwrap_or_else(|| Err("Workflow tool is unavailable.".into()))
             .unwrap_or_else(|error| json!({"error":error}))

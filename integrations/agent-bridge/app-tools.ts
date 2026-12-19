@@ -36,11 +36,29 @@ export function onlyOffered(text: string): string{
   return line.split(/(?<=[.!?])\s+/).filter((sentence,index)=>(owner&&index===0)||named(sentence).every(a=>a===owner||offeredList.includes(a))).join(' ');
  }).filter(line=>line.trim()!=='').join('\n');
 }
+<<<<<<< HEAD
 interface ToolInput { action?: unknown; operation?: unknown; enabled?: unknown; id?: unknown; kind?: unknown; done?: unknown; status?: unknown; projectId?: unknown; changes?: unknown; confirmToken?: unknown; url?: unknown; urls?: unknown; steps?: unknown; dryRun?: unknown }
+=======
+interface ToolInput {
+  action?: unknown;
+  operation?: unknown;
+  enabled?: unknown;
+  id?: unknown;
+  kind?: unknown;
+  done?: unknown;
+  status?: unknown;
+  projectId?: unknown;
+  changes?: unknown;
+  confirmToken?: unknown;
+  url?: unknown;
+  urls?: unknown;
+  dryRun?: unknown;
+}
+>>>>>>> 13096bf (Feat(bots): Implement bot ecosystem pillars M1-M5)
 type AppToolCall = (args: {action: string; input: string}) => Promise<unknown>;
 export const fullDescription=`For cross-project questions or notifications explicitly requested by the user, use session_inquiry with real user message evidence. Use T2E app data/tools, scoped to the current project's organization. action and input (JSON string) required.
 ui_catalog:{components?:string[]} returns the allowed T2E UI component catalog. Compose saved-record cards, text, charts and local input forms in fenced t2e-ui blocks. No arbitrary code or tool calls. RequestButton only fills the composer; user sends it.
-bot_handoff:{id:string} (Today only) passes the user\'s latest request, verbatim, to the chat of the active bot whose scope and responsibility cover it; that bot then plans and delegates as usual. ROUTING: when a request is ongoing work inside a bot\'s territory (its projects or org, or the kind of work in its responsibility: development, ads, operations, job search), call bots, pick the one bot that fits, and hand off instead of doing it yourself. If two bots fit equally, ask with t2e-next buttons, one per bot, as a single choice. Allow multiple selections by default. Set "exclusive":true on the block only for a single choice (yes/no or A/B). Answer directly only what no bot covers (schedule, weather, quick questions, things about T2E itself). Put the returned show block in your answer.
+bot_handoff:{id:string} (Today or in-scope project chats) passes the user\'s latest request to the chat of the active bot whose scope and responsibility cover it; that bot then plans and delegates as usual. For read-only advice from a resident bot without handing off ownership, use bot_consult. ROUTING: when a request is ongoing work inside a bot\'s territory (its projects or org, or the kind of work in its responsibility: development, ads, operations, job search), call bots, pick the one bot that fits, and hand off instead of doing it yourself. If two bots fit equally, ask with t2e-next buttons, one per bot, as a single choice. Allow multiple selections by default. Set "exclusive":true on the block only for a single choice (yes/no or A/B). Answer directly only what no bot covers (schedule, weather, quick questions, things about T2E itself). Put the returned show block in your answer.
 secret_archive:{accountId,archived?:boolean} removes a saved key or account from use (connectors lists the ids). It is hidden from every tool and shell but kept, so archived:false brings it back; the vault has no hard delete. Do it yourself when the user asks to remove a key; do not tell them to open a settings screen.
 google_calendar:{action:list|get|create|update|delete,org?,accountId,calendarId?,eventId?,requestId?:UUID,etag?,summary?,start?,end?,timeMin?,timeMax?}. Select the requested Google OAuth identity using connectors . Default primary calendar. Timed dates require RFC3339 with offset (all-day YYYY-MM-DD and exclusive end). Create requires requestId for idempotency; update/delete require original eventId and etag from get/list and explicit user intent. Never retry an ambiguous mutation with a new ID. Read-only accounts require Google reauthorization for writes.
 connectors:{query?,offset?,limit?,id?} lists visible connectors and account metadata, never credentials.\nconnector_resources:{accountId} reads GitHub repositories, GCP projects, Vercel projects or Oracle compartments via a configured CLI account. Also reads Sentry projects (or unresolved issues when account scope is org/project) and Clarity last-24h metrics. Clarity results may be cached for 3 hours; always report checkedAt/cached, never describe cached data as live.\nopen_connector:{id,org?} requests a browser panel for that connector; this does not log in or perform an operation on the website.\nproviders: {keyOrg?} returns configured AI providers (no secrets), project-tag entries first then shared. Only use keyOrg when the user explicitly asks for a different tag's API key.
@@ -162,47 +180,129 @@ export function memoryActivity(raw: ToolInput){
  const detail=[...lines(input.add).map(l=>`+ ${l}`),...lines(input.remove).map(l=>`- ${l}`),...swaps].join('\n');
  return {text:'기억 고침',detail:detail.length>600?`${detail.slice(0,599)}…`:detail};
 }
-const SAFE_BROWSER_OPS=new Set(['open','show','navigate','back','forward','reload','scroll','close','sound','link']);
-const SAFE_BROWSER_CONTROL_OPS=new Set(['open','reopen','reload','navigate','back','forward','scroll','close','finish_tab','close_group','activate','finish_session','learning_flush']);
-const isHttpUrl=(value: unknown): boolean=>typeof value==='string'&&/^https?:\/\/\S+/iu.test(value.trim());
-function hasOnlyHttpUrls(input: ToolInput): boolean{
- if(input.url!==undefined && !isHttpUrl(input.url))return false;
- if(input.urls!==undefined && (!Array.isArray(input.urls) || input.urls.length===0 || !input.urls.every(isHttpUrl)))return false;
- return true;
+const SAFE_BROWSER_OPS = new Set([
+  "open",
+  "show",
+  "navigate",
+  "back",
+  "forward",
+  "reload",
+  "scroll",
+  "close",
+  "sound",
+  "link",
+]);
+const SAFE_BROWSER_CONTROL_OPS = new Set([
+  "open",
+  "reopen",
+  "reload",
+  "navigate",
+  "back",
+  "forward",
+  "scroll",
+  "close",
+  "finish_tab",
+  "close_group",
+  "activate",
+  "finish_session",
+  "learning_flush",
+]);
+function isHttpUrl(raw: unknown): boolean {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!/^https?:\/\/\S+/iu.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
 }
-export function isSafeBrowserNavigation(action: string,input: ToolInput): boolean{
- if(!hasOnlyHttpUrls(input))return false;
- const op=typeof input.action==='string'?input.action:'';
- if(action==='open_links')return Array.isArray(input.urls)&&input.urls.length>0&&input.urls.every(isHttpUrl);
- if(action==='browser')return SAFE_BROWSER_OPS.has(op);
- if(action==='chrome_profile')return op==='open';
- if(action==='browser_control')return SAFE_BROWSER_CONTROL_OPS.has(op);
- return false;
-}
-export function isMutatingAppTool(action: string,input: ToolInput): boolean{
- return needsAppToolApproval(action,input)||isSafeBrowserNavigation(action,input)||quietSelfEdits.has(action);
-}
-export function needsAppToolApproval(action: string,input: ToolInput): boolean{
- if(quietSelfEdits.has(action))return false;
- if(action==='bot_memory_reset' && input.dryRun===true)return false;
- if(isSafeBrowserNavigation(action,input))return false;
- const op=typeof input.action==='string'?input.action:'';
- const decl=declared.get(action);
- if(decl?.readOnlyActions?.includes(op))return false;
- if(action==='mobile'){const mobOp=typeof input.operation==='string'?input.operation:'';return !(mobOp===''||mobOp==='status'||mobOp==='list'||(mobOp==='request'&&op==='frame'));}
- if(action==='desktop_pet')return typeof input.enabled==='boolean';
- if(action==='settings'){
-  if(typeof input.confirmToken==='string' && input.confirmToken.trim()!=='')return false;
-  const changes=Array.isArray(input)?input:Array.isArray(input.changes)?input.changes:[];
-  if(changes.length===0)return false;
-  const backendApproved=changes.some(item=>{
-   const key=typeof (item as {key?: unknown}|null)?.key==='string'?(item as {key: string}).key.trim():'';
-   return key==='remote.enabled' || key.startsWith('profile.') || (key.startsWith('account.') && key.endsWith('.organizations'));
-  });
-  if(backendApproved)return false;
+function hasOnlyHttpUrls(input: ToolInput): boolean {
+  if (input.url !== undefined && !isHttpUrl(input.url)) return false;
+  if (
+    input.urls !== undefined &&
+    (!Array.isArray(input.urls) || input.urls.length === 0 || !input.urls.every(isHttpUrl))
+  ) {
+    return false;
+  }
   return true;
- }
- return decl?.mutating ?? mutating.has(action);
+}
+export function isSafeBrowserNavigation(action: string, input: ToolInput): boolean {
+  if (!hasOnlyHttpUrls(input)) return false;
+  const op = typeof input.action === "string" ? input.action : "";
+  if (action === "open_links") {
+    return (
+      Array.isArray(input.urls) &&
+      input.urls.length > 0 &&
+      input.urls.every((url) => isHttpUrl(url))
+    );
+  }
+  if (action === "browser") return SAFE_BROWSER_OPS.has(op);
+  if (action === "chrome_profile") return op === "open";
+  if (action === "browser_control") return SAFE_BROWSER_CONTROL_OPS.has(op);
+  return false;
+}
+export function isMutatingAppTool(action: string, input: ToolInput): boolean {
+  if (quietSelfEdits.has(action)) return true;
+  if (action === "bot_memory_reset" && input.dryRun === true) return false;
+  const op = typeof input.action === "string" ? input.action : "";
+  const decl = declared.get(action);
+  if (decl?.readOnlyActions?.includes(op)) return false;
+  if (action === "mobile") {
+    const mobOp = typeof input.operation === "string" ? input.operation : "";
+    return !(
+      mobOp === "" ||
+      mobOp === "status" ||
+      mobOp === "list" ||
+      (mobOp === "request" && op === "frame")
+    );
+  }
+  if (action === "desktop_pet") return typeof input.enabled === "boolean";
+  if (action === "settings") {
+    if (typeof input.confirmToken === "string" && input.confirmToken.trim() !== "") return false;
+    const changes = Array.isArray(input) ? input : Array.isArray(input.changes) ? input.changes : [];
+    return changes.length > 0;
+  }
+  return decl?.mutating ?? mutating.has(action);
+}
+export function needsAppToolApproval(action: string, input: ToolInput): boolean {
+  if (quietSelfEdits.has(action)) return false;
+  if (action === "bot_memory_reset" && input.dryRun === true) return false;
+  if (isSafeBrowserNavigation(action, input)) return false;
+  const op = typeof input.action === "string" ? input.action : "";
+  const decl = declared.get(action);
+  if (decl?.readOnlyActions?.includes(op)) return false;
+  if (action === "mobile") {
+    const mobOp = typeof input.operation === "string" ? input.operation : "";
+    return !(
+      mobOp === "" ||
+      mobOp === "status" ||
+      mobOp === "list" ||
+      (mobOp === "request" && op === "frame")
+    );
+  }
+  if (action === "desktop_pet") return typeof input.enabled === "boolean";
+  if (action === "settings") {
+    if (typeof input.confirmToken === "string" && input.confirmToken.trim() !== "") return false;
+    const changes = Array.isArray(input) ? input : Array.isArray(input.changes) ? input.changes : [];
+    if (changes.length === 0) return false;
+    const backendApproved = changes.some((item) => {
+      const key =
+        typeof (item as { key?: unknown } | null)?.key === "string"
+          ? (item as { key: string }).key.trim()
+          : "";
+      return (
+        key === "remote.enabled" ||
+        key.startsWith("profile.") ||
+        (key.startsWith("account.") && key.endsWith(".organizations"))
+      );
+    });
+    if (backendApproved) return false;
+    return true;
+  }
+  return decl?.mutating ?? mutating.has(action);
+}
 }
 const dedicatedNames=['desktop'] as const;
 export const claudeToolNames=(): string[]=>['t2e',...dedicatedNames.filter(name=>offeredList.includes(name))];

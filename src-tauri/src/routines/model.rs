@@ -1,6 +1,6 @@
 use super::artifact::Reference;
 use crate::workspace::{model::Turn, Options};
-use chrono::{Datelike, Days, Duration, Local, TimeZone, Weekday};
+use chrono::{Datelike, Days, Duration, Local, TimeZone, Timelike, Utc, Weekday};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -16,11 +16,36 @@ pub enum Repeat {
     Weekdays,
     Weekly,
 }
+fn default_precheck_timeout() -> u64 {
+    15
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Precheck {
+    pub command: String,
+    #[serde(default = "default_precheck_timeout")]
+    pub timeout_secs: u64,
+}
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Trigger {
-    Clock { at: i64, repeat: Repeat },
-    After { parent: String, on: Condition },
+    Clock {
+        at: i64,
+        repeat: Repeat,
+    },
+    After {
+        parent: String,
+        on: Condition,
+    },
+    Interval {
+        minutes: u32,
+        anchor: i64,
+    },
+    Cron {
+        expr: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tz: Option<String>,
+    },
 }
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -51,6 +76,8 @@ pub struct Definition {
     pub artifact_ref: Option<Reference>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub precheck: Option<Precheck>,
 }
 pub struct Dispatch {
     pub routine: String,
@@ -97,6 +124,142 @@ pub fn advance(at: i64, repeat: Repeat, now: i64) -> Result<Option<i64>> {
         }
         days += step;
     }
+}
+pub fn next_interval(anchor: i64, minutes: u32, now: i64) -> i64 {
+    let step = (minutes.max(5) as i64) * 60;
+    if anchor > now {
+        anchor
+    } else {
+        anchor + (((now - anchor) / step) + 1) * step
+    }
+}
+fn parse_cron_num(raw: &str, min: u32, max: u32, wrap_seven: bool) -> Result<u32> {
+    let mut n: u32 = raw
+        .trim()
+        .parse()
+        .map_err(|_| format!("Invalid cron number: {raw}"))?;
+    if wrap_seven && n == 7 {
+        n = 0;
+    }
+    let effective_min = if wrap_seven { 0 } else { min };
+    if n < effective_min || n > max {
+        return Err(format!("Cron value {raw} is out of range ({min}..={max})."));
+    }
+    Ok(n)
+}
+fn parse_cron_field(
+    field: &str,
+    min: u32,
+    max: u32,
+    wrap_seven: bool,
+) -> Result<(bool, Vec<bool>)> {
+    let trimmed = field.trim();
+    if trimmed == "*" {
+        return Ok((true, vec![true; max as usize + 1]));
+    }
+    let mut allowed = vec![false; max as usize + 1];
+    for part in trimmed.split(',') {
+        let (range_raw, step) = match part.split_once('/') {
+            Some((lhs, rhs)) => {
+                let s: u32 = rhs
+                    .trim()
+                    .parse()
+                    .map_err(|_| format!("Invalid cron step: {rhs}"))?;
+                if s == 0 {
+                    return Err("Cron step must be at least 1.".into());
+                }
+                (lhs.trim(), s)
+            }
+            None => (part.trim(), 1),
+        };
+        if range_raw == "*" {
+            let start = if wrap_seven { 0 } else { min };
+            let end = if wrap_seven { 6 } else { max };
+            for v in (start..=end).step_by(step as usize) {
+                allowed[v as usize] = true;
+            }
+        } else if let Some((a_raw, b_raw)) = range_raw.split_once('-') {
+            let a = parse_cron_num(a_raw, min, max, wrap_seven)?;
+            let b = parse_cron_num(b_raw, min, max, wrap_seven)?;
+            let end = if wrap_seven && b == 0 { 6 } else { b };
+            if a > end {
+                return Err(format!("Invalid cron range: {range_raw}"));
+            }
+            for v in (a..=end).step_by(step as usize) {
+                allowed[v as usize] = true;
+            }
+        } else {
+            let a = parse_cron_num(range_raw, min, max, wrap_seven)?;
+            if part.contains('/') {
+                let end = if wrap_seven { 6 } else { max };
+                for v in (a..=end).step_by(step as usize) {
+                    allowed[v as usize] = true;
+                }
+            } else {
+                let idx = if wrap_seven && a == 7 { 0 } else { a };
+                allowed[idx as usize] = true;
+            }
+        }
+    }
+    if !allowed.iter().any(|&v| v) {
+        return Err(format!("Empty cron field: {field}"));
+    }
+    Ok((false, allowed))
+}
+pub fn next_cron_after(expr: &str, tz: Option<&str>, now: i64) -> Result<i64> {
+    let fields: Vec<&str> = expr.split_whitespace().collect();
+    if fields.len() != 5 {
+        return Err("Cron expression must have 5 fields (min hour dom month dow).".into());
+    }
+    let use_utc = match tz.map(str::trim).filter(|s| !s.is_empty()) {
+        None | Some("local") => false,
+        Some("UTC") => true,
+        Some(_) => return Err("Cron timezone must be local or UTC.".into()),
+    };
+    let (_, mins) = parse_cron_field(fields[0], 0, 59, false)?;
+    let (_, hours) = parse_cron_field(fields[1], 0, 23, false)?;
+    let (dom_wild, doms) = parse_cron_field(fields[2], 1, 31, false)?;
+    let (_, months) = parse_cron_field(fields[3], 1, 12, false)?;
+    let (dow_wild, dows) = parse_cron_field(fields[4], 0, 7, true)?;
+
+    let mut ts = ((now.div_euclid(60)) + 1) * 60;
+    for _ in 0..527_040 {
+        let (minute, hour, dom, month, dow) = if use_utc {
+            let Some(dt) = Utc.timestamp_opt(ts, 0).single() else {
+                ts += 60;
+                continue;
+            };
+            (
+                dt.minute() as usize,
+                dt.hour() as usize,
+                dt.day() as usize,
+                dt.month() as usize,
+                dt.weekday().num_days_from_sunday() as usize,
+            )
+        } else {
+            let Some(dt) = Local.timestamp_opt(ts, 0).single() else {
+                ts += 60;
+                continue;
+            };
+            (
+                dt.minute() as usize,
+                dt.hour() as usize,
+                dt.day() as usize,
+                dt.month() as usize,
+                dt.weekday().num_days_from_sunday() as usize,
+            )
+        };
+        let day_match = if !dom_wild && !dow_wild {
+            doms[dom] || dows[dow]
+        } else {
+            doms[dom] && dows[dow]
+        };
+        if mins[minute] && hours[hour] && months[month] && day_match {
+            return Ok(ts);
+        }
+        ts += 60;
+    }
+    Err("Cron expression does not match any time within 366 days.".into())
 }
 pub fn check(db: &Connection, id: &str, org: &str, spec: &Definition) -> Result<()> {
     if spec
@@ -145,12 +308,33 @@ pub fn check(db: &Connection, id: &str, org: &str, spec: &Definition) -> Result<
             return Err("Choose an artifact in this routine's scope.".into());
         }
     }
+    if let Some(precheck) = &spec.precheck {
+        let trimmed = precheck.command.trim();
+        if trimmed.is_empty()
+            || precheck.command.chars().count() > 1000
+            || !(1..=30).contains(&precheck.timeout_secs)
+        {
+            return Err("Precheck command must be 1..=1000 chars with timeoutSecs 1..=30.".into());
+        }
+    }
     match &spec.trigger {
         Trigger::Clock { at, .. } => {
             Local
                 .timestamp_opt(*at, 0)
                 .single()
                 .ok_or("Invalid schedule time.")?;
+        }
+        Trigger::Interval { minutes, anchor } => {
+            if !(5..=10_080).contains(minutes) {
+                return Err("Interval trigger must be between 5 and 10080 minutes.".into());
+            }
+            Local
+                .timestamp_opt(*anchor, 0)
+                .single()
+                .ok_or("Invalid interval anchor time.")?;
+        }
+        Trigger::Cron { expr, tz } => {
+            next_cron_after(expr, tz.as_deref(), Local::now().timestamp())?;
         }
         Trigger::After { parent, .. } => {
             let valid: bool = db
@@ -169,22 +353,42 @@ pub fn check(db: &Connection, id: &str, org: &str, spec: &Definition) -> Result<
     Ok(())
 }
 fn resume_time(spec: &Definition) -> Result<Option<i64>> {
-    let Trigger::Clock { at, repeat } = spec.trigger else {
-        return Ok(None);
-    };
     let now = Local::now().timestamp();
-    if at > now {
-        return Ok(Some(at));
+    match &spec.trigger {
+        Trigger::Clock { at, repeat } => {
+            if *at > now {
+                return Ok(Some(*at));
+            }
+            advance(*at, *repeat, now)?
+                .map(Some)
+                .ok_or_else(|| "Choose a future time to restart this one-time routine.".into())
+        }
+        Trigger::Interval { minutes, anchor } => Ok(Some(next_interval(*anchor, *minutes, now))),
+        Trigger::Cron { expr, tz } => next_cron_after(expr, tz.as_deref(), now).map(Some),
+        Trigger::After { .. } => Ok(None),
     }
-    advance(at, repeat, now)?
-        .map(Some)
-        .ok_or_else(|| "Choose a future time to restart this one-time routine.".into())
 }
 
 pub fn put(db: &Connection, id: &str, org: &str, spec: &Definition, enabled: bool) -> Result<()> {
-    let (at, parent) = match &spec.trigger {
+    let (at, parent): (Option<i64>, Option<&str>) = match &spec.trigger {
         Trigger::Clock { at, .. } => (Some(*at), None),
-        Trigger::After { parent, .. } => (None, Some(parent)),
+        Trigger::Interval { minutes, anchor } => (
+            Some(if *anchor > 0 {
+                *anchor
+            } else {
+                Local::now().timestamp() + (*minutes as i64) * 60
+            }),
+            None,
+        ),
+        Trigger::Cron { expr, tz } => (
+            Some(next_cron_after(
+                expr,
+                tz.as_deref(),
+                Local::now().timestamp(),
+            )?),
+            None,
+        ),
+        Trigger::After { parent, .. } => (None, Some(parent.as_str())),
     };
     let restarting = enabled
         && db
@@ -404,14 +608,35 @@ pub fn claim_due(db: &mut Connection, now: i64) -> Result<(Option<Dispatch>, Vec
     drop(clocks);
     for (id, raw, at) in due {
         let spec: Definition = serde_json::from_str(&raw).map_err(err)?;
-        if let Trigger::Clock { at: anchor, repeat } = spec.trigger {
-            enqueue(&tx, &id, &format!("clock:{at}"), at)?;
-            let next = advance(anchor, repeat, now)?;
-            tx.execute(
-                "UPDATE routines SET next_at=?1,enabled=(?1 IS NOT NULL) WHERE id=?2",
-                params![next, id],
-            )
-            .map_err(err)?;
+        match spec.trigger {
+            Trigger::Clock { at: anchor, repeat } => {
+                enqueue(&tx, &id, &format!("clock:{at}"), at)?;
+                let next = advance(anchor, repeat, now)?;
+                tx.execute(
+                    "UPDATE routines SET next_at=?1,enabled=(?1 IS NOT NULL) WHERE id=?2",
+                    params![next, id],
+                )
+                .map_err(err)?;
+            }
+            Trigger::Interval { minutes, anchor } => {
+                enqueue(&tx, &id, &format!("interval:{at}"), at)?;
+                let next = Some(next_interval(anchor, minutes, now.max(at)));
+                tx.execute(
+                    "UPDATE routines SET next_at=?1,enabled=1 WHERE id=?2",
+                    params![next, id],
+                )
+                .map_err(err)?;
+            }
+            Trigger::Cron { expr, tz } => {
+                enqueue(&tx, &id, &format!("cron:{at}"), at)?;
+                let next = Some(next_cron_after(&expr, tz.as_deref(), now.max(at))?);
+                tx.execute(
+                    "UPDATE routines SET next_at=?1,enabled=1 WHERE id=?2",
+                    params![next, id],
+                )
+                .map_err(err)?;
+            }
+            Trigger::After { .. } => {}
         }
     }
     let ready = tx
@@ -524,6 +749,17 @@ fn complete(db: &Connection, request: &str, state: &str, detail: &str, at: i64) 
         enqueue(db, &id, request, at)?
     }
     Ok(())
+}
+pub fn skip_precheck(db: &mut Connection, request: &str, detail: &str) -> Result<()> {
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    tx.execute(
+        "UPDATE routine_runs SET status='skipped_precheck', detail=?1 WHERE id=?2 AND status IN ('submitted','waiting')",
+        params![detail, request],
+    )
+    .map_err(err)?;
+    tx.commit().map_err(err)
 }
 pub fn finish(
     db: &mut Connection,

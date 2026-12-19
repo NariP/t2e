@@ -53,10 +53,12 @@ import {
 } from "@/lib/bots";
 import { type Preference, settingRequest } from "@/lib/settings";
 import { useAppToolEvents } from "@/lib/use-app-tool-events";
+import { applyMention, useBotMentions } from "@/lib/use-bot-mentions";
 import { useWorkspaceError } from "@/lib/use-workspace";
 import { useRunError, workspaceStore } from "@/lib/workspace-store";
 import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
 import { ApprovalCard } from "./approval-card";
+import { BotMentionPopover } from "./bot-mention-popover";
 import {
   type DraftAttachment,
   moveAttachmentDraft,
@@ -532,6 +534,11 @@ export function ProjectWorkspace({
   ]);
   const editForm = useRef<HTMLFormElement>(null);
   const queueEdit = useFollowupComposer(session?.id, !busy && !session?.reviewOnly, editForm);
+  const mentionMatches = useBotMentions(prompt, {
+    org: project?.org,
+    projectId: project?.id,
+    disabled: !!bot || queueEdit.editing,
+  });
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const quote = useQuote(session?.id);
   useEffect(() => {
@@ -1124,7 +1131,20 @@ export function ProjectWorkspace({
                         )
                       }
                       afterFiles={
-                        quote && session && <ReplyChip sessionId={session.id} quote={quote} />
+                        <>
+                          {quote && session && <ReplyChip sessionId={session.id} quote={quote} />}
+                          {!bot && (
+                            <BotMentionPopover
+                              bots={mentionMatches}
+                              onPick={(b) => {
+                                const next = applyMention(prompt, b.name);
+                                setPrompt(next);
+                                saveDraft(draftKey, next);
+                                composerInput.current?.focus();
+                              }}
+                            />
+                          )}
+                        </>
                       }
                       tools={{
                         permission: bot

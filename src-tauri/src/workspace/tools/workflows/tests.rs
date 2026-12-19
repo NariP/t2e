@@ -345,5 +345,72 @@ fn a_check_directly_follows_the_step_it_repeats() {
     assert!(check(true).is_err());
 }
 
+#[test]
+fn f04_08_workflow_treats_bot_consult_as_read_only_and_awaits_swarm_board() {
+    let dir = tempfile::tempdir().unwrap();
+    let (db, run, _) = setup_with(
+        crate::workspace::model::database(dir.path()).unwrap(),
+        false,
+    );
+    assert!(super::host::read_only(
+        dir.path(),
+        &json!({}),
+        "bot_consult",
+        &json!({"name":"QA","question":"status"})
+    ));
+    assert!(!super::host::read_only(
+        dir.path(),
+        &json!({}),
+        "bot_team",
+        &json!({"title":"Ship feature"})
+    ));
+
+    let steps: Vec<crate::artifacts::workflow_definition::Step> = serde_json::from_value(json!([
+        {"id":"consult","do":"bot_consult","input":{"name":"QA","question":"Safe?"}},
+        {"id":"team","do":"bot_team","input":{"title":"Ship feature"}}
+    ]))
+    .unwrap();
+    let inputs = serde_json::from_value(json!({})).unwrap();
+    assert!(crate::artifacts::workflow_definition::validate(&steps, &inputs).is_ok());
+
+    let waiting = super::host::await_result(
+        "bot_team",
+        json!({"created":true,"state":"active","board":{"id":"wf-board-1"}}),
+    );
+    assert!(matches!(
+        waiting,
+        Outcome::Waiting { ref kind, ref id } if kind == "swarmBoard" && id == "wf-board-1"
+    ));
+
+    db.execute(
+        "INSERT INTO swarm_boards(id,org_id,repo_root,title,created_at,staging_branch,state,summary,updated_at)
+         VALUES('wf-board-1','example','/tmp/repo','Team WF',1,'team/wf-board-1','active',NULL,1)",
+        [],
+    )
+    .unwrap();
+    assert!(
+        super::host::lookup_result(&db, &run, "swarmBoard", "wf-board-1")
+            .unwrap()
+            .is_none()
+    );
+
+    db.execute(
+        "UPDATE swarm_boards SET state='done', summary='All merged' WHERE id='wf-board-1'",
+        [],
+    )
+    .unwrap();
+    let resolved = super::host::lookup_result(&db, &run, "swarmBoard", "wf-board-1")
+        .unwrap()
+        .unwrap();
+    match resolved {
+        Outcome::Done(v) => {
+            assert_eq!(v["boardId"], "wf-board-1");
+            assert_eq!(v["stagingBranch"], "team/wf-board-1");
+            assert_eq!(v["summary"], "All merged");
+        }
+        other => panic!("unexpected outcome: {other:?}"),
+    }
+}
+
 #[path = "flow_tests.rs"]
 mod flow;

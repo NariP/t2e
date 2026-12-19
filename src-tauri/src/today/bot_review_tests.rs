@@ -145,14 +145,32 @@ fn p67_pass_requires_user_choice_before_build_and_lists_the_real_gate() {
     let next =
         json!({"phase":"build","text":"Implement","recommendation":"Use the plan","risk":"read"});
     let saved = crate::today::bots::calls::next(&db, "parent", &lead.turn.request, &next).unwrap();
-    assert_eq!(saved["state"], "gated");
-    let pending = crate::today::bots::roster_index(&db).unwrap()[0]["next"][0].clone();
-    assert_eq!(pending["id"], saved["id"]);
-    assert_eq!(pending["design"], true);
-    assert!(claim(&mut db).unwrap().is_none());
-    approve(&db, "one", "b", pending["id"].as_str().unwrap(), true).unwrap();
-    assert!(approve(&db, "one", "b", pending["id"].as_str().unwrap(), true).is_err());
+    assert_eq!(saved["state"], "ready");
     assert_eq!(claim(&mut db).unwrap().unwrap().turn.text, "Implement");
+
+    let (_home2, mut db2) = profile("suggest");
+    db2.execute("UPDATE bot_config SET autonomous=1 WHERE bot='b'", [])
+        .unwrap();
+    design(&mut db2);
+    let check2 = claim(&mut db2).unwrap().unwrap();
+    run(
+        &mut db2,
+        &check2.turn,
+        "review",
+        "```t2e-review\n{\"verdict\":\"pass\",\"summary\":\"Ready\"}\n```",
+        true,
+    );
+    let lead2 = claim(&mut db2).unwrap().unwrap();
+    let saved2 =
+        crate::today::bots::calls::next(&db2, "parent", &lead2.turn.request, &next).unwrap();
+    assert_eq!(saved2["state"], "gated");
+    let pending = crate::today::bots::roster_index(&db2).unwrap()[0]["next"][0].clone();
+    assert_eq!(pending["id"], saved2["id"]);
+    assert_eq!(pending["design"], true);
+    assert!(claim(&mut db2).unwrap().is_none());
+    approve(&db2, "one", "b", pending["id"].as_str().unwrap(), true).unwrap();
+    assert!(approve(&db2, "one", "b", pending["id"].as_str().unwrap(), true).is_err());
+    assert_eq!(claim(&mut db2).unwrap().unwrap().turn.text, "Implement");
 }
 #[test]
 fn p67_rejects_stale_or_paused_next_and_exposes_pending_recommendation() {

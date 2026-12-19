@@ -109,6 +109,33 @@ export type BoardMessage = {
   createdAt: number;
 };
 export type BoardRef = { thread: string; boardId: string };
+export type BoardMember = {
+  boardId: string;
+  handle: string;
+  threadId: string | null;
+  role: string;
+  botId: string | null;
+  depth: number;
+  state: string;
+  worktreeBranch: string | null;
+};
+export type BoardTeamStatus = {
+  board: Board;
+  state: string;
+  projectId: string;
+  leadThread: string;
+  leadBot: string | null;
+  stagingBranch: string | null;
+  maxConcurrent: number;
+  maxDepth: number;
+  summary: string | null;
+  members: BoardMember[];
+  quotas: {
+    maxOutbound: number;
+    maxInFlightPerTarget: number;
+    myOutbound: number;
+  };
+};
 type TaskRef = BoardRef & { taskId: string };
 export type BatchStep = { id: string; tool: string; args: unknown };
 type Preflight = {
@@ -188,7 +215,7 @@ export const p2 = {
     request<{ proposals: Proposal[] }>("skill_improvement_proposals", { thread }),
   skillImprovementVerify: (thread: string, record: Verification) =>
     request<Metrics>("skill_improvement_verify", { thread, record }),
-  swarmBoardCreate: (args: BoardRef & { title: string }) =>
+  swarmBoardCreate: (args: BoardRef & { title: string; projectId?: string }) =>
     request<Board>("swarm_board_create", args),
   swarmBoardCreateTask: (args: TaskRef & { title: string }) =>
     request<Task>("swarm_board_create_task", args),
@@ -208,6 +235,8 @@ export const p2 = {
     request<BoardMessage[]>("swarm_board_unread_mentions", args),
   swarmBoardAckMentions: (args: BoardRef & { mentionHandle: string; messageIds: string[] }) =>
     request<number>("swarm_board_ack_mentions", args),
+  swarmBoardStatus: (args: BoardRef & { projectId?: string }) =>
+    request<BoardTeamStatus>("swarm_board_status", args),
   codemodeBatchPreflight: (steps: BatchStep[]) =>
     request<Preflight>("codemode_batch_preflight", { steps }),
 };

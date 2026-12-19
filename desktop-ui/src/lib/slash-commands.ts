@@ -2,6 +2,8 @@ import type { AddonSlash } from "../features/addons/model";
 
 export const STORAGE_REQUEST =
   "저장 공간을 유형별로 확인해 줘. 정리할 항목을 고르면 미리보기 카드로 보여 주고, 내가 카드에서 승인하기 전에는 아무것도 지우지 마.";
+export const MEMORY_RESET_REQUEST =
+  "이 봇의 기억을 bot_memory_reset 도구로 먼저 dryRun: true 미리보기해 줘. 지울 일회성 항목과 남길 영구 원칙을 보여 준 뒤 내가 확인하면 스마트 세척(smart_clean)을 실행해 줘.";
 export const slashCommands = [
   {
     name: "simulator",
@@ -110,6 +112,12 @@ export const slashCommands = [
     label: "저장 공간",
     description: "이 대화에서 용량을 확인하고 고른 것만 정리",
     prompt: STORAGE_REQUEST,
+  },
+  {
+    name: "memory-reset",
+    label: "기억 세척",
+    description: "봇 기억 미리보기와 스마트 세척·초기화",
+    prompt: MEMORY_RESET_REQUEST,
   },
   { name: "new", label: "새 대화", description: "새 세션 패널 열기", action: "new" },
   { name: "model", label: "모델", description: "모델 선택 창 열기", action: "model" },

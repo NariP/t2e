@@ -18,8 +18,11 @@ interface Row {
     whenBusy?: "queue" | "skip" | "reject";
     agentSettled?: boolean;
     settledState?: string;
+    precheck?: { command: string; timeoutSecs: number };
     trigger:
       | { kind: "clock"; at: number; repeat: string }
+      | { kind: "interval"; minutes: number; anchor: number }
+      | { kind: "cron"; expr: string; tz?: string }
       | { kind: "after"; parent: string; on: string };
   };
 }
@@ -28,7 +31,11 @@ const action = (organization: string, action: Record<string, unknown>) =>
 function display(row: Row) {
   const { spec } = row;
   const clock = spec.trigger.kind === "clock" ? spec.trigger : null;
-  const at = row.nextAt ?? clock?.at;
+  const interval = spec.trigger.kind === "interval" ? spec.trigger : null;
+  const cron = spec.trigger.kind === "cron" ? spec.trigger : null;
+  const at = row.nextAt ?? clock?.at ?? interval?.anchor;
+  const scheduleKind =
+    spec.trigger.kind === "interval" || spec.trigger.kind === "cron" ? spec.trigger.kind : "clock";
   return {
     id: row.id,
     name: spec.name,
@@ -46,6 +53,11 @@ function display(row: Row) {
     settledState: spec.settledState,
     nextRun: at ? new Date(at * 1000).toISOString() : "",
     repeat: clock?.repeat ?? "once",
+    scheduleKind,
+    intervalMinutes: interval?.minutes,
+    cron: cron?.expr ?? "",
+    precheckCommand: spec.precheck?.command ?? "",
+    precheckTimeoutSecs: spec.precheck?.timeoutSecs ?? 15,
     afterRoutine: spec.trigger.kind === "after" ? spec.trigger.parent : null,
     afterStatus: spec.trigger.kind === "after" ? spec.trigger.on : null,
     lastStatus: row.last?.status ?? null,
@@ -65,9 +77,29 @@ export async function routineCommand(command: string, args: Record<string, unkno
   if (command === "save_routine") {
     const item = args.item as SavedRoutine;
     const org = botOwner(item.projectId);
-    const trigger = item.afterRoutine
-      ? { kind: "after", parent: item.afterRoutine, on: item.afterStatus ?? "success" }
-      : { kind: "clock", at: Math.floor(Date.parse(item.nextRun) / 1000), repeat: item.repeat };
+    const kind = String(item.scheduleKind || "clock");
+    const anchor = Date.parse(item.nextRun);
+    const anchorSec = Number.isFinite(anchor)
+      ? Math.floor(anchor / 1000)
+      : Math.floor(Date.now() / 1000);
+    let trigger: Record<string, unknown>;
+    if (item.afterRoutine) {
+      trigger = { kind: "after", parent: item.afterRoutine, on: item.afterStatus ?? "success" };
+    } else if (kind === "interval") {
+      const minutes = Math.max(5, Number(item.intervalMinutes || 5));
+      trigger = { kind: "interval", minutes, anchor: anchorSec };
+    } else if (kind === "cron") {
+      trigger = { kind: "cron", expr: String(item.cron || "").trim() };
+    } else {
+      trigger = { kind: "clock", at: anchorSec, repeat: item.repeat };
+    }
+    const precheckCommand = String(item.precheckCommand || "").trim();
+    const precheck = precheckCommand
+      ? {
+          command: precheckCommand,
+          timeoutSecs: Math.min(30, Math.max(1, Number(item.precheckTimeoutSecs || 15))),
+        }
+      : null;
     const previous = item.id
       ? (await action(org, { kind: "list" })).find((r) => r.id === item.id)
       : undefined;
@@ -89,6 +121,7 @@ export async function routineCommand(command: string, args: Record<string, unkno
         },
         thread: item.targetSessionId ?? null,
         whenBusy: item.whenBusy ?? previous?.spec.whenBusy ?? "queue",
+        precheck,
         trigger,
       },
     });

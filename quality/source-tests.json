@@ -4169,5 +4169,146 @@
     "ids": [
       "F01-02"
     ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/bridge/browser-navigation-approvals.test.mjs",
+    "name": "F01-05 http(s) link open and browser navigation skip ask approval without disabling readOnly",
+    "ids": [
+      "F01-05",
+      "F01-22"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "desktop-ui/tests/use-bot-mentions.test.ts",
+    "name": "matchMentionBots filters by active status, org, project scope, prefix, and disabled",
+    "ids": [
+      "F02-02",
+      "F03-04"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "desktop-ui/tests/use-bot-mentions.test.ts",
+    "name": "applyMention replaces trailing mention token with formatted handle",
+    "ids": [
+      "F02-02",
+      "F03-04"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "today::bots::memory::tests::f03_12_memory_reset_smart_clean_backs_up_prunes_and_refreshes_threads",
+    "ids": [
+      "F03-12"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::bot_consult::tests::f02_02_project_can_consult_covered_resident_bot_and_rejects_out_of_scope_bot",
+    "ids": [
+      "F02-02",
+      "F03-04"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::bot_calls::tests::core::f03_04_project_handoff_routes_in_scope_and_rejects_outside_scope",
+    "ids": [
+      "F03-04"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "jobs::swarm_board::tests::swarm_board_enforces_outbound_and_in_flight_mention_quotas",
+    "ids": [
+      "F03-04"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "jobs::swarm_board::tests::swarm_board_blocks_claiming_task_until_dependencies_are_done",
+    "ids": [
+      "F03-04"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "jobs::swarm_board::tests::swarm_board_renews_heartbeat_and_reports_team_status",
+    "ids": [
+      "F03-04"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::swarm::tests::f03_04_bot_creates_board_enforces_depth_and_concurrency_invites_bot_and_integrates",
+    "ids": [
+      "F03-04"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::swarm::tests::f03_04_integrate_merges_worker_branches_into_team_staging_worktree",
+    "ids": [
+      "F03-04"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::ask_lead::tests::f03_03_ask_lead_resolves_fact_and_respects_autonomy_and_bot_ask_matrix",
+    "ids": [
+      "F03-03",
+      "F03-16"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "jobs::tests::f04_05_swarm_board_wait_parks_and_resumes_when_board_integrates",
+    "ids": [
+      "F04-05"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::workflows::tests::f04_08_workflow_treats_bot_consult_as_read_only_and_awaits_swarm_board",
+    "ids": [
+      "F04-08"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "routines::tests::f04_01_interval_under_five_minutes_is_rejected_and_valid_interval_advances",
+    "ids": [
+      "F04-01"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "routines::tests::f04_01_cron_trigger_parses_five_fields_and_computes_next_due",
+    "ids": [
+      "F04-01"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "routines::tests::f04_01_precheck_nonzero_exit_skips_llm_run_and_zero_exit_attaches_stdout",
+    "ids": [
+      "F04-01"
+    ]
   }
 ]

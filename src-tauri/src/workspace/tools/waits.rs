@@ -24,8 +24,9 @@ fn parse_single_wait(item: &Value, default_timer_at: i64) -> Result<crate::jobs:
         Some("session") => Ok(WaitFor::Conversation { id: target()? }),
         Some("background") => Ok(WaitFor::Background { id: target()? }),
         Some("generation") => Ok(WaitFor::Generation { id: target()? }),
+        Some("board" | "swarm_board" | "swarmBoard") => Ok(WaitFor::SwarmBoard { id: target()? }),
         Some("time") => Ok(WaitFor::Timer { at: at()? }),
-        _ => Err("kind must be session, background, generation or time.".into()),
+        _ => Err("kind must be session, background, generation, board or time.".into()),
     }
 }
 fn parse_until(value: Option<&Value>) -> Result<Option<i64>> {

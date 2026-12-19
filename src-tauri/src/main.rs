@@ -183,6 +183,7 @@ fn main() {
                 t2e::p2_commands::swarm_board_post_message,
                 t2e::p2_commands::swarm_board_unread_mentions,
                 t2e::p2_commands::swarm_board_ack_mentions,
+                t2e::p2_commands::swarm_board_status,
                 t2e::p2_commands::codemode_batch_preflight,
                 t2e::routines::routines_control,
                 t2e::today::overview::today_overview,

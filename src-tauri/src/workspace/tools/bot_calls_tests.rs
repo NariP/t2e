@@ -411,7 +411,7 @@ fn bot_next_records_a_recommendation_only_inside_an_opted_in_review_turn() {
     let mut f = fixture();
     f.db.execute("UPDATE bot_config SET autonomous=1 WHERE bot='b'", [])
         .unwrap();
-    let next = json!({"phase":"build","text":"Draft the release note","recommendation":"Use the agreed wording","risk":"read"});
+    let next = json!({"phase":"build","text":"Draft the release note","recommendation":"Use the agreed wording","risk":"publish"});
     refused(&call(&f.db, "chat", "bot_next", next.clone()));
     let first = delegation::create(&f.db, "chat", &f.project, "Design the summary", "initial")
         .unwrap()["id"]

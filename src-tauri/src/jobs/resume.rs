@@ -444,6 +444,70 @@ pub(super) fn clip(text: &str, limit: usize) -> String {
     format!("{first}{CUT}{last}")
 }
 
+pub(super) fn board_result_summary(db: &Connection, board_id: &str, state: &str) -> Result<String> {
+    let row: Option<(Option<String>, Option<String>)> = db
+        .query_row(
+            "SELECT staging_branch, summary FROM swarm_boards WHERE id=?1",
+            [board_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(err)?;
+    let (staging_branch, summary) = row.unwrap_or((None, None));
+    serde_json::to_string(&json!({
+        "boardId": board_id,
+        "state": state,
+        "stagingBranch": staging_branch,
+        "summary": summary,
+    }))
+    .map_err(err)
+}
+
+fn settled_boards(db: &Connection) -> Result<Vec<(String, String, bool)>> {
+    if !exists(db, "run_jobs")? || !exists(db, "swarm_boards")? {
+        return Ok(Vec::new());
+    }
+    let query = if exists(db, "wait_group_items")? {
+        "WITH targets(thread,subject) AS (
+            SELECT thread,subject FROM run_jobs WHERE subject IS NOT NULL AND result IS NULL
+            UNION ALL SELECT j.thread,i.target FROM wait_group_items i JOIN run_jobs j ON j.id=i.job WHERE j.subject IS NOT NULL AND j.result IS NULL AND i.state='pending'
+         )
+         SELECT DISTINCT b.id, b.state
+         FROM targets w
+         JOIN threads t ON t.id=w.thread
+         JOIN spaces s ON s.id=t.space
+         JOIN swarm_boards b ON b.id=json_extract(w.subject,'$.id') AND b.org_id=s.org
+         WHERE json_extract(w.subject,'$.kind')='swarmBoard'
+           AND t.archived=0
+           AND s.connected=1
+           AND b.state IN ('done','failed','cancelled')"
+    } else {
+        "SELECT DISTINCT b.id, b.state
+         FROM run_jobs j
+         JOIN threads t ON t.id=j.thread
+         JOIN spaces s ON s.id=t.space
+         JOIN swarm_boards b ON b.id=json_extract(j.subject,'$.id') AND b.org_id=s.org
+         WHERE j.subject IS NOT NULL
+           AND j.result IS NULL
+           AND json_extract(j.subject,'$.kind')='swarmBoard'
+           AND t.archived=0
+           AND s.connected=1
+           AND b.state IN ('done','failed','cancelled')"
+    };
+    let mut stmt = db.prepare(query).map_err(err)?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    let mut out = Vec::with_capacity(rows.len());
+    for (id, state) in rows {
+        let summary = board_result_summary(db, &id, &state)?;
+        out.push((id, summary, state == "done"));
+    }
+    Ok(out)
+}
+
 fn settled(db: &Connection) -> Result<Vec<(String, String)>> {
     let mut stmt=db.prepare("WITH targets(thread,subject) AS (
         SELECT thread,subject FROM run_jobs WHERE subject IS NOT NULL AND result IS NULL
@@ -492,6 +556,9 @@ pub(super) fn next(db: &Connection) -> Result<Option<i64>> {
         return Ok(Some(0));
     }
     if exists(db, "wait_group_items")? && !settled(db)?.is_empty() {
+        return Ok(Some(0));
+    }
+    if exists(db, "swarm_boards")? && !settled_boards(db)?.is_empty() {
         return Ok(Some(0));
     }
     let resume = db
@@ -558,6 +625,9 @@ pub(super) fn collect(db: &Connection, now: i64) -> Result<usize> {
             &summary,
             now,
         )?;
+    }
+    for (id, summary, _) in settled_boards(db)? {
+        super::core::signal_tx(db, &super::core::WaitFor::SwarmBoard { id }, &summary, now)?;
     }
     if exists(db, "background_commands")? {
         db.execute(&format!("WITH completed AS MATERIALIZED (SELECT * FROM ({BACKGROUND}) WHERE state IN ('complete','failed','interrupted','cancelled')) UPDATE run_jobs SET result=(SELECT 'Background '||state||COALESCE(', exit '||code,'')||char(10)||tail FROM completed WHERE completed.id=run_jobs.id),record=json_set(record,'$.nextAt',?1) WHERE id IN (SELECT id FROM completed) AND deadline>?1"),[now]).map_err(err)?;
@@ -653,6 +723,34 @@ fn collect_groups(db: &Connection, now: i64) -> Result<()> {
         )
         .map_err(err)?;
         touched.push(job);
+    }
+    if exists(db, "swarm_boards")? {
+        let mut board_st = db
+            .prepare("SELECT i.job,i.idx,b.id,b.state FROM wait_group_items i JOIN run_jobs j ON j.id=i.job JOIN threads t ON t.id=j.thread JOIN spaces s ON s.id=t.space JOIN swarm_boards b ON b.id=json_extract(i.target,'$.id') AND b.org_id=s.org WHERE j.subject IS NOT NULL AND i.state='pending' AND j.result IS NULL AND t.archived=0 AND s.connected=1 AND json_extract(i.target,'$.kind')='swarmBoard' AND j.deadline>?1 AND b.state IN ('done','failed','cancelled')")
+            .map_err(err)?;
+        let rows = board_st
+            .query_map([now], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })
+            .map_err(err)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(err)?;
+        drop(board_st);
+        for (job, idx, board_id, state) in rows {
+            let item_state = if state == "done" { "done" } else { "failed" };
+            let outcome = board_result_summary(db, &board_id, &state)?;
+            db.execute(
+                "UPDATE wait_group_items SET state=?,outcome=? WHERE job=? AND idx=? AND state='pending'",
+                params![item_state, outcome, job, idx],
+            )
+            .map_err(err)?;
+            touched.push(job);
+        }
     }
     touched.sort();
     touched.dedup();

@@ -517,6 +517,11 @@ export async function hostCommand(command: string, args: Record<string, unknown>
             sessionId?: string;
             prompt?: string;
             query?: string;
+            mode?: string;
+            dryRun?: boolean;
+            keepSoul?: boolean;
+            reground?: boolean;
+            pruneProjectRunsKeep?: number;
           }
         | undefined;
       if (args.operation === "reorder" && input?.org && input.ids)
@@ -588,6 +593,22 @@ export async function hostCommand(command: string, args: Record<string, unknown>
           return invoke("today_control", {
             organization,
             action: { kind: "bot", operation: { kind: "memoryView", bot } },
+          });
+        if (operation === "memoryReset")
+          return invoke("today_control", {
+            organization,
+            action: {
+              kind: "bot",
+              operation: {
+                kind: "memoryReset",
+                bot,
+                mode: input.mode ?? "smart_clean",
+                dryRun: input.dryRun ?? false,
+                keepSoul: input.keepSoul,
+                reground: input.reground ?? false,
+                pruneProjectRunsKeep: input.pruneProjectRunsKeep,
+              },
+            },
           });
         if (operation === "log")
           return invoke("today_control", {

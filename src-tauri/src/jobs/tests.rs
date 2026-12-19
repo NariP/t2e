@@ -1539,3 +1539,42 @@ fn an_early_timer_does_not_end_a_group_with_a_held_instruction() {
         .unwrap();
     assert!(text.contains("Later") && !text.contains("Earlier"));
 }
+
+#[test]
+fn f04_05_swarm_board_wait_parks_and_resumes_when_board_integrates() {
+    let root = tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org,path) VALUES
+         ('p1','project','Repo One','org_a','/tmp/r1'),
+         ('p2','project','Repo Two','org_b','/tmp/r2');
+         INSERT INTO threads(id,space,title) VALUES('a','p1','Lead'),('foreign','p2','Other');
+         INSERT INTO swarm_boards(id,org_id,repo_root,title,created_at,project_id,lead_thread,staging_branch,state,updated_at) VALUES
+         ('b-team','org_a','/tmp/r1','Team','10','p1','a','team/b-team','active',10);",
+    )
+    .unwrap();
+    let options = serde_json::from_value(json!({"runner":"codex","model":""})).unwrap();
+    let target = WaitFor::SwarmBoard {
+        id: "b-team".into(),
+    };
+    assert!(park(&mut db, "foreign", &target, None, &options, 10).is_err());
+
+    park(&mut db, "a", &target, None, &options, 10).unwrap();
+    assert_eq!(wake(&mut db, 11).unwrap(), 0);
+
+    db.execute(
+        "UPDATE swarm_boards SET state='done', summary='Merged 2 branches', updated_at=12 WHERE id='b-team'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(wake(&mut db, 13).unwrap(), 1);
+    let text: String = db
+        .query_row("SELECT text FROM followups WHERE thread='a'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(
+        text.contains("team/b-team") && text.contains("Merged 2 branches"),
+        "{text}"
+    );
+}
