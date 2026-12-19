@@ -39,10 +39,10 @@ pub fn sweep(db: &mut Connection, now: i64, hours: i64) -> Result<Option<i64>> {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
-        delegation::report(&tx, &child, &request, &text, "failed")?;
+        delegation::interrupt(&tx, &child, &request, &text)?;
         let forced = tx
             .execute(
-                "UPDATE tasks SET state='failed',finished=?2 WHERE request=?1 AND state='ready'",
+                "UPDATE tasks SET state='failed',interrupted=1,finished=?2 WHERE request=?1 AND state='ready'",
                 params![request, now],
             )
             .map_err(error)?;

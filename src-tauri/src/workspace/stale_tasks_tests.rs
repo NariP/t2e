@@ -168,3 +168,225 @@ fn an_interrupted_task_whose_later_turns_finished_without_a_report_is_closed() {
     assert_eq!(state(&f, "interrupted"), "failed");
     assert_eq!(parent_errors(&f).len(), 1);
 }
+
+fn ask(f: &Fixture, id: &str, child: &str, root: &str, kind: &str) {
+    f.db.execute(
+        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?1,?2,?1,?3,?4,'Send it?','[\"approve\",\"deny\"]','{\"runner\":\"codex\",\"model\":\"\",\"effort\":null}')",
+        params![id, child, root, kind],
+    )
+    .unwrap();
+}
+
+fn decision(f: &Fixture, id: &str) -> String {
+    f.db.query_row("SELECT state FROM thread_decisions WHERE id=?", [id], |r| {
+        r.get(0)
+    })
+    .unwrap()
+}
+
+fn waiting_receipts(f: &Fixture, child: &str) -> i64 {
+    f.db.query_row(
+        "SELECT count(*) FROM bot_receipts WHERE child=? AND status='waiting'",
+        [child],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+
+fn shown(f: &Fixture, child: &str) -> (Value, Value) {
+    let rows: Vec<String> =
+        f.db.prepare(crate::workspace::model::RENDERER_SESSIONS)
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+    let row = rows
+        .iter()
+        .map(|raw| serde_json::from_str::<Value>(raw).unwrap())
+        .find(|row| row["id"] == child)
+        .unwrap();
+    (row["status"].clone(), row["interrupted"].clone())
+}
+
+#[test]
+fn stopping_a_task_closes_its_open_approval_and_waiting_receipt() {
+    let f = fixture();
+    let child = assign(&f, "stopped", START);
+    ask(&f, "open", &child, "stopped", "approval");
+    f.db.execute("UPDATE bot_receipts SET due=NULL WHERE child=?", [&child])
+        .unwrap();
+    assert_eq!(waiting_receipts(&f, &child), 1);
+    assert_eq!(shown(&f, &child), (json!("waiting"), json!(false)));
+    delegation::stop(&f.db, "parent", &child).unwrap();
+    assert_eq!(decision(&f, "open"), "cancelled");
+    assert_eq!(waiting_receipts(&f, &child), 0);
+    assert_eq!(shown(&f, &child), (json!("cancelled"), json!(false)));
+    ask(&f, "later", &child, "direct-chat", "approval");
+    assert_eq!(shown(&f, &child).0, "waiting");
+}
+
+#[test]
+fn denying_an_approval_stays_denied_when_it_also_cancels_the_task() {
+    let f = fixture();
+    let child = assign(&f, "denied", START);
+    ask(&f, "no", &child, "denied", "approval");
+    ask(&f, "other", &child, "denied", "question");
+    crate::workspace::model::decisions::answer(&f.db, &child, "no", "deny").unwrap();
+    assert_eq!(state(&f, "denied"), "cancelled");
+    assert_eq!(decision(&f, "no"), "denied");
+    assert_eq!(decision(&f, "other"), "cancelled");
+}
+
+#[test]
+fn a_finished_task_keeps_its_question_until_it_is_put_away() {
+    let f = fixture();
+    let child = assign(&f, "finished", START);
+    ask(&f, "merge", &child, "finished", "question");
+    delegation::report(&f.db, &child, "finished", "Done", "done").unwrap();
+    f.db.execute("UPDATE tasks SET finished=?", [START])
+        .unwrap();
+    assert_eq!(delegation::archive_due(&f.db, START + 1799).unwrap(), 0);
+    assert_eq!(decision(&f, "merge"), "pending");
+    assert_eq!(delegation::archive_due(&f.db, START + 1800).unwrap(), 1);
+    assert_eq!(decision(&f, "merge"), "cancelled");
+}
+
+#[test]
+fn a_task_with_a_queued_revision_stays_open_with_its_approval() {
+    let f = fixture();
+    let child = assign(&f, "revised", START);
+    let revision = delegation::resume(
+        &f.db,
+        "bot",
+        &f.project,
+        &child,
+        "Change the title",
+        "revision",
+    )
+    .unwrap();
+    assert_eq!(revision["started"], true);
+    f.db.execute("UPDATE followups SET state='ready'", [])
+        .unwrap();
+    ask(&f, "open", &child, "revised", "approval");
+    delegation::report(&f.db, &child, "revised", "Broken", "failed").unwrap();
+    assert_eq!(state(&f, "revised"), "ready");
+    assert_eq!(decision(&f, "open"), "pending");
+}
+
+#[test]
+fn a_broken_off_task_closes_once_nothing_is_left_to_continue_it() {
+    let mut f = fixture();
+    let child = assign(&f, "broken", START);
+    job(&f, "broken", &child, "uncertain", START, "uncertain");
+    ask(&f, "open", &child, "broken", "approval");
+    delegation::close_broken(&mut f.db).unwrap();
+    assert_eq!(state(&f, "broken"), "ready");
+    f.db.execute("UPDATE thread_decisions SET state='denied'", [])
+        .unwrap();
+    f.db.execute(
+        "INSERT INTO run_jobs(id,thread,record,started) VALUES('seat',?,json_object('state','queued','nextAt',0),0)",
+        [&child],
+    )
+    .unwrap();
+    delegation::close_broken(&mut f.db).unwrap();
+    assert_eq!(state(&f, "broken"), "ready");
+    f.db.execute("DELETE FROM run_jobs WHERE id='seat'", [])
+        .unwrap();
+    delegation::close_broken(&mut f.db).unwrap();
+    assert_eq!(state(&f, "broken"), "failed");
+    assert_eq!(shown(&f, &child), (json!("failed"), json!(true)));
+    assert_eq!(parent_errors(&f).len(), 1);
+    delegation::close_broken(&mut f.db).unwrap();
+    assert_eq!(parent_errors(&f).len(), 1);
+}
+
+#[test]
+fn handing_a_broken_off_task_back_clears_the_mark_and_a_plain_failure_has_none() {
+    let mut f = fixture();
+    let quiet = assign(&f, "quiet", START);
+    sweep(&mut f.db, START + 7 * HOUR, 6).unwrap();
+    assert_eq!(shown(&f, &quiet), (json!("failed"), json!(true)));
+    delegation::resume(
+        &f.db,
+        "bot",
+        &f.project,
+        &quiet,
+        "Finish what is left",
+        "again",
+    )
+    .unwrap();
+    assert_eq!(shown(&f, &quiet), (json!("ready"), json!(false)));
+    delegation::report(&f.db, &quiet, "quiet", "Tests failed", "failed").unwrap();
+    f.db.execute("DELETE FROM followups", []).unwrap();
+    let plain = assign(&f, "plain", START);
+    delegation::report(&f.db, &plain, "plain", "Tests failed", "failed").unwrap();
+    assert_eq!(shown(&f, &plain), (json!("failed"), json!(false)));
+}
+
+#[test]
+fn reopening_the_app_closes_a_task_whose_dead_run_was_asking_for_approval() {
+    let f = fixture();
+    let child = assign(&f, "asking", START);
+    job(&f, "asking", &child, "uncertain", START, "uncertain");
+    ask(&f, "live", &child, "asking", "approval");
+    f.db.execute(
+        "INSERT INTO live_decisions(decision,thread,questions) VALUES('live',?,'[]')",
+        [&child],
+    )
+    .unwrap();
+    ask(&f, "chat", "parent", "chat-run", "approval");
+    f.db.execute(
+        "INSERT INTO live_decisions(decision,thread,questions) VALUES('chat','parent','[]')",
+        [],
+    )
+    .unwrap();
+    let parked = assign(&f, "parked", START);
+    ask(&f, "parked", &parked, "parked", "approval");
+    crate::workspace::model::recover_after_restart(f._dirs.0.path()).unwrap();
+    assert_eq!(decision(&f, "live"), "denied");
+    assert_eq!(state(&f, "asking"), "failed");
+    assert_eq!(shown(&f, &child), (json!("failed"), json!(true)));
+    assert_eq!(decision(&f, "parked"), "pending");
+    assert_eq!(decision(&f, "chat"), "pending");
+    assert_eq!(state(&f, "parked"), "ready");
+}
+
+#[test]
+fn reopening_the_app_clears_approvals_left_by_tasks_that_already_ended() {
+    let f = fixture();
+    let put_away = assign(&f, "put-away", START);
+    let stopped = assign(&f, "stopped", START);
+    f.db.execute_batch(
+        "UPDATE tasks SET state='archived',finished=1 WHERE request='put-away';
+        UPDATE threads SET archived=1 WHERE id=(SELECT child FROM tasks WHERE request='put-away');
+        UPDATE tasks SET state='cancelled',finished=1 WHERE request='stopped';",
+    )
+    .unwrap();
+    ask(&f, "archived", &put_away, "put-away", "gitConnection");
+    ask(&f, "stale", &stopped, "stopped", "approval");
+    ask(&f, "direct", &stopped, "direct-chat", "approval");
+    crate::workspace::model::recover_after_restart(f._dirs.0.path()).unwrap();
+    assert_eq!(decision(&f, "archived"), "cancelled");
+    assert_eq!(decision(&f, "stale"), "cancelled");
+    assert_eq!(decision(&f, "direct"), "pending");
+}
+
+#[test]
+fn an_older_profile_gains_the_interrupted_mark_without_losing_tasks() {
+    let f = fixture();
+    let child = assign(&f, "old", START);
+    f.db.execute_batch(
+        "DROP TRIGGER IF EXISTS task_restarted; ALTER TABLE tasks DROP COLUMN interrupted;",
+    )
+    .unwrap();
+    delegation::install(&f.db).unwrap();
+    let kept: (String, bool) =
+        f.db.query_row(
+            "SELECT state,interrupted FROM tasks WHERE child=?",
+            [&child],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(kept, ("ready".into(), false));
+}

@@ -229,12 +229,13 @@ fn cycle(app: &AppHandle, root: &Path, first: bool) -> Result<Option<i64>> {
         now(),
         crate::today::feedback::Thresholds::from_preferences(&preferences),
     )?;
+    let before = db.total_changes();
+    workspace::model::delegation::close_broken(&mut db)?;
     let stale = workspace::model::stale_tasks::sweep(
         &mut db,
         now(),
         workspace::model::stale_tasks::hours(&preferences),
     )?;
-    let before = db.total_changes();
     let reports = crate::today::report_tick(&mut db, now())?;
     if !crate::today::pending_reports(&db)?.is_empty() {
         summarize_in_background(app, root);

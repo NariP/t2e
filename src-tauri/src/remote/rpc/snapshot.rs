@@ -72,7 +72,7 @@ fn summary(t: &Value, approvals: Vec<Value>, owner: Option<&str>) -> Value {
         "provider":t["runner"].as_str().unwrap_or("claude"),"model":t["model"],"effort":t["effort"],"botId":bot,
         "kind":kind,"status":status,"runId":t["runId"],"runModel":t["runModel"],"loginCodeStatus":t["loginCodeStatus"],"updatedAt":t["updatedAt"].as_str().unwrap_or(""),
         "permissionMode":mode,"summaryOnly":true,"settingsHistory":[],"messages":[],"activities":[],"approvals":approvals,
-        "remoteId":t["remoteId"],"reviewOnly":t["reviewOnly"],"context":"","usage":null,"error":null})
+        "remoteId":t["remoteId"],"reviewOnly":t["reviewOnly"],"interrupted":t["interrupted"],"context":"","usage":null,"error":null})
 }
 
 fn bot(

@@ -205,8 +205,11 @@ pub fn answer_in_tx(db: &Connection, thread: &str, id: &str, input: &str) -> Res
     } else {
         format!("{}\n{}", card.prompt, result)
     };
-    let mut resume = None::<String>;
+    let close = |resume: Option<String>| {
+        db.execute("UPDATE thread_decisions SET state=?,answer=?,resume=? WHERE id=? AND thread=? AND state='pending'",params![state,result,resume,id,thread]).map_err(error)
+    };
     if denied {
+        close(None)?;
         crate::jobs::decision_denied(db, thread, &card.root)?;
         db.execute(
             "INSERT INTO messages(thread,role,body) VALUES(?,'user',?)",
@@ -230,15 +233,14 @@ pub fn answer_in_tx(db: &Connection, thread: &str, id: &str, input: &str) -> Res
     } else {
         super::memory_tools::approve(db, thread, id)?;
         let row = followups::add(db, thread, &text, card.options)?;
-        resume = Some(
-            db.query_row(
+        let request: String = db
+            .query_row(
                 "SELECT request FROM followups WHERE id=?",
                 [row["id"].as_i64()],
                 |r| r.get(0),
             )
-            .map_err(error)?,
-        );
+            .map_err(error)?;
+        close(Some(request))?;
     }
-    db.execute("UPDATE thread_decisions SET state=?,answer=?,resume=? WHERE id=? AND thread=? AND state='pending'",params![state,result,resume,id,thread]).map_err(error)?;
     Ok(Resolution::Done(json!({"state":state})))
 }
