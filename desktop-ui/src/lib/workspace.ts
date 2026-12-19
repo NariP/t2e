@@ -77,6 +77,7 @@ export type Session = {
   kind?: "" | "bot-chat" | "bot-task";
   archived: boolean;
   reviewOnly: boolean;
+  interrupted?: boolean;
   model: string | null;
   effort: string | null;
   settingsHistory: {

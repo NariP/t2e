@@ -1,5 +1,6 @@
 import { tierLabel } from "./model-tiers.ts";
 import type { Plan } from "./plan-view";
+import { isInterrupted } from "./session-status.ts";
 import { activityText } from "./task-now.ts";
 import { taskTitle } from "./task-title.ts";
 import type { Session } from "./workspace";
@@ -64,6 +65,8 @@ export type TaskRow = {
   endedAt?: string;
   now: string;
   tier?: string;
+  interrupted?: boolean;
+  canHandBack?: boolean;
 };
 
 export function stateOf(s: Session, info?: Info): TaskState {
@@ -165,6 +168,7 @@ export function taskRows(bot: BotLike, sessions: Session[]): TaskRows {
     const i = info[sid];
     if (!s || !i) continue;
     const state = stateOf(s, i);
+    const interrupted = isInterrupted(s);
     rows.set(sid, {
       id: sid,
       title: rowTitle(s, i.prompt),
@@ -178,6 +182,8 @@ export function taskRows(bot: BotLike, sessions: Session[]): TaskRows {
       endedAt: isOpen(state) ? undefined : s.updatedAt,
       now: nowLine(s),
       tier: i.tier,
+      interrupted,
+      canHandBack: interrupted && !i.parent,
     });
   }
   for (const r of rows.values())
