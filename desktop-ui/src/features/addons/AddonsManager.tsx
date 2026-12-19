@@ -5,6 +5,7 @@ import { Select } from "@/components/ui/select";
 import { type PanelId, useWorkbench } from "@/components/workbench";
 import { ORGS, PERSONAL } from "@/lib/orgs";
 import { useAction } from "@/lib/use-action";
+import { ExternalLink, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Artifact } from "../artifacts/author";
 import {
@@ -140,103 +141,152 @@ export function AddonsManager() {
     });
   useEffect(loadCatalog, []);
   return (
-    <div className="flex flex-col">
+    <div className="flex flex-col gap-9">
       <section className="settings-section" aria-label="설치한 애드온">
-        <h3>설치한 애드온</h3>
-        {items.length === 0 && <p className="muted">설치한 애드온이 없어요.</p>}
-        <ul className="flex flex-col divide-y divide-border empty:hidden">
-          {items.map((item) => {
-            const m = item.bundle.manifest;
-            const targets = openTargets(item);
-            return (
-              <li
-                key={item.id}
-                className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5 text-sm"
-              >
-                <strong className="font-medium">
-                  {m.name} {m.version}
-                </strong>
-                <small className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-                  {sourceName(item.origin ?? "")}
-                </small>
-                {targets.map((panel) => (
-                  <Button key={panel.id} variant="outline" size="sm" onClick={() => open(panel.id)}>
-                    {panel.title} 열기
-                  </Button>
-                ))}
-              </li>
-            );
-          })}
-        </ul>
+        <div className="settings-group-head">
+          <div className="settings-head-group">
+            <h3>설치한 애드온</h3>
+            <p className="settings-hint">현재 프로필에 설치된 확장 화면과 동작 모듈입니다.</p>
+          </div>
+        </div>
+        <div className="settings-card overflow-hidden">
+          {items.length === 0 ? (
+            <div className="settings-row">
+              <p className="settings-hint">설치한 애드온이 없어요.</p>
+            </div>
+          ) : (
+            <ul className="flex flex-col divide-y divide-border empty:hidden">
+              {items.map((item) => {
+                const m = item.bundle.manifest;
+                const targets = openTargets(item);
+                return (
+                  <li key={item.id} className="settings-row">
+                    <div className="settings-label">
+                      <span className="inline-flex flex-wrap items-center gap-1.5">
+                        <span className="font-medium">{m.name}</span>
+                        <span className="settings-pill is-brand">{m.version}</span>
+                      </span>
+                      <small className="min-w-0 truncate">{sourceName(item.origin ?? "")}</small>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {targets.map((panel) => (
+                        <Button
+                          key={panel.id}
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={`${panel.title} 열기`}
+                          title={`${panel.title} 열기`}
+                          onClick={() => open(panel.id)}
+                        >
+                          <ExternalLink />
+                        </Button>
+                      ))}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
       </section>
       <AddonSettingsSection />
-      <section className="settings-section items-start" aria-label="추천 애드온 및 커넥터">
-        <h3>추천 목록</h3>
-        <p className="muted">
-          운영자가 저장소와 커밋, 동작을 검토한 애드온과 커넥터예요. 커넥터는 설치할 조직을
-          선택하세요.
-        </p>
-        <Button variant="ghost" disabled={busy} onClick={loadCatalog}>
-          추천 목록 새로고침
-        </Button>
-        {catalog && catalog.packages.length === 0 && (
-          <p className="muted">아직 등재된 애드온이나 커넥터가 없어요.</p>
-        )}
-        <ul className="flex w-full flex-col divide-y divide-border empty:hidden">
-          {catalog?.packages.map((p) => (
-            <li
-              key={p.packageId}
-              className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5 text-sm"
-            >
-              <span className="min-w-0 flex-1">
-                {p.name} · {p.repository}
-                {p.path && `/${p.path}`} · {p.commit.slice(0, 12)}
-              </span>
+      <section className="settings-section" aria-label="추천 애드온 및 커넥터">
+        <div className="settings-group-head">
+          <div className="settings-head-group">
+            <h3>추천 목록 및 직접 설치</h3>
+            <p className="settings-hint">
+              검토된 패키지를 확인하고 설치하거나 Git 주소·로컬 폴더에서 직접 불러옵니다.
+            </p>
+          </div>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            disabled={busy}
+            aria-label="추천 목록 새로고침"
+            title="추천 목록 새로고침"
+            onClick={loadCatalog}
+          >
+            <RefreshCw />
+          </Button>
+        </div>
+        <div className="settings-card overflow-hidden">
+          {catalog && catalog.packages.length === 0 && (
+            <div className="settings-row">
+              <p className="settings-hint">아직 등재된 애드온이나 커넥터가 없어요.</p>
+            </div>
+          )}
+          {(catalog?.packages.length ?? 0) > 0 && (
+            <ul className="flex w-full flex-col divide-y divide-border">
+              {catalog?.packages.map((p) => (
+                <li key={p.packageId} className="settings-row">
+                  <div className="settings-label">
+                    <span>
+                      {p.name}
+                      <span className="sr-only"> · </span>
+                    </span>
+                    <small>
+                      {p.repository}
+                      {p.path && `/${p.path}`} · {p.commit.slice(0, 12)}
+                    </small>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    aria-label={`${p.name} 확인`}
+                    onClick={() =>
+                      run(async () => {
+                        setPreview(await reviewedPackage(p.packageId));
+                      })
+                    }
+                  >
+                    설치 확인
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="settings-row">
+            <div className="settings-label">
+              <span>Git 주소 · 로컬 폴더로 직접 설치</span>
+              <small>사전 권한 검토 카드에서 변경 범위를 확인한 뒤 설치합니다.</small>
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              <label className="w-52">
+                <span className="sr-only">Git 주소</span>
+                <Input
+                  value={url}
+                  placeholder="https://github.com/..."
+                  onChange={(e) => setUrl(e.target.value)}
+                />
+              </label>
+              <Button
+                size="sm"
+                disabled={busy || !url.trim()}
+                aria-label="저장소 확인"
+                onClick={() =>
+                  run(async () => {
+                    setPreview(await library.git(url.trim()));
+                  })
+                }
+              >
+                저장소 확인
+              </Button>
               <Button
                 variant="outline"
                 size="sm"
                 disabled={busy}
                 onClick={() =>
                   run(async () => {
-                    setPreview(await reviewedPackage(p.packageId));
+                    const picked = await library.local();
+                    if (picked) setPreview(picked);
                   })
                 }
               >
-                {p.name} 확인
+                폴더 열기
               </Button>
-            </li>
-          ))}
-        </ul>
-      </section>
-      <section className="settings-section" aria-label="직접 설치">
-        <h3>Git 주소나 폴더로 설치</h3>
-        <div className="flex flex-wrap items-end gap-2">
-          <label className="flex min-w-60 flex-1 flex-col gap-1.5 text-[13px] font-medium">
-            Git 주소
-            <Input value={url} placeholder="https://" onChange={(e) => setUrl(e.target.value)} />
-          </label>
-          <Button
-            disabled={busy || !url.trim()}
-            onClick={() =>
-              run(async () => {
-                setPreview(await library.git(url.trim()));
-              })
-            }
-          >
-            저장소 확인
-          </Button>
-          <Button
-            variant="outline"
-            disabled={busy}
-            onClick={() =>
-              run(async () => {
-                const picked = await library.local();
-                if (picked) setPreview(picked);
-              })
-            }
-          >
-            폴더 열기
-          </Button>
+            </div>
+          </div>
         </div>
       </section>
       {preview && (

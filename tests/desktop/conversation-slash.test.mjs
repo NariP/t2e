@@ -31,8 +31,6 @@ const panels = {
   artifacts: "결과물",
   review: "상호 리뷰",
   skills: "도구·스킬",
-  agents: "실행 현황",
-  media: "소재 뷰어",
   polish: "윤문",
   weather: "날씨",
   settings: "설정",
@@ -50,7 +48,7 @@ const pages = {
   projects: "projects",
 };
 const actions = ["remote-control", "new", "model", "effort", "attach", "help"];
-const requests = ["storage"];
+const requests = ["storage", "memory-reset"];
 
 const claudeBuiltIns = ["/clear", "/cost", "/doctor", "/init", "/pr-comments", "/security-review"];
 
@@ -78,7 +76,7 @@ test("typing / lists every built-in command and each one opens its panel, page o
     return names.length >= expected.length ? names : null;
   }, "slash menu");
   assert.deepEqual([...listed].sort(), [...expected].sort());
-  assert.equal(builtIn.length, 40);
+  assert.equal(builtIn.length, 39);
   ui.type(box, "");
 
   const tab = () =>
@@ -195,7 +193,7 @@ test("typing / also lists the runner's own skills and commands for the chosen ru
     ["/release-notes", "스킬"],
     ["/security-review", "실행기 명령"],
   ]);
-  assert.equal(options().length, 49, "40 T2E commands, 2 skills, and 7 runner commands");
+  assert.equal(options().length, 48, "39 T2E commands, 2 skills, and 7 runner commands");
 
   ui.type(box, "/check-api");
   const customOption = await until(() => {
@@ -322,7 +320,7 @@ test("/board passes the active project thread to the local board commands", asyn
   await clickAction("선택한 멘션 확인");
   await until(() => !mention.isConnected, "acknowledged mention");
   const commands = app.backend.calls.filter((call) => call.command.startsWith("swarm_board_"));
-  assert.equal(new Set(commands.map((call) => call.command)).size, 7);
+  assert.equal(new Set(commands.map((call) => call.command)).size, 8);
   assert.ok(
     commands.every((call) => call.args.thread === thread && call.args.boardId === "release"),
   );

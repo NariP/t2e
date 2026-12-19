@@ -56,7 +56,7 @@ async function loadRun(id) {
     throw Error("Verification summary belongs to another run");
   const suites = [];
   for (const name of (await readdir(dir))
-    .filter((file) => /^(?:node|(?:check|rust)-[\w-]+)\.json$/.test(file))
+    .filter((file) => /^(?:node(?:-[\w-]+)?|(?:check|rust)-[\w-]+)\.json$/.test(file))
     .sort()) {
     const value = await readJson(join(dir, name));
     if (value.runId !== id || value.kind !== "source-test-results")

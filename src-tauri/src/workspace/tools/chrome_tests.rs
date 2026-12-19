@@ -394,3 +394,66 @@ fn chrome_link_settings_enforce_scope_and_hide_private_profiles() {
     assert_eq!(private["profiles"].as_array().unwrap().len(), 1);
     assert!(private["organizations"].get("mint").is_none());
 }
+
+#[test]
+fn chrome_profile_status_enriches_metadata_and_open_links_routes_profile_id() {
+    let (dir, db, thread, scope) = setup(false, "mint");
+    crate::profile::ProfileRoot(dir.path().to_owned())
+        .write(
+            "onboarding",
+            &json!({
+                "chrome": {
+                    "mint": [
+                        {"id": "Default", "name": "Personal Main", "account": "m***@gmail.com"},
+                        {"id": "Profile 2", "name": "YouTube Sub", "account": "s***@gmail.com"}
+                    ]
+                }
+            }),
+        )
+        .unwrap();
+    for id in ["Default", "Profile 2"] {
+        let code = host::issue(dir.path(), "mint", id, host::now()).unwrap();
+        host::exchange(
+            dir.path(),
+            json!({"protocol": 1, "action": "pair", "code": code}),
+            host::now(),
+        )
+        .unwrap();
+    }
+    host::set_link_default(dir.path(), "organization", "mint", "Default").unwrap();
+
+    let options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    let ctx = Context {
+        db: &db,
+        root: dir.path(),
+        thread: &thread,
+        options: &options,
+        notify: &|_| {},
+        read_only: false,
+    };
+    let fake = FakeChrome::new();
+    let status = call_with(&ctx, &scope, &json!({"action": "status"}), &fake).unwrap();
+    let profiles = status["profiles"].as_array().unwrap();
+    assert_eq!(profiles.len(), 2);
+    assert_eq!(profiles[0]["name"], "Personal Main");
+    assert_eq!(profiles[0]["account"], "m***@gmail.com");
+    assert_eq!(profiles[0]["isDefault"], true);
+    assert_eq!(profiles[1]["name"], "YouTube Sub");
+    assert_eq!(profiles[1]["isDefault"], false);
+
+    let res = super::open_links(
+        &ctx,
+        &scope,
+        &json!({"urls": ["https://example.invalid"], "profileId": "Missing"}),
+    )
+    .unwrap();
+    assert_eq!(res["ok"], false);
+    assert_eq!(res["opened"], 0);
+    assert!(
+        res["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("해제")),
+        "expected disconnected profile guidance, got {res:?}"
+    );
+}

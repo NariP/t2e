@@ -415,6 +415,54 @@ pub(super) fn run_step(ctx: &Context, args: &Value) -> Result<Value> {
     Ok(result)
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ResetArgs {
+    id: String,
+    #[serde(default = "default_reset_mode")]
+    mode: String,
+    #[serde(default)]
+    dry_run: bool,
+    #[serde(default)]
+    keep_soul: Option<bool>,
+    #[serde(default)]
+    reground: bool,
+    #[serde(default)]
+    prune_project_runs_keep: Option<usize>,
+}
+fn default_reset_mode() -> String {
+    "smart_clean".into()
+}
+fn reset_memory(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
+    let input: ResetArgs = parse(args)?;
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+        .map_err(error)?;
+    let (bot, org) =
+        calls::this_bot(&tx, thread)?.ok_or("only a bot conversation can use this tool.")?;
+    if input.id != bot {
+        return Err(format!("id must be this conversation's bot ({bot})."));
+    }
+    if !input.dry_run {
+        user_turn(&tx, thread)?;
+    }
+    let result = crate::today::bots::memory::reset(
+        &tx,
+        &org,
+        &bot,
+        crate::today::bots::memory::ResetOptions {
+            mode: input.mode,
+            dry_run: input.dry_run,
+            keep_soul: input.keep_soul,
+            reground: input.reground,
+            prune_project_runs_keep: input.prune_project_runs_keep,
+        },
+    )?;
+    if !input.dry_run {
+        tx.commit().map_err(error)?;
+    }
+    Ok(result)
+}
+
 pub(super) fn call(ctx: &Context, action: &str, args: &Value) -> Result<Value> {
     if ctx.read_only {
         return Err(format!(
@@ -425,6 +473,7 @@ pub(super) fn call(ctx: &Context, action: &str, args: &Value) -> Result<Value> {
     let outcome = writable(db, thread).and_then(|()| match action {
         "bot_propose" => propose(ctx, args),
         "bot_remember" => remember(db, thread, args),
+        "bot_memory_reset" => reset_memory(db, thread, args),
         "bot_suggest_change" => suggest(db, thread, args),
         "bot_allow" => allow(db, thread, args),
         "bot_plan" => plan(db, thread, args),

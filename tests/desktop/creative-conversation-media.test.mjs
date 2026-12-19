@@ -119,15 +119,9 @@ test("pictures, a video and audio in a conversation answer open full-window in s
   assert.equal(inBox("다음 소재").disabled, true);
   inBox("이전 소재").click();
   await until(() => box().querySelector("video"), "back to the video");
-  inBox("패널에 두기").click();
+  assert.equal(Boolean(inBox("패널에 두기")), false);
+  inBox("닫기").click();
   await until(() => !box(), "full-window view closed");
-  const panel = await until(
-    () => view.doc.querySelector('#workbench-panel [role="tabpanel"][aria-label="소재 뷰어"]'),
-    "media tab",
-  );
-  const pinned = await until(() => panel.querySelector("video"), "pinned video");
-  assert.ok((await bytesOf(pinned.getAttribute("src"))).equals(clip));
-  assert.match(panel.textContent, /clip\.mp4/);
   assert.deepEqual(problems(app), []);
 });
 

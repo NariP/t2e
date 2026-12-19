@@ -1,10 +1,12 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useDirectory } from "@/features/organizations/store";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { orgName } from "@/lib/orgs";
 import { publishOnSuccess, signals } from "@/lib/signals";
 import { useAction } from "@/lib/use-action";
 import { invoke } from "@tauri-apps/api/core";
+import { Plus, Star, Unlink } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "./ui/button";
 import { Select } from "./ui/select";
@@ -12,8 +14,14 @@ import { notify } from "./ui/toast";
 import { useWorkbench } from "./workbench";
 
 type Choice = { org: string; profileId: string };
+type ProfileRow = Choice & {
+  paused: boolean;
+  label: string;
+  profileName?: string;
+  account?: string | null;
+};
 type Profiles = {
-  profiles: (Choice & { paused: boolean; label: string })[];
+  profiles: ProfileRow[];
   defaultProfile: Choice | null;
   defaultHidden?: boolean;
   organizations: Record<string, string>;
@@ -38,9 +46,11 @@ function selection(data: Profiles, org: string) {
 
 export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: () => void }) {
   const { open } = useWorkbench();
+  const { directory } = useDirectory();
   const [data, setData] = useState<Profiles>();
   const { busy, error, run: execute, setError } = useAction("");
   const revision = useRef(0);
+  const reloadRef = useRef<() => void>(() => {});
   useEffect(() => {
     const reload = () => {
       revision.current += 1;
@@ -59,6 +69,7 @@ export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: (
         },
       );
     };
+    reloadRef.current = reload;
     reload();
     const offSettings = signals.settingsChange.on(reload);
     const offGuide = signals.guideChange.on(reload);
@@ -70,6 +81,7 @@ export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: (
       offProfile();
     };
   }, [setError]);
+
   const change = (scopeOrg: string, choice: Choice) => {
     if (busy) return;
     void execute(
@@ -94,19 +106,47 @@ export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: (
       (e) => errorMessage(e, "기본 프로필을 저장하지 못했어요."),
     );
   };
+
+  const revoke = (profile: ProfileRow) => {
+    if (busy) return;
+    void execute(
+      async () => {
+        const args = {
+          organizationId: profile.org,
+          profileId: profile.profileId,
+        };
+        await publishOnSuccess(
+          "chrome_pair_revoke",
+          args,
+          invoke<void>("chrome_pair_revoke", args),
+        );
+        reloadRef.current();
+      },
+      (e) => errorMessage(e, "Chrome 연결을 해제하지 못했어요."),
+    );
+  };
+
   const picker = (id: string) => {
     if (!data) return null;
     const { active, label, current } = selection(data, id);
     if (onSelected && !active.length) return null;
-    const title = id ? orgName(id) : "조직이 없는 링크";
+    const ariaTitle = id ? orgName(id) : "조직이 없는 링크";
+    const title = id ? orgName(id) : "조직이 없는 대화의 기본 프로필";
     const hasSelection = !onSelected && current && !current.paused;
     const selected = hasSelection ? key(current) : "";
     const placeholder = onSelected ? "프로필 선택" : label;
     return (
       <span className="settings-row" key={id}>
-        {!onSelected && <span className="settings-label">{title}</span>}
+        {!onSelected && (
+          <span className="settings-label">
+            {title}
+            {!id && (
+              <small>오늘(Today) 등 특정 조직이 지정되지 않은 링크를 열 때 사용합니다.</small>
+            )}
+          </span>
+        )}
         <Select
-          label={`${title} Chrome 프로필`}
+          label={`${ariaTitle} Chrome 프로필`}
           value={selected}
           disabled={busy || !active.length}
           options={[
@@ -121,26 +161,120 @@ export function LinkProfiles({ org, onSelected }: { org?: string; onSelected?: (
       </span>
     );
   };
-  const orgs = new Set(data?.profiles.map((p) => p.org));
-  const connect = (
-    <Button variant="outline" onClick={() => open("chrome", org || undefined)}>
-      Chrome 연결
-    </Button>
-  );
-  if (onSelected)
+
+  if (onSelected) {
     return (
       <span>
         {picker(org || "")}
-        {connect}
+        <Button variant="outline" onClick={() => open("chrome", org || undefined)}>
+          Chrome 연결
+        </Button>
         <ErrorLine>{error}</ErrorLine>
       </span>
     );
+  }
+
+  const orgMap = new Map((directory?.organizations ?? []).map((o) => [o.id, o]));
+  const profileOrgs = data?.profiles.map((p) => p.org) ?? [];
+  const orgIds = [...new Set([...orgMap.keys(), ...profileOrgs])];
+
   return (
     <section className="settings-section">
-      <h3>링크를 열 Chrome 프로필</h3>
-      {picker("")}
-      {[...orgs].map(picker)}
-      {connect}
+      <div className="settings-group-head">
+        <div className="settings-head-group">
+          <h3>Chrome 프로필 (조직별 연결)</h3>
+          <p className="settings-hint">
+            조직별로 여러 크롬 프로필을 연결합니다. 채팅에서 따로 언급하지 않으면 ★ 기본 링크용
+            프로필로 열립니다.
+          </p>
+        </div>
+      </div>
+      <div className="flex flex-col gap-3">
+        {orgIds.map((id) => {
+          const items = (data?.profiles ?? []).filter((p) => p.org === id);
+          const defaultId = data?.organizations[id];
+          const orgInfo = orgMap.get(id);
+          const countLabel = items.length ? `${items.length}개 연결됨` : "연결 없음";
+          return (
+            <div className="settings-card overflow-hidden" key={id}>
+              <div className="flex items-center justify-between gap-3 rounded-t-xl bg-secondary/50 px-4 py-2.5">
+                <span className="inline-flex items-center gap-2 text-[13.5px] font-semibold">
+                  <span
+                    className="size-2 shrink-0 rounded-full bg-muted-foreground"
+                    style={orgInfo?.color ? { backgroundColor: orgInfo.color } : undefined}
+                    aria-hidden="true"
+                  />
+                  <span>{orgInfo?.name ?? orgName(id)}</span>
+                  <span className="text-xs font-normal text-muted-foreground">{countLabel}</span>
+                </span>
+                <Button variant="outline" size="xs" onClick={() => open("chrome", id)}>
+                  <Plus size={13} />
+                  프로필 추가
+                </Button>
+              </div>
+              {items.length ? (
+                items.map((item) => {
+                  const isDefault =
+                    defaultId === item.profileId || (!defaultId && items.length === 1);
+                  const name = item.profileName || item.label;
+                  const meta = [item.profileId, item.account].filter(Boolean).join(" · ");
+                  return (
+                    <div className="settings-row" key={`${item.org}:${item.profileId}`}>
+                      <div className="settings-label">
+                        <span className="inline-flex flex-wrap items-center gap-1.5">
+                          <span>{name}</span>
+                          {isDefault && (
+                            <span className="settings-pill is-brand">★ 기본 링크용</span>
+                          )}
+                          <span className={item.paused ? "settings-pill" : "settings-pill is-ok"}>
+                            {item.paused ? "일시정지" : "연결됨"}
+                          </span>
+                        </span>
+                        {meta && <small>{meta}</small>}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Button
+                          type="button"
+                          size="icon-sm"
+                          variant="ghost"
+                          className={
+                            isDefault
+                              ? "settings-icon-star is-active disabled:opacity-100"
+                              : "text-muted-foreground"
+                          }
+                          disabled={busy || item.paused || isDefault}
+                          aria-label={isDefault ? "기본 링크용" : "기본 링크용으로 지정"}
+                          title={isDefault ? "기본 링크용" : "기본 링크용으로 지정"}
+                          onClick={() => change(id, item)}
+                        >
+                          <Star />
+                        </Button>
+                        <Button
+                          type="button"
+                          size="icon-sm"
+                          variant="ghost"
+                          className="settings-icon-danger"
+                          disabled={busy}
+                          aria-label={`${name} 연결 해제`}
+                          title={`${name} 연결 해제`}
+                          onClick={() => revoke(item)}
+                        >
+                          <Unlink />
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="settings-row">
+                  <p className="settings-hint">연결된 Chrome 프로필이 없어요.</p>
+                </div>
+              )}
+            </div>
+          );
+        })}
+        {data && <div className="settings-card">{picker("")}</div>}
+      </div>
       <ErrorLine>{error}</ErrorLine>
     </section>
   );

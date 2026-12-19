@@ -73,7 +73,7 @@ export function ChromeImport({ org, ko }: { org: string; ko: boolean }) {
         {t("Import Chrome logins", "크롬 로그인 가져오기")}
       </Button>
       {listing && (
-        <fieldset className="flex flex-col items-start gap-3 self-stretch rounded-lg border border-border p-3">
+        <fieldset className="flex flex-col items-start gap-3 self-stretch rounded-xl border border-border/50 bg-card p-4 shadow-[var(--shadow-row)]">
           <legend className="px-1 text-[13px] font-medium">
             {t("Chrome login import", "크롬 로그인 가져오기")}
           </legend>
@@ -102,21 +102,23 @@ export function ChromeImport({ org, ko }: { org: string; ko: boolean }) {
               "같은 사이트·이름·경로의 쿠키를 덮어써요. Chrome 원본은 그대로예요. 가져오는 동안에만 macOS가 Chrome 키체인 접근 승인을 물을 수 있어요.",
             )}
           </p>
-          <Button
-            disabled={busy || !selected}
-            onClick={() =>
-              run(async () => {
-                show(await act<Imported>({ kind: "import", profile: selected }));
-              })
-            }
-          >
-            {busy
-              ? t("Importing…", "가져오는 중…")
-              : t("Import into this organization", "이 조직으로 가져오기")}
-          </Button>
-          <Button variant="ghost" disabled={busy} onClick={() => setListing(null)}>
-            {t("Close Chrome import", "크롬 가져오기 닫기")}
-          </Button>
+          <div className="inline-card-actions self-stretch">
+            <Button variant="outline" disabled={busy} onClick={() => setListing(null)}>
+              {t("Close Chrome import", "크롬 가져오기 닫기")}
+            </Button>
+            <Button
+              disabled={busy || !selected}
+              onClick={() =>
+                run(async () => {
+                  show(await act<Imported>({ kind: "import", profile: selected }));
+                })
+              }
+            >
+              {busy
+                ? t("Importing…", "가져오는 중…")
+                : t("Import into this organization", "이 조직으로 가져오기")}
+            </Button>
+          </div>
         </fieldset>
       )}
       {result && <output className="text-[13px] text-muted-foreground">{summary(result)}</output>}

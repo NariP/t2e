@@ -7,7 +7,6 @@ import {
   GitCompare,
   Globe,
   Image,
-  ListChecks,
   Paperclip,
   Plus,
   Puzzle,
@@ -24,11 +23,9 @@ const tools = [
   ["browser", "브라우저", Globe],
   ["artifacts", "결과물", FileText],
   ["create", "생성 현황", Image],
-  ["media", "소재 보기", Image],
   ["memory", "메모리", Brain],
   ["review", "상호 리뷰", GitCompare],
   ["polish", "윤문", WandSparkles],
-  ["agents", "실행 현황", ListChecks],
   ["weather", "날씨", CloudSun],
 ] as const;
 

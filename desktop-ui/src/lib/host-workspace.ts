@@ -15,6 +15,7 @@ type Thread = {
   historyKey?: number;
   remoteId?: string;
   reviewOnly?: boolean;
+  interrupted?: boolean;
   id: string;
   projectId: string;
   org: string;
@@ -196,6 +197,7 @@ function session(
     approvals: approvalsByThread?.get(row.id) ?? [],
     remoteId: row.remoteId ?? null,
     reviewOnly: row.reviewOnly ?? false,
+    interrupted: row.interrupted ?? false,
     context: "",
     usage: null,
     error: null,

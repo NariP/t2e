@@ -48,7 +48,8 @@ test("desktop and phone expose the same decisions, readable code, long preview a
       cards[1].querySelector(".approval-preview").textContent,
     );
     assert.ok(
-      [...cards[1].querySelectorAll(":scope > button")].filter((b) => b.disabled).length === 2,
+      [...cards[1].querySelectorAll(".inline-card-actions > button")].filter((b) => b.disabled)
+        .length === 2,
     );
     return cards;
   };

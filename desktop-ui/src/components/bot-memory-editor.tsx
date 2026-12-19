@@ -16,6 +16,7 @@ import { formatDate, formatNumber } from "@/lib/format";
 import { call } from "@/lib/workspace";
 import { X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
+import { BotMemoryReset } from "./bot-memory-reset";
 import { BotWorkLog } from "./bot-work-log";
 import { Button } from "./ui/button";
 import { ErrorLine } from "./ui/error-line";
@@ -26,12 +27,13 @@ export function useBotMemory(botId: string, revision: number) {
   const [view, setView] = useState<BotMemoryView | null>(null);
   const [draft, setDraft] = useState<BotMemoryDraft | null>(null);
   const [failure, setFailure] = useState<unknown>(null);
+  const [reloadTick, setReloadTick] = useState(0);
   useEffect(() => {
     let live = true;
     void call<BotMemoryView>("bot_control", {
       projectId: "",
       operation: "memory",
-      input: { id: botId, revision },
+      input: { id: botId, revision: revision + reloadTick },
     })
       .then((next) => {
         if (!live) return;
@@ -44,10 +46,11 @@ export function useBotMemory(botId: string, revision: number) {
     return () => {
       live = false;
     };
-  }, [botId, revision]);
+  }, [botId, revision, reloadTick]);
   const overLimit = !!draft && lineChars(draft) > (view?.limits.lineChars ?? 8000);
   const patch = draft ? { memorySections: sectionsInput(draft) } : {};
-  return { botId, view, draft, setDraft, failure, overLimit, patch };
+  const reload = () => setReloadTick((n) => n + 1);
+  return { botId, view, draft, setDraft, failure, overLimit, patch, reload };
 }
 
 function LessonList({
@@ -148,6 +151,7 @@ type BodyProps = {
   disabled: boolean;
   onTab: (tab: BotMemoryTab) => void;
   onDraft: (next: BotMemoryDraft) => void;
+  reload?: () => void;
 };
 
 function MemoryTabs({ botId, failure, view, draft, tab, disabled, onTab, onDraft }: BodyProps) {
@@ -193,6 +197,11 @@ export function BotMemoryFields(props: BodyProps & { children?: ReactNode }) {
         </small>
       </legend>
       {props.children}
+      <BotMemoryReset
+        botId={props.botId}
+        disabled={props.disabled}
+        onReset={() => props.reload?.()}
+      />
       <MemoryTabs {...props} />
     </fieldset>
   );

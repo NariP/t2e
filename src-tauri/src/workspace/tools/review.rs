@@ -17,6 +17,11 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
         .map(str::trim)
         .unwrap_or("")
         .to_owned();
+    let gemini = args["geminiModel"]
+        .as_str()
+        .map(str::trim)
+        .unwrap_or("")
+        .to_owned();
     call_with(ctx, scope, args, &mut |turn, run_ctx, runner| {
         if crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
             return Err("Personal AI is disabled in isolated profiles.".into());
@@ -24,6 +29,7 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
         let models = [
             (RunnerId::Claude, claude.clone()),
             (RunnerId::Codex, codex.clone()),
+            (RunnerId::Gemini, gemini.clone()),
         ];
         let options = crate::workspace::Options {
             model: models
@@ -118,34 +124,56 @@ fn start(
     if instruction.len() > 8000 {
         return Err("Review instruction must be at most 8000 characters.".into());
     }
-    let first: Option<&str> = match args.get("first") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(s)) => {
-            let trimmed = s.trim().to_ascii_lowercase();
-            if trimmed.is_empty() {
-                None
-            } else if let Ok(id) = RunnerId::from_str(&trimmed) {
-                if !id.adapter().supports_peer_review() {
-                    return Err(
-                        "Mutual review only supports claude or codex as first reviewer.".into(),
-                    );
+    let parse_reviewer = |key: &str| -> Result<Option<&'static str>> {
+        match args.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(s)) => {
+                let trimmed = s.trim().to_ascii_lowercase();
+                if trimmed.is_empty() {
+                    Ok(None)
+                } else if let Ok(id) = RunnerId::from_str(&trimmed) {
+                    if !id.adapter().supports_peer_review() {
+                        return Err(format!(
+                            "Mutual review only supports claude, codex, or gemini as {key} reviewer."
+                        ));
+                    }
+                    Ok(Some(id.name()))
+                } else {
+                    Err(format!("{key} must be claude, codex, or gemini."))
                 }
-                Some(id.name())
-            } else {
-                return Err("first must be claude or codex.".into());
             }
+            Some(_) => Err(format!("{key} must be claude, codex, or gemini.")),
         }
-        Some(_) => return Err("first must be claude or codex.".into()),
     };
+    let mut first = parse_reviewer("first")?;
+    let second = parse_reviewer("second")?;
+    if first.is_none() && second.is_some() {
+        let current = ctx.options.runner.name();
+        first = Some(
+            if Some(current) != second && ctx.options.runner.adapter().supports_peer_review() {
+                current
+            } else if second == Some("claude") {
+                "codex"
+            } else {
+                "claude"
+            },
+        );
+    }
+    if first.zip(second).is_some_and(|(a, b)| a == b) {
+        return Err("first and second reviewers must be different.".into());
+    }
     let claude_model = validate_model(args, "claudeModel")?;
     let codex_model = validate_model(args, "codexModel")?;
+    let gemini_model = validate_model(args, "geminiModel")?;
     let call_key = json!({
         "thread": ctx.thread,
         "paths": paths,
         "instruction": instruction,
         "first": first,
+        "second": second,
         "claudeModel": claude_model,
         "codexModel": codex_model,
+        "geminiModel": gemini_model,
     })
     .to_string();
     if let Some(token) = args["confirmToken"].as_str() {
@@ -156,9 +184,11 @@ fn start(
             "request": req_id,
             "paths": paths,
             "first": first,
+            "second": second,
             "instruction": instruction,
             "claudeModel": claude_model,
             "codexModel": codex_model,
+            "geminiModel": gemini_model,
         }))
         .map_err(error)?;
         review::run(ctx.root, req, runner)?;
@@ -183,9 +213,10 @@ fn start(
             call: &call_key,
             title: format!("상호 리뷰 시작 · {}개 파일", paths.len()),
             details: format!(
-                "대상 파일: {}\n첫 리뷰어: {}\n지시사항: {}",
+                "대상 파일: {}\n첫 리뷰어: {}\n두 번째 리뷰어: {}\n지시사항: {}",
                 paths.join(", "),
                 first.unwrap_or("기본값"),
+                second.unwrap_or("기본값"),
                 if instruction.is_empty() {
                     "(없음)"
                 } else {

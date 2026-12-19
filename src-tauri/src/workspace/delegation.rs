@@ -6,6 +6,44 @@ CREATE TABLE IF NOT EXISTS task_continuations(request TEXT PRIMARY KEY,child TEX
 CREATE TABLE IF NOT EXISTS task_envelopes(child TEXT PRIMARY KEY REFERENCES tasks(child) ON DELETE CASCADE,grants TEXT NOT NULL DEFAULT '[]',refs TEXT NOT NULL DEFAULT '[]',updated INTEGER NOT NULL DEFAULT (unixepoch()));
 CREATE INDEX IF NOT EXISTS task_continuations_child ON task_continuations(child);
 CREATE INDEX IF NOT EXISTS tasks_parent ON tasks(parent);CREATE INDEX IF NOT EXISTS tasks_finished ON tasks(state,finished);";
+const ENDED: &str = "
+CREATE TRIGGER IF NOT EXISTS task_ended AFTER UPDATE OF state ON tasks
+WHEN NEW.state IN ('failed','cancelled') AND OLD.state<>NEW.state BEGIN
+ UPDATE thread_decisions SET state='cancelled' WHERE thread=NEW.child AND state='pending';
+ DELETE FROM bot_receipts WHERE child=NEW.child AND status='waiting';
+END;
+CREATE TRIGGER IF NOT EXISTS task_put_away AFTER UPDATE OF archived ON threads
+WHEN NEW.archived=1 AND OLD.archived=0 AND EXISTS(SELECT 1 FROM tasks WHERE child=NEW.id) BEGIN
+ UPDATE thread_decisions SET state='cancelled' WHERE thread=NEW.id AND state='pending';
+ DELETE FROM bot_receipts WHERE child=NEW.id AND status='waiting';
+END;
+CREATE TRIGGER IF NOT EXISTS task_restarted AFTER UPDATE OF state ON tasks
+WHEN NEW.state='ready' AND NEW.interrupted=1 BEGIN
+ UPDATE tasks SET interrupted=0 WHERE request=NEW.request;
+END;";
+pub(super) fn install(db: &Connection) -> Result<()> {
+    db.execute_batch(SCHEMA).map_err(error)?;
+    super::add_column(
+        db,
+        "tasks",
+        "interrupted",
+        "ALTER TABLE tasks ADD COLUMN interrupted INTEGER NOT NULL DEFAULT 0",
+    )?;
+    db.execute_batch(ENDED).map_err(error)
+}
+pub(super) fn close_left_decisions(db: &Connection) -> Result<()> {
+    db.execute_batch(
+        "UPDATE thread_decisions SET state='denied',answer='expired' WHERE state='pending' AND id IN (SELECT decision FROM live_decisions) AND thread IN (SELECT child FROM tasks);
+        DELETE FROM live_decisions WHERE thread IN (SELECT child FROM tasks);
+        UPDATE thread_decisions SET state='cancelled' WHERE state='pending' AND EXISTS(
+            SELECT 1 FROM tasks k JOIN threads t ON t.id=k.child WHERE k.child=thread_decisions.thread AND (t.archived=1
+            OR (k.state IN ('failed','cancelled') AND (thread_decisions.root=k.request
+                OR EXISTS(SELECT 1 FROM task_continuations c WHERE c.child=k.child AND c.delivery=thread_decisions.root)))));
+        DELETE FROM bot_receipts WHERE status='waiting' AND child IN (
+            SELECT k.child FROM tasks k JOIN threads t ON t.id=k.child WHERE t.archived=1 OR k.state IN ('failed','cancelled'));",
+    )
+    .map_err(error)
+}
 pub fn create(
     db: &Connection,
     parent: &str,
@@ -286,16 +324,87 @@ pub fn answer(db: &Connection, child: &str, outcome: &Value) -> Result<()> {
         )
         .optional()
         .map_err(error)?;
-    let (Some((parent, title)), Some(line)) = (
-        task,
-        crate::workspace::bridge::run_report::evidence_line(outcome),
-    ) else {
+    let Some((parent, title)) = task else {
         return Ok(());
     };
-    let body = format!(
-        "먼저 답 · {title}\n{}\n{line}",
-        outcome["answer"].as_str().unwrap_or_default()
+    let clean = |s: &str| {
+        s.trim()
+            .replace(" — ", " - ")
+            .replace('—', "-")
+            .replace(" -- ", " - ")
+            .replace("--", "-")
+    };
+    let confidence = match outcome["evidenceKind"].as_str() {
+        Some("direct") => "직접 확인",
+        Some("inferred") => "추정",
+        _ => return Ok(()),
+    };
+    let task_title = clean(&title);
+    let lead = clean(
+        outcome["lead"]
+            .as_str()
+            .or_else(|| outcome["answer"].as_str())
+            .unwrap_or_default(),
     );
+    let items: Vec<Value> = outcome["items"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(|item| {
+                    let label = clean(item["label"].as_str()?);
+                    let detail = clean(item["detail"].as_str()?);
+                    if label.is_empty() || detail.is_empty() {
+                        return None;
+                    }
+                    Some(serde_json::json!({"label": label, "detail": detail}))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let basis = clean(outcome["basis"].as_str().unwrap_or_default());
+    let mut payload = serde_json::json!({
+        "task": task_title,
+        "lead": lead,
+        "items": items,
+        "confidence": confidence,
+        "basis": basis,
+    });
+    if let Some(map) = payload.as_object_mut() {
+        if let Some(plan) = outcome["plan"]
+            .as_str()
+            .map(clean)
+            .filter(|s| !s.is_empty())
+        {
+            map.insert("plan".into(), Value::String(plan));
+            map.insert("planKind".into(), Value::String("plan".into()));
+        } else {
+            let remaining: Vec<String> = outcome["remaining"]
+                .as_array()
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|v| v.as_str().map(clean).filter(|s| !s.is_empty()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !remaining.is_empty() {
+                map.insert("plan".into(), Value::String(remaining.join(" · ")));
+                map.insert("planKind".into(), Value::String("remaining".into()));
+            }
+        }
+        let caveats: Vec<String> = outcome["caveats"]
+            .as_array()
+            .map(|list| {
+                list.iter()
+                    .filter_map(|v| v.as_str().map(clean).filter(|s| !s.is_empty()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !caveats.is_empty() {
+            map.insert("caveats".into(), serde_json::json!(caveats));
+        }
+    }
+    let encoded = serde_json::to_string(&payload).map_err(error)?;
+    let body = format!("먼저 답 · {task_title}\n```t2e-early-answer\n{encoded}\n```");
     db.execute(
         "INSERT INTO messages(thread,role,body) SELECT ?1,'assistant',?2
         WHERE NOT EXISTS(SELECT 1 FROM messages WHERE thread=?1 AND body=?2)",
@@ -324,7 +433,9 @@ fn with_evidence(db: &Connection, child: &str, body: &str) -> Result<String> {
     )
 }
 pub fn report(db: &Connection, child: &str, key: &str, body: &str, status: &str) -> Result<()> {
-    let target:Option<(String,String)>=db.query_row("UPDATE tasks SET state=?1,finished=unixepoch()
+    let target:Option<(String,String)>=db.query_row("UPDATE tasks SET state=CASE WHEN requeued THEN 'ready' ELSE ?1 END,finished=CASE WHEN requeued THEN NULL ELSE unixepoch() END
+        FROM (SELECT EXISTS(SELECT 1 FROM task_continuations k JOIN followups f ON f.request=k.delivery
+            WHERE k.child=?3 AND f.state IN ('ready','sending','held')) AS requeued)
         WHERE child=?3 AND state='ready' AND NOT EXISTS(
             SELECT 1 FROM bot_design_reviews WHERE (design=?3 OR review=?3)
             AND state IN ('checking','fixing') AND active<>?2)
@@ -333,8 +444,6 @@ pub fn report(db: &Connection, child: &str, key: &str, body: &str, status: &str)
     if let Some((parent, prompt)) = target {
         let labelled = with_evidence(db, child, body)?;
         let body = labelled.as_str();
-        db.execute("UPDATE tasks SET state='ready',finished=NULL WHERE child=?1 AND EXISTS(
-            SELECT 1 FROM task_continuations k JOIN followups f ON f.request=k.delivery WHERE k.child=?1 AND f.state IN ('ready','sending','held'))",[child]).map_err(error)?;
         if super::super::tools::workflows::state::owns(db, &parent, child)? {
             return Ok(());
         }
@@ -379,6 +488,24 @@ pub fn report(db: &Connection, child: &str, key: &str, body: &str, status: &str)
     }
     Ok(())
 }
+pub(crate) fn interrupt(db: &Connection, child: &str, key: &str, body: &str) -> Result<()> {
+    let open: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM tasks WHERE child=? AND state='ready')",
+            [child],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
+    report(db, child, key, body, "failed")?;
+    if open {
+        db.execute(
+            "UPDATE tasks SET interrupted=1 WHERE child=? AND state='failed'",
+            [child],
+        )
+        .map_err(error)?;
+    }
+    Ok(())
+}
 const RESTING: &str = "EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=tasks.child AND d.state='submitted')
     OR EXISTS(SELECT 1 FROM run_jobs j WHERE j.thread=tasks.child AND j.subject IS NOT NULL AND json_extract(j.record,'$.state')='waiting')
     OR EXISTS(SELECT 1 FROM followups f WHERE f.thread=tasks.child AND f.state IN ('ready','running','sending','held','awaiting_start'))";
@@ -389,6 +516,7 @@ pub(super) fn close_orphans(db: &mut Connection, reason: &str) -> Result<()> {
                 "SELECT child,request,coalesce((SELECT active FROM bot_design_reviews WHERE (design=child OR review=child) AND state IN ('checking','fixing')),request)
                  FROM tasks WHERE state='ready' AND NOT({RESTING})
                  AND NOT EXISTS(SELECT 1 FROM thread_decisions q WHERE q.thread=tasks.child AND q.state='pending')
+                 AND NOT EXISTS(SELECT 1 FROM run_jobs j WHERE j.thread=tasks.child AND json_extract(j.record,'$.state') IN ('queued','running'))
                  AND coalesce((SELECT d.state FROM deliveries d WHERE d.thread=tasks.child ORDER BY d.rowid DESC LIMIT 1),
                      (SELECT json_extract(j.record,'$.state') FROM run_jobs j WHERE j.id=tasks.request))='uncertain'"
             ))
@@ -404,18 +532,23 @@ pub(super) fn close_orphans(db: &mut Connection, reason: &str) -> Result<()> {
         let tx = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(error)?;
-        if report(&tx, &child, &key, reason, "failed").is_ok() {
+        if interrupt(&tx, &child, &key, reason).is_ok() {
             tx.commit().map_err(error)?;
         } else {
             drop(tx);
             db.execute(
-                "UPDATE tasks SET state='failed',finished=unixepoch() WHERE request=?",
+                "UPDATE tasks SET state='failed',interrupted=1,finished=unixepoch() WHERE request=?",
                 [request],
             )
             .map_err(error)?;
         }
     }
     Ok(())
+}
+const RUN_BROKEN: &str =
+    "실행이 끊겨 작업이 중단됐어요. 끝난 부분을 확인한 뒤 필요하면 다시 맡겨 주세요.";
+pub fn close_broken(db: &mut Connection) -> Result<()> {
+    close_orphans(db, RUN_BROKEN)
 }
 pub fn archive_due(db: &Connection, at: i64) -> Result<usize> {
     let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)

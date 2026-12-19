@@ -99,6 +99,26 @@ async function fixture(t: TestContext, scope = projectScope) {
           unread = unread.filter((m) => !ids.includes(m.id));
           return ids.length;
         }
+        case "swarm_board_status":
+          return {
+            board: {
+              id: boardId,
+              title: "Release",
+              orgId: "alpha",
+              repoRoot: "/fixture/demo",
+              createdAt: 1,
+            },
+            state: "active",
+            projectId: "repo",
+            leadThread: String(thread),
+            leadBot: null,
+            stagingBranch: `team/${String(boardId)}`,
+            maxConcurrent: 3,
+            maxDepth: 2,
+            summary: null,
+            members: [],
+            quotas: { maxOutbound: 32, maxInFlightPerTarget: 4, myOutbound: 0 },
+          };
         default:
           throw new Error(`Unexpected IPC ${name}`);
       }

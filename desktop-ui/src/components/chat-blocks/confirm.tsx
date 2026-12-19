@@ -96,19 +96,19 @@ export function ChatConfirm({ ticket, canExecute }: { ticket: string; canExecute
         <div className="confirm-card-buttons">
           <Button
             size="sm"
-            variant={review.danger ? "destructive" : "default"}
-            disabled={busy || !!review.generationKey}
-            onClick={() => void act("ticket_commit")}
-          >
-            {review.confirmLabel}
-          </Button>
-          <Button
-            size="sm"
             variant="outline"
             disabled={busy}
             onClick={() => void act("ticket_cancel")}
           >
             취소
+          </Button>
+          <Button
+            size="sm"
+            variant={review.danger ? "destructive" : "default"}
+            disabled={busy || !!review.generationKey}
+            onClick={() => void act("ticket_commit")}
+          >
+            {review.confirmLabel}
           </Button>
         </div>
       )}

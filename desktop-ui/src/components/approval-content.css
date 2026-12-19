@@ -15,9 +15,9 @@
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 5px 16px;
-  background: var(--secondary);
+  background: color-mix(in srgb, var(--secondary) 75%, transparent);
   padding: 10px 12px;
-  border-radius: 7px;
+  border-radius: 8px;
 }
 .approval-preview dl > div {
   display: grid;

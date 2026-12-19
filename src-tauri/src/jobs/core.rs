@@ -634,6 +634,9 @@ pub enum WaitFor {
     Generation {
         id: String,
     },
+    SwarmBoard {
+        id: String,
+    },
     Timer {
         at: i64,
     },
@@ -690,6 +693,7 @@ fn wait_command(text: &str, time: i64) -> Result<Option<(WaitFor, Option<i64>)>>
         "conversation" => WaitFor::Conversation { id: value.into() },
         "background" => WaitFor::Background { id: value.into() },
         "generation" => WaitFor::Generation { id: value.into() },
+        "board" | "swarm_board" | "swarmBoard" => WaitFor::SwarmBoard { id: value.into() },
         _ => return Err("Unsupported wait target".into()),
     };
     Ok(Some((target, limit)))
@@ -973,6 +977,26 @@ fn validate_single_wait(
                         .as_str()
                         .unwrap_or("finished")
                 ));
+            }
+            deadline
+        }
+        WaitFor::SwarmBoard { id } => {
+            let board_row: Option<(String, String)> = tx
+                .query_row(
+                    "SELECT org_id, state FROM swarm_boards WHERE id=?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+                .map_err(err)?;
+            let Some((board_org, state)) = board_row else {
+                return Err("Wait target is outside this conversation's scope".into());
+            };
+            if board_org != org(tx, &job.scope)? {
+                return Err("Wait target is outside this conversation's scope".into());
+            }
+            if matches!(state.as_str(), "done" | "failed" | "cancelled") {
+                completed = Some(super::resume::board_result_summary(tx, id, &state)?);
             }
             deadline
         }

@@ -77,6 +77,7 @@ export type Session = {
   kind?: "" | "bot-chat" | "bot-task";
   archived: boolean;
   reviewOnly: boolean;
+  interrupted?: boolean;
   model: string | null;
   effort: string | null;
   settingsHistory: {
@@ -161,8 +162,13 @@ export class RemoteRpcError extends Error {
     this.status = status;
   }
 }
+export function remoteFetch(url: string, init: RequestInit, timeoutMs = 20000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(url, { ...init, signal: controller.signal }).finally(() => clearTimeout(timer));
+}
 export function remoteCall<T>(command: string, args?: Record<string, unknown>): Promise<T> {
-  return fetch("/api/rpc", {
+  return remoteFetch("/api/rpc", {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json" },

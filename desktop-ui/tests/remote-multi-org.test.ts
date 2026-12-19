@@ -103,7 +103,7 @@ test("remote settings retain both checks, remove just one and issue the selected
   assert.equal(create.disabled, true);
   await toggle(0);
   await toggle(1);
-  await view.click("연결 코드 만들기");
+  await view.click("코드 발급");
   assert.deepEqual(view.issued, [
     { action: { kind: "issue", organizations: ["personal", "work"], writable: false } },
   ]);
@@ -143,7 +143,7 @@ test("remote settings render the pairing URL as a QR and copy the raw digits", a
   w.mount();
   await view.button("원격 연결 끄기");
   view.doc.querySelector('.remote-organizations [role="checkbox"]').click();
-  await view.click("연결 코드 만들기");
+  await view.click("코드 발급");
   const code = await view.find(() => view.doc.querySelector(".pair-code strong"), "pairing code");
   assert.equal(code.textContent, "1234 5678");
   const expected = view.doc.createElement("div");
@@ -155,6 +155,10 @@ test("remote settings render the pairing URL as a QR and copy the raw digits", a
   assert.equal(modules(view.doc.querySelector(".pair-code")), modules(expected));
   await view.click("코드 복사");
   assert.equal(copied, "12345678");
+  await view.click("코드 숨기기");
+  await view.find(() => !view.doc.querySelector(".pair-code"), "pairing code hidden");
+  await view.click("코드 보기");
+  await view.find(() => view.doc.querySelector(".pair-code strong"), "pairing code shown again");
 });
 
 test("RemoteApp fills leading zeros and scrubs pairing credentials without losing deep links", async (t) => {
@@ -271,7 +275,6 @@ async function paired(
     model: "opus",
     permissionMode: "ask",
   };
-  if (withBot) projects.push({ id: "writer", org: first, path: "", name: "Writer" });
   const sessions = full ? [session] : [];
   if (withBot) sessions.push(task, botChat, source);
   const decisions: string[] = [];
@@ -568,6 +571,17 @@ test("a bot link opens next approvals and answers delegated tasks on the right t
   await view.find(() => view.doc.body.textContent.includes("Nested task?"), "nested approval");
   await view.click("승인·답변");
   await view.find(() => view.decisions.includes("nested"), "nested decision");
+});
+test("a bot chat stays open across syncs when its space is not a listed project", async (t) => {
+  const view = await paired(t, true, true, true);
+  const w = view.doc.defaultView;
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  w.openBotPage("writer");
+  await view.find(() => w.location.search.includes("session=chat"), "bot chat");
+  w.dispatchEvent(new w.Event("online"));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.doesNotMatch(view.doc.body.textContent, /이 대화를 열 수 없어요/);
+  assert.match(w.location.search, /project=writer&session=chat/);
 });
 test("source links reset model and permission before sending", async (t) => {
   const view = await paired(t, true, true, true);
@@ -994,4 +1008,118 @@ test("phone keeps browser history and does not handle the desktop navigation sho
   w.history.back();
   await view.find(() => w.location.href === before, "browser back");
   assert.ok(view.doc.body.textContent.includes("From desktop"));
+});
+
+test("a failed phone send keeps the composer unlocked and offers restore and dismiss on network failure", async (t) => {
+  const view = await paired(t, true, true);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "desktop conversation");
+  await view.click("승인·답변");
+  await view.find(() => !view.doc.body.textContent.includes("Approve?"), "approval cleared");
+  const w = view.doc.defaultView;
+  const set = Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype, "value")?.set;
+  const typeText = (text: string) => {
+    const input = view.doc.querySelector(".remote-compose-dock textarea");
+    set?.call(input, text);
+    input.dispatchEvent(new w.Event("input", { bubbles: true }));
+    return input;
+  };
+  const baseFetch = w.fetch;
+  let failOnce = true;
+  w.fetch = async (url: string, init: RequestInit) => {
+    if (url === "/api/rpc") {
+      const { command } = JSON.parse(String(init.body));
+      if (command === "start_work" && failOnce) {
+        failOnce = false;
+        throw new w.TypeError("Failed to fetch");
+      }
+    }
+    return baseFetch(url, init);
+  };
+  typeText("First attempt");
+  await view.click("전송");
+  await view.find(
+    () => view.doc.body.textContent.includes("Mac의 전송 확인을 받지 못했어요."),
+    "failed send message",
+  );
+  assert.ok(view.doc.querySelector(".remote-outgoing"));
+  for (const label of ["다시 보내기", "입력창으로", "전송 취소"]) {
+    const button = [...view.doc.querySelectorAll(".remote-outgoing button")].find(
+      (el) => el.textContent?.trim() === label,
+    );
+    assert.ok(button, label);
+  }
+  typeText("Second attempt");
+  const sendButton = view.doc.querySelector('button[aria-label="전송"]');
+  assert.ok(sendButton);
+  assert.equal(sendButton.disabled, false);
+  await view.click("전송");
+  await view.find(() => view.sent.some((s) => s.prompt === "Second attempt"), "second send");
+  await view.find(() => view.doc.body.textContent.includes("Second attempt"), "second message");
+  await view.click("입력창으로");
+  await view.find(
+    () => view.doc.querySelector(".remote-compose-dock textarea")?.value === "First attempt",
+    "restored failed draft",
+  );
+  typeText("");
+  failOnce = true;
+  typeText("Third attempt");
+  await view.click("전송");
+  await view.find(() => view.doc.body.textContent.includes("Third attempt"), "third failed bubble");
+  await view.find(
+    () => view.doc.body.textContent.includes("Mac의 전송 확인을 받지 못했어요."),
+    "third failed error",
+  );
+  await view.click("전송 취소");
+  await view.find(() => !view.doc.querySelector(".remote-outgoing"), "dismissed failed bubble");
+});
+
+test("an archived conversation on a writable phone explains the state and restores before sending", async (t) => {
+  const view = await paired(t, true, true, true);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "paired");
+  const w = view.doc.defaultView;
+  const baseFetch = w.fetch;
+  let sourceArchived = true;
+  const managed: unknown[] = [];
+  w.fetch = async (url: string, init: RequestInit) => {
+    if (url === "/api/rpc") {
+      const { command, args } = JSON.parse(String(init.body));
+      if (command === "manage_session") {
+        managed.push(args);
+        if (args.sessionId === "source" && typeof args.archived === "boolean") {
+          sourceArchived = args.archived;
+        }
+        return { ok: true, json: async () => ({ result: {} }) };
+      }
+      if (command === "workspace_sync") {
+        const res = await baseFetch(url, init);
+        const payload = await res.json();
+        const sessions = payload.result.sessions.map((s: { id: string; archived: boolean }) =>
+          s.id === "source" ? { ...s, archived: sourceArchived } : s,
+        );
+        return { ok: true, json: async () => ({ result: { ...payload.result, sessions } }) };
+      }
+    }
+    return baseFetch(url, init);
+  };
+  w.dispatchEvent(new w.Event("online"));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  w.openCaptureSource({ sessionId: "source", messageId: "1" });
+  const input = await view.find(() => {
+    const box = view.doc.querySelector(".remote-compose-dock textarea");
+    return box?.getAttribute("placeholder")?.includes("보관된 대화예요") ? box : null;
+  }, "archived placeholder");
+  const set = Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype, "value")?.set;
+  set?.call(input, "After restore");
+  input.dispatchEvent(new w.Event("input", { bubbles: true }));
+  const sendButton = view.doc.querySelector('button[aria-label="전송"]');
+  assert.equal(sendButton?.disabled, true);
+  await view.click("대화 복원");
+  await view.find(() => managed.length === 1, "manage_session called");
+  assert.deepEqual(managed[0], { sessionId: "source", archived: false });
+  await view.find(
+    () => view.doc.querySelector('button[aria-label="전송"]')?.disabled === false,
+    "send unlocked after restore",
+  );
+  await view.click("전송");
+  await view.find(() => view.sent.some((s) => s.prompt === "After restore"), "sent after restore");
 });

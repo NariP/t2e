@@ -14,6 +14,7 @@ import { useNow } from "@/lib/use-now";
 import { useOrgSessionRows, useWorkspaceProjects } from "@/lib/use-workspace";
 import { CheckCheck, ClipboardList, MessagesSquare, Plus, RefreshCw, Users } from "lucide-react";
 import { useId, useState } from "react";
+import { SwarmBoardTeam } from "./swarm-board-team";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import { ErrorLine } from "./ui/error-line";
@@ -514,6 +515,7 @@ function ProjectBoards({ org, path, thread, peers }: ProjectScope) {
               보드 전환
             </Button>
           </div>
+          <SwarmBoardTeam thread={thread} boardId={current} />
           <Tasks board={board} tasks={active.tasks} save={save} />
           <Mentions board={board} initial={initial} peers={peers} />
         </>

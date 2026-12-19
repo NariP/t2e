@@ -380,8 +380,8 @@ test("Settings AI · 프로필 tab supports add, in-app login with code, rename,
     const h = ui(view);
     const claudeSection = await view.find(
       () =>
-        [...view.doc.querySelectorAll(".settings-section")].find((s) =>
-          s.querySelector("h3")?.textContent?.includes("Claude Code"),
+        [...view.doc.querySelectorAll('[role="tabpanel"]')].find(
+          (s) => s.getAttribute("aria-label") === "Claude Code",
         ),
       "Claude section in Settings",
     );
@@ -467,7 +467,7 @@ test("Settings AI · 프로필 tab supports add, in-app login with code, rename,
     );
 
     const deleteBtn = [...extraRow.querySelectorAll("button")].find(
-      (b) => b.textContent.trim() === "삭제",
+      (b) => b.getAttribute("aria-label") === "보조 삭제",
     );
     deleteBtn.click();
     await view.find(

@@ -38,7 +38,9 @@ const draft = (view, text) =>
   );
 const frameIn = (root) => root?.querySelector("iframe.addon-frame");
 const menuItems = async (view, h) => {
-  h.key(await view.button("화면 도구 더 보기"), "Enter");
+  const trigger = view.doc.querySelector('button[aria-label="화면 도구 더 보기"]');
+  if (!trigger) return [];
+  h.key(trigger, "Enter");
   const menu = await view.find(() => view.doc.querySelector('[role="menu"]'), "header menu");
   const names = [...menu.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent.trim());
   h.key(menu, "Escape");

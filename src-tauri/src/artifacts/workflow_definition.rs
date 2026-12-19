@@ -359,7 +359,7 @@ fn check_step(
     let mut added = BTreeSet::from([step.id.clone()]);
     match &step.action {
         Action::Do(action) => {
-            if !crate::workspace::tools::is_available(&action.tool)
+            if (action.tool != "bot_team" && !crate::workspace::tools::is_available(&action.tool))
                 || ["wait_for", "workflow_save", "workflow_control"].contains(&action.tool.as_str())
             {
                 return Err(format!("unavailable tool {}", action.tool));

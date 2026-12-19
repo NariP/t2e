@@ -60,7 +60,7 @@ const taskLine = (t: Parameters<typeof renderComponent>[0]) =>
     `,
   });
 
-test("the task title can shrink inside its grid cell and ellipsizes on a single line", async (t) => {
+test("the task title can shrink inside its grid cell and clamps to two lines", async (t) => {
   const { doc } = await taskLine(t);
   await applyStyles(doc, new URL("../src/components/bot-flows-live.css", import.meta.url));
   function style(selector: string) {
@@ -73,9 +73,9 @@ test("the task title can shrink inside its grid cell and ellipsizes on a single 
   assert.equal(row.gridTemplateColumns, "auto minmax(0, 1fr) auto");
   assert.equal(style(".task-line-text").minWidth, "0px");
   const title = style(".task-line-text b");
-  assert.equal(title.whiteSpace, "nowrap");
+  assert.equal(title.display, "-webkit-box");
+  assert.equal(title.webkitLineClamp, "2");
   assert.equal(title.overflow, "hidden");
-  assert.equal(title.textOverflow, "ellipsis");
 });
 
 test("TaskLine exposes the same full title on hover", async (t) => {

@@ -16,8 +16,8 @@ export function SettingsTabs({
 }) {
   return (
     <>
-      <div className="tool-controls">
-        <h2>설정</h2>
+      <div className="flex items-center justify-between gap-3 px-6 pt-[18px]">
+        <h2 className="m-0 text-lg font-bold">연결 및 설정</h2>
         {!remoteWorkspace && (
           <Button variant="outline" size="sm" onClick={() => signals.openGuide.send()}>
             <ConnectionGuideLabel />
@@ -25,6 +25,7 @@ export function SettingsTabs({
         )}
       </div>
       <AppTabs
+        className="settings-tabs"
         value={tab}
         onValueChange={setTab}
         label="설정 종류"

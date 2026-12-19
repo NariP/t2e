@@ -22,11 +22,55 @@ jobs:
           version: '12.15.0'
       - run: pnpm install --frozen-lockfile
       - name: Check source boundaries and verification reporting
-        run: node --test tests/factory/architecture.test.mjs tests/factory/spec-gate.test.mjs tests/factory/split-spec.test.mjs tests/factory/verification.test.mjs
-      - run: pnpm lint
-      - run: pnpm typecheck
+        run: node --test tests/factory/architecture.test.mjs tests/factory/spec-gate.test.mjs tests/factory/split-spec.test.mjs tests/factory/verification.test.mjs tests/factory/verification-cache.test.mjs tests/factory/test-batches.test.mjs
+      - uses: actions/cache@v4
+        with:
+          path: .out/verification/cache
+          key: verify-cache-source-${{ runner.os }}-${{ runner.arch }}-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            verify-cache-source-${{ runner.os }}-${{ runner.arch }}-main-
+            verify-cache-source-${{ runner.os }}-${{ runner.arch }}-
       - run: pnpm exec playwright-core install --only-shell chromium
-      - run: pnpm test:renderer
+      - run: node scripts/verification.mjs verify --phase source
+        env:
+          T2E_VERIFY_CACHE: ${{ startsWith(github.ref, 'refs/heads/release/') && '0' || '1' }}
+      - run: node --import ./tests/fixtures/network-guard.mjs --test tests/desktop/command-contract.test.mjs tests/desktop/renderer-actions.test.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verification-source
+          path: |
+            .out/verification/
+            !.out/verification/cache/
+          include-hidden-files: true
+          if-no-files-found: warn
+  explore:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      startsWith(github.ref, 'refs/heads/release/') ||
+      (github.event_name == 'pull_request' && github.base_ref == 'main')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '12.15.0'
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          pnpm exec playwright-core install --with-deps chromium
+          node --input-type=module -e 'import { chromium } from "playwright-core"; console.log("T2E_BROWSER_EXECUTABLE=" + chromium.executablePath())' >> "$GITHUB_ENV"
+      - run: pnpm test:explore
+        env:
+          CHROME: ${{ env.T2E_BROWSER_EXECUTABLE }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-exploration
+          path: .out/exploration/*.bin
+          if-no-files-found: warn
   check:
     if: >-
       github.event_name == 'workflow_dispatch' ||
@@ -46,15 +90,27 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
-            src-tauri
+            src-tauri -> ../.out/cargo-target
+            src-tauri -> target
             integrations/chrome-host
             integrations/worker
             quality/rust-properties
+          shared-key: macos-rust
           cache-on-failure: true
       - uses: actions/cache@v4
         with:
-          path: src-tauri/target/agent-desktop
+          path: |
+            src-tauri/target/agent-desktop
+            .out/swift-cache
           key: agent-desktop-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('integrations/agent-desktop/**', 'scripts/build-agent-desktop.mjs') }}
+          restore-keys: agent-desktop-${{ runner.os }}-${{ runner.arch }}-
+      - uses: actions/cache@v4
+        with:
+          path: .out/verification/cache
+          key: verify-cache-rust-${{ runner.os }}-${{ runner.arch }}-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            verify-cache-rust-${{ runner.os }}-${{ runner.arch }}-main-
+            verify-cache-rust-${{ runner.os }}-${{ runner.arch }}-
       - run: pnpm install --frozen-lockfile
       - name: Check source boundaries and verification reporting
         run: node --test tests/factory/architecture.test.mjs tests/factory/spec-gate.test.mjs tests/factory/split-spec.test.mjs tests/factory/verification.test.mjs && pnpm lint:architecture
@@ -63,31 +119,20 @@ jobs:
       - run: cargo fetch --manifest-path integrations/worker/Cargo.toml --locked
       - run: cargo fetch --manifest-path quality/rust-properties/Cargo.toml --locked
       - run: node scripts/build-agent-desktop.mjs --fetch-only
-      - run: |
-          pnpm exec playwright-core install chromium
-          node --input-type=module -e 'import { chromium } from "playwright-core"; console.log("T2E_BROWSER_EXECUTABLE=" + chromium.executablePath())' >> "$GITHUB_ENV"
-      - run: pnpm verify
+      - run: pnpm exec playwright-core install chromium
+      - run: pnpm verify -- --phase rust
         env:
           CARGO_NET_OFFLINE: "true"
           T2E_TEST_READ_MAC_METRICS: "1"
-      - name: Collect regression replays
-        if: always() && hashFiles('.out/verification/current.json') != ''
-        run: node scripts/regressions.mjs
+          T2E_VERIFY_CACHE: ${{ startsWith(github.ref, 'refs/heads/release/') && '0' || '1' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: source-verification
-          path: .out/verification/
+          name: verification-check
+          path: |
+            .out/verification/
+            !.out/verification/cache/
           include-hidden-files: true
-          if-no-files-found: warn
-      - run: pnpm test:explore
-        env:
-          CHROME: ${{ env.T2E_BROWSER_EXECUTABLE }}
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: browser-exploration
-          path: .out/exploration/*.bin
           if-no-files-found: warn
       - name: Package release candidate
         if: startsWith(github.ref, 'refs/heads/release/')
@@ -105,6 +150,113 @@ jobs:
           name: candidate-evidence
           path: .out/candidate-evidence/
           if-no-files-found: error
+  node:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      startsWith(github.ref, 'refs/heads/release/') ||
+      (github.event_name == 'pull_request' && github.base_ref == 'main')
+    environment: ${{ github.event_name == 'pull_request' && 'mac-verify' || '' }}
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '12.15.0'
+      - run: rustup component add rustfmt clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            src-tauri -> ../.out/cargo-target
+            integrations/chrome-host
+            integrations/worker
+            quality/rust-properties
+          shared-key: macos-rust
+          lookup-only: true
+      - uses: actions/cache@v4
+        with:
+          path: |
+            src-tauri/target/agent-desktop
+            .out/swift-cache
+          key: agent-desktop-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('integrations/agent-desktop/**', 'scripts/build-agent-desktop.mjs') }}
+          restore-keys: agent-desktop-${{ runner.os }}-${{ runner.arch }}-
+      - uses: actions/cache@v4
+        with:
+          path: .out/verification/cache
+          key: verify-cache-node-${{ matrix.shard }}-${{ runner.os }}-${{ runner.arch }}-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            verify-cache-node-${{ matrix.shard }}-${{ runner.os }}-${{ runner.arch }}-main-
+            verify-cache-node-${{ matrix.shard }}-${{ runner.os }}-${{ runner.arch }}-
+      - run: pnpm install --frozen-lockfile
+      - run: cargo fetch --manifest-path src-tauri/Cargo.toml --locked
+      - run: cargo fetch --manifest-path integrations/chrome-host/Cargo.toml --locked
+      - run: cargo fetch --manifest-path integrations/worker/Cargo.toml --locked
+      - run: cargo fetch --manifest-path quality/rust-properties/Cargo.toml --locked
+      - run: node scripts/build-agent-desktop.mjs --fetch-only
+      - run: |
+          pnpm exec playwright-core install chromium
+          node --input-type=module -e 'import { chromium } from "playwright-core"; console.log("T2E_BROWSER_EXECUTABLE=" + chromium.executablePath())' >> "$GITHUB_ENV"
+      - run: node scripts/verification.mjs verify --phase node --shard ${{ matrix.shard }}/2
+        env:
+          CARGO_NET_OFFLINE: "true"
+          T2E_TEST_READ_MAC_METRICS: "1"
+          T2E_VERIFY_CACHE: ${{ startsWith(github.ref, 'refs/heads/release/') && '0' || '1' }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verification-node-${{ matrix.shard }}
+          path: |
+            .out/verification/
+            !.out/verification/cache/
+          include-hidden-files: true
+          if-no-files-found: warn
+  finalize:
+    needs: [source, check, node]
+    if: >-
+      always() && (
+        github.event_name == 'workflow_dispatch' ||
+        startsWith(github.ref, 'refs/heads/release/') ||
+        (github.event_name == 'pull_request' && github.base_ref == 'main')
+      )
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '12.15.0'
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: verification-*
+          path: .out/shards
+      - name: Merge shard verification results
+        id: merge
+        run: |
+          shopt -s nullglob
+          dirs=(.out/shards/verification-*)
+          node scripts/verification.mjs merge "${dirs[@]}"
+      - name: Collect regression replays
+        if: always() && hashFiles('.out/verification/current.json') != ''
+        run: node scripts/regressions.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: source-verification
+          path: .out/verification/
+          include-hidden-files: true
+          if-no-files-found: warn
+      - name: Require all upstream jobs to pass
+        if: needs.source.result != 'success' || needs.check.result != 'success' || needs.node.result != 'success'
+        run: exit 1
   formal:
     runs-on: ubuntu-24.04
     env:

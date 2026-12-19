@@ -46,14 +46,7 @@ export function MediaPreviewButton({
       >
         {children || "미리보기"}
       </Pressable>
-      {shown && (
-        <MediaLightbox
-          items={shown}
-          start={item.id}
-          onClose={() => setShown(null)}
-          onPin={() => {}}
-        />
-      )}
+      {shown && <MediaLightbox items={shown} start={item.id} onClose={() => setShown(null)} />}
     </>
   );
 }

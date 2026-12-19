@@ -10,6 +10,7 @@ import { call, nativeWorkspace, poll } from "@/lib/workspace";
 import { useEffect, useEffectEvent, useState } from "react";
 import { savedModelSelection } from "./model-settings";
 import type { WorkSeed } from "./project-workspace";
+import { RoutinePrecheckFields, describeRoutineTrigger } from "./routine-precheck-fields";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
@@ -112,6 +113,11 @@ type Routine = {
   whenBusy?: RoutineWhenBusy;
   agentSettled?: boolean;
   settledState?: string;
+  scheduleKind?: "clock" | "interval" | "cron";
+  intervalMinutes?: number;
+  cron?: string;
+  precheckCommand?: string;
+  precheckTimeoutSecs?: number;
 };
 export function RoutinesPanel({
   org,
@@ -401,31 +407,7 @@ export function RoutinesPanel({
                   <p>등록 이후 끝나는 작업부터 실행합니다. 이전 결과는 다시 실행하지 않아요.</p>
                 </>
               ) : (
-                <>
-                  <label>
-                    첫 실행
-                    <Input
-                      type="datetime-local"
-                      required
-                      value={localTime(draft.nextRun)}
-                      onChange={(e) => {
-                        if (e.target.value)
-                          setDraft({ ...draft, nextRun: new Date(e.target.value).toISOString() });
-                      }}
-                    />
-                  </label>
-                  <Select
-                    label="반복 주기"
-                    value={draft.repeat}
-                    onValueChange={(repeat) => setDraft({ ...draft, repeat })}
-                    options={[
-                      { value: "once", label: "한 번" },
-                      { value: "daily", label: "매일" },
-                      { value: "weekdays", label: "평일" },
-                      { value: "weekly", label: "매주" },
-                    ]}
-                  />
-                </>
+                <RoutinePrecheckFields draft={draft} setDraft={setDraft} localTime={localTime} />
               )}
               <Checkbox
                 checked={draft.enabled}
@@ -477,23 +459,9 @@ export function RoutinesPanel({
               </p>
               <p>{r.prompt}</p>
               <p>
-                {r.afterRoutine ? (
-                  `${items.find((item) => item.id === r.afterRoutine)?.name || "선행 루틴"} · ${({ success: "성공 후", failure: "실패·중단 후", always: "종료 후" } as Record<string, string>)[r.afterStatus || "success"]}`
-                ) : (
-                  <>
-                    {formatDateTime(r.nextRun)} ·{" "}
-                    {
-                      (
-                        {
-                          daily: "매일",
-                          once: "한 번",
-                          weekly: "매주",
-                          weekdays: "평일",
-                        } as Record<string, string>
-                      )[r.repeat]
-                    }
-                  </>
-                )}
+                {r.afterRoutine
+                  ? `${items.find((item) => item.id === r.afterRoutine)?.name || "선행 루틴"} · ${({ success: "성공 후", failure: "실패·중단 후", always: "종료 후" } as Record<string, string>)[r.afterStatus || "success"]}`
+                  : describeRoutineTrigger(r, formatDateTime)}
               </p>
               <p>
                 {(r.lastMessageId

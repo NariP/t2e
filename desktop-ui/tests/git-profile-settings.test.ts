@@ -109,6 +109,7 @@ const success = {
 
 test("gh login saves a scoped OAuth account and first default without a token in the renderer", async (t) => {
   const view = await setup(t);
+  await view.click("Personal 연결");
   await view.click("GitHub로 로그인 (gh)");
   assert.deepEqual(
     { ...view.calls.find((c) => c.name === "gh_login_start")?.args },
@@ -150,6 +151,7 @@ test("gh login saves a scoped OAuth account and first default without a token in
 
 test("cancelling the matching gh session ignores a late success", async (t) => {
   const view = await setup(t);
+  await view.click("Personal 연결");
   await view.click("GitHub로 로그인 (gh)");
   await view.click("로그인 취소");
   assert.equal(view.calls.find((c) => c.name === "gh_login_cancel")?.args.id, "login");
@@ -162,6 +164,7 @@ test("cancelling the matching gh session ignores a late success", async (t) => {
 
 test("manual author edit, GitHub login preserving default, project override, reset and delete", async (t) => {
   const view = await setup(t);
+  await view.click("Personal 연결");
   await view.click("작성자 추가");
   await view.field("작성자 이름", "First");
   await view.field("이메일", "first@example.test");
@@ -208,6 +211,7 @@ test("reconnecting the same handle preserves the edited author and isolates anot
 
 test("author editing switches records without retaining another profile's fields", async (t) => {
   const view = await setup(t);
+  await view.click("Personal 연결");
   await view.click("GitHub로 로그인 (gh)");
   view.emit("t2e:gh-login", success);
   await view.button("Octo 편집");
@@ -225,6 +229,7 @@ test("author editing switches records without retaining another profile's fields
 
 test("an HTTPS account is selectable only for the permitted organization", async (t) => {
   const view = await setup(t);
+  await view.click("Personal 연결");
   await view.click("GitHub로 로그인 (gh)");
   view.emit("t2e:gh-login", success);
   await view.button("Octo 편집");
@@ -236,16 +241,19 @@ test("an HTTPS account is selectable only for the permitted organization", async
   await view.click("저장");
   await view.button("Other author 편집");
   assert.equal(view.dir().git?.profiles[1]?.account, success.accountId);
-  await view.click("조직 선택");
-  await view.select("Team");
+  await view.click("Team 연결");
   await view.click("작성자 추가");
   await view.click("HTTPS 계정");
   await view.find(() => view.doc.querySelector('[role="option"]'), "account options");
-  assert.doesNotMatch(view.doc.body.textContent, /@octo|Other author/);
+  const optionsText = [...view.doc.querySelectorAll('[role="option"]')]
+    .map((el) => el.textContent)
+    .join(" ");
+  assert.doesNotMatch(optionsText, /@octo|Other author/);
 });
 
 test("choosing an existing CLI login saves only its name without starting device auth", async (t) => {
   const view = await setup(t, ["active", "chosen"]);
+  await view.click("Personal 연결");
   await view.button("@active 연결");
   await view.click("@chosen 연결");
   await view.find(

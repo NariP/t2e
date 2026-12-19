@@ -15,31 +15,42 @@ async function sourceContents(path, kind) {
   return readFile(path);
 }
 
-export async function sourceStamp() {
-  const git = (args) => spawnSync("git", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+export async function sourceFiles(cwd = process.cwd()) {
+  const git = (args) =>
+    spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
   const revision = git(["rev-parse", "--verify", "HEAD"]);
   const state = git(["status", "--porcelain", "--untracked-files=normal"]);
   const listed = git(["ls-files", "-co", "--exclude-standard", "-z"]);
   if (listed.status !== 0) throw Error("Cannot identify verification source files");
   const hash = createHash("sha256");
+  const files = new Map();
   for (const path of [...new Set(listed.stdout.split("\0").filter(Boolean))].sort()) {
     let digest;
     let kind = "missing";
+    const full = join(cwd, path);
     try {
-      kind = sourceKind(await lstat(path));
-      const contents = await sourceContents(path, kind);
+      kind = sourceKind(await lstat(full));
+      const contents = await sourceContents(full, kind);
       digest = createHash("sha256").update(contents).digest("hex");
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
       digest = "missing";
     }
+    files.set(path, { kind, sha256: digest });
     hash.update(path).update("\0").update(kind).update("\0").update(digest).update("\0");
   }
   return {
-    revision: revision.stdout.trim() || "local",
-    dirty: state.status !== 0 || Boolean(state.stdout.trim()),
-    sourceSha256: hash.digest("hex"),
+    files,
+    stamp: {
+      revision: revision.stdout.trim() || "local",
+      dirty: state.status !== 0 || Boolean(state.stdout.trim()),
+      sourceSha256: hash.digest("hex"),
+    },
   };
+}
+
+export async function sourceStamp(cwd = process.cwd()) {
+  return (await sourceFiles(cwd)).stamp;
 }
 
 export async function locateRustSources(manifest, rows) {

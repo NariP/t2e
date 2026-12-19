@@ -401,16 +401,8 @@ async function run(browser, root, width, theme, screens) {
       await page.waitForFunction(() => !document.body.innerText.includes("불러오는 중…"));
       await record(name);
       if (name === "today") {
-        const menu = page.getByRole("button", { name: "화면 도구 더 보기" });
-        await menu.hover();
-        await record("hover");
-        await page.mouse.move(0, 0);
         await page.getByRole("textbox", { name: "T2E에게 요청" }).focus();
         await record("focus");
-        await menu.click();
-        await page.getByRole("menuitem", { name: "실행 현황" }).waitFor();
-        await record("menu");
-        await page.keyboard.press("Escape");
         await page.getByRole("button", { name: "알림 열기" }).click();
         await page
           .locator('.composer-drawer[aria-label="알림"] .notice-chat-card')

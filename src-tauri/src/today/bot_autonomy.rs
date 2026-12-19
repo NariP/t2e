@@ -109,7 +109,18 @@ pub fn provide(
     if !project_ok || !covers(db, &bot, &org, project)? {
         return Err("The proposed project is outside this bot's scope.".into());
     }
-    let approval = prior_phase == "design" && phase == "build" || risk != "read";
+    let is_auto: bool = db
+        .query_row(
+            "SELECT coalesce(json_extract(x.meta,'$.autonomy'),CASE WHEN c.autonomous=1 THEN 'auto' ELSE 'suggest' END)='auto'
+             FROM bot_config c LEFT JOIN bot_renderer_settings x ON x.bot=c.bot WHERE c.bot=?1",
+            [&bot],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(err)?
+        .unwrap_or(false);
+    let risk_allowed = risk == "read" || may_skip_ask(db, thread, risk)?;
+    let approval = (prior_phase == "design" && phase == "build" && !is_auto) || !risk_allowed;
     let state = if approval { "gated" } else { "ready" };
     let key = uuid::Uuid::new_v4().to_string();
     db.execute("INSERT OR IGNORE INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state) VALUES(?,?,?,?,?,'work',?,?,?,?)",params![key,format!("review:{request}"),bot,thread,project,phase,text,recommendation,state]).map_err(err)?;

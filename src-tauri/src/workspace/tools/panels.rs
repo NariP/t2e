@@ -1,8 +1,8 @@
 use super::{Context, Result, Scope};
 use crate::renderer::terminals::Terminals;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
-pub(super) const PANELS: [&str; 30] = [
+pub(super) const PANELS: [&str; 28] = [
     "deployments",
     "terminal",
     "chrome",
@@ -14,8 +14,6 @@ pub(super) const PANELS: [&str; 30] = [
     "figma-login",
     "browser",
     "usage",
-    "agents",
-    "media",
     "polish",
     "skills",
     "review",
@@ -81,41 +79,6 @@ pub(super) fn terminal_ui(scope: &Scope, terminals: &Terminals, id: &str) -> Res
     Ok(json!({"projectId": scope.space, "id": id}))
 }
 
-fn media_ui(ctx: &Context, scope: &Scope, ui: &Value) -> Result<Value> {
-    let media = &ui["media"];
-    let need = "The media panel shows one file: ui.media.path (a file inside this project) or ui.media.url (http/https).";
-    let mut shown = Map::new();
-    if let Some(path) = media["path"].as_str().filter(|p| !p.is_empty()) {
-        if !scope.project {
-            return Err(need.into());
-        }
-        let folder = crate::storage::project_host::project_folder(ctx.root, &scope.space)?;
-        let inside = std::fs::canonicalize(path)
-            .ok()
-            .zip(std::fs::canonicalize(folder).ok());
-        if !inside.is_some_and(|(file, folder)| file.is_file() && file.starts_with(folder)) {
-            return Err(need.into());
-        }
-        shown.insert("path".into(), json!(path));
-    } else if let Some(url) = media["url"]
-        .as_str()
-        .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
-    {
-        shown.insert("url".into(), json!(url));
-    } else {
-        return Err(need.into());
-    }
-    for key in ["name", "kind"] {
-        if let Some(value) = media[key].as_str() {
-            shown.insert(
-                key.into(),
-                json!(value.chars().take(200).collect::<String>()),
-            );
-        }
-    }
-    Ok(json!({"media": shown}))
-}
-
 pub(super) fn open(
     ctx: &Context,
     scope: &Scope,
@@ -144,10 +107,9 @@ pub(super) fn open(
     }
     let ui = args.get("ui").filter(|v| !v.is_null());
     let ui = match (panel, ui) {
-        ("media", _) => media_ui(ctx, scope, ui.unwrap_or(&Value::Null))?,
         ("terminal", Some(ui)) => terminal_ui(scope, terminals, ui["id"].as_str().unwrap_or(""))?,
         (_, None) => Value::Null,
-        (_, Some(_)) => return Err("ui is only for the terminal and media panels.".into()),
+        (_, Some(_)) => return Err("ui is only for the terminal panel.".into()),
     };
     Ok(opened(scope, args, panel, ui))
 }

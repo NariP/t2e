@@ -37,7 +37,7 @@ test("hiding chosen organizations from Settings > General removes their projects
   const h = ui(view);
   const w = view.doc.defaultView;
   const settings = await h.openSettingsTab("일반");
-  const names = [...settings.querySelectorAll(".hide-pick label.ui-checkbox")].map((el) =>
+  const names = [...settings.querySelectorAll(".hide-settings label.ui-checkbox")].map((el) =>
     el.textContent.trim(),
   );
   assert.deepEqual(names, ["Personal", "Atelier"]);

@@ -43,7 +43,7 @@
     "name": "wait_for",
     "batch": {"safety": "wait"},
     "mutating": false,
-    "description": "wait_for:{kind:\"session\"|\"background\"|\"generation\"|\"time\",target?:string,reason:string(1-200),timeoutMinutes?:1..720} parks this conversation until something finishes; after it returns, END your turn. The run ends (no run seat, no tokens while waiting) and T2E starts this conversation again with an internal message with your reason and the result. session: target = another conversation's id (from sessions, bot_run or send_session); woken immediately if already finished, otherwise after outstanding instructions drain, with status and the start of its last reply. background: target = jobId from background_run; woken with exit code and log tail. generation: target = jobId from generate; woken with the job result. time: no target, timeoutMinutes is the delay, for things T2E cannot observe (a deploy, a server that must stay up, an external page). timeoutMinutes otherwise caps the wait (default 60): you are woken anyway with a timeout status. Instead of one kind and target, pass targets (1-16 items) and policy allSettled, any (the first one to finish, failed or not) or failFast. An absolute until (RFC3339 or Unix seconds, up to 90 days) replaces timeoutMinutes. One registration per conversation (a new one replaces it); it survives an app restart; a user message or Stop cancels it. Do not report the task completed before the wake, and do not poll with wait meanwhile.",
+    "description": "wait_for:{kind:\"session\"|\"background\"|\"generation\"|\"board\"|\"time\",target?:string,reason:string(1-200),timeoutMinutes?:1..720} parks this conversation until something finishes; after it returns, END your turn. The run ends (no run seat, no tokens while waiting) and T2E starts this conversation again with an internal message with your reason and the result. session: target = another conversation's id (from sessions, bot_run or send_session); woken immediately if already finished, otherwise after outstanding instructions drain, with status and the start of its last reply. background: target = jobId from background_run; woken with exit code and log tail. generation: target = jobId from generate; woken with the job result. board: target = boardId from swarm_board; woken when the team board integrates or finishes (done, failed, cancelled) with stagingBranch and summary. time: no target, timeoutMinutes is the delay, for things T2E cannot observe (a deploy, a server that must stay up, an external page). timeoutMinutes otherwise caps the wait (default 60): you are woken anyway with a timeout status. Instead of one kind and target, pass targets (1-16 items) and policy allSettled, any (the first one to finish, failed or not) or failFast. An absolute until (RFC3339 or Unix seconds, up to 90 days) replaces timeoutMinutes. One registration per conversation (a new one replaces it); it survives an app restart; a user message or Stop cancels it. Do not report the task completed before the wake, and do not poll with wait meanwhile.",
     "botChat": true
   },
   {
@@ -62,7 +62,7 @@
   {
     "name": "routine_save",
     "mutating": true,
-    "description": "routine_save:{workflowId?:UUID,purpose?:reminder|task,id:\"\" for new,name,provider:claude|codex|gemini,prompt,model:null,effort:null,nextRun:ISO8601,repeat:once|daily|weekdays|weekly,enabled:boolean,lastStatus:null,lastSession:null,targetSessionId?:existingSessionId,afterRoutine?:routineId,afterStatus?:success|failure|always,whenBusy?:queue|skip|reject}. Returns the saved id. Use it when editing a routine. Schedule only explicit reminder requests; clarify ambiguous date/time before saving. targetSessionId continues that existing unarchived conversation in the SAME project, using the selected provider. A busy target uses whenBusy (default queue). Omit/null for a new conversation, which waits for other runs in the same folder. Never say routines can only create new sessions. afterRoutine runs on a future completion in the same organization, no replay of old completed runs; nextRun is ignored for dependencies."
+    "description": "routine_save:{workflowId?:UUID,purpose?:reminder|task,id:\"\" for new,name,provider:claude|codex|gemini,prompt,model:null,effort:null,nextRun?:ISO8601,repeat?:once|daily|weekdays|weekly,intervalMinutes?:5..10080,cron?:string,tz?:UTC|local,precheck?:{command:string,timeoutSecs?:1..30},enabled:boolean,lastStatus:null,lastSession:null,targetSessionId?:existingSessionId,afterRoutine?:routineId,afterStatus?:success|failure|always,whenBusy?:queue|skip|reject}. Returns the saved id. Use it when editing a routine. Schedule only explicit reminder requests; clarify ambiguous date/time before saving. Use intervalMinutes or 5-field cron with optional precheck (a zero-token shell command run before waking the AI; non-zero skips with 0 tokens, exit 0 forwards up to 4000 stdout chars as reference data). targetSessionId continues that existing unarchived conversation in the SAME project, using the selected provider. A busy target uses whenBusy (default queue). Omit/null for a new conversation, which waits for other runs in the same folder. Never say routines can only create new sessions. afterRoutine runs on a future completion in the same organization, no replay of old completed runs; nextRun is ignored for dependencies."
   },
   {
     "name": "journal_list",
@@ -95,10 +95,18 @@
     "botChat": true
   },
   {
+    "name": "bot_consult",
+    "batch": {"actions": ["", "ask"]},
+    "mutating": false,
+    "readOnlyActions": ["", "ask"],
+    "botChat": true,
+    "description": "bot_consult:{id?:string,name?:string,question:string,requestId?:string} (Project, Today, or bot chats) sends a read-only consultation packet (project_consult/v1) to an active visible resident bot in the same organization and approved scope, returning its responsibility, memoryPreview, and sessionId for wait_for."
+  },
+  {
     "name": "bot_handoff",
     "batch": {"safety": "write"},
     "mutating": false,
-    "description": "bot_handoff:{id:string} (Today only) sends the current user request verbatim to one active bot. Find it with bots, ask if ambiguous, then include the returned show block and end your turn."
+    "description": "bot_handoff:{id:string} (Today or in-scope project chats) sends the current user request (with project_handoff/v1 context when called from a project) to one active bot. Find it with bots, ask if ambiguous, then include the returned show block and end your turn."
   },
   {
     "name": "bot_run",
@@ -113,6 +121,21 @@
     "mutating": false,
     "description": "bot_stop:{id:string,sessionId:string} stops one of this bot's task conversations now and drops its undelivered queued instructions. Use it at once when the user says to stop, cancel or drop a task; never send \"stop\" as a bot_run prompt. Start a new task with bot_run if needed. On a task that already failed or was stopped it puts the task away from the list instead (putAway:true); the conversation stays in the archive. When the user replies to a failed task, use its sessionId: bot_run with that sessionId to continue, a new bot_run with runner for another AI, or bot_stop to put it away. Report stopped/droppedQueued as returned.",
     "botChat": true
+  },
+  {
+    "name": "swarm_board",
+    "botChat": true,
+    "mutating": false,
+    "readOnlyActions": ["status", "unread"],
+    "batch": {"actions": ["status", "unread"]},
+    "description": "swarm_board:{action:\"create\"|\"status\"|\"add_task\"|\"claim\"|\"heartbeat\"|\"complete\"|\"spawn_worker\"|\"invite_bot\"|\"post\"|\"unread\"|\"ack\"|\"integrate\",boardId?,projectId?,title?,maxConcurrent?:1..6,maxDepth?:1..2,tasks?:[{id?,title,detail?,dependsOn?:string[]}],taskId?,detail?,dependsOn?:string[],leaseSeconds?,summary?,artifacts?:string[],handle?,prompt?,tier?:\"design\"|\"review\"|\"build\",runner?,requestId?,botId?,botName?,instruction?,messageId?,body?,mentions?:string[],artifactPaths?:string[],messageIds?:string[],finalize?:boolean} coordinates multi-agent /board teams across project and bot threads. Respects maxConcurrent (default 3), maxDepth (default 2), dependsOn blockers, 900s lease heartbeats, and message quotas (32 outbound / 4 in-flight unacked per target). spawn_worker launches an isolated worktree worker; invite_bot brings an in-scope resident bot into the team with bot_log writeback; post wakes mentioned idle teammates; integrate merges worker branches into team/<boardId> staging worktree and marks the board done."
+  },
+  {
+    "name": "ask_lead",
+    "botChat": true,
+    "mutating": false,
+    "batch": {"safety": "write"},
+    "description": "ask_lead:{category:\"fact\"|\"choice\"|\"risk\",question:string,options?:string[],recommended?:string,riskKind?:\"publish\"|\"merge\"|\"send\"|\"delete-outside\",boardId?,taskId?} lets a delegated worker or board teammate consult its lead bot first (worker_question/v1). fact answers immediately from lead memory, bot_log, project memories, and board status. choice resolves via lead recommendation in auto mode (logging to bot_log) or escalates to the user in suggest/quiet mode. risk allows execution only when lead is in auto mode with standing bot_ask permission and no active alert; otherwise escalates to user approval."
   },
   {
     "name": "background_tasks",
@@ -139,6 +162,12 @@
     "name": "bot_remember",
     "mutating": true,
     "description": "bot_remember:{id:string,section?:\"soul\"|\"facts\"|\"doNot\"|\"lessons\"|\"other\",add?:string[],remove?:string[],replace?:{from:string,to:string}[],lessons?:{key:string,text:string}[]} (bot chat only) edits this bot's memory by section. add appends lines to section (facts = lasting facts, doNot = rules, soul = tone; without section they land in other). remove deletes the one line containing that text (at least 4 characters) and replace swaps the one line containing from, in any section, so move an old other line by removing it and adding it under the right section in one call. Lessons are records: send section \"lessons\" with lessons:[{key,text}]; the same key replaces the old lesson (prefer replacing over adding), and remove takes keys. Send only what changes, never the whole memory. Lines max 8000 characters; lessons have their own budget (30, 3000 characters) and the oldest drop first. Memory is only for lasting facts, rules, tone and lessons: put work history, versions, checks, decisions and status in bot_log instead. Unfinished work is shown automatically from live tasks, so do not store it. Exclude credentials and raw history. If the lines would pass 8000 characters nothing changes and the result has error plus memoryFull {usedChars,maxChars,afterChars,needToFree,sections:{<section>:{oldest,longest:[{index,chars,excerpt}]}},workLog,suggestion}: in the same turn move workLog lines to bot_log, then retry once removing them (excerpts work as remove text).",
+    "botChat": true
+  },
+  {
+    "name": "bot_memory_reset",
+    "mutating": true,
+    "description": "bot_memory_reset:{id:string,mode?:\"smart_clean\"|\"hard_reset\",dryRun?:boolean,keepSoul?:boolean,reground?:boolean,pruneProjectRunsKeep?:number} (bot chat only) previews (dryRun:true) or executes a safe bot memory cleanup or hard reset. Backs up raw memory into bot_log chunks before changing anything, drops stale one-off status lines while keeping durable rules (smart_clean) or clears sections (hard_reset), refreshes home-thread checkpoints and runner sessions without deleting UI messages, and prunes old category='run' project memories while preserving notes and decisions.",
     "botChat": true
   },
   {
@@ -323,7 +352,7 @@
     "name": "open_panel",
     "batch": {"safety": "write"},
     "mutating": false,
-    "description": "open_panel:{panel,org?,ui?} opens a side panel next to this conversation for the user. panel is one of deployments, terminal, chrome, gmail, google-calendar, vault-add, vault-import, vault-transfer, figma-login, browser, usage, agents, media, polish, skills, review, weather, changes, memory, artifacts, settings, todo, journal, create, simulator, mcp, remote-control, status, tasks, bot, workflow, or addon:<addonId>:<panelId> for a panel an installed addon declares. vault-add opens the secure local vault entry and import/transfer form; vault-import opens .env and password CSV import directly; vault-transfer opens importing accounts from another T2E profile directly (all stay in T2E's encrypted local vault, never through this conversation). Never ask the user to paste a key, token or password into chat, and say only that the form was opened, not that a key was saved. figma-login opens Figma MCP connection login; for Gmail or Google Calendar open gmail or google-calendar to connect through Google sign-in. media needs ui:{media:{path}} (a file inside this project) or ui:{media:{url}}; terminal takes ui:{projectId,id} to focus one terminal; other panels take no ui. org picks the account tag only in Today, where the conversation has none. Open create to show generation progress and finished results when requested. Open agents (execution status) only when the user asks to see it. The panel appears only while this conversation is on screen.",
+    "description": "open_panel:{panel,org?,ui?} opens a side panel next to this conversation for the user. panel is one of deployments, terminal, chrome, gmail, google-calendar, vault-add, vault-import, vault-transfer, figma-login, browser, usage, polish, skills, review, weather, changes, memory, artifacts, settings, todo, journal, create, simulator, mcp, remote-control, status, tasks, bot, workflow, or addon:<addonId>:<panelId> for a panel an installed addon declares. vault-add opens the secure local vault entry and import/transfer form; vault-import opens .env and password CSV import directly; vault-transfer opens importing accounts from another T2E profile directly (all stay in T2E's encrypted local vault, never through this conversation). Never ask the user to paste a key, token or password into chat, and say only that the form was opened, not that a key was saved. figma-login opens Figma MCP connection login; for Gmail or Google Calendar open gmail or google-calendar to connect through Google sign-in. terminal takes ui:{projectId,id} to focus one terminal; other panels take no ui. org picks the account tag only in Today, where the conversation has none. Open create to show generation progress and finished results when requested. The panel appears only while this conversation is on screen.",
     "botChat": true
   },
   {
@@ -475,7 +504,7 @@
     "botChat": true,
     "batch": {"actions": ["", "list", "snapshot", "inspect", "receipts", "login_accounts"]},
     "mutating": true,
-    "description": "browser:{action?:list|open|show|navigate|back|forward|reload|sound|close|inspect|snapshot|receipts|link|button|scroll|search|login_accounts|login_fill|autofill,org?,tabId?,url?,show?,started?,target?,label?,direction?,text?,accountId?,on?} controls the isolated in-app WebView for this organization. Reads (list, inspect, snapshot, receipts, login_accounts) run directly; mutations require approval and never expose saved passwords or contact profile field values. Tabs start muted; use sound with on:true only when the user wants to hear a page. Use connected Chrome for file attachments and publication, with user confirmation.",
+    "description": "browser:{action?:list|open|show|navigate|back|forward|reload|sound|close|inspect|snapshot|receipts|link|button|scroll|search|login_accounts|login_fill|autofill,org?,tabId?,url?,show?,started?,target?,label?,direction?,text?,accountId?,on?} controls the isolated in-app WebView for this organization. Reads (list, inspect, snapshot, receipts, login_accounts) and HTTP(S) navigation/tab housekeeping (open, show, navigate, back, forward, reload, scroll, close, sound, link) run directly in writable chats; publish, upload, evaluate, credential fill, and non-HTTP(S) URLs require approval and never expose saved passwords or contact profile field values. Tabs start muted; use sound with on:true only when the user wants to hear a page. Use connected Chrome for file attachments and publication, with user confirmation.",
     "readOnlyActions": [
       "",
       "list",
@@ -489,7 +518,7 @@
     "name": "open_links",
     "botChat": true,
     "mutating": true,
-    "description": "open_links:{urls:string[1..10],org?} opens HTTP(S) pages for the user in foreground Chrome. Use for user requests to open or show pages. Omit org for the conversation or unscoped default. Relay notice once. If a choice is needed, show the returned profiles and save the selection with settings chrome.links before retrying. If unpaired, offer open_panel with panel chrome. Use chrome_profile for task tabs."
+    "description": "open_links:{urls:string[1..10],org?,profileId?} opens HTTP(S) pages for the user in foreground Chrome without prompting in writable chats. Use for user requests to open or show pages. Omit org for the conversation or unscoped default, and omit profileId unless the user names a specific Chrome profile. Relay notice once. If a choice is needed, show the returned profiles and save the selection with settings chrome.links before retrying. If unpaired, offer open_panel with panel chrome. Use chrome_profile for task tabs."
   },
   {
     "name": "github_connection",
@@ -528,7 +557,7 @@
     "botChat": true,
     "batch": {"actions": ["", "status", "receipts"]},
     "mutating": true,
-    "description": "chrome_profile:{action?:status|receipts|open|revoke,org?,profileId?,url?,grouped?} checks paired Chrome profiles, reads conversation review receipts, opens an HTTP(S) URL in the paired profile, or revokes pairing for this organization. To read or operate a page there use browser_control.",
+    "description": "chrome_profile:{action?:status|receipts|open|revoke,org?,profileId?,url?,grouped?} checks paired Chrome profiles, reads conversation review receipts, opens an HTTP(S) URL in the paired profile (without prompting in writable chats), or revokes pairing for this organization. To read or operate a page there use browser_control.",
     "readOnlyActions": [
       "",
       "status",
@@ -569,7 +598,7 @@
     "name": "mutual_review",
     "batch": {"actions": ["", "changes"], "safety": "approval_required"},
     "mutating": true,
-    "description": "mutual_review:{action?:changes|start,paths?:string[],instruction?,first?:claude|codex,claudeModel?,codexModel?,confirmToken?} reads changed files in this project and starts a two-runner mutual review after user approval.",
+    "description": "mutual_review:{action?:changes|start,paths?:string[],instruction?,first?:claude|codex|gemini,second?:claude|codex|gemini,claudeModel?,codexModel?,geminiModel?,confirmToken?} reads changed files in this project and starts a two-runner mutual review after user approval.",
     "readOnlyActions": [
       "",
       "changes",

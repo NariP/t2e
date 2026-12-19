@@ -96,10 +96,18 @@ export interface OutcomeLesson {
   summary: string;
 }
 
+export interface OutcomeItem {
+  label: string;
+  detail: string;
+}
+
 export interface TaskOutcome {
   status: 'completed' | 'partial' | 'incomplete' | 'needs_input';
   summary: string;
   answer?: string;
+  lead?: string;
+  items?: OutcomeItem[];
+  plan?: string;
   evidence: string[];
   remaining: string[];
   evidenceKind?: 'direct' | 'inferred';

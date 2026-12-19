@@ -1,5 +1,6 @@
 import { type BotView, duration, sessionIndex, useBotViewOfChat } from "@/lib/bots";
 import { openCaptureSource } from "@/lib/capture-records";
+import { taskModel, tierLabel } from "@/lib/model-tiers";
 import { useStored } from "@/lib/stored";
 import {
   type TaskRow,
@@ -107,19 +108,37 @@ export function BotFlowsLive({
       onToggle={() => setPicked((p) => (p === r.id ? "" : r.id))}
     />
   );
+  const parts = botTaskParts(counts);
   return (
     <section className="bot-tasklist" aria-label="task">
       <div className="bot-tasklist-head">
         <strong>task</strong>
-        <span>{botTaskSummary(counts)}</span>
+        {parts.length ? (
+          <span className="bot-tasklist-stats">
+            {parts.map(({ label, count }) => (
+              <span key={label} className="bot-tasklist-stat">
+                <span>{label}</span>
+                <span className="bot-tasklist-count">{count}</span>
+              </span>
+            ))}
+          </span>
+        ) : (
+          <span>열린 task 없음</span>
+        )}
         <span className="bot-tasklist-space" />
         <Button size="sm" variant="ghost" onClick={openFull}>
           크게 보기
         </Button>
         {!embedded && (
-          <Button size="sm" variant="ghost" aria-expanded={!hidden} onClick={toggleHidden}>
-            {hidden ? "펼치기" : "접기"}
-            <ChevronDown size={14} className={hidden ? "" : "bot-tasklist-flip"} aria-hidden />
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={hidden ? "펼치기" : "접기"}
+            title={hidden ? "펼치기" : "접기"}
+            aria-expanded={!hidden}
+            onClick={toggleHidden}
+          >
+            <ChevronDown className={hidden ? "" : "bot-tasklist-flip"} aria-hidden />
           </Button>
         )}
       </div>
@@ -137,10 +156,17 @@ export function BotFlowsLive({
               open={showDone}
               onOpenChange={setShowDone}
               title={
-                <>
-                  완료 {done.length}
-                  {counts.today ? ` · 오늘 ${counts.today}` : ""}
-                </>
+                <span className="bot-tasklist-fold-title">
+                  <span>완료</span>
+                  <span className="bot-tasklist-count">{done.length}</span>
+                  {counts.today ? (
+                    <>
+                      <span aria-hidden>·</span>
+                      <span>오늘</span>
+                      <span className="bot-tasklist-count">{counts.today}</span>
+                    </>
+                  ) : null}
+                </span>
               }
             >
               {done.slice(0, 5).map((r) => row(r, true))}
@@ -157,6 +183,12 @@ export function BotFlowsLive({
   );
 }
 const HIDE_KEY = "t2e.bot-flows-hidden";
+
+function rowBadgeLabel(row: TaskRow, session?: Session): string {
+  if (row.state !== "run") return stateLabel[row.state];
+  const tier = session ? tierLabel(taskModel(session).tier) : undefined;
+  return tier || row.stage || stateLabel[row.state];
+}
 
 export function TaskLine({
   row,
@@ -177,35 +209,31 @@ export function TaskLine({
   const flow = open ? trail(row, all) : "";
   const progress = useTaskProgress(row.sessionId, running);
   const doing = progressLine(progress) || row.now;
+  const isChild = row.depth > 0;
+  const badgeText = rowBadgeLabel(row, session);
+  const indentPx = isChild ? 50 + Math.min(row.depth, 3) * 14 : undefined;
   return (
-    <div className={`task-line${open ? " is-open" : ""}`}>
+    <div className={`task-line${open ? " is-open" : ""}${isChild ? " is-child" : ""}`}>
       <Item
         size="sm"
         type="button"
         className="task-line-row"
         aria-expanded={open}
         onClick={onToggle}
-        style={{ paddingLeft: row.depth ? `${12 + row.depth * 16}px` : undefined }}
+        style={{ paddingLeft: indentPx ? `${indentPx}px` : undefined }}
       >
-        <StatusBadge tone={stateTone[row.state]}>{stateLabel[row.state]}</StatusBadge>
+        <StatusBadge tone={stateTone[row.state]}>{badgeText}</StatusBadge>
         <span className="task-line-text">
-          {row.depth > 0 && (
-            <span className="task-line-branch" aria-hidden>
-              └
-            </span>
-          )}
           <b title={row.title}>{row.title}</b>
-          <span className="flex min-w-0 flex-wrap">
-            {session ? (
-              <TaskModelChip session={session} stage={row.stage} />
-            ) : (
-              <small>{row.stage}</small>
+          <span className="task-line-meta">
+            {session ? <TaskModelChip session={session} modelOnly /> : <small>{row.stage}</small>}
+            {running && !!progress?.steps && (
+              <span className="task-step-chip">{progress.steps}단계째</span>
             )}
           </span>
-          {running && session && (
-            <small title={doing}>
+          {running && session && doing && (
+            <small className="task-line-doing" title={doing}>
               {doing}
-              {!!progress?.steps && ` · ${progress.steps}단계째`}
             </small>
           )}
         </span>

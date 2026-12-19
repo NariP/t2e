@@ -88,6 +88,8 @@ fn show(app: &AppHandle, root: &ProfileRoot) -> Result<()> {
         .inner_size(208., 220.)
         .resizable(false)
         .decorations(false)
+        .transparent(true)
+        .shadow(false)
         .always_on_top(true)
         .skip_taskbar(true)
         .visible_on_all_workspaces(true)

@@ -1,71 +1,34 @@
 import { CopyButton } from "@/components/copy-button";
 import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage, optionalRead } from "@/lib/error-text";
-import { formatDate } from "@/lib/format";
 import { TAGS, tagLabel } from "@/lib/orgs";
 import { useAction } from "@/lib/use-action";
 import { useVisibleInterval } from "@/lib/use-event";
 import { type Project, type Workspace, call, nativeWorkspace } from "@/lib/workspace";
-import { Link2, RefreshCw, Smartphone } from "lucide-react";
+import { Check, Copy, Link2, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { RemoteQrCode } from "./remote-qr-code";
+import {
+  type RemoteStatus as Status,
+  pairingHelp,
+  pairingMetaText,
+  restoreHelp,
+  toggleOrganization,
+} from "./remote-settings-policy";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
+import { Switch } from "./ui/switch";
 import "./remote.css";
 type PairCode = { id: string; code: string; expires: number };
-type Status = {
-  pendingCodeId: string | null;
-  enabled: boolean;
-  listening: boolean;
-  url: string | null;
-  localUrl: string;
-  error: string | null;
-  devices: {
-    id: string;
-    name: string;
-    projects: string[];
-    organizations?: string[];
-    execute: boolean;
-    expires: number;
-    expired: boolean;
-  }[];
-};
-const organizationName = (id: string) => tagLabel(id);
-type RemoteDevice = Status["devices"][number];
-
-function toggleOrganization(selected: string[], id: string, on: boolean) {
-  if (!on) return selected.filter((item) => item !== id);
-  return selected.includes(id) ? selected : [...selected, id];
-}
-
-function pairingHelp(status: Status | null, hasSelection: boolean) {
-  if (!nativeWorkspace) return "코드는 설치된 Mac 앱에서 만들 수 있어요.";
-  if (!status) return "원격 연결 상태 확인 중…";
-  if (!status.enabled) return "먼저 원격 연결을 켜 주세요.";
-  if (!hasSelection) return "위에서 공유할 조직을 선택하면 코드를 만들 수 있어요.";
-  return "코드는 5분 동안 한 번만 사용할 수 있어요.";
-}
-
-function devicePermission(device: RemoteDevice) {
-  if (device.expired) return "만료됨";
-  return device.execute ? "실행 허용" : "조회 전용";
-}
-
-function deviceScope(device: RemoteDevice, projects: Project[]) {
-  if (device.organizations?.length)
-    return `${device.organizations.map(organizationName).join(", ")} · 조직 전체`;
-  const names = device.projects.map(
-    (id) => projects.find((p) => p.id === id)?.name || "제거된 프로젝트",
-  );
-  return `${names.join(", ")} · 개별 프로젝트`;
-}
 export function RemoteSettings() {
   const [status, setStatus] = useState<Status | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   const [execute, setExecute] = useState(false);
   const [code, setCode] = useState<PairCode | null>(null);
+  const [codeVisible, setCodeVisible] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [urlCopied, setUrlCopied] = useState(false);
   const { busy, error, run: perform, setError } = useAction("");
   const [connection, setConnection] = useState("");
   const [now, setNow] = useState(() => Date.now());
@@ -123,6 +86,7 @@ export function RemoteSettings() {
       const next = await call<PairCode>("remote_code", { organizations: selected, execute });
       setNow(Date.now());
       setCopied(false);
+      setCodeVisible(true);
       setCode(next);
     });
   }
@@ -134,197 +98,264 @@ export function RemoteSettings() {
         : "Tailscale은 켜져 있어요. 연결 버튼을 눌러 원격 주소를 연결해 주세요.",
     );
   }
+  const isConnected = Boolean(status?.enabled && status?.listening && status?.url);
   const hasSelection = selected.length > 0;
   const canCreateCode = !busy && status?.enabled && hasSelection;
+  const toggleLabel = status?.enabled ? "원격 연결 끄기" : "원격 연결 켜기";
+  const executeHelp = execute
+    ? "연결한 기기에서 작업을 요청하고, 승인하거나 수정할 수 있어요."
+    : "끄면 조회 전용, 켜면 원격에서 작업 요청과 승인이 가능합니다.";
   return (
-    <section className="remote-settings">
-      <div className="inbox-heading">
-        <div>
-          <h2>
-            <Smartphone size={21} /> 다른 기기·에이전트 연결
-          </h2>
-          <p>
-            휴대폰이나 에이전트에서 이 Mac의 티투이에 연결해요. 사용할 때마다 연결이 30일 연장돼요.
-          </p>
-        </div>
-        <Button
-          variant={status?.enabled ? "outline" : "default"}
-          disabled={busy || !nativeWorkspace}
-          onClick={() =>
-            void act(async () => {
-              await call("remote_enable", { enabled: !status?.enabled });
-              setCode(null);
-            })
-          }
-        >
-          {status?.enabled ? "원격 연결 끄기" : "원격 연결 켜기"}
-        </Button>
-      </div>
-      {!nativeWorkspace && <p>설치한 T2E Mac 앱에서 연결을 설정해 주세요.</p>}
-      {(error || status?.error) && (
-        <ErrorLine>
-          {error || errorMessage(status?.error, "원격 연결 상태를 확인하지 못했어요.")}
-        </ErrorLine>
-      )}
-      <p>
-        Mac이 켜져 있고 T2E와 Tailscale이 연결된 동안 사용할 수 있어요. 휴대폰도 같은 Tailscale
-        계정에 연결해 주세요.
-      </p>
-      <div className="tool-controls">
-        <Button
-          variant="outline"
-          disabled={busy || !status?.enabled}
-          onClick={() => void act(() => check(true))}
-        >
-          <Link2 size={16} />
-          Tailscale 연결
-        </Button>
-        <Button
-          variant="ghost"
-          disabled={busy || !nativeWorkspace}
-          onClick={() => void act(() => check(false))}
-        >
-          <RefreshCw size={16} />
-          연결 확인
-        </Button>
-      </div>
-      {connection && <output>{connection}</output>}
-      {status?.url && (
-        <p className="remote-address">
-          <a href={status.url} target="_blank" rel="noreferrer">
-            {status.url}
-          </a>
-        </p>
-      )}
-      <details>
-        <summary>이 Mac에서 연결 화면 확인</summary>
-        <p>{status?.listening ? "원격 서버 실행 중" : "원격 서버 확인 필요"}</p>
-        {status?.localUrl && (
-          <a href={status.localUrl} target="_blank" rel="noreferrer">
-            {status.localUrl}
-          </a>
-        )}
-      </details>
-      <div className="remote-pair">
-        <div>
-          <h3>새 연결 만들기</h3>
-          <p>
-            공유할 조직과 권한을 선택한 뒤, 연결할 기기나 원격 클라이언트에 코드를 입력해 주세요.
-          </p>
-        </div>
-        <fieldset className="remote-scope">
-          <legend>공유할 조직</legend>
-          <p className="muted">연결 코드 하나로 고른 조직들을 함께 공유해요.</p>
-          <div className="remote-organizations">
-            {organizations.map((org) => (
-              <Checkbox
-                key={org.id}
-                className={selected.includes(org.id) ? "selected" : ""}
-                checked={selected.includes(org.id)}
-                onChange={(on) => setSelected((current) => toggleOrganization(current, org.id, on))}
-              >
-                <span>{org.name}</span>
-              </Checkbox>
-            ))}
-          </div>
-          <p>
-            선택한 조직의 오늘 대화·프로젝트·메모리·알림을 함께 공유해요. 이후 추가하는 프로젝트도
-            포함돼요.
-          </p>
-        </fieldset>
-        <div className="remote-access">
-          <Checkbox
-            className="remote-permission"
-            checked={execute}
-            onChange={(on) => setExecute(on)}
-          >
-            <span>작업 실행도 허용</span>
-          </Checkbox>
-          <p>
-            {execute
-              ? "연결한 기기에서 작업을 요청하고, 승인하거나 수정할 수 있어요."
-              : "현재는 조회만 할 수 있어요. 작업을 요청하려면 실행을 허용해 주세요."}
-          </p>
-          <details>
-            <summary>실행 권한 안내</summary>
-            <p>
-              작업은 이 Mac의 Claude Code·Codex 권한으로 실행돼요. 조직 선택은 티투이에 표시할
-              정보의 범위이며, 실행기의 파일 접근 범위를 제한하지는 않아요.
+    <div className="remote-settings flex flex-col gap-9">
+      <section className="settings-section">
+        <div className="settings-group-head">
+          <div className="settings-head-group">
+            <h3>원격 접속 상태</h3>
+            <p className="settings-hint">
+              Mac이 켜져 있고 Tailscale이 연결된 동안 휴대폰이나 외부 기기에서 접속합니다. 사용할
+              때마다 30일 연장됩니다.
             </p>
-          </details>
-        </div>
-        <div className="remote-pair-actions">
-          <Button
-            aria-describedby="remote-code-help"
-            disabled={!canCreateCode}
-            onClick={() => void createCode()}
-          >
-            {code ? "새 코드 발급" : "연결 코드 만들기"}
-          </Button>
-          <span id="remote-code-help" aria-live="polite">
-            {pairingHelp(status, hasSelection)}
-          </span>
-        </div>
-        {code && (
-          <div className={`pair-code${remaining === 0 ? " expired" : ""}`}>
-            {remaining > 0 ? (
-              <>
-                {status?.url && (
-                  <RemoteQrCode
-                    value={`${status.url}/remote#code=${code.code}`}
-                    size={160}
-                    title="휴대폰 연결 QR 코드"
-                  />
-                )}
-                <div className="pair-digits">
-                  <strong>
-                    {code.code.slice(0, 4)} {code.code.slice(4)}
-                  </strong>
-                  <CopyButton
-                    variant="outline"
-                    text={code.code}
-                    onCopied={() => setCopied(true)}
-                    onFailure={() => setError("복사하지 못했어요. 숫자를 직접 입력해 주세요.")}
-                  >
-                    {copied ? "복사 완료" : "코드 복사"}
-                  </CopyButton>
-                  <span className="pair-countdown" role="timer" aria-label="연결 코드 남은 시간">
-                    남은 시간{" "}
-                    <b>
-                      {String(Math.floor(remaining / 60)).padStart(2, "0")}:
-                      {String(remaining % 60).padStart(2, "0")}
-                    </b>
-                  </span>
-                </div>
-                <p>
-                  휴대폰으로 QR을 스캔하거나 연결 코드를 입력해 주세요. 재발급하면 이전 코드는
-                  사용할 수 없어요.
-                </p>
-              </>
-            ) : (
-              <output>코드가 만료됐어요. 위에서 새 코드를 발급해 주세요.</output>
-            )}
           </div>
+          {isConnected && <span className="settings-pill is-ok">연결됨 · Tailscale</span>}
+        </div>
+        {!nativeWorkspace && (
+          <p className="settings-hint">설치한 T2E Mac 앱에서 연결을 설정해 주세요.</p>
         )}
-      </div>
-      <h3>연결된 기기</h3>
-      {!status?.devices.length && <p>연결된 기기가 없어요.</p>}
-      {status?.devices.map((d) => (
-        <article className="tool-card" key={d.id}>
-          <strong>{d.name}</strong>
-          <p>
-            {devicePermission(d)} · {formatDate(d.expires * 1000)}까지 · 사용 시 30일 자동 연장
-          </p>
-          <p>{deviceScope(d, projects)}</p>
-          <Button
-            variant="outline"
-            disabled={busy}
-            onClick={() => void act(() => call("remote_revoke", { id: d.id }))}
-          >
-            기기 연결 해제
-          </Button>
-        </article>
-      ))}
-    </section>
+        {(error || status?.error) && (
+          <ErrorLine>
+            {error || errorMessage(status?.error, "원격 연결 상태를 확인하지 못했어요.")}
+          </ErrorLine>
+        )}
+        <div className="settings-card">
+          <div className="settings-row">
+            <div className="settings-label">
+              <span>원격 연결 활성화</span>
+              <small className="remote-address inline-flex items-center gap-1.5">
+                {status?.url ? (
+                  <>
+                    <a href={status.url} target="_blank" rel="noreferrer">
+                      {status.url}
+                    </a>
+                    <CopyButton
+                      variant="ghost"
+                      size="icon-xs"
+                      text={status.url}
+                      aria-label="원격 주소 복사"
+                      title="원격 주소 복사"
+                      onCopied={() => setUrlCopied(true)}
+                      onFailure={() => setError("복사하지 못했어요.")}
+                    >
+                      {urlCopied ? <Check /> : <Copy />}
+                    </CopyButton>
+                  </>
+                ) : (
+                  "휴대폰이나 에이전트에서 이 Mac의 티투이에 연결해요."
+                )}
+              </small>
+            </div>
+            <Switch
+              label={toggleLabel}
+              checked={Boolean(status?.enabled)}
+              disabled={busy || !nativeWorkspace}
+              onChange={(enabled) =>
+                void act(async () => {
+                  await call("remote_enable", { enabled });
+                  setCode(null);
+                })
+              }
+            />
+          </div>
+          {status?.enabled && !isConnected && (
+            <div className="settings-row">
+              <div className="settings-label">
+                <span>Tailscale 라우트</span>
+                <small>{connection || "휴대폰도 같은 Tailscale 계정에 연결해 주세요."}</small>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy || !status?.enabled}
+                  onClick={() => void act(() => check(true))}
+                >
+                  <Link2 size={14} />
+                  Tailscale 연결
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy || !nativeWorkspace}
+                  onClick={() => void act(() => check(false))}
+                >
+                  <RefreshCw size={14} />
+                  연결 확인
+                </Button>
+              </div>
+            </div>
+          )}
+          <div className="settings-row">
+            <div className="settings-label">
+              <span>앱을 열 때 원격 연결 자동 시작</span>
+              <small>{restoreHelp(status)}</small>
+            </div>
+            <Switch
+              label="앱을 열 때 원격 연결 자동 시작"
+              checked={status?.restoreOnLaunch === true}
+              disabled={busy || !nativeWorkspace || !(status?.enabled || status?.restoreOnLaunch)}
+              onChange={(on) => void act(() => call("remote_restore", { enabled: on }))}
+            />
+          </div>
+        </div>
+      </section>
+
+      <section className="settings-section">
+        <div className="settings-group-head">
+          <div className="settings-head-group">
+            <h3>새 기기 연결 코드 만들기</h3>
+            <p className="settings-hint">
+              공유 범위와 권한을 고른 뒤 5분 유효 1회용 코드를 발급합니다.
+            </p>
+          </div>
+        </div>
+        <div className="settings-card">
+          <div className="settings-row">
+            <div className="settings-label">
+              <span>공유할 조직</span>
+              <small>선택한 조직의 대화·프로젝트·알림이 함께 공유됩니다.</small>
+            </div>
+            <div className="remote-organizations m-0">
+              {organizations.map((org) => (
+                <Checkbox
+                  key={org.id}
+                  className={selected.includes(org.id) ? "settings-chip selected" : "settings-chip"}
+                  checked={selected.includes(org.id)}
+                  onChange={(on) =>
+                    setSelected((current) => toggleOrganization(current, org.id, on))
+                  }
+                >
+                  <span>● {org.name}</span>
+                </Checkbox>
+              ))}
+            </div>
+          </div>
+          <div className="settings-row">
+            <div className="settings-label">
+              <span>작업 실행 허용</span>
+              <small>{executeHelp}</small>
+            </div>
+            <Switch label="작업 실행도 허용" checked={execute} onChange={(on) => setExecute(on)} />
+          </div>
+          <div className="settings-row">
+            <div className="settings-label">
+              <span>1회용 페어링 코드</span>
+              <small id="remote-code-help" aria-live="polite">
+                {pairingHelp(status, hasSelection, nativeWorkspace)}
+              </small>
+            </div>
+            <div className="remote-pair-actions p-0">
+              <Button
+                size="sm"
+                variant={code ? "outline" : "default"}
+                aria-describedby="remote-code-help"
+                disabled={!canCreateCode}
+                onClick={() => void createCode()}
+              >
+                {code ? "새 코드 발급" : "코드 발급"}
+              </Button>
+              {code && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={codeVisible ? "outline" : "default"}
+                  onClick={() => setCodeVisible((visible) => !visible)}
+                >
+                  {codeVisible ? "코드 숨기기" : "코드 보기"}
+                </Button>
+              )}
+            </div>
+          </div>
+          {code && codeVisible && (
+            <div className={`pair-code border-t border-border${remaining === 0 ? " expired" : ""}`}>
+              {remaining > 0 ? (
+                <>
+                  {status?.url && (
+                    <RemoteQrCode
+                      value={`${status.url}/remote#code=${code.code}`}
+                      size={88}
+                      title="휴대폰 연결 QR 코드"
+                    />
+                  )}
+                  <div className="pair-digits">
+                    <div className="inline-flex items-center gap-1.5">
+                      <strong>
+                        {code.code.slice(0, 4)} {code.code.slice(4)}
+                      </strong>
+                      <CopyButton
+                        variant="ghost"
+                        size="icon-sm"
+                        text={code.code}
+                        aria-label="코드 복사"
+                        title="코드 복사"
+                        onCopied={() => setCopied(true)}
+                        onFailure={() => setError("복사하지 못했어요. 숫자를 직접 입력해 주세요.")}
+                      >
+                        {copied ? <Check /> : <Copy />}
+                      </CopyButton>
+                    </div>
+                    <span className="pair-countdown" role="timer" aria-label="연결 코드 남은 시간">
+                      남은 시간{" "}
+                      <b>
+                        {String(Math.floor(remaining / 60)).padStart(2, "0")}:
+                        {String(remaining % 60).padStart(2, "0")}
+                      </b>
+                      {" · "}
+                      {selected
+                        .map((id) => organizations.find((o) => o.id === id)?.name ?? id)
+                        .join(", ")}
+                      {" · "}
+                      {execute ? "실행 허용" : "조회 전용"}
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <output>코드가 만료됐어요. 위에서 새 코드를 발급해 주세요.</output>
+              )}
+            </div>
+          )}
+        </div>
+      </section>
+
+      <section className="settings-section">
+        <div className="settings-group-head">
+          <div className="settings-head-group">
+            <h3>연결된 기기</h3>
+          </div>
+        </div>
+        <div className="settings-card">
+          {!status?.devices.length ? (
+            <div className="settings-row">
+              <p className="settings-hint">연결된 기기가 없어요.</p>
+            </div>
+          ) : (
+            status.devices.map((d) => (
+              <div className="settings-row" key={d.id}>
+                <div className="settings-label">
+                  <span>{d.name}</span>
+                  <small>{pairingMetaText(d, projects)}</small>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void act(() => call("remote_revoke", { id: d.id }))}
+                >
+                  연결 해제
+                </Button>
+              </div>
+            ))
+          )}
+        </div>
+      </section>
+    </div>
   );
 }

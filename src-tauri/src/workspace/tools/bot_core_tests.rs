@@ -141,6 +141,37 @@ fn p66_today_routes_exact_user_request_once_to_visible_bot() {
 }
 
 #[test]
+fn f03_04_project_handoff_routes_in_scope_and_rejects_outside_scope() {
+    let f = fixture();
+    direct(&f.db);
+    f.db.execute_batch(
+        "INSERT INTO messages(thread,role,body,request) VALUES('work','user','Fix the flaky integration test','work-req');
+         INSERT INTO thread_run_settings(thread,request,settings) VALUES('work','work-req','{}');
+         INSERT INTO spaces(id,kind,name,org) VALUES('b-other','bot','Restricted Bot','one');
+         INSERT INTO bot_config(bot,definition,revision) VALUES('b-other','{\"name\":\"Restricted Bot\",\"duty\":\"Other only\",\"skills\":[],\"projects\":[\"missing-proj\"],\"runner\":null}',1);",
+    )
+    .unwrap();
+    let drains = std::cell::RefCell::new(Vec::new());
+    let notify = |effect: crate::workspace::tools::Effect| {
+        if let crate::workspace::tools::Effect::Drain(id) = effect {
+            drains.borrow_mut().push(id.to_owned())
+        }
+    };
+    let ok = call_noting(&f.db, "work", "bot_handoff", &json!({"id":"b"}), &notify);
+    assert_eq!(ok["handedOff"], true, "{ok}");
+    assert_eq!(ok["sessionId"], "chat");
+    assert_eq!(*drains.borrow(), vec!["chat"]);
+    assert_eq!(
+        count(
+            &f.db,
+            "SELECT count(*) FROM followups WHERE thread='chat' AND text LIKE '%project_handoff/v1%'"
+        ),
+        1
+    );
+    refused(&call(&f.db, "work", "bot_handoff", json!({"id":"b-other"})));
+}
+
+#[test]
 fn p66_role_rules_and_scoped_recent_tasks_are_shared_without_expanding_child_permissions() {
     let f = fixture();
     let mut id = String::new();

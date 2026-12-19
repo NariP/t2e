@@ -6,6 +6,7 @@ import { chromium } from "playwright-core";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
 import { buildUi as build } from "../../tests/support/ui.mjs";
 import { withQuote } from "../src/lib/reply-quote.ts";
+import { sessionStatusLabel } from "../src/lib/session-status.ts";
 import { taskRows } from "../src/lib/task-list.ts";
 import { activityText, failureReason, progressLine } from "../src/lib/task-now.ts";
 import type { Session } from "../src/lib/workspace.ts";
@@ -136,7 +137,12 @@ function mount(t: TestContext, code: string) {
   t.after(() => view.close());
   const w = view.doc.defaultView;
   function render(
-    rows: { status: string; archived?: boolean; approvals?: { id: string; title: string }[] }[],
+    rows: {
+      status: string;
+      archived?: boolean;
+      interrupted?: boolean;
+      approvals?: { id: string; title: string }[];
+    }[],
   ) {
     const sessions = rows.map((row, index) => ({
       id: String(index),
@@ -322,6 +328,44 @@ test("a running task says what it is doing in words, not as a raw command", () =
     progressLine({ ...progress, said: "이제 **컷**을 맞춥니다.\n" }),
     "이제 컷을 맞춥니다.",
   );
+  assert.equal(
+    progressLine({
+      ...progress,
+      said: "진행 중: [index.html](file:///work/index.html) 수정 — 2단계 -- 완료",
+    }),
+    "index.html 수정 - 2단계 - 완료",
+  );
+});
+
+test("bot task drawer uses icon-only collapse toggle, tier badge, and step pill", async (t) => {
+  const view = mount(
+    t,
+    await bundle(`
+    import {BotFlowsLive} from "./components/bot-flows-live";
+    window.render = () => root.render(<BotFlowsLive sessionId="chat" />);
+  `),
+  );
+  view.render([
+    {
+      id: "task-1",
+      status: "running",
+      title: "긴 작업 제목 줄바꿈 확인",
+      settingsHistory: [{ event: "tier", tier: "design" }],
+    },
+  ]);
+  await view.button("크게 보기");
+  const expand = view.doc.querySelector('button[aria-label="펼치기"]') as HTMLButtonElement | null;
+  assert.ok(expand);
+  assert.equal(expand.textContent?.trim(), "");
+  expand.click();
+  const collapse = await view.find(
+    () => view.doc.querySelector('button[aria-label="접기"]'),
+    "collapse icon toggle",
+  );
+  assert.ok(collapse);
+  assert.equal(collapse.textContent?.trim(), "");
+  assert.match(view.doc.body.textContent ?? "", /설계/);
+  assert.ok(view.doc.querySelector(".bot-tasklist-count"));
 });
 
 test("a failure reason is one plain line", () => {
@@ -342,4 +386,57 @@ test("replying to a failed task tells the bot which task is meant", () => {
     withQuote("다시 해줘", quote),
     "> 실패한 작업 (sessionId: t1):\n> 원고 — 답이 비었어요.\n\n다시 해줘",
   );
+});
+
+test("a broken-off task reads as interrupted and is handed back to the same conversation once", async (t) => {
+  const view = mount(
+    t,
+    await bundle(`
+    import {BotFlowsLive} from "./components/bot-flows-live";
+    window.render = () => root.render(<BotFlowsLive sessionId="chat" embedded />);
+  `),
+  );
+  view.render([
+    { status: "failed", interrupted: true, projectId: "p" } as never,
+    { status: "failed", interrupted: false, projectId: "p" } as never,
+  ]);
+  const again = await view.button("다시 맡기기");
+  const badges = [...view.doc.querySelectorAll(".task-line")].map((row) => row.textContent);
+  assert.match(badges.find((text) => text?.includes("Task 0")) ?? "", /중단됨/u);
+  assert.match(badges.find((text) => text?.includes("Task 1")) ?? "", /실패/u);
+  assert.equal(
+    [...view.doc.querySelectorAll("button")].filter((b) => b.textContent === "다시 맡기기").length,
+    1,
+  );
+  again.click();
+  await view.find(() => view.w.refreshed === true, "handed back");
+  const { name, operation, input } = structuredClone(view.w.answer);
+  assert.deepEqual([name, operation], ["bot_control", "run"]);
+  assert.deepEqual([input.id, input.sessionId, input.projectId], ["bot", "0", "p"]);
+  assert.match(input.prompt, /남은 일만/u);
+  assert.ok(input.requestId);
+  await view.find(() => again.disabled, "no second hand-back");
+});
+
+test("only a broken-off failure is called interrupted", () => {
+  const label = (status: string, interrupted: boolean) =>
+    sessionStatusLabel({ status, interrupted, settingsHistory: [] } as unknown as Session);
+  assert.equal(label("failed", true), "중단됨");
+  assert.equal(label("failed", false), "실패");
+  assert.equal(label("running", true), "실행 중");
+  assert.equal(label("stopped", false), "중단");
+});
+
+test("a task started by another task is marked interrupted but cannot be handed back by the bot", () => {
+  const session = (id: string) =>
+    ({ id, title: id, status: "failed", interrupted: true, updatedAt: "2026-01-01" }) as Session;
+  const { failed } = taskRows(
+    {
+      sessionIds: ["top", "nested"],
+      taskInfo: { top: { createdAt: "" }, nested: { createdAt: "", parent: "top" } },
+    },
+    [session("top"), session("nested")],
+  );
+  const marks = Object.fromEntries(failed.map((r) => [r.id, [r.interrupted, r.canHandBack]]));
+  assert.deepEqual(marks, { top: [true, true], nested: [true, false] });
 });

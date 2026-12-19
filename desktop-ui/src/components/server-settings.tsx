@@ -38,10 +38,15 @@ function ConnectedServerRow({
 }) {
   return (
     <li className="settings-row">
-      <span className="settings-label">{place.name}</span>
-      <span className="settings-hint">{formatWorkerSource(place, connectors)}</span>
+      <div className="settings-label">
+        <span className="inline-flex flex-wrap items-center gap-1.5">
+          <span>{place.name}</span>
+          <span className="settings-pill is-ok">연결됨</span>
+        </span>
+        <small>{formatWorkerSource(place, connectors)}</small>
+      </div>
       <Button
-        variant="ghost"
+        variant="outline"
         size="sm"
         disabled={busy}
         aria-label={`${place.name} 연결 해제`}
@@ -58,29 +63,30 @@ export function ServerSettings() {
   const [picked, setPicked] = useState(() => (currentOrg !== ALL ? currentOrg : ""));
   const org = orgs.some((row) => row.id === picked) ? picked : (orgs[0]?.id ?? "");
   return (
-    <section className="settings-section server-settings">
-      <h3>클라우드 서버</h3>
-      <p className="settings-hint">
-        클라우드 서버 연결은 선택 사항이에요. 연결하지 않으면 모든 일이 이 Mac에서 돌아요. 클라우드
-        서버는 AI를 돌리지 않고, AI 없이 도는 루틴과 상시 애드온만 Mac이 꺼져 있어도 실행해요.
-      </p>
-      {orgs.length > 1 && (
-        <div className="settings-row">
-          <span className="settings-label">조직</span>
+    <OrganizationServers
+      key={org}
+      org={org}
+      orgPicker={
+        orgs.length > 1 ? (
           <Select
             label="클라우드 서버를 연결할 조직"
             value={org}
             onValueChange={setPicked}
             options={orgs.map((row) => ({ value: row.id, label: row.name }))}
           />
-        </div>
-      )}
-      <OrganizationServers key={org} org={org} />
-    </section>
+        ) : null
+      }
+    />
   );
 }
 
-function OrganizationServers({ org }: { org: string }) {
+function OrganizationServers({
+  org,
+  orgPicker,
+}: {
+  org: string;
+  orgPicker: React.ReactNode;
+}) {
   const remote = servers(useWorkerLocations(org));
   const hosts = useDiscoveredHosts(org);
   const [connectorId, setConnectorId] = useState(DIRECT_WORKER_SOURCE);
@@ -115,93 +121,147 @@ function OrganizationServers({ org }: { org: string }) {
   };
   return (
     <>
-      <ErrorLine>{error}</ErrorLine>
-      {status && <output>{status}</output>}
-      {remote.length ? (
-        <ul className="server-list" aria-label="연결된 클라우드 서버">
-          {remote.map((place) => (
-            <ConnectedServerRow
-              key={place.id}
-              place={place}
-              busy={busy}
-              onDisconnect={() =>
-                act(async () => {
-                  await worker({ kind: "disconnect", organization: org, location: place.id });
-                })
-              }
-            />
-          ))}
-        </ul>
-      ) : (
-        <p className="settings-hint">연결된 클라우드 서버가 없어요.</p>
-      )}
-      <form className="server-form" aria-label="클라우드 서버 연결" onSubmit={connect}>
-        <label>
-          클라우드 커넥터
-          <Select
-            label="클라우드 커넥터"
-            value={connectorId}
-            options={connectorOptions}
-            disabled={busy}
-            onValueChange={(id) => {
-              setConnectorId(id);
-              setAccountId("");
-            }}
-          />
-        </label>
-        {connectorId !== DIRECT_WORKER_SOURCE && (
-          <label>
-            계정 ID (선택)
-            <Input
-              maxLength={128}
-              disabled={busy}
-              value={accountId}
-              onChange={(e) => setAccountId(e.target.value)}
-            />
-          </label>
-        )}
-        {hosts.length > 0 && (
-          <label>
-            연결할 서버
+      <section className="settings-section server-settings">
+        <div className="settings-group-head">
+          <div className="settings-head-group">
+            <h3>클라우드 서버 (선택)</h3>
+            <p className="settings-hint">
+              연결하지 않아도 모든 일은 이 Mac에서 돕니다. 클라우드 서버는 Mac이 꺼져 있을 때 상시
+              루틴과 애드온을 대신 돌립니다.
+            </p>
+          </div>
+          {orgPicker}
+        </div>
+        <ErrorLine>{error}</ErrorLine>
+        {status && <output className="settings-hint">{status}</output>}
+        <div className="settings-card overflow-hidden">
+          {remote.length ? (
+            <ul className="server-list divide-y divide-border" aria-label="연결된 클라우드 서버">
+              {remote.map((place) => (
+                <ConnectedServerRow
+                  key={place.id}
+                  place={place}
+                  busy={busy}
+                  onDisconnect={() =>
+                    act(async () => {
+                      await worker({ kind: "disconnect", organization: org, location: place.id });
+                    })
+                  }
+                />
+              ))}
+            </ul>
+          ) : (
+            <div className="settings-row">
+              <p className="settings-hint">연결된 클라우드 서버가 없어요.</p>
+            </div>
+          )}
+        </div>
+      </section>
+
+      <section className="settings-section">
+        <div className="settings-group-head">
+          <div className="settings-head-group">
+            <h3>새 클라우드 서버 연결</h3>
+            <p className="settings-hint">
+              감지된 SSH 호스트를 고르거나 별칭을 입력해 조직 워커로 붙입니다.
+            </p>
+          </div>
+        </div>
+        <form
+          className="settings-card overflow-hidden"
+          aria-label="클라우드 서버 연결"
+          onSubmit={connect}
+        >
+          <div className="settings-row">
+            <span className="settings-label">
+              클라우드 커넥터
+              <small>연결 방식과 사용할 클라우드 공급자를 선택합니다.</small>
+            </span>
             <Select
-              label="연결할 서버"
-              required
+              label="클라우드 커넥터"
+              value={connectorId}
+              options={connectorOptions}
               disabled={busy}
-              value={host}
-              options={discoveredHostOptions(hosts)}
-              onValueChange={(next) => {
-                setHost(next);
-                if (!name.trim()) setCustomName(null);
+              onValueChange={(id) => {
+                setConnectorId(id);
+                setAccountId("");
               }}
             />
-          </label>
-        )}
-        <label>
-          클라우드 서버 이름
-          <Input
-            required
-            disabled={busy}
-            maxLength={80}
-            value={name}
-            onChange={(e) => setCustomName(e.target.value)}
-          />
-        </label>
-        {manual && (
-          <label>
-            SSH 호스트 별칭
-            <Input
-              required
-              disabled={busy}
-              maxLength={128}
-              value={manualAlias}
-              onChange={(e) => setManualAlias(e.target.value)}
-            />
-          </label>
-        )}
-        <Button type="submit" disabled={busy || !org || !alias || !name.trim()}>
-          클라우드 서버 연결
-        </Button>
-      </form>
+          </div>
+          {connectorId !== DIRECT_WORKER_SOURCE && (
+            <label className="settings-row">
+              <span className="settings-label">계정 ID (선택)</span>
+              <Input
+                className="max-w-56"
+                maxLength={128}
+                disabled={busy}
+                value={accountId}
+                onChange={(e) => setAccountId(e.target.value)}
+              />
+            </label>
+          )}
+          {hosts.length > 0 && (
+            <div className="settings-row">
+              <span className="settings-label">
+                연결할 서버
+                <small>SSH 설정에서 읽은 서버 또는 직접 입력</small>
+              </span>
+              <Select
+                label="연결할 서버"
+                required
+                disabled={busy}
+                value={host}
+                options={discoveredHostOptions(hosts)}
+                onValueChange={(next) => {
+                  setHost(next);
+                  if (!name.trim()) setCustomName(null);
+                }}
+              />
+            </div>
+          )}
+          <div className="settings-row">
+            <span className="settings-label">
+              클라우드 서버 이름
+              <small>목록에 표시할 이름 (예: tokyo-worker-01)</small>
+            </span>
+            <label className="w-full max-w-56">
+              <span className="sr-only">클라우드 서버 이름</span>
+              <Input
+                required
+                disabled={busy}
+                maxLength={80}
+                value={name}
+                placeholder="tokyo-worker-01"
+                onChange={(e) => setCustomName(e.target.value)}
+              />
+            </label>
+          </div>
+          {manual && (
+            <div className="settings-row">
+              <span className="settings-label">
+                SSH 호스트 별칭
+                <small>~/.ssh/config 에 정의된 Host 별칭</small>
+              </span>
+              <label className="w-full max-w-56">
+                <span className="sr-only">SSH 호스트 별칭</span>
+                <Input
+                  required
+                  disabled={busy}
+                  maxLength={128}
+                  value={manualAlias}
+                  placeholder="prod-tokyo"
+                  onChange={(e) => setManualAlias(e.target.value)}
+                />
+              </label>
+            </div>
+          )}
+          <div className="flex items-center justify-end border-t border-border px-4 py-3">
+            <Button type="submit" size="sm" disabled={busy || !org || !alias || !name.trim()}>
+              클라우드 서버 연결
+            </Button>
+          </div>
+        </form>
+      </section>
     </>
   );
 }

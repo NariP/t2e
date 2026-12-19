@@ -3,8 +3,10 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 pub mod addon_drafts;
 pub(super) mod approval;
+mod ask_lead;
 mod background;
 mod bot_calls;
+mod bot_consult;
 mod bot_handoff;
 mod bots;
 mod write_paths;
@@ -44,6 +46,7 @@ mod scripts;
 mod settings;
 mod skills;
 mod storage;
+mod swarm;
 mod terminals;
 #[cfg(test)]
 #[path = "tools_tests.rs"]
@@ -243,10 +246,13 @@ dispatch! { ctx, scope, action, args;
     "background_run" => background::run(ctx, args),
     "background_stop" => background::stop(ctx, args),
     "bots" => bots::list(ctx, scope),
+    "bot_consult" => bot_consult::call(ctx, scope, args),
     "bot_handoff" => bot_handoff::handoff(ctx, scope, args),
     "bot_run" => bot_calls::run_step(ctx, args),
     "bot_log" => bot_calls::log(ctx, args),
-    "bot_propose" | "bot_remember" | "bot_suggest_change" | "bot_allow" | "bot_plan" | "bot_next" => bot_calls::call(ctx, action, args),
+    "bot_propose" | "bot_remember" | "bot_memory_reset" | "bot_suggest_change" | "bot_allow" | "bot_plan" | "bot_next" => bot_calls::call(ctx, action, args),
+    "swarm_board" => swarm::call(ctx, scope, args),
+    "ask_lead" => ask_lead::call(ctx, scope, args),
     "flows" | "flow_propose" | "flow_cancel" => flow_calls::call(ctx, action, args),
     "bot_stop" => bots::stop(ctx, args),
     "routines" => routines::list(ctx, scope),

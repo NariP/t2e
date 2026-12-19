@@ -116,6 +116,19 @@ pub enum Action {
     MemoryMigrationApply {
         bot: String,
     },
+    MemoryReset {
+        bot: String,
+        #[serde(default = "default_memory_reset_mode")]
+        mode: String,
+        #[serde(default)]
+        dry_run: bool,
+        #[serde(default)]
+        keep_soul: Option<bool>,
+        #[serde(default)]
+        reground: bool,
+        #[serde(default)]
+        prune_project_runs_keep: Option<usize>,
+    },
     SetAsk {
         bot: String,
         category: String,
@@ -129,6 +142,9 @@ pub enum Action {
         bot: String,
         enabled: bool,
     },
+}
+fn default_memory_reset_mode() -> String {
+    "smart_clean".into()
 }
 fn basic(db: &Connection, org: &str, id: &str) -> Result<(String, String)> {
     db.query_row(
@@ -383,6 +399,7 @@ pub fn control(db: &mut Connection, org: &str, action: Action, hidden: &[String]
                 | Action::MemoryView { .. }
                 | Action::LogList { .. }
                 | Action::MemoryMigrationPreview { .. }
+                | Action::MemoryReset { dry_run: true, .. }
                 | Action::Proposals { .. }
                 | Action::DismissedCreations
         )
@@ -446,6 +463,32 @@ pub fn control(db: &mut Connection, org: &str, action: Action, hidden: &[String]
         Action::MemoryMigrationApply { bot } => {
             check(&bot)?;
             migration::apply(&tx, org, &bot, today(), chrono::Utc::now().timestamp())?
+        }
+        Action::MemoryReset {
+            bot,
+            mode,
+            dry_run,
+            keep_soul,
+            reground,
+            prune_project_runs_keep,
+        } => {
+            check(&bot)?;
+            let mut result = memory::reset(
+                &tx,
+                org,
+                &bot,
+                memory::ResetOptions {
+                    mode,
+                    dry_run,
+                    keep_soul,
+                    reground,
+                    prune_project_runs_keep,
+                },
+            )?;
+            if !dry_run {
+                result["details"] = details(&tx, org, &bot)?;
+            }
+            result
         }
         Action::OpenChat { bot } => {
             check(&bot)?;
@@ -669,7 +712,7 @@ pub(crate) fn automatic(db: &Connection, bot: &str) -> Result<bool> {
 }
 fn autonomy_rule(db: &Connection, bot: &str) -> Result<&'static str> {
     Ok(match autonomy_mode(db,bot)?.as_deref() {
-        Some("auto") => "Proactivity: on its own. Within your responsibility and scope, after a report hand off the next task yourself with bot_run, with no limit on how many. When choices diverge, go with your recommendation and say later what you chose and why. Stop and ask only before risky work (deleting, hard-to-undo changes, spending money, sending things out), and ask once when design is done before moving to implementation.",
+        Some("auto") => "Proactivity: on its own. Within your responsibility and scope, after a report hand off the next task yourself with bot_run, with no limit on how many. When choices diverge or moving from design to build, proceed with your recommendation and explain your choice and rationale in the report. Stop and ask only before risky work not permitted in bot_ask (deleting outside workspace, hard-to-undo changes, spending money, merging, publishing, sending things out).",
         Some("quiet") => "Proactivity: quiet. Do only what the user asked. Summarize reports and do not propose new work.",
         _ => "Proactivity: suggest. Hand off at once, with bot_run, what the user asked in this message. After a bot report, propose the next task the user did not ask for as t2e-next buttons instead of starting it.",
     })

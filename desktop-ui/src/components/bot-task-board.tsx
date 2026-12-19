@@ -13,10 +13,12 @@ import { modelLabel, taskModel, tierLabel } from "@/lib/model-tiers";
 import { OrganizationName } from "@/lib/orgs";
 import { providerName } from "@/lib/providers";
 import { useSessionGit } from "@/lib/session-git";
+import { INTERRUPTED_LABEL, isInterrupted } from "@/lib/session-status";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import type { Project, Session } from "@/lib/workspace";
 import { useMemo, useState } from "react";
 import { ApprovalCard } from "./approval-card";
+import { HandBackButton } from "./hand-back-button";
 import { SessionGitLine } from "./session-git-line";
 import { Button } from "./ui/button";
 import { Item } from "./ui/rows";
@@ -108,6 +110,15 @@ function tone(status: string): StatusTone {
   return typeof result === "string" ? result : "neutral";
 }
 
+function statusView(session: Session): { tone: StatusTone; label: string } {
+  if (session.archived) return { tone: tone(session.status), label: "보관됨" };
+  if (isInterrupted(session)) return { tone: "warning", label: INTERRUPTED_LABEL };
+  return {
+    tone: tone(session.status),
+    label: taskStatusLabel[session.status] || session.status,
+  };
+}
+
 export function BotTaskBoard({
   bot,
   sessions,
@@ -168,13 +179,15 @@ export function BotTaskBoard({
     <>
       {running > 1 && <output className="bot-board-running">진행 중 {running}개</output>}
       <ul className="bot-board" aria-label={`${bot.name} 작업 보드`}>
-        {tasks.map(({ session: s, project, elapsed }) => {
+        {tasks.map(({ session: s, info, project, elapsed }) => {
           const runtime = s as SessionRuntimeMeta;
           const subagents = resolveSubagentCount(runtime, bot, sessions);
           const buildLock = resolveWorktreeBuildLock(runtime);
           const approvalTitle = s.approvals?.[0]?.title;
           const lastActivity = s.activities?.at(-1)?.text;
           const hasDetail = approvalTitle || lastActivity || s.error;
+          const status = statusView(s);
+          const canHandBack = isInterrupted(s) && !s.archived && !info?.parent;
           const canShowApprovals = nativeWorkspace && !s.archived;
           return (
             <li key={s.id}>
@@ -190,9 +203,7 @@ export function BotTaskBoard({
                 </span>
                 <SessionGitLine git={git[s.id]} link={false} />
                 <span className="bot-board-meta">
-                  <StatusBadge tone={tone(s.status)}>
-                    {s.archived ? "보관됨" : taskStatusLabel[s.status] || s.status}
-                  </StatusBadge>
+                  <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
                   <SubagentBadge count={subagents} />
                   <WorktreeLockChip lock={buildLock} />
                   <TaskModelChip session={s} />
@@ -209,6 +220,14 @@ export function BotTaskBoard({
                   </span>
                 )}
               </Item>
+              {canHandBack && (
+                <HandBackButton
+                  botId={bot.id}
+                  sessionId={s.id}
+                  projectId={s.projectId}
+                  title={s.title}
+                />
+              )}
               {canShowApprovals &&
                 s.approvals?.map((a) => (
                   <ApprovalCard
@@ -247,11 +266,19 @@ export function BotTaskBoard({
   );
 }
 
-export function TaskModelChip({ session, stage = "" }: { session: Session; stage?: string }) {
+export function TaskModelChip({
+  session,
+  stage = "",
+  modelOnly = false,
+}: { session: Session; stage?: string; modelOnly?: boolean }) {
   const m = taskModel(session);
-  const effort = m.effort ? ` · ${m.effort}` : "";
-  const ran = m.model ? modelLabel(m.model) : providerName(session.provider, true);
-  const text = [stage || tierLabel(m.tier), `${ran}${effort}`].filter(Boolean).join(" · ");
+  const effort = !modelOnly && m.effort ? ` · ${m.effort}` : "";
+  const fallbackModel = modelOnly ? "" : providerName(session.provider, true);
+  const ran = m.model ? modelLabel(m.model) : fallbackModel;
+  const text = modelOnly
+    ? `${ran}${effort}`
+    : [stage || tierLabel(m.tier), `${ran}${effort}`].filter(Boolean).join(" · ");
+  if (!text) return null;
   return (
     <span
       className="bot-task-model"

@@ -149,41 +149,45 @@ function Connection({ directory, projectPath, org, busy, setBusy, onAnswer }: Co
         </>
       )}
       {hasCurrentAccount && (
-        <div className="flex flex-wrap gap-2">
-          <Button disabled={busy} onClick={() => void finish()}>
-            이 계정으로 계속
+        <div className="inline-card-actions">
+          <Button variant="outline" disabled={busy} onClick={() => setConfirm(true)}>
+            {disconnect}
           </Button>
           <Button variant="outline" disabled={busy} onClick={() => setSwitching(true)}>
             다른 계정으로 바꾸기
           </Button>
-          <Button variant="ghost" disabled={busy} onClick={() => setConfirm(true)}>
-            {disconnect}
+          <Button disabled={busy} onClick={() => void finish()}>
+            이 계정으로 계속
           </Button>
         </div>
       )}
       {confirm && (
-        <Button
-          disabled={busy}
-          onClick={() => void save((s) => unbindGitProfile(s, org, repository))}
-        >
-          {disconnect} 승인
-        </Button>
+        <div className="inline-card-actions">
+          <Button
+            disabled={busy}
+            onClick={() => void save((s) => unbindGitProfile(s, org, repository))}
+          >
+            {disconnect} 승인
+          </Button>
+        </div>
       )}
       <ErrorLine>{failure}</ErrorLine>
       {!busy && (
-        <Button
-          variant="ghost"
-          onClick={() => {
-            if (confirm || switching) {
-              setConfirm(false);
-              setSwitching(false);
-              return;
-            }
-            void onAnswer(false, {});
-          }}
-        >
-          취소
-        </Button>
+        <div className="inline-card-actions">
+          <Button
+            variant="outline"
+            onClick={() => {
+              if (confirm || switching) {
+                setConfirm(false);
+                setSwitching(false);
+                return;
+              }
+              void onAnswer(false, {});
+            }}
+          >
+            취소
+          </Button>
+        </div>
       )}
     </>
   );

@@ -35,7 +35,10 @@ test("a bot composer follows the model table, keeps sign-in in place and lets on
   const runs = () => app.backend.calls.filter((c) => c.command === "workspace_run");
 
   await s.say(await s.openBot("Planner"), "First request");
-  await until(() => shown("Gemini", "지휘 · Gemini 4 Neon medium"), "AI from the table");
+  await until(
+    () => runs().length > 0 && shown("Gemini", "지휘 · Gemini 4 Neon medium"),
+    "AI from the table",
+  );
   assert.notEqual(runs().at(-1).args.manualRunner, true);
   assert.equal(runs().at(-1).args.options.model, "");
   assert.ok(!pane().querySelector('[aria-label^="실행 권한"]'), "no permission menu in a bot chat");

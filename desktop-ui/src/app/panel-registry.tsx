@@ -30,7 +30,6 @@ import { WorkflowList } from "@/components/chat-blocks/workflow-list";
 import { JournalPanel } from "@/components/journal-panel";
 import type { WorkSeed } from "@/components/project-workspace";
 import { SettingsPanel } from "@/components/settings-panel";
-import { AgentActivity } from "@/components/today-workspace";
 import { UsageOverview } from "@/components/usage-panel";
 import { OrganizationLanguage } from "@/features/organizations/language";
 import { displayLanguage } from "@/lib/error-text";
@@ -58,7 +57,7 @@ export type PanelContext = {
   onBrowserAccountTag: (tag: string) => void;
 };
 export type PanelRender = (panel: PanelContext) => ReactNode;
-type RenderedPanelId = Exclude<BuiltinPanelId, "media">;
+type RenderedPanelId = BuiltinPanelId;
 
 const sessionCommand =
   (command: "rename" | "resume" | "compact" | "remote-control"): PanelRender =>
@@ -198,7 +197,6 @@ const panelRenderers: Record<RenderedPanelId, PanelRender> = {
       }
     />
   ),
-  agents: (p) => <AgentActivity org={p.org} onProject={p.openProject} />,
   insights: (p) => (
     <InsightsPanel org={p.org} report={p.usage.report} onOpenSession={p.openProject} />
   ),
@@ -209,8 +207,5 @@ const panelRenderers: Record<RenderedPanelId, PanelRender> = {
 export type PanelEntry = PanelMeta & { id: BuiltinPanelId; render: PanelRender };
 
 export const panelRegistry = Object.fromEntries(
-  builtinPanelIds.map((id) => [
-    id,
-    { ...panelCatalog[id], id, render: id === "media" ? usagePane : panelRenderers[id] },
-  ]),
+  builtinPanelIds.map((id) => [id, { ...panelCatalog[id], id, render: panelRenderers[id] }]),
 ) as Record<BuiltinPanelId, PanelEntry>;

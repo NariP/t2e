@@ -1,9 +1,6 @@
 .remote-settings {
-  border: 1px solid var(--border);
-  border-radius: 18px;
-  padding: 24px;
-  margin: 24px 0;
-  background: var(--card);
+  padding: 0;
+  margin: 0;
 }
 .remote-settings h2 {
   display: flex;
@@ -31,9 +28,9 @@
   margin-top: 20px;
 }
 .pair-code strong {
-  font-size: 32px;
-  letter-spacing: .18em;
-  color: var(--primary);
+  font-size: 20px;
+  letter-spacing: 0.06em;
+  color: var(--foreground);
 }
 .remote-login {
   max-width: 420px;
@@ -243,22 +240,25 @@
 .remote-organizations {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
-  margin-bottom: 12px;
+  gap: 8px;
 }
 .remote-organizations label {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: var(--icon-label-gap, 8px);
-  padding: 10px 14px;
+  gap: 5px;
+  padding: 4px 10px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 999px;
   cursor: pointer;
   background: var(--card);
+  font-size: 12px;
+  font-weight: 500;
 }
 .remote-organizations label.selected {
-  border-color: var(--primary);
-  background: var(--secondary);
+  border-color: var(--brand-subtle-border);
+  background: var(--sidebar-accent);
+  color: var(--sidebar-accent-foreground);
+  font-weight: 600;
 }
 .remote-organizations input,
 .remote-permission input {
@@ -271,17 +271,6 @@
 .remote-settings .remote-permission {
   gap: var(--icon-label-gap, 8px);
   font-weight: 500;
-}
-.remote-access {
-  display: grid;
-  gap: 10px;
-}
-.remote-access details {
-  color: var(--muted-foreground);
-  font-size: 13px;
-}
-.remote-access details[open] :is(p, output:not([data-inline], [data-block])) {
-  padding-top: 8px;
 }
 .remote-pair-actions {
   display: flex;
@@ -298,21 +287,22 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px 20px;
+  gap: 12px 16px;
   margin: 0;
-  padding: 18px 20px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--secondary);
+  padding: 14px 16px;
+  background: color-mix(in srgb, var(--secondary) 45%, var(--card));
+  border-bottom-left-radius: 12px;
+  border-bottom-right-radius: 12px;
 }
 .pair-code > .lucide {
   flex-shrink: 0;
   border-radius: 8px;
 }
 .pair-digits {
-  display: grid;
-  justify-items: start;
-  gap: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
   font-variant-numeric: tabular-nums;
 }
 .remote-settings .pair-code > :is(p, output:not([data-inline], [data-block])) {
@@ -321,14 +311,15 @@
 }
 .pair-countdown {
   display: inline-flex;
-  gap: 8px;
+  gap: 4px;
   align-items: center;
-  font-size: 14px;
+  font-size: 12.5px;
   color: var(--muted-foreground);
 }
 .pair-countdown b {
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
-  color: var(--primary);
+  color: var(--muted-foreground);
 }
 .remote-settings .pair-code.expired {
   background: var(--card);
@@ -638,7 +629,7 @@ main.remote-app {
   min-width: 0;
 }
 .utility-page .settings-panel .remote-settings {
-  padding: 20px 0;
+  padding: 0;
   border: 0;
   border-radius: 0;
   margin: 0;

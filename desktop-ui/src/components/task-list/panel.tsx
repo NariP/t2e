@@ -70,9 +70,18 @@ export function TaskPanel() {
       </p>
       <Tabs value={filter} onValueChange={(v) => setFilter(v as Filter)}>
         <TabsList aria-label="task 거르기">
-          <TabsTrigger value="open">진행 중 {open.length}</TabsTrigger>
-          <TabsTrigger value="done">완료 {done.length}</TabsTrigger>
-          <TabsTrigger value="all">전체</TabsTrigger>
+          <TabsTrigger value="open">
+            <span>진행 중</span>
+            <span className="bot-tasklist-count">{open.length}</span>
+          </TabsTrigger>
+          <TabsTrigger value="done">
+            <span>완료</span>
+            <span className="bot-tasklist-count">{done.length}</span>
+          </TabsTrigger>
+          <TabsTrigger value="all">
+            <span>전체</span>
+            <span className="bot-tasklist-count">{all.length}</span>
+          </TabsTrigger>
         </TabsList>
       </Tabs>
       <Input

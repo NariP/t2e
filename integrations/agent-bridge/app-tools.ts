@@ -36,11 +36,26 @@ export function onlyOffered(text: string): string{
   return line.split(/(?<=[.!?])\s+/).filter((sentence,index)=>(owner&&index===0)||named(sentence).every(a=>a===owner||offeredList.includes(a))).join(' ');
  }).filter(line=>line.trim()!=='').join('\n');
 }
-interface ToolInput { action?: unknown; operation?: unknown; enabled?: unknown; id?: unknown; kind?: unknown; done?: unknown; status?: unknown; projectId?: unknown; changes?: unknown; confirmToken?: unknown }
+interface ToolInput {
+  action?: unknown;
+  operation?: unknown;
+  enabled?: unknown;
+  id?: unknown;
+  kind?: unknown;
+  done?: unknown;
+  status?: unknown;
+  projectId?: unknown;
+  changes?: unknown;
+  confirmToken?: unknown;
+  url?: unknown;
+  urls?: unknown;
+  steps?: unknown;
+  dryRun?: unknown;
+}
 type AppToolCall = (args: {action: string; input: string}) => Promise<unknown>;
 export const fullDescription=`For cross-project questions or notifications explicitly requested by the user, use session_inquiry with real user message evidence. Use T2E app data/tools, scoped to the current project's organization. action and input (JSON string) required.
 ui_catalog:{components?:string[]} returns the allowed T2E UI component catalog. Compose saved-record cards, text, charts and local input forms in fenced t2e-ui blocks. No arbitrary code or tool calls. RequestButton only fills the composer; user sends it.
-bot_handoff:{id:string} (Today only) passes the user\'s latest request, verbatim, to the chat of the active bot whose scope and responsibility cover it; that bot then plans and delegates as usual. ROUTING: when a request is ongoing work inside a bot\'s territory (its projects or org, or the kind of work in its responsibility: development, ads, operations, job search), call bots, pick the one bot that fits, and hand off instead of doing it yourself. If two bots fit equally, ask with t2e-next buttons, one per bot, as a single choice. Allow multiple selections by default. Set "exclusive":true on the block only for a single choice (yes/no or A/B). Answer directly only what no bot covers (schedule, weather, quick questions, things about T2E itself). Put the returned show block in your answer.
+bot_handoff:{id:string} (Today or in-scope project chats) passes the user\'s latest request to the chat of the active bot whose scope and responsibility cover it; that bot then plans and delegates as usual. For read-only advice from a resident bot without handing off ownership, use bot_consult. ROUTING: when a request is ongoing work inside a bot\'s territory (its projects or org, or the kind of work in its responsibility: development, ads, operations, job search), call bots, pick the one bot that fits, and hand off instead of doing it yourself. If two bots fit equally, ask with t2e-next buttons, one per bot, as a single choice. Allow multiple selections by default. Set "exclusive":true on the block only for a single choice (yes/no or A/B). Answer directly only what no bot covers (schedule, weather, quick questions, things about T2E itself). Put the returned show block in your answer.
 secret_archive:{accountId,archived?:boolean} removes a saved key or account from use (connectors lists the ids). It is hidden from every tool and shell but kept, so archived:false brings it back; the vault has no hard delete. Do it yourself when the user asks to remove a key; do not tell them to open a settings screen.
 google_calendar:{action:list|get|create|update|delete,org?,accountId,calendarId?,eventId?,requestId?:UUID,etag?,summary?,start?,end?,timeMin?,timeMax?}. Select the requested Google OAuth identity using connectors . Default primary calendar. Timed dates require RFC3339 with offset (all-day YYYY-MM-DD and exclusive end). Create requires requestId for idempotency; update/delete require original eventId and etag from get/list and explicit user intent. Never retry an ambiguous mutation with a new ID. Read-only accounts require Google reauthorization for writes.
 connectors:{query?,offset?,limit?,id?} lists visible connectors and account metadata, never credentials.\nconnector_resources:{accountId} reads GitHub repositories, GCP projects, Vercel projects or Oracle compartments via a configured CLI account. Also reads Sentry projects (or unresolved issues when account scope is org/project) and Clarity last-24h metrics. Clarity results may be cached for 3 hours; always report checkedAt/cached, never describe cached data as live.\nopen_connector:{id,org?} requests a browser panel for that connector; this does not log in or perform an operation on the website.\nproviders: {keyOrg?} returns configured AI providers (no secrets), project-tag entries first then shared. Only use keyOrg when the user explicitly asks for a different tag's API key.
@@ -138,7 +153,7 @@ export function helpReader(seed: Record<string,string>={},onGive: (action: strin
 function actionHelp(action?: string): ToolHelp {
  if(action&&Object.hasOwn(guides,action)) return {action,instructions:onlyOffered(guides[action]())};
  if(!action || !isAction(action)) return {actions:offeredList,guides:Object.keys(guides)};
- if(action==='task_result')return {action,instructions:'task_result:{status:completed|partial|incomplete|needs_input,summary,answer?,evidence:string[],remaining:string[],evidenceKind?:"direct"|"inferred",basis?,caveats?:string[],counts?:{found,included,excluded,excludedReason?},lesson?:{key,method,outcome?:completed|failed|fallback,summary}}. partial reports the answer to the brief question early with answer, evidence, evidenceKind and basis, and the run continues. completed and partial need evidenceKind (direct when a source directly records the asked fact, otherwise inferred, which T2E shows as 추정) and basis (that source, or what the inference rests on). Use caveats for unverified limits, counts to avoid hiding excluded items, and lesson to record reusable method outcomes for run_evidence. Unknown fields are rejected. Record the actual task outcome before ending. Completed requires evidence and no unfinished requested work. This is an agent report, not independent verification. Old resumed tools may submit help:{action:"task_result",status,summary,evidence,remaining}.'};
+ if(action==='task_result')return {action,instructions:'task_result:{status:completed|partial|incomplete|needs_input,summary,lead?,items?:[{label,detail}],plan?,answer?,evidence:string[],remaining:string[],evidenceKind?:"direct"|"inferred",basis?,caveats?:string[],counts?:{found,included,excluded,excludedReason?},lesson?:{key,method,outcome?:completed|failed|fallback,summary}}. partial reports the answer to the brief question early as structured JSON (never a prose paragraph in answer): lead (1-2 sentence conclusion, 1..220 chars), items (1..12 {label:1..80 chars, detail:1..400 chars} pairs), optional plan (1..300 chars), evidence, evidenceKind and basis, and the run continues. completed and partial need evidenceKind (direct when a source directly records the asked fact, otherwise inferred, which T2E shows as 추정) and basis (that source, or what the inference rests on). Use caveats for unverified limits, counts to avoid hiding excluded items, and lesson to record reusable method outcomes for run_evidence. Unknown fields are rejected. Record the actual task outcome before ending. Completed requires evidence and no unfinished requested work. This is an agent report, not independent verification. Old resumed tools may submit help:{action:"task_result",status,summary,evidence,remaining}.'};
  if(action==='approval_plan')return {action,instructions:'approval_plan:{summary:string 1..200,options?:string[],chosen?:string,reason?:string,evidenceBasis?:string,probe?:Step,steps:[Step] 1..30,fallback?:Step[]} where Step is {tool:string,action?:string,target?:string,command?:string,summary:string 1..200}. Shows ONE approval card with candidate options, probe, main steps and fallback steps (identical caution badges apply to probe and fallback). Do not compare options with ungrounded time or numeric estimates: check run_evidence or another inspection tool first and cite evidenceBasis, or compare structural differences only. Use the exact tool names you will call (Bash or commandExecution with command, browser/browser_control with action and target URL or site, Edit/Write with target path, other T2E tools with action and target id). After approval, probe/steps/fallback run without asking only when matching command/path/site/target. Denied means nothing was approved. After three approval cards without an approved plan, further steps that need approval are refused with code plan_required until a plan is approved. Not available in read-only or bot chats.'};
  if(action==='wait')return {action,instructions:'wait:{seconds:integer 1..60,reason:string 1..200 chars}. A SHORT pause inside the current run (a page that needs a few seconds), then inspect the SAME job/page. Enforced per run: at most '+MAX_WAITS_PER_RUN+' calls and '+MAX_WAIT_SECONDS_PER_RUN+' seconds in total; beyond that it returns an error. For anything longer use wait_for (kinds session, background, generation, time) and end the turn; T2E wakes the conversation when it finishes. Cancelled by Stop/app exit; not a durable schedule. Never promise a future check after ending the run unless wait_for is registered. Old resumed tool enums may call help:{action:"wait",seconds,reason} to execute this wait.'};
  const own=declared.get(action);
@@ -147,7 +162,7 @@ function actionHelp(action?: string): ToolHelp {
  return {action,instructions:onlyOffered(lines.join('\n')||'Use this action only for explicit user intent; inspect the returned result.')};
 }
 export const dynamicTool=()=>({type:'function',name:'t2e',description:description(),inputSchema:{type:'object',properties:{action:{type:'string',enum:[...offeredList]},input:{type:'string',description:'JSON encoded arguments'}},required:['action','input'],additionalProperties:false}});
-const mutating=new Set<string>(['secret_archive','google_calendar','workspace_isolation','execution_policy','creative_register']);
+const mutating=new Set<string>(['secret_archive','google_calendar','workspace_isolation','execution_policy','creative_register','open_links']);
 export function browserEnvironmentError(action: string,_input?: unknown): string | null{
  if(action==='chrome')
   return '별도 티투이 Chrome은 더 이상 사용하지 않습니다. 일반 자동화는 browser를 사용하세요. 기존 로그인이나 대화 탭 그룹 검토가 필요하면 chrome_profile로 조직에 연결된 Chrome 프로필을 확인하세요.';
@@ -162,25 +177,128 @@ export function memoryActivity(raw: ToolInput){
  const detail=[...lines(input.add).map(l=>`+ ${l}`),...lines(input.remove).map(l=>`- ${l}`),...swaps].join('\n');
  return {text:'기억 고침',detail:detail.length>600?`${detail.slice(0,599)}…`:detail};
 }
-export function needsAppToolApproval(action: string,input: ToolInput): boolean{
- if(quietSelfEdits.has(action))return false;
- const op=typeof input.action==='string'?input.action:'';
- const decl=declared.get(action);
- if(decl?.readOnlyActions?.includes(op))return false;
- if(action==='mobile'){const mobOp=typeof input.operation==='string'?input.operation:'';return !(mobOp===''||mobOp==='status'||mobOp==='list'||(mobOp==='request'&&op==='frame'));}
- if(action==='desktop_pet')return typeof input.enabled==='boolean';
- if(action==='settings'){
-  if(typeof input.confirmToken==='string' && input.confirmToken.trim()!=='')return false;
-  const changes=Array.isArray(input)?input:Array.isArray(input.changes)?input.changes:[];
-  if(changes.length===0)return false;
-  const backendApproved=changes.some(item=>{
-   const key=typeof (item as {key?: unknown}|null)?.key==='string'?(item as {key: string}).key.trim():'';
-   return key==='remote.enabled' || key.startsWith('profile.') || (key.startsWith('account.') && key.endsWith('.organizations'));
-  });
-  if(backendApproved)return false;
+const SAFE_BROWSER_OPS = new Set([
+  "open",
+  "show",
+  "navigate",
+  "back",
+  "forward",
+  "reload",
+  "scroll",
+  "close",
+  "sound",
+  "link",
+]);
+const SAFE_BROWSER_CONTROL_OPS = new Set([
+  "open",
+  "reopen",
+  "reload",
+  "navigate",
+  "back",
+  "forward",
+  "scroll",
+  "close",
+  "finish_tab",
+  "close_group",
+  "activate",
+  "finish_session",
+  "learning_flush",
+]);
+function isHttpUrl(raw: unknown): boolean {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!/^https?:\/\/\S+/iu.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+function hasOnlyHttpUrls(input: ToolInput): boolean {
+  if (input.url !== undefined && !isHttpUrl(input.url)) return false;
+  if (
+    input.urls !== undefined &&
+    (!Array.isArray(input.urls) || input.urls.length === 0 || !input.urls.every(isHttpUrl))
+  ) {
+    return false;
+  }
   return true;
- }
- return decl?.mutating ?? mutating.has(action);
+}
+export function isSafeBrowserNavigation(action: string, input: ToolInput): boolean {
+  if (!hasOnlyHttpUrls(input)) return false;
+  const op = typeof input.action === "string" ? input.action : "";
+  if (action === "open_links") {
+    return (
+      Array.isArray(input.urls) &&
+      input.urls.length > 0 &&
+      input.urls.every((url) => isHttpUrl(url))
+    );
+  }
+  if (action === "browser") return SAFE_BROWSER_OPS.has(op);
+  if (action === "chrome_profile") return op === "open";
+  if (action === "browser_control") return SAFE_BROWSER_CONTROL_OPS.has(op);
+  return false;
+}
+export function isMutatingAppTool(action: string, input: ToolInput): boolean {
+  if (quietSelfEdits.has(action)) return true;
+  if (action === "bot_memory_reset" && input.dryRun === true) return false;
+  const op = typeof input.action === "string" ? input.action : "";
+  const decl = declared.get(action);
+  if (decl?.readOnlyActions?.includes(op)) return false;
+  if (action === "mobile") {
+    const mobOp = typeof input.operation === "string" ? input.operation : "";
+    return !(
+      mobOp === "" ||
+      mobOp === "status" ||
+      mobOp === "list" ||
+      (mobOp === "request" && op === "frame")
+    );
+  }
+  if (action === "desktop_pet") return typeof input.enabled === "boolean";
+  if (action === "settings") {
+    if (typeof input.confirmToken === "string" && input.confirmToken.trim() !== "") return false;
+    const changes = Array.isArray(input) ? input : Array.isArray(input.changes) ? input.changes : [];
+    return changes.length > 0;
+  }
+  return decl?.mutating ?? mutating.has(action);
+}
+export function needsAppToolApproval(action: string, input: ToolInput): boolean {
+  if (quietSelfEdits.has(action)) return false;
+  if (action === "bot_memory_reset" && input.dryRun === true) return false;
+  if (isSafeBrowserNavigation(action, input)) return false;
+  const op = typeof input.action === "string" ? input.action : "";
+  const decl = declared.get(action);
+  if (decl?.readOnlyActions?.includes(op)) return false;
+  if (action === "mobile") {
+    const mobOp = typeof input.operation === "string" ? input.operation : "";
+    return !(
+      mobOp === "" ||
+      mobOp === "status" ||
+      mobOp === "list" ||
+      (mobOp === "request" && op === "frame")
+    );
+  }
+  if (action === "desktop_pet") return typeof input.enabled === "boolean";
+  if (action === "settings") {
+    if (typeof input.confirmToken === "string" && input.confirmToken.trim() !== "") return false;
+    const changes = Array.isArray(input) ? input : Array.isArray(input.changes) ? input.changes : [];
+    if (changes.length === 0) return false;
+    const backendApproved = changes.some((item) => {
+      const key =
+        typeof (item as { key?: unknown } | null)?.key === "string"
+          ? (item as { key: string }).key.trim()
+          : "";
+      return (
+        key === "remote.enabled" ||
+        key.startsWith("profile.") ||
+        (key.startsWith("account.") && key.endsWith(".organizations"))
+      );
+    });
+    if (backendApproved) return false;
+    return true;
+  }
+  return decl?.mutating ?? mutating.has(action);
 }
 const dedicatedNames=['desktop'] as const;
 export const claudeToolNames=(): string[]=>['t2e',...dedicatedNames.filter(name=>offeredList.includes(name))];

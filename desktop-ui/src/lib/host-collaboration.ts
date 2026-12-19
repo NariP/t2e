@@ -63,9 +63,10 @@ export async function council(args: Args) {
   return { council: true, sessionId: thread };
 }
 export async function review(args: Args) {
+  const runners = ["claude", "codex", "gemini"];
   if (
-    !["claude", "codex"].includes(String(args.first)) ||
-    !["claude", "codex"].includes(String(args.second)) ||
+    !runners.includes(String(args.first)) ||
+    !runners.includes(String(args.second)) ||
     args.first === args.second
   )
     throw Error("서로 다른 두 실행기를 선택해 주세요.");
@@ -89,15 +90,22 @@ export async function review(args: Args) {
     action: "changes",
     path: null,
   });
+  const modelFor = (target: string) => {
+    if (args.first === target) return args.firstModel;
+    if (args.second === target) return args.secondModel;
+    return undefined;
+  };
   await invoke("workspace_review", {
     request: {
       thread: id,
       request,
       paths: files.map((f) => f.path),
       first: args.first,
+      second: args.second,
       instruction: args.prompt,
-      claudeModel: args.first === "claude" ? args.firstModel : args.secondModel,
-      codexModel: args.first === "codex" ? args.firstModel : args.secondModel,
+      claudeModel: modelFor("claude"),
+      codexModel: modelFor("codex"),
+      geminiModel: modelFor("gemini"),
     },
   });
   return id;

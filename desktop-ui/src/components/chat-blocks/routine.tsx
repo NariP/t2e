@@ -67,7 +67,7 @@ const repeat: Record<string, string> = {
 function getSchedule(item: RoutineCard) {
   if (item.schedule) return item.schedule;
   if (item.afterRoutine) return "선행 루틴 완료 후";
-  return `${repeat[item.repeat || ""] || ""} · ${item.nextRun ? date(item.nextRun) : "—"}`;
+  return `${repeat[item.repeat || ""] || ""} · ${item.nextRun ? date(item.nextRun) : "-"}`;
 }
 
 function RoutineResult({ status }: { status?: string }) {
@@ -174,7 +174,7 @@ export function ChatRoutine({
               </StatusBadge>
             )}
             {(item.agentSettled || item.settledState === "settled") && (
-              <StatusBadge tone="success">agent_settled</StatusBadge>
+              <StatusBadge tone="success">정리 완료</StatusBadge>
             )}
             <StatusBadge tone={item.enabled ? "success" : "neutral"}>
               {item.enabled ? "예약 켜짐" : "예약 꺼짐"}
@@ -208,7 +208,7 @@ export function ChatRoutine({
       <ErrorLine>{error}</ErrorLine>
       <footer>
         <Button
-          variant="ghost"
+          variant="outline"
           size="sm"
           disabled={busy}
           onClick={() => {
@@ -236,7 +236,7 @@ export function ChatRoutine({
               : "켤까요? 다음 예약부터 실행돼요."}
           </p>
           <div>
-            <Button variant="ghost" size="sm" onClick={() => setConfirm(false)}>
+            <Button variant="outline" size="sm" onClick={() => setConfirm(false)}>
               취소
             </Button>
             <Button size="sm" onClick={() => void toggle()} disabled={busy}>

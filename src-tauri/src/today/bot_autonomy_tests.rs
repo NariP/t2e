@@ -19,14 +19,7 @@ fn opted_in_bot_follows_recommendations_but_waits_at_design_handoff_and_risky_ac
     assert!(provide(&db, &review.turn.id, &review.turn.request, &next)
         .unwrap()
         .unwrap()
-        .contains("recommendation"));
-    assert!(claim(&mut db).unwrap().is_none());
-    let gate = gates(&db, "one", "b").unwrap()[0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert!(approve(&db, "two", "b", &gate, true).is_err());
-    approve(&db, "one", "b", &gate, true).unwrap();
+        .contains("Continuing with this recommendation"));
     let build = claim(&mut db).unwrap().unwrap();
     assert_eq!(build.kind, "work");
     model::delegation::report(
@@ -39,6 +32,8 @@ fn opted_in_bot_follows_recommendations_but_waits_at_design_handoff_and_risky_ac
     .unwrap();
     let review = claim(&mut db).unwrap().unwrap();
     provide(&db,&review.turn.id,&review.turn.request,&json!({"phase":"review","text":"Compare the draft","recommendation":"Review clarity","risk":"read"})).unwrap();
+    db.execute("INSERT INTO bot_ask(bot,kind) VALUES('b','merge')", [])
+        .unwrap();
     let quality = claim(&mut db).unwrap().unwrap();
     assert_eq!(quality.kind, "work");
     model::delegation::report(
@@ -46,6 +41,24 @@ fn opted_in_bot_follows_recommendations_but_waits_at_design_handoff_and_risky_ac
         &quality.turn.id,
         &quality.turn.request,
         "Quality checked",
+        "done",
+    )
+    .unwrap();
+    let review = claim(&mut db).unwrap().unwrap();
+    provide(
+        &db,
+        &review.turn.id,
+        &review.turn.request,
+        &json!({"phase":"build","text":"Merge approved branch","recommendation":"Fast-forward merge","risk":"merge"}),
+    )
+    .unwrap();
+    let merge_work = claim(&mut db).unwrap().unwrap();
+    assert_eq!(merge_work.kind, "work");
+    model::delegation::report(
+        &db,
+        &merge_work.turn.id,
+        &merge_work.turn.request,
+        "Merged cleanly",
         "done",
     )
     .unwrap();
@@ -62,6 +75,7 @@ fn opted_in_bot_follows_recommendations_but_waits_at_design_handoff_and_risky_ac
         .as_str()
         .unwrap()
         .to_owned();
+    assert!(approve(&db, "two", "b", &gate, true).is_err());
     approve(&db, "one", "b", &gate, false).unwrap();
     assert!(claim(&mut db).unwrap().is_none());
     db.execute("UPDATE bot_config SET autonomous=0 WHERE bot='b'", [])
@@ -116,7 +130,7 @@ fn a_bot_task_that_fails_before_it_starts_gives_its_place_back() {
     model::delegation::report(&db, &first, "initial", "Design complete", "done").unwrap();
     model::delegation::report(&db, &first, "initial", "Design complete", "done").unwrap();
     let review = claim(&mut db).unwrap().unwrap();
-    let next = json!({"phase":"build","text":"Draft the release note locally","recommendation":"Use the revised introduction","risk":"read"});
+    let next = json!({"phase":"build","text":"Send the release note","recommendation":"Use the revised introduction","risk":"send"});
     provide(&db, &review.turn.id, &review.turn.request, &next).unwrap();
     let gate = gates(&db, "one", "b").unwrap()[0]["id"]
         .as_str()

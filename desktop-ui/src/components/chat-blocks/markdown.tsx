@@ -3,6 +3,7 @@ import { attemptSync } from "@/lib/attempt";
 import { blockLanguage } from "@/lib/chat-blocks";
 import { fileReference, showInCodeView } from "@/lib/code-view";
 import { mediaReference, writtenMedia } from "@/lib/creative-media";
+import { parseEarlyAnswer } from "@/lib/early-answer";
 import { linkedFile } from "@/lib/file-reference";
 import { isLiveId } from "@/lib/live-reply";
 import { Children, Component, type ReactNode, isValidElement, useCallback, useMemo } from "react";
@@ -14,6 +15,7 @@ import { MediaGallery, MediaThumb } from "../media-thumbs";
 import { Pressable } from "../ui/rows";
 import { useWorkbench } from "../workbench";
 import { type BlockContext, type DrawCard, chatCard } from "./cards";
+import { EarlyAnswerCard } from "./early-answer";
 import "./styles.css";
 class BlockBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -199,6 +201,10 @@ export function ChatMarkdown({
     }),
     [assistant, projectId, sessionId, messageId, canExecute, openFile],
   );
+  const early = assistant ? parseEarlyAnswer(text) : null;
+  if (early) {
+    return <EarlyAnswerCard data={early} />;
+  }
   return (
     <>
       <ReactMarkdown urlTransform={linkUrl} remarkPlugins={[remarkGfm]} components={components}>

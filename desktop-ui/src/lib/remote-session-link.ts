@@ -16,6 +16,9 @@ export function remoteTarget(search: string): RemoteTarget | null {
 }
 
 export function linkedSession(workspace: Workspace, target: RemoteTarget) {
-  if (!workspace.projects.some((p) => p.id === target.project)) return undefined;
-  return workspace.sessions.find((s) => s.id === target.session && s.projectId === target.project);
+  const session = workspace.sessions.find(
+    (s) => s.id === target.session && s.projectId === target.project,
+  );
+  if (session?.kind === "bot-chat") return session;
+  return workspace.projects.some((p) => p.id === target.project) ? session : undefined;
 }

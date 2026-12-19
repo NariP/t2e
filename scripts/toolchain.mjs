@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, realpathSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import {
@@ -12,8 +13,17 @@ import {
 } from "./verification.mjs";
 
 import { cargoEnv } from "./cargo-target.mjs";
-import { locateRustSources } from "./source-snapshot.mjs";
-import { manifests as crates } from "./verify-changed-plan.mjs";
+import { locateRustSources, sourceFiles } from "./source-snapshot.mjs";
+import {
+  computeTargetDigests,
+  ensureTauriBundleResources,
+  loadVerificationCache,
+  mappedExpectations,
+  partitionCachedRustCrates,
+  recordPassedRustCrate,
+  saveVerificationCache,
+} from "./verification-cache.mjs";
+import { manifests as crates, readPlanningSources } from "./verify-changed-plan.mjs";
 
 const [command, ...args] = process.argv.slice(2);
 const release =
@@ -114,23 +124,82 @@ async function rustTests(manifest, verification) {
     rows,
     cargoFailure(exit, signal, out),
   );
-  return exit ?? 1;
+  return { exit: exit ?? 1, rows };
 }
 const run = record ? await openRun() : null;
+const isVerify = ["verify", "verify-crates"].includes(command);
+const cacheRead = isVerify && process.env.T2E_VERIFY_CACHE === "1";
+const cacheWrite = isVerify && process.env.T2E_VERIFY_CACHE_WRITE !== "0";
+const cacheFile = resolve(process.env.T2E_VERIFY_CACHE_PATH || ".out/verification/cache/v1.json");
+const canUseCache =
+  (cacheRead || cacheWrite) && existsSync(".git") && existsSync("quality/source-tests.json");
+let rustDigests = null;
+let activeCrates = selectedCrates;
 const checkRows = [];
+
+if (canUseCache) {
+  const [sources, snapshot, planText, cache] = await Promise.all([
+    readPlanningSources(),
+    sourceFiles(),
+    readFile("quality/source-tests.json", "utf8"),
+    loadVerificationCache(cacheFile),
+  ]);
+  rustDigests = computeTargetDigests({
+    sources,
+    fileHashes: snapshot.files,
+    tests: [],
+  }).crates;
+  if (cacheRead) {
+    const expectations = mappedExpectations(JSON.parse(planText));
+    const partitioned = partitionCachedRustCrates({
+      crates: selectedCrates,
+      digests: rustDigests,
+      cache,
+      expectations,
+    });
+    activeCrates = partitioned.toRun;
+    if (partitioned.cachedCrates.length) {
+      checkRows.push(...partitioned.checkRows);
+      await saveSuite(run, "check-rust", checkRows.find((row) => row.exit)?.exit ?? 0, checkRows);
+      for (const manifest of partitioned.cachedCrates) {
+        const cachedRows = partitioned.rustRowsByCrate.get(manifest) ?? [];
+        await saveSuite(
+          run,
+          `rust-${manifest.split("/").slice(0, -1).join("-")}`,
+          0,
+          cachedRows,
+          null,
+        );
+      }
+      console.log(`Rust cache hit: ${partitioned.cachedCrates.join(", ")}`);
+    }
+    checks = activeCrates.map((m) => [
+      ...cargo(m, "clippy", "--locked", "--all-targets"),
+      "--",
+      "-D",
+      "warnings",
+    ]);
+  }
+}
+
+if (isVerify && activeCrates.includes("src-tauri/Cargo.toml")) {
+  ensureTauriBundleResources(env);
+}
+
+const clippyByManifest = new Map();
 for (const [program, ...parameters] of record ? checks : [[command, ...args]]) {
   const startedAt = Date.now();
   const result = spawnSync(program, parameters, { stdio: "inherit", env });
   if (checks.length) {
     const manifest = parameters[parameters.indexOf("--manifest-path") + 1];
-    checkRows.push(
-      checkObservation(
-        manifest,
-        [program, ...parameters],
-        result.status ?? 1,
-        Date.now() - startedAt,
-      ),
+    const observation = checkObservation(
+      manifest,
+      [program, ...parameters],
+      result.status ?? 1,
+      Date.now() - startedAt,
     );
+    clippyByManifest.set(manifest, observation);
+    checkRows.push(observation);
     await saveSuite(
       run,
       command === "format" ? "check-rust-format" : "check-rust",
@@ -148,9 +217,25 @@ for (const [program, ...parameters] of record ? checks : [[command, ...args]]) {
   }
 }
 if (["verify", "verify-crates", "test-records"].includes(command)) {
-  for (const manifest of selectedCrates) {
-    const code = await rustTests(manifest, run);
-    if (code) process.exitCode = code;
+  const passedCrateRows = new Map();
+  for (const manifest of activeCrates) {
+    const result = await rustTests(manifest, run);
+    if (result.exit) process.exitCode = result.exit;
+    else passedCrateRows.set(manifest, result.rows);
+  }
+  if (cacheWrite && rustDigests && passedCrateRows.size) {
+    const latest = await loadVerificationCache(cacheFile);
+    for (const [manifest, rows] of passedCrateRows) {
+      recordPassedRustCrate({
+        cache: latest,
+        runId: run.id,
+        manifest,
+        digest: rustDigests.get(manifest),
+        checkRow: clippyByManifest.get(manifest),
+        rows,
+      });
+    }
+    await saveVerificationCache(cacheFile, latest);
   }
   await summarize(run);
 }

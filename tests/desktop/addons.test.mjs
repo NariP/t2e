@@ -64,18 +64,18 @@ test("an add-on tab sits beside built-in tabs and stays visible while the user t
     "composer",
   );
   await view.click("추가 메뉴");
-  await view.click("실행 현황");
+  await view.click("상호 리뷰");
   await view.click("추가 메뉴");
   await view.click("Sample board");
   await view.find(() => h.tabs().includes("Sample board"), "add-on tab");
-  assert.deepEqual(h.tabs(), ["실행 현황", "Sample board"]);
+  assert.deepEqual(h.tabs(), ["상호 리뷰", "Sample board"]);
   h.type(composer, "Draft while the board stays open");
   await pause(30);
   assert.equal(composer.value, "Draft while the board stays open");
   assert.equal(h.activeBody().getAttribute("aria-label"), "Sample board");
   assert.ok(frameIn(h.activeBody()));
-  h.byText('[role="tab"]', "실행 현황", h.panel()).click();
-  await view.find(() => h.activeBody()?.getAttribute("aria-label") === "실행 현황", "built-in");
+  h.byText('[role="tab"]', "상호 리뷰", h.panel()).click();
+  await view.find(() => h.activeBody()?.getAttribute("aria-label") === "상호 리뷰", "built-in");
   h.byText('[role="tab"]', "Sample board", h.panel()).click();
   await view.find(() => frameIn(h.activeBody()), "add-on tab again");
   assert.equal(composer.value, "Draft while the board stays open");

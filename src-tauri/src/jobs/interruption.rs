@@ -49,7 +49,7 @@ pub(crate) fn finish(tx: &Connection, thread: &str, request: &str) -> Result<boo
     }
     crate::today::bots::autonomy::settle(tx, &original, "failed", false)?;
     model::relay::report(tx, thread, &original, REASON, "failed")?;
-    model::delegation::report(tx, thread, &original, REASON, "failed")?;
+    model::delegation::interrupt(tx, thread, &original, REASON)?;
     settle_watchers(
         tx,
         thread,

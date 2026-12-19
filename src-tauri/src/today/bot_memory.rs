@@ -339,6 +339,366 @@ pub(crate) fn open_threads(db: &Connection, bot: &str) -> Result<Value> {
     serde_json::from_str(&raw).map_err(err)
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ResetOptions {
+    #[serde(default = "default_reset_mode")]
+    pub mode: String,
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default)]
+    pub keep_soul: Option<bool>,
+    #[serde(default)]
+    pub reground: bool,
+    #[serde(default = "default_prune_keep")]
+    pub prune_project_runs_keep: Option<usize>,
+}
+
+fn default_reset_mode() -> String {
+    "smart_clean".into()
+}
+
+fn default_prune_keep() -> Option<usize> {
+    Some(30)
+}
+
+fn has_uuid_pair(line: &str) -> bool {
+    let mut hits = 0usize;
+    for token in line.split(|c: char| !c.is_ascii_hexdigit() && c != '-') {
+        let parts: Vec<&str> = token.split('-').collect();
+        if parts.len() == 5
+            && parts[0].len() == 8
+            && parts[1].len() == 4
+            && parts[2].len() == 4
+            && parts[3].len() == 4
+            && parts[4].len() == 12
+        {
+            hits += 1;
+            if hits >= 2 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_stale_other_line(line: &str) -> bool {
+    if super::migration::classify(line, false).0 {
+        return true;
+    }
+    let lower = line.to_ascii_lowercase();
+    line.contains("남음:")
+        || line.contains("남은 일:")
+        || line.contains("로컬 미커밋")
+        || line.contains("기존 실패 테스트")
+        || lower.contains("pr #")
+        || has_uuid_pair(line)
+}
+
+fn is_prohibition_line(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    line.contains("금지")
+        || line.contains("말 것")
+        || line.contains("하지 말")
+        || line.contains("않는다")
+        || lower.contains("don't")
+        || lower.contains("never ")
+        || lower.starts_with("never ")
+}
+
+fn chunk_text_for_log(text: &str, max_chars: usize) -> Vec<String> {
+    let mut chunks = Vec::new();
+    let mut current = String::new();
+    for line in text.lines() {
+        if line.chars().count() > max_chars {
+            if !current.is_empty() {
+                chunks.push(std::mem::take(&mut current));
+            }
+            let mut slice = String::new();
+            for ch in line.chars() {
+                slice.push(ch);
+                if slice.chars().count() >= max_chars {
+                    chunks.push(std::mem::take(&mut slice));
+                }
+            }
+            if !slice.is_empty() {
+                chunks.push(slice);
+            }
+            continue;
+        }
+        let added = line.chars().count() + usize::from(!current.is_empty());
+        if !current.is_empty() && current.chars().count() + added > max_chars {
+            chunks.push(std::mem::take(&mut current));
+        }
+        if !current.is_empty() {
+            current.push('\n');
+        }
+        current.push_str(line);
+    }
+    if !current.is_empty() {
+        chunks.push(current);
+    }
+    chunks
+}
+
+fn covered_projects(
+    db: &Connection,
+    org: &str,
+    bot: &str,
+) -> Result<Vec<(String, String, Option<String>)>> {
+    let projects = definition(db, org, bot)?.projects;
+    let mut stmt = db
+        .prepare("SELECT id,name,path FROM spaces WHERE org=? AND kind='project' AND connected=1 ORDER BY name,id")
+        .map_err(err)?;
+    let rows = stmt
+        .query_map([org], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    Ok(rows
+        .into_iter()
+        .filter(|(id, _, _)| projects.is_empty() || projects.iter().any(|p| p == id))
+        .collect())
+}
+
+fn reground_project_facts(projects: &[(String, String, Option<String>)]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (_, name, path) in projects.iter().take(5) {
+        let Some(raw) = path.as_deref() else {
+            continue;
+        };
+        let dir = std::path::Path::new(raw);
+        if !dir.is_dir() {
+            continue;
+        }
+        let mut docs = Vec::new();
+        for candidate in ["AGENTS.md", "CLAUDE.md", "package.json", "Cargo.toml"] {
+            if dir.join(candidate).is_file() {
+                docs.push(candidate);
+            }
+        }
+        let summary = if docs.is_empty() {
+            format!("- Project {name}: {raw}")
+        } else {
+            format!("- Project {name} ({raw}): reference {}", docs.join(", "))
+        };
+        let trimmed: String = summary.chars().take(180).collect();
+        lines.push(trimmed);
+    }
+    lines
+}
+
+fn count_or_prune_project_runs(
+    db: &Connection,
+    projects: &[(String, String, Option<String>)],
+    keep: usize,
+    dry_run: bool,
+) -> Result<usize> {
+    let mut total = 0usize;
+    for (space_id, _, _) in projects {
+        if dry_run {
+            let count: i64 = db
+                .query_row(
+                    "SELECT count(*) FROM memories WHERE space=?1 AND category='run'
+                     AND id NOT IN (SELECT id FROM memories WHERE space=?1 AND category='run' ORDER BY id DESC LIMIT ?2)",
+                    params![space_id, keep as i64],
+                    |r| r.get(0),
+                )
+                .map_err(err)?;
+            total += count.max(0) as usize;
+        } else {
+            let deleted = db
+                .execute(
+                    "DELETE FROM memories WHERE space=?1 AND category='run'
+                     AND id NOT IN (SELECT id FROM memories WHERE space=?1 AND category='run' ORDER BY id DESC LIMIT ?2)",
+                    params![space_id, keep as i64],
+                )
+                .map_err(err)?;
+            total += deleted;
+        }
+    }
+    Ok(total)
+}
+
+pub(crate) fn reset(db: &Connection, org: &str, bot: &str, opts: ResetOptions) -> Result<Value> {
+    if !matches!(opts.mode.as_str(), "smart_clean" | "hard_reset") {
+        return Err("mode must be smart_clean or hard_reset.".into());
+    }
+    let (_, raw_memory) = basic(db, org, bot)?;
+    if !opts.dry_run {
+        let busy: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM followups f JOIN threads t ON t.id=f.thread WHERE t.space=?1 AND f.state IN ('sending','running'))",
+                [bot],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        if busy {
+            return Err(
+                "Bot conversation is currently running; wait or stop it before resetting memory."
+                    .into(),
+            );
+        }
+    }
+    let prior = load(db, bot)?;
+    let mut removed_lines = Vec::new();
+    let mut next = match opts.mode.as_str() {
+        "hard_reset" => {
+            removed_lines.extend(prior.all_lines().into_iter().map(|(_, _, l)| l.clone()));
+            let keep_soul = opts.keep_soul.unwrap_or(false);
+            Memory {
+                soul: if keep_soul {
+                    prior.soul.clone()
+                } else {
+                    Vec::new()
+                },
+                facts: Vec::new(),
+                do_not: Vec::new(),
+                lessons: Vec::new(),
+                other: Vec::new(),
+            }
+        }
+        _ => {
+            let mut facts = prior.facts.clone();
+            let mut do_not = prior.do_not.clone();
+            for item in &prior.other {
+                if is_stale_other_line(item) {
+                    removed_lines.push(item.clone());
+                } else if is_prohibition_line(item) {
+                    if !do_not.contains(item) {
+                        do_not.push(item.clone());
+                    }
+                } else if !facts.contains(item) {
+                    facts.push(item.clone());
+                }
+            }
+            Memory {
+                soul: prior.soul.clone(),
+                facts,
+                do_not,
+                lessons: prior.lessons.clone(),
+                other: Vec::new(),
+            }
+        }
+    };
+    let projects = covered_projects(db, org, bot)?;
+    if opts.reground {
+        for fact in reground_project_facts(&projects) {
+            if !next.facts.contains(&fact) {
+                next.facts.push(fact);
+                if next.line_chars() > LINES_MAX_CHARS {
+                    next.facts.pop();
+                    break;
+                }
+            }
+        }
+    }
+    next.check()?;
+    let before_chars = raw_memory.chars().count();
+    let after_chars = next.render().chars().count();
+    let keep_runs = opts.prune_project_runs_keep.unwrap_or(30);
+    if opts.dry_run {
+        let to_delete = if keep_runs > 0 {
+            count_or_prune_project_runs(db, &projects, keep_runs, true)?
+        } else {
+            0
+        };
+        return Ok(json!({
+            "dryRun": true,
+            "mode": opts.mode,
+            "beforeChars": before_chars,
+            "afterChars": after_chars,
+            "removedCount": removed_lines.len(),
+            "removedLines": removed_lines,
+            "keptSections": next,
+            "projectRunsToDelete": to_delete,
+        }));
+    }
+    let ts = now();
+    let local_date = chrono::Local::now().date_naive();
+    let mut backup_keys = Vec::new();
+    if !raw_memory.trim().is_empty() {
+        let chunks = chunk_text_for_log(&raw_memory, 3500);
+        let total = chunks.len();
+        let tags = vec!["memory-backup".to_owned()];
+        for (idx, chunk) in chunks.into_iter().enumerate() {
+            let key = format!("memory-backup-{ts}-p{}", idx + 1);
+            let title = format!("메모리 리셋 전 원문 백업 ({}/{})", idx + 1, total);
+            super::log::add(
+                db,
+                org,
+                bot,
+                super::log::NewEntry {
+                    key: Some(&key),
+                    title: &title,
+                    body: &chunk,
+                    source: "bot_memory_reset",
+                    tags: &tags,
+                    date: local_date,
+                },
+                ts,
+            )?;
+            backup_keys.push(key);
+        }
+    }
+    store(db, org, bot, &next)?;
+    let mut stmt = db
+        .prepare("SELECT id FROM threads WHERE space=?1 AND archived=0")
+        .map_err(err)?;
+    let home_threads = stmt
+        .query_map([bot], |r| r.get::<_, String>(0))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    drop(stmt);
+    let mut refreshed_threads = 0usize;
+    for tid in &home_threads {
+        let max_id: i64 = db
+            .query_row(
+                "SELECT coalesce(max(id), 0) FROM messages WHERE thread=?1",
+                [tid],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        if max_id > 0 {
+            crate::workspace::model::history::save(
+                db,
+                tid,
+                max_id,
+                "[봇 기억 세척 완료] 이전 대화의 영구 규칙과 사실은 정리된 봇 기억과 작업 일지 백업으로 이관되었습니다. 최신 저장소 상태와 현재 요청만 기준으로 작업하세요.",
+            )?;
+            crate::workspace::model::history::mark_compacted(db, tid)?;
+        }
+        db.execute("DELETE FROM thread_sessions WHERE thread=?1", [tid])
+            .map_err(err)?;
+        db.execute("DELETE FROM thread_context_sections WHERE thread=?1", [tid])
+            .map_err(err)?;
+        refreshed_threads += 1;
+    }
+    let project_runs_deleted = if keep_runs > 0 {
+        count_or_prune_project_runs(db, &projects, keep_runs, false)?
+    } else {
+        0
+    };
+    Ok(json!({
+        "dryRun": false,
+        "mode": opts.mode,
+        "beforeChars": before_chars,
+        "afterChars": after_chars,
+        "removedCount": removed_lines.len(),
+        "backupKeys": backup_keys,
+        "refreshedThreads": refreshed_threads,
+        "projectRunsDeleted": project_runs_deleted,
+        "sections": next,
+    }))
+}
+
 pub(crate) fn view(db: &Connection, org: &str, bot: &str) -> Result<Value> {
     basic(db, org, bot)?;
     Ok(json!({

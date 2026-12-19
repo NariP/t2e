@@ -14,13 +14,26 @@ pub(super) fn handoff(
     request: &str,
     hidden: &[String],
 ) -> Result<Value> {
-    let source_ok:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.kind='today' AND s.org=? AND t.archived=0)",params![source,org],|r|r.get(0)).map_err(err)?;
-    if !source_ok
-        || uuid::Uuid::parse_str(request).is_err()
+    let source_space: Option<(String, String)> = db
+        .query_row(
+            "SELECT s.id,s.kind FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.kind IN ('today','project') AND s.org=? AND t.archived=0",
+            params![source, org],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(err)?;
+    let Some((src_space_id, src_kind)) = source_space else {
+        return Err(
+            "Choose the current organization's Today or project conversation and a task.".into(),
+        );
+    };
+    if uuid::Uuid::parse_str(request).is_err()
         || text.trim().is_empty()
         || text.chars().count() > 16000
     {
-        return Err("Choose the current organization's Today conversation and a task.".into());
+        return Err(
+            "Choose the current organization's Today or project conversation and a task.".into(),
+        );
     }
     let prior: Option<(String, String, String)> = db
         .query_row(
@@ -44,6 +57,9 @@ pub(super) fn handoff(
             continue;
         }
         let d = definition(db, org, id)?;
+        if src_kind == "project" && !covers(db, id, org, &src_space_id)? {
+            continue;
+        }
         let rank = if let Some(name) = requested {
             if !d.name.eq_ignore_ascii_case(name) {
                 continue;

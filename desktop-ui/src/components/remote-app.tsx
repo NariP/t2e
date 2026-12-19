@@ -195,7 +195,10 @@ export default function RemoteApp() {
             setProjectId(selected.projectId);
             choose(selected);
           }
-        } else if (!initialized.current && workspace.projects.length) {
+        } else if (
+          !initialized.current &&
+          (workspace.projects.length || workspace.sessions.length)
+        ) {
           initialized.current = true;
           const requested = new URLSearchParams(location.search).get("project");
           const remembered = remoteTarget(readStored("t2e.remote.lastConversation") || "");
@@ -216,7 +219,10 @@ export default function RemoteApp() {
             );
         } else {
           setProjectId((id) =>
-            workspace.projects.some((p) => p.id === id) ? id : workspace.projects[0]?.id || "",
+            workspace.projects.some((p) => p.id === id) ||
+            workspace.sessions.some((s) => s.id === detailId.current && s.projectId === id)
+              ? id
+              : workspace.projects[0]?.id || "",
           );
         }
       },
@@ -281,21 +287,26 @@ export default function RemoteApp() {
   });
   const matches = (item: Outgoing, m: Session["messages"][number]) =>
     m.request === item.clientMessageId || m.id === `remote-${item.clientMessageId}`;
-  const receipt = (item: Outgoing) =>
-    data.sessions.find(
+  const receipt = (item: Outgoing) => {
+    const targetId = item.acceptedId || item.sessionId;
+    return data.sessions.find(
       (s) =>
         s.projectId === item.projectId &&
-        (!item.sessionId || s.id === item.sessionId) &&
+        (!targetId || s.id === targetId) &&
         (s.messages.some((m) => matches(item, m)) ||
           s.followUps?.some((q) => matches(item, q.message))),
     );
+  };
   const settled = (item: Outgoing) => item.phase !== "sending" && !!receipt(item);
-  const sent = outbox.find(
+  const scopeOutbox = outbox.filter(
     (item) => item.projectId === projectId && (item.acceptedId || item.sessionId) === sessionId,
   );
-  const acknowledged = sent && receipt(sent);
-  const outgoing = sent && !settled(sent) ? sent : undefined;
-  if (sent && acknowledged && settled(sent) && !sessionId) setSessionId(acknowledged.id);
+  const pendingOutbox = scopeOutbox.filter((item) => !settled(item));
+  const inFlightOutgoing = pendingOutbox.find((item) => item.phase !== "failed");
+  const acknowledged = scopeOutbox.map(receipt).find(Boolean);
+  const settledSession = scopeOutbox.find(settled);
+  const settledReceipt = settledSession && receipt(settledSession);
+  if (settledReceipt && !sessionId) setSessionId(settledReceipt.id);
   useEffect(() => {
     if (sessionId) updateLocation(projectId, sessionId);
   }, [projectId, sessionId]);
@@ -493,7 +504,7 @@ export default function RemoteApp() {
   }
   function send(delivery?: Outgoing["delivery"]) {
     if (voiceActive) return;
-    if (sending.current || outgoing) return;
+    if (sending.current || inFlightOutgoing) return;
     if (/^[/\$]/.test(prompt.trimStart()) && !skillInvocation) {
       setError(
         skillCatalog.loading
@@ -502,6 +513,8 @@ export default function RemoteApp() {
       );
       return;
     }
+    const nextPrompt = skillInvocation?.text ?? prompt;
+    const nextFiles = JSON.stringify(attachment.files);
     const item: Outgoing = {
       delivery,
       clientMessageId: crypto.randomUUID(),
@@ -509,12 +522,25 @@ export default function RemoteApp() {
       sessionId,
       provider: currentProvider,
       permissionMode: bot?.permission ?? permission,
-      prompt: skillInvocation?.text ?? prompt,
+      prompt: nextPrompt,
       files: attachment.files,
       ...(bot?.send ?? settings[currentProvider]),
       phase: "sending",
     };
-    setOutbox((items) => [...items.filter((x) => !settled(x)), item]);
+    setOutbox((items) => [
+      ...items.filter(
+        (x) =>
+          !settled(x) &&
+          !(
+            x.phase === "failed" &&
+            x.projectId === projectId &&
+            (x.acceptedId || x.sessionId) === sessionId &&
+            x.prompt === nextPrompt &&
+            JSON.stringify(x.files) === nextFiles
+          ),
+      ),
+      item,
+    ]);
     setPrompt("");
     attachment.clear();
     void transmit(item);
@@ -525,6 +551,9 @@ export default function RemoteApp() {
     setAttachmentDraft(`remote:${projectId}:${sessionId}`, item.files);
     setOutbox((items) => items.filter((x) => x.clientMessageId !== item.clientMessageId));
     input.current?.focus();
+  }
+  function dismissOutgoing(item: Outgoing) {
+    setOutbox((items) => items.filter((x) => x.clientMessageId !== item.clientMessageId));
   }
   const text = prompt.trim();
   const command = text.split(/\s+/)[0]?.toLowerCase();
@@ -595,7 +624,7 @@ export default function RemoteApp() {
       send(active || session?.followUps?.length ? "queue" : undefined);
   }
   const botChat = session?.kind === "bot-chat";
-  const isMissingSession = sessionId && !session && !outgoing;
+  const isMissingSession = sessionId && !session && !pendingOutbox.length;
   const canTrackViewport =
     ready && !!identity && page === "work" && !missingLink && !isMissingSession;
   const viewportRef = useChatViewport(canTrackViewport);
@@ -659,6 +688,8 @@ export default function RemoteApp() {
   };
   const getPromptPlaceholder = () => {
     if (!identity.execute) return "조회 전용으로 연결되어 있어요";
+    if (!projectId) return "대화를 열거나 프로젝트를 먼저 선택해 주세요";
+    if (session?.archived) return "보관된 대화예요 · 복원하면 이어서 요청할 수 있어요";
     return project?.assistant ? "T2E에게 할 일을 알려주세요" : "이어서 요청하세요";
   };
 
@@ -786,9 +817,10 @@ export default function RemoteApp() {
 
   const renderComposer = () => {
     const canChangeSettings = identity.execute && !active && !busy;
-    const canChangeProvider = canChangeSettings && !outgoing && !session?.followUps?.length;
-    const isVoiceDisabled = !identity.execute || busy || !!outgoing || !!session?.archived;
-    const sending = !!outgoing && !isCommand;
+    const canChangeProvider = canChangeSettings && !inFlightOutgoing && !session?.followUps?.length;
+    const isVoiceDisabled =
+      !identity.execute || busy || !!inFlightOutgoing || !projectId || !!session?.archived;
+    const isSending = !!inFlightOutgoing && !isCommand;
     return (
       <div className="remote-compose-dock">
         <CompactionNotice session={session} />
@@ -805,6 +837,22 @@ export default function RemoteApp() {
             onFull={() => showGeneration(true)}
           />
         )}
+        {session?.archived && identity.execute && (
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2 text-xs text-muted-foreground">
+            <span>보관된 대화예요. 복원하면 이어서 메시지를 보낼 수 있어요.</span>
+            <Button
+              variant="outline"
+              size="xs"
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                void act(() => call("manage_session", { sessionId: session.id, archived: false }))
+              }
+            >
+              대화 복원
+            </Button>
+          </div>
+        )}
         <ChatComposer
           formRef={editForm}
           inputRef={input}
@@ -820,11 +868,15 @@ export default function RemoteApp() {
           onSend={submit}
           modifiedEnter
           readOnly={!identity.execute}
-          ignoreDrop={!!outgoing && !sessionId}
+          ignoreDrop={!!inFlightOutgoing && !sessionId}
           beforeFiles={renderSlashMenu()}
           tools={{
             attachmentOnly: true,
-            attachmentDisabled: !identity.execute || (!!outgoing && !sessionId),
+            attachmentDisabled:
+              !identity.execute ||
+              !projectId ||
+              !!session?.archived ||
+              (!!inFlightOutgoing && !sessionId),
             permission: bot
               ? undefined
               : {
@@ -871,7 +923,7 @@ export default function RemoteApp() {
           }}
           actions={{
             running: !!session && active && !isCommand,
-            busy: busy || sending,
+            busy: busy || isSending,
             stopDisabled: busy || !identity.execute,
             onStop: () => {
               if (session) void act(() => call("stop_work", { sessionId: session.id }));
@@ -887,7 +939,7 @@ export default function RemoteApp() {
   const renderWorkPage = () => {
     const canEditOutgoing = !busy && !prompt && !attachment.files.length && !attachment.loading;
     const activeBot = botChat && data.bots?.find((b) => b.id === session?.botId);
-    const isEmptyBotChat = botChat && !session?.messages.length && !outgoing;
+    const isEmptyBotChat = botChat && !session?.messages.length && !pendingOutbox.length;
     return (
       <>
         {renderHandoff()}
@@ -943,25 +995,29 @@ export default function RemoteApp() {
           }}
           canExecute={identity.execute}
           key={`${projectId}:${sessionId}`}
-          outgoingId={outgoing?.clientMessageId}
+          outgoingId={pendingOutbox.at(-1)?.clientMessageId}
           session={session}
           projectId={projectId}
           name={getTranscriptName()}
         >
           {activeBot && <BotNextApproval bot={activeBot} canExecute={identity.execute} />}
-          {outgoing && !acknowledged && (
-            <RemoteOutgoingMessage
-              item={outgoing}
-              canRetry={identity.execute && !busy}
-              canEdit={canEditOutgoing}
-              onRetry={() => void transmit(outgoing)}
-              onEdit={() => editOutgoing(outgoing)}
-            />
-          )}
+          {pendingOutbox
+            .filter((item) => !receipt(item))
+            .map((item) => (
+              <RemoteOutgoingMessage
+                key={item.clientMessageId}
+                item={item}
+                canRetry={identity.execute && !busy && !inFlightOutgoing}
+                canEdit={canEditOutgoing}
+                onRetry={() => void transmit(item)}
+                onEdit={() => editOutgoing(item)}
+                onDismiss={() => dismissOutgoing(item)}
+              />
+            ))}
           {isEmptyBotChat && (
             <p className="bot-board-empty">아직 나눈 대화가 없어요. 아래에 할 말을 적어 보세요.</p>
           )}
-          {!session && !outgoing && (
+          {!session && !pendingOutbox.length && (
             <div className="remote-empty">
               <img src="/brand/t2e-face-128.webp" alt="티투이" width={64} height={64} />
               <h2>{project ? "새 대화를 시작해요" : "공유된 프로젝트가 없어요"}</h2>

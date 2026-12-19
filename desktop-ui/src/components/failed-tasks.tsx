@@ -2,6 +2,7 @@ import { type BotRow, refreshBots } from "@/lib/bots";
 import { openCaptureSource } from "@/lib/capture-records";
 import { errorMessage } from "@/lib/error-text";
 import { setQuote } from "@/lib/reply-quote";
+import { INTERRUPTED_LABEL } from "@/lib/session-status";
 import type { TaskRow } from "@/lib/task-list";
 import { failureReason } from "@/lib/task-now";
 import { useAction } from "@/lib/use-action";
@@ -9,6 +10,7 @@ import { useTaskProgress } from "@/lib/use-task-progress";
 import { call } from "@/lib/workspace";
 import { Reply } from "lucide-react";
 import { useState } from "react";
+import { HandBackButton } from "./hand-back-button";
 import { Button } from "./ui/button";
 import { ErrorLine } from "./ui/error-line";
 import { Item } from "./ui/rows";
@@ -18,22 +20,23 @@ const SHOWN = 3;
 
 function FailedTask({
   row,
+  botId,
   chatId,
   onReply,
-}: { row: TaskRow; chatId?: string; onReply?: () => void }) {
+}: { row: TaskRow; botId: string; chatId?: string; onReply?: () => void }) {
   const reason = failureReason(useTaskProgress(row.sessionId, true)?.error || row.now);
   const reply = () => {
     if (!chatId) return;
     setQuote(chatId, {
       messageId: row.id,
-      author: "실패한 작업",
+      author: row.interrupted ? "중단된 작업" : "실패한 작업",
       text: `${row.title} — ${reason}`,
       task: row.sessionId,
     });
     onReply?.();
   };
   return (
-    <li className="task-line flex items-center pr-2">
+    <li className="task-line flex flex-wrap items-center pr-2">
       <Item
         size="sm"
         type="button"
@@ -42,12 +45,24 @@ function FailedTask({
         aria-label={`${row.title} 대화 열기`}
         onClick={() => openCaptureSource({ sessionId: row.sessionId ?? "", messageId: "" })}
       >
-        <StatusBadge tone="error">실패</StatusBadge>
+        {row.interrupted ? (
+          <StatusBadge tone="warning">{INTERRUPTED_LABEL}</StatusBadge>
+        ) : (
+          <StatusBadge tone="error">실패</StatusBadge>
+        )}
         <span className="task-line-text">
           <b>{row.title}</b>
           <small>{reason}</small>
         </span>
       </Item>
+      {row.canHandBack && (
+        <HandBackButton
+          botId={botId}
+          sessionId={row.sessionId ?? ""}
+          projectId={row.projectId ?? ""}
+          title={row.title}
+        />
+      )}
       <Button
         variant="ghost"
         size="icon-xs"
@@ -88,7 +103,13 @@ export function FailedTasks({
     <section aria-label="실패한 task">
       <ul className="m-0 list-none p-0">
         {(all ? left : left.slice(0, SHOWN)).map((row) => (
-          <FailedTask key={row.id} row={row} chatId={bot.chatSessionId} onReply={onReply} />
+          <FailedTask
+            key={row.id}
+            row={row}
+            botId={bot.id}
+            chatId={bot.chatSessionId}
+            onReply={onReply}
+          />
         ))}
       </ul>
       {left.length > 1 && (

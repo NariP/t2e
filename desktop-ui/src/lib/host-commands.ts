@@ -288,10 +288,12 @@ export async function hostCommand(command: string, args: Record<string, unknown>
           expires: number;
         }[];
         pendingCodeId: string | null;
+        restoreOnLaunch?: boolean;
         restoreError?: string;
       }>("remote_control", { action: { kind: "status" } });
       return {
         enabled: !!s.url,
+        restoreOnLaunch: s.restoreOnLaunch === true,
         listening: !!s.url,
         url: s.url,
         localUrl: s.url,
@@ -315,6 +317,10 @@ export async function hostCommand(command: string, args: Record<string, unknown>
     }
     case "remote_enable":
       return invoke("remote_control", { action: { kind: args.enabled ? "enable" : "disable" } });
+    case "remote_restore":
+      return invoke("remote_control", {
+        action: { kind: "restoreOnLaunch", enabled: args.enabled === true },
+      });
     case "remote_revoke":
       return invoke("remote_control", { action: { kind: "revoke", id: args.id } });
     case "remote_tailscale": {
@@ -511,6 +517,11 @@ export async function hostCommand(command: string, args: Record<string, unknown>
             sessionId?: string;
             prompt?: string;
             query?: string;
+            mode?: string;
+            dryRun?: boolean;
+            keepSoul?: boolean;
+            reground?: boolean;
+            pruneProjectRunsKeep?: number;
           }
         | undefined;
       if (args.operation === "reorder" && input?.org && input.ids)
@@ -582,6 +593,22 @@ export async function hostCommand(command: string, args: Record<string, unknown>
           return invoke("today_control", {
             organization,
             action: { kind: "bot", operation: { kind: "memoryView", bot } },
+          });
+        if (operation === "memoryReset")
+          return invoke("today_control", {
+            organization,
+            action: {
+              kind: "bot",
+              operation: {
+                kind: "memoryReset",
+                bot,
+                mode: input.mode ?? "smart_clean",
+                dryRun: input.dryRun ?? false,
+                keepSoul: input.keepSoul,
+                reground: input.reground ?? false,
+                pruneProjectRunsKeep: input.pruneProjectRunsKeep,
+              },
+            },
           });
         if (operation === "log")
           return invoke("today_control", {

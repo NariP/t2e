@@ -3,7 +3,7 @@ import { errorMessage } from "./error-text";
 import { normalizeRemoteOrganizations } from "./host-commands";
 import { organizationName } from "./orgs";
 import { writeStored } from "./stored";
-import { RemoteRpcError, remoteCall } from "./workspace";
+import { RemoteRpcError, remoteCall, remoteFetch } from "./workspace";
 
 export function usePairingCode() {
   const code = useState(() => {
@@ -36,12 +36,16 @@ export type Identity = {
 };
 export async function deviceIdentity(): Promise<Identity> {
   const [response, rows] = await Promise.all([
-    fetch("/api/command", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind: "identity" }),
-    }),
+    remoteFetch(
+      "/api/command",
+      {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "identity" }),
+      },
+      10000,
+    ),
     remoteCall<Directory>("organizations"),
   ]);
   if (!response.ok) throw new RemoteRpcError("이 기기의 연결을 확인해 주세요.", response.status);
@@ -74,7 +78,9 @@ export function phoneError(error: unknown, fallback: string) {
   return errorMessage(error, fallback);
 }
 export function actionError(error: unknown) {
-  return error instanceof TypeError
+  const offline =
+    error instanceof TypeError || (error instanceof Error && error.name === "AbortError");
+  return offline
     ? "Mac의 응답을 받지 못했어요. 연결 상태를 확인해 주세요."
     : phoneError(error, "Mac에서 요청을 처리하지 못했어요.");
 }

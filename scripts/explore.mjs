@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -10,8 +11,13 @@ const dest = resolve(".out/exploration");
 await mkdir(dest, { recursive: true });
 let server;
 try {
-  await build({ build: { outDir: root, emptyOutDir: true }, logLevel: "error" });
-  const site = await launchServer(root, { injectHost: true });
+  const prebuilt = process.env.T2E_PREBUILT_WEB_DIST;
+  const siteDir =
+    prebuilt && existsSync(join(resolve(prebuilt), "index.html")) ? resolve(prebuilt) : root;
+  if (siteDir === root) {
+    await build({ build: { outDir: root, emptyOutDir: true }, logLevel: "error" });
+  }
+  const site = await launchServer(siteDir, { injectHost: true });
   server = site.server;
   const reproduce = process.argv[2];
   const flags = reproduce

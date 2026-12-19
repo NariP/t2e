@@ -213,7 +213,7 @@ fn tailscale_plan_rejects_public_exposure_and_occupied_routes() {
     use super::serve::{choose_port, private_route};
     let dns = "phone.sample.ts.net";
     let cfg = json!({"TCP":{"8443":{"HTTPS":true}},"Web":{"phone.sample.ts.net:8443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:111"}}}},"AllowFunnel":{"phone.sample.ts.net:8444":true}});
-    assert_eq!(choose_port(&cfg, dns).unwrap(), 8445);
+    assert_eq!(choose_port(&cfg, dns, None, &[]).unwrap(), 8445);
     let target = "http://127.0.0.1:32221";
     let key = format!("{dns}:8445");
     let good =
@@ -223,39 +223,270 @@ fn tailscale_plan_rejects_public_exposure_and_occupied_routes() {
     public["AllowFunnel"][&key] = json!(true);
     assert!(!private_route(&public, &key, target));
     assert!(!private_route(&good, &key, "http://127.0.0.1:1"));
-    assert!(choose_port(&json!(["bad config"]), dns).is_err());
+    assert!(choose_port(&json!(["bad config"]), dns, None, &[]).is_err());
+}
+
+#[test]
+fn saved_tailscale_port_is_reused_only_when_free_or_still_ours_and_never_public() {
+    use super::serve::choose_port;
+    let dns = "phone.sample.ts.net";
+    let ours = "http://127.0.0.1:4100";
+    let old = "http://127.0.0.1:4000";
+    let route = |port: u16, target: &str| json!({"TCP":{port.to_string():{"HTTPS":true}},"Web":{format!("{dns}:{port}"):{"Handlers":{"/":{"Proxy":target}}}}});
+    assert_eq!(
+        choose_port(&json!({}), dns, Some(8450), &[ours]).unwrap(),
+        8450
+    );
+    assert_eq!(
+        choose_port(&route(8443, ours), dns, Some(8443), &[ours]).unwrap(),
+        8443
+    );
+    assert_eq!(
+        choose_port(&route(8443, old), dns, Some(8443), &[ours, old]).unwrap(),
+        8443
+    );
+    let other = route(8443, "http://127.0.0.1:1");
+    assert_eq!(choose_port(&other, dns, Some(8443), &[ours]).unwrap(), 8444);
+    let mut public = route(8443, ours);
+    public["AllowFunnel"][format!("{dns}:8443")] = json!(true);
+    assert_eq!(
+        choose_port(&public, dns, Some(8443), &[ours]).unwrap(),
+        8444
+    );
+    assert_eq!(
+        choose_port(&json!({}), dns, Some(9000), &[ours]).unwrap(),
+        8443
+    );
 }
 
 #[cfg(unix)]
-#[test]
-fn private_serve_starts_only_the_requested_foreground_route_and_stops_with_the_app() {
-    use super::serve::Proxy;
+fn fake_tailscale(dir: &std::path::Path) -> std::path::PathBuf {
     use std::{fs, os::unix::fs::PermissionsExt};
-    let dir = tempdir().unwrap();
-    let fixture = dir.path().join("private-serve");
-    fs::write(&fixture,r#"#!/bin/sh
+    let fixture = dir.join("private-serve");
+    fs::write(&fixture, r#"#!/bin/sh
 set -eu
 folder=${0%/*}
 if [ "$1" = status ]; then
-  printf '%s' '{"BackendState":"Running","Self":{"DNSName":"local.example.ts.net."}}'
-elif [ "$2" = status ]; then
-  if [ -e "$folder/route" ]; then
-    cat "$folder/route"
-  else
-    printf '{}'
-  fi
-elif [ "$1" = serve ] && [ "$2" = '--https=8443' ] && [ "$3" = 'http://127.0.0.1:4567' ]; then
-  printf '%s' '{"Foreground":{"demo":{"Web":{"local.example.ts.net:8443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:4567"}}}}}}}' > "$folder/route"
-  exec sleep 120
+  if [ -e "$folder/down" ]; then state=Starting; else state=Running; fi
+  printf '{"BackendState":"%s","Self":{"DNSName":"local.example.ts.net."}}' "$state"
+elif [ "$1" = serve ] && [ "$2" = status ]; then
+  if [ -e "$folder/route" ]; then cat "$folder/route"; else printf '{}'; fi
+elif [ "$1" = serve ] && [ "$2" = --bg ]; then
+  echo "$*" >> "$folder/log"
+  port=${3#--https=}
+  printf '{"TCP":{"%s":{"HTTPS":true}},"Web":{"local.example.ts.net:%s":{"Handlers":{"/":{"Proxy":"%s"}}}}}' "$port" "$port" "$4" > "$folder/route"
+elif [ "$1" = serve ] && [ "$3" = off ]; then
+  echo "$*" >> "$folder/log"
+  rm -f "$folder/route"
 else
   exit 2
 fi
 "#).unwrap();
     fs::set_permissions(&fixture, fs::Permissions::from_mode(0o700)).unwrap();
-    let mut proxy = Proxy::with_cli(fixture.as_os_str(), 4567).unwrap();
+    fixture
+}
+#[cfg(unix)]
+fn serve_log(dir: &std::path::Path) -> Vec<String> {
+    std::fs::read_to_string(dir.join("log"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn private_serve_registers_a_background_route_that_outlives_the_session() {
+    use super::serve::Proxy;
+    let dir = tempdir().unwrap();
+    let cli = fake_tailscale(dir.path());
+    let proxy = Proxy::with_cli(cli.as_os_str(), 4567, (None, None)).unwrap();
     assert_eq!(proxy.origin, "https://local.example.ts.net:8443");
-    assert!(proxy.active());
+    assert_eq!(proxy.external, Some(8443));
+    assert_eq!(
+        serve_log(dir.path()),
+        ["serve --bg --https=8443 http://127.0.0.1:4567"]
+    );
     drop(proxy);
+    assert!(dir.path().join("route").exists());
+    let again = Proxy::with_cli(cli.as_os_str(), 4567, (Some(4567), Some(8443))).unwrap();
+    assert_eq!(again.origin, "https://local.example.ts.net:8443");
+    assert_eq!(serve_log(dir.path()).len(), 1);
+    let moved = Proxy::with_cli(cli.as_os_str(), 4600, (Some(4567), Some(8443))).unwrap();
+    assert_eq!(moved.origin, "https://local.example.ts.net:8443");
+    assert_eq!(
+        serve_log(dir.path())[1],
+        "serve --bg --https=8443 http://127.0.0.1:4600"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn lost_route_is_re_registered_on_the_same_port_and_close_turns_off_only_ours() {
+    use super::serve::Proxy;
+    let dir = tempdir().unwrap();
+    let cli = fake_tailscale(dir.path());
+    let proxy = Proxy::with_cli(cli.as_os_str(), 4567, (None, Some(8447))).unwrap();
+    assert_eq!(proxy.origin, "https://local.example.ts.net:8447");
+    assert!(!proxy.ensure().unwrap(), "healthy route needs no repair");
+
+    std::fs::remove_file(dir.path().join("route")).unwrap();
+    assert!(proxy.ensure().unwrap());
+    assert_eq!(proxy.fault(), None);
+    assert_eq!(
+        serve_log(dir.path()).last().unwrap(),
+        "serve --bg --https=8447 http://127.0.0.1:4567"
+    );
+
+    std::fs::remove_file(dir.path().join("route")).unwrap();
+    std::fs::write(dir.path().join("down"), "").unwrap();
+    assert!(proxy.ensure().is_err());
+    assert!(proxy.fault().is_some());
+    std::fs::remove_file(dir.path().join("down")).unwrap();
+    assert!(proxy.ensure().unwrap());
+    assert_eq!(proxy.fault(), None);
+
+    let foreign = r#"{"Web":{"local.example.ts.net:8447":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:1"}}}}}"#;
+    std::fs::write(dir.path().join("route"), foreign).unwrap();
+    let before = serve_log(dir.path()).len();
+    assert!(proxy.ensure().is_err());
+    proxy.close().unwrap();
+    assert_eq!(serve_log(dir.path()).len(), before);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("route")).unwrap(),
+        foreign
+    );
+
+    std::fs::remove_file(dir.path().join("route")).unwrap();
+    let ours = Proxy::with_cli(cli.as_os_str(), 4567, (None, Some(8447))).unwrap();
+    ours.close().unwrap();
+    assert_eq!(
+        serve_log(dir.path()).last().unwrap(),
+        "serve --https=8447 off"
+    );
+    assert!(!dir.path().join("route").exists());
+    assert!(!ours.ensure().unwrap());
+    assert!(!dir.path().join("route").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn enabling_remote_saves_restore_and_ports_and_disable_turns_off_only_our_route() {
+    let dir = tempdir().unwrap();
+    let profile = dir.path().join("profile");
+    std::fs::create_dir(&profile).unwrap();
+    let _ = model::database(&profile).unwrap();
+    let cli = fake_tailscale(dir.path());
+    let lock = std::sync::Mutex::new(None);
+    let control = |action| {
+        super::control_with(
+            Some(super::Host {
+                answer: None,
+                resume: std::sync::Arc::new(|_| {}),
+                app: None,
+            }),
+            &lock,
+            profile.clone(),
+            action,
+            Some(cli.as_os_str()),
+        )
+    };
+
+    let on = control(super::Action::Enable).unwrap();
+    assert_eq!(on["url"], "https://local.example.ts.net:8443");
+    assert_eq!(on["restoreOnLaunch"], true);
+    let db = model::database(&profile).unwrap();
+    let (local, external) = super::preference::ports(&db).unwrap();
+    assert_eq!(external, Some(8443));
+    let local = local.unwrap();
+    assert!(serve_log(dir.path())[0].starts_with("serve --bg --https=8443 "));
+
+    let off = control(super::Action::Disable).unwrap();
+    assert_eq!(off["url"], serde_json::Value::Null);
+    assert_eq!(off["restoreOnLaunch"], false);
+    assert_eq!(
+        serve_log(dir.path()).last().unwrap(),
+        "serve --https=8443 off"
+    );
+
+    let again = control(super::Action::Enable).unwrap();
+    assert_eq!(again["url"], "https://local.example.ts.net:8443");
+    assert_eq!(
+        super::preference::ports(&db).unwrap(),
+        (Some(local), Some(8443))
+    );
+    assert_eq!(
+        serve_log(dir.path()).last().unwrap(),
+        &format!("serve --bg --https=8443 http://127.0.0.1:{local}")
+    );
+    let kept = control(super::Action::RestoreOnLaunch { enabled: false }).unwrap();
+    assert_eq!(kept["restoreOnLaunch"], false);
+    assert_eq!(kept["url"], "https://local.example.ts.net:8443");
+    control(super::Action::Disable).unwrap();
+}
+
+#[test]
+fn saved_loopback_port_is_reused_and_replaced_only_when_busy() {
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    let socket = super::bind_local(Some(port)).unwrap();
+    assert_eq!(socket.local_addr().unwrap().port(), port);
+    let other = super::bind_local(Some(port)).unwrap();
+    assert_ne!(other.local_addr().unwrap().port(), port);
+}
+
+#[test]
+fn boot_restore_backs_off_two_five_fifteen_thirty_seconds_for_five_attempts() {
+    use std::time::Duration;
+    let mut waits = Vec::new();
+    let mut tries = 0;
+    let attempts = super::retry_restore(
+        &super::RESTORE_BACKOFF,
+        |d| waits.push(d),
+        || {
+            tries += 1;
+            Ok(false)
+        },
+    )
+    .unwrap();
+    assert_eq!(attempts, 5);
+    assert_eq!(tries, 5);
+    assert_eq!(waits, [2, 5, 15, 30].map(Duration::from_secs).to_vec());
+
+    let mut waits = Vec::new();
+    let mut tries = 0;
+    let attempts = super::retry_restore(
+        &super::RESTORE_BACKOFF,
+        |d| waits.push(d),
+        || {
+            tries += 1;
+            Ok(tries == 3)
+        },
+    )
+    .unwrap();
+    assert_eq!(attempts, 3);
+    assert_eq!(waits.len(), 2);
+}
+
+#[test]
+fn remote_preference_migrates_old_tables_and_keeps_ports_across_reopen() {
+    let root = tempdir().unwrap();
+    let db = model::database(root.path()).unwrap();
+    db.execute_batch("DROP TABLE IF EXISTS remote_preference;CREATE TABLE remote_preference(id INTEGER PRIMARY KEY CHECK(id=1),restore INTEGER NOT NULL,error TEXT);INSERT INTO remote_preference VALUES(1,1,'old')").unwrap();
+    assert_eq!(
+        super::preference::read(&db).unwrap(),
+        (true, Some("old".into()))
+    );
+    assert_eq!(super::preference::ports(&db).unwrap(), (None, None));
+    super::preference::save_ports(&db, 41000, Some(8450)).unwrap();
+    super::preference::save_ports(&db, 41001, None).unwrap();
+    drop(db);
+    let reopened = model::database(root.path()).unwrap();
+    assert_eq!(
+        super::preference::ports(&reopened).unwrap(),
+        (Some(41001), Some(8450))
+    );
 }
 
 #[tokio::test]
@@ -872,7 +1103,7 @@ async fn isolated_remote_enable_serves_on_loopback_without_tailscale_and_disable
         &lock,
         dir.path().to_path_buf(),
         super::Action::Enable,
-        true,
+        None,
     )
     .unwrap();
     let url = enabled["url"].as_str().unwrap().to_owned();
@@ -883,7 +1114,7 @@ async fn isolated_remote_enable_serves_on_loopback_without_tailscale_and_disable
         &lock,
         dir.path().to_path_buf(),
         super::Action::Status,
-        true,
+        None,
     )
     .unwrap();
     assert_eq!(status["url"], json!(url));
@@ -893,7 +1124,7 @@ async fn isolated_remote_enable_serves_on_loopback_without_tailscale_and_disable
         &lock,
         dir.path().to_path_buf(),
         super::Action::Disable,
-        true,
+        None,
     )
     .unwrap();
     assert_eq!(disabled["url"], serde_json::Value::Null);
@@ -911,7 +1142,7 @@ fn remote_issue(root: &std::path::Path, request: serde_json::Value) -> Result<St
             &lock,
             root.into(),
             action,
-            true,
+            None,
         )
     };
     control(super::Action::Enable)?;

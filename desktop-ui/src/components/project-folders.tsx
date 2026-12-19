@@ -1,7 +1,7 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { pickFolder, projectFolder } from "@/features/workspace/api";
 import { attempt } from "@/lib/attempt";
-import { errorMessage } from "@/lib/error-text";
+import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { formatBytes } from "@/lib/format";
 import { useAction } from "@/lib/use-action";
 import { nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
@@ -44,6 +44,36 @@ export function OpenProjectFolder({
       <ErrorLine>{error}</ErrorLine>
     </>
   );
+}
+
+export function shortFolderPath(path: string) {
+  return path.replace(/^\/Users\/[^/]+(?=\/|$)/u, "~");
+}
+
+export function useDefaultProjectFolder(org: string) {
+  const [path, setPath] = useState("");
+  const { busy, error, run: execute } = useAction("");
+  useEffect(() => {
+    if (!localFolders) return;
+    let live = true;
+    ignoreOptional(
+      projectFolder<{ path: string }>({ org }).then((info) => {
+        if (live && info?.path) setPath(info.path);
+      }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [org]);
+  function change() {
+    void execute(async () => {
+      const parent = await pickFolder();
+      if (parent === null) return;
+      const info = await projectFolder<{ path: string }>({ org, parent });
+      setPath(info.path);
+    }, folderError);
+  }
+  return { path, shortPath: path ? shortFolderPath(path) : "", busy, error, change };
 }
 
 export function DefaultProjectFolder({ org }: { org: string }) {
@@ -190,7 +220,7 @@ export function ProjectCreationCard({
         </>
       )}
       <ErrorLine>{error}</ErrorLine>
-      <div>
+      <div className="approval-actions inline-card-actions">
         <Button type="button" variant="outline" disabled={pending} onClick={() => answer(false)}>
           거절
         </Button>

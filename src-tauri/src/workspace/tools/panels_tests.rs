@@ -45,9 +45,6 @@ fn open(f: &Fixture, args: Value) -> Result<Value> {
 fn every_screen_panel_opens_for_this_conversations_account_tag() {
     let f = fixture();
     for panel in PANELS {
-        if panel == "media" {
-            continue;
-        }
         assert_eq!(
             open(&f, json!({"panel":panel})).unwrap(),
             json!({"panel":panel,"targetOrg":"personal","ui":null}),
@@ -65,7 +62,14 @@ fn every_screen_panel_opens_for_this_conversations_account_tag() {
             "{panel}"
         );
     }
-    for unknown in ["storage", "", "addon:missing:list", "../settings"] {
+    for unknown in [
+        "storage",
+        "agents",
+        "media",
+        "",
+        "addon:missing:list",
+        "../settings",
+    ] {
         assert!(open(&f, json!({"panel":unknown})).is_err(), "{unknown}");
     }
 }
@@ -93,24 +97,11 @@ fn an_installed_addon_panel_opens_only_when_its_declaration_has_that_panel() {
 fn ui_is_checked_against_what_the_panel_shows() {
     let f = fixture();
     assert!(open(&f, json!({"panel":"settings","ui":{"preferences":[]}})).is_err());
-    assert!(open(&f, json!({"panel":"media"})).is_err());
-    let picture = f.folder.path().join("cover.png");
-    std::fs::write(&picture, b"png").unwrap();
-    let shown = open(&f, json!({"panel":"media","ui":{"media":{"path":picture}}})).unwrap();
-    assert_eq!(shown["ui"]["media"]["path"], picture.to_str().unwrap());
-    let outside = tempfile::tempdir().unwrap();
-    let stray = outside.path().join("other.png");
-    std::fs::write(&stray, b"png").unwrap();
-    assert!(open(&f, json!({"panel":"media","ui":{"media":{"path":stray}}})).is_err());
-    let linked = open(
+    assert!(open(
         &f,
-        json!({"panel":"media","ui":{"media":{"url":"https://media.example.invalid/a.mp4"}}}),
+        json!({"panel":"media","ui":{"media":{"url":"https://media.example.invalid/a.mp4"}}})
     )
-    .unwrap();
-    assert_eq!(
-        linked["ui"]["media"]["url"],
-        "https://media.example.invalid/a.mp4"
-    );
+    .is_err());
     let id = f
         .terminals
         .start_program(std::path::Path::new("/bin/cat"), &f.project)

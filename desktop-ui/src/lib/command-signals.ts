@@ -9,7 +9,8 @@ export type DataTopic =
   | "runnerProfilesChange"
   | "modelTiersChange"
   | "noticeChange"
-  | "workersChange";
+  | "workersChange"
+  | "profileSync";
 type Args = Record<string, unknown>;
 type Publish = {
   topic: DataTopic;
@@ -53,6 +54,7 @@ export const commandSignals: Readonly<Record<string, readonly Publish[]>> = {
     },
   ],
   model_tiers: [{ topic: "modelTiersChange", when: (args) => args.operation !== "get" }],
+  chrome_pair_revoke: on("profileSync"),
   ticket_commit: on("workspaceChange"),
   delete_archived_sessions: [
     { topic: "sessionsDeleted", detail: (args) => args.sessionIds },

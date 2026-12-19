@@ -19,6 +19,8 @@ test("links use T2E session IDs and reopen the specified conversation within the
   assert.equal(linkedSession(visible, target), session);
   assert.equal(linkedSession(visible, { ...target, project: "project" }), undefined);
   assert.equal(linkedSession({ ...visible, projects: [] }, target), undefined);
+  const chat = { ...session, kind: "bot-chat" as const };
+  assert.equal(linkedSession({ projects: [], sessions: [chat] }, target), chat);
   assert.equal(linkedSession(visible, remoteTarget("?session=")!), undefined);
   assert.equal(remoteTarget("?project=today&preview=1"), null);
 });

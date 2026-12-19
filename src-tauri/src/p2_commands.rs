@@ -351,18 +351,63 @@ pub fn skill_improvement_verify(
     args["action"] = json!("verify");
     workspace_tool(&root, &thread, "skills", args, false)
 }
-fn board_context(root: &ProfileRoot, thread: &str) -> Result<(Connection, swarm::ActorContext)> {
+fn board_context_for(
+    root: &ProfileRoot,
+    thread: &str,
+    board_id: Option<&str>,
+    project_id: Option<&str>,
+) -> Result<(Connection, swarm::ActorContext)> {
     let db = database(&root.0)?;
-    let (org_id, path): (String, String) = db
+    let (space_id, kind, org_id, space_path): (String, String, String, String) = db
         .query_row(
-            "SELECT s.org,s.path FROM threads t JOIN spaces s ON s.id=t.space
-         WHERE t.id=? AND t.archived=0 AND s.kind='project' AND s.connected=1
-         AND NOT EXISTS(SELECT 1 FROM peer_reviews WHERE thread=t.id)",
+            "SELECT s.id, s.kind, s.org, s.path FROM threads t JOIN spaces s ON s.id=t.space
+             WHERE t.id=? AND t.archived=0 AND s.connected=1
+               AND (
+                 (s.kind='project' AND NOT EXISTS(SELECT 1 FROM peer_reviews WHERE thread=t.id))
+                 OR s.kind='bot'
+               )",
             [thread],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
-        .map_err(|_| "Choose an active project conversation.")?;
+        .map_err(|_| "Choose an active project or bot conversation.")?;
     crate::today::dialogue::privacy(&root.0, &org_id)?;
+    let path = if kind == "project" {
+        space_path
+    } else {
+        let chosen_project = project_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        if let Some(pid) = chosen_project {
+            if !crate::today::bots::covers(&db, &space_id, &org_id, &pid)? {
+                return Err("This project is outside the bot's approved scope.".into());
+            }
+            db.query_row(
+                "SELECT path FROM spaces WHERE id=?1 AND org=?2 AND kind='project' AND connected=1",
+                rusqlite::params![pid, org_id],
+                |r| r.get::<_, String>(0),
+            )
+            .map_err(|_| "Project is not available in this organization.".to_owned())?
+        } else if let Some(bid) = board_id.map(str::trim).filter(|s| !s.is_empty()) {
+            let (board_project, board_repo): (String, String) = db
+                .query_row(
+                    "SELECT project_id, repo_root FROM swarm_boards WHERE id=?1 AND org_id=?2",
+                    rusqlite::params![bid, org_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .map_err(|_| "Swarm board not found for this bot organization.".to_owned())?;
+            if !board_project.is_empty()
+                && !crate::today::bots::covers(&db, &space_id, &org_id, &board_project)?
+            {
+                return Err("Swarm board project is outside the bot's approved scope.".into());
+            }
+            board_repo
+        } else {
+            return Err(
+                "Specify projectId when opening a swarm board from a bot conversation.".into(),
+            );
+        }
+    };
     let repo_root = PathBuf::from(path)
         .canonicalize()
         .map_err(err)?
@@ -377,6 +422,10 @@ fn board_context(root: &ProfileRoot, thread: &str) -> Result<(Connection, swarm:
             repo_root,
         },
     ))
+}
+
+fn board_context(root: &ProfileRoot, thread: &str) -> Result<(Connection, swarm::ActorContext)> {
+    board_context_for(root, thread, None, None)
 }
 
 #[derive(Serialize)]
@@ -397,9 +446,31 @@ pub fn swarm_board_create(
     thread: String,
     board_id: String,
     title: String,
+    project_id: Option<String>,
 ) -> Result<Board> {
-    let (mut db, actor) = board_context(&root, &thread)?;
-    swarm::create_board(&mut db, &board_id, &actor, &title, jobs::clock()).map(Board)
+    let (mut db, actor) =
+        board_context_for(&root, &thread, Some(&board_id), project_id.as_deref())?;
+    let board = swarm::create_board(&mut db, &board_id, &actor, &title, jobs::clock())?;
+    if let Some(pid) = project_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let _ = swarm::configure_team_board(
+            &db,
+            &actor,
+            &board.id,
+            pid,
+            &thread,
+            None,
+            Some(&format!("team/{}", board.id)),
+            None,
+            3,
+            2,
+            jobs::clock(),
+        );
+    }
+    Ok(Board(board))
 }
 
 #[tauri::command(async)]
@@ -486,7 +557,7 @@ pub fn swarm_board_unread_mentions(
     thread: String,
     board_id: String,
 ) -> Result<Vec<Message>> {
-    let (db, actor) = board_context(&root, &thread)?;
+    let (db, actor) = board_context_for(&root, &thread, Some(&board_id), None)?;
     Ok(
         swarm::unread_mentions_for(&db, &actor, &board_id, &actor.agent_id)?
             .into_iter()
@@ -503,7 +574,7 @@ pub fn swarm_board_ack_mentions(
     mention_handle: String,
     message_ids: Vec<String>,
 ) -> Result<usize> {
-    let (mut db, actor) = board_context(&root, &thread)?;
+    let (mut db, actor) = board_context_for(&root, &thread, Some(&board_id), None)?;
     swarm::acknowledge_mentions(
         &mut db,
         &actor,
@@ -512,6 +583,18 @@ pub fn swarm_board_ack_mentions(
         &message_ids,
         jobs::clock(),
     )
+}
+
+#[tauri::command(async)]
+pub fn swarm_board_status(
+    root: State<'_, ProfileRoot>,
+    thread: String,
+    board_id: String,
+    project_id: Option<String>,
+) -> Result<serde_json::Value> {
+    let (db, actor) = board_context_for(&root, &thread, Some(&board_id), project_id.as_deref())?;
+    let status = swarm::board_status(&db, &actor, &board_id, jobs::clock())?;
+    serde_json::to_value(status).map_err(err)
 }
 
 #[derive(Deserialize)]

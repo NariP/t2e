@@ -205,3 +205,124 @@ fn open_threads_come_from_live_work_and_disappear_when_done() {
     assert_eq!(view["sections"]["other"], json!(["Check PR status first"]));
     assert_eq!(view["openThreads"], json!([]));
 }
+
+#[test]
+fn f03_12_memory_reset_smart_clean_backs_up_prunes_and_refreshes_threads() {
+    let (_home, db) = fixture();
+    let project_dir = tempfile::tempdir().unwrap();
+    std::fs::write(project_dir.path().join("AGENTS.md"), "# Rules").unwrap();
+    db.execute(
+        "UPDATE spaces SET path=? WHERE id='p'",
+        [project_dir.path().to_str().unwrap()],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE spaces SET memory=? WHERE id='b'",
+        ["- Repository path is under workspace\n- 금지: 무단 배포\n- 남음: PR #42 확인 (12-08 완료)\n\n## SOUL\nCalm advisor"],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO messages(thread,role,body) VALUES('chat','user','old turn')",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO thread_sessions(thread,runner,remote,profile_id) VALUES('chat','claude','sess-1','prof-1')",
+        [],
+    )
+    .unwrap();
+    for i in 1..=35 {
+        db.execute(
+            "INSERT INTO memories(space,category,body,org) VALUES('p','run',?,'one')",
+            [format!("Old run {i}")],
+        )
+        .unwrap();
+    }
+    db.execute(
+        "INSERT INTO memories(space,category,body,org) VALUES('p','note','Keep this note','one')",
+        [],
+    )
+    .unwrap();
+
+    let preview = reset(
+        &db,
+        "one",
+        "b",
+        ResetOptions {
+            mode: "smart_clean".into(),
+            dry_run: true,
+            keep_soul: None,
+            reground: true,
+            prune_project_runs_keep: Some(10),
+        },
+    )
+    .unwrap();
+    assert_eq!(preview["dryRun"], true);
+    assert_eq!(preview["removedCount"], 1);
+    assert_eq!(preview["projectRunsToDelete"], 25);
+
+    let applied = reset(
+        &db,
+        "one",
+        "b",
+        ResetOptions {
+            mode: "smart_clean".into(),
+            dry_run: false,
+            keep_soul: None,
+            reground: true,
+            prune_project_runs_keep: Some(10),
+        },
+    )
+    .unwrap();
+    assert_eq!(applied["dryRun"], false);
+    assert_eq!(applied["projectRunsDeleted"], 25);
+    assert_eq!(applied["refreshedThreads"], 1);
+    let cleaned = load(&db, "b").unwrap();
+    assert!(cleaned.other.is_empty());
+    assert_eq!(cleaned.soul, ["Calm advisor"]);
+    assert!(cleaned.do_not.iter().any(|l| l.contains("무단 배포")));
+    assert!(cleaned.facts.iter().any(|l| l.contains("AGENTS.md")));
+    let sessions_left: i64 = db
+        .query_row(
+            "SELECT count(*) FROM thread_sessions WHERE thread='chat'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(sessions_left, 0);
+    let runs_left: i64 = db
+        .query_row(
+            "SELECT count(*) FROM memories WHERE space='p' AND category='run'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(runs_left, 10);
+    let notes_left: i64 = db
+        .query_row(
+            "SELECT count(*) FROM memories WHERE space='p' AND category='note'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(notes_left, 1);
+
+    let hard = reset(
+        &db,
+        "one",
+        "b",
+        ResetOptions {
+            mode: "hard_reset".into(),
+            dry_run: false,
+            keep_soul: Some(true),
+            reground: false,
+            prune_project_runs_keep: Some(10),
+        },
+    )
+    .unwrap();
+    assert_eq!(hard["dryRun"], false);
+    let after_hard = load(&db, "b").unwrap();
+    assert_eq!(after_hard.soul, ["Calm advisor"]);
+    assert!(after_hard.facts.is_empty());
+    assert!(after_hard.do_not.is_empty());
+}

@@ -32,9 +32,21 @@ test("F07-07 agents are sent to the connected Chrome when a login or the in-app 
 
 test("F07-07 reading a page needs no approval and outward steps always do", () => {
   resetGrants();
-  for (const action of ["status", "tabs", "snapshot", "find", "inspect", "read", "screen"])
+  for (const action of [
+    "status",
+    "tabs",
+    "snapshot",
+    "find",
+    "inspect",
+    "read",
+    "screen",
+    "open",
+    "navigate",
+    "close",
+    "finish_tab",
+  ])
     assert.equal(needsAppToolApproval("browser_control", { action }), false, action);
-  for (const action of ["open", "execute", "upload", "evaluate", "publish", "close"])
+  for (const action of ["execute", "upload", "evaluate", "publish"])
     assert.equal(needsAppToolApproval("browser_control", { action }), true, action);
   const risk = (input) => classifyAppTool("browser_control", input);
   assert.equal(risk({ action: "execute", steps: [{ op: "click" }] }).risk, "low");

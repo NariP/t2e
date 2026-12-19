@@ -56,15 +56,24 @@ pub(crate) fn settings(
                 .and_then(|o| o["name"].as_str())
                 .unwrap_or(org);
             let id = &row["profileId"];
-            let label = onboarding["chrome"][org]
+            let entry = onboarding["chrome"][org]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .find(|p| p["id"] == *id)
+                .find(|p| p["id"] == *id);
+            let label = entry
                 .and_then(|p| p["name"].as_str())
                 .or_else(|| id.as_str())
-                .unwrap_or_default();
-            row["label"] = json!(format!("{name} · {label}"));
+                .unwrap_or_default()
+                .to_owned();
+            let account = entry
+                .and_then(|p| p["account"].as_str())
+                .map(|a| json!(a))
+                .unwrap_or(Value::Null);
+            let full_label = format!("{name} · {label}");
+            row["profileName"] = json!(label);
+            row["account"] = account;
+            row["label"] = json!(full_label);
         }
     }
     if let Some(map) = data["organizations"].as_object_mut() {

@@ -1539,3 +1539,68 @@ fn an_early_timer_does_not_end_a_group_with_a_held_instruction() {
         .unwrap();
     assert!(text.contains("Later") && !text.contains("Earlier"));
 }
+
+#[test]
+fn f04_05_swarm_board_wait_parks_and_resumes_when_board_integrates() {
+    let root = tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org,path) VALUES
+         ('p1','project','Repo One','org_a','/tmp/r1'),
+         ('p2','project','Repo Two','org_b','/tmp/r2');
+         INSERT INTO threads(id,space,title) VALUES('a','p1','Lead'),('foreign','p2','Other');
+         INSERT INTO swarm_boards(id,org_id,repo_root,title,created_at,project_id,lead_thread,staging_branch,state,updated_at) VALUES
+         ('b-team','org_a','/tmp/r1','Team','10','p1','a','team/b-team','active',10);",
+    )
+    .unwrap();
+    let options = serde_json::from_value(json!({"runner":"codex","model":""})).unwrap();
+    let target = WaitFor::SwarmBoard {
+        id: "b-team".into(),
+    };
+    assert!(park(&mut db, "foreign", &target, None, &options, 10).is_err());
+
+    park(&mut db, "a", &target, None, &options, 10).unwrap();
+    assert_eq!(wake(&mut db, 11).unwrap(), 0);
+
+    db.execute(
+        "UPDATE swarm_boards SET state='done', summary='Merged 2 branches', updated_at=12 WHERE id='b-team'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(wake(&mut db, 13).unwrap(), 1);
+    let text: String = db
+        .query_row("SELECT text FROM followups WHERE thread='a'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(
+        text.contains("team/b-team") && text.contains("Merged 2 branches"),
+        "{text}"
+    );
+}
+
+#[test]
+fn f03_03_wire_packet_forwards_structured_lead_items_and_plan() {
+    let report = json!({
+        "source": "agent_report",
+        "status": "partial",
+        "summary": "Investigated root cause",
+        "lead": "Two bottlenecks found in synthesis.",
+        "items": [
+            { "label": "Synth", "detail": "Fixed sine oscillator" },
+            { "label": "Camera", "detail": "Only 5 presets" }
+        ],
+        "plan": "Add presets and wavetable variation",
+        "evidence": ["checked render.rs"],
+        "evidenceKind": "direct",
+        "basis": "source read",
+        "remaining": ["render v5"]
+    })
+    .to_string();
+    let encoded = resume::wire_packet("t1", "running", Some(&report)).unwrap();
+    let decoded: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded["lead"], "Two bottlenecks found in synthesis.");
+    assert_eq!(decoded["plan"], "Add presets and wavetable variation");
+    assert_eq!(decoded["items"][0]["label"], "Synth");
+    assert_eq!(decoded["items"][1]["detail"], "Only 5 presets");
+}

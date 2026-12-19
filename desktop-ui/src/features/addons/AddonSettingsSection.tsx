@@ -237,11 +237,17 @@ export function AddonSettingsSection() {
 
   return (
     <section className="settings-section" aria-label="애드온 설정">
-      <h3>애드온 설정</h3>
+      <div className="settings-group-head">
+        <div className="settings-head-group">
+          <h3>애드온 설정</h3>
+        </div>
+      </div>
       <ErrorLine error={error} failed="애드온 설정을 불러오지 못했어요." onRetry={load} />
       {groups.map((group) => (
-        <div key={group.packageId} className="flex flex-col gap-3">
-          <h4 className="text-sm font-medium">{group.name}</h4>
+        <div key={group.packageId} className="settings-card overflow-hidden">
+          <div className="border-b border-border px-4 py-2.5">
+            <h4 className="text-sm font-semibold">{group.name}</h4>
+          </div>
           {group.settings.map((spec) => {
             const rowKey = `${group.packageId}\u0000${spec.key}`;
             const controlId = `addon-setting-${group.packageId}-${spec.key}`;
@@ -249,7 +255,7 @@ export function AddonSettingsSection() {
             const current = resolveValue(values, group.packageId, spec);
             const fieldError = fieldErrors[rowKey];
             return (
-              <div key={spec.key} className="flex flex-col gap-1.5">
+              <div key={spec.key} className="flex flex-col border-t border-border first:border-t-0">
                 <div className="settings-row">
                   {spec.kind === "integer" || spec.kind === "string" ? (
                     <label htmlFor={controlId} className="settings-label">
@@ -303,7 +309,11 @@ export function AddonSettingsSection() {
                     />
                   )}
                 </div>
-                <ErrorLine>{fieldError}</ErrorLine>
+                {fieldError && (
+                  <div className="px-4 pb-2">
+                    <ErrorLine>{fieldError}</ErrorLine>
+                  </div>
+                )}
               </div>
             );
           })}
