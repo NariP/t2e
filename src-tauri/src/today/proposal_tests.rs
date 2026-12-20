@@ -16,7 +16,7 @@ fn at(day: u32, hour: u32) -> i64 {
 }
 fn seed(db: &Connection, thread: &str, day: u32, hour: u32, words: &str) {
     db.execute(
-        "INSERT INTO messages(thread,role,body)VALUES(?,'user',?)",
+        "INSERT INTO messages(thread_id,role,body)VALUES(?,'user',?)",
         params![thread, words],
     )
     .unwrap();
@@ -26,7 +26,7 @@ fn seed(db: &Connection, thread: &str, day: u32, hour: u32, words: &str) {
 fn once_per_local_day_caps_suggestions_and_keeps_selected_card_and_draft_within_organization() {
     let root = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org'),('q','project','Q','org'),('today:org','today','Today','org'),('today:other','today','Today','other');INSERT INTO threads(id,space,title) VALUES('t','p','T'),('u','q','U'),('v','p','V'),('today-a','today:org','A'),('today-b','today:other','B');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org'),('q','project','Q','org'),('today:org','today','Today','org'),('today:other','today','Today','other');INSERT INTO threads(id,space_id,title) VALUES('t','p','T'),('u','q','U'),('v','p','V'),('today-a','today:org','A'),('today-b','today:other','B');").unwrap();
     for (i, day) in [1, 2, 3].into_iter().enumerate() {
         for (request, hour, thread) in [
             ("prepare daily finance summary", 9, "t"),
@@ -93,7 +93,7 @@ fn once_per_local_day_caps_suggestions_and_keeps_selected_card_and_draft_within_
 fn global_today_can_select_an_org_while_scoped_threads_keep_their_own_identity() {
     let temp = tempfile::tempdir().unwrap();
     let db = crate::workspace::model::database(temp.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','corp'),('today:corp','today','Today','corp');INSERT INTO threads(id,space,title) VALUES('global','today','Today'),('work','p','Project'),('corp-today','today:corp','Today')").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','corp'),('today:corp','today','Today','corp');INSERT INTO threads(id,space_id,title) VALUES('global','today','Today'),('work','p','Project'),('corp-today','today:corp','Today')").unwrap();
     assert!(validate_context(&db, "personal", "global", None).is_ok());
     assert!(validate_context(&db, "personal", "global", Some("p")).is_err());
     assert!(validate_context(&db, "personal", "work", Some("p")).is_err());
@@ -107,7 +107,7 @@ fn a_selected_routine_opens_a_prefilled_editor_without_saving_plain_text() {
     let mut db = crate::workspace::model::database(root.path()).unwrap();
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org) VALUES('today:o','today','Today','o');
-    INSERT INTO threads(id,space,title) VALUES('day','today:o','A');
+    INSERT INTO threads(id,space_id,title) VALUES('day','today:o','A');
     INSERT INTO today_proposals(id,org,title,state) VALUES(9,'o','Daily report','pending');
     INSERT INTO proposal_data VALUES(9,'o','routine','fp','[]','[]');",
     )
@@ -138,7 +138,7 @@ fn approved_skills_scripts_and_bot_proposals_use_real_stores_only_once() {
     let mut db = crate::workspace::model::database(home.path()).unwrap();
     assert_eq!(
         db.query_row(
-            "SELECT count(*) FROM threads WHERE id='day' AND space='today' AND archived=0",
+            "SELECT count(*) FROM threads WHERE id='day' AND space_id='today' AND archived=0",
             [],
             |r| r.get::<_, i64>(0)
         )
@@ -271,7 +271,7 @@ fn global_briefing_ends_in_five_visible_text_choices_without_cards() {
     )
     .unwrap();
     let mut db = crate::workspace::model::database(home.path()).unwrap();
-    db.execute_batch("INSERT INTO threads(id,space,title) VALUES('day','today','Today');")
+    db.execute_batch("INSERT INTO threads(id,space_id,title) VALUES('day','today','Today');")
         .unwrap();
     for id in 1..=8 {
         let org = if id == 8 { "private" } else { "personal" };
@@ -326,7 +326,7 @@ fn global_briefing_ends_in_five_visible_text_choices_without_cards() {
 fn negative_judgments_do_not_create_and_hidden_requests_are_never_rejudged() {
     let home = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(home.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org');INSERT INTO threads(id,space,title) VALUES('t','p','T'),('day','today','D');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org');INSERT INTO threads(id,space_id,title) VALUES('t','p','T'),('day','today','D');").unwrap();
     for day in 1..=3 {
         seed(&db, "t", day, 9, "collect report totals");
     }
@@ -356,7 +356,7 @@ fn light_tier_judges_today_evidence_and_names_the_proposal() {
         .write("onboarding", &json!({"runner":"claude"}))
         .unwrap();
     profile.write("preferences",&json!({"tierRunners":{"light":"codex"},"tiers":{"light":{"codex":{"model":"test-fast","effort":"low"}}}})).unwrap();
-    db.execute_batch("INSERT INTO threads(id,space,title) VALUES('day','today','Today');")
+    db.execute_batch("INSERT INTO threads(id,space_id,title) VALUES('day','today','Today');")
         .unwrap();
     for day in 1..=3 {
         seed(
@@ -384,7 +384,7 @@ fn light_tier_judges_today_evidence_and_names_the_proposal() {
 fn p78_a10_previous_automatic_entries_are_excluded_from_candidates() {
     let root = tempfile::tempdir().unwrap();
     let db = crate::workspace::model::database(root.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org');INSERT INTO threads(id,space,title) VALUES('t','p','T')").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org');INSERT INTO threads(id,space_id,title) VALUES('t','p','T')").unwrap();
     for day in 1..=3 {
         let request = uuid::Uuid::new_v4().to_string();
         db.execute(
@@ -392,7 +392,7 @@ fn p78_a10_previous_automatic_entries_are_excluded_from_candidates() {
             [&request],
         )
         .unwrap();
-        db.execute("INSERT INTO messages(thread,role,body,request)VALUES('t','user','Continue the prior request',?)",[&request]).unwrap();
+        db.execute("INSERT INTO messages(thread_id,role,body,request)VALUES('t','user','Continue the prior request',?)",[&request]).unwrap();
         db.execute(
             "INSERT INTO proposal_activity VALUES(?,?)",
             params![db.last_insert_rowid(), at(day, 9)],
@@ -413,7 +413,7 @@ fn long_prompt(opening: &str, day: u32) -> String {
 fn long_prompts_that_open_with_the_same_intent_are_grouped_and_unrelated_ones_are_not() {
     let home = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(home.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org');INSERT INTO threads(id,space,title) VALUES('t','p','T');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org');INSERT INTO threads(id,space_id,title) VALUES('t','p','T');").unwrap();
     let openings = [
         "주간 광고 성과 리포트를 정리해서 표로 만들어줘",
         "주간 광고 성과 리포트 정리해서 표로 만들어줘 부탁해",
@@ -458,7 +458,7 @@ fn judgments(db: &Connection) -> Vec<(String, Value)> {
 fn judge_errors_refusals_and_invalid_replies_are_logged_as_json_records() {
     let home = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(home.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org');INSERT INTO threads(id,space,title) VALUES('t','p','T');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org');INSERT INTO threads(id,space_id,title) VALUES('t','p','T');").unwrap();
     for day in 1..=3 {
         seed(&db, "t", day, 8, "collect report totals");
         seed(&db, "t", day, 12, "translate product manual pages");

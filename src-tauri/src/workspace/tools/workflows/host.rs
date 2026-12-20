@@ -197,7 +197,7 @@ pub(super) fn lookup_result(
             let status = crate::organizations::background::job_state(db, &run.org, id)?;
             let text: Option<String> = db
                 .query_row(
-                    "SELECT output FROM background_commands WHERE id=? AND thread=?",
+                    "SELECT output FROM background_commands WHERE id=? AND thread_id=?",
                     params![id, run.thread],
                     |r| r.get(0),
                 )
@@ -207,7 +207,7 @@ pub(super) fn lookup_result(
         }
         "generation" => {
             let status = crate::storage::creative::job_state(db, &run.org, Some(&run.thread), id)?;
-            let mut query=db.prepare("SELECT digest,name FROM creative_outputs WHERE job=? AND thread=? ORDER BY rowid").map_err(crate::err)?;
+            let mut query=db.prepare("SELECT digest,name FROM creative_outputs WHERE job=? AND thread_id=? ORDER BY rowid").map_err(crate::err)?;
             let outputs = query
                 .query_map(params![id, run.thread], |r| {
                     Ok(json!({"digest":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?}))
@@ -241,7 +241,7 @@ pub(super) fn lookup_result(
         "swarmBoard" => {
             let row: Option<(String, Option<String>, Option<String>)> = db
                 .query_row(
-                    "SELECT state, staging_branch, summary FROM swarm_boards WHERE id=?1 AND org_id=?2",
+                    "SELECT state, staging_branch, summary FROM swarm_boards WHERE id=?1 AND org=?2",
                     params![id, run.org],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
@@ -424,7 +424,7 @@ fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -
     let read = read_only(root, &context, action, &input);
     let asks: Option<String> = db
         .query_row(
-            "SELECT mode FROM permissions WHERE thread=?",
+            "SELECT mode FROM permissions WHERE thread_id=?",
             [&run.thread],
             |r| r.get(0),
         )
@@ -669,8 +669,8 @@ mod tests {
         let db = database(root.path()).unwrap();
         db.execute_batch(
             "INSERT INTO spaces(id,kind,name,org) VALUES('scheduler','project','Fixture','team');
-             INSERT INTO threads(id,space,title) VALUES('wf','scheduler','Fixture');
-             INSERT INTO workflow_runs(id,artifact,org,thread,body,state,updated_at) VALUES
+             INSERT INTO threads(id,space_id,title) VALUES('wf','scheduler','Fixture');
+             INSERT INTO workflow_runs(id,artifact,org,thread_id,body,state,updated_at) VALUES
                 ('latest','fixture','team','wf','{}','running',20),
                 ('earlier','fixture','team','wf','{}','running',10),
                 ('finished','fixture','team','wf','{}','done',5);",

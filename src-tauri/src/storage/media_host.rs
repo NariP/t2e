@@ -121,20 +121,20 @@ pub fn media_selection(
         let args = rusqlite::params![thread, f.digest, f.name];
         if include == Some(true) {
             db.execute(
-                "INSERT INTO media_drafts(thread,digest,name) VALUES(?,?,?) ON CONFLICT DO NOTHING",
+                "INSERT INTO media_drafts(thread_id,digest,name) VALUES(?,?,?) ON CONFLICT DO NOTHING",
                 args,
             )
             .map_err(|e| e.to_string())?;
         } else {
             db.execute(
-                "DELETE FROM media_drafts WHERE thread=? AND digest=? AND name=?",
+                "DELETE FROM media_drafts WHERE thread_id=? AND digest=? AND name=?",
                 args,
             )
             .map_err(|e| e.to_string())?;
         }
     }
     let mut stmt = db
-        .prepare("SELECT digest,name FROM media_drafts WHERE thread=? ORDER BY rowid")
+        .prepare("SELECT digest,name FROM media_drafts WHERE thread_id=? ORDER BY rowid")
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([thread], |r| {

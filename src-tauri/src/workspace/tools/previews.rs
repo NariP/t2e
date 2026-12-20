@@ -220,7 +220,7 @@ fn load_preview(ctx: &Context, scope: &Scope, org: &str, id: &str) -> Result<Pre
     let project_filter = scope.project.then_some(scope.space.as_str());
     ctx.db
         .query_row(
-            "SELECT id,org,project,source,name,kind,bytes,content,url,expires,created_at FROM chat_previews WHERE id=?1 AND org=?2 AND (?3 IS NULL OR project=?3)",
+            "SELECT id,org,project_id AS project,source,name,kind,bytes,content,url,expires,created_at FROM chat_previews WHERE id=?1 AND org=?2 AND (?3 IS NULL OR project_id=?3)",
             params![id, org, project_filter],
             |r| {
                 Ok(PreviewRow {
@@ -247,7 +247,7 @@ fn list(ctx: &Context, scope: &Scope, org: &str) -> Result<Value> {
     let project_filter = scope.project.then_some(scope.space.as_str());
     let mut stmt = ctx
         .db
-        .prepare("SELECT id,org,project,source,name,kind,bytes,content,url,expires,created_at FROM chat_previews WHERE org=?1 AND (?2 IS NULL OR project=?2) ORDER BY created_at DESC,rowid DESC")
+        .prepare("SELECT id,org,project_id AS project,source,name,kind,bytes,content,url,expires,created_at FROM chat_previews WHERE org=?1 AND (?2 IS NULL OR project_id=?2) ORDER BY created_at DESC,rowid DESC")
         .map_err(error)?;
     let rows = stmt
         .query_map(params![org, project_filter], |r| {
@@ -323,7 +323,7 @@ fn create(ctx: &Context, scope: &Scope, org: &str, args: &Value) -> Result<Value
     };
     ctx.db
         .execute(
-            "INSERT INTO chat_previews(id,org,project,source,name,kind,bytes,content) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+            "INSERT INTO chat_previews(id,org,project_id,source,name,kind,bytes,content) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
             params![id, org, project, source, name, kind, bytes, content],
         )
         .map_err(error)?;

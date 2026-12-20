@@ -52,8 +52,8 @@ function seedRun(app, thread, finished = false) {
   const db = new DatabaseSync(join(app.root, "workspace.sqlite3"), { timeout: 5000 });
   try {
     if (finished) {
-      db.prepare("DELETE FROM deliveries WHERE thread=?").run(thread);
-      db.prepare("DELETE FROM run_jobs WHERE thread=?").run(thread);
+      db.prepare("DELETE FROM deliveries WHERE thread_id=?").run(thread);
+      db.prepare("DELETE FROM run_jobs WHERE thread_id=?").run(thread);
       return;
     }
     const id = `fixture-run-${thread}`;
@@ -73,17 +73,15 @@ function seedRun(app, thread, finished = false) {
       notificationId: `run:${id}`,
       notified: false,
     };
-    db.prepare("INSERT INTO run_jobs(id,thread,record,started) VALUES(?,?,?,?)").run(
+    db.prepare("INSERT INTO run_jobs(id,thread_id,record,started) VALUES(?,?,?,?)").run(
       id,
       thread,
       JSON.stringify(job),
       now,
     );
-    db.prepare("INSERT INTO deliveries(request,thread,text,state) VALUES(?,?,?,'submitted')").run(
-      `fixture-run-${thread}`,
-      thread,
-      "Build the release",
-    );
+    db.prepare(
+      "INSERT INTO deliveries(request,thread_id,text,state) VALUES(?,?,?,'submitted')",
+    ).run(`fixture-run-${thread}`, thread, "Build the release");
   } finally {
     db.close();
   }
@@ -522,7 +520,7 @@ test("Today opens with a closed drawer, shows the original and reads only the li
     db.prepare(
       "INSERT INTO inbox_sources(id,org,name,config) VALUES('fixture','personal','Fixture',?)",
     ).run(JSON.stringify(config));
-    db.exec(`INSERT INTO notices(source,external,sender,title,body,place,reply_target,attention,important,unread,at,url) VALUES
+    db.exec(`INSERT INTO notices(inbox_source_id,external,sender,title,body,place,reply_target,attention,important,unread,at,url) VALUES
       ('fixture','n1','Sender','Action needed','Question','room','t1',1,1,1,unixepoch(),'https://fixture.invalid/1'),
       ('fixture','n3','Sender','More work','Reminder','room','t3',1,1,1,unixepoch(),'https://fixture.invalid/3'),
       ('fixture','n2','Sender','Other item','Update','room','',0,0,1,unixepoch(),'')`);

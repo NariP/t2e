@@ -85,7 +85,7 @@ fn mark(ctx: &Context, org: &str, notice_id: i64, args: &Value) -> Result<Value>
             let row: Option<(Option<String>, String)> = ctx
                 .db
                 .query_row(
-                    "SELECT n.url, s.config FROM notices n JOIN inbox_sources s ON s.id=n.source WHERE n.id=?",
+                    "SELECT n.url, s.config FROM notices n JOIN inbox_sources s ON s.id=n.inbox_source_id WHERE n.id=?",
                     [notice_id],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
@@ -189,7 +189,7 @@ fn todo(ctx: &Context, scope: &Scope, org: &str, notice_id: i64, args: &Value) -
     if let Some(project_id) = &attach_project {
         ctx.db
             .execute(
-                "UPDATE journal SET project=? WHERE id=? AND org=? AND kind='todo'",
+                "UPDATE journal SET project_id=? WHERE id=? AND org=? AND kind='todo'",
                 params![project_id, todo_id, org],
             )
             .map_err(error)?;

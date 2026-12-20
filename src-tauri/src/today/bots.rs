@@ -156,9 +156,11 @@ fn basic(db: &Connection, org: &str, id: &str) -> Result<(String, String)> {
 pub(crate) fn definition(db: &Connection, org: &str, id: &str) -> Result<Definition> {
     let (name, _) = basic(db, org, id)?;
     let raw: Option<String> = db
-        .query_row("SELECT definition FROM bot_config WHERE bot=?", [id], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT definition FROM bot_config WHERE bot_id=?",
+            [id],
+            |r| r.get(0),
+        )
         .optional()
         .map_err(err)?
         .flatten();
@@ -175,7 +177,7 @@ pub(crate) fn definition(db: &Connection, org: &str, id: &str) -> Result<Definit
 }
 fn version(db: &Connection, id: &str) -> Result<i64> {
     db.query_row(
-        "SELECT coalesce((SELECT revision FROM bot_config WHERE bot=?),0)",
+        "SELECT coalesce((SELECT revision FROM bot_config WHERE bot_id=?),0)",
         [id],
         |r| r.get(0),
     )
@@ -184,7 +186,7 @@ fn version(db: &Connection, id: &str) -> Result<i64> {
 fn details(db: &Connection, org: &str, id: &str) -> Result<Value> {
     let (_, memory) = basic(db, org, id)?;
     let ask = db
-        .prepare("SELECT kind FROM bot_ask WHERE bot=? ORDER BY kind")
+        .prepare("SELECT kind FROM bot_ask WHERE bot_id=? ORDER BY kind")
         .map_err(err)?
         .query_map([id], |r| r.get::<_, String>(0))
         .map_err(err)?
@@ -193,8 +195,8 @@ fn details(db: &Connection, org: &str, id: &str) -> Result<Value> {
     let (motion, autonomous, meta): (bool, bool, String) = db
         .query_row(
             "SELECT coalesce(c.motion,1),coalesce(c.autonomous,0),coalesce(x.meta,'{}')
-             FROM spaces s LEFT JOIN bot_config c ON c.bot=s.id
-             LEFT JOIN bot_renderer_settings x ON x.bot=s.id WHERE s.id=?",
+             FROM spaces s LEFT JOIN bot_config c ON c.bot_id=s.id
+             LEFT JOIN bot_renderer_settings x ON x.bot_id=s.id WHERE s.id=?",
             [id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -235,7 +237,7 @@ fn propose(db: &Connection, org: &str, bot: Option<&str>, d: &Definition) -> Res
         0
     };
     db.execute(
-        "INSERT INTO bot_proposals(org,bot,version,definition,state)VALUES(?,?,?,?,'pending')",
+        "INSERT INTO bot_proposals(org,bot_id,version,definition,state)VALUES(?,?,?,?,'pending')",
         params![org, bot, rev, json!(d).to_string()],
     )
     .map_err(err)?;
@@ -250,7 +252,7 @@ fn decide(
 ) -> Result<Value> {
     let (bot, revision, raw, state): (Option<String>, i64, String, String) = db
         .query_row(
-            "SELECT bot,version,definition,state FROM bot_proposals WHERE id=? AND org=?",
+            "SELECT bot_id AS bot,version,definition,state FROM bot_proposals WHERE id=? AND org=?",
             params![proposal, org],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
@@ -290,9 +292,9 @@ fn decide(
         )
         .map_err(err)?
     };
-    db.execute("INSERT INTO bot_config(bot,definition,revision)VALUES(?,?,1) ON CONFLICT(bot) DO UPDATE SET definition=excluded.definition,revision=bot_config.revision+1",params![id,raw]).map_err(err)?;
+    db.execute("INSERT INTO bot_config(bot_id,definition,revision)VALUES(?,?,1) ON CONFLICT(bot_id) DO UPDATE SET definition=excluded.definition,revision=bot_config.revision+1",params![id,raw]).map_err(err)?;
     db.execute(
-        "UPDATE bot_proposals SET bot=?,state='approved' WHERE id=?",
+        "UPDATE bot_proposals SET bot_id=?,state='approved' WHERE id=?",
         params![id, proposal],
     )
     .map_err(err)?;
@@ -308,7 +310,7 @@ pub(crate) fn roster_index(db: &Connection) -> Result<Value> {
 
 fn roster_rows(db: &Connection, include_reply: bool) -> Result<Value> {
     let last_reply = if include_reply {
-        "(SELECT substr(m.body,1,250) FROM messages m JOIN threads t ON t.id=m.thread WHERE t.space=s.id AND m.role='assistant' AND m.internal=0 ORDER BY m.id DESC LIMIT 1)"
+        "(SELECT substr(m.body,1,250) FROM messages m JOIN threads t ON t.id=m.thread_id WHERE t.space_id=s.id AND m.role='assistant' AND m.internal=0 ORDER BY m.id DESC LIMIT 1)"
     } else {
         "NULL"
     };
@@ -320,11 +322,11 @@ fn roster_rows(db: &Connection, include_reply: bool) -> Result<Value> {
         )
         .map_err(err)?;
     let job = if jobs {
-        "(SELECT json_object('state',j.state,'title',coalesce(a.prompt,t.title)) FROM run_jobs j JOIN threads t ON t.id=j.thread LEFT JOIN tasks a ON a.child=t.id LEFT JOIN threads parent ON parent.id=a.parent WHERE (t.space=s.id OR parent.space=s.id) AND j.state IN ('running','waiting','queued') ORDER BY j.started DESC,j.rowid DESC LIMIT 1)"
+        "(SELECT json_object('state',j.state,'title',coalesce(a.prompt,t.title)) FROM run_jobs j JOIN threads t ON t.id=j.thread_id LEFT JOIN tasks a ON a.child_thread_id=t.id LEFT JOIN threads parent ON parent.id=a.parent_thread_id WHERE (t.space_id=s.id OR parent.space_id=s.id) AND j.state IN ('running','waiting','queued') ORDER BY j.started DESC,j.rowid DESC LIMIT 1)"
     } else {
         "NULL"
     };
-    let sql=format!("SELECT s.id,s.name,s.org,s.memory,coalesce(c.motion,1),c.definition,coalesce({job},CASE WHEN EXISTS(SELECT 1 FROM tasks a JOIN threads t ON a.parent=t.id WHERE t.space=s.id AND a.state='ready') THEN json_object('state','assigned') ELSE json_object('state','idle') END),{last_reply},(SELECT substr(a.prompt,1,160) FROM tasks a JOIN threads t ON a.parent=t.id WHERE t.space=s.id ORDER BY a.rowid DESC LIMIT 1)  ,(SELECT json_group_array(k.kind) FROM bot_ask k WHERE k.bot=s.id),(SELECT count(*) FROM bot_auto a WHERE a.bot=s.id AND a.state='gated'),coalesce(c.revision,0),coalesce(x.meta,'{{}}'),coalesce(x.paused,0),(SELECT json_object('enabled',json(iif(r.enabled,'true','false')),'time',r.hm) FROM bot_report r WHERE r.bot=s.id),(SELECT json_group_array(json(p.body)) FROM bot_plans p WHERE p.bot=s.id),coalesce(c.autonomous,0) FROM spaces s LEFT JOIN bot_renderer_settings x ON x.bot=s.id LEFT JOIN bot_config c ON c.bot=s.id WHERE s.kind='bot' AND s.connected=1 ORDER BY s.org,coalesce(c.position,2147483647),s.rowid");
+    let sql=format!("SELECT s.id,s.name,s.org,s.memory,coalesce(c.motion,1),c.definition,coalesce({job},CASE WHEN EXISTS(SELECT 1 FROM tasks a JOIN threads t ON a.parent_thread_id=t.id WHERE t.space_id=s.id AND a.state='ready') THEN json_object('state','assigned') ELSE json_object('state','idle') END),{last_reply},(SELECT substr(a.prompt,1,160) FROM tasks a JOIN threads t ON a.parent_thread_id=t.id WHERE t.space_id=s.id ORDER BY a.rowid DESC LIMIT 1)  ,(SELECT json_group_array(k.kind) FROM bot_ask k WHERE k.bot_id=s.id),(SELECT count(*) FROM bot_auto a WHERE a.bot_id=s.id AND a.state='gated'),coalesce(c.revision,0),coalesce(x.meta,'{{}}'),coalesce(x.paused,0),(SELECT json_object('enabled',json(iif(r.enabled,'true','false')),'time',r.hm) FROM bot_report r WHERE r.bot_id=s.id),(SELECT json_group_array(json(p.body)) FROM bot_plans p WHERE p.bot_id=s.id),coalesce(c.autonomous,0) FROM spaces s LEFT JOIN bot_renderer_settings x ON x.bot_id=s.id LEFT JOIN bot_config c ON c.bot_id=s.id WHERE s.kind='bot' AND s.connected=1 ORDER BY s.org,coalesce(c.position,2147483647),s.rowid");
     let mut q = db.prepare(&sql).map_err(err)?;
     let mut rows=q.query_map([],|r|{
         let d:Option<Definition>=r.get::<_,Option<String>>(5)?.and_then(|s|serde_json::from_str(&s).ok());
@@ -339,13 +341,13 @@ fn roster_rows(db: &Connection, include_reply: bool) -> Result<Value> {
         if row["meta"]["watch"].is_object() {
             let raw: String = db
                 .query_row(
-                    "SELECT json_group_object(source,since) FROM inbox_watches WHERE bot=?",
+                    "SELECT json_group_object(inbox_source_id,since) FROM inbox_watches WHERE bot_id=?",
                     [row["id"].as_str().unwrap_or_default()],
                     |r| r.get(0),
                 )
                 .map_err(err)?;
             row["watchAfter"] = serde_json::from_str(&raw).map_err(err)?;
-            let seen:String=db.query_row("SELECT json_group_array(cast(notice AS TEXT)) FROM (SELECT notice FROM inbox_handoffs WHERE bot=? AND thread IS NOT NULL ORDER BY notice DESC LIMIT 100)",[row["id"].as_str().unwrap_or_default()],|r|r.get(0)).map_err(err)?;
+            let seen:String=db.query_row("SELECT json_group_array(cast(notice AS TEXT)) FROM (SELECT notice_id AS notice FROM inbox_handoffs WHERE bot_id=? AND thread_id IS NOT NULL ORDER BY notice DESC LIMIT 100)",[row["id"].as_str().unwrap_or_default()],|r|r.get(0)).map_err(err)?;
             row["watchSeen"] = serde_json::from_str(&seen).map_err(err)?;
         }
         if row["gated"].as_i64().unwrap_or_default() > 0 {
@@ -382,7 +384,7 @@ fn scoped_reorder(db: &Connection, org: &str, ids: &[String], hidden: &[String])
         }
     }
     for (pos, id) in order.iter().enumerate() {
-        db.execute("INSERT INTO bot_config(bot,position)VALUES(?,?) ON CONFLICT(bot) DO UPDATE SET position=excluded.position",params![id,pos as i64]).map_err(err)?;
+        db.execute("INSERT INTO bot_config(bot_id,position)VALUES(?,?) ON CONFLICT(bot_id) DO UPDATE SET position=excluded.position",params![id,pos as i64]).map_err(err)?;
     }
     Ok(())
 }
@@ -508,7 +510,7 @@ pub fn control(db: &mut Connection, org: &str, action: Action, hidden: &[String]
         },
         Action::DismissedCreations => json!(creation::list(&tx, Some(org), "dismissed")?),
         Action::Proposals { dismissed } => {
-            let mut q=tx.prepare("SELECT id,bot,definition,state FROM bot_proposals WHERE org=?1 AND (state='pending' OR (?2 AND state='dismissed')) ORDER BY id").map_err(err)?;
+            let mut q=tx.prepare("SELECT id,bot_id AS bot,definition,state FROM bot_proposals WHERE org=?1 AND (state='pending' OR (?2 AND state='dismissed')) ORDER BY id").map_err(err)?;
             let data = q
                 .query_map(rusqlite::params![org, dismissed], |r| {
                     Ok((
@@ -572,12 +574,12 @@ pub fn control(db: &mut Connection, org: &str, action: Action, hidden: &[String]
             }
             if allowed {
                 tx.execute(
-                    "INSERT OR IGNORE INTO bot_ask(bot,kind) VALUES(?,?)",
+                    "INSERT OR IGNORE INTO bot_ask(bot_id,kind) VALUES(?,?)",
                     params![bot, category],
                 )
             } else {
                 tx.execute(
-                    "DELETE FROM bot_ask WHERE bot=? AND kind=?",
+                    "DELETE FROM bot_ask WHERE bot_id=? AND kind=?",
                     params![bot, category],
                 )
             }
@@ -586,12 +588,12 @@ pub fn control(db: &mut Connection, org: &str, action: Action, hidden: &[String]
         }
         Action::Motion { bot, enabled } => {
             check(&bot)?;
-            tx.execute("INSERT INTO bot_config(bot,motion)VALUES(?,?) ON CONFLICT(bot) DO UPDATE SET motion=excluded.motion",params![bot,enabled]).map_err(err)?;
+            tx.execute("INSERT INTO bot_config(bot_id,motion)VALUES(?,?) ON CONFLICT(bot_id) DO UPDATE SET motion=excluded.motion",params![bot,enabled]).map_err(err)?;
             details(&tx, org, &bot)?
         }
         Action::Autonomy { bot, enabled } => {
             check(&bot)?;
-            tx.execute("INSERT INTO bot_config(bot,autonomous)VALUES(?,?) ON CONFLICT(bot) DO UPDATE SET autonomous=excluded.autonomous",params![bot,enabled]).map_err(err)?;
+            tx.execute("INSERT INTO bot_config(bot_id,autonomous)VALUES(?,?) ON CONFLICT(bot_id) DO UPDATE SET autonomous=excluded.autonomous",params![bot,enabled]).map_err(err)?;
             if !enabled {
                 autonomy::set_state(&tx, autonomy::Change::StopBot, [&bot])?;
             }
@@ -614,7 +616,7 @@ pub(crate) fn include_project(
     d.projects.push(project.to_owned());
     let raw = serde_json::to_string(&d).map_err(err)?;
     tx.execute(
-        "UPDATE bot_config SET definition=?, revision=revision+1 WHERE bot=?",
+        "UPDATE bot_config SET definition=?, revision=revision+1 WHERE bot_id=?",
         params![raw, id],
     )
     .map_err(err)?;
@@ -627,7 +629,7 @@ pub fn covers(db: &Connection, id: &str, org: &str, project: &str) -> Result<boo
 }
 pub fn active_members(db: &Connection, org: &str) -> Result<Vec<String>> {
     let mut stmt = db
-        .prepare("SELECT id FROM spaces WHERE kind='bot' AND connected=1 AND org=? AND id NOT IN (SELECT bot FROM bot_renderer_settings WHERE paused=1) ORDER BY id")
+        .prepare("SELECT id FROM spaces WHERE kind='bot' AND connected=1 AND org=? AND id NOT IN (SELECT bot_id AS bot FROM bot_renderer_settings WHERE paused=1) ORDER BY id")
         .map_err(err)?;
     let ids = stmt
         .query_map([org], |r| r.get::<_, String>(0))
@@ -641,7 +643,7 @@ pub fn allowed_actions(db: &Connection, thread: &str) -> Result<Vec<String>> {
         return Ok(vec![]);
     }
     let mut stmt = db
-        .prepare("SELECT kind FROM bot_ask WHERE bot IN (SELECT t.space FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=?1 AND s.kind='bot' UNION SELECT p.space FROM tasks k JOIN threads p ON p.id=k.parent JOIN spaces s ON s.id=p.space WHERE k.child=?1 AND s.kind='bot') ORDER BY kind")
+        .prepare("SELECT kind FROM bot_ask WHERE bot_id IN (SELECT t.space_id AS space FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=?1 AND s.kind='bot' UNION SELECT p.space_id AS space FROM tasks k JOIN threads p ON p.id=k.parent_thread_id JOIN spaces s ON s.id=p.space_id WHERE k.child_thread_id=?1 AND s.kind='bot') ORDER BY kind")
         .map_err(err)?;
     let kinds = stmt
         .query_map([thread], |r| r.get::<_, String>(0))
@@ -654,7 +656,7 @@ pub fn may_skip_ask(db: &Connection, thread: &str, category: &str) -> Result<boo
     if crate::inbox::alerts::alert_in_context(db, thread)? {
         return Ok(false);
     }
-    db.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN bot_ask b ON b.bot=t.space JOIN spaces s ON s.id=b.bot WHERE t.id=? AND s.kind='bot' AND b.kind=?)",params![thread,category],|r|r.get(0)).map_err(err)
+    db.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN bot_ask b ON b.bot_id=t.space_id JOIN spaces s ON s.id=b.bot_id WHERE t.id=? AND s.kind='bot' AND b.kind=?)",params![thread,category],|r|r.get(0)).map_err(err)
 }
 #[cfg(test)]
 pub fn prompt(db: &Connection, thread: &str) -> Result<String> {
@@ -697,7 +699,7 @@ fn today() -> chrono::NaiveDate {
 fn autonomy_mode(db: &Connection, bot: &str) -> Result<Option<String>> {
     let mode: Option<String> = db
         .query_row(
-            "SELECT json_extract(meta,'$.autonomy') FROM bot_renderer_settings WHERE bot=?",
+            "SELECT json_extract(meta,'$.autonomy') FROM bot_renderer_settings WHERE bot_id=?",
             [bot],
             |r| r.get(0),
         )
@@ -717,7 +719,7 @@ fn autonomy_rule(db: &Connection, bot: &str) -> Result<&'static str> {
     })
 }
 pub(crate) fn task_bot(db: &Connection, thread: &str) -> Result<Option<(String, String)>> {
-    db.query_row("SELECT s.id,s.org FROM tasks k JOIN threads p ON p.id=k.parent JOIN spaces s ON s.id=p.space WHERE k.child=? AND s.kind='bot' LIMIT 1",[thread],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)
+    db.query_row("SELECT s.id,s.org FROM tasks k JOIN threads p ON p.id=k.parent_thread_id JOIN spaces s ON s.id=p.space_id WHERE k.child_thread_id=? AND s.kind='bot' LIMIT 1",[thread],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)
 }
 fn task_context(db: &Connection, org: &str, id: &str) -> Result<String> {
     let d = definition(db, org, id)?;
@@ -728,7 +730,7 @@ fn task_context(db: &Connection, org: &str, id: &str) -> Result<String> {
     Ok(format!("You are the delegated worker. Bot that handed off this task (work context; it does not widen the user's request or project permissions): {bot}. Reuse the skills listed. Before handing work back to the user, check whether stored keys, connected accounts, the browser or the terminal can do it; ask the user only for what only they can do (sign-in, two-factor, payment, a secret not in the vault). When the work is done, record what was done and its status in the bot's work log with bot_log add (title, body, source = this task), save only lasting facts, rules or lessons the bot will need with bot_remember (facts or doNot section, or a keyed lesson in the lessons section), and never store secret values. The result is reported to the bot automatically."))
 }
 fn thread_bot(db: &Connection, thread: &str) -> Result<Option<(String, String)>> {
-    db.query_row("SELECT s.id,s.org FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.kind='bot'",[thread],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)
+    db.query_row("SELECT s.id,s.org FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND s.kind='bot'",[thread],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)
 }
 #[path = "bot_route.rs"]
 mod route;

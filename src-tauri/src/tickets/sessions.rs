@@ -73,7 +73,7 @@ fn ids(value: &Value) -> Vec<String> {
 
 fn target(db: &Connection, origin: &Origin, id: &str) -> Result<Option<Target>> {
     db.query_row(
-        "SELECT t.id,t.title,t.archived FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=?1 AND CASE WHEN ?2 THEN t.space=?3 ELSE s.org=?4 END",
+        "SELECT t.id,t.title,t.archived FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=?1 AND CASE WHEN ?2 THEN t.space_id=?3 ELSE s.org=?4 END",
         rusqlite::params![id, origin.project, origin.space, origin.org],
         |r| {
             Ok(Target {

@@ -18,12 +18,12 @@ fn s3c_external_search_returns_iso_activity_times_in_newest_first_order() {
     let db = open(root.path()).unwrap();
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org,path) VALUES('fixture','project','Project','personal','/fixture');
-         INSERT INTO threads(id,space,title) VALUES
+         INSERT INTO threads(id,space_id,title) VALUES
            ('old','fixture','Release review'), ('new','fixture','Release notes');
-         INSERT INTO external_logs(thread,project,runner,remote_id,path) VALUES
+         INSERT INTO external_logs(thread_id,project_id,runner,remote_id,path) VALUES
            ('old','fixture','claude','old','old.jsonl'), ('new','fixture','claude','new','new.jsonl');
-         UPDATE thread_activity SET updated_at=unixepoch('2024-01-01T00:00:00Z') WHERE thread='old';
-         UPDATE thread_activity SET updated_at=unixepoch('2025-01-01T00:00:00Z') WHERE thread='new';",
+         UPDATE thread_activity SET updated_at=unixepoch('2024-01-01T00:00:00Z') WHERE thread_id='old';
+         UPDATE thread_activity SET updated_at=unixepoch('2025-01-01T00:00:00Z') WHERE thread_id='new';",
     ).unwrap();
     let result = search(root.path(), "fixture", "claude", "release", None).unwrap();
     assert_eq!(
@@ -63,7 +63,7 @@ fn selected_same_repo_imports_claude_and_codex_continues_once_after_restart_only
     let db = open(&root).unwrap();
     assert_eq!(
         db.query_row(
-            "SELECT group_concat(body,'|') FROM messages WHERE thread=?",
+            "SELECT group_concat(body,'|') FROM messages WHERE thread_id=?",
             [&thread],
             |r| r.get::<_, String>(0)
         )
@@ -95,7 +95,7 @@ fn selected_same_repo_imports_claude_and_codex_continues_once_after_restart_only
     sync_all(&root).unwrap();
     assert_eq!(
         db.query_row(
-            "SELECT count(*) FROM messages WHERE thread=?",
+            "SELECT count(*) FROM messages WHERE thread_id=?",
             [thread],
             |r| r.get::<_, i64>(0)
         )

@@ -82,7 +82,7 @@ pub(super) fn unread(tx: &Transaction, source: &str, input: &Value) -> Result<Ve
             ])
             .map_err(error)?;
             let id = format!("error:{day}:{}", crate::sha256_hex(key));
-            tx.execute("INSERT INTO inbox_error_members(source,peer,message,group_id) VALUES(?,?,?,?) ON CONFLICT(source,peer,message) DO NOTHING",params![source,e.peer,e.id,id]).map_err(error)?;
+            tx.execute("INSERT INTO inbox_error_members(inbox_source_id,peer,message,group_id) VALUES(?,?,?,?) ON CONFLICT(inbox_source_id,peer,message) DO NOTHING",params![source,e.peer,e.id,id]).map_err(error)?;
             errors.insert(id, (group, place));
         } else {
             let body = if e.text.is_empty() && e.has_media {
@@ -112,7 +112,7 @@ pub(super) fn unread(tx: &Transaction, source: &str, input: &Value) -> Result<Ve
     for (id, (group, place)) in errors {
         let count = tx
             .query_row(
-                "SELECT count(*) FROM inbox_error_members WHERE source=? AND group_id=?",
+                "SELECT count(*) FROM inbox_error_members WHERE inbox_source_id=? AND group_id=?",
                 params![source, id],
                 |r| r.get::<_, u32>(0),
             )

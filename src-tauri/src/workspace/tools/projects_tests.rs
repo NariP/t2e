@@ -331,7 +331,7 @@ fn bot_chat(f: &mut Fixture, projects: Vec<String>) -> (String, String) {
         .to_owned();
     let def =
         json!({"name":"Editor","duty":"Review","skills":[],"projects":projects,"runner":null});
-    f.db.execute("INSERT INTO bot_config(bot,definition,revision) VALUES(?1,?2,7) ON CONFLICT(bot) DO UPDATE SET definition=?2,revision=7",params![bot,def.to_string()]).unwrap();
+    f.db.execute("INSERT INTO bot_config(bot_id,definition,revision) VALUES(?1,?2,7) ON CONFLICT(bot_id) DO UPDATE SET definition=?2,revision=7",params![bot,def.to_string()]).unwrap();
     (bot, thread)
 }
 
@@ -352,7 +352,7 @@ fn create_waits_for_approval_then_connects_once_with_the_original_name() {
     assert_eq!(card["operation"], "create");
     let token = card["token"].as_str().unwrap();
     uuid::Uuid::parse_str(token).unwrap();
-    let raw:String=f.db.query_row("SELECT call FROM tool_approvals WHERE token=? AND thread=? AND expires BETWEEN unixepoch()+590 AND unixepoch()+600",params![token,thread],|r|r.get(0)).unwrap();
+    let raw:String=f.db.query_row("SELECT call FROM tool_approvals WHERE token=? AND thread_id=? AND expires BETWEEN unixepoch()+590 AND unixepoch()+600",params![token,thread],|r|r.get(0)).unwrap();
     assert_eq!(
         serde_json::from_str::<Value>(&raw).unwrap(),
         json!({"action":"create","org":"work","name":"Research Notes","targetPath":target,"botId":null})
@@ -620,7 +620,7 @@ fn bot_project_extends_only_restricted_bots_and_allows_immediate_bot_run() {
         assert!(crate::today::bots::covers(&f.db, &bot, "work", id).unwrap());
         let (raw, revision): (String, i64) =
             f.db.query_row(
-                "SELECT definition,revision FROM bot_config WHERE bot=?",
+                "SELECT definition,revision FROM bot_config WHERE bot_id=?",
                 [&bot],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -640,7 +640,7 @@ fn bot_project_extends_only_restricted_bots_and_allows_immediate_bot_run() {
             [&thread],
         )
         .unwrap();
-        f.db.execute("INSERT INTO messages(thread,role,body,request) VALUES(?,'user','Create project and research','create-project')",[&thread]).unwrap();
+        f.db.execute("INSERT INTO messages(thread_id,role,body,request) VALUES(?,'user','Create project and research','create-project')",[&thread]).unwrap();
         let started = RefCell::new(String::new());
         let ctx = Context {
             db: &f.db,
@@ -786,7 +786,7 @@ fn project_folder_move_keeps_links_and_thumbnails_and_rolls_back_failures() {
             meta["title"].as_str().unwrap(),
             meta["details"].as_str().unwrap()
         );
-        f.db.execute("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,'live:d','run','approval',?,'[]','{}')",params![meta["projectDecision"].as_str(),thread,prompt]).unwrap();
+        f.db.execute("INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES(?,?,'live:d','run','approval',?,'[]','{}')",params![meta["projectDecision"].as_str(),thread,prompt]).unwrap();
         let parent = f.home.path().canonicalize().unwrap().join("chosen");
         fs::create_dir_all(parent.join("film")).unwrap();
         let data = json!({"decision":meta["projectDecision"],"parent":parent});
@@ -891,7 +891,7 @@ fn project_folder_two_consecutive_delegations_share_the_created_working_director
         [&thread],
     )
     .unwrap();
-    f.db.execute("INSERT INTO messages(thread,role,body,request) VALUES(?,'user','Make two scenes','request')",[&thread]).unwrap();
+    f.db.execute("INSERT INTO messages(thread_id,role,body,request) VALUES(?,'user','Make two scenes','request')",[&thread]).unwrap();
     let project = manage(
         &f,
         &thread,

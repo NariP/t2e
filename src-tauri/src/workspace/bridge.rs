@@ -146,7 +146,7 @@ pub fn resume(
     profile_id: &str,
 ) -> Result<Option<String>, String> {
     db.query_row(
-        "SELECT remote FROM thread_sessions WHERE thread=? AND runner=? AND profile_id=?",
+        "SELECT remote FROM thread_sessions WHERE thread_id=? AND runner=? AND profile_id=?",
         params![thread, name(runner), profile_id],
         |r| r.get(0),
     )
@@ -234,7 +234,7 @@ fn visible_open(
     }
     let project: Option<String> = db
         .query_row(
-            "SELECT s.id FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.kind='project'",
+            "SELECT s.id FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND s.kind='project'",
             [request.thread],
             |r| r.get(0),
         )
@@ -292,13 +292,13 @@ impl ContextUpdate {
         }
         if std::mem::take(&mut self.reset) {
             tx.execute(
-                "DELETE FROM thread_context_sections WHERE thread=?",
+                "DELETE FROM thread_context_sections WHERE thread_id=?",
                 [request.thread],
             )
             .map_err(|e| e.to_string())?;
         }
         for (section, digest) in self.digests.drain(..) {
-            tx.execute("INSERT INTO thread_context_sections(thread,runner,section,digest) VALUES(?,?,?,?) ON CONFLICT(thread,runner,section) DO UPDATE SET digest=excluded.digest",
+            tx.execute("INSERT INTO thread_context_sections(thread_id,runner,section,digest) VALUES(?,?,?,?) ON CONFLICT(thread_id,runner,section) DO UPDATE SET digest=excluded.digest",
             params![request.thread,name(request.runner),section,digest]).map_err(|e|e.to_string())?;
         }
         Ok(())
@@ -321,7 +321,7 @@ fn prepare_update(
     } else {
         let mut stmt = db
             .prepare(
-                "SELECT section,digest FROM thread_context_sections WHERE thread=? AND runner=? AND section NOT LIKE 'help:%'",
+                "SELECT section,digest FROM thread_context_sections WHERE thread_id=? AND runner=? AND section NOT LIKE 'help:%'",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
@@ -370,7 +370,7 @@ fn given_help(
     request: &Request,
 ) -> Result<serde_json::Map<String, Value>, String> {
     let mut stmt = db
-        .prepare("SELECT substr(section,6),digest FROM thread_context_sections WHERE thread=? AND runner=? AND section LIKE 'help:%' ORDER BY section")
+        .prepare("SELECT substr(section,6),digest FROM thread_context_sections WHERE thread_id=? AND runner=? AND section LIKE 'help:%' ORDER BY section")
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(params![request.thread, name(request.runner)], |r| {
@@ -463,7 +463,7 @@ fn ran_with(db: &Connection, request: &Request, event: &Value) -> Result<(), Str
         return Ok(());
     };
     db.execute(
-        "INSERT INTO run_models(run,thread,model) VALUES(?,?,?)
+        "INSERT INTO run_models(run,thread_id,model) VALUES(?,?,?)
          ON CONFLICT(run) DO UPDATE SET model=excluded.model WHERE model<>excluded.model",
         params![request.request, request.thread, model],
     )
@@ -473,9 +473,11 @@ fn ran_with(db: &Connection, request: &Request, event: &Value) -> Result<(), Str
 
 fn bot_folder(db: &Connection, root: &Path, thread: &str) -> Result<Vec<PathBuf>, String> {
     let parent: Option<String> = db
-        .query_row("SELECT parent FROM tasks WHERE child=?", [thread], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT parent_thread_id AS parent FROM tasks WHERE child_thread_id=?",
+            [thread],
+            |r| r.get(0),
+        )
         .optional()
         .map_err(|e| e.to_string())?;
     let homes = root.join("agent-home");
@@ -597,13 +599,13 @@ impl Drop for Registered<'_> {
 
 pub(crate) fn expire(db: &rusqlite::Transaction<'_>, thread: &str) -> Result<(), String> {
     db.execute(
-        "UPDATE followups SET state='failed',error=? WHERE thread=? AND state='sending'",
+        "UPDATE followups SET state='failed',error=? WHERE thread_id=? AND state='sending'",
         params![UNCONFIRMED, thread],
     )
     .map_err(|e| e.to_string())?;
     decisions::settle(db, Settlement::ExpireLiveThread, [thread])?;
     decisions::settle(db, Settlement::CloseLoginThread, [thread])?;
-    db.execute("DELETE FROM live_decisions WHERE decision IN (SELECT id FROM thread_decisions WHERE thread=?)", [thread])
+    db.execute("DELETE FROM live_decisions WHERE decision_id IN (SELECT id FROM thread_decisions WHERE thread_id=?)", [thread])
         .map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -688,7 +690,7 @@ fn ask(db: &Connection, request: &Request, event: &Value) -> Result<(), String> 
             ],
         )?;
         tx.execute(
-            "INSERT OR IGNORE INTO live_decisions(decision,questions) VALUES(?,?)",
+            "INSERT OR IGNORE INTO live_decisions(decision_id,questions) VALUES(?,?)",
             params![id, Value::Array(questions).to_string()],
         )
         .map_err(crate::err)?;
@@ -699,7 +701,7 @@ fn ask(db: &Connection, request: &Request, event: &Value) -> Result<(), String> 
 fn resolved(db: &Connection, id: &str) -> Result<(), String> {
     immediate(db, |tx| {
         decisions::settle(tx, Settlement::ExpireLiveCard, [id])?;
-        tx.execute("DELETE FROM live_decisions WHERE decision=?", [id])
+        tx.execute("DELETE FROM live_decisions WHERE decision_id=?", [id])
             .map_err(crate::err)?;
         Ok(())
     })
@@ -764,7 +766,7 @@ pub(crate) fn answer(
 ) -> Result<Answer, String> {
     let row: Option<(String, String, String)> = db
         .query_row(
-            "SELECT d.kind,d.choices,l.questions FROM live_decisions l JOIN thread_decisions d ON d.id=l.decision WHERE l.decision=? AND d.thread=? AND d.state='pending'",
+            "SELECT d.kind,d.choices,l.questions FROM live_decisions l JOIN thread_decisions d ON d.id=l.decision_id WHERE l.decision_id=? AND d.thread_id=? AND d.state='pending'",
             params![id, thread],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -806,7 +808,7 @@ pub(crate) fn answer(
     send(&pipe, &reply)?;
     let state = if declined { "denied" } else { "answered" };
     decisions::settle(db, Settlement::AnswerLive, params![state, text, id])?;
-    db.execute("DELETE FROM live_decisions WHERE decision=?", [id])
+    db.execute("DELETE FROM live_decisions WHERE decision_id=?", [id])
         .map_err(|e| e.to_string())?;
     Ok(Answer::Done(json!({"state":state})))
 }
@@ -887,12 +889,12 @@ fn note_fields(
     }
     let detail: String = detail.chars().take(2000).collect();
     db.execute(
-        "INSERT INTO run_activities(thread,request,text,detail,at) VALUES(?,?,?,?,unixepoch())",
+        "INSERT INTO run_activities(thread_id,request,text,detail,at) VALUES(?,?,?,?,unixepoch())",
         params![thread, request_id, text, detail],
     )
     .map_err(|e| e.to_string())?;
     db.execute(
-        "DELETE FROM run_activities WHERE thread=?1 AND id<=(SELECT id FROM run_activities WHERE thread=?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)",
+        "DELETE FROM run_activities WHERE thread_id=?1 AND id<=(SELECT id FROM run_activities WHERE thread_id=?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)",
         params![thread, ACTIVITIES],
     )
     .map_err(|e| e.to_string())?;
@@ -914,7 +916,7 @@ fn note(
             .collect::<String>();
         let updated = db
             .execute(
-                "UPDATE run_activities SET detail=? WHERE id=? AND thread=? AND request=?",
+                "UPDATE run_activities SET detail=? WHERE id=? AND thread_id=? AND request=?",
                 params![detail, id, request.thread, request.request],
             )
             .map_err(|e| e.to_string())?;
@@ -955,7 +957,7 @@ fn steer_id(request: &str) -> Option<String> {
 }
 fn steer_failed(db: &Connection, thread: &str, request: &str, reason: &str) -> Result<(), String> {
     db.execute(
-        "UPDATE followups SET state='failed',error=? WHERE thread=? AND request=? AND state='sending'",
+        "UPDATE followups SET state='failed',error=? WHERE thread_id=? AND request=? AND state='sending'",
         params![reason, thread, request],
     )
     .map_err(|e| e.to_string())?;
@@ -972,10 +974,10 @@ pub fn steer(root: &Path, db: &Connection, thread: &str, id: i64) -> Result<bool
     };
     let claimed: Option<(String, String, String)> = db
         .query_row(
-            "UPDATE followups SET state='sending' WHERE thread=?1 AND id=?2 AND state='ready'
-               AND NOT EXISTS(SELECT 1 FROM renderer_queue_submissions q JOIN thread_run_settings s ON s.thread=q.thread
-                  WHERE q.thread=?1 AND q.row_id=?2 AND json_extract(q.body,'$.provider')<>json_extract(s.settings,'$.runner'))
-               AND NOT EXISTS(SELECT 1 FROM followups WHERE thread=?1 AND state='sending') RETURNING request,text,options",
+            "UPDATE followups SET state='sending' WHERE thread_id=?1 AND id=?2 AND state='ready'
+               AND NOT EXISTS(SELECT 1 FROM renderer_queue_submissions q JOIN thread_run_settings s ON s.thread_id=q.thread_id
+                  WHERE q.thread_id=?1 AND q.row_id=?2 AND json_extract(q.body,'$.provider')<>json_extract(s.settings,'$.runner'))
+               AND NOT EXISTS(SELECT 1 FROM followups WHERE thread_id=?1 AND state='sending') RETURNING request,text,options",
             params![thread, id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -1026,7 +1028,7 @@ fn steer_ack(db: &Connection, thread: &str, event: &Value) -> Result<(), String>
             let client = super::model::followups::client_request(&tx, thread, &request)?;
             let taken: Option<(String, String)> = tx
                 .query_row(
-                    "DELETE FROM followups WHERE thread=? AND request=? AND state='sending' RETURNING text,options",
+                    "DELETE FROM followups WHERE thread_id=? AND request=? AND state='sending' RETURNING text,options",
                     params![thread, request],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
@@ -1061,7 +1063,7 @@ fn steer_ack(db: &Connection, thread: &str, event: &Value) -> Result<(), String>
         }
         Some("defer") => {
             db.execute(
-                "UPDATE followups SET state='ready' WHERE thread=? AND request=? AND state='sending'",
+                "UPDATE followups SET state='ready' WHERE thread_id=? AND request=? AND state='sending'",
                 params![thread, request],
             )
             .map_err(|e| e.to_string())?;
@@ -1326,7 +1328,7 @@ pub(crate) fn run_with_tool(
             "session" if !custom => {
                 if let Some(remote) = event["id"].as_str().filter(|id| !id.is_empty()) {
                     media = made_media(remote);
-                    db.execute("INSERT INTO thread_sessions(thread,runner,remote,profile_id) VALUES(?,?,?,?) ON CONFLICT(thread) DO UPDATE SET runner=excluded.runner,remote=excluded.remote,profile_id=excluded.profile_id",params![request.thread,name(request.runner),remote,&profile_id]).map_err(|e| e.to_string())?;
+                    db.execute("INSERT INTO thread_sessions(thread_id,runner,remote,profile_id) VALUES(?,?,?,?) ON CONFLICT(thread_id) DO UPDATE SET runner=excluded.runner,remote=excluded.remote,profile_id=excluded.profile_id",params![request.thread,name(request.runner),remote,&profile_id]).map_err(|e| e.to_string())?;
                 }
             }
             "message" => {
@@ -1370,7 +1372,7 @@ pub(crate) fn run_with_tool(
                 if let (Some(action), Some(digest)) =
                     (event["action"].as_str(), event["digest"].as_str())
                 {
-                    db.execute("INSERT INTO thread_context_sections(thread,runner,section,digest) VALUES(?,?,?,?) ON CONFLICT(thread,runner,section) DO UPDATE SET digest=excluded.digest",
+                    db.execute("INSERT INTO thread_context_sections(thread_id,runner,section,digest) VALUES(?,?,?,?) ON CONFLICT(thread_id,runner,section) DO UPDATE SET digest=excluded.digest",
                     params![request.thread,name(request.runner),format!("help:{action}"),digest]).map_err(|e|e.to_string())?;
                 }
             }
@@ -1381,7 +1383,7 @@ pub(crate) fn run_with_tool(
                 super::model::history::mark_compacted(&db, request.thread)?;
                 usage = Meter::default();
                 db.execute(
-                    "DELETE FROM thread_context_sections WHERE thread=?",
+                    "DELETE FROM thread_context_sections WHERE thread_id=?",
                     [request.thread],
                 )
                 .map_err(|e| e.to_string())?;
@@ -1548,7 +1550,6 @@ mod tests {
     fn custom_fixture(kind: ProviderKind) -> (Fixture, Connection) {
         let mut f = fixture();
         let mut db = database(f.profile.path()).unwrap();
-        custom::ensure_schema(&db).unwrap();
         let local = matches!(
             kind,
             ProviderKind::LocalOllama | ProviderKind::LocalLmStudio
@@ -1620,7 +1621,7 @@ mod tests {
         model::turn_with_options(&mut db, &turn, &f.options, |_| Ok("hello back".into())).unwrap();
         let saved: String = db
             .query_row(
-                "SELECT settings FROM thread_run_settings WHERE thread=?",
+                "SELECT settings FROM thread_run_settings WHERE thread_id=?",
                 [&f.thread],
                 |r| r.get(0),
             )
@@ -1724,7 +1725,7 @@ mod tests {
         model::turn_with_options(&mut db, &turn, &pinned, |_| Ok("done".into())).unwrap();
         let saved: String = db
             .query_row(
-                "SELECT json_remove(settings,'$.request') FROM thread_run_settings WHERE thread=?",
+                "SELECT json_remove(settings,'$.request') FROM thread_run_settings WHERE thread_id=?",
                 [&f.thread],
                 |r| r.get(0),
             )
@@ -1750,7 +1751,7 @@ printf '%s\n' '{"type":"result","text":"local"}' '{"type":"done","status":"compl
         let agent = agent("allow");
         let req = request(&f, &agent, RunnerId::Claude);
         let profile = crate::onboarding::profiles::active_profile(req.root, req.runner).unwrap();
-        db.execute("INSERT INTO thread_sessions(thread,runner,remote,profile_id) VALUES(?,'claude','remote',?)",params![f.thread,profile.id]).unwrap();
+        db.execute("INSERT INTO thread_sessions(thread_id,runner,remote,profile_id) VALUES(?,'claude','remote',?)",params![f.thread,profile.id]).unwrap();
         assert_eq!(run(cmd, &req, |_, _| {}).unwrap().reply, "local");
         let start: Value =
             serde_json::from_slice(&fs::read(out.path().join("start")).unwrap()).unwrap();

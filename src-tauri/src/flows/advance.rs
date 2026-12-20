@@ -87,7 +87,7 @@ fn start(db: &rusqlite::Transaction<'_>, thread: &str, f: &Flow, i: usize) -> Re
     let step = &f.steps[i];
     let project = step.seed.project.as_deref().ok_or("Missing flow project")?;
     scope(db, thread, project)?;
-    let paused:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot=(SELECT space FROM threads WHERE id=?) AND paused=1)",[thread],|r|r.get(0)).map_err(err)?;
+    let paused:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot_id=(SELECT space_id AS space FROM threads WHERE id=?) AND paused=1)",[thread],|r|r.get(0)).map_err(err)?;
     if paused {
         return Err("Resume this bot before running the flow.".into());
     }
@@ -115,7 +115,7 @@ fn start(db: &rusqlite::Transaction<'_>, thread: &str, f: &Flow, i: usize) -> Re
             .to_owned()
     };
     db.execute(
-        "INSERT INTO bot_flow_jobs(request,flow) VALUES(?,?)",
+        "INSERT INTO bot_flow_jobs(request,flow_id) VALUES(?,?)",
         params![request, f.id.to_string()],
     )
     .map_err(err)?;
@@ -128,14 +128,16 @@ fn settle(db: &rusqlite::Transaction<'_>, s: &mut Step) -> Result<()> {
         return Ok(());
     }
     let state: String = db
-        .query_row("SELECT state FROM tasks WHERE child=?", [child], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT state FROM tasks WHERE child_thread_id=?",
+            [child],
+            |r| r.get(0),
+        )
         .map_err(err)?;
     if matches!(state.as_str(), "done" | "archived") {
         let body = db
             .query_row(
-                "SELECT body FROM messages WHERE thread=? AND role='assistant' ORDER BY id DESC LIMIT 1",
+                "SELECT body FROM messages WHERE thread_id=? AND role='assistant' ORDER BY id DESC LIMIT 1",
                 [child],
                 |r| r.get::<_, String>(0),
             )
@@ -143,7 +145,7 @@ fn settle(db: &rusqlite::Transaction<'_>, s: &mut Step) -> Result<()> {
             .map_err(err)?;
         let report = db
             .query_row(
-                "SELECT body FROM run_outcomes WHERE thread=? ORDER BY rowid DESC LIMIT 1",
+                "SELECT body FROM run_outcomes WHERE thread_id=? ORDER BY rowid DESC LIMIT 1",
                 [child],
                 |r| r.get::<_, String>(0),
             )
@@ -189,7 +191,7 @@ fn settle(db: &rusqlite::Transaction<'_>, s: &mut Step) -> Result<()> {
 fn has_question(db: &Connection, id: Uuid) -> Result<bool> {
     db.query_row(
         "SELECT EXISTS(SELECT 1 FROM bot_flow_jobs j JOIN tasks a ON a.request=j.request
-        JOIN thread_decisions q ON q.thread=a.child WHERE j.flow=? AND q.state='pending')",
+        JOIN thread_decisions q ON q.thread_id=a.child_thread_id WHERE j.flow_id=? AND q.state='pending')",
         [id.to_string()],
         |r| r.get(0),
     )
@@ -197,19 +199,19 @@ fn has_question(db: &Connection, id: Uuid) -> Result<bool> {
 }
 
 fn assigned(db: &Connection, thread: &str) -> Result<i64> {
-    db.query_row("SELECT count(*) FROM tasks a JOIN threads t ON t.id=a.parent WHERE t.space=(SELECT space FROM threads WHERE id=?) AND a.state='ready'",[thread],|r|r.get(0)).map_err(err)
+    db.query_row("SELECT count(*) FROM tasks a JOIN threads t ON t.id=a.parent_thread_id WHERE t.space_id=(SELECT space_id AS space FROM threads WHERE id=?) AND a.state='ready'",[thread],|r|r.get(0)).map_err(err)
 }
 
 pub(super) fn due(db: &Connection) -> Result<(bool, Vec<(String, Action)>)> {
-    let mut stmt=db.prepare("SELECT f.thread,f.body FROM bot_flows f
-        JOIN threads t ON t.id=f.thread JOIN spaces s ON s.id=t.space
-        LEFT JOIN bot_renderer_settings x ON x.bot=s.id
+    let mut stmt=db.prepare("SELECT f.thread_id,f.body FROM bot_flows f
+        JOIN threads t ON t.id=f.thread_id JOIN spaces s ON s.id=t.space_id
+        LEFT JOIN bot_renderer_settings x ON x.bot_id=s.id
         WHERE s.kind='bot' AND s.connected=1 AND t.archived=0 AND coalesce(x.paused,0)=0
           AND (json_extract(f.body,'$.state')='running'
             OR (json_extract(f.body,'$.state')='waiting'
               AND EXISTS(SELECT 1 FROM json_each(f.body,'$.steps') WHERE json_extract(value,'$.state')='running')
               AND NOT EXISTS(SELECT 1 FROM bot_flow_jobs j JOIN tasks a ON a.request=j.request
-                JOIN thread_decisions q ON q.thread=a.child WHERE j.flow=f.id)))").map_err(err)?;
+                JOIN thread_decisions q ON q.thread_id=a.child_thread_id WHERE j.flow_id=f.id)))").map_err(err)?;
     let mut actions = vec![];
     let mut pending = false;
     let mut rows = stmt.query([]).map_err(err)?;

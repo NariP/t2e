@@ -27,9 +27,9 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
         .db
         .prepare(
             "SELECT s.id,s.name,s.org,s.memory,coalesce(json_extract(c.definition,'$.duty'),'')
-             FROM spaces s LEFT JOIN bot_config c ON c.bot=s.id
+             FROM spaces s LEFT JOIN bot_config c ON c.bot_id=s.id
              WHERE s.kind='bot' AND s.connected=1 AND s.org=?
-             AND NOT EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot=s.id AND paused=1)
+             AND NOT EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot_id=s.id AND paused=1)
              ORDER BY s.name,s.id",
         )
         .map_err(error)?;
@@ -166,10 +166,10 @@ mod tests {
              ('p2','project','Mobile App','one',''),
              ('b1','bot','QA Bot','one','Always verify migrations'),
              ('b2','bot','Other Bot','one','Scope restricted');
-             INSERT INTO bot_config(bot,definition,revision) VALUES
+             INSERT INTO bot_config(bot_id,definition,revision) VALUES
              ('b1','{\"name\":\"QA Bot\",\"duty\":\"Review quality\",\"skills\":[],\"projects\":[\"p1\"],\"runner\":null}',1),
              ('b2','{\"name\":\"Other Bot\",\"duty\":\"Other only\",\"skills\":[],\"projects\":[\"p2\"],\"runner\":null}',1);
-             INSERT INTO threads(id,space,title) VALUES
+             INSERT INTO threads(id,space_id,title) VALUES
              ('work-1','p1','Implement feature'),
              ('bot-chat-1','b1','QA Home');",
         )

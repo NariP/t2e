@@ -22,11 +22,15 @@ async function imported(t) {
   const { id: project } = await act(app, { kind: "connectProject", org: "personal", path: before });
   const db = new DatabaseSync(join(app.root, "workspace.sqlite3"), { timeout: 5000 });
   const thread = "6a1f0c2e9b7d4e3a8c5b2f1e0d9c8b7a";
-  db.prepare("INSERT INTO threads(id,space,title) VALUES(?,?,?)").run(thread, project, "Seed plan");
-  const message = db.prepare("INSERT INTO messages(thread,role,body) VALUES(?,?,?)");
+  db.prepare("INSERT INTO threads(id,space_id,title) VALUES(?,?,?)").run(
+    thread,
+    project,
+    "Seed plan",
+  );
+  const message = db.prepare("INSERT INTO messages(thread_id,role,body) VALUES(?,?,?)");
   message.run(thread, "user", "Plan the spring beds");
   message.run(thread, "assistant", "Start with herbs");
-  db.prepare("INSERT INTO imported_project_folders(project) VALUES(?)").run(project);
+  db.prepare("INSERT INTO imported_project_folders(project_id) VALUES(?)").run(project);
   db.prepare("UPDATE spaces SET connected=0 WHERE id=?").run(project);
   db.close();
   await rm(before, { recursive: true, force: true });

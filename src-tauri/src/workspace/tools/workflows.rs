@@ -171,7 +171,7 @@ pub(super) fn list(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
         }
         let id = uuid(item, "id")?;
         let recent:Option<String>=ctx.db.query_row(
-            "SELECT body FROM workflow_runs WHERE artifact=? AND org=? AND thread=? ORDER BY rowid DESC LIMIT 1",
+            "SELECT body FROM workflow_runs WHERE artifact=? AND org=? AND thread_id=? ORDER BY rowid DESC LIMIT 1",
             params![id.to_string(),org,ctx.thread], |r| r.get(0),
         ).optional().map_err(error)?;
         let recent = recent
@@ -369,7 +369,7 @@ fn asked_for_auto(ctx: &Context, scope: &Scope, args: &Value) -> Result<bool> {
     let latest: Option<String> = ctx
         .db
         .query_row(
-            "SELECT id FROM workflow_runs WHERE thread=? AND json_extract(body,'$.parent') IS NULL ORDER BY rowid DESC LIMIT 1",
+            "SELECT id FROM workflow_runs WHERE thread_id=? AND json_extract(body,'$.parent') IS NULL ORDER BY rowid DESC LIMIT 1",
             [ctx.thread],
             |r| r.get(0),
         )

@@ -12,7 +12,7 @@ mod agent;
 const INTERVAL: i64 = 180;
 pub(super) fn checked(db: &Connection, source: &str, now: i64) -> Result<()> {
     db.execute(
-        "INSERT INTO inbox_poll(source,attempted,next_attempt,failures) VALUES(?1,?2,?2+?3,0) ON CONFLICT(source) DO UPDATE SET attempted=excluded.attempted",
+        "INSERT INTO inbox_poll(inbox_source_id,attempted,next_attempt,failures) VALUES(?1,?2,?2+?3,0) ON CONFLICT(inbox_source_id) DO UPDATE SET attempted=excluded.attempted",
         params![source, now, INTERVAL],
     )
     .map_err(error)?;
@@ -54,7 +54,7 @@ pub(super) fn source_lock(root: &Path, id: &str) -> Result<CollectionLock> {
     lock(root, &format!("{id}.lock"))
 }
 pub fn status(db: &Connection, org: &str) -> Result<Value> {
-    db.query_row("SELECT EXISTS(SELECT 1 FROM inbox_background WHERE org=?1),max(p.attempted),coalesce(sum(p.failures>0),0) FROM inbox_sources s LEFT JOIN inbox_poll p ON p.source=s.id WHERE s.org=?1",[org],|r|Ok(json!({"enabled":r.get::<_,bool>(0)?,"lastAttempt":r.get::<_,Option<i64>>(1)?,"failed":r.get::<_,i64>(2)?}))).map_err(error)
+    db.query_row("SELECT EXISTS(SELECT 1 FROM inbox_background WHERE org=?1),max(p.attempted),coalesce(sum(p.failures>0),0) FROM inbox_sources s LEFT JOIN inbox_poll p ON p.inbox_source_id=s.id WHERE s.org=?1",[org],|r|Ok(json!({"enabled":r.get::<_,bool>(0)?,"lastAttempt":r.get::<_,Option<i64>>(1)?,"failed":r.get::<_,i64>(2)?}))).map_err(error)
 }
 pub fn set_enabled(
     root: &ProfileRoot,
@@ -97,12 +97,12 @@ pub fn set_enabled(
 }
 fn claim_due(db: &Connection, ids: &str, now: i64) -> Result<Vec<String>> {
     let mut stmt = db.prepare(
-        "INSERT INTO inbox_poll(source,attempted,next_attempt,failures)
+        "INSERT INTO inbox_poll(inbox_source_id,attempted,next_attempt,failures)
          SELECT s.id,?2,?3,0 FROM inbox_sources s JOIN inbox_background b ON b.org=s.org
          WHERE s.id IN (SELECT value FROM json_each(?1))
            AND s.paused=0
-         ON CONFLICT(source) DO UPDATE SET attempted=excluded.attempted,next_attempt=excluded.next_attempt
-         WHERE inbox_poll.next_attempt<=?2 RETURNING source",
+         ON CONFLICT(inbox_source_id) DO UPDATE SET attempted=excluded.attempted,next_attempt=excluded.next_attempt
+         WHERE inbox_poll.next_attempt<=?2 RETURNING inbox_source_id",
     ).map_err(error)?;
     let rows = stmt
         .query_map(params![ids, now, now + INTERVAL], |r| r.get(0))
@@ -123,7 +123,7 @@ pub fn tick(
                 "{}
             SELECT json_group_array(s.id)
             FROM inputs s JOIN inbox_background b ON b.org=s.org
-            LEFT JOIN inbox_poll p ON p.source=s.id
+            LEFT JOIN inbox_poll p ON p.inbox_source_id=s.id
             WHERE p.next_attempt IS NULL OR p.next_attempt<=?1
             GROUP BY coalesce(s.shared_key,s.id)
             ORDER BY min(coalesce(p.attempted,0)),min(s.registered)",
@@ -155,9 +155,9 @@ pub fn tick(
         if sync(root, &org, &id).is_err() {
             failed += 1;
             db.execute("UPDATE inbox_poll SET next_attempt=?2+?3*min(10,1<<min(failures,4)),failures=min(10,failures+1)
-                WHERE source IN (SELECT value FROM json_each(?1))",params![ids,now,INTERVAL]).map_err(error)?;
+                WHERE inbox_source_id IN (SELECT value FROM json_each(?1))",params![ids,now,INTERVAL]).map_err(error)?;
         } else {
-            db.execute("UPDATE inbox_poll SET failures=0 WHERE source IN (SELECT value FROM json_each(?1))", [&ids])
+            db.execute("UPDATE inbox_poll SET failures=0 WHERE inbox_source_id IN (SELECT value FROM json_each(?1))", [&ids])
                 .map_err(error)?;
         }
     }

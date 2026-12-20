@@ -86,7 +86,7 @@ pub struct Dispatch {
     pub turn: Turn,
 }
 
-pub(crate) const LIST: &str = "SELECT r.id,r.definition,r.enabled,r.next_at,(SELECT json_object('status',status,'reason',CASE WHEN detail='target_busy' THEN detail END,'detail',detail,'thread',thread,'at',due) FROM routine_runs WHERE routine=r.id ORDER BY rowid DESC LIMIT 1) FROM routines r WHERE r.org=? ORDER BY json_extract(r.definition,'$.name'),r.id";
+pub(crate) const LIST: &str = "SELECT r.id,r.definition,r.enabled,r.next_at,(SELECT json_object('status',state,'reason',CASE WHEN detail='target_busy' THEN detail END,'detail',detail,'thread',thread_id,'at',due) FROM routine_runs WHERE routine_id=r.id ORDER BY rowid DESC LIMIT 1) FROM routines r WHERE r.org=? ORDER BY json_extract(r.definition,'$.name'),r.id";
 pub fn advance(at: i64, repeat: Repeat, now: i64) -> Result<Option<i64>> {
     if repeat == Repeat::Once {
         return Ok(None);
@@ -286,7 +286,7 @@ pub fn check(db: &Connection, id: &str, org: &str, spec: &Definition) -> Result<
     if let Some(thread) = &spec.thread {
         let valid: bool = db
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM threads WHERE id=? AND space=?)",
+                "SELECT EXISTS(SELECT 1 FROM threads WHERE id=? AND space_id=?)",
                 params![thread, spec.project],
                 |r| r.get(0),
             )
@@ -341,7 +341,7 @@ pub fn check(db: &Connection, id: &str, org: &str, spec: &Definition) -> Result<
                     |r| r.get(0),
                 )
                 .map_err(err)?;
-            let cycle:bool=db.query_row("WITH RECURSIVE chain(id) AS (VALUES(?1) UNION SELECT parent FROM routines JOIN chain USING(id) WHERE parent IS NOT NULL) SELECT EXISTS(SELECT 1 FROM chain WHERE id=?2)",params![parent,id],|r|r.get(0)).map_err(err)?;
+            let cycle:bool=db.query_row("WITH RECURSIVE chain(id) AS (VALUES(?1) UNION SELECT parent_id FROM routines JOIN chain USING(id) WHERE parent_id IS NOT NULL) SELECT EXISTS(SELECT 1 FROM chain WHERE id=?2)",params![parent,id],|r|r.get(0)).map_err(err)?;
             if !valid || cycle {
                 return Err("Choose an existing parent routine without a dependency cycle.".into());
             }
@@ -396,7 +396,7 @@ pub fn put(db: &Connection, id: &str, org: &str, spec: &Definition, enabled: boo
             )
             .map_err(err)?;
     let at = if restarting { resume_time(spec)? } else { at };
-    let changed=db.execute("INSERT INTO routines(id,org,definition,enabled,next_at,parent) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(id) DO UPDATE SET definition=excluded.definition,enabled=excluded.enabled,next_at=CASE WHEN routines.enabled=0 AND excluded.enabled=1 THEN excluded.next_at WHEN json_extract(routines.definition,'$.trigger') = json_extract(excluded.definition,'$.trigger') THEN routines.next_at ELSE excluded.next_at END,parent=excluded.parent WHERE routines.org=excluded.org",params![id,org,serde_json::to_string(spec).map_err(err)?,enabled,at,parent]).map_err(err)?;
+    let changed=db.execute("INSERT INTO routines(id,org,definition,enabled,next_at,parent_id) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(id) DO UPDATE SET definition=excluded.definition,enabled=excluded.enabled,next_at=CASE WHEN routines.enabled=0 AND excluded.enabled=1 THEN excluded.next_at WHEN json_extract(routines.definition,'$.trigger') = json_extract(excluded.definition,'$.trigger') THEN routines.next_at ELSE excluded.next_at END,parent_id=excluded.parent_id WHERE routines.org=excluded.org",params![id,org,serde_json::to_string(spec).map_err(err)?,enabled,at,parent]).map_err(err)?;
     if changed != 1 {
         return Err("Routine belongs to another organization.".into());
     }
@@ -441,11 +441,11 @@ pub fn remove(db: &mut Connection, org: &str, id: &str) -> Result<()> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
-    let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM routines WHERE parent=?1) OR EXISTS(SELECT 1 FROM routine_runs WHERE routine=?1 AND status='running')",[id],|r|r.get(0)).map_err(err)?;
+    let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM routines WHERE parent_id=?1) OR EXISTS(SELECT 1 FROM routine_runs WHERE routine_id=?1 AND state='running')",[id],|r|r.get(0)).map_err(err)?;
     if busy {
         return Err("실행 중이거나 연결된 하위 루틴이 있습니다.".into());
     }
-    tx.execute("DELETE FROM routine_runs WHERE routine=? AND EXISTS(SELECT 1 FROM routines WHERE id=? AND org=?)",params![id,id,org]).map_err(err)?;
+    tx.execute("DELETE FROM routine_runs WHERE routine_id=? AND EXISTS(SELECT 1 FROM routines WHERE id=? AND org=?)",params![id,id,org]).map_err(err)?;
     if tx
         .execute(
             "DELETE FROM routines WHERE id=? AND org=?",
@@ -494,7 +494,7 @@ pub fn set_enabled(
         return Err("Routine unavailable in this organization.".into());
     }
     if !enabled {
-        tx.execute("UPDATE routine_runs SET status='cancelled',detail='Routine paused before dispatch' WHERE routine=? AND status='ready'",[id]).map_err(err)?;
+        tx.execute("UPDATE routine_runs SET state='cancelled',detail='Routine paused before dispatch' WHERE routine_id=? AND state='ready'",[id]).map_err(err)?;
     }
     tx.commit().map_err(err)
 }
@@ -520,7 +520,7 @@ pub fn list(db: &Connection, org: &str) -> Result<Value> {
 }
 fn enqueue(db: &Connection, id: &str, cause: &str, time: i64) -> Result<()> {
     db.execute(
-        "INSERT OR IGNORE INTO routine_runs(id,routine,cause,due,status) VALUES(?,?,?,?,'ready')",
+        "INSERT OR IGNORE INTO routine_runs(id,routine_id,cause,due,state) VALUES(?,?,?,?,'ready')",
         params![Uuid::new_v4().to_string(), id, cause, time],
     )
     .map_err(err)?;
@@ -529,38 +529,38 @@ fn enqueue(db: &Connection, id: &str, cause: &str, time: i64) -> Result<()> {
 fn folder_busy(db: &Connection, project: &str) -> Result<bool> {
     db.query_row("WITH peers AS (
         SELECT t.id FROM spaces p JOIN spaces s ON s.id=p.id OR (p.path<>'' AND s.path=p.path)
-        JOIN threads t ON t.space=s.id WHERE p.id=?1
+        JOIN threads t ON t.space_id=s.id WHERE p.id=?1
     )
-    SELECT EXISTS(SELECT 1 FROM run_jobs WHERE thread IN peers AND state IN ('queued','running'))
-    OR EXISTS(SELECT 1 FROM deliveries WHERE thread IN peers AND state='submitted')
-    OR EXISTS(SELECT 1 FROM routine_runs WHERE thread IN peers AND status='submitted')
-    OR EXISTS(SELECT 1 FROM background_commands WHERE thread IN peers AND state IN ('starting','running'))",[project],|r|r.get(0)).map_err(err)
+    SELECT EXISTS(SELECT 1 FROM run_jobs WHERE thread_id IN peers AND state IN ('queued','running'))
+    OR EXISTS(SELECT 1 FROM deliveries WHERE thread_id IN peers AND state='submitted')
+    OR EXISTS(SELECT 1 FROM routine_runs WHERE thread_id IN peers AND state='submitted')
+    OR EXISTS(SELECT 1 FROM background_commands WHERE thread_id IN peers AND state IN ('starting','running'))",[project],|r|r.get(0)).map_err(err)
 }
 pub(crate) fn agent_settled(db: &Connection, thread: &str) -> Result<bool> {
-    let busy:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM deliveries WHERE thread=?1 AND state='submitted')
-        OR EXISTS(SELECT 1 FROM thread_decisions WHERE thread=?1 AND state='pending')
-        OR EXISTS(SELECT 1 FROM followups WHERE thread=?1 AND state IN ('ready','running','sending','held'))
-        OR EXISTS(SELECT 1 FROM conversation_mail WHERE target=?1 AND state IN ('queued','dispatching'))",[thread],|r|r.get(0)).map_err(err)?;
+    let busy:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM deliveries WHERE thread_id=?1 AND state='submitted')
+        OR EXISTS(SELECT 1 FROM thread_decisions WHERE thread_id=?1 AND state='pending')
+        OR EXISTS(SELECT 1 FROM followups WHERE thread_id=?1 AND state IN ('ready','running','sending','held'))
+        OR EXISTS(SELECT 1 FROM conversation_mail WHERE target_thread_id=?1 AND state IN ('queued','dispatching'))",[thread],|r|r.get(0)).map_err(err)?;
     if busy {
         return Ok(false);
     }
     for (table, sql) in [
         (
             "run_jobs",
-            "SELECT EXISTS(SELECT 1 FROM run_jobs WHERE thread=? AND state IN ('queued','running','waiting'))",
+            "SELECT EXISTS(SELECT 1 FROM run_jobs WHERE thread_id=? AND state IN ('queued','running','waiting'))",
         ),
         (
             "tickets",
-            "SELECT EXISTS(SELECT 1 FROM tickets WHERE thread=? AND state='pending' AND expires>unixepoch())",
+            "SELECT EXISTS(SELECT 1 FROM tickets WHERE thread_id=? AND state='pending' AND expires>unixepoch())",
         ),
         (
             "routine_runs",
-            "SELECT EXISTS(SELECT 1 FROM routine_runs WHERE thread=? AND status IN ('submitted','waiting'))",
+            "SELECT EXISTS(SELECT 1 FROM routine_runs WHERE thread_id=? AND state IN ('submitted','waiting'))",
         ),
     ] {
         let installed: bool = db
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name='thread')",
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name='thread_id')",
                 [table],
                 |r| r.get(0),
             )
@@ -642,9 +642,9 @@ pub fn claim_due(db: &mut Connection, now: i64) -> Result<(Option<Dispatch>, Vec
     }
     let ready = tx
         .prepare(
-            "SELECT q.id,q.routine,r.org,r.definition,parent.thread FROM routine_runs q
-        JOIN routines r ON r.id=q.routine LEFT JOIN routine_runs parent ON parent.id=q.cause
-        WHERE q.status='ready' ORDER BY q.due,q.rowid",
+            "SELECT q.id,q.routine_id,r.org,r.definition,parent.thread_id FROM routine_runs q
+        JOIN routines r ON r.id=q.routine_id LEFT JOIN routine_runs parent ON parent.id=q.cause
+        WHERE q.state='ready' ORDER BY q.due,q.rowid",
         )
         .map_err(err)?
         .query_map([], |r| {
@@ -665,7 +665,7 @@ pub fn claim_due(db: &mut Connection, now: i64) -> Result<(Option<Dispatch>, Vec
         let spec: Definition = serde_json::from_str(&raw).map_err(err)?;
         let missing = tx
             .execute(
-                "UPDATE routine_runs SET status='failed',detail=?1,thread=NULL
+                "UPDATE routine_runs SET state='failed',detail=?1,thread_id=NULL
              WHERE id=?2 AND ?3 IS NOT NULL AND NOT EXISTS(SELECT 1 FROM threads WHERE id=?3)",
                 params![INACTIVE_TARGET, request, spec.thread],
             )
@@ -703,7 +703,7 @@ pub fn claim_due(db: &mut Connection, now: i64) -> Result<(Option<Dispatch>, Vec
                 reason: "target_busy",
             };
             tx.execute(
-                "UPDATE routine_runs SET status=?,detail=?,thread=? WHERE id=?",
+                "UPDATE routine_runs SET state=?,detail=?,thread_id=? WHERE id=?",
                 params![outcome.status, outcome.reason, spec.thread, request],
             )
             .map_err(err)?;
@@ -720,14 +720,14 @@ pub fn claim_due(db: &mut Connection, now: i64) -> Result<(Option<Dispatch>, Vec
         } else {
             let id = Uuid::new_v4().simple().to_string();
             tx.execute(
-                "INSERT INTO threads(id,space,title) VALUES(?,?,?)",
+                "INSERT INTO threads(id,space_id,title) VALUES(?,?,?)",
                 params![id, spec.project, spec.name],
             )
             .map_err(err)?;
             id
         };
         tx.execute(
-            "UPDATE routine_runs SET status='submitted',detail=NULL,thread=? WHERE id=?",
+            "UPDATE routine_runs SET state='submitted',detail=NULL,thread_id=? WHERE id=?",
             params![thread, request],
         )
         .map_err(err)?;
@@ -746,7 +746,7 @@ pub fn claim_due(db: &mut Connection, now: i64) -> Result<(Option<Dispatch>, Vec
     Ok((dispatch, changed))
 }
 fn complete(db: &Connection, request: &str, state: &str, detail: &str, at: i64) -> Result<()> {
-    let changed=db.execute("UPDATE routine_runs SET status=?,detail=? WHERE id=? AND status IN ('submitted','waiting')",params![state,detail,request]).map_err(err)?;
+    let changed=db.execute("UPDATE routine_runs SET state=?,detail=? WHERE id=? AND state IN ('submitted','waiting')",params![state,detail,request]).map_err(err)?;
     if changed == 0 || !matches!(state, "succeeded" | "failed" | "cancelled") {
         return Ok(());
     }
@@ -759,7 +759,7 @@ fn complete(db: &Connection, request: &str, state: &str, detail: &str, at: i64) 
 }
 
 fn schedule_dependents(db: &Connection, request: &str, condition: &str, at: i64) -> Result<()> {
-    let mut q=db.prepare("SELECT id FROM routines WHERE parent=(SELECT routine FROM routine_runs WHERE id=?) AND enabled=1 AND json_extract(definition,'$.trigger.on') IN (?, 'always')").map_err(err)?;
+    let mut q=db.prepare("SELECT id FROM routines WHERE parent_id=(SELECT routine_id AS routine FROM routine_runs WHERE id=?) AND enabled=1 AND json_extract(definition,'$.trigger.on') IN (?, 'always')").map_err(err)?;
     let ids = q
         .query_map(params![request, condition], |r| r.get::<_, String>(0))
         .map_err(err)?
@@ -776,7 +776,7 @@ pub fn skip_precheck(db: &mut Connection, request: &str, detail: &str) -> Result
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
     tx.execute(
-        "UPDATE routine_runs SET status='skipped_precheck', detail=?1 WHERE id=?2 AND status IN ('submitted','waiting')",
+        "UPDATE routine_runs SET state='skipped_precheck', detail=?1 WHERE id=?2 AND state IN ('submitted','waiting')",
         params![detail, request],
     )
     .map_err(err)?;
@@ -815,23 +815,23 @@ pub fn reconcile(db: &mut Connection, at: i64, restart: bool) -> Result<()> {
         .map_err(err)?;
     let sql = if has_jobs && has_resumes {
         "WITH RECURSIVE paths(root,request,thread) AS (
-            SELECT id,id,thread FROM routine_runs WHERE status IN ('submitted','waiting')
-            UNION SELECT p.root,s.target,p.thread FROM paths p JOIN runner_switches s ON s.source=p.request AND s.thread=p.thread
-            UNION SELECT p.root,w.job,p.thread FROM paths p JOIN wait_roots w ON w.root=p.request
-            UNION SELECT p.root,r.target,p.thread FROM paths p JOIN restart_resume_links r ON r.root=p.request AND r.thread=p.thread
+            SELECT id,id,thread_id FROM routine_runs WHERE state IN ('submitted','waiting')
+            UNION SELECT p.root,s.target,p.thread FROM paths p JOIN runner_switches s ON s.source=p.request AND s.thread_id=p.thread
+            UNION SELECT p.root,w.job_id,p.thread FROM paths p JOIN wait_roots w ON w.root=p.request
+            UNION SELECT p.root,r.target,p.thread FROM paths p JOIN restart_resume_links r ON r.root=p.request AND r.thread_id=p.thread
         ), latest(root,job) AS (
-            SELECT p.root,max(j.rowid) FROM paths p LEFT JOIN run_jobs j ON j.id=p.request AND j.thread=p.thread GROUP BY p.root
+            SELECT p.root,max(j.rowid) FROM paths p LEFT JOIN run_jobs j ON j.id=p.request AND j.thread_id=p.thread GROUP BY p.root
         )
         SELECT l.root,j.state,
-           (SELECT f.state FROM paths p JOIN followups f ON f.thread=p.thread AND
-              (f.request=p.request OR f.id=(SELECT followup FROM wait_resumes WHERE job=p.request))
+           (SELECT f.state FROM paths p JOIN followups f ON f.thread_id=p.thread AND
+              (f.request=p.request OR f.id=(SELECT followup_id FROM wait_resumes WHERE job_id=p.request))
              WHERE p.root=l.root AND (f.state<>'failed' OR p.request=j.id OR NOT EXISTS(SELECT 1 FROM run_jobs WHERE id=p.request))
              ORDER BY f.state='failed',f.id DESC LIMIT 1)
           FROM latest l LEFT JOIN run_jobs j ON j.rowid=l.job"
     } else if has_jobs {
-        "SELECT q.id,j.state,NULL FROM routine_runs q LEFT JOIN run_jobs j ON j.id=q.id WHERE q.status IN ('submitted','waiting')"
+        "SELECT q.id,j.state,NULL FROM routine_runs q LEFT JOIN run_jobs j ON j.id=q.id WHERE q.state IN ('submitted','waiting')"
     } else {
-        "SELECT id,NULL,NULL FROM routine_runs WHERE status IN ('submitted','waiting')"
+        "SELECT id,NULL,NULL FROM routine_runs WHERE state IN ('submitted','waiting')"
     };
     let mut stmt = tx.prepare(sql).map_err(err)?;
     let rows = stmt
@@ -873,7 +873,7 @@ pub fn reconcile(db: &mut Connection, at: i64, restart: bool) -> Result<()> {
         }
         match (state.as_deref(), resumed.as_deref()) {
             (_, Some("ready" | "running" | "held" | "sending")) | (Some("waiting"), _) => {
-                tx.execute("UPDATE routine_runs SET status='waiting' WHERE id=?", [id])
+                tx.execute("UPDATE routine_runs SET state='waiting' WHERE id=?", [id])
                     .map_err(err)?;
             }
             (_, Some("failed")) => complete(
@@ -899,7 +899,7 @@ pub fn reconcile(db: &mut Connection, at: i64, restart: bool) -> Result<()> {
     tx.commit().map_err(err)
 }
 pub fn next(db: &Connection, now: i64) -> Result<Option<i64>> {
-    db.query_row("SELECT min(at) FROM (SELECT min(next_at) AS at FROM routines WHERE enabled=1 UNION ALL SELECT min(CASE WHEN status='ready' AND coalesce(detail,'')!='target_busy' THEN ?1 ELSE ?1+5 END) FROM routine_runs WHERE status IN ('ready','submitted','waiting'))",[now],|r|r.get(0)).map_err(err)
+    db.query_row("SELECT min(at) FROM (SELECT min(next_at) AS at FROM routines WHERE enabled=1 UNION ALL SELECT min(CASE WHEN state='ready' AND coalesce(detail,'')!='target_busy' THEN ?1 ELSE ?1+5 END) FROM routine_runs WHERE state IN ('ready','submitted','waiting'))",[now],|r|r.get(0)).map_err(err)
 }
 
 pub fn promote_weekly_memories(
@@ -916,24 +916,24 @@ pub fn promote_weekly_memories(
         return Err("Choose a project in this organization.".into());
     }
     tx.execute(
-        "DELETE FROM weekly_memory_candidates WHERE org_scope=? AND project=?",
+        "DELETE FROM weekly_memory_candidates WHERE org_scope=? AND project_id=?",
         params![org, project],
     )
     .map_err(err)?;
-    tx.execute("INSERT INTO weekly_memory_candidates(org_scope,project,scope_kind,kind,pattern,example,promoted_from_ids)
+    tx.execute("INSERT INTO weekly_memory_candidates(org_scope,project_id,scope_kind,kind,pattern,example,promoted_from_ids)
         SELECT ?1,?2,m.scope_kind,CASE WHEN m.namespace='fact' THEN 'semantic' ELSE 'procedural' END,
             trim(substr(m.body,1,instr(m.body||char(10),char(10))-1)),max(m.body),json_group_array(m.id ORDER BY m.id)
-        FROM automatic_run_records a JOIN memories m ON m.id=a.memory
+        FROM automatic_run_records a JOIN memories m ON m.id=a.memory_id
         JOIN deliveries d ON d.request=a.request AND d.state='done'
-        JOIN threads t ON t.id=d.thread AND t.space=m.space
-        WHERE m.space=?2 AND coalesce(nullif(m.org,''),?1)=?1 AND m.scope_kind IN ('project','org')
+        JOIN threads t ON t.id=d.thread_id AND t.space_id=m.space_id
+        WHERE m.space_id=?2 AND coalesce(nullif(m.org,''),?1)=?1 AND m.scope_kind IN ('project','org')
           AND m.category='run' AND m.archived=0 AND m.namespace!='do_not' AND m.certainty='fact'
           AND a.created_at BETWEEN ?3-604800 AND ?3
         GROUP BY 3,4,5 HAVING count(*)>=2 AND length(trim(m.body))>0",params![org,project,now]).map_err(err)?;
     let rows = tx
         .prepare(
             "SELECT scope_kind,kind,pattern,example,promoted_from_ids FROM weekly_memory_candidates
-        WHERE org_scope=? AND project=? AND pattern!='' ORDER BY scope_kind,kind,pattern",
+        WHERE org_scope=? AND project_id=? AND pattern!='' ORDER BY scope_kind,kind,pattern",
         )
         .map_err(err)?
         .query_map(params![org, project], |r| {

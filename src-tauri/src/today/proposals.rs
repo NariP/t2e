@@ -14,14 +14,14 @@ const DIRECT_REQUEST: &str = "m.internal=0 AND m.role='user'
     AND NOT EXISTS(SELECT 1 FROM bot_flow_jobs WHERE request=m.request)
     AND NOT EXISTS(SELECT 1 FROM restart_resume_links WHERE target=m.request)
     AND NOT EXISTS(SELECT 1 FROM runner_switches WHERE target=m.request)
-    AND NOT EXISTS(SELECT 1 FROM followups WHERE thread=m.thread AND request=m.request)";
+    AND NOT EXISTS(SELECT 1 FROM followups WHERE thread_id=m.thread_id AND request=m.request)";
 
 pub(crate) fn last_words(db: &Connection, thread: &str) -> Result<Option<String>> {
     let last: Option<(String, bool)> = db
         .query_row(
             &format!(
                 "SELECT m.body,({DIRECT_REQUEST}) FROM messages m
-                 WHERE m.thread=? AND m.role='user' ORDER BY m.id DESC LIMIT 1"
+                 WHERE m.thread_id=? AND m.role='user' ORDER BY m.id DESC LIMIT 1"
             ),
             [thread],
             |r| Ok((r.get(0)?, r.get(1)?)),
@@ -34,7 +34,7 @@ pub(crate) fn last_words(db: &Connection, thread: &str) -> Result<Option<String>
 pub fn note(db: &Connection, id: i64, at: i64) -> Result<()> {
     let noted = db
         .execute(
-            &format!("INSERT OR IGNORE INTO proposal_activity(message,at) SELECT m.id,?2 FROM messages m WHERE m.id=?1 AND {DIRECT_REQUEST}"),
+            &format!("INSERT OR IGNORE INTO proposal_activity(message_id,at) SELECT m.id,?2 FROM messages m WHERE m.id=?1 AND {DIRECT_REQUEST}"),
             params![id, at],
         )
         .map_err(err)?;
@@ -51,7 +51,7 @@ pub fn validate_context(
     thread: &str,
     project: Option<&str>,
 ) -> Result<()> {
-    let ok:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND (s.org=? OR (s.id='today' AND s.kind='today' AND s.org='')) AND s.connected=1 AND t.archived=0 AND (CASE WHEN s.kind='project' THEN s.id ELSE NULL END) IS ?)",params![thread,org,project],|r|r.get(0)).map_err(err)?;
+    let ok:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND (s.org=? OR (s.id='today' AND s.kind='today' AND s.org='')) AND s.connected=1 AND t.archived=0 AND (CASE WHEN s.kind='project' THEN s.id ELSE NULL END) IS ?)",params![thread,org,project],|r|r.get(0)).map_err(err)?;
     if ok {
         Ok(())
     } else {
@@ -66,7 +66,7 @@ pub fn record(
     action: &str,
     at: i64,
 ) -> Result<()> {
-    db.execute("INSERT INTO proposal_tool(org,thread,connector,action,at) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND (s.org=? OR (s.id='today' AND s.org='')))",params![org,thread,connector,action,at,thread,org]).map_err(err)?;
+    db.execute("INSERT INTO proposal_tool(org,thread_id,connector,action,at) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND (s.org=? OR (s.id='today' AND s.org='')))",params![org,thread,connector,action,at,thread,org]).map_err(err)?;
     Ok(())
 }
 #[derive(Debug)]
@@ -126,7 +126,7 @@ fn tokens(text: &str) -> Vec<String> {
 }
 fn candidates(db: &Connection, org: &str, since: i64) -> Result<Vec<Candidate>> {
     let mut result = Vec::new();
-    let mut q=db.prepare(&format!("SELECT t.space,a.at,substr(m.body,1,1024),m.id FROM proposal_activity a JOIN messages m ON m.id=a.message JOIN threads t ON t.id=m.thread JOIN spaces s ON s.id=t.space WHERE (CASE WHEN s.id='today' AND s.org='' THEN 'personal' ELSE s.org END)=? AND s.connected=1 AND a.at>=? AND {DIRECT_REQUEST} ORDER BY a.at DESC,a.message DESC LIMIT 300")).map_err(err)?;
+    let mut q=db.prepare(&format!("SELECT t.space_id AS space,a.at,substr(m.body,1,1024),m.id FROM proposal_activity a JOIN messages m ON m.id=a.message_id JOIN threads t ON t.id=m.thread_id JOIN spaces s ON s.id=t.space_id WHERE (CASE WHEN s.id='today' AND s.org='' THEN 'personal' ELSE s.org END)=? AND s.connected=1 AND a.at>=? AND {DIRECT_REQUEST} ORDER BY a.at DESC,a.message_id DESC LIMIT 300")).map_err(err)?;
     let jobs = q
         .query_map(params![org, since], |r| {
             let words = tokens(&r.get::<_, String>(2)?);
@@ -213,7 +213,7 @@ fn candidates(db: &Connection, org: &str, since: i64) -> Result<Vec<Candidate>> 
             steps: vec![],
         });
     }
-    let mut receipts=db.prepare("SELECT p.thread,t.space,p.connector,p.action FROM (SELECT id,thread,connector,action FROM proposal_tool WHERE org=? AND at>=? ORDER BY id DESC LIMIT 2000)p JOIN threads t ON t.id=p.thread JOIN spaces s ON s.id=t.space WHERE (s.org=? OR (s.id='today' AND s.org='')) AND s.connected=1 ORDER BY p.id").map_err(err)?;
+    let mut receipts=db.prepare("SELECT p.thread,t.space_id AS space,p.connector,p.action FROM (SELECT id,thread_id AS thread,connector,action FROM proposal_tool WHERE org=? AND at>=? ORDER BY id DESC LIMIT 2000)p JOIN threads t ON t.id=p.thread JOIN spaces s ON s.id=t.space_id WHERE (s.org=? OR (s.id='today' AND s.org='')) AND s.connected=1 ORDER BY p.id").map_err(err)?;
     let mut sequences = BTreeMap::<(String, String), Vec<String>>::new();
     for row in receipts
         .query_map(params![org, since, org], |r| {
@@ -303,14 +303,14 @@ pub(crate) fn surface_improvement(db: &Connection, item: &Improvement) -> Result
     .map_err(err)?;
     let id = db.last_insert_rowid();
     db.execute(
-        "INSERT INTO proposal_data(id,org,kind,fingerprint,spaces,action_names) VALUES(?,?,'skill',?,?,'[]')",
+        "INSERT INTO proposal_data(proposal_id,org,kind,fingerprint,spaces,action_names) VALUES(?,?,'skill',?,?,'[]')",
         params![id, item.org, key, json!([item.space]).to_string()],
     )
     .map_err(err)?;
     let details = json!({"summary":"대화 반응에서 나온 고칠 점","procedure":item.procedure,
         "evidence":[{"message":item.message,"text":item.title}]});
     db.execute(
-        "INSERT INTO proposal_details(id,day,details) VALUES(?,?,?)",
+        "INSERT INTO proposal_details(proposal_id,day,details) VALUES(?,?,?)",
         params![id, item.day, details.to_string()],
     )
     .map_err(err)?;

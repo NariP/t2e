@@ -49,11 +49,11 @@ const QUERY: &str = "
         SELECT ts.runner,ts.remote,
                CASE WHEN s.kind='bot' THEN s.id ELSE bot.id END AS bot,
                CASE WHEN s.kind='project' THEN s.id END AS project
-        FROM thread_sessions ts JOIN threads t ON t.id=ts.thread JOIN spaces s ON s.id=t.space
-        LEFT JOIN tasks k ON k.child=t.id LEFT JOIN threads parent ON parent.id=k.parent
-        LEFT JOIN spaces bot ON bot.id=parent.space AND bot.kind='bot'
+        FROM thread_sessions ts JOIN threads t ON t.id=ts.thread_id JOIN spaces s ON s.id=t.space_id
+        LEFT JOIN tasks k ON k.child_thread_id=t.id LEFT JOIN threads parent ON parent.id=k.parent_thread_id
+        LEFT JOIN spaces bot ON bot.id=parent.space_id AND bot.kind='bot'
         UNION ALL
-        SELECT runner,remote_id,NULL,project FROM external_logs
+        SELECT runner,remote_id,NULL,project_id AS project FROM external_logs
     ), owners AS (
         SELECT runner,remote,
                CASE WHEN COUNT(DISTINCT bot)=1 THEN MIN(bot) END AS bot,

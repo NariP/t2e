@@ -32,7 +32,7 @@ use serde_json::{json, Value};
 use std::{path::Path, time::Duration};
 
 pub type Result<T> = std::result::Result<T, String>;
-pub(crate) const MESSAGE_JSON: &str = "json_object('id',m.id,'role',m.role,'text',m.body,'rating',m.rating,'feedback',m.feedback,'request',m.request,'run',m.run,'model',(SELECT model FROM run_models WHERE run=m.run),'internal',json(CASE WHEN m.internal THEN 'true' ELSE 'false' END),'reports',json((SELECT items FROM bot_report_batches WHERE message=m.id AND m.role='assistant')),'attachments',(SELECT json_group_array(json(f)) FROM (SELECT json_object('id',a.digest,'name',a.name,'size',o.size) f FROM message_attachments a JOIN media_objects o ON o.digest=a.digest WHERE a.message=m.id ORDER BY a.rowid)))";
+pub(crate) const MESSAGE_JSON: &str = "json_object('id',m.id,'role',m.role,'text',m.body,'rating',m.rating,'feedback',m.feedback,'request',m.request,'run',m.run,'model',(SELECT model FROM run_models WHERE run=m.run),'internal',json(CASE WHEN m.internal THEN 'true' ELSE 'false' END),'reports',json((SELECT items FROM bot_report_batches WHERE message_id=m.id AND m.role='assistant')),'attachments',(SELECT json_group_array(json(f)) FROM (SELECT json_object('id',a.digest,'name',a.name,'size',o.size) f FROM message_attachments a JOIN media_objects o ON o.digest=a.digest WHERE a.message_id=m.id ORDER BY a.rowid)))";
 pub(crate) fn with_file_types(list: &mut Value) {
     for message in list.as_array_mut().into_iter().flatten() {
         for file in message["attachments"].as_array_mut().into_iter().flatten() {
@@ -49,7 +49,7 @@ pub(crate) fn newest_active_thread(
     space: &str,
 ) -> rusqlite::Result<Option<String>> {
     db.query_row(
-        "SELECT id FROM threads WHERE space=? AND archived=0 ORDER BY rowid DESC LIMIT 1",
+        "SELECT id FROM threads WHERE space_id=? AND archived=0 ORDER BY rowid DESC LIMIT 1",
         [space],
         |row| row.get(0),
     )
@@ -57,9 +57,11 @@ pub(crate) fn newest_active_thread(
 }
 
 pub(crate) fn thread_space(db: &Connection, thread: &str) -> rusqlite::Result<String> {
-    db.query_row("SELECT space FROM threads WHERE id=?", [thread], |row| {
-        row.get(0)
-    })
+    db.query_row(
+        "SELECT space_id AS space FROM threads WHERE id=?",
+        [thread],
+        |row| row.get(0),
+    )
 }
 
 pub(crate) fn table_exists(db: &Connection, table: &str) -> Result<bool> {
@@ -136,7 +138,7 @@ pub(crate) fn link_attachments(
     for file in files {
         let valid: bool = tx
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM media_links WHERE thread=? AND digest=? AND name=?)",
+                "SELECT EXISTS(SELECT 1 FROM media_links WHERE thread_id=? AND digest=? AND name=?)",
                 params![thread, file.digest, file.name],
                 |r| r.get(0),
             )
@@ -148,13 +150,13 @@ pub(crate) fn link_attachments(
             continue;
         }
         tx.execute(
-            "DELETE FROM media_drafts WHERE thread=? AND digest=? AND name=?",
+            "DELETE FROM media_drafts WHERE thread_id=? AND digest=? AND name=?",
             params![thread, file.digest, file.name],
         )
         .map_err(error)?;
         if let Some(message) = message {
             tx.execute(
-                "INSERT OR IGNORE INTO message_attachments(message,digest,name) VALUES(?,?,?)",
+                "INSERT OR IGNORE INTO message_attachments(message_id,digest,name) VALUES(?,?,?)",
                 params![message, file.digest, file.name],
             )
             .map_err(error)?;
@@ -414,16 +416,16 @@ pub fn conditional_query(
         Ok(json!({"revision":revision,"rows":rows}))
     }
 }
-pub(crate) const RENDERER_SESSIONS: &str = "SELECT json_object('id',t.id,'projectId',t.space,'org',s.org,'spaceKind',s.kind,'title',t.title,'archived',json(CASE WHEN t.archived THEN 'true' ELSE 'false' END),'runner',coalesce(json_extract(r.settings,'$.runner'),e.runner),'remoteId',e.remote_id,'reviewOnly',json(CASE WHEN EXISTS(SELECT 1 FROM peer_reviews pr WHERE pr.thread=t.id) OR EXISTS(SELECT 1 FROM bot_design_reviews br WHERE br.review=t.id) THEN 'true' ELSE 'false' END),'model',json_extract(r.settings,'$.model'),'effort',json_extract(r.settings,'$.effort'),'botId',b.id,'taskParent',a.parent,'taskRequest',a.request,'interrupted',json(CASE WHEN a.state='failed' AND a.interrupted THEN 'true' ELSE 'false' END),'runId',r.request,'runModel',(SELECT model FROM run_models WHERE run=r.request),'loginCodeStatus',(SELECT state FROM thread_decisions WHERE thread=t.id AND kind='loginCode' AND root=r.request ORDER BY rowid DESC LIMIT 1),'settingsHistory',json(CASE WHEN o.body IS NULL THEN '[]' ELSE json_array(json_object('event','task_outcome','runId',r.request,'at',coalesce(strftime('%Y-%m-%dT%H:%M:%fZ',activity.updated_at,'unixepoch'),''),'model',coalesce(json_extract(r.settings,'$.model'),''),'effort',coalesce(json_extract(r.settings,'$.effort'),''),'outcome',json(o.body))) END),'status',CASE WHEN EXISTS(SELECT 1 FROM thread_decisions td WHERE td.thread=t.id AND td.state='pending') THEN 'waiting' WHEN EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=t.id AND d.state='submitted') THEN 'running' WHEN o.body IS NOT NULL AND EXISTS(SELECT 1 FROM deliveries d WHERE d.request=r.request AND d.state='done') THEN 'completed' ELSE a.state END,'updatedAt',strftime('%Y-%m-%dT%H:%M:%fZ',activity.updated_at,'unixepoch'),'permission',coalesce(perm.mode,'risky'))
-              FROM threads t JOIN spaces s ON s.id=t.space AND s.connected=1 LEFT JOIN external_logs e ON e.thread=t.id LEFT JOIN thread_activity activity ON activity.thread=t.id LEFT JOIN permissions perm ON perm.thread=t.id
-              LEFT JOIN thread_run_settings r ON r.thread=t.id
-              LEFT JOIN run_outcomes o ON o.thread=t.id AND o.request=r.request
-              LEFT JOIN tasks a ON a.child=t.id LEFT JOIN threads parent ON parent.id=a.parent
-              LEFT JOIN spaces b ON b.id=parent.space AND b.kind='bot' AND b.org=s.org
+pub(crate) const RENDERER_SESSIONS: &str = "SELECT json_object('id',t.id,'projectId',t.space_id,'org',s.org,'spaceKind',s.kind,'title',t.title,'archived',json(CASE WHEN t.archived THEN 'true' ELSE 'false' END),'runner',coalesce(json_extract(r.settings,'$.runner'),e.runner),'remoteId',e.remote_id,'reviewOnly',json(CASE WHEN EXISTS(SELECT 1 FROM peer_reviews pr WHERE pr.thread_id=t.id) OR EXISTS(SELECT 1 FROM bot_design_reviews br WHERE br.review_thread_id=t.id) THEN 'true' ELSE 'false' END),'model',json_extract(r.settings,'$.model'),'effort',json_extract(r.settings,'$.effort'),'botId',b.id,'taskParent',a.parent_thread_id,'taskRequest',a.request,'interrupted',json(CASE WHEN a.state='failed' AND a.interrupted THEN 'true' ELSE 'false' END),'runId',r.request,'runModel',(SELECT model FROM run_models WHERE run=r.request),'loginCodeStatus',(SELECT state FROM thread_decisions WHERE thread_id=t.id AND kind='loginCode' AND root=r.request ORDER BY rowid DESC LIMIT 1),'settingsHistory',json(CASE WHEN o.body IS NULL THEN '[]' ELSE json_array(json_object('event','task_outcome','runId',r.request,'at',coalesce(strftime('%Y-%m-%dT%H:%M:%fZ',activity.updated_at,'unixepoch'),''),'model',coalesce(json_extract(r.settings,'$.model'),''),'effort',coalesce(json_extract(r.settings,'$.effort'),''),'outcome',json(o.body))) END),'status',CASE WHEN EXISTS(SELECT 1 FROM thread_decisions td WHERE td.thread_id=t.id AND td.state='pending') THEN 'waiting' WHEN EXISTS(SELECT 1 FROM deliveries d WHERE d.thread_id=t.id AND d.state='submitted') THEN 'running' WHEN o.body IS NOT NULL AND EXISTS(SELECT 1 FROM deliveries d WHERE d.request=r.request AND d.state='done') THEN 'completed' ELSE a.state END,'updatedAt',strftime('%Y-%m-%dT%H:%M:%fZ',activity.updated_at,'unixepoch'),'permission',coalesce(perm.mode,'risky'))
+              FROM threads t JOIN spaces s ON s.id=t.space_id AND s.connected=1 LEFT JOIN external_logs e ON e.thread_id=t.id LEFT JOIN thread_activity activity ON activity.thread_id=t.id LEFT JOIN permissions perm ON perm.thread_id=t.id
+              LEFT JOIN thread_run_settings r ON r.thread_id=t.id
+              LEFT JOIN run_outcomes o ON o.thread_id=t.id AND o.request=r.request
+              LEFT JOIN tasks a ON a.child_thread_id=t.id LEFT JOIN threads parent ON parent.id=a.parent_thread_id
+              LEFT JOIN spaces b ON b.id=parent.space_id AND b.kind='bot' AND b.org=s.org
               ORDER BY t.rowid DESC";
 pub fn query(db: &Connection, q: Query) -> Result<Value> {
     match q {
-        Query::LatestReview{id}=>Ok(rows(db,"SELECT json_object('request',request,'stage',stage,'paths',json(selection)) FROM peer_reviews WHERE thread=? ORDER BY rowid DESC LIMIT 1",[id])?.as_array_mut().and_then(|a|a.pop()).unwrap_or(Value::Null)),
+        Query::LatestReview{id}=>Ok(rows(db,"SELECT json_object('request',request,'stage',stage,'paths',json(selection)) FROM peer_reviews WHERE thread_id=? ORDER BY rowid DESC LIMIT 1",[id])?.as_array_mut().and_then(|a|a.pop()).unwrap_or(Value::Null)),
         Query::PendingDecisions{org,thread}=>decisions::pending(db,org.as_deref(),thread.as_deref()),
         Query::RecentDecisions{thread}=>decisions::recent(db,&thread),
         Query::RelayTargets{id}=>relay::targets(db,&id),
@@ -434,8 +436,8 @@ pub fn query(db: &Connection, q: Query) -> Result<Value> {
         Query::BotTasks{id,org,project}=>delegation::bot_tasks(db,&id,&org,project.as_deref()),
         Query::Entries(filter)=>journal::list(db,filter),
         Query::Memories{space}=>rows(db,"SELECT json_object('id',m.id,'category',m.category,'text',m.body)
-            FROM memories m JOIN spaces s ON s.id=m.space WHERE m.space=? AND (m.org='' OR m.org=s.org) ORDER BY m.id DESC",[space]),
-        Query::ImportedProjects{org} => rows(db,"SELECT json_object('id',s.id,'name',s.name,'org',s.org,'path',s.path) FROM spaces s JOIN imported_project_folders f ON f.project=s.id WHERE f.approved=0 AND s.org=? ORDER BY s.name,s.id",[org]),
+            FROM memories m JOIN spaces s ON s.id=m.space_id WHERE m.space_id=? AND (m.org='' OR m.org=s.org) ORDER BY m.id DESC",[space]),
+        Query::ImportedProjects{org} => rows(db,"SELECT json_object('id',s.id,'name',s.name,'org',s.org,'path',s.path) FROM spaces s JOIN imported_project_folders f ON f.project_id=s.id WHERE f.approved=0 AND s.org=? ORDER BY s.name,s.id",[org]),
         Query::RendererIndex => {
             let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Deferred).map_err(error)?;
             let projects = query(&tx, Query::Projects)?;
@@ -449,20 +451,20 @@ pub fn query(db: &Connection, q: Query) -> Result<Value> {
         Query::Projects => rows(db,"SELECT json_object('id',id,'name',name,'org',org,'path',path) FROM spaces WHERE kind='project' AND connected=1 ORDER BY name,id",[]),
         Query::Bots=>crate::today::bots::roster_index(db),
         Query::Threads{space,search,archived}=>rows(db,"SELECT json_object('id',t.id,'title',t.title,'provider',json_extract(r.settings,'$.runner'),'botId',b.id,'status',a.state)
-         FROM threads t LEFT JOIN thread_run_settings r ON r.thread=t.id
-         LEFT JOIN tasks a ON a.child=t.id LEFT JOIN threads parent ON parent.id=a.parent
-         LEFT JOIN spaces b ON b.id=parent.space AND b.kind='bot' AND b.org=(SELECT org FROM spaces WHERE id=t.space)
-         WHERE t.space=? AND t.archived=? AND instr(lower(t.title),lower(?))>0 ORDER BY t.rowid DESC",params![space,archived,search]),
+         FROM threads t LEFT JOIN thread_run_settings r ON r.thread_id=t.id
+         LEFT JOIN tasks a ON a.child_thread_id=t.id LEFT JOIN threads parent ON parent.id=a.parent_thread_id
+         LEFT JOIN spaces b ON b.id=parent.space_id AND b.kind='bot' AND b.org=(SELECT org FROM spaces WHERE id=t.space_id)
+         WHERE t.space_id=? AND t.archived=? AND instr(lower(t.title),lower(?))>0 ORDER BY t.rowid DESC",params![space,archived,search]),
         Query::LeadRoute{id,runner,manual}=>fallback::lead_route(db,&id,runner,manual),
-        Query::Thread{id}=>rows(db,"SELECT json_object('id',id,'space',space,'title',title,'draft',draft,'lastRun',json((SELECT settings FROM thread_run_settings WHERE thread=threads.id)),'permission',coalesce((SELECT mode FROM permissions WHERE thread=threads.id),'risky')) FROM threads WHERE id=?",[id])?.as_array_mut().and_then(|v|v.pop()).ok_or_else(||"Conversation not found.".into()),
+        Query::Thread{id}=>rows(db,"SELECT json_object('id',id,'space',space_id,'title',title,'draft',draft,'lastRun',json((SELECT settings FROM thread_run_settings WHERE thread_id=threads.id)),'permission',coalesce((SELECT mode FROM permissions WHERE thread_id=threads.id),'risky')) FROM threads WHERE id=?",[id])?.as_array_mut().and_then(|v|v.pop()).ok_or_else(||"Conversation not found.".into()),
         Query::Activities{id}=>rows(db,"SELECT json_object('id',id,'request',request,'text',text,'detail',detail,'at',at) FROM (SELECT id,request,text,detail,at,lead(text) OVER w AS next_text,lead(detail) OVER w AS next_detail
-            FROM run_activities WHERE thread=?1 AND request=coalesce(
-                (SELECT request FROM thread_run_settings WHERE thread=?1),
-                (SELECT request FROM run_activities WHERE thread=?1 ORDER BY id DESC LIMIT 1))
+            FROM run_activities WHERE thread_id=?1 AND request=coalesce(
+                (SELECT request FROM thread_run_settings WHERE thread_id=?1),
+                (SELECT request FROM run_activities WHERE thread_id=?1 ORDER BY id DESC LIMIT 1))
             WINDOW w AS (ORDER BY id))
             WHERE NOT (detail='실행 중' AND next_text IS text AND next_detail<>'실행 중') ORDER BY id",[id]),
         Query::Messages{id,before}=>{
-            let mut list=rows(db,&format!("SELECT {MESSAGE_JSON} FROM (SELECT id,role,body,rating,feedback,request,run,internal FROM messages WHERE thread=? AND id<? ORDER BY id DESC LIMIT 50) m ORDER BY m.id"),params![id,before.unwrap_or(i64::MAX)])?;
+            let mut list=rows(db,&format!("SELECT {MESSAGE_JSON} FROM (SELECT id,role,body,rating,feedback,request,run,internal FROM messages WHERE thread_id=? AND id<? ORDER BY id DESC LIMIT 50) m ORDER BY m.id"),params![id,before.unwrap_or(i64::MAX)])?;
             with_file_types(&mut list);
             Ok(list)
         }
@@ -470,8 +472,8 @@ pub fn query(db: &Connection, q: Query) -> Result<Value> {
 }
 pub(crate) fn active_today(db: &Connection) -> Result<Option<String>> {
     db.query_row(
-        "SELECT t.id FROM threads t LEFT JOIN thread_activity a ON a.thread=t.id
-         WHERE t.space='today' AND t.archived=0 ORDER BY a.updated_at DESC,t.rowid DESC LIMIT 1",
+        "SELECT t.id FROM threads t LEFT JOIN thread_activity a ON a.thread_id=t.id
+         WHERE t.space_id='today' AND t.archived=0 ORDER BY a.updated_at DESC,t.rowid DESC LIMIT 1",
         [],
         |r| r.get(0),
     )
@@ -487,7 +489,7 @@ pub(crate) fn new_thread(tx: &Connection, space: &str, title: &str) -> Result<St
         )
         .map_err(error)?;
     }
-    let id:String=tx.query_row("INSERT INTO threads(space,title) SELECT id,? FROM spaces WHERE id=? AND connected=1 RETURNING id",params![required(title,256)?,space],|r|r.get(0)).map_err(error)?;
+    let id:String=tx.query_row("INSERT INTO threads(space_id,title) SELECT id,? FROM spaces WHERE id=? AND connected=1 RETURNING id",params![required(title,256)?,space],|r|r.get(0)).map_err(error)?;
     Ok(id)
 }
 pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
@@ -518,11 +520,11 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
                 body["skills"]=json!(skills);
             }
             let body=body.to_string();
-            let previous:Option<(String,String,i64)>=tx.query_row("SELECT thread,body,row_id FROM renderer_queue_submissions WHERE request=?",[&request],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(error)?;
+            let previous:Option<(String,String,i64)>=tx.query_row("SELECT thread_id AS thread,body,row_id FROM renderer_queue_submissions WHERE request=?",[&request],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(error)?;
             if let Some((owner,prior,id))=previous {
                 if owner!=thread||prior!=body{return Err("다른 대기 메시지에 사용된 요청 ID입니다.".into());}json!({"id":id})
             }else{
-                let settings:Option<String>=tx.query_row("SELECT json_remove(settings,'$.request') FROM thread_run_settings WHERE thread=?",[&thread],|r|r.get(0)).optional().map_err(error)?;
+                let settings:Option<String>=tx.query_row("SELECT json_remove(settings,'$.request') FROM thread_run_settings WHERE thread_id=?",[&thread],|r|r.get(0)).optional().map_err(error)?;
                 let mut opts:super::Options=match settings {
                     Some(settings)=>serde_json::from_str(&settings).map_err(error)?,
                     None=>crate::today::bots::autonomy::review_reply_options(&tx,&thread)?,
@@ -537,7 +539,7 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
                 crate::jobs::cancel_waits(&tx,&thread)?;
                 let row=followups::add(&tx,&thread,&text,opts)?;let id=row["id"].as_i64().ok_or("대기 메시지 저장 실패")?;
                 if first { followups::control_in_tx(&tx,&thread,id,followups::Control::First,"",None)?; }
-                tx.execute("INSERT INTO renderer_queue_submissions(request,thread,body,row_id) VALUES(?,?,?,?)",params![request,thread,body,id]).map_err(error)?;
+                tx.execute("INSERT INTO renderer_queue_submissions(request,thread_id,body,row_id) VALUES(?,?,?,?)",params![request,thread,body,id]).map_err(error)?;
                 row
             }
         },
@@ -550,13 +552,13 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
         Mutation::CompleteEntry{id,evidence}=>changed(tx.execute("UPDATE journal SET evidence=? WHERE id=? AND kind='todo'",params![required(&evidence,4000)?,id]).map_err(error)?)?,
         Mutation::DeleteEntry{id}=>changed(tx.execute("DELETE FROM journal WHERE id=?",[id]).map_err(error)?)?,
         Mutation::Permission{id,mode}=>{
-            changed(tx.execute("INSERT INTO permissions(thread,mode) VALUES(?,?) ON CONFLICT(thread) DO UPDATE SET mode=excluded.mode",params![id,mode]).map_err(error)?)?
+            changed(tx.execute("INSERT INTO permissions(thread_id,mode) VALUES(?,?) ON CONFLICT(thread_id) DO UPDATE SET mode=excluded.mode",params![id,mode]).map_err(error)?)?
         }
         Mutation::SaveMemory{id,space,category,text}=>{
             let body=required(&text,12000)?;
             let saved:i64=match id {
                 Some(id)=>tx.query_row("UPDATE memories SET excerpt=CASE WHEN excerpt=substr(body,1,120) THEN substr(?2,1,120) ELSE excerpt END,category=?1,body=?2
-                    WHERE id=?3 AND space=?4 AND (org='' OR org=(SELECT org FROM spaces WHERE id=?4)) RETURNING id",params![category,body,id,space],|r|r.get(0)).map_err(error)?,
+                    WHERE id=?3 AND space_id=?4 AND (org='' OR org=(SELECT org FROM spaces WHERE id=?4)) RETURNING id",params![category,body,id,space],|r|r.get(0)).map_err(error)?,
                 None=>{
                     let project:String=tx.query_row("SELECT id FROM spaces WHERE id=? AND kind='project' AND connected=1",[space],|r|r.get(0)).map_err(error)?;
                     memory_tools::add(&tx,&project,&category,body)?
@@ -564,7 +566,7 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
             };
             json!({"id":saved})
         }
-        Mutation::DeleteMemory{id,space}=>changed(tx.execute("DELETE FROM memories WHERE id=?1 AND space=?2
+        Mutation::DeleteMemory{id,space}=>changed(tx.execute("DELETE FROM memories WHERE id=?1 AND space_id=?2
             AND (org='' OR org=(SELECT org FROM spaces WHERE id=?2))",params![id,space]).map_err(error)?)?,
         Mutation::ConnectProject { org, .. } => imported_folders::connect_folder(&tx,&org,folder.as_deref().ok_or("Choose a folder.")?,None)?,
         Mutation::ReconnectImportedProject { id, org, .. } => imported_folders::connect_folder(&tx,&org,folder.as_deref().ok_or("Choose a folder.")?,Some(&id))?,
@@ -598,7 +600,7 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
         }
         Mutation::SubmissionThread { space, request, title } => {
             required(&request,128)?;
-            let existing:Option<(String,String)>=tx.query_row("SELECT t.id,t.space FROM renderer_submissions r JOIN threads t ON t.id=r.thread WHERE r.request=?",[&request],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(error)?;
+            let existing:Option<(String,String)>=tx.query_row("SELECT t.id,t.space_id AS space FROM renderer_submissions r JOIN threads t ON t.id=r.thread_id WHERE r.request=?",[&request],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(error)?;
             let id=if let Some((id,owner))=existing {
                 if owner!=space {return Err("Submission belongs to another workspace.".into())}
                 id
@@ -608,7 +610,7 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
                     Some(id) => id,
                     None => new_thread(&tx, &space, &title)?,
                 };
-                tx.execute("INSERT INTO renderer_submissions(request,thread) VALUES(?,?)",params![request,id]).map_err(error)?;
+                tx.execute("INSERT INTO renderer_submissions(request,thread_id) VALUES(?,?)",params![request,id]).map_err(error)?;
                 id
             };
             json!({"id":id})
@@ -634,7 +636,7 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
         )?,
         Mutation::LocalExchange { id, text, answer } => {
             crate::jobs::cancel_waits(&tx,&id)?;
-            changed(tx.execute("INSERT INTO messages(thread,role,body) SELECT id,'user',? FROM threads WHERE id=? AND archived=0",params![required(&text,64000)?,id]).map_err(error)?)?;
+            changed(tx.execute("INSERT INTO messages(thread_id,role,body) SELECT id,'user',? FROM threads WHERE id=? AND archived=0",params![required(&text,64000)?,id]).map_err(error)?)?;
             crate::workspace::messages::append_assistant(&tx, &id, &required(&answer, 64000)?)
             .map_err(error)?;
             tx.execute(
@@ -654,7 +656,7 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
             }
             changed(
                 tx.execute(
-                    "UPDATE messages AS m SET rating=?1,feedback=?2,edit_version=CASE WHEN rating<>?1 OR feedback<>?2 THEN 1+(SELECT max(edit_version) FROM messages WHERE thread=m.thread) ELSE edit_version END WHERE id=?3 AND role='assistant'",
+                    "UPDATE messages AS m SET rating=?1,feedback=?2,edit_version=CASE WHEN rating<>?1 OR feedback<>?2 THEN 1+(SELECT max(edit_version) FROM messages WHERE thread_id=m.thread_id) ELSE edit_version END WHERE id=?3 AND role='assistant'",
                     params![rating, feedback, id],
                 )
                 .map_err(error)?,
@@ -739,7 +741,7 @@ pub(crate) fn running_root(db: &Connection, thread: &str) -> Result<Option<Strin
     }
     let request: Option<String> = db
         .query_row(
-            "SELECT request FROM deliveries WHERE thread=? AND state='submitted' ORDER BY rowid DESC LIMIT 1",
+            "SELECT request FROM deliveries WHERE thread_id=? AND state='submitted' ORDER BY rowid DESC LIMIT 1",
             [thread],
             |r| r.get(0),
         )
@@ -760,7 +762,7 @@ pub(crate) fn continue_root(
 ) -> Result<()> {
     if table_exists(db, "restart_resume_links")? {
         db.execute(
-            "INSERT OR REPLACE INTO restart_resume_links(target,thread,root) SELECT request,?,? FROM followups WHERE id=?",
+            "INSERT OR REPLACE INTO restart_resume_links(target,thread_id,root) SELECT request,?,? FROM followups WHERE id=?",
             params![thread, root, followup],
         )
         .map_err(error)?;
@@ -786,17 +788,17 @@ fn restart_unstarted(db: &mut Connection, now: i64) -> Result<Vec<String>> {
             .map_err(error)?;
         let mut kept = tx
             .execute(
-                "UPDATE followups SET state='ready' WHERE thread=? AND request=? AND state='running'
-                 AND EXISTS(SELECT 1 FROM threads t WHERE t.id=followups.thread AND t.archived=0)",
+                "UPDATE followups SET state='ready' WHERE thread_id=? AND request=? AND state='running'
+                 AND EXISTS(SELECT 1 FROM threads t WHERE t.id=followups.thread_id AND t.archived=0)",
                 params![job.thread, job.id],
             )
             .map_err(error)?;
         if let (0, Some(text), Some(options)) = (kept, &job.text, &job.options) {
             kept = tx
                 .execute(
-                    "INSERT INTO followups(thread,text,options,rank,request)
-                     SELECT t.id,?2,?3,coalesce((SELECT min(rank)-1 FROM followups WHERE thread=t.id),0),?4
-                     FROM threads t JOIN tasks k ON k.child=t.id
+                    "INSERT INTO followups(thread_id,text,options,rank,request)
+                     SELECT t.id,?2,?3,coalesce((SELECT min(rank)-1 FROM followups WHERE thread_id=t.id),0),?4
+                     FROM threads t JOIN tasks k ON k.child_thread_id=t.id
                      WHERE t.id=?1 AND t.archived=0 AND k.request=?4 AND k.state='ready'",
                     params![job.thread, text, options, job.id],
                 )
@@ -823,18 +825,18 @@ pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
     let mut resumed = restart_unstarted(&mut db, chrono::Utc::now().timestamp())?;
     let reviews = table_exists(&db, "peer_reviews")?;
     let review = if reviews {
-        "EXISTS(SELECT 1 FROM peer_reviews p WHERE p.thread=t.id)"
+        "EXISTS(SELECT 1 FROM peer_reviews p WHERE p.thread_id=t.id)"
     } else {
         "0"
     };
     let now = chrono::Utc::now().timestamp();
     let mut stmt = db
         .prepare(&format!(
-            "SELECT d.thread,d.request,
- t.archived=0 AND NOT EXISTS(SELECT 1 FROM bot_report_batches b WHERE b.request=d.request) AND NOT EXISTS(SELECT 1 FROM run_jobs j WHERE j.id=d.request AND json_extract(j.record,'$.result.reason')='execution_interrupted') AND NOT {review} AND NOT EXISTS(SELECT 1 FROM restart_resumes x WHERE x.request=d.request),
+            "SELECT d.thread_id AS thread,d.request,
+ t.archived=0 AND NOT EXISTS(SELECT 1 FROM bot_report_batches b WHERE b.request_id=d.request) AND NOT EXISTS(SELECT 1 FROM run_jobs j WHERE j.id=d.request AND json_extract(j.record,'$.result.reason')='execution_interrupted') AND NOT {review} AND NOT EXISTS(SELECT 1 FROM restart_resumes x WHERE x.request=d.request),
  max(coalesce((SELECT started FROM run_jobs j WHERE j.id=d.request),0),coalesce((SELECT max(at) FROM run_activities a WHERE a.request=d.request),0)),
- (SELECT settings FROM thread_run_settings s WHERE s.thread=d.thread)
- FROM deliveries d JOIN threads t ON t.id=d.thread WHERE d.state='submitted'"
+ (SELECT settings FROM thread_run_settings s WHERE s.thread_id=d.thread_id)
+ FROM deliveries d JOIN threads t ON t.id=d.thread_id WHERE d.state='submitted'"
         ))
         .map_err(error)?;
     let mut rows = stmt
@@ -886,7 +888,7 @@ pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
             )
             .map_err(error)?;
         tx.execute(
-            "INSERT OR REPLACE INTO restart_resume_links(target,thread,root) VALUES(?,?,?)",
+            "INSERT OR REPLACE INTO restart_resume_links(target,thread_id,root) VALUES(?,?,?)",
             params![next, thread, prior_root],
         )
         .map_err(error)?;
@@ -915,14 +917,14 @@ pub fn recover_interrupted(db: &mut Connection, thread: &str) -> Result<()> {
     crate::jobs::interruption::recover_thread(&tx, thread)?;
     crate::today::bots::autonomy::recover_report_thread(&tx, thread)?;
     tx.execute(
-        "UPDATE deliveries SET state='uncertain' WHERE thread=? AND state='submitted'
-        AND EXISTS(SELECT 1 FROM bot_report_batches b WHERE b.request=deliveries.request)",
+        "UPDATE deliveries SET state='uncertain' WHERE thread_id=? AND state='submitted'
+        AND EXISTS(SELECT 1 FROM bot_report_batches b WHERE b.request_id=deliveries.request)",
         [thread],
     )
     .map_err(error)?;
     let n = tx
         .execute(
-            "UPDATE deliveries SET state='uncertain' WHERE thread=? AND state='submitted'",
+            "UPDATE deliveries SET state='uncertain' WHERE thread_id=? AND state='submitted'",
             [thread],
         )
         .map_err(error)?;
@@ -943,7 +945,7 @@ pub fn turn(
 fn delivered(tx: &Connection, request: &Turn, text: &str) -> Result<bool> {
     let existing: Option<(String, String, String)> = tx
         .query_row(
-            "SELECT thread,text,state FROM deliveries WHERE request=?",
+            "SELECT thread_id AS thread,text,state FROM deliveries WHERE request=?",
             [&request.request],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -971,8 +973,8 @@ pub fn turn_with_options(
     }
     let location = |conn: &Connection| {
         conn.query_row(
-            "SELECT s.path,w.state,s.id,s.org FROM threads t JOIN spaces s ON t.space=s.id
-             LEFT JOIN project_worktrees w ON w.thread=t.id
+            "SELECT s.path,w.state,s.id,s.org FROM threads t JOIN spaces s ON t.space_id=s.id
+             LEFT JOIN project_worktrees w ON w.thread_id=t.id
              WHERE t.id=? AND s.connected=1 AND t.archived=0",
             [&request.id],
             |r| {
@@ -1008,7 +1010,7 @@ pub fn turn_with_options(
     }
     let cancelled: bool = tx
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM tasks WHERE request=?1 AND (child<>?2 OR state<>'ready'))",
+            "SELECT EXISTS(SELECT 1 FROM tasks WHERE request=?1 AND (child_thread_id<>?2 OR state<>'ready'))",
             params![request.request, request.id],
             |r| r.get(0),
         )
@@ -1022,7 +1024,7 @@ pub fn turn_with_options(
 
     let memory: String = tx
         .query_row(
-            "SELECT s.memory FROM threads t JOIN spaces s ON t.space=s.id WHERE t.id=?",
+            "SELECT s.memory FROM threads t JOIN spaces s ON t.space_id=s.id WHERE t.id=?",
             [&request.id],
             |r| r.get(0),
         )
@@ -1045,7 +1047,7 @@ pub fn turn_with_options(
     let native: bool = compact
         && tx
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM thread_sessions WHERE thread=?)",
+                "SELECT EXISTS(SELECT 1 FROM thread_sessions WHERE thread_id=?)",
                 [&request.id],
                 |r| r.get(0),
             )
@@ -1067,7 +1069,7 @@ pub fn turn_with_options(
     } else {
         let (permission, org, kind, task): (String, String, String, String) = tx
             .query_row(
-                "SELECT coalesce(p.mode,'risky'),s.org,s.kind,t.title FROM threads t JOIN spaces s ON s.id=t.space LEFT JOIN permissions p ON p.thread=t.id WHERE t.id=?",
+                "SELECT coalesce(p.mode,'risky'),s.org,s.kind,t.title FROM threads t JOIN spaces s ON s.id=t.space_id LEFT JOIN permissions p ON p.thread_id=t.id WHERE t.id=?",
                 [&request.id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
@@ -1099,7 +1101,7 @@ pub fn turn_with_options(
             allow: crate::today::bots::allowed_actions(&tx, &request.id)?,
             read_only: {
                 tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM peer_reviews WHERE thread=?1 AND ?2 LIKE request||'-%') OR EXISTS(SELECT 1 FROM bot_design_reviews WHERE review=?1)",
+                    "SELECT EXISTS(SELECT 1 FROM peer_reviews WHERE thread_id=?1 AND ?2 LIKE request||'-%') OR EXISTS(SELECT 1 FROM bot_design_reviews WHERE review_thread_id=?1)",
                     params![request.id, request.request],
                     |r| r.get(0),
                 )
@@ -1108,7 +1110,7 @@ pub fn turn_with_options(
         })
     };
     tx.execute(
-        "INSERT INTO deliveries(request,thread,text,state) VALUES(?,?,?,'submitted')",
+        "INSERT INTO deliveries(request,thread_id,text,state) VALUES(?,?,?,'submitted')",
         params![request.request, request.id, text],
     )
     .map_err(error)?;
@@ -1122,17 +1124,20 @@ pub fn turn_with_options(
         .ok_or("Invalid run options.")?
         .remove("skills");
     tx.execute(
-        "UPDATE followups SET options=?,state='ready' WHERE thread=? AND state='awaiting_start'
-        AND EXISTS(SELECT 1 FROM tasks WHERE request=? AND child=followups.thread)",
+        "UPDATE followups SET options=?,state='ready' WHERE thread_id=? AND state='awaiting_start'
+        AND EXISTS(SELECT 1 FROM tasks WHERE request=? AND child_thread_id=followups.thread_id)",
         params![settings.to_string(), request.id, request.request],
     )
     .map_err(error)?;
     settings["request"] = json!(request.request);
     if options.custom_provider_id.is_some() {
-        tx.execute("DELETE FROM thread_sessions WHERE thread=?", [&request.id])
-            .map_err(error)?;
+        tx.execute(
+            "DELETE FROM thread_sessions WHERE thread_id=?",
+            [&request.id],
+        )
+        .map_err(error)?;
     }
-    tx.execute("INSERT INTO thread_run_settings(thread,request,settings) VALUES(?,?,?) ON CONFLICT(thread) DO UPDATE SET request=excluded.request,settings=excluded.settings",params![request.id,request.request,settings.to_string()]).map_err(error)?;
+    tx.execute("INSERT INTO thread_run_settings(thread_id,request,settings) VALUES(?,?,?) ON CONFLICT(thread_id) DO UPDATE SET request=excluded.request,settings=excluded.settings",params![request.id,request.request,settings.to_string()]).map_err(error)?;
     let switched = fallback::root(&tx, &request.id, &request.request)?;
     let mut sent = None;
     if switched.is_none() && !compact {
@@ -1157,15 +1162,15 @@ pub fn turn_with_options(
     }
     tx.execute(
         "UPDATE threads SET draft='' WHERE id=?1 AND (draft=?2 OR draft=(
-            SELECT t.prompt FROM tasks t JOIN project_worktrees w ON w.thread=t.child
-            WHERE t.child=?1 AND t.request=?3 AND w.state='active'
+            SELECT t.prompt FROM tasks t JOIN project_worktrees w ON w.thread_id=t.child_thread_id
+            WHERE t.child_thread_id=?1 AND t.request=?3 AND w.state='active'
         ))",
         params![request.id, request.text, request.request],
     )
     .map_err(error)?;
     let design_parent: Option<String> = if options.tier.as_deref() == Some("design") {
         tx.query_row(
-            "SELECT parent FROM tasks WHERE child=?",
+            "SELECT parent_thread_id AS parent FROM tasks WHERE child_thread_id=?",
             [&request.id],
             |r| r.get(0),
         )
@@ -1272,7 +1277,7 @@ pub fn turn_with_options(
     if git_card {
         github_connection::show_in_tx(&tx, &request.id, &root, github_connection::TITLE, options)?;
     }
-    let awaiting_git:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM thread_decisions WHERE thread=? AND root=? AND kind='gitConnection' AND state='pending')",params![request.id,root],|r|r.get(0)).map_err(error)?;
+    let awaiting_git:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM thread_decisions WHERE thread_id=? AND root=? AND kind='gitConnection' AND state='pending')",params![request.id,root],|r|r.get(0)).map_err(error)?;
     let pending = if awaiting_git || memory_reply.as_ref().is_some_and(|r| r.pending) {
         Some(body.to_owned())
     } else if memory_reply.is_none() && !compact && role == "assistant" {
@@ -1317,7 +1322,7 @@ pub fn turn_with_options(
     let unfinished = pending.is_some() || fallback.is_some() || parked;
     if report && !unfinished && status == "done" {
         tx.execute(
-            "UPDATE bot_report_batches SET message=? WHERE request=? AND message IS NULL",
+            "UPDATE bot_report_batches SET message_id=? WHERE request_id=? AND message_id IS NULL",
             params![reply_id, root],
         )
         .map_err(error)?;

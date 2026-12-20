@@ -87,7 +87,7 @@ pub enum Action {
     },
 }
 fn choices(db: &rusqlite::Connection, org: &str) -> Result<Value> {
-    let mut st=db.prepare("SELECT t.id,t.title,s.name,s.id FROM threads t JOIN spaces s ON s.id=t.space WHERE t.archived=0 AND s.connected=1 AND s.org=? ORDER BY t.title,t.id LIMIT 250").map_err(|e|e.to_string())?;
+    let mut st=db.prepare("SELECT t.id,t.title,s.name,s.id FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.archived=0 AND s.connected=1 AND s.org=? ORDER BY t.title,t.id LIMIT 250").map_err(|e|e.to_string())?;
     let rows=st.query_map([org],|r|Ok(json!({"id":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"space":r.get::<_,String>(2)?,"spaceId":r.get::<_,String>(3)?}))).map_err(|e|e.to_string())?;
     Ok(Value::Array(
         rows.collect::<rusqlite::Result<_>>()

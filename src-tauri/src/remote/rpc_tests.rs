@@ -142,30 +142,30 @@ async fn rpc_filters_snapshots_details_inbox_and_memories() {
     for org in ["shared", "hidden", "private"] {
         db.execute("INSERT INTO spaces(id,kind,name,org) VALUES(?1,'project',?1,?1),('bot-'||?1,'bot',?1,?1)",[org]).unwrap();
         db.execute(
-            "INSERT INTO threads(id,space,title) VALUES(?1,?1,?1)",
+            "INSERT INTO threads(id,space_id,title) VALUES(?1,?1,?1)",
             [org],
         )
         .unwrap();
         db.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?1,'user',?1)",
+            "INSERT INTO messages(thread_id,role,body) VALUES(?1,'user',?1)",
             [org],
         )
         .unwrap();
         db.execute(
-            "INSERT INTO memories(space,category,body) VALUES(?1,'note',?1)",
+            "INSERT INTO memories(space_id,category,body) VALUES(?1,'note',?1)",
             [org],
         )
         .unwrap();
         let source=crate::inbox::model::dispatch(&mut db,serde_json::from_value(json!({"kind":"saveSource","organization":org,"name":org,"service":"generic","connector":uuid::Uuid::new_v4(),"revision":1,"readAction":"list","target":"","place":""})).unwrap()).unwrap();
-        db.execute("INSERT INTO notices(source,external,sender,title,body,place,reply_target,attention,important) VALUES(?1,'same','sender',?2,'','','',0,0)",rusqlite::params![source["id"].as_str(),org]).unwrap();
+        db.execute("INSERT INTO notices(inbox_source_id,external,sender,title,body,place,reply_target,attention,important) VALUES(?1,'same','sender',?2,'','','',0,0)",rusqlite::params![source["id"].as_str(),org]).unwrap();
     }
-    db.execute_batch("INSERT INTO messages(thread,role,body,internal) VALUES('shared','user','private resume data',1);").unwrap();
+    db.execute_batch("INSERT INTO messages(thread_id,role,body,internal) VALUES('shared','user','private resume data',1);").unwrap();
     db.execute(
-        "INSERT INTO bot_ask(bot,kind) VALUES('bot-shared','send'),('bot-private','merge')",
+        "INSERT INTO bot_ask(bot_id,kind) VALUES('bot-shared','send'),('bot-private','merge')",
         [],
     )
     .unwrap();
-    db.execute_batch("INSERT INTO run_activities(thread,request,text,detail,at) VALUES
+    db.execute_batch("INSERT INTO run_activities(thread_id,request,text,detail,at) VALUES
         ('shared','old','previous','old',1),('shared','new','check','실행 중',2),
         ('shared','new','check','first',3),('shared','new','check','실행 중',4),('shared','new','check','second',5)").unwrap();
     let router = http::router(dir.path().into(), ORIGIN.into());
@@ -198,7 +198,7 @@ async fn rpc_filters_snapshots_details_inbox_and_memories() {
     assert!(idle.get("order").is_none());
     assert_eq!(idle["details"], json!([]));
     db.execute(
-        "INSERT INTO messages(thread,role,body) VALUES('shared','assistant','new reply')",
+        "INSERT INTO messages(thread_id,role,body) VALUES('shared','assistant','new reply')",
         [],
     )
     .unwrap();
@@ -216,11 +216,11 @@ async fn rpc_filters_snapshots_details_inbox_and_memories() {
     assert_eq!(update["details"][0]["reset"], false);
     assert!(update.get("order").is_none());
     db.execute(
-        "UPDATE messages SET body='edited' WHERE thread='shared' AND role='user'",
+        "UPDATE messages SET body='edited' WHERE thread_id='shared' AND role='user'",
         [],
     )
     .unwrap();
-    db.execute("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options,state,answer) VALUES('done','shared','done','done','approval','Deploy\nprod','[]','{}','answered','approve')",[]).unwrap();
+    db.execute("INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options,state,answer) VALUES('done','shared','done','done','approval','Deploy\nprod','[]','{}','answered','approve')",[]).unwrap();
     let after=rpc(&router,&token,"workspace_sync",json!({"request":{"epoch":update["epoch"],"since":update["revision"],"details":{"shared":update["revision"]}}}),200).await;
     assert_eq!(
         after["details"][0]["metadata"]["decisions"][0]["id"],
@@ -315,7 +315,7 @@ async fn rpc_denies_desktop_commands_and_read_only_mutations() {
     )
     .unwrap();
     db.execute(
-        "INSERT INTO threads(id,space,title) VALUES('t','p','T')",
+        "INSERT INTO threads(id,space_id,title) VALUES('t','p','T')",
         [],
     )
     .unwrap();
@@ -366,7 +366,7 @@ async fn rpc_supports_scoped_transcript_helpers_and_rejects_private_records() {
         )
         .unwrap();
         db.execute(
-            "INSERT INTO threads(id,space,title) VALUES(?1,?1,?1)",
+            "INSERT INTO threads(id,space_id,title) VALUES(?1,?1,?1)",
             [org],
         )
         .unwrap();
@@ -502,13 +502,13 @@ async fn rpc_snapshot_uses_saved_autonomy_before_the_automatic_execution_flag() 
         )
         .unwrap();
         db.execute(
-            "INSERT INTO bot_config(bot,autonomous) VALUES(?,?)",
+            "INSERT INTO bot_config(bot_id,autonomous) VALUES(?,?)",
             rusqlite::params![id, automatic],
         )
         .unwrap();
         if let Some(mode) = mode {
             db.execute(
-                "INSERT INTO bot_renderer_settings(bot,meta) VALUES(?,?)",
+                "INSERT INTO bot_renderer_settings(bot_id,meta) VALUES(?,?)",
                 rusqlite::params![id, json!({"autonomy":mode}).to_string()],
             )
             .unwrap();
@@ -541,13 +541,13 @@ async fn remote_summaries_only_include_pending_questions_for_visible_tasks() {
         "INSERT INTO spaces(id,kind,name,org) VALUES
          ('builder','bot','Builder','shared'),('masked','bot','Masked','shared'),
          ('project','project','Project','shared'),('outside','project','Outside','private');
-         INSERT INTO threads(id,space,title) VALUES
+         INSERT INTO threads(id,space_id,title) VALUES
          ('chat','builder','Chat'),('child','project','Task'),('hidden-chat','masked','Chat'),
          ('hidden-child','project','Task'),('outside-chat','outside','Outside');
-         INSERT INTO tasks(request,parent,child,prompt) VALUES
+         INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt) VALUES
          ('job','chat','child','Task'),('hidden-job','hidden-chat','hidden-child','Task');
-         INSERT INTO deliveries(request,thread,text,state) VALUES('job','child','Task','submitted');
-         INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES
+         INSERT INTO deliveries(request,thread_id,text,state) VALUES('job','child','Task','submitted');
+         INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES
          ('ask','child','job','job','question','Pick','[\"A\"]','{}'),
          ('masked-ask','hidden-child','hidden-job','hidden-job','approval','Restricted task','[]','{}'),
          ('private-ask','outside-chat','private','private','approval','Restricted org','[]','{}');",
@@ -629,16 +629,16 @@ async fn phone_today_requires_every_visible_and_hidden_organization() {
         )
         .unwrap();
         db.execute(
-            "INSERT INTO threads(id,space,title) VALUES(?1,?1,'Legacy')",
+            "INSERT INTO threads(id,space_id,title) VALUES(?1,?1,'Legacy')",
             [&space],
         )
         .unwrap();
     }
-    db.execute_batch(r#"INSERT INTO threads(id,space,title) VALUES('desktop','today','Desktop'),('older','today','Old');
-        UPDATE thread_activity SET updated_at=unixepoch('2000-01-01') WHERE thread='older';
-        INSERT INTO messages(thread,role,body) VALUES('desktop','user','Shared conversation');
-        INSERT INTO thread_run_settings(thread,request,settings) VALUES('desktop','turn','{"runner":"codex","model":"fixture","effort":null}');
-        INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES('ask','desktop','turn','turn','approval','Allow?','[]','{"runner":"codex","model":"fixture","effort":null}');"#).unwrap();
+    db.execute_batch(r#"INSERT INTO threads(id,space_id,title) VALUES('desktop','today','Desktop'),('older','today','Old');
+        UPDATE thread_activity SET updated_at=unixepoch('2000-01-01') WHERE thread_id='older';
+        INSERT INTO messages(thread_id,role,body) VALUES('desktop','user','Shared conversation');
+        INSERT INTO thread_run_settings(thread_id,request,settings) VALUES('desktop','turn','{"runner":"codex","model":"fixture","effort":null}');
+        INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES('ask','desktop','turn','turn','approval','Allow?','[]','{"runner":"codex","model":"fixture","effort":null}');"#).unwrap();
     let presentation =
         json!({"title":"Review","reason":"Confirm","targets":[],"blocks":[],"expanded":true});
     db.execute("UPDATE thread_decisions SET options=json_set(options,'$.presentation',json(?)) WHERE id='ask'", [presentation.to_string()]).unwrap();
@@ -709,7 +709,7 @@ async fn phone_today_requires_every_visible_and_hidden_organization() {
     );
     let digest: String = db
         .query_row(
-            "SELECT digest FROM media_links WHERE thread='desktop'",
+            "SELECT digest FROM media_links WHERE thread_id='desktop'",
             [],
             |r| r.get(0),
         )
@@ -733,7 +733,7 @@ async fn phone_today_requires_every_visible_and_hidden_organization() {
     );
     assert_eq!(
         db.query_row(
-            "SELECT count(*) FROM threads WHERE space LIKE 'today:%' AND title='Legacy'",
+            "SELECT count(*) FROM threads WHERE space_id LIKE 'today:%' AND title='Legacy'",
             [],
             |r| r.get::<_, i64>(0)
         )
@@ -748,7 +748,7 @@ fn phone_conversation_menu_excludes_organization_today_without_removing_history(
     let mut db = database(dir.path()).unwrap();
     let token = phone(&mut db, true);
     db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('today:shared','today','Today','shared'),('notes','project','Notes','shared');
-        INSERT INTO threads(id,space,title) VALUES('history','today:shared','Legacy'),('project','notes','Keep');").unwrap();
+        INSERT INTO threads(id,space_id,title) VALUES('history','today:shared','Legacy'),('project','notes','Keep');").unwrap();
     let data = store::access(&mut db, &token, store::Command::Threads, store::unix_now()).unwrap();
     assert_eq!(data["threads"].as_array().unwrap().len(), 1);
     assert_eq!(data["threads"][0]["id"], "project");
@@ -802,10 +802,10 @@ fn phone_first_submission_and_mentions_continue_the_same_desktop_today() {
         kind: dialogue::Kind::Meeting,
     };
     dialogue::respond(&mut db, &request, &[], |_| Ok("Fixture response".into())).unwrap();
-    assert_eq!(db.query_row("SELECT count(*) FROM messages WHERE thread=? AND role='user' AND request IN ('from-phone','mention')",[id],|r|r.get::<_,i64>(0)).unwrap(),2);
+    assert_eq!(db.query_row("SELECT count(*) FROM messages WHERE thread_id=? AND role='user' AND request IN ('from-phone','mention')",[id],|r|r.get::<_,i64>(0)).unwrap(),2);
     assert_eq!(
         db.query_row(
-            "SELECT count(*) FROM threads WHERE space LIKE 'today%'",
+            "SELECT count(*) FROM threads WHERE space_id LIKE 'today%'",
             [],
             |r| r.get::<_, i64>(0)
         )
@@ -841,7 +841,7 @@ async fn mobile_project_actions_obey_scope_and_execution_rights() {
         )
         .unwrap();
         db.execute(
-            "INSERT INTO threads(id,space,title) VALUES(?1,?1,'Notes')",
+            "INSERT INTO threads(id,space_id,title) VALUES(?1,?1,'Notes')",
             [id],
         )
         .unwrap();
@@ -925,7 +925,7 @@ async fn mobile_capture_preserves_private_entries_and_checks_existing_routines()
     let writer = phone(&mut db, true);
     let reader = phone(&mut db, false);
     db.execute_batch("INSERT INTO spaces(id,name,kind,org) VALUES('p','P','project','shared'),('q','Q','project','private');
-    INSERT INTO threads(id,space,title) VALUES ('t','p','T'),('u','q','U');
+    INSERT INTO threads(id,space_id,title) VALUES ('t','p','T'),('u','q','U');
     INSERT INTO journal(org,kind,day,tag,title,body) VALUES ('private','todo','2026-01-01','','Not shared','');").unwrap();
     let id = uuid::Uuid::new_v4().to_string();
     let entry = json!({"id":id,"org":"shared","kind":"todo","date":"2026-01-01","title":"Plan","projectId":"p"});
@@ -1040,7 +1040,7 @@ async fn mobile_code_and_git_use_the_reviewed_project_session() {
     let other = phone(&mut db, true);
     let reader = phone(&mut db, false);
     db.execute("INSERT INTO spaces(id,name,kind,org,path) VALUES('p','P','project','shared',?1),('q','Q','project','private',NULL)",[project.to_str().unwrap()]).unwrap();
-    db.execute_batch("INSERT INTO threads(id,space,title) VALUES ('t','p','T'),('u','q','U')")
+    db.execute_batch("INSERT INTO threads(id,space_id,title) VALUES ('t','p','T'),('u','q','U')")
         .unwrap();
     let mut code = json!({"projectId":"p","sessionId":"t","what":"file","input":{"path":"sample.txt","diff":false}});
     assert_eq!(
@@ -1201,9 +1201,8 @@ async fn generation_panel_respects_read_only_and_organization_scope() {
             &json!({"organizations":[{"id":"shared"},{"id":"private"}]}),
         )
         .unwrap();
-    crate::workspace::legacy_baseline::on_demand::creative(&db).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','bot','bot','shared');INSERT INTO threads(id,space,title) VALUES('t','p','talk')").unwrap();
-    db.execute("INSERT INTO creative_jobs(id,thread,org,state,input,due,created_at) VALUES('j','t','shared','queued',?,1,1)",[json!({"prompt":"river","connector":"missing","model":"test"}).to_string()]).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','bot','bot','shared');INSERT INTO threads(id,space_id,title) VALUES('t','p','talk')").unwrap();
+    db.execute("INSERT INTO creative_jobs(id,thread_id,org,state,input,due,created_at) VALUES('j','t','shared','queued',?,1,1)",[json!({"prompt":"river","connector":"missing","model":"test"}).to_string()]).unwrap();
     let saved =
         crate::storage::media::store(&mut db, "t", "image.png", std::io::Cursor::new(b"fixture"))
             .unwrap();
@@ -1225,7 +1224,7 @@ async fn generation_panel_respects_read_only_and_organization_scope() {
     )
     .await;
     assert_eq!(chunk, "Zml4dHVyZQ==");
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('x','bot','other','private'); INSERT INTO threads(id,space,title) VALUES('other','x','outside')").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('x','bot','other','private'); INSERT INTO threads(id,space_id,title) VALUES('other','x','outside')").unwrap();
     rpc(
         &router,
         &writer,
@@ -1279,7 +1278,7 @@ async fn login_code_phone_only_a_writable_device_can_answer_and_only_status_is_r
     let mut db = database(root.path()).unwrap();
     let reader = phone(&mut db, false);
     let writer = phone(&mut db, true);
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('project','project','Project','shared');INSERT INTO threads(id,space,title) VALUES('conversation','project','Login');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('project','project','Project','shared');INSERT INTO threads(id,space_id,title) VALUES('conversation','project','Login');").unwrap();
     let router = http::router(root.path().into(), ORIGIN.into());
     let path = root.path().to_path_buf();
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -1336,7 +1335,7 @@ async fn github_connection_on_phone_is_status_only_even_for_writable_devices() {
     let root = tempfile::tempdir().unwrap();
     let mut db = database(root.path()).unwrap();
     let writer = phone(&mut db, true);
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('project','project','Project','shared');INSERT INTO threads(id,space,title) VALUES('conversation','project','Login');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('project','project','Project','shared');INSERT INTO threads(id,space_id,title) VALUES('conversation','project','Login');").unwrap();
     crate::profile::ProfileRoot(root.path().into()).write("organizations",&json!({"organizations":[{"id":"shared","name":"Example"}],"git":{"profiles":[{"id":"a","org":"shared","cliLogin":"chosen"}],"bindings":[{"org":"shared","repository":null,"profile":"a"}]}})).unwrap();
     let opts = serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
     crate::workspace::tools::github_connection::show(

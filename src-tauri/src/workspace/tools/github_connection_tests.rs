@@ -6,7 +6,7 @@ use crate::workspace::{
 fn setup() -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();
     let db = database(root.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,name,kind,org,path,connected) VALUES('sp','Project','project','mint','',1);INSERT INTO threads(id,space,title) VALUES('one','sp','First'),('two','sp','Second');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,name,kind,org,path,connected) VALUES('sp','Project','project','mint','',1);INSERT INTO threads(id,space_id,title) VALUES('one','sp','First'),('two','sp','Second');").unwrap();
     root
 }
 #[test]
@@ -39,9 +39,11 @@ fn github_connection_defers_changes_and_only_resumes_with_saved_status() {
     crate::profile::ProfileRoot(root.to_owned()).write("organizations",&json!({"organizations":[{"id":"mint"}],"accounts":[],"git":{"profiles":[{"id":"a","org":"mint","cliLogin":"chosen"}],"bindings":[{"org":"mint","repository":null,"profile":"a"}]}})).unwrap();
     decisions::answer(&db, "one", id, r#"{"org":"mint"}"#).unwrap();
     let text: String = db
-        .query_row("SELECT text FROM followups WHERE thread='one'", [], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT text FROM followups WHERE thread_id='one'",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     let status = tool(json!({"action":"status"}));
     assert_eq!(status, json!({"connected":true,"account":"chosen"}));
@@ -54,7 +56,7 @@ fn github_connection_opens_directly_in_today_bot_and_project_chats() {
     use crate::workspace::model::{turn, Turn};
     let tmp = setup();
     let mut db = database(tmp.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,name,kind,org,connected) VALUES('bot','Test','bot','mint',1); INSERT INTO threads(id,space,title) VALUES('bot-chat','bot','Chat'),('global','today','Today');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,name,kind,org,connected) VALUES('bot','Test','bot','mint',1); INSERT INTO threads(id,space_id,title) VALUES('bot-chat','bot','Chat'),('global','today','Today');").unwrap();
     for thread in ["global", "bot-chat", "one"] {
         turn(
             &mut db,

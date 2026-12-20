@@ -48,7 +48,7 @@ impl Store for Selected<'_> {
             )
         } else {
             self.db.execute(
-                "INSERT OR IGNORE INTO run_jobs(id,thread,record) VALUES(?,?,?)",
+                "INSERT OR IGNORE INTO run_jobs(id,thread_id,record) VALUES(?,?,?)",
                 params![j.id, j.scope, raw],
             )
         }
@@ -214,7 +214,7 @@ pub struct LeftQueued {
 }
 pub fn left_queued(db: &Connection) -> Result<Vec<LeftQueued>> {
     let mut stmt = db
-        .prepare("SELECT id,thread,next_at,json_extract(record,'$.payload.text'),json_extract(record,'$.payload.options') FROM run_jobs WHERE state='queued' ORDER BY rowid")
+        .prepare("SELECT id,thread_id AS thread,next_at,json_extract(record,'$.payload.text'),json_extract(record,'$.payload.options') FROM run_jobs WHERE state='queued' ORDER BY rowid")
         .map_err(err)?;
     let rows = stmt
         .query_map([], |r| {
@@ -404,7 +404,7 @@ fn execute_bound(
         CHANGED.1.notify_all();
         return Err(interruption::REASON.into());
     }
-    let pending:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM thread_decisions WHERE thread=? AND source=? AND state='pending')",params![turn.id,turn.request],|row|row.get(0)).map_err(err)?;
+    let pending:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM thread_decisions WHERE thread_id=? AND source=? AND state='pending')",params![turn.id,turn.request],|row|row.get(0)).map_err(err)?;
     let state = if pending {
         State::Waiting
     } else if result.is_ok() {
@@ -429,7 +429,7 @@ fn execute_bound(
     )?;
     if !pending {
         let summary = if result.is_ok() {
-            tx.query_row("SELECT substr(body,1,4096) FROM messages WHERE thread=? AND role='assistant' ORDER BY id DESC LIMIT 1",[&turn.id],|r|r.get(0)).optional().map_err(err)?.unwrap_or_else(||"Conversation completed".to_owned())
+            tx.query_row("SELECT substr(body,1,4096) FROM messages WHERE thread_id=? AND role='assistant' ORDER BY id DESC LIMIT 1",[&turn.id],|r|r.get(0)).optional().map_err(err)?.unwrap_or_else(||"Conversation completed".to_owned())
         } else {
             "Conversation run failed".to_owned()
         };
@@ -636,7 +636,7 @@ pub(super) fn short_wait(db: &mut Connection, id: &str, seconds: i64) -> Result<
     Ok(())
 }
 fn org(db: &Connection, thread: &str) -> Result<String> {
-    db.query_row("SELECT s.org FROM spaces s JOIN threads t ON s.id=t.space WHERE t.id=? AND s.connected=1 AND t.archived=0",[thread],|r|r.get(0)).optional().map_err(err)?.ok_or("Conversation unavailable".into())
+    db.query_row("SELECT s.org FROM spaces s JOIN threads t ON s.id=t.space_id WHERE t.id=? AND s.connected=1 AND t.archived=0",[thread],|r|r.get(0)).optional().map_err(err)?.ok_or("Conversation unavailable".into())
 }
 pub(super) fn register_watch(
     db: &mut Connection,
@@ -742,9 +742,9 @@ fn clear_wait_result(db: &Connection, id: &str) -> Result<()> {
 }
 
 fn drop_waits(tx: &Connection, thread: &str) -> Result<bool> {
-    let removed=tx.execute("DELETE FROM followups WHERE thread=? AND state IN ('ready','held') AND id IN (SELECT followup FROM wait_resumes WHERE followup IS NOT NULL)",[thread]).map_err(err)?;
+    let removed=tx.execute("DELETE FROM followups WHERE thread_id=? AND state IN ('ready','held') AND id IN (SELECT followup_id FROM wait_resumes WHERE followup_id IS NOT NULL)",[thread]).map_err(err)?;
     let mut earlier = tx
-        .prepare("SELECT j.id FROM run_jobs j WHERE j.thread=? AND j.subject IS NOT NULL AND j.state='waiting'")
+        .prepare("SELECT j.id FROM run_jobs j WHERE j.thread_id=? AND j.subject IS NOT NULL AND j.state='waiting'")
         .map_err(err)?;
     let replaced = earlier
         .query_map([thread], |r| r.get::<_, String>(0))
@@ -763,7 +763,7 @@ fn drop_waits(tx: &Connection, thread: &str) -> Result<bool> {
             0,
         )?;
         clear_wait_result(tx, &old)?;
-        tx.execute("DELETE FROM wait_resumes WHERE job=?", [old])
+        tx.execute("DELETE FROM wait_resumes WHERE job_id=?", [old])
             .map_err(err)?;
     }
     Ok(cancelled)
@@ -858,7 +858,7 @@ fn validate_single_wait(
         WaitFor::SwarmBoard { id } => {
             let board_row: Option<(String, String)> = tx
                 .query_row(
-                    "SELECT org_id, state FROM swarm_boards WHERE id=?1",
+                    "SELECT org AS org_id, state FROM swarm_boards WHERE id=?1",
                     [id],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
@@ -885,9 +885,9 @@ fn validate_single_wait(
             _ => (None, None),
         };
         tx.execute(
-            "DELETE FROM bot_receipts WHERE parent IN
-            (SELECT id FROM threads WHERE space=(SELECT space FROM threads WHERE id=?1))
-            AND (child=?2 OR request=?3)",
+            "DELETE FROM bot_receipts WHERE parent_thread_id IN
+            (SELECT id FROM threads WHERE space_id=(SELECT space_id AS space FROM threads WHERE id=?1))
+            AND (child_thread_id=?2 OR request=?3)",
             params![job.scope, child, request],
         )
         .map_err(err)?;
@@ -964,7 +964,7 @@ fn set_wait_deadline(
                 "done"
             };
             tx.execute(
-                "UPDATE wait_group_items SET state=?,outcome=? WHERE job=? AND idx=?",
+                "UPDATE wait_group_items SET state=?,outcome=? WHERE job_id=? AND idx=?",
                 params![item_state, summary, job.id, idx],
             )
             .map_err(err)?;
@@ -973,7 +973,7 @@ fn set_wait_deadline(
         return Ok(());
     }
     let (due, completed) = validate_single_wait(tx, job, target, deadline, time)?;
-    tx.execute("DELETE FROM wait_group_items WHERE job=?", [&job.id])
+    tx.execute("DELETE FROM wait_group_items WHERE job_id=?", [&job.id])
         .map_err(err)?;
     kit::finish(
         &Selected {
@@ -1018,7 +1018,9 @@ pub(super) fn evaluate_group(db: &Connection, job_id: &str, time: i64) -> Result
         return Ok(());
     };
     let mut st = db
-        .prepare("SELECT state,coalesce(outcome,'') FROM wait_group_items WHERE job=? ORDER BY idx")
+        .prepare(
+            "SELECT state,coalesce(outcome,'') FROM wait_group_items WHERE job_id=? ORDER BY idx",
+        )
         .map_err(err)?;
     let items = st
         .query_map([job_id], |r| {
@@ -1067,7 +1069,7 @@ pub(super) fn signal_tx(db: &Connection, target: &WaitFor, result: &str, time: i
         return Ok(());
     }
     let mut st = db
-        .prepare("SELECT DISTINCT i.job FROM wait_group_items i JOIN run_jobs j ON j.id=i.job WHERE i.target=?1 AND i.state='pending' AND j.result IS NULL AND j.deadline>?2")
+        .prepare("SELECT DISTINCT i.job_id AS job FROM wait_group_items i JOIN run_jobs j ON j.id=i.job_id WHERE i.target=?1 AND i.state='pending' AND j.result IS NULL AND j.deadline>?2")
         .map_err(err)?;
     let group_jobs = st
         .query_map(params![encoded, time], |r| r.get::<_, String>(0))
@@ -1084,7 +1086,7 @@ pub(super) fn signal_tx(db: &Connection, target: &WaitFor, result: &str, time: i
         "done"
     };
     db.execute(
-        "UPDATE wait_group_items SET state=?,outcome=? WHERE target=? AND state='pending' AND job IN (SELECT id FROM run_jobs WHERE result IS NULL AND deadline>?)",
+        "UPDATE wait_group_items SET state=?,outcome=? WHERE target=? AND state='pending' AND job_id IN (SELECT id FROM run_jobs WHERE result IS NULL AND deadline>?)",
         params![item_state, truncated, encoded, time],
     )
     .map_err(err)?;
@@ -1134,7 +1136,7 @@ pub(super) fn wake(db: &mut Connection, time: i64) -> Result<usize> {
         };
         kit::finish(&record, &job, State::Succeeded, json!({"wake":content}), 0)?;
         tx.execute(
-            "INSERT INTO messages(thread,role,body,internal,request) VALUES(?1,'system',?2,EXISTS(SELECT 1 FROM wait_resumes WHERE job=?3),?3)",
+            "INSERT INTO messages(thread_id,role,body,internal,request) VALUES(?1,'system',?2,EXISTS(SELECT 1 FROM wait_resumes WHERE job_id=?3),?3)",
             params![job.scope, content, id],
         )
         .map_err(err)?;
@@ -1164,7 +1166,7 @@ pub(super) fn list(db: &Connection) -> Result<Value> {
             (id, lane)
         })
         .collect();
-    let mut st=db.prepare("SELECT j.id,t.title,j.record,j.started,j.thread,s.org,s.id,(SELECT at FROM run_origins o WHERE o.job=j.id),max(j.started,coalesce((SELECT max(a.at) FROM run_activities a WHERE a.request=j.id),0)) FROM run_jobs j JOIN threads t ON t.id=j.thread JOIN spaces s ON t.space=s.id ORDER BY j.rowid DESC LIMIT 200").map_err(err)?;
+    let mut st=db.prepare("SELECT j.id,t.title,j.record,j.started,j.thread_id,s.org,s.id,(SELECT at FROM run_origins o WHERE o.job_id=j.id),max(j.started,coalesce((SELECT max(a.at) FROM run_activities a WHERE a.request=j.id),0)) FROM run_jobs j JOIN threads t ON t.id=j.thread_id JOIN spaces s ON t.space_id=s.id ORDER BY j.rowid DESC LIMIT 200").map_err(err)?;
     let rows = st
         .query_map([], |r| {
             Ok((
@@ -1199,7 +1201,7 @@ pub(super) fn cancel(db: &mut Connection, id: &str) -> Result<()> {
         return Err("Only a pending job may be cancelled".into());
     }
     let root: Option<String> = tx
-        .query_row("SELECT root FROM wait_roots WHERE job=?", [id], |r| {
+        .query_row("SELECT root FROM wait_roots WHERE job_id=?", [id], |r| {
             r.get(0)
         })
         .optional()
@@ -1254,7 +1256,7 @@ fn performance_contract_forty_status_changes_keep_only_initial_and_latest_state(
     }
     let first: (String, i64) = db
         .query_row(
-            "SELECT state,at FROM run_origins WHERE job=?",
+            "SELECT state,at FROM run_origins WHERE job_id=?",
             [&turn.request],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )

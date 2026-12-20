@@ -11,7 +11,7 @@ pub(super) fn settings(
     let (_, mut memory) = basic(tx, org, bot)?;
     let (mut meta, mut paused) = tx
         .query_row(
-            "SELECT meta,paused FROM bot_renderer_settings WHERE bot=?",
+            "SELECT meta,paused FROM bot_renderer_settings WHERE bot_id=?",
             [bot],
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)),
         )
@@ -105,12 +105,12 @@ pub(super) fn settings(
             _ => return Err("Unknown bot settings action.".into()),
         }
         revision += 1;
-        tx.execute("INSERT INTO bot_renderer_settings(bot,meta,paused)VALUES(?,?,?) ON CONFLICT(bot) DO UPDATE SET meta=excluded.meta,paused=excluded.paused",params![bot,meta.to_string(),paused]).map_err(err)?;
+        tx.execute("INSERT INTO bot_renderer_settings(bot_id,meta,paused)VALUES(?,?,?) ON CONFLICT(bot_id) DO UPDATE SET meta=excluded.meta,paused=excluded.paused",params![bot,meta.to_string(),paused]).map_err(err)?;
         if let ("save", Some(watch)) = (op, patch.get("watch")) {
             crate::inbox::model::watches::sync(tx, org, bot, watch)?;
         }
         let automatic = !paused && meta["autonomy"] == "auto";
-        tx.execute("INSERT INTO bot_config(bot,definition,revision,autonomous) VALUES(?,?,?,?) ON CONFLICT(bot) DO UPDATE SET definition=excluded.definition,revision=excluded.revision,autonomous=excluded.autonomous",params![bot,json!(d).to_string(),revision,automatic]).map_err(err)?;
+        tx.execute("INSERT INTO bot_config(bot_id,definition,revision,autonomous) VALUES(?,?,?,?) ON CONFLICT(bot_id) DO UPDATE SET definition=excluded.definition,revision=excluded.revision,autonomous=excluded.autonomous",params![bot,json!(d).to_string(),revision,automatic]).map_err(err)?;
     }
     Ok(
         json!({"id":bot,"name":d.name,"projectId":bot,"responsibility":d.duty,"skills":d.skills,"provider":d.runner,"memory":memory,"revision":revision,"status":if paused{"paused"}else{"active"},"reason":""}),

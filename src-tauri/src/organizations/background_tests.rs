@@ -5,8 +5,8 @@ fn queued_commands_wait_while_an_update_holds_new_starts() {
     let root = tempfile::tempdir().unwrap();
     let db = open(root.path()).unwrap();
     db.execute_batch(
-        "INSERT INTO threads(id,space,title) VALUES('t','today','T');
-         INSERT INTO background_commands(id,thread,recipe,script,cwd,state) VALUES('job','t','build','build','.','queued');",
+        "INSERT INTO threads(id,space_id,title) VALUES('t','today','T');
+         INSERT INTO background_commands(id,thread_id,recipe,script,cwd,state) VALUES('job','t','build','build','.','queued');",
     )
     .unwrap();
     let state = || -> String {
@@ -36,9 +36,9 @@ fn an_update_is_refused_while_a_worker_lives_and_starts_resume_after_it() {
         .stdin(Stdio::piped())
         .spawn()
         .unwrap();
-    db.execute_batch("INSERT INTO threads(id,space,title) VALUES('t','today','T')")
+    db.execute_batch("INSERT INTO threads(id,space_id,title) VALUES('t','today','T')")
         .unwrap();
-    db.execute("INSERT INTO background_commands(id,thread,recipe,script,cwd,state,pid,started) VALUES('job','t','build','build','.','running',?,unixepoch())", [worker.id()])
+    db.execute("INSERT INTO background_commands(id,thread_id,recipe,script,cwd,state,pid,started) VALUES('job','t','build','build','.','running',?,unixepoch())", [worker.id()])
         .unwrap();
     assert!(crate::storage::hold_background_work(root.path()).is_err());
     worker.kill().unwrap();

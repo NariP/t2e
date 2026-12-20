@@ -16,7 +16,7 @@ pub(super) fn output_folder(
     if !crate::workspace::scratch::safe_id(thread) {
         return Err("Invalid conversation folder.".into());
     }
-    let project:Option<(String,bool)>=db.query_row("SELECT s.path,s.connected FROM threads t JOIN spaces s ON t.space=s.id WHERE t.id=? AND s.kind='project'",[thread],|row|Ok((row.get(0)?,row.get(1)?))).optional().map_err(|e|e.to_string())?;
+    let project:Option<(String,bool)>=db.query_row("SELECT s.path,s.connected FROM threads t JOIN spaces s ON t.space_id=s.id WHERE t.id=? AND s.kind='project'",[thread],|row|Ok((row.get(0)?,row.get(1)?))).optional().map_err(|e|e.to_string())?;
     if let Some((source, connected)) = project {
         if !connected {
             return Err("Project disconnected.".into());
@@ -175,7 +175,7 @@ mod tests {
         )
         .unwrap();
         db.execute(
-            "INSERT INTO threads(id,space,title) VALUES('task','p','Page')",
+            "INSERT INTO threads(id,space_id,title) VALUES('task','p','Page')",
             [],
         )
         .unwrap();

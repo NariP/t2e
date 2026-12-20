@@ -13,7 +13,7 @@ pub struct Context {
 pub fn context(db: &Connection, thread: &str, compact: bool) -> Result<Context> {
     let (after, summary): (i64, String) = db
         .query_row(
-            "SELECT through,summary FROM thread_checkpoints WHERE thread=?",
+            "SELECT through,summary FROM thread_checkpoints WHERE thread_id=?",
             [thread],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -21,7 +21,7 @@ pub fn context(db: &Connection, thread: &str, compact: bool) -> Result<Context> 
         .map_err(error)?
         .unwrap_or_default();
     let ascending = if compact { "ASC" } else { "DESC" };
-    let sql = format!("SELECT id,json_object('role',role,'text',body) FROM messages WHERE thread=?1 AND id>?2 AND internal=0 AND role IN ('user','assistant') AND NOT EXISTS(SELECT 1 FROM relay_notices WHERE message=messages.id) ORDER BY id {ascending} LIMIT 100");
+    let sql = format!("SELECT id,json_object('role',role,'text',body) FROM messages WHERE thread_id=?1 AND id>?2 AND internal=0 AND role IN ('user','assistant') AND NOT EXISTS(SELECT 1 FROM relay_notices WHERE message_id=messages.id) ORDER BY id {ascending} LIMIT 100");
     let mut statement = db.prepare(&sql).map_err(error)?;
     let mut rows = statement.query(params![thread, after]).map_err(error)?;
     let mut tokens = 64000;
@@ -55,7 +55,7 @@ pub fn context(db: &Connection, thread: &str, compact: bool) -> Result<Context> 
 }
 
 pub fn save(db: &Connection, thread: &str, through: i64, summary: &str) -> Result<()> {
-    db.execute("INSERT INTO thread_checkpoints(thread,through,summary) VALUES(?,?,?) ON CONFLICT(thread) DO UPDATE SET through=excluded.through,summary=excluded.summary WHERE excluded.through>thread_checkpoints.through",params![thread,through,summary]).map_err(error)?;
+    db.execute("INSERT INTO thread_checkpoints(thread_id,through,summary) VALUES(?,?,?) ON CONFLICT(thread_id) DO UPDATE SET through=excluded.through,summary=excluded.summary WHERE excluded.through>thread_checkpoints.through",params![thread,through,summary]).map_err(error)?;
     mark(db, thread)
 }
 
@@ -111,7 +111,7 @@ fn anchors(
     for first in [true, false] {
         let order = if first { "ASC" } else { "DESC" };
         let limit = if first { 8 } else { 40 };
-        let sql=format!("SELECT id,body FROM messages m WHERE thread=?1 AND id<?2 AND internal=0 AND role='user' AND NOT EXISTS(SELECT 1 FROM relay_notices n WHERE n.message=m.id) ORDER BY id {order} LIMIT ?3");
+        let sql=format!("SELECT id,body FROM messages m WHERE thread_id=?1 AND id<?2 AND internal=0 AND role='user' AND NOT EXISTS(SELECT 1 FROM relay_notices n WHERE n.message_id=m.id) ORDER BY id {order} LIMIT ?3");
         let mut stmt = db.prepare(&sql).map_err(error)?;
         let mut rows = stmt.query(params![thread, oldest, limit]).map_err(error)?;
         while let Some(row) = rows.next().map_err(error)? {
@@ -137,7 +137,7 @@ fn anchors(
 
 fn current_turn(db: &Connection, thread: &str, request: &str) -> Result<i64> {
     let client = super::followups::client_request(db, thread, request)?;
-    db.query_row("SELECT coalesce(max(id),9223372036854775807) FROM messages WHERE thread=? AND request=? AND role='user'",params![thread,client],|r|r.get(0)).map_err(error)
+    db.query_row("SELECT coalesce(max(id),9223372036854775807) FROM messages WHERE thread_id=? AND request=? AND role='user'",params![thread,client],|r|r.get(0)).map_err(error)
 }
 
 pub fn handoff(
@@ -158,9 +158,9 @@ pub fn handoff(
         return Ok(None);
     }
     let before = current_turn(db, thread, request)?;
-    let mut stmt=db.prepare("SELECT m.id,m.role,m.body,(SELECT json_group_array(json_object('id',a.digest,'name',a.name)) FROM message_attachments a WHERE a.message=m.id)
-        FROM messages m WHERE thread=?1 AND m.id<?2 AND internal=0 AND role IN ('user','assistant')
-        AND NOT EXISTS(SELECT 1 FROM relay_notices n WHERE n.message=m.id) ORDER BY m.id DESC LIMIT 20").map_err(error)?;
+    let mut stmt=db.prepare("SELECT m.id,m.role,m.body,(SELECT json_group_array(json_object('id',a.digest,'name',a.name)) FROM message_attachments a WHERE a.message_id=m.id)
+        FROM messages m WHERE thread_id=?1 AND m.id<?2 AND internal=0 AND role IN ('user','assistant')
+        AND NOT EXISTS(SELECT 1 FROM relay_notices n WHERE n.message_id=m.id) ORDER BY m.id DESC LIMIT 20").map_err(error)?;
     let mut rows = stmt.query(params![thread, before]).map_err(error)?;
     let mut recent = vec![];
     let mut budget = 24000;
@@ -186,7 +186,7 @@ pub fn handoff(
     let anchors = anchors(db, thread, oldest, 24000, 3000, None)?;
     let summary: Option<String> = db
         .query_row(
-            "SELECT summary FROM thread_checkpoints WHERE thread=?",
+            "SELECT summary FROM thread_checkpoints WHERE thread_id=?",
             [thread],
             |r| r.get(0),
         )
@@ -195,7 +195,7 @@ pub fn handoff(
     let remaining: Option<String> = db
         .query_row(
             "SELECT json_extract(body,'$.remaining') FROM run_outcomes
-         WHERE thread=? AND json_type(body,'$.remaining')='array'
+         WHERE thread_id=? AND json_type(body,'$.remaining')='array'
          ORDER BY rowid DESC LIMIT 1",
             [thread],
             |r| r.get(0),

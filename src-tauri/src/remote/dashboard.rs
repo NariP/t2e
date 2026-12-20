@@ -17,7 +17,7 @@ fn list(db: &Connection, sql: &str, args: impl Params) -> Result<Value, String> 
 }
 pub(super) fn board(db: &Connection, orgs: &[String]) -> Result<Value, String> {
     let sql="SELECT json_object('id',c.id,'organization',s.org,'project',s.name,'prompt',substr(a.prompt,1,2000),'state',a.state)
-        FROM tasks a JOIN threads c ON a.child=c.id JOIN spaces s ON c.space=s.id
+        FROM tasks a JOIN threads c ON a.child_thread_id=c.id JOIN spaces s ON c.space_id=s.id
         WHERE s.org IN (SELECT value FROM json_each(?1)) AND s.connected=1 AND c.archived=0 ORDER BY a.rowid DESC LIMIT 100";
     list(db, sql, [json!(orgs).to_string()])
 }
@@ -46,7 +46,7 @@ pub(super) fn mark_read(db: &Connection, orgs: &[String], id: i64) -> Result<Val
     if db
         .execute(
             "UPDATE notices SET unread=0,level=max(coalesce(level,0),1),reacted=unixepoch()
-             WHERE id=?1 AND source IN (SELECT id FROM inbox_sources WHERE org IN (SELECT value FROM json_each(?2)))",
+             WHERE id=?1 AND inbox_source_id IN (SELECT id FROM inbox_sources WHERE org IN (SELECT value FROM json_each(?2)))",
             params![id, json!(orgs).to_string()],
         )
         .map_err(|e| e.to_string())?

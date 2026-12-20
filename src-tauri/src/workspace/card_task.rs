@@ -38,7 +38,7 @@ pub fn prepare(db: &rusqlite::Transaction<'_>, choice: Choice) -> Result<Value> 
     if choice.source.len() > 20000 || choice.option >= 3 {
         return Err("Invalid card choice.".into());
     }
-    let (body,space,kind,org):(String,String,String,String)=db.query_row("SELECT m.body,s.id,s.kind,s.org FROM messages m JOIN threads t ON t.id=m.thread JOIN spaces s ON s.id=t.space WHERE m.id=? AND m.thread=? AND m.role='assistant' AND t.archived=0 AND s.connected=1",params![choice.message,choice.thread],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(error)?;
+    let (body,space,kind,org):(String,String,String,String)=db.query_row("SELECT m.body,s.id,s.kind,s.org FROM messages m JOIN threads t ON t.id=m.thread_id JOIN spaces s ON s.id=t.space_id WHERE m.id=? AND m.thread_id=? AND m.role='assistant' AND t.archived=0 AND s.connected=1",params![choice.message,choice.thread],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(error)?;
     if !contains_card(&body, &choice.source) {
         return Err("This action is absent from the saved response.".into());
     }
@@ -82,7 +82,7 @@ pub fn prepare(db: &rusqlite::Transaction<'_>, choice: Choice) -> Result<Value> 
     );
     let previous: Option<(String, String)> = db
         .query_row(
-            "SELECT child,state FROM tasks WHERE request=?",
+            "SELECT child_thread_id AS child,state FROM tasks WHERE request=?",
             [&key],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -96,7 +96,7 @@ pub fn prepare(db: &rusqlite::Transaction<'_>, choice: Choice) -> Result<Value> 
     } else {
         let title: String = prompt.chars().take(80).collect();
         db.query_row(
-            "INSERT INTO threads(space,title) VALUES(?,?) RETURNING id",
+            "INSERT INTO threads(space_id,title) VALUES(?,?) RETURNING id",
             params![bot, title],
             |r| r.get(0),
         )

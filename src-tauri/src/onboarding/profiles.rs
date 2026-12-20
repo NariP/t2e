@@ -119,7 +119,7 @@ pub(crate) fn ensure_defaults(db: &Connection) -> Result<(), String> {
     let now = chrono::Utc::now().timestamp();
     for runner in RunnerId::ALL {
         db.execute(
-            "INSERT INTO runner_profiles(id,runner,label,account_hint,org_id,is_active,created_at,updated_at)
+            "INSERT INTO runner_profiles(id,runner,label,account_hint,org,is_active,created_at,updated_at)
              SELECT ?1,?2,'기본','',NULL,1,?3,?3 WHERE NOT EXISTS(SELECT 1 FROM runner_profiles WHERE runner=?2)",
             params![default_id(runner), runner.name(), now],
         )
@@ -163,7 +163,7 @@ pub fn active_profile(root: &Path, runner: RunnerId) -> Result<RunnerProfile, St
     let db = open(root)?;
     let profile = db
         .query_row(
-            "SELECT id,runner,label,account_hint,org_id,is_active FROM runner_profiles WHERE runner=? AND is_active=1 LIMIT 1",
+            "SELECT id,runner,label,account_hint,org AS org_id,is_active FROM runner_profiles WHERE runner=? AND is_active=1 LIMIT 1",
             [runner.name()],
             |r| map_row(root, r),
         )
@@ -179,7 +179,7 @@ pub fn profile_by_id(root: &Path, profile_id: &str) -> Result<RunnerProfile, Str
     let db = open(root)?;
     let profile = db
         .query_row(
-            "SELECT id,runner,label,account_hint,org_id,is_active FROM runner_profiles WHERE id=?",
+            "SELECT id,runner,label,account_hint,org AS org_id,is_active FROM runner_profiles WHERE id=?",
             [profile_id],
             |r| map_row(root, r),
         )
@@ -210,7 +210,7 @@ pub fn resolve_profile(
 pub fn list_profiles(root: &Path) -> Result<Vec<RunnerProfile>, String> {
     let db = open(root)?;
     let mut stmt = db
-        .prepare("SELECT id,runner,label,account_hint,org_id,is_active FROM runner_profiles ORDER BY is_active DESC, created_at ASC, rowid ASC")
+        .prepare("SELECT id,runner,label,account_hint,org AS org_id,is_active FROM runner_profiles ORDER BY is_active DESC, created_at ASC, rowid ASC")
         .map_err(err)?;
     let rows = stmt
         .query_map([], |r| map_row(root, r))
@@ -255,7 +255,7 @@ pub fn create_profile(
         .map_err(err)?;
     }
     tx.execute(
-        "INSERT INTO runner_profiles(id,runner,label,account_hint,org_id,is_active,created_at,updated_at) VALUES(?,?,?,'',?,?,?,?)",
+        "INSERT INTO runner_profiles(id,runner,label,account_hint,org,is_active,created_at,updated_at) VALUES(?,?,?,'',?,?,?,?)",
         params![id, runner.name(), label, org_id, i64::from(activate), now, now],
     )
     .map_err(err)?;
@@ -317,7 +317,7 @@ pub fn update_profile(
     let db = open(root)?;
     let now = chrono::Utc::now().timestamp();
     db.execute(
-        "UPDATE runner_profiles SET label=?,org_id=?,updated_at=? WHERE id=?",
+        "UPDATE runner_profiles SET label=?,org=?,updated_at=? WHERE id=?",
         params![label, org_id, now, existing.id],
     )
     .map_err(err)?;

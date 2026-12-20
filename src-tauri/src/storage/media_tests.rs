@@ -2,15 +2,17 @@ use super::media::*;
 use rusqlite::Connection;
 use std::io::Cursor;
 use tempfile::tempdir;
-fn profile() -> Connection {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE threads(id TEXT PRIMARY KEY,title TEXT,draft TEXT,archived INTEGER);CREATE TABLE messages(id INTEGER PRIMARY KEY, thread TEXT REFERENCES threads(id) ON DELETE CASCADE, role TEXT, body TEXT,feedback TEXT);CREATE TABLE deliveries(request TEXT PRIMARY KEY,thread TEXT REFERENCES threads(id) ON DELETE CASCADE,text TEXT,state TEXT);INSERT INTO threads VALUES('a','one','',0),('b','two','',0);").unwrap();
-    setup(&conn).unwrap();
-    conn
+fn profile() -> (tempfile::TempDir, Connection) {
+    let (profile, db) = crate::test_support::profile_database();
+    db.execute_batch(
+        "INSERT INTO threads(id,space_id,title) VALUES('a','today','one'),('b','today','two');",
+    )
+    .unwrap();
+    (profile, db)
 }
 #[test]
 fn deleting_archived_thread_preserves_referenced_blob_and_original() {
-    let mut conn = profile();
+    let (_profile, mut conn) = profile();
     let fixture = tempdir().unwrap();
     let original = fixture.path().join("input.png");
     std::fs::write(&original, b"shared").unwrap();
@@ -46,7 +48,7 @@ fn deleting_archived_thread_preserves_referenced_blob_and_original() {
 }
 #[test]
 fn new_references_invalidate_confirmation_and_active_sessions_cannot_be_removed() {
-    let mut conn = profile();
+    let (_profile, mut conn) = profile();
     assert!(plan_sessions(&conn, &["a".into()]).is_err());
     store(&mut conn, "a", "mine.png", Cursor::new(b"data")).unwrap();
     conn.execute("UPDATE threads SET archived=1 WHERE id='a'", [])
@@ -59,7 +61,7 @@ fn new_references_invalidate_confirmation_and_active_sessions_cannot_be_removed(
 }
 #[test]
 fn media_chunks_and_names_are_scoped_and_deduplicated() {
-    let mut conn = profile();
+    let (_profile, mut conn) = profile();
     let bytes = vec![42; CHUNK + 11];
     let media = store(&mut conn, "a", "photo.png", Cursor::new(&bytes)).unwrap();
     store(&mut conn, "a", "photo.png", Cursor::new(&bytes)).unwrap();
@@ -76,12 +78,12 @@ fn media_chunks_and_names_are_scoped_and_deduplicated() {
 
 #[test]
 fn usage_includes_live_text_and_counts_shared_bytes_once() {
-    let mut db = profile();
+    let (_profile, mut db) = profile();
     for id in ["a", "b"] {
         store(&mut db, id, "shared.png", Cursor::new(b"01234567")).unwrap();
     }
     db.execute(
-        "INSERT INTO messages(thread,role,body,feedback) VALUES ('a','assistant','한글','')",
+        "INSERT INTO messages(thread_id,role,body,feedback) VALUES ('a','assistant','한글','')",
         [],
     )
     .unwrap();
@@ -89,9 +91,9 @@ fn usage_includes_live_text_and_counts_shared_bytes_once() {
 }
 #[test]
 fn running_delivery_keeps_archived_thread_out_of_cleanup() {
-    let db = profile();
+    let (_profile, db) = profile();
     db.execute(
-        "INSERT INTO deliveries VALUES('request','a','work','submitted')",
+        "INSERT INTO deliveries(request,thread_id,text,state) VALUES('request','a','work','submitted')",
         [],
     )
     .unwrap();

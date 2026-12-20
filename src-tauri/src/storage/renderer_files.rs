@@ -58,7 +58,7 @@ fn transfers(
     thread: &str,
 ) -> Result<Vec<(PathBuf, PathBuf)>> {
     let mut redirected = vec![];
-    let mut stmt=db.prepare("SELECT m.entry,p.path FROM project_transfers m JOIN spaces p ON p.id=m.project JOIN spaces s ON s.id=? AND s.org=p.org WHERE m.thread=? AND p.connected=1").map_err(err)?;
+    let mut stmt=db.prepare("SELECT m.entry,p.path FROM project_transfers m JOIN spaces p ON p.id=m.project_id JOIN spaces s ON s.id=? AND s.org=p.org WHERE m.thread_id=? AND p.connected=1").map_err(err)?;
     for row in stmt
         .query_map(params![space, thread], |r| {
             Ok((
@@ -90,7 +90,7 @@ fn conversation_folders(
     let db = database(root)?;
     let source: Option<String> = db
         .query_row(
-            "SELECT s.path FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND t.space=? AND s.connected=1",
+            "SELECT s.path FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND t.space_id=? AND s.connected=1",
             params![thread, space],
             |r| r.get(0),
         )
@@ -133,8 +133,8 @@ fn conversation_folders(
 fn delegated_folders(db: &rusqlite::Connection, space: &str, thread: &str) -> Result<Vec<PathBuf>> {
     let mut stmt = db
         .prepare(
-            "SELECT k.child,s.path FROM tasks k JOIN threads t ON t.id=k.child JOIN spaces s ON s.id=t.space
-             WHERE k.parent=?1 AND s.connected=1 AND s.path IS NOT NULL AND s.org=(SELECT org FROM spaces WHERE id=?2)
+            "SELECT k.child_thread_id,s.path FROM tasks k JOIN threads t ON t.id=k.child_thread_id JOIN spaces s ON s.id=t.space_id
+             WHERE k.parent_thread_id=?1 AND s.connected=1 AND s.path IS NOT NULL AND s.org=(SELECT org FROM spaces WHERE id=?2)
              ORDER BY k.rowid DESC LIMIT 40",
         )
         .map_err(err)?;
@@ -234,7 +234,7 @@ pub(crate) fn attachment(
     image_only: bool,
 ) -> Result<String> {
     let db = database(&root.0)?;
-    let (thread,name,size):(String,String,i64)=db.query_row("SELECT l.thread,l.name,o.size FROM media_links l JOIN media_objects o ON o.digest=l.digest JOIN threads t ON t.id=l.thread WHERE t.space=? AND l.digest=? ORDER BY l.rowid LIMIT 1",params![project_id,digest],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|_|"프로젝트에서 첨부 파일을 찾을 수 없어요.")?;
+    let (thread,name,size):(String,String,i64)=db.query_row("SELECT l.thread_id,l.name,o.size FROM media_links l JOIN media_objects o ON o.digest=l.digest JOIN threads t ON t.id=l.thread_id WHERE t.space_id=? AND l.digest=? ORDER BY l.rowid LIMIT 1",params![project_id,digest],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|_|"프로젝트에서 첨부 파일을 찾을 수 없어요.")?;
     let mime = media::mime(&name).ok_or("지원하지 않는 미디어 형식입니다.")?;
     if !(0..=64 * 1024 * 1024).contains(&size) || image_only && !mime.starts_with("image/") {
         return Err("첨부 파일의 종류나 크기를 확인해 주세요.".into());

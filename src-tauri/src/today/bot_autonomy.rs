@@ -43,27 +43,27 @@ pub(crate) fn recover_report_thread(tx: &Transaction<'_>, thread: &str) -> Resul
 
 pub(super) fn set_state(tx: &Transaction<'_>, change: Change, args: impl Params) -> Result<usize> {
     let (sql, inserted) = match change {
-        Change::EnqueueDesign => ("INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state,target)
-            SELECT ?1,?6,p.space,t.parent,c.space,?2,?3,?4,'','ready',t.child FROM tasks t JOIN threads p ON p.id=t.parent JOIN threads c ON c.id=t.child WHERE t.child=?5", true),
-        Change::EnqueueReport => ("INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state,target)
+        Change::EnqueueDesign => ("INSERT INTO bot_auto(id,origin,bot_id,parent_thread_id,project_id,kind,phase,text,recommendation,state,target_thread_id)
+            SELECT ?1,?6,p.space_id AS space,t.parent_thread_id AS parent,c.space_id AS space,?2,?3,?4,'','ready',t.child_thread_id AS child FROM tasks t JOIN threads p ON p.id=t.parent_thread_id JOIN threads c ON c.id=t.child_thread_id WHERE t.child_thread_id=?5", true),
+        Change::EnqueueReport => ("INSERT INTO bot_auto(id,origin,bot_id,parent_thread_id,project_id,kind,phase,text,recommendation,state,target_thread_id)
             VALUES(?1,?1,?2,?3,?4,?5,?6,?7,'','ready',?3)", true),
-        Change::EnqueueWork => ("INSERT OR IGNORE INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state) VALUES(?,?,?,?,?,'work',?,?,?,?)", true),
-        Change::Approve => ("UPDATE bot_auto SET state=?1 WHERE id=?2 AND bot=?3 AND state='gated'
-            AND (?1='stopped' OR EXISTS(SELECT 1 FROM bot_config c LEFT JOIN bot_renderer_settings x ON x.bot=c.bot
-                WHERE c.bot=?3 AND c.autonomous=1 AND coalesce(x.paused,0)=0))
-            AND EXISTS(SELECT 1 FROM spaces s WHERE s.id=bot_auto.project AND s.org=?4 AND s.connected=1)
-            AND (json_array_length(?5)=0 OR project IN (SELECT value FROM json_each(?5))) RETURNING id,parent,state", false),
+        Change::EnqueueWork => ("INSERT OR IGNORE INTO bot_auto(id,origin,bot_id,parent_thread_id,project_id,kind,phase,text,recommendation,state) VALUES(?,?,?,?,?,'work',?,?,?,?)", true),
+        Change::Approve => ("UPDATE bot_auto SET state=?1 WHERE id=?2 AND bot_id=?3 AND state='gated'
+            AND (?1='stopped' OR EXISTS(SELECT 1 FROM bot_config c LEFT JOIN bot_renderer_settings x ON x.bot_id=c.bot_id
+                WHERE c.bot_id=?3 AND c.autonomous=1 AND coalesce(x.paused,0)=0))
+            AND EXISTS(SELECT 1 FROM spaces s WHERE s.id=bot_auto.project_id AND s.org=?4 AND s.connected=1)
+            AND (json_array_length(?5)=0 OR project_id IN (SELECT value FROM json_each(?5))) RETURNING id,parent_thread_id,state", false),
         Change::StopQuiet => ("UPDATE bot_auto SET state='stopped' WHERE state='ready' AND kind IN ('review','report')
-            AND EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot=bot_auto.bot AND (paused=1 OR json_extract(meta,'$.autonomy')='quiet')) RETURNING id,parent,state", false),
-        Change::Block => ("UPDATE bot_auto SET state='blocked' WHERE id=? RETURNING id,parent,state", false),
-        Change::Claim => ("UPDATE bot_auto SET state='running',target=? WHERE id=? RETURNING id,parent,state", false),
-        Change::Settle => ("UPDATE bot_auto SET state=? WHERE id=? AND state IN ('running','waiting') RETURNING id,parent,state", false),
-        Change::MarkInterrupted => ("UPDATE bot_auto SET state='uncertain' WHERE state='running' RETURNING id,parent,state", false),
-        Change::RecoverThread => ("UPDATE bot_auto SET state='uncertain' WHERE parent=?1 AND state='running' AND id IN (
-            SELECT d.request FROM deliveries d JOIN bot_report_batches b ON b.request=d.request
-            WHERE d.thread=?1 AND d.state='submitted') RETURNING id,parent,state", false),
-        Change::Conclude => ("UPDATE bot_auto SET state=? WHERE id=? AND state='running' RETURNING id,parent,state", false),
-        Change::StopBot => ("UPDATE bot_auto SET state='stopped' WHERE bot=? AND state IN ('ready','gated') RETURNING id,parent,state", false),
+            AND EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot_id=bot_auto.bot_id AND (paused=1 OR json_extract(meta,'$.autonomy')='quiet')) RETURNING id,parent_thread_id,state", false),
+        Change::Block => ("UPDATE bot_auto SET state='blocked' WHERE id=? RETURNING id,parent_thread_id,state", false),
+        Change::Claim => ("UPDATE bot_auto SET state='running',target_thread_id=? WHERE id=? RETURNING id,parent_thread_id,state", false),
+        Change::Settle => ("UPDATE bot_auto SET state=? WHERE id=? AND state IN ('running','waiting') RETURNING id,parent_thread_id,state", false),
+        Change::MarkInterrupted => ("UPDATE bot_auto SET state='uncertain' WHERE state='running' RETURNING id,parent_thread_id,state", false),
+        Change::RecoverThread => ("UPDATE bot_auto SET state='uncertain' WHERE parent_thread_id=?1 AND state='running' AND id IN (
+            SELECT d.request FROM deliveries d JOIN bot_report_batches b ON b.request_id=d.request
+            WHERE d.thread_id=?1 AND d.state='submitted') RETURNING id,parent_thread_id,state", false),
+        Change::Conclude => ("UPDATE bot_auto SET state=? WHERE id=? AND state='running' RETURNING id,parent_thread_id,state", false),
+        Change::StopBot => ("UPDATE bot_auto SET state='stopped' WHERE bot_id=? AND state IN ('ready','gated') RETURNING id,parent_thread_id,state", false),
     };
     if inserted {
         return tx.execute(sql, args).map_err(err);
@@ -92,7 +92,7 @@ pub(super) fn set_state(tx: &Transaction<'_>, change: Change, args: impl Params)
 fn fallback_receipt(tx: &Transaction<'_>, id: &str, parent: &str) -> Result<()> {
     let items: Option<String> = tx
         .query_row(
-            "SELECT items FROM bot_report_batches WHERE request=? AND message IS NULL",
+            "SELECT items FROM bot_report_batches WHERE request_id=? AND message_id IS NULL",
             [id],
             |r| r.get(0),
         )
@@ -119,7 +119,7 @@ fn fallback_receipt(tx: &Transaction<'_>, id: &str, parent: &str) -> Result<()> 
     )
     .map_err(err)?;
     tx.execute(
-        "UPDATE bot_report_batches SET message=? WHERE request=?",
+        "UPDATE bot_report_batches SET message_id=? WHERE request_id=?",
         params![message, id],
     )
     .map_err(err)?;
@@ -139,8 +139,8 @@ pub fn finished(
         return Ok(true);
     }
     let ctx:Option<(String,String,String,Option<String>)>=db.query_row("SELECT b.id,b.org,p.id,coalesce(a.phase,json_extract(r.settings,'$.tier'))
-        FROM threads t JOIN spaces b ON b.id=t.space JOIN threads c ON c.id=?1 JOIN spaces p ON p.id=c.space
-        LEFT JOIN thread_run_settings r ON r.thread=c.id LEFT JOIN bot_auto a ON a.id=?2
+        FROM threads t JOIN spaces b ON b.id=t.space_id JOIN threads c ON c.id=?1 JOIN spaces p ON p.id=c.space_id
+        LEFT JOIN thread_run_settings r ON r.thread_id=c.id LEFT JOIN bot_auto a ON a.id=?2
         WHERE t.id=?3 AND t.archived=0 AND b.kind='bot' AND b.connected=1 AND p.org=b.org AND p.connected=1
         AND NOT EXISTS(SELECT 1 FROM bot_flow_jobs WHERE request=?2)",params![child,key,parent],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(err)?;
     let Some((bot, org, project, tier)) = ctx else {
@@ -152,7 +152,7 @@ pub fn finished(
     if status == "done"
         && !db
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot=? AND paused=1)",
+                "SELECT EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot_id=? AND paused=1)",
                 [&bot],
                 |r| r.get::<_, bool>(0),
             )
@@ -160,7 +160,7 @@ pub fn finished(
         && tier.as_deref() == Some("design")
         && !db
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM bot_design_reviews WHERE design=?1 OR review=?1)",
+                "SELECT EXISTS(SELECT 1 FROM bot_design_reviews WHERE design_thread_id=?1 OR review_thread_id=?1)",
                 [child],
                 |r| r.get::<_, bool>(0),
             )
@@ -185,7 +185,7 @@ pub fn provide(
     request: &str,
     next: &Value,
 ) -> Result<Option<String>> {
-    let record:Option<(String,String,String,String)>=db.query_row("SELECT a.bot,a.project,a.phase,s.org FROM bot_auto a JOIN bot_config c ON c.bot=a.bot JOIN spaces s ON s.id=a.bot WHERE a.id=? AND a.parent=? AND a.kind='review' AND a.state IN ('running','waiting') AND c.autonomous=1",params![request,thread],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(err)?;
+    let record:Option<(String,String,String,String)>=db.query_row("SELECT a.bot_id AS bot,a.project_id AS project,a.phase,s.org FROM bot_auto a JOIN bot_config c ON c.bot_id=a.bot_id JOIN spaces s ON s.id=a.bot_id WHERE a.id=? AND a.parent_thread_id=? AND a.kind='review' AND a.state IN ('running','waiting') AND c.autonomous=1",params![request,thread],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(err)?;
     let Some((bot, prior_project, prior_phase, org)) = record else {
         return Ok(None);
     };
@@ -213,7 +213,7 @@ pub fn provide(
     let is_auto: bool = db
         .query_row(
             "SELECT coalesce(json_extract(x.meta,'$.autonomy'),CASE WHEN c.autonomous=1 THEN 'auto' ELSE 'suggest' END)='auto'
-             FROM bot_config c LEFT JOIN bot_renderer_settings x ON x.bot=c.bot WHERE c.bot=?1",
+             FROM bot_config c LEFT JOIN bot_renderer_settings x ON x.bot_id=c.bot_id WHERE c.bot_id=?1",
             [&bot],
             |r| r.get(0),
         )
@@ -241,7 +241,7 @@ pub fn provide(
             ],
         )?;
         tx.execute(
-            "INSERT OR IGNORE INTO bot_auto_risk(job,category,design) SELECT id,?,? FROM bot_auto WHERE origin=?",
+            "INSERT OR IGNORE INTO bot_auto_risk(job_id,category,design) SELECT id,?,? FROM bot_auto WHERE origin=?",
             params![
                 risk,
                 prior_phase == "design" && phase == "build",
@@ -261,9 +261,9 @@ pub fn provide(
 pub fn gates(db: &Connection, org: &str, bot: &str) -> Result<Value> {
     let projects = definition(db, org, bot)?.projects;
     let mut q=db.prepare("SELECT a.id,a.phase,a.text,a.recommendation,coalesce(r.category,'unknown'),coalesce(r.design,0),s.name
-        FROM bot_auto a JOIN spaces s ON s.id=a.project AND s.org=?2 AND s.connected=1
-        LEFT JOIN bot_auto_risk r ON r.job=a.id WHERE a.bot=?1 AND a.state='gated'
-        AND (json_array_length(?3)=0 OR a.project IN (SELECT value FROM json_each(?3))) ORDER BY a.rowid").map_err(err)?;
+        FROM bot_auto a JOIN spaces s ON s.id=a.project_id AND s.org=?2 AND s.connected=1
+        LEFT JOIN bot_auto_risk r ON r.job_id=a.id WHERE a.bot_id=?1 AND a.state='gated'
+        AND (json_array_length(?3)=0 OR a.project_id IN (SELECT value FROM json_each(?3))) ORDER BY a.rowid").map_err(err)?;
     let rows = q
         .query_map(params![bot, org, json!(projects).to_string()], |r| {
             Ok(json!({
@@ -331,13 +331,13 @@ fn claim_at(db: &mut Connection, now: i64) -> Result<Option<Job>> {
         .map_err(err)?;
     set_state(&tx, Change::StopQuiet, [])?;
     receipts::flush(&tx, now, &preferences, &branches)?;
-    let row:Option<Claimed>=tx.query_row("SELECT a.id,a.bot,a.parent,a.project,a.text,a.kind,s.org,a.phase FROM bot_auto a LEFT JOIN bot_config c ON c.bot=a.bot JOIN spaces s ON s.id=a.bot JOIN spaces p ON p.id=a.project
-        LEFT JOIN bot_renderer_settings x ON x.bot=a.bot
+    let row:Option<Claimed>=tx.query_row("SELECT a.id,a.bot_id,a.parent_thread_id,a.project_id,a.text,a.kind,s.org,a.phase FROM bot_auto a LEFT JOIN bot_config c ON c.bot_id=a.bot_id JOIN spaces s ON s.id=a.bot_id JOIN spaces p ON p.id=a.project_id
+        LEFT JOIN bot_renderer_settings x ON x.bot_id=a.bot_id
         WHERE a.state='ready' AND s.connected=1 AND p.connected=1 AND p.org=s.org AND coalesce(x.paused,0)=0
         AND (a.kind IN ('check','fix','report') OR c.autonomous=1)
-        AND (a.kind NOT IN ('check','fix') OR EXISTS(SELECT 1 FROM tasks WHERE child=a.target AND state='ready'))
+        AND (a.kind NOT IN ('check','fix') OR EXISTS(SELECT 1 FROM tasks WHERE child_thread_id=a.target_thread_id AND state='ready'))
         AND (a.kind NOT IN ('report','review') OR coalesce(json_extract(x.meta,'$.autonomy'),'suggest')<>'quiet')
-        AND (a.kind<>'work' OR (SELECT count(*) FROM tasks t JOIN threads p ON p.id=t.parent WHERE p.space=a.bot AND t.state='ready')<3) ORDER BY a.rowid LIMIT 1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?))).optional().map_err(err)?;
+        AND (a.kind<>'work' OR (SELECT count(*) FROM tasks t JOIN threads p ON p.id=t.parent_thread_id WHERE p.space_id=a.bot_id AND t.state='ready')<3) ORDER BY a.rowid LIMIT 1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?))).optional().map_err(err)?;
     let Some((id, bot, parent, project, text, kind, org, phase)) = row else {
         tx.commit().map_err(err)?;
         return Ok(None);
@@ -352,9 +352,11 @@ fn claim_at(db: &mut Connection, now: i64) -> Result<Option<Job>> {
         set_state(&tx, Change::Block, [&id])?;
         if matches!(kind.as_str(), "check" | "fix") {
             let child: String = tx
-                .query_row("SELECT target FROM bot_auto WHERE id=?", [&id], |r| {
-                    r.get(0)
-                })
+                .query_row(
+                    "SELECT target_thread_id AS target FROM bot_auto WHERE id=?",
+                    [&id],
+                    |r| r.get(0),
+                )
                 .map_err(err)?;
             delegation::report_in_tx(
                 &tx,
@@ -370,7 +372,7 @@ fn claim_at(db: &mut Connection, now: i64) -> Result<Option<Job>> {
     }
     let target = if kind != "work" {
         tx.query_row(
-            "SELECT coalesce(target,parent) FROM bot_auto WHERE id=?",
+            "SELECT coalesce(target_thread_id,parent_thread_id) FROM bot_auto WHERE id=?",
             [&id],
             |r| r.get::<_, String>(0),
         )
@@ -526,8 +528,8 @@ pub(crate) fn review_reply_options(db: &Connection, parent: &str) -> Result<Opti
     let (bot, org) = calls::this_bot(db, parent)?.ok_or(missing)?;
     let choosing: bool = db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM tasks t JOIN bot_design_reviews r ON r.design=t.child
-        WHERE t.parent=? AND r.state IN ('unclear','decide'))",
+            "SELECT EXISTS(SELECT 1 FROM tasks t JOIN bot_design_reviews r ON r.design_thread_id=t.child_thread_id
+        WHERE t.parent_thread_id=? AND r.state IN ('unclear','decide'))",
             [parent],
             |r| r.get(0),
         )

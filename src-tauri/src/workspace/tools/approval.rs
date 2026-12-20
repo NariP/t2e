@@ -7,7 +7,7 @@ const MISMATCH: &str = "This approval expired or does not match the request. Ask
 pub(super) fn check(ctx: &Context, tool: &str, token: &str, call: &str) -> Result<Option<String>> {
     ctx.db
         .query_row(
-            "DELETE FROM tool_approvals WHERE token=? AND thread=? AND tool=? AND call=? AND expires>=unixepoch() RETURNING ticket",
+            "DELETE FROM tool_approvals WHERE token=? AND thread_id=? AND tool=? AND call=? AND expires>=unixepoch() RETURNING ticket",
             params![token, ctx.thread, tool, call],
             |r| r.get(0),
         )
@@ -31,7 +31,7 @@ pub(super) fn ask(ctx: &Context, ask: Ask, ticket: Option<&str>) -> Result<Value
         .map_err(error)?;
     ctx.db
         .execute(
-            "INSERT INTO tool_approvals(token,thread,tool,call,ticket,expires) VALUES(?,?,?,?,?,unixepoch()+600)",
+            "INSERT INTO tool_approvals(token,thread_id,tool,call,ticket,expires) VALUES(?,?,?,?,?,unixepoch()+600)",
             params![token, ctx.thread, ask.tool, ask.call, ticket],
         )
         .map_err(error)?;

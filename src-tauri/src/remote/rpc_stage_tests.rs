@@ -42,7 +42,7 @@ impl Phone {
         )
         .unwrap();
         db.execute_batch("INSERT INTO spaces(id,kind,name,org)VALUES('b','bot','Helper','personal');
-        INSERT INTO threads(id,space,title) VALUES('home','today','Today'),('bot','b','Helper'),('work','p','Work');").unwrap();
+        INSERT INTO threads(id,space_id,title) VALUES('home','today','Today'),('bot','b','Helper'),('work','p','Work');").unwrap();
         Self {
             dir,
             db,
@@ -55,7 +55,7 @@ impl Phone {
     fn status(&self, request: &str) -> String {
         self.db
             .query_row(
-                "SELECT status FROM today_dialogues WHERE request=?",
+                "SELECT state AS status FROM today_dialogues WHERE request=?",
                 [request],
                 |r| r.get(0),
             )
@@ -91,7 +91,7 @@ async fn c1_stale_detail_is_dropped_without_losing_the_rest() {
     assert_eq!(other["details"], json!([]));
     f.db.execute_batch(
         "UPDATE threads SET archived=1 WHERE id='home';
-        INSERT INTO threads(id,space,title) VALUES('next','today','Next');",
+        INSERT INTO threads(id,space_id,title) VALUES('next','today','Next');",
     )
     .unwrap();
     let args = json!({"request":{"details":{"home":null,"work":null}}});
@@ -144,7 +144,7 @@ async fn c11_safe_validation_reaches_phone_and_internal_errors_are_masked() {
 #[tokio::test]
 async fn c2_next_approval_in_snapshot() {
     let f = Phone::new();
-    f.db.execute_batch("INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state)VALUES('g','o','b','bot','p','review','review','test','go','gated')").unwrap();
+    f.db.execute_batch("INSERT INTO bot_auto(id,origin,bot_id,parent_thread_id,project_id,kind,phase,text,recommendation,state)VALUES('g','o','b','bot','p','review','review','test','go','gated')").unwrap();
     assert_eq!(f.send("bots", json!({})).await[0]["next"][0]["id"], "g");
 }
 #[tokio::test]
@@ -154,18 +154,18 @@ async fn c13_nested_tasks_keep_bot_and_approval() {
     for i in 0..8 {
         let id = format!("nested{i}");
         f.db.execute(
-            "INSERT INTO threads(id,space,title)VALUES(?,'p','Child')",
+            "INSERT INTO threads(id,space_id,title)VALUES(?,'p','Child')",
             [&id],
         )
         .unwrap();
         f.db.execute(
-            "INSERT INTO tasks(request,parent,child,prompt)VALUES(?1,?2,?1,'task')",
+            "INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt)VALUES(?1,?2,?1,'task')",
             [&id, &parent],
         )
         .unwrap();
         parent = id;
     }
-    f.db.execute_batch("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES('ask','nested6','turn','turn','approval','Allow?','[]','{}')").unwrap();
+    f.db.execute_batch("INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES('ask','nested6','turn','turn','approval','Allow?','[]','{}')").unwrap();
     let snapshot = f.send("workspace_state", json!({})).await;
     let info = &snapshot["bots"][0]["taskInfo"];
     assert_eq!(info["nested6"]["parent"], "nested5");
@@ -199,7 +199,7 @@ async fn c6_creation_card_from_shared_today() {
 #[tokio::test]
 async fn c7_ticket_review_scoped_and_one_time_decision() {
     let f = Phone::new();
-    f.db.execute_batch("INSERT INTO tickets(ticket,thread,org,space,project,kind,payload,card,expires,created_at) VALUES('tick','work','personal','p',1,'fixture','{}','{}',unixepoch()+60,unixepoch())").unwrap();
+    f.db.execute_batch("INSERT INTO tickets(ticket,thread_id,org,space_id,is_project,kind,payload,card,expires,created_at) VALUES('tick','work','personal','p',1,'fixture','{}','{}',unixepoch()+60,unixepoch())").unwrap();
     let a = json!({"ticket":"tick"});
     rpc(&f.router, &f.other, "ticket_review", a.clone(), 403).await;
     rpc(&f.router, &f.reader, "ticket_cancel", a.clone(), 403).await;
@@ -222,7 +222,7 @@ async fn c8_suggestion_selection_uses_today_card() {
     assert_eq!(f.send("start_work", args).await, "home");
     assert_eq!(
         f.db.query_row(
-            "SELECT proposal FROM proposal_card WHERE thread='home'",
+            "SELECT proposal_id AS proposal FROM proposal_card WHERE thread_id='home'",
             [],
             |r| r.get::<_, i64>(0)
         )
@@ -341,7 +341,7 @@ async fn c7_scoped_draft_reviews_and_storage() {
             manifest["baseUrl"] = json!("https://demo.invalid");
             manifest["actions"] = json!([]);
         }
-        f.db.execute(&format!("INSERT INTO {kind}_drafts(id,thread,org,project,bundle) VALUES('draft','work','personal','p',?)"),[json!({"manifest":manifest}).to_string()]).unwrap();
+        f.db.execute(&format!("INSERT INTO {kind}_drafts(id,thread_id,org,project_id,bundle) VALUES('draft','work','personal','p',?)"),[json!({"manifest":manifest}).to_string()]).unwrap();
         let review = format!("{kind}_draft_review");
         let decide = format!("{kind}_draft_decide");
         let mut args = json!({"id":"draft","decision":"discard","context":{"organization":"other","project":"p"}});

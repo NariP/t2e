@@ -172,7 +172,7 @@ pub(super) fn inspect(root: &Path, db: &Connection, thread: &str) -> Result<File
         if path.is_symlink()
             && db
                 .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM project_transfers WHERE thread=? AND entry=?)",
+                    "SELECT EXISTS(SELECT 1 FROM project_transfers WHERE thread_id=? AND entry=?)",
                     params![thread, name],
                     |r| r.get::<_, bool>(0),
                 )
@@ -313,7 +313,7 @@ pub(super) fn finish(
     let result = (|| {
         for name in &files.names {
             tx.execute(
-                "INSERT INTO project_transfers(thread,entry,project) VALUES(?,?,?)",
+                "INSERT INTO project_transfers(thread_id,entry,project_id) VALUES(?,?,?)",
                 params![thread, name, project],
             )
             .map_err(error)?;

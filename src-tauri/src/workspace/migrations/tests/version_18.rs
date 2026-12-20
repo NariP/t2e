@@ -20,7 +20,8 @@ fn s3b_migration_v18_dates_old_restart_rows_and_prunes_only_expired_requests() {
          INSERT INTO restart_resumes(request) VALUES('new');",
     )
     .unwrap();
-    // Startup uses the same maintenance path as an upgraded workspace.
+    // Keep the v18 assertions above on its original schema and run current startup after upgrading.
+    s3b_apply(&mut db, &root, LATEST);
     crate::workspace::startup::run(&db).unwrap();
     assert_eq!(
         strings(&db, "SELECT request FROM restart_resumes ORDER BY request"),

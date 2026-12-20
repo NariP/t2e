@@ -98,7 +98,7 @@ fn save(
     for (name, file) in staged {
         let m = media::store_in(&tx, &r.thread, &name, file)?;
         tx.execute(
-            "INSERT INTO creative_outputs(job,thread,digest,name) VALUES(?,?,?,?)",
+            "INSERT INTO creative_outputs(job,thread_id,digest,name) VALUES(?,?,?,?)",
             params![id, r.thread, m.digest, name],
         )
         .map_err(err)?;

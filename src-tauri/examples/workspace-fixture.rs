@@ -74,8 +74,8 @@ fn runner_tools(
                 "result": result,
             });
             db.execute(
-                "INSERT INTO run_activities(thread,request,text,detail,at)
-                 VALUES(?1,coalesce((SELECT request FROM thread_run_settings WHERE thread=?1),?2),?3,?4,unixepoch())",
+                "INSERT INTO run_activities(thread_id,request,text,detail,at)
+                 VALUES(?1,coalesce((SELECT request FROM thread_run_settings WHERE thread_id=?1),?2),?3,?4,unixepoch())",
                 rusqlite::params![
                     thread,
                     id,
@@ -287,13 +287,13 @@ fn answer_held(
     if !shown.trim().is_empty() {
         let thread: String = db
             .query_row(
-                "SELECT thread FROM thread_decisions WHERE id=?",
+                "SELECT thread_id AS thread FROM thread_decisions WHERE id=?",
                 [id],
                 |r| r.get(0),
             )
             .map_err(|e| e.to_string())?;
         db.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
+            "INSERT INTO messages(thread_id,role,body) VALUES(?,'assistant',?)",
             rusqlite::params![thread, shown.trim()],
         )
         .map_err(|e| e.to_string())?;
@@ -602,17 +602,17 @@ fn quit_mid_run(root: &Path, db: &rusqlite::Connection, args: &Value) -> Result<
     };
     let at = chrono::Utc::now().timestamp() - args["minutesAgo"].as_i64().unwrap_or(1) * 60;
     db.execute(
-        "INSERT INTO deliveries(request,thread,text,state) VALUES(?,?,'Render the report',?)",
+        "INSERT INTO deliveries(request,thread_id,text,state) VALUES(?,?,'Render the report',?)",
         rusqlite::params![request, thread, state],
     )
     .map_err(|e| e.to_string())?;
     db.execute(
-        "INSERT INTO thread_run_settings(thread,request,settings) VALUES(?1,?2,?3) ON CONFLICT(thread) DO UPDATE SET request=?2,settings=?3",
+        "INSERT INTO thread_run_settings(thread_id,request,settings) VALUES(?1,?2,?3) ON CONFLICT(thread_id) DO UPDATE SET request=?2,settings=?3",
         rusqlite::params![thread, request, json!({"runner":"codex","model":"","effort":null}).to_string()],
     )
     .map_err(|e| e.to_string())?;
     db.execute(
-        "INSERT INTO run_activities(thread,request,text,detail,at) VALUES(?,?,'Bash','render',?)",
+        "INSERT INTO run_activities(thread_id,request,text,detail,at) VALUES(?,?,'Bash','render',?)",
         rusqlite::params![thread, request, at],
     )
     .map_err(|e| e.to_string())?;
@@ -893,7 +893,7 @@ fn main() -> Result<(), String> {
                     &root.0.join("fixture-package"),
                 )?)
                 .map_err(|e| e.to_string()),
-                "fixture_thread_activity" => db.execute("UPDATE thread_activity SET updated_at=unixepoch(?1) WHERE thread=?2",[args["updated"].as_str().ok_or("Specify fixture time")?,args["id"].as_str().ok_or("Specify thread")?]).map(|n|json!(n)).map_err(|e|e.to_string()),
+                "fixture_thread_activity" => db.execute("UPDATE thread_activity SET updated_at=unixepoch(?1) WHERE thread_id=?2",[args["updated"].as_str().ok_or("Specify fixture time")?,args["id"].as_str().ok_or("Specify thread")?]).map(|n|json!(n)).map_err(|e|e.to_string()),
                 "fixture_archive_tick" => t2e::workspace::model::delegation::archive_due(&db,args["at"].as_i64().ok_or("Specify fixture time")?).map(|n|json!(n)),
                 "fixture_report_tick" => t2e::today::report_tick(&mut db,args["at"].as_i64().ok_or("Specify fixture time")?).map(|next|json!(next)),
                 "fixture_flow_autonomy"=> {

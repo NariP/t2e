@@ -40,12 +40,12 @@ pub(crate) fn connect_folder(
         .ok_or("Choose a named project folder.")?;
     let path = folder.to_str().ok_or("Unsupported folder name.")?;
     let id: String = if let Some(id) = imported {
-        db.query_row("UPDATE spaces SET path=?3,connected=1 WHERE id=?1 AND org=?2 AND kind='project' AND id IN (SELECT project FROM imported_project_folders WHERE approved=0) RETURNING id",params![id,org,path],|r|r.get(0)).optional().map_err(error)?.ok_or("This imported project is unavailable in this organization.")?
+        db.query_row("UPDATE spaces SET path=?3,connected=1 WHERE id=?1 AND org=?2 AND kind='project' AND id IN (SELECT project_id AS project FROM imported_project_folders WHERE approved=0) RETURNING id",params![id,org,path],|r|r.get(0)).optional().map_err(error)?.ok_or("This imported project is unavailable in this organization.")?
     } else {
         db.query_row("INSERT INTO spaces(kind,name,org,path) VALUES('project',?1,?2,?3) ON CONFLICT(path) DO UPDATE SET connected=1 WHERE org=excluded.org RETURNING id",params![name,org,path],|r|r.get(0)).optional().map_err(error)?.ok_or("Folder already belongs to another organization.")?
     };
     db.execute(
-        "UPDATE imported_project_folders SET approved=1 WHERE project=?",
+        "UPDATE imported_project_folders SET approved=1 WHERE project_id=?",
         [&id],
     )
     .map_err(error)?;

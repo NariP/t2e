@@ -120,7 +120,7 @@ pub(crate) fn store_in(
         }
     }
     tx.execute(
-        "INSERT OR IGNORE INTO media_links(thread,digest,name) VALUES(?,?,?)",
+        "INSERT OR IGNORE INTO media_links(thread_id,digest,name) VALUES(?,?,?)",
         params![id, digest, name],
     )
     .map_err(error)?;
@@ -131,7 +131,7 @@ pub(crate) fn store_in(
     })
 }
 pub fn list(db: &Connection, id: &str) -> Result<Vec<Media>> {
-    let mut s=db.prepare("SELECT l.digest,l.name,o.size FROM media_links l JOIN media_objects o ON l.digest=o.digest WHERE l.thread=? ORDER BY l.rowid").map_err(error)?;
+    let mut s=db.prepare("SELECT l.digest,l.name,o.size FROM media_links l JOIN media_objects o ON l.digest=o.digest WHERE l.thread_id=? ORDER BY l.rowid").map_err(error)?;
     let rows = s
         .query_map([id], |r| {
             Ok(Media {
@@ -144,16 +144,16 @@ pub fn list(db: &Connection, id: &str) -> Result<Vec<Media>> {
     rows.collect::<rusqlite::Result<_>>().map_err(error)
 }
 pub fn read_chunk(db: &Connection, thread: &str, digest: &str, index: i64) -> Result<Vec<u8>> {
-    db.query_row("SELECT data FROM media_chunks WHERE digest=?1 AND sequence=?2 AND EXISTS(SELECT 1 FROM media_links WHERE thread=?3 AND digest=?1)",params![digest,index,thread],|r|r.get(0)).optional().map_err(error)?.ok_or_else(||"Attachment is unavailable".into())
+    db.query_row("SELECT data FROM media_chunks WHERE digest=?1 AND sequence=?2 AND EXISTS(SELECT 1 FROM media_links WHERE thread_id=?3 AND digest=?1)",params![digest,index,thread],|r|r.get(0)).optional().map_err(error)?.ok_or_else(||"Attachment is unavailable".into())
 }
 pub(super) fn archived(db: &Connection) -> Result<Vec<Session>> {
     let queued:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='creative_jobs')",[],|r|r.get(0)).map_err(error)?;
     let guard = if queued {
-        " AND NOT EXISTS(SELECT 1 FROM creative_jobs g WHERE g.thread=t.id AND g.state IN ('queued','submitting','polling','saving','blocked','uncertain'))"
+        " AND NOT EXISTS(SELECT 1 FROM creative_jobs g WHERE g.thread_id=t.id AND g.state IN ('queued','submitting','polling','saving','blocked','uncertain'))"
     } else {
         ""
     };
-    let mut s=db.prepare(&format!("SELECT t.id,t.title,length(CAST(t.title AS BLOB))+length(CAST(t.draft AS BLOB))+COALESCE((SELECT sum(length(CAST(body AS BLOB))+length(CAST(feedback AS BLOB))) FROM messages m WHERE m.thread=t.id),0)+COALESCE((SELECT sum(length(CAST(text AS BLOB))) FROM deliveries d WHERE d.thread=t.id),0) FROM threads t WHERE t.archived=1 AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=t.id AND d.state='submitted'){guard} ORDER BY t.id")).map_err(error)?;
+    let mut s=db.prepare(&format!("SELECT t.id,t.title,length(CAST(t.title AS BLOB))+length(CAST(t.draft AS BLOB))+COALESCE((SELECT sum(length(CAST(body AS BLOB))+length(CAST(feedback AS BLOB))) FROM messages m WHERE m.thread_id=t.id),0)+COALESCE((SELECT sum(length(CAST(text AS BLOB))) FROM deliveries d WHERE d.thread_id=t.id),0) FROM threads t WHERE t.archived=1 AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.thread_id=t.id AND d.state='submitted'){guard} ORDER BY t.id")).map_err(error)?;
     let rows = s
         .query_map([], |r| {
             Ok(Session {
@@ -182,7 +182,7 @@ pub fn plan_sessions(db: &Connection, selected: &[String]) -> Result<Review> {
     }
     let mut attachments = vec![];
     let mut refs = db
-        .prepare("SELECT DISTINCT thread FROM media_links WHERE digest=?")
+        .prepare("SELECT DISTINCT thread_id AS thread FROM media_links WHERE digest=?")
         .map_err(error)?;
     for (_hash, obj) in candidates {
         let owners = refs
@@ -236,6 +236,3 @@ pub fn usage(db: &Connection) -> Result<(u64, u64)> {
         u64::try_from(attachments).map_err(error)?,
     ))
 }
-
-#[cfg(test)]
-pub(crate) use crate::workspace::legacy_baseline::workspace::media as setup;

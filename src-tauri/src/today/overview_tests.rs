@@ -18,13 +18,13 @@ fn queue_and_decisions_count_unique_visible_conversations() {
         )
         .unwrap();
         db.execute(
-            "INSERT INTO threads(id,space,title) VALUES(?,?,?)",
+            "INSERT INTO threads(id,space_id,title) VALUES(?,?,?)",
             params![space, space, format!("Task {space}")],
         )
         .unwrap();
     }
     for (thread, id) in [("q", "ask1"), ("q", "ask2"), ("bot", "ask3")] {
-        db.execute("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?1,?2,?1,?1,'approval','Review','[]','{}')",params![id,thread]).unwrap();
+        db.execute("INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES(?1,?2,?1,?1,'approval','Review','[]','{}')",params![id,thread]).unwrap();
     }
     let turn = Turn {
         id: "p".into(),
@@ -77,18 +77,18 @@ fn open_threads_aggregates_journal_notices_and_routines_and_auto_gcs_on_completi
     )
     .unwrap();
     db.execute(
-        "INSERT INTO threads(id,space,title) VALUES('thr-a','proj-a','Release')",
+        "INSERT INTO threads(id,space_id,title) VALUES('thr-a','proj-a','Release')",
         [],
     )
     .unwrap();
     db.execute(
-        "INSERT INTO messages(id,thread,role,body) VALUES(77,'thr-a','assistant','Check billing cancel')",
+        "INSERT INTO messages(id,thread_id,role,body) VALUES(77,'thr-a','assistant','Check billing cancel')",
         [],
     )
     .unwrap();
 
     db.execute(
-        "INSERT INTO journal(id,kind,org,project,day,tag,title,body,source,evidence) VALUES
+        "INSERT INTO journal(id,kind,org,project_id,day,tag,title,body,source_message_id,evidence) VALUES
         (1,'todo','a','proj-a','2026-12-13','ops','Cancel subscription','','77',''),
         (2,'todo','a','proj-a','2026-12-12','ops','Finished todo','','77','Done in PR #4'),
         (3,'memo','a','proj-a','2026-12-12','ops','Just a memo','',NULL,'')",
@@ -103,7 +103,7 @@ fn open_threads_aggregates_journal_notices_and_routines_and_auto_gcs_on_completi
     )
     .unwrap();
     db.execute(
-        "INSERT INTO notices(id,source,external,sender,title,body,place,reply_target,attention,important,unread,at,url) VALUES
+        "INSERT INTO notices(id,inbox_source_id,external,sender,title,body,place,reply_target,attention,important,unread,at,url) VALUES
         (10,'src-slack','ext-10','Alex','Reply on contract','Need signoff','#ops','thread-10',1,1,1,1797100000,'https://example.invalid/msg/10'),
         (11,'src-slack','ext-11','Alex','FYI update','No reply needed','#ops','',0,0,1,1797100000,''),
         (12,'src-slack','ext-12','Alex','Archived reply','Old','#ops','thread-12',1,1,1,1797100000,''),
@@ -115,7 +115,7 @@ fn open_threads_aggregates_journal_notices_and_routines_and_auto_gcs_on_completi
     db.execute("UPDATE notices SET archived=1 WHERE id=12", [])
         .unwrap();
     db.execute(
-        "INSERT INTO inbox_replies(ticket,notice,body,phase,source_config,reviewed_target) VALUES('tkt-14',14,'Sent ok','sent','{}','thread-14')",
+        "INSERT INTO inbox_replies(ticket,notice_id,body,phase,source_config,reviewed_target) VALUES('tkt-14',14,'Sent ok','sent','{}','thread-14')",
         [],
     )
     .unwrap();
@@ -199,7 +199,7 @@ fn open_threads_excludes_hidden_organizations_under_f15_07_privacy() {
         .unwrap();
     }
     db.execute(
-        "INSERT INTO journal(id,kind,org,project,day,tag,title,body,source,evidence) VALUES
+        "INSERT INTO journal(id,kind,org,project_id,day,tag,title,body,source_message_id,evidence) VALUES
         (1,'todo','a','pa','2026-12-13','ops','Visible todo','',NULL,''),
         (2,'todo','b','pb','2026-12-13','ops','Hidden org todo','',NULL,'')",
         [],
@@ -213,7 +213,7 @@ fn open_threads_excludes_hidden_organizations_under_f15_07_privacy() {
     )
     .unwrap();
     db.execute(
-        "INSERT INTO notices(id,source,external,sender,title,body,place,reply_target,attention,important,unread) VALUES
+        "INSERT INTO notices(id,inbox_source_id,external,sender,title,body,place,reply_target,attention,important,unread) VALUES
         (1,'sa','e1','Alice','Visible reply','Ping','#a','t1',1,1,1),
         (2,'sb','e2','Bob','Hidden reply','Ping','#b','t2',1,1,1)",
         [],
@@ -277,7 +277,7 @@ fn a_broken_entry_in_the_hidden_lists_does_not_empty_the_overview() {
     let db = database(&root.0).unwrap();
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org) VALUES('p','project','P','a'),('q','project','Q','b'),('bot','bot','Bot','a'),('shown','bot','Shown','a');
-         INSERT INTO threads(id,space,title) SELECT id,id,name FROM spaces WHERE id<>'today';",
+         INSERT INTO threads(id,space_id,title) SELECT id,id,name FROM spaces WHERE id<>'today';",
     )
     .unwrap();
     for lists in [

@@ -35,7 +35,7 @@ fn place(
     let db = database(&root.0)?;
     let (pid, kind, path): (String, String, Option<String>) = db
         .query_row(
-            "SELECT s.id,s.kind,s.path FROM spaces s JOIN threads t ON s.id=t.space WHERE t.id=? AND s.connected=1",
+            "SELECT s.id,s.kind,s.path FROM spaces s JOIN threads t ON s.id=t.space_id WHERE t.id=? AND s.connected=1",
             [id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )

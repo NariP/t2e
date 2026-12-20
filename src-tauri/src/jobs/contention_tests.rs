@@ -117,7 +117,7 @@ fn completed_once(lock_answer: bool) {
         .unwrap();
     assert_eq!(status, "done");
     let messages: Vec<(String, String)> = db
-        .prepare("SELECT role,body FROM messages WHERE thread=? ORDER BY id")
+        .prepare("SELECT role,body FROM messages WHERE thread_id=? ORDER BY id")
         .unwrap()
         .query_map([&turn.id], |r| Ok((r.get(0)?, r.get(1)?)))
         .unwrap()
@@ -290,7 +290,7 @@ fn worktree_check_does_not_wait_for_workspace_writer() {
     let mut db = database(root.path()).unwrap();
     let turn = conversation(&mut db);
     db.execute(
-        "INSERT INTO project_worktrees(thread,state) VALUES(?,'active')",
+        "INSERT INTO project_worktrees(thread_id,state) VALUES(?,'active')",
         [&turn.id],
     )
     .unwrap();
@@ -393,7 +393,7 @@ fn interrupted_saves_do_not_block_the_next_message_or_replay_the_first() {
         (job, state),
         ("uncertain".to_owned(), "uncertain".to_owned())
     );
-    let answers:i64=db.query_row("SELECT count(*) FROM messages WHERE thread=? AND role='assistant' AND body='already executed'",[&turn.id],|r|r.get(0)).unwrap();
+    let answers:i64=db.query_row("SELECT count(*) FROM messages WHERE thread_id=? AND role='assistant' AND body='already executed'",[&turn.id],|r|r.get(0)).unwrap();
     assert_eq!(answers, 1);
     let mut ran = vec![];
     model::followups::drain(

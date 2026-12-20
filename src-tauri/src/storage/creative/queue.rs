@@ -126,7 +126,7 @@ impl Request {
         let mut seen = std::collections::BTreeSet::new();
         for r in &self.references {
             media::validate_name(&r.name)?;
-            let bytes:i64=db.query_row("SELECT size FROM media_objects o JOIN media_links l ON l.digest=o.digest WHERE l.thread=? AND l.name=? AND l.digest=?",params![self.thread,r.name,r.digest],|row|row.get(0)).map_err(|_|"This reference is no longer in the conversation")?;
+            let bytes:i64=db.query_row("SELECT size FROM media_objects o JOIN media_links l ON l.digest=o.digest WHERE l.thread_id=? AND l.name=? AND l.digest=?",params![self.thread,r.name,r.digest],|row|row.get(0)).map_err(|_|"This reference is no longer in the conversation")?;
             if !seen.insert((&r.name, &r.digest))
                 || mime(&r.name).is_none_or(|m| self.kind == "image" && !m.starts_with("image/"))
             {
@@ -263,7 +263,7 @@ pub(super) fn due(db: &Connection, now: i64) -> Result<Vec<String>> {
 pub(super) fn list(root: &ProfileRoot, org: &str) -> Result<Vec<Value>> {
     let db = media_host::db(&root.0)?;
     let hidden = privacy(root, org)?;
-    let mut st=db.prepare(&format!("SELECT id,state,due,error,json_extract(input,'$.prompt'),remote,thread FROM creative_jobs WHERE thread IN(SELECT t.id {THREADS}) AND state!='draft' ORDER BY created_at DESC,rowid DESC LIMIT 150")).map_err(err)?;
+    let mut st=db.prepare(&format!("SELECT id,state,due,error,json_extract(input,'$.prompt'),remote,thread_id AS thread FROM creative_jobs WHERE thread_id IN(SELECT t.id {THREADS}) AND state!='draft' ORDER BY created_at DESC,rowid DESC LIMIT 150")).map_err(err)?;
     let rows=st.query_map(params![org,hidden],|r|Ok(json!({"id":r.get::<_,String>(0)?,"state":r.get::<_,String>(1)?,"due":r.get::<_,i64>(2)?,"error":r.get::<_,String>(3)?,"prompt":r.get::<_,String>(4)?,"remote":r.get::<_,String>(5)?,"thread":r.get::<_,String>(6)?}))).map_err(err)?;
     rows.collect::<rusqlite::Result<_>>().map_err(err)
 }

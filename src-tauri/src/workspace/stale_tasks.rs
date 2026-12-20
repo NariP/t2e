@@ -14,19 +14,20 @@ pub fn reason(hours: i64) -> String {
     format!("{hours}시간 넘게 진행이 없어 멈춘 작업으로 정리했어요. 필요하면 다시 맡겨 주세요.")
 }
 
-const LIVE: &str = "EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=k.child AND d.state='submitted')
-    OR EXISTS(SELECT 1 FROM run_jobs j WHERE j.thread=k.child AND j.state IN ('queued','running','waiting'))
-    OR EXISTS(SELECT 1 FROM followups f WHERE f.thread=k.child AND f.state IN ('ready','running','sending','held','awaiting_start'))
-    OR EXISTS(SELECT 1 FROM thread_decisions q WHERE q.thread=k.child AND q.state='pending')";
-const MOVED: &str = "max(coalesce((SELECT updated_at FROM thread_activity WHERE thread=k.child),0),
-    coalesce((SELECT max(started) FROM run_jobs WHERE thread=k.child),0),
-    coalesce((SELECT max(at) FROM run_activities WHERE thread=k.child),0))";
+const LIVE: &str = "EXISTS(SELECT 1 FROM deliveries d WHERE d.thread_id=k.child_thread_id AND d.state='submitted')
+    OR EXISTS(SELECT 1 FROM run_jobs j WHERE j.thread_id=k.child_thread_id AND j.state IN ('queued','running','waiting'))
+    OR EXISTS(SELECT 1 FROM followups f WHERE f.thread_id=k.child_thread_id AND f.state IN ('ready','running','sending','held','awaiting_start'))
+    OR EXISTS(SELECT 1 FROM thread_decisions q WHERE q.thread_id=k.child_thread_id AND q.state='pending')";
+const MOVED: &str =
+    "max(coalesce((SELECT updated_at FROM thread_activity WHERE thread_id=k.child_thread_id),0),
+    coalesce((SELECT max(started) FROM run_jobs WHERE thread_id=k.child_thread_id),0),
+    coalesce((SELECT max(at) FROM run_activities WHERE thread_id=k.child_thread_id),0))";
 
 pub fn sweep(db: &mut Connection, now: i64, hours: i64) -> Result<Option<i64>> {
     let window = hours.clamp(1, 168) * 3600;
     let stale: Vec<(String, String)> = db
         .prepare(&format!(
-            "SELECT k.child,k.request FROM tasks k WHERE k.state='ready' AND NOT({LIVE}) AND {MOVED}+?1<=?2"
+            "SELECT k.child_thread_id AS child,k.request FROM tasks k WHERE k.state='ready' AND NOT({LIVE}) AND {MOVED}+?1<=?2"
         ))
         .map_err(error)?
         .query_map(params![window, now], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -49,7 +50,7 @@ pub fn sweep(db: &mut Connection, now: i64, hours: i64) -> Result<Option<i64>> {
         .len();
         if forced > 0 {
             tx.execute(
-                "INSERT INTO messages(thread,role,body) SELECT parent,'error',?2 FROM tasks WHERE request=?1",
+                "INSERT INTO messages(thread_id,role,body) SELECT parent_thread_id AS parent,'error',?2 FROM tasks WHERE request=?1",
                 params![request, format!("failed\n{text}")],
             )
             .map_err(error)?;

@@ -175,7 +175,7 @@ async fn command(
         let mut db = database(&c.root)?;
         let data = store::access(&mut db, &secret, cmd, store::unix_now())?;
         if let Some((thread,id))=decision {
-            let ready:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM thread_decisions d JOIN followups f ON d.resume=f.request AND d.thread=f.thread WHERE d.thread=? AND d.id=? AND d.state='answered' AND f.state='ready')",rusqlite::params![thread,id],|r|r.get(0)).map_err(|e|e.to_string())?;
+            let ready:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM thread_decisions d JOIN followups f ON d.resume=f.request AND d.thread_id=f.thread_id WHERE d.thread_id=? AND d.id=? AND d.state='answered' AND f.state='ready')",rusqlite::params![thread,id],|r|r.get(0)).map_err(|e|e.to_string())?;
             if ready {(c.host.resume)(thread);}
         }
         Ok::<_, String>(data)

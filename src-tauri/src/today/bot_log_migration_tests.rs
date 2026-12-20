@@ -230,7 +230,7 @@ fn applying_every_bot_in_a_profile_database_creates_the_log_table_and_is_idempot
         .unwrap();
     assert_eq!(logged, 4);
     let far: String = db
-        .query_row("SELECT org FROM bot_log WHERE bot='x'", [], |r| r.get(0))
+        .query_row("SELECT org FROM bot_log WHERE bot_id='x'", [], |r| r.get(0))
         .unwrap();
     assert_eq!(far, "two");
     let again = apply_profile(&path, day("2026-12-18"), 6).unwrap();
@@ -330,7 +330,7 @@ fn apply_moves_lines_into_the_log_in_one_transaction_and_running_it_again_change
     assert_eq!(applied["moved"], 8);
     assert_eq!(applied["entries"], 3);
     let rows: Vec<(String, String, String, String)> = db
-        .prepare("SELECT key,title,source,body FROM bot_log WHERE bot='b' ORDER BY id")
+        .prepare("SELECT key,title,source,body FROM bot_log WHERE bot_id='b' ORDER BY id")
         .unwrap()
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .unwrap()

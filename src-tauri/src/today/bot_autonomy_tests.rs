@@ -8,7 +8,7 @@ fn decide(db: &Connection, org: &str, bot: &str, id: &str, yes: bool) -> Result<
 fn opted_in_bot_follows_recommendations_but_waits_at_design_handoff_and_risky_actions() {
     let home = tempfile::tempdir().unwrap();
     let mut db = model::database(home.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',1);").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space_id,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot_id,autonomous)VALUES('b',1);").unwrap();
     let first =
         model::delegation::create(&db, "parent", "p", "Design the release summary", "initial")
             .unwrap()["id"]
@@ -36,7 +36,7 @@ fn opted_in_bot_follows_recommendations_but_waits_at_design_handoff_and_risky_ac
     .unwrap();
     let review = claim(&mut db).unwrap().unwrap();
     provide(&db,&review.turn.id,&review.turn.request,&json!({"phase":"review","text":"Compare the draft","recommendation":"Review clarity","risk":"read"})).unwrap();
-    db.execute("INSERT INTO bot_ask(bot,kind) VALUES('b','merge')", [])
+    db.execute("INSERT INTO bot_ask(bot_id,kind) VALUES('b','merge')", [])
         .unwrap();
     let quality = claim(&mut db).unwrap().unwrap();
     assert_eq!(quality.kind, "work");
@@ -82,7 +82,7 @@ fn opted_in_bot_follows_recommendations_but_waits_at_design_handoff_and_risky_ac
     assert!(decide(&db, "two", "b", &gate, true).is_err());
     decide(&db, "one", "b", &gate, false).unwrap();
     assert!(claim(&mut db).unwrap().is_none());
-    db.execute("UPDATE bot_config SET autonomous=0 WHERE bot='b'", [])
+    db.execute("UPDATE bot_config SET autonomous=0 WHERE bot_id='b'", [])
         .unwrap();
     immediate(&db, |tx| {
         finished(tx, "parent", &first, "another", "Review", "Result", "done")
@@ -94,7 +94,7 @@ fn opted_in_bot_follows_recommendations_but_waits_at_design_handoff_and_risky_ac
 fn a_claimed_bot_task_is_settled_apart_from_the_step_that_claimed_it() {
     let home = tempfile::tempdir().unwrap();
     let mut db = model::database(home.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',1);").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space_id,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot_id,autonomous)VALUES('b',1);").unwrap();
     let first =
         model::delegation::create(&db, "parent", "p", "Design the release summary", "initial")
             .unwrap()["id"]
@@ -116,7 +116,7 @@ fn a_claimed_bot_task_is_settled_apart_from_the_step_that_claimed_it() {
     assert_eq!(state(&db, &start.job.turn.request), "blocked");
     let shown: String = db
         .query_row(
-            "SELECT body FROM messages WHERE thread=? AND internal=0",
+            "SELECT body FROM messages WHERE thread_id=? AND internal=0",
             [&start.job.turn.id],
             |r| r.get(0),
         )
@@ -127,7 +127,7 @@ fn a_claimed_bot_task_is_settled_apart_from_the_step_that_claimed_it() {
 fn a_bot_task_that_fails_before_it_starts_gives_its_place_back() {
     let home = tempfile::tempdir().unwrap();
     let mut db = model::database(home.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',1);").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space_id,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot_id,autonomous)VALUES('b',1);").unwrap();
     let first =
         model::delegation::create(&db, "parent", "p", "Design the release summary", "initial")
             .unwrap()["id"]
@@ -145,7 +145,7 @@ fn a_bot_task_that_fails_before_it_starts_gives_its_place_back() {
         .to_owned();
     decide(&db, "one", "b", &gate, true).unwrap();
     let held = |db: &Connection| -> i64 {
-        db.query_row("SELECT count(*) FROM tasks t JOIN threads p ON p.id=t.parent WHERE p.space='b' AND t.state='ready'",[],|r|r.get(0)).unwrap()
+        db.query_row("SELECT count(*) FROM tasks t JOIN threads p ON p.id=t.parent_thread_id WHERE p.space_id='b' AND t.state='ready'",[],|r|r.get(0)).unwrap()
     };
     let start = begin(home.path(), &mut db, false).unwrap().unwrap();
     assert_eq!(start.job.kind, "work");
@@ -162,7 +162,7 @@ fn a_bot_task_that_fails_before_it_starts_gives_its_place_back() {
 fn a_bot_and_the_tasks_it_handed_off_share_its_do_not_ask_list_and_lead_tier() {
     let home = tempfile::tempdir().unwrap();
     let mut db = model::database(home.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',1);INSERT INTO bot_ask(bot,kind) VALUES('b','merge'),('b','publish');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space_id,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot_id,autonomous)VALUES('b',1);INSERT INTO bot_ask(bot_id,kind) VALUES('b','merge'),('b','publish');").unwrap();
     let first =
         model::delegation::create(&db, "parent", "p", "Design the release summary", "initial")
             .unwrap()["id"]
@@ -178,7 +178,7 @@ fn a_bot_and_the_tasks_it_handed_off_share_its_do_not_ask_list_and_lead_tier() {
         vec!["merge".to_owned(), "publish".to_owned()]
     );
     db.execute(
-        "INSERT INTO threads(id,space,title) VALUES('loose','p','Other')",
+        "INSERT INTO threads(id,space_id,title) VALUES('loose','p','Other')",
         [],
     )
     .unwrap();
@@ -203,11 +203,11 @@ fn a_bot_and_the_tasks_it_handed_off_share_its_do_not_ask_list_and_lead_tier() {
 fn a_paused_bot_does_not_hand_off_work_or_report() {
     let home = tempfile::tempdir().unwrap();
     let db = model::database(home.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_renderer_settings(bot,meta,paused) VALUES('b','{}',1);").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space_id,title)VALUES('parent','b','Plan');INSERT INTO bot_renderer_settings(bot_id,meta,paused) VALUES('b','{}',1);").unwrap();
     let refused = model::delegation::create(&db, "parent", "p", "Draft the notes", "paused-job");
     assert!(refused.is_err());
     db.execute(
-        "UPDATE bot_renderer_settings SET paused=0 WHERE bot='b'",
+        "UPDATE bot_renderer_settings SET paused=0 WHERE bot_id='b'",
         [],
     )
     .unwrap();
@@ -215,7 +215,7 @@ fn a_paused_bot_does_not_hand_off_work_or_report() {
     let members = crate::today::bots::active_members(&db, "one").unwrap();
     assert_eq!(members, vec!["b".to_owned()]);
     db.execute(
-        "UPDATE bot_renderer_settings SET paused=1 WHERE bot='b'",
+        "UPDATE bot_renderer_settings SET paused=1 WHERE bot_id='b'",
         [],
     )
     .unwrap();
@@ -227,7 +227,7 @@ fn a_paused_bot_does_not_hand_off_work_or_report() {
 fn a_task_a_bot_handed_off_works_with_that_bot_s_role_and_memory() {
     let home = tempfile::tempdir().unwrap();
     let db = model::database(home.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org,memory) VALUES ('b','bot','Planner','one','Ship on Thursdays'),('p','project','Release','one','');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,definition,revision) VALUES('b','{\"name\":\"Planner\",\"duty\":\"Plan releases\",\"skills\":[],\"projects\":[],\"runner\":null}',1);").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org,memory) VALUES ('b','bot','Planner','one','Ship on Thursdays'),('p','project','Release','one','');INSERT INTO threads(id,space_id,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot_id,definition,revision) VALUES('b','{\"name\":\"Planner\",\"duty\":\"Plan releases\",\"skills\":[],\"projects\":[],\"runner\":null}',1);").unwrap();
     let child = model::delegation::create(&db, "parent", "p", "Draft the notes", "ctx-job")
         .unwrap()["id"]
         .as_str()
@@ -246,7 +246,7 @@ fn a_task_a_bot_handed_off_works_with_that_bot_s_role_and_memory() {
 fn a_bot_chat_is_told_how_proactive_the_bot_should_be() {
     let home = tempfile::tempdir().unwrap();
     let db = model::database(home.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one');INSERT INTO threads(id,space,title)VALUES('chat','b','Plan');INSERT INTO bot_config(bot,definition,revision) VALUES('b','{\"name\":\"Planner\",\"duty\":\"Plan releases\",\"skills\":[],\"projects\":[],\"runner\":null}',1);").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one');INSERT INTO threads(id,space_id,title)VALUES('chat','b','Plan');INSERT INTO bot_config(bot_id,definition,revision) VALUES('b','{\"name\":\"Planner\",\"duty\":\"Plan releases\",\"skills\":[],\"projects\":[],\"runner\":null}',1);").unwrap();
     let rule = |db: &Connection| crate::today::bots::prompt(db, "chat").unwrap();
     assert!(rule(&db).contains("Proactivity: suggest"));
     for (mode, expected) in [
@@ -254,7 +254,7 @@ fn a_bot_chat_is_told_how_proactive_the_bot_should_be() {
         ("auto", "Proactivity: on its own"),
     ] {
         db.execute(
-            "INSERT INTO bot_renderer_settings(bot,meta,paused) VALUES('b',?,0) ON CONFLICT(bot) DO UPDATE SET meta=excluded.meta",
+            "INSERT INTO bot_renderer_settings(bot_id,meta,paused) VALUES('b',?,0) ON CONFLICT(bot_id) DO UPDATE SET meta=excluded.meta",
             [json!({"autonomy":mode}).to_string()],
         )
         .unwrap();
@@ -275,8 +275,8 @@ fn bot_autonomy_isolates_build_work_but_not_design_or_reviews() {
     .unwrap();
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org) VALUES('b','bot','Planner','one');
-    INSERT INTO threads(id,space,title) VALUES('parent','b','Plan');
-    INSERT INTO bot_config(bot,autonomous) VALUES('b',1);",
+    INSERT INTO threads(id,space_id,title) VALUES('parent','b','Plan');
+    INSERT INTO bot_config(bot_id,autonomous) VALUES('b',1);",
     )
     .unwrap();
     ProfileRoot(home.path().to_owned())
@@ -289,7 +289,7 @@ fn bot_autonomy_isolates_build_work_but_not_design_or_reviews() {
         ("work", "build"),
     ] {
         let key = format!("{kind}-{phase}");
-        db.execute("INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state) VALUES(?1,?1,'b','parent','p',?2,?3,'Task','','ready')",params![key,kind,phase]).unwrap();
+        db.execute("INSERT INTO bot_auto(id,origin,bot_id,parent_thread_id,project_id,kind,phase,text,recommendation,state) VALUES(?1,?1,'b','parent','p',?2,?3,'Task','','ready')",params![key,kind,phase]).unwrap();
         let start = begin(home.path(), &mut db, false).unwrap().unwrap();
         start.options.unwrap();
         let turn = start.job.turn;
@@ -346,7 +346,7 @@ mod review_cases;
 fn p78_a12_disabled_bot_can_reject_but_not_accept() {
     let home = tempfile::tempdir().unwrap();
     let db = model::database(home.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',0);INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state) VALUES('a','x','b','parent','p','work','build','build','do','gated');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space_id,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot_id,autonomous)VALUES('b',0);INSERT INTO bot_auto(id,origin,bot_id,parent_thread_id,project_id,kind,phase,text,recommendation,state) VALUES('a','x','b','parent','p','work','build','build','do','gated');").unwrap();
     assert!(decide(&db, "one", "b", "a", true).is_err());
     decide(&db, "one", "b", "a", false).unwrap();
     assert_eq!(gates(&db, "one", "b").unwrap(), json!([]));

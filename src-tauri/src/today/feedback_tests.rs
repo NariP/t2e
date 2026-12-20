@@ -17,8 +17,8 @@ fn fixture() -> (tempfile::TempDir, Connection) {
     let db = crate::workspace::model::database(home.path()).unwrap();
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org,connected) VALUES('p','project','Site','one',1),('b','bot','Planner','one',1);
-         INSERT INTO threads(id,space,title) VALUES('t','p','Work'),('chat','b','Chat'),('job','p','Job');
-         INSERT INTO tasks(request,parent,child,prompt) VALUES('task','chat','job','Do it');",
+         INSERT INTO threads(id,space_id,title) VALUES('t','p','Work'),('chat','b','Chat'),('job','p','Job');
+         INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt) VALUES('task','chat','job','Do it');",
     )
     .unwrap();
     (home, db)
@@ -26,7 +26,7 @@ fn fixture() -> (tempfile::TempDir, Connection) {
 
 fn say(db: &Connection, thread: &str, role: &str, body: &str, when: i64) -> i64 {
     db.execute(
-        "INSERT INTO messages(thread,role,body,request) VALUES(?,?,?,?)",
+        "INSERT INTO messages(thread_id,role,body,request) VALUES(?,?,?,?)",
         params![thread, role, body, format!("req-{when}-{role}")],
     )
     .unwrap();
@@ -39,7 +39,7 @@ fn say(db: &Connection, thread: &str, role: &str, body: &str, when: i64) -> i64 
 
 fn feedback(db: &Connection, message: i64) -> Option<(i64, bool, String, String)> {
     db.query_row(
-        "SELECT positivity,correction,source,methods FROM inferred_feedback WHERE message=?",
+        "SELECT positivity,correction,source,methods FROM inferred_feedback WHERE message_id=?",
         [message],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )
@@ -86,7 +86,7 @@ fn an_explicit_correction_after_a_reply_is_scored_at_once_and_observed() {
     assert_eq!(
         count(
             &db,
-            &format!("SELECT correction FROM prompt_observations WHERE message={fix}")
+            &format!("SELECT correction FROM prompt_observations WHERE message_id={fix}")
         ),
         1
     );
@@ -188,7 +188,7 @@ fn low_scores_observe_and_teach_the_bot_while_high_scores_keep_the_methods_used(
         })
         .unwrap();
     db.execute(
-        "INSERT INTO run_activities(thread,request,text,detail,at) VALUES('chat',?1,'mcp__t2e__bots','{}',1),('chat',?1,'Read','{}',2),('chat',?1,'npm test','',3)",
+        "INSERT INTO run_activities(thread_id,request,text,detail,at) VALUES('chat',?1,'mcp__t2e__bots','{}',1),('chat',?1,'Read','{}',2),('chat',?1,'npm test','',3)",
         [&request],
     )
     .unwrap();
@@ -217,7 +217,7 @@ fn low_scores_observe_and_teach_the_bot_while_high_scores_keep_the_methods_used(
     assert_eq!(
         count(
             &db,
-            &format!("SELECT correction FROM prompt_observations WHERE message={complaint}")
+            &format!("SELECT correction FROM prompt_observations WHERE message_id={complaint}")
         ),
         1
     );

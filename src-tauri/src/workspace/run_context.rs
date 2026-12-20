@@ -32,7 +32,7 @@ pub fn scope(
     all: bool,
     mut organizations: Value,
 ) -> Result<String> {
-    let info:String=db.query_row("SELECT json_object('id',s.id,'name',s.name,'kind',s.kind,'path',s.path,'thread',t.id,'title',t.title) FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=?",[thread],|r|r.get(0)).map_err(error)?;
+    let info:String=db.query_row("SELECT json_object('id',s.id,'name',s.name,'kind',s.kind,'path',s.path,'thread',t.id,'title',t.title) FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=?",[thread],|r|r.get(0)).map_err(error)?;
     if let Some(rows) = organizations.as_array_mut() {
         rows.retain(|row| all || row["id"] == org);
     }
@@ -43,16 +43,16 @@ pub fn scope(
 
 pub fn feedback(db: &Connection, thread: &str) -> Result<String> {
     let mut stmt=db.prepare("WITH recent AS (
-        SELECT o.seq,f.message,f.body FROM feedback_order o JOIN renderer_feedback f ON o.message=f.message
+        SELECT o.seq,f.message_id AS message,f.body FROM feedback_order o JOIN renderer_feedback f ON o.message_id=f.message_id
         ORDER BY o.seq DESC LIMIT 200
     ), scope AS (
         SELECT t.id,s.id space,s.kind,s.org,CASE WHEN s.kind='bot' THEN s.id ELSE bot.id END owner
-        FROM threads t JOIN spaces s ON s.id=t.space
-        LEFT JOIN tasks k ON k.child=t.id LEFT JOIN threads p ON p.id=k.parent
-        LEFT JOIN spaces bot ON bot.id=p.space AND bot.kind='bot' AND bot.org=s.org
+        FROM threads t JOIN spaces s ON s.id=t.space_id
+        LEFT JOIN tasks k ON k.child_thread_id=t.id LEFT JOIN threads p ON p.id=k.parent_thread_id
+        LEFT JOIN spaces bot ON bot.id=p.space_id AND bot.kind='bot' AND bot.org=s.org
     )
     SELECT r.body FROM recent r JOIN messages m ON m.id=r.message
-    JOIN scope rated ON rated.id=m.thread JOIN scope current ON current.id=?1
+    JOIN scope rated ON rated.id=m.thread_id JOIN scope current ON current.id=?1
     WHERE m.role='assistant' AND current.org=rated.org AND
       ((current.owner IS NOT NULL AND current.owner=rated.owner
         AND (current.kind='bot' OR rated.kind='bot' OR current.space=rated.space))

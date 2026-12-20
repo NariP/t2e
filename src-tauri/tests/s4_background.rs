@@ -21,12 +21,12 @@ fn s4_project_job_process_commits_one_background_receipt() {
     )
     .unwrap();
     db.execute(
-        "INSERT INTO threads(id,space,title) VALUES('thread','project','Build')",
+        "INSERT INTO threads(id,space_id,title) VALUES('thread','project','Build')",
         [],
     )
     .unwrap();
     let job = "f6d1d0b2-445b-4fda-8104-a83f266879a4";
-    db.execute("INSERT INTO background_commands(id,thread,recipe,script,cwd,state) VALUES(?,'thread','build','echo built-by-fixture',?,'starting')", params![job,path]).unwrap();
+    db.execute("INSERT INTO background_commands(id,thread_id,recipe,script,cwd,state) VALUES(?,'thread','build','echo built-by-fixture',?,'starting')", params![job,path]).unwrap();
 
     assert_eq!(
         db.query_row(
@@ -50,10 +50,10 @@ fn s4_project_job_process_commits_one_background_receipt() {
             String::from_utf8_lossy(&output.stderr)
         );
     }
-    let receipt: String = db.query_row("SELECT summary FROM async_results WHERE thread='thread' AND kind='background' AND target=?", [job], |row| row.get(0)).unwrap();
+    let receipt: String = db.query_row("SELECT summary FROM async_results WHERE thread_id='thread' AND kind='background' AND target=?", [job], |row| row.get(0)).unwrap();
     assert_eq!(receipt, "build · complete, exit 0\nbuilt-by-fixture");
     let (state, notices): (String, i64) = db.query_row(
-        "SELECT state,(SELECT count(*) FROM messages WHERE thread='thread' AND body='build · complete') FROM background_commands WHERE id=?",
+        "SELECT state,(SELECT count(*) FROM messages WHERE thread_id='thread' AND body='build · complete') FROM background_commands WHERE id=?",
         [job], |row| Ok((row.get(0)?, row.get(1)?)),
     ).unwrap();
     assert_eq!((state.as_str(), notices), ("complete", 1));

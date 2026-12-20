@@ -16,7 +16,7 @@ pub(crate) fn append_with(
     fields: Fields<'_>,
 ) -> Result<i64> {
     db.query_row(
-        "INSERT INTO messages(thread,role,body,request,run,internal,inbox_alert)
+        "INSERT INTO messages(thread_id,role,body,request,run,internal,inbox_alert)
          VALUES(?,?,?,?,?,?,?) RETURNING id",
         params![
             thread,

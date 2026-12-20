@@ -72,7 +72,7 @@ fn fixture() -> Fixture {
         (&foreign, "user", "Keep this elsewhere"),
     ] {
         db.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,?,?)",
+            "INSERT INTO messages(thread_id,role,body) VALUES(?,?,?)",
             rusqlite::params![id, role, body],
         )
         .unwrap();
@@ -225,7 +225,7 @@ fn wait_for_parks_the_conversation_until_the_other_one_finishes() {
     let waiting: i64 = f
         .db
         .query_row(
-            "SELECT count(*) FROM run_jobs j JOIN wait_resumes w ON w.job=j.id WHERE j.thread=? AND j.state='waiting'",
+            "SELECT count(*) FROM run_jobs j JOIN wait_resumes w ON w.job_id=j.id WHERE j.thread_id=? AND j.state='waiting'",
             [&f.thread],
             |r| r.get(0),
         )
@@ -483,7 +483,7 @@ fn bot_stop_ends_a_started_task_by_its_conversation_and_frees_its_place() {
         .unwrap()
         .to_owned();
     f.db.execute(
-        "INSERT INTO deliveries(request,thread,text,state) VALUES('job-run',?,'Draft the notes','submitted')",
+        "INSERT INTO deliveries(request,thread_id,text,state) VALUES('job-run',?,'Draft the notes','submitted')",
         [&child],
     )
     .unwrap();
@@ -530,7 +530,7 @@ fn a_task_that_cannot_start_gives_its_place_back() {
     assert_eq!(state, "failed");
     let shown: String =
         f.db.query_row(
-            "SELECT body FROM messages WHERE thread=? AND role='error'",
+            "SELECT body FROM messages WHERE thread_id=? AND role='error'",
             [&child],
             |r| r.get(0),
         )
@@ -634,12 +634,12 @@ fn a_background_command_this_conversation_started_can_be_stopped() {
     std::os::unix::process::CommandExt::process_group(&mut sleeper, 0);
     let mut child = sleeper.arg("30").spawn().unwrap();
     f.db.execute(
-        "INSERT INTO background_commands(id,thread,recipe,script,cwd,state,pid,started) VALUES('11111111-1111-4111-8111-111111111111',?,'render','node render.mjs','/tmp','running',?,unixepoch())",
+        "INSERT INTO background_commands(id,thread_id,recipe,script,cwd,state,pid,started) VALUES('11111111-1111-4111-8111-111111111111',?,'render','node render.mjs','/tmp','running',?,unixepoch())",
         rusqlite::params![f.thread, child.id()],
     )
     .unwrap();
     f.db.execute(
-        "INSERT INTO background_commands(id,thread,recipe,script,cwd,state) VALUES('22222222-2222-4222-8222-222222222222',?,'render','node render.mjs','/tmp','queued')",
+        "INSERT INTO background_commands(id,thread_id,recipe,script,cwd,state) VALUES('22222222-2222-4222-8222-222222222222',?,'render','node render.mjs','/tmp','queued')",
         [&f.thread],
     )
     .unwrap();
@@ -986,7 +986,7 @@ fn briefing_reads_the_today_overview_only_within_the_conversations_organization(
     let elsewhere = new(&mut db, &theirs["id"], "Quarterly budget");
     let today = new(&mut db, &json!("today"), "Morning");
     for (thread, id) in [(&here, "ask1"), (&elsewhere, "ask2")] {
-        db.execute("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?1,?2,?1,?1,'approval','Review','[]','{}')",rusqlite::params![id,thread]).unwrap();
+        db.execute("INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES(?1,?2,?1,?1,'approval','Review','[]','{}')",rusqlite::params![id,thread]).unwrap();
     }
     let titles = |v: &Value| -> Vec<String> {
         v["cards"]
@@ -1534,7 +1534,7 @@ fn journal_retries_update_the_scoped_key_and_completion_needs_evidence() {
     assert!(rejected["error"].is_string());
     assert_eq!(call(&f.db, &f.thread, "journal_list", &json!({})), listed);
     f.db.execute(
-        "INSERT INTO messages(thread,role,body) VALUES(?,'user','Another request')",
+        "INSERT INTO messages(thread_id,role,body) VALUES(?,'user','Another request')",
         [&f.thread],
     )
     .unwrap();
@@ -1586,7 +1586,7 @@ fn workflows_are_scoped_and_auto_mode_requires_the_user() {
     .unwrap();
     let org: String =
         f.db.query_row(
-            "SELECT org FROM spaces WHERE id=(SELECT space FROM threads WHERE id=?)",
+            "SELECT org FROM spaces WHERE id=(SELECT space_id AS space FROM threads WHERE id=?)",
             [&f.thread],
             |r| r.get(0),
         )
@@ -1613,7 +1613,7 @@ fn workflows_are_scoped_and_auto_mode_requires_the_user() {
     assert_eq!(direct["auto"], true);
     let say = |text: &str, request: Option<&str>| {
         f.db.execute(
-            "INSERT INTO messages(thread,role,body,request) VALUES(?,'user',?,?)",
+            "INSERT INTO messages(thread_id,role,body,request) VALUES(?,'user',?,?)",
             rusqlite::params![f.thread, text, request],
         )
         .unwrap();
@@ -1630,7 +1630,7 @@ fn workflows_are_scoped_and_auto_mode_requires_the_user() {
     assert!(call(&f.db, &f.thread, "workflow_control", &on)["error"].is_string());
     say("Example 오토모드로 해줘", Some("delegated"));
     f.db.execute(
-        "INSERT INTO followups(thread,text,options,rank,state,request) VALUES(?,'x','{}',0,'running','delegated')",
+        "INSERT INTO followups(thread_id,text,options,rank,state,request) VALUES(?,'x','{}',0,'running','delegated')",
         [&f.thread],
     )
     .unwrap();
@@ -1671,7 +1671,7 @@ fn workflow_routines_start_the_saved_steps_without_a_model_turn() {
     .unwrap());
     let body: String = db
         .query_row(
-            "SELECT body FROM workflow_runs WHERE thread=?",
+            "SELECT body FROM workflow_runs WHERE thread_id=?",
             [&f.thread],
             |r| r.get(0),
         )
@@ -1682,7 +1682,7 @@ fn workflow_routines_start_the_saved_steps_without_a_model_turn() {
     assert_eq!(run["status"], "running");
     crate::routines::model::reconcile(&mut db, 1_800_000_000, true).unwrap();
     assert_eq!(
-        db.query_row("SELECT status FROM routine_runs", [], |r| r
+        db.query_row("SELECT state AS status FROM routine_runs", [], |r| r
             .get::<_, String>(0))
             .unwrap(),
         "waiting"
@@ -1691,7 +1691,7 @@ fn workflow_routines_start_the_saved_steps_without_a_model_turn() {
         .unwrap();
     crate::routines::model::reconcile(&mut db, 1_800_000_000, false).unwrap();
     assert_eq!(
-        db.query_row("SELECT status FROM routine_runs", [], |r| r
+        db.query_row("SELECT state AS status FROM routine_runs", [], |r| r
             .get::<_, String>(0))
             .unwrap(),
         "succeeded"

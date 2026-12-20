@@ -145,7 +145,7 @@ fn data_root(root: &Path) -> Result<PathBuf> {
 }
 fn registered(db: &Connection, thread: &str) -> Result<Option<String>> {
     db.query_row(
-        "SELECT state FROM project_worktrees WHERE thread=?1",
+        "SELECT state FROM project_worktrees WHERE thread_id=?1",
         [thread],
         |r| r.get(0),
     )
@@ -389,7 +389,7 @@ pub(super) fn read_scoped(root: &Path, rel: &str) -> Result<Option<String>> {
         .map_err(|_| "This file is not UTF-8 text.".into())
 }
 fn worktree_state(db: &Connection, thread: &str, state: &str) -> Result<()> {
-    db.execute("INSERT INTO project_worktrees(thread,state) VALUES(?1,?2) ON CONFLICT(thread) DO UPDATE SET state=excluded.state",params![thread,state]).map_err(err)?;
+    db.execute("INSERT INTO project_worktrees(thread_id,state) VALUES(?1,?2) ON CONFLICT(thread_id) DO UPDATE SET state=excluded.state",params![thread,state]).map_err(err)?;
     Ok(())
 }
 fn directory_state(db: &Connection, thread: &str, tree: &Path, source: &Path) -> Result<Value> {
@@ -606,7 +606,7 @@ pub fn isolate_for_task(
 ) -> Result<Option<WorktreeIsolation>> {
     usable_thread(thread)?;
     let raw = db.query_row(
-        "SELECT s.path FROM spaces s JOIN threads t ON t.space=s.id WHERE t.id=?1 AND s.kind='project' AND s.connected=1",
+        "SELECT s.path FROM spaces s JOIN threads t ON t.space_id=s.id WHERE t.id=?1 AND s.kind='project' AND s.connected=1",
         [thread], |r| r.get::<_,Option<String>>(0),
     ).optional().map_err(err)?.flatten();
     let Some(raw) = raw else {
@@ -842,7 +842,7 @@ pub fn worktree_instruction_with_merge(info: &WorktreeIsolation, merge_allowed: 
 pub fn handle(root: &Path, thread: &str, action: &str, rel: Option<&str>) -> Result<Value> {
     usable_thread(thread)?;
     let mut db = model::database(root)?;
-    let raw:String=db.query_row("SELECT s.path FROM spaces s JOIN threads t ON t.space=s.id WHERE t.id=?1 AND s.kind='project' AND s.connected=1",[thread],|r|r.get(0)).map_err(|_|"Choose a connected project conversation.")?;
+    let raw:String=db.query_row("SELECT s.path FROM spaces s JOIN threads t ON t.space_id=s.id WHERE t.id=?1 AND s.kind='project' AND s.connected=1",[thread],|r|r.get(0)).map_err(|_|"Choose a connected project conversation.")?;
     let source = PathBuf::from(raw).canonicalize().map_err(err)?;
     let parent = data_root(root)?;
     let tree = parent.join(thread);
@@ -889,7 +889,7 @@ pub fn handle(root: &Path, thread: &str, action: &str, rel: Option<&str>) -> Res
                 .map_err(err)?;
             let busy: bool = tx
                 .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM deliveries WHERE thread=?1 AND state='submitted')",
+                    "SELECT EXISTS(SELECT 1 FROM deliveries WHERE thread_id=?1 AND state='submitted')",
                     [thread],
                     |r| r.get(0),
                 )

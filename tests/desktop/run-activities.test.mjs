@@ -43,7 +43,7 @@ test("only the latest request is shown and repeated commands stay distinct", asy
   const db = new DatabaseSync(join(backend.root, "workspace.sqlite3"));
   cleanup(t, () => db.close());
   const add = db.prepare(
-    "INSERT INTO run_activities(thread,request,text,detail,at) VALUES(?,?,?,?,unixepoch())",
+    "INSERT INTO run_activities(thread_id,request,text,detail,at) VALUES(?,?,?,?,unixepoch())",
   );
   add.run(thread, "r1", "Read package.json", '{"path":"package.json"}');
   add.run(thread, "r1", "Ran tests", "48 passed");

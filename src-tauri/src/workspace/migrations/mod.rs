@@ -251,6 +251,13 @@ pub const MIGRATIONS: &[Migration] = &[
         rebuilds: true,
         up: Up::Run(strict::workspace),
     },
+    Migration {
+        version: 26,
+        name: "rename_workspace_storage",
+        destructive: true,
+        rebuilds: false,
+        up: Up::Sql(include_str!("rename_columns.sql")),
+    },
 ];
 
 pub const LATEST: i64 = MIGRATIONS[MIGRATIONS.len() - 1].version;

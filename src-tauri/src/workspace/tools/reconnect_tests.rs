@@ -55,7 +55,7 @@ fn lists_pending_imported_projects_without_touching_saved_path_and_hides_private
     )
     .unwrap();
     db.execute(
-        "INSERT INTO imported_project_folders(project,approved) VALUES(?1,0)",
+        "INSERT INTO imported_project_folders(project_id,approved) VALUES(?1,0)",
         [visible_id],
     )
     .unwrap();
@@ -65,7 +65,7 @@ fn lists_pending_imported_projects_without_touching_saved_path_and_hides_private
     )
     .unwrap();
     db.execute(
-        "INSERT INTO imported_project_folders(project,approved) VALUES(?1,0)",
+        "INSERT INTO imported_project_folders(project_id,approved) VALUES(?1,0)",
         [hidden_id],
     )
     .unwrap();
@@ -75,7 +75,7 @@ fn lists_pending_imported_projects_without_touching_saved_path_and_hides_private
     )
     .unwrap();
     db.execute(
-        "INSERT INTO imported_project_folders(project,approved) VALUES(?1,1)",
+        "INSERT INTO imported_project_folders(project_id,approved) VALUES(?1,1)",
         [approved_id],
     )
     .unwrap();
@@ -122,13 +122,13 @@ fn reconnecting_imported_project_requires_approval_and_preserves_project_and_thr
     )
     .unwrap();
     db.execute(
-        "INSERT INTO imported_project_folders(project,approved) VALUES(?1,0)",
+        "INSERT INTO imported_project_folders(project_id,approved) VALUES(?1,0)",
         [proj_id],
     )
     .unwrap();
     let old_thread = "thread-inside-migrated";
     db.execute(
-        "INSERT INTO threads(id,space,title) VALUES(?1,?2,'History')",
+        "INSERT INTO threads(id,space_id,title) VALUES(?1,?2,'History')",
         params![old_thread, proj_id],
     )
     .unwrap();
@@ -160,7 +160,7 @@ fn reconnecting_imported_project_requires_approval_and_preserves_project_and_thr
     assert_eq!(asked["approvalRequired"]["operation"], "update");
     let state_before: (i64, i64) = db
         .query_row(
-            "SELECT s.connected, f.approved FROM spaces s JOIN imported_project_folders f ON f.project=s.id WHERE s.id=?",
+            "SELECT s.connected, f.approved FROM spaces s JOIN imported_project_folders f ON f.project_id=s.id WHERE s.id=?",
             [proj_id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -191,16 +191,18 @@ fn reconnecting_imported_project_requires_approval_and_preserves_project_and_thr
     );
     let state_after: (String, i64, i64) = db
         .query_row(
-            "SELECT s.path, s.connected, f.approved FROM spaces s JOIN imported_project_folders f ON f.project=s.id WHERE s.id=?",
+            "SELECT s.path, s.connected, f.approved FROM spaces s JOIN imported_project_folders f ON f.project_id=s.id WHERE s.id=?",
             [proj_id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .unwrap();
     assert_eq!(state_after, (canonical.to_str().unwrap().to_owned(), 1, 1));
     let kept_space: String = db
-        .query_row("SELECT space FROM threads WHERE id=?", [old_thread], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT space_id AS space FROM threads WHERE id=?",
+            [old_thread],
+            |r| r.get(0),
+        )
         .unwrap();
     assert_eq!(kept_space, proj_id);
 

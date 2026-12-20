@@ -72,8 +72,8 @@ pub fn fields(raw: &Value) -> Result<Fields, String> {
 }
 pub fn status(db: &Connection, id: &str, day: NaiveDate, ok: bool) -> Result<(), String> {
     db.execute(
-        "INSERT INTO inbox_calendar_runs(source,day,ok) VALUES(?1,?2,?3)
-        ON CONFLICT(source) DO UPDATE SET day=excluded.day,ok=excluded.ok",
+        "INSERT INTO inbox_calendar_runs(inbox_source_id,day,ok) VALUES(?1,?2,?3)
+        ON CONFLICT(inbox_source_id) DO UPDATE SET day=excluded.day,ok=excluded.ok",
         params![id, day.to_string(), ok],
     )
     .map_err(|e| e.to_string())?;
@@ -84,12 +84,12 @@ pub fn agenda(db: &Connection, orgs: &[String]) -> Result<Value, String> {
     let mut stmt = db
         .prepare(
             "WITH sorted AS (
-            SELECT n.id,n.title,n.place,n.body,c.starts,n.source,s.org,n.unread,
+            SELECT n.id,n.title,n.place,n.body,c.starts,n.inbox_source_id AS source,s.org,n.unread,
                    row_number() OVER (PARTITION BY n.external ORDER BY n.id) AS duplicate
               FROM inbox_calendar_snapshot c
-              JOIN notices n ON n.id=c.notice
-              JOIN inbox_sources s ON s.id=n.source
-              JOIN inbox_calendar_runs r ON r.source=s.id
+              JOIN notices n ON n.id=c.notice_id
+              JOIN inbox_sources s ON s.id=n.inbox_source_id
+              JOIN inbox_calendar_runs r ON r.inbox_source_id=s.id
              WHERE s.org IN (SELECT value FROM json_each(?1))
                AND c.day=date('now','localtime') AND r.day=c.day AND r.ok=1
         )
@@ -109,7 +109,7 @@ pub fn agenda(db: &Connection, orgs: &[String]) -> Result<Value, String> {
     let mut stmt = db
         .prepare(
             "SELECT s.name FROM inbox_sources s
-        LEFT JOIN inbox_calendar_runs r ON r.source=s.id
+        LEFT JOIN inbox_calendar_runs r ON r.inbox_source_id=s.id
         WHERE s.org IN (SELECT value FROM json_each(?1))
           AND json_extract(s.config,'$.service')='calendar'
           AND (r.day IS NULL OR r.day!=date('now','localtime') OR r.ok=0)

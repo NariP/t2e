@@ -205,7 +205,7 @@ fn start_stores_and_runs_gemini_as_first_reviewer() {
     assert_eq!(done["stage"], "complete");
     let stored: (String, String) =
         f.db.query_row(
-            "SELECT first_reviewer,second_reviewer FROM peer_reviews WHERE thread=?",
+            "SELECT first_reviewer,second_reviewer FROM peer_reviews WHERE thread_id=?",
             [&f.thread],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -270,7 +270,7 @@ fn start_requires_bound_single_use_approval_and_runs_both_reviewers() {
 
     let msgs: i64 =
         f.db.query_row(
-            "SELECT count(*) FROM messages WHERE thread=? AND role='assistant'",
+            "SELECT count(*) FROM messages WHERE thread_id=? AND role='assistant'",
             [&f.thread],
             |r| r.get(0),
         )

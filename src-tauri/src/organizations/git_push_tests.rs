@@ -47,7 +47,7 @@ fn a_rewritten_branch_is_pushed_with_a_lease_and_never_over_unseen_work() {
     )
     .unwrap();
     db.execute(
-        "INSERT INTO threads(id,space,title) VALUES('t','p','Work')",
+        "INSERT INTO threads(id,space_id,title) VALUES('t','p','Work')",
         [],
     )
     .unwrap();

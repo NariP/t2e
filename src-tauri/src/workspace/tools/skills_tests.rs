@@ -114,8 +114,8 @@ fn user_messages_are_observed_once_in_their_own_project() {
     let root = tempfile::tempdir().unwrap();
     let db = database(root.path()).unwrap();
     db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('a','project','One','one'),('b','project','Two','two');
-        INSERT INTO threads(id,space,title) VALUES('t','a','test'),('x','b','foreign');
-        INSERT INTO messages(thread,role,body) VALUES('t','user','Run checks'),('t','user','Run  checks'),
+        INSERT INTO threads(id,space_id,title) VALUES('t','a','test'),('x','b','foreign');
+        INSERT INTO messages(thread_id,role,body) VALUES('t','user','Run checks'),('t','user','Run  checks'),
             ('t','assistant','Run checks'),('x','user','Run checks'),('t','user','Run checks');").unwrap();
     let opts = serde_json::from_value(json!({"runner":"codex","model":""})).unwrap();
     let run = |thread: &str, args: Value, read_only: bool| {
@@ -155,8 +155,8 @@ fn corrections_create_scoped_proposals_and_regressions_recommend_rollback() {
     let root = tempfile::tempdir().unwrap();
     let db = database(root.path()).unwrap();
     db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('b','bot','One','one');
-        INSERT INTO threads(id,space,title) VALUES('t','b','test');
-        INSERT INTO messages(thread,role,body) VALUES('t','user','Keep responses brief'),('t','user','Check the results');").unwrap();
+        INSERT INTO threads(id,space_id,title) VALUES('t','b','test');
+        INSERT INTO messages(thread_id,role,body) VALUES('t','user','Keep responses brief'),('t','user','Check the results');").unwrap();
     let opts = serde_json::from_value(json!({"runner":"codex","model":""})).unwrap();
     let run = |args: Value| {
         super::super::call(

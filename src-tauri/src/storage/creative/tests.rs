@@ -14,7 +14,7 @@ fn without_studio() -> (tempfile::TempDir, ProfileRoot, rusqlite::Connection) {
     let dir = tempfile::tempdir().unwrap();
     let root = ProfileRoot::open(dir.path().to_path_buf()).unwrap();
     let db = super::super::media_host::db(&root.0).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('a','bot','Assist','personal'),('b','bot','Secret','work');INSERT INTO threads(id,space,title) VALUES('a1','a','Requests'),('b1','b','Private');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('a','bot','Assist','personal'),('b','bot','Secret','work');INSERT INTO threads(id,space_id,title) VALUES('a1','a','Requests'),('b1','b','Private');").unwrap();
     (dir, root, db)
 }
 fn fresh() -> (tempfile::TempDir, ProfileRoot, rusqlite::Connection) {
@@ -98,7 +98,7 @@ fn paid_generation_never_repeats_submit_and_archives_once_after_restart() {
     assert_eq!(job_state(&db, "personal", Some("b1"), job).unwrap(), None);
     assert_eq!(
         db.query_row(
-            "SELECT count(*) FROM messages WHERE thread='a1' AND role='assistant'",
+            "SELECT count(*) FROM messages WHERE thread_id='a1' AND role='assistant'",
             [],
             |r| r.get::<_, i64>(0)
         )
@@ -229,7 +229,7 @@ fn a_bot_lists_engines_and_a_free_workflow_on_the_users_own_server_runs_once_to_
         json!({"connector":id,"kind":"image","prompt":"A lake \"at\" dawn","ratio":"16:9"});
     assert!(call(wanted.clone(), true)["error"].is_string());
     db.execute(
-        "INSERT INTO permissions(thread,mode) VALUES('a1','ask')",
+        "INSERT INTO permissions(thread_id,mode) VALUES('a1','ask')",
         [],
     )
     .unwrap();
@@ -269,7 +269,7 @@ fn a_bot_lists_engines_and_a_free_workflow_on_the_users_own_server_runs_once_to_
         .iter()
         .any(|r| r.starts_with("GET /view?type=output&filename=a+b.png&subfolder=day ")));
     let said: Vec<String> = db
-        .prepare("SELECT body FROM messages WHERE thread='a1' AND role='assistant'")
+        .prepare("SELECT body FROM messages WHERE thread_id='a1' AND role='assistant'")
         .unwrap()
         .query_map([], |r| r.get(0))
         .unwrap()
@@ -378,8 +378,7 @@ fn a_conversation_generation_waits_for_its_confirmation_card_before_anything_is_
 #[test]
 fn panel_keeps_history_and_scopes_actions_to_visible_jobs() {
     let (_dir, root, db) = without_studio();
-    crate::workspace::legacy_baseline::on_demand::creative(&db).unwrap();
-    db.execute_batch("INSERT INTO threads(id,space,title) VALUES('a2','a','Second')")
+    db.execute_batch("INSERT INTO threads(id,space_id,title) VALUES('a2','a','Second')")
         .unwrap();
     for (id, thread, state) in [
         ("a", "a1", "queued"),
@@ -388,7 +387,7 @@ fn panel_keeps_history_and_scopes_actions_to_visible_jobs() {
         ("d", "a1", "done"),
         ("e", "b1", "queued"),
     ] {
-        db.execute("INSERT INTO creative_jobs(id,thread,org,state,input,due,created_at,remote) VALUES(?,?,'personal',?,?,1,1,'saved')",params![id,thread,state,json!({"prompt":id,"model":"test","connector":"missing"}).to_string()]).unwrap();
+        db.execute("INSERT INTO creative_jobs(id,thread_id,org,state,input,due,created_at,remote) VALUES(?,?,'personal',?,?,1,1,'saved')",params![id,thread,state,json!({"prompt":id,"model":"test","connector":"missing"}).to_string()]).unwrap();
     }
     let act = |op: &str, id: &str| {
         handle(

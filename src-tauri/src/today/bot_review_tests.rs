@@ -4,9 +4,9 @@ fn profile(mode: &str) -> (tempfile::TempDir, Connection) {
     let home = tempfile::tempdir().unwrap();
     let db = model::database(home.path()).unwrap();
     db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');
-    INSERT INTO threads(id,space,title) VALUES('parent','b','Plan');").unwrap();
+    INSERT INTO threads(id,space_id,title) VALUES('parent','b','Plan');").unwrap();
     db.execute(
-        "INSERT INTO bot_config(bot,autonomous,definition)VALUES('b',?,?)",
+        "INSERT INTO bot_config(bot_id,autonomous,definition)VALUES('b',?,?)",
         params![
             mode == "auto",
             json!({"name":"Planner","duty":"Plan","projects":["p"],"skills":[],"runner":"codex"})
@@ -15,7 +15,7 @@ fn profile(mode: &str) -> (tempfile::TempDir, Connection) {
     )
     .unwrap();
     db.execute(
-        "INSERT INTO bot_renderer_settings(bot,meta)VALUES('b',?)",
+        "INSERT INTO bot_renderer_settings(bot_id,meta)VALUES('b',?)",
         [json!({"autonomy":mode}).to_string()],
     )
     .unwrap();
@@ -124,11 +124,11 @@ fn p67_design_is_checked_read_only_then_corrected_in_place_and_stops_after_secon
     assert_eq!(
         count(
             &db,
-            "SELECT count(*) FROM messages WHERE thread='parent' AND body LIKE '%t2e-review%'"
+            "SELECT count(*) FROM messages WHERE thread_id='parent' AND body LIKE '%t2e-review%'"
         ),
         2
     );
-    assert_eq!(count(&db,"SELECT count(*) FROM messages WHERE thread='parent' AND body LIKE '%decide%' AND body LIKE '%\"round\":2%'"),1);
+    assert_eq!(count(&db,"SELECT count(*) FROM messages WHERE thread_id='parent' AND body LIKE '%decide%' AND body LIKE '%\"round\":2%'"),1);
 }
 #[test]
 fn p67_pass_requires_user_choice_before_build_and_lists_the_real_gate() {
@@ -150,7 +150,7 @@ fn p67_pass_requires_user_choice_before_build_and_lists_the_real_gate() {
     assert_eq!(claim(&mut db).unwrap().unwrap().turn.text, "Implement");
 
     let (_home2, mut db2) = profile("suggest");
-    db2.execute("UPDATE bot_config SET autonomous=1 WHERE bot='b'", [])
+    db2.execute("UPDATE bot_config SET autonomous=1 WHERE bot_id='b'", [])
         .unwrap();
     design(&mut db2);
     let check2 = claim(&mut db2).unwrap().unwrap();
@@ -176,7 +176,7 @@ fn p67_pass_requires_user_choice_before_build_and_lists_the_real_gate() {
 #[test]
 fn p67_rejects_stale_or_paused_next_and_exposes_pending_recommendation() {
     let (_home, db) = profile("auto");
-    db.execute_batch("INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state)VALUES('review','origin','b','parent','p','review','build','Report','','running')").unwrap();
+    db.execute_batch("INSERT INTO bot_auto(id,origin,bot_id,parent_thread_id,project_id,kind,phase,text,recommendation,state)VALUES('review','origin','b','parent','p','review','build','Report','','running')").unwrap();
     let saved = crate::today::bots::calls::next(
         &db,
         "parent",
@@ -207,7 +207,7 @@ fn s4_bot_control_applies_approval_and_rejection() {
     let (_home, mut db) = profile("auto");
     for (id, approve, expected) in [("accepted", true, "ready"), ("rejected", false, "stopped")] {
         db.execute(
-            "INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state)
+            "INSERT INTO bot_auto(id,origin,bot_id,parent_thread_id,project_id,kind,phase,text,recommendation,state)
              VALUES(?1,?1,'b','parent','p','work','build','Inspect output','Proceed','gated')",
             [id],
         )
@@ -244,7 +244,7 @@ fn s4_report_keeps_completion_until_its_branch_is_checked() {
         .unwrap();
     assert!(git.status.success());
     db.execute(
-        "INSERT INTO project_worktrees(thread,state) VALUES(?,'active')",
+        "INSERT INTO project_worktrees(thread_id,state) VALUES(?,'active')",
         [&second],
     )
     .unwrap();
@@ -357,10 +357,10 @@ fn p67_report_deadlines_survive_upgrade_and_resolved_approvals_disappear() {
     assert!(
         count(
             &db,
-            "SELECT min(due)-unixepoch() FROM bot_receipts WHERE status='waiting'"
+            "SELECT min(due)-unixepoch() FROM bot_receipts WHERE state='waiting'"
         ) >= 299
     );
-    db.execute_batch("UPDATE bot_receipts SET due=0 WHERE status='waiting'")
+    db.execute_batch("UPDATE bot_receipts SET due=0 WHERE state='waiting'")
         .unwrap();
     let report = claim(&mut db).unwrap().unwrap();
     assert!(
@@ -376,7 +376,7 @@ fn p67_batches_across_the_same_bots_chats_only_when_the_first_deadline_arrives()
     let (_home, mut db) = profile("suggest");
     let first = task(&db, "a");
     db.execute(
-        "INSERT INTO threads(id,space,title) VALUES('latest','b','Latest')",
+        "INSERT INTO threads(id,space_id,title) VALUES('latest','b','Latest')",
         [],
     )
     .unwrap();
@@ -438,7 +438,7 @@ fn p67_malformed_verdict_asks_before_proceeding_and_never_schedules_build() {
         ),
         1
     );
-    assert_eq!(count(&db,"SELECT count(*) FROM messages WHERE thread='parent' AND body LIKE '%설계서%완성%' AND body LIKE '%확인하지 못%' AND body LIKE '%Prepare notes%'"),1);
+    assert_eq!(count(&db,"SELECT count(*) FROM messages WHERE thread_id='parent' AND body LIKE '%설계서%완성%' AND body LIKE '%확인하지 못%' AND body LIKE '%Prepare notes%'"),1);
 }
 #[test]
 fn p67_approval_is_only_reported_once_per_run_without_waking_a_quiet_bot() {
@@ -465,13 +465,13 @@ fn p67_approval_is_only_reported_once_per_run_without_waking_a_quiet_bot() {
         })
         .unwrap();
     }
-    assert_eq!(count(&db,"SELECT count(*) FROM messages WHERE thread='parent' AND role='system' AND body='Approve'"),1);
+    assert_eq!(count(&db,"SELECT count(*) FROM messages WHERE thread_id='parent' AND role='system' AND body='Approve'"),1);
 }
 
 #[test]
 fn p67_moved_project_cannot_expose_or_approve_a_stale_gate() {
     let (_home, db) = profile("auto");
-    db.execute_batch("INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state)VALUES('next','origin','b','parent','p','work','build','Publish','Publish notes','gated');
+    db.execute_batch("INSERT INTO bot_auto(id,origin,bot_id,parent_thread_id,project_id,kind,phase,text,recommendation,state)VALUES('next','origin','b','parent','p','work','build','Publish','Publish notes','gated');
     UPDATE spaces SET org='two' WHERE id='p';").unwrap();
     assert!(gates(&db, "one", "b")
         .unwrap()
@@ -616,7 +616,7 @@ fn missing_check(reply: Result<String>, reason: &str) {
     );
     let card: String = db
         .query_row(
-            "SELECT body FROM messages WHERE thread='parent' AND body LIKE '%t2e-review%'",
+            "SELECT body FROM messages WHERE thread_id='parent' AND body LIKE '%t2e-review%'",
             [],
             |r| r.get(0),
         )
@@ -732,7 +732,7 @@ fn review_cancellation_ignores_partial_verdict_and_does_not_restart_a_fix() {
         ),
         1
     );
-    assert_eq!(count(&db,"SELECT count(*) FROM messages WHERE thread='parent' AND body LIKE '%Missing input%' AND body LIKE '%decide%'"),1);
+    assert_eq!(count(&db,"SELECT count(*) FROM messages WHERE thread_id='parent' AND body LIKE '%Missing input%' AND body LIKE '%decide%'"),1);
 }
 
 #[test]
@@ -757,7 +757,7 @@ fn review_ambiguous_or_broken_payloads_cannot_approve_implementation() {
             "{reply}"
         );
         assert_eq!(
-            count(&db, "SELECT count(*) FROM bot_receipts WHERE status='done'"),
+            count(&db, "SELECT count(*) FROM bot_receipts WHERE state='done'"),
             0
         );
     }
@@ -770,7 +770,7 @@ fn report_visibility_one_summary_for_a_batch_even_after_restart() {
         let child = task(&db, key);
         model::delegation::report(&db, &child, key, "raw result", state).unwrap();
     }
-    let visible = "SELECT count(*) FROM messages WHERE thread='parent' AND internal=0";
+    let visible = "SELECT count(*) FROM messages WHERE thread_id='parent' AND internal=0";
     assert_eq!(count(&db, visible), 0);
     let report = claim(&mut db).unwrap().unwrap();
     assert!(report.turn.text.contains("2건"));
@@ -783,14 +783,14 @@ fn report_visibility_one_summary_for_a_batch_even_after_restart() {
     assert_eq!(
         count(
             &db,
-            "SELECT count(*) FROM messages WHERE thread='parent' AND internal=1 AND role='user'"
+            "SELECT count(*) FROM messages WHERE thread_id='parent' AND internal=1 AND role='user'"
         ),
         1
     );
     assert_eq!(
         count(
             &db,
-            "SELECT count(*) FROM messages WHERE thread='parent' AND body='summary' AND internal=0"
+            "SELECT count(*) FROM messages WHERE thread_id='parent' AND body='summary' AND internal=0"
         ),
         1
     );
@@ -821,11 +821,11 @@ fn report_visibility_falls_back_without_instructions() {
             assert!(job.is_none());
         }
         assert!(claim(&mut db).unwrap().is_none());
-        assert_eq!(count(&db,"SELECT count(*) FROM messages WHERE thread='parent' AND internal=0 AND body='original'"),1);
+        assert_eq!(count(&db,"SELECT count(*) FROM messages WHERE thread_id='parent' AND internal=0 AND body='original'"),1);
         assert_eq!(
             count(
                 &db,
-                "SELECT count(*) FROM messages WHERE thread='parent' AND internal=0"
+                "SELECT count(*) FROM messages WHERE thread_id='parent' AND internal=0"
             ),
             1
         );
@@ -883,33 +883,44 @@ fn report_visibility_runner_error_and_approval_have_one_result() {
 
 #[test]
 fn report_visibility_migrates_only_linked_messages_and_excludes_them_from_context() {
-    let (_home, db) = profile("suggest");
-    let child = task(&db, "job");
-    db.execute("UPDATE tasks SET state='done' WHERE child=?1", [&child])
+    let home = tempfile::tempdir().unwrap();
+    let legacy = crate::test_support::legacy_database(home.path());
+    let text = "[봇 보고] 1건\ninternal\n완료 · Prepare notes (p, child)\noriginal";
+    legacy.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');
+         INSERT INTO threads(id,space,title) VALUES ('parent','b','Plan'),('child','p','Prepare notes');
+         INSERT INTO tasks(request,parent,child,prompt,state) VALUES('job','parent','child','Prepare notes','done');
+         INSERT INTO messages(thread,role,body) VALUES('child','assistant','original');",
+    )
+    .unwrap();
+    legacy.execute(
+        "INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state,target)
+         VALUES('receipt','receipt','b','parent','p','report','review',?,'','done','parent')",
+        [text],
+    )
+    .unwrap();
+    legacy
+        .execute(
+            "INSERT INTO deliveries VALUES('receipt','parent',?,'done')",
+            [text],
+        )
         .unwrap();
-    db.execute(
-        "INSERT INTO messages(thread,role,body) VALUES(?,'assistant','original')",
-        [&child],
-    )
-    .unwrap();
-    let text = format!("[봇 보고] 1건\ninternal\n완료 · Prepare notes (p, {child})\noriginal");
-    db.execute("INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state,target) VALUES('receipt','receipt','b','parent','p','report','review',?,'','done','parent')",[&text]).unwrap();
-    db.execute(
-        "INSERT INTO deliveries VALUES('receipt','parent',?,'done')",
-        [&text],
-    )
-    .unwrap();
-    db.execute("INSERT INTO messages(thread,role,body,request) VALUES('parent','assistant','done'||char(10)||'Prepare notes'||char(10)||'original',NULL),('parent','user',?,'receipt'),('parent','assistant','summary',NULL),('parent','user','[봇 보고] 직접 쓴 글','own')",[&text]).unwrap();
-    results::migrate(&db).unwrap();
-    results::migrate(&db).unwrap();
+    legacy.execute("INSERT INTO messages(thread,role,body,request) VALUES('parent','assistant','done'||char(10)||'Prepare notes'||char(10)||'original',NULL),('parent','user',?,'receipt'),('parent','assistant','summary',NULL),('parent','user','[봇 보고] 직접 쓴 글','own')",[text]).unwrap();
+    results::migrate(&legacy).unwrap();
+    results::migrate(&legacy).unwrap();
+    drop(legacy);
+    let db = model::database(home.path()).unwrap();
     assert_eq!(
-        count(&db, "SELECT count(*) FROM messages WHERE thread='parent'"),
+        count(
+            &db,
+            "SELECT count(*) FROM messages WHERE thread_id='parent'"
+        ),
         4
     );
     assert_eq!(
         count(
             &db,
-            "SELECT count(*) FROM messages WHERE thread='parent' AND internal=1"
+            "SELECT count(*) FROM messages WHERE thread_id='parent' AND internal=1"
         ),
         2
     );
@@ -937,11 +948,11 @@ fn report_visibility_restart_during_summary_restores_only_original() {
     )
     .unwrap();
     db.execute(
-        "INSERT INTO messages(thread,role,body,request,internal) VALUES('parent','user',?,?,1)",
+        "INSERT INTO messages(thread_id,role,body,request,internal) VALUES('parent','user',?,?,1)",
         params![job.turn.text, job.turn.request],
     )
     .unwrap();
-    db.execute("INSERT INTO run_activities(thread,request,text,detail,at) VALUES('parent',?,'test','test',unixepoch())",[&job.turn.request]).unwrap();
+    db.execute("INSERT INTO run_activities(thread_id,request,text,detail,at) VALUES('parent',?,'test','test',unixepoch())",[&job.turn.request]).unwrap();
     db.execute("INSERT INTO thread_run_settings VALUES('parent',?,'{\"runner\":\"codex\",\"model\":\"\"}')",[&job.turn.request]).unwrap();
     assert_eq!(
         model::feed::page(&db, "parent", None, None, None).unwrap()["reporting"],
@@ -960,8 +971,10 @@ fn report_visibility_restart_during_summary_restores_only_original() {
 }
 #[test]
 fn report_visibility_restores_the_hidden_flag_of_imported_notes_only() {
-    let (_home, db) = profile("suggest");
-    db.execute_batch("CREATE TABLE IF NOT EXISTS migration_ids(kind TEXT NOT NULL,source TEXT NOT NULL,target TEXT NOT NULL,digest BLOB NOT NULL,PRIMARY KEY(kind,source));
+    let home = tempfile::tempdir().unwrap();
+    let db = crate::test_support::legacy_database(home.path());
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('b','bot','Planner','one');
+        INSERT INTO threads(id,space,title) VALUES('parent','b','Plan');
         INSERT INTO messages(id,thread,role,body) VALUES
         (901,'parent','user','[봇 보고] 맡긴 일 1건의 결과예요.\nraw'),
         (902,'parent','assistant','[맡긴 일 결과 원문]\nraw'),
@@ -986,7 +999,7 @@ fn design_review_loop_carries_design_outcome_packet_and_typed_fix_envelope() {
     let (_home, mut db) = profile("auto");
     let id = task(&db, "plan");
     db.execute(
-        "INSERT INTO run_outcomes(thread,request,body) VALUES(?,'plan',?)",
+        "INSERT INTO run_outcomes(thread_id,request,body) VALUES(?,'plan',?)",
         params![
             id,
             json!({

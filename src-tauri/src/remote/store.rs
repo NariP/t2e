@@ -83,7 +83,7 @@ pub(super) fn issue_many(
     tx.execute("DELETE FROM remote_codes WHERE expires<=?1", [time])
         .map_err(err)?;
     let mut stmt = tx
-        .prepare("SELECT digest,org FROM remote_codes")
+        .prepare("SELECT digest,org_ids AS org FROM remote_codes")
         .map_err(err)?;
     let codes = stmt
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
@@ -98,7 +98,7 @@ pub(super) fn issue_many(
         }
     }
     tx.execute(
-        "INSERT INTO remote_codes(digest,org,writable,expires) VALUES(?,?,?,?)",
+        "INSERT INTO remote_codes(digest,org_ids,writable,expires) VALUES(?,?,?,?)",
         params![hash(&code), encoded, writable, time + 300],
     )
     .map_err(err)?;
@@ -123,7 +123,7 @@ pub fn pair(db: &mut Connection, code: &str, name: &str, time: i64) -> Result<St
     let key = hash(&code);
     let matched: Option<(String, bool)> = tx
         .query_row(
-            "DELETE FROM remote_codes WHERE digest=? AND expires>? RETURNING org,writable",
+            "DELETE FROM remote_codes WHERE digest=? AND expires>? RETURNING org_ids,writable",
             params![key, time],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -145,7 +145,7 @@ pub fn pair(db: &mut Connection, code: &str, name: &str, time: i64) -> Result<St
     };
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     tx.execute(
-        "INSERT INTO remote_devices(id,digest,name,org,writable,expires) VALUES(?,?,?,?,?,?)",
+        "INSERT INTO remote_devices(id,digest,name,org_ids,writable,expires) VALUES(?,?,?,?,?,?)",
         params![
             Uuid::new_v4().to_string(),
             hash(&token),
@@ -161,7 +161,9 @@ pub fn pair(db: &mut Connection, code: &str, name: &str, time: i64) -> Result<St
 }
 pub fn devices(db: &Connection) -> Result<Value> {
     let mut stmt = db
-        .prepare("SELECT id,name,org,writable,expires FROM remote_devices ORDER BY name,id")
+        .prepare(
+            "SELECT id,name,org_ids AS org,writable,expires FROM remote_devices ORDER BY name,id",
+        )
         .map_err(err)?;
     let rows = stmt
         .query_map([], |r| {
@@ -232,7 +234,7 @@ pub enum Command {
 }
 pub(super) fn require_thread(db: &Connection, orgs: &[String], id: &str) -> Result<String> {
     db.query_row(
-        "SELECT s.org FROM threads t JOIN spaces s ON s.id=t.space
+        "SELECT s.org FROM threads t JOIN spaces s ON s.id=t.space_id
         WHERE t.id=?1 AND s.org IN (SELECT value FROM json_each(?2)) AND s.connected=1 AND t.archived=0",
         params![id, json!(orgs).to_string()],
         |r| r.get(0),
@@ -244,7 +246,7 @@ pub(super) fn require_thread(db: &Connection, orgs: &[String], id: &str) -> Resu
 
 fn threads(db: &Connection, orgs: &[String]) -> Result<Vec<Value>> {
     let mut stmt = db.prepare(
-        "SELECT t.id,t.title,s.kind,s.name,s.org FROM threads t JOIN spaces s ON s.id=t.space
+        "SELECT t.id,t.title,s.kind,s.name,s.org FROM threads t JOIN spaces s ON s.id=t.space_id
         WHERE s.org IN (SELECT value FROM json_each(?1)) AND s.kind!='today' AND s.connected=1 AND t.archived=0 ORDER BY t.rowid DESC LIMIT 250",
     ).map_err(err)?;
     let rows=stmt.query_map([json!(orgs).to_string()],|r|Ok(json!({
@@ -265,7 +267,7 @@ pub(super) fn authenticate(db: &Connection, token: &str, time: i64) -> Result<De
         return Err("Device disconnected".into());
     }
     let (raw,writable,id):(String,bool,String)=db.query_row(
-        "UPDATE remote_devices SET expires=? WHERE digest=? AND expires>? RETURNING org,writable,id",
+        "UPDATE remote_devices SET expires=? WHERE digest=? AND expires>? RETURNING org_ids,writable,id",
         params![time+TTL,hash(token),time],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))
     ).optional().map_err(err)?.ok_or("Device disconnected")?;
     let orgs = visible_orgs(db, &raw);
@@ -339,7 +341,7 @@ pub fn access(db: &mut Connection, token: &str, command: Command, time: i64) -> 
         }
         Command::Read { id } => {
             require_thread(&tx, &orgs, &id)?;
-            let mut stmt=tx.prepare("SELECT role,substr(body,1,32768),request FROM (SELECT role,body,request,id FROM messages WHERE internal=0 AND thread=? ORDER BY id DESC LIMIT 80) ORDER BY id").map_err(err)?;
+            let mut stmt=tx.prepare("SELECT role,substr(body,1,32768),request FROM (SELECT role,body,request,id FROM messages WHERE internal=0 AND thread_id=? ORDER BY id DESC LIMIT 80) ORDER BY id").map_err(err)?;
             let rows = stmt
                 .query_map([&id], |r| {
                     Ok(json!({"role":r.get::<_,String>(0)?,"text":r.get::<_,String>(1)?,"request":r.get::<_,Option<String>>(2)?}))

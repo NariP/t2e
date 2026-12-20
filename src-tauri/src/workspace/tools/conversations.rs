@@ -6,7 +6,7 @@ pub(super) fn sessions(db: &Connection, scope: &Scope, args: &Value) -> Result<V
     let archived = args["includeArchived"].as_bool().unwrap_or(false);
     let offset = number(args, "offset", 0, i64::MAX);
     let limit = number(args, "limit", 20, 40).max(1);
-    let filter = "t.space=?1 AND (?2 OR t.archived=0) AND (?3='' OR instr(lower(t.title),?3)>0)";
+    let filter = "t.space_id=?1 AND (?2 OR t.archived=0) AND (?3='' OR instr(lower(t.title),?3)>0)";
     let total: i64 = db
         .query_row(
             &format!("SELECT count(*) FROM threads t WHERE {filter}"),
@@ -17,9 +17,9 @@ pub(super) fn sessions(db: &Connection, scope: &Scope, args: &Value) -> Result<V
     let mut stmt = db
         .prepare(&format!(
             "SELECT t.id,t.title,t.archived,
- EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=t.id AND d.state='submitted'),
- coalesce((SELECT substr(m.body,1,{SUMMARY}) FROM messages m WHERE m.thread=t.id AND m.internal=0 AND m.role='assistant' ORDER BY m.id DESC LIMIT 1),''),
- coalesce((SELECT max(m.id) FROM messages m WHERE m.thread=t.id AND m.internal=0),0) AS latest
+ EXISTS(SELECT 1 FROM deliveries d WHERE d.thread_id=t.id AND d.state='submitted'),
+ coalesce((SELECT substr(m.body,1,{SUMMARY}) FROM messages m WHERE m.thread_id=t.id AND m.internal=0 AND m.role='assistant' ORDER BY m.id DESC LIMIT 1),''),
+ coalesce((SELECT max(m.id) FROM messages m WHERE m.thread_id=t.id AND m.internal=0),0) AS latest
  FROM threads t WHERE {filter} ORDER BY latest DESC,t.rowid DESC LIMIT ?4 OFFSET ?5"
         ))
         .map_err(error)?;
@@ -50,7 +50,7 @@ pub(super) fn history(db: &Connection, scope: &Scope, thread: &str, args: &Value
     let target = args["sessionId"].as_str().unwrap_or(thread);
     let inside: bool = db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM threads WHERE id=? AND space=?)",
+            "SELECT EXISTS(SELECT 1 FROM threads WHERE id=? AND space_id=?)",
             params![target, scope.space],
             |r| r.get(0),
         )
@@ -66,8 +66,8 @@ pub(super) fn history(db: &Connection, scope: &Scope, thread: &str, args: &Value
         let body: String = db
             .query_row(
                 "SELECT json_extract(i.value,'$.body') FROM messages m
-          JOIN bot_report_batches b ON b.message=m.id JOIN json_each(b.items) i
-          WHERE m.id=? AND m.thread=? AND m.internal=0 AND i.key=?",
+          JOIN bot_report_batches b ON b.message_id=m.id JOIN json_each(b.items) i
+          WHERE m.id=? AND m.thread_id=? AND m.internal=0 AND i.key=?",
                 params![id, target, index],
                 |r| r.get(0),
             )
@@ -79,7 +79,7 @@ pub(super) fn history(db: &Connection, scope: &Scope, thread: &str, args: &Value
     }
     let total: i64 = db
         .query_row(
-            "SELECT count(*) FROM messages WHERE internal=0 AND thread=?",
+            "SELECT count(*) FROM messages WHERE internal=0 AND thread_id=?",
             [target],
             |r| r.get(0),
         )
@@ -90,7 +90,7 @@ pub(super) fn history(db: &Connection, scope: &Scope, thread: &str, args: &Value
         number(args, "offset", 0, i64::MAX)
     };
     let mut stmt = db
-        .prepare("SELECT id,role,body,(SELECT json_array_length(items) FROM bot_report_batches WHERE message=messages.id) FROM messages WHERE internal=0 AND thread=? ORDER BY id LIMIT ? OFFSET ?")
+        .prepare("SELECT id,role,body,(SELECT json_array_length(items) FROM bot_report_batches WHERE message_id=messages.id) FROM messages WHERE internal=0 AND thread_id=? ORDER BY id LIMIT ? OFFSET ?")
         .map_err(error)?;
     let rows = stmt
         .query_map(params![target, limit, offset], |r| {
@@ -127,7 +127,7 @@ pub(super) fn send_session(ctx: &Context, scope: &Scope, args: &Value) -> Result
     let open: bool = ctx
         .db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM threads WHERE id=? AND space=? AND archived=0)",
+            "SELECT EXISTS(SELECT 1 FROM threads WHERE id=? AND space_id=? AND archived=0)",
             params![target, scope.space],
             |r| r.get(0),
         )

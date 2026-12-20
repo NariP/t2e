@@ -10,7 +10,7 @@ fn project_repo_dir(
     let org: String = ctx
         .db
         .query_row(
-            "SELECT s.org FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.connected=1",
+            "SELECT s.org FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND s.connected=1",
             [ctx.thread],
             |r| r.get(0),
         )

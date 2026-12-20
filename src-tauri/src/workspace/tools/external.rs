@@ -145,7 +145,7 @@ fn ensure_project_external_thread(ctx: &Context, scope: &Scope, thread: &str) ->
     let belongs: bool = ctx
         .db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM external_logs WHERE thread=? AND project=?)",
+            "SELECT EXISTS(SELECT 1 FROM external_logs WHERE thread_id=? AND project_id=?)",
             params![thread, scope.space],
             |r| r.get(0),
         )

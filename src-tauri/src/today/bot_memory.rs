@@ -151,7 +151,7 @@ fn index(memory: &Memory, query: &str) -> Result<(Slot, usize)> {
 fn stored(db: &Connection, bot: &str) -> Result<(String, Option<Memory>)> {
     let (text, data): (String, Option<String>) = db
         .query_row(
-            "SELECT s.memory,m.data FROM spaces s LEFT JOIN bot_memory_sections m ON m.bot=s.id WHERE s.id=? AND s.kind='bot'",
+            "SELECT s.memory,m.data FROM spaces s LEFT JOIN bot_memory_sections m ON m.bot_id=s.id WHERE s.id=? AND s.kind='bot'",
             [bot],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -190,7 +190,7 @@ pub(crate) fn store(db: &Connection, org: &str, bot: &str, memory: &Memory) -> R
         return Err("Choose a bot in this organization.".into());
     }
     db.execute(
-        "INSERT INTO bot_memory_sections(bot,data) VALUES(?,?) ON CONFLICT(bot) DO UPDATE SET data=excluded.data",
+        "INSERT INTO bot_memory_sections(bot_id,data) VALUES(?,?) ON CONFLICT(bot_id) DO UPDATE SET data=excluded.data",
         params![bot, data],
     )
     .map_err(err)?;
@@ -321,14 +321,14 @@ pub(crate) fn open_threads(db: &Connection, bot: &str) -> Result<Value> {
             "SELECT json_group_array(json(item)) FROM (
             SELECT json_object('kind',CASE WHEN o.status='needs_input' THEN 'needsInput' ELSE 'task' END,
               'id',c.id,'title',c.title,'detail',coalesce(o.summary,'')) item
-            FROM tasks k JOIN threads p ON p.id=k.parent JOIN threads c ON c.id=k.child
-            LEFT JOIN (SELECT thread,json_extract(body,'$.status') status,json_extract(body,'$.summary') summary,
-              row_number() OVER (PARTITION BY thread ORDER BY rowid DESC) n FROM run_outcomes) o ON o.thread=c.id AND o.n=1
-            WHERE p.space=?1 AND c.archived=0 AND (k.state='ready' OR (k.state='done' AND o.status='needs_input'))
+            FROM tasks k JOIN threads p ON p.id=k.parent_thread_id JOIN threads c ON c.id=k.child_thread_id
+            LEFT JOIN (SELECT thread_id AS thread,json_extract(body,'$.status') status,json_extract(body,'$.summary') summary,
+              row_number() OVER (PARTITION BY thread_id ORDER BY rowid DESC) n FROM run_outcomes) o ON o.thread=c.id AND o.n=1
+            WHERE p.space_id=?1 AND c.archived=0 AND (k.state='ready' OR (k.state='done' AND o.status='needs_input'))
             UNION ALL
             SELECT json_object('kind',q.kind,'id',c.id,'title',c.title,'detail',substr(q.prompt,1,200))
-            FROM thread_decisions q JOIN tasks k ON k.child=q.thread JOIN threads p ON p.id=k.parent JOIN threads c ON c.id=k.child
-            WHERE p.space=?1 AND q.state='pending'
+            FROM thread_decisions q JOIN tasks k ON k.child_thread_id=q.thread_id JOIN threads p ON p.id=k.parent_thread_id JOIN threads c ON c.id=k.child_thread_id
+            WHERE p.space_id=?1 AND q.state='pending'
             LIMIT 30)",
             [bot],
             |r| r.get(0),
@@ -503,8 +503,8 @@ fn count_or_prune_project_runs(
         if dry_run {
             let count: i64 = db
                 .query_row(
-                    "SELECT count(*) FROM memories WHERE space=?1 AND category='run'
-                     AND id NOT IN (SELECT id FROM memories WHERE space=?1 AND category='run' ORDER BY id DESC LIMIT ?2)",
+                    "SELECT count(*) FROM memories WHERE space_id=?1 AND category='run'
+                     AND id NOT IN (SELECT id FROM memories WHERE space_id=?1 AND category='run' ORDER BY id DESC LIMIT ?2)",
                     params![space_id, keep as i64],
                     |r| r.get(0),
                 )
@@ -513,8 +513,8 @@ fn count_or_prune_project_runs(
         } else {
             let deleted = db
                 .execute(
-                    "DELETE FROM memories WHERE space=?1 AND category='run'
-                     AND id NOT IN (SELECT id FROM memories WHERE space=?1 AND category='run' ORDER BY id DESC LIMIT ?2)",
+                    "DELETE FROM memories WHERE space_id=?1 AND category='run'
+                     AND id NOT IN (SELECT id FROM memories WHERE space_id=?1 AND category='run' ORDER BY id DESC LIMIT ?2)",
                     params![space_id, keep as i64],
                 )
                 .map_err(err)?;
@@ -532,7 +532,7 @@ pub(crate) fn reset(db: &Connection, org: &str, bot: &str, opts: ResetOptions) -
     if !opts.dry_run {
         let busy: bool = db
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM followups f JOIN threads t ON t.id=f.thread WHERE t.space=?1 AND f.state IN ('sending','running'))",
+                "SELECT EXISTS(SELECT 1 FROM followups f JOIN threads t ON t.id=f.thread_id WHERE t.space_id=?1 AND f.state IN ('sending','running'))",
                 [bot],
                 |r| r.get(0),
             )
@@ -647,7 +647,7 @@ pub(crate) fn reset(db: &Connection, org: &str, bot: &str, opts: ResetOptions) -
     }
     store(db, org, bot, &next)?;
     let mut stmt = db
-        .prepare("SELECT id FROM threads WHERE space=?1 AND archived=0")
+        .prepare("SELECT id FROM threads WHERE space_id=?1 AND archived=0")
         .map_err(err)?;
     let home_threads = stmt
         .query_map([bot], |r| r.get::<_, String>(0))
@@ -659,7 +659,7 @@ pub(crate) fn reset(db: &Connection, org: &str, bot: &str, opts: ResetOptions) -
     for tid in &home_threads {
         let max_id: i64 = db
             .query_row(
-                "SELECT coalesce(max(id), 0) FROM messages WHERE thread=?1",
+                "SELECT coalesce(max(id), 0) FROM messages WHERE thread_id=?1",
                 [tid],
                 |r| r.get(0),
             )
@@ -673,10 +673,13 @@ pub(crate) fn reset(db: &Connection, org: &str, bot: &str, opts: ResetOptions) -
             )?;
             crate::workspace::model::history::mark_compacted(db, tid)?;
         }
-        db.execute("DELETE FROM thread_sessions WHERE thread=?1", [tid])
+        db.execute("DELETE FROM thread_sessions WHERE thread_id=?1", [tid])
             .map_err(err)?;
-        db.execute("DELETE FROM thread_context_sections WHERE thread=?1", [tid])
-            .map_err(err)?;
+        db.execute(
+            "DELETE FROM thread_context_sections WHERE thread_id=?1",
+            [tid],
+        )
+        .map_err(err)?;
         refreshed_threads += 1;
     }
     let project_runs_deleted = if keep_runs > 0 {

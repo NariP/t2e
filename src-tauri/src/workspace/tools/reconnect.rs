@@ -42,7 +42,7 @@ fn list(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     let mut stmt = ctx
         .db
         .prepare(
-            "SELECT s.id,s.name,s.org,coalesce(s.path,'') FROM spaces s JOIN imported_project_folders f ON f.project=s.id WHERE f.approved=0 AND s.kind='project' ORDER BY s.name,s.id",
+            "SELECT s.id,s.name,s.org,coalesce(s.path,'') FROM spaces s JOIN imported_project_folders f ON f.project_id=s.id WHERE f.approved=0 AND s.kind='project' ORDER BY s.name,s.id",
         )
         .map_err(error)?;
     let rows = stmt
@@ -93,7 +93,7 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
     let (name, org, saved_path): (String, String, Option<String>) = ctx
         .db
         .query_row(
-            "SELECT s.name,s.org,s.path FROM spaces s JOIN imported_project_folders f ON f.project=s.id WHERE s.id=?1 AND s.kind='project' AND f.approved=0",
+            "SELECT s.name,s.org,s.path FROM spaces s JOIN imported_project_folders f ON f.project_id=s.id WHERE s.id=?1 AND s.kind='project' AND f.approved=0",
             [id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )

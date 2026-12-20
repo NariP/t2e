@@ -329,11 +329,11 @@ printf '%s\n' '{"type":"message","id":"a","text":"ok"}' '{"type":"done","status"
     let db = database(fixture.profile.path()).unwrap();
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org) VALUES('bot','bot','Planner','personal');
-        INSERT INTO threads(id,space,title) VALUES('bot-chat','bot','Chat');",
+        INSERT INTO threads(id,space_id,title) VALUES('bot-chat','bot','Chat');",
     )
     .unwrap();
     db.execute(
-        "INSERT INTO tasks(request,parent,child,prompt,state) VALUES('task-1','bot-chat',?,'Fix it','ready')",
+        "INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt,state) VALUES('task-1','bot-chat',?,'Fix it','ready')",
         [&fixture.thread],
     )
     .unwrap();
@@ -533,12 +533,12 @@ fn expired_live_decision_is_cleared_from_pending_when_answered_after_run_ends() 
     let mut db = database(fixture.profile.path()).unwrap();
     let id = "44444444-4444-4444-8444-444444444444";
     db.execute(
-        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'approval','Run build\ncargo build','[\"approve\",\"deny\"]','{\"operation\":\"create\"}')",
+        "INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'approval','Run build\ncargo build','[\"approve\",\"deny\"]','{\"operation\":\"create\"}')",
         rusqlite::params![id, fixture.thread, format!("live:{id}"), id],
     )
     .unwrap();
     db.execute(
-        "INSERT INTO live_decisions(decision,questions) VALUES(?,'[]')",
+        "INSERT INTO live_decisions(decision_id,questions) VALUES(?,'[]')",
         [id],
     )
     .unwrap();
@@ -567,7 +567,7 @@ fn expired_live_decision_is_cleared_from_pending_when_answered_after_run_ends() 
     assert_eq!(row, ("denied".into(), "expired".into()));
     let live_count: i64 = db
         .query_row(
-            "SELECT count(*) FROM live_decisions WHERE decision=?",
+            "SELECT count(*) FROM live_decisions WHERE decision_id=?",
             [id],
             |r| r.get(0),
         )
@@ -671,7 +671,7 @@ printf '%s\n' '{"type":"done","status":"completed"}'
     run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
     let db = database(fixture.profile.path()).unwrap();
     let details: Vec<String> = db
-        .prepare("SELECT detail FROM run_activities WHERE thread=? ORDER BY id")
+        .prepare("SELECT detail FROM run_activities WHERE thread_id=? ORDER BY id")
         .unwrap()
         .query_map([&fixture.thread], |r| r.get(0))
         .unwrap()
@@ -778,7 +778,7 @@ printf '%s\n' '{"type":"done","status":"failed","error":"The runner crashed"}'
     let db = database(fixture.profile.path()).unwrap();
     let kept: String = db
         .query_row(
-            "SELECT body FROM messages WHERE thread=? AND role='assistant'",
+            "SELECT body FROM messages WHERE thread_id=? AND role='assistant'",
             [&fixture.thread],
             |r| r.get(0),
         )
@@ -823,7 +823,7 @@ fn a_compaction_clears_the_meter_and_makes_the_next_turn_resend_memory() {
     let out = tempdir().unwrap();
     let db = database(fixture.profile.path()).unwrap();
     db.execute(
-        "INSERT INTO thread_context_sections(thread,runner,section,digest) VALUES(?,'claude','bot_soul','old')",
+        "INSERT INTO thread_context_sections(thread_id,runner,section,digest) VALUES(?,'claude','bot_soul','old')",
         [&fixture.thread],
     )
     .unwrap();
@@ -840,7 +840,7 @@ printf '%s\n' '{"type":"done","status":"completed"}'
     assert_eq!(finished.meter.used, None);
     let kept: i64 = db
         .query_row(
-            "SELECT count(*) FROM thread_context_sections WHERE thread=?",
+            "SELECT count(*) FROM thread_context_sections WHERE thread_id=?",
             [&fixture.thread],
             |r| r.get(0),
         )
@@ -929,7 +929,7 @@ printf '%s\n' '{"type":"message","id":"a","text":"Updated"}' '{"type":"done","st
     assert_eq!(state(&fixture, second).unwrap().0, "ready");
     let said: String = db
         .query_row(
-            "SELECT body FROM messages WHERE thread=? AND role='user' ORDER BY id DESC LIMIT 1",
+            "SELECT body FROM messages WHERE thread_id=? AND role='user' ORDER BY id DESC LIMIT 1",
             [&fixture.thread],
             |r| r.get(0),
         )
@@ -979,7 +979,7 @@ fn a_sent_first_message_keeps_the_screen_request_and_its_attachments() {
     let out = tempdir().unwrap();
     let mut db = database(fixture.profile.path()).unwrap();
     db.execute(
-        "INSERT INTO thread_run_settings(thread,request,settings) VALUES(?,'earlier','{\"runner\":\"claude\",\"model\":\"\",\"effort\":null}')",
+        "INSERT INTO thread_run_settings(thread_id,request,settings) VALUES(?,'earlier','{\"runner\":\"claude\",\"model\":\"\",\"effort\":null}')",
         [&fixture.thread],
     )
     .unwrap();
@@ -991,7 +991,7 @@ fn a_sent_first_message_keeps_the_screen_request_and_its_attachments() {
     )
     .unwrap();
     db.execute(
-        "INSERT INTO media_drafts(thread,digest,name) VALUES(?,?,'notes.txt')",
+        "INSERT INTO media_drafts(thread_id,digest,name) VALUES(?,?,'notes.txt')",
         params![fixture.thread, stored.digest],
     )
     .unwrap();
@@ -1051,7 +1051,7 @@ printf '%s\n' '{"type":"message","id":"a","text":"Read"}' '{"type":"done","statu
     );
     let drafts: i64 = db
         .query_row(
-            "SELECT count(*) FROM media_drafts WHERE thread=?",
+            "SELECT count(*) FROM media_drafts WHERE thread_id=?",
             [&fixture.thread],
             |r| r.get(0),
         )
@@ -1187,7 +1187,7 @@ fn manual_profile_switch_on_same_runner_drops_remote_resume_so_history_transfers
     )
     .unwrap();
     db.execute(
-        "INSERT INTO thread_sessions(thread,runner,remote,profile_id) VALUES(?,'claude','remote-p1',?)",
+        "INSERT INTO thread_sessions(thread_id,runner,remote,profile_id) VALUES(?,'claude','remote-p1',?)",
         rusqlite::params![fixture.thread, first.id],
     )
     .unwrap();
@@ -1209,16 +1209,18 @@ fn performance_contract_six_thousand_memories_are_scoped_pinned_and_sent_as_delt
     f.options.custom_provider_id = Some("synthetic".into());
     let mut db = database(f.profile.path()).unwrap();
     let project: String = db
-        .query_row("SELECT space FROM threads WHERE id=?", [&f.thread], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT space_id AS space FROM threads WHERE id=?",
+            [&f.thread],
+            |r| r.get(0),
+        )
         .unwrap();
     db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES
       ('ops','project','Ops','acme-ops'),('beta','project','Beta','beta'),('gamma','project','Gamma','gamma'),('masked','bot','Hidden','personal');
-      INSERT INTO threads(id,space,title) VALUES ('masked','masked','Hidden');
-      INSERT INTO messages(id,thread,role,body) VALUES(17,'masked','user','hidden source');").unwrap();
+      INSERT INTO threads(id,space_id,title) VALUES ('masked','masked','Hidden');
+      INSERT INTO messages(id,thread_id,role,body) VALUES(17,'masked','user','hidden source');").unwrap();
     db.execute("WITH RECURSIVE seq(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM seq WHERE i<6000)
-      INSERT INTO memories(space,org,category,namespace,archived,body)
+      INSERT INTO memories(space_id,org,category,namespace,archived,body)
       SELECT s.id,s.org,CASE i%3 WHEN 0 THEN 'decision' WHEN 1 THEN 'run' ELSE 'note' END,
       CASE i%5 WHEN 0 THEN 'do_not' WHEN 1 THEN 'preference' ELSE 'fact' END, i%7=0,
       s.org||' 자료 '||printf('%0250d',i) FROM seq JOIN spaces s ON s.id=CASE i%4 WHEN 0 THEN ?1 WHEN 1 THEN 'ops' WHEN 2 THEN 'beta' ELSE 'gamma' END",[&project]).unwrap();
@@ -1267,7 +1269,7 @@ fn performance_contract_six_thousand_memories_are_scoped_pinned_and_sent_as_delt
         ("ops", "acme-ops", "검토-alpha:결과 private", "", "fact", 0),
         ("gamma", "gamma", "검토-alpha:결과 foreign", "", "fact", 0),
     ] {
-        db.execute("INSERT INTO memories(space,org,category,body,source_ref,namespace,archived) VALUES(?,?,'decision',?,?,?,?)",params![space,org,body,source,namespace,archived]).unwrap();
+        db.execute("INSERT INTO memories(space_id,org,category,body,source_ref,namespace,archived) VALUES(?,?,'decision',?,?,?,?)",params![space,org,body,source,namespace,archived]).unwrap();
     }
     crate::profile::ProfileRoot(f.profile.path().into())
         .write(
@@ -1322,7 +1324,7 @@ fn performance_contract_six_thousand_memories_are_scoped_pinned_and_sent_as_delt
     let mut prefix = None;
     for i in 0..3 {
         if i == 2 {
-            db.execute("INSERT INTO memories(space,org,category,body) VALUES(?,'personal','decision','newly pinned')",[&project]).unwrap();
+            db.execute("INSERT INTO memories(space_id,org,category,body) VALUES(?,'personal','decision','newly pinned')",[&project]).unwrap();
         }
         let mut captured = None;
         model::turn(
@@ -1364,7 +1366,7 @@ fn performance_contract_six_thousand_memories_are_scoped_pinned_and_sent_as_delt
         assert!(!payload["tools"].as_array().unwrap().is_empty());
         let bytes = serde_json::to_vec(&(&payload["context"], &payload["tools"])).unwrap();
         assert_eq!(prefix.get_or_insert_with(|| bytes.clone()), &bytes);
-        let digest:String=db.query_row("SELECT digest FROM thread_context_sections WHERE thread=? AND section='pinned_notes'",[&f.thread],|r|r.get(0)).unwrap();
+        let digest:String=db.query_row("SELECT digest FROM thread_context_sections WHERE thread_id=? AND section='pinned_notes'",[&f.thread],|r|r.get(0)).unwrap();
         use sha2::{Digest, Sha256};
         assert_eq!(digest, format!("{:x}", Sha256::digest(notes.as_bytes())));
         match i {
@@ -1455,7 +1457,7 @@ fn an_image_the_runner_made_opens_from_the_reply_after_the_profile_is_gone() {
     let space: String = database(root)
         .unwrap()
         .query_row(
-            "SELECT space FROM threads WHERE id=?",
+            "SELECT space_id AS space FROM threads WHERE id=?",
             [&fixture.thread],
             |r| r.get(0),
         )
@@ -1505,7 +1507,7 @@ fn interrupted_bridge_or_runner_preserves_partial_reply_and_closes_both_records(
         assert!(start.elapsed() < Duration::from_secs(10));
         let text: String = db
             .query_row(
-                "SELECT group_concat(body) FROM messages WHERE thread=?",
+                "SELECT group_concat(body) FROM messages WHERE thread_id=?",
                 [&f.thread],
                 |r| r.get(0),
             )
@@ -1549,9 +1551,11 @@ fn login_code_fake_runner_receives_only_status_and_no_record_contains_the_value(
     let out = tempdir().unwrap();
     let db = database(f.profile.path()).unwrap();
     let project: String = db
-        .query_row("SELECT space FROM threads WHERE id=?", [&f.thread], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT space_id AS space FROM threads WHERE id=?",
+            [&f.thread],
+            |r| r.get(0),
+        )
         .unwrap();
     let terminals = Terminals::shared();
     let id = terminals
@@ -1644,11 +1648,11 @@ fn delegated(fixture: &Fixture) -> Connection {
     let db = database(fixture.profile.path()).unwrap();
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org) VALUES('bot','bot','Inbox','personal');
-        INSERT INTO threads(id,space,title) VALUES('bot-chat','bot','Chat');",
+        INSERT INTO threads(id,space_id,title) VALUES('bot-chat','bot','Chat');",
     )
     .unwrap();
     db.execute(
-        "INSERT INTO tasks(request,parent,child,prompt,state) VALUES('task-1','bot-chat',?,'Find who made the branch','ready')",
+        "INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt,state) VALUES('task-1','bot-chat',?,'Find who made the branch','ready')",
         [&fixture.thread],
     )
     .unwrap();
@@ -1657,7 +1661,7 @@ fn delegated(fixture: &Fixture) -> Connection {
 
 fn parent_lines(db: &Connection) -> Vec<(String, String)> {
     let mut rows = db
-        .prepare("SELECT role,body FROM messages WHERE thread='bot-chat' ORDER BY id")
+        .prepare("SELECT role,body FROM messages WHERE thread_id='bot-chat' ORDER BY id")
         .unwrap();
     rows.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
         .unwrap()

@@ -17,30 +17,43 @@ const RUST_NON_CODE =
 const FLAG_NAME =
   /^(?:archived|enabled|paused|is_\w+|done|handled|delivered|acknowledged|writable|unread|important|internal|connected|interrupted|closed|approved)$/u;
 const STATE_NAME = /^(?:state|status|phase)$/u;
-const THREAD_NAME = /^(?:thread|thread_id|lead_thread|owner_thread)$/u;
+const THREAD_NAME = /^(?:thread|thread_id|lead_thread(?:_id)?|owner_thread(?:_id)?)$/u;
 const OLD_TIME_NAME = /^(?:created|updated)$/u;
+const LEGACY_FLAGS_WITHOUT_CHECK = {
+  "tickets.is_project":
+    "Existing ticket integers are read as booleans; the rename leaves their domain intact.",
+};
 const OPEN_STATE_WITHOUT_CHECK = {
   "bot_receipts.phase": "A bot tier from settings can be any string.",
   "routine_runs.cause": "The occurrence key can include a timestamp or the ID of a parent run.",
 };
 const EXTRA_JSON_COLUMNS = new Set([
-  "deployment_cache.value",
-  "remote_codes.org",
-  "remote_devices.org",
+  "deployment_records.value",
+  "remote_codes.org_ids",
+  "remote_devices.org_ids",
   "run_jobs.record",
 ]);
+const NATURAL_FOREIGN_KEYS = new Set([
+  "balance_sources.org:today_balances",
+  "balance_sources.service:today_balances",
+  "media_chunks.digest:media_objects",
+  "media_drafts.digest:media_links",
+  "media_drafts.name:media_links",
+  "media_links.digest:media_objects",
+  "project_folder_cards.token:tool_approvals",
+]);
 const THREAD_REF_WITHOUT_FK = {
-  "addon_drafts.thread":
+  "addon_drafts.thread_id":
     "Drafts can be reviewed and saved from their project after the source thread is removed.",
-  "connector_drafts.thread":
+  "connector_drafts.thread_id":
     "Drafts can be reviewed and registered from their project after the source thread is removed.",
-  "client_requests.thread":
+  "client_requests.thread_id":
     "The request keeps its original thread for idempotency and responses after thread removal.",
-  "storage_reviews.thread":
+  "storage_reviews.thread_id":
     "Storage reviews are found by ticket and scope, independently of their originating thread.",
-  "worktree_locks.owner_thread":
+  "worktree_locks.owner_thread_id":
     "The process that owns the filesystem lock releases it independently of the thread.",
-  "runner_scratch.thread":
+  "runner_scratch.thread_id":
     "The row identifies a scratch directory to remove after the thread is deleted.",
 };
 const QUERY_START = /^(?:select|with|update|delete)\b/iu;
@@ -66,6 +79,7 @@ export const BUDGET = {
   stateWithoutCheck: 0,
   timeNames: 0,
   threadRefWithoutFk: 0,
+  foreignKeyColumnNames: 0,
   threadExtensions: 12,
   messageExtensions: 7,
   unusedTables: 0,
@@ -80,7 +94,7 @@ export const BUDGET = {
   selectStars: 0,
   bindingMismatches: 0,
   workspaceUnpreparedSql: 0,
-  unexecutedSql: 132,
+  unexecutedSql: 26,
 };
 
 function open(schema) {
@@ -130,6 +144,7 @@ export function inspectSchema(schema) {
     stateWithoutCheck: [],
     timeNames: [],
     threadRefWithoutFk: [],
+    foreignKeyColumnNames: [],
     threadExtensions: [],
     messageExtensions: [],
     messageTriggers: [],
@@ -156,6 +171,12 @@ export function inspectSchema(schema) {
         key.columns.every((column, at) => index[at] === column),
       );
       if (!covered) found.fkWithoutIndex.push(`${name}(${key.columns.join(",")})`);
+      for (const column of key.columns) {
+        const label = `${name}.${column}`;
+        if (!column.endsWith("_id") && !NATURAL_FOREIGN_KEYS.has(`${label}:${key.parent}`)) {
+          found.foreignKeyColumnNames.push(label);
+        }
+      }
     }
     if (!/\)\s*STRICT\s*(?:,\s*WITHOUT\s+ROWID\s*)?$/iu.test(sql)) found.notStrict.push(name);
     for (const column of columns) {
@@ -168,7 +189,11 @@ export function inspectSchema(schema) {
         found.jsonWithoutCheck.push(label);
       }
       const isFlag = /^INT/iu.test(column.type) && FLAG_NAME.test(column.name);
-      if (isFlag && !hasCheck(sql, column.name, "COLUMN\\s+IN\\s*\\(\\s*0\\s*,\\s*1\\s*\\)")) {
+      if (
+        isFlag &&
+        !Object.hasOwn(LEGACY_FLAGS_WITHOUT_CHECK, label) &&
+        !hasCheck(sql, column.name, "COLUMN\\s+IN\\s*\\(\\s*0\\s*,\\s*1\\s*\\)")
+      ) {
         found.flagWithoutCheck.push(label);
       }
       if (

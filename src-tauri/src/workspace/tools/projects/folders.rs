@@ -167,7 +167,7 @@ pub(super) fn request(root: &Path, db: &Connection, args: &Value) -> Result<Valu
     let decision = args["decision"]
         .as_str()
         .ok_or("승인 카드를 선택해 주세요.")?;
-    let (token,thread,org,name,target,bot):(String,String,String,String,String,bool)=db.query_row("SELECT a.token,a.thread,json_extract(a.call,'$.org'),json_extract(a.call,'$.name'),c.target,json_extract(a.call,'$.botId') IS NOT NULL FROM thread_decisions d JOIN tool_approvals a ON d.thread=a.thread AND a.tool='projects' JOIN project_folder_cards c ON a.token=c.token AND d.id=c.decision WHERE d.id=? AND d.state='pending' AND d.kind='approval' AND a.expires>=unixepoch() LIMIT 1",[decision],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).map_err(|_|"프로젝트 만들기 승인이 만료됐어요.")?;
+    let (token,thread,org,name,target,bot):(String,String,String,String,String,bool)=db.query_row("SELECT a.token,a.thread_id AS thread,json_extract(a.call,'$.org'),json_extract(a.call,'$.name'),c.target,json_extract(a.call,'$.botId') IS NOT NULL FROM thread_decisions d JOIN tool_approvals a ON d.thread_id=a.thread_id AND a.tool='projects' JOIN project_folder_cards c ON a.token=c.token AND d.id=c.decision WHERE d.id=? AND d.state='pending' AND d.kind='approval' AND a.expires>=unixepoch() LIMIT 1",[decision],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).map_err(|_|"프로젝트 만들기 승인이 만료됐어요.")?;
     crate::today::dialogue::privacy(root, &org)?;
     let path = Path::new(&target);
     let dir = match args["parent"].as_str() {
@@ -220,7 +220,7 @@ pub fn workspace_project_folder(
         crate::today::dialogue::privacy(&root.0, &org)?;
         let folder = if let Some(thread) = request["thread"].as_str() {
             db.query_row(
-                "SELECT 1 FROM threads WHERE id=? AND space=?",
+                "SELECT 1 FROM threads WHERE id=? AND space_id=?",
                 params![thread, id],
                 |_| Ok(()),
             )

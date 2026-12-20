@@ -76,8 +76,8 @@ pub fn progress(db: &Connection, replies: &Replies, ids: &[String]) -> Result<Va
             .query_row(
                 "SELECT json_object('text',substr(text,1,400),'detail',substr(detail,1,400),'at',at,
                  'steps',(SELECT count(*) FROM run_activities b WHERE b.request=a.request AND b.detail<>'실행 중'))
-                 FROM run_activities a WHERE thread=?1
-                 AND request=(SELECT id FROM run_jobs WHERE thread=?1 ORDER BY rowid DESC LIMIT 1)
+                 FROM run_activities a WHERE thread_id=?1
+                 AND request=(SELECT id FROM run_jobs WHERE thread_id=?1 ORDER BY rowid DESC LIMIT 1)
                  AND text<>'Runner diagnostic' ORDER BY id DESC LIMIT 1",
                 [id],
                 |r| r.get::<_, String>(0),
@@ -90,7 +90,7 @@ pub fn progress(db: &Connection, replies: &Replies, ids: &[String]) -> Result<Va
         entry["error"] = db
             .query_row(
                 "SELECT CASE WHEN role='error' THEN substr(body,1,400) END FROM messages
-                 WHERE thread=? AND role IN ('assistant','error') ORDER BY id DESC LIMIT 1",
+                 WHERE thread_id=? AND role IN ('assistant','error') ORDER BY id DESC LIMIT 1",
                 [id],
                 |r| r.get::<_, Option<String>>(0),
             )

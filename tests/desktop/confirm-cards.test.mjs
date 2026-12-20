@@ -204,7 +204,7 @@ test("F01-09 expired, unconfirmed crash, changed target, unknown ticket and extr
 
   const db = new DatabaseSync(join(app.root, "workspace.sqlite3"), { timeout: 5000 });
   const insert = db.prepare(
-    "INSERT INTO tickets(ticket,thread,org,space,project,kind,payload,card,state,boot,expires,created_at) VALUES(?,?,?,?,?,'session.archive',?,?,?, ?, ?, unixepoch())",
+    "INSERT INTO tickets(ticket,thread_id,org,space_id,is_project,kind,payload,card,state,boot,expires,created_at) VALUES(?,?,?,?,?,'session.archive',?,?,?, ?, ?, unixepoch())",
   );
   const sampleCard = JSON.stringify({
     title: "대화 1개 보관",

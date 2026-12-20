@@ -10,7 +10,7 @@ fn a_conversation_group_is_scoped_to_its_live_visible_space() {
     )
     .unwrap();
     db.execute(
-        "INSERT INTO threads(id,space,title) VALUES('thread-a','bot-a','Review')",
+        "INSERT INTO threads(id,space_id,title) VALUES('thread-a','bot-a','Review')",
         [],
     )
     .unwrap();

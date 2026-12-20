@@ -156,7 +156,7 @@ pub type Result<T> = std::result::Result<T, String>;
 
 pub fn insert(db: &Connection, run: &Run) -> Result<()> {
     db.execute(
-        "INSERT INTO workflow_runs(id,artifact,org,thread,body,state) VALUES(?,?,?,?,?,?)",
+        "INSERT INTO workflow_runs(id,artifact,org,thread_id,body,state) VALUES(?,?,?,?,?,?)",
         params![
             run.id.to_string(),
             run.artifact.to_string(),
@@ -203,7 +203,7 @@ pub fn save(db: &Connection, before: &str, run: &Run) -> Result<bool> {
 pub(crate) fn owns(db: &Connection, thread: &str, child: &str) -> Result<bool> {
     db.query_row(
         "SELECT EXISTS(SELECT 1 FROM workflow_runs r,json_each(r.body,'$.items') s,json_each(s.value) i
-         WHERE r.thread=?1 AND r.state NOT IN ('done','stopped')
+         WHERE r.thread_id=?1 AND r.state NOT IN ('done','stopped')
          AND json_extract(i.value,'$.outcome.Waiting.kind')='conversation'
          AND json_extract(i.value,'$.outcome.Waiting.id')=?2)",
         [thread, child],

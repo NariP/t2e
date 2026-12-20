@@ -25,13 +25,13 @@ fn fixture() -> Fixture {
     let target = new(&mut db, &work, "Contract review");
     let foreign = new(&mut db, &personal, "Personal notes");
     db.execute(
-        "INSERT INTO messages(thread,role,body) VALUES(?,'user','Ask Contract review when we ship')",
+        "INSERT INTO messages(thread_id,role,body) VALUES(?,'user','Ask Contract review when we ship')",
         [&source],
     )
     .unwrap();
     let user_message = db.last_insert_rowid();
     db.execute(
-        "INSERT INTO messages(thread,role,body) VALUES(?,'assistant','Checking')",
+        "INSERT INTO messages(thread_id,role,body) VALUES(?,'assistant','Checking')",
         [&source],
     )
     .unwrap();
@@ -141,7 +141,7 @@ fn ask_queues_same_org_inquiry_deduplicates_retries_and_tracks_status() {
     assert_eq!(retry["id"], "req-ask-1");
     let queue_count: i64 =
         f.db.query_row(
-            "SELECT count(*) FROM followups WHERE thread=?",
+            "SELECT count(*) FROM followups WHERE thread_id=?",
             [&f.target],
             |r| r.get(0),
         )
@@ -175,7 +175,7 @@ fn notify_records_message_without_draining_and_cancel_stops_waiting_inquiry() {
     assert_eq!(cancelled["state"], "cancelled");
     let queue_count: i64 =
         f.db.query_row(
-            "SELECT count(*) FROM followups WHERE thread=?",
+            "SELECT count(*) FROM followups WHERE thread_id=?",
             [&f.target],
             |r| r.get(0),
         )
@@ -202,7 +202,7 @@ fn notify_records_message_without_draining_and_cancel_stops_waiting_inquiry() {
     assert!(drained.borrow().is_empty());
     let body: String =
         f.db.query_row(
-            "SELECT body FROM messages WHERE thread=? ORDER BY id DESC LIMIT 1",
+            "SELECT body FROM messages WHERE thread_id=? ORDER BY id DESC LIMIT 1",
             [&f.target],
             |r| r.get(0),
         )
@@ -256,13 +256,13 @@ fn ask_reply_wakes_source_with_typed_inquiry_reply_packet_and_outcome_ref() {
         )
         .unwrap();
     f.db.execute(
-        "INSERT INTO messages(thread,role,body) VALUES(?,'assistant','Signed by legal team.')",
+        "INSERT INTO messages(thread_id,role,body) VALUES(?,'assistant','Signed by legal team.')",
         [&f.target],
     )
     .unwrap();
     let reply_msg_id = f.db.last_insert_rowid();
     f.db.execute(
-        "INSERT INTO run_outcomes(thread,request,body) VALUES(?,?,?)",
+        "INSERT INTO run_outcomes(thread_id,request,body) VALUES(?,?,?)",
         params![
             f.target,
             queue_req,
@@ -289,7 +289,7 @@ fn ask_reply_wakes_source_with_typed_inquiry_reply_packet_and_outcome_ref() {
     .unwrap();
     let wake_text: String =
         f.db.query_row(
-            "SELECT text FROM followups WHERE thread=? ORDER BY id DESC LIMIT 1",
+            "SELECT text FROM followups WHERE thread_id=? ORDER BY id DESC LIMIT 1",
             [&f.source],
             |r| r.get(0),
         )

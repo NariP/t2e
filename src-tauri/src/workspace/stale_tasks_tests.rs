@@ -30,13 +30,13 @@ fn fixture() -> Fixture {
         .to_owned();
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org) VALUES('bot','bot','Planner','one');
-        INSERT INTO threads(id,space,title) VALUES('parent','bot','Plan');",
+        INSERT INTO threads(id,space_id,title) VALUES('parent','bot','Plan');",
     )
     .unwrap();
     let definition =
         json!({"name":"Planner","duty":"Plan","skills":[],"projects":[project],"runner":null});
     db.execute(
-        "INSERT INTO bot_config(bot,definition,revision) VALUES('bot',?,1)",
+        "INSERT INTO bot_config(bot_id,definition,revision) VALUES('bot',?,1)",
         [definition.to_string()],
     )
     .unwrap();
@@ -54,7 +54,7 @@ fn assign(f: &Fixture, key: &str, at: i64) -> String {
         .unwrap()
         .to_owned();
     f.db.execute(
-        "UPDATE thread_activity SET updated_at=? WHERE thread=?",
+        "UPDATE thread_activity SET updated_at=? WHERE thread_id=?",
         params![at, child],
     )
     .unwrap();
@@ -63,12 +63,12 @@ fn assign(f: &Fixture, key: &str, at: i64) -> String {
 
 fn job(f: &Fixture, id: &str, child: &str, state: &str, started: i64, delivery: &str) {
     f.db.execute(
-        "INSERT INTO run_jobs(id,thread,record,started) VALUES(?1,?2,json_object('state',?3,'nextAt',?4,'result',json_object('reason','execution_interrupted')),?4)",
+        "INSERT INTO run_jobs(id,thread_id,record,started) VALUES(?1,?2,json_object('state',?3,'nextAt',?4,'result',json_object('reason','execution_interrupted')),?4)",
         params![id, child, state, started],
     )
     .unwrap();
     f.db.execute(
-        "INSERT INTO deliveries(request,thread,text,state) VALUES(?,?,'x',?)",
+        "INSERT INTO deliveries(request,thread_id,text,state) VALUES(?,?,'x',?)",
         params![id, child, delivery],
     )
     .unwrap();
@@ -84,8 +84,8 @@ fn state(f: &Fixture, key: &str) -> String {
 fn parent_errors(f: &Fixture) -> Vec<String> {
     let mut q =
         f.db.prepare(
-            "SELECT body FROM messages WHERE thread='parent' AND role='error'
-             UNION ALL SELECT body FROM bot_receipts WHERE parent='parent' AND status='failed'",
+            "SELECT body FROM messages WHERE thread_id='parent' AND role='error'
+             UNION ALL SELECT body FROM bot_receipts WHERE parent_thread_id='parent' AND state='failed'",
         )
         .unwrap();
     q.query_map([], |r| r.get(0))
@@ -118,7 +118,7 @@ fn the_hours_setting_and_the_latest_movement_decide_when_a_task_is_stale() {
     let mut f = fixture();
     let child = assign(&f, "moved", START);
     f.db.execute(
-        "INSERT INTO run_activities(thread,request,text,detail,at) VALUES(?,'moved','Read','',?)",
+        "INSERT INTO run_activities(thread_id,request,text,detail,at) VALUES(?,'moved','Read','',?)",
         params![child, START + 2 * HOUR],
     )
     .unwrap();
@@ -148,7 +148,7 @@ fn a_task_asking_the_user_is_left_alone() {
     let mut f = fixture();
     let asking = assign(&f, "asking", START);
     f.db.execute(
-        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES('d',?,'s','asking','question','Which?','[]','{}')",
+        "INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES('d',?,'s','asking','question','Which?','[]','{}')",
         [&asking],
     )
     .unwrap();
@@ -202,7 +202,7 @@ fn decision(f: &Fixture, id: &str) -> String {
 
 fn waiting_receipts(f: &Fixture, child: &str) -> i64 {
     f.db.query_row(
-        "SELECT count(*) FROM bot_receipts WHERE child=? AND status='waiting'",
+        "SELECT count(*) FROM bot_receipts WHERE child_thread_id=? AND state='waiting'",
         [child],
         |r| r.get(0),
     )
@@ -230,8 +230,11 @@ fn stopping_a_task_closes_its_open_approval_and_waiting_receipt() {
     let f = fixture();
     let child = assign(&f, "stopped", START);
     ask(&f, "open", &child, "stopped", "approval");
-    f.db.execute("UPDATE bot_receipts SET due=NULL WHERE child=?", [&child])
-        .unwrap();
+    f.db.execute(
+        "UPDATE bot_receipts SET due=NULL WHERE child_thread_id=?",
+        [&child],
+    )
+    .unwrap();
     assert_eq!(waiting_receipts(&f, &child), 1);
     assert_eq!(shown(&f, &child), (json!("waiting"), json!(false)));
     delegation::stop(&f.db, "parent", &child).unwrap();
@@ -301,7 +304,7 @@ fn a_broken_off_task_closes_once_nothing_is_left_to_continue_it() {
     f.db.execute("UPDATE thread_decisions SET state='denied'", [])
         .unwrap();
     f.db.execute(
-        "INSERT INTO run_jobs(id,thread,record,started) VALUES('seat',?,json_object('state','queued','nextAt',0),0)",
+        "INSERT INTO run_jobs(id,thread_id,record,started) VALUES('seat',?,json_object('state','queued','nextAt',0),0)",
         [&child],
     )
     .unwrap();
@@ -347,13 +350,13 @@ fn reopening_the_app_closes_a_task_whose_dead_run_was_asking_for_approval() {
     job(&f, "asking", &child, "uncertain", START, "uncertain");
     ask(&f, "live", &child, "asking", "approval");
     f.db.execute(
-        "INSERT INTO live_decisions(decision,questions) VALUES('live','[]')",
+        "INSERT INTO live_decisions(decision_id,questions) VALUES('live','[]')",
         [],
     )
     .unwrap();
     ask(&f, "chat", "parent", "chat-run", "approval");
     f.db.execute(
-        "INSERT INTO live_decisions(decision,questions) VALUES('chat','[]')",
+        "INSERT INTO live_decisions(decision_id,questions) VALUES('chat','[]')",
         [],
     )
     .unwrap();
@@ -375,7 +378,7 @@ fn reopening_the_app_clears_approvals_left_by_tasks_that_already_ended() {
     let stopped = assign(&f, "stopped", START);
     f.db.execute_batch(
         "UPDATE tasks SET state='archived',finished=1 WHERE request='put-away';
-        UPDATE threads SET archived=1 WHERE id=(SELECT child FROM tasks WHERE request='put-away');
+        UPDATE threads SET archived=1 WHERE id=(SELECT child_thread_id AS child FROM tasks WHERE request='put-away');
         UPDATE tasks SET state='cancelled',finished=1 WHERE request='stopped';",
     )
     .unwrap();
@@ -392,14 +395,15 @@ fn reopening_the_app_clears_approvals_left_by_tasks_that_already_ended() {
 fn an_older_profile_gains_the_interrupted_mark_without_losing_tasks() {
     let f = fixture();
     let child = assign(&f, "old", START);
-    f.db.execute_batch(
-        "DROP TRIGGER IF EXISTS task_restarted; ALTER TABLE tasks DROP COLUMN interrupted;",
-    )
-    .unwrap();
-    crate::workspace::legacy_baseline::workspace::tasks(&f.db).unwrap();
-    let kept: (String, bool) =
-        f.db.query_row(
-            "SELECT state,interrupted FROM tasks WHERE child=?",
+    let root = tempfile::tempdir().unwrap();
+    let old = crate::test_support::legacy_copy(root.path(), &f.db, &["spaces", "threads", "tasks"]);
+    old.execute_batch("DROP TRIGGER task_restarted; ALTER TABLE tasks DROP COLUMN interrupted;")
+        .unwrap();
+    drop(old);
+    let db = crate::workspace::model::database(root.path()).unwrap();
+    let kept: (String, bool) = db
+        .query_row(
+            "SELECT state,interrupted FROM tasks WHERE child_thread_id=?",
             [&child],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )

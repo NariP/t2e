@@ -53,7 +53,7 @@ pub(super) fn prepare(root: &Path, thread: &str) -> Result<PathBuf> {
     let db = super::model::database(root)?;
     let _lock = cleanup_lock(root)?;
     let path = folder(root, thread)?;
-    db.execute("INSERT INTO runner_scratch(thread,due) VALUES(?,unixepoch()+604800) ON CONFLICT(thread) DO UPDATE SET due=excluded.due",[thread]).map_err(error)?;
+    db.execute("INSERT INTO runner_scratch(thread_id,due) VALUES(?,unixepoch()+604800) ON CONFLICT(thread_id) DO UPDATE SET due=excluded.due",[thread]).map_err(error)?;
     fs::create_dir_all(&path).map_err(error)?;
     Ok(path)
 }
@@ -78,7 +78,7 @@ fn prune(dir: &Path, links: &str) -> Result<()> {
 
 pub(crate) fn clean(root: &Path, db: &Connection, at: i64) -> Result<()> {
     let threads = db
-        .prepare("SELECT thread FROM runner_scratch WHERE due<=?")
+        .prepare("SELECT thread_id AS thread FROM runner_scratch WHERE due<=?")
         .map_err(error)?
         .query_map([at], |r| r.get::<_, String>(0))
         .map_err(error)?
@@ -88,19 +88,19 @@ pub(crate) fn clean(root: &Path, db: &Connection, at: i64) -> Result<()> {
         let _lock = cleanup_lock(root)?;
         let changed = db
             .execute(
-                "UPDATE runner_scratch SET due=?2+3600 WHERE thread=?1 AND due<=?2",
+                "UPDATE runner_scratch SET due=?2+3600 WHERE thread_id=?1 AND due<=?2",
                 params![thread, at],
             )
             .map_err(error)?;
         if changed == 0 {
             continue;
         }
-        let active:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM deliveries WHERE thread=?1 AND state='submitted') OR EXISTS(SELECT 1 FROM followups WHERE thread=?1 AND state IN ('running','sending'))",[&thread],|r|r.get(0)).map_err(error)?;
+        let active:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM deliveries WHERE thread_id=?1 AND state='submitted') OR EXISTS(SELECT 1 FROM followups WHERE thread_id=?1 AND state IN ('running','sending'))",[&thread],|r|r.get(0)).map_err(error)?;
         if !active {
             let dir = folder(root, &thread)?;
             if dir.try_exists().map_err(error)? {
                 let mut links = String::new();
-                let mut stmt=db.prepare("SELECT body FROM messages WHERE (thread=?1 OR instr(body,?2)>0) AND role IN ('assistant','system') UNION ALL SELECT items FROM bot_report_batches WHERE instr(items,?2)>0").map_err(error)?;
+                let mut stmt=db.prepare("SELECT body FROM messages WHERE (thread_id=?1 OR instr(body,?2)>0) AND role IN ('assistant','system') UNION ALL SELECT items FROM bot_report_batches WHERE instr(items,?2)>0").map_err(error)?;
                 for row in stmt
                     .query_map([&thread, &folder_name(&thread)], |r| r.get::<_, String>(0))
                     .map_err(error)?
@@ -116,7 +116,7 @@ pub(crate) fn clean(root: &Path, db: &Connection, at: i64) -> Result<()> {
                 }
             }
             db.execute(
-                "DELETE FROM runner_scratch WHERE thread=? AND due=?",
+                "DELETE FROM runner_scratch WHERE thread_id=? AND due=?",
                 params![thread, at + 3600],
             )
             .map_err(error)?;

@@ -94,7 +94,7 @@ pub(super) fn call_with(
     let id = uuid::Uuid::new_v4().to_string();
     ctx.db
         .execute(
-            "INSERT INTO connector_drafts(id,thread,org,project,bundle,template,region,hint) VALUES(?,?,?,?,?,?,?,?)",
+            "INSERT INTO connector_drafts(id,thread_id,org,project_id,bundle,template,region,hint) VALUES(?,?,?,?,?,?,?,?)",
             params![
                 id,
                 ctx.thread,
@@ -156,7 +156,7 @@ type DraftRow = (
 fn load(db: &Connection, id: &str) -> Result<Draft> {
     let row: Option<DraftRow> = db
         .query_row(
-            "SELECT org,project,bundle,template,region,hint,state,artifact FROM connector_drafts WHERE id=?",
+            "SELECT org,project_id AS project,bundle,template,region,hint,state,artifact FROM connector_drafts WHERE id=?",
             [id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
         )

@@ -21,8 +21,8 @@ async function populatedProfile(t) {
   const db = new DatabaseSync(join(root, "workspace.sqlite3"));
   try {
     db.exec("BEGIN");
-    const thread = db.prepare("INSERT INTO threads(id,space,title) VALUES(?,?,?)");
-    const message = db.prepare("INSERT INTO messages(thread,role,body) VALUES(?,'user',?)");
+    const thread = db.prepare("INSERT INTO threads(id,space_id,title) VALUES(?,?,?)");
+    const message = db.prepare("INSERT INTO messages(thread_id,role,body) VALUES(?,'user',?)");
     for (let i = 0; i < 40; i++) {
       const id = i.toString(16).padStart(32, "0");
       thread.run(id, project.id, `Test conversation ${i}`);
@@ -174,12 +174,12 @@ test("cold start and rapid searches keep 528 conversations, journals, outputs an
       ).run(org, day, `needle-journal-${org}`);
       for (let i = 0; i < 132; i++) {
         const id = `${org}-${i}`;
-        db.prepare("INSERT INTO threads(id,space,title) VALUES(?,?,?)").run(
+        db.prepare("INSERT INTO threads(id,space_id,title) VALUES(?,?,?)").run(
           id,
           spaces[i % spaces.length],
           `needle-thread-${id}`,
         );
-        db.prepare("INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)").run(
+        db.prepare("INSERT INTO messages(thread_id,role,body) VALUES(?,'assistant',?)").run(
           id,
           `NOT_FOR_STARTUP-${id}`,
         );

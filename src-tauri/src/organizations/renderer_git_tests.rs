@@ -157,7 +157,7 @@ fn plain_profile() -> (tempfile::TempDir, ProfileRoot, PathBuf, String, String) 
     let bot = crate::workspace::model::new_thread(&db, "b", "bot").unwrap();
     let today = crate::workspace::model::new_thread(&db, "t", "today").unwrap();
     db.execute(
-        "INSERT INTO project_transfers(thread,entry,project) VALUES(?,'moved','p')",
+        "INSERT INTO project_transfers(thread_id,entry,project_id) VALUES(?,'moved','p')",
         [&bot],
     )
     .unwrap();

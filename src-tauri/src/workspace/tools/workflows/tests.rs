@@ -50,7 +50,7 @@ fn setup(test: bool) -> (Connection, Run, Fake) {
 fn setup_with(db: Connection, test: bool) -> (Connection, Run, Fake) {
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org) VALUES('wf-project','project','Fixture','example');
-         INSERT INTO threads(id,space,title) VALUES('thread','wf-project','Fixture');",
+         INSERT INTO threads(id,space_id,title) VALUES('thread','wf-project','Fixture');",
     )
     .unwrap();
     let run = Run {
@@ -393,7 +393,7 @@ fn f04_08_workflow_treats_bot_consult_as_read_only_and_awaits_swarm_board() {
     ));
 
     db.execute(
-        "INSERT INTO swarm_boards(id,org_id,repo_root,title,created_at,staging_branch,state,summary,updated_at)
+        "INSERT INTO swarm_boards(id,org,repo_root,title,created_at,staging_branch,state,summary,updated_at)
          VALUES('wf-board-1','example','/tmp/repo','Team WF',1,'team/wf-board-1','active',NULL,1)",
         [],
     )

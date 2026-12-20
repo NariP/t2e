@@ -22,7 +22,7 @@ impl Rpc<'_> {
             let org: String = self
                 .db
                 .query_row(
-                    "SELECT org FROM workflow_runs WHERE id=? AND thread=?",
+                    "SELECT org FROM workflow_runs WHERE id=? AND thread_id=?",
                     rusqlite::params![id, thread],
                     |r| r.get(0),
                 )
@@ -48,7 +48,7 @@ impl Rpc<'_> {
                 let (thread, org, space): (String, String, String) = self
                     .db
                     .query_row(
-                        "SELECT thread,org,space FROM tickets WHERE ticket=?",
+                        "SELECT thread_id AS thread,org,space_id AS space FROM tickets WHERE ticket=?",
                         [ticket],
                         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                     )
@@ -70,7 +70,7 @@ impl Rpc<'_> {
                 let thread: String = self
                     .db
                     .query_row(
-                        "SELECT thread FROM storage_reviews WHERE ticket=?",
+                        "SELECT thread_id AS thread FROM storage_reviews WHERE ticket=?",
                         [ticket],
                         |r| r.get(0),
                     )
@@ -92,9 +92,9 @@ impl Rpc<'_> {
             _ => {
                 let id = field(args, "id")?;
                 let sql = if cmd.starts_with("connector_") {
-                    "SELECT thread,org,project FROM connector_drafts WHERE id=?"
+                    "SELECT thread_id AS thread,org,project_id AS project FROM connector_drafts WHERE id=?"
                 } else {
-                    "SELECT thread,org,project FROM addon_drafts WHERE id=?"
+                    "SELECT thread_id AS thread,org,project_id AS project FROM addon_drafts WHERE id=?"
                 };
                 let (thread, org, project): (String, String, Option<String>) = self
                     .db

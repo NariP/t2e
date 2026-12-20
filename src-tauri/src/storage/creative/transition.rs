@@ -64,10 +64,10 @@ pub(super) fn set_state(tx: &Transaction<'_>, id: &str, change: Change<'_>) -> R
     } else {
         None
     };
-    let visible = || format!("org=?1 AND thread IN (SELECT t.id {THREADS})");
+    let visible = || format!("org=?1 AND thread_id IN (SELECT t.id {THREADS})");
     let changed = match change {
         Change::Draft { thread, org, input, due, created } => tx.execute(
-            "INSERT INTO creative_jobs(id,thread,org,input,state,due,created_at) VALUES(?,?,?,?,'draft',?,?)",
+            "INSERT INTO creative_jobs(id,thread_id,org,input,state,due,created_at) VALUES(?,?,?,?,'draft',?,?)",
             params![id,thread,org,input,due,created],
         ),
         Change::Queue { input, org } => tx.execute(
@@ -117,8 +117,8 @@ pub(super) fn set_state(tx: &Transaction<'_>, id: &str, change: Change<'_>) -> R
 
 fn receipt(tx: &Transaction<'_>, id: &str, state: &str) -> Result<()> {
     let row: Option<(String, String, String)> = tx.query_row(
-        "SELECT j.thread,j.error,coalesce((SELECT group_concat(name,', ') FROM creative_outputs WHERE job=j.id),j.outputs)
-         FROM creative_jobs j JOIN threads t ON t.id=j.thread JOIN spaces s ON s.id=t.space
+        "SELECT j.thread_id AS thread,j.error,coalesce((SELECT group_concat(name,', ') FROM creative_outputs WHERE job=j.id),j.outputs)
+         FROM creative_jobs j JOIN threads t ON t.id=j.thread_id JOIN spaces s ON s.id=t.space_id
          WHERE j.id=? AND s.org=j.org",
         [id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
     ).optional().map_err(err)?;
@@ -133,8 +133,8 @@ fn receipt(tx: &Transaction<'_>, id: &str, state: &str) -> Result<()> {
         .collect();
     let summary = format!("Generation {state}: {excerpt}");
     tx.execute(
-        "INSERT INTO async_results(thread,kind,target,summary) VALUES(?,'generation',?,?)
-         ON CONFLICT(thread,kind,target) DO UPDATE SET summary=excluded.summary",
+        "INSERT INTO async_results(thread_id,kind,target,summary) VALUES(?,'generation',?,?)
+         ON CONFLICT(thread_id,kind,target) DO UPDATE SET summary=excluded.summary",
         params![thread, id, summary],
     )
     .map_err(err)?;

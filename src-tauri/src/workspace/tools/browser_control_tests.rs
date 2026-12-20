@@ -58,7 +58,7 @@ fn fixture(paired: &str) -> Fixture {
         [project.to_str().unwrap()],
     )
     .unwrap();
-    db.execute_batch("INSERT INTO threads(id,space,title) VALUES('one','sp','First'),('two','sp','Second'),('day','today','Today');").unwrap();
+    db.execute_batch("INSERT INTO threads(id,space_id,title) VALUES('one','sp','First'),('two','sp','Second'),('day','today','Today');").unwrap();
     if !paired.is_empty() {
         let code = host::issue(dir.path(), paired, "Work", host::now()).unwrap();
         host::exchange(

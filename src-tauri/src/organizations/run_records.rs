@@ -11,7 +11,7 @@ fn days(value: Option<&Value>) -> i64 {
 }
 pub fn prune(db: &Connection, days: i64) -> Result<()> {
     if days > 0 {
-        db.execute("DELETE FROM memories WHERE id IN(SELECT memory FROM automatic_run_records WHERE created_at < unixepoch()-?*86400)",[days]).map_err(err)?;
+        db.execute("DELETE FROM memories WHERE id IN(SELECT memory_id AS memory FROM automatic_run_records WHERE created_at < unixepoch()-?*86400)",[days]).map_err(err)?;
     }
     Ok(())
 }
@@ -56,7 +56,7 @@ pub fn record(
     retention: Option<i64>,
 ) -> Result<()> {
     prune_due(db, retention)?;
-    let space:Option<String>=rusqlite::OptionalExtension::optional(db.query_row("SELECT s.id FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=?1 AND s.kind='project' AND s.connected=1 AND t.archived=0 AND NOT EXISTS(SELECT 1 FROM automatic_run_records WHERE request=?2)",params![thread,request],|r|r.get(0))).map_err(err)?;
+    let space:Option<String>=rusqlite::OptionalExtension::optional(db.query_row("SELECT s.id FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=?1 AND s.kind='project' AND s.connected=1 AND t.archived=0 AND NOT EXISTS(SELECT 1 FROM automatic_run_records WHERE request=?2)",params![thread,request],|r|r.get(0))).map_err(err)?;
     let Some(space) = space else { return Ok(()) };
     let compact = |s: &str, n: usize| {
         s.split_whitespace()
@@ -68,6 +68,6 @@ pub fn record(
     };
     let summary = format!("{}\n{}", compact(input, 150), compact(answer, 420));
     let memory = crate::workspace::model::memory_tools::add(db, &space, "run", &summary)?;
-    db.execute("INSERT INTO automatic_run_records(memory,origin,request,created_at)VALUES(?,'automatic',?,unixepoch())",params![memory,request]).map_err(err)?;
+    db.execute("INSERT INTO automatic_run_records(memory_id,origin,request,created_at)VALUES(?,'automatic',?,unixepoch())",params![memory,request]).map_err(err)?;
     Ok(())
 }

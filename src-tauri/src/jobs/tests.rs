@@ -288,7 +288,7 @@ fn generation_completion_restores_original_runner_settings_and_queues_one_scoped
         .to_owned();
     let item = uuid::Uuid::new_v4().to_string();
     db.execute(
-        "INSERT INTO creative_jobs(id,org,thread,input,state,due,created_at)VALUES(?,'work',?,'{}','polling',0,0)",
+        "INSERT INTO creative_jobs(id,org,thread_id,input,state,due,created_at)VALUES(?,'work',?,'{}','polling',0,0)",
         rusqlite::params![item, thread],
     )
     .unwrap();
@@ -351,7 +351,7 @@ fn background_wait_observes_the_independent_project_worker_and_rejects_another_o
     let thread = make(&mut db, "own");
     let other = make(&mut db, "other");
     let external = uuid::Uuid::new_v4().to_string();
-    db.execute("INSERT INTO background_commands(id,thread,recipe,code,output,state,script,cwd)VALUES(?,?,'build',0,'','running','build','.')",rusqlite::params![external,thread]).unwrap();
+    db.execute("INSERT INTO background_commands(id,thread_id,recipe,code,output,state,script,cwd)VALUES(?,?,'build',0,'','running','build','.')",rusqlite::params![external,thread]).unwrap();
     init(&db).unwrap();
     let wait = WaitFor::Background {
         id: external.clone(),
@@ -365,7 +365,7 @@ fn background_wait_observes_the_independent_project_worker_and_rejects_another_o
     assert_eq!(wake(&mut db, now()).unwrap(), 0);
     let content: String = db
         .query_row(
-            "SELECT body FROM messages WHERE thread=? ORDER BY id DESC LIMIT 1",
+            "SELECT body FROM messages WHERE thread_id=? ORDER BY id DESC LIMIT 1",
             [thread],
             |r| r.get(0),
         )
@@ -582,37 +582,50 @@ fn an_agent_parks_its_conversation_once_and_resumes_on_the_same_runner() {
     assert_eq!(visible["messages"][0]["text"], "resumed");
     assert_eq!(
         db.query_row(
-            "SELECT count(*) FROM messages WHERE internal=1 AND thread=?",
+            "SELECT count(*) FROM messages WHERE internal=1 AND thread_id=?",
             [&thread],
             |r| r.get::<_, i64>(0)
         )
         .unwrap(),
         2
     );
+    let legacy_root = tempdir().unwrap();
+    let legacy = crate::test_support::legacy_copy(
+        legacy_root.path(),
+        &db,
+        &["spaces", "threads", "messages", "deliveries", "run_jobs"],
+    );
     let copied = "0123456789abcdef0123456789abcdef";
-    db.execute(
-        "UPDATE messages SET internal=0 WHERE thread=? AND role='user'",
-        [&thread],
-    )
-    .unwrap();
-    db.execute(
-        "INSERT INTO deliveries VALUES(?,?,?,'done')",
-        rusqlite::params![copied, thread, queued[0]["text"].as_str()],
-    )
-    .unwrap();
-    db.execute(
-        "INSERT INTO renderer_queue_submissions VALUES(?,?,?,0)",
-        rusqlite::params![copied, thread, queued[0]["text"].as_str()],
-    )
-    .unwrap();
-    db.execute(
-        "INSERT INTO messages(thread,role,body,request) VALUES(?,'user',?,?)",
-        rusqlite::params![thread, queued[0]["text"].as_str(), copied],
-    )
-    .unwrap();
-    db.execute_batch("DROP TRIGGER IF EXISTS bot_report_fallback; DROP TABLE bot_report_batches;")
+    legacy
+        .execute(
+            "UPDATE messages SET internal=0 WHERE thread=? AND role='user'",
+            [&thread],
+        )
         .unwrap();
-    crate::today::bots::autonomy::install(&db).unwrap();
+    legacy
+        .execute(
+            "INSERT INTO deliveries VALUES(?,?,?,'done')",
+            rusqlite::params![copied, thread, queued[0]["text"].as_str()],
+        )
+        .unwrap();
+    legacy
+        .execute(
+            "INSERT INTO renderer_queue_submissions VALUES(?,?,?,0)",
+            rusqlite::params![copied, thread, queued[0]["text"].as_str()],
+        )
+        .unwrap();
+    legacy
+        .execute(
+            "INSERT INTO messages(thread,role,body,request) VALUES(?,'user',?,?)",
+            rusqlite::params![thread, queued[0]["text"].as_str(), copied],
+        )
+        .unwrap();
+    legacy
+        .execute_batch("DROP TRIGGER IF EXISTS bot_report_fallback; DROP TABLE bot_report_batches;")
+        .unwrap();
+    crate::today::bots::autonomy::install(&legacy).unwrap();
+    drop(legacy);
+    let db = crate::workspace::model::database(legacy_root.path()).unwrap();
     let page = model::feed::page(&db, &thread, None, None, None).unwrap();
     assert_eq!(page["messages"].as_array().unwrap().len(), 2);
     assert_eq!(page["messages"][1]["text"], queued[0]["text"]);
@@ -711,7 +724,7 @@ fn reopening_the_app_closes_runs_left_from_the_last_session() {
     enroll(&mut db, &turn, Claude, false, now()).unwrap();
     admit(&mut db, "left-running", now()).unwrap().unwrap();
     db.execute(
-        "INSERT INTO deliveries(request,thread,text,state) VALUES('left-running',?,'Long task','submitted')",
+        "INSERT INTO deliveries(request,thread_id,text,state) VALUES('left-running',?,'Long task','submitted')",
         [&thread],
     )
     .unwrap();
@@ -728,7 +741,7 @@ fn reopening_the_app_closes_runs_left_from_the_last_session() {
         .unwrap();
     assert_eq!(delivery, "uncertain");
     let notices = || {
-        db.prepare("SELECT role,body FROM messages WHERE thread=? AND role IN ('system','error') ORDER BY id")
+        db.prepare("SELECT role,body FROM messages WHERE thread_id=? AND role IN ('system','error') ORDER BY id")
             .unwrap()
             .query_map([&thread], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
             .unwrap()
@@ -833,12 +846,12 @@ fn reopening_the_app_resumes_recent_quit_runs_once_and_skips_the_rest() {
         enroll(db, &turn, Codex, false, started).unwrap();
         admit(db, request, started).unwrap().unwrap();
         db.execute(
-            "INSERT INTO deliveries(request,thread,text,state) VALUES(?,?,'Work','submitted')",
+            "INSERT INTO deliveries(request,thread_id,text,state) VALUES(?,?,'Work','submitted')",
             rusqlite::params![request, id],
         )
         .unwrap();
         db.execute(
-            "INSERT INTO thread_run_settings(thread,request,settings) VALUES(?,?,?) ON CONFLICT(thread) DO UPDATE SET request=excluded.request,settings=excluded.settings",
+            "INSERT INTO thread_run_settings(thread_id,request,settings) VALUES(?,?,?) ON CONFLICT(thread_id) DO UPDATE SET request=excluded.request,settings=excluded.settings",
             rusqlite::params![id, request, json!({"runner":"codex","model":"gpt-test","effort":"high"}).to_string()],
         )
         .unwrap();
@@ -854,7 +867,7 @@ fn reopening_the_app_resumes_recent_quit_runs_once_and_skips_the_rest() {
     db.execute("UPDATE threads SET archived=1 WHERE id=?", [&archived])
         .unwrap();
     db.execute(
-        "INSERT INTO deliveries(request,thread,text,state) VALUES('stopped-run',?,'Work','failed')",
+        "INSERT INTO deliveries(request,thread_id,text,state) VALUES('stopped-run',?,'Work','failed')",
         [&stopped],
     )
     .unwrap();
@@ -866,7 +879,7 @@ fn reopening_the_app_resumes_recent_quit_runs_once_and_skips_the_rest() {
     assert_eq!(queued[0]["text"], crate::workspace::model::RESUME_PROMPT);
     let options: String = db
         .query_row(
-            "SELECT options FROM followups WHERE thread=?",
+            "SELECT options FROM followups WHERE thread_id=?",
             [&recent],
             |r| r.get(0),
         )
@@ -881,7 +894,7 @@ fn reopening_the_app_resumes_recent_quit_runs_once_and_skips_the_rest() {
         (Some("codex"), Some("gpt-test"), Some("high"))
     );
     let notes: Vec<String> = db
-        .prepare("SELECT body FROM messages WHERE thread=? AND role='system' ORDER BY id")
+        .prepare("SELECT body FROM messages WHERE thread_id=? AND role='system' ORDER BY id")
         .unwrap()
         .query_map([&recent], |r| r.get(0))
         .unwrap()
@@ -896,7 +909,7 @@ fn reopening_the_app_resumes_recent_quit_runs_once_and_skips_the_rest() {
     );
     let again: String = db
         .query_row(
-            "SELECT request FROM followups WHERE thread=?",
+            "SELECT request FROM followups WHERE thread_id=?",
             [&recent],
             |r| r.get(0),
         )
@@ -913,7 +926,7 @@ fn reopening_the_app_resumes_recent_quit_runs_once_and_skips_the_rest() {
     let db = crate::workspace::model::database(root.path()).unwrap();
     let last: String = db
         .query_row(
-            "SELECT body FROM messages WHERE thread=? ORDER BY id DESC LIMIT 1",
+            "SELECT body FROM messages WHERE thread_id=? ORDER BY id DESC LIMIT 1",
             [&recent],
             |r| r.get(0),
         )
@@ -952,7 +965,7 @@ fn a_long_run_that_keeps_working_is_not_marked_stalled() {
         .unwrap();
     }
     db.execute(
-        "INSERT INTO run_activities(thread,request,text,detail,at) VALUES(?,'busy-long','Bash','build',?)",
+        "INSERT INTO run_activities(thread_id,request,text,detail,at) VALUES(?,'busy-long','Bash','build',?)",
         rusqlite::params![thread, at - 60],
     )
     .unwrap();
@@ -1018,7 +1031,7 @@ fn array_wait_all_settled_waits_for_every_target_and_wakes_with_summary() {
     assert_eq!(wake(&mut db, 121).unwrap(), 1);
     let wake_msg: String = db
         .query_row(
-            "SELECT body FROM messages WHERE thread=? AND role='system' ORDER BY id DESC LIMIT 1",
+            "SELECT body FROM messages WHERE thread_id=? AND role='system' ORDER BY id DESC LIMIT 1",
             [&owner],
             |r| r.get(0),
         )
@@ -1067,7 +1080,7 @@ fn array_wait_fail_fast_wakes_immediately_on_first_failure() {
     assert_eq!(wake(&mut db, 111).unwrap(), 1);
     let wake_msg: String = db
         .query_row(
-            "SELECT body FROM messages WHERE thread=? AND role='system' ORDER BY id DESC LIMIT 1",
+            "SELECT body FROM messages WHERE thread_id=? AND role='system' ORDER BY id DESC LIMIT 1",
             [&owner],
             |r| r.get(0),
         )
@@ -1218,6 +1231,7 @@ fn exercise_reused_followup(legacy: bool) {
             .unwrap();
     }
     let mut dispatched = Vec::new();
+    let reopened = tempdir().unwrap();
     for (time, result) in [(1000, "first"), (1010, "second")] {
         let options =
             serde_json::from_value(json!({"runner":Gemini,"model":result,"effort":null})).unwrap();
@@ -1225,14 +1239,30 @@ fn exercise_reused_followup(legacy: bool) {
         if legacy && time == 1010 {
             assert_eq!(
                 db.query_row(
-                    "SELECT count(*) FROM wait_resumes WHERE followup=1",
+                    "SELECT count(*) FROM wait_resumes WHERE followup_id=1",
                     [],
                     |r| r.get::<_, i64>(0)
                 )
                 .unwrap(),
                 1
             );
-            init(&db).unwrap();
+            let old = crate::test_support::legacy_copy(
+                reopened.path(),
+                &db,
+                &[
+                    "spaces",
+                    "threads",
+                    "run_jobs",
+                    "run_origins",
+                    "wait_resumes",
+                    "wait_roots",
+                    "wait_group_items",
+                ],
+            );
+            old.execute_batch("DROP TRIGGER IF EXISTS wait_resumes_clear_deleted_followup")
+                .unwrap();
+            drop(old);
+            db = model::database(reopened.path()).unwrap();
         }
         signal(&mut db, &target, result, time + 1).unwrap();
         assert_eq!(wake(&mut db, time + 1).unwrap(), 1);
@@ -1281,8 +1311,8 @@ fn conversation_wakes_immediately_with_reason_only_after_pending_input_drains() 
     let mut db = crate::workspace::model::database(root.path()).unwrap();
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org) VALUES('s','project','Project','org');
-    INSERT INTO threads(id,space,title) VALUES('a','s','A'),('b','s','B');
-    INSERT INTO messages(thread,role,body) VALUES('b','assistant','Reviewed')",
+    INSERT INTO threads(id,space_id,title) VALUES('a','s','A'),('b','s','B');
+    INSERT INTO messages(thread_id,role,body) VALUES('b','assistant','Reviewed')",
     )
     .unwrap();
     let options: crate::workspace::Options =
@@ -1306,13 +1336,13 @@ fn conversation_wakes_immediately_with_reason_only_after_pending_input_drains() 
         assert_eq!(receipt["waiting"], true, "{receipt}");
         if pending {
             assert_eq!(wake(&mut db, now()).unwrap(), 0);
-            db.execute("DELETE FROM followups WHERE thread='b'", [])
+            db.execute("DELETE FROM followups WHERE thread_id='b'", [])
                 .unwrap();
         }
         assert_eq!(wake(&mut db, now()).unwrap(), 1);
         assert_eq!(wake(&mut db, now()).unwrap(), 0);
         let text: String = db
-            .query_row("SELECT text FROM followups WHERE thread='a'", [], |r| {
+            .query_row("SELECT text FROM followups WHERE thread_id='a'", [], |r| {
                 r.get(0)
             })
             .unwrap();
@@ -1331,9 +1361,9 @@ fn idle_background_deadline_is_scheduled_and_result_is_delivered_once_after_reop
     let root = tempdir().unwrap();
     let db = crate::workspace::model::database(root.path()).unwrap();
     db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('s','project','Project','org');
-    INSERT INTO threads(id,space,title) VALUES('a','s','A');
+    INSERT INTO threads(id,space_id,title) VALUES('a','s','A');
     INSERT INTO thread_run_settings VALUES('a','first','{\"runner\":\"codex\",\"model\":\"selected\"}');
-    INSERT INTO background_commands(id,thread,recipe,script,cwd,state,started) VALUES('build','a','build','build','.','running',unixepoch()-7201)").unwrap();
+    INSERT INTO background_commands(id,thread_id,recipe,script,cwd,state,started) VALUES('build','a','build','build','.','running',unixepoch()-7201)").unwrap();
     drop(db);
     assert!(next_due(root.path()).unwrap().is_some_and(|at| at <= now()));
     let mut db = crate::workspace::model::database(root.path()).unwrap();
@@ -1345,7 +1375,7 @@ fn idle_background_deadline_is_scheduled_and_result_is_delivered_once_after_reop
         "failed"
     );
     wake(&mut db, now()).unwrap();
-    let receipt:String=db.query_row("SELECT text FROM followups WHERE thread='a' AND json_extract(options,'$.model')='selected'",[],|r|r.get(0)).unwrap();
+    let receipt:String=db.query_row("SELECT text FROM followups WHERE thread_id='a' AND json_extract(options,'$.model')='selected'",[],|r|r.get(0)).unwrap();
     assert!(
         receipt.contains("two hours") && receipt.contains("failed"),
         "{receipt}"
@@ -1362,9 +1392,9 @@ fn generation_terminal_transitions_return_each_result_to_its_origin_once() {
     let root = tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
     db.execute_batch(r#"INSERT INTO spaces(id,kind,name,org) VALUES('s','project','Project','org');
-    INSERT INTO threads(id,space,title) VALUES('a','s','A');
+    INSERT INTO threads(id,space_id,title) VALUES('a','s','A');
     INSERT INTO thread_run_settings VALUES('a','first','{"runner":"codex","model":"selected"}');
-    INSERT INTO creative_jobs(id,thread,org,input,state,due,created_at,outputs)
+    INSERT INTO creative_jobs(id,thread_id,org,input,state,due,created_at,outputs)
     VALUES('one','a','org','{}','polling',1,1,'["result.wav"]'),('two','a','org','{}','polling',1,1,'[]');"#).unwrap();
     crate::storage::creative::set_test_state(&db, "one", "done", "").unwrap();
     crate::storage::creative::set_test_state(&db, "two", "failed", "provider error").unwrap();
@@ -1373,7 +1403,7 @@ fn generation_terminal_transitions_return_each_result_to_its_origin_once() {
     }
     let (n, text): (i64, String) = db
         .query_row(
-            "SELECT count(*),coalesce(group_concat(text),'') FROM followups WHERE thread='a'",
+            "SELECT count(*),coalesce(group_concat(text),'') FROM followups WHERE thread_id='a'",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -1395,7 +1425,7 @@ fn stop_clears_both_parked_and_ready_wakes_without_dropping_unrelated_input() {
     };
     let root = tempdir().unwrap();
     let mut db = database(root.path()).unwrap();
-    db.execute_batch("INSERT INTO threads(id,space,title) VALUES('watcher','today','Watch')")
+    db.execute_batch("INSERT INTO threads(id,space_id,title) VALUES('watcher','today','Watch')")
         .unwrap();
     let opts = serde_json::from_value(json!({"runner":"codex","model":""})).unwrap();
     for ready in [false, true] {
@@ -1432,9 +1462,9 @@ fn existing_profile_preserves_records_and_avoids_duplicate_group_result_on_upgra
         [],
     )
     .unwrap();
-    db.execute_batch("INSERT INTO threads(id,space,title) VALUES('a','today','Original');
+    db.execute_batch("INSERT INTO threads(id,space_id,title) VALUES('a','today','Original');
     INSERT INTO journal(kind,org,day,tag,title,body) VALUES('todo','personal','2030-01-01','','Original','');
-    INSERT INTO background_commands(id,thread,recipe,script,cwd,state) VALUES('check','a','check','check','.','running')").unwrap();
+    INSERT INTO background_commands(id,thread_id,recipe,script,cwd,state) VALUES('check','a','check','check','.','running')").unwrap();
     let opts = serde_json::from_value(json!({"runner":"codex","model":""})).unwrap();
     let group = WaitFor::Group {
         policy: WaitPolicy::AllSettled,
@@ -1499,9 +1529,9 @@ fn one_automatic_success_is_not_replayed_after_the_receipt_is_drained() {
     use crate::workspace::model::{database, followups};
     let root = tempdir().unwrap();
     let mut db = database(root.path()).unwrap();
-    db.execute_batch("INSERT INTO threads(id,space,title) VALUES('a','today','Command');
+    db.execute_batch("INSERT INTO threads(id,space_id,title) VALUES('a','today','Command');
         INSERT INTO thread_run_settings VALUES('a','first','{\"runner\":\"codex\",\"model\":\"selected\"}');
-        INSERT INTO background_commands(id,thread,recipe,script,cwd,state) VALUES('test','a','test','test','.','running');").unwrap();
+        INSERT INTO background_commands(id,thread_id,recipe,script,cwd,state) VALUES('test','a','test','test','.','running');").unwrap();
     crate::organizations::background::finish(&mut db, "test", "complete", Some(0), "passed")
         .unwrap();
     assert_eq!(wake(&mut db, now()).unwrap(), 1);
@@ -1517,9 +1547,9 @@ fn an_early_timer_does_not_end_a_group_with_a_held_instruction() {
     let root = tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
     db.execute_batch(
-        "INSERT INTO threads(id,space,title) VALUES('a','today','A'),('b','today','B');
-    INSERT INTO messages(thread,role,body) VALUES('b','assistant','Earlier');
-    INSERT INTO followups(thread,text,options,rank,state) VALUES('b','Editing','{}',1,'held')",
+        "INSERT INTO threads(id,space_id,title) VALUES('a','today','A'),('b','today','B');
+    INSERT INTO messages(thread_id,role,body) VALUES('b','assistant','Earlier');
+    INSERT INTO followups(thread_id,text,options,rank,state) VALUES('b','Editing','{}',1,'held')",
     )
     .unwrap();
     let options = serde_json::from_value(json!({"runner":"codex","model":""})).unwrap();
@@ -1532,10 +1562,10 @@ fn an_early_timer_does_not_end_a_group_with_a_held_instruction() {
     };
     park(&mut db, "a", &group, None, &options, 1).unwrap();
     assert_eq!(wake(&mut db, 10).unwrap(), 0);
-    db.execute_batch("DELETE FROM followups WHERE thread='b'; INSERT INTO messages(thread,role,body) VALUES('b','assistant','Later')").unwrap();
+    db.execute_batch("DELETE FROM followups WHERE thread_id='b'; INSERT INTO messages(thread_id,role,body) VALUES('b','assistant','Later')").unwrap();
     assert_eq!(wake(&mut db, 12).unwrap(), 1);
     let text: String = db
-        .query_row("SELECT text FROM followups WHERE thread='a'", [], |r| {
+        .query_row("SELECT text FROM followups WHERE thread_id='a'", [], |r| {
             r.get(0)
         })
         .unwrap();
@@ -1550,8 +1580,8 @@ fn f04_05_swarm_board_wait_parks_and_resumes_when_board_integrates() {
         "INSERT INTO spaces(id,kind,name,org,path) VALUES
          ('p1','project','Repo One','org_a','/tmp/r1'),
          ('p2','project','Repo Two','org_b','/tmp/r2');
-         INSERT INTO threads(id,space,title) VALUES('a','p1','Lead'),('foreign','p2','Other');
-         INSERT INTO swarm_boards(id,org_id,repo_root,title,created_at,project_id,lead_thread,staging_branch,state,updated_at) VALUES
+         INSERT INTO threads(id,space_id,title) VALUES('a','p1','Lead'),('foreign','p2','Other');
+         INSERT INTO swarm_boards(id,org,repo_root,title,created_at,project_id,lead_thread_id,staging_branch,state,updated_at) VALUES
          ('b-team','org_a','/tmp/r1','Team','10','p1','a','team/b-team','active',10);",
     )
     .unwrap();
@@ -1571,7 +1601,7 @@ fn f04_05_swarm_board_wait_parks_and_resumes_when_board_integrates() {
     .unwrap();
     assert_eq!(wake(&mut db, 13).unwrap(), 1);
     let text: String = db
-        .query_row("SELECT text FROM followups WHERE thread='a'", [], |r| {
+        .query_row("SELECT text FROM followups WHERE thread_id='a'", [], |r| {
             r.get(0)
         })
         .unwrap();

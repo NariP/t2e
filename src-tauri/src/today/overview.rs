@@ -27,10 +27,10 @@ pub(super) fn localized_summary(root: &ProfileRoot, org: Option<&str>, ko: bool)
         .map_err(err)?;
     let projects:i64=tx.query_row("SELECT count(*) FROM spaces WHERE connected=1 AND kind='project' AND (?1 IS NULL OR org=?1) AND org NOT IN (SELECT value FROM json_each(?2))",params![org,orgs.to_string()],|r|r.get(0)).map_err(err)?;
     let mut st=tx.prepare("WITH active AS (
- SELECT DISTINCT thread FROM run_jobs WHERE state='running' AND lease_until>unixepoch()
- ), pending AS (SELECT DISTINCT thread FROM thread_decisions WHERE state='pending'),
+ SELECT DISTINCT thread_id AS thread FROM run_jobs WHERE state='running' AND lease_until>unixepoch()
+ ), pending AS (SELECT DISTINCT thread_id AS thread FROM thread_decisions WHERE state='pending'),
  visible AS (SELECT t.id,t.title,s.id AS space,s.name,CASE WHEN p.thread IS NOT NULL THEN 'waiting' WHEN a.thread IS NOT NULL THEN 'running' ELSE 'idle' END AS state,t.rowid AS ordinal
- FROM threads t JOIN spaces s ON s.id=t.space LEFT JOIN active a ON a.thread=t.id LEFT JOIN pending p ON p.thread=t.id
+ FROM threads t JOIN spaces s ON s.id=t.space_id LEFT JOIN active a ON a.thread=t.id LEFT JOIN pending p ON p.thread=t.id
  WHERE s.connected=1 AND t.archived=0 AND (?1 IS NULL OR s.org=?1) AND s.org NOT IN (SELECT value FROM json_each(?2)) AND (s.kind!='bot' OR s.id NOT IN (SELECT value FROM json_each(?3))))
  SELECT id,title,space,name,state,sum(state='waiting') OVER (),sum(state='running') OVER () FROM visible ORDER BY CASE state WHEN 'waiting' THEN 0 WHEN 'running' THEN 1 ELSE 2 END,ordinal DESC LIMIT 5").map_err(err)?;
     let mut rows = st

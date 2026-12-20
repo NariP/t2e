@@ -37,11 +37,11 @@ pub(crate) fn update(
             .ok_or("평가할 답변을 선택해 주세요.")?
             .parse()
             .map_err(err)?;
-        let excerpt:String=tx.query_row("SELECT substr(body,1,1000) FROM messages WHERE id=? AND thread=? AND role='assistant'",params![id,sid],|r|r.get(0)).optional().map_err(err)?.ok_or("저장된 답변만 평가할 수 있어요.")?;
+        let excerpt:String=tx.query_row("SELECT substr(body,1,1000) FROM messages WHERE id=? AND thread_id=? AND role='assistant'",params![id,sid],|r|r.get(0)).optional().map_err(err)?.ok_or("저장된 답변만 평가할 수 있어요.")?;
         let input = normalize(input)?;
         let prior: Option<String> = tx
             .query_row(
-                "SELECT body FROM renderer_feedback WHERE message=?",
+                "SELECT body FROM renderer_feedback WHERE message_id=?",
                 [id],
                 |r| r.get(0),
             )
@@ -58,22 +58,22 @@ pub(crate) fn update(
             return Err("다른 창에서 평가가 바뀌었어요. 다시 열어 주세요.".into());
         }
         if input["keys"].as_array().is_some_and(Vec::is_empty) && input["note"] == "" {
-            tx.execute("DELETE FROM renderer_feedback WHERE message=?", [id])
+            tx.execute("DELETE FROM renderer_feedback WHERE message_id=?", [id])
                 .map_err(err)?;
         } else {
             let mut row = input.clone();
             row["messageId"] = json!(id.to_string());
             row["excerpt"] = json!(excerpt);
-            tx.execute("INSERT INTO renderer_feedback(message,body) VALUES(?,?) ON CONFLICT(message) DO UPDATE SET body=excluded.body",params![id,row.to_string()]).map_err(err)?;
+            tx.execute("INSERT INTO renderer_feedback(message_id,body) VALUES(?,?) ON CONFLICT(message_id) DO UPDATE SET body=excluded.body",params![id,row.to_string()]).map_err(err)?;
         }
         let rating = match input["score"].as_i64() {
             Some(1) => "up",
             Some(-1) => "down",
             _ => "",
         };
-        tx.execute("UPDATE messages SET rating=?1, feedback=?2,edit_version=(SELECT coalesce(max(edit_version),0)+1 FROM messages WHERE thread=?3) WHERE id=?4",params![rating,input["note"].as_str(),sid,id]).map_err(err)?;
+        tx.execute("UPDATE messages SET rating=?1, feedback=?2,edit_version=(SELECT coalesce(max(edit_version),0)+1 FROM messages WHERE thread_id=?3) WHERE id=?4",params![rating,input["note"].as_str(),sid,id]).map_err(err)?;
     }
-    let data: String=tx.query_row("SELECT json_group_array(json(f.body)) FROM renderer_feedback f JOIN messages m ON f.message=m.id WHERE m.thread=? ORDER BY m.id",[sid],|r|r.get(0)).map_err(err)?;
+    let data: String=tx.query_row("SELECT json_group_array(json(f.body)) FROM renderer_feedback f JOIN messages m ON f.message_id=m.id WHERE m.thread_id=? ORDER BY m.id",[sid],|r|r.get(0)).map_err(err)?;
     tx.commit().map_err(err)?;
     serde_json::from_str(&data).map_err(err)
 }

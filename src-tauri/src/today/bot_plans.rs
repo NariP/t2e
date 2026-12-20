@@ -38,7 +38,7 @@ pub(crate) fn save(db: &Connection, bot: &str, title: &str, steps: &[Step]) -> R
     let id = uuid::Uuid::new_v4().to_string();
     let plan = json!({"id":id,"title":title.trim(),"createdAt":chrono::Utc::now().to_rfc3339(),"steps":rows});
     db.execute(
-        "INSERT INTO bot_plans(id,bot,body) VALUES(?,?,?)",
+        "INSERT INTO bot_plans(id,bot_id,body) VALUES(?,?,?)",
         params![id, bot, plan.to_string()],
     )
     .map_err(err)?;
@@ -58,7 +58,7 @@ pub(crate) fn link(
 ) -> Result<()> {
     let body: Option<String> = db
         .query_row(
-            "SELECT body FROM bot_plans WHERE id=? AND bot=?",
+            "SELECT body FROM bot_plans WHERE id=? AND bot_id=?",
             params![plan, bot],
             |r| r.get(0),
         )

@@ -17,10 +17,10 @@ pub(crate) fn mark_details(
     }
     let mut stmt = db
         .prepare(
-            "SELECT coalesce((SELECT max(id) FROM messages WHERE thread=?1),0),
-      coalesce((SELECT max(edit_version) FROM messages WHERE thread=?1),0),
-      coalesce((SELECT controls FROM detail_versions WHERE thread=?1),0),
-      coalesce((SELECT reset FROM detail_versions WHERE thread=?1),0)",
+            "SELECT coalesce((SELECT max(id) FROM messages WHERE thread_id=?1),0),
+      coalesce((SELECT max(edit_version) FROM messages WHERE thread_id=?1),0),
+      coalesce((SELECT controls FROM detail_versions WHERE thread_id=?1),0),
+      coalesce((SELECT reset FROM detail_versions WHERE thread_id=?1),0)",
         )
         .map_err(error)?;
     for s in sessions {

@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 pub(super) fn list(ctx: &Context, scope: &Scope) -> Result<Value> {
     let hidden = crate::today::dialogue::privacy(ctx.root, &scope.org)?;
     if scope.space == "today" && scope.org.is_empty() {
-        let mut stmt=ctx.db.prepare("SELECT s.id,s.name,s.org,json_extract(c.definition,'$.duty'),json_extract(c.definition,'$.projects') FROM spaces s LEFT JOIN bot_config c ON c.bot=s.id WHERE s.kind='bot' AND s.connected=1 AND NOT EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot=s.id AND paused=1) ORDER BY s.name,s.id").map_err(error)?;
+        let mut stmt=ctx.db.prepare("SELECT s.id,s.name,s.org,json_extract(c.definition,'$.duty'),json_extract(c.definition,'$.projects') FROM spaces s LEFT JOIN bot_config c ON c.bot_id=s.id WHERE s.kind='bot' AND s.connected=1 AND NOT EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot_id=s.id AND paused=1) ORDER BY s.name,s.id").map_err(error)?;
         let mut rows = stmt.query([]).map_err(error)?;
         let mut bots = Vec::new();
         while let Some(row) = rows.next().map_err(error)? {
@@ -233,7 +233,7 @@ pub(super) fn stop(ctx: &Context, args: &Value) -> Result<Value> {
 
 pub(super) fn revision(db: &rusqlite::Connection, bot: &str) -> Result<i64> {
     db.query_row(
-        "SELECT coalesce((SELECT revision FROM bot_profile_revisions WHERE bot=?),0)",
+        "SELECT coalesce((SELECT revision FROM bot_profile_revisions WHERE bot_id=?),0)",
         [bot],
         |r| r.get(0),
     )
@@ -244,7 +244,7 @@ pub(super) fn notices(db: &rusqlite::Connection, org: &str, bot: &str) -> Result
     let mut stmt = db
         .prepare(
             "SELECT id,before_rev,after_rev,diff_summary FROM soul_change_notice
-        WHERE org=? AND bot=? AND acknowledged=0 ORDER BY after_rev",
+        WHERE org=? AND bot_id=? AND acknowledged=0 ORDER BY after_rev",
         )
         .map_err(error)?;
     let rows = stmt

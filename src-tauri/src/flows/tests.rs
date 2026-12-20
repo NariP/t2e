@@ -15,7 +15,7 @@ fn body(db: &Connection, id: Uuid) -> Value {
 fn a_step_that_asks_the_user_pauses_the_flow_and_continues_from_the_same_task() {
     let home = tempfile::tempdir().unwrap();
     let db = model::database(home.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',0);").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space_id,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot_id,autonomous)VALUES('b',0);").unwrap();
     let id = Uuid::new_v4();
     let act = |value: Value| -> Action { serde_json::from_value(value).unwrap() };
     handle(
@@ -34,7 +34,7 @@ fn a_step_that_asks_the_user_pauses_the_flow_and_continues_from_the_same_task() 
             assert_eq!(options.tier.as_deref(),Some("build"));
             runs.push((turn.id.clone(), turn.request.clone()));
             model::database(home.path()).unwrap().execute(
-                "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES('ask',?1,?2,?2,'question','Which tone?','[]','{}')",
+                "INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES('ask',?1,?2,?2,'question','Which tone?','[]','{}')",
                 params![turn.id, turn.request],
             )
             .map_err(err)?;
@@ -77,7 +77,7 @@ fn completed_task_with_an_unsettled_delivery_defers_the_next_step() {
     let home = tempfile::tempdir().unwrap();
     let db = model::database(home.path()).unwrap();
     db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');
-      INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',0);").unwrap();
+      INSERT INTO threads(id,space_id,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot_id,autonomous)VALUES('b',0);").unwrap();
     let id = Uuid::new_v4();
     let act = |v| serde_json::from_value(v).unwrap();
     handle(home.path(),"parent",act(json!({"op":"propose","id":id,"draft":{"title":"Release","steps":[{"kind":"work","title":"Draft","project":"p"},{"kind":"work","title":"Review","project":"p"}]},"options":{"runner":"claude","model":""}})),|_,_|panic!()).unwrap();
@@ -103,7 +103,7 @@ fn completed_task_with_an_unsettled_delivery_defers_the_next_step() {
     .unwrap();
     assert_eq!(body(&db, id)["state"], "running");
     assert!(advance::due(&db).unwrap().1.is_empty());
-    db.execute("UPDATE deliveries SET thread='parent'", [])
+    db.execute("UPDATE deliveries SET thread_id='parent'", [])
         .unwrap();
     assert!(advance::due(&db).unwrap().1.is_empty());
     db.execute("UPDATE deliveries SET state='done'", [])
@@ -123,7 +123,7 @@ fn completed_task_with_an_unsettled_delivery_defers_the_next_step() {
 fn fan_out_retries_in_place_joins_and_wakes_once() {
     let home = tempfile::tempdir().unwrap();
     let db = model::database(home.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',0);").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space_id,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot_id,autonomous)VALUES('b',0);").unwrap();
     let id = Uuid::new_v4();
     let draft = json!({"title":"Publish","steps":[
       {"id":"base","kind":"work","project":"p","title":"Base","after":[]},
@@ -160,7 +160,7 @@ fn fan_out_retries_in_place_joins_and_wakes_once() {
                 assert!(turn.text.contains("Left result") && turn.text.contains("Right result"));
             }
             db.execute(
-                "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
+                "INSERT INTO messages(thread_id,role,body) VALUES(?,'assistant',?)",
                 params![turn.id, format!("{label} result")],
             )
             .unwrap();
@@ -214,7 +214,7 @@ fn ready_workers_overlap_before_either_finishes() {
 fn dependencies_require_prior_ids_and_design_approval_and_legacy_steps_remain_ordered() {
     let home = tempfile::tempdir().unwrap();
     let db = model::database(home.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',0);").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space_id,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot_id,autonomous)VALUES('b',0);").unwrap();
     let draft = |steps: Value| {
         serde_json::from_value::<Draft>(json!({"title":"Plan","steps":steps})).unwrap()
     };
@@ -243,7 +243,7 @@ fn dependencies_require_prior_ids_and_design_approval_and_legacy_steps_remain_or
 fn persistent_failure_stops_after_one_retry_without_waking_or_starting_dependents() {
     let home = tempfile::tempdir().unwrap();
     let db = model::database(home.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',0);").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space_id,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot_id,autonomous)VALUES('b',0);").unwrap();
     let id = Uuid::new_v4();
     let draft = json!({"title":"Publish","steps":[{"kind":"work","project":"p","title":"Base"},{"kind":"work","project":"p","title":"Dependent"}]});
     let act = |v| serde_json::from_value(v).unwrap();
@@ -281,7 +281,7 @@ fn persistent_failure_stops_after_one_retry_without_waking_or_starting_dependent
 fn p78_a4_inherited_lead_model_yields_to_design_then_review() {
     let home = tempfile::tempdir().unwrap();
     let db = model::database(home.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',0);").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space_id,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot_id,autonomous)VALUES('b',0);").unwrap();
     let id = Uuid::new_v4();
     let act = |v| serde_json::from_value(v).unwrap();
     handle(home.path(),"parent",act(json!({"op":"propose","id":id,"draft":{"title":"Release","steps":[{"kind":"design","title":"Draft","project":"p"}]},"options":{"runner":"claude","model":"lead-picked","tier":"lead"}})),|_,_|panic!()).unwrap();
@@ -305,7 +305,7 @@ fn p78_a4_inherited_lead_model_yields_to_design_then_review() {
 fn a_flow_waits_quietly_until_its_bot_has_a_free_seat() {
     let home = tempfile::tempdir().unwrap();
     let db = model::database(home.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',0);").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space_id,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot_id,autonomous)VALUES('b',0);").unwrap();
     for key in ["one", "two", "three"] {
         model::delegation::create(&db, "parent", "p", "Other work", key).unwrap();
     }
@@ -330,7 +330,7 @@ fn a_flow_waits_quietly_until_its_bot_has_a_free_seat() {
 fn flow_step_handoff_emits_typed_packet_with_run_outcome_even_when_worker_chat_is_two_lines() {
     let home = tempfile::tempdir().unwrap();
     let db = model::database(home.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',0);").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space_id,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot_id,autonomous)VALUES('b',0);").unwrap();
     let id = Uuid::new_v4();
     let draft = json!({
         "title":"Packet flow",
@@ -356,12 +356,12 @@ fn flow_step_handoff_emits_typed_packet_with_run_outcome_even_when_worker_chat_i
             step_prompts.push(turn.text.clone());
             if step_prompts.len() == 1 {
                 db.execute(
-                    "INSERT INTO messages(thread,role,body) VALUES(?,'assistant','Build verified.')",
+                    "INSERT INTO messages(thread_id,role,body) VALUES(?,'assistant','Build verified.')",
                     [&turn.id],
                 )
                 .unwrap();
                 db.execute(
-                    "INSERT INTO run_outcomes(thread,request,body) VALUES(?,?,?)",
+                    "INSERT INTO run_outcomes(thread_id,request,body) VALUES(?,?,?)",
                     params![
                         turn.id,
                         turn.request,

@@ -31,7 +31,7 @@ fn delegation_report_hands_off_only_successful_active_branches() {
     )
     .unwrap();
     db.execute(
-        "INSERT INTO threads(id,space,title) VALUES('parent','today','Parent')",
+        "INSERT INTO threads(id,space_id,title) VALUES('parent','today','Parent')",
         [],
     )
     .unwrap();
@@ -54,7 +54,7 @@ fn delegation_report_hands_off_only_successful_active_branches() {
         model::delegation::report(&db, child, request, "Result", status).unwrap();
         let body: String = db
             .query_row(
-                "SELECT body FROM messages WHERE thread='parent' ORDER BY id DESC LIMIT 1",
+                "SELECT body FROM messages WHERE thread_id='parent' ORDER BY id DESC LIMIT 1",
                 [],
                 |r| r.get(0),
             )
@@ -78,7 +78,7 @@ fn project(home: &Path, source: &Path) -> Connection {
     )
     .unwrap();
     db.execute(
-        "INSERT INTO threads(id,space,title) VALUES(?,'p','Build')",
+        "INSERT INTO threads(id,space_id,title) VALUES(?,'p','Build')",
         [THREAD],
     )
     .unwrap();

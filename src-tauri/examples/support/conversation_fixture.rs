@@ -101,7 +101,7 @@ fn acknowledge(root: &Path, thread: &str, status: &str) -> Result<Option<String>
         "received" => {
             let text: Option<String> = db
                 .query_row(
-                    "DELETE FROM followups WHERE thread=? AND state='sending' RETURNING text",
+                    "DELETE FROM followups WHERE thread_id=? AND state='sending' RETURNING text",
                     [thread],
                     |r| r.get(0),
                 )
@@ -109,7 +109,7 @@ fn acknowledge(root: &Path, thread: &str, status: &str) -> Result<Option<String>
                 .map_err(error)?;
             if let Some(text) = &text {
                 db.execute(
-                    "INSERT INTO messages(thread,role,body) VALUES(?,'user',?)",
+                    "INSERT INTO messages(thread_id,role,body) VALUES(?,'user',?)",
                     [thread, text],
                 )
                 .map_err(error)?;
@@ -118,7 +118,7 @@ fn acknowledge(root: &Path, thread: &str, status: &str) -> Result<Option<String>
         }
         "defer" => {
             db.execute(
-                "UPDATE followups SET state='ready' WHERE thread=? AND state='sending'",
+                "UPDATE followups SET state='ready' WHERE thread_id=? AND state='sending'",
                 [thread],
             )
             .map_err(error)?;
@@ -155,7 +155,7 @@ impl Held {
     pub fn steer(&self, db: &rusqlite::Connection, thread: &str, id: i64) -> Result<(), String> {
         if self.holds(thread) {
             db.execute(
-                "UPDATE followups SET state='sending' WHERE thread=?1 AND id=?2 AND state='ready' AND NOT EXISTS(SELECT 1 FROM followups WHERE thread=?1 AND state='sending')",
+                "UPDATE followups SET state='sending' WHERE thread_id=?1 AND id=?2 AND state='ready' AND NOT EXISTS(SELECT 1 FROM followups WHERE thread_id=?1 AND state='sending')",
                 rusqlite::params![thread, id],
             )
             .map_err(error)?;

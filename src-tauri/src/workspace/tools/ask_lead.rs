@@ -34,7 +34,7 @@ fn resolve_lead(ctx: &Context, org_fallback: &str, board_id: Option<&str>) -> Re
         let parent: String = ctx
             .db
             .query_row(
-                "SELECT parent FROM tasks WHERE child=?1 LIMIT 1",
+                "SELECT parent_thread_id AS parent FROM tasks WHERE child_thread_id=?1 LIMIT 1",
                 [ctx.thread],
                 |r| r.get(0),
             )
@@ -46,7 +46,7 @@ fn resolve_lead(ctx: &Context, org_fallback: &str, board_id: Option<&str>) -> Re
         let row: Option<(String, Option<String>, String)> = ctx
             .db
             .query_row(
-                "SELECT coalesce(lead_thread,''), lead_bot, org_id FROM swarm_boards WHERE id=?1",
+                "SELECT coalesce(lead_thread_id,''), lead_bot_id, org AS org_id FROM swarm_boards WHERE id=?1",
                 [bid],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
@@ -60,7 +60,7 @@ fn resolve_lead(ctx: &Context, org_fallback: &str, board_id: Option<&str>) -> Re
         let bot_here: Option<(String, String)> = ctx
             .db
             .query_row(
-                "SELECT s.id, s.org FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=?1 AND s.kind='bot'",
+                "SELECT s.id, s.org FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=?1 AND s.kind='bot'",
                 [ctx.thread],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -72,7 +72,7 @@ fn resolve_lead(ctx: &Context, org_fallback: &str, board_id: Option<&str>) -> Re
                 let via_member: Option<(String, Option<String>, String)> = ctx
                     .db
                     .query_row(
-                        "SELECT coalesce(b.lead_thread,''), b.lead_bot, b.org_id
+                        "SELECT coalesce(b.lead_thread_id,''), b.lead_bot_id, b.org AS org_id
                          FROM swarm_members m JOIN swarm_boards b ON b.id=m.board_id
                          WHERE m.thread_id=?1 ORDER BY m.created_at DESC LIMIT 1",
                         [ctx.thread],
@@ -92,7 +92,7 @@ fn resolve_lead(ctx: &Context, org_fallback: &str, board_id: Option<&str>) -> Re
         ctx.db
             .query_row(
                 "SELECT coalesce(json_extract(x.meta,'$.autonomy'), CASE WHEN c.autonomous=1 THEN 'auto' ELSE 'suggest' END)
-                 FROM bot_config c LEFT JOIN bot_renderer_settings x ON x.bot=c.bot WHERE c.bot=?1",
+                 FROM bot_config c LEFT JOIN bot_renderer_settings x ON x.bot_id=c.bot_id WHERE c.bot_id=?1",
                 [bid],
                 |r| r.get::<_, String>(0),
             )
@@ -172,7 +172,7 @@ fn fact_lookup(
         let mut stmt = ctx
             .db
             .prepare(
-                "SELECT category, body FROM memories WHERE space=?1 AND category IN ('note','decision','observation') ORDER BY id DESC LIMIT 20",
+                "SELECT category, body FROM memories WHERE space_id=?1 AND category IN ('note','decision','observation') ORDER BY id DESC LIMIT 20",
             )
             .map_err(error)?;
         let rows = stmt
@@ -369,9 +369,9 @@ mod tests {
         let db = database(home.path()).unwrap();
         db.execute_batch(
             "INSERT INTO spaces(id,kind,name,org) VALUES('swarm-fixture','project','Fixture','team');
-             INSERT INTO threads(id,space,title) VALUES
+             INSERT INTO threads(id,space_id,title) VALUES
                ('lead','swarm-fixture','Lead'), ('member','swarm-fixture','Member');
-             INSERT INTO swarm_boards(id,org_id,repo_root,title,created_at,lead_thread)
+             INSERT INTO swarm_boards(id,org,repo_root,title,created_at,lead_thread_id)
                VALUES('board','team','fixture','Fixture',1,'lead');
              INSERT INTO swarm_members(board_id,handle,thread_id,created_at,updated_at)
                VALUES('board','member','member',1,1);",
@@ -408,14 +408,14 @@ mod tests {
             "INSERT INTO spaces(id,kind,name,org,memory) VALUES
              ('p1','project','App','one',''),
              ('b1','bot','Lead','one','## Curated Facts\n- Deploy port is 8080\n');
-             INSERT INTO bot_config(bot,definition,revision,autonomous) VALUES
+             INSERT INTO bot_config(bot_id,definition,revision,autonomous) VALUES
              ('b1','{\"name\":\"Lead\",\"duty\":\"Ship\",\"skills\":[],\"projects\":[\"p1\"],\"runner\":null}',1,1);
-             INSERT INTO bot_renderer_settings(bot,paused,meta) VALUES('b1',0,'{\"autonomy\":\"auto\"}');
-             INSERT INTO bot_ask(bot,kind) VALUES('b1','merge');
-             INSERT INTO threads(id,space,title) VALUES
+             INSERT INTO bot_renderer_settings(bot_id,paused,meta) VALUES('b1',0,'{\"autonomy\":\"auto\"}');
+             INSERT INTO bot_ask(bot_id,kind) VALUES('b1','merge');
+             INSERT INTO threads(id,space_id,title) VALUES
              ('bot-home','b1','Home'),
              ('worker-1','p1','Worker Task');
-             INSERT INTO tasks(request,parent,child,prompt,state) VALUES
+             INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt,state) VALUES
              ('r1','bot-home','worker-1','Build endpoint','ready');",
         )
         .unwrap();
@@ -473,7 +473,7 @@ mod tests {
         );
 
         db.execute(
-            "UPDATE bot_renderer_settings SET meta='{\"autonomy\":\"suggest\"}' WHERE bot='b1'",
+            "UPDATE bot_renderer_settings SET meta='{\"autonomy\":\"suggest\"}' WHERE bot_id='b1'",
             [],
         )
         .unwrap();

@@ -5,7 +5,7 @@ use std::{fs, path::Path};
 fn setup() -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();
     let db = database(root.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,name,kind,org,path,connected) VALUES('sp','Project','project','mint','',1);INSERT INTO threads(id,space,title) VALUES('one','sp','First'),('two','sp','Second');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,name,kind,org,path,connected) VALUES('sp','Project','project','mint','',1);INSERT INTO threads(id,space_id,title) VALUES('one','sp','First'),('two','sp','Second');").unwrap();
     root
 }
 fn request(db: &Connection, root: &Path, args: Value) -> Value {
@@ -362,7 +362,7 @@ fn private_fields_prefer_vault_and_cancel_the_site_ticket() {
 fn a_bot_conversation_opens_a_card_only_for_a_tab_it_opened() {
     let root = setup();
     let db = database(root.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,name,kind,org,path,connected) VALUES('b','Bot','bot','mint','bot',1);UPDATE threads SET space='b' WHERE id='one';").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,name,kind,org,path,connected) VALUES('b','Bot','bot','mint','bot',1);UPDATE threads SET space_id='b' WHERE id='one';").unwrap();
     for target in [
         json!({"kind":"chrome","tabId":"tab"}),
         json!({"kind":"browser","tabId":uuid::Uuid::new_v4()}),

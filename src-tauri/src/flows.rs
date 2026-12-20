@@ -112,7 +112,7 @@ pub enum Action {
     },
 }
 fn bot(db: &Connection, thread: &str) -> Result<(String, String)> {
-    db.query_row("SELECT s.id,s.org FROM spaces s JOIN threads t ON t.space=s.id WHERE t.id=? AND s.kind='bot' AND s.connected=1 AND t.archived=0",[thread],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)?.ok_or_else(||"Choose an active bot conversation.".into())
+    db.query_row("SELECT s.id,s.org FROM spaces s JOIN threads t ON t.space_id=s.id WHERE t.id=? AND s.kind='bot' AND s.connected=1 AND t.archived=0",[thread],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)?.ok_or_else(||"Choose an active bot conversation.".into())
 }
 fn scope(db: &Connection, thread: &str, p: &str) -> Result<()> {
     let (id, org) = bot(db, thread)?;
@@ -225,7 +225,7 @@ fn new_steps(db: &Connection, thread: &str, draft: &Draft) -> Result<Vec<Step>> 
 fn load(db: &Connection, thread: &str, id: Uuid) -> Result<Flow> {
     let raw: String = db
         .query_row(
-            "SELECT body FROM bot_flows WHERE thread=? AND id=?",
+            "SELECT body FROM bot_flows WHERE thread_id=? AND id=?",
             params![thread, id.to_string()],
             |r| r.get(0),
         )
@@ -253,7 +253,7 @@ fn insert(db: &Connection, thread: &str, id: Uuid, draft: Draft, options: Option
         options,
     };
     db.execute(
-        "INSERT INTO bot_flows(id,thread,body) VALUES(?,?,?)",
+        "INSERT INTO bot_flows(id,thread_id,body) VALUES(?,?,?)",
         params![
             id.to_string(),
             thread,
@@ -272,7 +272,7 @@ fn listing(db: &Connection, thread: &str) -> Result<Value> {
             .collect()
     };
     Ok(
-        json!({"flows":query("SELECT body FROM bot_flows WHERE thread=? ORDER BY rowid DESC",thread)?,"templates":query("SELECT json_object('id',id,'title',json_extract(draft,'$.title')) FROM bot_flow_templates WHERE bot=? ORDER BY rowid",&bot)?}),
+        json!({"flows":query("SELECT body FROM bot_flows WHERE thread_id=? ORDER BY rowid DESC",thread)?,"templates":query("SELECT json_object('id',id,'title',json_extract(draft,'$.title')) FROM bot_flow_templates WHERE bot_id=? ORDER BY rowid",&bot)?}),
     )
 }
 fn idx(f: &Flow) -> Option<usize> {
@@ -350,7 +350,7 @@ fn drive_flow(
         } => {
             let raw: String = tx
                 .query_row(
-                    "SELECT draft FROM bot_flow_templates WHERE id=? AND bot=?",
+                    "SELECT draft FROM bot_flow_templates WHERE id=? AND bot_id=?",
                     params![source.to_string(), owner],
                     |r| r.get(0),
                 )
@@ -386,7 +386,7 @@ fn drive_flow(
                     drive = Some(id);
                 }
                 Action::Template { .. } if f.state == "done" => {
-                    tx.execute("INSERT INTO bot_flow_templates(id,bot,draft) VALUES(?,?,?) ON CONFLICT(id) DO NOTHING",params![id.to_string(),owner,serde_json::to_string(&f.draft).map_err(err)?]).map_err(err)?;
+                    tx.execute("INSERT INTO bot_flow_templates(id,bot_id,draft) VALUES(?,?,?) ON CONFLICT(id) DO NOTHING",params![id.to_string(),owner,serde_json::to_string(&f.draft).map_err(err)?]).map_err(err)?;
                 }
                 Action::Cancel { .. }
                     if matches!(f.state.as_str(), "draft" | "waiting" | "failed") =>

@@ -51,7 +51,7 @@ fn changes_and_isolation_are_scoped_to_project_subfolder_and_thread_across_reope
     )
     .unwrap();
     db.execute(
-        "INSERT INTO threads (id,space,title) VALUES(?1,'p','Work')",
+        "INSERT INTO threads (id,space_id,title) VALUES(?1,'p','Work')",
         [thread],
     )
     .unwrap();
@@ -95,7 +95,7 @@ fn changes_and_isolation_are_scoped_to_project_subfolder_and_thread_across_reope
         "isolated"
     );
     fs::write(work.join("sample.txt"), "baseline\n").unwrap();
-    db.execute("INSERT INTO deliveries(request,thread,text,state) VALUES('in-flight',?1,'fixture','submitted')",[thread]).unwrap();
+    db.execute("INSERT INTO deliveries(request,thread_id,text,state) VALUES('in-flight',?1,'fixture','submitted')",[thread]).unwrap();
     assert!(call("remove", None).is_err());
     assert!(work.exists());
     db.execute("DELETE FROM deliveries WHERE request='in-flight'", [])
@@ -107,7 +107,7 @@ fn changes_and_isolation_are_scoped_to_project_subfolder_and_thread_across_reope
         Path::new("/usr/bin/false"),
     )
     .unwrap();
-    db.execute("INSERT INTO background_commands(id,thread,recipe,script,cwd,state)VALUES('test-job',?1,'render','true',?2,'queued')",rusqlite::params![thread,work.to_str().unwrap()]).unwrap();
+    db.execute("INSERT INTO background_commands(id,thread_id,recipe,script,cwd,state)VALUES('test-job',?1,'render','true',?2,'queued')",rusqlite::params![thread,work.to_str().unwrap()]).unwrap();
     assert!(call("remove", None).is_err());
     assert!(work.is_dir());
     db.execute(

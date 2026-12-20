@@ -116,7 +116,6 @@ fn each_runner_attachment_preparation_stays_the_same() {
     let home = tempdir().unwrap();
     let root = home.path();
     let mut db = database(root).unwrap();
-    crate::storage::media::setup(&db).unwrap();
     let thread = model::mutate(
         &mut db,
         serde_json::from_value(json!({"kind":"newThread","space":"today","title":"Files"}))

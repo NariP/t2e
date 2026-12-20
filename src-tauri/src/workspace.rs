@@ -238,14 +238,14 @@ impl Options {
     fn pin_for_run(mut self, db: &rusqlite::Connection, thread: &str) -> Result<Self, String> {
         use rusqlite::OptionalExtension;
         let prior = db.query_row(
-            "SELECT coalesce(json_extract(settings,'$.enableCodeMode'),0) FROM thread_run_settings WHERE thread=?",
+            "SELECT coalesce(json_extract(settings,'$.enableCodeMode'),0) FROM thread_run_settings WHERE thread_id=?",
             [thread], |row| row.get::<_,bool>(0),
         ).optional().map_err(|e| e.to_string())?;
         self.enable_code_mode = prior.or(self.enable_code_mode);
         if let Some(id) = &self.custom_provider_id {
             let org: String = db
                 .query_row(
-                    "SELECT s.org FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=?",
+                    "SELECT s.org FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=?",
                     [thread],
                     |row| row.get(0),
                 )
@@ -822,7 +822,7 @@ fn run_locked<R: TurnRuntime>(
     });
     if db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM followups WHERE thread=? AND state='ready')",
+            "SELECT EXISTS(SELECT 1 FROM followups WHERE thread_id=? AND state='ready')",
             [&request.id],
             |r| r.get::<_, bool>(0),
         )

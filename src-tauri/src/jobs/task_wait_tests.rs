@@ -29,11 +29,11 @@ fn desk() -> Desk {
         json!({"name":"Planner","duty":"Plan","skills":[],"projects":["p"],"runner":null});
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org) VALUES('bot','bot','Planner','one');
-        INSERT INTO threads(id,space,title) VALUES('parent','bot','Plan');",
+        INSERT INTO threads(id,space_id,title) VALUES('parent','bot','Plan');",
     )
     .unwrap();
     db.execute(
-        "INSERT INTO bot_config(bot,definition,revision) VALUES('bot',?,1)",
+        "INSERT INTO bot_config(bot_id,definition,revision) VALUES('bot',?,1)",
         [definition.to_string()],
     )
     .unwrap();
@@ -60,7 +60,7 @@ impl Desk {
     fn pending_reports(&self) -> i64 {
         self.db
             .query_row(
-                "SELECT count(*) FROM bot_receipts WHERE parent='parent'",
+                "SELECT count(*) FROM bot_receipts WHERE parent_thread_id='parent'",
                 [],
                 |r| r.get(0),
             )
@@ -69,7 +69,7 @@ impl Desk {
     fn reports(&self) -> i64 {
         self.db
             .query_row(
-                "SELECT count(*) FROM messages WHERE thread='parent'",
+                "SELECT count(*) FROM messages WHERE thread_id='parent'",
                 [],
                 |r| r.get(0),
             )
@@ -140,7 +140,7 @@ fn a_task_that_waits_reports_only_its_final_result() {
     let body: String = desk
         .db
         .query_row(
-            "SELECT body FROM bot_receipts WHERE parent='parent'",
+            "SELECT body FROM bot_receipts WHERE parent_thread_id='parent'",
             [],
             |r| r.get(0),
         )
@@ -261,7 +261,7 @@ fn a_task_interrupted_long_ago_frees_its_bot_and_reports_once() {
     let child = desk.task("job");
     desk.db
         .execute(
-            "INSERT INTO deliveries(request,thread,text,state) VALUES('job',?,'Build','submitted')",
+            "INSERT INTO deliveries(request,thread_id,text,state) VALUES('job',?,'Build','submitted')",
             params![child],
         )
         .unwrap();
@@ -312,7 +312,7 @@ fn abandoned_tasks_report_once_and_wake_the_waiting_bot() {
     let result: String = desk
         .db
         .query_row(
-            "SELECT result FROM run_jobs WHERE thread='parent'",
+            "SELECT result FROM run_jobs WHERE thread_id='parent'",
             [],
             |r| r.get(0),
         )
@@ -410,7 +410,7 @@ fn an_unconfirmed_review_does_not_resume_a_waiting_bot_as_a_success() {
         serde_json::from_value(json!({"runner":"codex","model":"fixture","tier":"review"}))
             .unwrap();
     for _ in 0..2 {
-        let check=desk.db.query_row("SELECT review,active,text FROM bot_design_reviews JOIN bot_auto ON active=id WHERE design=?",[&design],|r|Ok(Turn{id:r.get(0)?,request:r.get(1)?,text:r.get(2)?})).unwrap();
+        let check=desk.db.query_row("SELECT review_thread_id AS review,active,text FROM bot_design_reviews JOIN bot_auto ON active=id WHERE design_thread_id=?",[&design],|r|Ok(Turn{id:r.get(0)?,request:r.get(1)?,text:r.get(2)?})).unwrap();
         turn_with_options(&mut desk.db, &check, &options, |_| Ok("No verdict".into())).unwrap();
         assert_eq!(core::wake(&mut desk.db, core::now()).unwrap(), 0);
     }
@@ -418,7 +418,7 @@ fn an_unconfirmed_review_does_not_resume_a_waiting_bot_as_a_success() {
     assert_eq!(
         desk.db
             .query_row(
-                "SELECT count(*) FROM followups WHERE thread='parent'",
+                "SELECT count(*) FROM followups WHERE thread_id='parent'",
                 [],
                 |r| r.get::<_, i64>(0)
             )

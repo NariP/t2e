@@ -16,7 +16,7 @@ pub(super) fn handoff(
 ) -> Result<Value> {
     let source_space: Option<(String, String)> = db
         .query_row(
-            "SELECT s.id,s.kind FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.kind IN ('today','project') AND s.org=? AND t.archived=0",
+            "SELECT s.id,s.kind FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND s.kind IN ('today','project') AND s.org=? AND t.archived=0",
             params![source, org],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -37,7 +37,7 @@ pub(super) fn handoff(
     }
     let prior: Option<(String, String, String)> = db
         .query_row(
-            "SELECT h.bot,h.thread,h.prompt FROM bot_handoffs h WHERE h.source=? AND h.request=?",
+            "SELECT h.bot_id AS bot,h.thread_id AS thread,h.prompt FROM bot_handoffs h WHERE h.source_thread_id=? AND h.request=?",
             params![source, request],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -93,7 +93,7 @@ pub(super) fn handoff(
     let title: String = text.trim().chars().take(80).collect();
     let target: String = db
         .query_row(
-            "INSERT INTO threads(space,title,draft)VALUES(?,?,?) RETURNING id",
+            "INSERT INTO threads(space_id,title,draft)VALUES(?,?,?) RETURNING id",
             params![bot, title, text],
             |r| r.get(0),
         )
@@ -102,7 +102,7 @@ pub(super) fn handoff(
     crate::workspace::messages::append_system(&db, &source, &format!("→ {}", d.name))
         .map_err(err)?;
     db.execute(
-        "INSERT INTO bot_handoffs(request,source,bot,thread,prompt) VALUES(?,?,?,?,?)",
+        "INSERT INTO bot_handoffs(request,source_thread_id,bot_id,thread_id,prompt) VALUES(?,?,?,?,?)",
         params![request, source, bot, target, text],
     )
     .map_err(err)?;

@@ -237,7 +237,7 @@ fn bot_chat_can_read_deployments_but_cannot_trigger_write_requests() {
     let f = fixture(true);
     f.db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org) VALUES('bot1','bot','DevBot','personal');
-         INSERT INTO threads(id,space,title) VALUES('bot-chat','bot1','Bot Chat');",
+         INSERT INTO threads(id,space_id,title) VALUES('bot-chat','bot1','Bot Chat');",
     )
     .unwrap();
     let options: crate::workspace::Options =

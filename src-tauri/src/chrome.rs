@@ -128,7 +128,7 @@ pub(crate) fn conversation_group(
     let hidden = crate::today::dialogue::privacy(root, org)?;
     let db = crate::workspace::model::database(root)?;
     let (space,title):(String,String)=db.query_row(
-        "SELECT s.id,substr(t.title,1,60) FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND (s.org=? OR (s.kind='today' AND s.id='today' AND s.org='')) AND t.archived=0 AND s.connected=1",
+        "SELECT s.id,substr(t.title,1,60) FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND (s.org=? OR (s.kind='today' AND s.id='today' AND s.org='')) AND t.archived=0 AND s.connected=1",
         rusqlite::params![thread,org],
         |r|Ok((r.get(0)?,r.get(1)?)),
     ).map_err(|_|"Choose a conversation in this organization")?;

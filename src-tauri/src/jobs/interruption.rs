@@ -10,13 +10,13 @@ pub(crate) const NOTICE: &str = r#"실행이 중단됐어요. 지금까지 받�
 ```t2e-next
 {"exclusive":true,"options":[{"type":"reply","label":"이어서 진행","prompt":"중단된 작업의 대화와 실행 기록을 확인하고 남은 일만 진행해 주세요. 이미 끝난 작업은 반복하지 마세요. 외부 전송 등 결과가 불분명한 동작은 재실행하지 말고 먼저 사용자에게 확인해 주세요."}]}
 ```"#;
-const PENDING: &str = "SELECT d.thread,d.request FROM deliveries d JOIN run_jobs j ON j.id=d.request AND j.thread=d.thread
+const PENDING: &str = "SELECT d.thread_id AS thread,d.request FROM deliveries d JOIN run_jobs j ON j.id=d.request AND j.thread_id=d.thread_id
 WHERE d.state='submitted' AND (j.state='running'
 OR (j.state='uncertain' AND json_extract(j.record,'$.result.reason')='execution_interrupted'))";
 
 pub(crate) fn finish(tx: &rusqlite::Transaction<'_>, thread: &str, request: &str) -> Result<bool> {
     let changed = tx.execute(
-        "UPDATE deliveries SET state='uncertain' WHERE thread=? AND request=? AND state='submitted'",
+        "UPDATE deliveries SET state='uncertain' WHERE thread_id=? AND request=? AND state='submitted'",
         params![thread,request],
     ).map_err(err)?;
     if changed == 0 {
@@ -65,7 +65,7 @@ pub(crate) fn due(db: &Connection) -> Result<Option<i64>> {
 
 pub(crate) fn recover_thread(tx: &rusqlite::Transaction<'_>, thread: &str) -> Result<bool> {
     let mut q = tx
-        .prepare(&format!("{PENDING} AND d.thread=?"))
+        .prepare(&format!("{PENDING} AND d.thread_id=?"))
         .map_err(err)?;
     let requests = q
         .query_map([thread], |row| row.get::<_, String>(1))

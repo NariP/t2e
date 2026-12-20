@@ -273,9 +273,11 @@ fn inbox_todo_creates_todo_and_attaches_project_when_in_project_or_requested() {
     assert_eq!(from_project["todo"]["title"], "Follow up with guest");
     assert_eq!(from_project["todo"]["date"], "2026-12-11");
     let attached_project: Option<String> =
-        f.db.query_row("SELECT project FROM journal WHERE id=?", [todo_id], |r| {
-            r.get(0)
-        })
+        f.db.query_row(
+            "SELECT project_id AS project FROM journal WHERE id=?",
+            [todo_id],
+            |r| r.get(0),
+        )
         .unwrap();
     assert_eq!(attached_project.as_deref(), Some(f.project_id.as_str()));
     assert_eq!(
@@ -299,7 +301,7 @@ fn inbox_todo_creates_todo_and_attaches_project_when_in_project_or_requested() {
     let company_todo_id = from_today["todoId"].as_i64().unwrap();
     let company_project: Option<String> =
         f.db.query_row(
-            "SELECT project FROM journal WHERE id=?",
+            "SELECT project_id AS project FROM journal WHERE id=?",
             [company_todo_id],
             |r| r.get(0),
         )

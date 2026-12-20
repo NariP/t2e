@@ -30,7 +30,7 @@ fn claim(db: &mut Connection, now: i64) -> Result<Vec<Pending>> {
     {
         let sql = format!("SELECT n.id,s.org,json_extract(s.config,'$.service'),a.fingerprint,a.attempts,
             json_object('id',n.id,'title',n.title,'sender',n.sender,'place',n.place,'body',substr(n.body,1,12000),'important',n.important)
-            FROM inbox_analysis a JOIN notices n ON n.id=a.notice JOIN inbox_sources s ON s.id=n.source
+            FROM inbox_analysis a JOIN notices n ON n.id=a.notice_id JOIN inbox_sources s ON s.id=n.inbox_source_id
             WHERE a.result IS NULL AND a.attempts<3 AND a.due<=?1
             AND s.paused=0
             AND n.archived=0
@@ -60,7 +60,7 @@ fn claim(db: &mut Connection, now: i64) -> Result<Vec<Pending>> {
     }
     for item in &batch {
         tx.execute(
-            "UPDATE inbox_analysis SET attempts=attempts+1,due=?2 WHERE notice=?1",
+            "UPDATE inbox_analysis SET attempts=attempts+1,due=?2 WHERE notice_id=?1",
             params![item.id, now + 1800 * (item.attempts + 1)],
         )
         .map_err(model::error)?;
@@ -195,7 +195,7 @@ pub(super) fn process(
             let Some(value) = validated(answer, item, &model) else {
                 continue;
             };
-            tx.execute("UPDATE inbox_analysis SET result=?1 WHERE notice=?2 AND fingerprint=?3 AND attempts=?4",
+            tx.execute("UPDATE inbox_analysis SET result=?1 WHERE notice_id=?2 AND fingerprint=?3 AND attempts=?4",
                 params![value.to_string(),item.id,item.fingerprint,item.attempts+1]).map_err(model::error)?;
         }
         tx.commit().map_err(model::error)?;

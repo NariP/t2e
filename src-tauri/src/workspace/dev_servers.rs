@@ -62,7 +62,7 @@ fn chat_with(
     let db = super::model::database(root)?;
     let project: String = db
         .query_row(
-            "SELECT s.path FROM spaces s JOIN threads t ON t.space=s.id WHERE t.id=?1 AND t.archived=0 AND s.connected=1 AND s.kind='project'",
+            "SELECT s.path FROM spaces s JOIN threads t ON t.space_id=s.id WHERE t.id=?1 AND t.archived=0 AND s.connected=1 AND s.kind='project'",
             [thread],
             |r| r.get(0),
         )

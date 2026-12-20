@@ -63,7 +63,7 @@ fn media_opens_from_any_absolute_path_and_relative_paths_from_the_conversation_f
     fs::write(project.join(made), "sheet").unwrap();
     assert!(open("b", Some(&mine), made).is_err());
     db.execute(
-        "INSERT INTO tasks(request,parent,child,prompt) VALUES('r',?,?,'draw')",
+        "INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt) VALUES('r',?,?,'draw')",
         params![mine, work],
     )
     .unwrap();

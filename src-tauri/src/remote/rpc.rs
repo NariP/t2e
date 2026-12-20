@@ -119,9 +119,9 @@ impl Rpc<'_> {
     fn session(&self, id: &str) -> Result<String> {
         let (space,bot):(String,Option<String>)=self.db.query_row(
             "WITH RECURSIVE parents(id,space,org,kind,depth) AS (
-                SELECT t.id,t.space,s.org,s.kind,0 FROM threads t JOIN spaces s ON t.space=s.id WHERE t.id=?1
+                SELECT t.id,t.space_id AS space,s.org,s.kind,0 FROM threads t JOIN spaces s ON t.space_id=s.id WHERE t.id=?1
                 UNION ALL
-                SELECT t.id,t.space,s.org,s.kind,p.depth+1 FROM parents p JOIN tasks a ON a.child=p.id JOIN threads t ON t.id=a.parent JOIN spaces s ON s.id=t.space
+                SELECT t.id,t.space_id AS space,s.org,s.kind,p.depth+1 FROM parents p JOIN tasks a ON a.child_thread_id=p.id JOIN threads t ON t.id=a.parent_thread_id JOIN spaces s ON s.id=t.space_id
                 WHERE p.depth<7 AND p.kind!='bot' AND (s.kind='bot' OR (s.org=p.org AND t.archived=0))
             ) SELECT space,(SELECT space FROM parents WHERE kind='bot' AND depth>0 LIMIT 1) FROM parents WHERE depth=0",
             [id],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|_|"Unknown conversation")?;

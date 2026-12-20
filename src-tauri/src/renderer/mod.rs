@@ -27,7 +27,7 @@ fn valid(key: &str) -> Result<()> {
 fn read(db: &Connection, key: &str) -> Result<Value> {
     valid(key)?;
     if key == "journal" {
-        let mut stmt=db.prepare("SELECT json_patch(coalesce(x.metadata,'{}'),json_object('id',coalesce(x.public_id,cast(j.id as text)),'org',j.org,'projectId',coalesce(j.project,''),'date',j.day,'kind',j.kind,'title',j.title,'content',j.body,'topic',j.tag,'done',json(iif(j.evidence='','false','true')),'completion',CASE WHEN j.evidence<>'' THEN json_set(coalesce(json_extract(x.metadata,'$.completion'),'{}'),'$.evidence',j.evidence) END,'source',CASE WHEN m.id IS NOT NULL THEN json_object('sessionId',m.thread,'messageId',cast(m.id as text)) END)) FROM journal j LEFT JOIN renderer_journal x ON x.entry=j.id LEFT JOIN messages m ON m.id=j.source ORDER BY j.day,j.id").map_err(err)?;
+        let mut stmt=db.prepare("SELECT json_patch(coalesce(x.metadata,'{}'),json_object('id',coalesce(x.public_id,cast(j.id as text)),'org',j.org,'projectId',coalesce(j.project_id,''),'date',j.day,'kind',j.kind,'title',j.title,'content',j.body,'topic',j.tag,'done',json(iif(j.evidence='','false','true')),'completion',CASE WHEN j.evidence<>'' THEN json_set(coalesce(json_extract(x.metadata,'$.completion'),'{}'),'$.evidence',j.evidence) END,'source',CASE WHEN m.id IS NOT NULL THEN json_object('sessionId',m.thread_id,'messageId',cast(m.id as text)) END)) FROM journal j LEFT JOIN renderer_journal x ON x.entry_id=j.id LEFT JOIN messages m ON m.id=j.source_message_id ORDER BY j.day,j.id").map_err(err)?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(err)?;
         return rows
             .map(|r| serde_json::from_str(&r.map_err(err)?).map_err(err))
@@ -61,7 +61,7 @@ fn put(db: &Connection, key: &str, value: &Value) -> Result<()> {
 }
 fn save_entry(db: &Connection, id: &str, row: Option<&Value>, existing: bool) -> Result<()> {
     let number: Option<i64> = if existing {
-        Some(db.query_row("SELECT j.id FROM journal j LEFT JOIN renderer_journal r ON r.entry=j.id WHERE coalesce(r.public_id,cast(j.id as text))=?",[id],|r|r.get(0)).map_err(err)?)
+        Some(db.query_row("SELECT j.id FROM journal j LEFT JOIN renderer_journal r ON r.entry_id=j.id WHERE coalesce(r.public_id,cast(j.id as text))=?",[id],|r|r.get(0)).map_err(err)?)
     } else {
         None
     };
@@ -109,7 +109,7 @@ fn save_entry(db: &Connection, id: &str, row: Option<&Value>, existing: bool) ->
         params![evidence, saved],
     )
     .map_err(err)?;
-    db.execute("INSERT INTO renderer_journal(entry,public_id,metadata) VALUES(?,?,?) ON CONFLICT(entry) DO UPDATE SET metadata=excluded.metadata",params![saved,id,row.to_string()]).map_err(err)?;
+    db.execute("INSERT INTO renderer_journal(entry_id,public_id,metadata) VALUES(?,?,?) ON CONFLICT(entry_id) DO UPDATE SET metadata=excluded.metadata",params![saved,id,row.to_string()]).map_err(err)?;
     Ok(())
 }
 fn change(

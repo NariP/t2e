@@ -82,8 +82,8 @@ pub(crate) fn answer(
     let (state, options): (String, String) = db
         .query_row(
             "SELECT d.state,d.options FROM thread_decisions d
-         JOIN threads t ON t.id=d.thread JOIN spaces s ON s.id=t.space
-         WHERE d.id=? AND d.thread=? AND d.kind='loginCode' AND t.archived=0 AND s.connected=1",
+         JOIN threads t ON t.id=d.thread_id JOIN spaces s ON s.id=t.space_id
+         WHERE d.id=? AND d.thread_id=? AND d.kind='loginCode' AND t.archived=0 AND s.connected=1",
             params![id, thread],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -199,7 +199,7 @@ pub(crate) fn wait_fields(
     let run: String = ctx
         .db
         .query_row(
-            "SELECT request FROM thread_run_settings WHERE thread=?",
+            "SELECT request FROM thread_run_settings WHERE thread_id=?",
             [ctx.thread],
             |r| r.get(0),
         )

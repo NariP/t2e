@@ -20,7 +20,7 @@ pub(super) fn approve(
             result["prompt"] = json!(data["evidence"][0]["text"].as_str().unwrap_or(&title));
         }
         Some("bot") => {
-            let mut q=db.prepare("SELECT s.id FROM spaces s JOIN proposal_data d ON d.id=? WHERE s.org=? AND s.kind='project' AND s.connected=1 AND s.id IN(SELECT value FROM json_each(d.spaces))").map_err(err)?;
+            let mut q=db.prepare("SELECT s.id FROM spaces s JOIN proposal_data d ON d.proposal_id=? WHERE s.org=? AND s.kind='project' AND s.connected=1 AND s.id IN(SELECT value FROM json_each(d.spaces))").map_err(err)?;
             let projects = q
                 .query_map(params![id, org], |r| r.get(0))
                 .map_err(err)?

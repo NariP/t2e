@@ -27,7 +27,7 @@ fn unclear(body: &str, status: &str) -> Value {
 fn prompt(db: &Connection, design_thread: &str, task: &str, answer: &str) -> String {
     let outcome_raw: Option<String> = db
         .query_row(
-            "SELECT body FROM run_outcomes WHERE thread=? ORDER BY rowid DESC LIMIT 1",
+            "SELECT body FROM run_outcomes WHERE thread_id=? ORDER BY rowid DESC LIMIT 1",
             [design_thread],
             |r| r.get(0),
         )
@@ -83,7 +83,7 @@ fn enqueue(
 impl Gate {
     fn update(&self, db: &Connection, state: &str, key: &str, round: i64) -> Result<()> {
         db.execute(
-            "UPDATE bot_design_reviews SET state=?,active=?,round=? WHERE design=?",
+            "UPDATE bot_design_reviews SET state=?,active=?,round=? WHERE design_thread_id=?",
             params![state, key, round, self.design],
         )
         .map_err(err)?;
@@ -118,7 +118,7 @@ impl Gate {
             ),
         };
         db.execute(
-            "INSERT INTO task_continuations(request,child,prompt,delivery) VALUES(?1,?2,?3,?1)",
+            "INSERT INTO task_continuations(request,child_thread_id,prompt,delivery) VALUES(?1,?2,?3,?1)",
             params![key, id, text],
         )
         .map_err(err)?;
@@ -136,7 +136,7 @@ impl Gate {
     ) -> Result<()> {
         let task: String = db
             .query_row(
-                "SELECT prompt FROM tasks WHERE child=?",
+                "SELECT prompt FROM tasks WHERE child_thread_id=?",
                 [&self.design],
                 |r| r.get(0),
             )
@@ -164,7 +164,7 @@ impl Gate {
             card
         } else {
             let original:Option<String> = db.query_row(
-                "SELECT text FROM bot_auto WHERE id=? AND kind='check' AND origin=id AND target=?",
+                "SELECT text FROM bot_auto WHERE id=? AND kind='check' AND origin=id AND target_thread_id=?",
                 params![key,self.review], |r|r.get(0),
             ).optional().map_err(err)?;
             if let Some(text) = original {
@@ -188,7 +188,7 @@ impl Gate {
         };
         let model: Option<String> = db
             .query_row(
-                "SELECT json_extract(settings,'$.model') FROM thread_run_settings WHERE thread=?",
+                "SELECT json_extract(settings,'$.model') FROM thread_run_settings WHERE thread_id=?",
                 [&self.review],
                 |r| r.get(0),
             )
@@ -254,7 +254,7 @@ pub(super) fn advance(
     body: &str,
     status: &str,
 ) -> Result<bool> {
-    let gate=db.query_row("SELECT design,review,round,state FROM bot_design_reviews WHERE active=?1 AND state IN ('checking','fixing') AND (design=?2 OR review=?2)",params![key,child],|r|Ok(Gate{design:r.get(0)?,review:r.get(1)?,round:r.get(2)?,state:r.get(3)?})).optional().map_err(err)?;
+    let gate=db.query_row("SELECT design_thread_id AS design,review_thread_id AS review,round,state FROM bot_design_reviews WHERE active=?1 AND state IN ('checking','fixing') AND (design_thread_id=?2 OR review_thread_id=?2)",params![key,child],|r|Ok(Gate{design:r.get(0)?,review:r.get(1)?,round:r.get(2)?,state:r.get(3)?})).optional().map_err(err)?;
     if let Some(gate) = gate {
         gate.finish(db, parent, key, body, status)?;
         return Ok(true);
@@ -273,6 +273,6 @@ pub(super) fn start(
     let text = prompt(db, child, task, body);
     let review = delegation::create_in_tx(db, parent, project, &text, &key)?;
     let id = review["id"].as_str().ok_or("Missing review conversation")?;
-    db.execute("INSERT INTO bot_design_reviews(design,review,active,round,state)VALUES(?,?,?,1,'checking')",params![child,id,key]).map_err(err)?;
+    db.execute("INSERT INTO bot_design_reviews(design_thread_id,review_thread_id,active,round,state)VALUES(?,?,?,1,'checking')",params![child,id,key]).map_err(err)?;
     enqueue(db, &key, id, &text, "check", "review", &key)
 }

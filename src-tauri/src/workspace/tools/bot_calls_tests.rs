@@ -46,11 +46,11 @@ fn fixture() -> Fixture {
     let outside = create_project(&mut db, folders[1].path(), "one");
     let foreign = create_project(&mut db, folders[2].path(), "two");
     db.execute_batch(&format!("INSERT INTO spaces(id,kind,name,org) VALUES('b','bot','Planner','one'),('x','bot','Outsider','two');
-INSERT INTO bot_config(bot,definition,revision) VALUES('b','{{\"name\":\"Planner\",\"duty\":\"Plan releases\",\"skills\":[],\"projects\":[\"{project}\"],\"runner\":null}}',1);
-INSERT INTO threads(id,space,title) VALUES('chat','b','Plan'),('elsewhere','x','Other'),('work','{project}','Release'),('today-t','today','Today'),('review','{project}','Review'),('old','b','Old');
+INSERT INTO bot_config(bot_id,definition,revision) VALUES('b','{{\"name\":\"Planner\",\"duty\":\"Plan releases\",\"skills\":[],\"projects\":[\"{project}\"],\"runner\":null}}',1);
+INSERT INTO threads(id,space_id,title) VALUES('chat','b','Plan'),('elsewhere','x','Other'),('work','{project}','Release'),('today-t','today','Today'),('review','{project}','Review'),('old','b','Old');
 UPDATE threads SET archived=1 WHERE id='old';
-INSERT INTO peer_reviews(request,thread,selection,snapshot,stage) VALUES('peer','review','[]','','first');
-INSERT INTO messages(id,thread,role,body) VALUES(11,'work','user','Weekly reports keep coming back'),(12,'work','assistant','Noted'),(13,'today-t','user','Make a bot for weekly reports'),(14,'chat','user','Remember this'),(15,'review','user','Look at this'),(16,'old','user','Remember this');")).unwrap();
+INSERT INTO peer_reviews(request,thread_id,selection,snapshot,stage) VALUES('peer','review','[]','','first');
+INSERT INTO messages(id,thread_id,role,body) VALUES(11,'work','user','Weekly reports keep coming back'),(12,'work','assistant','Noted'),(13,'today-t','user','Make a bot for weekly reports'),(14,'chat','user','Remember this'),(15,'review','user','Look at this'),(16,'old','user','Remember this');")).unwrap();
     Fixture {
         _profile: profile,
         _folders: folders,
@@ -310,7 +310,7 @@ fn bot_memory_definition_changes_and_the_ask_list_are_edited_through_tools() {
         "Plan and review releases"
     );
     f.db.execute(
-        "INSERT INTO thread_run_settings(thread,request,settings) VALUES('chat','user-turn','{}')",
+        "INSERT INTO thread_run_settings(thread_id,request,settings) VALUES('chat','user-turn','{}')",
         [],
     )
     .unwrap();
@@ -322,7 +322,7 @@ fn bot_memory_definition_changes_and_the_ask_list_are_edited_through_tools() {
     );
     assert_eq!(allowed["allow"], json!(["merge", "send"]));
     assert_eq!(details(&mut f.db)["ask"], json!(["merge", "send"]));
-    f.db.execute_batch("INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state) SELECT 'auto-turn','o','b','chat',id,'review','review','t','','running' FROM spaces WHERE kind='project' LIMIT 1;UPDATE thread_run_settings SET request='auto-turn' WHERE thread='chat';").unwrap();
+    f.db.execute_batch("INSERT INTO bot_auto(id,origin,bot_id,parent_thread_id,project_id,kind,phase,text,recommendation,state) SELECT 'auto-turn','o','b','chat',id,'review','review','t','','running' FROM spaces WHERE kind='project' LIMIT 1;UPDATE thread_run_settings SET request='auto-turn' WHERE thread_id='chat';").unwrap();
     refused(&call(
         &f.db,
         "chat",
@@ -354,7 +354,7 @@ fn flows_are_proposed_listed_and_discarded_as_drafts_through_tools() {
         .all(|s| s["child"].is_null()));
     assert_eq!(count(&f.db, "SELECT count(*) FROM tasks"), 0);
     f.db.execute(
-        "INSERT INTO thread_run_settings(thread,request,settings) VALUES('chat','user-turn','{}')",
+        "INSERT INTO thread_run_settings(thread_id,request,settings) VALUES('chat','user-turn','{}')",
         [],
     )
     .unwrap();
@@ -409,7 +409,7 @@ fn a_plan_is_saved_for_the_card_and_bot_run_links_its_step_to_the_task() {
 #[test]
 fn bot_next_records_a_recommendation_only_inside_an_opted_in_review_turn() {
     let mut f = fixture();
-    f.db.execute("UPDATE bot_config SET autonomous=1 WHERE bot='b'", [])
+    f.db.execute("UPDATE bot_config SET autonomous=1 WHERE bot_id='b'", [])
         .unwrap();
     let next = json!({"phase":"build","text":"Draft the release note","recommendation":"Use the agreed wording","risk":"publish"});
     refused(&call(&f.db, "chat", "bot_next", next.clone()));
@@ -421,7 +421,7 @@ fn bot_next_records_a_recommendation_only_inside_an_opted_in_review_turn() {
     delegation::report(&f.db, &first, "initial", "Design complete", "done").unwrap();
     let review = autonomy::claim(&mut f.db).unwrap().unwrap();
     f.db.execute(
-        "INSERT INTO thread_run_settings(thread,request,settings) VALUES(?,?,'{}') ON CONFLICT(thread) DO UPDATE SET request=excluded.request",
+        "INSERT INTO thread_run_settings(thread_id,request,settings) VALUES(?,?,'{}') ON CONFLICT(thread_id) DO UPDATE SET request=excluded.request",
         params![review.turn.id, review.turn.request],
     )
     .unwrap();
@@ -462,7 +462,7 @@ fn proposal_shaped_blocks_in_an_answer_create_nothing_and_stay_plain_text() {
         let stored: String = f
             .db
             .query_row(
-                "SELECT body FROM messages WHERE thread=? AND role='assistant' ORDER BY id DESC LIMIT 1",
+                "SELECT body FROM messages WHERE thread_id=? AND role='assistant' ORDER BY id DESC LIMIT 1",
                 [thread],
                 |r| r.get(0),
             )
@@ -481,13 +481,13 @@ fn proposal_shaped_blocks_in_an_answer_create_nothing_and_stay_plain_text() {
 fn a_card_block_saved_by_an_earlier_version_still_resolves() {
     let mut f = fixture();
     f.db.execute(
-        "INSERT INTO bot_proposals(id,org,bot,version,definition,state) VALUES(7,'one',NULL,0,?,'pending')",
+        "INSERT INTO bot_proposals(id,org,bot_id,version,definition,state) VALUES(7,'one',NULL,0,?,'pending')",
         [json!({"name":"Earlier bot","duty":"Keep notes","skills":[],"projects":[],"runner":null}).to_string()],
     )
     .unwrap();
-    f.db.execute_batch("INSERT INTO bot_creation_requests(thread,request,proposal) VALUES('work','an-earlier-run',7);").unwrap();
+    f.db.execute_batch("INSERT INTO bot_creation_requests(thread_id,request,proposal_id) VALUES('work','an-earlier-run',7);").unwrap();
     f.db.execute(
-        "INSERT INTO messages(thread,role,body) VALUES('work','assistant',?)",
+        "INSERT INTO messages(thread_id,role,body) VALUES('work','assistant',?)",
         ["Here it is.\n```t2e-bot\n{\"id\":\"proposal-7\"}\n```"],
     )
     .unwrap();
@@ -581,7 +581,7 @@ fn profile_revisions_and_mandatory_soul_notices_cover_structured_and_legacy_edit
     refused(&call(&f.db, "elsewhere", "bot_remember", ack.clone()));
     refused(&call(&f.db, "chat", "bot_remember", ack.clone()));
     f.db.execute_batch("INSERT INTO thread_run_settings VALUES('chat','user-turn','{}');
-        INSERT INTO messages(thread,role,body,request) VALUES('chat','user','Acknowledge the change','user-turn');").unwrap();
+        INSERT INTO messages(thread_id,role,body,request) VALUES('chat','user','Acknowledge the change','user-turn');").unwrap();
     assert_eq!(
         call(&f.db, "chat", "bot_remember", ack)["acknowledged"],
         true
@@ -779,7 +779,7 @@ fn a_brief_names_the_task_and_is_handed_over_as_sections() {
     let child = started["sessionId"].as_str().expect("started task");
     let (title, prompt): (String, String) =
         f.db.query_row(
-            "SELECT t.title,k.prompt FROM tasks k JOIN threads t ON t.id=k.child WHERE k.child=?",
+            "SELECT t.title,k.prompt FROM tasks k JOIN threads t ON t.id=k.child_thread_id WHERE k.child_thread_id=?",
             [child],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -877,7 +877,7 @@ fn a_bot_starts_independent_tasks_together_and_waits_for_all_of_them_once() {
     assert_eq!(
         count(
             &f.db,
-            "SELECT count(*) FROM tasks WHERE parent='chat' AND state='ready'"
+            "SELECT count(*) FROM tasks WHERE parent_thread_id='chat' AND state='ready'"
         ),
         3
     );
@@ -917,7 +917,7 @@ fn read_only_call(db: &Connection, thread: &str, action: &str, args: Value) -> V
 fn a_bot_and_its_delegated_tasks_keep_a_work_log_scoped_to_that_bot() {
     let f = fixture();
     f.db.execute_batch(
-        "INSERT INTO tasks(request,parent,child,prompt) VALUES('r-log','chat','work','Ship it');",
+        "INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt) VALUES('r-log','chat','work','Ship it');",
     )
     .unwrap();
     let added = call(
@@ -1091,7 +1091,7 @@ fn resuming_a_task_reports_followup_id_and_pending_ahead_and_merge_waiver_allows
     );
     for idx in 1..=30 {
         f.db.execute(
-            "INSERT INTO followups(thread,text,options,rank,state) VALUES(?1,?2,'{}',?3,'failed')",
+            "INSERT INTO followups(thread_id,text,options,rank,state) VALUES(?1,?2,'{}',?3,'failed')",
             rusqlite::params![child, format!("old {idx}"), idx],
         )
         .unwrap();
@@ -1132,7 +1132,7 @@ fn resuming_a_task_reports_followup_id_and_pending_ahead_and_merge_waiver_allows
     assert_eq!(envelope.grants, vec!["ff_merge".to_owned()]);
     assert_eq!(envelope.refs, vec!["commit:eda4b64".to_owned()]);
 
-    f.db.execute("DELETE FROM bot_ask WHERE bot='b'", [])
+    f.db.execute("DELETE FROM bot_ask WHERE bot_id='b'", [])
         .unwrap();
     let denied = tool(
         &ctx,

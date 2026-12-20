@@ -10,17 +10,17 @@ const VISIBLE: &str = "
     AND s.id NOT IN (SELECT value FROM json_each(?3))
     AND s.connected=1 AND (s.org=m.org OR s.id='today' OR (m.org='' AND m.scope_kind='project'))
     AND (m.scope_kind!='personal' OR m.org='personal')
-    AND (m.scope_kind!='project' OR (s.kind='project' AND (?4 IS NULL OR m.space=?4)))
+    AND (m.scope_kind!='project' OR (s.kind='project' AND (?4 IS NULL OR m.space_id=?4)))
     AND NOT EXISTS (
         SELECT 1 FROM journal j WHERE m.source_ref LIKE 'journal:%'
         AND j.id=substr(m.source_ref,9) AND j.org!=coalesce(nullif(m.org,''),s.org)
     )
     AND NOT EXISTS (
-        SELECT 1 FROM messages msg JOIN threads t ON t.id=msg.thread
-        JOIN spaces owner ON owner.id=t.space
+        SELECT 1 FROM messages msg JOIN threads t ON t.id=msg.thread_id
+        JOIN spaces owner ON owner.id=t.space_id
         WHERE msg.id=CASE
             WHEN m.source_ref LIKE 'msg:#%' THEN substr(m.source_ref,6)
-            WHEN m.source_ref LIKE 'journal:%' THEN (SELECT source FROM journal WHERE id=substr(m.source_ref,9))
+            WHEN m.source_ref LIKE 'journal:%' THEN (SELECT source_message_id FROM journal WHERE id=substr(m.source_ref,9))
         END AND (msg.internal=1 OR owner.id IN (SELECT value FROM json_each(?3))
             OR owner.org IN (SELECT value FROM json_each(?2))
             OR (owner.id!='today' AND owner.org!=coalesce(nullif(m.org,''),s.org)))
@@ -28,7 +28,7 @@ const VISIBLE: &str = "
 
 const NOTICE_SCOPE: &str = "
     AND NOT EXISTS (
-        SELECT 1 FROM notices n JOIN inbox_sources feed ON feed.id=n.source
+        SELECT 1 FROM notices n JOIN inbox_sources feed ON feed.id=n.inbox_source_id
         WHERE m.source_ref LIKE 'notice:%' AND n.id=substr(m.source_ref,8)
         AND feed.org!=coalesce(nullif(m.org,''),s.org)
     )";
@@ -47,7 +47,7 @@ impl<'a> Access<'a> {
         let notice_scope = if self.inbox { NOTICE_SCOPE } else { "" };
         tx.query_row(
             &format!(
-                "SELECT m.revision FROM memories m JOIN spaces s ON s.id=m.space
+                "SELECT m.revision FROM memories m JOIN spaces s ON s.id=m.space_id
              WHERE {VISIBLE}{notice_scope} AND m.id=?5 AND (?6 IS NULL OR m.scope_kind=?6)"
             ),
             params![self.orgs, self.hidden, self.bots, self.space, id, kind],
@@ -141,8 +141,8 @@ pub(crate) fn pinned_notes(db: &Connection, thread: &str) -> Result<Vec<(i64, St
     let notice_scope = if access.inbox { NOTICE_SCOPE } else { "" };
     let mut stmt = db
         .prepare(&format!(
-            "SELECT m.id,m.category,m.body FROM memories m JOIN spaces s ON s.id=m.space
-         WHERE m.space=?4 AND m.category!='run' AND m.archived=0 AND m.namespace!='do_not'
+            "SELECT m.id,m.category,m.body FROM memories m JOIN spaces s ON s.id=m.space_id
+         WHERE m.space_id=?4 AND m.category!='run' AND m.archived=0 AND m.namespace!='do_not'
          AND {VISIBLE}{notice_scope} ORDER BY m.category='decision' DESC,m.id DESC LIMIT 40"
         ))
         .map_err(error)?;
@@ -170,7 +170,7 @@ pub(in crate::workspace) fn search_project(
     let mut stmt = db
         .prepare(&format!(
             "SELECT m.category,substr(m.body,1,1000)
-        FROM memories m JOIN spaces s ON s.id=m.space WHERE m.space=?4 AND {VISIBLE}{notice_scope}
+        FROM memories m JOIN spaces s ON s.id=m.space_id WHERE m.space_id=?4 AND {VISIBLE}{notice_scope}
         AND m.archived=0 AND m.namespace!='do_not' AND instr(lower(m.body),lower(?5))>0
         ORDER BY m.id DESC LIMIT 12"
         ))
@@ -258,11 +258,11 @@ pub(super) fn memory_list(ctx: &Context, scope: &Scope, args: &Value) -> Result<
     } else if !query.is_empty() {
         ""
     } else if access.space.is_some() && f.scope_kind.as_deref() == Some("project") {
-        "m.space=?4 AND "
+        "m.space_id=?4 AND "
     } else {
         "m.org IN (SELECT value FROM json_each(?1) UNION ALL SELECT '') AND "
     };
-    const FROM_MEMORIES: &str = "FROM memories m JOIN spaces s ON s.id=m.space";
+    const FROM_MEMORIES: &str = "FROM memories m JOIN spaces s ON s.id=m.space_id";
     const SEARCH: &str = "JOIN memories_fts ON memories_fts.rowid=m.id AND memories_fts MATCH ?9";
     const FILTERS: &str = "AND (?6 IS NULL OR m.scope_kind=?6)
         AND (CASE WHEN ?7 IS NULL THEN (?5 IS NOT NULL OR m.namespace!='do_not') ELSE m.namespace=?7 END)
@@ -440,8 +440,8 @@ impl Save {
         let source = self.source_ref.as_deref().unwrap_or("");
         let archived = self.archived.unwrap_or(false);
         let existing = tx.query_row(&format!(
-            "SELECT m.id,m.revision FROM memories m JOIN spaces s ON s.id=m.space
-             WHERE {VISIBLE}{notice_scope} AND m.space=?5 AND coalesce(nullif(m.org,''),s.org)=?6 AND m.scope_kind=?7
+            "SELECT m.id,m.revision FROM memories m JOIN spaces s ON s.id=m.space_id
+             WHERE {VISIBLE}{notice_scope} AND m.space_id=?5 AND coalesce(nullif(m.org,''),s.org)=?6 AND m.scope_kind=?7
              AND m.category=?8 AND m.body=?9 AND m.namespace=?10 AND m.certainty=?11
              AND m.source_ref=?12 AND m.archived=?13"),
             params![access.orgs,access.hidden,access.bots,access.space,scope.space,org,kind,category,body,namespace,certainty,source,archived],
@@ -449,7 +449,7 @@ impl Save {
         if let Some(found) = existing {
             Ok(found)
         } else {
-            tx.execute("INSERT INTO memories(space,org,scope_kind,category,body,namespace,certainty,source_ref,excerpt,archived)
+            tx.execute("INSERT INTO memories(space_id,org,scope_kind,category,body,namespace,certainty,source_ref,excerpt,archived)
                 VALUES(?,?,?,?,?,?,?,?,?,?)",params![scope.space,org,kind,category,body,namespace,certainty,source,excerpt,archived]).map_err(error)?;
             Ok((tx.last_insert_rowid(), 1))
         }
@@ -514,7 +514,7 @@ pub(super) fn memory_delete(ctx: &Context, scope: &Scope, args: &Value) -> Resul
         .execute(
             &format!(
                 "DELETE FROM memories WHERE id IN (
-         SELECT m.id FROM memories m JOIN spaces s ON s.id=m.space
+         SELECT m.id FROM memories m JOIN spaces s ON s.id=m.space_id
          WHERE {VISIBLE}{notice_scope} AND m.id=?5 AND m.scope_kind='project')"
             ),
             params![access.orgs, access.hidden, access.bots, access.space, id],
@@ -544,8 +544,8 @@ mod tests {
                 "INSERT INTO spaces(id,kind,name,org) VALUES
                  ('alpha','project','Alpha','work'),('beta','project','Beta','work'),
                  ('other','project','Other','other'),('bot','bot','Bot','work');
-                 INSERT INTO threads(id,space,title) SELECT id,id,name FROM spaces;
-                 INSERT INTO messages(id,thread,role,body) VALUES
+                 INSERT INTO threads(id,space_id,title) SELECT id,id,name FROM spaces;
+                 INSERT INTO messages(id,thread_id,role,body) VALUES
                  (11,'alpha','user','Request'),(12,'other','user','Unrelated'),(13,'bot','user','Private');",
             ).unwrap();
             Self { db, root }
@@ -904,7 +904,7 @@ mod tests {
     fn today_respects_the_configured_org_list_and_project_legacy_rows_are_searchable() {
         let w = Workspace::new();
         w.db.execute(
-            "INSERT INTO memories(space,category,body) VALUES('alpha','run','legacy record')",
+            "INSERT INTO memories(space_id,category,body) VALUES('alpha','run','legacy record')",
             [],
         )
         .unwrap();
@@ -943,7 +943,7 @@ mod tests {
         crate::inbox::model::setup(&w.db).unwrap();
         w.db.execute_batch(
             "INSERT INTO inbox_sources(id,org,name,config) VALUES('feed','work','Feed','{}');
-             INSERT INTO notices(id,source,external,sender,title,body,place,reply_target,attention,important)
+             INSERT INTO notices(id,inbox_source_id,external,sender,title,body,place,reply_target,attention,important)
              VALUES(5,'feed','event','','','','','',0,0);"
         ).unwrap();
         let id = w.save(

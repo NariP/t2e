@@ -278,8 +278,8 @@ fn s3a_project_memory_uses_organization_even_when_space_matches() {
     let mut db = database(root.path()).unwrap();
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','team');
-         INSERT INTO threads(id,space,title) VALUES('thread','p','Notes');
-         INSERT INTO memories(id,space,org,scope_kind,category,body) VALUES
+         INSERT INTO threads(id,space_id,title) VALUES('thread','p','Notes');
+         INSERT INTO memories(id,space_id,org,scope_kind,category,body) VALUES
           (1,'p','team','project','note','Topic belongs to team'),
           (2,'p','personal','personal','note','Topic belongs to personal'),
           (3,'p','','project','note','Topic in legacy project memory');",
@@ -578,7 +578,7 @@ fn interrupted_delivery_has_visible_status_and_can_be_archived_without_resending
         1
     );
     let body: String = db
-        .query_row("SELECT body FROM messages WHERE thread=?", [&id], |r| {
+        .query_row("SELECT body FROM messages WHERE thread_id=?", [&id], |r| {
             r.get(0)
         })
         .unwrap();
@@ -615,7 +615,7 @@ fn performance_contract_message_delta_transfers_only_new_or_edited_rows_and_no_c
         .to_owned();
     for n in 0..500 {
         db.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
+            "INSERT INTO messages(thread_id,role,body) VALUES(?,'assistant',?)",
             params![id, format!("Message {n}")],
         )
         .unwrap();
@@ -634,7 +634,7 @@ fn performance_contract_message_delta_transfers_only_new_or_edited_rows_and_no_c
     assert!(idle.to_string().len() < 200);
     let rows = db.total_changes();
     db.execute(
-        "INSERT INTO messages(thread,role,body) VALUES(?,'assistant','One extra')",
+        "INSERT INTO messages(thread_id,role,body) VALUES(?,'assistant','One extra')",
         [&id],
     )
     .unwrap();
@@ -1090,20 +1090,20 @@ fn a_run_gets_saved_notes_within_budget_and_no_run_records() {
         .unwrap()
         .to_owned();
     db.execute(
-        "INSERT INTO memories(space,category,body) VALUES(?,'decision','Ship on Thursdays')",
+        "INSERT INTO memories(space_id,category,body) VALUES(?,'decision','Ship on Thursdays')",
         [&project],
     )
     .unwrap();
     for n in 0..20 {
         db.execute(
-            "INSERT INTO memories(space,category,body) VALUES(?,'run',?)",
+            "INSERT INTO memories(space_id,category,body) VALUES(?,'run',?)",
             params![project, format!("Run record {n}")],
         )
         .unwrap();
     }
     for _ in 0..6 {
         db.execute(
-            "INSERT INTO memories(space,category,body) VALUES(?,'note',?)",
+            "INSERT INTO memories(space_id,category,body) VALUES(?,'note',?)",
             params![project, "x".repeat(3000)],
         )
         .unwrap();
@@ -1113,13 +1113,13 @@ fn a_run_gets_saved_notes_within_budget_and_no_run_records() {
         ("fact", 1, "Old archived decision"),
     ] {
         db.execute(
-            "INSERT INTO memories(space,category,body,namespace,archived) VALUES(?,'decision',?,?,?)",
+            "INSERT INTO memories(space_id,category,body,namespace,archived) VALUES(?,'decision',?,?,?)",
             params![project, body, namespace, archived],
         )
         .unwrap();
     }
     db.execute(
-        "INSERT INTO memories(space,category,body) VALUES(?,'note','Newest note')",
+        "INSERT INTO memories(space_id,category,body) VALUES(?,'note','Newest note')",
         [&project],
     )
     .unwrap();
@@ -1170,7 +1170,7 @@ fn compact_on_a_live_runner_session_uses_the_runner_s_own_compaction() {
     })
     .unwrap();
     db.execute(
-        "INSERT INTO thread_sessions(thread,runner,remote) VALUES(?,'claude','remote-1')",
+        "INSERT INTO thread_sessions(thread_id,runner,remote) VALUES(?,'claude','remote-1')",
         [&id],
     )
     .unwrap();
@@ -1189,7 +1189,7 @@ fn compact_on_a_live_runner_session_uses_the_runner_s_own_compaction() {
     assert_eq!(last["text"], "대화 맥락을 압축했어요.");
     let checkpoints: i64 = db
         .query_row(
-            "SELECT count(*) FROM thread_checkpoints WHERE thread=?",
+            "SELECT count(*) FROM thread_checkpoints WHERE thread_id=?",
             [&id],
             |r| r.get(0),
         )
@@ -1226,7 +1226,7 @@ fn a_limit_moves_to_the_next_installed_runner_with_a_continue_prompt() {
         assert_eq!(queued[0]["text"], super::fallback::CONTINUE_PROMPT);
         let runner: String = db
             .query_row(
-                "SELECT json_extract(options,'$.runner') FROM followups WHERE thread=?",
+                "SELECT json_extract(options,'$.runner') FROM followups WHERE thread_id=?",
                 [&id],
                 |r| r.get(0),
             )
@@ -1298,7 +1298,7 @@ fn fallback_strategy_skips_unready_runners_and_respects_disabled_strategy() {
     assert!(planned.contains("Gemini"), "{planned}");
     let runner: String = db
         .query_row(
-            "SELECT json_extract(options,'$.runner') FROM followups WHERE thread=?",
+            "SELECT json_extract(options,'$.runner') FROM followups WHERE thread_id=?",
             [&id],
             |r| r.get(0),
         )
@@ -1420,7 +1420,7 @@ fn a_peer_review_run_reaches_the_runner_read_only() {
     db.execute_batch(crate::workspace::legacy_baseline::workspace::PEER_REVIEWS)
         .unwrap();
     db.execute(
-        "INSERT INTO peer_reviews(request,thread,selection,snapshot,stage) VALUES('rev',?,'[]','diff','first')",
+        "INSERT INTO peer_reviews(request,thread_id,selection,snapshot,stage) VALUES('rev',?,'[]','diff','first')",
         [&id],
     )
     .unwrap();
@@ -1657,7 +1657,7 @@ fn p0_foundation_migrates_memories_fts5_context_sections_and_open_threads() {
     assert_eq!(fts_hits, 1);
 
     db.execute(
-        "INSERT INTO memories(space,category,body,org,scope_kind,namespace,certainty,source_ref,excerpt) VALUES('proj-1','note','Do not force push main branch directly','personal','project','do_not','fact','msg:#42','Do not force push main branch')",
+        "INSERT INTO memories(space_id,category,body,org,scope_kind,namespace,certainty,source_ref,excerpt) VALUES('proj-1','note','Do not force push main branch directly','personal','project','do_not','fact','msg:#42','Do not force push main branch')",
         [],
     )
     .unwrap();
@@ -1684,13 +1684,13 @@ fn p0_foundation_migrates_memories_fts5_context_sections_and_open_threads() {
     assert_eq!(fts_after_update, 1);
 
     db.execute(
-        "INSERT INTO thread_context_sections(thread,runner,section,digest) VALUES('t-1','claude','bot_soul','abc123')",
+        "INSERT INTO thread_context_sections(thread_id,runner,section,digest) VALUES('t-1','claude','bot_soul','abc123')",
         [],
     )
     .unwrap();
     let section_digest: String = db
         .query_row(
-            "SELECT digest FROM thread_context_sections WHERE thread='t-1' AND runner='claude' AND section='bot_soul'",
+            "SELECT digest FROM thread_context_sections WHERE thread_id='t-1' AND runner='claude' AND section='bot_soul'",
             [],
             |r| r.get(0),
         )
@@ -1707,10 +1707,10 @@ fn renderer_index_prioritizes_pending_task_decisions_until_resolved() {
     let db = database(profile.path()).unwrap();
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org) VALUES('builder','bot','Builder','shared'),('project','project','Project','shared');
-         INSERT INTO threads(id,space,title) VALUES('parent','builder','Chat'),('child','project','Task');
-         INSERT INTO tasks(request,parent,child,prompt) VALUES('job','parent','child','Task');
-         INSERT INTO deliveries(request,thread,text,state) VALUES('job','child','Task','submitted');
-         INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
+         INSERT INTO threads(id,space_id,title) VALUES('parent','builder','Chat'),('child','project','Task');
+         INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt) VALUES('job','parent','child','Task');
+         INSERT INTO deliveries(request,thread_id,text,state) VALUES('job','child','Task','submitted');
+         INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options)
          VALUES('ask','child','job','job','approval','Check changes','[]','{}');",
     ).unwrap();
     let pending = conditional_query(&db, Query::RendererIndex, true, None).unwrap();
@@ -1867,7 +1867,7 @@ fn parity_index_only_sends_changed_threads_and_invalidates_selected_details() {
     let root = tempdir().unwrap();
     let db = database(root.path()).unwrap();
     db.execute_batch(
-        "INSERT INTO threads(id,space,title) VALUES('a','today','Open'),('b','today','Unchanged');",
+        "INSERT INTO threads(id,space_id,title) VALUES('a','today','Open'),('b','today','Unchanged');",
     )
     .unwrap();
     let read =
@@ -1891,9 +1891,9 @@ fn parity_index_only_sends_changed_threads_and_invalidates_selected_details() {
     assert!(idle.get("rows").is_none());
     assert!(idle.to_string().len() < 200);
     for sql in [
-        "INSERT INTO messages(thread,role,body) VALUES('a','user','private text')",
-        "INSERT INTO conversation_context(thread,used) VALUES('a',25)",
-        "INSERT INTO run_activities(thread,request,text,detail,at) VALUES('a','r','activity','detail',0)",
+        "INSERT INTO messages(thread_id,role,body) VALUES('a','user','private text')",
+        "INSERT INTO conversation_context(thread_id,used) VALUES('a',25)",
+        "INSERT INTO run_activities(thread_id,request,text,detail,at) VALUES('a','r','activity','detail',0)",
     ] {
         let previous=selected(&Value::Null);
         db.execute_batch(sql).unwrap();
@@ -1914,12 +1914,12 @@ fn a_cancelled_inquiry_is_shown_for_half_an_hour_and_old_records_are_not() {
     let db = database(profile.path()).unwrap();
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org) VALUES('inquiry-project','project','Fixture','personal');
-         INSERT INTO threads(id,space,title) VALUES
+         INSERT INTO threads(id,space_id,title) VALUES
             ('from','inquiry-project','From'),('to','inquiry-project','To');
-         INSERT INTO conversation_mail(request,source,target,action,instruction,queue_request,state) VALUES
+         INSERT INTO conversation_mail(request,source_thread_id,target_thread_id,action,instruction,queue_request,state) VALUES
             ('old','from','to','ask','Old','q0','cancelled'),('now','from','to','ask','Now','q1','queued'),
             ('open','from','to','ask','Open','q2','queued');
-         INSERT INTO followups(thread,text,options,rank,request) VALUES
+         INSERT INTO followups(thread_id,text,options,rank,request) VALUES
             ('to','Now','{}',1,'q1'),('to','Open','{}',2,'q2');",
     )
     .unwrap();
@@ -1967,10 +1967,10 @@ fn s3c_today_uses_latest_activity_before_thread_insertion_order() {
     let db = database(profile.path()).unwrap();
     db.execute_batch(
         "INSERT OR IGNORE INTO spaces(id,kind,name,org) VALUES('today','today','Today','');
-         INSERT INTO threads(id,space,title) VALUES
+         INSERT INTO threads(id,space_id,title) VALUES
              ('first','today','First'), ('second','today','Second');
-         UPDATE thread_activity SET updated_at=20 WHERE thread='first';
-         UPDATE thread_activity SET updated_at=10 WHERE thread='second';",
+         UPDATE thread_activity SET updated_at=20 WHERE thread_id='first';
+         UPDATE thread_activity SET updated_at=10 WHERE thread_id='second';",
     )
     .unwrap();
     assert_eq!(active_today(&db).unwrap().as_deref(), Some("first"));
@@ -1985,13 +1985,13 @@ fn s3c_task_envelope_keeps_the_latest_grants_and_references() {
     let db = database(profile.path()).unwrap();
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org) VALUES('envelope-project','project','Fixture','personal');
-         INSERT INTO threads(id,space,title) VALUES
+         INSERT INTO threads(id,space_id,title) VALUES
              ('parent','envelope-project','Parent'), ('child','envelope-project','Child');
-         INSERT INTO tasks(request,parent,child,prompt) VALUES('fixture','parent','child','Task');",
+         INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt) VALUES('fixture','parent','child','Task');",
     ).unwrap();
     delegation::save_envelope(&db, "child", &["old".into()], &["old-ref".into()]).unwrap();
     db.execute(
-        "UPDATE task_envelopes SET updated_at=1 WHERE child='child'",
+        "UPDATE task_envelopes SET updated_at=1 WHERE child_thread_id='child'",
         [],
     )
     .unwrap();
@@ -2001,7 +2001,7 @@ fn s3c_task_envelope_keeps_the_latest_grants_and_references() {
     assert_eq!(saved.refs, ["source"]);
     let updated_at: i64 = db
         .query_row(
-            "SELECT updated_at FROM task_envelopes WHERE child='child'",
+            "SELECT updated_at FROM task_envelopes WHERE child_thread_id='child'",
             [],
             |row| row.get(0),
         )
@@ -2015,21 +2015,21 @@ fn recent_decisions_stay_in_place_once_answered_and_reload_only_when_they_change
     let db = database(profile.path()).unwrap();
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org) VALUES('builder','bot','Builder','shared'),('project','project','Project','shared');
-         INSERT INTO threads(id,space,title) VALUES('chat','builder','Chat'),('child','project','Task'),('other','project','Other');
-         INSERT INTO tasks(request,parent,child,prompt) VALUES('job','chat','child','Task');
-         INSERT INTO messages(thread,role,body,request) VALUES('chat','user','build it','r1');
-         INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
+         INSERT INTO threads(id,space_id,title) VALUES('chat','builder','Chat'),('child','project','Task'),('other','project','Other');
+         INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt) VALUES('job','chat','child','Task');
+         INSERT INTO messages(thread_id,role,body,request) VALUES('chat','user','build it','r1');
+         INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options)
          VALUES('first','chat','live:first','r1','approval','Run build\ncargo build','[\"approve\",\"approve_run\",\"deny\"]','{\"presentation\":{\"steps\":[]}}');
-         INSERT INTO messages(thread,role,body) VALUES('chat','assistant','started a task');
-         INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
+         INSERT INTO messages(thread_id,role,body) VALUES('chat','assistant','started a task');
+         INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options)
          VALUES('task','child','live:task','job','approval','Publish plan\nsteps','[]','{\"presentation\":{\"steps\":[{\"summary\":\"a\",\"target\":\"b\"}]}}');
-         INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
+         INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options)
          VALUES('elsewhere','other','live:elsewhere','x','question','Unrelated','[]','{}');
-         INSERT INTO messages(thread,role,body) VALUES('chat','assistant','later');",
+         INSERT INTO messages(thread_id,role,body) VALUES('chat','assistant','later');",
     )
     .unwrap();
     let ids: Vec<i64> = db
-        .prepare("SELECT id FROM messages WHERE thread='chat' ORDER BY id")
+        .prepare("SELECT id FROM messages WHERE thread_id='chat' ORDER BY id")
         .unwrap()
         .query_map([], |r| r.get(0))
         .unwrap()
@@ -2073,14 +2073,14 @@ fn recent_decisions_stay_in_place_once_answered_and_reload_only_when_they_change
     assert_eq!(after[1]["answer"], "expired");
     for n in 0..60 {
         db.execute(
-            "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options,state,answer) VALUES(?1,'chat',?1,'r1','question','Pick?','[]','{}','answered',?2)",
+            "INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options,state,answer) VALUES(?1,'chat',?1,'r1','question','Pick?','[]','{}','answered',?2)",
             params![format!("q{n}"), "x".repeat(500)],
         )
         .unwrap();
     }
     db.execute_batch(
-        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES('card','chat','r2','r2','approval','Ship it?','[]','{}');
-         INSERT INTO messages(thread,role,body) VALUES('chat','assistant','Ship it?');",
+        "INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES('card','chat','r2','r2','approval','Ship it?','[]','{}');
+         INSERT INTO messages(thread_id,role,body) VALUES('chat','assistant','Ship it?');",
     )
     .unwrap();
     let reply = db.last_insert_rowid();
@@ -2154,7 +2154,7 @@ fn tagged_skills_are_sanitized_queued_with_the_message_and_not_kept_as_run_setti
     .unwrap();
     let queued: String = db
         .query_row(
-            "SELECT options FROM followups WHERE thread=?",
+            "SELECT options FROM followups WHERE thread_id=?",
             [&thread],
             |r| r.get(0),
         )
@@ -2165,7 +2165,7 @@ fn tagged_skills_are_sanitized_queued_with_the_message_and_not_kept_as_run_setti
     );
     let settings: Option<String> = db
         .query_row(
-            "SELECT settings FROM thread_run_settings WHERE thread=?",
+            "SELECT settings FROM thread_run_settings WHERE thread_id=?",
             [&thread],
             |r| r.get(0),
         )

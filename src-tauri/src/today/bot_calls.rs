@@ -18,7 +18,7 @@ fn status(state: &str) -> &'static str {
 
 fn note(db: &Connection, proposal: i64, reason: &str, messages: &[i64]) -> Result<()> {
     db.execute(
-        "INSERT OR REPLACE INTO bot_proposal_notes(proposal,reason,messages) VALUES(?,?,?)",
+        "INSERT OR REPLACE INTO bot_proposal_notes(proposal_id,reason,messages) VALUES(?,?,?)",
         params![proposal, reason.trim(), json!(messages).to_string()],
     )
     .map_err(err)?;
@@ -28,7 +28,7 @@ fn note(db: &Connection, proposal: i64, reason: &str, messages: &[i64]) -> Resul
 pub(crate) fn reason(db: &Connection, proposal: i64) -> Result<String> {
     Ok(db
         .query_row(
-            "SELECT reason FROM bot_proposal_notes WHERE proposal=?",
+            "SELECT reason FROM bot_proposal_notes WHERE proposal_id=?",
             [proposal],
             |r| r.get(0),
         )
@@ -56,7 +56,7 @@ pub(crate) fn propose_bot(
     let request = format!("key:{}", creation.key.trim());
     let known: Option<(i64, String)> = db
         .query_row(
-            "SELECT p.id,p.state FROM bot_creation_requests r JOIN bot_proposals p ON p.id=r.proposal WHERE r.thread=? AND r.request=?",
+            "SELECT p.id,p.state FROM bot_creation_requests r JOIN bot_proposals p ON p.id=r.proposal_id WHERE r.thread_id=? AND r.request=?",
             params![thread, request],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -72,7 +72,7 @@ pub(crate) fn propose_bot(
                 .as_i64()
                 .ok_or("The proposal was not saved.")?;
             db.execute(
-                "INSERT INTO bot_creation_requests(thread,request,proposal) VALUES(?,?,?)",
+                "INSERT INTO bot_creation_requests(thread_id,request,proposal_id) VALUES(?,?,?)",
                 params![thread, request, id],
             )
             .map_err(err)?;
@@ -131,11 +131,11 @@ pub(crate) fn suggest(
 
 pub(crate) fn allow(db: &Connection, org: &str, bot: &str, kinds: &[String]) -> Result<Value> {
     basic(db, org, bot)?;
-    db.execute("DELETE FROM bot_ask WHERE bot=?", [bot])
+    db.execute("DELETE FROM bot_ask WHERE bot_id=?", [bot])
         .map_err(err)?;
     for kind in kinds {
         db.execute(
-            "INSERT OR IGNORE INTO bot_ask(bot,kind) VALUES(?,?)",
+            "INSERT OR IGNORE INTO bot_ask(bot_id,kind) VALUES(?,?)",
             params![bot, kind],
         )
         .map_err(err)?;

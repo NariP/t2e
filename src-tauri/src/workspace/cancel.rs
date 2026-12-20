@@ -75,9 +75,9 @@ pub fn stop_work(session_id: String) -> Result<(), String> {
 /// A stop the user asked for keeps their queued messages from sending by themselves.
 fn hold_queue(db: &rusqlite::Connection, thread: &str) -> Result<(), String> {
     db.execute(
-        "UPDATE followups SET state='held' WHERE thread=? AND state='ready'
-         AND NOT EXISTS(SELECT 1 FROM wait_resumes w WHERE w.followup=followups.id)
-         AND NOT EXISTS(SELECT 1 FROM async_results a WHERE a.followup=followups.id)",
+        "UPDATE followups SET state='held' WHERE thread_id=? AND state='ready'
+         AND NOT EXISTS(SELECT 1 FROM wait_resumes w WHERE w.followup_id=followups.id)
+         AND NOT EXISTS(SELECT 1 FROM async_results a WHERE a.followup_id=followups.id)",
         [thread],
     )
     .map(drop)
@@ -92,7 +92,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let db = database(root.path()).unwrap();
         db.execute_batch(
-            "INSERT INTO threads(id,space,title) VALUES('held','today','A'),('other','today','B')",
+            "INSERT INTO threads(id,space_id,title) VALUES('held','today','A'),('other','today','B')",
         )
         .unwrap();
         let opts: crate::workspace::Options =
@@ -101,7 +101,7 @@ mod tests {
         let result = followups::add(&db, "held", "Background result", opts.clone()).unwrap();
         followups::add(&db, "other", "Elsewhere", opts).unwrap();
         db.execute(
-            "INSERT INTO async_results(thread,kind,target,followup) VALUES('held','job','x',?)",
+            "INSERT INTO async_results(thread_id,kind,target,followup_id) VALUES('held','job','x',?)",
             [result["id"].as_i64()],
         )
         .unwrap();

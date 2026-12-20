@@ -8,13 +8,13 @@ pub(super) fn user_message(db: &Connection, thread: &str) -> Result<(i64, String
         bot_calls::current_request(db, thread)?.ok_or("A direct user request is required.")?;
     let client = followups::client_request(db, thread, &root)?;
     db.query_row("SELECT m.id,m.body FROM messages m
-        WHERE m.thread=?1 AND m.internal=0 AND m.role='user' AND m.request=?3
+        WHERE m.thread_id=?1 AND m.internal=0 AND m.role='user' AND m.request=?3
         AND NOT EXISTS(SELECT 1 FROM bot_auto WHERE id=?2)
         AND NOT EXISTS(SELECT 1 FROM routine_runs WHERE id=?2)
         AND NOT EXISTS(SELECT 1 FROM conversation_mail WHERE queue_request=?2)
-        AND NOT EXISTS(SELECT 1 FROM followups f WHERE f.request=?2 AND f.thread=?1
-          AND NOT EXISTS(SELECT 1 FROM renderer_queue_submissions q WHERE q.row_id=f.id AND q.thread=f.thread)
-          AND NOT EXISTS(SELECT 1 FROM bot_handoffs h WHERE h.request=f.request AND h.thread=f.thread))
+        AND NOT EXISTS(SELECT 1 FROM followups f WHERE f.request=?2 AND f.thread_id=?1
+          AND NOT EXISTS(SELECT 1 FROM renderer_queue_submissions q WHERE q.row_id=f.id AND q.thread_id=f.thread_id)
+          AND NOT EXISTS(SELECT 1 FROM bot_handoffs h WHERE h.request=f.request AND h.thread_id=f.thread_id))
         ORDER BY m.id DESC LIMIT 1",params![thread,root,client],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(error)?
         .ok_or_else(||"Only a direct user request can start this work.".to_owned())
 }
@@ -49,10 +49,10 @@ pub(super) fn handoff(ctx: &Context, scope: &Scope, args: &Value) -> Result<Valu
     let request = format!("handoff-{message}");
     let (name,org,runner):(String,String,Option<String>)=tx.query_row(
         "SELECT s.name,s.org,json_extract(c.definition,'$.runner') FROM spaces s
-         LEFT JOIN bot_config c ON c.bot=s.id
+         LEFT JOIN bot_config c ON c.bot_id=s.id
          JOIN spaces src ON src.id=?2 AND src.kind IN ('today','project')
          WHERE s.id=?1 AND s.kind='bot' AND s.connected=1 AND (src.org=s.org OR (src.id='today' AND src.org=''))
-         AND NOT EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot=s.id AND paused=1)",
+         AND NOT EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot_id=s.id AND paused=1)",
         params![bot,scope.space],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(error)?.ok_or("Choose an active bot in scope.")?;
     if org != visible_org {
         return Err("Choose a visible bot.".into());
@@ -83,7 +83,7 @@ pub(super) fn handoff(ctx: &Context, scope: &Scope, args: &Value) -> Result<Valu
     };
     let prior: Option<(String, String)> = tx
         .query_row(
-            "SELECT bot,thread FROM bot_handoffs WHERE source=? AND request=?",
+            "SELECT bot_id AS bot,thread_id AS thread FROM bot_handoffs WHERE source_thread_id=? AND request=?",
             params![ctx.thread, request],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -111,7 +111,7 @@ pub(super) fn handoff(ctx: &Context, scope: &Scope, args: &Value) -> Result<Valu
         )
         .map_err(error)?;
         tx.execute(
-            "INSERT INTO bot_handoffs(request,source,bot,thread,prompt) VALUES(?,?,?,?,?)",
+            "INSERT INTO bot_handoffs(request,source_thread_id,bot_id,thread_id,prompt) VALUES(?,?,?,?,?)",
             params![request, ctx.thread, bot, target, text],
         )
         .map_err(error)?;

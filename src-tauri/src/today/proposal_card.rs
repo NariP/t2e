@@ -16,7 +16,7 @@ fn list(
     hidden: &[String],
     selected: Option<i64>,
 ) -> Result<Vec<Proposal>> {
-    let sql="SELECT p.id,p.title,coalesce(d.kind,''),p.state,coalesce(d.spaces,'[]'),coalesce(d.action_names,'[]') FROM today_proposals p LEFT JOIN proposal_data d ON p.id=d.id WHERE p.org=?1 AND (p.id=?2 OR (?2 IS NULL AND p.state='pending')) ORDER BY p.id DESC";
+    let sql="SELECT p.id,p.title,coalesce(d.kind,''),p.state,coalesce(d.spaces,'[]'),coalesce(d.action_names,'[]') FROM today_proposals p LEFT JOIN proposal_data d ON p.id=d.proposal_id WHERE p.org=?1 AND (p.id=?2 OR (?2 IS NULL AND p.state='pending')) ORDER BY p.id DESC";
     let mut q = db.prepare(sql).map_err(err)?;
     let rows = q
         .query_map(params![org, selected], |r| {
@@ -40,7 +40,7 @@ pub fn pending(db: &Connection, org: &str, hidden: &[String]) -> Result<Vec<Prop
     list(db, org, hidden, None)
 }
 fn scope(db: &Connection, org: &str, thread: &str) -> Result<()> {
-    let ok:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON t.space=s.id WHERE t.id=? AND s.kind='today' AND (s.org=? OR (s.id='today' AND s.org='')) AND t.archived=0)",params![thread,org],|r|r.get(0)).map_err(err)?;
+    let ok:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON t.space_id=s.id WHERE t.id=? AND s.kind='today' AND (s.org=? OR (s.id='today' AND s.org='')) AND t.archived=0)",params![thread,org],|r|r.get(0)).map_err(err)?;
     if ok {
         Ok(())
     } else {
@@ -79,7 +79,7 @@ pub fn choose(
         ),
     )
     .map_err(err)?;
-    tx.execute("INSERT INTO proposal_card(thread,proposal,message) VALUES(?,?,?) ON CONFLICT(thread) DO UPDATE SET proposal=excluded.proposal,message=excluded.message",params![thread,chosen.id,tx.last_insert_rowid()]).map_err(err)?;
+    tx.execute("INSERT INTO proposal_card(thread_id,proposal_id,message_id) VALUES(?,?,?) ON CONFLICT(thread_id) DO UPDATE SET proposal_id=excluded.proposal_id,message_id=excluded.message_id",params![thread,chosen.id,tx.last_insert_rowid()]).map_err(err)?;
     tx.commit().map_err(err)?;
     card(db, org, thread, hidden)
 }
@@ -87,7 +87,7 @@ pub fn card(db: &Connection, org: &str, thread: &str, hidden: &[String]) -> Resu
     scope(db, org, thread)?;
     let selected: Option<(i64, i64)> = db
         .query_row(
-            "SELECT proposal,message FROM proposal_card WHERE thread=?",
+            "SELECT proposal_id AS proposal,message_id AS message FROM proposal_card WHERE thread_id=?",
             [thread],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -102,7 +102,7 @@ pub fn card(db: &Connection, org: &str, thread: &str, hidden: &[String]) -> Resu
     let data = details(db, id)?;
     let last: Option<String> = db
         .query_row(
-            "SELECT json_extract(settings,'$.runner') FROM thread_run_settings WHERE thread=?",
+            "SELECT json_extract(settings,'$.runner') FROM thread_run_settings WHERE thread_id=?",
             [thread],
             |r| r.get(0),
         )
@@ -131,7 +131,7 @@ fn profile(db: &Connection) -> Result<crate::profile::ProfileRoot> {
 fn details(db: &Connection, id: i64) -> Result<Value> {
     let raw: Option<String> = db
         .query_row(
-            "SELECT details FROM proposal_details WHERE id=?",
+            "SELECT details FROM proposal_details WHERE proposal_id=?",
             [id],
             |r| r.get(0),
         )
@@ -192,7 +192,7 @@ pub fn brief_items(
     hidden_bots: &[String],
     ko: bool,
 ) -> Result<Vec<String>> {
-    let mut q=db.prepare("SELECT p.id,p.title,coalesce(d.kind,'') FROM today_proposals p LEFT JOIN proposal_data d ON p.id=d.id WHERE p.state='pending' AND (?1 IS NULL OR p.org=?1) AND p.org NOT IN (SELECT value FROM json_each(?2)) AND NOT EXISTS(SELECT 1 FROM json_each(d.spaces) WHERE value IN (SELECT value FROM json_each(?3))) ORDER BY p.id DESC LIMIT 5").map_err(err)?;
+    let mut q=db.prepare("SELECT p.id,p.title,coalesce(d.kind,'') FROM today_proposals p LEFT JOIN proposal_data d ON p.id=d.proposal_id WHERE p.state='pending' AND (?1 IS NULL OR p.org=?1) AND p.org NOT IN (SELECT value FROM json_each(?2)) AND NOT EXISTS(SELECT 1 FROM json_each(d.spaces) WHERE value IN (SELECT value FROM json_each(?3))) ORDER BY p.id DESC LIMIT 5").map_err(err)?;
     let rows = q
         .query_map(
             params![

@@ -499,7 +499,7 @@ fn watch_delivers_new_matching_notices_once_to_the_selected_bot_without_executin
     assert_eq!(first, action(&mut db, hand));
     let (space, draft): (String, String) = db
         .query_row(
-            "SELECT space,draft FROM threads WHERE id=?",
+            "SELECT space_id AS space,draft FROM threads WHERE id=?",
             [first["thread"].as_str().unwrap()],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -527,7 +527,7 @@ fn desktop_notice_actions_keep_organization_edited_todo_and_pause() {
         &mut db,
         json!({"kind":"saveSource","organization":org,"name":"Team","service":"slack","connector":"fd86508a-e822-4106-a473-5dc073f47777","revision":1,"readAction":"collect","replyAction":null,"account":null,"target":"","place":""}),
     );
-    db.execute("INSERT INTO notices(source,external,sender,title,body,place,reply_target,attention,important)VALUES(?,'source-id','Ann','original','original body','room','',0,0)",[source["id"].as_str().unwrap()]).unwrap();
+    db.execute("INSERT INTO notices(inbox_source_id,external,sender,title,body,place,reply_target,attention,important)VALUES(?,'source-id','Ann','original','original body','room','',0,0)",[source["id"].as_str().unwrap()]).unwrap();
     let id = db.last_insert_rowid();
     let get = json!({"kind":"todoLookup","organization":org,"id":id});
     assert_eq!(action(&mut db, get.clone()), Value::Null);
@@ -926,7 +926,7 @@ fn inbox_todo_keeps_original_metadata_without_completing_or_duplicating_the_todo
     let src = source(&mut db, "a");
     ingest(&mut db, "a", &src, &sample(1)).unwrap();
     let id = notices(&mut db, "a")[0]["id"].as_i64().unwrap();
-    db.execute_batch("UPDATE notices SET at=123456; INSERT INTO threads(id,space,title) VALUES('chat','today','Chat');").unwrap();
+    db.execute_batch("UPDATE notices SET at=123456; INSERT INTO threads(id,space_id,title) VALUES('chat','today','Chat');").unwrap();
     let options =
         serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
     let ctx = crate::workspace::tools::Context {
@@ -1022,7 +1022,7 @@ fn slack_notices_prefer_resolved_then_message_then_bot_names_before_ids() {
     ]});
     ingest(&mut db, "work", &id, &data).unwrap();
     let mut stmt = db
-        .prepare("SELECT sender FROM notices WHERE source=? ORDER BY external")
+        .prepare("SELECT sender FROM notices WHERE inbox_source_id=? ORDER BY external")
         .unwrap();
     let senders = stmt
         .query_map([id], |r| r.get::<_, String>(0))

@@ -69,7 +69,7 @@ fn setup(read_only: bool, org: &str) -> (tempfile::TempDir, rusqlite::Connection
     )
     .unwrap();
     db.execute(
-        "INSERT INTO threads(id,space,title,archived) VALUES('th','sp','Main thread',0)",
+        "INSERT INTO threads(id,space_id,title,archived) VALUES('th','sp','Main thread',0)",
         [],
     )
     .unwrap();

@@ -52,13 +52,13 @@ async function projectSpace(host, act, db) {
   db.exec(`
     INSERT INTO spaces(id,kind,name,org) VALUES
       ('foreign','project','foreign-project','acme-ops'),('sibling','project','beta-web','personal');
-    INSERT INTO threads(id,space,title) VALUES('other','foreign','acme-ops');
-    INSERT INTO messages(thread,role,body) VALUES('other','user','foreign-history');
-    INSERT INTO memories(space,category,body,org) VALUES
+    INSERT INTO threads(id,space_id,title) VALUES('other','foreign','acme-ops');
+    INSERT INTO messages(thread_id,role,body) VALUES('other','user','foreign-history');
+    INSERT INTO memories(space_id,category,body,org) VALUES
       ('foreign','note','foreign-note','acme-ops'),('sibling','note','sibling-note','personal');
   `);
   const insert = db.prepare(
-    "INSERT INTO memories(space,category,body,org,namespace,archived) VALUES(?,'note',?,?,?,?)",
+    "INSERT INTO memories(space_id,category,body,org,namespace,archived) VALUES(?,'note',?,?,?,?)",
   );
   insert.run(id, "alpha-note", org, "fact", 0);
   insert.run(id, "archived-note", org, "fact", 1);
@@ -116,12 +116,12 @@ async function replay(t, scenario) {
     await assert.rejects(invoke(), /already submitted/);
     assert.deepEqual(
       db
-        .prepare("SELECT state FROM deliveries WHERE thread=?")
+        .prepare("SELECT state FROM deliveries WHERE thread_id=?")
         .all(id)
         .map((row) => row.state),
       ["failed"],
     );
-    assert.equal(db.prepare("SELECT count(*) AS n FROM followups WHERE thread=?").get(id).n, 0);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM followups WHERE thread_id=?").get(id).n, 0);
   } else {
     const turn = await invoke();
     assert.equal(typeof turn.prompt, "string");

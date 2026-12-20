@@ -86,7 +86,7 @@ fn external_requests_require_the_selected_device_and_owner_review_and_do_not_rep
     );
     assert_eq!(
         db.query_row(
-            "SELECT count(*) FROM messages WHERE thread=?",
+            "SELECT count(*) FROM messages WHERE thread_id=?",
             params![thread],
             |r| r.get::<_, i64>(0)
         )
@@ -113,7 +113,7 @@ fn multi_org_client_requests_follow_thread_ownership_and_current_device_scope() 
         )
         .unwrap();
         db.execute(
-            "INSERT INTO threads(id,space,title) VALUES(?1,?1,?1)",
+            "INSERT INTO threads(id,space_id,title) VALUES(?1,?1,?1)",
             [org],
         )
         .unwrap();
@@ -146,7 +146,7 @@ fn multi_org_client_requests_follow_thread_ownership_and_current_device_scope() 
             org
         );
         if org == "b" {
-            db.execute("UPDATE remote_devices SET org=json_array('a')", [])
+            db.execute("UPDATE remote_devices SET org_ids=json_array('a')", [])
                 .unwrap();
             assert_eq!(clients::inbox(&db, org, now).unwrap(), json!([]));
             assert!(clients::accept(&mut db, org, id, now).is_err());

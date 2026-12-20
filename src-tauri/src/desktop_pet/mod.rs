@@ -64,11 +64,11 @@ pub fn snapshot(root: &ProfileRoot, state: &Pet) -> Result<Value> {
     let pending = serde_json::to_string(&*state.0.lock().map_err(err)?).map_err(err)?;
     let has_jobs = crate::workspace::model::table_exists(&db, "run_jobs")?;
     let working = if has_jobs {
-        db.query_row(&format!("SELECT count(*) FROM run_jobs j JOIN threads t ON j.thread=t.id JOIN spaces s ON t.space=s.id WHERE {VISIBLE} AND j.state='running'"),[&privacy],|r|r.get::<_,i64>(0)).map_err(err)?
+        db.query_row(&format!("SELECT count(*) FROM run_jobs j JOIN threads t ON j.thread_id=t.id JOIN spaces s ON t.space_id=s.id WHERE {VISIBLE} AND j.state='running'"),[&privacy],|r|r.get::<_,i64>(0)).map_err(err)?
     } else {
         0
     };
-    let mut stmt=db.prepare(&format!("SELECT t.id,s.id,s.org,t.title FROM threads t JOIN spaces s ON s.id=t.space WHERE {VISIBLE} AND (t.id IN(SELECT value FROM json_each(?2)) OR EXISTS(SELECT 1 FROM thread_decisions d WHERE d.thread=t.id AND d.state='pending')) ORDER BY t.id")).map_err(err)?;
+    let mut stmt=db.prepare(&format!("SELECT t.id,s.id,s.org,t.title FROM threads t JOIN spaces s ON s.id=t.space_id WHERE {VISIBLE} AND (t.id IN(SELECT value FROM json_each(?2)) OR EXISTS(SELECT 1 FROM thread_decisions d WHERE d.thread_id=t.id AND d.state='pending')) ORDER BY t.id")).map_err(err)?;
     let waiting=stmt.query_map(params![privacy,pending],|r|Ok(json!({"id":r.get::<_,String>(0)?,"space":r.get::<_,String>(1)?,"org":r.get::<_,String>(2)?,"title":r.get::<_,String>(3)?}))).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
     Ok(json!({"working":working,"waiting":waiting}))
 }

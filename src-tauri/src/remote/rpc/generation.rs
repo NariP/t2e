@@ -17,7 +17,7 @@ impl Rpc<'_> {
                     let thread: String = self
                         .db
                         .query_row(
-                            "SELECT thread FROM creative_jobs WHERE id=? AND org=?",
+                            "SELECT thread_id AS thread FROM creative_jobs WHERE id=? AND org=?",
                             [id, org],
                             |r| r.get(0),
                         )

@@ -146,7 +146,7 @@ impl RunnerReadiness for TestDefaultReadiness {
 
 pub fn root(db: &Connection, id: &str, key: &str) -> Result<Option<String>> {
     db.query_row(
-        "SELECT root FROM runner_switches WHERE thread=? AND target=?",
+        "SELECT root FROM runner_switches WHERE thread_id=? AND target=?",
         params![id, key],
         |r| r.get(0),
     )
@@ -156,7 +156,7 @@ pub fn root(db: &Connection, id: &str, key: &str) -> Result<Option<String>> {
 
 pub fn target(db: &Connection, id: &str, key: &str) -> Result<Option<String>> {
     db.query_row(
-        "SELECT target FROM runner_switches WHERE thread=? AND source=?",
+        "SELECT target FROM runner_switches WHERE thread_id=? AND source=?",
         params![id, key],
         |r| r.get(0),
     )
@@ -295,7 +295,7 @@ fn enqueue(
         })
         .map_err(error)?;
     db.execute(
-        "INSERT INTO runner_switches(source,target,thread,root) VALUES(?,?,?,?)",
+        "INSERT INTO runner_switches(source,target,thread_id,root) VALUES(?,?,?,?)",
         params![turn.request, new, turn.id, root_key],
     )
     .map_err(error)?;
@@ -409,7 +409,7 @@ fn remember_switch(
     let now = chrono::Utc::now().timestamp();
     let active = profile(db, options.runner)?;
     let until = reset(db, options.runner, &active, now)?;
-    db.execute("INSERT INTO runner_returns(thread,origin,profile,settings,target,reset,since) VALUES(?,?,?,?,?,?,?) ON CONFLICT(thread) DO UPDATE SET target=excluded.target",params![turn.id,key,active,serde_json::to_string(options).map_err(error)?,target.name(),until,now]).map_err(error)?;
+    db.execute("INSERT INTO runner_returns(thread_id,origin,profile,settings,target,reset,since) VALUES(?,?,?,?,?,?,?) ON CONFLICT(thread_id) DO UPDATE SET target=excluded.target",params![turn.id,key,active,serde_json::to_string(options).map_err(error)?,target.name(),until,now]).map_err(error)?;
     Ok(())
 }
 
@@ -425,7 +425,7 @@ pub(crate) fn for_turn(
         return Ok((options, true));
     }
     let clear = || {
-        db.execute("DELETE FROM runner_returns WHERE thread=?", [&turn.id])
+        db.execute("DELETE FROM runner_returns WHERE thread_id=?", [&turn.id])
             .map_err(error)
     };
     match saved_return(db, path, &turn.id, &options, now, readiness)? {
@@ -437,7 +437,7 @@ pub(crate) fn for_turn(
         SavedReturn::Waiting(next) => {
             if let Some(next) = next {
                 db.execute(
-                    "UPDATE runner_returns SET reset=? WHERE thread=?",
+                    "UPDATE runner_returns SET reset=? WHERE thread_id=?",
                     params![next, turn.id],
                 )
                 .map_err(error)?;
@@ -471,7 +471,7 @@ fn saved_return(
 ) -> Result<SavedReturn> {
     let pending = db
         .query_row(
-            "SELECT profile,settings,target,reset,since FROM runner_returns WHERE thread=?",
+            "SELECT profile,settings,target,reset,since FROM runner_returns WHERE thread_id=?",
             [thread],
             |r| {
                 Ok((
@@ -574,7 +574,7 @@ pub(crate) fn next_options(
     #[cfg(not(test))]
     let readiness = LocalRunnerReadiness;
     let (options, preserve) = if manual {
-        db.execute("DELETE FROM runner_returns WHERE thread=?", [&turn.id])
+        db.execute("DELETE FROM runner_returns WHERE thread_id=?", [&turn.id])
             .map_err(error)?;
         (options, true)
     } else {

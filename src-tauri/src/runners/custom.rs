@@ -186,12 +186,6 @@ fn is_loopback_host(host: &Host<&str>) -> bool {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn ensure_schema(db: &Connection) -> Result<()> {
-    db.execute_batch(crate::workspace::legacy_baseline::workspace::CUSTOM_PROVIDERS)
-        .map_err(err)
-}
-
 pub(crate) fn validate_endpoint_url(kind: ProviderKind, raw_url: &str) -> Result<String> {
     let parsed = Url::parse(raw_url.trim()).map_err(|_| "Invalid endpoint URL.".to_owned())?;
     if !parsed.username().is_empty() || parsed.password().is_some() {
@@ -412,7 +406,7 @@ pub(crate) fn add_profile(
         .map_err(err)?;
     let is_active = existing_count == 0;
     tx.execute(
-        "INSERT INTO custom_provider_profiles(id, provider_id, label, vault_key_alias, org_id, is_active, created_at, updated_at)
+        "INSERT INTO custom_provider_profiles(id, provider_id, label, vault_key_alias, org, is_active, created_at, updated_at)
          VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             id,
@@ -428,7 +422,7 @@ pub(crate) fn add_profile(
     .map_err(err)?;
     let profile = tx
         .query_row(
-            "SELECT id, provider_id, label, vault_key_alias, org_id, is_active, created_at, updated_at
+            "SELECT id, provider_id, label, vault_key_alias, org AS org_id, is_active, created_at, updated_at
              FROM custom_provider_profiles WHERE id = ?1 AND provider_id = ?2",
             params![id, provider_id],
             row_to_profile,
@@ -445,7 +439,7 @@ pub(crate) fn list_profiles(
     let provider_id = valid_id(provider_id)?;
     let mut stmt = db
         .prepare(
-            "SELECT id, provider_id, label, vault_key_alias, org_id, is_active, created_at, updated_at
+            "SELECT id, provider_id, label, vault_key_alias, org AS org_id, is_active, created_at, updated_at
              FROM custom_provider_profiles WHERE provider_id = ?1 ORDER BY created_at ASC, id ASC",
         )
         .map_err(err)?;
@@ -558,7 +552,7 @@ pub(crate) fn resolve_profile_for_run(
         Some(pinned) => {
             let pid = valid_id(pinned)?;
             db.query_row(
-                "SELECT id, provider_id, label, vault_key_alias, org_id, is_active, created_at, updated_at
+                "SELECT id, provider_id, label, vault_key_alias, org AS org_id, is_active, created_at, updated_at
                  FROM custom_provider_profiles WHERE provider_id = ?1 AND id = ?2",
                 params![provider_id, pid],
                 row_to_profile,
@@ -569,7 +563,7 @@ pub(crate) fn resolve_profile_for_run(
         }
         None => db
             .query_row(
-                "SELECT id, provider_id, label, vault_key_alias, org_id, is_active, created_at, updated_at
+                "SELECT id, provider_id, label, vault_key_alias, org AS org_id, is_active, created_at, updated_at
                  FROM custom_provider_profiles WHERE provider_id = ?1 AND is_active = 1 LIMIT 1",
                 [&provider_id],
                 row_to_profile,
@@ -617,17 +611,6 @@ pub(crate) fn check_capabilities(
 pub(crate) mod tests {
     use super::*;
 
-    fn test_db() -> Connection {
-        let mut db = Connection::open_in_memory().unwrap();
-        let tx = db
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .unwrap();
-        tx.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
-        tx.commit().unwrap();
-        ensure_schema(&db).unwrap();
-        db
-    }
-
     #[test]
     fn endpoint_validation_allows_https_and_loopback_http_but_blocks_remote_http_and_private_ssrf()
     {
@@ -670,7 +653,7 @@ pub(crate) mod tests {
 
     #[test]
     fn register_custom_provider_and_profiles_stores_vault_alias_without_raw_secrets() {
-        let mut db = test_db();
+        let (_profile, mut db) = crate::test_support::profile_database();
         let openai = register_provider(
             &mut db,
             NewCustomProvider {
@@ -783,7 +766,7 @@ pub(crate) mod tests {
 
     #[test]
     fn switching_default_profile_does_not_mutate_pinned_running_sessions() {
-        let mut db = test_db();
+        let (_profile, mut db) = crate::test_support::profile_database();
         register_provider(
             &mut db,
             NewCustomProvider {
@@ -845,7 +828,7 @@ pub(crate) mod tests {
 
     #[test]
     fn profile_resolution_enforces_organization_isolation() {
-        let mut db = test_db();
+        let (_profile, mut db) = crate::test_support::profile_database();
         register_provider(
             &mut db,
             NewCustomProvider {
@@ -926,7 +909,7 @@ pub(crate) mod tests {
 
     #[test]
     fn deleting_active_profile_promotes_next_profile_atomically() {
-        let mut db = test_db();
+        let (_profile, mut db) = crate::test_support::profile_database();
         register_provider(
             &mut db,
             NewCustomProvider {

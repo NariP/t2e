@@ -45,10 +45,10 @@ pub(super) fn tasks(db: &Connection, id: &str, org: &str, projects: &[String]) -
     let scope = json!(projects).to_string();
     let mut query = db
         .prepare(
-            "SELECT a.name,c.title,k.state,c.id FROM tasks k JOIN threads p ON p.id=k.parent JOIN threads c ON c.id=k.child
-            JOIN spaces a ON a.id=c.space AND a.kind='project' AND a.connected=1 AND a.org=?1
+            "SELECT a.name,c.title,k.state,c.id FROM tasks k JOIN threads p ON p.id=k.parent_thread_id JOIN threads c ON c.id=k.child_thread_id
+            JOIN spaces a ON a.id=c.space_id AND a.kind='project' AND a.connected=1 AND a.org=?1
             AND (?2='[]' OR a.id IN (SELECT value FROM json_each(?2)))
-            WHERE p.space=?3 ORDER BY k.state='ready' DESC,k.rowid DESC",
+            WHERE p.space_id=?3 ORDER BY k.state='ready' DESC,k.rowid DESC",
         )
         .map_err(err)?;
     let rows = query

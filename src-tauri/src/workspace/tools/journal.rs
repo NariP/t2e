@@ -5,7 +5,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-const VISIBLE: &str = "org=?1 AND (?2 IS NULL OR project IS NULL OR project=?2)";
+const VISIBLE: &str = "org=?1 AND (?2 IS NULL OR project_id IS NULL OR project_id=?2)";
 fn project(scope: &Scope) -> Option<&str> {
     scope.project.then_some(scope.space.as_str())
 }
@@ -15,7 +15,7 @@ fn entry(db: &Connection, org: &str, scope: &Scope, args: &Value) -> Result<(i64
         .or_else(|| args["id"].as_str().and_then(|text| text.parse().ok()))
         .ok_or("id must be the number of an existing record.")?;
     db.query_row(
-        &format!("SELECT json_object('kind',kind,'project',project,'day',day,'tag',tag,'title',title,'body',body) FROM journal WHERE id=?3 AND {VISIBLE}"),
+        &format!("SELECT json_object('kind',kind,'project',project_id,'day',day,'tag',tag,'title',title,'body',body) FROM journal WHERE id=?3 AND {VISIBLE}"),
         params![org, project(scope), id],
         |r| r.get::<_, String>(0),
     )
@@ -50,7 +50,7 @@ pub(super) fn list(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
     let end = args["end"].as_str().unwrap_or("9999-12-31");
     let mut stmt = ctx
         .db
-        .prepare(&format!("SELECT json_object('id',id,'kind',kind,'date',day,'title',title,'content',body,'topic',tag,'projectId',project,'done',json(CASE WHEN evidence<>'' THEN 'true' ELSE 'false' END),'evidence',evidence) FROM journal WHERE {VISIBLE} AND day BETWEEN ?3 AND ?4 ORDER BY day DESC,id DESC LIMIT 200"))
+        .prepare(&format!("SELECT json_object('id',id,'kind',kind,'date',day,'title',title,'content',body,'topic',tag,'projectId',project_id,'done',json(CASE WHEN evidence<>'' THEN 'true' ELSE 'false' END),'evidence',evidence) FROM journal WHERE {VISIBLE} AND day BETWEEN ?3 AND ?4 ORDER BY day DESC,id DESC LIMIT 200"))
         .map_err(error)?;
     let rows = stmt
         .query_map(params![org, project(scope), start, end], |r| {
@@ -72,7 +72,7 @@ pub(super) fn save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
     let message: Option<i64> = ctx
         .db
         .query_row(
-            "SELECT max(id) FROM messages WHERE thread=? AND internal=0 AND role='user'",
+            "SELECT max(id) FROM messages WHERE thread_id=? AND internal=0 AND role='user'",
             [ctx.thread],
             |r| r.get(0),
         )
@@ -87,7 +87,7 @@ pub(super) fn save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
     let prior: Option<i64> = ctx
         .db
         .query_row(
-            "SELECT entry FROM journal_record_keys WHERE key=?",
+            "SELECT entry_id AS entry FROM journal_record_keys WHERE key=?",
             [&key],
             |r| r.get(0),
         )
@@ -114,7 +114,7 @@ pub(super) fn save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
     let id = saved["id"].as_i64().ok_or("Missing journal id.")?;
     ctx.db
         .execute(
-            "INSERT INTO journal_record_keys(key,entry) VALUES(?,?)",
+            "INSERT INTO journal_record_keys(key,entry_id) VALUES(?,?)",
             params![key, id],
         )
         .map_err(error)?;
@@ -199,35 +199,35 @@ WITH visible_spaces AS (
         AND id NOT IN (SELECT value FROM json_each(?4))
         AND (?2 IS NULL OR id=?2 OR kind='today')
 ), notes AS (
-    SELECT j.id,coalesce(nullif(trim(j.tag),''),j.title) topic,j.title,j.body,j.source
+    SELECT j.id,coalesce(nullif(trim(j.tag),''),j.title) topic,j.title,j.body,j.source_message_id AS source
     FROM journal j WHERE j.org=?1 AND j.day=?3 AND j.kind IN ('memo','journal')
-        AND (j.project IS NULL OR j.project IN (SELECT id FROM visible_spaces WHERE kind='project'))
+        AND (j.project_id IS NULL OR j.project_id IN (SELECT id FROM visible_spaces WHERE kind='project'))
 ), runs AS (
-    SELECT r.memory,r.request,m.space,m.body,s.name
-    FROM automatic_run_records r JOIN memories m ON m.id=r.memory
-    JOIN visible_spaces s ON s.id=m.space
+    SELECT r.memory_id AS memory,r.request,m.space_id AS space,m.body,s.name
+    FROM automatic_run_records r JOIN memories m ON m.id=r.memory_id
+    JOIN visible_spaces s ON s.id=m.space_id
     WHERE r.created_at>=unixepoch(?3,'utc') AND r.created_at<unixepoch(?3,'+1 day','utc') AND m.archived=0
         AND (m.org='' OR m.org=?1) AND m.scope_kind='project'
 ), turns AS (
-    SELECT m.id,m.thread,m.request FROM proposal_activity a JOIN messages m ON m.id=a.message
+    SELECT m.id,m.thread_id AS thread,m.request FROM proposal_activity a JOIN messages m ON m.id=a.message_id
     WHERE a.at>=unixepoch(?3,'utc') AND a.at<unixepoch(?3,'+1 day','utc')
     UNION
-    SELECT m.id,m.thread,m.request FROM today_message_times a JOIN messages m ON m.id=a.message
+    SELECT m.id,m.thread_id,m.request FROM today_briefing_messages a JOIN messages m ON m.id=a.message_id
     WHERE a.at>=unixepoch(?3,'utc') AND a.at<unixepoch(?3,'+1 day','utc')
     UNION
-    SELECT m.id,m.thread,m.request FROM runs r JOIN threads t ON t.space=r.space
-        JOIN messages m ON m.thread=t.id AND m.request=r.request
+    SELECT m.id,m.thread_id,m.request FROM runs r JOIN threads t ON t.space_id=r.space
+        JOIN messages m ON m.thread_id=t.id AND m.request=r.request
 ), conversation AS (
     SELECT m.id,t.title topic,m.body FROM turns a JOIN threads t ON t.id=a.thread
-    JOIN visible_spaces s ON s.id=t.space
-    JOIN messages m ON m.thread=t.id AND (m.id=a.id OR m.request=a.request)
+    JOIN visible_spaces s ON s.id=t.space_id
+    JOIN messages m ON m.thread_id=t.id AND (m.id=a.id OR m.request=a.request)
     WHERE t.archived=0 AND m.internal=0 AND m.role IN ('user','assistant') AND (?2 IS NULL OR s.id=?2)
         AND NOT EXISTS(SELECT 1 FROM notes n WHERE n.source=m.id)
     GROUP BY m.id
 ), entries AS (
     SELECT n.topic,n.title,n.body,n.id journal_id,n.source message_id,m.body message_body
     FROM notes n LEFT JOIN messages m ON m.id=n.source
-    LEFT JOIN threads t ON t.id=m.thread LEFT JOIN visible_spaces s ON s.id=t.space
+    LEFT JOIN threads t ON t.id=m.thread_id LEFT JOIN visible_spaces s ON s.id=t.space_id
     WHERE n.source IS NULL OR (s.id IS NOT NULL AND t.archived=0 AND m.internal=0 AND m.role IN ('user','assistant'))
     UNION ALL
     SELECT topic,'','',NULL,id,body FROM conversation
@@ -236,7 +236,7 @@ SELECT topic,title,body,message_id,message_body,0 origin,journal_id ordinal FROM
 UNION ALL
 SELECT e.topic,e.title,m.body,e.message_id,NULL,1,m.id FROM entries e
     JOIN memories m ON m.source_ref='msg:#'||e.message_id OR m.source_ref='journal:'||e.journal_id
-    JOIN spaces s ON s.id=m.space
+    JOIN spaces s ON s.id=m.space_id
     WHERE m.archived=0 AND coalesce(nullif(m.org,''),s.org)=?1
         AND (m.scope_kind!='personal' OR ?1='personal')
         AND (s.id IN (SELECT id FROM visible_spaces) OR (s.id='today' AND s.connected=1))
@@ -332,9 +332,9 @@ mod tests {
         let db = database(dir.path()).unwrap();
         db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES
             ('p','project','P','a'),('q','project','Q','a'),('b','project','B','b'),('priv','project','Private','personal');
-            INSERT INTO threads(id,space,title) VALUES('t','p','Demo'),('foreign','b','Foreign'),('self','priv','Private');
-            INSERT INTO messages(id,thread,role,body) VALUES(7,'t','user','Run demo'),(8,'foreign','user','Foreign');
-            INSERT INTO journal(id,kind,org,project,day,tag,title,body,source,evidence) VALUES
+            INSERT INTO threads(id,space_id,title) VALUES('t','p','Demo'),('foreign','b','Foreign'),('self','priv','Private');
+            INSERT INTO messages(id,thread_id,role,body) VALUES(7,'t','user','Run demo'),(8,'foreign','user','Foreign');
+            INSERT INTO journal(id,kind,org,project_id,day,tag,title,body,source_message_id,evidence) VALUES
             (1,'journal','a','p','2026-01-01',' Demo ','Setup','First',7,''),
             (2,'memo','a','p','2026-01-01','demo','Review','Second',7,''),
             (3,'memo','a','p','2026-01-01','ops','Ops','Observe',NULL,''),
@@ -345,7 +345,7 @@ mod tests {
             (8,'todo','a','p','2026-01-01','','Pending','',NULL,''),
             (9,'todo','a','p','2026-01-01','','Closed','',NULL,'Done'),
             (10,'todo','a','q','2026-01-01','','Unrelated','',NULL,'');
-            INSERT INTO memories(space,category,org,body,source_ref) VALUES
+            INSERT INTO memories(space_id,category,org,body,source_ref) VALUES
             ('p','decision','a','Ship it','msg:#7'),('b','note','b','Foreign','msg:#7'),
             ('p','note','a','Invalid','msg:#8');").unwrap();
         db.execute(
@@ -414,15 +414,15 @@ mod tests {
             .unwrap()
             .timestamp();
         db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Demo','a');
-        INSERT INTO threads(id,space,title) VALUES('t','p','Demo');
-        INSERT INTO messages(id,thread,role,body,request) VALUES(1,'t','user','Question','r'),(2,'t','assistant','Answer','r');
-        INSERT INTO memories(id,space,category,body) VALUES(1,'p','run','Outcome');").unwrap();
+        INSERT INTO threads(id,space_id,title) VALUES('t','p','Demo');
+        INSERT INTO messages(id,thread_id,role,body,request) VALUES(1,'t','user','Question','r'),(2,'t','assistant','Answer','r');
+        INSERT INTO memories(id,space_id,category,body) VALUES(1,'p','run','Outcome');").unwrap();
         db.execute(
-            "INSERT INTO proposal_activity(message,at) VALUES(1,?)",
+            "INSERT INTO proposal_activity(message_id,at) VALUES(1,?)",
             [at],
         )
         .unwrap();
-        db.execute("INSERT INTO automatic_run_records(memory,origin,request,created_at) VALUES(1,'automatic','r',?)",[at]).unwrap();
+        db.execute("INSERT INTO automatic_run_records(memory_id,origin,request,created_at) VALUES(1,'automatic','r',?)",[at]).unwrap();
         let options =
             serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
         let read = |date: &str| {
@@ -455,8 +455,8 @@ mod tests {
         let mut db = crate::workspace::model::database(dir.path()).unwrap();
         db.execute_batch(
             "INSERT INTO spaces(id,kind,name,org) VALUES('ta','today','Today','a');
-        INSERT INTO threads(id,space,title) VALUES('t','ta','Morning');
-        INSERT INTO messages(thread,role,body) VALUES('t','user','Undated');",
+        INSERT INTO threads(id,space_id,title) VALUES('t','ta','Morning');
+        INSERT INTO messages(thread_id,role,body) VALUES('t','user','Undated');",
         )
         .unwrap();
         let request = Request {

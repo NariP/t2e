@@ -27,7 +27,7 @@ test("daily review reads actual saved requests, announces suggestions in briefin
       });
       sql
         .prepare(
-          "UPDATE proposal_activity SET at=? WHERE message=(SELECT max(message) FROM proposal_activity)",
+          "UPDATE proposal_activity SET at=? WHERE message_id=(SELECT max(message_id) FROM proposal_activity)",
         )
         .run(now(day, hour));
     }

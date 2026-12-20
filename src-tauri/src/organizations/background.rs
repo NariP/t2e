@@ -17,7 +17,7 @@ type Result<T> = std::result::Result<T, String>;
 use crate::err;
 pub(crate) fn directory(root: &Path, thread: &str) -> Result<(PathBuf, String)> {
     let db = model::database(root)?;
-    let (path,org):(String,String)=db.query_row("SELECT s.path,s.org FROM spaces s JOIN threads t ON t.space=s.id WHERE t.id=?1 AND s.kind='project' AND s.connected=1 AND t.archived=0",[thread],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|_|"Choose an active conversation in a connected project.")?;
+    let (path,org):(String,String)=db.query_row("SELECT s.path,s.org FROM spaces s JOIN threads t ON t.space_id=s.id WHERE t.id=?1 AND s.kind='project' AND s.connected=1 AND t.archived=0",[thread],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|_|"Choose an active conversation in a connected project.")?;
     Ok((
         PathBuf::from(
             project_git::run_directory(&db, thread, Some(path))?.ok_or("Project unavailable.")?,
@@ -143,33 +143,33 @@ fn set_state(tx: &Transaction<'_>, change: Change<'_>) -> Result<Option<CommandR
     };
     let updated = match change {
         Change::Queue { id, thread, recipe, script, cwd } => tx.query_row(
-            "INSERT INTO background_commands(id,thread,recipe,script,cwd,state) VALUES(?1,?2,?3,?4,?5,'queued')
+            "INSERT INTO background_commands(id,thread_id,recipe,script,cwd,state) VALUES(?1,?2,?3,?4,?5,'queued')
              ON CONFLICT(id) DO UPDATE SET id=excluded.id
-             WHERE thread=excluded.thread AND recipe=excluded.recipe AND script=excluded.script AND cwd=excluded.cwd
-             RETURNING id,thread,cwd,recipe,script",
+             WHERE thread_id=excluded.thread_id AND recipe=excluded.recipe AND script=excluded.script AND cwd=excluded.cwd
+             RETURNING id,thread_id,cwd,recipe,script",
             params![id,thread,recipe,script,cwd], row,
         ),
         Change::Claim => tx.query_row(
             "UPDATE background_commands SET state='starting',started=unixepoch()
              WHERE id=(SELECT id FROM background_commands WHERE state='queued' ORDER BY rowid LIMIT 1)
              AND (SELECT count(*) FROM background_commands WHERE state IN('running','starting'))<2
-             RETURNING id,thread,cwd,recipe,script",
+             RETURNING id,thread_id,cwd,recipe,script",
             [], row,
         ),
         Change::Start { id, pid } => tx.query_row(
             "UPDATE background_commands SET state='running',pid=?,started=unixepoch()
-             WHERE id=? AND state='starting' RETURNING id,thread,cwd,recipe,script",
+             WHERE id=? AND state='starting' RETURNING id,thread_id,cwd,recipe,script",
             params![pid,id], row,
         ),
         Change::CancelQueued { id } => tx.query_row(
             "UPDATE background_commands SET state='cancelled' WHERE id=? AND state='queued'
-             RETURNING id,thread,cwd,recipe,script",
+             RETURNING id,thread_id,cwd,recipe,script",
             [id], row,
         ),
         Change::Finish { id, state, code, output } => {
             let updated = tx.query_row(
                 "UPDATE background_commands SET state=?,code=?,output=?
-                 WHERE id=? AND state IN ('running','starting') RETURNING id,thread,cwd,recipe,script",
+                 WHERE id=? AND state IN ('running','starting') RETURNING id,thread_id,cwd,recipe,script",
                 params![state,code,output,id], row,
             ).optional().map_err(err)?;
             if let Some(job) = &updated {
@@ -179,8 +179,8 @@ fn set_state(tx: &Transaction<'_>, change: Change<'_>) -> Result<Option<CommandR
                     let exit = code.map_or_else(String::new, |code| format!(", exit {code}"));
                     let summary = format!("{} · {state}{exit}\n{}", job.recipe, &output[start..]);
                     tx.execute(
-                        "INSERT INTO async_results(thread,kind,target,summary) VALUES(?,'background',?,?)
-                         ON CONFLICT(thread,kind,target) DO UPDATE SET summary=excluded.summary",
+                        "INSERT INTO async_results(thread_id,kind,target,summary) VALUES(?,'background',?,?)
+                         ON CONFLICT(thread_id,kind,target) DO UPDATE SET summary=excluded.summary",
                         params![job.thread,id,summary],
                     ).map_err(err)?;
                 }
@@ -193,7 +193,7 @@ fn set_state(tx: &Transaction<'_>, change: Change<'_>) -> Result<Option<CommandR
 fn stop(db: &mut Connection, thread: &str, id: &str) -> Result<()> {
     let (state, pid): (String, Option<i32>) = db
         .query_row(
-            "SELECT state,pid FROM background_commands WHERE id=? AND thread=?",
+            "SELECT state,pid FROM background_commands WHERE id=? AND thread_id=?",
             params![id, thread],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -406,7 +406,7 @@ fn handle_with(
     }
     drop(guard);
     dispatch(root, program, app)?;
-    let mut st=db.prepare("SELECT id,recipe,state,output,code FROM background_commands WHERE thread=? ORDER BY rowid DESC LIMIT 50").map_err(err)?;
+    let mut st=db.prepare("SELECT id,recipe,state,output,code FROM background_commands WHERE thread_id=? ORDER BY rowid DESC LIMIT 50").map_err(err)?;
     let jobs=st.query_map([thread],|r|Ok(json!({"id":r.get::<_,String>(0)?,"recipe":r.get::<_,String>(1)?,"state":r.get::<_,String>(2)?,"output":r.get::<_,String>(3)?,"code":r.get::<_,Option<i32>>(4)?}))).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
     Ok(json!({"recipes":choices,"jobs":jobs}))
 }
@@ -560,13 +560,13 @@ pub(super) fn busy_tree(db: &Connection, thread: &str, tree: &Path) -> Result<bo
     if !installed(db)? {
         return Ok(false);
     }
-    db.query_row("SELECT EXISTS(SELECT 1 FROM background_commands WHERE thread=? AND state IN ('queued','starting','running') AND instr(cwd||'/',?||'/')=1)",params![thread,tree.to_str().ok_or("Invalid worktree path")?],|r|r.get(0)).map_err(err)
+    db.query_row("SELECT EXISTS(SELECT 1 FROM background_commands WHERE thread_id=? AND state IN ('queued','starting','running') AND instr(cwd||'/',?||'/')=1)",params![thread,tree.to_str().ok_or("Invalid worktree path")?],|r|r.get(0)).map_err(err)
 }
 pub fn job_state(db: &Connection, org: &str, id: &str) -> Result<Option<String>> {
     if !installed(db)? {
         return Ok(None);
     }
-    db.query_row("SELECT j.state FROM background_commands j JOIN threads t ON j.thread=t.id JOIN spaces s ON s.id=t.space WHERE j.id=? AND s.org=?",params![id,org],|r|r.get(0)).optional().map_err(err)
+    db.query_row("SELECT j.state FROM background_commands j JOIN threads t ON j.thread_id=t.id JOIN spaces s ON s.id=t.space_id WHERE j.id=? AND s.org=?",params![id,org],|r|r.get(0)).optional().map_err(err)
 }
 
 #[cfg(test)]

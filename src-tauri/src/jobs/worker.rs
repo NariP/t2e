@@ -435,7 +435,7 @@ pub fn run_with(
             operation,
         } => {
             let db = crate::workspace::model::database(root)?;
-            let space:Option<(String,String)>=db.query_row("SELECT s.id,s.kind FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND t.archived=0 AND s.org=? AND s.connected=1 AND s.kind IN ('project','bot')",params![thread,organization],|row|Ok((row.get(0)?,row.get(1)?))).optional().map_err(err)?;
+            let space:Option<(String,String)>=db.query_row("SELECT s.id,s.kind FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND t.archived=0 AND s.org=? AND s.connected=1 AND s.kind IN ('project','bot')",params![thread,organization],|row|Ok((row.get(0)?,row.get(1)?))).optional().map_err(err)?;
             let (space, kind) =
                 space.ok_or("Choose a conversation in the selected organization")?;
             let prefs = ProfileRoot(root.into())

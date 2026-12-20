@@ -86,7 +86,7 @@ impl Rpc<'_> {
             if !self
                 .db
                 .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM memories WHERE id=?1 AND space=?2 AND (org='' OR org=?3))",
+                    "SELECT EXISTS(SELECT 1 FROM memories WHERE id=?1 AND space_id=?2 AND (org='' OR org=?3))",
                     rusqlite::params![id, space, org],
                     |row| row.get::<_, bool>(0),
                 )
@@ -136,7 +136,7 @@ impl Rpc<'_> {
             let message = number(source, "messageId")?;
             self.db
                 .query_row(
-                    "SELECT 1 FROM messages WHERE id=? AND thread=? AND internal=0",
+                    "SELECT 1 FROM messages WHERE id=? AND thread_id=? AND internal=0",
                     rusqlite::params![message, session],
                     |_| Ok(()),
                 )

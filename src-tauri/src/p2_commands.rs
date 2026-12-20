@@ -136,7 +136,7 @@ pub fn custom_provider_profile_switch(
         custom::resolve_profile_for_run(&db, &provider_id, Some(&profile_id), org_id.as_deref())?;
     let running: i64 = db
         .query_row(
-            "SELECT count(DISTINCT thread) FROM run_jobs
+            "SELECT count(DISTINCT thread_id) FROM run_jobs
          WHERE state='running' AND json_extract(record,'$.payload.providerId')=?
            AND json_extract(record,'$.payload.profileId') IS NOT NULL",
             [&profile.provider_id],
@@ -337,10 +337,10 @@ fn board_context_for(
     let db = database(&root.0)?;
     let (space_id, kind, org_id, space_path): (String, String, String, String) = db
         .query_row(
-            "SELECT s.id, s.kind, s.org, s.path FROM threads t JOIN spaces s ON s.id=t.space
+            "SELECT s.id, s.kind, s.org, s.path FROM threads t JOIN spaces s ON s.id=t.space_id
              WHERE t.id=? AND t.archived=0 AND s.connected=1
                AND (
-                 (s.kind='project' AND NOT EXISTS(SELECT 1 FROM peer_reviews WHERE thread=t.id))
+                 (s.kind='project' AND NOT EXISTS(SELECT 1 FROM peer_reviews WHERE thread_id=t.id))
                  OR s.kind='bot'
                )",
             [thread],
@@ -368,7 +368,7 @@ fn board_context_for(
         } else if let Some(bid) = board_id.map(str::trim).filter(|s| !s.is_empty()) {
             let (board_project, board_repo): (String, String) = db
                 .query_row(
-                    "SELECT project_id, repo_root FROM swarm_boards WHERE id=?1 AND org_id=?2",
+                    "SELECT project_id, repo_root FROM swarm_boards WHERE id=?1 AND org=?2",
                     rusqlite::params![bid, org_id],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
@@ -671,7 +671,7 @@ mod tests {
                 )
                 .unwrap();
             }
-            db.execute_batch("INSERT INTO threads(id,space,title) VALUES ('owner','repo','Owner'),('peer','repo','Peer'),('sibling','other','Other'),('outside','foreign','Outside')").unwrap();
+            db.execute_batch("INSERT INTO threads(id,space_id,title) VALUES ('owner','repo','Owner'),('peer','repo','Peer'),('sibling','other','Other'),('outside','foreign','Outside')").unwrap();
             let app = mock_builder()
                 .manage(ProfileRoot(root.path().to_owned()))
                 .invoke_handler(tauri::generate_handler![
@@ -864,7 +864,7 @@ mod tests {
             notified: false,
         };
         db.execute(
-            "INSERT INTO run_jobs(id,thread,record) VALUES(?,'owner',?)",
+            "INSERT INTO run_jobs(id,thread_id,record) VALUES(?,'owner',?)",
             params![id, serde_json::to_string(&job).unwrap()],
         )
         .unwrap();
@@ -894,8 +894,8 @@ mod tests {
             let receipt = wait(policy, first, until);
             assert_eq!(receipt["waiting"], true, "{receipt}");
             let (stored,deadline,result,count):(String,i64,Option<String>,i64)=db.query_row(
-                "SELECT json_extract(subject,'$.policy'),deadline,result,(SELECT count(*) FROM wait_group_items WHERE job=j.id)
-                 FROM run_jobs j WHERE thread='owner' AND subject IS NOT NULL ORDER BY rowid DESC LIMIT 1",[],
+                "SELECT json_extract(subject,'$.policy'),deadline,result,(SELECT count(*) FROM wait_group_items WHERE job_id=j.id)
+                 FROM run_jobs j WHERE thread_id='owner' AND subject IS NOT NULL ORDER BY rowid DESC LIMIT 1",[],
                 |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
             assert_eq!(stored, policy);
             assert_eq!(deadline, until);
@@ -907,7 +907,7 @@ mod tests {
             "policy":"allSettled","until":until,"reason":"Inspect all results"
         }));
         assert_eq!(settled["waiting"], true, "{settled}");
-        let summary:String=db.query_row("SELECT result FROM run_jobs WHERE thread='owner' AND subject IS NOT NULL ORDER BY rowid DESC LIMIT 1",[],|r|r.get(0)).unwrap();
+        let summary:String=db.query_row("SELECT result FROM run_jobs WHERE thread_id='owner' AND subject IS NOT NULL ORDER BY rowid DESC LIMIT 1",[],|r|r.get(0)).unwrap();
         assert!(
             summary.contains("#0(failed)") && summary.contains("#1(done)"),
             "{summary}"
@@ -930,9 +930,9 @@ mod tests {
         let f = Fixture::new();
         let mut db = f.db();
         install(&db).unwrap();
-        db.execute_batch("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
+        db.execute_batch("INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options)
           VALUES('approval','owner','start','start','question','Continue?','[]','{}');
-          INSERT INTO messages(id,thread,role,body) VALUES(42,'owner','user','Use a short summary')").unwrap();
+          INSERT INTO messages(id,thread_id,role,body) VALUES(42,'owner','user','Use a short summary')").unwrap();
         assert!(!agent_settled(&db, "owner").unwrap());
         let def=serde_json::from_value(json!({"name":"Check","thread":"owner","project":"repo","prompt":"Review",
             "options":{"runner":"codex","model":""},"trigger":{"kind":"clock","at":1,"repeat":"once"},"whenBusy":"reject"})).unwrap();

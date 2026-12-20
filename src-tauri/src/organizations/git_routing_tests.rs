@@ -251,7 +251,7 @@ fn fixture() -> Fixture {
     )
     .unwrap();
     db.execute(
-        "INSERT INTO threads(id,space,title) VALUES(?1,'p','Routing')",
+        "INSERT INTO threads(id,space_id,title) VALUES(?1,'p','Routing')",
         [THREAD],
     )
     .unwrap();
@@ -412,7 +412,7 @@ fn notices(f: &Fixture) -> i64 {
     model::database(&f.root)
         .unwrap()
         .query_row(
-            "SELECT count(*) FROM messages WHERE thread=?1 AND role='system' AND body=?2",
+            "SELECT count(*) FROM messages WHERE thread_id=?1 AND role='system' AND body=?2",
             params![THREAD, NOTICE],
             |r| r.get(0),
         )

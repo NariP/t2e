@@ -683,19 +683,19 @@ fn phone_board_today_and_notifications_enforce_scope_at_read_and_write() {
         for term in ["parent", "child"] {
             let thread = format!("{org}-{term}");
             db.execute(
-                "INSERT INTO threads(id,space,title) VALUES(?1,?2,?1)",
+                "INSERT INTO threads(id,space_id,title) VALUES(?1,?2,?1)",
                 rusqlite::params![thread, org],
             )
             .unwrap();
         }
         db.execute(
-            "INSERT INTO tasks(request,parent,child,prompt) VALUES(?1,?2,?3,?1)",
+            "INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt) VALUES(?1,?2,?3,?1)",
             rusqlite::params![org, format!("{org}-parent"), format!("{org}-child")],
         )
         .unwrap();
         db.execute("INSERT INTO journal(kind,org,day,tag,title,body) VALUES('todo',?1,'2026-12-09','',?1,'')",[org]).unwrap();
         let source=crate::inbox::model::dispatch(&mut db,serde_json::from_value(json!({"kind":"saveSource","organization":org,"name":org,"service":"generic","connector":uuid::Uuid::new_v4(),"revision":1,"readAction":"list","target":"","place":""})).unwrap()).unwrap()["id"].clone();
-        db.execute("INSERT INTO notices(id,source,external,sender,title,body,place,reply_target,attention,important) VALUES(?1,?2,'a','sender',?3,'','','',0,0)",rusqlite::params![id,source.as_str(),org]).unwrap();
+        db.execute("INSERT INTO notices(id,inbox_source_id,external,sender,title,body,place,reply_target,attention,important) VALUES(?1,?2,'a','sender',?3,'','','',0,0)",rusqlite::params![id,source.as_str(),org]).unwrap();
     }
     let phone = |db: &mut rusqlite::Connection, write| {
         let (code, _) = issue(db, "alpha", write, 100).unwrap();
@@ -740,11 +740,11 @@ fn mobile_answers_need_writable_pairing_in_the_decisions_organization() {
         )
         .unwrap();
         db.execute(
-            "INSERT INTO threads(id,space,title) VALUES(?1,?1,?1)",
+            "INSERT INTO threads(id,space_id,title) VALUES(?1,?1,?1)",
             [org],
         )
         .unwrap();
-        db.execute("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?1,?1,?1,?1,'approval','Continue?','[\"approve\",\"deny\"]',?2)",rusqlite::params![org,json!({"runner":"codex","model":"default","effort":"medium"}).to_string()]).unwrap();
+        db.execute("INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES(?1,?1,?1,?1,'approval','Continue?','[\"approve\",\"deny\"]',?2)",rusqlite::params![org,json!({"runner":"codex","model":"default","effort":"medium"}).to_string()]).unwrap();
     }
     let phone = |db: &mut rusqlite::Connection, write| {
         let (code, _) = issue(db, "work", write, 1).unwrap();
@@ -1061,12 +1061,12 @@ fn answering_an_expired_live_decision_from_phone_clears_it_and_reports_expiry() 
         .to_owned();
     let id = "66666666-6666-4666-8666-666666666666".to_owned();
     db.execute(
-        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'approval','Deploy\nprod','[\"approve\",\"deny\"]','{}')",
+        "INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'approval','Deploy\nprod','[\"approve\",\"deny\"]','{}')",
         rusqlite::params![id, thread, format!("live:{id}"), id],
     )
     .unwrap();
     db.execute(
-        "INSERT INTO live_decisions(decision,questions) VALUES(?,'[]')",
+        "INSERT INTO live_decisions(decision_id,questions) VALUES(?,'[]')",
         [&id],
     )
     .unwrap();
@@ -1228,9 +1228,12 @@ fn multi_org_legacy_code_and_device_rows_keep_their_single_scope() {
     let before_strict_remote = pending.partition_point(|migration| migration.version < 21);
     migrations::apply(&mut db, dir.path(), &pending[..before_strict_remote]).unwrap();
     let code = "01234567";
-    let (device_code, _) = issue(&mut db, "a", false, 1).unwrap();
-    let old_token = pair(&mut db, &device_code, "old device", 2).unwrap();
-    db.execute("UPDATE remote_devices SET org='a'", []).unwrap();
+    let old_token = "a".repeat(64);
+    db.execute(
+        "INSERT INTO remote_devices(id,digest,name,org,writable,expires) VALUES('device',?,'Old device','a',0,300)",
+        [hash(&old_token)],
+    )
+    .unwrap();
     db.execute(
         "INSERT INTO remote_codes(digest,org,writable,expires) VALUES(?,'a',0,300)",
         [hash(code)],
@@ -1248,7 +1251,7 @@ fn multi_org_legacy_code_and_device_rows_keep_their_single_scope() {
     }
     let scopes: i64 = db
         .query_row(
-            "SELECT count(*) FROM remote_devices WHERE org=json_array('a')",
+            "SELECT count(*) FROM remote_devices WHERE org_ids=json_array('a')",
             [],
             |row| row.get(0),
         )
@@ -1268,19 +1271,19 @@ fn multi_org_phone_scopes_threads_dashboard_decisions_and_writes() {
         )
         .unwrap();
         db.execute(
-            "INSERT INTO threads(id,space,title) VALUES(?1,?1,?1), (?1||'-parent',?1,?1)",
+            "INSERT INTO threads(id,space_id,title) VALUES(?1,?1,?1), (?1||'-parent',?1,?1)",
             [org],
         )
         .unwrap();
         db.execute(
-            "INSERT INTO tasks(request,parent,child,prompt) VALUES(?1,?1||'-parent',?1,?1)",
+            "INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt) VALUES(?1,?1||'-parent',?1,?1)",
             [org],
         )
         .unwrap();
         db.execute("INSERT INTO journal(kind,org,day,tag,title,body) VALUES('todo',?1,'2026-12-09','',?1,'')",[org]).unwrap();
-        db.execute("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?1,?1,?1,?1,'approval','Continue?','[\"approve\",\"deny\"]',?2)",rusqlite::params![org,json!({"runner":"codex","model":"default","effort":"medium"}).to_string()]).unwrap();
+        db.execute("INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES(?1,?1,?1,?1,'approval','Continue?','[\"approve\",\"deny\"]',?2)",rusqlite::params![org,json!({"runner":"codex","model":"default","effort":"medium"}).to_string()]).unwrap();
         let source=crate::inbox::model::dispatch(&mut db,serde_json::from_value(json!({"kind":"saveSource","organization":org,"name":org,"service":"generic","connector":uuid::Uuid::new_v4(),"revision":1,"readAction":"list","target":"","place":""})).unwrap()).unwrap()["id"].clone();
-        db.execute("INSERT INTO notices(id,source,external,sender,title,body,place,reply_target,attention,important) VALUES(?1,?2,'same','sender',?3,'','','',0,0)",rusqlite::params![id,source.as_str(),org]).unwrap();
+        db.execute("INSERT INTO notices(id,inbox_source_id,external,sender,title,body,place,reply_target,attention,important) VALUES(?1,?2,'same','sender',?3,'','','',0,0)",rusqlite::params![id,source.as_str(),org]).unwrap();
     }
     db.execute(
         "UPDATE inbox_sources SET config=json_set(config,'$.account','shared')",
@@ -1432,18 +1435,12 @@ async fn multi_org_preview_uses_each_allowed_scope_and_hides_other_snapshots() {
 
 #[test]
 fn multi_org_reissue_replaces_overlapping_codes_but_keeps_separate_scopes() {
-    let mut db = rusqlite::Connection::open_in_memory().unwrap();
-    crate::workspace::legacy_baseline::on_demand::remote(&db).unwrap();
-    let old = "01234567";
-    db.execute(
-        "INSERT INTO remote_codes(digest,org,writable,expires) VALUES(?,'a',1,300)",
-        [hash(old)],
-    )
-    .unwrap();
+    let (_profile, mut db) = crate::test_support::profile_database();
+    let (old, _) = issue(&mut db, "a", true, 1).unwrap();
     let (other, _) = issue(&mut db, "c", false, 1).unwrap();
     let (first, expires) = issue_many(&mut db, &["a".into(), "b".into()], true, 2).unwrap();
     assert_eq!(expires, 302);
-    assert!(pair(&mut db, old, "old", 3).is_err());
+    assert!(pair(&mut db, &old, "old", 3).is_err());
     let (second, _) = issue_many(&mut db, &["b".into(), "a".into()], false, 4).unwrap();
     assert!(pair(&mut db, &first, "replaced", 5).is_err());
     assert!(pair(&mut db, &other, "separate", 5).is_ok());
@@ -1455,9 +1452,11 @@ fn multi_org_reissue_replaces_overlapping_codes_but_keeps_separate_scopes() {
 
 #[test]
 fn numeric_pairing_migrates_old_codes_and_limits_guesses() {
-    let mut db = rusqlite::Connection::open_in_memory().unwrap();
+    let profile = tempdir().unwrap();
+    let db = rusqlite::Connection::open(profile.path().join("workspace.sqlite3")).unwrap();
     db.execute_batch("CREATE TABLE remote_codes(digest TEXT PRIMARY KEY,org TEXT NOT NULL,writable INTEGER NOT NULL,expires INTEGER NOT NULL)").unwrap();
-    crate::workspace::legacy_baseline::on_demand::remote(&db).unwrap();
+    drop(db);
+    let mut db = model::database(profile.path()).unwrap();
     for _ in 0..16 {
         let (code, _) = issue(&mut db, "shared", false, 10).unwrap();
         assert_eq!(code.len(), 8);

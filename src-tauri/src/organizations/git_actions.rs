@@ -62,7 +62,7 @@ pub(super) fn run_location(root: &Path, thread: &str) -> Result<Location> {
 }
 fn place(root: &Path, thread: &str, folder: bool) -> Result<Location> {
     let db = model::database(root)?;
-    let (project,org,space):(String,String,String)=db.query_row("SELECT s.path,s.org,s.id FROM spaces s JOIN threads t ON t.space=s.id WHERE t.id=?1 AND t.archived=0 AND s.connected=1 AND s.kind='project'",[thread],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|_|"Select an active project conversation.")?;
+    let (project,org,space):(String,String,String)=db.query_row("SELECT s.path,s.org,s.id FROM spaces s JOIN threads t ON t.space_id=s.id WHERE t.id=?1 AND t.archived=0 AND s.connected=1 AND s.kind='project'",[thread],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|_|"Select an active project conversation.")?;
     let source = PathBuf::from(&project).canonicalize().map_err(err)?;
     let current = run_directory(&db, thread, Some(project))?.ok_or("No project folder.")?;
     let top = match line(Path::new(&current), &["rev-parse", "--show-toplevel"]) {

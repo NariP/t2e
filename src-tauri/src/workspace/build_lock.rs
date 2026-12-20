@@ -84,7 +84,7 @@ pub(super) fn heavy(input: &str) -> Option<String> {
 pub(super) fn status(db: &Connection, path: &Path) -> Result<Value> {
     let root = path.canonicalize().map_err(error)?;
     db.query_row(
-        "SELECT owner_thread,command,acquired_at,count(*) OVER ()-1
+        "SELECT owner_thread_id,command,acquired_at,count(*) OVER ()-1
         FROM worktree_locks WHERE process=? AND root=? ORDER BY ticket LIMIT 1",
         params![*PROCESS, root.as_os_str().as_encoded_bytes()],
         |r| {
@@ -112,7 +112,7 @@ impl WorktreeLock {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
         tx.execute(
-            "INSERT INTO worktree_locks(process,root,owner_thread,command) VALUES(?,?,?,?)",
+            "INSERT INTO worktree_locks(process,root,owner_thread_id,command) VALUES(?,?,?,?)",
             params![
                 *PROCESS,
                 root.as_os_str().as_encoded_bytes(),

@@ -41,7 +41,7 @@ fn validate_model(model: &str) -> Result<()> {
 fn thread_busy(db: &rusqlite::Connection, thread: &str) -> Result<bool> {
     let running: bool = db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM deliveries WHERE thread=? AND state='submitted') OR EXISTS(SELECT 1 FROM followups WHERE thread=? AND state IN ('running','sending'))",
+            "SELECT EXISTS(SELECT 1 FROM deliveries WHERE thread_id=? AND state='submitted') OR EXISTS(SELECT 1 FROM followups WHERE thread_id=? AND state IN ('running','sending'))",
             params![thread, thread],
             |r| r.get(0),
         )
@@ -53,7 +53,7 @@ fn thread_busy(db: &rusqlite::Connection, thread: &str) -> Result<bool> {
     if has_jobs {
         return db
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM run_jobs WHERE thread=? AND state='running')",
+                "SELECT EXISTS(SELECT 1 FROM run_jobs WHERE thread_id=? AND state='running')",
                 [thread],
                 |r| r.get(0),
             )
@@ -65,7 +65,7 @@ fn thread_busy(db: &rusqlite::Connection, thread: &str) -> Result<bool> {
 fn project_busy(db: &rusqlite::Connection, project: &str) -> Result<bool> {
     let running: bool = db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM deliveries d JOIN threads t ON t.id=d.thread WHERE t.space=? AND d.state='submitted') OR EXISTS(SELECT 1 FROM followups f JOIN threads t ON t.id=f.thread WHERE t.space=? AND f.state IN ('running','sending'))",
+            "SELECT EXISTS(SELECT 1 FROM deliveries d JOIN threads t ON t.id=d.thread_id WHERE t.space_id=? AND d.state='submitted') OR EXISTS(SELECT 1 FROM followups f JOIN threads t ON t.id=f.thread_id WHERE t.space_id=? AND f.state IN ('running','sending'))",
             params![project, project],
             |r| r.get(0),
         )
@@ -77,7 +77,7 @@ fn project_busy(db: &rusqlite::Connection, project: &str) -> Result<bool> {
     if has_jobs {
         return db
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM run_jobs j JOIN threads t ON t.id=j.thread WHERE t.space=? AND j.state='running')",
+                "SELECT EXISTS(SELECT 1 FROM run_jobs j JOIN threads t ON t.id=j.thread_id WHERE t.space_id=? AND j.state='running')",
                 [project],
                 |r| r.get(0),
             )
@@ -147,7 +147,7 @@ fn start(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
         let open: bool = ctx
             .db
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM threads WHERE id=? AND space=? AND archived=0)",
+                "SELECT EXISTS(SELECT 1 FROM threads WHERE id=? AND space_id=? AND archived=0)",
                 params![sid, project_id],
                 |r| r.get(0),
             )

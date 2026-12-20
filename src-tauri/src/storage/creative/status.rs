@@ -24,15 +24,15 @@ pub(crate) fn handle(root: &ProfileRoot, action: Action) -> Result<Value> {
     let (org, id) = action.target();
     let hidden = privacy(root, org)?;
     let db = media_host::db(&root.0)?;
-    let visible = format!("org=?1 AND thread IN (SELECT t.id {THREADS})");
+    let visible = format!("org=?1 AND thread_id IN (SELECT t.id {THREADS})");
     if let Action::Status { thread, .. } = &action {
         let mut st = db
             .prepare(&format!(
-                "SELECT j.id,j.thread,j.state,j.created_at,
+                "SELECT j.id,j.thread_id,j.state,j.created_at,
                     substr(json_extract(j.input,'$.prompt'),1,160),
                     json_extract(j.input,'$.model'),json_extract(j.input,'$.connector'),
-                    j.remote!='' OR j.outputs!='[]',(SELECT title FROM threads WHERE id=j.thread)
-             FROM creative_jobs j WHERE {visible} AND (?3 IS NULL OR thread=?3)
+                    j.remote!='' OR j.outputs!='[]',(SELECT title FROM threads WHERE id=j.thread_id)
+             FROM creative_jobs j WHERE {visible} AND (?3 IS NULL OR thread_id=?3)
              AND state NOT IN ('draft','done','cancelled')
              AND NOT EXISTS(SELECT 1 FROM creative_seen WHERE job=j.id AND state=j.state)
              ORDER BY created_at DESC,j.rowid DESC"

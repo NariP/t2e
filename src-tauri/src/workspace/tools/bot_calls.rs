@@ -19,7 +19,7 @@ pub(super) fn parse<T: DeserializeOwned>(args: &Value) -> Result<T> {
 pub(super) fn writable(db: &Connection, thread: &str) -> Result<()> {
     let locked: bool = db
         .query_row(
-            "SELECT t.archived OR EXISTS(SELECT 1 FROM peer_reviews p WHERE p.thread=t.id) FROM threads t WHERE t.id=?",
+            "SELECT t.archived OR EXISTS(SELECT 1 FROM peer_reviews p WHERE p.thread_id=t.id) FROM threads t WHERE t.id=?",
             [thread],
             |r| r.get(0),
         )
@@ -34,7 +34,7 @@ pub(super) fn writable(db: &Connection, thread: &str) -> Result<()> {
 pub(super) fn current_request(db: &Connection, thread: &str) -> Result<Option<String>> {
     let request: Option<String> = db
         .query_row(
-            "SELECT request FROM thread_run_settings WHERE thread=?",
+            "SELECT request FROM thread_run_settings WHERE thread_id=?",
             [thread],
             |r| r.get(0),
         )
@@ -98,7 +98,7 @@ fn propose(ctx: &Context, args: &Value) -> Result<Value> {
     let input: Propose = parse(args)?;
     let (kind, scoped, all): (String, String, bool) = db
         .query_row(
-            "SELECT s.kind,s.org,s.id='today' AND s.org='' FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.connected=1",
+            "SELECT s.kind,s.org,s.id='today' AND s.org='' FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND s.connected=1",
             [thread],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -140,7 +140,7 @@ fn propose(ctx: &Context, args: &Value) -> Result<Value> {
             .ok_or("messageIds must be message IDs from conversation_history.")?;
         let user: bool = db
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM messages WHERE id=? AND thread=? AND internal=0 AND role='user')",
+                "SELECT EXISTS(SELECT 1 FROM messages WHERE id=? AND thread_id=? AND internal=0 AND role='user')",
                 params![id, thread],
                 |r| r.get(0),
             )
@@ -209,8 +209,8 @@ fn remember(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
         own_bot(&tx, thread, args)?;
         user_turn(&tx, thread)?;
         let n=tx.execute("UPDATE soul_change_notice SET acknowledged=1
-            WHERE id=? AND bot=? AND org=? AND acknowledged=0 AND EXISTS(
-                SELECT 1 FROM messages m WHERE m.thread=? AND m.request=? AND m.internal=0 AND m.role='user' AND m.id>soul_change_notice.message)",
+            WHERE id=? AND bot_id=? AND org=? AND acknowledged=0 AND EXISTS(
+                SELECT 1 FROM messages m WHERE m.thread_id=? AND m.request=? AND m.internal=0 AND m.role='user' AND m.id>soul_change_notice.message_id)",
             params![id.as_i64().ok_or("Choose a notice id.")?,bot,org,thread,current_request(&tx,thread)?]).map_err(error)?;
         if n != 1 {
             return Err("Choose a pending notice from a later user turn.".into());
@@ -262,7 +262,7 @@ fn remember(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
         )
         .map_err(error)?;
         tx.execute(
-            "INSERT INTO soul_change_notice(bot,org,before_rev,after_rev,diff_summary,message)
+            "INSERT INTO soul_change_notice(bot_id,org,before_rev,after_rev,diff_summary,message_id)
             VALUES(?,?,?,?,?,?)",
             params![
                 bot,

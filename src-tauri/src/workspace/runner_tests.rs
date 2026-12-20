@@ -184,7 +184,6 @@ fn selected_files_only_reach_a_single_runner_turn_and_leave_no_staged_files() {
     };
     let thread = create(&mut db, "Attachment reader");
     let other = create(&mut db, "Other");
-    crate::storage::media::setup(&db).unwrap();
     let raw = include_bytes!("../../../tests/creative/fixtures/slide.png");
     let pic =
         crate::storage::media::store(&mut db, &thread, "slide.png", std::io::Cursor::new(raw))

@@ -475,9 +475,9 @@ fn insights_attribute_delegated_sessions_and_count_explicit_log_signals_once() {
     let mut db = open(root.path()).unwrap();
     db.execute_batch("
         INSERT INTO spaces(id,kind,name,org) VALUES('b','bot','fixture','org'),('p','project','fixture','org');
-        INSERT INTO threads(id,space,title) VALUES('parent','b','fixture'),('child','p','fixture');
-        INSERT INTO tasks(request,parent,child,prompt) VALUES('req','parent','child','private fixture');
-        INSERT INTO thread_sessions(thread,runner,remote) VALUES('child','codex','linked');
+        INSERT INTO threads(id,space_id,title) VALUES('parent','b','fixture'),('child','p','fixture');
+        INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt) VALUES('req','parent','child','private fixture');
+        INSERT INTO thread_sessions(thread_id,runner,remote) VALUES('child','codex','linked');
     ").unwrap();
     let dir = home.path().join(".codex/sessions");
     fs::create_dir_all(&dir).unwrap();

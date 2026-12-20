@@ -198,18 +198,27 @@ fn personal_slack_learns_later_thread_and_dm_replies_without_crossing_channels()
 
 #[test]
 fn existing_database_preserves_old_rows_and_only_analyzes_refreshed_content() {
-    let (dir, mut db) = profile();
+    let dir = tempdir().unwrap();
     let root = configured(&dir);
-    let id = source(&mut db, "org");
-    ingest(&mut db, "org", &id, &sample(5)).unwrap();
-    db.execute_batch("DROP TABLE IF EXISTS inbox_analysis;")
-        .unwrap();
+    let db = crate::test_support::legacy_database(dir.path());
+    let id = "legacy";
+    db.execute(
+        "INSERT INTO inbox_sources(id,org,name,config) VALUES(?,'org','Support',?)",
+        params![id, json!({"name":"Support","service":"slack","connector":"fixture","revision":2,"account":null,"target":"channel-id","place":"Support","readAction":"history","replyAction":"reply"}).to_string()],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO notices(source,external,sender,title,body,place,reply_target,attention,important)
+         VALUES(?,'evt5','Guest','Question 5?','Question 5?','Support','thread',0,0)",
+        [id],
+    )
+    .unwrap();
+    db.execute_batch("DROP TABLE inbox_analysis").unwrap();
     drop(db);
-    let mut db = Connection::open(dir.path().join("workspace.sqlite3")).unwrap();
-    setup(&db).unwrap();
+    let mut db = crate::workspace::model::database(dir.path()).unwrap();
     assert_eq!(notices(&mut db, "org")[0]["title"], "Question 5?");
     analysis::process(&root, &mut db, 1, |_, _| panic!("historical row")).unwrap();
-    ingest(&mut db, "org", &id, &sample(5)).unwrap();
+    ingest(&mut db, "org", id, &sample(5)).unwrap();
     analysis::process(&root, &mut db, 2, |ctx, options| {
         Ok(reply(&answer(&ctx, &options)))
     })
@@ -363,7 +372,7 @@ fn p71_hundred_subscribed_notices_use_only_light_then_reply_with_context() {
     let (dir, mut db) = profile();
     let root = configured(&dir);
     let id = source(&mut db, "org");
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('watcher','bot','Support','org'); INSERT INTO threads(id,space,title)VALUES('chat','watcher','Chat'); INSERT INTO messages(thread,role,body) VALUES('chat','assistant','Old private conversation');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('watcher','bot','Support','org'); INSERT INTO threads(id,space_id,title)VALUES('chat','watcher','Chat'); INSERT INTO messages(thread_id,role,body) VALUES('chat','assistant','Old private conversation');").unwrap();
     subscribe(&mut db, &id, "auto", 0);
     let data = json!({"messages":(0..100).map(|i|json!({"ts":format!("n{i}"),"user":"Guest","text":"금요일까지 확인 부탁드려요 DO_NOT_COPY"})).collect::<Vec<_>>()});
     ingest(&mut db, "org", &id, &data).unwrap();
@@ -394,7 +403,7 @@ fn p71_hundred_subscribed_notices_use_only_light_then_reply_with_context() {
     assert_eq!((classification, proposals, lead, items), (17, 34, 0, 100));
     assert_eq!(
         db.query_row(
-            "SELECT count(*) FROM inbox_handoffs WHERE bot='watcher' AND thread='chat'",
+            "SELECT count(*) FROM inbox_handoffs WHERE bot_id='watcher' AND thread_id='chat'",
             [],
             |r| r.get::<_, i64>(0)
         )
@@ -407,7 +416,7 @@ fn p71_hundred_subscribed_notices_use_only_light_then_reply_with_context() {
             .unwrap(),
         0
     );
-    db.execute_batch("INSERT OR REPLACE INTO permissions VALUES('chat','allow'); INSERT INTO bot_ask(bot,kind)VALUES('watcher','send');").unwrap();
+    db.execute_batch("INSERT OR REPLACE INTO permissions VALUES('chat','allow'); INSERT INTO bot_ask(bot_id,kind)VALUES('watcher','send');").unwrap();
     assert!(!crate::today::bots::may_skip_ask(&db, "chat", "send").unwrap());
     let roster = crate::today::bots::roster(&db).unwrap();
     let watcher = roster
@@ -453,7 +462,7 @@ fn p71_migrates_watch_skips_old_no_reply_paused_and_prevents_double_handoff() {
     )
     .unwrap();
     ingest(&mut db, "org", &id, &sample(1)).unwrap();
-    db.execute("INSERT INTO bot_renderer_settings(bot,meta) VALUES('watcher',?)",[json!({"watch":{"sources":[id,other],"from":"Guest","subject":"확인,Meeting","importantOnly":true}}).to_string()]).unwrap();
+    db.execute("INSERT INTO bot_renderer_settings(bot_id,meta) VALUES('watcher',?)",[json!({"watch":{"sources":[id,other],"from":"Guest","subject":"확인,Meeting","importantOnly":true}}).to_string()]).unwrap();
     let old = tempdir().unwrap();
     db.execute(
         "VACUUM INTO ?",
@@ -474,7 +483,7 @@ fn p71_migrates_watch_skips_old_no_reply_paused_and_prevents_double_handoff() {
     })
     .unwrap();
     assert_eq!(count(&db, "SELECT count(*) FROM inbox_handoffs"), 0);
-    db.execute_batch("UPDATE bot_renderer_settings SET paused=0; UPDATE inbox_analysis SET result=json_set(result,'$.score',95) WHERE notice=3;").unwrap();
+    db.execute_batch("UPDATE bot_renderer_settings SET paused=0; UPDATE inbox_analysis SET result=json_set(result,'$.score',95) WHERE notice_id=3;").unwrap();
     let mut calls = 0;
     analysis::process(&root, &mut db, 101, |ctx, opts| {
         let packet = answer(&ctx, &opts);
@@ -485,14 +494,14 @@ fn p71_migrates_watch_skips_old_no_reply_paused_and_prevents_double_handoff() {
     })
     .unwrap();
     assert_eq!(calls, 1);
-    let n = count(&db, "SELECT notice FROM inbox_handoffs");
+    let n = count(&db, "SELECT notice_id AS notice FROM inbox_handoffs");
     let prior = action(
         &mut db,
         json!({"kind":"handoff","organization":"org","bot":"watcher","notice":n,"language":"ko"}),
     );
     assert!(prior["thread"].is_string());
     assert_eq!(
-        count(&db, "SELECT count(*) FROM threads WHERE space='watcher'"),
+        count(&db, "SELECT count(*) FROM threads WHERE space_id='watcher'"),
         1
     );
     subscribe(&mut db, &id, "quiet", 0);
@@ -518,7 +527,7 @@ fn p71_migrates_watch_skips_old_no_reply_paused_and_prevents_double_handoff() {
     assert_eq!(hand(&mut db, last)["queued"], false);
     assert_eq!(count(&db, "SELECT count(*) FROM followups"), 1);
     assert_eq!(
-        count(&db, "SELECT count(*) FROM threads WHERE space='watcher'"),
+        count(&db, "SELECT count(*) FROM threads WHERE space_id='watcher'"),
         1
     );
 }

@@ -35,11 +35,11 @@ fn record_lesson(db: &Connection, entry: &LessonEntry<'_>) -> Result<(), String>
         return Ok(());
     }
     db.execute(
-        "INSERT INTO run_lessons(org,space,key,method,status,detail,duration_secs,updated_at)
+        "INSERT INTO run_lessons(org,space_id,key,method,state,detail,duration_secs,updated_at)
          VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
-         ON CONFLICT(org,space,key) DO UPDATE SET
+         ON CONFLICT(org,space_id,key) DO UPDATE SET
            method=excluded.method,
-           status=excluded.status,
+           state=excluded.state,
            detail=excluded.detail,
            duration_secs=excluded.duration_secs,
            updated_at=excluded.updated_at",
@@ -56,8 +56,8 @@ fn record_lesson(db: &Connection, entry: &LessonEntry<'_>) -> Result<(), String>
     )
     .map_err(|e| e.to_string())?;
     db.execute(
-        "DELETE FROM run_lessons WHERE org=?1 AND space=?2 AND key NOT IN (
-            SELECT key FROM run_lessons WHERE org=?1 AND space=?2 ORDER BY updated_at DESC LIMIT ?3
+        "DELETE FROM run_lessons WHERE org=?1 AND space_id=?2 AND key NOT IN (
+            SELECT key FROM run_lessons WHERE org=?1 AND space_id=?2 ORDER BY updated_at DESC LIMIT ?3
          )",
         params![entry.org, entry.space, MAX_LESSONS_PER_SPACE],
     )
@@ -195,7 +195,7 @@ fn target_space(ctx: &Context, args: &Value) -> ToolResult<(String, String)> {
     let (thread_space, thread_org): (String, String) = ctx
         .db
         .query_row(
-            "SELECT s.id,s.org FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.connected=1",
+            "SELECT s.id,s.org FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND s.connected=1",
             [ctx.thread],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -236,8 +236,8 @@ pub(in crate::workspace) fn tool_read(ctx: &Context, args: &Value) -> ToolResult
     let mut stmt = ctx
         .db
         .prepare(
-            "SELECT key,method,status,detail,duration_secs,updated_at FROM run_lessons
-             WHERE org=?1 AND space=?2 ORDER BY updated_at DESC LIMIT 30",
+            "SELECT key,method,state AS status,detail,duration_secs,updated_at FROM run_lessons
+             WHERE org=?1 AND space_id=?2 ORDER BY updated_at DESC LIMIT 30",
         )
         .map_err(error)?;
     let rows = stmt
@@ -277,8 +277,8 @@ pub(in crate::workspace) fn tool_read(ctx: &Context, args: &Value) -> ToolResult
     let mut out_stmt = ctx
         .db
         .prepare(
-            "SELECT o.body FROM run_outcomes o JOIN threads t ON t.id=o.thread
-             WHERE t.space=?1 AND json_extract(o.body,'$.basis') IS NOT NULL
+            "SELECT o.body FROM run_outcomes o JOIN threads t ON t.id=o.thread_id
+             WHERE t.space_id=?1 AND json_extract(o.body,'$.basis') IS NOT NULL
              ORDER BY o.rowid DESC LIMIT 10",
         )
         .map_err(error)?;
@@ -333,7 +333,7 @@ mod tests {
         let db = database(dir.path()).unwrap();
         db.execute_batch(
             "INSERT INTO spaces(id,kind,name,org) VALUES('p1','project','Proj','org1');
-             INSERT INTO threads(id,space,title) VALUES('t1','p1','Task');",
+             INSERT INTO threads(id,space_id,title) VALUES('t1','p1','Task');",
         )
         .unwrap();
 
@@ -359,7 +359,9 @@ mod tests {
         outcome["status"] = json!("completed");
         record_from_outcome(&db, "t1", "org1", &outcome, None, 3).unwrap();
         let status: String = db
-            .query_row("SELECT status FROM run_lessons", [], |row| row.get(0))
+            .query_row("SELECT state AS status FROM run_lessons", [], |row| {
+                row.get(0)
+            })
             .unwrap();
         assert_eq!(status, "fallback");
     }
@@ -370,7 +372,7 @@ mod tests {
         let db = database(dir.path()).unwrap();
         db.execute_batch(
             "INSERT INTO spaces(id,kind,name,org) VALUES('p1','project','Proj','org1');
-             INSERT INTO threads(id,space,title) VALUES('t1','p1','Task 1');",
+             INSERT INTO threads(id,space_id,title) VALUES('t1','p1','Task 1');",
         )
         .unwrap();
         let options: Options =
@@ -406,7 +408,7 @@ mod tests {
         }
         let count: i64 = db
             .query_row(
-                "SELECT count(*) FROM run_lessons WHERE space='p1'",
+                "SELECT count(*) FROM run_lessons WHERE space_id='p1'",
                 [],
                 |r| r.get(0),
             )

@@ -34,7 +34,7 @@ async function petWindow(t, app) {
 function running(app, thread, on) {
   const db = new DatabaseSync(join(app.root, "workspace.sqlite3"), { timeout: 5000 });
   try {
-    if (!on) return db.prepare("DELETE FROM run_jobs WHERE thread=?").run(thread);
+    if (!on) return db.prepare("DELETE FROM run_jobs WHERE thread_id=?").run(thread);
     const now = Math.floor(Date.now() / 1000);
     const id = `fixture-run-${thread}`;
     const job = {
@@ -45,7 +45,7 @@ function running(app, thread, on) {
       nextAt: now,
       leaseUntil: now + 3600,
     };
-    db.prepare("INSERT INTO run_jobs(id,thread,record,started) VALUES(?,?,?,?)").run(
+    db.prepare("INSERT INTO run_jobs(id,thread_id,record,started) VALUES(?,?,?,?)").run(
       id,
       thread,
       JSON.stringify(job),

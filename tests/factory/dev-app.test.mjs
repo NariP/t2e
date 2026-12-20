@@ -26,22 +26,28 @@ test("the Developer ID identity is picked from the keychain list, never a develo
   );
 });
 
-test("installing is held back while a conversation is still working", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "t2e-dev-app-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const file = join(dir, "workspace.sqlite3");
-  assert.deepEqual(runningWork(file), [], "a profile that was never opened has no work");
-  const db = new DatabaseSync(file);
-  db.exec(`CREATE TABLE threads(id TEXT PRIMARY KEY,title TEXT);
-    CREATE TABLE run_jobs(id TEXT PRIMARY KEY,thread TEXT,record TEXT);
-    CREATE TABLE deliveries(request TEXT,thread TEXT,text TEXT,state TEXT);
-    INSERT INTO threads VALUES('a','Build bot'),('b','Done chat'),('c','Sending');
-    INSERT INTO run_jobs VALUES('1','a','{"state":"running"}'),('2','b','{"state":"succeeded"}'),
-      ('3','b','{"state":"uncertain"}');
-    INSERT INTO deliveries VALUES('4','c','hi','submitted'),('5','b','hi','done');`);
-  db.close();
-  assert.deepEqual(runningWork(file).sort(), ["Build bot", "Sending"]);
-});
+for (const [version, threadColumn] of [
+  [25, "thread"],
+  [26, "thread_id"],
+]) {
+  test(`installing is held back while a conversation is still working in version ${version}`, async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), "t2e-dev-app-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const file = join(dir, "workspace.sqlite3");
+    assert.deepEqual(runningWork(file), [], "a profile that was never opened has no work");
+    const db = new DatabaseSync(file);
+    db.exec(`PRAGMA user_version=${version};
+      CREATE TABLE threads(id TEXT PRIMARY KEY,title TEXT);
+      CREATE TABLE run_jobs(id TEXT PRIMARY KEY,${threadColumn} TEXT,record TEXT);
+      CREATE TABLE deliveries(request TEXT,${threadColumn} TEXT,text TEXT,state TEXT);
+      INSERT INTO threads VALUES('a','Build bot'),('b','Done chat'),('c','Sending');
+      INSERT INTO run_jobs VALUES('1','a','{"state":"running"}'),('2','b','{"state":"succeeded"}'),
+        ('3','b','{"state":"uncertain"}');
+      INSERT INTO deliveries VALUES('4','c','hi','submitted'),('5','b','hi','done');`);
+    db.close();
+    assert.deepEqual(runningWork(file).sort(), ["Build bot", "Sending"]);
+  });
+}
 
 test("a workspace written by a newer checkout is not touched", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "t2e-dev-app-"));

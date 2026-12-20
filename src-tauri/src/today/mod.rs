@@ -85,7 +85,7 @@ fn drafts(db: &Connection, org: &str) -> Result<Value> {
     ))
 }
 fn report(db: &Connection, org: &str, bot: &str) -> Result<Value> {
-    db.query_row("SELECT coalesce(r.hm,'18:00'),coalesce(r.enabled,0) FROM spaces s LEFT JOIN bot_report r ON r.bot=s.id WHERE s.id=? AND s.org=? AND s.kind='bot'",params![bot,org],|r|Ok(json!({"time":r.get::<_,String>(0)?,"enabled":r.get::<_,bool>(1)?}))).map_err(|_|"Choose a bot in this organization.".into())
+    db.query_row("SELECT coalesce(r.hm,'18:00'),coalesce(r.enabled,0) FROM spaces s LEFT JOIN bot_report r ON r.bot_id=s.id WHERE s.id=? AND s.org=? AND s.kind='bot'",params![bot,org],|r|Ok(json!({"time":r.get::<_,String>(0)?,"enabled":r.get::<_,bool>(1)?}))).map_err(|_|"Choose a bot in this organization.".into())
 }
 pub fn dispatch(db: &mut Connection, org: &str, action: Action) -> Result<Value> {
     dispatch_visible(db, org, action, &[])
@@ -204,7 +204,7 @@ pub(crate) fn proposal_org(db: &Connection, org: String, action: &Action) -> Res
         } = operation.as_ref()
         {
             if space == "today" {
-                let actual=db.query_row("SELECT p.org FROM bot_creation_requests r JOIN bot_proposals p ON p.id=r.proposal JOIN threads t ON t.id=r.thread WHERE t.space='today' AND r.proposal=? AND r.request LIKE 'key:repeat-%'",[proposal],|r|r.get::<_,String>(0)).optional().map_err(err)?;
+                let actual=db.query_row("SELECT p.org FROM bot_creation_requests r JOIN bot_proposals p ON p.id=r.proposal_id JOIN threads t ON t.id=r.thread_id WHERE t.space_id='today' AND r.proposal_id=? AND r.request LIKE 'key:repeat-%'",[proposal],|r|r.get::<_,String>(0)).optional().map_err(err)?;
                 return Ok(actual.unwrap_or(org));
             }
         }
@@ -227,7 +227,7 @@ pub(crate) fn proposal_org(db: &Connection, org: String, action: &Action) -> Res
         }
         _ => return Ok(org),
     };
-    db.query_row("SELECT p.org FROM threads t JOIN today_proposals p ON p.id=coalesce(?1,(SELECT proposal FROM proposal_card WHERE thread=t.id)) WHERE t.id=?2 AND t.space='today' AND t.archived=0",params![id,thread],|r|r.get(0)).map_err(|_|"Choose a visible suggestion.".into())
+    db.query_row("SELECT p.org FROM threads t JOIN today_proposals p ON p.id=coalesce(?1,(SELECT proposal_id AS proposal FROM proposal_card WHERE thread_id=t.id)) WHERE t.id=?2 AND t.space_id='today' AND t.archived=0",params![id,thread],|r|r.get(0)).map_err(|_|"Choose a visible suggestion.".into())
 }
 #[tauri::command(async)]
 pub fn today_control(

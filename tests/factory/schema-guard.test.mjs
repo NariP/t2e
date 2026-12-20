@@ -88,6 +88,20 @@ test("a foreign key column needs an index that starts with it", () => {
   assert.deepEqual(keyed.fkWithoutIndex, []);
 });
 
+test("foreign key column names retain specific natural keys", () => {
+  const found = inspectSchema(`${PARENTS}
+    CREATE TABLE media_objects(digest TEXT PRIMARY KEY) STRICT;
+    CREATE TABLE media_chunks(digest TEXT REFERENCES media_objects(digest)) STRICT;
+    CREATE TABLE other_chunks(digest TEXT REFERENCES media_objects(digest)) STRICT;
+    CREATE TABLE related(thread_id TEXT REFERENCES threads(id)) STRICT;
+    CREATE TABLE unusual(owner TEXT REFERENCES threads(id)) STRICT;`);
+  assert.deepEqual(found.foreignKeyColumnNames, [
+    "messages.thread",
+    "other_chunks.digest",
+    "unusual.owner",
+  ]);
+});
+
 test("tables without STRICT are listed", () => {
   const found = inspectSchema(`${PARENTS} CREATE TABLE loose(id INTEGER PRIMARY KEY, name TEXT);`);
   assert.deepEqual(found.notStrict, ["loose"]);
@@ -127,7 +141,7 @@ test("a thread column needs a foreign key", () => {
 
 test("runner scratch cleanup can retain the disk record after deleting its thread", () => {
   const found = inspectSchema(`${PARENTS}
-    CREATE TABLE runner_scratch(thread TEXT PRIMARY KEY, path TEXT) STRICT;
+    CREATE TABLE runner_scratch(thread_id TEXT PRIMARY KEY, path TEXT) STRICT;
     CREATE TABLE needs_fk(thread TEXT PRIMARY KEY) STRICT;`);
   assert.deepEqual(found.threadRefWithoutFk, ["needs_fk.thread"]);
 });
@@ -416,7 +430,7 @@ test("the prepared catalog includes assembled product queries and the separate w
     /SELECT m\.id,m\.scope_kind[\s\S]+ORDER BY memories_fts\.rank/u,
     /SELECT json_group_array\(s\.id\)\s+FROM inputs s JOIN inbox_background/u,
     /SELECT t\.id,t\.title,s\.name\s+FROM threads t[\s\S]+ORDER BY s\.name,t\.title,t\.id/u,
-    /UPDATE tasks SET state=CASE WHEN requeued[\s\S]+RETURNING request,child,state/u,
+    /UPDATE tasks SET state=CASE WHEN requeued[\s\S]+RETURNING request,child_thread_id,state/u,
   ]) {
     assert.ok(
       found.preparedSql.some((query) => sql.test(query)),

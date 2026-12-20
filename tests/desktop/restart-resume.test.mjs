@@ -88,7 +88,7 @@ test("an uncertain delivery offers one explicit continuation without replaying t
       notificationId: "test",
       notified: false,
     };
-    db.prepare("INSERT INTO run_jobs(id,thread,record) VALUES(?,?,?)").run(
+    db.prepare("INSERT INTO run_jobs(id,thread_id,record) VALUES(?,?,?)").run(
       request,
       thread.id,
       JSON.stringify(job),

@@ -469,7 +469,7 @@ fn today_feed(f: &Fixture) -> String {
         "connectorBindings":[{"organization":"personal","connectorId":feed,"origin":"https://feed.example.invalid","keyId":"feed-key","service":"feed"}]
     })).unwrap();
     f.db.execute(
-        "INSERT INTO threads(id,space,title) VALUES('today-chat','today','Today')",
+        "INSERT INTO threads(id,space_id,title) VALUES('today-chat','today','Today')",
         [],
     )
     .unwrap();
@@ -650,7 +650,7 @@ fn notification_sources_register_sync_collector_and_remove_work_within_org_and_b
     assert_eq!(all["errors"], json!([]));
     assert_eq!(
         f.db.query_row(
-            "SELECT count(*) FROM notices WHERE source=?",
+            "SELECT count(*) FROM notices WHERE inbox_source_id=?",
             [&source],
             |r| r.get::<_, i64>(0)
         )

@@ -19,7 +19,7 @@ pub(super) fn handle(
     if !list && id.is_none() {
         return Err("Choose a suggestion.".into());
     }
-    let mut stmt=db.prepare("SELECT id,bot,definition FROM bot_proposals WHERE org=?1 AND state='pending' AND (?2 IS NULL OR id=?2) ORDER BY id").map_err(err)?;
+    let mut stmt=db.prepare("SELECT id,bot_id AS bot,definition FROM bot_proposals WHERE org=?1 AND state='pending' AND (?2 IS NULL OR id=?2) ORDER BY id").map_err(err)?;
     let mut rows = stmt.query(params![org, id]).map_err(err)?;
     let mut cards = vec![];
     while let Some(row) = rows.next().map_err(err)? {

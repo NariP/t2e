@@ -12,12 +12,12 @@ fn completed_project_turns_create_one_automatic_record_and_expire_only_automatic
     )
     .unwrap();
     db.execute(
-        "INSERT INTO threads(id,space,title)VALUES('thread','project','Test')",
+        "INSERT INTO threads(id,space_id,title)VALUES('thread','project','Test')",
         [],
     )
     .unwrap();
     db.execute(
-        "INSERT INTO memories(space,category,body)VALUES('project','run','handwritten')",
+        "INSERT INTO memories(space_id,category,body)VALUES('project','run','handwritten')",
         [],
     )
     .unwrap();
@@ -47,7 +47,7 @@ fn completed_project_turns_create_one_automatic_record_and_expire_only_automatic
     assert_eq!(count(&db, "SELECT COUNT(*) FROM automatic_run_records"), 0);
     assert_eq!(
         db.query_row(
-            "SELECT body FROM memories WHERE space=? AND category=?",
+            "SELECT body FROM memories WHERE space_id=? AND category=?",
             params!["project", "run"],
             |r| r.get::<_, String>(0)
         )

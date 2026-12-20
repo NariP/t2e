@@ -68,7 +68,7 @@ test("an approval raised by a tool shows its action as the title with the detail
   await act(app, { kind: "localExchange", id: thread, text: "Clean up", answer: "Checking" });
   const db = new DatabaseSync(join(app.root, "workspace.sqlite3"), { timeout: 5000 });
   const card = db.prepare(
-    "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'approval',?,'[\"approve\",\"deny\"]',?)",
+    "INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'approval',?,'[\"approve\",\"deny\"]',?)",
   );
   const tool = "11111111-1111-4111-8111-111111111111";
   const live = "22222222-2222-4222-8222-222222222222";
@@ -81,7 +81,7 @@ test("an approval raised by a tool shows its action as the title with the detail
     JSON.stringify({ runner: "codex", model: "", effort: null }),
   );
   card.run(live, thread, `live:${live}`, live, "Run command\nmake release", "{}");
-  db.prepare("INSERT INTO live_decisions(decision,questions) VALUES(?,'[]')").run(live);
+  db.prepare("INSERT INTO live_decisions(decision_id,questions) VALUES(?,'[]')").run(live);
   db.close();
   const view = await app.restart();
   const ui = dom(view);
@@ -136,9 +136,9 @@ test("a multi-question card shows each question header and options, requires all
     },
   ];
   db.prepare(
-    "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'question',?,'[]','{}')",
+    "INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'question',?,'[]','{}')",
   ).run(multi, thread, `live:${multi}`, multi, "Target environment?\nRun smoke suite?");
-  db.prepare("INSERT INTO live_decisions(decision,questions) VALUES(?,?)").run(
+  db.prepare("INSERT INTO live_decisions(decision_id,questions) VALUES(?,?)").run(
     multi,
     JSON.stringify(questions),
   );
@@ -191,7 +191,7 @@ test("a stored approval shows the real target and reason before revealing unesca
     blocks: [{ kind: "code", label: "실행할 코드", body: "const x = 1;\nx + 2" }],
   };
   db.prepare(
-    "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES('structured',?,'source','turn','approval','Legacy','[]',?)",
+    "INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES('structured',?,'source','turn','approval','Legacy','[]',?)",
   ).run(thread, JSON.stringify({ presentation }));
   db.close();
   const view = await app.restart();

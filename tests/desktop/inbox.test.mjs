@@ -697,7 +697,7 @@ test("Gmail notice cards show distinct relation labels for important and normal 
   });
   const db = new DatabaseSync(join(app.root, "workspace.sqlite3"), { timeout: 5000 });
   db.prepare(
-    "INSERT INTO notices(source,external,sender,title,body,place,reply_target,attention,important) VALUES(?,'normal-mail-1','news@example.com','Weekly digest','All clear','','',0,0)",
+    "INSERT INTO notices(inbox_source_id,external,sender,title,body,place,reply_target,attention,important) VALUES(?,'normal-mail-1','news@example.com','Weekly digest','All clear','','',0,0)",
   ).run(source.id);
   db.close();
   const view = await app.restart();

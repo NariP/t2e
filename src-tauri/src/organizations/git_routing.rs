@@ -229,7 +229,7 @@ pub fn clear_stale(root: &Path) -> std::io::Result<()> {
 fn notify(root: &Path, thread: &str) -> Result<()> {
     let db = model::database(root)?;
     db.execute(
-        "INSERT INTO messages(thread,role,body) SELECT ?1,'system',?2 WHERE NOT EXISTS(SELECT 1 FROM messages WHERE thread=?1 AND role='system' AND body=?2)",
+        "INSERT INTO messages(thread_id,role,body) SELECT ?1,'system',?2 WHERE NOT EXISTS(SELECT 1 FROM messages WHERE thread_id=?1 AND role='system' AND body=?2)",
         params![thread, NOTICE],
     )
     .map_err(err)?;

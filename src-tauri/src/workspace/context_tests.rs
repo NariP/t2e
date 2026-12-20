@@ -27,16 +27,16 @@ fn capture(f: &Fixture, runner: RunnerId, key: &str, message: &str, events: &str
 
 fn scoped_threads(db: &Connection, f: &Fixture) {
     db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('org-day','today','Day','personal'),('bot-a','bot','One','personal'),('bot-b','bot','Two','personal'),('other','project','Other','personal');
-    INSERT INTO threads(id,space,title) VALUES ('all-day','today','All'),('one-day','org-day','Day'),('a','bot-a','A'),('b','bot-b','B'),('outside','other','Other');
+    INSERT INTO threads(id,space_id,title) VALUES ('all-day','today','All'),('one-day','org-day','Day'),('a','bot-a','A'),('b','bot-b','B'),('outside','other','Other');
     ").unwrap();
     for id in ["assigned", "sibling", "peer"] {
         db.execute(
-            "INSERT INTO threads(id,space,title) SELECT ?1,space,?1 FROM threads WHERE id=?2",
+            "INSERT INTO threads(id,space_id,title) SELECT ?1,space_id AS space,?1 FROM threads WHERE id=?2",
             params![id, f.thread],
         )
         .unwrap();
     }
-    db.execute_batch("INSERT INTO tasks(request,parent,child,prompt,state) VALUES ('task-a','a','assigned','Work','ready'),('task-b','b','sibling','Work','ready')").unwrap();
+    db.execute_batch("INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt,state) VALUES ('task-a','a','assigned','Work','ready'),('task-b','b','sibling','Work','ready')").unwrap();
 }
 
 #[test]
@@ -77,10 +77,10 @@ fn parity_feedback_is_bounded_and_scoped() {
     let mut f = fixture();
     let db = database(f.profile.path()).unwrap();
     scoped_threads(&db, &f);
-    db.execute_batch("CREATE TABLE IF NOT EXISTS renderer_feedback(message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,body TEXT NOT NULL)").unwrap();
+    db.execute_batch("CREATE TABLE IF NOT EXISTS renderer_feedback(message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,body TEXT NOT NULL)").unwrap();
     let rate = |id: &str, note: &str| {
         db.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,'assistant','answer')",
+            "INSERT INTO messages(thread_id,role,body) VALUES(?,'assistant','answer')",
             [id],
         )
         .unwrap();
@@ -99,8 +99,8 @@ fn parity_feedback_is_bounded_and_scoped() {
     for id in ["sibling", "a", "b", "outside", "one-day"] {
         rate(id, &format!("from-{id}!"));
     }
-    db.execute_batch("INSERT INTO threads(id,space,title) VALUES ('elsewhere','other','Elsewhere');
-        INSERT INTO tasks(request,parent,child,prompt,state) VALUES ('elsewhere-task','a','elsewhere','Work','ready')").unwrap();
+    db.execute_batch("INSERT INTO threads(id,space_id,title) VALUES ('elsewhere','other','Elsewhere');
+        INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt,state) VALUES ('elsewhere-task','a','elsewhere','Work','ready')").unwrap();
     rate("elsewhere", "from-elsewhere!");
     let first = capture(&f, RunnerId::Claude, "first", "request", RECEIVED);
     let data = first["contextUpdate"].as_str().unwrap();
@@ -142,7 +142,7 @@ fn parity_notification_once_then_resume_asking_thread() {
     assert_eq!(first["resume"], "remote");
     let runs: i64 = db
         .query_row(
-            "SELECT count(*) FROM messages WHERE thread=? AND role<>'user' AND run='next'",
+            "SELECT count(*) FROM messages WHERE thread_id=? AND role<>'user' AND run='next'",
             [&f.thread],
             |r| r.get(0),
         )
@@ -193,20 +193,20 @@ fn parity_switch_and_compact_retry_until_ack() {
     let db = database(f.profile.path()).unwrap();
     capture(&f, RunnerId::Claude, "first", "first goal", RECEIVED);
     db.execute(
-        "INSERT INTO messages(thread,role,body) VALUES(?,'user','constraint: do not publish')",
+        "INSERT INTO messages(thread_id,role,body) VALUES(?,'user','constraint: do not publish')",
         [&f.thread],
     )
     .unwrap();
     for _ in 0..50 {
         db.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,'user','keep going')",
+            "INSERT INTO messages(thread_id,role,body) VALUES(?,'user','keep going')",
             [&f.thread],
         )
         .unwrap();
     }
     for _ in 0..105 {
         db.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,'assistant','progress')",
+            "INSERT INTO messages(thread_id,role,body) VALUES(?,'assistant','progress')",
             [&f.thread],
         )
         .unwrap();
@@ -299,7 +299,7 @@ fn parity_legacy_profile_keeps_messages_and_feedback_on_upgrade() {
         .unwrap()
         .contains("legacy answer"));
     let db = database(f.profile.path()).unwrap();
-    let change="INSERT INTO renderer_feedback(message,body) VALUES(1,?) ON CONFLICT(message) DO UPDATE SET body=excluded.body";
+    let change="INSERT INTO renderer_feedback(message_id,body) VALUES(1,?) ON CONFLICT(message_id) DO UPDATE SET body=excluded.body";
     for note in ["second", "updated"] {
         db.execute(
             change,
@@ -502,7 +502,7 @@ fn project_folder_scratch_retains_linked_files_and_waits_seven_days() {
     let discard = scratch.join("cache");
     fs::write(&discard, "temp").unwrap();
     db.execute(
-        "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
+        "INSERT INTO messages(thread_id,role,body) VALUES(?,'assistant',?)",
         params![
             f.thread,
             format!("![image]({})", url::Url::from_file_path(&keep).unwrap())
@@ -540,7 +540,7 @@ fn a_saved_reply_names_the_model_that_really_wrote_it() {
     let saved: String = db
         .query_row(
             &format!(
-                "SELECT {} FROM messages m WHERE thread=? AND role='assistant'",
+                "SELECT {} FROM messages m WHERE thread_id=? AND role='assistant'",
                 model::MESSAGE_JSON
             ),
             [&f.thread],
@@ -574,7 +574,7 @@ fn long_conversation(f: &Fixture) -> i64 {
         RECEIVED,
     );
     db.execute(
-        "INSERT INTO messages(thread,role,body) VALUES(?,'user','constraint: never push to main')",
+        "INSERT INTO messages(thread_id,role,body) VALUES(?,'user','constraint: never push to main')",
         [&f.thread],
     )
     .unwrap();
@@ -585,7 +585,7 @@ fn long_conversation(f: &Fixture) -> i64 {
             "detail ".repeat(300)
         );
         db.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,?,?)",
+            "INSERT INTO messages(thread_id,role,body) VALUES(?,?,?)",
             params![f.thread, role, body],
         )
         .unwrap();
@@ -597,7 +597,7 @@ fn long_conversation(f: &Fixture) -> i64 {
     .unwrap();
     let todo = db.last_insert_rowid();
     db.execute(
-        "INSERT INTO run_outcomes(thread,request,body) VALUES(?,'outcome',?)",
+        "INSERT INTO run_outcomes(thread_id,request,body) VALUES(?,'outcome',?)",
         params![
             f.thread,
             json!({"source":"agent_report","status":"incomplete","summary":"Half of the notes page is done","remaining":["Renew the domain certificate","Write the migration note"],"evidence":[]}).to_string()
@@ -605,7 +605,7 @@ fn long_conversation(f: &Fixture) -> i64 {
     )
     .unwrap();
     db.execute(
-        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options,state,answer) VALUES('decided',?,'decided-source','decided-root','choice','Which branch should we use?','[]','{}','answered','release')",
+        "INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options,state,answer) VALUES('decided',?,'decided-source','decided-root','choice','Which branch should we use?','[]','{}','answered','release')",
         [&f.thread],
     )
     .unwrap();

@@ -21,14 +21,14 @@ pub enum Opening {
 
 pub fn open(tx: &Transaction<'_>, opening: Opening, args: impl Params) -> Result<usize> {
     let sql = match opening {
-        Opening::Card => "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,?,?,?,?) RETURNING thread,root,kind,prompt,state",
-        Opening::Live => "INSERT OR IGNORE INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,?,?,?,?) RETURNING thread,root,kind,prompt,state",
-        Opening::LoginCode => "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
+        Opening::Card => "INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,?,?,?,?) RETURNING thread_id,root,kind,prompt,state",
+        Opening::Live => "INSERT OR IGNORE INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,?,?,?,?) RETURNING thread_id,root,kind,prompt,state",
+        Opening::LoginCode => "INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options)
          SELECT ?1,?2,?1,?3,'loginCode',?4,'[]',?5 WHERE NOT EXISTS(
-            SELECT 1 FROM thread_decisions WHERE thread=?2 AND kind='loginCode' AND state='pending') RETURNING thread,root,kind,prompt,state",
-        Opening::GitConnection => "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
+            SELECT 1 FROM thread_decisions WHERE thread_id=?2 AND kind='loginCode' AND state='pending') RETURNING thread_id,root,kind,prompt,state",
+        Opening::GitConnection => "INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options)
          SELECT ?1,?2,?1,?3,'gitConnection',?4,'[]',?5 WHERE NOT EXISTS(
-            SELECT 1 FROM thread_decisions WHERE thread=?2 AND kind='gitConnection' AND state='pending') RETURNING thread,root,kind,prompt,state",
+            SELECT 1 FROM thread_decisions WHERE thread_id=?2 AND kind='gitConnection' AND state='pending') RETURNING thread_id,root,kind,prompt,state",
     };
     let inserted: Option<(String, String, String, String, String)> = tx
         .query_row(sql, args, |r| {
@@ -41,10 +41,10 @@ pub fn open(tx: &Transaction<'_>, opening: Opening, args: impl Params) -> Result
     };
     if kind == "approval" && state == "pending" {
         tx.execute(
-            "INSERT OR IGNORE INTO bot_receipts(parent,child,request,status,phase,body,due)
-             SELECT t.parent,t.child,?1,'waiting','review',substr(?2,1,400),unixepoch()+300
-             FROM tasks t JOIN threads p ON p.id=t.parent JOIN spaces b ON b.id=p.space
-             WHERE t.child=?3 AND b.kind='bot' AND t.state='ready'
+            "INSERT OR IGNORE INTO bot_receipts(parent_thread_id,child_thread_id,request,state,phase,body,due)
+             SELECT t.parent_thread_id AS parent,t.child_thread_id AS child,?1,'waiting','review',substr(?2,1,400),unixepoch()+300
+             FROM tasks t JOIN threads p ON p.id=t.parent_thread_id JOIN spaces b ON b.id=p.space_id
+             WHERE t.child_thread_id=?3 AND b.kind='bot' AND t.state='ready'
              AND NOT EXISTS(SELECT 1 FROM bot_flow_jobs WHERE request=t.request)",
             params![root, prompt, thread],
         )
@@ -70,21 +70,21 @@ pub enum Settlement {
 
 pub fn settle(tx: &Transaction<'_>, change: Settlement, args: impl Params) -> Result<usize> {
     let sql = match change {
-        Settlement::Answer => "UPDATE thread_decisions SET state=?,answer=?,resume=? WHERE id=? AND thread=? AND state='pending' RETURNING thread,root,state",
-        Settlement::AnswerLive => "UPDATE thread_decisions SET state=?,answer=? WHERE id=? AND state='pending' RETURNING thread,root,state",
-        Settlement::ExpireLiveThread => "UPDATE thread_decisions SET state='denied',answer='expired' WHERE state='pending' AND thread=? AND id IN (SELECT decision FROM live_decisions) RETURNING thread,root,state",
-        Settlement::ExpireLiveCard => "UPDATE thread_decisions SET state='denied',answer='expired' WHERE id=? AND state='pending' AND id IN (SELECT decision FROM live_decisions) RETURNING thread,root,state",
-        Settlement::ExpireTaskLiveCards => "UPDATE thread_decisions SET state='denied',answer='expired' WHERE state='pending' AND id IN (SELECT decision FROM live_decisions) AND thread IN (SELECT child FROM tasks) RETURNING thread,root,state",
-        Settlement::ExpireLoginAfterRestart => "UPDATE thread_decisions SET state='expired',options=json_set(options,'$.code.expiresAt',0) WHERE kind='loginCode' AND state='pending' RETURNING thread,root,state",
-        Settlement::CloseLoginThread => "UPDATE thread_decisions SET state='cancelled' WHERE thread=? AND kind='loginCode' AND state='pending' RETURNING thread,root,state",
-        Settlement::CloseExpiredLogin => "UPDATE thread_decisions SET state='cancelled' WHERE thread=? AND kind='loginCode' AND state='expired' RETURNING thread,root,state",
-        Settlement::DenyLogin => "UPDATE thread_decisions SET state='denied' WHERE id=? AND state IN ('expired','pending') RETURNING thread,root,state",
-        Settlement::FinishLogin => "UPDATE thread_decisions SET state=? WHERE id=? AND state='pending' RETURNING thread,root,state",
-        Settlement::CancelThread => "UPDATE thread_decisions SET state='cancelled' WHERE thread=? AND state='pending' RETURNING thread,root,state",
+        Settlement::Answer => "UPDATE thread_decisions SET state=?,answer=?,resume=? WHERE id=? AND thread_id=? AND state='pending' RETURNING thread_id,root,state",
+        Settlement::AnswerLive => "UPDATE thread_decisions SET state=?,answer=? WHERE id=? AND state='pending' RETURNING thread_id,root,state",
+        Settlement::ExpireLiveThread => "UPDATE thread_decisions SET state='denied',answer='expired' WHERE state='pending' AND thread_id=? AND id IN (SELECT decision_id AS decision FROM live_decisions) RETURNING thread_id,root,state",
+        Settlement::ExpireLiveCard => "UPDATE thread_decisions SET state='denied',answer='expired' WHERE id=? AND state='pending' AND id IN (SELECT decision_id AS decision FROM live_decisions) RETURNING thread_id,root,state",
+        Settlement::ExpireTaskLiveCards => "UPDATE thread_decisions SET state='denied',answer='expired' WHERE state='pending' AND id IN (SELECT decision_id AS decision FROM live_decisions) AND thread_id IN (SELECT child_thread_id AS child FROM tasks) RETURNING thread_id,root,state",
+        Settlement::ExpireLoginAfterRestart => "UPDATE thread_decisions SET state='expired',options=json_set(options,'$.code.expiresAt',0) WHERE kind='loginCode' AND state='pending' RETURNING thread_id,root,state",
+        Settlement::CloseLoginThread => "UPDATE thread_decisions SET state='cancelled' WHERE thread_id=? AND kind='loginCode' AND state='pending' RETURNING thread_id,root,state",
+        Settlement::CloseExpiredLogin => "UPDATE thread_decisions SET state='cancelled' WHERE thread_id=? AND kind='loginCode' AND state='expired' RETURNING thread_id,root,state",
+        Settlement::DenyLogin => "UPDATE thread_decisions SET state='denied' WHERE id=? AND state IN ('expired','pending') RETURNING thread_id,root,state",
+        Settlement::FinishLogin => "UPDATE thread_decisions SET state=? WHERE id=? AND state='pending' RETURNING thread_id,root,state",
+        Settlement::CancelThread => "UPDATE thread_decisions SET state='cancelled' WHERE thread_id=? AND state='pending' RETURNING thread_id,root,state",
         Settlement::CancelClosedTasks => "UPDATE thread_decisions SET state='cancelled' WHERE state='pending' AND EXISTS(
-            SELECT 1 FROM tasks k JOIN threads t ON t.id=k.child WHERE k.child=thread_decisions.thread AND (t.archived=1
+            SELECT 1 FROM tasks k JOIN threads t ON t.id=k.child_thread_id WHERE k.child_thread_id=thread_decisions.thread_id AND (t.archived=1
             OR (k.state IN ('failed','cancelled') AND (thread_decisions.root=k.request
-                OR EXISTS(SELECT 1 FROM task_continuations c WHERE c.child=k.child AND c.delivery=thread_decisions.root))))) RETURNING thread,root,state",
+                OR EXISTS(SELECT 1 FROM task_continuations c WHERE c.child_thread_id=k.child_thread_id AND c.delivery=thread_decisions.root))))) RETURNING thread_id,root,state",
     };
     let rows = {
         let mut stmt = tx.prepare(sql).map_err(error)?;
@@ -101,7 +101,7 @@ pub fn settle(tx: &Transaction<'_>, change: Settlement, args: impl Params) -> Re
     };
     for (thread, root, state) in &rows {
         if state != "pending" {
-            tx.execute("DELETE FROM bot_receipts WHERE child=? AND request=? AND status='waiting' AND due IS NOT NULL",
+            tx.execute("DELETE FROM bot_receipts WHERE child_thread_id=? AND request=? AND state='waiting' AND due IS NOT NULL",
                 params![thread,root]).map_err(error)?;
         }
     }
@@ -143,15 +143,15 @@ pub fn root_request(db: &Connection, thread: &str, request: &str) -> Result<Stri
     for (table, query) in [
         (
             "thread_decisions",
-            "SELECT root FROM thread_decisions WHERE thread=? AND resume=?",
+            "SELECT root FROM thread_decisions WHERE thread_id=? AND resume=?",
         ),
         (
             "restart_resume_links",
-            "SELECT root FROM restart_resume_links WHERE thread=? AND target=?",
+            "SELECT root FROM restart_resume_links WHERE thread_id=? AND target=?",
         ),
         (
             "runner_switches",
-            "SELECT root FROM runner_switches WHERE thread=? AND target=?",
+            "SELECT root FROM runner_switches WHERE thread_id=? AND target=?",
         ),
     ] {
         if super::table_exists(db, table)? {
@@ -231,18 +231,18 @@ pub(super) fn record_card(
     Ok(Some(card.prompt))
 }
 pub fn pending(db: &Connection, org: Option<&str>, thread: Option<&str>) -> Result<Value> {
-    rows(db,"SELECT json_object('id',d.id,'thread',d.thread,'org',s.org,'kind',d.kind,'prompt',d.prompt,'choices',json(d.choices),'options',json(CASE WHEN d.kind='gitConnection' THEN json_object('repository',s.path) WHEN d.kind='loginCode' THEN json_remove(d.options,'$.resume') ELSE d.options END),'questions',coalesce(json(l.questions),json('[]')),'state',d.state,'answer',d.answer) FROM thread_decisions d JOIN threads t ON t.id=d.thread JOIN spaces s ON s.id=t.space LEFT JOIN live_decisions l ON l.decision=d.id WHERE (d.state='pending' OR (d.kind='loginCode' AND d.state='expired')) AND t.archived=0 AND s.connected=1 AND (?1 IS NULL OR s.org=?1) AND (?2 IS NULL OR t.id=?2) ORDER BY d.rowid",params![org,thread])
+    rows(db,"SELECT json_object('id',d.id,'thread',d.thread_id,'org',s.org,'kind',d.kind,'prompt',d.prompt,'choices',json(d.choices),'options',json(CASE WHEN d.kind='gitConnection' THEN json_object('repository',s.path) WHEN d.kind='loginCode' THEN json_remove(d.options,'$.resume') ELSE d.options END),'questions',coalesce(json(l.questions),json('[]')),'state',d.state,'answer',d.answer) FROM thread_decisions d JOIN threads t ON t.id=d.thread_id JOIN spaces s ON s.id=t.space_id LEFT JOIN live_decisions l ON l.decision_id=d.id WHERE (d.state='pending' OR (d.kind='loginCode' AND d.state='expired')) AND t.archived=0 AND s.connected=1 AND (?1 IS NULL OR s.org=?1) AND (?2 IS NULL OR t.id=?2) ORDER BY d.rowid",params![org,thread])
 }
 pub fn place_after_reply(db: &Connection, thread: &str, root: &str, reply: i64) -> Result<()> {
-    db.execute("UPDATE thread_decisions SET placed=?1 WHERE thread=?2 AND root=?3 AND state='pending' AND placed<?1
-        AND NOT EXISTS(SELECT 1 FROM messages m WHERE m.thread=?2 AND m.id>thread_decisions.placed AND m.id<?1)",params![reply,thread,root]).map_err(error)?;
+    db.execute("UPDATE thread_decisions SET placed=?1 WHERE thread_id=?2 AND root=?3 AND state='pending' AND placed<?1
+        AND NOT EXISTS(SELECT 1 FROM messages m WHERE m.thread_id=?2 AND m.id>thread_decisions.placed AND m.id<?1)",params![reply,thread,root]).map_err(error)?;
     Ok(())
 }
 pub fn recent(db: &Connection, thread: &str) -> Result<Value> {
-    rows(db,"SELECT json_object('id',d.id,'thread',d.thread,'kind',d.kind,'state',d.state,'answer',CASE WHEN d.kind IN ('loginCode','gitConnection') THEN '' ELSE substr(d.answer,1,300) END,'prompt',substr(d.prompt,1,600),'plan',json(CASE WHEN coalesce(json_array_length(d.options,'$.presentation.steps'),0)>0 THEN 'true' ELSE 'false' END),'after',coalesce(d.placed,0))
-        FROM (SELECT d.rowid AS position,d.id,d.thread,d.kind,d.state,d.answer,d.prompt,d.options,d.placed FROM thread_decisions d JOIN threads t ON t.id=d.thread
-            WHERE (d.thread=?1 OR (EXISTS(SELECT 1 FROM threads c JOIN spaces s ON s.id=c.space WHERE c.id=?1 AND s.kind='bot')
-                AND d.thread IN (SELECT child FROM tasks WHERE parent=?1 UNION SELECT g.child FROM tasks g JOIN tasks p ON g.parent=p.child WHERE p.parent=?1)))
+    rows(db,"SELECT json_object('id',d.id,'thread',d.thread_id,'kind',d.kind,'state',d.state,'answer',CASE WHEN d.kind IN ('loginCode','gitConnection') THEN '' ELSE substr(d.answer,1,300) END,'prompt',substr(d.prompt,1,600),'plan',json(CASE WHEN coalesce(json_array_length(d.options,'$.presentation.steps'),0)>0 THEN 'true' ELSE 'false' END),'after',coalesce(d.placed,0))
+        FROM (SELECT d.rowid AS position,d.id,d.thread_id,d.kind,d.state,d.answer,d.prompt,d.options,d.placed FROM thread_decisions d JOIN threads t ON t.id=d.thread_id
+            WHERE (d.thread_id=?1 OR (EXISTS(SELECT 1 FROM threads c JOIN spaces s ON s.id=c.space_id WHERE c.id=?1 AND s.kind='bot')
+                AND d.thread_id IN (SELECT child_thread_id FROM tasks WHERE parent_thread_id=?1 UNION SELECT g.child_thread_id FROM tasks g JOIN tasks p ON g.parent_thread_id=p.child_thread_id WHERE p.parent_thread_id=?1)))
             AND (d.state<>'pending' OR t.archived=0)
             ORDER BY d.rowid DESC LIMIT 50) d ORDER BY d.position",[thread])
 }
@@ -290,7 +290,7 @@ pub fn answer_in_tx(
         }
         crate::workspace::bridge::Answer::NotLive => {}
     }
-    let raw:String=db.query_row("SELECT json_object('state',d.state,'kind',d.kind,'answer',d.answer,'prompt',d.prompt,'choices',json(d.choices),'options',json_remove(d.options,'$.presentation'),'root',d.root) FROM thread_decisions d JOIN threads t ON t.id=d.thread JOIN spaces s ON s.id=t.space WHERE d.id=? AND t.id=? AND t.archived=0 AND s.connected=1",params![id,thread],|r|r.get(0)).optional().map_err(error)?.ok_or("Decision unavailable.")?;
+    let raw:String=db.query_row("SELECT json_object('state',d.state,'kind',d.kind,'answer',d.answer,'prompt',d.prompt,'choices',json(d.choices),'options',json_remove(d.options,'$.presentation'),'root',d.root) FROM thread_decisions d JOIN threads t ON t.id=d.thread_id JOIN spaces s ON s.id=t.space_id WHERE d.id=? AND t.id=? AND t.archived=0 AND s.connected=1",params![id,thread],|r|r.get(0)).optional().map_err(error)?.ok_or("Decision unavailable.")?;
     let card: Stored = serde_json::from_str(&raw).map_err(error)?;
     if card.state != "pending" {
         return if card.answer == result {

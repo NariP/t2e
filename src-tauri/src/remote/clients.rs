@@ -30,14 +30,14 @@ fn create(db: &Connection, entry: Entry<'_>, now: i64) -> Result<Value> {
     let text = checked(text)?;
     let id = id.to_string();
     db.execute("DELETE FROM client_requests WHERE expires<=? OR NOT EXISTS(SELECT 1 FROM remote_devices d WHERE d.id=client_requests.device)",[now]).map_err(err)?;
-    if let Some(state)=db.query_row("SELECT state FROM client_requests WHERE id=? AND org=? AND device=? AND thread IS ? AND prompt=?",params![id,org,device,thread,text],|r|r.get::<_,String>(0)).optional().map_err(err)?{
+    if let Some(state)=db.query_row("SELECT state FROM client_requests WHERE id=? AND org=? AND device=? AND thread_id IS ? AND prompt=?",params![id,org,device,thread,text],|r|r.get::<_,String>(0)).optional().map_err(err)?{
         return Ok(json!({"id":id,"state":state}));
     }
     let reserved:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM client_requests WHERE id=?) OR (SELECT count(*) FROM client_requests WHERE device=?)>=128",params![id,device],|r|r.get(0)).map_err(err)?;
     if reserved {
         return Err("Request ID unavailable or device inbox is full".into());
     }
-    db.execute("INSERT INTO client_requests(id,org,device,thread,prompt,state,expires) VALUES(?,?,?,?,?,'pending',?)",params![id,org,device,thread,text,now+super::store::TTL]).map_err(err)?;
+    db.execute("INSERT INTO client_requests(id,org,device,thread_id,prompt,state,expires) VALUES(?,?,?,?,?,'pending',?)",params![id,org,device,thread,text,now+super::store::TTL]).map_err(err)?;
     Ok(json!({"id":id,"state":"pending"}))
 }
 pub(super) fn incoming(
@@ -89,9 +89,9 @@ pub(super) fn inbox(db: &Connection, org: &str, now: i64) -> Result<Value> {
     }
     let mut stmt = db
         .prepare(
-            "SELECT q.id,q.prompt,q.state,q.response,q.thread,d.name,t.title,d.org
+            "SELECT q.id,q.prompt,q.state,q.response,q.thread_id,d.name,t.title,d.org_ids
         FROM client_requests q JOIN remote_devices d ON d.id=q.device
-        LEFT JOIN threads t ON t.id=q.thread AND t.space IN (SELECT id FROM spaces WHERE org=q.org)
+        LEFT JOIN threads t ON t.id=q.thread_id AND t.space_id IN (SELECT id FROM spaces WHERE org=q.org)
         WHERE q.org=?1 AND q.expires>?2 AND d.expires>?2 ORDER BY q.rowid DESC",
         )
         .map_err(err)?;
@@ -122,8 +122,8 @@ fn scoped_request(
     now: i64,
 ) -> Result<(String, String, String)> {
     let (state,thread,prompt,scope):(String,String,String,String)=tx.query_row(
-        "SELECT q.state,q.thread,q.prompt,d.org FROM client_requests q JOIN remote_devices d ON d.id=q.device
-        WHERE q.org=?1 AND q.id=?2 AND q.thread IS NOT NULL AND q.expires>?3 AND d.expires>?3",
+        "SELECT q.state,q.thread_id AS thread,q.prompt,d.org_ids AS org FROM client_requests q JOIN remote_devices d ON d.id=q.device
+        WHERE q.org=?1 AND q.id=?2 AND q.thread_id IS NOT NULL AND q.expires>?3 AND d.expires>?3",
         params![org,id.to_string(),now],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))
         .optional().map_err(err)?.ok_or("Request is unavailable")?;
     if !store::allows(tx, &scope, org) {

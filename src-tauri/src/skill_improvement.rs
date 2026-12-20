@@ -80,8 +80,8 @@ pub(crate) fn observe_correction(
 pub(crate) fn refresh_verifications(db: &Connection, org: &str, space: &str) -> Result<usize> {
     let mut q = db
         .prepare(
-            "SELECT p.id,(SELECT max(o.message) FROM prompt_observations o WHERE o.org=p.org AND o.space=p.space AND o.pattern=p.pattern)
-             FROM improvement_proposals p WHERE p.org=? AND p.space=?",
+            "SELECT p.id,(SELECT max(o.message_id) FROM prompt_observations o WHERE o.org=p.org AND o.space_id=p.space_id AND o.pattern=p.pattern)
+             FROM improvement_proposals p WHERE p.org=? AND p.space_id=?",
         )
         .map_err(err)?;
     let pivots = q
@@ -96,8 +96,8 @@ pub(crate) fn refresh_verifications(db: &Connection, org: &str, space: &str) -> 
         let Some(pivot) = pivot else { continue };
         let counts = |after: bool| -> Result<(i64, i64)> {
             db.query_row(
-                "SELECT count(*),coalesce(sum(f.correction),0) FROM inferred_feedback f JOIN messages m ON m.id=f.message
-                 JOIN threads t ON t.id=m.thread WHERE t.space=?1 AND (CASE WHEN ?3 THEN f.message>?2 ELSE f.message<=?2 END)",
+                "SELECT count(*),coalesce(sum(f.correction),0) FROM inferred_feedback f JOIN messages m ON m.id=f.message_id
+                 JOIN threads t ON t.id=m.thread_id WHERE t.space_id=?1 AND (CASE WHEN ?3 THEN f.message_id>?2 ELSE f.message_id<=?2 END)",
                 params![space, pivot, after],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -114,7 +114,7 @@ pub(crate) fn refresh_verifications(db: &Connection, org: &str, space: &str) -> 
         )?;
         let latest: Option<String> = db
             .query_row(
-                "SELECT metrics FROM improvement_verifications WHERE proposal=? ORDER BY id DESC LIMIT 1",
+                "SELECT metrics FROM improvement_verifications WHERE proposal_id=? ORDER BY id DESC LIMIT 1",
                 [id],
                 |r| r.get(0),
             )
@@ -124,7 +124,7 @@ pub(crate) fn refresh_verifications(db: &Connection, org: &str, space: &str) -> 
             continue;
         }
         db.execute(
-            "INSERT INTO improvement_verifications(proposal,metrics) VALUES(?,?)",
+            "INSERT INTO improvement_verifications(proposal_id,metrics) VALUES(?,?)",
             params![id, metrics.to_string()],
         )
         .map_err(err)?;
@@ -142,8 +142,8 @@ struct Scope<'a> {
 impl Scope<'_> {
     fn observe(&self, thread: &str, args: &Value) -> Result<Value> {
         let message = args["messageId"].as_i64().ok_or("Choose a user message.")?;
-        let body:String=self.db.query_row("SELECT m.body FROM messages m JOIN threads t ON t.id=m.thread
-            JOIN spaces s ON s.id=t.space WHERE m.id=? AND m.role='user' AND m.thread=? AND t.space=? AND s.org=? AND s.connected=1",
+        let body:String=self.db.query_row("SELECT m.body FROM messages m JOIN threads t ON t.id=m.thread_id
+            JOIN spaces s ON s.id=t.space_id WHERE m.id=? AND m.role='user' AND m.thread_id=? AND t.space_id=? AND s.org=? AND s.connected=1",
             params![message,thread,self.space,self.org],|r|r.get(0)).map_err(|_|"Choose a user message in this conversation.")?;
         let pattern = body
             .split_whitespace()
@@ -162,10 +162,10 @@ impl Scope<'_> {
         let inserted = self
             .db
             .execute(
-                "INSERT INTO prompt_observations(message,org,space,pattern,correction)
-            VALUES(?,?,?,?,?) ON CONFLICT(message) DO UPDATE SET correction=1
+                "INSERT INTO prompt_observations(message_id,org,space_id,pattern,correction)
+            VALUES(?,?,?,?,?) ON CONFLICT(message_id) DO UPDATE SET correction=1
               WHERE excluded.correction=1 AND prompt_observations.correction=0
-              AND prompt_observations.space=excluded.space AND prompt_observations.org=excluded.org
+              AND prompt_observations.space_id=excluded.space_id AND prompt_observations.org=excluded.org
               AND prompt_observations.pattern=excluded.pattern",
                 params![message, self.org, self.space, pattern, correction],
             )
@@ -173,7 +173,7 @@ impl Scope<'_> {
         let samples: i64 = self
             .db
             .query_row(
-                "SELECT count(*) FROM prompt_observations WHERE org=? AND space=? AND pattern=?",
+                "SELECT count(*) FROM prompt_observations WHERE org=? AND space_id=? AND pattern=?",
                 params![self.org, self.space, pattern],
                 |r| r.get(0),
             )
@@ -184,10 +184,10 @@ impl Scope<'_> {
             } else {
                 "repeated_prompt"
             };
-            self.db.execute("INSERT INTO improvement_proposals(org,space,pattern,target,patch,reason) VALUES(?,?,?,?,?,?)
-                ON CONFLICT(org,space,pattern,target) DO NOTHING",params![self.org,self.space,pattern,target,format!("- {}",body.trim()),reason]).map_err(err)?;
+            self.db.execute("INSERT INTO improvement_proposals(org,space_id,pattern,target,patch,reason) VALUES(?,?,?,?,?,?)
+                ON CONFLICT(org,space_id,pattern,target) DO NOTHING",params![self.org,self.space,pattern,target,format!("- {}",body.trim()),reason]).map_err(err)?;
         }
-        let id=self.db.query_row("SELECT id FROM improvement_proposals WHERE org=? AND space=? AND pattern=? AND target=?",
+        let id=self.db.query_row("SELECT id FROM improvement_proposals WHERE org=? AND space_id=? AND pattern=? AND target=?",
             params![self.org,self.space,pattern,target],|r|r.get::<_,i64>(0)).optional().map_err(err)?;
         let proposal = match id {
             Some(id) => self.proposals(Some(id), false)?.pop(),
@@ -202,8 +202,8 @@ impl Scope<'_> {
         let changed = self
             .db
             .execute(
-                "INSERT INTO improvement_verifications(proposal,metrics)
-            SELECT id,? FROM improvement_proposals WHERE id=? AND org=? AND space=?",
+                "INSERT INTO improvement_verifications(proposal_id,metrics)
+            SELECT id,? FROM improvement_proposals WHERE id=? AND org=? AND space_id=?",
                 params![metrics.to_string(), id, self.org, self.space],
             )
             .map_err(err)?;
@@ -215,10 +215,10 @@ impl Scope<'_> {
 
     fn proposals(&self, id: Option<i64>, rank: bool) -> Result<Vec<Value>> {
         let mut query=self.db.prepare("SELECT p.id,p.target,p.patch,p.reason,
-            (SELECT metrics FROM improvement_verifications WHERE proposal=p.id ORDER BY id DESC LIMIT 1),
-            (SELECT json_group_array(message ORDER BY message) FROM prompt_observations
-             WHERE org=p.org AND space=p.space AND pattern=p.pattern)
-            FROM improvement_proposals p WHERE org=?1 AND space=?2 AND (?3 IS NULL OR id=?3) ORDER BY id").map_err(err)?;
+            (SELECT metrics FROM improvement_verifications WHERE proposal_id=p.id ORDER BY id DESC LIMIT 1),
+            (SELECT json_group_array(message_id ORDER BY message_id) FROM prompt_observations
+             WHERE org=p.org AND space_id=p.space_id AND pattern=p.pattern)
+            FROM improvement_proposals p WHERE org=?1 AND space_id=?2 AND (?3 IS NULL OR id=?3) ORDER BY id").map_err(err)?;
         let mut rows = query
             .query(params![self.org, self.space, id])
             .map_err(err)?;

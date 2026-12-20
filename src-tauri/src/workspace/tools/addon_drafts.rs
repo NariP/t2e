@@ -78,7 +78,7 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
     let id = uuid::Uuid::new_v4().to_string();
     ctx.db
         .execute(
-            "INSERT INTO addon_drafts(id,thread,org,project,bundle,base,base_revision,base_name) VALUES(?,?,?,?,?,?,?,?)",
+            "INSERT INTO addon_drafts(id,thread_id,org,project_id,bundle,base,base_revision,base_name) VALUES(?,?,?,?,?,?,?,?)",
             params![
                 id,
                 ctx.thread,
@@ -130,7 +130,7 @@ type DraftRow = (
 fn load(db: &Connection, id: &str) -> Result<Draft> {
     let row: Option<DraftRow> = db
         .query_row(
-            "SELECT org,project,bundle,base,base_revision,base_name,state,artifact FROM addon_drafts WHERE id=?",
+            "SELECT org,project_id AS project,bundle,base,base_revision,base_name,state,artifact FROM addon_drafts WHERE id=?",
             [id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
         )

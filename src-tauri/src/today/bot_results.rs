@@ -9,7 +9,7 @@ pub(super) fn fallback(items: &[Value]) -> String {
 }
 pub(crate) fn is_report(db: &Connection, request: &str) -> Result<bool> {
     db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM bot_report_batches WHERE request=?)",
+        "SELECT EXISTS(SELECT 1 FROM bot_report_batches WHERE request_id=?)",
         [request],
         |r| r.get(0),
     )

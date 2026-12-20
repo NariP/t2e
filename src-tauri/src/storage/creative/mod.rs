@@ -63,7 +63,7 @@ fn privacy(root: &ProfileRoot, org: &str) -> Result<String> {
     }
     Ok(p["privacy"]["bots"].to_string())
 }
-const THREADS:&str=" FROM threads t JOIN spaces s ON t.space=s.id WHERE s.org=?1 AND s.connected=1 AND t.archived=0 AND NOT EXISTS(SELECT 1 FROM json_each(?2) WHERE value=s.id)";
+const THREADS:&str=" FROM threads t JOIN spaces s ON t.space_id=s.id WHERE s.org=?1 AND s.connected=1 AND t.archived=0 AND NOT EXISTS(SELECT 1 FROM json_each(?2) WHERE value=s.id)";
 #[cfg(test)]
 pub fn index(root: &ProfileRoot, org: &str, search: &str, offset: u32) -> Result<Value> {
     results(root, org, search, offset, None, None)
@@ -111,7 +111,7 @@ pub(crate) fn results(
         let (id, title, space) = row.map_err(err)?;
         threads.push(json!({"id":id,"title":title,"space":space}));
     }
-    let mut st=db.prepare(&format!("SELECT l.thread,l.digest,l.name,o.size,EXISTS(SELECT 1 FROM creative_outputs g WHERE g.thread=l.thread AND g.name=l.name AND g.digest=l.digest) FROM media_links l JOIN media_objects o ON l.digest=o.digest WHERE l.thread IN(SELECT t.id {THREADS}) AND instr(lower(l.name),lower(?3))>0 AND (?4 IS NULL OR l.thread=?4) ORDER BY l.rowid DESC")).map_err(err)?;
+    let mut st=db.prepare(&format!("SELECT l.thread_id,l.digest,l.name,o.size,EXISTS(SELECT 1 FROM creative_outputs g WHERE g.thread_id=l.thread_id AND g.name=l.name AND g.digest=l.digest) FROM media_links l JOIN media_objects o ON l.digest=o.digest WHERE l.thread_id IN(SELECT t.id {THREADS}) AND instr(lower(l.name),lower(?3))>0 AND (?4 IS NULL OR l.thread_id=?4) ORDER BY l.rowid DESC")).map_err(err)?;
     for row in st
         .query_map(params![org, bots, search, thread], |r| {
             Ok((
@@ -292,7 +292,7 @@ pub fn job_state(
         return Ok(None);
     }
     db.query_row(
-        "SELECT state FROM creative_jobs WHERE id=?1 AND org=?2 AND (?3 IS NULL OR thread=?3)",
+        "SELECT state FROM creative_jobs WHERE id=?1 AND org=?2 AND (?3 IS NULL OR thread_id=?3)",
         params![id, organization, thread],
         |r| r.get(0),
     )

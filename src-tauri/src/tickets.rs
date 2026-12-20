@@ -99,7 +99,7 @@ pub(crate) fn prepare(
         card["warnings"] = json!(draft.warnings);
     }
     db.execute(
-        "INSERT INTO tickets(ticket,thread,org,space,project,kind,payload,card,expires,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,unixepoch()+?9,unixepoch())",
+        "INSERT INTO tickets(ticket,thread_id,org,space_id,is_project,kind,payload,card,expires,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,unixepoch()+?9,unixepoch())",
         params![
             ticket,
             origin.thread,
@@ -150,7 +150,7 @@ struct Row {
 fn read(db: &Connection, ticket: &str) -> Result<Row> {
     settle(db, ticket)?;
     db.query_row(
-        "SELECT thread,org,kind,payload,card,state,message,error,result,expires FROM tickets WHERE ticket=?",
+        "SELECT thread_id AS thread,org,kind,payload,card,state,message,error,result,expires FROM tickets WHERE ticket=?",
         [ticket],
         |r| {
             Ok(Row {
@@ -228,7 +228,7 @@ pub(crate) fn read_for(db: &Connection, thread: &str, ticket: &str) -> Result<Va
 
 fn origin(db: &Connection, row: &Row) -> Result<Origin> {
     db.query_row(
-        "SELECT s.org,s.id,s.kind='project' FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND t.archived=0 AND s.connected=1",
+        "SELECT s.org,s.id,s.kind='project' FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND t.archived=0 AND s.connected=1",
         [&row.thread],
         |r| {
             Ok(Origin {

@@ -28,7 +28,7 @@ fn fixture() -> Fixture {
 
 fn say(f: &Fixture, thread: &str, role: &str, body: &str, internal: bool) -> i64 {
     f.db.execute(
-        "INSERT INTO messages(thread,role,body,internal) VALUES(?,?,?,?)",
+        "INSERT INTO messages(thread_id,role,body,internal) VALUES(?,?,?,?)",
         params![thread, role, body, internal],
     )
     .unwrap();
@@ -45,7 +45,7 @@ fn alert(f: &Fixture, thread: &str) -> i64 {
 fn delegate(f: &mut Fixture, key: &str) -> String {
     let child = conversation(&mut f.db, &f.project.clone(), "Task");
     f.db.execute(
-        "INSERT INTO tasks(request,parent,child,prompt) VALUES(?,?,?,'brief')",
+        "INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt) VALUES(?,?,?,'brief')",
         params![key, f.chat, child],
     )
     .unwrap();
@@ -79,7 +79,7 @@ fn a_bot_chat_asks_every_step_only_until_the_user_writes_after_the_alert() {
         f.db.query_row("SELECT max(id) FROM messages", [], |r| r.get(0))
             .unwrap();
     f.db.execute(
-        "INSERT INTO thread_checkpoints(thread,through,summary) VALUES(?,?,'')",
+        "INSERT INTO thread_checkpoints(thread_id,through,summary) VALUES(?,?,'')",
         params![f.chat, last],
     )
     .unwrap();

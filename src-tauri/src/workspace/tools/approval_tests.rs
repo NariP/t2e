@@ -9,7 +9,7 @@ fn seed_threads(db: &Connection, threads: &[&str]) {
     ).unwrap();
     for thread in threads {
         db.execute(
-            "INSERT INTO threads(id,space,title) VALUES(?1,'approval-fixture',?1)",
+            "INSERT INTO threads(id,space_id,title) VALUES(?1,'approval-fixture',?1)",
             [thread],
         )
         .unwrap();

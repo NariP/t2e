@@ -217,7 +217,7 @@ impl Rpc<'_> {
                 }
                 self.db
                     .query_row(
-                        "SELECT 1 FROM external_logs WHERE thread=? AND project=? AND runner=?",
+                        "SELECT 1 FROM external_logs WHERE thread_id=? AND project_id=? AND runner=?",
                         [id, project, field(args, "provider")?],
                         |_| Ok(()),
                     )

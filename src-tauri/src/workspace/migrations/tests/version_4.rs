@@ -23,13 +23,15 @@ fn v3(root: &TempDir) -> Connection {
     db
 }
 
-const FIXTURE: &str = "INSERT INTO spaces(id,kind,name,org) VALUES
+const TASK_FIXTURE: &str = "INSERT INTO spaces(id,kind,name,org) VALUES
     ('bot','bot','Bot','team'),('work','project','Project','team');
     INSERT INTO threads(id,space,title) VALUES
     ('parent','bot','Parent'),('child','work','Child'),('archive','work','Archive');
     INSERT INTO tasks(request,parent,child,prompt) VALUES
-    ('task','parent','child','Work'),('put-away','parent','archive','Archive');
-    INSERT INTO creative_jobs(id,thread,org,state,input,due,created) VALUES
+    ('task','parent','child','Work'),('put-away','parent','archive','Archive');";
+
+const RECEIPT_FIXTURE: &str =
+    "INSERT INTO creative_jobs(id,thread,org,state,input,due,created) VALUES
     ('creative','child','team','queued','{}',1,1);
     INSERT INTO background_commands(id,thread,recipe,script,cwd,state) VALUES
     ('background','child','build','build','.','running');
@@ -42,7 +44,8 @@ const FIXTURE: &str = "INSERT INTO spaces(id,kind,name,org) VALUES
 fn v3_triggers_record_receipts_cancel_decisions_and_reset_interruption() {
     let root = tempdir().unwrap();
     let db = v3(&root);
-    db.execute_batch(FIXTURE).unwrap();
+    db.execute_batch(TASK_FIXTURE).unwrap();
+    db.execute_batch(RECEIPT_FIXTURE).unwrap();
     let decision = |id: &str, thread: &str| {
         db.execute(
             "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
@@ -114,7 +117,8 @@ fn v3_triggers_record_receipts_cancel_decisions_and_reset_interruption() {
 fn v4_removes_exactly_the_eight_logic_triggers_without_changing_rows() {
     let root = tempdir().unwrap();
     let mut db = v3(&root);
-    db.execute_batch(FIXTURE).unwrap();
+    db.execute_batch(TASK_FIXTURE).unwrap();
+    db.execute_batch(RECEIPT_FIXTURE).unwrap();
     let triggers = "SELECT name FROM sqlite_schema WHERE type='trigger' ORDER BY name";
     let before = strings(&db, triggers);
     for name in REMOVED {
@@ -148,8 +152,8 @@ fn v4_task_and_decision_transitions_match_v3_and_roll_back_together() {
     };
     let root = tempdir().unwrap();
     let mut db = v3(&root);
-    db.execute_batch(FIXTURE).unwrap();
-    s3b_apply(&mut db, &root, 4);
+    db.execute_batch(TASK_FIXTURE).unwrap();
+    s3b_apply(&mut db, &root, LATEST);
     for (id, child) in [("cancelled", "child"), ("archived", "archive")] {
         immediate(&db, |tx| {
             decisions::open(
@@ -160,7 +164,7 @@ fn v4_task_and_decision_transitions_match_v3_and_roll_back_together() {
         })
         .unwrap();
     }
-    let waiters = "SELECT request FROM bot_receipts WHERE status='waiting' ORDER BY request";
+    let waiters = "SELECT request FROM bot_receipts WHERE state='waiting' ORDER BY request";
     assert_eq!(strings(&db, waiters), ["archived", "cancelled"]);
     db.execute_batch(
         "CREATE TEMP TRIGGER reject_decision BEFORE UPDATE OF state ON thread_decisions
@@ -171,7 +175,7 @@ fn v4_task_and_decision_transitions_match_v3_and_roll_back_together() {
         .unwrap_err()
         .contains("fixture stopped decision update"));
     assert_eq!(
-        strings(&db, "SELECT state FROM tasks WHERE child='child'"),
+        strings(&db, "SELECT state FROM tasks WHERE child_thread_id='child'"),
         ["ready"]
     );
     assert_eq!(strings(&db, waiters), ["archived", "cancelled"]);

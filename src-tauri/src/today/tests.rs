@@ -37,13 +37,13 @@ fn reports_deliver_three_lines_once_at_bots_time_to_its_organization_today() {
     let root = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
     install(&db).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('a','bot','Alpha','org'),('p','project','Project','org');INSERT INTO threads(id,space,title) VALUES('bot-thread','a','Bot'),('job-thread','p','Report');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('a','bot','Alpha','org'),('p','project','Project','org');INSERT INTO threads(id,space_id,title) VALUES('bot-thread','a','Bot'),('job-thread','p','Report');").unwrap();
     let at = Local
         .with_ymd_and_hms(2026, 12, 9, 18, 0, 0)
         .single()
         .unwrap()
         .timestamp();
-    db.execute("INSERT INTO tasks(request,parent,child,prompt,state,finished) VALUES('r','bot-thread','job-thread','Finish report','done',?)",[at-40]).unwrap();
+    db.execute("INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt,state,finished) VALUES('r','bot-thread','job-thread','Finish report','done',?)",[at-40]).unwrap();
     set_report(&db, "org", "a", "18:00", true, "en").unwrap();
     assert!(set_report(&db, "wrong", "a", "18:00", true, "en").is_err());
     assert!(report_tick(&mut db, at - 1).unwrap().unwrap() > at - 1);
@@ -54,7 +54,7 @@ fn reports_deliver_three_lines_once_at_bots_time_to_its_organization_today() {
     );
     report_tick(&mut db, at).unwrap();
     report_tick(&mut db, at + 2).unwrap();
-    let msg:String=db.query_row("SELECT body FROM messages JOIN threads t ON t.id=messages.thread WHERE t.space='today:org'",[],|r|r.get(0)).unwrap();
+    let msg:String=db.query_row("SELECT body FROM messages JOIN threads t ON t.id=messages.thread_id WHERE t.space_id='today:org'",[],|r|r.get(0)).unwrap();
     assert_eq!(msg.lines().count(), 3);
     assert!(msg.contains("Finish report"));
     assert_eq!(
@@ -69,18 +69,18 @@ fn a_daily_report_is_summarized_by_the_model_and_keeps_the_list_when_that_fails(
     let root = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
     install(&db).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('a','bot','Alpha','org'),('p','project','Project','org');INSERT INTO threads(id,space,title) VALUES('bot-thread','a','Bot'),('job-one','p','Job'),('job-two','p','Job')").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('a','bot','Alpha','org'),('p','project','Project','org');INSERT INTO threads(id,space_id,title) VALUES('bot-thread','a','Bot'),('job-one','p','Job'),('job-two','p','Job')").unwrap();
     let at = Local
         .with_ymd_and_hms(2026, 12, 9, 18, 0, 0)
         .single()
         .unwrap()
         .timestamp();
-    db.execute("INSERT INTO tasks(request,parent,child,prompt,state,finished) VALUES('r1','bot-thread','job-one','Finish report','archived',?)",[at-4000]).unwrap();
-    db.execute("INSERT INTO tasks(request,parent,child,prompt,state,finished) VALUES('r2','bot-thread','job-two','Draft notes','failed',?)",[at-40]).unwrap();
+    db.execute("INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt,state,finished) VALUES('r1','bot-thread','job-one','Finish report','archived',?)",[at-4000]).unwrap();
+    db.execute("INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt,state,finished) VALUES('r2','bot-thread','job-two','Draft notes','failed',?)",[at-40]).unwrap();
     set_report(&db, "org", "a", "18:00", true, "en").unwrap();
     report_tick(&mut db, at).unwrap();
     let body = |db: &Connection| -> String {
-        db.query_row("SELECT body FROM messages JOIN threads t ON t.id=messages.thread WHERE t.space='today:org'",[],|r|r.get(0)).unwrap()
+        db.query_row("SELECT body FROM messages JOIN threads t ON t.id=messages.thread_id WHERE t.space_id='today:org'",[],|r|r.get(0)).unwrap()
     };
     let listed = body(&db);
     assert!(listed.lines().next().unwrap().contains("Finish report"));
@@ -109,7 +109,7 @@ fn meeting_responds_in_mention_order_with_second_round_and_replay_is_free() {
     let root = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
     install(&db).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org,memory) VALUES('b','bot','Writer','org','my-notes'),('r','bot','Review Lead','org','their-notes'),('x','bot','Else','other','private'),('today:org','today','Today','org','');INSERT INTO threads(id,space,title) VALUES('t','today:org','Meeting');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org,memory) VALUES('b','bot','Writer','org','my-notes'),('r','bot','Review Lead','org','their-notes'),('x','bot','Else','other','private'),('today:org','today','Today','org','');INSERT INTO threads(id,space_id,title) VALUES('t','today:org','Meeting');").unwrap();
     let input = || dialogue::Request {
         thread: "t".into(),
         request: "meeting-1".into(),
@@ -133,9 +133,11 @@ fn meeting_responds_in_mention_order_with_second_round_and_replay_is_free() {
     })
     .unwrap();
     let count: i64 = db
-        .query_row("SELECT count(*) FROM messages WHERE thread='t'", [], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT count(*) FROM messages WHERE thread_id='t'",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     assert_eq!(count, 6);
 }
@@ -145,7 +147,7 @@ fn briefing_summarizes_scoped_balances_and_appends_pending_suggestions_as_plain_
     let root = tempfile::tempdir().unwrap();
     let mut db = database(root.path()).unwrap();
     install(&db).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Alpha','org'),('today:org','today','Today','org');INSERT INTO threads(id,space,title) VALUES('t','today:org','Daily');INSERT INTO today_balances VALUES('org','Provider','1.25','USD'),('other','Confidential','99999','USD');INSERT INTO today_proposals(org,title,state) VALUES('org','Weekly exports','pending');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Alpha','org'),('today:org','today','Today','org');INSERT INTO threads(id,space_id,title) VALUES('t','today:org','Daily');INSERT INTO today_balances VALUES('org','Provider','1.25','USD'),('other','Confidential','99999','USD');INSERT INTO today_proposals(org,title,state) VALUES('org','Weekly exports','pending');").unwrap();
     let request = dialogue::Request {
         thread: "t".into(),
         request: "brief-1".into(),
@@ -174,7 +176,7 @@ fn meeting_bots_answer_knowing_their_role_and_recent_work() {
     let root = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
     install(&db).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org,memory) VALUES('b','bot','Writer','org','my-notes'),('r','bot','Reviewer','org','their-notes'),('p','project','Release','org',''),('today:org','today','Today','org','');INSERT INTO threads(id,space,title) VALUES('t','today:org','Meet'),('bt','b','Chat'),('job','p','Job');INSERT INTO bot_config(bot,definition,revision) VALUES('b','{\"name\":\"Writer\",\"duty\":\"Write release notes\",\"skills\":[],\"projects\":[],\"runner\":null}',1);INSERT INTO tasks(request,parent,child,prompt,state) VALUES('k1','bt','job','Draft the changelog','done');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org,memory) VALUES('b','bot','Writer','org','my-notes'),('r','bot','Reviewer','org','their-notes'),('p','project','Release','org',''),('today:org','today','Today','org','');INSERT INTO threads(id,space_id,title) VALUES('t','today:org','Meet'),('bt','b','Chat'),('job','p','Job');INSERT INTO bot_config(bot_id,definition,revision) VALUES('b','{\"name\":\"Writer\",\"duty\":\"Write release notes\",\"skills\":[],\"projects\":[],\"runner\":null}',1);INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt,state) VALUES('k1','bt','job','Draft the changelog','done');").unwrap();
     let input = dialogue::Request {
         thread: "t".into(),
         request: "meeting-ctx".into(),

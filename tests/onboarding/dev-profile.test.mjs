@@ -82,7 +82,7 @@ test("cloned development SQLite strips runner_profiles.account_hint without chan
   const db = new DatabaseSync(join(source, "workspace.sqlite3"));
   t.after(() => db.close());
   db.exec(
-    "CREATE TABLE runner_profiles(id TEXT PRIMARY KEY, runner TEXT NOT NULL, label TEXT NOT NULL, account_hint TEXT NOT NULL DEFAULT '', org_id TEXT, is_active INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);" +
+    "CREATE TABLE runner_profiles(id TEXT PRIMARY KEY, runner TEXT NOT NULL, label TEXT NOT NULL, account_hint TEXT NOT NULL DEFAULT '', org TEXT, is_active INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);" +
       "INSERT INTO runner_profiles VALUES('prof_claude_work','claude','회사','real-user@work.example','company',1,100,100);",
   );
   await withDevProfile(source, async (env) => {

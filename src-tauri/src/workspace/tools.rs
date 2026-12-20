@@ -85,7 +85,7 @@ pub(super) struct Scope {
 }
 fn scope(db: &Connection, thread: &str) -> Result<Scope> {
     db.query_row(
-        "SELECT s.id,s.name,s.org,s.kind='project' FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.connected=1",
+        "SELECT s.id,s.name,s.org,s.kind='project' FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND s.connected=1",
         [thread],
         |r| {
             Ok(Scope {

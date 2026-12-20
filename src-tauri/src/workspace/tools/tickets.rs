@@ -35,7 +35,7 @@ pub(super) fn share(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value>
 fn asks_every_time(ctx: &Context) -> Result<bool> {
     ctx.db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM permissions WHERE thread=? AND mode='ask')",
+            "SELECT EXISTS(SELECT 1 FROM permissions WHERE thread_id=? AND mode='ask')",
             [ctx.thread],
             |r| r.get(0),
         )

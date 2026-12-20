@@ -32,7 +32,7 @@ impl Mode {
         }
         let saved: String = db
             .query_row(
-                "SELECT coalesce((SELECT mode FROM permissions WHERE thread=?1),'risky')",
+                "SELECT coalesce((SELECT mode FROM permissions WHERE thread_id=?1),'risky')",
                 [thread],
                 |r| r.get(0),
             )

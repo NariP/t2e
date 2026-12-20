@@ -19,13 +19,13 @@ export function runningWork(file) {
   if (!existsSync(file)) return [];
   const db = new DatabaseSync(file, { readOnly: true });
   try {
-    workspaceVersion(db);
+    const threadColumn = workspaceVersion(db) >= 26 ? "thread_id" : "thread";
     return db
       .prepare(
-        `SELECT t.title FROM run_jobs j JOIN threads t ON t.id=j.thread
+        `SELECT t.title FROM run_jobs j JOIN threads t ON t.id=j.${threadColumn}
          WHERE json_extract(j.record,'$.state') IN ('running','queued','waiting')
          UNION ALL
-         SELECT t.title FROM deliveries d JOIN threads t ON t.id=d.thread WHERE d.state='submitted'`,
+         SELECT t.title FROM deliveries d JOIN threads t ON t.id=d.${threadColumn} WHERE d.state='submitted'`,
       )
       .all()
       .map((row) => row.title);

@@ -203,7 +203,7 @@ fn direct(
 
 fn earlier(db: &Connection, thread: &str, request: &str, org: &str) -> Result<Option<Value>> {
     db.query_row(
-        "SELECT s.id,s.name,s.path FROM project_creations c JOIN spaces s ON s.id=c.project WHERE c.thread=? AND c.request=? AND s.org=? AND s.kind='project' AND s.connected=1",
+        "SELECT s.id,s.name,s.path FROM project_creations c JOIN spaces s ON s.id=c.project_id WHERE c.thread_id=? AND c.request=? AND s.org=? AND s.kind='project' AND s.connected=1",
         params![thread, request, org],
         |r| {
             Ok(json!({
@@ -302,7 +302,7 @@ fn build(
         }
         if let Some(request) = request {
             tx.execute(
-                "INSERT INTO project_creations(thread,request,project) VALUES(?,?,?) ON CONFLICT(thread,request) DO UPDATE SET project=excluded.project",
+                "INSERT INTO project_creations(thread_id,request,project_id) VALUES(?,?,?) ON CONFLICT(thread_id,request) DO UPDATE SET project_id=excluded.project_id",
                 params![ctx.thread, request, id],
             )
             .map_err(error)?;

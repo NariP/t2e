@@ -39,7 +39,7 @@ fn performance_contract_latest_run_settings_after_fifty_requests_and_one_write_f
     assert_eq!(v["lastRun"]["request"], "r49");
     let stored: i64 = db
         .query_row(
-            "SELECT count(*) FROM thread_run_settings WHERE thread=?",
+            "SELECT count(*) FROM thread_run_settings WHERE thread_id=?",
             [&thread],
             |r| r.get(0),
         )
@@ -164,9 +164,9 @@ pub(crate) fn indexed(db: &Connection, fragment: &str, expected: &str) {
 fn performance_contract_one_message_after_3500_writes_once_and_returns_only_the_delta() {
     let temp = tempfile::tempdir().unwrap();
     let mut db = database(temp.path()).unwrap();
-    db.execute_batch("INSERT INTO threads(id,space,title) VALUES('long','today','Alpha');
+    db.execute_batch("INSERT INTO threads(id,space_id,title) VALUES('long','today','Alpha');
         WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<3500)
-        INSERT INTO messages(thread,role,body) SELECT 'long','assistant',
+        INSERT INTO messages(thread_id,role,body) SELECT 'long','assistant',
         CASE n%20 WHEN 0 THEN printf('%030000d',n) WHEN 1 THEN '```mermaid'||char(10)||'graph LR'||char(10)||'A-->B'||char(10)||'```'
         WHEN 2 THEN '```js'||char(10)||'const a = 1'||char(10)||'```' ELSE 'alpha-'||n END FROM seq;
         CREATE TABLE writes(id INT);
@@ -231,10 +231,10 @@ fn performance_contract_cold_index_at_twenty_and_528_threads() {
     let mut previous = 0;
     for total in [20, 528] {
         db.execute("WITH RECURSIVE seq(i) AS (VALUES(?1) UNION ALL SELECT i+1 FROM seq WHERE i+1<?2)
-            INSERT INTO threads(id,space,title) SELECT 'thread-'||i,
+            INSERT INTO threads(id,space_id,title) SELECT 'thread-'||i,
             (SELECT id FROM (SELECT id,row_number() OVER (ORDER BY id) AS n FROM spaces WHERE org LIKE 'group-%') WHERE n=i%24+1),
             'review-'||i FROM seq",params![previous,total]).unwrap();
-        db.execute("INSERT INTO messages(thread,role,body) SELECT id,'assistant','NEVER_IN_INDEX'||printf('%01024d',rowid) FROM threads WHERE rowid>?1",[previous]).unwrap();
+        db.execute("INSERT INTO messages(thread_id,role,body) SELECT id,'assistant','NEVER_IN_INDEX'||printf('%01024d',rowid) FROM threads WHERE rowid>?1",[previous]).unwrap();
         previous = total;
         let cold = database(temp.path()).unwrap();
         record_reads(&cold);

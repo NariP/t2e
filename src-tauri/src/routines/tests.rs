@@ -8,7 +8,7 @@ fn setup() -> (tempfile::TempDir, Connection) {
     let root = tempfile::tempdir().unwrap();
     let db = database(root.path()).unwrap();
     install(&db).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org'),('other','project','Other','other'); INSERT INTO threads(id,space,title) VALUES('thread','p','Continue');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org'),('other','project','Other','other'); INSERT INTO threads(id,space_id,title) VALUES('thread','p','Continue');").unwrap();
     (root, db)
 }
 fn spec(name: &str, trigger: Value) -> Definition {
@@ -47,7 +47,7 @@ fn one_occurrence_keeps_thread_and_waits_for_real_terminal_receipt() {
     assert_eq!(first.turn.text, "make report");
     assert!(claim(&mut db, 101).unwrap().is_none());
     db.execute(
-        "INSERT INTO run_jobs(id,thread,record) VALUES(?,'thread',?)",
+        "INSERT INTO run_jobs(id,thread_id,record) VALUES(?,'thread',?)",
         params![
             first.turn.request,
             json!({"state":"waiting","nextAt":0}).to_string()
@@ -139,7 +139,7 @@ fn pausing_a_dependency_cancels_a_ready_occurrence_and_cancelled_parent_uses_fai
     finish(&mut db, &r.turn.request, "cancelled", "cancelled", 11).unwrap();
     assert_eq!(
         db.query_row(
-            "SELECT count(*) FROM routine_runs WHERE status='ready'",
+            "SELECT count(*) FROM routine_runs WHERE state='ready'",
             [],
             |r| r.get::<_, u32>(0)
         )
@@ -179,7 +179,7 @@ fn a_following_routine_waits_for_the_run_that_resumes_after_a_wait() {
     .unwrap();
     let first = claim(&mut db, 100).unwrap().unwrap();
     db.execute(
-        "INSERT INTO run_jobs(id,thread,record) VALUES(?,'thread',?)",
+        "INSERT INTO run_jobs(id,thread_id,record) VALUES(?,'thread',?)",
         params![
             first.turn.request,
             json!({"state":"succeeded","nextAt":0}).to_string()
@@ -187,12 +187,12 @@ fn a_following_routine_waits_for_the_run_that_resumes_after_a_wait() {
     )
     .unwrap();
     db.execute(
-        "INSERT INTO followups(id,thread,text,options,rank) VALUES(7,'thread','Continue','{}',0)",
+        "INSERT INTO followups(id,thread_id,text,options,rank) VALUES(7,'thread','Continue','{}',0)",
         [],
     )
     .unwrap();
     db.execute(
-        "INSERT INTO wait_resumes(job,options,followup) VALUES(?,'{}',7)",
+        "INSERT INTO wait_resumes(job_id,options,followup_id) VALUES(?,'{}',7)",
         [&first.turn.request],
     )
     .unwrap();
@@ -228,7 +228,7 @@ fn listing_an_organization_routines_uses_the_organization_index() {
 fn busy_rejection_is_terminal_and_does_not_starve_an_idle_target() {
     let (_root, mut db) = setup();
     db.execute_batch(
-        "INSERT INTO run_jobs(id,thread,record) VALUES('user','thread','{\"state\":\"running\",\"nextAt\":0}');",
+        "INSERT INTO run_jobs(id,thread_id,record) VALUES('user','thread','{\"state\":\"running\",\"nextAt\":0}');",
     )
     .unwrap();
     let mut raw = serde_json::to_value(spec("Busy", clock(10))).unwrap();
@@ -273,7 +273,7 @@ fn delayed_work_does_not_dispatch_over_approvals_or_followups() {
     let first = claim(&mut db, 1).unwrap().unwrap();
     finish(&mut db, &first.turn.request, "succeeded", "", 2).unwrap();
     db.execute_batch(
-        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
+        "INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options)
         VALUES('d','thread','r','r','question','Continue?','[]','{}')",
     )
     .unwrap();
@@ -281,11 +281,11 @@ fn delayed_work_does_not_dispatch_over_approvals_or_followups() {
     assert!(next(&db, 3).unwrap().unwrap() > 3);
     db.execute_batch(
         "UPDATE thread_decisions SET state='answered';
-        INSERT INTO followups(thread,text,options,rank) VALUES('thread','Wait','{}',0)",
+        INSERT INTO followups(thread_id,text,options,rank) VALUES('thread','Wait','{}',0)",
     )
     .unwrap();
     assert!(claim(&mut db, 10).unwrap().is_none());
-    db.execute("DELETE FROM followups WHERE thread='thread'", [])
+    db.execute("DELETE FROM followups WHERE thread_id='thread'", [])
         .unwrap();
     assert_eq!(claim(&mut db, 20).unwrap().unwrap().routine, then);
 }
@@ -293,7 +293,7 @@ fn delayed_work_does_not_dispatch_over_approvals_or_followups() {
 #[test]
 fn weekly_candidates_trace_only_verified_recent_episodes_in_the_same_scope() {
     let (root, db) = setup();
-    db.execute_batch("INSERT INTO memories(id,space,org,scope_kind,category,body) VALUES
+    db.execute_batch("INSERT INTO memories(id,space_id,org,scope_kind,category,body) VALUES
         (1,'p','org','project','run','Review build'),(2,'p','org','project','run','Review build'),
         (3,'p','org','project','run','Review build'),(4,'other','other','project','run','Review build'),
         (5,'p','org','project','run','Review build'),(6,'p','org','project','run','Review build'),
@@ -302,8 +302,8 @@ fn weekly_candidates_trace_only_verified_recent_episodes_in_the_same_scope() {
         UPDATE memories SET namespace='procedure' WHERE id BETWEEN 7 AND 10;
         UPDATE memories SET certainty='inferred' WHERE id=3;
         INSERT INTO automatic_run_records SELECT id,'automatic','run-'||id,unixepoch() FROM memories;
-        UPDATE automatic_run_records SET created_at=unixepoch()-604801 WHERE memory=5;
-        INSERT INTO deliveries SELECT request,'thread','Review build',CASE WHEN memory=6 THEN 'failed' ELSE 'done' END FROM automatic_run_records;").unwrap();
+        UPDATE automatic_run_records SET created_at=unixepoch()-604801 WHERE memory_id=5;
+        INSERT INTO deliveries SELECT request,'thread','Review build',CASE WHEN memory_id=6 THEN 'failed' ELSE 'done' END FROM automatic_run_records;").unwrap();
     let run = |org| {
         super::control(
             root.path(),
@@ -437,7 +437,7 @@ fn new_conversation_waits_for_the_other_run_in_its_folder() {
     let mut new = spec("Fresh", clock(100));
     new.thread = None;
     save(&mut db, "org", None, new, true).unwrap();
-    db.execute_batch("INSERT INTO run_jobs(id,thread,record) VALUES('live','thread',json_object('state','running','nextAt',0))").unwrap();
+    db.execute_batch("INSERT INTO run_jobs(id,thread_id,record) VALUES('live','thread',json_object('state','running','nextAt',0))").unwrap();
     assert!(claim(&mut db, 100).unwrap().is_none());
     db.execute_batch("DELETE FROM run_jobs").unwrap();
     assert_ne!(claim(&mut db, 101).unwrap().unwrap().turn.id, "thread");
@@ -463,17 +463,19 @@ fn p78_a5_follows_the_last_of_two_switches() {
         ("final", "succeeded"),
     ] {
         db.execute(
-            "INSERT INTO run_jobs(id,thread,record) VALUES(?,'thread',?)",
+            "INSERT INTO run_jobs(id,thread_id,record) VALUES(?,'thread',?)",
             params![request, json!({"nextAt":0,"state":state}).to_string()],
         )
         .unwrap();
         if request == "second" {
-            db.execute("INSERT INTO followups(thread,text,options,rank,request) VALUES('thread','resume','{}',0,'final')",[]).unwrap();
+            db.execute("INSERT INTO followups(thread_id,text,options,rank,request) VALUES('thread','resume','{}',0,'final')",[]).unwrap();
             reconcile(&mut db, 105, false).unwrap();
             assert_eq!(
-                db.query_row("SELECT status FROM routine_runs WHERE id=?", [&id], |r| {
-                    r.get::<_, String>(0)
-                })
+                db.query_row(
+                    "SELECT state AS status FROM routine_runs WHERE id=?",
+                    [&id],
+                    |r| { r.get::<_, String>(0) }
+                )
                 .unwrap(),
                 "waiting"
             );
@@ -499,7 +501,7 @@ fn p78_a13_wait_resumed_job_determines_failure() {
     let id = claim(&mut db, 100).unwrap().unwrap().turn.request;
     for (request, state) in [(id.as_str(), "succeeded"), ("wait", "waiting")] {
         db.execute(
-            "INSERT INTO run_jobs(id,thread,record) VALUES(?,'thread',?)",
+            "INSERT INTO run_jobs(id,thread_id,record) VALUES(?,'thread',?)",
             params![request, json!({"nextAt":0,"state":state}).to_string()],
         )
         .unwrap();
@@ -508,9 +510,11 @@ fn p78_a13_wait_resumed_job_determines_failure() {
         .unwrap();
     reconcile(&mut db, 110, false).unwrap();
     assert_eq!(
-        db.query_row("SELECT status FROM routine_runs WHERE id=?", [&id], |r| {
-            r.get::<_, String>(0)
-        })
+        db.query_row(
+            "SELECT state AS status FROM routine_runs WHERE id=?",
+            [&id],
+            |r| { r.get::<_, String>(0) }
+        )
         .unwrap(),
         "waiting"
     );
@@ -525,7 +529,7 @@ fn p78_a13_wait_resumed_job_determines_failure() {
     )
     .unwrap();
     db.execute(
-        "INSERT INTO run_jobs(id,thread,record) VALUES('final','thread',?)",
+        "INSERT INTO run_jobs(id,thread_id,record) VALUES('final','thread',?)",
         [json!({"nextAt":0,"state":"failed"}).to_string()],
     )
     .unwrap();
@@ -642,7 +646,7 @@ fn f04_01_precheck_nonzero_exit_skips_llm_run_and_zero_exit_attaches_stdout() {
     assert_eq!(llm_calls, 0);
     let skip_status: String = db
         .query_row(
-            "SELECT status FROM routine_runs WHERE routine=?",
+            "SELECT state AS status FROM routine_runs WHERE routine_id=?",
             [&skip_id],
             |r| r.get(0),
         )
@@ -680,7 +684,7 @@ fn f04_01_precheck_nonzero_exit_skips_llm_run_and_zero_exit_attaches_stdout() {
 fn s3c_a_deleted_target_fails_its_occurrence_without_blocking_other_routines() {
     let (root, mut db) = setup();
     db.execute(
-        "INSERT INTO threads(id,space,title) VALUES('available','p','Available')",
+        "INSERT INTO threads(id,space_id,title) VALUES('available','p','Available')",
         [],
     )
     .unwrap();
@@ -714,7 +718,7 @@ fn s3c_a_deleted_target_fails_its_occurrence_without_blocking_other_routines() {
     assert_eq!(notified, [missing.clone(), live]);
     let (status, thread, detail): (String, Option<String>, String) = db
         .query_row(
-            "SELECT status,thread,detail FROM routine_runs WHERE routine=?",
+            "SELECT state AS status,thread_id AS thread,detail FROM routine_runs WHERE routine_id=?",
             [&missing],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
@@ -724,4 +728,42 @@ fn s3c_a_deleted_target_fails_its_occurrence_without_blocking_other_routines() {
     assert!(detail.contains("no longer active"));
     finish(&mut db, &live_request.unwrap(), "succeeded", "", 101).unwrap();
     assert_eq!(claim(&mut db, 102).unwrap().unwrap().routine, failure);
+}
+
+#[test]
+fn an_unfinished_job_ticket_or_routine_keeps_a_conversation_busy() {
+    let (_profile, mut db) = setup();
+    let routine = save(&mut db, "org", None, spec("Scheduled", clock(100)), true).unwrap();
+
+    let scenarios = [
+        (
+            "INSERT INTO run_jobs(id,thread_id,record) VALUES('job','thread','{\"state\":\"waiting\",\"nextAt\":100}')",
+            "DELETE FROM run_jobs WHERE id='job'",
+        ),
+        (
+            "INSERT INTO tickets(ticket,thread_id,org,space_id,is_project,kind,payload,card,expires,created_at)
+             VALUES('approval','thread','org','p',1,'fixture','{}','{}',unixepoch()+100,unixepoch())",
+            "DELETE FROM tickets WHERE ticket='approval'",
+        ),
+    ];
+    for (insert, remove) in scenarios {
+        assert!(agent_settled(&db, "thread").unwrap());
+        db.execute(insert, []).unwrap();
+        assert!(!agent_settled(&db, "thread").unwrap(), "{insert}");
+        db.execute(remove, []).unwrap();
+    }
+
+    db.execute(
+        "INSERT INTO routine_runs(id,routine_id,cause,due,thread_id,state)
+         VALUES('run',?,'fixture',100,'thread','submitted')",
+        [routine],
+    )
+    .unwrap();
+    assert!(!agent_settled(&db, "thread").unwrap());
+    db.execute(
+        "UPDATE routine_runs SET state='succeeded' WHERE id='run'",
+        [],
+    )
+    .unwrap();
+    assert!(agent_settled(&db, "thread").unwrap());
 }

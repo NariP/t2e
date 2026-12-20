@@ -90,7 +90,7 @@ pub fn run(
     lock.try_lock()
         .map_err(|_| "The conversation is running. Wait before starting the review.".to_owned())?;
     let mut db = database(root)?;
-    let active:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND t.archived=0 AND s.connected=1 AND s.kind='project')",[&r.thread],|v|v.get(0)).map_err(error)?;
+    let active:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND t.archived=0 AND s.connected=1 AND s.kind='project')",[&r.thread],|v|v.get(0)).map_err(error)?;
     if !active {
         return Err("Choose an active project conversation.".into());
     }
@@ -99,7 +99,7 @@ pub fn run(
     let selected = serde_json::to_string(&r.paths).map_err(error)?;
     let prior: Option<(String, String, String, String, String)> = db
         .query_row(
-            "SELECT thread,selection,stage,snapshot,first_reply FROM peer_reviews WHERE request=?",
+            "SELECT thread_id AS thread,selection,stage,snapshot,first_reply FROM peer_reviews WHERE request=?",
             [&r.request],
             |v| Ok((v.get(0)?, v.get(1)?, v.get(2)?, v.get(3)?, v.get(4)?)),
         )
@@ -160,7 +160,7 @@ pub fn run(
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(error)?;
         tx.execute(
-            "INSERT INTO peer_reviews(request,thread,selection,snapshot,stage,first_reviewer,second_reviewer)
+            "INSERT INTO peer_reviews(request,thread_id,selection,snapshot,stage,first_reviewer,second_reviewer)
              VALUES(?,?,?,?,'first',?,?)",
             params![r.request, r.thread, selected, changes, initial_id.name(), peer_id.name()],
         )

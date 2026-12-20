@@ -26,15 +26,43 @@ pub(crate) fn legacy_copy(path: &Path, source: &Connection, tables: &[&str]) -> 
     db.execute("ATTACH DATABASE ? AS source", [source.path().unwrap()])
         .unwrap();
     for table in tables {
-        let columns: String = db
-            .query_row(
-                "SELECT group_concat(name,',') FROM pragma_table_info(?,'main')",
-                [table],
-                |row| row.get(0),
-            )
+        let mut query = db
+            .prepare("SELECT name FROM pragma_table_info(?,'main')")
             .unwrap();
+        let columns = query
+            .query_map([table], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        let current_columns = columns
+            .iter()
+            .map(|column| match (*table, column.as_str()) {
+                ("threads", "space") => "space_id",
+                (
+                    "messages"
+                    | "deliveries"
+                    | "thread_run_settings"
+                    | "permissions"
+                    | "background_commands"
+                    | "run_jobs",
+                    "thread",
+                ) => "thread_id",
+                ("tasks", "parent") => "parent_thread_id",
+                ("tasks", "child") => "child_thread_id",
+                ("bot_config" | "bot_renderer_settings", "bot") => "bot_id",
+                ("journal", "project") => "project_id",
+                ("journal", "source") => "source_message_id",
+                ("wait_resumes", "followup") => "followup_id",
+                ("run_origins" | "wait_group_items" | "wait_resumes" | "wait_roots", "job") => {
+                    "job_id"
+                }
+                _ => column,
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let legacy_columns = columns.join(",");
         db.execute(
-            &format!("INSERT OR REPLACE INTO main.{table}({columns}) SELECT {columns} FROM source.{table}"),
+            &format!("INSERT OR REPLACE INTO main.{table}({legacy_columns}) SELECT {current_columns} FROM source.{table}"),
             [],
         ).unwrap();
     }
@@ -75,7 +103,7 @@ fn workspace_fixture_keeps_seeded_records_in_its_own_profile() {
     let reopened = crate::workspace::model::database(profile.path()).unwrap();
     let space: String = reopened
         .query_row(
-            "SELECT space FROM threads WHERE id=?1",
+            "SELECT space_id AS space FROM threads WHERE id=?1",
             [&thread_id],
             |row| row.get(0),
         )

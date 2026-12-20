@@ -8,13 +8,13 @@ fn fixture() -> (tempfile::TempDir, ProfileRoot, Connection) {
         ('ta','today','Today','a'),('p','project','Target','a'),
         ('q','project','Sibling','a'),('b','project','Foreign','b'),
         ('private','project','Private','personal');
-        INSERT INTO threads(id,space,title) VALUES
+        INSERT INTO threads(id,space_id,title) VALUES
         ('talk','ta','Plan'),('work','p','Work'),('other','q','Other'),('foreign','b','Foreign'),('global','today','Global');
-        INSERT INTO messages(id,thread,role,body) VALUES
+        INSERT INTO messages(id,thread_id,role,body) VALUES
         (10,'talk','user','Launch the demo'),(11,'talk','assistant','Prepare a build'),
         (12,'talk','user','Unselected'),(13,'foreign','user','Foreign goal'),
         (14,'talk','error','Tool error'),(15,'global','user','Global goal');
-        INSERT INTO journal(id,kind,org,project,day,tag,title,body,source) VALUES
+        INSERT INTO journal(id,kind,org,project_id,day,tag,title,body,source_message_id) VALUES
         (1,'todo','a','p','2026-01-01','','Build','',10),
         (2,'todo','a','q','2026-01-01','','Sibling','',NULL),
         (3,'todo','b','b','2026-01-01','','Foreign','',13),
@@ -32,9 +32,9 @@ fn reconciliation_closes_only_proven_sources_in_their_organization() {
     let (_tmp, root, db) = fixture();
     crate::inbox::model::setup(&db).unwrap();
     db.execute_batch("INSERT INTO inbox_sources(id,org,name,config) VALUES('feed','a','Feed','{}');
-        INSERT INTO notices(id,source,external,sender,title,body,place,reply_target,attention,important)
+        INSERT INTO notices(id,inbox_source_id,external,sender,title,body,place,reply_target,attention,important)
         VALUES(8,'feed','n','Sender','Review','','','','1',1);
-        INSERT INTO tasks(request,parent,child,prompt) VALUES('j','talk','work','Deploy');").unwrap();
+        INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt) VALUES('j','talk','work','Deploy');").unwrap();
     let initial = overview::summary(&root, Some("a")).unwrap();
     assert!(initial["openThreads"]
         .as_array()
@@ -42,7 +42,7 @@ fn reconciliation_closes_only_proven_sources_in_their_organization() {
         .iter()
         .any(|i| i["id"] == "job:j"));
     db.execute_batch(
-        "INSERT INTO open_threads(org_id,source_ref) VALUES
+        "INSERT INTO open_threads(org,source_ref) VALUES
         ('b','notice:8'),('personal','journal:1'),('b','job:j'),('a','job:missing');
         UPDATE journal SET evidence='Done' WHERE id=1;
         UPDATE notices SET archived=1 WHERE id=8;
@@ -223,8 +223,8 @@ fn briefing_handoff_requires_explicit_org_for_global_today_and_uses_current_thre
 fn hidden_bot_assignments_are_absent_from_the_overview_and_handoff() {
     let (_tmp, root, mut db) = fixture();
     db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('hidden','bot','Hidden','a');
-    INSERT INTO threads(id,space,title) VALUES('bot-thread','hidden','Hidden');
-    INSERT INTO tasks(request,parent,child,prompt) VALUES('hidden-job','bot-thread','work','Hidden task');").unwrap();
+    INSERT INTO threads(id,space_id,title) VALUES('bot-thread','hidden','Hidden');
+    INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt) VALUES('hidden-job','bot-thread','work','Hidden task');").unwrap();
     root.write(
         "preferences",
         &json!({"privacy":{"enabled":true,"bots":["hidden"]}}),
@@ -249,10 +249,10 @@ fn completed_public_todo_and_delegated_run_ids_match_only_their_owner() {
     crate::jobs::prepare_overview(&db).unwrap();
     db.execute_batch(r#"CREATE TABLE IF NOT EXISTS renderer_journal(entry INTEGER PRIMARY KEY,public_id TEXT UNIQUE NOT NULL,metadata TEXT NOT NULL);
         INSERT INTO renderer_journal VALUES(1,'external-todo','{}');
-        INSERT INTO run_jobs(id,thread,record) VALUES
+        INSERT INTO run_jobs(id,thread_id,record) VALUES
             ('done','work','{"state":"succeeded","nextAt":1}'),
             ('failed','work','{"state":"failed","nextAt":1}');
-        INSERT INTO open_threads(org_id,source_ref) VALUES
+        INSERT INTO open_threads(org,source_ref) VALUES
             ('a','todo:external-todo'),('a','job:done'),('a','job:failed'),
             ('personal','job:done'),('b','todo:external-todo');
         UPDATE journal SET evidence='Verified' WHERE id=1;"#).unwrap();
@@ -263,8 +263,8 @@ fn completed_public_todo_and_delegated_run_ids_match_only_their_owner() {
 
 fn resolved_sources(db: &Connection) -> Vec<String> {
     db.prepare(
-        "SELECT org_id||'/'||source_ref FROM open_threads
-         WHERE status='resolved' ORDER BY source_ref",
+        "SELECT org||'/'||source_ref FROM open_threads
+         WHERE state='resolved' ORDER BY source_ref",
     )
     .unwrap()
     .query_map([], |r| r.get(0))

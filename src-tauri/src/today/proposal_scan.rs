@@ -81,7 +81,7 @@ pub(super) fn judge_with(
 }
 
 fn known(db: &Connection, org: &str, item: &Candidate, key: &str) -> Result<bool> {
-    let mut q=db.prepare("SELECT d.fingerprint,x.details FROM proposal_data d LEFT JOIN proposal_details x ON x.id=d.id WHERE d.org=?").map_err(err)?;
+    let mut q=db.prepare("SELECT d.fingerprint,x.details FROM proposal_data d LEFT JOIN proposal_details x ON x.proposal_id=d.proposal_id WHERE d.org=?").map_err(err)?;
     let mut rows = q.query([org]).map_err(err)?;
     while let Some(r) = rows.next().map_err(err)? {
         if r.get::<_, String>(0).map_err(err)? == key {
@@ -167,7 +167,7 @@ fn schedule(
         .map_err(err)?;
     tx.execute("DELETE FROM proposal_activity WHERE at<?", [since])
         .map_err(err)?;
-    let orgs=tx.prepare("SELECT DISTINCT CASE WHEN s.id='today' AND s.org='' THEN 'personal' ELSE s.org END FROM proposal_activity a JOIN messages m ON m.id=a.message JOIN threads t ON t.id=m.thread JOIN spaces s ON s.id=t.space WHERE (s.org<>'' OR s.id='today') AND s.connected=1 AND a.at>=? UNION SELECT DISTINCT org FROM proposal_tool WHERE at>=?").map_err(err)?.query_map(params![since,since],|r|r.get::<_,String>(0)).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
+    let orgs=tx.prepare("SELECT DISTINCT CASE WHEN s.id='today' AND s.org='' THEN 'personal' ELSE s.org END FROM proposal_activity a JOIN messages m ON m.id=a.message_id JOIN threads t ON t.id=m.thread_id JOIN spaces s ON s.id=t.space_id WHERE (s.org<>'' OR s.id='today') AND s.connected=1 AND a.at>=? UNION SELECT DISTINCT org FROM proposal_tool WHERE at>=?").map_err(err)?.query_map(params![since,since],|r|r.get::<_,String>(0)).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
     tx.commit().map_err(err)?;
     if orgs.is_empty() {
         return Ok(None);
@@ -277,7 +277,7 @@ fn evaluate(
             .map_err(err)?;
             let id = tx.last_insert_rowid();
             tx.execute(
-                "INSERT INTO proposal_data(id,org,kind,fingerprint,spaces,action_names) VALUES(?,?,?,?,?,?)",
+                "INSERT INTO proposal_data(proposal_id,org,kind,fingerprint,spaces,action_names) VALUES(?,?,?,?,?,?)",
                 params![
                     id,
                     org,
@@ -289,7 +289,7 @@ fn evaluate(
             )
             .map_err(err)?;
             tx.execute(
-                "INSERT INTO proposal_details(id,day,details) VALUES(?,?,?)",
+                "INSERT INTO proposal_details(proposal_id,day,details) VALUES(?,?,?)",
                 params![id, day, details.to_string()],
             )
             .map_err(err)?;

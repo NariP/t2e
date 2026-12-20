@@ -226,7 +226,7 @@ pub fn save(db: &Connection, request: &Request, outcome: &Value) -> Result<(), S
         serde_json::json!({"status":"unverified"})
     };
     db.execute(
-        "INSERT OR REPLACE INTO run_outcomes(thread,request,body) VALUES(?,?,?)",
+        "INSERT OR REPLACE INTO run_outcomes(thread_id,request,body) VALUES(?,?,?)",
         params![request.thread, request.request, report.to_string()],
     )
     .map_err(|e| e.to_string())?;
@@ -421,7 +421,7 @@ mod tests {
         let db = database(dir.path()).unwrap();
         db.execute_batch(
             "INSERT INTO spaces(id,kind,name,org) VALUES('p1','project','Proj','org1');
-             INSERT INTO threads(id,space,title) VALUES('t1','p1','Task 1');",
+             INSERT INTO threads(id,space_id,title) VALUES('t1','p1','Task 1');",
         )
         .unwrap();
         let agent = Agent {
@@ -454,7 +454,7 @@ mod tests {
         save(&db, &req, &with_counts).unwrap();
         let body: String = db
             .query_row(
-                "SELECT body FROM run_outcomes WHERE thread='t1' AND request='r1'",
+                "SELECT body FROM run_outcomes WHERE thread_id='t1' AND request='r1'",
                 [],
                 |r| r.get(0),
             )
@@ -509,7 +509,7 @@ mod tests {
         let db = database(dir.path()).unwrap();
         db.execute_batch(
             "INSERT INTO spaces(id,kind,name,org) VALUES('p1','project','Proj','org1');
-             INSERT INTO threads(id,space,title) VALUES('t1','p1','Task 1');",
+             INSERT INTO threads(id,space_id,title) VALUES('t1','p1','Task 1');",
         )
         .unwrap();
         let agent = Agent {
@@ -542,7 +542,7 @@ mod tests {
         save(&db, &req, &structured).unwrap();
         let body: String = db
             .query_row(
-                "SELECT body FROM run_outcomes WHERE thread='t1' AND request='r2'",
+                "SELECT body FROM run_outcomes WHERE thread_id='t1' AND request='r2'",
                 [],
                 |r| r.get(0),
             )

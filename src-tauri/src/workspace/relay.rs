@@ -31,10 +31,10 @@ impl Action {
     }
 }
 pub fn targets(db: &Connection, id: &str) -> Result<Value> {
-    rows(db,"SELECT json_object('id',t.id,'title',t.title,'space',s.id,'spaceName',s.name,'org',s.org,'bot',CASE WHEN s.kind='bot' THEN s.id ELSE NULL END) FROM threads origin JOIN spaces source ON source.id=origin.space JOIN spaces s ON source.org=s.org JOIN threads t ON t.space=s.id WHERE origin.id=? AND t.id<>origin.id AND t.archived=0 AND origin.archived=0 AND s.connected=1 AND source.connected=1 ORDER BY s.name,t.title,t.id",[id])
+    rows(db,"SELECT json_object('id',t.id,'title',t.title,'space',s.id,'spaceName',s.name,'org',s.org,'bot',CASE WHEN s.kind='bot' THEN s.id ELSE NULL END) FROM threads origin JOIN spaces source ON source.id=origin.space_id JOIN spaces s ON source.org=s.org JOIN threads t ON t.space_id=s.id WHERE origin.id=? AND t.id<>origin.id AND t.archived=0 AND origin.archived=0 AND s.connected=1 AND source.connected=1 ORDER BY s.name,t.title,t.id",[id])
 }
 pub fn receipts(db: &Connection, id: &str) -> Result<Value> {
-    rows(db,"SELECT json_object('request',m.request,'target',m.target,'title',t.title,'action',m.action,'instruction',m.instruction,'state',CASE WHEN f.id IS NOT NULL AND m.state IN ('queued','failed') THEN f.state ELSE m.state END,'expired',json(CASE WHEN m.state='cancelled' AND m.closed_at<unixepoch()-1800 THEN 'true' ELSE 'false' END)) FROM conversation_mail m JOIN threads t ON t.id=m.target LEFT JOIN followups f ON f.request=m.queue_request WHERE m.source=? ORDER BY m.rowid DESC LIMIT 50",[id])
+    rows(db,"SELECT json_object('request',m.request,'target',m.target_thread_id,'title',t.title,'action',m.action,'instruction',m.instruction,'state',CASE WHEN f.id IS NOT NULL AND m.state IN ('queued','failed') THEN f.state ELSE m.state END,'expired',json(CASE WHEN m.state='cancelled' AND m.closed_at<unixepoch()-1800 THEN 'true' ELSE 'false' END)) FROM conversation_mail m JOIN threads t ON t.id=m.target_thread_id LEFT JOIN followups f ON f.request=m.queue_request WHERE m.source_thread_id=? ORDER BY m.rowid DESC LIMIT 50",[id])
 }
 pub fn send(db: &Connection, letter: Letter) -> Result<Value> {
     let Letter {
@@ -47,11 +47,11 @@ pub fn send(db: &Connection, letter: Letter) -> Result<Value> {
     } = letter;
     let instruction = required(&instruction, 10000)?;
     let key = required(&request, 128)?;
-    let available:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM threads a JOIN spaces x ON x.id=a.space JOIN threads b ON b.id=?2 JOIN spaces y ON y.id=b.space WHERE a.id=?1 AND a.id<>b.id AND x.org=y.org AND x.connected=1 AND y.connected=1 AND a.archived=0 AND b.archived=0)",params![source,target],|r|r.get(0)).map_err(error)?;
+    let available:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM threads a JOIN spaces x ON x.id=a.space_id JOIN threads b ON b.id=?2 JOIN spaces y ON y.id=b.space_id WHERE a.id=?1 AND a.id<>b.id AND x.org=y.org AND x.connected=1 AND y.connected=1 AND a.archived=0 AND b.archived=0)",params![source,target],|r|r.get(0)).map_err(error)?;
     if !available {
         return Err("Choose another active conversation in the same organization.".into());
     }
-    let prior:Option<bool>=db.query_row("SELECT source=?2 AND target=?3 AND action=?4 AND instruction=?5 FROM conversation_mail WHERE request=?1",params![key,source,target,action.name(),instruction],|r|r.get(0)).optional().map_err(error)?;
+    let prior:Option<bool>=db.query_row("SELECT source_thread_id=?2 AND target_thread_id=?3 AND action=?4 AND instruction=?5 FROM conversation_mail WHERE request=?1",params![key,source,target,action.name(),instruction],|r|r.get(0)).optional().map_err(error)?;
     match prior {
         Some(true) => return Ok(json!({"target":target})),
         Some(false) => {
@@ -63,7 +63,7 @@ pub fn send(db: &Connection, letter: Letter) -> Result<Value> {
         Action::Forward => {
             let (msg_id, title, body): (i64, String, String) = db
                 .query_row(
-                    "SELECT m.id,t.title,m.body FROM messages m JOIN threads t ON t.id=m.thread WHERE m.thread=? AND m.role='assistant' ORDER BY m.id DESC LIMIT 1",
+                    "SELECT m.id,t.title,m.body FROM messages m JOIN threads t ON t.id=m.thread_id WHERE m.thread_id=? AND m.role='assistant' ORDER BY m.id DESC LIMIT 1",
                     [&source],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
@@ -72,7 +72,7 @@ pub fn send(db: &Connection, letter: Letter) -> Result<Value> {
                 .ok_or("The source conversation has no reply to forward.")?;
             let outcome: Option<Value> = db
                 .query_row(
-                    "SELECT body FROM run_outcomes WHERE thread=? ORDER BY rowid DESC LIMIT 1",
+                    "SELECT body FROM run_outcomes WHERE thread_id=? ORDER BY rowid DESC LIMIT 1",
                     [&source],
                     |r| r.get::<_, String>(0),
                 )
@@ -101,7 +101,7 @@ pub fn send(db: &Connection, letter: Letter) -> Result<Value> {
     if matches!(action, Action::Notify) {
         crate::workspace::messages::append_user(&db, &target, &prompt).map_err(error)?;
         db.execute(
-            "INSERT INTO relay_notices(message,thread) VALUES(?,?)",
+            "INSERT INTO relay_notices(message_id,thread_id) VALUES(?,?)",
             params![db.last_insert_rowid(), target],
         )
         .map_err(error)?;
@@ -113,7 +113,7 @@ pub fn send(db: &Connection, letter: Letter) -> Result<Value> {
         )
         .map_err(error)?;
     }
-    db.execute("INSERT INTO conversation_mail(request,source,target,action,instruction,queue_request,state) VALUES(?,?,?,?,?,?,?)",params![key,source,target,action.name(),instruction,ticket,if matches!(action,Action::Notify){"done"}else{"queued"}]).map_err(error)?;
+    db.execute("INSERT INTO conversation_mail(request,source_thread_id,target_thread_id,action,instruction,queue_request,state) VALUES(?,?,?,?,?,?,?)",params![key,source,target,action.name(),instruction,ticket,if matches!(action,Action::Notify){"done"}else{"queued"}]).map_err(error)?;
     Ok(json!({"target":target}))
 }
 pub(crate) fn send_action(
@@ -151,7 +151,7 @@ pub fn cancel(db: &Connection, source: &str, request: &str) -> Result<Value> {
     let key = required(request, 128)?;
     let row: Option<(String, String)> = db
         .query_row(
-            "SELECT queue_request,state FROM conversation_mail WHERE request=? AND source=?",
+            "SELECT queue_request,state FROM conversation_mail WHERE request=? AND source_thread_id=?",
             params![key, source],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -173,7 +173,7 @@ pub fn cancel(db: &Connection, source: &str, request: &str) -> Result<Value> {
         return Err("That inquiry is already running and cannot be cancelled.".into());
     }
     db.execute(
-        "UPDATE conversation_mail SET state='cancelled',closed_at=unixepoch() WHERE request=? AND source=?",
+        "UPDATE conversation_mail SET state='cancelled',closed_at=unixepoch() WHERE request=? AND source_thread_id=?",
         params![key, source],
     )
     .map_err(error)?;
@@ -186,14 +186,14 @@ pub fn report(
     result: &str,
     state: &str,
 ) -> Result<()> {
-    let entry:Option<(String,String,String)>=db.query_row("UPDATE conversation_mail SET state=? WHERE queue_request=? AND target=? AND state NOT IN ('done','cancelled') RETURNING source,action,instruction",params![state,request,thread],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(error)?;
+    let entry:Option<(String,String,String)>=db.query_row("UPDATE conversation_mail SET state=? WHERE queue_request=? AND target_thread_id=? AND state NOT IN ('done','cancelled') RETURNING source_thread_id,action,instruction",params![state,request,thread],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(error)?;
     if let Some((source, action, question)) = entry {
         if action == "ask" && state == "done" {
-            let settings:Option<String>=db.query_row("SELECT coalesce((SELECT json_remove(settings,'$.request') FROM thread_run_settings WHERE thread=a.id),(SELECT options FROM followups WHERE request=?3)) FROM threads a JOIN spaces x ON x.id=a.space JOIN threads b ON b.id=?2 JOIN spaces y ON y.id=b.space WHERE a.id=?1 AND a.archived=0 AND x.connected=1 AND x.org=y.org",params![source,thread,request],|r|r.get(0)).optional().map_err(error)?.flatten();
+            let settings:Option<String>=db.query_row("SELECT coalesce((SELECT json_remove(settings,'$.request') FROM thread_run_settings WHERE thread_id=a.id),(SELECT options FROM followups WHERE request=?3)) FROM threads a JOIN spaces x ON x.id=a.space_id JOIN threads b ON b.id=?2 JOIN spaces y ON y.id=b.space_id WHERE a.id=?1 AND a.archived=0 AND x.connected=1 AND x.org=y.org",params![source,thread,request],|r|r.get(0)).optional().map_err(error)?.flatten();
             if let Some(settings) = settings {
                 let msg_id: Option<i64> = db
                     .query_row(
-                        "SELECT id FROM messages WHERE thread=? AND role='assistant' ORDER BY id DESC LIMIT 1",
+                        "SELECT id FROM messages WHERE thread_id=? AND role='assistant' ORDER BY id DESC LIMIT 1",
                         [thread],
                         |r| r.get(0),
                     )
@@ -201,7 +201,7 @@ pub fn report(
                     .unwrap_or_default();
                 let outcome_raw: Option<String> = db
                     .query_row(
-                        "SELECT body FROM run_outcomes WHERE thread=? ORDER BY rowid DESC LIMIT 1",
+                        "SELECT body FROM run_outcomes WHERE thread_id=? ORDER BY rowid DESC LIMIT 1",
                         [thread],
                         |r| r.get(0),
                     )
@@ -252,11 +252,11 @@ pub fn report(
 
 pub fn answered_source(db: &Connection, thread: &str, request: &str) -> Result<Option<String>> {
     let root = super::decisions::root_request(db, thread, request)?;
-    db.query_row("SELECT source FROM conversation_mail WHERE target=? AND queue_request=? AND action='ask' AND state='done' AND EXISTS(SELECT 1 FROM followups WHERE thread=source AND state='ready')",params![thread,root],|r|r.get(0)).optional().map_err(error)
+    db.query_row("SELECT source_thread_id AS source FROM conversation_mail WHERE target_thread_id=? AND queue_request=? AND action='ask' AND state='done' AND EXISTS(SELECT 1 FROM followups WHERE thread_id=source_thread_id AND state='ready')",params![thread,root],|r|r.get(0)).optional().map_err(error)
 }
 
 pub fn notices(db: &Connection, thread: &str) -> Result<Option<(i64, String)>> {
-    let mut stmt=db.prepare("SELECT n.message,substr(m.body,1,3000) FROM relay_notices n JOIN messages m ON m.id=n.message WHERE n.thread=? AND n.delivered=0 ORDER BY n.message DESC LIMIT 3").map_err(error)?;
+    let mut stmt=db.prepare("SELECT n.message_id AS message,substr(m.body,1,3000) FROM relay_notices n JOIN messages m ON m.id=n.message_id WHERE n.thread_id=? AND n.delivered=0 ORDER BY n.message_id DESC LIMIT 3").map_err(error)?;
     let mut rows = stmt.query([thread]).map_err(error)?;
     let mut notes = Vec::<String>::new();
     let mut through = 0;
@@ -273,7 +273,7 @@ pub fn notices(db: &Connection, thread: &str) -> Result<Option<(i64, String)>> {
 
 pub fn received(db: &Connection, thread: &str, through: i64) -> Result<()> {
     db.execute(
-        "UPDATE relay_notices SET delivered=1 WHERE thread=? AND delivered=0 AND message<=?",
+        "UPDATE relay_notices SET delivered=1 WHERE thread_id=? AND delivered=0 AND message_id<=?",
         params![thread, through],
     )
     .map_err(error)?;

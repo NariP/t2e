@@ -106,11 +106,11 @@ struct Target {
 fn target(db: &Connection, message: i64) -> Result<Option<Target>> {
     let row: Option<(i64, String, String, String, String, Option<String>)> = db
         .query_row(
-            "SELECT r.id,r.role,m.thread,t.space,s.org,
-               CASE WHEN s.kind='bot' THEN s.id ELSE (SELECT b.id FROM tasks k JOIN threads p ON p.id=k.parent
-                 JOIN spaces b ON b.id=p.space AND b.kind='bot' WHERE k.child=m.thread) END
-             FROM messages m JOIN threads t ON t.id=m.thread JOIN spaces s ON s.id=t.space
-             JOIN messages r ON r.id=(SELECT max(x.id) FROM messages x WHERE x.thread=m.thread AND x.id<m.id
+            "SELECT r.id,r.role,m.thread_id AS thread,t.space_id AS space,s.org,
+               CASE WHEN s.kind='bot' THEN s.id ELSE (SELECT b.id FROM tasks k JOIN threads p ON p.id=k.parent_thread_id
+                 JOIN spaces b ON b.id=p.space_id AND b.kind='bot' WHERE k.child_thread_id=m.thread_id) END
+             FROM messages m JOIN threads t ON t.id=m.thread_id JOIN spaces s ON s.id=t.space_id
+             JOIN messages r ON r.id=(SELECT max(x.id) FROM messages x WHERE x.thread_id=m.thread_id AND x.id<m.id
                AND x.internal=0 AND x.role IN ('user','assistant'))
              WHERE m.id=? AND m.role='user' AND s.connected=1",
             [message],
@@ -162,7 +162,7 @@ fn record(
     };
     let inserted = db
         .execute(
-            "INSERT OR IGNORE INTO inferred_feedback(message,reply,positivity,correction,source,methods,at) VALUES(?,?,?,?,?,?,?)",
+            "INSERT OR IGNORE INTO inferred_feedback(message_id,reply,positivity,correction,source,methods,at) VALUES(?,?,?,?,?,?,?)",
             params![t.message, t.reply, v.positivity, v.correction, v.source, used, at],
         )
         .map_err(err)?;
@@ -266,13 +266,13 @@ struct Pending {
 fn pending(db: &Connection, since: i64, root: &Path) -> Result<Vec<Pending>> {
     let mut q = db
         .prepare(&format!(
-            "SELECT m.id,s.org,s.id,(SELECT p.space FROM tasks k JOIN threads p ON p.id=k.parent WHERE k.child=m.thread),
+            "SELECT m.id,s.org,s.id,(SELECT p.space_id AS space FROM tasks k JOIN threads p ON p.id=k.parent_thread_id WHERE k.child_thread_id=m.thread_id),
                substr(m.body,1,{EXCERPT}),r.role,substr(r.body,-{EXCERPT})
-             FROM proposal_activity a JOIN messages m ON m.id=a.message JOIN threads t ON t.id=m.thread
-             JOIN spaces s ON s.id=t.space
-             JOIN messages r ON r.id=(SELECT max(x.id) FROM messages x WHERE x.thread=m.thread AND x.id<m.id
+             FROM proposal_activity a JOIN messages m ON m.id=a.message_id JOIN threads t ON t.id=m.thread_id
+             JOIN spaces s ON s.id=t.space_id
+             JOIN messages r ON r.id=(SELECT max(x.id) FROM messages x WHERE x.thread_id=m.thread_id AND x.id<m.id
                AND x.internal=0 AND x.role IN ('user','assistant'))
-             WHERE a.at>=? AND s.connected=1 AND NOT EXISTS(SELECT 1 FROM inferred_feedback f WHERE f.message=m.id)
+             WHERE a.at>=? AND s.connected=1 AND NOT EXISTS(SELECT 1 FROM inferred_feedback f WHERE f.message_id=m.id)
              ORDER BY m.id DESC LIMIT 400"
         ))
         .map_err(err)?;

@@ -17,7 +17,7 @@ const GUIDE:&str="알림을 검토해 사용자가 결정할 제안만 한국어
 fn active(db: &Connection, bot: &str, org: &str) -> Result<Option<Value>> {
     let raw:Option<String>=db.query_row("SELECT json_object('duty',substr(coalesce(json_extract(c.definition,'$.duty'),''),1,1200),
         'memory',substr(s.memory,1,800),'mode',coalesce(json_extract(x.meta,'$.autonomy'),iif(c.autonomous,'auto','suggest')))
-        FROM spaces s LEFT JOIN bot_config c ON c.bot=s.id LEFT JOIN bot_renderer_settings x ON x.bot=s.id
+        FROM spaces s LEFT JOIN bot_config c ON c.bot_id=s.id LEFT JOIN bot_renderer_settings x ON x.bot_id=s.id
         WHERE s.id=? AND s.org=? AND s.kind='bot' AND s.connected=1 AND coalesce(x.paused,0)=0",params![bot,org],|r|r.get(0)).optional().map_err(error)?;
     raw.map(|v| serde_json::from_str(&v).map_err(error))
         .transpose()
@@ -35,9 +35,9 @@ fn batch(
         {MATCH} AND n.service=?5 AND json_extract(n.analysis,'$.summary.status')='ready'
         AND n.archived=0
         AND n.paused=0
-        AND NOT EXISTS(SELECT 1 FROM inbox_handoffs WHERE notice=n.id AND bot=?4)
-        AND ((?7='' AND NOT EXISTS(SELECT 1 FROM inbox_watch_claims WHERE notice=n.id AND bot=?4 AND (due>?6 OR attempts>=3)))
-            OR EXISTS(SELECT 1 FROM inbox_watch_claims WHERE notice=n.id AND bot=?4 AND token=?7))
+        AND NOT EXISTS(SELECT 1 FROM inbox_handoffs WHERE notice_id=n.id AND bot_id=?4)
+        AND ((?7='' AND NOT EXISTS(SELECT 1 FROM inbox_watch_claims WHERE notice_id=n.id AND bot_id=?4 AND (due>?6 OR attempts>=3)))
+            OR EXISTS(SELECT 1 FROM inbox_watch_claims WHERE notice_id=n.id AND bot_id=?4 AND token=?7))
         ORDER BY n.id LIMIT 3");
     let mut stmt = db.prepare(&sql).map_err(error)?;
     let rows = stmt
@@ -63,7 +63,7 @@ fn post(db: &Connection, bot: &str, items: &[Value], proposal: &str) -> Result<S
     for item in items {
         let id = item["id"].as_i64().ok_or("Missing alert id")?;
         db.execute(
-            "INSERT INTO inbox_handoffs(bot,notice,thread) VALUES(?,?,?)",
+            "INSERT INTO inbox_handoffs(bot_id,notice_id,thread_id) VALUES(?,?,?)",
             params![bot, id, thread],
         )
         .map_err(error)?;
@@ -98,7 +98,7 @@ pub(crate) const HANDOFF: &str = "[맡긴 알림]";
 
 fn instruction_after(before: &str) -> String {
     format!(
-        "EXISTS(SELECT 1 FROM messages u WHERE u.thread=m.thread AND u.id>m.id AND u.id<{before}
+        "EXISTS(SELECT 1 FROM messages u WHERE u.thread_id=m.thread_id AND u.id>m.id AND u.id<{before}
     AND u.role='user' AND u.internal=0 AND substr(u.body,1,length(?3))<>?3
     AND u.inbox_alert=0)"
     )
@@ -108,11 +108,11 @@ pub(crate) fn confirmation(db: &Connection, thread: &str, instruction: bool) -> 
     db.query_row(
         &format!(
             "SELECT (NOT ?2 AND EXISTS(SELECT 1 FROM messages m
-            WHERE m.thread=?1 AND m.inbox_alert=1 AND m.id>coalesce((SELECT through FROM thread_checkpoints WHERE thread=?1),0)
+            WHERE m.thread_id=?1 AND m.inbox_alert=1 AND m.id>coalesce((SELECT through FROM thread_checkpoints WHERE thread_id=?1),0)
             AND NOT {}))
-            OR EXISTS(SELECT 1 FROM tasks k JOIN messages m ON m.thread=k.parent
-            WHERE k.child=?1 AND m.inbox_alert=1 AND m.id<?4
-            AND m.id>coalesce((SELECT through FROM thread_checkpoints WHERE thread=k.parent),0)
+            OR EXISTS(SELECT 1 FROM tasks k JOIN messages m ON m.thread_id=k.parent_thread_id
+            WHERE k.child_thread_id=?1 AND m.inbox_alert=1 AND m.id<?4
+            AND m.id>coalesce((SELECT through FROM thread_checkpoints WHERE thread_id=k.parent_thread_id),0)
             AND NOT {})",
             instruction_after("?5"),
             instruction_after("?4")
@@ -125,7 +125,7 @@ pub(crate) fn confirmation(db: &Connection, thread: &str, instruction: bool) -> 
 
 fn started(db: &Connection, thread: &str) -> Result<i64> {
     db.query_row(
-        "SELECT coalesce(min(id),?2) FROM messages WHERE thread=?1",
+        "SELECT coalesce(min(id),?2) FROM messages WHERE thread_id=?1",
         params![thread, i64::MAX],
         |r| r.get(0),
     )
@@ -139,8 +139,8 @@ pub(crate) fn requires_confirmation(db: &Connection, thread: &str) -> Result<boo
 pub(crate) fn alert_in_context(db: &Connection, thread: &str) -> Result<bool> {
     db.query_row(
         "SELECT EXISTS(SELECT 1 FROM messages m
-        WHERE m.inbox_alert=1 AND m.thread IN (SELECT ?1 UNION SELECT parent FROM tasks WHERE child=?1)
-        AND m.id>coalesce((SELECT through FROM thread_checkpoints WHERE thread=m.thread),0))",
+        WHERE m.inbox_alert=1 AND m.thread_id IN (SELECT ?1 UNION SELECT parent_thread_id AS parent FROM tasks WHERE child_thread_id=?1)
+        AND m.id>coalesce((SELECT through FROM thread_checkpoints WHERE thread_id=m.thread_id),0))",
         [thread],
         |r| r.get(0),
     )
@@ -152,7 +152,7 @@ pub(crate) fn manual(db: &Connection, org: &str, bot: &str, notice: i64) -> Resu
     let raw:String=db.query_row(&format!("{CLASSIFIED} SELECT json_object('id',n.id,'sender',n.sender,'request',coalesce(json_extract(n.analysis,'$.summary.request'),substr(n.body,1,1200),n.title)) {MATCH} AND n.id=?5"),params![org,"",false,bot,notice],|r|r.get(0)).optional().map_err(error)?.ok_or("Notification does not match this bot.")?;
     let prior: Option<Option<String>> = db
         .query_row(
-            "SELECT thread FROM inbox_handoffs WHERE bot=? AND notice=?",
+            "SELECT thread_id AS thread FROM inbox_handoffs WHERE bot_id=? AND notice_id=?",
             params![bot, notice],
             |r| r.get(0),
         )
@@ -163,13 +163,13 @@ pub(crate) fn manual(db: &Connection, org: &str, bot: &str, notice: i64) -> Resu
     }
     let item = serde_json::from_str(&raw).map_err(error)?;
     let thread = post(db, bot, &[item], "사용자가 이 알림을 맡겼습니다.")?;
-    let saved:Option<String>=db.query_row("SELECT json_remove(settings,'$.attachments','$.request') FROM thread_run_settings WHERE thread=?",[&thread],|r|r.get(0)).optional().map_err(error)?;
+    let saved:Option<String>=db.query_row("SELECT json_remove(settings,'$.attachments','$.request') FROM thread_run_settings WHERE thread_id=?",[&thread],|r|r.get(0)).optional().map_err(error)?;
     let options = if let Some(raw) = saved {
         serde_json::from_str(&raw).map_err(error)?
     } else {
         let runner: Option<String> = db
             .query_row(
-                "SELECT json_extract(definition,'$.runner') FROM bot_config WHERE bot=?",
+                "SELECT json_extract(definition,'$.runner') FROM bot_config WHERE bot_id=?",
                 [bot],
                 |r| r.get(0),
             )
@@ -202,7 +202,7 @@ pub(super) fn process(
     mut options: impl FnMut() -> Result<Options>,
     mut run: impl FnMut(RunContext, Options) -> Result<String>,
 ) -> Result<()> {
-    let groups=db.prepare("SELECT DISTINCT w.bot,s.org,json_extract(s.config,'$.service') FROM inbox_watches w JOIN inbox_sources s ON s.id=w.source JOIN spaces b ON b.id=w.bot AND s.org=b.org").map_err(error)?
+    let groups=db.prepare("SELECT DISTINCT w.bot_id AS bot,s.org,json_extract(s.config,'$.service') FROM inbox_watches w JOIN inbox_sources s ON s.id=w.inbox_source_id JOIN spaces b ON b.id=w.bot_id AND s.org=b.org").map_err(error)?
         .query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).map_err(error)?.collect::<rusqlite::Result<Vec<_>>>().map_err(error)?;
     for (bot, org, service) in groups {
         for _ in 0..64 {
@@ -229,7 +229,7 @@ pub(super) fn process(
             let Ok(opts) = options() else { break };
             let token = uuid::Uuid::new_v4().to_string();
             for item in &items {
-                tx.execute("INSERT INTO inbox_watch_claims(bot,notice,token,due,attempts)VALUES(?,?,?,?,1) ON CONFLICT(bot,notice) DO UPDATE SET token=excluded.token,due=excluded.due,attempts=attempts+1",params![bot,item["id"].as_i64(),token,now+1800]).map_err(error)?;
+                tx.execute("INSERT INTO inbox_watch_claims(bot_id,notice_id,token,due,attempts)VALUES(?,?,?,?,1) ON CONFLICT(bot_id,notice_id) DO UPDATE SET token=excluded.token,due=excluded.due,attempts=attempts+1",params![bot,item["id"].as_i64(),token,now+1800]).map_err(error)?;
             }
             tx.commit().map_err(error)?;
             let mut data = context.clone();

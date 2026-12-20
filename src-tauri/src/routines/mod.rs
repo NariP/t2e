@@ -92,7 +92,7 @@ fn execute(
     db: &rusqlite::Connection,
     mut task: model::Dispatch,
 ) -> Result<()> {
-    let active:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM spaces s JOIN threads t ON t.space=s.id WHERE s.id=? AND s.org=? AND s.connected=1 AND t.id=? AND t.archived=0)",rusqlite::params![task.spec.project,task.org,task.turn.id],|r|r.get(0)).map_err(|e|e.to_string())?;
+    let active:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM spaces s JOIN threads t ON t.space_id=s.id WHERE s.id=? AND s.org=? AND s.connected=1 AND t.id=? AND t.archived=0)",rusqlite::params![task.spec.project,task.org,task.turn.id],|r|r.get(0)).map_err(|e|e.to_string())?;
     if !active {
         return Err(model::INACTIVE_TARGET.into());
     }
@@ -253,7 +253,7 @@ fn summarize(app: &AppHandle, root: &Path, packet: &str) -> Option<String> {
     let db = database(root).ok()?;
     let runner = db
         .query_row(
-            "SELECT json_extract(definition,'$.runner') FROM bot_config WHERE bot=?",
+            "SELECT json_extract(definition,'$.runner') FROM bot_config WHERE bot_id=?",
             [data["id"].as_str()?],
             |r| r.get::<_, Option<String>>(0),
         )

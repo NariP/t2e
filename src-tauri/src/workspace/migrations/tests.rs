@@ -17,6 +17,7 @@ mod version_22;
 mod version_23;
 mod version_24;
 mod version_25;
+mod version_26;
 mod version_3;
 mod version_4;
 mod version_5;
@@ -1084,8 +1085,8 @@ fn work_done_at_every_start_still_runs_after_the_first_version() {
     let db = model::database(root.path()).unwrap();
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org) VALUES('p','project','P','team');
-         INSERT INTO memories(id,space,category,body) VALUES(7,'p','run','expired');
-         INSERT INTO automatic_run_records(memory,origin,request,created_at) VALUES(7,'automatic','r',1);
+         INSERT INTO memories(id,space_id,category,body) VALUES(7,'p','run','expired');
+         INSERT INTO automatic_run_records(memory_id,origin,request,created_at) VALUES(7,'automatic','r',1);
          DELETE FROM automatic_prune; DELETE FROM run_policy; DELETE FROM remote_preference;
          DELETE FROM runner_profiles; DELETE FROM spaces WHERE id='today';",
     )
@@ -1114,7 +1115,7 @@ fn a_memory_is_saved_with_its_organization_and_excerpt() {
     assert_eq!(
         strings(
             &db,
-            "SELECT space||' '||org||' '||scope_kind||' '||length(excerpt) FROM memories ORDER BY id"
+            "SELECT space_id||' '||org||' '||scope_kind||' '||length(excerpt) FROM memories ORDER BY id"
         ),
         ["p team project 120", "b team org 120", "today  personal 120"]
     );
@@ -1127,7 +1128,7 @@ fn a_file_replaced_while_waiting_for_the_lock_is_the_one_that_opens() {
     drop(model::database(root.path()).unwrap());
     let other = tempdir().unwrap();
     let db = model::database(other.path()).unwrap();
-    db.execute_batch("INSERT INTO threads(id,space,title) VALUES('new','today','New file')")
+    db.execute_batch("INSERT INTO threads(id,space_id,title) VALUES('new','today','New file')")
         .unwrap();
     let replacement = root.path().join("replacement.sqlite3");
     write_backup(&db, &replacement).unwrap();

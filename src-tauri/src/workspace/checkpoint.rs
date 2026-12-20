@@ -3,7 +3,7 @@ use crate::today::open_threads::OpenThreadItem;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
 
-const VISIBLE: &str = "m.thread=?1 AND m.id<?2 AND m.internal=0 AND m.role IN ('user','assistant') AND NOT EXISTS(SELECT 1 FROM relay_notices n WHERE n.message=m.id)";
+const VISIBLE: &str = "m.thread_id=?1 AND m.id<?2 AND m.internal=0 AND m.role IN ('user','assistant') AND NOT EXISTS(SELECT 1 FROM relay_notices n WHERE n.message_id=m.id)";
 const RECENT: usize = 4;
 const RECENT_CHARS: usize = 1000;
 const CONSTRAINTS: usize = 6000;
@@ -40,7 +40,9 @@ fn messages(
 
 fn outcomes(db: &Connection, thread: &str) -> Result<Vec<Outcome>> {
     let mut stmt = db
-        .prepare("SELECT request,body FROM run_outcomes WHERE thread=? ORDER BY rowid DESC LIMIT 6")
+        .prepare(
+            "SELECT request,body FROM run_outcomes WHERE thread_id=? ORDER BY rowid DESC LIMIT 6",
+        )
         .map_err(error)?;
     let rows = stmt
         .query_map([thread], |r| {
@@ -155,7 +157,7 @@ fn section(out: &mut String, heading: &str, lines: &[String]) {
 
 fn last_reply(db: &Connection, thread: &str, request: &str) -> Result<Option<String>> {
     db.query_row(
-        "SELECT body FROM messages WHERE thread=? AND run=? AND role='assistant' ORDER BY id DESC LIMIT 1",
+        "SELECT body FROM messages WHERE thread_id=? AND run=? AND role='assistant' ORDER BY id DESC LIMIT 1",
         params![thread, request],
         |r| r.get(0),
     )
@@ -251,7 +253,7 @@ pub fn checkpoint(
         }
     }
     let mut stmt = db
-        .prepare("SELECT prompt,answer FROM thread_decisions WHERE thread=? AND answer<>'' ORDER BY rowid DESC LIMIT 8")
+        .prepare("SELECT prompt,answer FROM thread_decisions WHERE thread_id=? AND answer<>'' ORDER BY rowid DESC LIMIT 8")
         .map_err(error)?;
     let mut decisions = stmt
         .query_map([thread], |r| {

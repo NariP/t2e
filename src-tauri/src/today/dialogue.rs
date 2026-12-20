@@ -90,7 +90,7 @@ fn members(db: &Connection, org: &str, text: &str, hidden: &[String]) -> Result<
     for bot in &mut chosen {
         bot.responsibility = db
             .query_row(
-                "SELECT coalesce(json_extract(definition,'$.duty'),'') FROM bot_config WHERE bot=?",
+                "SELECT coalesce(json_extract(definition,'$.duty'),'') FROM bot_config WHERE bot_id=?",
                 [&bot.id],
                 |r| r.get(0),
             )
@@ -98,7 +98,7 @@ fn members(db: &Connection, org: &str, text: &str, hidden: &[String]) -> Result<
             .map_err(err)?
             .unwrap_or_default();
         let mut recent = db
-            .prepare("SELECT substr(k.prompt,1,200)||' ('||k.state||')' FROM tasks k JOIN threads t ON t.id=k.parent WHERE t.space=? ORDER BY k.rowid DESC LIMIT 5")
+            .prepare("SELECT substr(k.prompt,1,200)||' ('||k.state||')' FROM tasks k JOIN threads t ON t.id=k.parent_thread_id WHERE t.space_id=? ORDER BY k.rowid DESC LIMIT 5")
             .map_err(err)?;
         bot.recent_tasks = recent
             .query_map([&bot.id], |r| r.get(0))
@@ -119,7 +119,7 @@ fn texts(db: &Connection, sql: &str, org: &str) -> Result<Vec<String>> {
 }
 fn briefing(db: &Connection, org: &str) -> Result<Value> {
     Ok(
-        json!({"projects":texts(db,"SELECT name FROM spaces WHERE kind='project' AND connected=1 AND org=? ORDER BY name LIMIT 30",org)?,"assignments":texts(db,"SELECT substr(a.prompt,1,220)||' ('||a.state||')' FROM tasks a JOIN threads t ON t.id=a.parent JOIN spaces s ON s.id=t.space WHERE s.org=? ORDER BY a.rowid DESC LIMIT 20",org)?,"notifications":texts(db,"SELECT substr(n.title,1,240) FROM notices n JOIN inbox_sources s ON s.id=n.source WHERE s.org=? AND n.unread ORDER BY n.important DESC,n.id DESC LIMIT 20",org)?,"openTodos":texts(db,"SELECT substr(title,1,240) FROM journal WHERE kind='todo' AND evidence='' AND org=? ORDER BY day,id LIMIT 25",org)?,"balances":texts(db,"SELECT service||' '||value||' '||unit FROM today_balances WHERE org=? ORDER BY service",org)?}),
+        json!({"projects":texts(db,"SELECT name FROM spaces WHERE kind='project' AND connected=1 AND org=? ORDER BY name LIMIT 30",org)?,"assignments":texts(db,"SELECT substr(a.prompt,1,220)||' ('||a.state||')' FROM tasks a JOIN threads t ON t.id=a.parent_thread_id JOIN spaces s ON s.id=t.space_id WHERE s.org=? ORDER BY a.rowid DESC LIMIT 20",org)?,"notifications":texts(db,"SELECT substr(n.title,1,240) FROM notices n JOIN inbox_sources s ON s.id=n.inbox_source_id WHERE s.org=? AND n.unread ORDER BY n.important DESC,n.id DESC LIMIT 20",org)?,"openTodos":texts(db,"SELECT substr(title,1,240) FROM journal WHERE kind='todo' AND evidence='' AND org=? ORDER BY day,id LIMIT 25",org)?,"balances":texts(db,"SELECT service||' '||value||' '||unit FROM today_balances WHERE org=? ORDER BY service",org)?}),
     )
 }
 fn record_message(
@@ -140,8 +140,11 @@ fn record_message(
         },
     )
     .map_err(err)?;
-    tx.execute("INSERT INTO today_message_times(message) VALUES(?)", [id])
-        .map_err(err)?;
+    tx.execute(
+        "INSERT INTO today_briefing_messages(message_id) VALUES(?)",
+        [id],
+    )
+    .map_err(err)?;
     Ok(())
 }
 
@@ -152,7 +155,7 @@ fn begin(db: &mut Connection, input: &Request) -> Result<Option<Guard>> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
-    let found:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=? AND s.kind='today' AND (s.org=? OR (? AND s.id='today' AND s.org='')) AND t.archived=0)",params![input.thread,input.organization,input.kind == Kind::Meeting || input.organization=="all"],|r|r.get(0)).map_err(err)?;
+    let found:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND s.kind='today' AND (s.org=? OR (? AND s.id='today' AND s.org='')) AND t.archived=0)",params![input.thread,input.organization,input.kind == Kind::Meeting || input.organization=="all"],|r|r.get(0)).map_err(err)?;
     if !found {
         return Err(
             "Open Today in this organization before starting a meeting or briefing.".into(),
@@ -167,11 +170,11 @@ fn begin(db: &mut Connection, input: &Request) -> Result<Option<Guard>> {
         return Err("Invalid Today request.".into());
     }
     let fingerprint = serde_json::to_string(input).map_err(err)?;
-    let fresh=tx.execute("INSERT OR IGNORE INTO today_dialogues(request,fingerprint,status) VALUES(?,?,'started')",params![input.request,fingerprint]).map_err(err)?;
+    let fresh=tx.execute("INSERT OR IGNORE INTO today_dialogues(request,fingerprint,state) VALUES(?,?,'started')",params![input.request,fingerprint]).map_err(err)?;
     if fresh == 0 {
         let (prior, status): (String, String) = tx
             .query_row(
-                "SELECT fingerprint,status FROM today_dialogues WHERE request=?",
+                "SELECT fingerprint,state AS status FROM today_dialogues WHERE request=?",
                 [&input.request],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -316,7 +319,7 @@ pub(crate) fn respond_started(
         crate::workspace::messages::append_error(&tx, &input.thread, &e).map_err(err)?;
     }
     tx.execute(
-        "UPDATE today_dialogues SET status=? WHERE request=? AND fingerprint=?",
+        "UPDATE today_dialogues SET state=? WHERE request=? AND fingerprint=?",
         params![
             if result.is_ok() { "done" } else { "failed" },
             input.request,
@@ -428,7 +431,7 @@ pub fn build_continue_in_project_handoff(
         rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Deferred).map_err(err)?;
     let allowed: bool = tx
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space
+            "SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space_id
           JOIN spaces p ON p.id=?2 AND p.kind='project' AND p.connected=1
           WHERE t.id=?1 AND t.archived=0 AND s.connected=1 AND s.kind IN ('today','assistant')
             AND p.org=?3 AND (s.org=p.org OR (s.id='today' AND s.org='')))",
@@ -448,7 +451,7 @@ pub fn build_continue_in_project_handoff(
     }
     let mut messages = tx
         .prepare(
-            "SELECT id,role,body FROM messages WHERE thread=?1 AND internal=0 AND role IN ('user','assistant')
+            "SELECT id,role,body FROM messages WHERE thread_id=?1 AND internal=0 AND role IN ('user','assistant')
          AND trim(body)<>'' AND (?2='[]' OR id IN (SELECT value FROM json_each(?2)))
          ORDER BY id DESC LIMIT 8",
         )

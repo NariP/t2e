@@ -6,8 +6,8 @@ pub(super) fn next(db: &Connection) -> Result<Option<i64>> {
 }
 fn watched(db: &Connection, parent: &str, child: &str, key: &str) -> Result<bool> {
     db.query_row("WITH waits(target) AS (
-        SELECT subject FROM run_jobs WHERE thread IN (SELECT id FROM threads WHERE space=(SELECT space FROM threads WHERE id=?1)) AND subject IS NOT NULL AND result IS NULL AND deadline>unixepoch()
-        UNION ALL SELECT i.target FROM wait_group_items i JOIN run_jobs j ON j.id=i.job WHERE j.thread IN (SELECT id FROM threads WHERE space=(SELECT space FROM threads WHERE id=?1)) AND j.subject IS NOT NULL AND j.result IS NULL AND j.deadline>unixepoch() AND i.state='pending'
+        SELECT subject FROM run_jobs WHERE thread_id IN (SELECT id FROM threads WHERE space_id=(SELECT space_id AS space FROM threads WHERE id=?1)) AND subject IS NOT NULL AND result IS NULL AND deadline>unixepoch()
+        UNION ALL SELECT i.target FROM wait_group_items i JOIN run_jobs j ON j.id=i.job_id WHERE j.thread_id IN (SELECT id FROM threads WHERE space_id=(SELECT space_id AS space FROM threads WHERE id=?1)) AND j.subject IS NOT NULL AND j.result IS NULL AND j.deadline>unixepoch() AND i.state='pending'
     ) SELECT EXISTS(SELECT 1 FROM waits WHERE (json_extract(target,'$.kind')='conversation' AND json_extract(target,'$.id')=?2)
         OR (json_extract(target,'$.kind')='background' AND json_extract(target,'$.id')=?3))",params![parent,child,key],|r|r.get(0)).map_err(err)
 }
@@ -21,13 +21,13 @@ pub(super) fn record(
     body: &str,
 ) -> Result<()> {
     db.execute(
-        "DELETE FROM bot_receipts WHERE child=? AND status='waiting'",
+        "DELETE FROM bot_receipts WHERE child_thread_id=? AND state='waiting'",
         [child],
     )
     .map_err(err)?;
     if !watched(db, parent, child, key)? {
         db.execute(
-            "INSERT OR IGNORE INTO bot_receipts(parent,child,request,status,phase,body,due) VALUES(?,?,?,?,?,?,unixepoch()+5)",
+            "INSERT OR IGNORE INTO bot_receipts(parent_thread_id,child_thread_id,request,state,phase,body,due) VALUES(?,?,?,?,?,?,unixepoch()+5)",
             params![parent, child, key, status, phase, body],
         )
         .map_err(err)?;
@@ -35,9 +35,9 @@ pub(super) fn record(
     Ok(())
 }
 pub(super) fn ready_branches(db: &Connection, now: i64) -> Result<HashMap<String, Option<String>>> {
-    let mut stmt = db.prepare("SELECT DISTINCT r.child FROM bot_receipts r JOIN threads p ON p.id=r.parent
-        WHERE r.status='done' AND EXISTS(SELECT 1 FROM bot_receipts ready JOIN threads t ON t.id=ready.parent
-          WHERE t.space=p.space AND ready.due<=?)").map_err(err)?;
+    let mut stmt = db.prepare("SELECT DISTINCT r.child_thread_id AS child FROM bot_receipts r JOIN threads p ON p.id=r.parent_thread_id
+        WHERE r.state='done' AND EXISTS(SELECT 1 FROM bot_receipts ready JOIN threads t ON t.id=ready.parent_thread_id
+          WHERE t.space_id=p.space_id AND ready.due<=?)").map_err(err)?;
     let children = stmt
         .query_map([now], |r| r.get::<_, String>(0))
         .map_err(err)?
@@ -59,8 +59,8 @@ pub(super) fn flush(
 ) -> Result<()> {
     let mut stmt = db
         .prepare(
-            "SELECT t.space FROM bot_receipts r JOIN threads t ON t.id=r.parent
-        WHERE r.due<=? GROUP BY t.space ORDER BY min(r.due)",
+            "SELECT t.space_id AS space FROM bot_receipts r JOIN threads t ON t.id=r.parent_thread_id
+        WHERE r.due<=? GROUP BY t.space_id ORDER BY min(r.due)",
         )
         .map_err(err)?;
     let bots = stmt
@@ -73,15 +73,15 @@ pub(super) fn flush(
             crate::workspace::model::newest_active_thread(db, &bot).map_err(err)?;
         if let Some(parent) = chat {
             if !crate::routines::model::agent_settled(db, &parent)? {
-                db.execute("UPDATE bot_receipts SET due=? WHERE parent IN (SELECT id FROM threads WHERE space=?) AND due<=?",params![now+5,bot,now]).map_err(err)?;
+                db.execute("UPDATE bot_receipts SET due=? WHERE parent_thread_id IN (SELECT id FROM threads WHERE space_id=?) AND due<=?",params![now+5,bot,now]).map_err(err)?;
                 continue;
             }
             if !try_deliver(db, &parent, now, prefs, branches)? {
                 continue;
             }
         }
-        db.execute("UPDATE bot_receipts SET due=NULL,body='' WHERE parent IN (SELECT id FROM threads WHERE space=?) AND status='waiting' AND due<=?",params![bot,now]).map_err(err)?;
-        db.execute("DELETE FROM bot_receipts WHERE parent IN (SELECT id FROM threads WHERE space=?) AND status<>'waiting'",[bot]).map_err(err)?;
+        db.execute("UPDATE bot_receipts SET due=NULL,body='' WHERE parent_thread_id IN (SELECT id FROM threads WHERE space_id=?) AND state='waiting' AND due<=?",params![bot,now]).map_err(err)?;
+        db.execute("DELETE FROM bot_receipts WHERE parent_thread_id IN (SELECT id FROM threads WHERE space_id=?) AND state<>'waiting'",[bot]).map_err(err)?;
     }
     Ok(())
 }
@@ -94,7 +94,7 @@ fn try_deliver(
 ) -> Result<bool> {
     let ctx:Option<(String,String,bool,bool)>=db.query_row("SELECT b.id,b.org,coalesce(c.autonomous,0),
         coalesce(x.paused,0) OR coalesce(json_extract(x.meta,'$.autonomy'),'suggest')='quiet'
-        FROM threads p JOIN spaces b ON b.id=p.space LEFT JOIN bot_config c ON c.bot=b.id LEFT JOIN bot_renderer_settings x ON x.bot=b.id
+        FROM threads p JOIN spaces b ON b.id=p.space_id LEFT JOIN bot_config c ON c.bot_id=b.id LEFT JOIN bot_renderer_settings x ON x.bot_id=b.id
         WHERE p.id=? AND p.archived=0 AND b.kind='bot' AND b.connected=1",[parent],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(err)?;
     let Some((bot, org, auto, quiet)) = ctx else {
         return Ok(true);
@@ -104,11 +104,11 @@ fn try_deliver(
     {
         return Ok(true);
     }
-    let mut stmt=db.prepare("SELECT r.child,r.request,r.status,r.phase,
-        CASE WHEN r.status='waiting' THEN (SELECT prompt FROM thread_decisions WHERE thread=r.child AND root=r.request AND state='pending' LIMIT 1) ELSE r.body END,c.space,c.title FROM bot_receipts r
-        JOIN threads c ON c.id=r.child JOIN spaces s ON s.id=c.space AND s.connected=1 AND s.org=?1
-        JOIN threads p ON p.id=r.parent AND p.space=?2
-        WHERE r.status<>'waiting' OR (r.due<=?3 AND EXISTS(SELECT 1 FROM thread_decisions WHERE root=r.request AND thread=r.child AND state='pending'))
+    let mut stmt=db.prepare("SELECT r.child_thread_id,r.request,r.state,r.phase,
+        CASE WHEN r.state='waiting' THEN (SELECT prompt FROM thread_decisions WHERE thread_id=r.child_thread_id AND root=r.request AND state='pending' LIMIT 1) ELSE r.body END,c.space_id,c.title FROM bot_receipts r
+        JOIN threads c ON c.id=r.child_thread_id JOIN spaces s ON s.id=c.space_id AND s.connected=1 AND s.org=?1
+        JOIN threads p ON p.id=r.parent_thread_id AND p.space_id=?2
+        WHERE r.state<>'waiting' OR (r.due<=?3 AND EXISTS(SELECT 1 FROM thread_decisions WHERE root=r.request AND thread_id=r.child_thread_id AND state='pending'))
         ORDER BY r.rowid").map_err(err)?;
     let mut rows = stmt.query(params![org, bot, now]).map_err(err)?;
     let mut lines = Vec::new();
@@ -156,7 +156,7 @@ fn try_deliver(
             .unwrap_or_default();
         let report: Option<String> = db
             .query_row(
-                "SELECT body FROM run_outcomes WHERE thread=? AND request=?",
+                "SELECT body FROM run_outcomes WHERE thread_id=? AND request=?",
                 params![child, key],
                 |r| r.get(0),
             )
@@ -205,7 +205,7 @@ fn try_deliver(
         params![id, bot, parent, project, kind, phase, text],
     )?;
     db.execute(
-        "INSERT INTO bot_report_batches(request,items) VALUES(?,?)",
+        "INSERT INTO bot_report_batches(request_id,items) VALUES(?,?)",
         params![id, Value::Array(originals).to_string()],
     )
     .map_err(err)?;

@@ -136,7 +136,7 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
     let run: String = ctx
         .db
         .query_row(
-            "SELECT request FROM thread_run_settings WHERE thread=?",
+            "SELECT request FROM thread_run_settings WHERE thread_id=?",
             [ctx.thread],
             |r| r.get(0),
         )
@@ -180,7 +180,7 @@ pub(crate) fn transcript<'a>(
     if !text.starts_with('{') {
         return Ok(text.into());
     }
-    let verified:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM thread_decisions WHERE resume=? AND thread=? AND kind='gitConnection' AND answer=?)",params![turn.request,turn.id,text],|r|r.get(0)).map_err(error)?;
+    let verified:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM thread_decisions WHERE resume=? AND thread_id=? AND kind='gitConnection' AND answer=?)",params![turn.request,turn.id,text],|r|r.get(0)).map_err(error)?;
     if !verified {
         return Ok(text.into());
     }

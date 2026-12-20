@@ -48,18 +48,18 @@ fn sources(
 
     if has_table(db, "journal")? {
         const JOURNAL_FIELDS: &str =
-            "CASE WHEN j.source IS NOT NULL THEN 'msg:#' || j.source ELSE 'journal:#' || j.id END,
-            j.title, nullif(trim(j.day), ''), j.project";
-        const JOURNAL_FILTER: &str = "LEFT JOIN spaces sp ON sp.id = j.project
+            "CASE WHEN j.source_message_id IS NOT NULL THEN 'msg:#' || j.source_message_id ELSE 'journal:#' || j.id END,
+            j.title, nullif(trim(j.day), ''), j.project_id";
+        const JOURNAL_FILTER: &str = "LEFT JOIN spaces sp ON sp.id = j.project_id
             WHERE j.kind = 'todo'
             AND trim(coalesce(j.evidence, '')) = ''
-            AND (j.project IS NULL OR (sp.org=j.org AND sp.connected=1))
+            AND (j.project_id IS NULL OR (sp.org=j.org AND sp.connected=1))
             AND (?1 = '' OR j.org = ?1)
             AND j.org NOT IN (SELECT value FROM json_each(?2))";
         let sql = if has_table(db, "renderer_journal")? {
             format!(
                 "SELECT j.id, j.org, coalesce(rj.public_id, cast(j.id as text)), {JOURNAL_FIELDS}
-                FROM journal j LEFT JOIN renderer_journal rj ON rj.entry = j.id {JOURNAL_FILTER}"
+                FROM journal j LEFT JOIN renderer_journal rj ON rj.entry_id = j.id {JOURNAL_FILTER}"
             )
         } else {
             format!(
@@ -101,7 +101,7 @@ fn sources(
             "NULL"
         };
         let replies_filter = if has_replies {
-            " AND NOT EXISTS(SELECT 1 FROM inbox_replies ir WHERE ir.notice = n.id AND ir.phase = 'sent')"
+            " AND NOT EXISTS(SELECT 1 FROM inbox_replies ir WHERE ir.notice_id = n.id AND ir.phase = 'sent')"
         } else {
             ""
         };
@@ -109,7 +109,7 @@ fn sources(
             "WITH base AS (
                SELECT n.id, s.org, n.title, n.sender, n.attention, n.at, n.url, {policy_expr} AS policy
                FROM notices n
-               JOIN inbox_sources s ON s.id = n.source
+               JOIN inbox_sources s ON s.id = n.inbox_source_id
                WHERE n.unread = 1 AND n.archived=0
                  AND coalesce(json_extract(s.config, '$.service'), '') != 'calendar'
                  AND (?1 = '' OR s.org = ?1)
@@ -148,7 +148,7 @@ fn sources(
     if has_table(db, "routines")? {
         let has_runs = has_table(db, "routine_runs")?;
         let once_done_filter = if has_runs {
-            " AND NOT (coalesce(json_extract(r.definition, '$.trigger.repeat'), '') = 'once' AND EXISTS(SELECT 1 FROM routine_runs rr WHERE rr.routine = r.id AND rr.status = 'succeeded'))"
+            " AND NOT (coalesce(json_extract(r.definition, '$.trigger.repeat'), '') = 'once' AND EXISTS(SELECT 1 FROM routine_runs rr WHERE rr.routine_id = r.id AND rr.state = 'succeeded'))"
         } else {
             ""
         };
@@ -198,8 +198,8 @@ fn sources(
         let mut stmt = db
             .prepare(
                 "SELECT k.request,s.org,substr(k.prompt,1,240),s.id FROM tasks k
-             JOIN threads child ON child.id=k.child JOIN spaces s ON s.id=child.space
-             JOIN threads parent ON parent.id=k.parent JOIN spaces origin ON origin.id=parent.space
+             JOIN threads child ON child.id=k.child_thread_id JOIN spaces s ON s.id=child.space_id
+             JOIN threads parent ON parent.id=k.parent_thread_id JOIN spaces origin ON origin.id=parent.space_id
              WHERE k.state='ready' AND child.archived=0 AND s.connected=1
                AND (origin.org=s.org OR origin.id='today') AND origin.connected=1
                AND origin.id NOT IN (SELECT value FROM json_each(?3))
@@ -245,10 +245,10 @@ fn sources(
     Ok(items)
 }
 
-const RESOLVE_THREADS: &str = "UPDATE open_threads SET status='resolved',snooze_until=NULL
-    WHERE status='open' AND (?1='' OR org_id=?1)
-    AND org_id NOT IN (SELECT value FROM json_each(?2))
-    AND (org_id,source_ref) IN (SELECT organization,source FROM completed)";
+const RESOLVE_THREADS: &str = "UPDATE open_threads SET state='resolved',snooze_until=NULL
+    WHERE state='open' AND (?1='' OR org=?1)
+    AND org NOT IN (SELECT value FROM json_each(?2))
+    AND (org,source_ref) IN (SELECT organization,source FROM completed)";
 
 pub fn reconcile_open_threads(tx: &Transaction<'_>, org: &str, hidden: &[String]) -> Result<usize> {
     let hidden = serde_json::to_string(hidden).map_err(err)?;
@@ -262,7 +262,7 @@ pub fn reconcile_open_threads(tx: &Transaction<'_>, org: &str, hidden: &[String]
         format!(
             "WITH completed(organization,source) AS (
             SELECT j.org,'todo:'||coalesce(r.public_id,cast(j.id AS TEXT))
-            FROM journal j LEFT JOIN renderer_journal r ON r.entry=j.id
+            FROM journal j LEFT JOIN renderer_journal r ON r.entry_id=j.id
             WHERE j.kind='todo' AND trim(j.evidence)<>''
         ) {RESOLVE_THREADS}"
         )
@@ -278,7 +278,7 @@ pub fn reconcile_open_threads(tx: &Transaction<'_>, org: &str, hidden: &[String]
         count += apply(&format!(
             "WITH completed(organization,source) AS (
             SELECT s.org,'job:'||j.id FROM run_jobs j
-            JOIN threads t ON t.id=j.thread JOIN spaces s ON s.id=t.space
+            JOIN threads t ON t.id=j.thread_id JOIN spaces s ON s.id=t.space_id
             WHERE j.state='succeeded'
             AND NOT EXISTS(SELECT 1 FROM tasks k WHERE k.request=j.id)
         ) {RESOLVE_THREADS}"
@@ -287,20 +287,20 @@ pub fn reconcile_open_threads(tx: &Transaction<'_>, org: &str, hidden: &[String]
     count += apply(&format!(
         "WITH completed(organization,source) AS (
         SELECT s.org,'job:'||k.request FROM tasks k
-        JOIN threads t ON t.id=k.child JOIN spaces s ON s.id=t.space
+        JOIN threads t ON t.id=k.child_thread_id JOIN spaces s ON s.id=t.space_id
         WHERE k.state IN ('done','archived')
     ) {RESOLVE_THREADS}"
     ))?;
     if has_table(tx, "notices")? && has_table(tx, "inbox_sources")? {
         let replies = if has_table(tx, "inbox_replies")? {
-            " OR EXISTS(SELECT 1 FROM inbox_replies r WHERE r.notice=n.id AND r.phase='sent')"
+            " OR EXISTS(SELECT 1 FROM inbox_replies r WHERE r.notice_id=n.id AND r.phase='sent')"
         } else {
             ""
         };
         count += apply(&format!(
             "WITH completed(organization,source) AS (
             SELECT s.org,'notice:'||n.id FROM notices n
-            JOIN inbox_sources s ON s.id=n.source WHERE n.unread=0 OR n.archived=1{replies}
+            JOIN inbox_sources s ON s.id=n.inbox_source_id WHERE n.unread=0 OR n.archived=1{replies}
         ) {RESOLVE_THREADS}"
         ))?;
     }
@@ -310,9 +310,9 @@ pub fn reconcile_open_threads(tx: &Transaction<'_>, org: &str, hidden: &[String]
 fn record_active(tx: &Transaction<'_>, items: &[OpenThreadItem]) -> Result<()> {
     let mut stmt = tx
         .prepare(
-            "INSERT INTO open_threads(org_id,source_ref) VALUES(?,?)
-         ON CONFLICT(org_id,source_ref) DO UPDATE SET status='open',snooze_until=NULL
-         WHERE status='resolved'",
+            "INSERT INTO open_threads(org,source_ref) VALUES(?,?)
+         ON CONFLICT(org,source_ref) DO UPDATE SET state='open',snooze_until=NULL
+         WHERE state='resolved'",
         )
         .map_err(err)?;
     for item in items {
@@ -340,7 +340,7 @@ fn awake(db: &Connection, mut items: Vec<OpenThreadItem>, now: i64) -> Result<Ve
     if has_table(db, "open_threads")? {
         let mut query = db
             .prepare(
-                "SELECT org_id,source_ref FROM open_threads WHERE status='open' AND snooze_until>?",
+                "SELECT org AS org_id,source_ref FROM open_threads WHERE state='open' AND snooze_until>?",
             )
             .map_err(err)?;
         let snoozed = query
@@ -404,7 +404,7 @@ pub fn snooze_open_thread(
         .ok_or("No active open thread in this organization.")?;
     record_active(&tx, &[item])?;
     tx.execute(
-        "UPDATE open_threads SET snooze_until=? WHERE org_id=? AND source_ref=?",
+        "UPDATE open_threads SET snooze_until=? WHERE org=? AND source_ref=?",
         params![snooze_until, org, id],
     )
     .map_err(err)?;

@@ -5,7 +5,7 @@ fn pending_bubbles_and_counts_only_use_visible_live_conversations() {
     let dir = tempfile::tempdir().unwrap();
     let root = ProfileRoot::open(dir.path().to_path_buf()).unwrap();
     let db = crate::workspace::model::database(&root.0).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('bot-a','bot','A','work'),('bot-b','bot','B','work'),('project','project','P','personal'); INSERT INTO threads(id,space,title) VALUES('a','bot-a','Allowed'),('b','bot-b','Hidden bot'),('p','project','Hidden org'); INSERT INTO run_jobs(id,thread,record) VALUES('1','a','{\"state\":\"running\",\"nextAt\":0}'),('2','p','{\"state\":\"running\",\"nextAt\":0}'),('3','b','{\"state\":\"running\",\"nextAt\":0}');").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('bot-a','bot','A','work'),('bot-b','bot','B','work'),('project','project','P','personal'); INSERT INTO threads(id,space_id,title) VALUES('a','bot-a','Allowed'),('b','bot-b','Hidden bot'),('p','project','Hidden org'); INSERT INTO run_jobs(id,thread_id,record) VALUES('1','a','{\"state\":\"running\",\"nextAt\":0}'),('2','p','{\"state\":\"running\",\"nextAt\":0}'),('3','b','{\"state\":\"running\",\"nextAt\":0}');").unwrap();
     let queue = Pet::default();
     for id in ["a", "b", "p"] {
         queue.track(id, true).unwrap();
@@ -61,7 +61,7 @@ fn a_broken_entry_in_the_hidden_lists_keeps_today_conversations_visible() {
     let db = crate::workspace::model::database(&root.0).unwrap();
     db.execute_batch(
         "INSERT INTO spaces(id,kind,name,org) VALUES('bot','bot','Bot','work');
-         INSERT INTO threads(id,space,title) VALUES('t','today','Today'),('b','bot','Bot');",
+         INSERT INTO threads(id,space_id,title) VALUES('t','today','Today'),('b','bot','Bot');",
     )
     .unwrap();
     let queue = Pet::default();
