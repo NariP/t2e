@@ -49,8 +49,6 @@ fn save(
     let id = Uuid::new_v4();
     let bytes = Zeroizing::new(serde_json::to_vec(cred).map_err(err)?);
     vault::write_secrets_with(root, key, &[(&id.to_string(), &bytes)], |db| {
-        db.execute_batch(crate::workspace::legacy_baseline::other_files::BROWSER_LOGINS)
-            .map_err(err)?;
         db.execute(
             "INSERT INTO browser_logins(id,org,origin,label) VALUES(?,?,?,?)",
             params![id.to_string(), org, origin, label.trim()],
@@ -119,9 +117,7 @@ pub(crate) fn labels(root: &Path, org: &str, origin: &str) -> Result<Value> {
     if !path.is_file() {
         return Ok(json!([]));
     }
-    let db = crate::sqlite::open(path).map_err(err)?;
-    db.execute_batch(crate::workspace::legacy_baseline::other_files::BROWSER_LOGINS)
-        .map_err(err)?;
+    let db = crate::sqlite::vault(path)?;
     let mut q = db
         .prepare("SELECT id,label FROM browser_logins WHERE org=? AND origin=? ORDER BY label")
         .map_err(err)?;
@@ -152,9 +148,7 @@ fn read(
     id: Uuid,
     key: &impl vault::WrappingKey,
 ) -> Result<Credential> {
-    let db = crate::sqlite::open(root.join("vault.sqlite")).map_err(err)?;
-    db.execute_batch(crate::workspace::legacy_baseline::other_files::BROWSER_LOGINS)
-        .map_err(err)?;
+    let db = crate::sqlite::vault(root.join("vault.sqlite"))?;
     let bound: Option<i64> = db
         .query_row(
             "SELECT 1 FROM browser_logins WHERE id=? AND org=? AND origin=?",
@@ -181,9 +175,7 @@ fn read(
     })
 }
 fn forget(root: &Path, org: &str, origin: &str, id: Uuid) -> Result<()> {
-    let mut db = crate::sqlite::open(root.join("vault.sqlite")).map_err(err)?;
-    db.busy_timeout(std::time::Duration::from_secs(4))
-        .map_err(err)?;
+    let mut db = crate::sqlite::vault(root.join("vault.sqlite"))?;
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(err)?;

@@ -281,8 +281,7 @@ pub const MIGRATIONS: &[Migration] = &[
 pub const LATEST: i64 = MIGRATIONS[MIGRATIONS.len() - 1].version;
 
 pub fn version(db: &Connection) -> Result<i64> {
-    db.query_row("PRAGMA user_version", [], |row| row.get(0))
-        .map_err(err)
+    t2e_worker::storage::version(db)
 }
 
 fn newer(language: Language, found: i64) -> String {

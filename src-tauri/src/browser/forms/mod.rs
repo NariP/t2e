@@ -1,6 +1,5 @@
 use super::{scope, scope_id, tab_label, web_url, ProfileRoot};
 use crate::organizations::vault;
-use rusqlite::OpenFlags;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -47,8 +46,7 @@ fn load(root: &Path, org: &str, key: &impl vault::WrappingKey) -> Result<Profile
     if !source.exists() {
         return Ok(Profile::new());
     }
-    let db = crate::sqlite::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|_| "Cannot read contact profile")?;
+    let db = crate::sqlite::read_vault(source).map_err(|_| "Cannot read contact profile")?;
     let id = id(root, org)?;
     let count: i64 = db
         .query_row(

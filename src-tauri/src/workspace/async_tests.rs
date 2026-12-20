@@ -173,3 +173,50 @@ async fn verify_command_queue(interrupted: bool) {
     }
     assert!(events.try_recv().is_err());
 }
+
+#[test]
+fn s6_sending_one_message_keeps_the_connection_open_budget() {
+    let home = tempfile::tempdir().unwrap();
+    let db = database(home.path()).unwrap();
+    let thread = model::new_thread(&db, "today", "Synthetic").unwrap();
+    let (entered, events) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    let app = mock_builder()
+        .manage(ProfileRoot(home.path().into()))
+        .manage(Runner {
+            entered,
+            resume: Mutex::new(resume),
+        })
+        .build(mock_context(noop_assets()))
+        .unwrap();
+    release.send(Ok(())).unwrap();
+    let request = Turn {
+        id: thread,
+        request: "connection-contract".into(),
+        text: "Synthetic message".into(),
+    };
+    let opens = crate::sqlite::count_opens(|| {
+        run_locally(
+            app.handle(),
+            home.path(),
+            &request,
+            Options::builtin(crate::onboarding::RunnerId::Codex),
+            false,
+        )
+        .unwrap()
+    });
+    assert_eq!(
+        events.recv_timeout(Duration::from_secs(1)).unwrap(),
+        request.text
+    );
+    println!("Opened {opens} SQLite connections while sending one message");
+    assert!((1..=2).contains(&opens));
+    let count: i64 = db
+        .query_row(
+            "SELECT count(*) FROM messages WHERE thread_id=?",
+            [&request.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 2);
+}

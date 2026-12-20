@@ -80,6 +80,7 @@ export const BUDGET = {
   stateWithoutCheck: 0,
   timeNames: 0,
   localClockReads: 0,
+  directSqliteOpens: 0,
   sqlLocaltime: 0,
   threadRefWithoutFk: 0,
   foreignKeyColumnNames: 0,
@@ -264,6 +265,7 @@ export function inspectSources(files, tables) {
     unusedTables: [],
     deferredTransactions: [],
     localClockReads: [],
+    directSqliteOpens: [],
     sqlLocaltime: [],
   };
   const sources = files.map((file) => ({ name: file.name, text: productCode(file) }));
@@ -276,6 +278,11 @@ export function inspectSources(files, tables) {
     if (!sources.some((source) => used.test(source.text))) found.unusedTables.push(table);
   }
   for (const source of sources) {
+    if (source.name !== "storage/open.rs") {
+      for (const match of source.text.matchAll(/\bConnection::open(?:_with_flags)?\b/gu)) {
+        found.directSqliteOpens.push(`${source.name}:${lineOf(source.text, match.index)}`);
+      }
+    }
     if (source.name !== "clock.rs") {
       for (const match of source.text.matchAll(/\b(?:Local::now|chrono::Local)\b/gu)) {
         found.localClockReads.push(`${source.name}:${lineOf(source.text, match.index)}`);
@@ -687,7 +694,7 @@ async function rustFiles(root) {
   );
 }
 
-export async function inspectRepository(root) {
+export async function inspectRepository(root, fixtureSql = "") {
   const schema = await readFile(join(root, SNAPSHOT), "utf8");
   const files = await rustFiles(root);
   const examplesDir = join(root, "src-tauri", "examples");
@@ -704,7 +711,11 @@ export async function inspectRepository(root) {
       })),
   );
   const tables = inspectSchema(schema);
-  const plans = inspectPlans(schema, files);
+  const plans = inspectPlans(
+    `${schema}
+${fixtureSql}`,
+    files,
+  );
   return {
     ...tables,
     ...inspectSources(files, tables.tables),

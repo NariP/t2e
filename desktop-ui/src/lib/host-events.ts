@@ -10,6 +10,7 @@ export type HostEvents = {
   "t2e:run-error": { thread: string; request: string; reason: string };
   "t2e:routines": unknown;
   "t2e:routine-error": string;
+  "t2e:storage-check-failed": null;
   "t2e:pet-update": null;
   "t2e:pet-open": { id: string } | null;
   "t2e:workspace-changed": null;

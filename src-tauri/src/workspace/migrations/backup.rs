@@ -41,6 +41,7 @@ pub(super) fn ensure_room(need: u64, free: u64, language: Language) -> Result<()
 }
 
 pub fn write(db: &Connection, target: &Path) -> Result<()> {
+    crate::storage::health::allow_backup(db)?;
     let dir = target.parent().ok_or("Missing backup folder.")?;
     let size: i64 = db
         .query_row(

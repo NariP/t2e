@@ -74,6 +74,7 @@ pub(crate) fn table_exists(db: &Connection, table: &str) -> Result<bool> {
 }
 
 pub(crate) fn configure_connection(db: &Connection) -> Result<()> {
+    t2e_worker::storage::harden(db)?;
     db.set_db_config(
         rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
         true,

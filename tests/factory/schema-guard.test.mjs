@@ -478,3 +478,21 @@ test("JSON key guard rejects newly written legacy names but permits explicit rea
   assert.ok(inspectJsonKeyNames(old).includes("flows.rs: Seed reintroduces project"));
   assert.ok(!inspectJsonKeyNames(canonical).some((error) => error.startsWith("flows.rs:")));
 });
+
+test("S6 large table scan count is unchanged with 100,000 messages and jobs", async () => {
+  const fixture = `
+    INSERT INTO spaces(id,kind,name,org) VALUES('synthetic','project','Synthetic','personal');
+    WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<400)
+      INSERT INTO threads(id,space_id,title) SELECT 'thread-'||i,'synthetic','Synthetic' FROM seq;
+    WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<100000)
+      INSERT INTO messages(thread_id,role,body)
+        SELECT 'thread-'||(1+(i%400)),'user','Synthetic' FROM seq;
+    WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<100000)
+      INSERT INTO run_jobs(id,thread_id,record)
+        SELECT 'job-'||i,'thread-'||(1+(i%400)),'{"state":"waiting","nextAt":0}' FROM seq;
+  `;
+  const before = await inspectRepository(process.cwd());
+  const populated = await inspectRepository(process.cwd(), fixture);
+  assert.equal(before.largeTableScans.length, BUDGET.largeTableScans);
+  assert.deepEqual(populated.largeTableScans, before.largeTableScans);
+});

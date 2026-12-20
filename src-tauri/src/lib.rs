@@ -20,6 +20,7 @@ pub mod remote;
 mod runner_rpc;
 mod runners;
 pub mod skill_improvement;
+#[path = "storage/open.rs"]
 mod sqlite;
 #[cfg(test)]
 mod sqlite_trace;

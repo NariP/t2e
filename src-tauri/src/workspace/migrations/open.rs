@@ -62,7 +62,6 @@ fn identity(path: &Path) -> Result<(u64, u64)> {
 
 fn connect(path: &Path) -> Result<Connection> {
     let db = crate::sqlite::open(path).map_err(err)?;
-    db.busy_timeout(Duration::from_secs(4)).map_err(err)?;
     configure_connection(&db)?;
     Ok(db)
 }
@@ -137,8 +136,8 @@ pub(super) fn open(root: &Path, may_upgrade: bool) -> Result<Connection> {
 
 pub(crate) fn reopen(db: &Connection, wait: Duration) -> Result<Connection> {
     let copy = crate::sqlite::open(db.path().ok_or("Missing workspace database.")?).map_err(err)?;
-    copy.busy_timeout(wait).map_err(err)?;
     configure_connection(&copy)?;
+    copy.busy_timeout(wait).map_err(err)?;
     match version(&copy)? {
         LATEST => Ok(copy),
         found if found > LATEST => Err(newer(Language::for_database(&copy), found)),
@@ -162,7 +161,7 @@ pub(crate) fn reader(path: &Path) -> Result<Reader> {
     };
     let db =
         crate::sqlite::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(err)?;
-    db.busy_timeout(Duration::from_secs(4)).map_err(err)?;
+    configure_connection(&db)?;
     match version(&db)? {
         LATEST => {
             profile.presence = Some(presence);
@@ -297,5 +296,8 @@ pub(super) fn restore_with(
         .and_then(|dir| dir.sync_all())
         .map_err(err)?;
     backup::settled(&root);
+    if let Err(error) = crate::storage::health::clear_after_restore(&root) {
+        eprintln!("Could not clear the previous workspace integrity result: {error}");
+    }
     Ok(())
 }

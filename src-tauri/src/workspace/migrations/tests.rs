@@ -1448,3 +1448,46 @@ fn opening_waits_longer_while_another_process_is_upgrading() {
 #[cfg(test)]
 #[path = "tests/version_28.rs"]
 mod version_28;
+
+fn mark_s6_failed(root: &TempDir) {
+    crate::profile::ProfileRoot(root.path().to_owned())
+        .write(
+            "workspace-integrity",
+            &serde_json::json!({"day":"2026-12-20","healthy":false}),
+        )
+        .unwrap();
+}
+
+#[test]
+fn s6_a_healthy_workspace_opens_after_a_previous_failed_check() {
+    for malformed in [false, true] {
+        let root = tempdir().unwrap();
+        drop(old(&root));
+        mark_s6_failed(&root);
+        if malformed {
+            fs::write(
+                root.path().join("settings/workspace-integrity.json"),
+                "malformed",
+            )
+            .unwrap();
+        }
+        let db = model::database(root.path()).unwrap();
+        assert_eq!(version(&db).unwrap(), LATEST);
+        assert_eq!(strings(&db, "SELECT body FROM messages"), ["Earlier"]);
+    }
+}
+
+#[test]
+fn s6_restoring_a_healthy_backup_discards_the_previous_integrity_state() {
+    let root = tempdir().unwrap();
+    let saved = written_since_backup(&root);
+    mark_s6_failed(&root);
+    restore(root.path(), &saved).unwrap();
+    assert!(crate::profile::ProfileRoot(root.path().to_owned())
+        .read("workspace-integrity")
+        .unwrap()
+        .is_none());
+    let db = model::database(root.path()).unwrap();
+    assert_eq!(version(&db).unwrap(), LATEST);
+    assert_eq!(strings(&db, "SELECT body FROM messages"), ["Earlier"]);
+}

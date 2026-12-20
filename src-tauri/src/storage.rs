@@ -2,6 +2,7 @@
 mod conversation_file_tests;
 pub mod creative;
 mod disk;
+pub(crate) mod health;
 pub(crate) mod made_media;
 pub(crate) mod maintenance;
 pub(crate) mod media;
@@ -30,7 +31,7 @@ use std::{
     sync::{Mutex, MutexGuard, OnceLock},
     time::{Duration, Instant},
 };
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Default)]
 pub struct Maintenance {
@@ -141,6 +142,7 @@ pub fn start_power_schedule(app: &AppHandle) {
     if isolated() {
         return;
     }
+    let opened = Instant::now();
     std::thread::spawn(move || loop {
         let state = app.state::<Maintenance>();
         let root = app.state::<ProfileRoot>();
@@ -153,6 +155,15 @@ pub fn start_power_schedule(app: &AppHandle) {
             }
             if let Err(e) = power.update(&root.0, false) {
                 power.error = Some(e);
+            }
+        }
+        if opened.elapsed().as_secs() >= health::IDLE_SECONDS as u64 {
+            match health::inspect(&root.0, crate::clock::now()) {
+                Ok(Some(false)) => {
+                    let _ = app.emit("t2e:storage-check-failed", ());
+                }
+                Err(reason) => eprintln!("Workspace integrity check: {reason}"),
+                _ => (),
             }
         }
         let secs = 60 - chrono::Utc::now().second();

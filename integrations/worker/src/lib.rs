@@ -2,10 +2,11 @@ pub mod account;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{path::Path, time::Duration};
+use std::path::Path;
 
 pub mod addon;
 pub mod compose;
+pub mod storage;
 
 type Result<T> = std::result::Result<T, String>;
 fn error(e: impl ToString) -> String {
@@ -139,16 +140,23 @@ impl Operation {
 }
 pub fn open(dir: &Path) -> Result<Connection> {
     std::fs::create_dir_all(dir).map_err(error)?;
-    let db = Connection::open(dir.join("worker.sqlite3")).map_err(error)?;
-    db.busy_timeout(Duration::from_secs(4)).map_err(error)?;
-    db.execute_batch("PRAGMA foreign_keys=ON;
-      CREATE TABLE IF NOT EXISTS work(org TEXT NOT NULL,id TEXT NOT NULL,definition TEXT NOT NULL,op TEXT NOT NULL,due INTEGER,interval INTEGER NOT NULL,lease INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(org,id));
+    let db = storage::connect(&dir.join("worker.sqlite3"), false)?;
+    storage::upgrade_to_v1(&db, |tx| {
+        tx.execute_batch("      CREATE TABLE IF NOT EXISTS work(org TEXT NOT NULL,id TEXT NOT NULL,definition TEXT NOT NULL,op TEXT NOT NULL,due INTEGER,interval INTEGER NOT NULL,lease INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(org,id));
       CREATE INDEX IF NOT EXISTS due_work ON work(due) WHERE due IS NOT NULL;
       CREATE TABLE IF NOT EXISTS subscriptions(org TEXT NOT NULL,id TEXT NOT NULL,enabled INTEGER NOT NULL,PRIMARY KEY(org,id));
       CREATE TABLE IF NOT EXISTS records(seq INTEGER PRIMARY KEY,org TEXT NOT NULL,source TEXT NOT NULL,id TEXT NOT NULL,occurrence TEXT NOT NULL,at INTEGER NOT NULL,ok INTEGER NOT NULL,body TEXT NOT NULL,UNIQUE(org,source,id,occurrence));
       CREATE INDEX IF NOT EXISTS org_records ON records(org,seq DESC);").map_err(error)?;
-    addon::prepare(&db)?;
-    compose::prepare(&db)?;
+        addon::prepare(tx)?;
+        compose::prepare(tx)
+    })?;
+    storage::enable_wal(&db)?;
+    Ok(db)
+}
+
+pub fn read_workspace(dir: &Path) -> Result<Connection> {
+    let db = storage::connect(&dir.join("worker.sqlite3"), true)?;
+    storage::configure_reader(&db)?;
     Ok(db)
 }
 impl Input {

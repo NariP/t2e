@@ -130,11 +130,9 @@ pub(crate) fn write_secrets_with(
             return Err("Enter a secret value.".into());
         }
     }
-    let mut db = crate::sqlite::open(root.join("vault.sqlite")).map_err(sql)?;
+    let mut db = crate::sqlite::vault(root.join("vault.sqlite"))?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(sql)?;
-    tx.execute_batch(crate::workspace::legacy_baseline::other_files::VAULT)
         .map_err(sql)?;
     accessible(&tx)?;
     let key = master(&tx, root, provider, true)?;
@@ -160,11 +158,7 @@ pub(super) fn read_matching(
     expected: Option<&[u8; 32]>,
 ) -> Result<Zeroizing<Vec<u8>>, String> {
     use sha2::{Digest, Sha256};
-    let mut conn = crate::sqlite::open_with_flags(
-        root.join("vault.sqlite"),
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )
-    .map_err(sql)?;
+    let mut conn = crate::sqlite::read_vault(root.join("vault.sqlite"))?;
     let db = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)
         .map_err(sql)?;
@@ -213,8 +207,7 @@ pub fn status(root: &Path) -> Result<serde_json::Value, String> {
     {
         return Ok(serde_json::json!({"initialized":false,"locked":false,"count":0}));
     }
-    let db = crate::sqlite::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(sql)?;
+    let db = crate::sqlite::read_vault(path)?;
     let initialized: bool = db
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM vault_key WHERE id=1)",
@@ -242,11 +235,9 @@ pub fn control(
     if action != "initialize" && !path.is_file() {
         return Err("Initialize the local vault first.".into());
     }
-    let mut db = crate::sqlite::open(path).map_err(sql)?;
+    let mut db = crate::sqlite::vault(path)?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(sql)?;
-    tx.execute_batch(crate::workspace::legacy_baseline::other_files::VAULT)
         .map_err(sql)?;
     if action == "initialize" {
         accessible(&tx)?;

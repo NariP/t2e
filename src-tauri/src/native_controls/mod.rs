@@ -37,9 +37,7 @@ pub fn handle(
     if matches!(action, Action::Apps | Action::Permission) {
         return host(&json!({"op":if matches!(action,Action::Apps){"apps"}else{"permission"}}));
     }
-    let db = crate::sqlite::open(root.join("native-controls.sqlite")).map_err(err)?;
-    db.execute_batch(crate::workspace::legacy_baseline::other_files::NATIVE_CONTROLS)
-        .map_err(err)?;
+    let db = crate::sqlite::native_controls(root)?;
     db.execute("DELETE FROM reviews WHERE expires<unixepoch()", [])
         .map_err(err)?;
     match action {

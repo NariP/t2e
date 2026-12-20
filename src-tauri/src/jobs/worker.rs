@@ -336,8 +336,7 @@ pub(super) fn next(root: &Path) -> Result<Option<i64>> {
     if !path.is_file() {
         return Ok(None);
     }
-    let db = crate::sqlite::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(err)?;
+    let db = t2e_worker::read_workspace(&root.join("worker"))?;
     db.query_row(
         "SELECT MIN(MAX(due,lease)) FROM work WHERE due IS NOT NULL",
         [],
