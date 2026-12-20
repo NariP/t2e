@@ -36,6 +36,7 @@ import { perWorkspace, sameRows, useBots, useWorkspaceSelect } from "@/lib/bots"
 import { type Preference, settingRequest } from "@/lib/settings";
 import { useAppToolEvents } from "@/lib/use-app-tool-events";
 import { applyMention, useBotMentions } from "@/lib/use-bot-mentions";
+import { useStopControls } from "@/lib/use-stopping";
 import {
   currentToday,
   orgScope,
@@ -390,6 +391,7 @@ export function TodayWorkspace({
   const editForm = useRef<HTMLFormElement>(null);
   const queueEdit = useFollowupComposer(assistant?.id, !busy, editForm);
   const active = !!assistant && ["running", "waiting", "queued"].includes(assistant.status);
+  const stopControls = useStopControls(assistant, active, call);
   const sessionProvider = assistant?.provider;
   const [seenProvider, setSeenProvider] = useState<{ id: string; provider?: Provider } | null>(
     null,
@@ -722,6 +724,7 @@ export function TodayWorkspace({
             value={prompt}
             onChange={setPrompt}
             voiceActive={voiceActive}
+            popupOpen={mentionMatches.length > 0}
             onSend={() => launch(prompt)}
             deferSend={route.pending ? route.submitWhenReady : undefined}
             slash={slash}
@@ -774,11 +777,11 @@ export function TodayWorkspace({
               busy,
               sendDisabled: route.pending || !!route.error,
               sendLabel: "요청 보내기",
+              ...stopControls,
               onStop: () => {
-                if (assistant)
-                  void call("stop_work", { sessionId: assistant.id }).catch((e) =>
-                    setError(errorMessage(e, "오늘 작업을 마치지 못했어요.")),
-                  );
+                void stopControls
+                  .stop()
+                  .catch((e) => setError(errorMessage(e, "오늘 작업을 마치지 못했어요.")));
               },
             }}
           />

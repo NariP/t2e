@@ -1,3 +1,4 @@
+import { escapeAction } from "@/lib/stopping";
 import { useAutoGrow } from "@/lib/use-auto-grow";
 import { useHeldSubmit } from "@/lib/use-held-submit";
 import type { Session } from "@/lib/workspace";
@@ -33,6 +34,8 @@ type Actions = {
   sendDisabled?: boolean;
   sendLabel: string;
   stopDisabled?: boolean;
+  stopping?: boolean;
+  lastSent?: string;
   stopFill?: string;
   className?: string;
   onStop: () => void;
@@ -53,6 +56,7 @@ type Props = {
   readOnly?: boolean;
   modifiedEnter?: boolean;
   ignoreDrop?: boolean;
+  popupOpen?: boolean;
   editor: ReturnType<typeof useFollowupComposer>;
   attachment: ReturnType<typeof useComposerAttachments>;
   slash?: Pick<ReturnType<typeof useSlashLauncher>, "menu" | "inputProps" | "onKeyDown">;
@@ -67,7 +71,8 @@ function SendAction({
   actions,
   hasDraft,
   blocked,
-}: { actions: Actions; hasDraft: boolean; blocked: boolean }) {
+  onStop,
+}: { actions: Actions; hasDraft: boolean; blocked: boolean; onStop: () => void }) {
   if (actions.running && hasDraft) return <FollowupControls disabled={blocked} />;
   if (actions.running)
     return (
@@ -76,9 +81,10 @@ function SendAction({
         size="icon"
         data-icon-primary=""
         className={actions.className}
-        disabled={actions.stopDisabled}
+        disabled={actions.stopDisabled || actions.stopping}
         aria-label="작업 중단"
-        onClick={actions.onStop}
+        title="중단 (Esc)"
+        onClick={onStop}
       >
         <Square fill={actions.stopFill ?? "none"} />
       </Button>
@@ -153,6 +159,7 @@ export function ChatComposer({
   onChange,
   onSend,
   placeholder,
+  popupOpen,
   readOnly,
   toolbarClass,
   voiceActive,
@@ -174,14 +181,27 @@ export function ChatComposer({
     if (!actions.running && deferSend) return deferSend(form);
     onSend();
   }
+  function stop() {
+    if (actions.stopDisabled || actions.stopping) return;
+    if (!hasDraft && actions.lastSent) onChange(actions.lastSent);
+    actions.onStop();
+  }
+  function onEscape(event: KeyboardEvent<HTMLTextAreaElement>) {
+    const action = escapeAction({
+      composing: false,
+      menuOpen: !!popupOpen,
+      editing: editor.editing,
+      running: actions.running,
+    });
+    if (action === "ignore" || action === "menu") return;
+    event.preventDefault();
+    if (action === "cancelEdit") editor.cancel();
+    else stop();
+  }
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (editor.editing && event.key === "Escape") {
-      event.preventDefault();
-      editor.cancel();
-      return;
-    }
     if (!editor.editing && slash?.onKeyDown(event)) return;
+    if (event.key === "Escape") return onEscape(event);
     const sendKey = modifiedEnter ? event.metaKey || event.ctrlKey : !event.shiftKey;
     if (event.key !== "Enter" || !sendKey) return;
     event.preventDefault();
@@ -232,7 +252,7 @@ export function ChatComposer({
         <div className={`${toolbarClass} compact-composebar`}>
           <ToolRow tools={tools} pick={attachment.pick} />
           <VoiceInput {...tools.voice} value={value} onChange={onChange} />
-          <SendAction actions={actions} blocked={blocked} hasDraft={hasDraft} />
+          <SendAction actions={actions} blocked={blocked} hasDraft={hasDraft} onStop={stop} />
         </div>
       )}
     </form>

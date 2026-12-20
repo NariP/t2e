@@ -25,7 +25,15 @@ export function TaskResults({ reports }: { reports?: Reports }) {
   );
 }
 
-export function thinkingLabel(last?: { internal?: boolean; text: string }, reporting?: boolean) {
+export function waitingLabel(
+  session: { status: string; reporting?: boolean },
+  last?: { internal?: boolean; text: string },
+) {
+  return session.status === "queued"
+    ? "동시에 돌릴 수 있는 수가 차서 순서를 기다리는 중이에요…"
+    : thinkingLabel(last, session.reporting);
+}
+function thinkingLabel(last?: { internal?: boolean; text: string }, reporting?: boolean) {
   if (reporting) return "결과를 정리하는 중…";
   if (last?.internal && /^\[봇 보고\]/.test(last.text)) {
     const n = /(\d+)건/.exec(last.text)?.[1];
@@ -33,5 +41,5 @@ export function thinkingLabel(last?: { internal?: boolean; text: string }, repor
   }
   if (last?.internal && /^\[맡긴 알림\]/.test(last.text))
     return "새 알림을 읽고 할 일을 정리하는 중…";
-  return "생각 중…";
+  return "생각하는 중…";
 }

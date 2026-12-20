@@ -54,6 +54,7 @@ pub(crate) fn stop_in(root: &std::path::Path, session_id: String) -> Result<(), 
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
     let cancelled = crate::jobs::cancel_waits(&tx, &session_id)?;
+    hold_queue(&tx, &session_id)?;
     tx.commit().map_err(|e| e.to_string())?;
     if cancelled {
         crate::jobs::notify_wakes(root);
@@ -71,9 +72,50 @@ pub fn stop_work(session_id: String) -> Result<(), String> {
     crate::jobs::wake_waiting_runs();
     Ok(())
 }
+/// A stop the user asked for keeps their queued messages from sending by themselves.
+fn hold_queue(db: &rusqlite::Connection, thread: &str) -> Result<(), String> {
+    db.execute(
+        "UPDATE followups SET state='held' WHERE thread=? AND state='ready'
+         AND NOT EXISTS(SELECT 1 FROM wait_resumes w WHERE w.followup=followups.id)
+         AND NOT EXISTS(SELECT 1 FROM async_results a WHERE a.followup=followups.id)",
+        [thread],
+    )
+    .map(drop)
+    .map_err(|e| e.to_string())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_user_stop_holds_queued_messages_but_not_internal_results() {
+        use crate::workspace::model::{database, followups};
+        let root = tempfile::tempdir().unwrap();
+        let db = database(root.path()).unwrap();
+        db.execute_batch(
+            "INSERT INTO threads(id,space,title) VALUES('held','today','A'),('other','today','B')",
+        )
+        .unwrap();
+        let opts: crate::workspace::Options =
+            serde_json::from_value(serde_json::json!({"runner":"codex","model":""})).unwrap();
+        followups::add(&db, "held", "Mine", opts.clone()).unwrap();
+        let result = followups::add(&db, "held", "Background result", opts.clone()).unwrap();
+        followups::add(&db, "other", "Elsewhere", opts).unwrap();
+        db.execute(
+            "INSERT INTO async_results(thread,kind,target,followup) VALUES('held','job','x',?)",
+            [result["id"].as_i64()],
+        )
+        .unwrap();
+        let _ = stop_in(root.path(), "held".into());
+        let state = |text: &str| -> String {
+            db.query_row("SELECT state FROM followups WHERE text=?", [text], |r| {
+                r.get(0)
+            })
+            .unwrap()
+        };
+        assert_eq!(state("Mine"), "held");
+        assert_eq!(state("Background result"), "ready");
+        assert_eq!(state("Elsewhere"), "ready");
+    }
     #[test]
     fn stopping_a_thread_does_not_affect_the_next_run() {
         let run = Run::begin("cancel-test").unwrap();

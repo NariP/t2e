@@ -16,6 +16,7 @@ import { signals } from "@/lib/signals";
 import { readStored, writeStoredJson } from "@/lib/stored";
 import { useWindowEvent } from "@/lib/use-event";
 import { useLiveReply } from "@/lib/use-live-reply";
+import { useStopping } from "@/lib/use-stopping";
 import { useStreamingMessages } from "@/lib/use-streaming-messages";
 import { poll } from "@/lib/workspace";
 import { useWorkspaceDetails } from "@/lib/workspace-store";
@@ -41,7 +42,7 @@ import { InquiryProgress as InquiryProgressView } from "./inquiry-progress";
 import { type Feedback, MessageFeedback } from "./message-feedback";
 import { ReplyButton } from "./reply-quote";
 import { SessionServers } from "./session-servers";
-import { TaskResults, thinkingLabel } from "./task-results";
+import { TaskResults, waitingLabel } from "./task-results";
 import { NoticePlatformGroup as NoticePlatformGroupView } from "./today-notices";
 import "./virtual-messages.css";
 import "./bots.css";
@@ -202,6 +203,7 @@ const MessageRow = memo(
     JSON.stringify(a.message.attachments) === JSON.stringify(b.message.attachments),
 );
 
+const ACTIVE = ["running", "waiting", "queued"];
 function scrollToCaptureSource(
   rows: Row[],
   sessionId: string,
@@ -379,6 +381,7 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
   signals.captureSource.useOn(() => scrollToCaptureSource(rows, session.id, virtual));
   const thinking =
     session.reporting || (session.status === "running" && messages.at(-1)?.role === "user");
+  const isStopping = useStopping(session.id, ACTIVE.includes(session.status));
   function renderRow(row: Row) {
     if ("divider" in row)
       return (
@@ -469,12 +472,10 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
       </div>
       {replyIndex < 0 && beforeReply}
       <InquiryProgress sessionId={session.id} />
-      {thinking && (
+      {(thinking || isStopping) && (
         <div className="reply-thinking">
           <ChatProgress>
-            {session.status === "queued"
-              ? "동시에 돌릴 수 있는 수가 차서 순서를 기다리는 중이에요…"
-              : thinkingLabel(messages.at(-1), session.reporting)}
+            {isStopping ? "중단하는 중…" : waitingLabel(session, messages.at(-1))}
           </ChatProgress>
         </div>
       )}

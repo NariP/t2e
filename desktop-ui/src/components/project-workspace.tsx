@@ -53,6 +53,7 @@ import {
 import { type Preference, settingRequest } from "@/lib/settings";
 import { useAppToolEvents } from "@/lib/use-app-tool-events";
 import { applyMention, useBotMentions } from "@/lib/use-bot-mentions";
+import { useStopControls } from "@/lib/use-stopping";
 import { useWorkspaceError } from "@/lib/use-workspace";
 import { useRunError, workspaceStore } from "@/lib/workspace-store";
 import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
@@ -545,6 +546,7 @@ export function ProjectWorkspace({
   }, [quote]);
   const active =
     session && ["running", "waiting", "queued"].includes(session.status) ? session : undefined;
+  const stopControls = useStopControls(active, !!active, call);
   const memories = useProjectMemories(project?.id, memoryRevision, tab === "memory");
   useEffect(() => {
     if (project) {
@@ -1116,6 +1118,7 @@ export function ProjectWorkspace({
                         saveDraft(draftKey, text);
                       }}
                       voiceActive={voiceActive}
+                      popupOpen={mentionMatches.length > 0}
                       onSend={() => void sendDraft()}
                       deferSend={route.pending ? route.submitWhenReady : undefined}
                       slash={slash}
@@ -1193,11 +1196,12 @@ export function ProjectWorkspace({
                         sendLabel: session ? "이어서 실행" : "실행",
                         className: "work-send",
                         stopDisabled: busy,
+                        ...stopControls,
                         stopFill: "currentColor",
                         onStop: () => {
                           if (active)
                             void attempt(async () => {
-                              await call("stop_work", { sessionId: active.id });
+                              await stopControls.stop();
                               await refresh();
                             });
                         },

@@ -23,6 +23,7 @@ import { readStored, writeStored } from "@/lib/stored";
 import { useEngineCommands } from "@/lib/use-engine-commands";
 import { useDocumentEvent, useInterval, useWindowEvent } from "@/lib/use-event";
 import { useExternalSessionSync } from "@/lib/use-external-session-sync";
+import { useStopControls } from "@/lib/use-stopping";
 import { useUiRequest } from "@/lib/use-ui-request";
 import {
   type PermissionMode,
@@ -566,6 +567,7 @@ export default function RemoteApp() {
   ];
   const isCommand = commands.some(([id]) => command === id);
   const active = ["queued", "running", "waiting"].includes(session?.status || "");
+  const stopControls = useStopControls(session, active, call);
   function editTitle() {
     if (!session) return;
     setPrompt(`/rename ${session.title}`);
@@ -923,9 +925,8 @@ export default function RemoteApp() {
             running: !!session && active && !isCommand,
             busy: busy || isSending,
             stopDisabled: busy || !identity.execute,
-            onStop: () => {
-              if (session) void act(() => call("stop_work", { sessionId: session.id }));
-            },
+            ...stopControls,
+            onStop: () => void act(stopControls.stop),
             sendDisabled: !projectId || session?.archived,
             sendLabel: "전송",
           }}
