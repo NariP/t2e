@@ -129,4 +129,11 @@ const S3B: &[Migration] = &[
         rebuilds: false,
         up: Up::Run(consolidate::peer_reviewers),
     },
+    Migration {
+        version: 15,
+        name: "rename_inferred_feedback",
+        destructive: false,
+        rebuilds: false,
+        up: Up::Sql("ALTER TABLE message_feedback RENAME TO inferred_feedback"),
+    },
 ];
