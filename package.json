@@ -28,7 +28,7 @@
     "screens": "node scripts/compare-screens.mjs",
     "verify:changed": "node scripts/verify-changed.mjs",
     "dev:profile": "node scripts/dev-profile.mjs",
-    "lint:architecture": "node scripts/architecture.mjs && node scripts/desktop-ui-guards.mjs && node scripts/dom-assertion-guard.mjs && node scripts/unused-surface.mjs && node scripts/spec-gate.mjs",
+    "lint:architecture": "node scripts/architecture.mjs && node scripts/desktop-ui-guards.mjs && node scripts/dom-assertion-guard.mjs && node scripts/unused-surface.mjs && node scripts/schema-guard.mjs && node scripts/spec-gate.mjs",
     "perf:contracts": "node scripts/attribution.mjs --offline && node scripts/build-agent-desktop.mjs && node integrations/simulator/build.mjs && node integrations/agent-bridge/build.mjs && node integrations/browser-engine/build.mjs && node integrations/chrome-extension/build.mjs && node integrations/telegram/build.mjs && node --import ./tests/fixtures/network-guard.mjs --test tests/performance/*.test.mjs && node scripts/toolchain.mjs cargo test --locked --manifest-path src-tauri/Cargo.toml --lib performance_contract",
     "compiler:report": "node scripts/compiler-report.mjs",
     "smoke:screen": "node --import ./tests/fixtures/network-guard.mjs --test tests/desktop/onboarding-guide.test.mjs tests/desktop/workbench-panels.test.mjs",
@@ -36,7 +36,7 @@
     "smoke:voice": "node --import ./tests/fixtures/network-guard.mjs --test tests/voice/*.test.mjs",
     "test:explore": "node scripts/explore.mjs",
     "audit:commands": "node scripts/desktop-commands.mjs",
-    "test:guards": "node --import ./tests/fixtures/network-guard.mjs --test tests/factory/desktop-ui-guards.test.mjs tests/factory/dom-assertion-guard.test.mjs && node scripts/toolchain.mjs cargo test --locked --manifest-path quality/rust-properties/Cargo.toml --test source_policy",
+    "test:guards": "node --import ./tests/fixtures/network-guard.mjs --test tests/factory/desktop-ui-guards.test.mjs tests/factory/dom-assertion-guard.test.mjs tests/factory/schema-guard.test.mjs && node scripts/toolchain.mjs cargo test --locked --manifest-path quality/rust-properties/Cargo.toml --test source_policy",
     "test:renderer": "node --import ./tests/fixtures/network-guard.mjs --test tests/desktop/command-contract.test.mjs tests/desktop/renderer-actions.test.mjs && pnpm --filter @t2e/desktop-ui test",
     "smoke:renderer": "node tests/desktop/renderer-smoke.mjs"
   },

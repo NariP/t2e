@@ -1,0 +1,286 @@
+import { readFile, readdir } from "node:fs/promises";
+import { join, relative } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
+
+const SNAPSHOT = "src-tauri/schema.sql";
+const SOURCES = "src-tauri/src";
+const TEST_FILE = /(?:_tests?\.rs|\/tests\.rs|\/tests\/|test_support)/u;
+const TEST_MODULE = /#\[cfg\(test\)\]\s*mod \w+\s*\{/u;
+const FLAG_NAME =
+  /^(?:archived|enabled|paused|is_\w+|done|handled|delivered|acknowledged|writable|unread|important|internal|connected|interrupted|closed|approved)$/u;
+const STATE_NAME = /^(?:state|status|phase)$/u;
+const THREAD_NAME = /^(?:thread|thread_id|lead_thread|owner_thread)$/u;
+const OLD_TIME_NAME = /^(?:created|updated|stamp)$/u;
+const RUST_STRING = /r#"([\s\S]*?)"#|"((?:[^"\\]|\\[\s\S])*)"/gu;
+const QUERY_START = /^(?:select|with|update|delete)\b/iu;
+export const LARGE_TABLES = [
+  "messages",
+  "run_jobs",
+  "run_activities",
+  "usage_events",
+  "usage_details",
+  "memories",
+  "notices",
+  "deliveries",
+  "threads",
+];
+export const BUDGET = {
+  notStrict: 150,
+  jsonWithoutCheck: 8,
+  flagWithoutCheck: 20,
+  timeNames: 11,
+  threadRefWithoutFk: 8,
+  threadExtensions: 15,
+  messageExtensions: 7,
+  messageTriggers: 1,
+  unusedTables: 1,
+  deferredTransactions: 0,
+  largeTableScans: 12,
+};
+
+function open(schema) {
+  const db = new DatabaseSync(":memory:");
+  db.exec(schema);
+  return db;
+}
+
+function escaped(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
+function hasCheck(sql, column, rule) {
+  return new RegExp(`CHECK\\s*\\(\\s*${rule.replace("COLUMN", escaped(column))}`, "iu").test(sql);
+}
+
+function foreignKeys(db, table) {
+  const keys = new Map();
+  for (const row of db.prepare(`PRAGMA foreign_key_list("${table}")`).all()) {
+    if (!keys.has(row.id)) keys.set(row.id, { parent: row.table, columns: [] });
+    keys.get(row.id).columns.push(row.from);
+  }
+  return [...keys.values()];
+}
+
+function indexedColumns(db, table, primaryKey) {
+  const indexes = db
+    .prepare(`PRAGMA index_list("${table}")`)
+    .all()
+    .map((index) =>
+      db
+        .prepare(`PRAGMA index_info("${index.name}")`)
+        .all()
+        .map((column) => column.name),
+    );
+  if (primaryKey.length) indexes.push(primaryKey);
+  return indexes;
+}
+
+export function inspectSchema(schema) {
+  const db = open(schema);
+  const found = {
+    fkWithoutIndex: [],
+    notStrict: [],
+    jsonWithoutCheck: [],
+    flagWithoutCheck: [],
+    stateWithoutCheck: [],
+    timeNames: [],
+    threadRefWithoutFk: [],
+    threadExtensions: [],
+    messageExtensions: [],
+    messageTriggers: [],
+    tables: [],
+  };
+  const tables = db
+    .prepare(
+      "SELECT name,sql FROM sqlite_schema WHERE type='table' AND sql NOT LIKE 'CREATE VIRTUAL%' AND name NOT LIKE 'sqlite_%' AND name NOT GLOB '*_fts_*' ORDER BY rowid",
+    )
+    .all();
+  for (const { name, sql } of tables) {
+    found.tables.push(name);
+    const columns = db.prepare(`PRAGMA table_info("${name}")`).all();
+    const primaryKey = columns
+      .filter((column) => column.pk > 0)
+      .sort((a, b) => a.pk - b.pk)
+      .map((column) => column.name);
+    const indexes = indexedColumns(db, name, primaryKey);
+    const keys = foreignKeys(db, name);
+    const keyColumns = new Set(keys.flatMap((key) => key.columns));
+    for (const key of keys) {
+      const covered = indexes.some((index) =>
+        key.columns.every((column, at) => index[at] === column),
+      );
+      if (!covered) found.fkWithoutIndex.push(`${name}(${key.columns.join(",")})`);
+    }
+    if (!/\)\s*STRICT\s*(?:,\s*WITHOUT\s+ROWID\s*)?$/iu.test(sql)) found.notStrict.push(name);
+    for (const column of columns) {
+      const label = `${name}.${column.name}`;
+      const holdsJson =
+        /_json$/u.test(column.name) || /^'(?:\[\]|\{\})'$/u.test(column.dflt_value ?? "");
+      if (holdsJson && !hasCheck(sql, column.name, "json_valid\\s*\\(\\s*COLUMN\\s*\\)")) {
+        found.jsonWithoutCheck.push(label);
+      }
+      const isFlag = /^INT/iu.test(column.type) && FLAG_NAME.test(column.name);
+      if (isFlag && !hasCheck(sql, column.name, "COLUMN\\s+IN\\s*\\(\\s*0\\s*,\\s*1\\s*\\)")) {
+        found.flagWithoutCheck.push(label);
+      }
+      if (STATE_NAME.test(column.name) && !hasCheck(sql, column.name, "COLUMN\\s+IN\\b")) {
+        found.stateWithoutCheck.push(label);
+      }
+      const isTextTime = /_at$/u.test(column.name) && !/^INT/iu.test(column.type);
+      if (OLD_TIME_NAME.test(column.name) || isTextTime) found.timeNames.push(label);
+      if (THREAD_NAME.test(column.name) && !keyColumns.has(column.name)) {
+        found.threadRefWithoutFk.push(label);
+      }
+    }
+    const parent = keys.find((key) => key.columns.length === 1 && key.columns[0] === primaryKey[0]);
+    if (primaryKey.length === 1 && parent?.parent === "threads") found.threadExtensions.push(name);
+    if (primaryKey.length === 1 && parent?.parent === "messages")
+      found.messageExtensions.push(name);
+  }
+  for (const trigger of db
+    .prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger' ORDER BY rowid")
+    .all()) {
+    if (/INSERT\s+(?:OR\s+\w+\s+)?INTO\s+messages\b/iu.test(trigger.sql))
+      found.messageTriggers.push(trigger.name);
+  }
+  db.close();
+  return found;
+}
+
+function productCode(file) {
+  if (TEST_FILE.test(file.name)) return "";
+  const end = file.text.search(TEST_MODULE);
+  return end < 0 ? file.text : file.text.slice(0, end);
+}
+
+function lineOf(text, index) {
+  return text.slice(0, index).split("\n").length;
+}
+
+export function inspectSources(files, tables) {
+  const found = { unusedTables: [], deferredTransactions: [] };
+  const sources = files.map((file) => ({ name: file.name, text: productCode(file) }));
+  for (const table of tables) {
+    const name = escaped(table);
+    const used = new RegExp(
+      `(?:FROM|JOIN|INTO|UPDATE)\\s+${name}\\b|\\b${name}\\s*(?:AS\\s+\\w+\\s+)?SET\\b`,
+      "iu",
+    );
+    if (!sources.some((source) => used.test(source.text))) found.unusedTables.push(table);
+  }
+  for (const source of sources) {
+    for (const match of source.text.matchAll(/\.(?:unchecked_)?transaction\(\)/gu)) {
+      found.deferredTransactions.push(`${source.name}:${lineOf(source.text, match.index)}`);
+    }
+  }
+  return found;
+}
+
+function unescaped(text) {
+  return text
+    .replace(/\\\n\s*/gu, "")
+    .replace(/\\n/gu, " ")
+    .replace(/\\"/gu, '"');
+}
+
+function queries(file) {
+  const text = productCode(file);
+  const rows = [];
+  for (const match of text.matchAll(RUST_STRING)) {
+    const sql = (match[1] ?? unescaped(match[2])).trim().split(";")[0];
+    if (sql.length >= 18 && QUERY_START.test(sql))
+      rows.push({ sql, line: lineOf(text, match.index) });
+  }
+  return rows;
+}
+
+export function inspectPlans(schema, files, largeTables = LARGE_TABLES) {
+  const db = open(schema);
+  const large = new Set(largeTables);
+  const found = { largeTableScans: [], unusedIndexes: [] };
+  const usedIndexes = new Set();
+  for (const file of files) {
+    for (const query of queries(file)) {
+      let steps = [];
+      try {
+        steps = db.prepare(`EXPLAIN QUERY PLAN ${query.sql}`).all();
+      } catch {
+        continue;
+      }
+      for (const step of steps) {
+        const [, index] = step.detail.match(/USING (?:COVERING )?INDEX (\w+)/u) ?? [];
+        if (index) usedIndexes.add(index);
+        const [, table, rest] = step.detail.match(/^SCAN (\w+)(.*)$/u) ?? [];
+        if (table && large.has(table) && !rest.includes("USING")) {
+          found.largeTableScans.push(`${file.name}:${query.line} ${table}`);
+        }
+      }
+    }
+  }
+  const indexes = db
+    .prepare(
+      "SELECT name,tbl_name FROM sqlite_schema WHERE type='index' AND sql IS NOT NULL AND sql NOT LIKE 'CREATE UNIQUE%' ORDER BY rowid",
+    )
+    .all();
+  for (const index of indexes) {
+    const [first] = db.prepare(`PRAGMA index_info("${index.name}")`).all();
+    const guardsDelete = foreignKeys(db, index.tbl_name).some(
+      (key) => key.columns[0] === first?.name,
+    );
+    if (!guardsDelete && !usedIndexes.has(index.name)) found.unusedIndexes.push(index.name);
+  }
+  db.close();
+  return found;
+}
+
+export function budgetProblems(found, budget) {
+  const problems = [];
+  for (const [rule, limit] of Object.entries(budget)) {
+    const items = found[rule] ?? [];
+    if (items.length > limit) {
+      problems.push(`${rule}: ${items.length} found, budget ${limit}\n  ${items.join("\n  ")}`);
+    } else if (items.length < limit) {
+      problems.push(`${rule}: ${items.length} found, lower BUDGET.${rule} to ${items.length}`);
+    }
+  }
+  return problems;
+}
+
+async function rustFiles(root) {
+  const base = join(root, SOURCES);
+  const rows = await readdir(base, { recursive: true, withFileTypes: true });
+  const names = rows
+    .filter((row) => row.isFile() && row.name.endsWith(".rs"))
+    .map((row) => relative(base, join(row.parentPath, row.name)))
+    .sort();
+  return Promise.all(
+    names.map(async (name) => ({ name, text: await readFile(join(base, name), "utf8") })),
+  );
+}
+
+export async function inspectRepository(root) {
+  const schema = await readFile(join(root, SNAPSHOT), "utf8");
+  const files = await rustFiles(root);
+  const tables = inspectSchema(schema);
+  return { ...tables, ...inspectSources(files, tables.tables), ...inspectPlans(schema, files) };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const found = await inspectRepository(process.cwd());
+  if (process.argv.includes("--report")) {
+    const counts = Object.entries(found).map(([rule, items]) => [rule, items.length]);
+    console.log(JSON.stringify(Object.fromEntries(counts), null, 2));
+    for (const rule of process.argv.slice(3))
+      console.log(`${rule}\n  ${(found[rule] ?? []).join("\n  ")}`);
+  }
+  const problems = budgetProblems(found, BUDGET);
+  if (problems.length) {
+    console.error(problems.join("\n"));
+    process.exit(1);
+  }
+  const notes = ["fkWithoutIndex", "stateWithoutCheck", "unusedIndexes"].map(
+    (rule) => `${rule} ${found[rule].length}`,
+  );
+  console.log(`Schema guard: 0 problem(s). Not enforced: ${notes.join(", ")}.`);
+}
