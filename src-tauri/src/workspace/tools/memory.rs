@@ -108,12 +108,7 @@ impl<'a> Access<'a> {
             return Err("Choose a visible workspace.".into());
         }
         let prefs = root.read("preferences").map_err(error)?.unwrap_or_default();
-        let privacy = &prefs["privacy"];
-        let hidden = if privacy["enabled"] == true && privacy["organizations"].is_array() {
-            privacy["organizations"].to_string()
-        } else {
-            "[]".to_owned()
-        };
+        let hidden = json!(crate::profile::hidden_ids(&prefs, "organizations")).to_string();
         let inbox: bool = db
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='notices' AND type='table')",
@@ -552,6 +547,26 @@ mod tests {
 
         fn list(&self, thread: &str, args: Value) -> Value {
             self.call(thread, "memory_list", args)
+        }
+    }
+
+    #[test]
+    fn a_broken_entry_in_the_hidden_lists_does_not_hide_every_memory() {
+        let w = Workspace::new();
+        w.save("alpha", json!({"content":"visible note"}));
+        for lists in [
+            json!({"enabled":true,"organizations":["other",null,7],"bots":["bot"]}),
+            json!({"enabled":true,"organizations":["other"],"bots":["bot",null,7]}),
+        ] {
+            crate::profile::ProfileRoot(w.root.path().to_owned())
+                .write("preferences", &json!({ "privacy": lists }))
+                .unwrap();
+            let found = w.list("alpha", json!({}));
+            assert_eq!(
+                found["memories"].as_array().map(Vec::len),
+                Some(1),
+                "{lists}: {found}"
+            );
         }
     }
 

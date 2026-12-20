@@ -56,12 +56,22 @@ export function defaults(): Preferences {
 }
 const record = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object";
 const list = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === "string");
+function hiddenIds(v: unknown) {
+  if (typeof v === "string") return [v];
+  return Array.isArray(v) ? v.filter((x) => typeof x === "string") : v;
+}
 export function readPreferences(input: unknown): Preferences {
   const initial = defaults();
   if (input === null) return initial;
   if (!record(input)) throw Error("Invalid preferences.");
   const keys = Object.keys(initial.models);
   const defined = { ...initial, ...input };
+  if (record(defined.privacy))
+    defined.privacy = {
+      ...defined.privacy,
+      organizations: hiddenIds(defined.privacy.organizations) as string[],
+      bots: hiddenIds(defined.privacy.bots) as string[],
+    };
   const p = defined.privacy;
   if (
     !record(defined.tierRunners) ||

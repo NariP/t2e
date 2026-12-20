@@ -1212,7 +1212,7 @@ fn main() -> Result<(), String> {
                     .map_err(|e| e.to_string())?
                     .unwrap_or(Value::Null)),
                 "write_profile_section" => {
-                    root.write(
+                    root.save(
                         args["section"].as_str().ok_or("Section required")?,
                         &args["value"],
                     )

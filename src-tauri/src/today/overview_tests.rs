@@ -269,3 +269,32 @@ fn overview_snapshot_is_bounded_and_uses_only_visible_sources() {
         summary(&root, Some("a")).unwrap()["openThreadsSnapshot"]
     );
 }
+
+#[test]
+fn a_broken_entry_in_the_hidden_lists_does_not_empty_the_overview() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = ProfileRoot::open(tmp.path().to_owned()).unwrap();
+    let db = database(&root.0).unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('p','project','P','a'),('q','project','Q','b'),('bot','bot','Bot','a'),('shown','bot','Shown','a');
+         INSERT INTO threads(id,space,title) SELECT id,id,name FROM spaces WHERE id<>'today';",
+    )
+    .unwrap();
+    for lists in [
+        json!({"enabled":true,"organizations":["b",null,7],"bots":["bot"]}),
+        json!({"enabled":true,"organizations":["b"],"bots":["bot",null,7]}),
+    ] {
+        root.write("preferences", &json!({ "privacy": lists }))
+            .unwrap();
+        let all = summary(&root, None).unwrap();
+        assert_eq!(all["projects"], 1, "{lists}");
+        let mut shown: Vec<_> = all["cards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|card| card["thread"].as_str().unwrap())
+            .collect();
+        shown.sort_unstable();
+        assert_eq!(shown, ["p", "shown"], "{lists}");
+    }
+}

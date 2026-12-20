@@ -75,3 +75,15 @@ test("all five bot grades resolve model and effort per runner with an independen
   assert.deepEqual(modelForTier(s, "build", "codex"), { model: "default-build", effort: "" });
   assert.deepEqual(modelForTier(s, "review", "claude"), { model: "", effort: "" });
 });
+
+test("a broken entry in the hidden lists does not lock the settings or show what was hidden", () => {
+  const read = (organizations, bots) =>
+    readPreferences({ privacy: { enabled: true, organizations, bots } }).privacy;
+  assert.deepEqual(read(["work", null, 7], [null, "bot"]), {
+    enabled: true,
+    organizations: ["work"],
+    bots: ["bot"],
+  });
+  assert.deepEqual(read("work", "bot"), { enabled: true, organizations: ["work"], bots: ["bot"] });
+  assert.throws(() => read({ work: true }, []), /Invalid preferences/);
+});

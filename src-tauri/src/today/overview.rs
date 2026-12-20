@@ -1,5 +1,8 @@
 use super::open_threads;
-use crate::{profile::ProfileRoot, workspace::model::database};
+use crate::{
+    profile::{hidden_ids, ProfileRoot},
+    workspace::model::database,
+};
 use rusqlite::params;
 use serde_json::{json, Value};
 type Result<T> = std::result::Result<T, String>;
@@ -13,19 +16,12 @@ pub(super) fn localized_summary(root: &ProfileRoot, org: Option<&str>, ko: bool)
         .read("preferences")
         .map_err(err)?
         .unwrap_or(Value::Null);
-    let privacy = &prefs["privacy"];
-    let hidden = |key: &str| -> Value {
-        if privacy["enabled"] == true && privacy[key].is_array() {
-            privacy[key].clone()
-        } else {
-            json!([])
-        }
-    };
-    let orgs = hidden("organizations");
-    let bots = hidden("bots");
-    if org.is_some_and(|id| orgs.as_array().is_some_and(|v| v.iter().any(|i| i == id))) {
+    let hidden_orgs = hidden_ids(&prefs, "organizations");
+    let hidden_bots = hidden_ids(&prefs, "bots");
+    if org.is_some_and(|id| hidden_orgs.iter().any(|hidden| hidden == id)) {
         return Err("Choose a visible organization.".into());
     }
+    let (orgs, bots) = (json!(hidden_orgs), json!(hidden_bots));
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(err)?;
@@ -50,19 +46,6 @@ pub(super) fn localized_summary(root: &ProfileRoot, org: Option<&str>, ko: bool)
     }
     drop(rows);
     drop(st);
-    let hidden_ids = |values: &Value| {
-        values
-            .as_array()
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|item| item.as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    let hidden_orgs: Vec<String> = hidden_ids(&orgs);
-    let hidden_bots: Vec<String> = hidden_ids(&bots);
     let now = chrono::Local::now();
     let items = open_threads::refresh(
         &tx,

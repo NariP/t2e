@@ -1,4 +1,7 @@
-use crate::{profile::ProfileRoot, workspace::model::database};
+use crate::{
+    profile::{hidden_ids, ProfileRoot},
+    workspace::model::database,
+};
 use rusqlite::params;
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, sync::Mutex};
@@ -52,7 +55,12 @@ pub fn snapshot(root: &ProfileRoot, state: &Pet) -> Result<Value> {
         .read("preferences")
         .map_err(err)?
         .unwrap_or(Value::Null);
-    let privacy = prefs["privacy"].to_string();
+    let privacy = json!({
+        "enabled": prefs["privacy"]["enabled"] == true,
+        "organizations": hidden_ids(&prefs, "organizations"),
+        "bots": hidden_ids(&prefs, "bots"),
+    })
+    .to_string();
     let pending = serde_json::to_string(&*state.0.lock().map_err(err)?).map_err(err)?;
     let has_jobs = db
         .query_row(

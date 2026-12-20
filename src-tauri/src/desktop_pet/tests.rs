@@ -53,3 +53,42 @@ fn only_local_pet_ui_may_drag_review_or_read_bubble_information() {
         assert!(!permits("main", action, &remote, false));
     }
 }
+
+#[test]
+fn a_broken_entry_in_the_hidden_lists_keeps_today_conversations_visible() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = ProfileRoot::open(dir.path().to_path_buf()).unwrap();
+    let db = crate::workspace::model::database(&root.0).unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('bot','bot','Bot','work');
+         INSERT INTO threads(id,space,title) VALUES('t','today','Today'),('b','bot','Bot');",
+    )
+    .unwrap();
+    let queue = Pet::default();
+    queue.track("t", true).unwrap();
+    queue.track("b", true).unwrap();
+    let waiting = |lists: Value| -> Vec<String> {
+        root.write("preferences", &json!({ "privacy": lists }))
+            .unwrap();
+        snapshot(&root, &queue).unwrap()["waiting"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(
+        waiting(json!({"enabled":true,"organizations":[null],"bots":[7]})),
+        ["b", "t"]
+    );
+    assert_eq!(
+        waiting(json!({"enabled":true,"organizations":[null],"bots":["bot",null]})),
+        Vec::<String>::new()
+    );
+    for single in [
+        json!({"enabled":true,"organizations":"work","bots":[]}),
+        json!({"enabled":true,"organizations":[],"bots":"bot"}),
+    ] {
+        assert!(!waiting(single.clone()).contains(&"b".into()), "{single}");
+    }
+}
