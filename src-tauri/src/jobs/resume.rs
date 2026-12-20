@@ -87,7 +87,11 @@ pub(super) fn bind_root(
     .map_err(err)?;
     Ok(())
 }
-pub(super) fn abandon(db: &Connection, thread: &str, root: Option<String>) -> Result<()> {
+pub(super) fn abandon(
+    db: &rusqlite::Transaction<'_>,
+    thread: &str,
+    root: Option<String>,
+) -> Result<()> {
     match root {
         Some(root) => crate::workspace::model::close_parked(db, thread, &root),
         None => Ok(()),
@@ -101,7 +105,12 @@ pub(super) fn remember(db: &Connection, job: &str, options: &Options) -> Result<
     .map_err(err)?;
     Ok(())
 }
-pub(super) fn queue(db: &Connection, job: &str, thread: &str, summary: &str) -> Result<()> {
+pub(super) fn queue(
+    db: &rusqlite::Transaction<'_>,
+    job: &str,
+    thread: &str,
+    summary: &str,
+) -> Result<()> {
     let opt: Option<String> = db
         .query_row(
             "SELECT options FROM wait_resumes WHERE job=? AND followup IS NULL",

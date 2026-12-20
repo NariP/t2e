@@ -1,4 +1,5 @@
 use super::*;
+use crate::workspace::transitions::immediate;
 fn profile(mode: &str) -> (tempfile::TempDir, Connection) {
     let home = tempfile::tempdir().unwrap();
     let db = model::database(home.path()).unwrap();
@@ -168,8 +169,8 @@ fn p67_pass_requires_user_choice_before_build_and_lists_the_real_gate() {
     assert_eq!(pending["id"], saved2["id"]);
     assert_eq!(pending["design"], true);
     assert!(claim(&mut db2).unwrap().is_none());
-    approve(&db2, "one", "b", pending["id"].as_str().unwrap(), true).unwrap();
-    assert!(approve(&db2, "one", "b", pending["id"].as_str().unwrap(), true).is_err());
+    decide(&db2, "one", "b", pending["id"].as_str().unwrap(), true).unwrap();
+    assert!(decide(&db2, "one", "b", pending["id"].as_str().unwrap(), true).is_err());
     assert_eq!(claim(&mut db2).unwrap().unwrap().turn.text, "Implement");
 }
 #[test]
@@ -188,15 +189,83 @@ fn p67_rejects_stale_or_paused_next_and_exposes_pending_recommendation() {
     assert_eq!(roster_index(&db).unwrap()[0]["next"][0]["id"], id);
     db.execute_batch("UPDATE bot_renderer_settings SET paused=1")
         .unwrap();
-    assert!(approve(&db, "one", "b", id, true).is_err());
+    assert!(decide(&db, "one", "b", id, true).is_err());
     db.execute_batch("UPDATE bot_renderer_settings SET paused=0")
         .unwrap();
-    approve(&db, "one", "b", id, false).unwrap();
-    assert!(approve(&db, "one", "b", id, true).is_err());
+    decide(&db, "one", "b", id, false).unwrap();
+    assert!(decide(&db, "one", "b", id, true).is_err());
     assert_eq!(
         count(&db, "SELECT count(*) FROM bot_auto WHERE state='stopped'"),
         1
     );
+}
+
+#[test]
+fn s4_bot_control_applies_approval_and_rejection() {
+    use crate::today::bots::{control, Action};
+
+    let (_home, mut db) = profile("auto");
+    for (id, approve, expected) in [("accepted", true, "ready"), ("rejected", false, "stopped")] {
+        db.execute(
+            "INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state)
+             VALUES(?1,?1,'b','parent','p','work','build','Inspect output','Proceed','gated')",
+            [id],
+        )
+        .unwrap();
+        control(
+            &mut db,
+            "one",
+            Action::DecideNext {
+                bot: "b".into(),
+                id: id.into(),
+                approve,
+            },
+            &[],
+        )
+        .unwrap();
+        let state: String = db
+            .query_row("SELECT state FROM bot_auto WHERE id=?", [id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(state, expected);
+    }
+}
+
+#[test]
+fn s4_report_keeps_completion_until_its_branch_is_checked() {
+    let (home, mut db) = profile("suggest");
+    let first = task(&db, "first");
+    let second = task(&db, "second");
+    let tree = home.path().join("worktrees").join(&second);
+    std::fs::create_dir_all(&tree).unwrap();
+    let git = std::process::Command::new("git")
+        .args(["init", "-q", "-b", "review-ready"])
+        .current_dir(&tree)
+        .output()
+        .unwrap();
+    assert!(git.status.success());
+    db.execute(
+        "INSERT INTO project_worktrees(thread,state) VALUES(?,'active')",
+        [&second],
+    )
+    .unwrap();
+
+    model::delegation::report(&db, &first, "first", "First done", "done").unwrap();
+    let now = chrono::Utc::now().timestamp() + 5;
+    let branches = receipts::ready_branches(&db, now).unwrap();
+    let other = model::database(home.path()).unwrap();
+    model::delegation::report(&other, &second, "second", "Second done", "done").unwrap();
+    immediate(&db, |tx| {
+        receipts::flush(tx, now, &Ok(Value::Null), &branches)
+    })
+    .unwrap();
+
+    assert_eq!(count(&db, "SELECT count(*) FROM bot_receipts"), 2);
+    assert_eq!(count(&db, "SELECT count(*) FROM bot_report_batches"), 0);
+    let report = claim_at(&mut db, now).unwrap().unwrap();
+    assert!(report.turn.text.contains("2건"));
+    assert!(report.turn.text.contains("Worktree branch: review-ready"));
+    assert_eq!(count(&db, "SELECT count(*) FROM bot_receipts"), 0);
+    assert!(claim_at(&mut db, now).unwrap().is_none());
 }
 
 #[test]
@@ -363,14 +432,24 @@ fn p67_approval_is_only_reported_once_per_run_without_waking_a_quiet_bot() {
     let (_home, mut db) = profile("quiet");
     let child = task(&db, "a");
     for key in ["first", "second"] {
-        db.execute("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)VALUES(?1,?2,?1,'a','approval','Approve','[]','{}')",params![key,child]).unwrap();
+        immediate(&db, |tx| {
+            model::decisions::open(
+                tx,
+                model::decisions::Opening::Card,
+                params![key, child, key, "a", "approval", "Approve", "[]", "{}"],
+            )
+        })
+        .unwrap();
         db.execute_batch("UPDATE bot_receipts SET due=0 WHERE due IS NOT NULL")
             .unwrap();
         assert!(claim(&mut db).unwrap().is_none());
-        db.execute(
-            "UPDATE thread_decisions SET state='answered' WHERE id=?",
-            [key],
-        )
+        immediate(&db, |tx| {
+            model::decisions::settle(
+                tx,
+                model::decisions::Settlement::AnswerLive,
+                params!["answered", "approve", key],
+            )
+        })
         .unwrap();
     }
     assert_eq!(count(&db,"SELECT count(*) FROM messages WHERE thread='parent' AND role='system' AND body='Approve'"),1);
@@ -386,7 +465,7 @@ fn p67_moved_project_cannot_expose_or_approve_a_stale_gate() {
         .as_array()
         .unwrap()
         .is_empty());
-    assert!(approve(&db, "one", "b", "next", true).is_err());
+    assert!(decide(&db, "one", "b", "next", true).is_err());
 }
 
 #[test]
@@ -745,7 +824,23 @@ fn report_visibility_runner_error_and_approval_have_one_result() {
     for failed in [true, false] {
         let (_home, mut db) = profile("suggest");
         let child = task(&db, "first");
-        db.execute("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)VALUES('approval',?,'first','first','approval','allow this?','[]','{}')",[child]).unwrap();
+        immediate(&db, |tx| {
+            model::decisions::open(
+                tx,
+                model::decisions::Opening::Card,
+                params![
+                    "approval",
+                    child,
+                    "first",
+                    "first",
+                    "approval",
+                    "allow this?",
+                    "[]",
+                    "{}"
+                ],
+            )
+        })
+        .unwrap();
         db.execute_batch("UPDATE bot_receipts SET due=0").unwrap();
         let report = claim(&mut db).unwrap().unwrap();
         let outcome = model::turn(&mut db, &report.turn, |_| {

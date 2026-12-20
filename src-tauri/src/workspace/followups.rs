@@ -53,6 +53,18 @@ pub fn control(
     text: &str,
     expected: Option<&str>,
 ) -> Result<Value> {
+    crate::workspace::transitions::immediate(db, |tx| {
+        control_in_tx(tx, thread, id, op, text, expected)
+    })
+}
+pub(crate) fn control_in_tx(
+    db: &rusqlite::Transaction<'_>,
+    thread: &str,
+    id: i64,
+    op: Control,
+    text: &str,
+    expected: Option<&str>,
+) -> Result<Value> {
     let original: String = db
         .query_row(
             "SELECT request FROM followups WHERE thread=? AND id=?",

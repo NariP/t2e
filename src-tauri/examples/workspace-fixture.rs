@@ -118,6 +118,16 @@ fn runner_tools(
     }
     Ok((results, shown))
 }
+fn fixture_decision(
+    db: &rusqlite::Connection,
+    update: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<usize, String>,
+) -> Result<(), String> {
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+        .map_err(|error| error.to_string())?;
+    update(&tx)?;
+    tx.commit().map_err(|error| error.to_string())
+}
+
 fn hold_for_approval(
     root: &std::path::Path,
     db: &rusqlite::Connection,
@@ -139,11 +149,22 @@ fn hold_for_approval(
     if let Some(op) = request["operation"].as_str() {
         stored["operation"] = json!(op);
     }
-    db.execute(
-        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'approval',?,?,?)",
-        rusqlite::params![id, thread, format!("fixture-tool:{id}"), id, prompt.trim(), json!(["approve","deny"]).to_string(), stored.to_string()],
-    )
-    .map_err(|e| e.to_string())?;
+    fixture_decision(db, |tx| {
+        t2e::workspace::model::decisions::open(
+            tx,
+            t2e::workspace::model::decisions::Opening::Card,
+            rusqlite::params![
+                id,
+                thread,
+                format!("fixture-tool:{id}"),
+                id,
+                "approval",
+                prompt.trim(),
+                json!(["approve", "deny"]).to_string(),
+                stored.to_string()
+            ],
+        )
+    })?;
     let file = root.join("fixture-tool-approvals.json");
     let mut held: Value = std::fs::read(&file)
         .ok()
@@ -171,11 +192,22 @@ fn hold_for_question(
         .map(|c| &c["label"])
         .collect();
     let stored = serde_json::to_value(options).map_err(|e| e.to_string())?;
-    db.execute(
-        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'question',?,?,?)",
-        rusqlite::params![id, thread, format!("fixture-tool:{id}"), id, request["question"].as_str().unwrap_or(""), json!(labels).to_string(), stored.to_string()],
-    )
-    .map_err(|e| e.to_string())?;
+    fixture_decision(db, |tx| {
+        t2e::workspace::model::decisions::open(
+            tx,
+            t2e::workspace::model::decisions::Opening::Card,
+            rusqlite::params![
+                id,
+                thread,
+                format!("fixture-tool:{id}"),
+                id,
+                "question",
+                request["question"].as_str().unwrap_or(""),
+                json!(labels).to_string(),
+                stored.to_string()
+            ],
+        )
+    })?;
     let file = root.join("fixture-tool-approvals.json");
     let mut held: Value = std::fs::read(&file)
         .ok()
@@ -244,11 +276,13 @@ fn answer_held(
     } else {
         "denied"
     };
-    db.execute(
-        "UPDATE thread_decisions SET state=?,answer=? WHERE id=? AND state='pending'",
-        rusqlite::params![state, answer, id],
-    )
-    .map_err(|e| e.to_string())?;
+    fixture_decision(db, |tx| {
+        t2e::workspace::model::decisions::settle(
+            tx,
+            t2e::workspace::model::decisions::Settlement::AnswerLive,
+            rusqlite::params![state, answer, id],
+        )
+    })?;
     let shown = release_approval(root, mutation)?;
     if !shown.trim().is_empty() {
         let thread: String = db

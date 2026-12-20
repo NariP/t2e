@@ -170,7 +170,11 @@ pub(super) struct Prepared {
     next: Option<(Options, String)>,
 }
 impl Prepared {
-    pub(super) fn record(self, db: &Connection, turn: &Turn) -> Result<Option<String>> {
+    pub(super) fn record(
+        self,
+        db: &rusqlite::Transaction<'_>,
+        turn: &Turn,
+    ) -> Result<Option<String>> {
         db.execute(
             "INSERT OR IGNORE INTO runner_switch_attempts(root,runner) VALUES(?,?)",
             params![self.key, self.original.runner.name()],
@@ -194,7 +198,8 @@ pub fn plan_with_strategy(
     options: &Options,
     strategy: &dyn FallbackStrategy,
 ) -> Result<Option<String>> {
-    prepare_with_strategy(db, turn, original, options, strategy)?.record(db, turn)
+    let plan = prepare_with_strategy(db, turn, original, options, strategy)?;
+    crate::workspace::transitions::immediate(db, |tx| plan.record(tx, turn))
 }
 
 fn prepare_with_strategy(
@@ -275,10 +280,15 @@ fn prepare_with_strategy(
     Ok(plan)
 }
 
-fn enqueue(db: &Connection, turn: &Turn, root_key: &str, next: Options) -> Result<()> {
+fn enqueue(
+    db: &rusqlite::Transaction<'_>,
+    turn: &Turn,
+    root_key: &str,
+    next: Options,
+) -> Result<()> {
     let row = followups::add(db, &turn.id, CONTINUE_PROMPT, next)?;
     let id = row["id"].as_i64().ok_or("Missing fallback queue entry.")?;
-    followups::control(db, &turn.id, id, followups::Control::First, "", None)?;
+    followups::control_in_tx(db, &turn.id, id, followups::Control::First, "", None)?;
     let new: String = db
         .query_row("SELECT request FROM followups WHERE id=?", [id], |r| {
             r.get(0)

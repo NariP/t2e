@@ -359,11 +359,8 @@ fn background_wait_observes_the_independent_project_worker_and_rejects_another_o
     assert!(register_watch(&mut db, other, &wait, None, now()).is_err());
     register_watch(&mut db, thread.clone(), &wait, None, now()).unwrap();
     assert!(next_due(root.path()).unwrap().unwrap() <= now() + 3);
-    db.execute(
-        "UPDATE background_commands SET state='complete',code=0,output='last log' WHERE id=?",
-        [&external],
-    )
-    .unwrap();
+    crate::organizations::background::finish(&mut db, &external, "complete", Some(0), "last log")
+        .unwrap();
     assert_eq!(wake(&mut db, now()).unwrap(), 1);
     assert_eq!(wake(&mut db, now()).unwrap(), 0);
     let content: String = db
@@ -613,7 +610,7 @@ fn an_agent_parks_its_conversation_once_and_resumes_on_the_same_runner() {
         rusqlite::params![thread, queued[0]["text"].as_str(), copied],
     )
     .unwrap();
-    db.execute_batch("DROP TRIGGER bot_report_fallback; DROP TABLE bot_report_batches;")
+    db.execute_batch("DROP TRIGGER IF EXISTS bot_report_fallback; DROP TABLE bot_report_batches;")
         .unwrap();
     crate::today::bots::autonomy::install(&db).unwrap();
     let page = model::feed::page(&db, &thread, None, None, None).unwrap();
@@ -1358,13 +1355,13 @@ fn idle_background_deadline_is_scheduled_and_result_is_delivered_once_after_reop
 fn generation_terminal_transitions_return_each_result_to_its_origin_once() {
     let root = tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
-    crate::workspace::legacy_baseline::on_demand::creative(&db).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('s','project','Project','org');
+    db.execute_batch(r#"INSERT INTO spaces(id,kind,name,org) VALUES('s','project','Project','org');
     INSERT INTO threads(id,space,title) VALUES('a','s','A');
-    INSERT INTO thread_run_settings VALUES('a','first','{\"runner\":\"codex\",\"model\":\"selected\"}');
-    INSERT INTO creative_jobs(id,thread,org,input,state,due,created) VALUES('one','a','org','{}','polling',1,1),('two','a','org','{}','polling',1,1);
-    UPDATE creative_jobs SET state='done',outputs='[\"result.wav\"]' WHERE id='one';
-    UPDATE creative_jobs SET state='failed',error='provider error' WHERE id='two'").unwrap();
+    INSERT INTO thread_run_settings VALUES('a','first','{"runner":"codex","model":"selected"}');
+    INSERT INTO creative_jobs(id,thread,org,input,state,due,created,outputs)
+    VALUES('one','a','org','{}','polling',1,1,'["result.wav"]'),('two','a','org','{}','polling',1,1,'[]');"#).unwrap();
+    crate::storage::creative::set_test_state(&db, "one", "done", "").unwrap();
+    crate::storage::creative::set_test_state(&db, "two", "failed", "provider error").unwrap();
     for _ in 0..2 {
         wake(&mut db, now()).unwrap();
     }
@@ -1424,7 +1421,14 @@ fn stop_clears_both_parked_and_ready_wakes_without_dropping_unrelated_input() {
 fn existing_profile_preserves_records_and_avoids_duplicate_group_result_on_upgrade() {
     use crate::workspace::model::{database, followups};
     let old = tempdir().unwrap();
-    let mut db = database(old.path()).unwrap();
+    let mut db = rusqlite::Connection::open(old.path().join("workspace.sqlite3")).unwrap();
+    db.execute_batch(include_str!("../../tests/fixtures/schema-v1.sql"))
+        .unwrap();
+    db.execute(
+        "INSERT OR IGNORE INTO spaces(id,kind,name,org) VALUES('today','today','Today','')",
+        [],
+    )
+    .unwrap();
     db.execute_batch("INSERT INTO threads(id,space,title) VALUES('a','today','Original');
     INSERT INTO journal(kind,org,day,tag,title,body) VALUES('todo','personal','2030-01-01','','Original','');
     INSERT INTO background_commands(id,thread,recipe,script,cwd,state) VALUES('check','a','check','check','.','running')").unwrap();
@@ -1452,10 +1456,8 @@ fn existing_profile_preserves_records_and_avoids_duplicate_group_result_on_upgra
     )
     .unwrap();
     let mut db = database(new.path()).unwrap();
-    db.execute_batch(
-        "UPDATE background_commands SET state='failed',code=7,output='log tail' WHERE id='check'",
-    )
-    .unwrap();
+    crate::organizations::background::finish(&mut db, "check", "failed", Some(7), "log tail")
+        .unwrap();
     assert_eq!(wake(&mut db, now()).unwrap(), 1);
     assert_eq!(wake(&mut db, now()).unwrap(), 0);
     let rows = followups::list(&db, "a").unwrap();
@@ -1484,8 +1486,9 @@ fn one_automatic_success_is_not_replayed_after_the_receipt_is_drained() {
     let mut db = database(root.path()).unwrap();
     db.execute_batch("INSERT INTO threads(id,space,title) VALUES('a','today','Command');
         INSERT INTO thread_run_settings VALUES('a','first','{\"runner\":\"codex\",\"model\":\"selected\"}');
-        INSERT INTO background_commands(id,thread,recipe,script,cwd,state) VALUES('test','a','test','test','.','running');
-        UPDATE background_commands SET state='complete',code=0,output='passed'").unwrap();
+        INSERT INTO background_commands(id,thread,recipe,script,cwd,state) VALUES('test','a','test','test','.','running');").unwrap();
+    crate::organizations::background::finish(&mut db, "test", "complete", Some(0), "passed")
+        .unwrap();
     assert_eq!(wake(&mut db, now()).unwrap(), 1);
     let claim = followups::claim(&mut db, "a").unwrap().unwrap();
     assert!(claim.text.contains("passed"));

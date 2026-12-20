@@ -40,12 +40,14 @@ export const BUDGET = {
   threadRefWithoutFk: 13,
   threadExtensions: 14,
   messageExtensions: 8,
-  messageTriggers: 2,
   unusedTables: 0,
   deferredTransactions: 0,
   largeTableScans: 5,
   ddlOutsideMigrations: 0,
   migrationGaps: 0,
+  triggers: 30,
+  messageTriggers: 0,
+  stateWriters: 0,
 };
 
 function open(schema) {
@@ -98,6 +100,7 @@ export function inspectSchema(schema) {
     threadExtensions: [],
     messageExtensions: [],
     messageTriggers: [],
+    triggers: [],
     tables: [],
   };
   const tables = db
@@ -150,6 +153,7 @@ export function inspectSchema(schema) {
   for (const trigger of db
     .prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger' ORDER BY rowid")
     .all()) {
+    found.triggers.push(trigger.name);
     if (/INSERT\s+(?:OR\s+\w+\s+)?INTO\s+messages\b/iu.test(trigger.sql))
       found.messageTriggers.push(trigger.name);
   }
@@ -238,9 +242,132 @@ function statements(file) {
     const first = match.index + match[0].indexOf(source);
     return splitStatements(sameLength).map(({ at, end }) => {
       const sql = source.slice(at, end);
-      return { sql: (isRaw ? sql : unescaped(sql)).trim(), line: lineOf(text, first + at) };
+      const index = first + at;
+      return { sql: (isRaw ? sql : unescaped(sql)).trim(), line: lineOf(text, index), index };
     });
   });
+}
+
+const STATE_OWNERS = {
+  tasks: { column: "state", file: "workspace/delegation.rs", writers: ["set_state"] },
+  threads: { column: "archived", file: "workspace/delegation.rs", writers: ["set_archived"] },
+  thread_decisions: {
+    column: "state",
+    file: "workspace/decisions.rs",
+    writers: ["open", "settle"],
+  },
+  bot_auto: { column: "state", file: "today/bot_autonomy.rs", writers: ["set_state"] },
+  creative_jobs: {
+    column: "state",
+    file: "storage/creative/transition.rs",
+    writers: ["set_state"],
+  },
+  background_commands: {
+    column: "state",
+    file: "organizations/background.rs",
+    writers: ["set_state"],
+  },
+};
+
+function writerRanges(file, writers) {
+  const source = productCode(file);
+  const syntax = source.replace(
+    /r(#+)"[\s\S]*?"\1|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\\n]|\\.)'|\/\/[^\n]*|\/\*[\s\S]*?\*\//gu,
+    (token) => token.replace(/[^\n]/gu, (character) => " ".repeat(character.length)),
+  );
+  return [...syntax.matchAll(/^[\t ]*(?:pub(?:\([^)]*\))?\s+)?fn\s+(\w+)\s*[^\{]*\{/gmu)]
+    .filter(([, name]) => writers.includes(name))
+    .map((match) => {
+      const start = match.index + match[0].length;
+      let depth = 1;
+      let end = start;
+      for (; end < syntax.length && depth > 0; end++) {
+        if (syntax[end] === "{") depth++;
+        if (syntax[end] === "}") depth--;
+      }
+      return [start, end];
+    });
+}
+
+function sqlTokens(sql) {
+  return [
+    ...sql.matchAll(
+      /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|\[[^\]]*\]|[\w]+|[(),.=]/gu,
+    ),
+  ]
+    .map(([token]) => token.toLowerCase())
+    .filter((token) => !token.startsWith("--") && !token.startsWith("/*"));
+}
+
+function identifier(token) {
+  return token?.replace(/^["`\[]|["`\]]$/gu, "");
+}
+
+function setsColumn(tokens, start, column) {
+  let depth = 0;
+  let left = true;
+  for (let i = start; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (depth === 0 && ["where", "from", "returning", "order", "limit"].includes(token)) break;
+    if (depth === 0 && token === ",") left = true;
+    if (left && identifier(token) === column) return true;
+    if (token === "(") depth++;
+    if (token === ")") depth--;
+    if (depth === 0 && token === "=") left = false;
+  }
+  return false;
+}
+
+function stateWrite(sql) {
+  const tokens = sqlTokens(sql);
+  let depth = 0;
+  let start = 0;
+  if (tokens[0] === "with") {
+    start = tokens.findIndex((token) => {
+      if (token === "(") depth++;
+      if (token === ")") depth--;
+      return depth === 0 && ["update", "insert", "replace"].includes(token);
+    });
+  }
+  const operation = tokens[start];
+  if (!["update", "insert", "replace"].includes(operation)) return undefined;
+  let next = start + (tokens[start + 1] === "or" ? 3 : 1);
+  if (tokens[next] === "into") next++;
+  if (tokens[next + 1] === ".") next += 2;
+  const table = identifier(tokens[next]);
+  const owner = Object.hasOwn(STATE_OWNERS, table) ? STATE_OWNERS[table] : undefined;
+  if (!owner) return undefined;
+  const set = tokens.indexOf("set", next + 1);
+  if (operation === "update") {
+    return set !== -1 && setsColumn(tokens, set + 1, owner.column) ? table : undefined;
+  }
+  if (table !== "threads" || tokens[next + 1] !== "(") return table;
+  const end = tokens.indexOf(")", next + 2);
+  const columns = tokens.slice(next + 2, end).map(identifier);
+  if (columns.includes(owner.column)) return table;
+  const upsert = tokens.findIndex((token, i) => token === "update" && tokens[i - 1] === "do");
+  return upsert !== -1 && setsColumn(tokens, tokens.indexOf("set", upsert) + 1, owner.column)
+    ? table
+    : undefined;
+}
+
+export function inspectStateWrites(files) {
+  const stateWriters = [];
+  for (const file of files) {
+    if (SCHEMA_HOME.test(file.name)) continue;
+    const ranges = new Map();
+    for (const { sql, line, index } of statements(file)) {
+      const table = stateWrite(sql);
+      if (!table) continue;
+      const owner = STATE_OWNERS[table];
+      if (owner.file === file.name && !ranges.has(table)) {
+        ranges.set(table, writerRanges(file, owner.writers));
+      }
+      const allowed = ranges.get(table)?.some(([start, end]) => start <= index && index < end);
+      if (!allowed) stateWriters.push(`${file.name}:${line} ${table}.${owner.column}`);
+    }
+  }
+  return { stateWriters };
 }
 
 export function inspectPlans(schema, files, largeTables = LARGE_TABLES) {
@@ -340,11 +467,25 @@ async function rustFiles(root) {
 export async function inspectRepository(root) {
   const schema = await readFile(join(root, SNAPSHOT), "utf8");
   const files = await rustFiles(root);
+  const examplesDir = join(root, "src-tauri", "examples");
+  const examples = await readdir(examplesDir, { withFileTypes: true }).catch((error) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  const exampleFiles = await Promise.all(
+    examples
+      .filter((entry) => entry.isFile() && entry.name.endsWith(".rs"))
+      .map(async ({ name }) => ({
+        name: `examples/${name}`,
+        text: await readFile(join(examplesDir, name), "utf8"),
+      })),
+  );
   const tables = inspectSchema(schema);
   return {
     ...tables,
     ...inspectSources(files, tables.tables),
     ...inspectMigrations(files),
+    ...inspectStateWrites([...files, ...exampleFiles]),
     ...inspectPlans(schema, files),
   };
 }

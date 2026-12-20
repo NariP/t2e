@@ -2,6 +2,23 @@ mod download;
 mod engine;
 mod queue;
 mod status;
+mod transition;
+
+#[cfg(test)]
+pub(crate) fn set_test_state(db: &Connection, id: &str, state: &str, error: &str) -> Result<()> {
+    crate::workspace::transitions::immediate(db, |tx| {
+        transition::set_state(
+            tx,
+            id,
+            transition::Change::Set {
+                state,
+                error,
+                due: 0,
+            },
+        )?;
+        Ok(())
+    })
+}
 use super::{media_host, outputs, Result};
 use crate::err;
 use crate::{artifacts::ResultSource, profile::ProfileRoot};

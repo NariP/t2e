@@ -385,50 +385,11 @@ CREATE INDEX usage_session ON usage_events(provider,session,source);
 CREATE INDEX wait_roots_root ON wait_roots(root);
 CREATE INDEX workflow_runs_state ON workflow_runs(state,updated);
 CREATE INDEX worktree_queue ON worktree_locks(process,root,ticket);
-CREATE TRIGGER background_receipt AFTER UPDATE OF state ON background_commands
-WHEN old.state IN ('running','starting') AND new.state IN ('complete','failed','interrupted')
-BEGIN
-    INSERT INTO async_results(thread,kind,target,summary) VALUES(new.thread,'background',new.id,
-    new.recipe||' · '||new.state||coalesce(', exit '||new.code,'')||char(10)||substr(new.output,-2000))
-    ON CONFLICT(thread,kind,target) DO UPDATE SET summary=excluded.summary;
-END;
 CREATE TRIGGER bot_memory_revision AFTER UPDATE OF memory ON spaces
         WHEN new.kind='bot' AND new.memory!=old.memory BEGIN
           INSERT INTO bot_profile_revisions VALUES(new.id,1)
             ON CONFLICT(bot) DO UPDATE SET revision=revision+1;
         END;
-CREATE TRIGGER bot_report_fallback AFTER UPDATE OF state ON bot_auto
-    WHEN NEW.state IN ('blocked','stopped','uncertain') AND EXISTS(
-        SELECT 1 FROM bot_report_batches WHERE request=NEW.id AND message IS NULL)
-    BEGIN
-        INSERT INTO messages(thread,role,body)
-        SELECT NEW.parent,'system',group_concat(json_extract(i.value,'$.body'),char(10)||char(10))
-        FROM bot_report_batches b,json_each(b.items) i WHERE b.request=NEW.id;
-        UPDATE bot_report_batches SET message=last_insert_rowid() WHERE request=NEW.id;
-    END;
-CREATE TRIGGER bot_resolved_receipt AFTER UPDATE OF state ON thread_decisions
-WHEN NEW.state<>'pending' BEGIN
- DELETE FROM bot_receipts WHERE child=NEW.thread AND request=NEW.root AND status='waiting' AND due IS NOT NULL;
-END;
-CREATE TRIGGER bot_waiting_receipt AFTER INSERT ON thread_decisions
-WHEN NEW.kind='approval' AND NEW.state='pending' BEGIN
- INSERT OR IGNORE INTO bot_receipts
- SELECT t.parent,t.child,NEW.root,'waiting','review',substr(NEW.prompt,1,400),unixepoch()+300
- FROM tasks t JOIN threads p ON p.id=t.parent JOIN spaces b ON b.id=p.space
- WHERE t.child=NEW.thread AND b.kind='bot' AND t.state='ready'
- AND NOT EXISTS(SELECT 1 FROM bot_flow_jobs WHERE request=t.request);
-END;
-CREATE TRIGGER creative_receipt AFTER UPDATE OF state ON creative_jobs
-    WHEN new.state<>old.state AND new.state IN ('done','failed','uncertain','blocked')
-    AND EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=new.thread AND s.org=new.org)
-    BEGIN
-        INSERT INTO async_results(thread,kind,target,summary)
-        VALUES(new.thread,'generation',new.id,'Generation '||new.state||': '||substr(CASE WHEN new.state='done' THEN
-            coalesce((SELECT group_concat(name,', ') FROM creative_outputs WHERE job=new.id),new.outputs)
-            ELSE new.error END,1,2000))
-        ON CONFLICT(thread,kind,target) DO UPDATE SET summary=excluded.summary;
-        INSERT INTO messages(thread,role,body) SELECT new.thread,'system','Generation '||new.state||': '||new.error WHERE new.state<>'done';
-    END;
 CREATE TRIGGER decision_placed AFTER INSERT ON thread_decisions WHEN new.placed IS NULL
         BEGIN UPDATE thread_decisions SET placed=coalesce((SELECT max(id) FROM messages),0) WHERE id=new.id; END;
 CREATE TRIGGER detail_conversation_context_delete AFTER delete ON conversation_context
@@ -519,19 +480,5 @@ CREATE TRIGGER run_first_state AFTER INSERT ON run_jobs BEGIN
         INSERT INTO run_origins(job,state,at) VALUES(NEW.id,json_extract(NEW.record,'$.state'),json_extract(NEW.record,'$.nextAt'));END;
 CREATE TRIGGER runner_scratch_finished AFTER UPDATE OF state ON deliveries
 WHEN NEW.state<>'submitted' BEGIN UPDATE runner_scratch SET due=unixepoch()+604800 WHERE thread=NEW.thread; END;
-CREATE TRIGGER task_ended AFTER UPDATE OF state ON tasks
-WHEN NEW.state IN ('failed','cancelled') AND OLD.state<>NEW.state BEGIN
- UPDATE thread_decisions SET state='cancelled' WHERE thread=NEW.child AND state='pending';
- DELETE FROM bot_receipts WHERE child=NEW.child AND status='waiting';
-END;
-CREATE TRIGGER task_put_away AFTER UPDATE OF archived ON threads
-WHEN NEW.archived=1 AND OLD.archived=0 AND EXISTS(SELECT 1 FROM tasks WHERE child=NEW.id) BEGIN
- UPDATE thread_decisions SET state='cancelled' WHERE thread=NEW.id AND state='pending';
- DELETE FROM bot_receipts WHERE child=NEW.id AND status='waiting';
-END;
-CREATE TRIGGER task_restarted AFTER UPDATE OF state ON tasks
-WHEN NEW.state='ready' AND NEW.interrupted=1 BEGIN
- UPDATE tasks SET interrupted=0 WHERE request=NEW.request;
-END;
 CREATE TRIGGER wait_resumes_clear_deleted_followup AFTER DELETE ON followups
              BEGIN DELETE FROM wait_resumes WHERE followup=old.id; END;

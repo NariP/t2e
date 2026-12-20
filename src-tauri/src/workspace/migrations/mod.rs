@@ -74,6 +74,22 @@ pub const MIGRATIONS: &[Migration] = &[
              CREATE INDEX memories_source_ref ON memories(source_ref);",
         ),
     },
+    Migration {
+        version: 4,
+        name: "move_state_triggers",
+        destructive: false,
+        rebuilds: false,
+        up: Up::Sql(
+            "DROP TRIGGER IF EXISTS creative_receipt;
+             DROP TRIGGER IF EXISTS bot_report_fallback;
+             DROP TRIGGER IF EXISTS background_receipt;
+             DROP TRIGGER IF EXISTS bot_waiting_receipt;
+             DROP TRIGGER IF EXISTS bot_resolved_receipt;
+             DROP TRIGGER IF EXISTS task_ended;
+             DROP TRIGGER IF EXISTS task_put_away;
+             DROP TRIGGER IF EXISTS task_restarted;",
+        ),
+    },
 ];
 
 pub const LATEST: i64 = MIGRATIONS[MIGRATIONS.len() - 1].version;

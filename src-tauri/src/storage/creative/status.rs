@@ -1,4 +1,6 @@
+use super::transition::{set_state, Change};
 use super::{err, media_host, privacy, Action, ProfileRoot, Result, THREADS};
+use crate::workspace::transitions::immediate;
 use rusqlite::params;
 use serde_json::{json, Value};
 
@@ -70,23 +72,18 @@ pub(crate) fn handle(root: &ProfileRoot, action: Action) -> Result<Value> {
             .map(Value::Array)
             .map_err(err);
     }
-    let query = match &action {
-        Action::Cancel { .. } => format!(
-            "UPDATE creative_jobs SET state='cancelled'
-             WHERE {visible} AND id=?3 AND state='queued'"
-        ),
-        Action::Retry { .. } => format!(
-            "UPDATE creative_jobs SET state=CASE WHEN remote!='' THEN 'polling' ELSE 'saving' END,
-             due=unixepoch(),attempts=0,error=''
-             WHERE {visible} AND id=?3 AND state='blocked' AND (remote!='' OR outputs!='[]')"
-        ),
-        Action::Acknowledge { .. } => format!(
-            "INSERT OR REPLACE INTO creative_seen(job,state) SELECT id,state FROM creative_jobs
-             WHERE {visible} AND id=?3 AND state IN ('failed','uncertain','blocked')"
-        ),
+    let id = id.ok_or("Missing generation ID")?;
+    let changed = match &action {
+        Action::Cancel { .. } => immediate(&db, |tx| set_state(tx, id, Change::CancelVisible { org, hidden: &hidden }))?,
+        Action::Retry { .. } => immediate(&db, |tx| set_state(tx, id, Change::RetryVisible { org, hidden: &hidden }))?,
+        Action::Acknowledge { .. } => db.execute(
+            &format!("INSERT OR REPLACE INTO creative_seen(job,state) SELECT id,state FROM creative_jobs
+             WHERE {visible} AND id=?3 AND state IN ('failed','uncertain','blocked')"),
+            params![org,hidden,id],
+        ).map_err(err)?,
         Action::Engines { .. } | Action::Status { .. } => unreachable!(),
     };
-    if db.execute(&query, params![org, hidden, id]).map_err(err)? != 1 {
+    if changed != 1 {
         return Err("작업 상태가 바뀌었어요. 다시 확인해 주세요.".into());
     }
     Ok(Value::Null)

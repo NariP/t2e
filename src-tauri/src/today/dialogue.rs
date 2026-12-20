@@ -332,6 +332,9 @@ pub(crate) fn privacy(root: &Path, org: &str) -> Result<Vec<String>> {
         .read("preferences")
         .map_err(err)?
         .unwrap_or(Value::Null);
+    privacy_preferences(&prefs, org)
+}
+pub(crate) fn privacy_preferences(prefs: &Value, org: &str) -> Result<Vec<String>> {
     let privacy = &prefs["privacy"];
     if privacy["enabled"] != true {
         return Ok(vec![]);

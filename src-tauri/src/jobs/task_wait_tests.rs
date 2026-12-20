@@ -160,7 +160,12 @@ fn ending_a_wait_early_closes_the_task_and_tells_the_bot() {
                 .unwrap();
             core::wake(&mut desk.db, 1001).unwrap();
         } else {
-            assert!(core::cancel_waits(&desk.db, &child).unwrap());
+            assert!(
+                crate::workspace::transitions::immediate(&desk.db, |tx| core::cancel_waits(
+                    tx, &child
+                ))
+                .unwrap()
+            );
         }
         assert_eq!(desk.state("job"), "failed", "archive {archive}");
         assert_eq!(desk.pending_reports(), 1);
@@ -177,7 +182,8 @@ fn an_old_finished_task_is_not_archived_while_its_conversation_waits() {
     desk.park(&child, "later", 1000);
     assert_eq!(delegation::next_archive_at(&desk.db).unwrap(), None);
     assert_eq!(delegation::archive_due(&desk.db, 900_000).unwrap(), 0);
-    core::cancel_waits(&desk.db, &child).unwrap();
+    crate::workspace::transitions::immediate(&desk.db, |tx| core::cancel_waits(tx, &child))
+        .unwrap();
     assert_eq!(delegation::archive_due(&desk.db, 900_000).unwrap(), 1);
 }
 

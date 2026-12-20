@@ -44,7 +44,7 @@ fn plain(body: String) -> Option<Reply> {
     })
 }
 pub fn apply(
-    db: &Connection,
+    db: &rusqlite::Transaction<'_>,
     thread: &str,
     source: &str,
     root: &str,

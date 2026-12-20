@@ -24,6 +24,7 @@ mod startup;
 pub(crate) mod stream;
 mod tiers;
 pub mod tools;
+pub(crate) mod transitions;
 use model::{database, Mutation, Query, RunContext, Turn};
 
 #[tauri::command(async)]

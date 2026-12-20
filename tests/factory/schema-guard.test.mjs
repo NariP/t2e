@@ -10,6 +10,7 @@ import {
   inspectRepository,
   inspectSchema,
   inspectSources,
+  inspectStateWrites,
 } from "../../scripts/schema-guard.mjs";
 
 const PARENTS = `
@@ -17,6 +18,40 @@ const PARENTS = `
   CREATE TABLE messages(id INTEGER PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads(id), body TEXT NOT NULL) STRICT;
   CREATE INDEX messages_by_thread ON messages(thread,id);
 `;
+
+test("state writers are confined to the transition function even for upserts and batches", () => {
+  const files = [
+    {
+      name: "workspace/delegation.rs",
+      text: `fn set_state() {
+    exec("UPDATE tasks SET state='ready'");
+}
+fn bypass() {
+    exec("INSERT OR REPLACE INTO tasks(request,state) VALUES('r','ready')");
+    exec("SELECT 1; update [tasks] set finished=1, state='done'");
+    exec("UPDATE tasks SET interrupted=1 WHERE state='failed'");
+}`,
+    },
+    {
+      name: "examples/fixture.rs",
+      text: `fn run() {
+    exec("WITH source AS (SELECT 'x') INSERT INTO thread_decisions(id) SELECT * FROM source");
+    exec("INSERT INTO threads(id) VALUES('x') ON CONFLICT(id) DO UPDATE SET archived=1");
+    exec("INSERT INTO threads(id,title) VALUES('x','Draft')");
+}`,
+    },
+    {
+      name: "workspace/legacy_baseline/workspace.rs",
+      text: "const LEGACY: &str = \"UPDATE tasks SET state='ready'\";",
+    },
+  ];
+  assert.deepEqual(inspectStateWrites(files).stateWriters, [
+    "workspace/delegation.rs:5 tasks.state",
+    "workspace/delegation.rs:6 tasks.state",
+    "examples/fixture.rs:2 thread_decisions.state",
+    "examples/fixture.rs:3 threads.archived",
+  ]);
+});
 
 test("a foreign key column needs an index that starts with it", () => {
   const bare = inspectSchema(

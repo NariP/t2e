@@ -1,5 +1,5 @@
 use super::{delegation, error, Result};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -34,7 +34,7 @@ fn contains_card(body: &str, source: &str) -> bool {
     }
     false
 }
-pub fn prepare(db: &Connection, choice: Choice) -> Result<Value> {
+pub fn prepare(db: &rusqlite::Transaction<'_>, choice: Choice) -> Result<Value> {
     if choice.source.len() > 20000 || choice.option >= 3 {
         return Err("Invalid card choice.".into());
     }
@@ -102,6 +102,6 @@ pub fn prepare(db: &Connection, choice: Choice) -> Result<Value> {
         )
         .map_err(error)?
     };
-    let child = delegation::create(db, &parent, project, prompt, &key)?;
+    let child = delegation::create_in_tx(db, &parent, project, prompt, &key)?;
     Ok(json!({"id":child["id"],"request":key,"prompt":prompt,"state":"ready"}))
 }

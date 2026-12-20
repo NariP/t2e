@@ -1,4 +1,6 @@
+use super::transition::{set_state, Change};
 use super::{err, media_host, privacy, ProfileRoot, Result, THREADS};
+use crate::workspace::transitions::immediate;
 use crate::{
     artifacts::engine::{self, Engine},
     storage::media,
@@ -192,7 +194,20 @@ pub(super) fn review(root: &ProfileRoot, input: Value, now: i64) -> Result<Value
     };
     r.validate(&db, &m, now)?;
     let id = Uuid::new_v4().to_string();
-    db.execute("INSERT INTO creative_jobs(id,thread,org,input,state,due,created) VALUES(?,?,?,?,'draft',?,?)",params![id,r.thread,r.organization,serde_json::to_string(&r).map_err(err)?,r.schedule.max(now),now]).map_err(err)?;
+    let input = serde_json::to_string(&r).map_err(err)?;
+    immediate(&db, |tx| {
+        set_state(
+            tx,
+            &id,
+            Change::Draft {
+                thread: &r.thread,
+                org: &r.organization,
+                input: &input,
+                due: r.schedule.max(now),
+                created: now,
+            },
+        )
+    })?;
     let asks = engine_of(&m)?.asks_first();
     Ok(json!({"id":id,"service":m["name"],"input":r,"asksFirst":asks,"key":key}))
 }
@@ -231,13 +246,10 @@ pub(super) fn confirm(root: &ProfileRoot, org: &str, id: &str, now: i64) -> Resu
         .write(true)
         .open(root.0.join("creative-queue.enabled"))
         .map_err(err)?;
-    if db
-        .execute(
-            "UPDATE creative_jobs SET state='queued',input=? WHERE id=? AND org=? AND state='draft'",
-            params![serde_json::to_string(&r).map_err(err)?,id,org],
-        )
-        .map_err(err)?
-        != 1
+    let input = serde_json::to_string(&r).map_err(err)?;
+    if immediate(&db, |tx| {
+        set_state(tx, id, Change::Queue { input: &input, org })
+    })? != 1
     {
         return Err("This review is no longer pending".into());
     }

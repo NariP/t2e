@@ -5,9 +5,11 @@ use crate::{
     workspace::{
         self,
         model::{delegation, Turn},
+        transitions::immediate,
         Options,
     },
 };
+use rusqlite::{Params, Transaction};
 use std::path::Path;
 #[path = "bot_design.rs"]
 mod design;
@@ -19,8 +21,114 @@ pub(crate) mod results;
 #[path = "bot_autonomy_tests.rs"]
 mod tests;
 
+pub(super) enum Change {
+    EnqueueDesign,
+    EnqueueReport,
+    EnqueueWork,
+    Approve,
+    StopQuiet,
+    Block,
+    Claim,
+    Settle,
+    MarkInterrupted,
+    RecoverThread,
+    Conclude,
+    StopBot,
+}
+
+pub(crate) fn recover_report_thread(tx: &Transaction<'_>, thread: &str) -> Result<()> {
+    set_state(tx, Change::RecoverThread, [thread])?;
+    Ok(())
+}
+
+pub(super) fn set_state(tx: &Transaction<'_>, change: Change, args: impl Params) -> Result<usize> {
+    let (sql, inserted) = match change {
+        Change::EnqueueDesign => ("INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state,target)
+            SELECT ?1,?6,p.space,t.parent,c.space,?2,?3,?4,'','ready',t.child FROM tasks t JOIN threads p ON p.id=t.parent JOIN threads c ON c.id=t.child WHERE t.child=?5", true),
+        Change::EnqueueReport => ("INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state,target)
+            VALUES(?1,?1,?2,?3,?4,?5,?6,?7,'','ready',?3)", true),
+        Change::EnqueueWork => ("INSERT OR IGNORE INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state) VALUES(?,?,?,?,?,'work',?,?,?,?)", true),
+        Change::Approve => ("UPDATE bot_auto SET state=?1 WHERE id=?2 AND bot=?3 AND state='gated'
+            AND (?1='stopped' OR EXISTS(SELECT 1 FROM bot_config c LEFT JOIN bot_renderer_settings x ON x.bot=c.bot
+                WHERE c.bot=?3 AND c.autonomous=1 AND coalesce(x.paused,0)=0))
+            AND EXISTS(SELECT 1 FROM spaces s WHERE s.id=bot_auto.project AND s.org=?4 AND s.connected=1)
+            AND (json_array_length(?5)=0 OR project IN (SELECT value FROM json_each(?5)))", false),
+        Change::StopQuiet => ("UPDATE bot_auto SET state='stopped' WHERE state='ready' AND kind IN ('review','report')
+            AND EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot=bot_auto.bot AND (paused=1 OR json_extract(meta,'$.autonomy')='quiet'))", false),
+        Change::Block => ("UPDATE bot_auto SET state='blocked' WHERE id=?", false),
+        Change::Claim => ("UPDATE bot_auto SET state='running',target=? WHERE id=?", false),
+        Change::Settle => ("UPDATE bot_auto SET state=? WHERE id=? AND state IN ('running','waiting')", false),
+        Change::MarkInterrupted => ("UPDATE bot_auto SET state='uncertain' WHERE state='running'", false),
+        Change::RecoverThread => ("UPDATE bot_auto SET state='uncertain' WHERE parent=?1 AND state='running' AND id IN (
+            SELECT d.request FROM deliveries d JOIN bot_report_batches b ON b.request=d.request
+            WHERE d.thread=?1 AND d.state='submitted')", false),
+        Change::Conclude => ("UPDATE bot_auto SET state=? WHERE id=? AND state='running'", false),
+        Change::StopBot => ("UPDATE bot_auto SET state='stopped' WHERE bot=? AND state IN ('ready','gated')", false),
+    };
+    if inserted {
+        return tx.execute(sql, args).map_err(err);
+    }
+    let rows = {
+        let mut stmt = tx
+            .prepare(&format!("{sql} RETURNING id,parent,state"))
+            .map_err(err)?;
+        let rows = stmt
+            .query_map(args, |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(err)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?
+    };
+    for (id, parent, state) in &rows {
+        if matches!(state.as_str(), "blocked" | "stopped" | "uncertain") {
+            fallback_receipt(tx, id, parent)?;
+        }
+    }
+    Ok(rows.len())
+}
+
+fn fallback_receipt(tx: &Transaction<'_>, id: &str, parent: &str) -> Result<()> {
+    let items: Option<String> = tx
+        .query_row(
+            "SELECT items FROM bot_report_batches WHERE request=? AND message IS NULL",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(err)?;
+    let Some(items) = items else { return Ok(()) };
+    let bodies = {
+        let mut stmt = tx
+            .prepare("SELECT cast(json_extract(value,'$.body') AS text) FROM json_each(?)")
+            .map_err(err)?;
+        let rows = stmt
+            .query_map([items], |r| r.get::<_, Option<String>>(0))
+            .map_err(err)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?
+    };
+    let bodies: Vec<_> = bodies.into_iter().flatten().collect();
+    let body = (!bodies.is_empty()).then(|| bodies.join("\n\n"));
+    let message: i64 = tx
+        .query_row(
+            "INSERT INTO messages(thread,role,body) VALUES(?,'system',?) RETURNING id",
+            params![parent, body],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    tx.execute(
+        "UPDATE bot_report_batches SET message=? WHERE request=?",
+        params![message, id],
+    )
+    .map_err(err)?;
+    Ok(())
+}
+
 pub fn finished(
-    db: &Connection,
+    db: &Transaction<'_>,
     parent: &str,
     child: &str,
     key: &str,
@@ -117,16 +225,33 @@ pub fn provide(
     let approval = (prior_phase == "design" && phase == "build" && !is_auto) || !risk_allowed;
     let state = if approval { "gated" } else { "ready" };
     let key = uuid::Uuid::new_v4().to_string();
-    db.execute("INSERT OR IGNORE INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state) VALUES(?,?,?,?,?,'work',?,?,?,?)",params![key,format!("review:{request}"),bot,thread,project,phase,text,recommendation,state]).map_err(err)?;
-    db.execute(
-        "INSERT OR IGNORE INTO bot_auto_risk SELECT id,?,? FROM bot_auto WHERE origin=?",
-        params![
-            risk,
-            prior_phase == "design" && phase == "build",
-            format!("review:{request}")
-        ],
-    )
-    .map_err(err)?;
+    immediate(db, |tx| {
+        set_state(
+            tx,
+            Change::EnqueueWork,
+            params![
+                key,
+                format!("review:{request}"),
+                bot,
+                thread,
+                project,
+                phase,
+                text,
+                recommendation,
+                state
+            ],
+        )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO bot_auto_risk SELECT id,?,? FROM bot_auto WHERE origin=?",
+            params![
+                risk,
+                prior_phase == "design" && phase == "build",
+                format!("review:{request}")
+            ],
+        )
+        .map_err(err)?;
+        Ok(())
+    })?;
     let prefix = if approval {
         "Review this recommendation before proceeding"
     } else {
@@ -157,14 +282,14 @@ pub fn gates(db: &Connection, org: &str, bot: &str) -> Result<Value> {
         .map_err(err)?;
     Ok(json!(rows))
 }
-pub fn approve(db: &Connection, org: &str, bot: &str, id: &str, yes: bool) -> Result<()> {
+pub fn approve(db: &Transaction<'_>, org: &str, bot: &str, id: &str, yes: bool) -> Result<()> {
     let projects = definition(db, org, bot)?.projects;
-    let n=db.execute("UPDATE bot_auto SET state=?1 WHERE id=?2 AND bot=?3 AND state='gated'
-        AND (?1='stopped' OR EXISTS(SELECT 1 FROM bot_config c LEFT JOIN bot_renderer_settings x ON x.bot=c.bot
-            WHERE c.bot=?3 AND c.autonomous=1 AND coalesce(x.paused,0)=0))
-        AND EXISTS(SELECT 1 FROM spaces s WHERE s.id=bot_auto.project AND s.org=?4 AND s.connected=1)
-        AND (json_array_length(?5)=0 OR project IN (SELECT value FROM json_each(?5)))",
-        params![if yes{"ready"}else{"stopped"},id,bot,org,json!(projects).to_string()]).map_err(err)?;
+    let state = if yes { "ready" } else { "stopped" };
+    let n = set_state(
+        db,
+        Change::Approve,
+        params![state, id, bot, org, json!(projects).to_string()],
+    )?;
     if n != 1 {
         return Err("The bot no longer has that recommendation pending.".into());
     }
@@ -192,11 +317,21 @@ pub fn claim(db: &mut Connection) -> Result<Option<Job>> {
     claim_at(db, chrono::Utc::now().timestamp() + 5)
 }
 fn claim_at(db: &mut Connection, now: i64) -> Result<Option<Job>> {
+    let preferences = Path::new(db.path().unwrap_or_default())
+        .parent()
+        .ok_or_else(|| "Missing local profile.".to_owned())
+        .and_then(|root| {
+            ProfileRoot(root.to_owned())
+                .read("preferences")
+                .map_err(err)
+        })
+        .map(|value| value.unwrap_or(Value::Null));
+    let branches = receipts::ready_branches(db, now)?;
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(err)?;
-    tx.execute("UPDATE bot_auto SET state='stopped' WHERE state='ready' AND kind IN ('review','report') AND EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot=bot_auto.bot AND (paused=1 OR json_extract(meta,'$.autonomy')='quiet'))",[]).map_err(err)?;
-    receipts::flush(&tx, now)?;
+    set_state(&tx, Change::StopQuiet, [])?;
+    receipts::flush(&tx, now, &preferences, &branches)?;
     let row:Option<Claimed>=tx.query_row("SELECT a.id,a.bot,a.parent,a.project,a.text,a.kind,s.org,a.phase FROM bot_auto a LEFT JOIN bot_config c ON c.bot=a.bot JOIN spaces s ON s.id=a.bot JOIN spaces p ON p.id=a.project
         LEFT JOIN bot_renderer_settings x ON x.bot=a.bot
         WHERE a.state='ready' AND s.connected=1 AND p.connected=1 AND p.org=s.org AND coalesce(x.paused,0)=0
@@ -208,26 +343,27 @@ fn claim_at(db: &mut Connection, now: i64) -> Result<Option<Job>> {
         tx.commit().map_err(err)?;
         return Ok(None);
     };
-    let root = Path::new(tx.path().unwrap_or_default())
-        .parent()
-        .ok_or("Missing local profile.")?;
     if !covers(&tx, &bot, &org, &project)?
-        || crate::today::dialogue::privacy(root, &org)?.contains(&bot)
+        || crate::today::dialogue::privacy_preferences(
+            preferences.as_ref().map_err(Clone::clone)?,
+            &org,
+        )?
+        .contains(&bot)
     {
-        tx.execute("UPDATE bot_auto SET state='blocked' WHERE id=?", [&id])
-            .map_err(err)?;
+        set_state(&tx, Change::Block, [&id])?;
         if matches!(kind.as_str(), "check" | "fix") {
             let child: String = tx
                 .query_row("SELECT target FROM bot_auto WHERE id=?", [&id], |r| {
                     r.get(0)
                 })
                 .map_err(err)?;
-            delegation::report(
+            delegation::report_in_tx(
                 &tx,
                 &child,
                 &id,
                 "The project is outside this bot's scope.",
                 "failed",
+                None,
             )?;
         }
         tx.commit().map_err(err)?;
@@ -241,14 +377,13 @@ fn claim_at(db: &mut Connection, now: i64) -> Result<Option<Job>> {
         )
         .map_err(err)?
     } else {
-        match delegation::create(&tx, &parent, &project, &text, &id) {
+        match delegation::create_in_tx(&tx, &parent, &project, &text, &id) {
             Ok(created) => created["id"]
                 .as_str()
                 .ok_or("Missing delegated conversation")?
                 .to_owned(),
             Err(e) => {
-                tx.execute("UPDATE bot_auto SET state='blocked' WHERE id=?", [&id])
-                    .map_err(err)?;
+                set_state(&tx, Change::Block, [&id])?;
                 tx.execute(
                     "INSERT INTO messages(thread,role,body) VALUES(?,'error',?)",
                     params![parent, e],
@@ -259,11 +394,7 @@ fn claim_at(db: &mut Connection, now: i64) -> Result<Option<Job>> {
             }
         }
     };
-    tx.execute(
-        "UPDATE bot_auto SET state='running',target=? WHERE id=?",
-        params![target, id],
-    )
-    .map_err(err)?;
+    set_state(&tx, Change::Claim, params![target, id])?;
     tx.commit().map_err(err)?;
     Ok(Some(Job {
         bot,
@@ -277,7 +408,7 @@ fn claim_at(db: &mut Connection, now: i64) -> Result<Option<Job>> {
         },
     }))
 }
-pub fn settle(db: &Connection, root: &str, status: &str, waiting: bool) -> Result<()> {
+pub fn settle(db: &Transaction<'_>, root: &str, status: &str, waiting: bool) -> Result<()> {
     let state = if waiting {
         "waiting"
     } else if status == "done" {
@@ -285,11 +416,7 @@ pub fn settle(db: &Connection, root: &str, status: &str, waiting: bool) -> Resul
     } else {
         "blocked"
     };
-    db.execute(
-        "UPDATE bot_auto SET state=? WHERE id=? AND state IN ('running','waiting')",
-        params![state, root],
-    )
-    .map_err(err)?;
+    set_state(db, Change::Settle, params![state, root])?;
     Ok(())
 }
 pub fn advance(
@@ -352,11 +479,7 @@ fn begin(root: &Path, db: &mut Connection, first: bool) -> Result<Option<Start>>
 }
 fn begin_at(root: &Path, db: &mut Connection, first: bool, now: i64) -> Result<Option<Start>> {
     if first {
-        db.execute(
-            "UPDATE bot_auto SET state='uncertain' WHERE state='running'",
-            [],
-        )
-        .map_err(err)?;
+        immediate(db, |tx| set_state(tx, Change::MarkInterrupted, []))?;
     }
     let Some(mut job) = claim_at(db, now)? else {
         return Ok(None);
@@ -442,11 +565,7 @@ pub fn conclude(db: &Connection, job: &Job, outcome: Result<()>) -> Result<()> {
     } else {
         "waiting"
     };
-    db.execute(
-        "UPDATE bot_auto SET state=? WHERE id=? AND state='running'",
-        params![state, job.turn.request],
-    )
-    .map_err(err)?;
+    set_state(db, Change::Conclude, params![state, job.turn.request])?;
     if let Some(e) = outcome
         .err()
         .filter(|_| delivered.is_none() && !matches!(job.kind.as_str(), "report" | "review"))
@@ -456,7 +575,7 @@ pub fn conclude(db: &Connection, job: &Job, outcome: Result<()>) -> Result<()> {
             params![job.turn.id, e],
         )
         .map_err(err)?;
-        delegation::report(db, &job.turn.id, &job.turn.request, &e, "failed")?;
+        delegation::report_in_tx(db, &job.turn.id, &job.turn.request, &e, "failed", None)?;
     }
     tx.commit().map_err(err)
 }

@@ -83,7 +83,7 @@ fn fit_step_result(body: &str, budget: usize) -> String {
     body.chars().take(budget).collect()
 }
 
-fn start(db: &Connection, thread: &str, f: &Flow, i: usize) -> Result<Turn> {
+fn start(db: &rusqlite::Transaction<'_>, thread: &str, f: &Flow, i: usize) -> Result<Turn> {
     let step = &f.steps[i];
     let project = step.seed.project.as_deref().ok_or("Missing flow project")?;
     scope(db, thread, project)?;
@@ -94,13 +94,22 @@ fn start(db: &Connection, thread: &str, f: &Flow, i: usize) -> Result<Turn> {
     let text = prompt(f, i);
     let request = Uuid::new_v4().to_string();
     let id = if let Some(child) = &step.child {
-        let changed=db.execute("UPDATE tasks SET request=?1,state='ready',finished=NULL WHERE child=?2 AND parent=?3 AND state IN ('failed','uncertain') AND EXISTS(SELECT 1 FROM threads WHERE id=?2 AND space=?4 AND archived=0)",params![request,child,thread,project]).map_err(err)?;
+        let changed = delegation::set_state(
+            db,
+            delegation::TaskChange::RetryFlow {
+                request: &request,
+                child,
+                parent: thread,
+                project,
+            },
+        )?
+        .len();
         if changed != 1 {
             return Err("Task cannot be retried.".into());
         }
         child.clone()
     } else {
-        delegation::create(db, thread, project, &text, &request)?["id"]
+        delegation::create_in_tx(db, thread, project, &text, &request)?["id"]
             .as_str()
             .ok_or("Missing delegated conversation.")?
             .to_owned()
@@ -113,7 +122,7 @@ fn start(db: &Connection, thread: &str, f: &Flow, i: usize) -> Result<Turn> {
     Ok(Turn { id, request, text })
 }
 
-fn settle(db: &Connection, s: &mut Step) -> Result<()> {
+fn settle(db: &rusqlite::Transaction<'_>, s: &mut Step) -> Result<()> {
     let child = s.child.as_deref().ok_or("Missing flow child")?;
     if !agent_settled(db, child)? {
         return Ok(());
@@ -169,7 +178,7 @@ fn settle(db: &Connection, s: &mut Step) -> Result<()> {
     } else if state == "failed" && s.attempts == 1 {
         s.state = "pending".into();
     } else {
-        db.execute("UPDATE tasks SET state='uncertain',finished=unixepoch() WHERE child=? AND state='ready'",[child]).map_err(err)?;
+        delegation::set_state(db, delegation::TaskChange::Uncertain { child })?;
         s.state = "failed".into();
         s.error
             .get_or_insert_with(|| "Inspect the interrupted task before choosing to retry.".into());
@@ -324,7 +333,7 @@ pub(super) fn advance(
             .map_err(err)?;
         for ((i, request), result) in indices.into_iter().zip(results) {
             if let Err(e) = result {
-                tx.execute("UPDATE tasks SET state='failed',finished=unixepoch() WHERE request=? AND state='ready'",[request]).map_err(err)?;
+                delegation::set_state(&tx, delegation::TaskChange::FailReady { key: &request })?;
                 f.steps[i].error = Some(e);
             }
         }

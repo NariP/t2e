@@ -39,13 +39,15 @@ pub fn sweep(db: &mut Connection, now: i64, hours: i64) -> Result<Option<i64>> {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
-        delegation::interrupt(&tx, &child, &request, &text)?;
-        let forced = tx
-            .execute(
-                "UPDATE tasks SET state='failed',interrupted=1,finished=?2 WHERE request=?1 AND state='ready'",
-                params![request, now],
-            )
-            .map_err(error)?;
+        delegation::interrupt_in_tx(&tx, &child, &request, &text)?;
+        let forced = delegation::set_state(
+            &tx,
+            delegation::TaskChange::FailStale {
+                key: &request,
+                at: now,
+            },
+        )?
+        .len();
         if forced > 0 {
             tx.execute(
                 "INSERT INTO messages(thread,role,body) SELECT parent,'error',?2 FROM tasks WHERE request=?1",

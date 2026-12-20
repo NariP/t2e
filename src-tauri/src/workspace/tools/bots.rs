@@ -143,7 +143,7 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
                 .map_err(error)?;
         let (bot, _) = crate::today::bots::calls::this_bot(&tx, ctx.thread)?
             .ok_or("Only the assigning bot can resume a task.")?;
-        let mut result = delegation::resume(&tx, &bot, project, child, prompt, request)?;
+        let mut result = delegation::resume_in_tx(&tx, &bot, project, child, prompt, request)?;
         if brief.grants.is_some() || !brief.refs.is_empty() {
             delegation::save_envelope(&tx, child, &effective_grants, &brief.refs)?;
         }

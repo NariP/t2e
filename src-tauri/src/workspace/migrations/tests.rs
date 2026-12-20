@@ -2,6 +2,7 @@ use super::*;
 
 mod version_2;
 mod version_3;
+mod version_4;
 
 use crate::workspace::model;
 use std::{

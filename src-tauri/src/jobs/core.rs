@@ -722,7 +722,7 @@ pub(super) fn park_until(
     CHANGED.1.notify_all();
     Ok(())
 }
-pub(crate) fn cancel_waits(tx: &Connection, thread: &str) -> Result<bool> {
+pub(crate) fn cancel_waits(tx: &rusqlite::Transaction<'_>, thread: &str) -> Result<bool> {
     let root = super::resume::parked_root(tx, thread)?;
     let cancelled = drop_waits(tx, thread)?;
     super::resume::abandon(tx, thread, root)?;

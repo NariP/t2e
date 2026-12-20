@@ -170,10 +170,26 @@ fn an_interrupted_task_whose_later_turns_finished_without_a_report_is_closed() {
 }
 
 fn ask(f: &Fixture, id: &str, child: &str, root: &str, kind: &str) {
-    f.db.execute(
-        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?1,?2,?1,?3,?4,'Send it?','[\"approve\",\"deny\"]','{\"runner\":\"codex\",\"model\":\"\",\"effort\":null}')",
-        params![id, child, root, kind],
-    )
+    use crate::workspace::{
+        model::decisions::{self, Opening},
+        transitions::immediate,
+    };
+    immediate(&f.db, |tx| {
+        decisions::open(
+            tx,
+            Opening::Card,
+            params![
+                id,
+                child,
+                id,
+                root,
+                kind,
+                "Send it?",
+                r#"["approve","deny"]"#,
+                r#"{"runner":"codex","model":"","effort":null}"#
+            ],
+        )
+    })
     .unwrap();
 }
 

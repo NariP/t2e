@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::HashMap;
 pub(super) fn next(db: &Connection) -> Result<Option<i64>> {
     db.query_row("SELECT min(due) FROM bot_receipts", [], |r| r.get(0))
         .map_err(err)
@@ -33,7 +34,29 @@ pub(super) fn record(
     }
     Ok(())
 }
-pub(super) fn flush(db: &Connection, now: i64) -> Result<()> {
+pub(super) fn ready_branches(db: &Connection, now: i64) -> Result<HashMap<String, Option<String>>> {
+    let mut stmt = db.prepare("SELECT DISTINCT r.child FROM bot_receipts r JOIN threads p ON p.id=r.parent
+        WHERE r.status='done' AND EXISTS(SELECT 1 FROM bot_receipts ready JOIN threads t ON t.id=ready.parent
+          WHERE t.space=p.space AND ready.due<=?)").map_err(err)?;
+    let children = stmt
+        .query_map([now], |r| r.get::<_, String>(0))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    Ok(children
+        .into_iter()
+        .map(|child| {
+            let branch = project_git::active_branch(db, &child).ok().flatten();
+            (child, branch)
+        })
+        .collect())
+}
+pub(super) fn flush(
+    db: &Transaction<'_>,
+    now: i64,
+    prefs: &Result<Value>,
+    branches: &HashMap<String, Option<String>>,
+) -> Result<()> {
     let mut stmt = db
         .prepare(
             "SELECT t.space FROM bot_receipts r JOIN threads t ON t.id=r.parent
@@ -59,26 +82,33 @@ pub(super) fn flush(db: &Connection, now: i64) -> Result<()> {
                 db.execute("UPDATE bot_receipts SET due=? WHERE parent IN (SELECT id FROM threads WHERE space=?) AND due<=?",params![now+5,bot,now]).map_err(err)?;
                 continue;
             }
-            deliver(db, &parent, now)?;
+            if !try_deliver(db, &parent, now, prefs, branches)? {
+                continue;
+            }
         }
         db.execute("UPDATE bot_receipts SET due=NULL,body='' WHERE parent IN (SELECT id FROM threads WHERE space=?) AND status='waiting' AND due<=?",params![bot,now]).map_err(err)?;
         db.execute("DELETE FROM bot_receipts WHERE parent IN (SELECT id FROM threads WHERE space=?) AND status<>'waiting'",[bot]).map_err(err)?;
     }
     Ok(())
 }
-fn deliver(db: &Connection, parent: &str, now: i64) -> Result<()> {
+fn try_deliver(
+    db: &Transaction<'_>,
+    parent: &str,
+    now: i64,
+    prefs: &Result<Value>,
+    branches: &HashMap<String, Option<String>>,
+) -> Result<bool> {
     let ctx:Option<(String,String,bool,bool)>=db.query_row("SELECT b.id,b.org,coalesce(c.autonomous,0),
         coalesce(x.paused,0) OR coalesce(json_extract(x.meta,'$.autonomy'),'suggest')='quiet'
         FROM threads p JOIN spaces b ON b.id=p.space LEFT JOIN bot_config c ON c.bot=b.id LEFT JOIN bot_renderer_settings x ON x.bot=b.id
         WHERE p.id=? AND p.archived=0 AND b.kind='bot' AND b.connected=1",[parent],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(err)?;
     let Some((bot, org, auto, quiet)) = ctx else {
-        return Ok(());
+        return Ok(true);
     };
-    let root = Path::new(db.path().unwrap_or_default())
-        .parent()
-        .ok_or("Missing local profile.")?;
-    if crate::today::dialogue::privacy(root, &org)?.contains(&bot) {
-        return Ok(());
+    if crate::today::dialogue::privacy_preferences(prefs.as_ref().map_err(Clone::clone)?, &org)?
+        .contains(&bot)
+    {
+        return Ok(true);
     }
     let mut stmt=db.prepare("SELECT r.child,r.request,r.status,r.phase,
         CASE WHEN r.status='waiting' THEN (SELECT prompt FROM thread_decisions WHERE thread=r.child AND root=r.request AND state='pending' LIMIT 1) ELSE r.body END,c.space,c.title FROM bot_receipts r
@@ -119,12 +149,15 @@ fn deliver(db: &Connection, parent: &str, now: i64) -> Result<()> {
             project = space.clone();
         }
         let branch = if status == "done" {
-            project_git::active_branch(db, &child).ok().flatten()
+            let Some(branch) = branches.get(&child) else {
+                // Keep the whole batch queued until this child's branch has been checked.
+                return Ok(false);
+            };
+            branch.as_ref()
         } else {
             None
         };
         let handoff = branch
-            .as_ref()
             .map(|b| format!("\nWorktree branch: {b} (ready for review and user-approved merge)"))
             .unwrap_or_default();
         let report: Option<String> = db
@@ -154,7 +187,7 @@ fn deliver(db: &Connection, parent: &str, now: i64) -> Result<()> {
             .push(json!({"title":title,"body":body,"branch":branch,"child":child,"status":label}));
     }
     if lines.is_empty() {
-        return Ok(());
+        return Ok(true);
     }
     if quiet {
         db.execute(
@@ -162,7 +195,7 @@ fn deliver(db: &Connection, parent: &str, now: i64) -> Result<()> {
             params![parent, results::fallback(&originals)],
         )
         .map_err(err)?;
-        return Ok(());
+        return Ok(true);
     }
     let (kind, instruction) = if choose {
         ("review","Report the results. For a completed task only, use bot_next if needed with project, phase=design/review/build, text, recommendation and risk=read/publish/merge/send/delete-outside. Do not act on blocked tasks.")
@@ -175,11 +208,15 @@ fn deliver(db: &Connection, parent: &str, now: i64) -> Result<()> {
         lines.join("\n")
     );
     let id = uuid::Uuid::new_v4().to_string();
-    db.execute("INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state,target) VALUES(?1,?1,?2,?3,?4,?5,?6,?7,'','ready',?3)",params![id,bot,parent,project,kind,phase,text]).map_err(err)?;
+    set_state(
+        db,
+        Change::EnqueueReport,
+        params![id, bot, parent, project, kind, phase, text],
+    )?;
     db.execute(
         "INSERT INTO bot_report_batches(request,items) VALUES(?,?)",
         params![id, Value::Array(originals).to_string()],
     )
     .map_err(err)?;
-    Ok(())
+    Ok(true)
 }

@@ -1,3 +1,7 @@
+use super::{
+    model::decisions::{self, Opening, Settlement},
+    transitions::immediate,
+};
 use crate::{onboarding::RunnerId, usage::context::Meter};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -591,19 +595,19 @@ impl Drop for Registered<'_> {
             map.remove(self.1);
         }
         if let Ok(db) = super::database(self.0) {
-            let _ = expire(&db, self.1);
+            let _ = immediate(&db, |tx| expire(tx, self.1));
         }
     }
 }
 
-pub(crate) fn expire(db: &Connection, thread: &str) -> Result<(), String> {
+pub(crate) fn expire(db: &rusqlite::Transaction<'_>, thread: &str) -> Result<(), String> {
     db.execute(
         "UPDATE followups SET state='failed',error=? WHERE thread=? AND state='sending'",
         params![UNCONFIRMED, thread],
     )
     .map_err(|e| e.to_string())?;
-    db.execute("UPDATE thread_decisions SET state='denied',answer='expired' WHERE state='pending' AND id IN (SELECT decision FROM live_decisions WHERE thread=?)",[thread]).map_err(|e| e.to_string())?;
-    db.execute("UPDATE thread_decisions SET state='cancelled' WHERE thread=? AND kind='loginCode' AND state='pending'",[thread]).map_err(|e|e.to_string())?;
+    decisions::settle(db, Settlement::ExpireLiveThread, [thread])?;
+    decisions::settle(db, Settlement::CloseLoginThread, [thread])?;
     db.execute("DELETE FROM live_decisions WHERE thread=?", [thread])
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -673,20 +677,37 @@ fn ask(db: &Connection, request: &Request, event: &Value) -> Result<(), String> 
     if let Some(card) = presentation {
         options["presentation"] = card.clone();
     }
-    db.execute("INSERT OR IGNORE INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,?,?,?,?)",params![id,request.thread,format!("live:{id}"),request.request,if question {"question"} else {"approval"},prompt,json!(choices).to_string(),options.to_string()]).map_err(|e| e.to_string())?;
-    db.execute(
-        "INSERT OR IGNORE INTO live_decisions(decision,thread,questions) VALUES(?,?,?)",
-        params![id, request.thread, Value::Array(questions).to_string()],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
+    immediate(db, |tx| {
+        decisions::open(
+            tx,
+            Opening::Live,
+            params![
+                id,
+                request.thread,
+                format!("live:{id}"),
+                request.request,
+                if question { "question" } else { "approval" },
+                prompt,
+                json!(choices).to_string(),
+                options.to_string()
+            ],
+        )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO live_decisions(decision,thread,questions) VALUES(?,?,?)",
+            params![id, request.thread, Value::Array(questions).to_string()],
+        )
+        .map_err(crate::err)?;
+        Ok(())
+    })
 }
 
 fn resolved(db: &Connection, id: &str) -> Result<(), String> {
-    db.execute("UPDATE thread_decisions SET state='denied',answer='expired' WHERE id=? AND state='pending' AND id IN (SELECT decision FROM live_decisions)",[id]).map_err(|e| e.to_string())?;
-    db.execute("DELETE FROM live_decisions WHERE decision=?", [id])
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    immediate(db, |tx| {
+        decisions::settle(tx, Settlement::ExpireLiveCard, [id])?;
+        tx.execute("DELETE FROM live_decisions WHERE decision=?", [id])
+            .map_err(crate::err)?;
+        Ok(())
+    })
 }
 
 const RUN_GRANT: &str = "approve_run";
@@ -741,7 +762,7 @@ fn question_answers(questions: &[Value], text: &str) -> serde_json::Map<String, 
 }
 
 pub(crate) fn answer(
-    db: &Connection,
+    db: &rusqlite::Transaction<'_>,
     thread: &str,
     id: &str,
     input: &str,
@@ -789,11 +810,7 @@ pub(crate) fn answer(
     }
     send(&pipe, &reply)?;
     let state = if declined { "denied" } else { "answered" };
-    db.execute(
-        "UPDATE thread_decisions SET state=?,answer=? WHERE id=? AND state='pending'",
-        params![state, text, id],
-    )
-    .map_err(|e| e.to_string())?;
+    decisions::settle(db, Settlement::AnswerLive, params![state, text, id])?;
     db.execute("DELETE FROM live_decisions WHERE decision=?", [id])
         .map_err(|e| e.to_string())?;
     Ok(Answer::Done(json!({"state":state})))
@@ -1120,7 +1137,7 @@ pub(crate) fn run_with_tool(
     tool_call: ToolHandler,
 ) -> Result<Finished, String> {
     let db = super::database(request.root)?;
-    expire(&db, request.thread)?;
+    immediate(&db, |tx| expire(tx, request.thread))?;
     let custom = request.options.custom_provider_id.is_some();
     let (profile_id, resume) = if custom {
         (String::new(), None)

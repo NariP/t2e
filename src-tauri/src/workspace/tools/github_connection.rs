@@ -1,4 +1,5 @@
 use super::{error, organization, scope as thread_scope, Context, Effect, Result, Scope};
+use crate::workspace::model::decisions::Opening;
 use crate::{
     organizations::gh_accounts::valid_login,
     profile::ProfileRoot,
@@ -67,11 +68,23 @@ pub(crate) fn show(
     title: &str,
     options: &Options,
 ) -> Result<()> {
+    crate::workspace::transitions::immediate(db, |tx| show_in_tx(tx, thread, root, title, options))
+}
+pub(crate) fn show_in_tx(
+    db: &rusqlite::Transaction<'_>,
+    thread: &str,
+    root: &str,
+    title: &str,
+    options: &Options,
+) -> Result<()> {
     let mut resume = options.clone();
     resume.attachments.clear();
     let id = format!("git-connect:{}", uuid::Uuid::new_v4());
-    db.execute("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
- SELECT ?1,?2,?1,?3,'gitConnection',?4,'[]',?5 WHERE NOT EXISTS(SELECT 1 FROM thread_decisions WHERE thread=?2 AND kind='gitConnection' AND state='pending')",params![id,thread,root,title,json!(resume).to_string()]).map_err(error)?;
+    decisions::open(
+        db,
+        Opening::GitConnection,
+        params![id, thread, root, title, json!(resume).to_string()],
+    )?;
     Ok(())
 }
 

@@ -517,16 +517,16 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
                 opts.skills=skills;
                 crate::jobs::cancel_waits(&tx,&thread)?;
                 let row=followups::add(&tx,&thread,&text,opts)?;let id=row["id"].as_i64().ok_or("대기 메시지 저장 실패")?;
-                if first { followups::control(&tx,&thread,id,followups::Control::First,"",None)?; }
+                if first { followups::control_in_tx(&tx,&thread,id,followups::Control::First,"",None)?; }
                 tx.execute("INSERT INTO renderer_queue_submissions VALUES(?,?,?,?)",params![request,thread,body,id]).map_err(error)?;
                 row
             }
         },
-        Mutation::QueueControl{thread,id,op,text,expected}=>followups::control(&tx,&thread,id,op,&text,expected.as_deref())?,
+        Mutation::QueueControl{thread,id,op,text,expected}=>followups::control_in_tx(&tx,&thread,id,op,&text,expected.as_deref())?,
         Mutation::CardTask(choice)=>card_task::prepare(&tx,choice)?,
-        Mutation::ResumeTask{bot,project,child,text,request}=>delegation::resume(&tx,&bot,&project,&child,&text,&request)?,
-        Mutation::Delegate{from,project,text,request}=>delegation::create(&tx,&from,&project,&text,&request)?,
-        Mutation::CancelAssignment{parent,request}=>delegation::cancel(&tx,&parent,&request)?,
+        Mutation::ResumeTask{bot,project,child,text,request}=>delegation::resume_in_tx(&tx,&bot,&project,&child,&text,&request)?,
+        Mutation::Delegate{from,project,text,request}=>delegation::create_in_tx(&tx,&from,&project,&text,&request)?,
+        Mutation::CancelAssignment{parent,request}=>delegation::cancel_in_tx(&tx,&parent,&request)?,
         Mutation::SaveEntry{entry}=>journal::save(&tx,entry)?,
         Mutation::CompleteEntry{id,evidence}=>changed(tx.execute("UPDATE journal SET evidence=? WHERE id=? AND kind='todo'",params![required(&evidence,4000)?,id]).map_err(error)?)?,
         Mutation::DeleteEntry{id}=>changed(tx.execute("DELETE FROM journal WHERE id=?",[id]).map_err(error)?)?,
@@ -605,11 +605,7 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
             .map_err(error)?,
         )?,
         Mutation::ArchiveThread { id, archived } => changed(
-            tx.execute(
-                "UPDATE threads SET archived=?1 WHERE id=?2 AND (?1=0 OR NOT EXISTS(SELECT 1 FROM deliveries WHERE thread=?2 AND state='submitted'))",
-                params![archived, id],
-            )
-            .map_err(error)?,
+            delegation::set_archived(&tx, delegation::Archive::Set { id:&id, archived })?,
         )?,
         Mutation::DeleteThread { id } => changed(
             tx.execute("DELETE FROM threads WHERE id=? AND archived=1", [id])
@@ -753,13 +749,13 @@ pub(crate) fn continue_root(
     }
     Ok(())
 }
-pub(crate) fn close_parked(db: &Connection, thread: &str, root: &str) -> Result<()> {
+pub(crate) fn close_parked(db: &rusqlite::Transaction<'_>, thread: &str, root: &str) -> Result<()> {
     if !table_exists(db, "restart_resume_links")? {
         return Ok(());
     }
     crate::today::bots::autonomy::settle(db, root, "failed", false)?;
     relay::report(db, thread, root, WAIT_ENDED, "failed")?;
-    delegation::interrupt(db, thread, root, WAIT_ENDED)
+    delegation::interrupt_in_tx(db, thread, root, WAIT_ENDED)
 }
 fn restart_unstarted(db: &mut Connection, now: i64) -> Result<Vec<String>> {
     let mut restarted = Vec::new();
@@ -802,7 +798,9 @@ pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
         return Ok(vec![]);
     }
     let mut db = database(root)?;
-    db.execute("UPDATE thread_decisions SET state='expired',options=json_set(options,'$.code.expiresAt',0) WHERE kind='loginCode' AND state='pending'",[]).map_err(error)?;
+    crate::workspace::transitions::immediate(&db, |tx| {
+        decisions::settle(tx, decisions::Settlement::ExpireLoginAfterRestart, [])
+    })?;
     crate::jobs::close_left_running(&db)?;
     let mut resumed = restart_unstarted(&mut db, chrono::Utc::now().timestamp())?;
     let reviews = table_exists(&db, "peer_reviews")?;
@@ -901,13 +899,7 @@ pub fn recover_interrupted(db: &mut Connection, thread: &str) -> Result<()> {
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(error)?;
     crate::jobs::interruption::recover_thread(&tx, thread)?;
-    tx.execute(
-        "UPDATE bot_auto SET state='uncertain' WHERE parent=?1 AND state='running' AND id IN (
-        SELECT d.request FROM deliveries d JOIN bot_report_batches b ON b.request=d.request
-        WHERE d.thread=?1 AND d.state='submitted')",
-        [thread],
-    )
-    .map_err(error)?;
+    crate::today::bots::autonomy::recover_report_thread(&tx, thread)?;
     tx.execute(
         "UPDATE deliveries SET state='uncertain' WHERE thread=? AND state='submitted'
         AND EXISTS(SELECT 1 FROM bot_report_batches b WHERE b.request=deliveries.request)",
@@ -1217,6 +1209,7 @@ pub fn turn_with_options(
     } else {
         None
     };
+    let report_branch = delegation::report_branch(db, &request.id, status);
     let tx = match completion_transaction(db, "대화 답변과 처리 결과를") {
         Ok(tx) => tx,
         Err(reason) => {
@@ -1258,13 +1251,13 @@ pub fn turn_with_options(
         .map(|r| r.body.as_str())
         .unwrap_or(body);
     if git_card {
-        github_connection::show(&tx, &request.id, &root, github_connection::TITLE, options)?;
+        github_connection::show_in_tx(&tx, &request.id, &root, github_connection::TITLE, options)?;
     }
     let awaiting_git:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM thread_decisions WHERE thread=? AND root=? AND kind='gitConnection' AND state='pending')",params![request.id,root],|r|r.get(0)).map_err(error)?;
     let pending = if awaiting_git || memory_reply.as_ref().is_some_and(|r| r.pending) {
         Some(body.to_owned())
     } else if memory_reply.is_none() && !compact && role == "assistant" {
-        decisions::from_reply(&tx, &request.id, &request.request, &root, body, options)?
+        decisions::from_reply_in_tx(&tx, &request.id, &request.request, &root, body, options)?
     } else {
         None
     };
@@ -1316,7 +1309,14 @@ pub fn turn_with_options(
         if let Some(parent) = design_parent.filter(|_| status == "done") {
             tx.execute("INSERT INTO messages(thread,role,body) SELECT ?,'system','부모 대화가 보관되었거나 삭제되어 설계 검토를 건너뛰었어요.' WHERE NOT EXISTS(SELECT 1 FROM threads WHERE id=? AND archived=0)",params![request.id,parent]).map_err(error)?;
         }
-        delegation::report(&tx, &request.id, &root, body, status)?;
+        delegation::report_in_tx(
+            &tx,
+            &request.id,
+            &root,
+            body,
+            status,
+            report_branch.as_deref(),
+        )?;
     }
     tx.commit().map_err(error)?;
     result.map(|_| ())

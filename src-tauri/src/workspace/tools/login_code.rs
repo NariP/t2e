@@ -1,7 +1,11 @@
 use super::{Context, Effect, Result, Scope};
 use crate::renderer::terminals::Terminals;
+use crate::workspace::{
+    model::decisions::{self, Opening, Settlement},
+    transitions::immediate,
+};
 use chrono::Utc;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -69,7 +73,12 @@ struct Pending {
 }
 static PENDING: LazyLock<Mutex<HashMap<String, Pending>>> = LazyLock::new(Mutex::default);
 
-pub(crate) fn answer(db: &Connection, thread: &str, id: &str, text: &str) -> Result<Value> {
+pub(crate) fn answer(
+    db: &rusqlite::Transaction<'_>,
+    thread: &str,
+    id: &str,
+    text: &str,
+) -> Result<Value> {
     let (state, options): (String, String) = db
         .query_row(
             "SELECT d.state,d.options FROM thread_decisions d
@@ -95,10 +104,8 @@ pub(crate) fn answer(db: &Connection, thread: &str, id: &str, text: &str) -> Res
             return Err(UNAVAILABLE.into());
         }
         drop(waiting);
-        let changed = db.execute(
-            "UPDATE thread_decisions SET state='denied' WHERE id=? AND state IN ('expired','pending')",
-            [id],
-        ).map_err(|_| UNAVAILABLE)?;
+        let changed =
+            decisions::settle(db, Settlement::DenyLogin, [id]).map_err(|_| UNAVAILABLE)?;
         if changed != 1 {
             return Err(UNAVAILABLE.into());
         }
@@ -199,13 +206,10 @@ pub(crate) fn wait_fields(
         .optional()
         .map_err(|_| UNAVAILABLE)?
         .unwrap_or_default();
-    ctx.db
-        .execute(
-            "UPDATE thread_decisions SET state='cancelled'
-         WHERE thread=? AND kind='loginCode' AND state='expired'",
-            [ctx.thread],
-        )
-        .map_err(|_| UNAVAILABLE)?;
+    immediate(ctx.db, |tx| {
+        decisions::settle(tx, Settlement::CloseExpiredLogin, [ctx.thread])
+    })
+    .map_err(|_| UNAVAILABLE)?;
     PENDING.lock().map_err(|_| UNAVAILABLE)?.insert(
         id.into(),
         Pending {
@@ -215,12 +219,13 @@ pub(crate) fn wait_fields(
             sender: tx,
         },
     );
-    let result = ctx.db.execute(
-        "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
-         SELECT ?1,?2,?1,?3,'loginCode',?4,'[]',?5 WHERE NOT EXISTS(
-            SELECT 1 FROM thread_decisions WHERE thread=?2 AND kind='loginCode' AND state='pending')",
-        params![id,ctx.thread,run,title,meta.to_string()],
-    );
+    let result = immediate(ctx.db, |tx| {
+        decisions::open(
+            tx,
+            Opening::LoginCode,
+            params![id, ctx.thread, run, title, meta.to_string()],
+        )
+    });
     if !matches!(result, Ok(1)) {
         PENDING.lock().map_err(|_| UNAVAILABLE)?.remove(id);
         finish(None);
@@ -273,12 +278,10 @@ pub(crate) fn wait_fields(
     };
     crate::jobs::awaiting_user(&run, false);
     PENDING.lock().map_err(|_| UNAVAILABLE)?.remove(id);
-    ctx.db
-        .execute(
-            "UPDATE thread_decisions SET state=? WHERE id=? AND state='pending'",
-            params![status, id],
-        )
-        .map_err(|_| UNAVAILABLE)?;
+    immediate(ctx.db, |tx| {
+        decisions::settle(tx, Settlement::FinishLogin, params![status, id])
+    })
+    .map_err(|_| UNAVAILABLE)?;
     (ctx.notify)(Effect::Routines);
     Ok(json!({"status":status}))
 }

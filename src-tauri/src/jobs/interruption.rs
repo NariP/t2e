@@ -14,7 +14,7 @@ const PENDING: &str = "SELECT d.thread,d.request FROM deliveries d JOIN run_jobs
 WHERE d.state='submitted' AND (json_extract(j.record,'$.state')='running'
 OR (json_extract(j.record,'$.state')='uncertain' AND json_extract(j.record,'$.result.reason')='execution_interrupted'))";
 
-pub(crate) fn finish(tx: &Connection, thread: &str, request: &str) -> Result<bool> {
+pub(crate) fn finish(tx: &rusqlite::Transaction<'_>, thread: &str, request: &str) -> Result<bool> {
     let changed = tx.execute(
         "UPDATE deliveries SET state='uncertain' WHERE thread=? AND request=? AND state='submitted'",
         params![thread,request],
@@ -49,7 +49,7 @@ pub(crate) fn finish(tx: &Connection, thread: &str, request: &str) -> Result<boo
     }
     crate::today::bots::autonomy::settle(tx, &original, "failed", false)?;
     model::relay::report(tx, thread, &original, REASON, "failed")?;
-    model::delegation::interrupt(tx, thread, &original, REASON)?;
+    model::delegation::interrupt_in_tx(tx, thread, &original, REASON)?;
     settle_watchers(
         tx,
         thread,
@@ -67,7 +67,7 @@ pub(crate) fn due(db: &Connection) -> Result<Option<i64>> {
     Ok(pending.then(|| now() + 10))
 }
 
-pub(crate) fn recover_thread(tx: &Connection, thread: &str) -> Result<bool> {
+pub(crate) fn recover_thread(tx: &rusqlite::Transaction<'_>, thread: &str) -> Result<bool> {
     let mut q = tx
         .prepare(&format!("{PENDING} AND d.thread=?"))
         .map_err(err)?;

@@ -593,7 +593,7 @@ pub fn control(db: &mut Connection, org: &str, action: Action, hidden: &[String]
             check(&bot)?;
             tx.execute("INSERT INTO bot_config(bot,autonomous)VALUES(?,?) ON CONFLICT(bot) DO UPDATE SET autonomous=excluded.autonomous",params![bot,enabled]).map_err(err)?;
             if !enabled {
-                tx.execute("UPDATE bot_auto SET state='stopped' WHERE bot=? AND state IN ('ready','gated')",[&bot]).map_err(err)?;
+                autonomy::set_state(&tx, autonomy::Change::StopBot, [&bot])?;
             }
             details(&tx, org, &bot)?
         }

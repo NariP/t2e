@@ -1,6 +1,6 @@
 use super::{delegation, error, followups, required, rows, Result};
-use crate::workspace::Options;
-use rusqlite::{params, Connection, OptionalExtension};
+use crate::workspace::{transitions::immediate, Options};
+use rusqlite::{params, Connection, OptionalExtension, Params, Transaction};
 use serde::Deserialize;
 use serde_json::{json, Value};
 #[derive(Deserialize)]
@@ -10,6 +10,106 @@ struct Card {
     prompt: String,
     #[serde(default)]
     choices: Vec<String>,
+}
+
+pub enum Opening {
+    Card,
+    Live,
+    LoginCode,
+    GitConnection,
+}
+
+pub fn open(tx: &Transaction<'_>, opening: Opening, args: impl Params) -> Result<usize> {
+    let sql = match opening {
+        Opening::Card => "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,?,?,?,?)",
+        Opening::Live => "INSERT OR IGNORE INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,?,?,?,?)",
+        Opening::LoginCode => "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
+         SELECT ?1,?2,?1,?3,'loginCode',?4,'[]',?5 WHERE NOT EXISTS(
+            SELECT 1 FROM thread_decisions WHERE thread=?2 AND kind='loginCode' AND state='pending')",
+        Opening::GitConnection => "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)
+         SELECT ?1,?2,?1,?3,'gitConnection',?4,'[]',?5 WHERE NOT EXISTS(
+            SELECT 1 FROM thread_decisions WHERE thread=?2 AND kind='gitConnection' AND state='pending')",
+    };
+    let inserted: Option<(String, String, String, String, String)> = tx
+        .query_row(
+            &format!("{sql} RETURNING thread,root,kind,prompt,state"),
+            args,
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .optional()
+        .map_err(error)?;
+    let Some((thread, root, kind, prompt, state)) = inserted else {
+        return Ok(0);
+    };
+    if kind == "approval" && state == "pending" {
+        tx.execute(
+            "INSERT OR IGNORE INTO bot_receipts(parent,child,request,status,phase,body,due)
+             SELECT t.parent,t.child,?1,'waiting','review',substr(?2,1,400),unixepoch()+300
+             FROM tasks t JOIN threads p ON p.id=t.parent JOIN spaces b ON b.id=p.space
+             WHERE t.child=?3 AND b.kind='bot' AND t.state='ready'
+             AND NOT EXISTS(SELECT 1 FROM bot_flow_jobs WHERE request=t.request)",
+            params![root, prompt, thread],
+        )
+        .map_err(error)?;
+    }
+    Ok(1)
+}
+
+pub enum Settlement {
+    Answer,
+    AnswerLive,
+    ExpireLiveThread,
+    ExpireLiveCard,
+    ExpireTaskLiveCards,
+    ExpireLoginAfterRestart,
+    CloseLoginThread,
+    CloseExpiredLogin,
+    DenyLogin,
+    FinishLogin,
+    CancelThread,
+    CancelClosedTasks,
+}
+
+pub fn settle(tx: &Transaction<'_>, change: Settlement, args: impl Params) -> Result<usize> {
+    let sql = match change {
+        Settlement::Answer => "UPDATE thread_decisions SET state=?,answer=?,resume=? WHERE id=? AND thread=? AND state='pending'",
+        Settlement::AnswerLive => "UPDATE thread_decisions SET state=?,answer=? WHERE id=? AND state='pending'",
+        Settlement::ExpireLiveThread => "UPDATE thread_decisions SET state='denied',answer='expired' WHERE state='pending' AND id IN (SELECT decision FROM live_decisions WHERE thread=?)",
+        Settlement::ExpireLiveCard => "UPDATE thread_decisions SET state='denied',answer='expired' WHERE id=? AND state='pending' AND id IN (SELECT decision FROM live_decisions)",
+        Settlement::ExpireTaskLiveCards => "UPDATE thread_decisions SET state='denied',answer='expired' WHERE state='pending' AND id IN (SELECT decision FROM live_decisions) AND thread IN (SELECT child FROM tasks)",
+        Settlement::ExpireLoginAfterRestart => "UPDATE thread_decisions SET state='expired',options=json_set(options,'$.code.expiresAt',0) WHERE kind='loginCode' AND state='pending'",
+        Settlement::CloseLoginThread => "UPDATE thread_decisions SET state='cancelled' WHERE thread=? AND kind='loginCode' AND state='pending'",
+        Settlement::CloseExpiredLogin => "UPDATE thread_decisions SET state='cancelled' WHERE thread=? AND kind='loginCode' AND state='expired'",
+        Settlement::DenyLogin => "UPDATE thread_decisions SET state='denied' WHERE id=? AND state IN ('expired','pending')",
+        Settlement::FinishLogin => "UPDATE thread_decisions SET state=? WHERE id=? AND state='pending'",
+        Settlement::CancelThread => "UPDATE thread_decisions SET state='cancelled' WHERE thread=? AND state='pending'",
+        Settlement::CancelClosedTasks => "UPDATE thread_decisions SET state='cancelled' WHERE state='pending' AND EXISTS(
+            SELECT 1 FROM tasks k JOIN threads t ON t.id=k.child WHERE k.child=thread_decisions.thread AND (t.archived=1
+            OR (k.state IN ('failed','cancelled') AND (thread_decisions.root=k.request
+                OR EXISTS(SELECT 1 FROM task_continuations c WHERE c.child=k.child AND c.delivery=thread_decisions.root)))))",
+    };
+    let rows = {
+        let mut stmt = tx
+            .prepare(&format!("{sql} RETURNING thread,root,state"))
+            .map_err(error)?;
+        let rows = stmt
+            .query_map(args, |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(error)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(error)?
+    };
+    for (thread, root, state) in &rows {
+        if state != "pending" {
+            tx.execute("DELETE FROM bot_receipts WHERE child=? AND request=? AND status='waiting' AND due IS NOT NULL",
+                params![thread,root]).map_err(error)?;
+        }
+    }
+    Ok(rows.len())
 }
 fn card(raw: &str, limit: usize) -> Option<Card> {
     let data = raw
@@ -89,12 +189,24 @@ pub fn from_reply(
     source: &str,
     root: &str,
     reply: &str,
+    options: &Options,
+) -> Result<Option<String>> {
+    immediate(db, |tx| {
+        from_reply_in_tx(tx, thread, source, root, reply, options)
+    })
+}
+pub(super) fn from_reply_in_tx(
+    db: &Transaction<'_>,
+    thread: &str,
+    source: &str,
+    root: &str,
+    reply: &str,
     opts: &Options,
 ) -> Result<Option<String>> {
     record_card(db, thread, source, root, reply, opts, 2000)
 }
 pub(super) fn record_card(
-    db: &Connection,
+    db: &Transaction<'_>,
     thread: &str,
     source: &str,
     root: &str,
@@ -106,7 +218,20 @@ pub(super) fn record_card(
         return Ok(None);
     };
     let id = uuid::Uuid::new_v4().to_string();
-    db.execute("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,?,?,?,?)",params![id,thread,source,root,card.kind,card.prompt,json!(card.choices).to_string(),json!(opts).to_string()]).map_err(error)?;
+    open(
+        db,
+        Opening::Card,
+        params![
+            id,
+            thread,
+            source,
+            root,
+            card.kind,
+            card.prompt,
+            json!(card.choices).to_string(),
+            json!(opts).to_string()
+        ],
+    )?;
     Ok(Some(card.prompt))
 }
 pub fn pending(db: &Connection, org: Option<&str>, thread: Option<&str>) -> Result<Value> {
@@ -140,12 +265,17 @@ pub enum Resolution {
     Expired(String),
 }
 pub fn answer(db: &Connection, thread: &str, id: &str, input: &str) -> Result<Value> {
-    match answer_in_tx(db, thread, id, input)? {
+    match immediate(db, |tx| answer_in_tx(tx, thread, id, input))? {
         Resolution::Done(value) => Ok(value),
         Resolution::Expired(message) => Err(message),
     }
 }
-pub fn answer_in_tx(db: &Connection, thread: &str, id: &str, input: &str) -> Result<Resolution> {
+pub fn answer_in_tx(
+    db: &Transaction<'_>,
+    thread: &str,
+    id: &str,
+    input: &str,
+) -> Result<Resolution> {
     if id.starts_with("login-code:") {
         return crate::workspace::tools::login_code::answer(db, thread, id, input)
             .map(Resolution::Done);
@@ -184,7 +314,11 @@ pub fn answer_in_tx(db: &Connection, thread: &str, id: &str, input: &str) -> Res
         format!("{}\n{}", card.prompt, result)
     };
     let close = |resume: Option<String>| {
-        db.execute("UPDATE thread_decisions SET state=?,answer=?,resume=? WHERE id=? AND thread=? AND state='pending'",params![state,result,resume,id,thread]).map_err(error)
+        settle(
+            db,
+            Settlement::Answer,
+            params![state, result, resume, id, thread],
+        )
     };
     if denied {
         close(None)?;
@@ -194,12 +328,13 @@ pub fn answer_in_tx(db: &Connection, thread: &str, id: &str, input: &str) -> Res
             params![thread, text],
         )
         .map_err(error)?;
-        delegation::report(
+        delegation::report_in_tx(
             db,
             thread,
             &card.root,
             "Permission denied by user.",
             "cancelled",
+            None,
         )?;
         super::relay::report(
             db,

@@ -1,9 +1,10 @@
 use super::{
     download, err, media_host,
     queue::{self, Request},
+    transition::{set_state, Change},
     Download, ProfileRoot, Result,
 };
-use crate::{artifacts::ResultSource, storage::media};
+use crate::{artifacts::ResultSource, storage::media, workspace::transitions::immediate};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
@@ -49,11 +50,17 @@ fn input(db: &Connection, id: &str, r: &Request) -> Result<Value> {
     )
 }
 fn update(db: &Connection, id: &str, state: &str, why: &str, due: i64) -> Result<()> {
-    db.execute(
-        "UPDATE creative_jobs SET state=?,error=?,due=? WHERE id=?",
-        params![state, why, due, id],
-    )
-    .map_err(err)?;
+    immediate(db, |tx| {
+        set_state(
+            tx,
+            id,
+            Change::Set {
+                state,
+                error: why,
+                due,
+            },
+        )
+    })?;
     Ok(())
 }
 fn save(
@@ -101,11 +108,7 @@ fn save(
         params![r.thread, format!("{}\n\n{shown}", r.model)],
     )
     .map_err(err)?;
-    tx.execute(
-        "UPDATE creative_jobs SET state='done',error='',outputs='[]' WHERE id=?",
-        [id],
-    )
-    .map_err(err)?;
+    set_state(&tx, id, Change::Done)?;
     tx.commit().map_err(err)
 }
 fn keep(
@@ -226,11 +229,24 @@ pub(super) fn tick(
         } else {
             json!({"task":remote})
         };
-        if submitting && db.execute("UPDATE creative_jobs SET state='submitting',error='',due=? WHERE id=? AND state='queued'",params![now,id]).map_err(err)? != 1 {continue;}
+        if submitting && immediate(&db, |tx| set_state(tx, &id, Change::Submit { due: now }))? != 1
+        {
+            continue;
+        }
         let call = json!({"id":r.connector,"revision":r.revision,"action":if submitting{r.action()}else{"status"},"account":r.account(),"requestId":request,"context":{"organization":r.organization},"confirmed":true,"mode":"ask","body":body});
         match send(call) {
             Ok(v) if v["state"] == "done" && v["urls"].is_array() => {
-                db.execute("UPDATE creative_jobs SET state='saving',outputs=?,attempts=0,error='',due=? WHERE id=?",params![v["urls"].to_string(),now,id]).map_err(err)?;
+                let outputs = v["urls"].to_string();
+                immediate(&db, |tx| {
+                    set_state(
+                        tx,
+                        &id,
+                        Change::Save {
+                            outputs: &outputs,
+                            due: now,
+                        },
+                    )
+                })?;
             }
             Ok(v)
                 if submitting
@@ -238,11 +254,18 @@ pub(super) fn tick(
                         .as_str()
                         .is_some_and(|s| !s.is_empty() && s.len() <= 120) =>
             {
-                db.execute(
-                    "UPDATE creative_jobs SET state='polling',remote=?,error='',due=? WHERE id=?",
-                    params![v["task"].as_str(), now + 10, id],
-                )
-                .map_err(err)?;
+                if let Some(remote) = v["task"].as_str() {
+                    immediate(&db, |tx| {
+                        set_state(
+                            tx,
+                            &id,
+                            Change::Poll {
+                                remote,
+                                due: now + 10,
+                            },
+                        )
+                    })?;
+                }
             }
             Ok(v) if !submitting && v["state"] == "processing" => {
                 db.execute(
@@ -284,15 +307,10 @@ fn retry(
     now: i64,
     error: &str,
 ) -> Result<()> {
-    db.execute(
-        "UPDATE creative_jobs SET state=?,due=?,attempts=attempts+1,error=? WHERE id=?",
-        params![
-            if attempts >= 8 { "blocked" } else { state },
-            now + (15i64 << attempts.min(7)),
-            error,
-            id
-        ],
-    )
-    .map_err(err)?;
+    let state = if attempts >= 8 { "blocked" } else { state };
+    let due = now + (15i64 << attempts.min(7));
+    immediate(db, |tx| {
+        set_state(tx, id, Change::Retry { state, error, due })
+    })?;
     Ok(())
 }

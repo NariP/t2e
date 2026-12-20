@@ -1,5 +1,9 @@
 use super::*;
 use crate::workspace::model;
+
+fn decide(db: &Connection, org: &str, bot: &str, id: &str, yes: bool) -> Result<()> {
+    immediate(db, |tx| approve(tx, org, bot, id, yes))
+}
 #[test]
 fn opted_in_bot_follows_recommendations_but_waits_at_design_handoff_and_risky_actions() {
     let home = tempfile::tempdir().unwrap();
@@ -75,12 +79,15 @@ fn opted_in_bot_follows_recommendations_but_waits_at_design_handoff_and_risky_ac
         .as_str()
         .unwrap()
         .to_owned();
-    assert!(approve(&db, "two", "b", &gate, true).is_err());
-    approve(&db, "one", "b", &gate, false).unwrap();
+    assert!(decide(&db, "two", "b", &gate, true).is_err());
+    decide(&db, "one", "b", &gate, false).unwrap();
     assert!(claim(&mut db).unwrap().is_none());
     db.execute("UPDATE bot_config SET autonomous=0 WHERE bot='b'", [])
         .unwrap();
-    finished(&db, "parent", &first, "another", "Review", "Result", "done").unwrap();
+    immediate(&db, |tx| {
+        finished(tx, "parent", &first, "another", "Review", "Result", "done")
+    })
+    .unwrap();
     assert!(claim(&mut db).unwrap().is_none());
 }
 #[test]
@@ -136,7 +143,7 @@ fn a_bot_task_that_fails_before_it_starts_gives_its_place_back() {
         .as_str()
         .unwrap()
         .to_owned();
-    approve(&db, "one", "b", &gate, true).unwrap();
+    decide(&db, "one", "b", &gate, true).unwrap();
     let held = |db: &Connection| -> i64 {
         db.query_row("SELECT count(*) FROM tasks t JOIN threads p ON p.id=t.parent WHERE p.space='b' AND t.state='ready'",[],|r|r.get(0)).unwrap()
     };
@@ -340,7 +347,7 @@ fn p78_a12_disabled_bot_can_reject_but_not_accept() {
     let home = tempfile::tempdir().unwrap();
     let db = model::database(home.path()).unwrap();
     db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot,autonomous)VALUES('b',0);INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state) VALUES('a','x','b','parent','p','work','build','build','do','gated');").unwrap();
-    assert!(approve(&db, "one", "b", "a", true).is_err());
-    approve(&db, "one", "b", "a", false).unwrap();
+    assert!(decide(&db, "one", "b", "a", true).is_err());
+    decide(&db, "one", "b", "a", false).unwrap();
     assert_eq!(gates(&db, "one", "b").unwrap(), json!([]));
 }

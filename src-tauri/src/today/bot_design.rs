@@ -65,7 +65,7 @@ struct Gate {
     state: String,
 }
 fn enqueue(
-    db: &Connection,
+    db: &Transaction<'_>,
     key: &str,
     target: &str,
     text: &str,
@@ -73,8 +73,11 @@ fn enqueue(
     tier: &str,
     origin: &str,
 ) -> Result<()> {
-    db.execute("INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state,target)
-        SELECT ?1,?6,p.space,t.parent,c.space,?2,?3,?4,'','ready',t.child FROM tasks t JOIN threads p ON p.id=t.parent JOIN threads c ON c.id=t.child WHERE t.child=?5",params![key,kind,tier,text,target,origin]).map_err(err)?;
+    set_state(
+        db,
+        Change::EnqueueDesign,
+        params![key, kind, tier, text, target, origin],
+    )?;
     Ok(())
 }
 impl Gate {
@@ -86,7 +89,7 @@ impl Gate {
         .map_err(err)?;
         Ok(())
     }
-    fn resume(&self, db: &Connection, step: Step, text: &str) -> Result<()> {
+    fn resume(&self, db: &Transaction<'_>, step: Step, text: &str) -> Result<()> {
         let key = uuid::Uuid::new_v4().to_string();
         let (id, kind, tier, state, round, origin) = match step {
             Step::Fix => (
@@ -119,17 +122,13 @@ impl Gate {
             params![key, id, text],
         )
         .map_err(err)?;
-        db.execute(
-            "UPDATE tasks SET state='ready',finished=NULL WHERE child=?",
-            [id],
-        )
-        .map_err(err)?;
+        delegation::set_state(db, delegation::TaskChange::Reopen { child: id })?;
         self.update(db, state, &key, round)?;
         enqueue(db, &key, id, text, kind, tier, &origin)
     }
     fn finish(
         &self,
-        db: &Connection,
+        db: &Transaction<'_>,
         parent: &str,
         key: &str,
         body: &str,
@@ -246,7 +245,7 @@ impl Gate {
     }
 }
 pub(super) fn advance(
-    db: &Connection,
+    db: &Transaction<'_>,
     parent: &str,
     child: &str,
     key: &str,
@@ -261,7 +260,7 @@ pub(super) fn advance(
     Ok(false)
 }
 pub(super) fn start(
-    db: &Connection,
+    db: &Transaction<'_>,
     parent: &str,
     child: &str,
     project: &str,
@@ -270,7 +269,7 @@ pub(super) fn start(
 ) -> Result<()> {
     let key = uuid::Uuid::new_v4().to_string();
     let text = prompt(db, child, task, body);
-    let review = delegation::create(db, parent, project, &text, &key)?;
+    let review = delegation::create_in_tx(db, parent, project, &text, &key)?;
     let id = review["id"].as_str().ok_or("Missing review conversation")?;
     db.execute("INSERT INTO bot_design_reviews(design,review,active,round,state)VALUES(?,?,?,1,'checking')",params![child,id,key]).map_err(err)?;
     enqueue(db, &key, id, &text, "check", "review", &key)
