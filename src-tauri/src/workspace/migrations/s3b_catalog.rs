@@ -26,4 +26,13 @@ const S3B: &[Migration] = &[
             )
         }),
     },
+    Migration {
+        version: 7,
+        name: "inbox_archived",
+        destructive: true,
+        rebuilds: false,
+        up: Up::Run(|tx| {
+            consolidate::flag(tx, "inbox_archived", "notice", "notices", "id", "archived")
+        }),
+    },
 ];
