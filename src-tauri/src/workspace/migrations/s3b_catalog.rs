@@ -51,4 +51,20 @@ const S3B: &[Migration] = &[
             )
         }),
     },
+    Migration {
+        version: 9,
+        name: "inbox_partial",
+        destructive: true,
+        rebuilds: false,
+        up: Up::Run(|tx| {
+            consolidate::flag(
+                tx,
+                "inbox_partial",
+                "source",
+                "inbox_sources",
+                "id",
+                "partial",
+            )
+        }),
+    },
 ];
