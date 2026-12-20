@@ -572,7 +572,7 @@ pub fn control(db: &mut Connection, org: &str, action: Action, hidden: &[String]
             }
             if allowed {
                 tx.execute(
-                    "INSERT OR IGNORE INTO bot_ask VALUES(?,?)",
+                    "INSERT OR IGNORE INTO bot_ask(bot,kind) VALUES(?,?)",
                     params![bot, category],
                 )
             } else {

@@ -69,14 +69,10 @@ pub(super) fn result(
     id: Uuid,
     now: i64,
 ) -> Result<Value> {
-    let sql = format!(
-        "SELECT state,response FROM client_requests
-        WHERE id=?1 AND device=?2 AND expires>?3 AND org IN ({})",
-        store::placeholders(orgs, 4)
-    );
     db.query_row(
-        &sql,
-        store::scoped_params([&id.to_string(), &device, &now], orgs),
+        "SELECT state,response FROM client_requests
+         WHERE id=?1 AND device=?2 AND expires>?3 AND org IN (SELECT value FROM json_each(?4))",
+        params![id.to_string(), device, now, json!(orgs).to_string()],
         |r| {
             Ok(json!({
                 "id":id,"state":r.get::<_,String>(0)?,"response":r.get::<_,Option<String>>(1)?

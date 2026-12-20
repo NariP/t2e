@@ -139,7 +139,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut watch = Watch::open(dir.path()).unwrap();
         let out = Recorder::default();
-        let other = Connection::open(dir.path().join("workspace.sqlite3")).unwrap();
+        let other = crate::sqlite::open(dir.path().join("workspace.sqlite3")).unwrap();
         other
             .execute("UPDATE spaces SET name='outside' WHERE id='today'", [])
             .unwrap();

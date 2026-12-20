@@ -64,7 +64,7 @@ pub(crate) fn update(
             let mut row = input.clone();
             row["messageId"] = json!(id.to_string());
             row["excerpt"] = json!(excerpt);
-            tx.execute("INSERT INTO renderer_feedback VALUES(?,?) ON CONFLICT(message) DO UPDATE SET body=excluded.body",params![id,row.to_string()]).map_err(err)?;
+            tx.execute("INSERT INTO renderer_feedback(message,body) VALUES(?,?) ON CONFLICT(message) DO UPDATE SET body=excluded.body",params![id,row.to_string()]).map_err(err)?;
         }
         let rating = match input["score"].as_i64() {
             Some(1) => "up",

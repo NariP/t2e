@@ -34,7 +34,7 @@ pub(crate) fn last_words(db: &Connection, thread: &str) -> Result<Option<String>
 pub fn note(db: &Connection, id: i64, at: i64) -> Result<()> {
     let noted = db
         .execute(
-            &format!("INSERT OR IGNORE INTO proposal_activity SELECT m.id,?2 FROM messages m WHERE m.id=?1 AND {DIRECT_REQUEST}"),
+            &format!("INSERT OR IGNORE INTO proposal_activity(message,at) SELECT m.id,?2 FROM messages m WHERE m.id=?1 AND {DIRECT_REQUEST}"),
             params![id, at],
         )
         .map_err(err)?;
@@ -213,7 +213,7 @@ fn candidates(db: &Connection, org: &str, since: i64) -> Result<Vec<Candidate>> 
             steps: vec![],
         });
     }
-    let mut receipts=db.prepare("SELECT p.thread,t.space,p.connector,p.action FROM (SELECT * FROM proposal_tool WHERE org=? AND at>=? ORDER BY id DESC LIMIT 2000)p JOIN threads t ON t.id=p.thread JOIN spaces s ON s.id=t.space WHERE (s.org=? OR (s.id='today' AND s.org='')) AND s.connected=1 ORDER BY p.id").map_err(err)?;
+    let mut receipts=db.prepare("SELECT p.thread,t.space,p.connector,p.action FROM (SELECT id,thread,connector,action FROM proposal_tool WHERE org=? AND at>=? ORDER BY id DESC LIMIT 2000)p JOIN threads t ON t.id=p.thread JOIN spaces s ON s.id=t.space WHERE (s.org=? OR (s.id='today' AND s.org='')) AND s.connected=1 ORDER BY p.id").map_err(err)?;
     let mut sequences = BTreeMap::<(String, String), Vec<String>>::new();
     for row in receipts
         .query_map(params![org, since, org], |r| {
@@ -303,14 +303,14 @@ pub(crate) fn surface_improvement(db: &Connection, item: &Improvement) -> Result
     .map_err(err)?;
     let id = db.last_insert_rowid();
     db.execute(
-        "INSERT INTO proposal_data VALUES(?,?,'skill',?,?,'[]')",
+        "INSERT INTO proposal_data(id,org,kind,fingerprint,spaces,action_names) VALUES(?,?,'skill',?,?,'[]')",
         params![id, item.org, key, json!([item.space]).to_string()],
     )
     .map_err(err)?;
     let details = json!({"summary":"대화 반응에서 나온 고칠 점","procedure":item.procedure,
         "evidence":[{"message":item.message,"text":item.title}]});
     db.execute(
-        "INSERT INTO proposal_details VALUES(?,?,?)",
+        "INSERT INTO proposal_details(id,day,details) VALUES(?,?,?)",
         params![id, item.day, details.to_string()],
     )
     .map_err(err)?;

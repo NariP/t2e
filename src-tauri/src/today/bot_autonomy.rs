@@ -52,26 +52,24 @@ pub(super) fn set_state(tx: &Transaction<'_>, change: Change, args: impl Params)
             AND (?1='stopped' OR EXISTS(SELECT 1 FROM bot_config c LEFT JOIN bot_renderer_settings x ON x.bot=c.bot
                 WHERE c.bot=?3 AND c.autonomous=1 AND coalesce(x.paused,0)=0))
             AND EXISTS(SELECT 1 FROM spaces s WHERE s.id=bot_auto.project AND s.org=?4 AND s.connected=1)
-            AND (json_array_length(?5)=0 OR project IN (SELECT value FROM json_each(?5)))", false),
+            AND (json_array_length(?5)=0 OR project IN (SELECT value FROM json_each(?5))) RETURNING id,parent,state", false),
         Change::StopQuiet => ("UPDATE bot_auto SET state='stopped' WHERE state='ready' AND kind IN ('review','report')
-            AND EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot=bot_auto.bot AND (paused=1 OR json_extract(meta,'$.autonomy')='quiet'))", false),
-        Change::Block => ("UPDATE bot_auto SET state='blocked' WHERE id=?", false),
-        Change::Claim => ("UPDATE bot_auto SET state='running',target=? WHERE id=?", false),
-        Change::Settle => ("UPDATE bot_auto SET state=? WHERE id=? AND state IN ('running','waiting')", false),
-        Change::MarkInterrupted => ("UPDATE bot_auto SET state='uncertain' WHERE state='running'", false),
+            AND EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot=bot_auto.bot AND (paused=1 OR json_extract(meta,'$.autonomy')='quiet')) RETURNING id,parent,state", false),
+        Change::Block => ("UPDATE bot_auto SET state='blocked' WHERE id=? RETURNING id,parent,state", false),
+        Change::Claim => ("UPDATE bot_auto SET state='running',target=? WHERE id=? RETURNING id,parent,state", false),
+        Change::Settle => ("UPDATE bot_auto SET state=? WHERE id=? AND state IN ('running','waiting') RETURNING id,parent,state", false),
+        Change::MarkInterrupted => ("UPDATE bot_auto SET state='uncertain' WHERE state='running' RETURNING id,parent,state", false),
         Change::RecoverThread => ("UPDATE bot_auto SET state='uncertain' WHERE parent=?1 AND state='running' AND id IN (
             SELECT d.request FROM deliveries d JOIN bot_report_batches b ON b.request=d.request
-            WHERE d.thread=?1 AND d.state='submitted')", false),
-        Change::Conclude => ("UPDATE bot_auto SET state=? WHERE id=? AND state='running'", false),
-        Change::StopBot => ("UPDATE bot_auto SET state='stopped' WHERE bot=? AND state IN ('ready','gated')", false),
+            WHERE d.thread=?1 AND d.state='submitted') RETURNING id,parent,state", false),
+        Change::Conclude => ("UPDATE bot_auto SET state=? WHERE id=? AND state='running' RETURNING id,parent,state", false),
+        Change::StopBot => ("UPDATE bot_auto SET state='stopped' WHERE bot=? AND state IN ('ready','gated') RETURNING id,parent,state", false),
     };
     if inserted {
         return tx.execute(sql, args).map_err(err);
     }
     let rows = {
-        let mut stmt = tx
-            .prepare(&format!("{sql} RETURNING id,parent,state"))
-            .map_err(err)?;
+        let mut stmt = tx.prepare(sql).map_err(err)?;
         let rows = stmt
             .query_map(args, |r| {
                 Ok((
@@ -242,7 +240,7 @@ pub fn provide(
             ],
         )?;
         tx.execute(
-            "INSERT OR IGNORE INTO bot_auto_risk SELECT id,?,? FROM bot_auto WHERE origin=?",
+            "INSERT OR IGNORE INTO bot_auto_risk(job,category,design) SELECT id,?,? FROM bot_auto WHERE origin=?",
             params![
                 risk,
                 prior_phase == "design" && phase == "build",

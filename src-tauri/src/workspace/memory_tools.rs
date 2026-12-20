@@ -27,7 +27,8 @@ pub(crate) fn add(db: &Connection, space: &str, category: &str, body: &str) -> R
 fn write(db: &Connection, space: &str, category: &str, text: &str) -> Result<()> {
     let known: bool = db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM memories WHERE space=? AND category=? AND body=?)",
+            "SELECT EXISTS(SELECT 1 FROM memories m JOIN spaces s ON s.id=m.space
+             WHERE m.space=? AND m.category=? AND m.body=? AND (m.org='' OR m.org=s.org))",
             params![space, category, text],
             |r| r.get(0),
         )
@@ -69,18 +70,7 @@ pub fn apply(
                     "Enter a memory search term of 1–200 characters.".into(),
                 ));
             };
-            let mut st=db.prepare("SELECT category,substr(body,1,1000) FROM memories WHERE space=? AND instr(lower(body),lower(?))>0 ORDER BY id DESC LIMIT 12").map_err(error)?;
-            let rows = st
-                .query_map(params![space, term], |r| {
-                    Ok(format!(
-                        "{} · {}",
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?
-                    ))
-                })
-                .map_err(error)?
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .map_err(error)?;
+            let rows = crate::workspace::tools::memory::search_project(db, thread, term)?;
             Ok(plain(if rows.is_empty() {
                 "No matching project memory.".into()
             } else {

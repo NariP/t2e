@@ -27,7 +27,7 @@ pub(super) fn record(
     .map_err(err)?;
     if !watched(db, parent, child, key)? {
         db.execute(
-            "INSERT OR IGNORE INTO bot_receipts VALUES(?,?,?,?,?,?,unixepoch()+5)",
+            "INSERT OR IGNORE INTO bot_receipts(parent,child,request,status,phase,body,due) VALUES(?,?,?,?,?,?,unixepoch()+5)",
             params![parent, child, key, status, phase, body],
         )
         .map_err(err)?;

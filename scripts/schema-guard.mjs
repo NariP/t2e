@@ -1,22 +1,29 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { constants, DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
+import { inspectBindings } from "./schema-guard-bindings.mjs";
+import { recordSqlCoverage, sqlCoverage } from "./schema-guard-coverage.mjs";
+import { expandSqlTemplates, isQuery } from "./schema-guard-templates.mjs";
 
 const SNAPSHOT = "src-tauri/schema.sql";
 const ALLOWED = "scripts/schema-guard-unprepared.json";
 const SOURCES = "src-tauri/src";
 const TEST_FILE = /(?:_tests?\.rs|\/tests\.rs|\/tests\/|test_support)/u;
-const TEST_MODULE = /#\[cfg\(test\)\]\s*mod \w+\s*\{/u;
+const TEST_BLOCK =
+  /#\[cfg\(test\)\]\s*(?:mod \w+\s*|(?:#\[[^\n]+\]\s*)*(?:pub(?:\([^\n]+\))?\s+)?fn\b[^{};]*)\{/gu;
+const RUST_NON_CODE =
+  /\/\/[^\n]*|\/\*[\s\S]*?\*\/|b?r(#*)"[\s\S]*?"\1|b?"(?:[^"\\]|\\[\s\S])*"|b?'(?:[^'\\\n]|\\[^\n])'/gu;
 const FLAG_NAME =
   /^(?:archived|enabled|paused|is_\w+|done|handled|delivered|acknowledged|writable|unread|important|internal|connected|interrupted|closed|approved)$/u;
 const STATE_NAME = /^(?:state|status|phase)$/u;
 const THREAD_NAME = /^(?:thread|thread_id|lead_thread|owner_thread)$/u;
-const OLD_TIME_NAME = /^(?:created|updated|stamp)$/u;
-const RUST_STRING = /r#"([\s\S]*?)"#|"((?:[^"\\]|\\[\s\S])*)"/gu;
+const OLD_TIME_NAME = /^(?:created|updated)$/u;
+const THREAD_REF_WITHOUT_FK = {
+  "runner_scratch.thread":
+    "The row identifies a scratch directory to remove after the thread is deleted.",
+};
 const QUERY_START = /^(?:select|with|update|delete)\b/iu;
-const STATEMENT_START =
-  /^(?:select|with\s+(?:recursive\s+)?\w+\s*(?:\([^)]*\)\s*)?as|update\s+\S+(?:\s+as\s+\w+)?\s+set|delete\s+from|insert\s+(?:or\s+\w+\s+)?into)\b/iu;
 const SCHEMA_HOME = /^workspace\/(?:migrations|legacy_baseline)\//u;
 const SCHEMA_CHANGE =
   /\b(DROP\s+(?:TABLE|INDEX|TRIGGER|VIEW)|CREATE\s+(?:TEMP(?:ORARY)?\s+)?VIEW|CREATE\s+(?:VIRTUAL\s+)?TABLE|ALTER\s+TABLE|CREATE\s+TRIGGER|CREATE\s+(?:UNIQUE\s+)?INDEX)\b/giu;
@@ -36,8 +43,8 @@ export const BUDGET = {
   notStrict: 169,
   jsonWithoutCheck: 9,
   flagWithoutCheck: 21,
-  timeNames: 15,
-  threadRefWithoutFk: 13,
+  timeNames: 12,
+  threadRefWithoutFk: 12,
   threadExtensions: 14,
   messageExtensions: 8,
   unusedTables: 0,
@@ -48,6 +55,11 @@ export const BUDGET = {
   triggers: 30,
   messageTriggers: 0,
   stateWriters: 0,
+  implicitInsertColumns: 0,
+  selectStars: 0,
+  bindingMismatches: 0,
+  workspaceUnpreparedSql: 0,
+  unexecutedSql: 1072,
 };
 
 function open(schema) {
@@ -141,7 +153,11 @@ export function inspectSchema(schema) {
       }
       const isTextTime = /_at$/u.test(column.name) && !/^INT/iu.test(column.type);
       if (OLD_TIME_NAME.test(column.name) || isTextTime) found.timeNames.push(label);
-      if (THREAD_NAME.test(column.name) && !keyColumns.has(column.name)) {
+      if (
+        THREAD_NAME.test(column.name) &&
+        !keyColumns.has(column.name) &&
+        !Object.hasOwn(THREAD_REF_WITHOUT_FK, label)
+      ) {
         found.threadRefWithoutFk.push(label);
       }
     }
@@ -163,8 +179,24 @@ export function inspectSchema(schema) {
 
 function productCode(file) {
   if (TEST_FILE.test(file.name)) return "";
-  const end = file.text.search(TEST_MODULE);
-  return end < 0 ? file.text : file.text.slice(0, end);
+  let text = file.text;
+  const codeWithoutStrings = text.replace(RUST_NON_CODE, (value) => value.replace(/[^\n]/g, " "));
+  for (const start of [...text.matchAll(TEST_BLOCK)]
+    .filter((match) => codeWithoutStrings[match.index] === "#")
+    .reverse()) {
+    const next = start.index + start[0].length;
+    let depth = 1;
+    let end = next;
+    for (; end < codeWithoutStrings.length && depth > 0; end++) {
+      if (codeWithoutStrings[end] === "{") depth++;
+      if (codeWithoutStrings[end] === "}") depth--;
+    }
+    text =
+      text.slice(0, start.index) +
+      text.slice(start.index, end).replace(/[^\n]/g, " ") +
+      text.slice(end);
+  }
+  return text;
 }
 
 function lineOf(text, index) {
@@ -235,11 +267,15 @@ export function splitStatements(sql) {
 
 function statements(file) {
   const text = productCode(file);
-  return [...text.matchAll(RUST_STRING)].flatMap((match) => {
+  return [...text.matchAll(RUST_NON_CODE)].flatMap((match) => {
+    const token = match[0];
     const isRaw = match[1] !== undefined;
-    const source = isRaw ? match[1] : match[2];
+    if (!isRaw && !/^(?:b)?"/u.test(token)) return [];
+    if (/\bErr\s*\(\s*$/u.test(text.slice(Math.max(0, match.index - 20), match.index))) return [];
+    const quote = token.indexOf('"');
+    const source = token.slice(quote + 1, -(1 + (match[1]?.length ?? 0)));
     const sameLength = isRaw ? source : source.replace(/\\n/gu, " \n").replace(/\\"/gu, '""');
-    const first = match.index + match[0].indexOf(source);
+    const first = match.index + quote + 1;
     return splitStatements(sameLength).map(({ at, end }) => {
       const sql = source.slice(at, end);
       const index = first + at;
@@ -292,7 +328,7 @@ function writerRanges(file, writers) {
 function sqlTokens(sql) {
   return [
     ...sql.matchAll(
-      /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|\[[^\]]*\]|[\w]+|[(),.=]/gu,
+      /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|\[[^\]]*\]|[\w]+|[(),.=*]/gu,
     ),
   ]
     .map(([token]) => token.toLowerCase())
@@ -301,6 +337,30 @@ function sqlTokens(sql) {
 
 function identifier(token) {
   return token?.replace(/^["`\[]|["`\]]$/gu, "");
+}
+
+export function inspectQueryShape(files) {
+  const found = { implicitInsertColumns: [], selectStars: [] };
+  for (const file of files) {
+    if (SCHEMA_HOME.test(file.name)) continue;
+    for (const { sql, line } of statements(file)) {
+      const tokens = sqlTokens(sql);
+      if (!tokens.includes("select") && !tokens.includes("into")) continue;
+      const location = `${file.name}:${line}`;
+      for (let i = 0; i < tokens.length; i++) {
+        if (tokens[i] === "into") {
+          const table = i + (tokens[i + 2] === "." ? 3 : 1);
+          if (["select", "values", "with"].includes(tokens[table + 1])) {
+            found.implicitInsertColumns.push(`${location} ${identifier(tokens[table])}`);
+          }
+        }
+        if (tokens[i] === "*" && ["select", "distinct", "all", ".", ","].includes(tokens[i - 1])) {
+          found.selectStars.push(location);
+        }
+      }
+    }
+  }
+  return found;
 }
 
 function setsColumn(tokens, start, column) {
@@ -373,19 +433,87 @@ export function inspectStateWrites(files) {
 export function inspectPlans(schema, files, largeTables = LARGE_TABLES) {
   const db = open(schema);
   const large = new Set(largeTables);
-  const found = { largeTableScans: [], unusedIndexes: [], unpreparedSql: [] };
+  const found = {
+    largeTableScans: [],
+    unusedIndexes: [],
+    unpreparedSql: [],
+    preparedSql: [],
+    organizationReads: [],
+    bindingMismatches: [],
+  };
   const usedIndexes = new Set();
+  const orgTables = new Set(
+    db
+      .prepare(`SELECT s.name FROM sqlite_schema s
+    WHERE s.type='table' AND EXISTS(SELECT 1 FROM pragma_table_xinfo(s.name) c
+      WHERE c.name IN ('org','org_id','organization','organization_id'))`)
+      .all()
+      .map((row) => row.name),
+  );
+  const orgCondition =
+    /\b(?:org(?:_id|_scope)?|organization(?:_id)?)\b\s*(?:[<>=!]|(?:NOT\s+)?IN\b|IS\b)|(?:[<>=!]|\bIS\b)\s*\w+\.(?:org|org_id|organization_id)\b/iu;
+  const triggers = new Set(
+    db
+      .prepare("SELECT name FROM sqlite_schema WHERE type='trigger'")
+      .all()
+      .map((row) => row.name),
+  );
+  const assembly = expandSqlTemplates(files, productCode);
   for (const file of files) {
-    const list = SCHEMA_HOME.test(file.name) ? [] : statements(file);
-    for (const { sql } of list) {
-      const isStatement = STATEMENT_START.test(sql) && /\b(?:from|into|set)\b|[(*]/iu.test(sql);
-      if (!isStatement) continue;
+    if (SCHEMA_HOME.test(file.name)) continue;
+    const expanded = assembly.entries.get(file.name) ?? [];
+    const list = statements(file).filter(
+      ({ index }) => !expanded.some(({ start, end }) => start <= index && index < end),
+    );
+    const prepared = [];
+    for (const { sql, via, line, index } of [
+      ...list,
+      ...expanded.flatMap((entry) =>
+        entry.queries.map((query) => ({
+          ...query,
+          index: entry.start,
+          line: lineOf(file.text, entry.start),
+        })),
+      ),
+    ]) {
+      if (!isQuery(sql)) continue;
+      const reads = new Set();
+      db.setAuthorizer((action, table, _column, name, source) => {
+        if (
+          action === constants.SQLITE_READ &&
+          name === "main" &&
+          !triggers.has(source) &&
+          orgTables.has(table)
+        )
+          reads.add(table);
+        return constants.SQLITE_OK;
+      });
       try {
-        db.prepare(sql);
+        const stmt = db.prepare(sql);
+        found.preparedSql.push(sql);
+        prepared.push({ sql, index, columns: stmt.columns() });
+        const syntax = sql.replace(/'(?:[^']|'')*'|--[^\n]*|\/\*[\s\S]*?\*\//gu, " ");
+        const readTables = [...reads].filter((table) => {
+          const name = escaped(table);
+          return new RegExp(`\\b(?:from|join)\\s+["\\x60\\[]?${name}\\b`, "iu").test(syntax);
+        });
+        if (readTables.length && !orgCondition.test(syntax)) {
+          found.organizationReads.push(
+            `${file.name}:${line} [${readTables.sort().join(",")}] ${sql.replace(/\s+/gu, " ")}`,
+          );
+        }
       } catch {
+        if (via !== "format!" && assembly.fragments.has(sql)) continue;
         found.unpreparedSql.push(`${file.name}: ${sql.replace(/\s+/gu, " ")}`);
+      } finally {
+        db.setAuthorizer(null);
       }
     }
+    const unresolved = expanded.filter(({ queries }) => !queries.length);
+    for (const entry of unresolved) {
+      found.unpreparedSql.push(`${file.name}: ${entry.pattern.replace(/\s+/gu, " ")}`);
+    }
+    found.bindingMismatches.push(...inspectBindings(db, file.name, productCode(file), prepared));
     const queries = list.filter(({ sql }) => sql.length >= 18 && QUERY_START.test(sql));
     for (const query of queries) {
       let steps = [];
@@ -452,6 +580,32 @@ export async function allowedSql(root = process.cwd()) {
   return JSON.parse(await readFile(join(root, ALLOWED), "utf8"));
 }
 
+const SEPARATE_DATABASES = {
+  "vault.sqlite":
+    /^(?:artifacts\/google\.rs|browser\/(?:forms|login)\/mod\.rs|organizations\/vault(?:_transfer)?\.rs)$/u,
+  "native-controls.sqlite": /^native_controls\/mod\.rs$/u,
+  "Chrome Cookies": /^browser\/chrome_import\/mod\.rs$/u,
+  "worker/worker.sqlite3": /^jobs\/worker\.rs$/u,
+};
+
+export function separateUnpreparedSql(found, allowed) {
+  const permitted = new Map(
+    allowed
+      .filter(
+        ({ database, file }) =>
+          Object.hasOwn(SEPARATE_DATABASES, database) && SEPARATE_DATABASES[database].test(file),
+      )
+      .map(({ file, sql, database }) => [`${file}: ${sql}`, database]),
+  );
+  const result = { workspaceUnpreparedSql: [], separateUnpreparedSql: [] };
+  for (const entry of found) {
+    const database = permitted.get(entry);
+    if (database) result.separateUnpreparedSql.push(`${database}: ${entry}`);
+    else result.workspaceUnpreparedSql.push(entry);
+  }
+  return result;
+}
+
 async function rustFiles(root) {
   const base = join(root, SOURCES);
   const rows = await readdir(base, { recursive: true, withFileTypes: true });
@@ -481,17 +635,26 @@ export async function inspectRepository(root) {
       })),
   );
   const tables = inspectSchema(schema);
+  const plans = inspectPlans(schema, files);
   return {
     ...tables,
     ...inspectSources(files, tables.tables),
     ...inspectMigrations(files),
     ...inspectStateWrites([...files, ...exampleFiles]),
-    ...inspectPlans(schema, files),
+    ...inspectQueryShape([...files, ...exampleFiles]),
+    ...plans,
+    ...separateUnpreparedSql(plans.unpreparedSql, await allowedSql(root)),
+    unexecutedSql: await sqlCoverage(root, plans.preparedSql),
   };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const found = await inspectRepository(process.cwd());
+  if (process.argv[2] === "--record-coverage" && process.argv[3]) {
+    const matched = await recordSqlCoverage(process.cwd(), process.argv[3], found.preparedSql);
+    console.log(`Recorded ${matched} source SQL statements from synthetic test traces.`);
+    process.exit(0);
+  }
   if (process.argv.includes("--report")) {
     const counts = Object.entries(found).map(([rule, items]) => [rule, items.length]);
     console.log(JSON.stringify(Object.fromEntries(counts), null, 2));

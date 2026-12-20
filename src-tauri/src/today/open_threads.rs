@@ -47,27 +47,26 @@ fn sources(
     let mut items = Vec::new();
 
     if has_table(db, "journal")? {
-        let has_rj = has_table(db, "renderer_journal")?;
-        let (source_id_col, renderer_join) = if has_rj {
-            (
-                "coalesce(rj.public_id, cast(j.id as text))",
-                "LEFT JOIN renderer_journal rj ON rj.entry = j.id",
+        const JOURNAL_FIELDS: &str =
+            "CASE WHEN j.source IS NOT NULL THEN 'msg:#' || j.source ELSE 'journal:#' || j.id END,
+            j.title, nullif(trim(j.day), ''), j.project";
+        const JOURNAL_FILTER: &str = "LEFT JOIN spaces sp ON sp.id = j.project
+            WHERE j.kind = 'todo'
+            AND trim(coalesce(j.evidence, '')) = ''
+            AND (j.project IS NULL OR (sp.org=j.org AND sp.connected=1))
+            AND (?1 = '' OR j.org = ?1)
+            AND j.org NOT IN (SELECT value FROM json_each(?2))";
+        let sql = if has_table(db, "renderer_journal")? {
+            format!(
+                "SELECT j.id, j.org, coalesce(rj.public_id, cast(j.id as text)), {JOURNAL_FIELDS}
+                FROM journal j LEFT JOIN renderer_journal rj ON rj.entry = j.id {JOURNAL_FILTER}"
             )
         } else {
-            ("cast(j.id as text)", "")
+            format!(
+                "SELECT j.id, j.org, cast(j.id as text), {JOURNAL_FIELDS}
+                FROM journal j {JOURNAL_FILTER}"
+            )
         };
-        let sql = format!(
-            "SELECT j.id, j.org, {source_id_col},
-                    CASE WHEN j.source IS NOT NULL THEN 'msg:#' || j.source ELSE 'journal:#' || j.id END,
-                    j.title, nullif(trim(j.day), ''), j.project
-             FROM journal j {renderer_join}
-             LEFT JOIN spaces sp ON sp.id = j.project
-             WHERE j.kind = 'todo'
-               AND trim(coalesce(j.evidence, '')) = ''
-               AND (j.project IS NULL OR (sp.org=j.org AND sp.connected=1))
-               AND (?1 = '' OR j.org = ?1)
-               AND j.org NOT IN (SELECT value FROM json_each(?2))"
-        );
         let mut stmt = db.prepare(&sql).map_err(err)?;
         let rows = stmt
             .query_map(params![org_filter, hidden_json], |r| {
@@ -252,73 +251,69 @@ fn sources(
     Ok(items)
 }
 
-fn resolve_matching(
-    tx: &Transaction<'_>,
-    org: &str,
-    hidden: &str,
-    completed: &str,
-) -> Result<usize> {
-    tx.execute(
-        &format!(
-            "UPDATE open_threads SET status='resolved',snooze_until=NULL
-         WHERE status='open' AND (?1='' OR org_id=?1)
-           AND org_id NOT IN (SELECT value FROM json_each(?2))
-           AND (org_id,source_ref) IN ({completed})"
-        ),
-        params![org, hidden],
-    )
-    .map_err(err)
-}
+const RESOLVE_THREADS: &str = "UPDATE open_threads SET status='resolved',snooze_until=NULL
+    WHERE status='open' AND (?1='' OR org_id=?1)
+    AND org_id NOT IN (SELECT value FROM json_each(?2))
+    AND (org_id,source_ref) IN (SELECT organization,source FROM completed)";
 
 pub fn reconcile_open_threads(tx: &Transaction<'_>, org: &str, hidden: &[String]) -> Result<usize> {
     let hidden = serde_json::to_string(hidden).map_err(err)?;
-    let mut count = resolve_matching(
-        tx,
-        org,
-        &hidden,
-        "SELECT org,'journal:'||id FROM journal WHERE kind='todo' AND trim(evidence)<>''",
-    )?;
-    let todo_ids = if has_table(tx, "renderer_journal")? {
-        "SELECT j.org,'todo:'||coalesce(r.public_id,cast(j.id AS TEXT))
-         FROM journal j LEFT JOIN renderer_journal r ON r.entry=j.id
-         WHERE j.kind='todo' AND trim(j.evidence)<>''"
+    let apply = |sql: &str| tx.execute(sql, params![org, hidden]).map_err(err);
+    let mut count = apply(&format!(
+        "WITH completed(organization,source) AS (
+        SELECT org,'journal:'||id FROM journal WHERE kind='todo' AND trim(evidence)<>''
+    ) {RESOLVE_THREADS}"
+    ))?;
+    let todos = if has_table(tx, "renderer_journal")? {
+        format!(
+            "WITH completed(organization,source) AS (
+            SELECT j.org,'todo:'||coalesce(r.public_id,cast(j.id AS TEXT))
+            FROM journal j LEFT JOIN renderer_journal r ON r.entry=j.id
+            WHERE j.kind='todo' AND trim(j.evidence)<>''
+        ) {RESOLVE_THREADS}"
+        )
     } else {
-        "SELECT org,'todo:'||id FROM journal WHERE kind='todo' AND trim(evidence)<>''"
+        format!(
+            "WITH completed(organization,source) AS (
+            SELECT org,'todo:'||id FROM journal WHERE kind='todo' AND trim(evidence)<>''
+        ) {RESOLVE_THREADS}"
+        )
     };
-    count += resolve_matching(tx, org, &hidden, todo_ids)?;
+    count += apply(&todos)?;
     if has_table(tx, "run_jobs")? {
-        count += resolve_matching(
-            tx,
-            org,
-            &hidden,
-            "SELECT s.org,'job:'||j.id FROM run_jobs j
-             JOIN threads t ON t.id=j.thread JOIN spaces s ON s.id=t.space
-             WHERE json_extract(j.record,'$.state')='succeeded'
-               AND NOT EXISTS(SELECT 1 FROM tasks k WHERE k.request=j.id)",
-        )?;
+        count += apply(&format!(
+            "WITH completed(organization,source) AS (
+            SELECT s.org,'job:'||j.id FROM run_jobs j
+            JOIN threads t ON t.id=j.thread JOIN spaces s ON s.id=t.space
+            WHERE json_extract(j.record,'$.state')='succeeded'
+            AND NOT EXISTS(SELECT 1 FROM tasks k WHERE k.request=j.id)
+        ) {RESOLVE_THREADS}"
+        ))?;
     }
-    count += resolve_matching(
-        tx,
-        org,
-        &hidden,
-        "SELECT s.org,'job:'||k.request FROM tasks k
-         JOIN threads t ON t.id=k.child JOIN spaces s ON s.id=t.space
-         WHERE k.state IN ('done','archived')",
-    )?;
+    count += apply(&format!(
+        "WITH completed(organization,source) AS (
+        SELECT s.org,'job:'||k.request FROM tasks k
+        JOIN threads t ON t.id=k.child JOIN spaces s ON s.id=t.space
+        WHERE k.state IN ('done','archived')
+    ) {RESOLVE_THREADS}"
+    ))?;
     if has_table(tx, "notices")? && has_table(tx, "inbox_sources")? {
-        let mut completed = String::from(
-            "SELECT s.org,'notice:'||n.id FROM notices n
-             JOIN inbox_sources s ON s.id=n.source WHERE n.unread=0",
-        );
-        if has_table(tx, "inbox_archived")? {
-            completed.push_str(" OR EXISTS(SELECT 1 FROM inbox_archived a WHERE a.notice=n.id)");
-        }
-        if has_table(tx, "inbox_replies")? {
-            completed.push_str(
-                " OR EXISTS(SELECT 1 FROM inbox_replies r WHERE r.notice=n.id AND r.phase='sent')",
-            );
-        }
-        count += resolve_matching(tx, org, &hidden, &completed)?;
+        let archived = if has_table(tx, "inbox_archived")? {
+            " OR EXISTS(SELECT 1 FROM inbox_archived a WHERE a.notice=n.id)"
+        } else {
+            ""
+        };
+        let replies = if has_table(tx, "inbox_replies")? {
+            " OR EXISTS(SELECT 1 FROM inbox_replies r WHERE r.notice=n.id AND r.phase='sent')"
+        } else {
+            ""
+        };
+        count += apply(&format!(
+            "WITH completed(organization,source) AS (
+            SELECT s.org,'notice:'||n.id FROM notices n
+            JOIN inbox_sources s ON s.id=n.source WHERE n.unread=0{archived}{replies}
+        ) {RESOLVE_THREADS}"
+        ))?;
     }
     Ok(count)
 }

@@ -94,8 +94,11 @@ fn post(db: &Connection, bot: &str, items: &[Value], proposal: &str) -> Result<S
             |r| r.get(0),
         )
         .map_err(error)?;
-    db.execute("INSERT INTO inbox_alert_messages VALUES(?)", [message])
-        .map_err(error)?;
+    db.execute(
+        "INSERT INTO inbox_alert_messages(message) VALUES(?)",
+        [message],
+    )
+    .map_err(error)?;
     workspace::history::mark(db, &thread)?;
     Ok(thread)
 }

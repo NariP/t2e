@@ -14,12 +14,12 @@ fn list(
     db: &Connection,
     org: &str,
     hidden: &[String],
-    where_clause: &str,
+    selected: Option<i64>,
 ) -> Result<Vec<Proposal>> {
-    let sql=format!("SELECT p.id,p.title,coalesce(d.kind,''),p.state,coalesce(d.spaces,'[]'),coalesce(d.action_names,'[]') FROM today_proposals p LEFT JOIN proposal_data d ON p.id=d.id WHERE p.org=? {where_clause} ORDER BY p.id DESC");
-    let mut q = db.prepare(&sql).map_err(err)?;
+    let sql="SELECT p.id,p.title,coalesce(d.kind,''),p.state,coalesce(d.spaces,'[]'),coalesce(d.action_names,'[]') FROM today_proposals p LEFT JOIN proposal_data d ON p.id=d.id WHERE p.org=?1 AND (p.id=?2 OR (?2 IS NULL AND p.state='pending')) ORDER BY p.id DESC";
+    let mut q = db.prepare(sql).map_err(err)?;
     let rows = q
-        .query_map([org], |r| {
+        .query_map(params![org, selected], |r| {
             Ok(Proposal {
                 id: r.get(0)?,
                 title: r.get(1)?,
@@ -37,7 +37,7 @@ fn list(
     .collect()
 }
 pub fn pending(db: &Connection, org: &str, hidden: &[String]) -> Result<Vec<Proposal>> {
-    list(db, org, hidden, "AND p.state='pending'")
+    list(db, org, hidden, None)
 }
 fn scope(db: &Connection, org: &str, thread: &str) -> Result<()> {
     let ok:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON t.space=s.id WHERE t.id=? AND s.kind='today' AND (s.org=? OR (s.id='today' AND s.org='')) AND t.archived=0)",params![thread,org],|r|r.get(0)).map_err(err)?;
@@ -85,7 +85,7 @@ pub fn choose(
         ],
     )
     .map_err(err)?;
-    tx.execute("INSERT INTO proposal_card VALUES(?,?,?) ON CONFLICT(thread) DO UPDATE SET proposal=excluded.proposal,message=excluded.message",params![thread,chosen.id,tx.last_insert_rowid()]).map_err(err)?;
+    tx.execute("INSERT INTO proposal_card(thread,proposal,message) VALUES(?,?,?) ON CONFLICT(thread) DO UPDATE SET proposal=excluded.proposal,message=excluded.message",params![thread,chosen.id,tx.last_insert_rowid()]).map_err(err)?;
     tx.commit().map_err(err)?;
     card(db, org, thread, hidden)
 }
@@ -102,8 +102,7 @@ pub fn card(db: &Connection, org: &str, thread: &str, hidden: &[String]) -> Resu
     let Some((id, message)) = selected else {
         return Ok(Value::Null);
     };
-    let sql = format!("AND p.id={id}");
-    let Some(p) = list(db, org, hidden, &sql)?.into_iter().next() else {
+    let Some(p) = list(db, org, hidden, Some(id))?.into_iter().next() else {
         return Ok(Value::Null);
     };
     let data = details(db, id)?;

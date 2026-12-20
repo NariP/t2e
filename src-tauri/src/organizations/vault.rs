@@ -130,7 +130,7 @@ pub(crate) fn write_secrets_with(
             return Err("Enter a secret value.".into());
         }
     }
-    let mut db = Connection::open(root.join("vault.sqlite")).map_err(sql)?;
+    let mut db = crate::sqlite::open(root.join("vault.sqlite")).map_err(sql)?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(sql)?;
@@ -160,7 +160,7 @@ pub(super) fn read_matching(
     expected: Option<&[u8; 32]>,
 ) -> Result<Zeroizing<Vec<u8>>, String> {
     use sha2::{Digest, Sha256};
-    let mut conn = Connection::open_with_flags(
+    let mut conn = crate::sqlite::open_with_flags(
         root.join("vault.sqlite"),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
@@ -213,7 +213,7 @@ pub fn status(root: &Path) -> Result<serde_json::Value, String> {
     {
         return Ok(serde_json::json!({"initialized":false,"locked":false,"count":0}));
     }
-    let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    let db = crate::sqlite::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(sql)?;
     let initialized: bool = db
         .query_row(
@@ -242,7 +242,7 @@ pub fn control(
     if action != "initialize" && !path.is_file() {
         return Err("Initialize the local vault first.".into());
     }
-    let mut db = Connection::open(path).map_err(sql)?;
+    let mut db = crate::sqlite::open(path).map_err(sql)?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(sql)?;
@@ -255,7 +255,7 @@ pub fn control(
         if action == "unlock" {
             master(&tx, root, provider, false)?;
         }
-        tx.execute("INSERT INTO vault_state VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET locked=excluded.locked",[action=="lock"]).map_err(sql)?;
+        tx.execute("INSERT INTO vault_state(id,locked) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET locked=excluded.locked",[action=="lock"]).map_err(sql)?;
     }
     tx.commit().map_err(sql)?;
     status(root)

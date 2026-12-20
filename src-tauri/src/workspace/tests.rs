@@ -271,6 +271,61 @@ fn permission_is_per_thread_and_memory_is_scoped_to_the_selected_project() {
         json!([])
     );
 }
+
+#[test]
+fn s3a_project_memory_uses_organization_even_when_space_matches() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','team');
+         INSERT INTO threads(id,space,title) VALUES('thread','p','Notes');
+         INSERT INTO memories(id,space,org,scope_kind,category,body) VALUES
+          (1,'p','team','project','note','Topic belongs to team'),
+          (2,'p','personal','personal','note','Topic belongs to personal'),
+          (3,'p','','project','note','Topic in legacy project memory');",
+    )
+    .unwrap();
+    let opts = serde_json::from_value(json!({"runner":"codex","model":"fixture"})).unwrap();
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    let result = memory_tools::apply(
+        &tx,
+        "thread",
+        "request",
+        "root",
+        "```t2e-memory\n{\"op\":\"search\",\"query\":\"Topic\"}\n```",
+        &opts,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(result.body.contains("Topic belongs to team"));
+    assert!(result.body.contains("Topic in legacy project memory"));
+    assert!(!result.body.contains("Topic belongs to personal"));
+    tx.rollback().unwrap();
+
+    let list = lookup(&db, json!({"kind":"memories","space":"p"}));
+    assert_eq!(
+        list.as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_i64().unwrap())
+            .collect::<Vec<_>>(),
+        [3, 1]
+    );
+    assert!(action(
+        &mut db,
+        json!({"kind":"saveMemory","space":"p","category":"note","text":"Updated","id":2})
+    )
+    .is_err());
+    assert!(action(&mut db, json!({"kind":"deleteMemory","space":"p","id":2})).is_err());
+    assert_eq!(
+        db.query_row("SELECT body FROM memories WHERE id=2", [], |r| r
+            .get::<_, String>(0))
+            .unwrap(),
+        "Topic belongs to personal"
+    );
+}
 #[test]
 fn journal_scopes_filters_completion_proof_and_saved_message_origin_survive_reopen() {
     let profile = tempdir().unwrap();

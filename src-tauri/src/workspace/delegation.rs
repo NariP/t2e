@@ -76,12 +76,8 @@ pub(crate) fn set_state(tx: &Transaction<'_>, change: TaskChange<'_>) -> Result<
     } else {
         None
     };
-    let apply = |sql: &str, args: &[&dyn ToSql], prompt: &str| -> Result<Vec<ChangedTask>> {
-        let mut stmt = tx
-            .prepare(&format!(
-                "{sql} RETURNING request,child,state,interrupted=1,parent,{prompt}"
-            ))
-            .map_err(error)?;
+    let write = |sql: &str, args: &[&dyn ToSql]| -> Result<Vec<ChangedTask>> {
+        let mut stmt = tx.prepare(sql).map_err(error)?;
         let rows = stmt
             .query_map(args, |r| {
                 Ok(ChangedTask {
@@ -96,49 +92,48 @@ pub(crate) fn set_state(tx: &Transaction<'_>, change: TaskChange<'_>) -> Result<
             .map_err(error)?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(error)
     };
-    let write = |sql, args: &[&dyn ToSql]| apply(sql, args, "prompt");
     let rows = match change {
         TaskChange::Create { request, parent, child, prompt } => return write(
-            "INSERT INTO tasks(request,parent,child,prompt) VALUES(?,?,?,?)", params![request,parent,child,prompt]),
+            "INSERT INTO tasks(request,parent,child,prompt) VALUES(?,?,?,?) RETURNING request,child,state,interrupted=1,parent,prompt", params![request,parent,child,prompt]),
         TaskChange::Reopen { child } => write(
-            "UPDATE tasks SET state='ready',finished=NULL WHERE child=?", params![child]),
+            "UPDATE tasks SET state='ready',finished=NULL WHERE child=? RETURNING request,child,state,interrupted=1,parent,prompt", params![child]),
         TaskChange::RetryFlow { request, child, parent, project } => write(
             "UPDATE tasks SET request=?1,state='ready',finished=NULL WHERE child=?2 AND parent=?3 AND state IN ('failed','uncertain')
-             AND EXISTS(SELECT 1 FROM threads WHERE id=?2 AND space=?4 AND archived=0)", params![request,child,parent,project]),
+             AND EXISTS(SELECT 1 FROM threads WHERE id=?2 AND space=?4 AND archived=0) RETURNING request,child,state,interrupted=1,parent,prompt", params![request,child,parent,project]),
         TaskChange::CloseRevision { key, state } => write(
             "UPDATE tasks SET state=?2,finished=unixepoch() WHERE state='ready'
              AND child=(SELECT child FROM task_continuations WHERE delivery=?1)
              AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=tasks.child AND d.state='submitted')
              AND NOT EXISTS(SELECT 1 FROM task_continuations k JOIN followups f ON f.request=k.delivery
-                 WHERE k.child=tasks.child AND f.state IN ('ready','sending','held','running'))", params![key,state]),
+                 WHERE k.child=tasks.child AND f.state IN ('ready','sending','held','running')) RETURNING request,child,state,interrupted=1,parent,prompt", params![key,state]),
         TaskChange::Abandon { child, key } => write(
             "UPDATE tasks SET state='failed',finished=unixepoch() WHERE child=? AND request=? AND state='ready'
-             AND NOT EXISTS(SELECT 1 FROM deliveries WHERE deliveries.request=tasks.request)", params![child,key]),
+             AND NOT EXISTS(SELECT 1 FROM deliveries WHERE deliveries.request=tasks.request) RETURNING request,child,state,interrupted=1,parent,prompt", params![child,key]),
         TaskChange::Cancel { key } => write(
-            "UPDATE tasks SET state='cancelled',finished=unixepoch() WHERE request=? AND state='ready'", params![key]),
+            "UPDATE tasks SET state='cancelled',finished=unixepoch() WHERE request=? AND state='ready' RETURNING request,child,state,interrupted=1,parent,prompt", params![key]),
         TaskChange::CancelUndelivered { parent, key } => write(
             "UPDATE tasks SET state='cancelled',finished=unixepoch() WHERE parent=? AND request=? AND state='ready'
-             AND NOT EXISTS(SELECT 1 FROM deliveries WHERE deliveries.request=tasks.request)", params![parent,key]),
-        TaskChange::Report { child, key, state } => apply(
+             AND NOT EXISTS(SELECT 1 FROM deliveries WHERE deliveries.request=tasks.request) RETURNING request,child,state,interrupted=1,parent,prompt", params![parent,key]),
+        TaskChange::Report { child, key, state } => write(
             "UPDATE tasks SET state=CASE WHEN requeued THEN 'ready' ELSE ?1 END,finished=CASE WHEN requeued THEN NULL ELSE unixepoch() END
              FROM (SELECT EXISTS(SELECT 1 FROM task_continuations k JOIN followups f ON f.request=k.delivery
                  WHERE k.child=?3 AND f.state IN ('ready','sending','held')) AS requeued)
              WHERE child=?3 AND state='ready' AND NOT EXISTS(
                  SELECT 1 FROM bot_design_reviews WHERE (design=?3 OR review=?3)
                  AND state IN ('checking','fixing') AND active<>?2)
-             AND (request=?2 OR EXISTS(SELECT 1 FROM task_continuations WHERE child=?3 AND delivery=?2))",
-            params![state,key,child], "coalesce((SELECT prompt FROM task_continuations WHERE child=?3 AND delivery=?2),prompt)"),
+             AND (request=?2 OR EXISTS(SELECT 1 FROM task_continuations WHERE child=?3 AND delivery=?2)) RETURNING request,child,state,interrupted=1,parent,coalesce((SELECT prompt FROM task_continuations WHERE child=?3 AND delivery=?2),prompt)",
+            params![state,key,child]),
         TaskChange::FailOrphan { key } => write(
-            "UPDATE tasks SET state='failed',interrupted=1,finished=unixepoch() WHERE request=?", params![key]),
+            "UPDATE tasks SET state='failed',interrupted=1,finished=unixepoch() WHERE request=? RETURNING request,child,state,interrupted=1,parent,prompt", params![key]),
         TaskChange::FailReady { key } => write(
-            "UPDATE tasks SET state='failed',finished=unixepoch() WHERE request=? AND state='ready'", params![key]),
+            "UPDATE tasks SET state='failed',finished=unixepoch() WHERE request=? AND state='ready' RETURNING request,child,state,interrupted=1,parent,prompt", params![key]),
         TaskChange::FailStale { key, at } => write(
-            "UPDATE tasks SET state='failed',interrupted=1,finished=?2 WHERE request=?1 AND state='ready'", params![key,at]),
+            "UPDATE tasks SET state='failed',interrupted=1,finished=?2 WHERE request=?1 AND state='ready' RETURNING request,child,state,interrupted=1,parent,prompt", params![key,at]),
         TaskChange::Uncertain { child } => write(
-            "UPDATE tasks SET state='uncertain',finished=unixepoch() WHERE child=? AND state='ready'", params![child]),
+            "UPDATE tasks SET state='uncertain',finished=unixepoch() WHERE child=? AND state='ready' RETURNING request,child,state,interrupted=1,parent,prompt", params![child]),
         TaskChange::Archive { cutoff } => write(
             "UPDATE tasks SET state='archived' WHERE state='done' AND finished<=?
-             AND EXISTS(SELECT 1 FROM threads t WHERE t.id=tasks.child AND t.archived=1)", params![cutoff]),
+             AND EXISTS(SELECT 1 FROM threads t WHERE t.id=tasks.child AND t.archived=1) RETURNING request,child,state,interrupted=1,parent,prompt", params![cutoff]),
     }?;
     for row in &rows {
         if matches!(row.state.as_str(), "failed" | "cancelled")
@@ -186,9 +181,7 @@ pub(super) fn set_archived(tx: &Transaction<'_>, change: Archive<'_>) -> Result<
         false
     };
     let apply = |sql: &str, args: &[&dyn ToSql]| -> Result<Vec<(String, bool)>> {
-        let mut stmt = tx
-            .prepare(&format!("{sql} RETURNING id,archived=1"))
-            .map_err(error)?;
+        let mut stmt = tx.prepare(sql).map_err(error)?;
         let rows = stmt
             .query_map(args, |r| Ok((r.get(0)?, r.get(1)?)))
             .map_err(error)?;
@@ -196,13 +189,13 @@ pub(super) fn set_archived(tx: &Transaction<'_>, change: Archive<'_>) -> Result<
     };
     let rows = match change {
         Archive::Set { id, archived } => apply(
-            "UPDATE threads SET archived=?1 WHERE id=?2 AND (?1=0 OR NOT EXISTS(SELECT 1 FROM deliveries WHERE thread=?2 AND state='submitted'))", params![archived,id]),
+            "UPDATE threads SET archived=?1 WHERE id=?2 AND (?1=0 OR NOT EXISTS(SELECT 1 FROM deliveries WHERE thread=?2 AND state='submitted')) RETURNING id,archived=1", params![archived,id]),
         Archive::Task { parent, child } => apply(
             "UPDATE threads SET archived=1 WHERE id=?2 AND archived=0
              AND EXISTS(SELECT 1 FROM tasks WHERE parent=?1 AND child=?2 AND state IN ('failed','cancelled'))
-             AND NOT EXISTS(SELECT 1 FROM deliveries WHERE thread=?2 AND state='submitted')", params![parent,child]),
+             AND NOT EXISTS(SELECT 1 FROM deliveries WHERE thread=?2 AND state='submitted') RETURNING id,archived=1", params![parent,child]),
         Archive::Due { cutoff } => apply(
-            &format!("UPDATE threads SET archived=1 WHERE archived=0 AND id IN (SELECT child FROM tasks WHERE state='done' AND finished<=? AND NOT({RESTING}))"), params![cutoff]),
+            &format!("UPDATE threads SET archived=1 WHERE archived=0 AND id IN (SELECT child FROM tasks WHERE state='done' AND finished<=? AND NOT({RESTING})) RETURNING id,archived=1"), params![cutoff]),
     }?;
     if !was_archived {
         for (id, archived) in &rows {

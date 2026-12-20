@@ -23,12 +23,15 @@ fn messages(
     before: i64,
     limit: usize,
 ) -> Result<Vec<(i64, String, String)>> {
-    let sql = format!("SELECT m.id,m.role,m.body FROM messages m WHERE {VISIBLE} ORDER BY m.id DESC LIMIT {limit}");
+    let sql = format!(
+        "SELECT m.id,m.role,m.body FROM messages m WHERE {VISIBLE} ORDER BY m.id DESC LIMIT ?3"
+    );
     let mut stmt = db.prepare(&sql).map_err(error)?;
     let rows = stmt
-        .query_map(params![thread, before], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-        })
+        .query_map(
+            params![thread, before, i64::try_from(limit).map_err(error)?],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
         .map_err(error)?;
     let mut out = rows.collect::<rusqlite::Result<Vec<_>>>().map_err(error)?;
     out.reverse();

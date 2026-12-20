@@ -1,6 +1,6 @@
 use crate::profile::ProfileRoot;
 use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::OpenFlags;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -150,7 +150,8 @@ struct Row {
 }
 fn read_rows(path: &Path, now: i64) -> Result<(i64, Vec<Row>, usize)> {
     let fail = |_| "Chrome logins are unreadable. Quit Chrome and try again.".to_string();
-    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(fail)?;
+    let db =
+        crate::sqlite::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(fail)?;
     db.busy_timeout(Duration::from_secs(3)).map_err(fail)?;
     let version: i64 = db
         .query_row(

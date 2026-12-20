@@ -99,7 +99,7 @@ pub fn import_connectors(
             continue;
         }
         tx.execute(
-            "INSERT INTO renderer_connectors VALUES(?,?)",
+            "INSERT INTO renderer_connectors(id,body) VALUES(?,?)",
             params![c.id, serialized.to_string()],
         )
         .map_err(err)?;
@@ -130,7 +130,7 @@ pub fn add_connector(
     };
     db(&root)?
         .execute(
-            "INSERT INTO renderer_connectors VALUES(?,?)",
+            "INSERT INTO renderer_connectors(id,body) VALUES(?,?)",
             params![c.id, serde_json::to_string(&c).map_err(err)?],
         )
         .map_err(err)?;

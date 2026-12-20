@@ -1,6 +1,6 @@
 use super::{scope, tab_label, web_url, ProfileRoot};
 use crate::organizations::vault;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -52,7 +52,7 @@ fn save(
         db.execute_batch(crate::workspace::legacy_baseline::other_files::BROWSER_LOGINS)
             .map_err(err)?;
         db.execute(
-            "INSERT INTO browser_logins VALUES(?,?,?,?)",
+            "INSERT INTO browser_logins(id,org,origin,label) VALUES(?,?,?,?)",
             params![id.to_string(), org, origin, label.trim()],
         )
         .map_err(|_| "Choose a new account label for this site")?;
@@ -119,7 +119,7 @@ pub(crate) fn labels(root: &Path, org: &str, origin: &str) -> Result<Value> {
     if !path.is_file() {
         return Ok(json!([]));
     }
-    let db = Connection::open(path).map_err(err)?;
+    let db = crate::sqlite::open(path).map_err(err)?;
     db.execute_batch(crate::workspace::legacy_baseline::other_files::BROWSER_LOGINS)
         .map_err(err)?;
     let mut q = db
@@ -152,7 +152,7 @@ fn read(
     id: Uuid,
     key: &impl vault::WrappingKey,
 ) -> Result<Credential> {
-    let db = Connection::open(root.join("vault.sqlite")).map_err(err)?;
+    let db = crate::sqlite::open(root.join("vault.sqlite")).map_err(err)?;
     db.execute_batch(crate::workspace::legacy_baseline::other_files::BROWSER_LOGINS)
         .map_err(err)?;
     let bound: Option<i64> = db
@@ -181,7 +181,7 @@ fn read(
     })
 }
 fn forget(root: &Path, org: &str, origin: &str, id: Uuid) -> Result<()> {
-    let mut db = Connection::open(root.join("vault.sqlite")).map_err(err)?;
+    let mut db = crate::sqlite::open(root.join("vault.sqlite")).map_err(err)?;
     db.busy_timeout(std::time::Duration::from_secs(4))
         .map_err(err)?;
     let tx = db

@@ -157,7 +157,7 @@ fn record(db: &Connection, e: Entry) -> Result<()> {
         .or_else(|| e.tokens.price(model));
     let changed = db
         .execute(
-            "INSERT INTO usage_events VALUES(?,?,?,?,?,?,?,?)
+            "INSERT INTO usage_events(provider,source,event,session,model,at,tokens,usd) VALUES(?,?,?,?,?,?,?,?)
              ON CONFLICT(provider,source,event) DO UPDATE SET tokens=excluded.tokens,usd=excluded.usd
              WHERE excluded.tokens>usage_events.tokens",
             params![

@@ -1,6 +1,4 @@
-use rusqlite::{
-    params, params_from_iter, Connection, OptionalExtension, Params, ToSql, TransactionBehavior,
-};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -56,23 +54,6 @@ pub(super) fn visible_orgs(db: &Connection, raw: &str) -> Vec<String> {
 
 pub(super) fn allows(db: &Connection, raw: &str, org: &str) -> bool {
     decode_orgs(raw).iter().any(|id| id == org) && visible(db, org)
-}
-
-pub(super) fn placeholders(orgs: &[String], first: usize) -> String {
-    (first..first + orgs.len())
-        .map(|i| format!("?{i}"))
-        .collect::<Vec<_>>()
-        .join(",")
-}
-
-pub(super) fn scoped_params<'a, const N: usize>(
-    args: [&'a dyn ToSql; N],
-    orgs: &'a [String],
-) -> impl Params + 'a {
-    params_from_iter(
-        args.into_iter()
-            .chain(orgs.iter().map(|org| org as &dyn ToSql)),
-    )
 }
 
 #[cfg(test)]
@@ -164,7 +145,7 @@ pub fn pair(db: &mut Connection, code: &str, name: &str, time: i64) -> Result<St
     };
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     tx.execute(
-        "INSERT INTO remote_devices VALUES(?,?,?,?,?,?)",
+        "INSERT INTO remote_devices(id,digest,name,org,writable,expires) VALUES(?,?,?,?,?,?)",
         params![
             Uuid::new_v4().to_string(),
             hash(&token),
@@ -250,25 +231,23 @@ pub enum Command {
     },
 }
 pub(super) fn require_thread(db: &Connection, orgs: &[String], id: &str) -> Result<String> {
-    let sql = format!(
+    db.query_row(
         "SELECT s.org FROM threads t JOIN spaces s ON s.id=t.space
-        WHERE t.id=?1 AND s.org IN ({}) AND s.connected=1 AND t.archived=0",
-        placeholders(orgs, 2)
-    );
-    db.query_row(&sql, scoped_params([&id], orgs), |r| r.get(0))
+        WHERE t.id=?1 AND s.org IN (SELECT value FROM json_each(?2)) AND s.connected=1 AND t.archived=0",
+        params![id, json!(orgs).to_string()],
+        |r| r.get(0),
+    )
         .optional()
         .map_err(err)?
         .ok_or_else(|| "Conversation outside device scope".into())
 }
 
 fn threads(db: &Connection, orgs: &[String]) -> Result<Vec<Value>> {
-    let sql = format!(
+    let mut stmt = db.prepare(
         "SELECT t.id,t.title,s.kind,s.name,s.org FROM threads t JOIN spaces s ON s.id=t.space
-        WHERE s.org IN ({}) AND s.kind!='today' AND s.connected=1 AND t.archived=0 ORDER BY t.rowid DESC LIMIT 250",
-        placeholders(orgs, 1)
-    );
-    let mut stmt = db.prepare(&sql).map_err(err)?;
-    let rows=stmt.query_map(params_from_iter(orgs),|r|Ok(json!({
+        WHERE s.org IN (SELECT value FROM json_each(?1)) AND s.kind!='today' AND s.connected=1 AND t.archived=0 ORDER BY t.rowid DESC LIMIT 250",
+    ).map_err(err)?;
+    let rows=stmt.query_map([json!(orgs).to_string()],|r|Ok(json!({
         "id":r.get::<_,String>(0)?, "title":r.get::<_,String>(1)?, "kind":r.get::<_,String>(2)?,
         "space":r.get::<_,String>(3)?, "organization":r.get::<_,String>(4)?
     }))).map_err(err)?;

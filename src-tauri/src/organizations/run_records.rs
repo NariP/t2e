@@ -37,7 +37,7 @@ pub(crate) fn pending_retention(db: &Connection) -> Result<Option<i64>> {
 pub(crate) fn prune_due(db: &Connection, retention: Option<i64>) -> Result<()> {
     if let Some(days) = retention {
         prune(db, days)?;
-        db.execute("INSERT INTO automatic_prune VALUES(1,unixepoch()/86400) ON CONFLICT(id) DO UPDATE SET day=excluded.day",[]).map_err(err)?;
+        db.execute("INSERT INTO automatic_prune(id,day) VALUES(1,unixepoch()/86400) ON CONFLICT(id) DO UPDATE SET day=excluded.day",[]).map_err(err)?;
     }
     Ok(())
 }

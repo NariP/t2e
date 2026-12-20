@@ -61,7 +61,7 @@ fn identity(path: &Path) -> Result<(u64, u64)> {
 }
 
 fn connect(path: &Path) -> Result<Connection> {
-    let db = Connection::open(path).map_err(err)?;
+    let db = crate::sqlite::open(path).map_err(err)?;
     db.busy_timeout(Duration::from_secs(4)).map_err(err)?;
     configure_connection(&db)?;
     Ok(db)
@@ -136,7 +136,7 @@ pub(super) fn open(root: &Path, may_upgrade: bool) -> Result<Connection> {
 }
 
 pub(crate) fn reopen(db: &Connection, wait: Duration) -> Result<Connection> {
-    let copy = Connection::open(db.path().ok_or("Missing workspace database.")?).map_err(err)?;
+    let copy = crate::sqlite::open(db.path().ok_or("Missing workspace database.")?).map_err(err)?;
     copy.busy_timeout(wait).map_err(err)?;
     configure_connection(&copy)?;
     match version(&copy)? {
@@ -160,7 +160,8 @@ pub(crate) fn reader(path: &Path) -> Result<Reader> {
         Some(presence) => presence,
         None => barrier::until(root, UPGRADE_LIMIT, || barrier::share(root))?,
     };
-    let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(err)?;
+    let db =
+        crate::sqlite::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(err)?;
     db.busy_timeout(Duration::from_secs(4)).map_err(err)?;
     match version(&db)? {
         LATEST => {
@@ -191,7 +192,7 @@ pub(super) fn was_opened(root: &Path) -> bool {
 
 fn check_backup(saved: &Path, language: Language) -> Result<()> {
     let source =
-        Connection::open_with_flags(saved, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(err)?;
+        crate::sqlite::open_with_flags(saved, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(err)?;
     let damaged = || {
         language
             .text("The backup file is damaged.", "백업 파일이 손상됐어요.")
@@ -238,7 +239,7 @@ fn remove_if_present(path: &Path) -> Result<()> {
 }
 
 fn is_readable(path: &Path) -> bool {
-    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).is_ok_and(|db| {
+    crate::sqlite::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).is_ok_and(|db| {
         db.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))
             .is_ok()
     })

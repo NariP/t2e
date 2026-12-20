@@ -544,13 +544,19 @@ pub(crate) fn agent_settled(db: &Connection, thread: &str) -> Result<bool> {
     if busy {
         return Ok(false);
     }
-    for (table, condition) in [
+    for (table, sql) in [
         (
             "run_jobs",
-            "json_extract(record,'$.state') IN ('queued','running','waiting')",
+            "SELECT EXISTS(SELECT 1 FROM run_jobs WHERE thread=? AND json_extract(record,'$.state') IN ('queued','running','waiting'))",
         ),
-        ("tickets", "state='pending' AND expires>unixepoch()"),
-        ("routine_runs", "status IN ('submitted','waiting')"),
+        (
+            "tickets",
+            "SELECT EXISTS(SELECT 1 FROM tickets WHERE thread=? AND state='pending' AND expires>unixepoch())",
+        ),
+        (
+            "routine_runs",
+            "SELECT EXISTS(SELECT 1 FROM routine_runs WHERE thread=? AND status IN ('submitted','waiting'))",
+        ),
     ] {
         let installed: bool = db
             .query_row(
@@ -561,11 +567,7 @@ pub(crate) fn agent_settled(db: &Connection, thread: &str) -> Result<bool> {
             .map_err(err)?;
         if installed
             && db
-                .query_row(
-                    &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE thread=? AND {condition})"),
-                    [thread],
-                    |r| r.get::<_, bool>(0),
-                )
+                .query_row(sql, [thread], |r| r.get::<_, bool>(0))
                 .map_err(err)?
         {
             return Ok(false);
@@ -896,7 +898,7 @@ pub fn promote_weekly_memories(
         params![org, project],
     )
     .map_err(err)?;
-    tx.execute("INSERT INTO weekly_memory_candidates
+    tx.execute("INSERT INTO weekly_memory_candidates(org_scope,project,scope_kind,kind,pattern,example,promoted_from_ids)
         SELECT ?1,?2,m.scope_kind,CASE WHEN m.namespace='fact' THEN 'semantic' ELSE 'procedural' END,
             trim(substr(m.body,1,instr(m.body||char(10),char(10))-1)),max(m.body),json_group_array(m.id ORDER BY m.id)
         FROM automatic_run_records a JOIN memories m ON m.id=a.memory

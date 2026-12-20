@@ -48,7 +48,7 @@ pub fn page(
         cursor.edit = edits;
         (Value::Array(array), cursor, next < last)
     } else {
-        let page=rows(&tx,&format!("SELECT {MESSAGE_JSON} FROM (SELECT * FROM messages WHERE internal=0 AND thread=? AND id<? ORDER BY id DESC LIMIT 50) m ORDER BY m.id"),params![id,before.unwrap_or(i64::MAX)])?;
+        let page=rows(&tx,&format!("SELECT {MESSAGE_JSON} FROM (SELECT id,role,body,rating,feedback,request,run,internal FROM messages WHERE internal=0 AND thread=? AND id<? ORDER BY id DESC LIMIT 50) m ORDER BY m.id"),params![id,before.unwrap_or(i64::MAX)])?;
         let oldest = page
             .as_array()
             .and_then(|v| v.first())

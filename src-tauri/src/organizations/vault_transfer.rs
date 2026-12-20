@@ -1,6 +1,6 @@
 use super::vault::{self, WrappingKey};
 use crate::profile::ProfileRoot;
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::{OpenFlags, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -63,7 +63,7 @@ impl Transfer {
         if !file.symlink_metadata().is_ok_and(|m| m.is_file()) {
             return Err("Choose a T2E profile with its local vault.".into());
         }
-        let db = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        let db = crate::sqlite::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|_| "Cannot open this T2E vault.")?;
         let dir = records(&source)?;
         let accounts = dir["accounts"]

@@ -34,7 +34,7 @@ const NOTICE_SCOPE: &str = "
     )";
 
 struct Access<'a> {
-    visible: String,
+    inbox: bool,
     selected_org: Option<String>,
     orgs: String,
     hidden: String,
@@ -44,11 +44,11 @@ struct Access<'a> {
 
 impl<'a> Access<'a> {
     fn revision(&self, tx: &Transaction<'_>, id: i64, kind: Option<&str>) -> Result<i64> {
-        let visible = &self.visible;
+        let notice_scope = if self.inbox { NOTICE_SCOPE } else { "" };
         tx.query_row(
             &format!(
                 "SELECT m.revision FROM memories m JOIN spaces s ON s.id=m.space
-             WHERE {visible} AND m.id=?5 AND (?6 IS NULL OR m.scope_kind=?6)"
+             WHERE {VISIBLE}{notice_scope} AND m.id=?5 AND (?6 IS NULL OR m.scope_kind=?6)"
             ),
             params![self.orgs, self.hidden, self.bots, self.space, id, kind],
             |r| r.get(0),
@@ -116,13 +116,8 @@ impl<'a> Access<'a> {
                 |r| r.get(0),
             )
             .map_err(error)?;
-        let visible = if inbox {
-            format!("{VISIBLE}{NOTICE_SCOPE}")
-        } else {
-            VISIBLE.to_owned()
-        };
         Ok(Self {
-            visible,
+            inbox,
             selected_org: if today {
                 requested.map(str::to_owned)
             } else {
@@ -143,18 +138,53 @@ pub(crate) fn pinned_notes(db: &Connection, thread: &str) -> Result<Vec<(i64, St
         .and_then(|file| std::path::Path::new(file).parent())
         .ok_or("Missing profile directory")?;
     let access = Access::for_scope(db, path, &scope, &Value::Null)?;
+    let notice_scope = if access.inbox { NOTICE_SCOPE } else { "" };
     let mut stmt = db
         .prepare(&format!(
             "SELECT m.id,m.category,m.body FROM memories m JOIN spaces s ON s.id=m.space
          WHERE m.space=?4 AND m.category!='run' AND m.archived=0 AND m.namespace!='do_not'
-         AND {} ORDER BY m.category='decision' DESC,m.id DESC LIMIT 40",
-            access.visible
+         AND {VISIBLE}{notice_scope} ORDER BY m.category='decision' DESC,m.id DESC LIMIT 40"
         ))
         .map_err(error)?;
     let rows = stmt
         .query_map(
             params![access.orgs, access.hidden, access.bots, scope.space],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .map_err(error)?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(error)
+}
+
+pub(in crate::workspace) fn search_project(
+    db: &Connection,
+    thread: &str,
+    term: &str,
+) -> Result<Vec<String>> {
+    let scope = super::scope(db, thread)?;
+    let path = db
+        .path()
+        .and_then(|file| std::path::Path::new(file).parent())
+        .ok_or("Missing profile directory")?;
+    let access = Access::for_scope(db, path, &scope, &Value::Null)?;
+    let notice_scope = if access.inbox { NOTICE_SCOPE } else { "" };
+    let mut stmt = db
+        .prepare(&format!(
+            "SELECT m.category,substr(m.body,1,1000)
+        FROM memories m JOIN spaces s ON s.id=m.space WHERE m.space=?4 AND {VISIBLE}{notice_scope}
+        AND m.archived=0 AND m.namespace!='do_not' AND instr(lower(m.body),lower(?5))>0
+        ORDER BY m.id DESC LIMIT 12"
+        ))
+        .map_err(error)?;
+    let rows = stmt
+        .query_map(
+            params![access.orgs, access.hidden, access.bots, scope.space, term],
+            |r| {
+                Ok(format!(
+                    "{} · {}",
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?
+                ))
+            },
         )
         .map_err(error)?;
     rows.collect::<rusqlite::Result<Vec<_>>>().map_err(error)
@@ -217,19 +247,11 @@ pub(super) fn memory_list(ctx: &Context, scope: &Scope, args: &Value) -> Result<
     let f = Filters::deserialize(args).map_err(error)?;
     f.validate()?;
     let access = Access::new(ctx, scope, args)?;
-    let visible = &access.visible;
+    let notice_scope = if access.inbox { NOTICE_SCOPE } else { "" };
     let query = if f.id.is_some() {
         String::new()
     } else {
         f.search()?
-    };
-    let (join, order) = if query.is_empty() {
-        ("", "m.id DESC")
-    } else {
-        (
-            "JOIN memories_fts ON memories_fts.rowid=m.id AND memories_fts MATCH ?9",
-            "memories_fts.rank,m.id DESC",
-        )
     };
     let candidates = if f.id.is_some() {
         "m.id=?5 AND "
@@ -240,10 +262,14 @@ pub(super) fn memory_list(ctx: &Context, scope: &Scope, args: &Value) -> Result<
     } else {
         "m.org IN (SELECT value FROM json_each(?1) UNION ALL SELECT '') AND "
     };
-    let from = format!("FROM memories m JOIN spaces s ON s.id=m.space {join}
-        WHERE {candidates}{visible} AND (?6 IS NULL OR m.scope_kind=?6)
+    const FROM_MEMORIES: &str = "FROM memories m JOIN spaces s ON s.id=m.space";
+    const SEARCH: &str = "JOIN memories_fts ON memories_fts.rowid=m.id AND memories_fts MATCH ?9";
+    const FILTERS: &str = "AND (?6 IS NULL OR m.scope_kind=?6)
         AND (CASE WHEN ?7 IS NULL THEN (?5 IS NOT NULL OR m.namespace!='do_not') ELSE m.namespace=?7 END)
-        AND (?8 OR m.archived=0)");
+        AND (?8 OR m.archived=0)";
+    const LIST_COLUMNS: &str = "m.id,m.scope_kind,m.namespace,m.certainty,m.category,m.source_ref,
+        substr(coalesce(nullif(m.excerpt,''),m.body),1,120),m.archived,m.revision";
+    let filter = format!("WHERE {candidates}{VISIBLE}{notice_scope} {FILTERS}");
     let archived = f.include_archived.unwrap_or(false);
     let mut bindings = params![
         access.orgs,
@@ -263,23 +289,27 @@ pub(super) fn memory_list(ctx: &Context, scope: &Scope, args: &Value) -> Result<
     let limit = number(args, "limit", 12, 40).max(1);
     let tx = Transaction::new_unchecked(ctx.db, TransactionBehavior::Deferred).map_err(error)?;
     let total: i64 = if f.id.is_none() {
-        tx.query_row(
-            &format!("SELECT count(*) {from}"),
-            bindings.as_slice(),
-            |r| r.get(0),
-        )
-        .map_err(error)?
+        let count = if query.is_empty() {
+            format!("SELECT count(*) {FROM_MEMORIES} {filter}")
+        } else {
+            format!("SELECT count(*) {FROM_MEMORIES} {SEARCH} {filter}")
+        };
+        tx.query_row(&count, bindings.as_slice(), |r| r.get(0))
+            .map_err(error)?
     } else {
         1
     };
-    let detail = if f.id.is_some() { ",m.body" } else { "" };
-    let paging = if f.id.is_some() {
-        String::new()
+    let sql = if f.id.is_some() {
+        format!("SELECT {LIST_COLUMNS},m.body {FROM_MEMORIES} {filter}")
+    } else if query.is_empty() {
+        bindings.extend(params![limit, offset]);
+        format!(
+            "SELECT {LIST_COLUMNS},NULL AS body {FROM_MEMORIES} {filter} ORDER BY m.id DESC LIMIT ?9 OFFSET ?10"
+        )
     } else {
-        format!(" ORDER BY {order} LIMIT {limit} OFFSET {offset}")
+        bindings.extend(params![limit, offset]);
+        format!("SELECT {LIST_COLUMNS},NULL AS body {FROM_MEMORIES} {SEARCH} {filter} ORDER BY memories_fts.rank,m.id DESC LIMIT ?10 OFFSET ?11")
     };
-    let sql = format!("SELECT m.id,m.scope_kind,m.namespace,m.certainty,m.category,m.source_ref,
-        substr(coalesce(nullif(m.excerpt,''),m.body),1,120),m.archived,m.revision{detail} {from}{paging}");
     let mut rows = tx.prepare(&sql).map_err(error)?
         .query_map(bindings.as_slice(), |r| {
             let category: String = r.get(4)?;
@@ -403,7 +433,7 @@ impl Save {
         if kind == "personal" && org != "personal" {
             return Err("Personal memory requires the personal organization.".into());
         }
-        let visible = &access.visible;
+        let notice_scope = if access.inbox { NOTICE_SCOPE } else { "" };
         let namespace = self.fields.namespace.as_deref().unwrap_or("fact");
         let category = self.kind.as_deref().unwrap_or("note");
         let certainty = self.certainty.as_deref().unwrap_or("fact");
@@ -411,7 +441,7 @@ impl Save {
         let archived = self.archived.unwrap_or(false);
         let existing = tx.query_row(&format!(
             "SELECT m.id,m.revision FROM memories m JOIN spaces s ON s.id=m.space
-             WHERE {visible} AND m.space=?5 AND coalesce(nullif(m.org,''),s.org)=?6 AND m.scope_kind=?7
+             WHERE {VISIBLE}{notice_scope} AND m.space=?5 AND coalesce(nullif(m.org,''),s.org)=?6 AND m.scope_kind=?7
              AND m.category=?8 AND m.body=?9 AND m.namespace=?10 AND m.certainty=?11
              AND m.source_ref=?12 AND m.archived=?13"),
             params![access.orgs,access.hidden,access.bots,access.space,scope.space,org,kind,category,body,namespace,certainty,source,archived],
@@ -478,14 +508,14 @@ pub(super) fn memory_delete(ctx: &Context, scope: &Scope, args: &Value) -> Resul
         .as_i64()
         .ok_or("Specify the numeric memory id to delete.")?;
     let access = Access::new(ctx, scope, args)?;
-    let visible = &access.visible;
+    let notice_scope = if access.inbox { NOTICE_SCOPE } else { "" };
     let deleted = ctx
         .db
         .execute(
             &format!(
                 "DELETE FROM memories WHERE id IN (
          SELECT m.id FROM memories m JOIN spaces s ON s.id=m.space
-         WHERE {visible} AND m.id=?5 AND m.scope_kind='project')"
+         WHERE {VISIBLE}{notice_scope} AND m.id=?5 AND m.scope_kind='project')"
             ),
             params![access.orgs, access.hidden, access.bots, access.space, id],
         )

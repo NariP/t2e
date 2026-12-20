@@ -111,11 +111,12 @@ fn anchors(
 ) -> Result<Vec<(i64, String)>> {
     let mut anchors: Vec<(i64, String)> = Vec::new();
     let mut left = budget;
-    for order in ["ASC", "DESC"] {
-        let limit = if order == "ASC" { 8 } else { 40 };
-        let sql=format!("SELECT id,body FROM messages m WHERE thread=?1 AND id<?2 AND internal=0 AND role='user' AND NOT EXISTS(SELECT 1 FROM relay_notices n WHERE n.message=m.id) ORDER BY id {order} LIMIT {limit}");
+    for first in [true, false] {
+        let order = if first { "ASC" } else { "DESC" };
+        let limit = if first { 8 } else { 40 };
+        let sql=format!("SELECT id,body FROM messages m WHERE thread=?1 AND id<?2 AND internal=0 AND role='user' AND NOT EXISTS(SELECT 1 FROM relay_notices n WHERE n.message=m.id) ORDER BY id {order} LIMIT ?3");
         let mut stmt = db.prepare(&sql).map_err(error)?;
-        let mut rows = stmt.query(params![thread, oldest]).map_err(error)?;
+        let mut rows = stmt.query(params![thread, oldest, limit]).map_err(error)?;
         while let Some(row) = rows.next().map_err(error)? {
             let id: i64 = row.get(0).map_err(error)?;
             if anchors.iter().any(|(saved, _)| *saved == id) {

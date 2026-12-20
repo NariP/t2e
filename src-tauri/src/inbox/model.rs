@@ -441,17 +441,19 @@ pub(super) const CLASSIFIED: &str = concat!("WITH feedback AS (
  SELECT source,place,cast(round(15*(avg(level)-1)) AS INTEGER) adjustment
  FROM feedback GROUP BY source,place HAVING count(*)>=5
 ), scored AS (
- SELECT n.*,s.org,s.name AS source_name,json_extract(s.config,'$.replyAction') AS reply_action,coalesce(f.adjustment,ch.adjustment,0) adjustment,
+ SELECT n.id,n.source,n.sender,n.title,n.body,n.place,n.at,n.url,n.important,n.attention,n.unread,n.todo,n.reply_target,s.org,s.name AS source_name,json_extract(s.config,'$.replyAction') AS reply_action,coalesce(f.adjustment,ch.adjustment,0) adjustment,
   EXISTS(SELECT 1 FROM spaces p WHERE p.kind='project' AND p.org=s.org AND p.connected=1 AND instr(lower(n.title||' '||n.body),lower(p.name))>0) project_match,
  json_extract(s.config,'$.service') AS service, json_extract(s.config,'$.target') AS target,
  a.result AS analysis, ",notice_policy!()," policy
  FROM notices n JOIN inbox_sources s ON s.id=n.source LEFT JOIN inbox_analysis a ON a.notice=n.id LEFT JOIN stats f ON f.source=n.source AND f.place=n.place AND f.sender=n.sender LEFT JOIN channel_stats ch ON ch.source=n.source AND ch.place=n.place WHERE s.org=?1 AND (json_extract(s.config,'$.service')!='calendar' OR EXISTS(SELECT 1 FROM inbox_calendar_snapshot cs JOIN inbox_calendar_runs r ON r.source=n.source AND r.ok=1 AND r.day=cs.day WHERE cs.notice=n.id AND cs.day=date('now','localtime'))) AND (?2='' OR instr(lower(n.title||' '||n.body||' '||n.sender||' '||n.place),lower(?2))>0) AND (?3=0 OR n.unread=1)
 ), adjusted AS (
- SELECT *,max(0,min(100,coalesce(json_extract(analysis,'$.score'),
+ SELECT id,source,sender,title,body,place,at,url,important,attention,unread,todo,reply_target,org,source_name,reply_action,adjustment,project_match,service,target,analysis,policy,
+ max(0,min(100,coalesce(json_extract(analysis,'$.score'),
     CASE WHEN important THEN 75 ELSE 47 END + 20*project_match) + adjustment)) score
  FROM scored
 ), classified AS (
- SELECT *,coalesce(policy, CASE
+ SELECT id,source,sender,title,body,place,at,url,attention,unread,todo,reply_target,org,source_name,reply_action,adjustment,project_match,service,target,analysis,policy,score,
+ coalesce(policy, CASE
     WHEN service='slack' THEN CASE
         WHEN coalesce(json_extract(analysis,'$.reply'),attention) THEN 'reply'
         WHEN score >= CASE WHEN target='' THEN 61 ELSE 60 END THEN 'important'
@@ -497,27 +499,28 @@ const RELATED: &str = "WITH related AS (
 
 pub(crate) fn mark_notice(db: &Connection, org: &str, id: i64, action: &str) -> Result<()> {
     notice(db, org, id)?;
+    if matches!(action, "read" | "skip") {
+        db.execute(
+            &format!(
+                "{RELATED}
+            UPDATE notices SET unread=0,
+            level=CASE WHEN id=?1 THEN max(coalesce(level,0),?3) ELSE level END,
+            reacted=CASE WHEN id=?1 THEN unixepoch() ELSE reacted END WHERE id IN related"
+            ),
+            params![id, org, i64::from(action == "read")],
+        )
+        .map_err(error)?;
+        return Ok(());
+    }
     let sql = match action {
-        "archive" => "INSERT OR IGNORE INTO inbox_archived(notice) SELECT id FROM related",
-        "restore" => "DELETE FROM inbox_archived WHERE notice IN related",
-        "unread" => "UPDATE notices SET unread=1 WHERE id IN related",
-        "read" | "skip" => {
-            db.execute(
-                &format!(
-                    "{RELATED}
-                UPDATE notices SET unread=0,
-                level=CASE WHEN id=?1 THEN max(coalesce(level,0),?3) ELSE level END,
-                reacted=CASE WHEN id=?1 THEN unixepoch() ELSE reacted END WHERE id IN related"
-                ),
-                params![id, org, i64::from(action == "read")],
-            )
-            .map_err(error)?;
-            return Ok(());
+        "archive" => {
+            format!("{RELATED} INSERT OR IGNORE INTO inbox_archived(notice) SELECT id FROM related")
         }
+        "restore" => format!("{RELATED} DELETE FROM inbox_archived WHERE notice IN related"),
+        "unread" => format!("{RELATED} UPDATE notices SET unread=1 WHERE id IN related"),
         _ => return Err("Unknown notification action".into()),
     };
-    db.execute(&format!("{RELATED} {sql}"), params![id, org])
-        .map_err(error)?;
+    db.execute(&sql, params![id, org]).map_err(error)?;
     Ok(())
 }
 pub fn dispatch(db: &mut Connection, action: Action) -> Result<Value> {
@@ -590,7 +593,7 @@ pub fn dispatch(db: &mut Connection, action: Action) -> Result<Value> {
                 .map_err(error)?;
             let id = prior.unwrap_or_else(|| Uuid::new_v4().to_string());
             tx.execute(
-                "INSERT OR IGNORE INTO inbox_sources VALUES(?,?,?,?)",
+                "INSERT OR IGNORE INTO inbox_sources(id,org,name,config) VALUES(?,?,?,?)",
                 params![id, organization, s.name, config],
             )
             .map_err(error)?;
@@ -703,7 +706,7 @@ pub fn dispatch(db: &mut Connection, action: Action) -> Result<Value> {
             if enabled {
                 tx.execute("DELETE FROM inbox_paused WHERE source=?", [id])
             } else {
-                tx.execute("INSERT OR IGNORE INTO inbox_paused VALUES(?)", [id])
+                tx.execute("INSERT OR IGNORE INTO inbox_paused(source) VALUES(?)", [id])
             }
             .map_err(error)?;
             Value::Null
@@ -775,7 +778,7 @@ pub fn dispatch(db: &mut Connection, action: Action) -> Result<Value> {
             let ticket = Uuid::new_v4().to_string();
             let stored = serde_json::to_string(&config).map_err(error)?;
             tx.execute(
-                "INSERT OR IGNORE INTO inbox_replies VALUES(?,?,?,'draft',?,?)",
+                "INSERT OR IGNORE INTO inbox_replies(ticket,notice,body,phase,source_config,reviewed_target) VALUES(?,?,?,'draft',?,?)",
                 params![ticket, id, body, stored, target],
             )
             .map_err(error)?;

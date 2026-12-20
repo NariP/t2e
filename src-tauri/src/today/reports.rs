@@ -198,7 +198,7 @@ pub fn report_tick(db: &mut Connection, at: i64) -> Result<Option<i64>> {
                 };
                 if tx
                     .execute(
-                        "INSERT OR IGNORE INTO bot_daily_received VALUES(?,?,?)",
+                        "INSERT OR IGNORE INTO bot_daily_received(bot,day,thread) VALUES(?,?,?)",
                         params![bot, date, thread],
                     )
                     .map_err(err)?

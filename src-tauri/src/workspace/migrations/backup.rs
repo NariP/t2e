@@ -59,7 +59,7 @@ pub fn write(db: &Connection, target: &Path) -> Result<()> {
         .tempfile_in(dir)
         .map_err(err)?;
     {
-        let mut copy = Connection::open(partial.path()).map_err(err)?;
+        let mut copy = crate::sqlite::open(partial.path()).map_err(err)?;
         let backup = Backup::new(db, &mut copy).map_err(err)?;
         if backup.step(-1).map_err(err)? != StepResult::Done {
             return Err("Another process is writing to the workspace.".into());

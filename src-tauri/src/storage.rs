@@ -208,7 +208,7 @@ pub(crate) fn review(
     let ticket = uuid::Uuid::new_v4().to_string();
     let items = serde_json::to_value(&plan.items).map_err(|e| e.to_string())?;
     db.execute(
-        "INSERT INTO storage_reviews VALUES(?,?,?,?,unixepoch()+?)",
+        "INSERT INTO storage_reviews(ticket,thread,selected,items,expires) VALUES(?,?,?,?,unixepoch()+?)",
         rusqlite::params![
             ticket,
             thread,

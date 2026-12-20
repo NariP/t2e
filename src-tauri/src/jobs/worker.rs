@@ -1,5 +1,5 @@
 use crate::{profile::ProfileRoot, workspace::model::database};
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -336,7 +336,7 @@ pub(super) fn next(root: &Path) -> Result<Option<i64>> {
     if !path.is_file() {
         return Ok(None);
     }
-    let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    let db = crate::sqlite::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(err)?;
     db.query_row(
         "SELECT MIN(MAX(due,lease)) FROM work WHERE due IS NOT NULL",
@@ -533,7 +533,7 @@ pub fn run_with(
         } => {
             database(root)?
                 .execute(
-                    "INSERT OR IGNORE INTO disabled_workers SELECT id FROM worker_hosts WHERE org=? AND id=?",
+                    "INSERT OR IGNORE INTO disabled_workers(id) SELECT id FROM worker_hosts WHERE org=? AND id=?",
                     params![organization, location],
                 )
                 .map_err(err)?;

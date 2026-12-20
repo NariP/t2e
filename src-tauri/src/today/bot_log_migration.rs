@@ -772,7 +772,7 @@ pub(crate) fn apply(
 
 #[cfg(test)]
 pub(crate) fn apply_profile(path: &std::path::Path, today: NaiveDate, now: i64) -> Result<Value> {
-    let db = Connection::open(path).map_err(err)?;
+    let db = crate::sqlite::open(path).map_err(err)?;
     db.busy_timeout(std::time::Duration::from_secs(30))
         .map_err(err)?;
     crate::workspace::model::configure_connection(&db)?;

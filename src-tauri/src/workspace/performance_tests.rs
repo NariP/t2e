@@ -115,6 +115,7 @@ pub(crate) fn record_reads(db: &Connection) {
     db.trace_v2(
         TraceEventCodes::SQLITE_TRACE_STMT,
         Some(|event| {
+            crate::sqlite_trace::record(&event);
             if let TraceEvent::Stmt(stmt, sql) = event {
                 if sql.trim_start().starts_with("SELECT") {
                     READS.with_borrow_mut(|reads| reads.push(stmt.expanded_sql().unwrap()));

@@ -1,5 +1,5 @@
 use super::{backup, barrier, open, version, Language, LATEST};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::OpenFlags;
 use std::{
     fmt,
     path::{Path, PathBuf},
@@ -35,7 +35,7 @@ fn newest_backup(root: &Path) -> Option<(SystemTime, PathBuf)> {
 }
 
 fn peek(path: &Path) -> Option<i64> {
-    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    let db = crate::sqlite::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
     version(&db).ok()
 }
 

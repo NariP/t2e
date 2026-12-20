@@ -7,6 +7,7 @@ import {
   budgetProblems,
   inspectMigrations,
   inspectPlans,
+  inspectQueryShape,
   inspectRepository,
   inspectSchema,
   inspectSources,
@@ -18,6 +19,24 @@ const PARENTS = `
   CREATE TABLE messages(id INTEGER PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads(id), body TEXT NOT NULL) STRICT;
   CREATE INDEX messages_by_thread ON messages(thread,id);
 `;
+
+test("queries guard rejects implicit INSERT columns and SELECT stars but permits count and multiplication", () => {
+  const files = [
+    {
+      name: "feed.rs",
+      text: `fn f(db: &Connection) {
+    db.execute("Insert Or Replace Into [messages] VALUES(1,'t','note')", []);
+    db.execute("WITH s AS (SELECT 't', 'note') INSERT INTO messages SELECT 2,* FROM s", []);
+    db.prepare("SELECT count(*), id * 2 FROM messages");
+    db.prepare("SELECT m.*, id FROM messages m");
+    db.prepare("SELECT id, * FROM messages");
+  }`,
+    },
+  ];
+  const found = inspectQueryShape(files);
+  assert.deepEqual(found.implicitInsertColumns, ["feed.rs:2 messages", "feed.rs:3 messages"]);
+  assert.deepEqual(found.selectStars, ["feed.rs:3", "feed.rs:5", "feed.rs:6"]);
+});
 
 test("state writers are confined to the transition function even for upserts and batches", () => {
   const files = [
@@ -97,13 +116,20 @@ test("JSON and flag columns need a CHECK, state columns are only reported", () =
 test("time columns end in _at and hold integers", () => {
   const found = inspectSchema(`${PARENTS}
     CREATE TABLE times(id INTEGER PRIMARY KEY, created INTEGER, stamp TEXT, seen_at TEXT, made_at INTEGER) STRICT;`);
-  assert.deepEqual(found.timeNames, ["times.created", "times.stamp", "times.seen_at"]);
+  assert.deepEqual(found.timeNames, ["times.created", "times.seen_at"]);
 });
 
 test("a thread column needs a foreign key", () => {
   const found = inspectSchema(`${PARENTS}
     CREATE TABLE loose_refs(id INTEGER PRIMARY KEY, thread TEXT NOT NULL, thread_id TEXT) STRICT;`);
   assert.deepEqual(found.threadRefWithoutFk, ["loose_refs.thread", "loose_refs.thread_id"]);
+});
+
+test("runner scratch cleanup can retain the disk record after deleting its thread", () => {
+  const found = inspectSchema(`${PARENTS}
+    CREATE TABLE runner_scratch(thread TEXT PRIMARY KEY, path TEXT) STRICT;
+    CREATE TABLE needs_fk(thread TEXT PRIMARY KEY) STRICT;`);
+  assert.deepEqual(found.threadRefWithoutFk, ["needs_fk.thread"]);
 });
 
 test("one-to-one tables of threads and messages are counted", () => {
@@ -224,6 +250,77 @@ test("every statement of a batch is compiled and checked for scans", () => {
   assert.deepEqual(found.largeTableScans, ["feed.rs:2 messages"]);
 });
 
+test("both finite SQL variants are prepared against the snapshot", () => {
+  const text = `fn list(db: &Connection, wide: bool) {
+    let column = if wide { "body" } else { "nonexistent" };
+    db.prepare(&format!("SELECT {column} FROM messages"));
+  }`;
+  const found = inspectPlans(PARENTS, [{ name: "feed.rs", text }], []);
+  assert.deepEqual(found.preparedSql, ["SELECT body FROM messages"]);
+  assert.deepEqual(found.unpreparedSql, ["feed.rs: SELECT nonexistent FROM messages"]);
+});
+
+test("SQL is prepared when its column list, FROM clause or CTE comes from fragments", () => {
+  const text = `const COLUMNS: &str = "missing";
+    const SOURCE: &str = "FROM messages";
+    const PREFIX: &str = "WITH c AS (SELECT id FROM messages)";
+    fn f(db: &Connection) {
+      db.prepare(&format!("SELECT {COLUMNS} {SOURCE}"));
+      db.prepare(&format!("{} SELECT missing FROM c", PREFIX));
+    }`;
+  const found = inspectPlans(PARENTS, [{ name: "feed.rs", text }], []);
+  assert.deepEqual(found.unpreparedSql, [
+    "feed.rs: SELECT missing FROM messages",
+    "feed.rs: WITH c AS (SELECT id FROM messages) SELECT missing FROM c",
+  ]);
+});
+
+test("a Rust quote character cannot swallow the SQLite statements that follow", () => {
+  const text = `fn f(db: &Connection) {
+    let quote = '"';
+    db.prepare("SELECT missing FROM messages");
+    db.execute(r##"INSERT INTO messages VALUES(1,'t','example')"##, []);
+  }`;
+  const files = [{ name: "feed.rs", text }];
+  assert.deepEqual(inspectPlans(PARENTS, files, []).unpreparedSql, [
+    "feed.rs: SELECT missing FROM messages",
+  ]);
+  assert.deepEqual(inspectQueryShape(files).implicitInsertColumns, ["feed.rs:4 messages"]);
+});
+
+test("bindings and row accesses are checked against SQLite metadata", () => {
+  const text = `fn read(db: &Connection) {
+    db.query_row("SELECT body FROM messages WHERE id=?1 OR id=?1", params![first], |row| row.get::<_, String>(0));
+    db.query_row("SELECT id,body FROM messages WHERE id=?3", params![first, second], |row| row.get::<_, String>(2));
+    let mut stmt = db.prepare("SELECT body AS headline FROM messages WHERE id=?").unwrap();
+    stmt.query_map([id], |r| r.get::<_, String>("body"));
+    let sql = "SELECT body FROM messages WHERE id=?";
+    db.query_row(sql, [], |row| row.get::<_, String>(0));
+  }`;
+  const found = inspectPlans(PARENTS, [{ name: "feed.rs", text }], []);
+  assert.deepEqual(found.bindingMismatches, [
+    "feed.rs:3 expected 3 SQL parameters, found 2 arguments",
+    "feed.rs:3 column index 2 exceeds the 2 selected columns",
+    "feed.rs:5 column body is absent from the result",
+    "feed.rs:7 expected 1 SQL parameters, found 0 arguments",
+  ]);
+});
+
+test("organization reads include scoped tables behind CTEs and exclude SQL literals as predicates", () => {
+  const schema = "CREATE TABLE spaces(id TEXT, org TEXT);";
+  const text = `fn read(db: &Connection) {
+    db.prepare("WITH p AS (SELECT id FROM spaces) SELECT id FROM p");
+    db.prepare("SELECT id FROM spaces WHERE org=?1");
+    db.prepare("SELECT id FROM spaces WHERE id='org=personal'");
+  }`;
+  assert.deepEqual(
+    inspectPlans(schema, [{ name: "space.rs", text }], []).organizationReads.map(
+      (item) => item.split(" ")[0],
+    ),
+    ["space.rs:2", "space.rs:4"],
+  );
+});
+
 test("a comment in front of a statement does not hide it", () => {
   const files = [
     {
@@ -311,4 +408,24 @@ test("the repository stays within its schema budget", async () => {
   assert.deepEqual(allowedSqlProblems(found.unpreparedSql, await allowedSql()), []);
   for (const rule of ["deferredTransactions", "ddlOutsideMigrations", "migrationGaps"])
     assert.equal(BUDGET[rule], 0);
+});
+
+test("the prepared catalog includes assembled product queries and the separate worker database", async () => {
+  const found = await inspectRepository(new URL("../..", import.meta.url).pathname);
+  for (const sql of [
+    /SELECT m\.id,m\.scope_kind[\s\S]+ORDER BY memories_fts\.rank/u,
+    /SELECT json_group_array\(s\.id\)\s+FROM inputs s JOIN inbox_background/u,
+    /SELECT t\.id,t\.title,s\.name\s+FROM threads t[\s\S]+ORDER BY s\.name,t\.title,t\.id/u,
+    /UPDATE tasks SET state=CASE WHEN requeued[\s\S]+RETURNING request,child,state/u,
+  ]) {
+    assert.ok(
+      found.preparedSql.some((query) => sql.test(query)),
+      String(sql),
+    );
+  }
+  assert.ok(
+    found.separateUnpreparedSql.some((query) =>
+      query.startsWith("worker/worker.sqlite3: jobs/worker.rs:"),
+    ),
+  );
 });

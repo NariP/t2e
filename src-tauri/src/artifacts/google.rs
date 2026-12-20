@@ -549,9 +549,8 @@ pub fn google_receipts(
     if !vault.is_file() {
         return Ok(ready);
     }
-    let db =
-        rusqlite::Connection::open_with_flags(vault, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(|_| "Could not read the connection status")?;
+    let db = crate::sqlite::open_with_flags(vault, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|_| "Could not read the connection status")?;
     for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
         if !entry.file_type().map_err(|e| e.to_string())?.is_file()

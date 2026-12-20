@@ -60,7 +60,8 @@ const QUERY: &str = "
                CASE WHEN COUNT(DISTINCT project)=1 THEN MIN(project) END AS project
         FROM links GROUP BY runner,remote
     )
-    SELECT o.*,owners.bot,owners.project FROM observations o
+    SELECT o.provider,o.session,o.turn,o.input,o.output,o.reads,o.writes,o.cost,
+           o.compactions,o.retries,o.errors,o.corrections,owners.bot,owners.project FROM observations o
     LEFT JOIN owners ON owners.runner=o.provider AND owners.remote=o.session
     ORDER BY o.provider,o.session,o.turn";
 

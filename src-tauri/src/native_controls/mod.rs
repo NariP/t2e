@@ -1,4 +1,4 @@
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -37,7 +37,7 @@ pub fn handle(
     if matches!(action, Action::Apps | Action::Permission) {
         return host(&json!({"op":if matches!(action,Action::Apps){"apps"}else{"permission"}}));
     }
-    let db = Connection::open(root.join("native-controls.sqlite")).map_err(err)?;
+    let db = crate::sqlite::open(root.join("native-controls.sqlite")).map_err(err)?;
     db.execute_batch(crate::workspace::legacy_baseline::other_files::NATIVE_CONTROLS)
         .map_err(err)?;
     db.execute("DELETE FROM reviews WHERE expires<unixepoch()", [])
@@ -56,7 +56,7 @@ pub fn handle(
             }
             let ticket = Uuid::new_v4().to_string();
             db.execute(
-                "INSERT INTO reviews VALUES(?,?,?,unixepoch()+120)",
+                "INSERT INTO reviews(id,bundle,snapshot,expires) VALUES(?,?,?,unixepoch()+120)",
                 params![ticket, bundle, s.to_string()],
             )
             .map_err(err)?;

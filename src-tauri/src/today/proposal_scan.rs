@@ -175,7 +175,7 @@ fn schedule(
     if time.hour() >= 4 && remaining(db, &day)? {
         let mut due = vec![];
         for org in orgs {
-            let inserted=db.execute("INSERT INTO proposal_scan VALUES(?,?) ON CONFLICT(org) DO UPDATE SET day=excluded.day WHERE proposal_scan.day<excluded.day",params![org,day]).map_err(err)?;
+            let inserted=db.execute("INSERT INTO proposal_scan(org,day) VALUES(?,?) ON CONFLICT(org) DO UPDATE SET day=excluded.day WHERE proposal_scan.day<excluded.day",params![org,day]).map_err(err)?;
             if inserted == 1 {
                 due.push(org);
             }
@@ -277,7 +277,7 @@ fn evaluate(
             .map_err(err)?;
             let id = tx.last_insert_rowid();
             tx.execute(
-                "INSERT INTO proposal_data VALUES(?,?,?,?,?,?)",
+                "INSERT INTO proposal_data(id,org,kind,fingerprint,spaces,action_names) VALUES(?,?,?,?,?,?)",
                 params![
                     id,
                     org,
@@ -289,7 +289,7 @@ fn evaluate(
             )
             .map_err(err)?;
             tx.execute(
-                "INSERT INTO proposal_details VALUES(?,?,?)",
+                "INSERT INTO proposal_details(id,day,details) VALUES(?,?,?)",
                 params![id, day, details.to_string()],
             )
             .map_err(err)?;

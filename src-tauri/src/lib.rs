@@ -19,6 +19,9 @@ pub mod remote;
 mod runner_rpc;
 mod runners;
 pub mod skill_improvement;
+mod sqlite;
+#[cfg(test)]
+mod sqlite_trace;
 pub mod storage;
 pub mod tickets;
 pub mod workspace;

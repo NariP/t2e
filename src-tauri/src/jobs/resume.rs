@@ -660,7 +660,7 @@ pub(super) fn collect(db: &Connection, now: i64) -> Result<usize> {
         super::core::signal_tx(db, &super::core::WaitFor::SwarmBoard { id }, &summary, now)?;
     }
     if exists(db, "background_commands")? {
-        db.execute(&format!("WITH completed AS MATERIALIZED (SELECT * FROM ({BACKGROUND}) WHERE state IN ('complete','failed','interrupted','cancelled')) UPDATE run_jobs SET result=(SELECT 'Background '||state||COALESCE(', exit '||code,'')||char(10)||tail FROM completed WHERE completed.id=run_jobs.id),record=json_set(record,'$.nextAt',?1) WHERE id IN (SELECT id FROM completed) AND deadline>?1"),[now]).map_err(err)?;
+        db.execute(&format!("WITH completed AS MATERIALIZED (SELECT id,state,code,tail FROM ({BACKGROUND}) WHERE state IN ('complete','failed','interrupted','cancelled')) UPDATE run_jobs SET result=(SELECT 'Background '||state||COALESCE(', exit '||code,'')||char(10)||tail FROM completed WHERE completed.id=run_jobs.id),record=json_set(record,'$.nextAt',?1) WHERE id IN (SELECT id FROM completed) AND deadline>?1"),[now]).map_err(err)?;
     }
     if exists(db, "creative_jobs")? {
         db.execute(&format!("WITH completed AS MATERIALIZED ({READY}) UPDATE run_jobs SET result=(SELECT summary FROM completed WHERE completed.id=run_jobs.id), record=json_set(record,'$.nextAt',?1) WHERE id IN (SELECT id FROM completed) AND deadline>?1"),[now]).map_err(err)?;

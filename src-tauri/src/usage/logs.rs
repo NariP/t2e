@@ -163,7 +163,7 @@ fn record_log(db: &Connection, profile: &str, e: Entry) -> Result<()> {
     );
     record(db, e)?;
     db.execute(
-        "INSERT INTO usage_log_meta
+        "INSERT INTO usage_log_meta(provider,source,event,profile,hour,long_context)
         SELECT provider,source,event,?4,?5,?6 FROM usage_events
         WHERE provider=?1 AND source=?2 AND event=?3 AND tokens=?7
         ON CONFLICT(provider,source,event) DO UPDATE SET
@@ -428,7 +428,7 @@ fn scan_roots(
                 &mut scanned.skipped,
             )?;
             tx.execute(
-                "INSERT INTO usage_cursors VALUES(?,?,?) ON CONFLICT(digest) DO UPDATE SET stamp=excluded.stamp,cursor=excluded.cursor",
+                "INSERT INTO usage_cursors(digest,stamp,cursor) VALUES(?,?,?) ON CONFLICT(digest) DO UPDATE SET stamp=excluded.stamp,cursor=excluded.cursor",
                 params![key, stamp, serde_json::to_string(&cursor).map_err(err)?],
             )
             .map_err(err)?;

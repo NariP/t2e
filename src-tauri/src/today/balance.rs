@@ -86,7 +86,7 @@ fn edit(db: &mut Connection, org: &str, action: Action) -> Result<Value> {
             {
                 return Err("Choose a service and currency or unit.".into());
             }
-            db.execute("INSERT INTO today_balances VALUES(?,?,?,?) ON CONFLICT(org,service) DO UPDATE SET value=excluded.value,unit=excluded.unit",params![org,service,number(&value)?,unit]).map_err(err)?;
+            db.execute("INSERT INTO today_balances(org,service,value,unit) VALUES(?,?,?,?) ON CONFLICT(org,service) DO UPDATE SET value=excluded.value,unit=excluded.unit",params![org,service,number(&value)?,unit]).map_err(err)?;
         }
         Action::Disconnect { service } => {
             db.execute(
@@ -124,7 +124,7 @@ fn verify(root: &ProfileRoot, org: &str, b: &Binding) -> Result<()> {
 }
 fn bind(root: &ProfileRoot, db: &Connection, org: &str, service: &str, b: &Binding) -> Result<()> {
     verify(root, org, b)?;
-    db.execute("INSERT INTO balance_sources VALUES(?,?,?) ON CONFLICT(org,service) DO UPDATE SET config=excluded.config",params![org,service,serde_json::to_string(b).map_err(err)?]).map_err(|_|"Save the service balance before connecting its source.")?;
+    db.execute("INSERT INTO balance_sources(org,service,config) VALUES(?,?,?) ON CONFLICT(org,service) DO UPDATE SET config=excluded.config",params![org,service,serde_json::to_string(b).map_err(err)?]).map_err(|_|"Save the service balance before connecting its source.")?;
     Ok(())
 }
 fn refresh(

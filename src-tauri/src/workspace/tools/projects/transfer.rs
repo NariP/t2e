@@ -313,7 +313,7 @@ pub(super) fn finish(
     let result = (|| {
         for name in &files.names {
             tx.execute(
-                "INSERT INTO project_transfers VALUES(?,?,?)",
+                "INSERT INTO project_transfers(thread,entry,project) VALUES(?,?,?)",
                 params![thread, name, project],
             )
             .map_err(error)?;

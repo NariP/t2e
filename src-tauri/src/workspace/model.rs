@@ -415,7 +415,8 @@ pub fn query(db: &Connection, q: Query) -> Result<Value> {
         Query::Relations{id}=>delegation::relations(db,&id),
         Query::BotTasks{id,org,project}=>delegation::bot_tasks(db,&id,&org,project.as_deref()),
         Query::Entries(filter)=>journal::list(db,filter),
-        Query::Memories{space}=>rows(db,"SELECT json_object('id',id,'category',category,'text',body) FROM memories WHERE space=? ORDER BY id DESC",[space]),
+        Query::Memories{space}=>rows(db,"SELECT json_object('id',m.id,'category',m.category,'text',m.body)
+            FROM memories m JOIN spaces s ON s.id=m.space WHERE m.space=? AND (m.org='' OR m.org=s.org) ORDER BY m.id DESC",[space]),
         Query::ImportedProjects{org} => rows(db,"SELECT json_object('id',s.id,'name',s.name,'org',s.org,'path',s.path) FROM spaces s JOIN imported_project_folders f ON f.project=s.id WHERE f.approved=0 AND s.org=? ORDER BY s.name,s.id",[org]),
         Query::RendererIndex => {
             let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Deferred).map_err(error)?;
@@ -436,14 +437,14 @@ pub fn query(db: &Connection, q: Query) -> Result<Value> {
          WHERE t.space=? AND t.archived=? AND instr(lower(t.title),lower(?))>0 ORDER BY t.rowid DESC",params![space,archived,search]),
         Query::LeadRoute{id,runner,manual}=>fallback::lead_route(db,&id,runner,manual),
         Query::Thread{id}=>rows(db,"SELECT json_object('id',id,'space',space,'title',title,'draft',draft,'lastRun',json((SELECT settings FROM thread_run_settings WHERE thread=threads.id)),'permission',coalesce((SELECT mode FROM permissions WHERE thread=threads.id),'risky')) FROM threads WHERE id=?",[id])?.as_array_mut().and_then(|v|v.pop()).ok_or_else(||"Conversation not found.".into()),
-        Query::Activities{id}=>rows(db,"SELECT json_object('id',id,'request',request,'text',text,'detail',detail,'at',at) FROM (SELECT *,lead(text) OVER w AS next_text,lead(detail) OVER w AS next_detail
+        Query::Activities{id}=>rows(db,"SELECT json_object('id',id,'request',request,'text',text,'detail',detail,'at',at) FROM (SELECT id,request,text,detail,at,lead(text) OVER w AS next_text,lead(detail) OVER w AS next_detail
             FROM run_activities WHERE thread=?1 AND request=coalesce(
                 (SELECT request FROM thread_run_settings WHERE thread=?1),
                 (SELECT request FROM run_activities WHERE thread=?1 ORDER BY id DESC LIMIT 1))
             WINDOW w AS (ORDER BY id))
             WHERE NOT (detail='실행 중' AND next_text IS text AND next_detail<>'실행 중') ORDER BY id",[id]),
         Query::Messages{id,before}=>{
-            let mut list=rows(db,&format!("SELECT {MESSAGE_JSON} FROM (SELECT * FROM messages WHERE thread=? AND id<? ORDER BY id DESC LIMIT 50) m ORDER BY m.id"),params![id,before.unwrap_or(i64::MAX)])?;
+            let mut list=rows(db,&format!("SELECT {MESSAGE_JSON} FROM (SELECT id,role,body,rating,feedback,request,run,internal FROM messages WHERE thread=? AND id<? ORDER BY id DESC LIMIT 50) m ORDER BY m.id"),params![id,before.unwrap_or(i64::MAX)])?;
             with_file_types(&mut list);
             Ok(list)
         }
@@ -518,7 +519,7 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
                 crate::jobs::cancel_waits(&tx,&thread)?;
                 let row=followups::add(&tx,&thread,&text,opts)?;let id=row["id"].as_i64().ok_or("대기 메시지 저장 실패")?;
                 if first { followups::control_in_tx(&tx,&thread,id,followups::Control::First,"",None)?; }
-                tx.execute("INSERT INTO renderer_queue_submissions VALUES(?,?,?,?)",params![request,thread,body,id]).map_err(error)?;
+                tx.execute("INSERT INTO renderer_queue_submissions(request,thread,body,row_id) VALUES(?,?,?,?)",params![request,thread,body,id]).map_err(error)?;
                 row
             }
         },
@@ -536,7 +537,8 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
         Mutation::SaveMemory{id,space,category,text}=>{
             let body=required(&text,12000)?;
             let saved:i64=match id {
-                Some(id)=>tx.query_row("UPDATE memories SET excerpt=CASE WHEN excerpt=substr(body,1,120) THEN substr(?2,1,120) ELSE excerpt END,category=?1,body=?2 WHERE id=?3 AND space=?4 RETURNING id",params![category,body,id,space],|r|r.get(0)).map_err(error)?,
+                Some(id)=>tx.query_row("UPDATE memories SET excerpt=CASE WHEN excerpt=substr(body,1,120) THEN substr(?2,1,120) ELSE excerpt END,category=?1,body=?2
+                    WHERE id=?3 AND space=?4 AND (org='' OR org=(SELECT org FROM spaces WHERE id=?4)) RETURNING id",params![category,body,id,space],|r|r.get(0)).map_err(error)?,
                 None=>{
                     let project:String=tx.query_row("SELECT id FROM spaces WHERE id=? AND kind='project' AND connected=1",[space],|r|r.get(0)).map_err(error)?;
                     memory_tools::add(&tx,&project,&category,body)?
@@ -544,7 +546,8 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
             };
             json!({"id":saved})
         }
-        Mutation::DeleteMemory{id,space}=>changed(tx.execute("DELETE FROM memories WHERE id=? AND space=?",params![id,space]).map_err(error)?)?,
+        Mutation::DeleteMemory{id,space}=>changed(tx.execute("DELETE FROM memories WHERE id=?1 AND space=?2
+            AND (org='' OR org=(SELECT org FROM spaces WHERE id=?2))",params![id,space]).map_err(error)?)?,
         Mutation::ConnectProject { org, .. } => imported_folders::connect_folder(&tx,&org,folder.as_deref().ok_or("Choose a folder.")?,None)?,
         Mutation::ReconnectImportedProject { id, org, .. } => imported_folders::connect_folder(&tx,&org,folder.as_deref().ok_or("Choose a folder.")?,Some(&id))?,
         Mutation::DisconnectProject { id } => changed(
@@ -1097,7 +1100,7 @@ pub fn turn_with_options(
         })
     };
     tx.execute(
-        "INSERT INTO deliveries VALUES(?,?,?,'submitted')",
+        "INSERT INTO deliveries(request,thread,text,state) VALUES(?,?,?,'submitted')",
         params![request.request, request.id, text],
     )
     .map_err(error)?;

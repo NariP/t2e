@@ -56,7 +56,7 @@ fn put(db: &Connection, key: &str, value: &Value) -> Result<()> {
     if raw.len() > 2_000_000 {
         return Err("저장 데이터는 최대 2MB입니다.".into());
     }
-    db.execute("INSERT INTO renderer_records VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",params![key,raw]).map_err(err)?;
+    db.execute("INSERT INTO renderer_records(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",params![key,raw]).map_err(err)?;
     Ok(())
 }
 fn save_entry(db: &Connection, id: &str, row: Option<&Value>, existing: bool) -> Result<()> {
@@ -109,7 +109,7 @@ fn save_entry(db: &Connection, id: &str, row: Option<&Value>, existing: bool) ->
         params![evidence, saved],
     )
     .map_err(err)?;
-    db.execute("INSERT INTO renderer_journal VALUES(?,?,?) ON CONFLICT(entry) DO UPDATE SET metadata=excluded.metadata",params![saved,id,row.to_string()]).map_err(err)?;
+    db.execute("INSERT INTO renderer_journal(entry,public_id,metadata) VALUES(?,?,?) ON CONFLICT(entry) DO UPDATE SET metadata=excluded.metadata",params![saved,id,row.to_string()]).map_err(err)?;
     Ok(())
 }
 fn change(

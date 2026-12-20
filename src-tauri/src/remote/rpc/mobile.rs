@@ -80,14 +80,14 @@ impl Rpc<'_> {
 
     pub(super) fn memory(&mut self, cmd: &str, args: &Value) -> Result<Value> {
         let space = field(args, "projectId")?.to_owned();
-        self.project_org(&space)?;
+        let org = self.project_org(&space)?;
         if !args["memoryId"].is_null() {
             let id = number(args, "memoryId")?;
             if !self
                 .db
                 .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM memories WHERE id=?1 AND space=?2)",
-                    rusqlite::params![id, space],
+                    "SELECT EXISTS(SELECT 1 FROM memories WHERE id=?1 AND space=?2 AND (org='' OR org=?3))",
+                    rusqlite::params![id, space, org],
                     |row| row.get::<_, bool>(0),
                 )
                 .map_err(|e| e.to_string())?

@@ -4,6 +4,38 @@ mod version_2;
 mod version_3;
 mod version_4;
 
+#[test]
+fn s3a_records_queries_on_opened_reopened_and_read_only_workspace_connections() {
+    use crate::sqlite_trace::capture;
+
+    let root = tempfile::tempdir().unwrap();
+    let db = super::database(root.path()).unwrap();
+    let reopened = super::open::reopen(&db, std::time::Duration::ZERO).unwrap();
+    let super::open::Reader::Current(reader) = super::open::reader(&file(&root)).unwrap() else {
+        panic!("Expected an up-to-date workspace");
+    };
+
+    let queries = capture(|| {
+        for (sql, connection) in [
+            ("SELECT ?1 AS workspace", &db),
+            ("SELECT ?1 AS reopened", &reopened),
+            ("SELECT ?1 AS read_only", &reader),
+        ] {
+            connection
+                .query_row(sql, ["synthetic binding"], |row| row.get::<_, String>(0))
+                .unwrap();
+        }
+    });
+    assert_eq!(
+        queries,
+        [
+            "SELECT ?1 AS workspace",
+            "SELECT ?1 AS reopened",
+            "SELECT ?1 AS read_only"
+        ]
+    );
+}
+
 use crate::workspace::model;
 use std::{
     fs,

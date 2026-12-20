@@ -53,7 +53,7 @@ pub(super) fn prepare(root: &Path, thread: &str) -> Result<PathBuf> {
     let db = super::model::database(root)?;
     let _lock = cleanup_lock(root)?;
     let path = folder(root, thread)?;
-    db.execute("INSERT INTO runner_scratch VALUES(?,unixepoch()+604800) ON CONFLICT(thread) DO UPDATE SET due=excluded.due",[thread]).map_err(error)?;
+    db.execute("INSERT INTO runner_scratch(thread,due) VALUES(?,unixepoch()+604800) ON CONFLICT(thread) DO UPDATE SET due=excluded.due",[thread]).map_err(error)?;
     fs::create_dir_all(&path).map_err(error)?;
     Ok(path)
 }

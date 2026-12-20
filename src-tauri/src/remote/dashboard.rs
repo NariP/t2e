@@ -1,5 +1,4 @@
-use super::store::{placeholders, scoped_params};
-use rusqlite::{params_from_iter, Connection, Params};
+use rusqlite::{params, Connection, Params};
 use serde_json::{json, Value};
 
 fn list(db: &Connection, sql: &str, args: impl Params) -> Result<Value, String> {
@@ -17,17 +16,17 @@ fn list(db: &Connection, sql: &str, args: impl Params) -> Result<Value, String> 
     Ok(Value::Array(items))
 }
 pub(super) fn board(db: &Connection, orgs: &[String]) -> Result<Value, String> {
-    let sql=format!("SELECT json_object('id',c.id,'organization',s.org,'project',s.name,'prompt',substr(a.prompt,1,2000),'state',a.state)
+    let sql="SELECT json_object('id',c.id,'organization',s.org,'project',s.name,'prompt',substr(a.prompt,1,2000),'state',a.state)
         FROM tasks a JOIN threads c ON a.child=c.id JOIN spaces s ON c.space=s.id
-        WHERE s.org IN ({}) AND s.connected=1 AND c.archived=0 ORDER BY a.rowid DESC LIMIT 100",placeholders(orgs,1));
-    list(db, &sql, params_from_iter(orgs))
+        WHERE s.org IN (SELECT value FROM json_each(?1)) AND s.connected=1 AND c.archived=0 ORDER BY a.rowid DESC LIMIT 100";
+    list(db, sql, [json!(orgs).to_string()])
 }
 pub(super) fn today(db: &Connection, orgs: &[String], day: &str) -> Result<Value, String> {
     chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").map_err(|_| "Choose a calendar day")?;
-    let sql=format!("SELECT json_object('kind',kind,'organization',org,'title',title,'body',substr(body,1,1500),'day',day,
+    let sql="SELECT json_object('kind',kind,'organization',org,'title',title,'body',substr(body,1,1500),'day',day,
         'done',json(CASE WHEN evidence<>'' THEN 'true' ELSE 'false' END)) FROM journal
-        WHERE day=?1 AND org IN ({}) ORDER BY id DESC LIMIT 100",placeholders(orgs,2));
-    list(db, &sql, scoped_params([&day], orgs))
+        WHERE day=?1 AND org IN (SELECT value FROM json_each(?2)) ORDER BY id DESC LIMIT 100";
+    list(db, sql, params![day, json!(orgs).to_string()])
 }
 pub(super) fn notices(db: &Connection, orgs: &[String]) -> Result<Value, String> {
     let mut items = Vec::new();
@@ -44,13 +43,12 @@ pub(super) fn notices(db: &Connection, orgs: &[String]) -> Result<Value, String>
     Ok(Value::Array(items))
 }
 pub(super) fn mark_read(db: &Connection, orgs: &[String], id: i64) -> Result<Value, String> {
-    let sql = format!(
-        "UPDATE notices SET unread=0,level=max(coalesce(level,0),1),reacted=unixepoch()
-        WHERE id=?1 AND source IN (SELECT id FROM inbox_sources WHERE org IN ({}))",
-        placeholders(orgs, 2)
-    );
     if db
-        .execute(&sql, scoped_params([&id], orgs))
+        .execute(
+            "UPDATE notices SET unread=0,level=max(coalesce(level,0),1),reacted=unixepoch()
+             WHERE id=?1 AND source IN (SELECT id FROM inbox_sources WHERE org IN (SELECT value FROM json_each(?2)))",
+            params![id, json!(orgs).to_string()],
+        )
         .map_err(|e| e.to_string())?
         != 1
     {

@@ -42,7 +42,7 @@ impl LocalData {
             .map(Option::unwrap_or_default)
     }
     pub fn write(&self, key: &str, value: Value) -> Result<(), String> {
-        self.connection()?.execute("INSERT INTO deployment_cache VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",rusqlite::params![key,value.to_string()]).map_err(|e|e.to_string())?;
+        self.connection()?.execute("INSERT INTO deployment_cache(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",rusqlite::params![key,value.to_string()]).map_err(|e|e.to_string())?;
         Ok(())
     }
 }

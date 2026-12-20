@@ -166,13 +166,13 @@ pub fn run(
         tx.execute("INSERT INTO peer_reviews(request,thread,selection,snapshot,stage) VALUES(?,?,?,?,'first')",params![r.request,r.thread,selected,changes]).map_err(error)?;
         if matches!(initial_id, RunnerId::Claude | RunnerId::Codex) {
             tx.execute(
-                "INSERT INTO peer_review_order VALUES(?,?)",
+                "INSERT INTO peer_review_order(request,first_reviewer) VALUES(?,?)",
                 params![r.request, initial_id.name()],
             )
             .map_err(error)?;
         }
         tx.execute(
-            "INSERT INTO peer_review_pair VALUES(?,?,?)",
+            "INSERT INTO peer_review_pair(request,first_reviewer,second_reviewer) VALUES(?,?,?)",
             params![r.request, initial_id.name(), peer_id.name()],
         )
         .map_err(error)?;

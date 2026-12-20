@@ -109,7 +109,7 @@ pub(super) fn handoff(
     )
     .map_err(err)?;
     db.execute(
-        "INSERT INTO bot_handoffs VALUES(?,?,?,?,?)",
+        "INSERT INTO bot_handoffs(request,source,bot,thread,prompt) VALUES(?,?,?,?,?)",
         params![request, source, bot, target, text],
     )
     .map_err(err)?;
