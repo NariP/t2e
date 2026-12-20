@@ -112,7 +112,7 @@ fn open_threads_aggregates_journal_notices_and_routines_and_auto_gcs_on_completi
         [],
     )
     .unwrap();
-    db.execute("INSERT INTO inbox_archived(notice) VALUES(12)", [])
+    db.execute("UPDATE notices SET archived=1 WHERE id=12", [])
         .unwrap();
     db.execute(
         "INSERT INTO inbox_replies(ticket,notice,body,phase,source_config,reviewed_target) VALUES('tkt-14',14,'Sent ok','sent','{}','thread-14')",

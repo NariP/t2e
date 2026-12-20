@@ -282,12 +282,7 @@ impl ContextUpdate {
     fn apply(&mut self, tx: &Connection, request: &Request, history: bool) -> Result<(), String> {
         if history {
             tx.execute(
-                "DELETE FROM thread_handoff WHERE thread=?",
-                [request.thread],
-            )
-            .map_err(|e| e.to_string())?;
-            tx.execute(
-                "DELETE FROM thread_compacted WHERE thread=?",
+                "UPDATE threads SET handoff=0,compacted=0 WHERE id=?",
                 [request.thread],
             )
             .map_err(|e| e.to_string())?;
@@ -1038,12 +1033,17 @@ fn steer_ack(db: &Connection, thread: &str, event: &Value) -> Result<(), String>
                 .optional()
                 .map_err(|e| e.to_string())?;
             if let Some((text, options)) = taken {
-                tx.execute(
-                    "INSERT INTO messages(thread,role,body,request) VALUES(?,'user',?,?)",
-                    params![thread, text, client],
+                let message = super::messages::append_with(
+                    &tx,
+                    thread,
+                    "user",
+                    &text,
+                    super::messages::Fields {
+                        request: Some(&client),
+                        ..Default::default()
+                    },
                 )
                 .map_err(|e| e.to_string())?;
-                let message = tx.last_insert_rowid();
                 if client != request {
                     crate::today::proposals::note(&tx, message, chrono::Utc::now().timestamp())?;
                 }
@@ -1510,9 +1510,15 @@ pub(crate) fn run_with_tool(
         let partial = transcript.text();
         if !partial.is_empty() {
             let tx = super::model::interrupted_transaction(&db)?;
-            tx.execute(
-                "INSERT INTO messages(thread,role,body,run) VALUES(?,'assistant',?,?)",
-                params![request.thread, partial, request.request],
+            super::messages::append_with(
+                &tx,
+                request.thread,
+                "assistant",
+                &partial,
+                super::messages::Fields {
+                    run: Some(request.request),
+                    ..Default::default()
+                },
             )
             .map_err(|e| e.to_string())?;
             tx.commit().map_err(|e| e.to_string())?;

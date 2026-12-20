@@ -15,6 +15,7 @@ pub(crate) mod bridge;
 mod codex_stream;
 pub mod dev_servers;
 pub(crate) mod legacy_baseline;
+pub(crate) mod messages;
 pub mod migrations;
 pub mod model;
 #[path = "workspace/review.rs"]

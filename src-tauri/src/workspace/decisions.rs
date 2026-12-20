@@ -319,11 +319,7 @@ pub fn answer_in_tx(
     if denied {
         close(None)?;
         crate::jobs::decision_denied(db, thread, &card.root)?;
-        db.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,'user',?)",
-            params![thread, text],
-        )
-        .map_err(error)?;
+        crate::workspace::messages::append_user(&db, &thread, &text).map_err(error)?;
         delegation::report_in_tx(
             db,
             thread,

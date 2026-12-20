@@ -654,7 +654,7 @@ fn insights_require_detail_and_rollback_incomplete_receipts() {
     let db = open(root.path()).unwrap();
     db.execute_batch(
         "
-        INSERT INTO usage_events VALUES('codex','app','legacy:0','legacy','fixture',10,80000,NULL);
+        INSERT INTO usage_events(provider,source,event,session,model,at,tokens,usd) VALUES('codex','app','legacy:0','legacy','fixture',10,80000,NULL);
         CREATE TEMP TRIGGER reject_detail BEFORE INSERT ON usage_details
         BEGIN SELECT RAISE(ABORT,'fixture'); END;
     ",
@@ -714,12 +714,12 @@ fn seven_day_report_backfills_only_unpriced_events_with_known_details() {
         ("missing", "claude-fable-5-2", None),
     ] {
         db.execute(
-            "INSERT INTO usage_events VALUES('claude','app',?,'s',?,unixepoch(),1000,?)",
+            "INSERT INTO usage_events(provider,source,event,session,model,at,tokens,usd) VALUES('claude','app',?,'s',?,unixepoch(),1000,?)",
             params![event, model, usd],
         )
         .unwrap();
         if event != "missing" {
-            db.execute("INSERT INTO usage_details(provider,source,event,turn,from_log,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens) VALUES('claude','app',?,1,0,1000,0,0,0)",[event]).unwrap();
+            db.execute("INSERT INTO usage_details(event_id,turn,from_log,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens) SELECT id,1,0,1000,0,0,0 FROM usage_events WHERE provider='claude' AND source='app' AND event=?",[event]).unwrap();
         }
     }
     let cost = |key| {
@@ -871,9 +871,9 @@ fn parity_legacy_report_keeps_profile_and_cost_without_reopening_logs() {
     )
     .unwrap();
     let db = open(root.path()).unwrap();
-    db.execute("INSERT INTO usage_events VALUES('claude','app','s:m','s','claude-sonnet-4-6',unixepoch(),1000,0.006)",[]).unwrap();
+    db.execute("INSERT INTO usage_events(provider,source,event,session,model,at,tokens,usd) VALUES('claude','app','s:m','s','claude-sonnet-4-6',unixepoch(),1000,0.006)",[]).unwrap();
     db.execute(
-        "INSERT INTO usage_details VALUES('claude','app','s:m',1,1,0,0,0,1000)",
+        "INSERT INTO usage_details(event_id,turn,from_log,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens) SELECT id,1,1,0,0,0,1000 FROM usage_events WHERE provider='claude' AND source='app' AND event='s:m'",
         [],
     )
     .unwrap();

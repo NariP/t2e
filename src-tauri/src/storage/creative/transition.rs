@@ -139,9 +139,10 @@ fn receipt(tx: &Transaction<'_>, id: &str, state: &str) -> Result<()> {
     )
     .map_err(err)?;
     if state != "done" {
-        tx.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,'system',?)",
-            params![thread, format!("Generation {state}: {error}")],
+        crate::workspace::messages::append_system(
+            &tx,
+            &thread,
+            &format!("Generation {state}: {error}"),
         )
         .map_err(err)?;
     }

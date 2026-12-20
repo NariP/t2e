@@ -163,10 +163,10 @@ fn record_log(db: &Connection, profile: &str, e: Entry) -> Result<()> {
     );
     record(db, e)?;
     db.execute(
-        "INSERT INTO usage_log_meta(provider,source,event,profile,hour,long_context)
-        SELECT provider,source,event,?4,?5,?6 FROM usage_events
+        "INSERT INTO usage_log_meta(event_id,profile,hour,long_context)
+        SELECT id,?4,?5,?6 FROM usage_events
         WHERE provider=?1 AND source=?2 AND event=?3 AND tokens=?7
-        ON CONFLICT(provider,source,event) DO UPDATE SET
+        ON CONFLICT(event_id) DO UPDATE SET
         hour=excluded.hour,long_context=excluded.long_context,profile=excluded.profile",
         args,
     )

@@ -41,11 +41,8 @@ pub(crate) fn artifacts(root: &Path, project_id: &str, date: &str) -> Result<Vec
 }
 pub(crate) fn thread_folders(root: &Path, thread: &str) -> Result<Vec<PathBuf>> {
     let db = database(root)?;
-    let space: String = db
-        .query_row("SELECT space FROM threads WHERE id=?", [thread], |r| {
-            r.get(0)
-        })
-        .map_err(|_| "대화를 찾을 수 없어요.")?;
+    let space: String =
+        crate::workspace::model::thread_space(&db, thread).map_err(|_| "대화를 찾을 수 없어요.")?;
     let mut nothing = PathBuf::new();
     let mut folders = conversation_folders(root, &space, thread, &mut nothing)?;
     let home = root.join("agent-home").join(thread);

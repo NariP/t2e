@@ -91,9 +91,6 @@ pub(super) fn settings(
                         "ko",
                     )?;
                 }
-                if let Some(watch) = patch.get("watch") {
-                    crate::inbox::model::watches::sync(tx, org, bot, watch)?;
-                }
                 for key in ["avatar", "watch", "autonomy"] {
                     if let Some(v) = patch.get(key) {
                         meta[key] = v.clone();
@@ -109,6 +106,9 @@ pub(super) fn settings(
         }
         revision += 1;
         tx.execute("INSERT INTO bot_renderer_settings(bot,meta,paused)VALUES(?,?,?) ON CONFLICT(bot) DO UPDATE SET meta=excluded.meta,paused=excluded.paused",params![bot,meta.to_string(),paused]).map_err(err)?;
+        if let ("save", Some(watch)) = (op, patch.get("watch")) {
+            crate::inbox::model::watches::sync(tx, org, bot, watch)?;
+        }
         let automatic = !paused && meta["autonomy"] == "auto";
         tx.execute("INSERT INTO bot_config(bot,definition,revision,autonomous) VALUES(?,?,?,?) ON CONFLICT(bot) DO UPDATE SET definition=excluded.definition,revision=excluded.revision,autonomous=excluded.autonomous",params![bot,json!(d).to_string(),revision,automatic]).map_err(err)?;
     }

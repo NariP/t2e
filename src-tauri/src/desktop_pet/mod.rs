@@ -62,15 +62,9 @@ pub fn snapshot(root: &ProfileRoot, state: &Pet) -> Result<Value> {
     })
     .to_string();
     let pending = serde_json::to_string(&*state.0.lock().map_err(err)?).map_err(err)?;
-    let has_jobs = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='run_jobs')",
-            [],
-            |r| r.get::<_, bool>(0),
-        )
-        .map_err(err)?;
+    let has_jobs = crate::workspace::model::table_exists(&db, "run_jobs")?;
     let working = if has_jobs {
-        db.query_row(&format!("SELECT count(*) FROM run_jobs j JOIN threads t ON j.thread=t.id JOIN spaces s ON t.space=s.id WHERE {VISIBLE} AND json_extract(j.record,'$.state')='running'"),[&privacy],|r|r.get::<_,i64>(0)).map_err(err)?
+        db.query_row(&format!("SELECT count(*) FROM run_jobs j JOIN threads t ON j.thread=t.id JOIN spaces s ON t.space=s.id WHERE {VISIBLE} AND j.state='running'"),[&privacy],|r|r.get::<_,i64>(0)).map_err(err)?
     } else {
         0
     };

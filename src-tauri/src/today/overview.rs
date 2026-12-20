@@ -27,7 +27,7 @@ pub(super) fn localized_summary(root: &ProfileRoot, org: Option<&str>, ko: bool)
         .map_err(err)?;
     let projects:i64=tx.query_row("SELECT count(*) FROM spaces WHERE connected=1 AND kind='project' AND (?1 IS NULL OR org=?1) AND org NOT IN (SELECT value FROM json_each(?2))",params![org,orgs.to_string()],|r|r.get(0)).map_err(err)?;
     let mut st=tx.prepare("WITH active AS (
- SELECT DISTINCT thread FROM run_jobs WHERE json_extract(record,'$.state')='running' AND json_extract(record,'$.leaseUntil')>unixepoch()
+ SELECT DISTINCT thread FROM run_jobs WHERE state='running' AND lease_until>unixepoch()
  ), pending AS (SELECT DISTINCT thread FROM thread_decisions WHERE state='pending'),
  visible AS (SELECT t.id,t.title,s.id AS space,s.name,CASE WHEN p.thread IS NOT NULL THEN 'waiting' WHEN a.thread IS NOT NULL THEN 'running' ELSE 'idle' END AS state,t.rowid AS ordinal
  FROM threads t JOIN spaces s ON s.id=t.space LEFT JOIN active a ON a.thread=t.id LEFT JOIN pending p ON p.thread=t.id

@@ -178,7 +178,8 @@ pub fn report_tick(db: &mut Connection, at: i64) -> Result<Option<i64>> {
                     params![space, org],
                 )
                 .map_err(err)?;
-                let existing:Option<String>=tx.query_row("SELECT id FROM threads WHERE space=? AND archived=0 ORDER BY rowid DESC LIMIT 1",[&space],|r|r.get(0)).optional().map_err(err)?;
+                let existing: Option<String> =
+                    crate::workspace::model::newest_active_thread(&tx, &space).map_err(err)?;
                 let thread = match existing {
                     Some(v) => v,
                     None => tx
@@ -204,11 +205,8 @@ pub fn report_tick(db: &mut Connection, at: i64) -> Result<Option<i64>> {
                     .map_err(err)?
                     == 1
                 {
-                    tx.execute(
-                        "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
-                        params![thread, report],
-                    )
-                    .map_err(err)?;
+                    crate::workspace::messages::append_assistant(&tx, &thread, &report)
+                        .map_err(err)?;
                     let packet = json!({
                         "id":bot,
                         "thread":thread,

@@ -14,6 +14,34 @@ pub(crate) fn profile_database() -> (TempDir, Connection) {
     (dir, db)
 }
 
+pub(crate) fn legacy_database(path: &Path) -> Connection {
+    let db = Connection::open(path.join("workspace.sqlite3")).unwrap();
+    db.execute_batch(include_str!("../tests/fixtures/schema-v1.sql"))
+        .unwrap();
+    db
+}
+
+pub(crate) fn legacy_copy(path: &Path, source: &Connection, tables: &[&str]) -> Connection {
+    let db = legacy_database(path);
+    db.execute("ATTACH DATABASE ? AS source", [source.path().unwrap()])
+        .unwrap();
+    for table in tables {
+        let columns: String = db
+            .query_row(
+                "SELECT group_concat(name,',') FROM pragma_table_info(?,'main')",
+                [table],
+                |row| row.get(0),
+            )
+            .unwrap();
+        db.execute(
+            &format!("INSERT OR REPLACE INTO main.{table}({columns}) SELECT {columns} FROM source.{table}"),
+            [],
+        ).unwrap();
+    }
+    db.execute("DETACH DATABASE source", []).unwrap();
+    db
+}
+
 pub(crate) fn folders(count: usize) -> Vec<TempDir> {
     (0..count).map(|_| tempdir().unwrap()).collect()
 }

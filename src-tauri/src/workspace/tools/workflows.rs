@@ -332,11 +332,7 @@ fn start_run(
             "\x60\x60\x60t2e-workflow\n{}\n\x60\x60\x60",
             json!({"id":id})
         );
-        tx.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
-            params![ctx.thread, body],
-        )
-        .map_err(error)?;
+        crate::workspace::messages::append_assistant(&tx, &ctx.thread, &body).map_err(error)?;
     }
     tx.commit().map_err(error)?;
     (ctx.notify)(Effect::Workflows);

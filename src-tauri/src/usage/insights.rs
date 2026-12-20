@@ -32,7 +32,7 @@ const QUERY: &str = "
                d.cache_read_tokens,d.cache_write_tokens,
                dense_rank() OVER (PARTITION BY e.provider,e.session
                    ORDER BY d.from_log DESC, e.source='app' DESC) AS priority
-        FROM usage_events e JOIN usage_details d USING(provider,source,event)
+        FROM usage_events e JOIN usage_details d ON d.event_id=e.id
         WHERE e.at BETWEEN ?1 AND ?2 AND (?3 OR e.source='app')
     ), observations AS (
         SELECT provider,session,turn,SUM(input_tokens) AS input,SUM(output_tokens) AS output,

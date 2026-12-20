@@ -1,8 +1,87 @@
 use super::*;
 
+mod version_10;
+mod version_11;
+mod version_12;
+mod version_13;
+mod version_14;
+mod version_15;
+mod version_16;
+mod version_17;
+mod version_18;
 mod version_2;
 mod version_3;
 mod version_4;
+mod version_5;
+mod version_6;
+mod version_7;
+mod version_8;
+mod version_9;
+
+const S3B_FIXTURE: &str = "
+    INSERT INTO spaces(id,kind,name,org) VALUES('a','bot','One','team'),('b','bot','Two','team');
+    INSERT INTO threads(id,space,title) VALUES('a','a','One'),('b','b','Two');
+    INSERT INTO inbox_sources(id,org,name,config) VALUES('a','team','One','{}'),('b','team','Two','{}');
+    INSERT INTO notices(id,source,external,sender,title,body,place,reply_target,attention,important)
+    VALUES (1,'a','one','','','','','',0,0),(2,'b','two','','','','','',0,0);
+    INSERT INTO bot_renderer_settings(bot,meta) VALUES('a','{}'),('b','{}');
+    INSERT INTO worker_hosts(id,org,name,alias,capabilities) VALUES
+        ('a','team','One','one','[]'),('b','team','Two','two','[]');
+    INSERT INTO messages(id,thread,role,body) VALUES(1,'a','user','First'),(2,'b','assistant','Second');";
+
+fn s3b_apply(db: &mut Connection, root: &TempDir, through: i64) {
+    let end = MIGRATIONS.partition_point(|migration| migration.version <= through);
+    apply(db, root.path(), &MIGRATIONS[..end]).unwrap();
+}
+
+fn step(db: &Connection, migration: &Migration) -> Result<()> {
+    apply_batch(db, std::slice::from_ref(migration)).map_err(|(_, reason)| reason)
+}
+
+fn s3b_fixture(root: &TempDir, through: i64) -> Connection {
+    let mut db = Connection::open(file(root)).unwrap();
+    db.execute_batch(include_str!("../../../tests/fixtures/schema-v1.sql"))
+        .unwrap();
+    db.execute_batch("PRAGMA user_version=1; PRAGMA foreign_keys=ON;")
+        .unwrap();
+    s3b_apply(&mut db, root, through);
+    db.execute_batch(S3B_FIXTURE).unwrap();
+    db
+}
+
+fn assert_s3b_flag(
+    db: &Connection,
+    old_table: &str,
+    table: &str,
+    key: &str,
+    flag: &str,
+    first_key: &str,
+) {
+    let sql = format!("SELECT {flag} FROM {table} ORDER BY {key}");
+    assert_eq!(
+        db.prepare(&sql)
+            .unwrap()
+            .query_map([], |row| row.get::<_, i64>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap(),
+        [1, 0],
+    );
+    let remains: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name=?)",
+            [old_table],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!remains);
+    assert!(db
+        .execute(
+            &format!("UPDATE {table} SET {flag}=2 WHERE {key}={first_key}"),
+            []
+        )
+        .is_err());
+}
 
 #[test]
 fn s3a_records_queries_on_opened_reopened_and_read_only_workspace_connections() {
@@ -269,11 +348,19 @@ fn an_upgrade_that_rewrites_data_is_backed_up_once_and_replaces_the_previous_bac
 
     let broken = [drops(3, "DROP TABLE a"), drops(4, "DROP TABLE missing")];
     assert!(apply(&mut db, root.path(), &broken).is_err());
-    assert_eq!(version(&db).unwrap(), 3);
+    assert_eq!(version(&db).unwrap(), 2);
     let fixed = [drops(3, "DROP TABLE a"), drops(4, "CREATE TABLE b(id)")];
     apply(&mut db, root.path(), &fixed).unwrap();
-    assert_eq!(saved(&root), ["workspace.pre-v3.sqlite3"]);
+    assert_eq!(
+        saved(&root),
+        ["workspace.pre-v3-retry.sqlite3", "workspace.pre-v3.sqlite3"],
+    );
     let copy = Connection::open(root.path().join("backups/workspace.pre-v3.sqlite3")).unwrap();
+    assert!(model::table_exists(&copy, "a").unwrap());
+    drop(copy);
+    let copy =
+        Connection::open(root.path().join("backups/workspace.pre-v3-retry.sqlite3")).unwrap();
+    assert_eq!(version(&copy).unwrap(), 2);
     assert!(model::table_exists(&copy, "a").unwrap());
     drop(copy);
 
@@ -451,6 +538,141 @@ fn two_processes_can_open_an_old_workspace_at_the_same_time() {
 }
 
 #[test]
+fn a_failed_upgrade_rolls_back_the_batch_and_retry_copies_new_legacy_writes() {
+    let root = tempdir().unwrap();
+    let mut db = s3b_fixture(&root, 4);
+    db.execute_batch(
+        "INSERT INTO thread_handoff(thread) VALUES('a');
+         INSERT INTO thread_compacted(thread) VALUES('b');
+         CREATE TRIGGER reject_compaction BEFORE UPDATE ON threads
+         WHEN old.id='b' BEGIN SELECT RAISE(ABORT,'fixture rejects compaction'); END;",
+    )
+    .unwrap();
+    let before = shape(&db);
+    let error = apply(&mut db, root.path(), MIGRATIONS).unwrap_err();
+    assert!(error.contains("fixture rejects compaction"), "{error}");
+    assert!(error.contains("Version 6"), "{error}");
+    assert_eq!(version(&db).unwrap(), 4);
+    assert_eq!(shape(&db), before);
+    assert_eq!(strings(&db, "SELECT thread FROM thread_handoff"), ["a"]);
+    assert_eq!(strings(&db, "SELECT thread FROM thread_compacted"), ["b"]);
+    assert_eq!(
+        strings(&db, "SELECT body FROM messages ORDER BY id"),
+        ["First", "Second"]
+    );
+    let foreign_keys: bool = db
+        .pragma_query_value(None, "foreign_keys", |row| row.get(0))
+        .unwrap();
+    assert!(foreign_keys);
+    drop(db);
+
+    let mut older = Connection::open(file(&root)).unwrap();
+    older
+        .execute_batch(
+            "PRAGMA foreign_keys=ON;
+         DROP TRIGGER reject_compaction;
+         DELETE FROM thread_handoff WHERE thread='a';
+         INSERT INTO thread_handoff(thread) VALUES('b');
+         INSERT INTO messages(id,thread,role,body) VALUES(3,'b','user','Saved before retry');",
+        )
+        .unwrap();
+    apply(&mut older, root.path(), MIGRATIONS).unwrap();
+    assert_eq!(version(&older).unwrap(), LATEST);
+    assert_eq!(
+        strings(&older, "SELECT id FROM threads WHERE handoff=1"),
+        ["b"]
+    );
+    assert_eq!(
+        strings(&older, "SELECT id FROM threads WHERE compacted=1"),
+        ["b"]
+    );
+    assert_eq!(
+        strings(
+            &older,
+            "SELECT body FROM messages WHERE id=3 AND created_at IS NULL"
+        ),
+        ["Saved before retry"]
+    );
+
+    let backups = root.path().join("backups");
+    let original = Connection::open(backups.join("workspace.pre-v5.sqlite3")).unwrap();
+    let retry = Connection::open(backups.join("workspace.pre-v5-retry.sqlite3")).unwrap();
+    assert_eq!(version(&original).unwrap(), 4);
+    assert_eq!(version(&retry).unwrap(), 4);
+    assert_eq!(
+        strings(&original, "SELECT thread FROM thread_handoff"),
+        ["a"]
+    );
+    assert_eq!(strings(&retry, "SELECT thread FROM thread_handoff"), ["b"]);
+    assert_eq!(
+        strings(&retry, "SELECT body FROM messages WHERE id=3"),
+        ["Saved before retry"]
+    );
+    assert!(!backups.join("unfinished-upgrade").exists());
+}
+
+#[test]
+fn migration_batch_does_not_publish_intermediate_schema_versions() {
+    let root = tempdir().unwrap();
+    let mut db = old(&root);
+    db.pragma_update(None, "user_version", 1).unwrap();
+    apply(
+        &mut db,
+        root.path(),
+        &[
+            add(2, Up::Sql("CREATE TABLE sample(value TEXT)")),
+            add(
+                3,
+                Up::Run(|tx| {
+                    assert_eq!(version(tx)?, 1);
+                    tx.execute("INSERT INTO sample(value) VALUES('batched')", [])
+                        .map_err(err)?;
+                    Ok(())
+                }),
+            ),
+        ],
+    )
+    .unwrap();
+    assert_eq!(version(&db).unwrap(), 3);
+    assert_eq!(strings(&db, "SELECT value FROM sample"), ["batched"]);
+}
+
+#[test]
+fn migration_batch_checks_foreign_keys_after_all_steps() {
+    let root = tempdir().unwrap();
+    let mut db = s3b_fixture(&root, 4);
+    let creates_orphan = || Migration {
+        rebuilds: true,
+        ..add(
+            5,
+            Up::Sql("INSERT INTO today_message_times(message,at) VALUES(99001,100)"),
+        )
+    };
+    let before = shape(&db);
+    let error = apply(&mut db, root.path(), &[creates_orphan()]).unwrap_err();
+    assert!(
+        error.contains("1 row(s) point to a missing parent"),
+        "{error}"
+    );
+    assert_eq!(version(&db).unwrap(), 4);
+    assert_eq!(shape(&db), before);
+    assert!(strings(&db, "SELECT cast(message AS text) FROM today_message_times").is_empty());
+    let foreign_keys = |db: &Connection| {
+        db.pragma_query_value(None, "foreign_keys", |row| row.get::<_, bool>(0))
+            .unwrap()
+    };
+    assert!(foreign_keys(&db));
+
+    apply(&mut db, root.path(), &[
+        creates_orphan(),
+        add(6, Up::Sql("INSERT INTO messages(id,thread,role,body) VALUES(99001,'a','user','Parent restored')")),
+    ]).unwrap();
+    assert_eq!(version(&db).unwrap(), 6);
+    assert!(foreign_keys(&db));
+    assert_eq!(broken_references(&db).unwrap(), 0);
+}
+
+#[test]
 fn retrying_an_unfinished_upgrade_still_names_its_backup() {
     let root = tempdir().unwrap();
     let mut db = old(&root);
@@ -462,14 +684,11 @@ fn retrying_an_unfinished_upgrade_still_names_its_backup() {
         },
         add(3, Up::Sql("INSERT INTO missing VALUES(1)")),
     ];
-    for round in ["first", "retry"] {
+    for expected in ["workspace.pre-v2.sqlite3", "workspace.pre-v2-retry.sqlite3"] {
         let reason = apply(&mut db, root.path(), &list).unwrap_err();
-        assert!(
-            reason.contains("workspace.pre-v2.sqlite3"),
-            "{round}: {reason}"
-        );
+        assert!(reason.contains(expected), "{reason}");
     }
-    assert_eq!(version(&db).unwrap(), 2);
+    assert_eq!(version(&db).unwrap(), 1);
 
     let beta = tempdir().unwrap();
     let mut db = old(&beta);
@@ -477,13 +696,89 @@ fn retrying_an_unfinished_upgrade_still_names_its_backup() {
         add(1, Up::Sql("CREATE TABLE a(id)")),
         add(2, Up::Sql("INSERT INTO missing VALUES(1)")),
     ];
-    for round in ["first", "retry"] {
+    for expected in ["workspace.pre-v1.sqlite3", "workspace.pre-v1-retry.sqlite3"] {
         let reason = apply(&mut db, beta.path(), &list).unwrap_err();
-        assert!(
-            reason.contains("workspace.pre-v1.sqlite3"),
-            "{round}: {reason}"
-        );
+        assert!(reason.contains(expected), "{reason}");
     }
+}
+
+#[test]
+fn retry_after_an_old_app_writes_preserves_the_original_and_new_work() {
+    let root = tempdir().unwrap();
+    let mut db = old(&root);
+    db.pragma_update(None, "user_version", 4).unwrap();
+    let original = root.path().join("backups/workspace.pre-v5.sqlite3");
+    let retry = root.path().join("backups/workspace.pre-v5-retry.sqlite3");
+    let failing = [Migration {
+        destructive: true,
+        ..add(5, Up::Sql("DROP TABLE missing"))
+    }];
+
+    let error = apply(&mut db, root.path(), &failing).unwrap_err();
+    assert!(error.contains("workspace.pre-v5.sqlite3"), "{error}");
+    drop(db);
+
+    let older = Connection::open(file(&root)).unwrap();
+    older
+        .execute("UPDATE messages SET body='Saved by the old app'", [])
+        .unwrap();
+    drop(older);
+
+    let mut db = Connection::open(file(&root)).unwrap();
+    let add_note = || Migration {
+        destructive: true,
+        ..add(5, Up::Sql("ALTER TABLE messages ADD COLUMN note TEXT"))
+    };
+    let later_failure = [add_note(), add(6, Up::Sql("DROP TABLE missing"))];
+    let error = apply(&mut db, root.path(), &later_failure).unwrap_err();
+    assert!(error.contains("workspace.pre-v5-retry.sqlite3"), "{error}");
+    let failure = explain(root.path(), &std::io::Error::other(Unavailable(error)));
+    assert_eq!(failure.backup.as_deref(), Some(retry.as_path()));
+    assert_eq!(bodies(&retry), ["Saved by the old app"]);
+    assert_eq!(version(&Connection::open(&retry).unwrap()).unwrap(), 4);
+    let error = apply(&mut db, root.path(), &later_failure).unwrap_err();
+    assert!(error.contains("workspace.pre-v5-retry.sqlite3"), "{error}");
+    let final_step = [add_note(), add(6, Up::Sql("CREATE TABLE completed(id)"))];
+    apply(&mut db, root.path(), &final_step).unwrap();
+
+    assert_eq!(version(&db).unwrap(), 6);
+    assert_eq!(bodies(&file(&root)), ["Saved by the old app"]);
+    assert_eq!(bodies(&original), ["Earlier"]);
+    assert_eq!(bodies(&retry), ["Saved by the old app"]);
+    assert_eq!(version(&Connection::open(retry).unwrap()).unwrap(), 4);
+    assert!(!root.path().join("backups/unfinished-upgrade").exists());
+}
+
+#[test]
+fn retry_keeps_the_original_when_an_older_app_clears_the_marker() {
+    let root = tempdir().unwrap();
+    let mut db = old(&root);
+    db.pragma_update(None, "user_version", 4).unwrap();
+    let failing = [Migration {
+        destructive: true,
+        ..add(5, Up::Sql("DROP TABLE missing"))
+    }];
+    apply(&mut db, root.path(), &failing).unwrap_err();
+    drop(db);
+
+    // S4 cleared the marker on a successful open at its own latest version.
+    backup::settled(root.path());
+    let mut older = Connection::open(file(&root)).unwrap();
+    older
+        .execute("UPDATE messages SET body='Newer work'", [])
+        .unwrap();
+    let error = apply(&mut older, root.path(), &failing).unwrap_err();
+
+    let backups = root.path().join("backups");
+    assert_eq!(
+        bodies(&backups.join("workspace.pre-v5.sqlite3")),
+        ["Earlier"]
+    );
+    assert_eq!(
+        bodies(&backups.join("workspace.pre-v5-retry.sqlite3")),
+        ["Newer work"]
+    );
+    assert!(error.contains("workspace.pre-v5-retry.sqlite3"), "{error}");
 }
 
 #[test]
@@ -501,6 +796,11 @@ fn upgrading_after_restoring_v0_backs_up_new_work_without_overwriting_the_first_
     let retry = root.path().join("backups/workspace.pre-v2.sqlite3");
     let first = apply(&mut db, root.path(), &migrations).unwrap_err();
     assert!(first.contains("workspace.pre-v1.sqlite3"), "{first}");
+    assert_eq!(
+        version(&db).unwrap(),
+        1,
+        "the legacy baseline finishes separately"
+    );
     drop(db);
 
     restore(root.path(), &original).unwrap();
@@ -510,13 +810,14 @@ fn upgrading_after_restoring_v0_backs_up_new_work_without_overwriting_the_first_
         .unwrap();
     let later = apply(&mut db, root.path(), &migrations).unwrap_err();
     assert!(later.contains("workspace.pre-v2.sqlite3"), "{later}");
+    assert_eq!(version(&db).unwrap(), 1);
     assert_eq!(bodies(&original), ["Earlier"]);
     assert_eq!(bodies(&retry), ["Saved after restoring"]);
     assert_eq!(version(&Connection::open(&retry).unwrap()).unwrap(), 0);
 
     let retry_error = apply(&mut db, root.path(), &migrations).unwrap_err();
     assert!(
-        retry_error.contains("workspace.pre-v2.sqlite3"),
+        retry_error.contains("workspace.pre-v2-retry.sqlite3"),
         "{retry_error}"
     );
     assert_eq!(bodies(&retry), ["Saved after restoring"]);

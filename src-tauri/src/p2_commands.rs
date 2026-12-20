@@ -134,13 +134,15 @@ pub fn custom_provider_profile_switch(
     let mut db = providers(&root)?;
     let profile =
         custom::resolve_profile_for_run(&db, &provider_id, Some(&profile_id), org_id.as_deref())?;
-    let running: i64 = db.query_row(
-        "SELECT count(DISTINCT thread) FROM run_jobs
-         WHERE json_extract(record,'$.state')='running' AND json_extract(record,'$.payload.providerId')=?
+    let running: i64 = db
+        .query_row(
+            "SELECT count(DISTINCT thread) FROM run_jobs
+         WHERE state='running' AND json_extract(record,'$.payload.providerId')=?
            AND json_extract(record,'$.payload.profileId') IS NOT NULL",
-        [&profile.provider_id],
-        |r| r.get(0),
-    ).map_err(err)?;
+            [&profile.provider_id],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
     custom::switch_active_profile(
         &mut db,
         &profile.provider_id,

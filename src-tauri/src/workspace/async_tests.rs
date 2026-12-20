@@ -165,7 +165,7 @@ async fn verify_command_queue(interrupted: bool) {
     );
     if interrupted {
         let count: i64 = db.query_row(
-            "SELECT count(*) FROM deliveries d JOIN run_jobs j ON d.request=j.id WHERE d.text='first' AND d.state='uncertain' AND json_extract(j.record,'$.state')='uncertain'",
+            "SELECT count(*) FROM deliveries d JOIN run_jobs j ON d.request=j.id WHERE d.text='first' AND d.state='uncertain' AND j.state='uncertain'",
             [],
             |r| r.get(0),
         ).unwrap();

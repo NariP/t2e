@@ -96,15 +96,7 @@ pub(super) fn handoff(ctx: &Context, scope: &Scope, args: &Value) -> Result<Valu
         }
         id
     } else {
-        let target = match tx
-            .query_row(
-                "SELECT id FROM threads WHERE space=? AND archived=0 ORDER BY rowid DESC LIMIT 1",
-                [bot],
-                |r| r.get::<_, String>(0),
-            )
-            .optional()
-            .map_err(error)?
-        {
+        let target = match crate::workspace::model::newest_active_thread(&tx, bot).map_err(error)? {
             Some(id) => id,
             None => new_thread(&tx, bot, &name)?,
         };

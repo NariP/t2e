@@ -254,7 +254,7 @@ fn connect_with_source(
             |r| r.get(0),
         )
         .map_err(err)?;
-    tx.execute("DELETE FROM disabled_workers WHERE id=?", [&id])
+    tx.execute("UPDATE worker_hosts SET disabled=0 WHERE id=?", [&id])
         .map_err(err)?;
     tx.commit().map_err(err)?;
     Ok(id)
@@ -263,7 +263,7 @@ pub fn locations(root: &Path, org: &str) -> Result<Value> {
     t2e_worker::validate_id(org)?;
     let db = database(root)?;
     let mut st = db
-        .prepare("SELECT id,name,capabilities,connector_id,account_id FROM worker_hosts WHERE org=? AND id NOT IN(SELECT id FROM disabled_workers) ORDER BY name,id")
+        .prepare("SELECT id,name,capabilities,connector_id,account_id FROM worker_hosts WHERE org=? AND disabled=0 ORDER BY name,id")
         .map_err(err)?;
     let mut result = vec![
         json!({"id":"mac","name":"This Mac","capabilities":LocalService::new(root).capabilities(org)}),
@@ -305,7 +305,7 @@ pub(super) fn send_with(
     let db = database(root)?;
     let alias: String = db
         .query_row(
-            "SELECT alias FROM worker_hosts WHERE org=? AND id=? AND id NOT IN(SELECT id FROM disabled_workers)",
+            "SELECT alias FROM worker_hosts WHERE org=? AND id=? AND disabled=0",
             params![org, location],
             |r| r.get(0),
         )
@@ -533,7 +533,7 @@ pub fn run_with(
         } => {
             database(root)?
                 .execute(
-                    "INSERT OR IGNORE INTO disabled_workers(id) SELECT id FROM worker_hosts WHERE org=? AND id=?",
+                    "UPDATE worker_hosts SET disabled=1 WHERE org=? AND id=?",
                     params![organization, location],
                 )
                 .map_err(err)?;
@@ -614,8 +614,8 @@ mod source_tests {
     #[test]
     fn migrates_legacy_hosts_once_without_losing_worker_data() {
         let root = tempfile::tempdir().unwrap();
-        database(root.path()).unwrap().execute_batch(
-            "DROP TABLE disabled_workers; DROP TABLE worker_hosts; PRAGMA user_version=0;
+        crate::test_support::legacy_database(root.path()).execute_batch(
+            "DROP TABLE disabled_workers; DROP TABLE worker_hosts;
              CREATE TABLE worker_hosts(id TEXT PRIMARY KEY,org TEXT NOT NULL,name TEXT NOT NULL,alias TEXT NOT NULL,capabilities TEXT NOT NULL,UNIQUE(org,alias));
              INSERT INTO worker_hosts VALUES('old','personal','Old','work','{\"journal\":true}');"
         ).unwrap();

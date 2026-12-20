@@ -320,7 +320,7 @@ fn roster_rows(db: &Connection, include_reply: bool) -> Result<Value> {
         )
         .map_err(err)?;
     let job = if jobs {
-        "(SELECT json_object('state',json_extract(j.record,'$.state'),'title',coalesce(a.prompt,t.title)) FROM run_jobs j JOIN threads t ON t.id=j.thread LEFT JOIN tasks a ON a.child=t.id LEFT JOIN threads parent ON parent.id=a.parent WHERE (t.space=s.id OR parent.space=s.id) AND json_extract(j.record,'$.state') IN ('running','waiting','queued') ORDER BY j.started DESC,j.rowid DESC LIMIT 1)"
+        "(SELECT json_object('state',j.state,'title',coalesce(a.prompt,t.title)) FROM run_jobs j JOIN threads t ON t.id=j.thread LEFT JOIN tasks a ON a.child=t.id LEFT JOIN threads parent ON parent.id=a.parent WHERE (t.space=s.id OR parent.space=s.id) AND j.state IN ('running','waiting','queued') ORDER BY j.started DESC,j.rowid DESC LIMIT 1)"
     } else {
         "NULL"
     };

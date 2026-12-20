@@ -2,8 +2,12 @@ use super::{error, rows, source, Result, CLASSIFIED};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::{json, Value};
 pub(crate) fn migrate(db: &Connection) -> Result<()> {
-    let mut stmt=db.prepare("SELECT x.bot,s.org FROM bot_renderer_settings x JOIN spaces s ON s.id=x.bot
-        WHERE json_type(x.meta,'$.watch')='object' AND NOT EXISTS(SELECT 1 FROM inbox_watch_sync WHERE bot=x.bot)").map_err(error)?;
+    let mut stmt = db
+        .prepare(
+            "SELECT x.bot,s.org FROM bot_renderer_settings x JOIN spaces s ON s.id=x.bot
+        WHERE json_type(x.meta,'$.watch')='object' AND x.watch_synced=0",
+        )
+        .map_err(error)?;
     let rows = stmt
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
         .map_err(error)?
@@ -17,7 +21,7 @@ pub(crate) fn migrate(db: &Connection) -> Result<()> {
     for (bot, org) in rows {
         let current: Option<String> = tx
             .query_row(
-                "SELECT json_extract(meta,'$.watch') FROM bot_renderer_settings WHERE bot=?1 AND json_type(meta,'$.watch')='object' AND NOT EXISTS(SELECT 1 FROM inbox_watch_sync WHERE bot=?1)",
+                "SELECT json_extract(meta,'$.watch') FROM bot_renderer_settings WHERE bot=?1 AND json_type(meta,'$.watch')='object' AND watch_synced=0",
                 [&bot],
                 |r| r.get(0),
             )
@@ -53,7 +57,7 @@ pub(crate) fn sync(db: &Connection, org: &str, id: &str, watch: &Value) -> Resul
     )
     .map_err(error)?;
     db.execute(
-        "INSERT OR IGNORE INTO inbox_watch_sync(bot) VALUES(?)",
+        "UPDATE bot_renderer_settings SET watch_synced=1 WHERE bot=?",
         [id],
     )
     .map_err(error)?;

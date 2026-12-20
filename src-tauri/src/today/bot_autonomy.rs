@@ -110,13 +110,14 @@ fn fallback_receipt(tx: &Transaction<'_>, id: &str, parent: &str) -> Result<()> 
     };
     let bodies: Vec<_> = bodies.into_iter().flatten().collect();
     let body = (!bodies.is_empty()).then(|| bodies.join("\n\n"));
-    let message: i64 = tx
-        .query_row(
-            "INSERT INTO messages(thread,role,body) VALUES(?,'system',?) RETURNING id",
-            params![parent, body],
-            |r| r.get(0),
-        )
-        .map_err(err)?;
+    let message = crate::workspace::messages::append_with(
+        tx,
+        parent,
+        "system",
+        body.as_deref(),
+        Default::default(),
+    )
+    .map_err(err)?;
     tx.execute(
         "UPDATE bot_report_batches SET message=? WHERE request=?",
         params![message, id],
@@ -382,11 +383,7 @@ fn claim_at(db: &mut Connection, now: i64) -> Result<Option<Job>> {
                 .to_owned(),
             Err(e) => {
                 set_state(&tx, Change::Block, [&id])?;
-                tx.execute(
-                    "INSERT INTO messages(thread,role,body) VALUES(?,'error',?)",
-                    params![parent, e],
-                )
-                .map_err(err)?;
+                crate::workspace::messages::append_error(&tx, &parent, &e).map_err(err)?;
                 tx.commit().map_err(err)?;
                 return Ok(None);
             }
@@ -568,11 +565,7 @@ pub fn conclude(db: &Connection, job: &Job, outcome: Result<()>) -> Result<()> {
         .err()
         .filter(|_| delivered.is_none() && !matches!(job.kind.as_str(), "report" | "review"))
     {
-        db.execute(
-            "INSERT INTO messages(thread,role,body)VALUES(?,'error',?)",
-            params![job.turn.id, e],
-        )
-        .map_err(err)?;
+        crate::workspace::messages::append_error(&db, &job.turn.id, &e).map_err(err)?;
         delegation::report_in_tx(db, &job.turn.id, &job.turn.request, &e, "failed", None)?;
     }
     tx.commit().map_err(err)

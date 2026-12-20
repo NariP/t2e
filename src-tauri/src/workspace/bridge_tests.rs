@@ -1493,7 +1493,7 @@ fn interrupted_bridge_or_runner_preserves_partial_reply_and_closes_both_records(
             })
         });
         assert!(result.is_err());
-        let state:(String,String,String)=db.query_row("SELECT d.state,json_extract(j.record,'$.state'),json_extract(j.record,'$.result.reason') FROM deliveries d JOIN run_jobs j ON j.id=d.request WHERE j.id=?",[req.request],|r|Ok((r.get(0)?,r.get(1)?,r.get::<_,Option<String>>(2)?.unwrap_or_default()))).unwrap();
+        let state:(String,String,String)=db.query_row("SELECT d.state,j.state,json_extract(j.record,'$.result.reason') FROM deliveries d JOIN run_jobs j ON j.id=d.request WHERE j.id=?",[req.request],|r|Ok((r.get(0)?,r.get(1)?,r.get::<_,Option<String>>(2)?.unwrap_or_default()))).unwrap();
         assert_eq!(
             state,
             (

@@ -79,6 +79,16 @@ fn names(dir: &Path) -> Result<Vec<String>> {
         .collect())
 }
 
+fn write_retry(db: &Connection, dir: &Path, original: &Path) -> Result<PathBuf> {
+    let stem = original
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .ok_or("Missing original backup name.")?;
+    let retry = dir.join(format!("{stem}-retry.sqlite3"));
+    write(db, &retry)?;
+    Ok(retry)
+}
+
 pub(super) fn before(
     db: &Connection,
     root: &Path,
@@ -96,10 +106,7 @@ pub(super) fn before(
         .ok()
         .map(|name| dir.join(name.trim()))
         .filter(|path| path.is_file());
-    if let Some(earlier) = earlier {
-        return Ok(Some(earlier));
-    }
-    if !used || (first > 1 && first_destructive.is_none()) {
+    if earlier.is_none() && (!used || (first > 1 && first_destructive.is_none())) {
         return Ok(None);
     }
     fs::DirBuilder::new()
@@ -112,6 +119,9 @@ pub(super) fn before(
             let _ = fs::remove_file(dir.join(name));
         }
     }
+    if let Some(original) = earlier {
+        return Ok(Some(write_retry(db, &dir, &original)?));
+    }
     let name = match (first, first_destructive) {
         // A previously restored v0 workspace can contain work newer than the permanent backup.
         (1, Some(version)) if dir.join(FIRST).exists() => format!("{PREFIX}{version}.sqlite3"),
@@ -119,11 +129,14 @@ pub(super) fn before(
         _ => format!("{PREFIX}{first}.sqlite3"),
     };
     let target = dir.join(&name);
-    if name != FIRST || !target.exists() {
+    let saved = if target.is_file() {
+        write_retry(db, &dir, &target)?
+    } else {
         write(db, &target)?;
-    }
+        target
+    };
     fs::write(&marker, name).map_err(err)?;
-    Ok(Some(target))
+    Ok(Some(saved))
 }
 
 pub(super) fn list(root: &Path) -> Vec<PathBuf> {
@@ -157,13 +170,21 @@ pub(super) fn settled(root: &Path) {
 
 pub(super) fn finished(root: &Path, saved: Option<&Path>) -> Result<()> {
     let Some(saved) = saved else { return Ok(()) };
-    settled(root);
     let dir = folder(root);
+    let original = fs::read_to_string(dir.join(UNFINISHED))
+        .ok()
+        .map(|name| dir.join(name.trim()));
     for name in names(&dir)? {
         let path = dir.join(&name);
-        if name.starts_with(PREFIX) && name != FIRST && path != saved && saved != dir.join(FIRST) {
+        if name.starts_with(PREFIX)
+            && name != FIRST
+            && path != saved
+            && Some(&path) != original.as_ref()
+            && saved != dir.join(FIRST)
+        {
             fs::remove_file(path).map_err(err)?;
         }
     }
+    settled(root);
     Ok(())
 }

@@ -33,8 +33,8 @@ fn batch(
     let sql=format!("{CLASSIFIED} SELECT json_object('id',n.id,'sender',substr(n.sender,1,100),
         'category',n.bucket,'request',json_extract(n.analysis,'$.summary.request'),'action',json_extract(n.analysis,'$.summary.action'))
         {MATCH} AND n.service=?5 AND json_extract(n.analysis,'$.summary.status')='ready'
-        AND NOT EXISTS(SELECT 1 FROM inbox_archived WHERE notice=n.id)
-        AND NOT EXISTS(SELECT 1 FROM inbox_paused WHERE source=n.source)
+        AND n.archived=0
+        AND n.paused=0
         AND NOT EXISTS(SELECT 1 FROM inbox_handoffs WHERE notice=n.id AND bot=?4)
         AND ((?7='' AND NOT EXISTS(SELECT 1 FROM inbox_watch_claims WHERE notice=n.id AND bot=?4 AND (due>?6 OR attempts>=3)))
             OR EXISTS(SELECT 1 FROM inbox_watch_claims WHERE notice=n.id AND bot=?4 AND token=?7))
@@ -49,15 +49,7 @@ fn batch(
         .collect()
 }
 pub(crate) fn chat(db: &Connection, bot: &str) -> Result<String> {
-    if let Some(id) = db
-        .query_row(
-            "SELECT id FROM threads WHERE space=? AND archived=0 ORDER BY rowid DESC LIMIT 1",
-            [bot],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(error)?
-    {
+    if let Some(id) = crate::workspace::model::newest_active_thread(db, bot).map_err(error)? {
         return Ok(id);
     }
     let title: String = db
@@ -87,16 +79,15 @@ fn post(db: &Connection, bot: &str, items: &[Value], proposal: &str) -> Result<S
         proposal.trim().chars().take(1600).collect::<String>()
     )
     .replace('`', "ˋ");
-    let message: i64 = db
-        .query_row(
-            "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?) RETURNING id",
-            params![thread, text],
-            |r| r.get(0),
-        )
-        .map_err(error)?;
-    db.execute(
-        "INSERT INTO inbox_alert_messages(message) VALUES(?)",
-        [message],
+    crate::workspace::messages::append_with(
+        db,
+        &thread,
+        "assistant",
+        &text,
+        crate::workspace::messages::Fields {
+            inbox_alert: true,
+            ..Default::default()
+        },
     )
     .map_err(error)?;
     workspace::history::mark(db, &thread)?;
@@ -109,18 +100,18 @@ fn instruction_after(before: &str) -> String {
     format!(
         "EXISTS(SELECT 1 FROM messages u WHERE u.thread=m.thread AND u.id>m.id AND u.id<{before}
     AND u.role='user' AND u.internal=0 AND substr(u.body,1,length(?3))<>?3
-    AND NOT EXISTS(SELECT 1 FROM inbox_alert_messages x WHERE x.message=u.id))"
+    AND u.inbox_alert=0)"
     )
 }
 
 pub(crate) fn confirmation(db: &Connection, thread: &str, instruction: bool) -> Result<bool> {
     db.query_row(
         &format!(
-            "SELECT (NOT ?2 AND EXISTS(SELECT 1 FROM messages m JOIN inbox_alert_messages a ON a.message=m.id
-            WHERE m.thread=?1 AND m.id>coalesce((SELECT through FROM thread_checkpoints WHERE thread=?1),0)
+            "SELECT (NOT ?2 AND EXISTS(SELECT 1 FROM messages m
+            WHERE m.thread=?1 AND m.inbox_alert=1 AND m.id>coalesce((SELECT through FROM thread_checkpoints WHERE thread=?1),0)
             AND NOT {}))
-            OR EXISTS(SELECT 1 FROM tasks k JOIN messages m ON m.thread=k.parent JOIN inbox_alert_messages a ON a.message=m.id
-            WHERE k.child=?1 AND m.id<?4
+            OR EXISTS(SELECT 1 FROM tasks k JOIN messages m ON m.thread=k.parent
+            WHERE k.child=?1 AND m.inbox_alert=1 AND m.id<?4
             AND m.id>coalesce((SELECT through FROM thread_checkpoints WHERE thread=k.parent),0)
             AND NOT {})",
             instruction_after("?5"),
@@ -147,8 +138,8 @@ pub(crate) fn requires_confirmation(db: &Connection, thread: &str) -> Result<boo
 
 pub(crate) fn alert_in_context(db: &Connection, thread: &str) -> Result<bool> {
     db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM messages m JOIN inbox_alert_messages a ON a.message=m.id
-        WHERE m.thread IN (SELECT ?1 UNION SELECT parent FROM tasks WHERE child=?1)
+        "SELECT EXISTS(SELECT 1 FROM messages m
+        WHERE m.inbox_alert=1 AND m.thread IN (SELECT ?1 UNION SELECT parent FROM tasks WHERE child=?1)
         AND m.id>coalesce((SELECT through FROM thread_checkpoints WHERE thread=m.thread),0))",
         [thread],
         |r| r.get(0),

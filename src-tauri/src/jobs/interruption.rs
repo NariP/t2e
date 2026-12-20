@@ -11,8 +11,8 @@ pub(crate) const NOTICE: &str = r#"실행이 중단됐어요. 지금까지 받�
 {"exclusive":true,"options":[{"type":"reply","label":"이어서 진행","prompt":"중단된 작업의 대화와 실행 기록을 확인하고 남은 일만 진행해 주세요. 이미 끝난 작업은 반복하지 마세요. 외부 전송 등 결과가 불분명한 동작은 재실행하지 말고 먼저 사용자에게 확인해 주세요."}]}
 ```"#;
 const PENDING: &str = "SELECT d.thread,d.request FROM deliveries d JOIN run_jobs j ON j.id=d.request AND j.thread=d.thread
-WHERE d.state='submitted' AND (json_extract(j.record,'$.state')='running'
-OR (json_extract(j.record,'$.state')='uncertain' AND json_extract(j.record,'$.result.reason')='execution_interrupted'))";
+WHERE d.state='submitted' AND (j.state='running'
+OR (j.state='uncertain' AND json_extract(j.record,'$.result.reason')='execution_interrupted'))";
 
 pub(crate) fn finish(tx: &rusqlite::Transaction<'_>, thread: &str, request: &str) -> Result<bool> {
     let changed = tx.execute(
@@ -41,11 +41,7 @@ pub(crate) fn finish(tx: &rusqlite::Transaction<'_>, thread: &str, request: &str
     }
     let original = model::decisions::root_request(tx, thread, request)?;
     if !crate::today::bots::autonomy::results::is_report(tx, &original)? {
-        tx.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,'system',?)",
-            params![thread, NOTICE],
-        )
-        .map_err(err)?;
+        crate::workspace::messages::append_system(&tx, &thread, &NOTICE).map_err(err)?;
     }
     crate::today::bots::autonomy::settle(tx, &original, "failed", false)?;
     model::relay::report(tx, thread, &original, REASON, "failed")?;

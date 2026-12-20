@@ -162,7 +162,7 @@ fn record(
     };
     let inserted = db
         .execute(
-            "INSERT OR IGNORE INTO message_feedback(message,reply,positivity,correction,source,methods,at) VALUES(?,?,?,?,?,?,?)",
+            "INSERT OR IGNORE INTO inferred_feedback(message,reply,positivity,correction,source,methods,at) VALUES(?,?,?,?,?,?,?)",
             params![t.message, t.reply, v.positivity, v.correction, v.source, used, at],
         )
         .map_err(err)?;
@@ -272,7 +272,7 @@ fn pending(db: &Connection, since: i64, root: &Path) -> Result<Vec<Pending>> {
              JOIN spaces s ON s.id=t.space
              JOIN messages r ON r.id=(SELECT max(x.id) FROM messages x WHERE x.thread=m.thread AND x.id<m.id
                AND x.internal=0 AND x.role IN ('user','assistant'))
-             WHERE a.at>=? AND s.connected=1 AND NOT EXISTS(SELECT 1 FROM message_feedback f WHERE f.message=m.id)
+             WHERE a.at>=? AND s.connected=1 AND NOT EXISTS(SELECT 1 FROM inferred_feedback f WHERE f.message=m.id)
              ORDER BY m.id DESC LIMIT 400"
         ))
         .map_err(err)?;

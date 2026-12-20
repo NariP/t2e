@@ -40,13 +40,13 @@ export const LARGE_TABLES = [
   "threads",
 ];
 export const BUDGET = {
-  notStrict: 169,
+  notStrict: 154,
   jsonWithoutCheck: 9,
-  flagWithoutCheck: 21,
+  flagWithoutCheck: 20,
   timeNames: 12,
   threadRefWithoutFk: 12,
-  threadExtensions: 14,
-  messageExtensions: 8,
+  threadExtensions: 12,
+  messageExtensions: 7,
   unusedTables: 0,
   deferredTransactions: 0,
   largeTableScans: 5,
@@ -59,7 +59,7 @@ export const BUDGET = {
   selectStars: 0,
   bindingMismatches: 0,
   workspaceUnpreparedSql: 0,
-  unexecutedSql: 1072,
+  unexecutedSql: 137,
 };
 
 function open(schema) {

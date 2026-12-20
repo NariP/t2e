@@ -225,7 +225,7 @@ fn wait_for_parks_the_conversation_until_the_other_one_finishes() {
     let waiting: i64 = f
         .db
         .query_row(
-            "SELECT count(*) FROM run_jobs j JOIN wait_resumes w ON w.job=j.id WHERE j.thread=? AND json_extract(j.record,'$.state')='waiting'",
+            "SELECT count(*) FROM run_jobs j JOIN wait_resumes w ON w.job=j.id WHERE j.thread=? AND j.state='waiting'",
             [&f.thread],
             |r| r.get(0),
         )

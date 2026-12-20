@@ -33,7 +33,7 @@ CREATE TABLE bot_receipts(
  child TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
  request TEXT NOT NULL,status TEXT NOT NULL,phase TEXT NOT NULL,body TEXT NOT NULL,due INTEGER,
  PRIMARY KEY(child,request,status));
-CREATE TABLE bot_renderer_settings(bot TEXT PRIMARY KEY REFERENCES spaces(id) ON DELETE CASCADE,meta TEXT NOT NULL DEFAULT '{}',paused INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE bot_renderer_settings(bot TEXT PRIMARY KEY REFERENCES spaces(id) ON DELETE CASCADE,meta TEXT NOT NULL DEFAULT '{}',paused INTEGER NOT NULL DEFAULT 0, watch_synced INTEGER NOT NULL DEFAULT 0 CHECK(watch_synced IN (0,1)));
 CREATE TABLE bot_report(bot TEXT PRIMARY KEY REFERENCES spaces(id),hm TEXT NOT NULL,enabled INTEGER NOT NULL,language TEXT NOT NULL,last_day TEXT);
 CREATE TABLE bot_report_batches(
         request TEXT PRIMARY KEY REFERENCES bot_auto(id) ON DELETE CASCADE,
@@ -74,7 +74,6 @@ CREATE TABLE custom_providers(
 CREATE TABLE deliveries(request TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,text TEXT NOT NULL,state TEXT NOT NULL);
 CREATE TABLE deployment_cache (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE detail_versions(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, controls INTEGER NOT NULL DEFAULT 0, reset INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE disabled_workers(id TEXT PRIMARY KEY REFERENCES worker_hosts(id) ON DELETE CASCADE);
 CREATE TABLE external_items(thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,source_key TEXT NOT NULL,message INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,PRIMARY KEY(thread,source_key));
 CREATE TABLE external_logs(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, project TEXT NOT NULL,runner TEXT NOT NULL,remote_id TEXT NOT NULL,path TEXT NOT NULL,stamp TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT '',UNIQUE(runner,remote_id));
 CREATE TABLE feedback_log(id INTEGER PRIMARY KEY,at INTEGER NOT NULL,outcome TEXT NOT NULL,record TEXT NOT NULL CHECK(json_valid(record)));
@@ -88,12 +87,10 @@ CREATE TABLE improvement_proposals(
 CREATE TABLE improvement_verifications(
     id INTEGER PRIMARY KEY,proposal INTEGER NOT NULL REFERENCES improvement_proposals(id) ON DELETE CASCADE,
     metrics TEXT NOT NULL,created_at INTEGER NOT NULL DEFAULT(unixepoch()));
-CREATE TABLE inbox_alert_messages(message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE);
 CREATE TABLE inbox_analysis(
  notice INTEGER PRIMARY KEY REFERENCES notices(id) ON DELETE CASCADE,
  fingerprint TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
  due INTEGER NOT NULL DEFAULT 0, result TEXT);
-CREATE TABLE inbox_archived(notice INTEGER PRIMARY KEY REFERENCES notices(id) ON DELETE CASCADE);
 CREATE TABLE inbox_background(org TEXT PRIMARY KEY);
 CREATE TABLE inbox_calendar_runs(
             source TEXT PRIMARY KEY REFERENCES inbox_sources(id) ON DELETE CASCADE,
@@ -109,20 +106,18 @@ CREATE TABLE inbox_error_members(source TEXT NOT NULL REFERENCES inbox_sources(i
 CREATE TABLE inbox_handoffs(
  bot TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,notice INTEGER NOT NULL REFERENCES notices(id) ON DELETE CASCADE,
  thread TEXT REFERENCES threads(id) ON DELETE SET NULL,PRIMARY KEY(bot,notice));
-CREATE TABLE inbox_partial(source TEXT PRIMARY KEY REFERENCES inbox_sources(id) ON DELETE CASCADE);
-CREATE TABLE inbox_paused(source TEXT PRIMARY KEY REFERENCES inbox_sources(id) ON DELETE CASCADE);
 CREATE TABLE inbox_poll(source TEXT PRIMARY KEY REFERENCES inbox_sources(id) ON DELETE CASCADE,attempted INTEGER NOT NULL,next_attempt INTEGER NOT NULL,failures INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE inbox_replies(ticket TEXT PRIMARY KEY,notice INTEGER NOT NULL REFERENCES notices(id) ON DELETE CASCADE,body TEXT NOT NULL,phase TEXT NOT NULL,source_config TEXT NOT NULL,reviewed_target TEXT NOT NULL,UNIQUE(notice,body));
 CREATE TABLE inbox_rules(id INTEGER PRIMARY KEY,org TEXT NOT NULL,field TEXT NOT NULL,term TEXT NOT NULL,label TEXT NOT NULL,UNIQUE(org,field,term));
-CREATE TABLE inbox_sources(id TEXT PRIMARY KEY,org TEXT NOT NULL,name TEXT NOT NULL,config TEXT NOT NULL);
+CREATE TABLE inbox_sources(id TEXT PRIMARY KEY,org TEXT NOT NULL,name TEXT NOT NULL,config TEXT NOT NULL, paused INTEGER NOT NULL DEFAULT 0 CHECK(paused IN (0,1)), partial INTEGER NOT NULL DEFAULT 0 CHECK(partial IN (0,1)));
 CREATE TABLE inbox_todo_sources(
     todo INTEGER PRIMARY KEY REFERENCES journal(id) ON DELETE CASCADE,
     source_ref TEXT NOT NULL,place TEXT NOT NULL,sender TEXT NOT NULL,at INTEGER);
 CREATE TABLE inbox_watch_claims(bot TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,notice INTEGER NOT NULL REFERENCES notices(id) ON DELETE CASCADE,token TEXT NOT NULL,due INTEGER NOT NULL,attempts INTEGER NOT NULL,PRIMARY KEY(bot,notice));
-CREATE TABLE inbox_watch_sync(bot TEXT PRIMARY KEY REFERENCES spaces(id) ON DELETE CASCADE);
 CREATE TABLE inbox_watches(
  id INTEGER PRIMARY KEY,bot TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,source TEXT NOT NULL REFERENCES inbox_sources(id) ON DELETE CASCADE,
  sender TEXT NOT NULL,subject TEXT NOT NULL,priority INTEGER NOT NULL,since INTEGER NOT NULL,UNIQUE(bot,source,sender,subject));
+CREATE TABLE "inferred_feedback"(message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,reply INTEGER NOT NULL,positivity INTEGER NOT NULL CHECK(positivity BETWEEN 0 AND 100),correction INTEGER NOT NULL,source TEXT NOT NULL,methods TEXT NOT NULL DEFAULT '[]',at INTEGER NOT NULL);
 CREATE TABLE journal(id INTEGER PRIMARY KEY,kind TEXT NOT NULL CHECK(kind IN ('todo','journal','memo')),org TEXT NOT NULL,project TEXT REFERENCES spaces(id),day TEXT NOT NULL,tag TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,source INTEGER REFERENCES messages(id) ON DELETE SET NULL,evidence TEXT NOT NULL DEFAULT '');
 CREATE TABLE journal_record_keys(key TEXT PRIMARY KEY,entry INTEGER NOT NULL UNIQUE REFERENCES journal(id) ON DELETE CASCADE);
 CREATE TABLE live_decisions(decision TEXT PRIMARY KEY REFERENCES thread_decisions(id) ON DELETE CASCADE,thread TEXT NOT NULL,questions TEXT NOT NULL);
@@ -134,10 +129,14 @@ CREATE TABLE memories(id INTEGER PRIMARY KEY,space TEXT NOT NULL REFERENCES spac
 CREATE VIRTUAL TABLE memories_fts USING fts5(body,excerpt,content='memories',content_rowid='id',tokenize='unicode61');
 CREATE TABLE memory_proposals(decision TEXT PRIMARY KEY REFERENCES thread_decisions(id) ON DELETE CASCADE,space TEXT NOT NULL REFERENCES spaces(id),category TEXT NOT NULL,body TEXT NOT NULL);
 CREATE TABLE message_attachments(message INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,digest TEXT NOT NULL,name TEXT NOT NULL,PRIMARY KEY(message,digest,name));
-CREATE TABLE message_feedback(message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,reply INTEGER NOT NULL,positivity INTEGER NOT NULL CHECK(positivity BETWEEN 0 AND 100),correction INTEGER NOT NULL,source TEXT NOT NULL,methods TEXT NOT NULL DEFAULT '[]',at INTEGER NOT NULL);
-CREATE TABLE messages(id INTEGER PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,role TEXT NOT NULL,body TEXT NOT NULL, rating TEXT NOT NULL DEFAULT '',feedback TEXT NOT NULL DEFAULT '', edit_version INTEGER NOT NULL DEFAULT 0, request TEXT, run TEXT, internal INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE "messages" (id INTEGER PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+          role TEXT NOT NULL, body TEXT NOT NULL, rating TEXT NOT NULL DEFAULT '',
+          feedback TEXT NOT NULL DEFAULT '', edit_version INTEGER NOT NULL DEFAULT 0,
+          request TEXT, run TEXT, internal INTEGER NOT NULL DEFAULT 0 CHECK(internal IN (0,1)),
+          inbox_alert INTEGER NOT NULL DEFAULT 0 CHECK(inbox_alert IN (0,1)),
+          created_at INTEGER DEFAULT (unixepoch())) STRICT;
 CREATE TABLE migration_ids(kind TEXT NOT NULL,source TEXT NOT NULL,target TEXT NOT NULL,digest BLOB NOT NULL,PRIMARY KEY(kind,source));
-CREATE TABLE notices(id INTEGER PRIMARY KEY,source TEXT NOT NULL REFERENCES inbox_sources(id) ON DELETE CASCADE,external TEXT NOT NULL,sender TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,place TEXT NOT NULL,reply_target TEXT NOT NULL,attention INTEGER NOT NULL,important INTEGER NOT NULL,unread INTEGER NOT NULL DEFAULT 1,level INTEGER,reacted INTEGER,todo INTEGER REFERENCES journal(id) ON DELETE SET NULL, at INTEGER, url TEXT,UNIQUE(source,external));
+CREATE TABLE notices(id INTEGER PRIMARY KEY,source TEXT NOT NULL REFERENCES inbox_sources(id) ON DELETE CASCADE,external TEXT NOT NULL,sender TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,place TEXT NOT NULL,reply_target TEXT NOT NULL,attention INTEGER NOT NULL,important INTEGER NOT NULL,unread INTEGER NOT NULL DEFAULT 1,level INTEGER,reacted INTEGER,todo INTEGER REFERENCES journal(id) ON DELETE SET NULL, at INTEGER, url TEXT, archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)),UNIQUE(source,external));
 CREATE TABLE open_threads(
     org_id TEXT NOT NULL,
     source_ref TEXT NOT NULL,
@@ -145,9 +144,7 @@ CREATE TABLE open_threads(
     snooze_until INTEGER,
     PRIMARY KEY(org_id,source_ref)
 );
-CREATE TABLE peer_review_order(request TEXT PRIMARY KEY REFERENCES peer_reviews(request) ON DELETE CASCADE,first_reviewer TEXT NOT NULL CHECK(first_reviewer IN ('claude','codex')));
-CREATE TABLE peer_review_pair(request TEXT PRIMARY KEY REFERENCES peer_reviews(request) ON DELETE CASCADE,first_reviewer TEXT NOT NULL,second_reviewer TEXT NOT NULL);
-CREATE TABLE peer_reviews(request TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,selection TEXT NOT NULL,snapshot TEXT NOT NULL,stage TEXT NOT NULL,first_reply TEXT NOT NULL DEFAULT '');
+CREATE TABLE peer_reviews(request TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,selection TEXT NOT NULL,snapshot TEXT NOT NULL,stage TEXT NOT NULL,first_reply TEXT NOT NULL DEFAULT '', first_reviewer TEXT NOT NULL DEFAULT 'claude', second_reviewer TEXT NOT NULL DEFAULT 'codex');
 CREATE TABLE permissions(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,mode TEXT NOT NULL CHECK(mode IN ('ask','risky','allow')));
 CREATE TABLE project_creations(thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,request TEXT NOT NULL,project TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,PRIMARY KEY(thread,request));
 CREATE TABLE project_folder_cards(token TEXT PRIMARY KEY REFERENCES tool_approvals(token) ON DELETE CASCADE,decision TEXT NOT NULL UNIQUE,target TEXT NOT NULL,move_files INTEGER NOT NULL DEFAULT 0,stamp TEXT);
@@ -175,11 +172,11 @@ CREATE TABLE renderer_queue_submissions(request TEXT PRIMARY KEY,thread TEXT NOT
 CREATE TABLE renderer_records(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE renderer_submissions(request TEXT PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE);
 CREATE TABLE restart_resume_links(target TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,root TEXT NOT NULL);
-CREATE TABLE restart_resumes(request TEXT PRIMARY KEY);
+CREATE TABLE "restart_resumes" (request TEXT PRIMARY KEY, created_at INTEGER NOT NULL DEFAULT (unixepoch())) STRICT;
 CREATE TABLE routine_runs(id TEXT PRIMARY KEY,routine TEXT NOT NULL REFERENCES routines(id),cause TEXT NOT NULL,due INTEGER NOT NULL,thread TEXT,status TEXT NOT NULL,detail TEXT,UNIQUE(routine,cause));
 CREATE TABLE routines(id TEXT PRIMARY KEY,org TEXT NOT NULL,definition TEXT NOT NULL,enabled INTEGER NOT NULL,next_at INTEGER, parent TEXT REFERENCES routines(id) DEFERRABLE INITIALLY DEFERRED);
 CREATE TABLE run_activities(id INTEGER PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,request TEXT NOT NULL,text TEXT NOT NULL,detail TEXT NOT NULL,at INTEGER NOT NULL);
-CREATE TABLE run_jobs(id TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,record TEXT NOT NULL,started INTEGER NOT NULL DEFAULT 0,short_count INTEGER NOT NULL DEFAULT 0,short_seconds INTEGER NOT NULL DEFAULT 0,subject TEXT,deadline INTEGER,result TEXT);
+CREATE TABLE run_jobs(id TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,record TEXT NOT NULL,started INTEGER NOT NULL DEFAULT 0,short_count INTEGER NOT NULL DEFAULT 0,short_seconds INTEGER NOT NULL DEFAULT 0,subject TEXT,deadline INTEGER,result TEXT, state TEXT GENERATED ALWAYS AS(json_extract(record,'$.state')) VIRTUAL, next_at INTEGER GENERATED ALWAYS AS(json_extract(record,'$.nextAt')) VIRTUAL, lease_until INTEGER GENERATED ALWAYS AS(json_extract(record,'$.leaseUntil')) VIRTUAL);
 CREATE TABLE run_lessons(
     org TEXT NOT NULL,
     space TEXT NOT NULL,
@@ -271,13 +268,11 @@ CREATE TABLE task_envelopes(child TEXT PRIMARY KEY REFERENCES tasks(child) ON DE
 CREATE TABLE tasks(request TEXT PRIMARY KEY,parent TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,child TEXT UNIQUE NOT NULL REFERENCES threads(id) ON DELETE CASCADE,prompt TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'ready',finished INTEGER, interrupted INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE thread_activity(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,updated TEXT NOT NULL);
 CREATE TABLE thread_checkpoints(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,through INTEGER NOT NULL,summary TEXT NOT NULL);
-CREATE TABLE thread_compacted(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE);
 CREATE TABLE thread_context_sections(thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,section TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(thread,runner,section));
 CREATE TABLE thread_decisions(id TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,source TEXT NOT NULL UNIQUE,root TEXT NOT NULL,kind TEXT NOT NULL,prompt TEXT NOT NULL,choices TEXT NOT NULL,options TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'pending',answer TEXT NOT NULL DEFAULT '',resume TEXT UNIQUE, placed INTEGER);
-CREATE TABLE thread_handoff(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE);
 CREATE TABLE thread_run_settings(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, request TEXT NOT NULL, settings TEXT NOT NULL);
 CREATE TABLE thread_sessions(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,remote TEXT NOT NULL,profile_id TEXT NOT NULL DEFAULT '');
-CREATE TABLE threads(id TEXT PRIMARY KEY DEFAULT(lower(hex(randomblob(16)))), space TEXT NOT NULL REFERENCES spaces(id),title TEXT NOT NULL,draft TEXT NOT NULL DEFAULT '',archived INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE threads(id TEXT PRIMARY KEY DEFAULT(lower(hex(randomblob(16)))), space TEXT NOT NULL REFERENCES spaces(id),title TEXT NOT NULL,draft TEXT NOT NULL DEFAULT '',archived INTEGER NOT NULL DEFAULT 0, handoff INTEGER NOT NULL DEFAULT 0 CHECK(handoff IN (0,1)), compacted INTEGER NOT NULL DEFAULT 0 CHECK(compacted IN (0,1)));
 CREATE TABLE tickets(ticket TEXT PRIMARY KEY,thread TEXT NOT NULL,org TEXT NOT NULL,space TEXT NOT NULL,project INTEGER NOT NULL,kind TEXT NOT NULL,payload TEXT NOT NULL,card TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'pending',message TEXT,error TEXT,result TEXT,boot TEXT,expires INTEGER NOT NULL,created INTEGER NOT NULL);
 CREATE TABLE today_balances(org TEXT NOT NULL,service TEXT NOT NULL,value TEXT NOT NULL,unit TEXT NOT NULL,PRIMARY KEY(org,service));
 CREATE TABLE today_dialogues(request TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,status TEXT NOT NULL);
@@ -287,22 +282,16 @@ CREATE TABLE today_message_times(
 CREATE TABLE today_proposals(id INTEGER PRIMARY KEY,org TEXT NOT NULL,title TEXT NOT NULL,state TEXT NOT NULL);
 CREATE TABLE tool_approvals(token TEXT PRIMARY KEY,thread TEXT NOT NULL,tool TEXT NOT NULL DEFAULT '',call TEXT NOT NULL,ticket TEXT,expires INTEGER NOT NULL);
 CREATE TABLE usage_cursors(digest TEXT PRIMARY KEY,stamp TEXT NOT NULL,cursor TEXT NOT NULL);
-CREATE TABLE usage_details(
-        provider TEXT NOT NULL,source TEXT NOT NULL,event TEXT NOT NULL,
-        turn INTEGER NOT NULL,from_log INTEGER NOT NULL,
-        input_tokens INTEGER NOT NULL,output_tokens INTEGER NOT NULL,
-        cache_read_tokens INTEGER NOT NULL,cache_write_tokens INTEGER NOT NULL,
-        PRIMARY KEY(provider,source,event),
-        FOREIGN KEY(provider,source,event) REFERENCES usage_events(provider,source,event) ON DELETE CASCADE
-    );
-CREATE TABLE usage_events(provider TEXT NOT NULL,source TEXT NOT NULL,event TEXT NOT NULL,session TEXT NOT NULL,model TEXT NOT NULL,at INTEGER NOT NULL,tokens INTEGER NOT NULL,usd REAL,PRIMARY KEY(provider,source,event));
+CREATE TABLE "usage_details" (event_id INTEGER PRIMARY KEY REFERENCES usage_events(id) ON DELETE CASCADE,
+          turn INTEGER NOT NULL, from_log INTEGER NOT NULL CHECK(from_log IN (0,1)),
+          input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL,
+          cache_read_tokens INTEGER NOT NULL, cache_write_tokens INTEGER NOT NULL) STRICT;
+CREATE TABLE "usage_events" (id INTEGER PRIMARY KEY, provider TEXT NOT NULL, source TEXT NOT NULL, event TEXT NOT NULL,
+          session TEXT NOT NULL, model TEXT NOT NULL, at INTEGER NOT NULL, tokens INTEGER NOT NULL,
+          usd REAL, UNIQUE(provider,source,event)) STRICT;
 CREATE TABLE usage_limits(provider TEXT NOT NULL,profile_id TEXT NOT NULL DEFAULT '',bucket TEXT NOT NULL,used REAL NOT NULL,reset INTEGER NOT NULL,seen INTEGER NOT NULL,PRIMARY KEY(provider,profile_id,bucket));
-CREATE TABLE usage_log_meta(
-        provider TEXT NOT NULL,source TEXT NOT NULL,event TEXT NOT NULL,
-        profile TEXT NOT NULL,hour INTEGER NOT NULL,long_context INTEGER NOT NULL,
-        PRIMARY KEY(provider,source,event),
-        FOREIGN KEY(provider,source,event) REFERENCES usage_events(provider,source,event) ON DELETE CASCADE
-    );
+CREATE TABLE "usage_log_meta" (event_id INTEGER PRIMARY KEY REFERENCES usage_events(id) ON DELETE CASCADE,
+          profile TEXT NOT NULL, hour INTEGER NOT NULL, long_context INTEGER NOT NULL CHECK(long_context IN (0,1))) STRICT;
 CREATE TABLE usage_signals(
         provider TEXT NOT NULL,session TEXT NOT NULL,at INTEGER NOT NULL,
         category TEXT NOT NULL,position INTEGER NOT NULL,from_app INTEGER NOT NULL,
@@ -315,7 +304,7 @@ CREATE TABLE weekly_memory_candidates(
         org_scope TEXT NOT NULL,project TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
         scope_kind TEXT NOT NULL,kind TEXT NOT NULL,pattern TEXT NOT NULL,example TEXT NOT NULL,
         promoted_from_ids TEXT NOT NULL,PRIMARY KEY(org_scope,project,scope_kind,kind,pattern));
-CREATE TABLE worker_hosts(id TEXT PRIMARY KEY,org TEXT NOT NULL,name TEXT NOT NULL,alias TEXT NOT NULL,capabilities TEXT NOT NULL, connector_id TEXT, account_id TEXT,UNIQUE(org,alias));
+CREATE TABLE worker_hosts(id TEXT PRIMARY KEY,org TEXT NOT NULL,name TEXT NOT NULL,alias TEXT NOT NULL,capabilities TEXT NOT NULL, connector_id TEXT, account_id TEXT, disabled INTEGER NOT NULL DEFAULT 0 CHECK(disabled IN (0,1)),UNIQUE(org,alias));
 CREATE TABLE workflow_runs(
     id TEXT PRIMARY KEY, artifact TEXT NOT NULL, org TEXT NOT NULL, thread TEXT NOT NULL,
     body TEXT NOT NULL, state TEXT NOT NULL, updated INTEGER NOT NULL DEFAULT (unixepoch())
@@ -362,14 +351,17 @@ CREATE INDEX proposal_metrics ON improvement_verifications(proposal,id);
 CREATE INDEX proposal_tool_at ON proposal_tool(at);
 CREATE INDEX repeated_prompts ON prompt_observations(org,space,pattern);
 CREATE INDEX restart_resume_links_root_thread ON restart_resume_links(root, thread);
+CREATE INDEX restart_resumes_created ON restart_resumes(created_at);
 CREATE INDEX routine_pending ON routine_runs(status,due);
 CREATE INDEX routines_after ON routines(parent) WHERE parent IS NOT NULL;
 CREATE INDEX routines_by_org ON routines(org);
 CREATE INDEX routines_due ON routines(next_at) WHERE enabled=1 AND next_at IS NOT NULL;
 CREATE INDEX run_activities_thread ON run_activities(thread,id);
-CREATE INDEX run_jobs_state ON run_jobs(json_extract(record,'$.state'),started);
+CREATE INDEX run_jobs_running_lease ON run_jobs(lease_until) WHERE state='running';
+CREATE INDEX run_jobs_state ON run_jobs(state,started);
 CREATE INDEX run_jobs_thread ON run_jobs(thread);
 CREATE INDEX run_jobs_wait ON run_jobs(subject) WHERE subject IS NOT NULL;
+CREATE INDEX run_jobs_wait_next ON run_jobs(next_at) WHERE subject IS NOT NULL;
 CREATE INDEX run_lessons_space ON run_lessons(org, space, updated DESC);
 CREATE UNIQUE INDEX runner_profiles_active_idx
     ON runner_profiles(runner) WHERE is_active = 1;
@@ -382,6 +374,7 @@ CREATE INDEX tickets_by_thread ON tickets(thread);
 CREATE INDEX today_messages_at ON today_message_times(at);
 CREATE INDEX usage_period ON usage_events(at);
 CREATE INDEX usage_session ON usage_events(provider,session,source);
+CREATE INDEX usage_source_session ON usage_events(source,session);
 CREATE INDEX wait_roots_root ON wait_roots(root);
 CREATE INDEX workflow_runs_state ON workflow_runs(state,updated);
 CREATE INDEX worktree_queue ON worktree_locks(process,root,ticket);
@@ -477,7 +470,8 @@ CREATE TRIGGER memories_au AFTER UPDATE ON memories BEGIN
 CREATE TRIGGER renderer_thread_created AFTER INSERT ON threads BEGIN
         INSERT INTO thread_activity VALUES(new.id,strftime('%Y-%m-%dT%H:%M:%fZ','now')); END;
 CREATE TRIGGER run_first_state AFTER INSERT ON run_jobs BEGIN
-        INSERT INTO run_origins(job,state,at) VALUES(NEW.id,json_extract(NEW.record,'$.state'),json_extract(NEW.record,'$.nextAt'));END;
+                 INSERT INTO run_origins(job,state,at) VALUES(new.id,new.state,new.next_at);
+             END;
 CREATE TRIGGER runner_scratch_finished AFTER UPDATE OF state ON deliveries
 WHEN NEW.state<>'submitted' BEGIN UPDATE runner_scratch SET due=unixepoch()+604800 WHERE thread=NEW.thread; END;
 CREATE TRIGGER wait_resumes_clear_deleted_followup AFTER DELETE ON followups

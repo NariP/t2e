@@ -201,16 +201,18 @@ impl Gate {
         card["title"] = json!(clip(&task, 180));
         card["design"] = json!(self.design);
         card["review"] = json!(self.review);
-        db.execute(
-            "INSERT INTO messages(thread,role,request,body)VALUES(?,'assistant',?,?)",
-            params![
-                parent,
-                key,
-                format!(
-                    "```t2e-review\n{}\n```",
-                    card.to_string().replace('`', "\\u0060")
-                )
-            ],
+        crate::workspace::messages::append_with(
+            db,
+            &parent,
+            "assistant",
+            &format!(
+                "```t2e-review\n{}\n```",
+                card.to_string().replace('`', "\\u0060")
+            ),
+            crate::workspace::messages::Fields {
+                request: Some(&key),
+                ..Default::default()
+            },
         )
         .map_err(err)?;
         if state == "fixing" {

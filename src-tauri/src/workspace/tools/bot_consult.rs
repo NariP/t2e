@@ -1,7 +1,6 @@
 use super::{error, Context, Effect, Result, Scope};
 use crate::today::bots;
 use crate::workspace::model::{new_thread, relay};
-use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -82,28 +81,20 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
             "memoryPreview": memory_preview,
         }));
     }
-    let target_thread: String = match ctx
-        .db
-        .query_row(
-            "SELECT id FROM threads WHERE space=? AND archived=0 ORDER BY rowid DESC LIMIT 1",
-            [&bot_id],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(error)?
-    {
-        Some(id) => id,
-        None => {
-            let tx = rusqlite::Transaction::new_unchecked(
-                ctx.db,
-                rusqlite::TransactionBehavior::Immediate,
-            )
-            .map_err(error)?;
-            let id = new_thread(&tx, &bot_id, &bot_name)?;
-            tx.commit().map_err(error)?;
-            id
-        }
-    };
+    let target_thread: String =
+        match crate::workspace::model::newest_active_thread(ctx.db, &bot_id).map_err(error)? {
+            Some(id) => id,
+            None => {
+                let tx = rusqlite::Transaction::new_unchecked(
+                    ctx.db,
+                    rusqlite::TransactionBehavior::Immediate,
+                )
+                .map_err(error)?;
+                let id = new_thread(&tx, &bot_id, &bot_name)?;
+                tx.commit().map_err(error)?;
+                id
+            }
+        };
 
     let branch = if scope.project {
         crate::organizations::project_git::active_branch(ctx.db, ctx.thread)

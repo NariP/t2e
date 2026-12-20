@@ -228,7 +228,7 @@ pub(super) const INPUTS: &str = "WITH inputs AS (
             json_extract(s.config,'$.readAction'),
             CASE WHEN json_extract(s.config,'$.service')!='gmail' THEN json_extract(s.config,'$.target') END)
         END AS shared_key
-    FROM inbox_sources s WHERE s.id NOT IN (SELECT source FROM inbox_paused)
+    FROM inbox_sources s WHERE s.paused=0
 )";
 
 struct Route {
@@ -331,16 +331,12 @@ pub fn ingest_on(
     } else {
         normalize(&src, data)?
     };
-    if src.service == "slack" && data["partialSearch"] == true {
-        tx.execute(
-            "INSERT OR IGNORE INTO inbox_partial(source) VALUES(?)",
-            [id],
-        )
-        .map_err(error)?;
-    } else {
-        tx.execute("DELETE FROM inbox_partial WHERE source=?", [id])
-            .map_err(error)?;
-    }
+    let partial = src.service == "slack" && data["partialSearch"] == true;
+    tx.execute(
+        "UPDATE inbox_sources SET partial=? WHERE id=?",
+        params![partial, id],
+    )
+    .map_err(error)?;
     let snapshot = (src.service == "calendar").then(|| day.to_string());
     if snapshot.is_some() {
         tx.execute("DELETE FROM inbox_calendar_snapshot WHERE notice IN (SELECT id FROM notices WHERE source=?)",[id]).map_err(error)?;
@@ -441,18 +437,18 @@ pub(super) const CLASSIFIED: &str = concat!("WITH feedback AS (
  SELECT source,place,cast(round(15*(avg(level)-1)) AS INTEGER) adjustment
  FROM feedback GROUP BY source,place HAVING count(*)>=5
 ), scored AS (
- SELECT n.id,n.source,n.sender,n.title,n.body,n.place,n.at,n.url,n.important,n.attention,n.unread,n.todo,n.reply_target,s.org,s.name AS source_name,json_extract(s.config,'$.replyAction') AS reply_action,coalesce(f.adjustment,ch.adjustment,0) adjustment,
+ SELECT n.id,n.source,n.sender,n.title,n.body,n.place,n.at,n.url,n.important,n.attention,n.unread,n.archived,s.paused,n.todo,n.reply_target,s.org,s.name AS source_name,json_extract(s.config,'$.replyAction') AS reply_action,coalesce(f.adjustment,ch.adjustment,0) adjustment,
   EXISTS(SELECT 1 FROM spaces p WHERE p.kind='project' AND p.org=s.org AND p.connected=1 AND instr(lower(n.title||' '||n.body),lower(p.name))>0) project_match,
  json_extract(s.config,'$.service') AS service, json_extract(s.config,'$.target') AS target,
  a.result AS analysis, ",notice_policy!()," policy
  FROM notices n JOIN inbox_sources s ON s.id=n.source LEFT JOIN inbox_analysis a ON a.notice=n.id LEFT JOIN stats f ON f.source=n.source AND f.place=n.place AND f.sender=n.sender LEFT JOIN channel_stats ch ON ch.source=n.source AND ch.place=n.place WHERE s.org=?1 AND (json_extract(s.config,'$.service')!='calendar' OR EXISTS(SELECT 1 FROM inbox_calendar_snapshot cs JOIN inbox_calendar_runs r ON r.source=n.source AND r.ok=1 AND r.day=cs.day WHERE cs.notice=n.id AND cs.day=date('now','localtime'))) AND (?2='' OR instr(lower(n.title||' '||n.body||' '||n.sender||' '||n.place),lower(?2))>0) AND (?3=0 OR n.unread=1)
 ), adjusted AS (
- SELECT id,source,sender,title,body,place,at,url,important,attention,unread,todo,reply_target,org,source_name,reply_action,adjustment,project_match,service,target,analysis,policy,
+ SELECT id,source,sender,title,body,place,at,url,important,attention,unread,archived,paused,todo,reply_target,org,source_name,reply_action,adjustment,project_match,service,target,analysis,policy,
  max(0,min(100,coalesce(json_extract(analysis,'$.score'),
     CASE WHEN important THEN 75 ELSE 47 END + 20*project_match) + adjustment)) score
  FROM scored
 ), classified AS (
- SELECT id,source,sender,title,body,place,at,url,attention,unread,todo,reply_target,org,source_name,reply_action,adjustment,project_match,service,target,analysis,policy,score,
+ SELECT id,source,sender,title,body,place,at,url,attention,unread,archived,paused,todo,reply_target,org,source_name,reply_action,adjustment,project_match,service,target,analysis,policy,score,
  coalesce(policy, CASE
     WHEN service='slack' THEN CASE
         WHEN coalesce(json_extract(analysis,'$.reply'),attention) THEN 'reply'
@@ -461,7 +457,7 @@ pub(super) const CLASSIFIED: &str = concat!("WITH feedback AS (
     WHEN analysis IS NOT NULL AND service='gmail' THEN json_extract(analysis,'$.label')
     WHEN attention THEN 'reply' WHEN score>=60 THEN 'important' ELSE 'normal' END) bucket FROM adjusted
 )");
-const LIST: &str = "SELECT json_object('id',id,'source',source,'sourceName',source_name,'archived',json(CASE WHEN EXISTS(SELECT 1 FROM inbox_archived a WHERE a.notice=classified.id) THEN 'true' ELSE 'false' END),'sender',sender,'title',title,'body',body,'place',place,'timestamp',at,'url',url,'bucket',bucket,'score',score,'summary',json_extract(analysis,'$.summary'),
+const LIST: &str = "SELECT json_object('id',id,'source',source,'sourceName',source_name,'archived',json(CASE WHEN archived=1 THEN 'true' ELSE 'false' END),'sender',sender,'title',title,'body',body,'place',place,'timestamp',at,'url',url,'bucket',bucket,'score',score,'summary',json_extract(analysis,'$.summary'),
     'classification',json(CASE WHEN policy IS NULL AND analysis IS NOT NULL THEN json_object(
     'label',CASE WHEN service!='slack' THEN json_extract(analysis,'$.label')
         WHEN bucket='reply' AND score>=80 THEN 'reply_important' WHEN bucket='reply' THEN 'reply'
@@ -514,9 +510,9 @@ pub(crate) fn mark_notice(db: &Connection, org: &str, id: i64, action: &str) -> 
     }
     let sql = match action {
         "archive" => {
-            format!("{RELATED} INSERT OR IGNORE INTO inbox_archived(notice) SELECT id FROM related")
+            format!("{RELATED} UPDATE notices SET archived=1 WHERE id IN related")
         }
-        "restore" => format!("{RELATED} DELETE FROM inbox_archived WHERE notice IN related"),
+        "restore" => format!("{RELATED} UPDATE notices SET archived=0 WHERE id IN related"),
         "unread" => format!("{RELATED} UPDATE notices SET unread=1 WHERE id IN related"),
         _ => return Err("Unknown notification action".into()),
     };
@@ -565,7 +561,7 @@ pub fn dispatch(db: &mut Connection, action: Action) -> Result<Value> {
             );
         }
         Action::Sources { organization } => {
-            return rows(db,"SELECT json_patch(config,json_object('id',id,'enabled',json(CASE WHEN EXISTS(SELECT 1 FROM inbox_paused p WHERE p.source=inbox_sources.id) THEN 'false' ELSE 'true' END),'lastChecked',(SELECT datetime(attempted,'unixepoch') FROM inbox_poll p WHERE p.source=inbox_sources.id),'partialSearch',json(CASE WHEN EXISTS (SELECT 1 FROM inbox_partial WHERE source=id) THEN 'true' ELSE 'false' END))) FROM inbox_sources WHERE org=? ORDER BY name,id",[organization]);
+            return rows(db,"SELECT json_patch(config,json_object('id',id,'enabled',json(CASE WHEN paused=1 THEN 'false' ELSE 'true' END),'lastChecked',(SELECT datetime(attempted,'unixepoch') FROM inbox_poll p WHERE p.source=inbox_sources.id),'partialSearch',json(CASE WHEN partial=1 THEN 'true' ELSE 'false' END))) FROM inbox_sources WHERE org=? ORDER BY name,id",[organization]);
         }
         Action::Rules { organization } => {
             return rows(db,"SELECT json_object('id',id,'field',field,'term',term,'label',label) FROM inbox_rules WHERE org=? ORDER BY id DESC",[organization]);
@@ -703,11 +699,10 @@ pub fn dispatch(db: &mut Connection, action: Action) -> Result<Value> {
             enabled,
         } => {
             source(&tx, &organization, &id)?;
-            if enabled {
-                tx.execute("DELETE FROM inbox_paused WHERE source=?", [id])
-            } else {
-                tx.execute("INSERT OR IGNORE INTO inbox_paused(source) VALUES(?)", [id])
-            }
+            tx.execute(
+                "UPDATE inbox_sources SET paused=? WHERE id=?",
+                params![!enabled, id],
+            )
             .map_err(error)?;
             Value::Null
         }

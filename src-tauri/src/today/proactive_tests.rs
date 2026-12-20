@@ -31,7 +31,7 @@ fn act(db: &mut Connection, org: &str, args: Value) -> Result<Value> {
 fn reconciliation_closes_only_proven_sources_in_their_organization() {
     let (_tmp, root, db) = fixture();
     crate::inbox::model::setup(&db).unwrap();
-    db.execute_batch("INSERT INTO inbox_sources VALUES('feed','a','Feed','{}');
+    db.execute_batch("INSERT INTO inbox_sources(id,org,name,config) VALUES('feed','a','Feed','{}');
         INSERT INTO notices(id,source,external,sender,title,body,place,reply_target,attention,important)
         VALUES(8,'feed','n','Sender','Review','','','','1',1);
         INSERT INTO tasks(request,parent,child,prompt) VALUES('j','talk','work','Deploy');").unwrap();
@@ -45,7 +45,7 @@ fn reconciliation_closes_only_proven_sources_in_their_organization() {
         "INSERT INTO open_threads(org_id,source_ref) VALUES
         ('b','notice:8'),('personal','journal:1'),('b','job:j'),('a','job:missing');
         UPDATE journal SET evidence='Done' WHERE id=1;
-        INSERT INTO inbox_archived VALUES(8);
+        UPDATE notices SET archived=1 WHERE id=8;
         UPDATE tasks SET state='done' WHERE request='j';",
     )
     .unwrap();

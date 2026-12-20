@@ -46,7 +46,7 @@ pub(super) fn seed_group(
 }
 const PARKED: &str = "SELECT r.root AS root,j.thread AS thread,j.rowid AS at FROM wait_roots r JOIN run_jobs j ON j.id=r.job
     LEFT JOIN wait_resumes w ON w.job=r.job LEFT JOIN followups f ON f.id=w.followup
-    WHERE (j.subject IS NOT NULL AND json_extract(j.record,'$.state')='waiting') OR f.state IN ('ready','held')";
+    WHERE (j.subject IS NOT NULL AND j.state='waiting') OR f.state IN ('ready','held')";
 pub(super) fn parked_root(db: &Connection, thread: &str) -> Result<Option<String>> {
     if !exists(db, "wait_roots")? || !exists(db, "followups")? {
         return Ok(None);
@@ -183,7 +183,7 @@ pub(crate) fn conversation_result(db: &Connection, thread: &str) -> Result<Optio
     }
     let latest:Option<(String,String)>=db.query_row("SELECT role,body FROM messages WHERE thread=? AND role IN ('assistant','error') ORDER BY rowid DESC LIMIT 1",[thread],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)?;
     let Some((role, body)) = latest else {
-        let terminal:Option<String>=db.query_row("SELECT json_extract(record,'$.state') FROM run_jobs WHERE thread=? AND json_extract(record,'$.state') IN ('succeeded','failed','cancelled','uncertain') ORDER BY rowid DESC LIMIT 1",[thread],|r|r.get(0)).optional().map_err(err)?;
+        let terminal:Option<String>=db.query_row("SELECT state FROM run_jobs WHERE thread=? AND state IN ('succeeded','failed','cancelled','uncertain') ORDER BY rowid DESC LIMIT 1",[thread],|r|r.get(0)).optional().map_err(err)?;
         if let Some(status) = terminal {
             if crate::routines::model::agent_settled(db, thread)? {
                 return Ok(Some(format!("Conversation {status}")));

@@ -90,7 +90,6 @@ fn sources(
     }
 
     if has_table(db, "notices")? && has_table(db, "inbox_sources")? {
-        let has_archived = has_table(db, "inbox_archived")?;
         let has_rules = has_table(db, "inbox_rules")?;
         let has_replies = has_table(db, "inbox_replies")?;
         let policy_expr = if has_rules {
@@ -100,11 +99,6 @@ fn sources(
               ORDER BY r.id DESC LIMIT 1)"
         } else {
             "NULL"
-        };
-        let archived_filter = if has_archived {
-            " AND NOT EXISTS(SELECT 1 FROM inbox_archived a WHERE a.notice = n.id)"
-        } else {
-            ""
         };
         let replies_filter = if has_replies {
             " AND NOT EXISTS(SELECT 1 FROM inbox_replies ir WHERE ir.notice = n.id AND ir.phase = 'sent')"
@@ -116,10 +110,10 @@ fn sources(
                SELECT n.id, s.org, n.title, n.sender, n.attention, n.at, n.url, {policy_expr} AS policy
                FROM notices n
                JOIN inbox_sources s ON s.id = n.source
-               WHERE n.unread = 1
+               WHERE n.unread = 1 AND n.archived=0
                  AND coalesce(json_extract(s.config, '$.service'), '') != 'calendar'
                  AND (?1 = '' OR s.org = ?1)
-                 AND s.org NOT IN (SELECT value FROM json_each(?2)){archived_filter}{replies_filter}
+                 AND s.org NOT IN (SELECT value FROM json_each(?2)){replies_filter}
              )
              SELECT id, org,
                     coalesce(nullif(trim(url), ''), 'notice:#' || id),
@@ -285,7 +279,7 @@ pub fn reconcile_open_threads(tx: &Transaction<'_>, org: &str, hidden: &[String]
             "WITH completed(organization,source) AS (
             SELECT s.org,'job:'||j.id FROM run_jobs j
             JOIN threads t ON t.id=j.thread JOIN spaces s ON s.id=t.space
-            WHERE json_extract(j.record,'$.state')='succeeded'
+            WHERE j.state='succeeded'
             AND NOT EXISTS(SELECT 1 FROM tasks k WHERE k.request=j.id)
         ) {RESOLVE_THREADS}"
         ))?;
@@ -298,11 +292,6 @@ pub fn reconcile_open_threads(tx: &Transaction<'_>, org: &str, hidden: &[String]
     ) {RESOLVE_THREADS}"
     ))?;
     if has_table(tx, "notices")? && has_table(tx, "inbox_sources")? {
-        let archived = if has_table(tx, "inbox_archived")? {
-            " OR EXISTS(SELECT 1 FROM inbox_archived a WHERE a.notice=n.id)"
-        } else {
-            ""
-        };
         let replies = if has_table(tx, "inbox_replies")? {
             " OR EXISTS(SELECT 1 FROM inbox_replies r WHERE r.notice=n.id AND r.phase='sent')"
         } else {
@@ -311,7 +300,7 @@ pub fn reconcile_open_threads(tx: &Transaction<'_>, org: &str, hidden: &[String]
         count += apply(&format!(
             "WITH completed(organization,source) AS (
             SELECT s.org,'notice:'||n.id FROM notices n
-            JOIN inbox_sources s ON s.id=n.source WHERE n.unread=0{archived}{replies}
+            JOIN inbox_sources s ON s.id=n.source WHERE n.unread=0 OR n.archived=1{replies}
         ) {RESOLVE_THREADS}"
         ))?;
     }

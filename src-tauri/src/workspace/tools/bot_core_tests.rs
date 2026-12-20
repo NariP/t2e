@@ -311,13 +311,21 @@ fn p66_existing_database_keeps_the_original_task_and_serializes_pending_revision
     )
     .unwrap();
     let home = tempfile::tempdir().unwrap();
-    f.db.execute(
-        "VACUUM INTO ?",
-        [home.path().join("workspace.sqlite3").to_str().unwrap()],
-    )
-    .unwrap();
-    let old = Connection::open(home.path().join("workspace.sqlite3")).unwrap();
-    old.execute_batch("DROP TABLE IF EXISTS task_continuations; PRAGMA user_version=0;")
+    let old = crate::test_support::legacy_copy(
+        home.path(),
+        &f.db,
+        &[
+            "spaces",
+            "threads",
+            "tasks",
+            "bot_config",
+            "bot_renderer_settings",
+            "thread_run_settings",
+            "permissions",
+            "messages",
+        ],
+    );
+    old.execute_batch("DROP TABLE IF EXISTS task_continuations;")
         .unwrap();
     drop(old);
     let mut db = database(home.path()).unwrap();

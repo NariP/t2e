@@ -69,14 +69,8 @@ pub(super) fn flush(
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(err)?;
     for bot in bots {
-        let chat: Option<String> = db
-            .query_row(
-                "SELECT id FROM threads WHERE space=? AND archived=0 ORDER BY rowid DESC LIMIT 1",
-                [&bot],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(err)?;
+        let chat: Option<String> =
+            crate::workspace::model::newest_active_thread(db, &bot).map_err(err)?;
         if let Some(parent) = chat {
             if !crate::routines::model::agent_settled(db, &parent)? {
                 db.execute("UPDATE bot_receipts SET due=? WHERE parent IN (SELECT id FROM threads WHERE space=?) AND due<=?",params![now+5,bot,now]).map_err(err)?;
@@ -190,11 +184,8 @@ fn try_deliver(
         return Ok(true);
     }
     if quiet {
-        db.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,'system',?)",
-            params![parent, results::fallback(&originals)],
-        )
-        .map_err(err)?;
+        crate::workspace::messages::append_system(&db, &parent, &results::fallback(&originals))
+            .map_err(err)?;
         return Ok(true);
     }
     let (kind, instruction) = if choose {

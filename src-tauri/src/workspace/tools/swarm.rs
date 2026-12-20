@@ -1436,10 +1436,10 @@ mod tests {
         );
         assert_eq!(w2["spawned"], true, "{w2}");
 
-        db.execute(
-            "UPDATE tasks SET state='ready' WHERE child=?1",
-            [&w1_thread],
-        )
+        crate::workspace::transitions::immediate(&db, |tx| {
+            use crate::workspace::model::delegation::{set_state, TaskChange};
+            set_state(tx, TaskChange::Reopen { child: &w1_thread }).map(|_| ())
+        })
         .unwrap();
         let interrupted_flag: i64 = db
             .query_row(

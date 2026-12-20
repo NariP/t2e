@@ -103,9 +103,10 @@ fn save(
         )
         .map_err(err)?;
     }
-    tx.execute(
-        "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
-        params![r.thread, format!("{}\n\n{shown}", r.model)],
+    crate::workspace::messages::append_assistant(
+        &tx,
+        &r.thread,
+        &format!("{}\n\n{shown}", r.model),
     )
     .map_err(err)?;
     set_state(&tx, id, Change::Done)?;

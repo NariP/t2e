@@ -472,8 +472,8 @@ fn boot_restore_backs_off_two_five_fifteen_thirty_seconds_for_five_attempts() {
 #[test]
 fn remote_preference_migrates_old_tables_and_keeps_ports_across_reopen() {
     let root = tempdir().unwrap();
-    let db = model::database(root.path()).unwrap();
-    db.execute_batch("DROP TABLE IF EXISTS remote_preference;CREATE TABLE remote_preference(id INTEGER PRIMARY KEY CHECK(id=1),restore INTEGER NOT NULL,error TEXT);INSERT INTO remote_preference VALUES(1,1,'old');PRAGMA user_version=0").unwrap();
+    let db = crate::test_support::legacy_database(root.path());
+    db.execute_batch("DROP TABLE IF EXISTS remote_preference;CREATE TABLE remote_preference(id INTEGER PRIMARY KEY CHECK(id=1),restore INTEGER NOT NULL,error TEXT);INSERT INTO remote_preference VALUES(1,1,'old')").unwrap();
     drop(db);
     let db = model::database(root.path()).unwrap();
     assert_eq!(

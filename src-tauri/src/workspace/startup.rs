@@ -10,6 +10,11 @@ pub(crate) fn run(db: &Connection) -> Result<()> {
     )
     .map_err(err)?;
     super::legacy_baseline::workspace::expired_approvals(db)?;
+    db.execute(
+        "DELETE FROM restart_resumes WHERE created_at < unixepoch()-30*86400",
+        [],
+    )
+    .map_err(err)?;
     crate::onboarding::profiles::ensure_defaults(db)?;
     let retention = crate::organizations::run_records::pending_retention(db)?;
     crate::organizations::run_records::prune_due(db, retention)?;

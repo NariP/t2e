@@ -267,10 +267,11 @@ fn parity_legacy_profile_keeps_messages_and_feedback_on_upgrade() {
     let mut f = fixture();
     let next = tempdir().unwrap();
     {
-        let db = database(f.profile.path()).unwrap();
+        let source = database(f.profile.path()).unwrap();
+        let db = crate::test_support::legacy_copy(next.path(), &source, &["spaces", "threads"]);
         db.execute_batch("DROP TRIGGER IF EXISTS feedback_updated; DROP TRIGGER IF EXISTS feedback_added;
             DROP TABLE IF EXISTS feedback_order; DROP TABLE IF EXISTS thread_handoff;
-            DROP TABLE IF EXISTS relay_notices; DROP TABLE IF EXISTS run_outcomes; PRAGMA user_version=0;
+            DROP TABLE IF EXISTS relay_notices; DROP TABLE IF EXISTS run_outcomes;
             CREATE TABLE IF NOT EXISTS renderer_feedback(message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,body TEXT NOT NULL);").unwrap();
         db.execute(
             "INSERT INTO messages(thread,role,body) VALUES(?,'assistant','legacy answer')",
@@ -284,11 +285,6 @@ fn parity_legacy_profile_keeps_messages_and_feedback_on_upgrade() {
                 json!({"note":"legacy vote","keys":["sharp"],"excerpt":"legacy answer"})
                     .to_string()
             ],
-        )
-        .unwrap();
-        db.execute(
-            "VACUUM INTO ?",
-            [next.path().join("workspace.sqlite3").to_str().unwrap()],
         )
         .unwrap();
     }

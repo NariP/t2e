@@ -119,7 +119,7 @@ fn collect_source(
     let _sync = collector::source_lock(&root.0, id)?;
     if db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM inbox_paused WHERE source=?)",
+            "SELECT EXISTS(SELECT 1 FROM inbox_sources WHERE id=? AND paused=1)",
             [id],
             |r| r.get::<_, bool>(0),
         )

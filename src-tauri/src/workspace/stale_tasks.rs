@@ -15,7 +15,7 @@ pub fn reason(hours: i64) -> String {
 }
 
 const LIVE: &str = "EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=k.child AND d.state='submitted')
-    OR EXISTS(SELECT 1 FROM run_jobs j WHERE j.thread=k.child AND json_extract(j.record,'$.state') IN ('queued','running','waiting'))
+    OR EXISTS(SELECT 1 FROM run_jobs j WHERE j.thread=k.child AND j.state IN ('queued','running','waiting'))
     OR EXISTS(SELECT 1 FROM followups f WHERE f.thread=k.child AND f.state IN ('ready','running','sending','held','awaiting_start'))
     OR EXISTS(SELECT 1 FROM thread_decisions q WHERE q.thread=k.child AND q.state='pending')";
 const MOVED: &str =

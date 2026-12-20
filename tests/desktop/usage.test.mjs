@@ -98,7 +98,9 @@ function recordAppRun(root) {
     db.exec(
       "CREATE TABLE IF NOT EXISTS usage_events(provider TEXT NOT NULL,source TEXT NOT NULL,event TEXT NOT NULL,session TEXT NOT NULL,model TEXT NOT NULL,at INTEGER NOT NULL,tokens INTEGER NOT NULL,usd REAL,PRIMARY KEY(provider,source,event))",
     );
-    db.prepare("INSERT INTO usage_events VALUES(?,?,?,?,?,?,?,?)").run(
+    db.prepare(
+      "INSERT INTO usage_events(provider,source,event,session,model,at,tokens,usd) VALUES(?,?,?,?,?,?,?,?)",
+    ).run(
       "claude",
       "app",
       "app-session:claude-sonnet-4-5",

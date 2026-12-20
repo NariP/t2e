@@ -1426,10 +1426,7 @@ fn stop_clears_both_parked_and_ready_wakes_without_dropping_unrelated_input() {
 #[test]
 fn existing_profile_preserves_records_and_avoids_duplicate_group_result_on_upgrade() {
     use crate::workspace::model::{database, followups};
-    let old = tempdir().unwrap();
-    let mut db = rusqlite::Connection::open(old.path().join("workspace.sqlite3")).unwrap();
-    db.execute_batch(include_str!("../../tests/fixtures/schema-v1.sql"))
-        .unwrap();
+    let (_profile, mut db) = crate::test_support::profile_database();
     db.execute(
         "INSERT OR IGNORE INTO spaces(id,kind,name,org) VALUES('today','today','Today','')",
         [],
@@ -1453,14 +1450,26 @@ fn existing_profile_preserves_records_and_avoids_duplicate_group_result_on_upgra
         now(),
     )
     .unwrap();
-    db.execute_batch("DROP TRIGGER background_receipt; DROP TABLE async_results; DROP TABLE journal_record_keys; PRAGMA user_version=0; PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
-    drop(db);
     let new = tempdir().unwrap();
-    std::fs::copy(
-        old.path().join("workspace.sqlite3"),
-        new.path().join("workspace.sqlite3"),
-    )
-    .unwrap();
+    let old = crate::test_support::legacy_copy(
+        new.path(),
+        &db,
+        &[
+            "spaces",
+            "threads",
+            "journal",
+            "background_commands",
+            "run_jobs",
+            "run_origins",
+            "wait_group_items",
+            "wait_resumes",
+            "wait_roots",
+        ],
+    );
+    old.execute_batch(
+        "DROP TRIGGER background_receipt; DROP TABLE async_results; DROP TABLE journal_record_keys;",
+    ).unwrap();
+    drop(old);
     let mut db = database(new.path()).unwrap();
     crate::organizations::background::finish(&mut db, "check", "failed", Some(7), "log tail")
         .unwrap();

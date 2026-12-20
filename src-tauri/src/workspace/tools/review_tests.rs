@@ -159,7 +159,7 @@ fn start_validates_inputs_and_refuses_read_only() {
 }
 
 #[test]
-fn start_supports_gemini_as_first_or_second_reviewer() {
+fn start_supports_gemini_as_second_reviewer() {
     let f = fixture();
     std::fs::write(f.repo.path().join("app.txt"), "v1\nv2\n").unwrap();
     let calls = RefCell::new(vec![]);
@@ -185,6 +185,40 @@ fn start_supports_gemini_as_first_or_second_reviewer() {
     assert_eq!(recorded.len(), 2);
     assert_eq!(recorded[0].0, RunnerId::Claude);
     assert_eq!(recorded[1].0, RunnerId::Gemini);
+}
+
+#[test]
+fn start_stores_and_runs_gemini_as_first_reviewer() {
+    let f = fixture();
+    std::fs::write(f.repo.path().join("app.txt"), "v1\nv2\n").unwrap();
+    let calls = RefCell::new(vec![]);
+    let mut args = json!({
+        "action": "start",
+        "paths": ["app.txt"],
+        "first": "gemini",
+        "second": "codex",
+        "geminiModel": "gemini-2.5-pro"
+    });
+    let asked = run_tool(&f, &f.thread, false, args.clone(), &calls).unwrap();
+    args["confirmToken"] = asked["approvalRequired"]["token"].clone();
+    let done = run_tool(&f, &f.thread, false, args, &calls).unwrap();
+    assert_eq!(done["stage"], "complete");
+    let stored: (String, String) =
+        f.db.query_row(
+            "SELECT first_reviewer,second_reviewer FROM peer_reviews WHERE thread=?",
+            [&f.thread],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(stored, ("gemini".into(), "codex".into()));
+    assert_eq!(
+        calls
+            .borrow()
+            .iter()
+            .map(|(runner, _)| *runner)
+            .collect::<Vec<_>>(),
+        [RunnerId::Gemini, RunnerId::Codex]
+    );
 }
 
 #[test]

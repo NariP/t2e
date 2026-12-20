@@ -124,7 +124,7 @@ fn v4_removes_exactly_the_eight_logic_triggers_without_changing_rows() {
         .into_iter()
         .filter(|name| !REMOVED.contains(&name.as_str()))
         .collect();
-    apply(&mut db, root.path(), MIGRATIONS).unwrap();
+    s3b_apply(&mut db, &root, 4);
     assert_eq!(version(&db).unwrap(), 4);
     assert_eq!(strings(&db, triggers), kept);
     assert_eq!(kept.len(), 30);
@@ -149,7 +149,7 @@ fn v4_task_and_decision_transitions_match_v3_and_roll_back_together() {
     let root = tempdir().unwrap();
     let mut db = v3(&root);
     db.execute_batch(FIXTURE).unwrap();
-    apply(&mut db, root.path(), MIGRATIONS).unwrap();
+    s3b_apply(&mut db, &root, 4);
     for (id, child) in [("cancelled", "child"), ("archived", "archive")] {
         immediate(&db, |tx| {
             decisions::open(

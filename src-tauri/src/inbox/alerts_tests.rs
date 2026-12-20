@@ -37,7 +37,7 @@ fn say(f: &Fixture, thread: &str, role: &str, body: &str, internal: bool) -> i64
 
 fn alert(f: &Fixture, thread: &str) -> i64 {
     let id = say(f, thread, "assistant", "알림 #1 · sender · request", false);
-    f.db.execute("INSERT INTO inbox_alert_messages VALUES(?)", [id])
+    f.db.execute("UPDATE messages SET inbox_alert=1 WHERE id=?", [id])
         .unwrap();
     id
 }

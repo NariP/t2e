@@ -60,26 +60,23 @@ pub fn save(db: &Connection, thread: &str, through: i64, summary: &str) -> Resul
 }
 
 pub fn mark(db: &Connection, thread: &str) -> Result<()> {
+    db.execute("UPDATE threads SET handoff=1 WHERE id=?", [thread])
+        .map_err(error)?;
+    Ok(())
+}
+
+pub fn mark_compacted(db: &Connection, thread: &str) -> Result<()> {
     db.execute(
-        "INSERT OR IGNORE INTO thread_handoff(thread) VALUES(?)",
+        "UPDATE threads SET compacted=1,handoff=1 WHERE id=?",
         [thread],
     )
     .map_err(error)?;
     Ok(())
 }
 
-pub fn mark_compacted(db: &Connection, thread: &str) -> Result<()> {
-    db.execute(
-        "INSERT OR IGNORE INTO thread_compacted(thread) VALUES(?)",
-        [thread],
-    )
-    .map_err(error)?;
-    mark(db, thread)
-}
-
 pub fn compacted(db: &Connection, thread: &str) -> Result<bool> {
     db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM thread_compacted WHERE thread=?1) AND EXISTS(SELECT 1 FROM thread_handoff WHERE thread=?1)",
+        "SELECT EXISTS(SELECT 1 FROM threads WHERE id=? AND compacted=1 AND handoff=1)",
         [thread],
         |r| r.get(0),
     )
@@ -152,7 +149,7 @@ pub fn handoff(
     use serde_json::{json, Value};
     let pending: bool = db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM thread_handoff WHERE thread=?)",
+            "SELECT EXISTS(SELECT 1 FROM threads WHERE id=? AND handoff=1)",
             [thread],
             |r| r.get(0),
         )

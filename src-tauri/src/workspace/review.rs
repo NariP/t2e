@@ -65,11 +65,7 @@ fn record(
 ) -> Result<(), String> {
     let tx = super::model::completion_transaction(db, "검토 답변과 진행 상태를")?;
     tx.execute("UPDATE peer_reviews SET stage=?1,first_reply=CASE WHEN ?1='peer' THEN ?2 ELSE first_reply END WHERE request=?3",params![next,answer,key]).map_err(error)?;
-    tx.execute(
-        "INSERT INTO messages(thread,role,body)VALUES(?,?,?)",
-        params![thread, role, answer],
-    )
-    .map_err(error)?;
+    super::messages::append(&tx, thread, role, answer).map_err(error)?;
     tx.commit().map_err(error)
 }
 
@@ -163,17 +159,10 @@ pub fn run(
         let tx = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(error)?;
-        tx.execute("INSERT INTO peer_reviews(request,thread,selection,snapshot,stage) VALUES(?,?,?,?,'first')",params![r.request,r.thread,selected,changes]).map_err(error)?;
-        if matches!(initial_id, RunnerId::Claude | RunnerId::Codex) {
-            tx.execute(
-                "INSERT INTO peer_review_order(request,first_reviewer) VALUES(?,?)",
-                params![r.request, initial_id.name()],
-            )
-            .map_err(error)?;
-        }
         tx.execute(
-            "INSERT INTO peer_review_pair(request,first_reviewer,second_reviewer) VALUES(?,?,?)",
-            params![r.request, initial_id.name(), peer_id.name()],
+            "INSERT INTO peer_reviews(request,thread,selection,snapshot,stage,first_reviewer,second_reviewer)
+             VALUES(?,?,?,?,'first',?,?)",
+            params![r.request, r.thread, selected, changes, initial_id.name(), peer_id.name()],
         )
         .map_err(error)?;
         tx.commit().map_err(error)?;
@@ -182,37 +171,18 @@ pub fn run(
     if stage == "complete" {
         return Ok(());
     }
-    let stored_pair: Option<(String, String)> = db
+    let (first_name, second_name): (String, String) = db
         .query_row(
-            "SELECT first_reviewer, second_reviewer FROM peer_review_pair WHERE request=?",
+            "SELECT first_reviewer,second_reviewer FROM peer_reviews WHERE request=?",
             [&r.request],
-            |v| Ok((v.get(0)?, v.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
-        .optional()
         .map_err(error)?;
-    let (initial, peer) = if let Some((first_name, second_name)) = stored_pair {
-        (
-            first_name
-                .parse::<RunnerId>()
-                .map_err(|_| "Invalid review options.".to_owned())?,
-            second_name
-                .parse::<RunnerId>()
-                .map_err(|_| "Invalid review options.".to_owned())?,
-        )
-    } else {
-        let first_codex: bool = db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM peer_review_order WHERE request=? AND first_reviewer='codex')",
-                [&r.request],
-                |v| v.get(0),
-            )
-            .map_err(error)?;
-        if first_codex {
-            (RunnerId::Codex, RunnerId::Claude)
-        } else {
-            (RunnerId::Claude, RunnerId::Codex)
-        }
+    let parse = |name: &str| {
+        name.parse::<RunnerId>()
+            .map_err(|_| "Invalid review options.".to_owned())
     };
+    let (initial, peer) = (parse(&first_name)?, parse(&second_name)?);
     for (pending, engine, next) in [("first", initial, "peer"), ("peer", peer, "complete")] {
         let name = engine.adapter().label();
         if stage != pending {

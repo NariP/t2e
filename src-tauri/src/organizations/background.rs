@@ -229,9 +229,10 @@ pub(crate) fn finish(
                 output,
             },
         )? {
-            tx.execute(
-                "INSERT INTO messages(thread,role,body)VALUES(?,'assistant',?)",
-                params![job.thread, format!("{} · {state}", job.recipe)],
+            crate::workspace::messages::append_assistant(
+                &tx,
+                &job.thread,
+                &format!("{} · {state}", job.recipe),
             )
             .map_err(err)?;
         }

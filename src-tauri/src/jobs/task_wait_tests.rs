@@ -220,7 +220,7 @@ fn a_task_still_waiting_for_a_seat_starts_after_the_app_reopens() {
     let queued: i64 = desk
         .db
         .query_row(
-            "SELECT count(*) FROM run_jobs WHERE json_extract(record,'$.state')='queued'",
+            "SELECT count(*) FROM run_jobs WHERE state='queued'",
             [],
             |r| r.get(0),
         )

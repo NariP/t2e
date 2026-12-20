@@ -76,10 +76,7 @@ pub(in crate::workspace) fn record_from_outcome(
     duration_secs: Option<i64>,
     now: i64,
 ) -> Result<(), String> {
-    let space: Option<String> = db
-        .query_row("SELECT space FROM threads WHERE id=?", [thread], |r| {
-            r.get(0)
-        })
+    let space: Option<String> = crate::workspace::model::thread_space(db, thread)
         .optional()
         .map_err(|e| e.to_string())?;
     let Some(space) = space else {
@@ -164,10 +161,7 @@ pub(in crate::workspace) fn record_run_failure(
     duration_secs: Option<i64>,
     now: i64,
 ) -> Result<(), String> {
-    let space: Option<String> = db
-        .query_row("SELECT space FROM threads WHERE id=?", [thread], |r| {
-            r.get(0)
-        })
+    let space: Option<String> = crate::workspace::model::thread_space(db, thread)
         .optional()
         .map_err(|e| e.to_string())?;
     let Some(space) = space else {

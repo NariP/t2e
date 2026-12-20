@@ -67,7 +67,7 @@ pub fn set_enabled(
     if enabled {
         let exists = db
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM inbox_sources WHERE org=? AND id NOT IN (SELECT source FROM inbox_paused))",
+                "SELECT EXISTS(SELECT 1 FROM inbox_sources WHERE org=? AND paused=0)",
                 [org],
                 |r| r.get::<_, bool>(0),
             )
@@ -100,7 +100,7 @@ fn claim_due(db: &Connection, ids: &str, now: i64) -> Result<Vec<String>> {
         "INSERT INTO inbox_poll(source,attempted,next_attempt,failures)
          SELECT s.id,?2,?3,0 FROM inbox_sources s JOIN inbox_background b ON b.org=s.org
          WHERE s.id IN (SELECT value FROM json_each(?1))
-           AND s.id NOT IN (SELECT source FROM inbox_paused)
+           AND s.paused=0
          ON CONFLICT(source) DO UPDATE SET attempted=excluded.attempted,next_attempt=excluded.next_attempt
          WHERE inbox_poll.next_attempt<=?2 RETURNING source",
     ).map_err(error)?;

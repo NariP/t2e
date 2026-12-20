@@ -77,7 +77,7 @@ pub(super) fn backfill_null_usd(db: &mut Connection) -> Result<()> {
         .prepare(
             "SELECT e.provider, e.source, e.event, e.model, d.input_tokens, d.output_tokens,
                 d.cache_read_tokens, d.cache_write_tokens
-         FROM usage_events e JOIN usage_details d USING(provider,source,event)
+         FROM usage_events e JOIN usage_details d ON d.event_id=e.id
          WHERE e.usd IS NULL AND d.input_tokens >= 0 AND d.output_tokens >= 0
            AND d.cache_read_tokens >= 0 AND d.cache_write_tokens >= 0",
         )
@@ -173,10 +173,10 @@ fn record(db: &Connection, e: Entry) -> Result<()> {
         )
         .map_err(err)?;
     db.execute(
-        "INSERT INTO usage_details(provider,source,event,turn,from_log,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens)
-         SELECT provider,source,event,?4,?5,?6,?7,?8,?9 FROM usage_events
+        "INSERT INTO usage_details(event_id,turn,from_log,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens)
+         SELECT id,?4,?5,?6,?7,?8,?9 FROM usage_events
          WHERE provider=?1 AND source=?2 AND event=?3 AND tokens=?10
-         ON CONFLICT(provider,source,event) DO UPDATE SET
+         ON CONFLICT(event_id) DO UPDATE SET
             input_tokens=excluded.input_tokens,output_tokens=excluded.output_tokens,
             cache_read_tokens=excluded.cache_read_tokens,cache_write_tokens=excluded.cache_write_tokens
          WHERE ?11",

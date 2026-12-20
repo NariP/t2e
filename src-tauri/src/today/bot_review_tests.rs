@@ -308,24 +308,37 @@ fn p67_report_deadlines_survive_upgrade_and_resolved_approvals_disappear() {
     let other = task(&db, "other");
     let id = task(&db, "completed");
     let old = tempfile::tempdir().unwrap();
-    db.execute(
-        "VACUUM INTO ?",
-        [old.path().join("workspace.sqlite3").to_str().unwrap()],
-    )
-    .unwrap();
-    let legacy = Connection::open(old.path().join("workspace.sqlite3")).unwrap();
+    let legacy = crate::test_support::legacy_copy(
+        old.path(),
+        &db,
+        &[
+            "spaces",
+            "threads",
+            "tasks",
+            "bot_config",
+            "bot_renderer_settings",
+        ],
+    );
     legacy
         .execute_batch(
-            "DROP TABLE IF EXISTS bot_receipts; DROP TABLE IF EXISTS bot_design_reviews; PRAGMA user_version=0;",
+            "DROP TABLE IF EXISTS bot_receipts; DROP TABLE IF EXISTS bot_design_reviews;",
         )
         .unwrap();
     drop(legacy);
     let mut db = model::database(old.path()).unwrap();
-    for (key, thread) in [("task", &child), ("other", &other)] {
-        db.execute("INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options)VALUES(?1,?2,?1,?1,'approval',?1,'[]','{}')",params![key,thread]).unwrap();
-    }
-    db.execute_batch("UPDATE thread_decisions SET state='answered' WHERE id='other'")
-        .unwrap();
+    use model::decisions::{open, settle, Opening, Settlement};
+    immediate(&db, |tx| {
+        for (key, thread) in [("task", &child), ("other", &other)] {
+            open(
+                tx,
+                Opening::Card,
+                params![key, thread, key, key, "approval", key, "[]", "{}"],
+            )?;
+        }
+        settle(tx, Settlement::AnswerLive, ["answered", "approve", "other"])?;
+        Ok(())
+    })
+    .unwrap();
     model::delegation::report(&db, &id, "completed", "finished", "done").unwrap();
     assert_eq!(
         count(

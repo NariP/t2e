@@ -531,7 +531,7 @@ fn folder_busy(db: &Connection, project: &str) -> Result<bool> {
         SELECT t.id FROM spaces p JOIN spaces s ON s.id=p.id OR (p.path<>'' AND s.path=p.path)
         JOIN threads t ON t.space=s.id WHERE p.id=?1
     )
-    SELECT EXISTS(SELECT 1 FROM run_jobs WHERE thread IN peers AND json_extract(record,'$.state') IN ('queued','running'))
+    SELECT EXISTS(SELECT 1 FROM run_jobs WHERE thread IN peers AND state IN ('queued','running'))
     OR EXISTS(SELECT 1 FROM deliveries WHERE thread IN peers AND state='submitted')
     OR EXISTS(SELECT 1 FROM routine_runs WHERE thread IN peers AND status='submitted')
     OR EXISTS(SELECT 1 FROM background_commands WHERE thread IN peers AND state IN ('starting','running'))",[project],|r|r.get(0)).map_err(err)
@@ -547,7 +547,7 @@ pub(crate) fn agent_settled(db: &Connection, thread: &str) -> Result<bool> {
     for (table, sql) in [
         (
             "run_jobs",
-            "SELECT EXISTS(SELECT 1 FROM run_jobs WHERE thread=? AND json_extract(record,'$.state') IN ('queued','running','waiting'))",
+            "SELECT EXISTS(SELECT 1 FROM run_jobs WHERE thread=? AND state IN ('queued','running','waiting'))",
         ),
         (
             "tickets",
@@ -800,14 +800,14 @@ pub fn reconcile(db: &mut Connection, at: i64, restart: bool) -> Result<()> {
         ), latest(root,job) AS (
             SELECT p.root,max(j.rowid) FROM paths p LEFT JOIN run_jobs j ON j.id=p.request AND j.thread=p.thread GROUP BY p.root
         )
-        SELECT l.root,json_extract(j.record,'$.state'),
+        SELECT l.root,j.state,
            (SELECT f.state FROM paths p JOIN followups f ON f.thread=p.thread AND
               (f.request=p.request OR f.id=(SELECT followup FROM wait_resumes WHERE job=p.request))
              WHERE p.root=l.root AND (f.state<>'failed' OR p.request=j.id OR NOT EXISTS(SELECT 1 FROM run_jobs WHERE id=p.request))
              ORDER BY f.state='failed',f.id DESC LIMIT 1)
           FROM latest l LEFT JOIN run_jobs j ON j.rowid=l.job"
     } else if has_jobs {
-        "SELECT q.id,json_extract(j.record,'$.state'),NULL FROM routine_runs q LEFT JOIN run_jobs j ON j.id=q.id WHERE q.status IN ('submitted','waiting')"
+        "SELECT q.id,j.state,NULL FROM routine_runs q LEFT JOIN run_jobs j ON j.id=q.id WHERE q.status IN ('submitted','waiting')"
     } else {
         "SELECT id,NULL,NULL FROM routine_runs WHERE status IN ('submitted','waiting')"
     };

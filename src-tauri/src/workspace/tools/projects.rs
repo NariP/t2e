@@ -49,17 +49,11 @@ fn thread_busy(db: &rusqlite::Connection, thread: &str) -> Result<bool> {
     if running {
         return Ok(true);
     }
-    let has_jobs: bool = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='run_jobs')",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(error)?;
+    let has_jobs: bool = crate::workspace::model::table_exists(db, "run_jobs")?;
     if has_jobs {
         return db
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM run_jobs WHERE thread=? AND json_extract(record,'$.state')='running')",
+                "SELECT EXISTS(SELECT 1 FROM run_jobs WHERE thread=? AND state='running')",
                 [thread],
                 |r| r.get(0),
             )
@@ -79,17 +73,11 @@ fn project_busy(db: &rusqlite::Connection, project: &str) -> Result<bool> {
     if running {
         return Ok(true);
     }
-    let has_jobs: bool = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='run_jobs')",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(error)?;
+    let has_jobs: bool = crate::workspace::model::table_exists(db, "run_jobs")?;
     if has_jobs {
         return db
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM run_jobs j JOIN threads t ON t.id=j.thread WHERE t.space=? AND json_extract(j.record,'$.state')='running')",
+                "SELECT EXISTS(SELECT 1 FROM run_jobs j JOIN threads t ON t.id=j.thread WHERE t.space=? AND j.state='running')",
                 [project],
                 |r| r.get(0),
             )

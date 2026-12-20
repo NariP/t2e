@@ -255,12 +255,10 @@ fn remember(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
     if old_soul != profile.soul {
         own_bot(&tx, thread, args)?;
         let diff = soul_diff(&old_soul, &profile.soul);
-        tx.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,'system',?)",
-            params![
-                thread,
-                format!("봇이 SOUL을 수정했어요 (v{before_rev} → v{after_rev}).\n{diff}")
-            ],
+        crate::workspace::messages::append_system(
+            &tx,
+            &thread,
+            &format!("봇이 SOUL을 수정했어요 (v{before_rev} → v{after_rev}).\n{diff}"),
         )
         .map_err(error)?;
         tx.execute(

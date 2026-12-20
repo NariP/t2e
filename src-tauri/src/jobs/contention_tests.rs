@@ -388,7 +388,7 @@ fn interrupted_saves_do_not_block_the_next_message_or_replay_the_first() {
     assert!(result.is_err());
     writer.unwrap().finish();
     assert!(start.elapsed() < Duration::from_secs(60));
-    let (job,state):(String,String)=db.query_row("SELECT json_extract(j.record,'$.state'),d.state FROM run_jobs j JOIN deliveries d ON j.id=d.request WHERE j.id=?",[&turn.request],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+    let (job,state):(String,String)=db.query_row("SELECT j.state,d.state FROM run_jobs j JOIN deliveries d ON j.id=d.request WHERE j.id=?",[&turn.request],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
     assert_eq!(
         (job, state),
         ("uncertain".to_owned(), "uncertain".to_owned())

@@ -32,8 +32,8 @@ fn claim(db: &mut Connection, now: i64) -> Result<Vec<Pending>> {
             json_object('id',n.id,'title',n.title,'sender',n.sender,'place',n.place,'body',substr(n.body,1,12000),'important',n.important)
             FROM inbox_analysis a JOIN notices n ON n.id=a.notice JOIN inbox_sources s ON s.id=n.source
             WHERE a.result IS NULL AND a.attempts<3 AND a.due<=?1
-            AND n.source NOT IN (SELECT source FROM inbox_paused)
-            AND n.id NOT IN (SELECT notice FROM inbox_archived)
+            AND s.paused=0
+            AND n.archived=0
             AND ({}) IS NULL
             ORDER BY s.org,json_extract(s.config,'$.service'),n.id LIMIT 6", model::POLICY);
         let mut stmt = tx.prepare(&sql).map_err(model::error)?;

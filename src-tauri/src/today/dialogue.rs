@@ -129,13 +129,17 @@ fn record_message(
     body: &str,
     request: Option<&str>,
 ) -> Result<()> {
-    let id: i64 = tx
-        .query_row(
-            "INSERT INTO messages(thread,role,body,request) VALUES(?,?,?,?) RETURNING id",
-            params![thread, role, body, request],
-            |r| r.get(0),
-        )
-        .map_err(err)?;
+    let id = crate::workspace::messages::append_with(
+        tx,
+        thread,
+        role,
+        body,
+        crate::workspace::messages::Fields {
+            request,
+            ..Default::default()
+        },
+    )
+    .map_err(err)?;
     tx.execute("INSERT INTO today_message_times(message) VALUES(?)", [id])
         .map_err(err)?;
     Ok(())
@@ -309,11 +313,7 @@ pub(crate) fn respond_started(
         )?;
     }
     if let Err(e) = &result {
-        tx.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,'error',?)",
-            params![input.thread, e],
-        )
-        .map_err(err)?;
+        crate::workspace::messages::append_error(&tx, &input.thread, &e).map_err(err)?;
     }
     tx.execute(
         "UPDATE today_dialogues SET status=? WHERE request=? AND fingerprint=?",

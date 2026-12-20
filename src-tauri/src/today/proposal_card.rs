@@ -69,20 +69,14 @@ pub fn choose(
     if matches.next().is_some() {
         return Err("Choose the suggestion number printed in the briefing.".into());
     }
-    tx.execute(
-        "INSERT INTO messages(thread,role,body) VALUES(?,'user',?)",
-        params![thread, format!("#{selector}")],
-    )
-    .map_err(err)?;
-    tx.execute(
-        "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
-        params![
-            thread,
-            format!(
-                "```t2e-suggestion\n{}\n```",
-                json!({"id":format!("repeat-{}",chosen.id)})
-            )
-        ],
+    crate::workspace::messages::append_user(&tx, &thread, &format!("#{selector}")).map_err(err)?;
+    crate::workspace::messages::append_assistant(
+        &tx,
+        &thread,
+        &format!(
+            "```t2e-suggestion\n{}\n```",
+            json!({"id":format!("repeat-{}",chosen.id)})
+        ),
     )
     .map_err(err)?;
     tx.execute("INSERT INTO proposal_card(thread,proposal,message) VALUES(?,?,?) ON CONFLICT(thread) DO UPDATE SET proposal=excluded.proposal,message=excluded.message",params![thread,chosen.id,tx.last_insert_rowid()]).map_err(err)?;

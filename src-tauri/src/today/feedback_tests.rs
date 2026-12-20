@@ -39,7 +39,7 @@ fn say(db: &Connection, thread: &str, role: &str, body: &str, when: i64) -> i64 
 
 fn feedback(db: &Connection, message: i64) -> Option<(i64, bool, String, String)> {
     db.query_row(
-        "SELECT positivity,correction,source,methods FROM message_feedback WHERE message=?",
+        "SELECT positivity,correction,source,methods FROM inferred_feedback WHERE message=?",
         [message],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )
@@ -301,7 +301,7 @@ fn a_day_sends_at_most_five_batches_of_twenty() {
     })
     .unwrap();
     assert_eq!(sizes, vec![BATCH; CALLS_PER_DAY as usize]);
-    assert_eq!(count(&db, "SELECT count(*) FROM message_feedback"), 100);
+    assert_eq!(count(&db, "SELECT count(*) FROM inferred_feedback"), 100);
 }
 
 #[test]

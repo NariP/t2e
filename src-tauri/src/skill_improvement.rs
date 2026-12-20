@@ -96,7 +96,7 @@ pub(crate) fn refresh_verifications(db: &Connection, org: &str, space: &str) -> 
         let Some(pivot) = pivot else { continue };
         let counts = |after: bool| -> Result<(i64, i64)> {
             db.query_row(
-                "SELECT count(*),coalesce(sum(f.correction),0) FROM message_feedback f JOIN messages m ON m.id=f.message
+                "SELECT count(*),coalesce(sum(f.correction),0) FROM inferred_feedback f JOIN messages m ON m.id=f.message
                  JOIN threads t ON t.id=m.thread WHERE t.space=?1 AND (CASE WHEN ?3 THEN f.message>?2 ELSE f.message<=?2 END)",
                 params![space, pivot, after],
                 |r| Ok((r.get(0)?, r.get(1)?)),

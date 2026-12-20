@@ -475,11 +475,7 @@ fn abandon_in_tx(db: &Transaction<'_>, child: &str, key: &str, reason: &str) -> 
             [child],
         )
         .map_err(error)?;
-        db.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,'error',?)",
-            params![child, reason],
-        )
-        .map_err(error)?;
+        crate::workspace::messages::append_error(&db, &child, &reason).map_err(error)?;
     }
     Ok(())
 }
@@ -693,17 +689,15 @@ pub(crate) fn report_in_tx(
                 "\nWorktree branch: {branch} (ready for review and user-approved merge)"
             ));
         }
-        db.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,?,?)",
-            params![
-                parent,
-                if status == "done" {
-                    "assistant"
-                } else {
-                    "error"
-                },
-                text
-            ],
+        crate::workspace::messages::append(
+            db,
+            &parent,
+            if status == "done" {
+                "assistant"
+            } else {
+                "error"
+            },
+            &text,
         )
         .map_err(error)?;
     }
@@ -737,7 +731,7 @@ pub(crate) fn interrupt_in_tx(
     Ok(())
 }
 const RESTING: &str = "EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=tasks.child AND d.state='submitted')
-    OR EXISTS(SELECT 1 FROM run_jobs j WHERE j.thread=tasks.child AND j.subject IS NOT NULL AND json_extract(j.record,'$.state')='waiting')
+    OR EXISTS(SELECT 1 FROM run_jobs j WHERE j.thread=tasks.child AND j.subject IS NOT NULL AND j.state='waiting')
     OR EXISTS(SELECT 1 FROM followups f WHERE f.thread=tasks.child AND f.state IN ('ready','running','sending','held','awaiting_start'))";
 pub(super) fn close_orphans(db: &mut Connection, reason: &str) -> Result<()> {
     let orphans: Vec<(String, String, String)> = {
@@ -746,9 +740,9 @@ pub(super) fn close_orphans(db: &mut Connection, reason: &str) -> Result<()> {
                 "SELECT child,request,coalesce((SELECT active FROM bot_design_reviews WHERE (design=child OR review=child) AND state IN ('checking','fixing')),request)
                  FROM tasks WHERE state='ready' AND NOT({RESTING})
                  AND NOT EXISTS(SELECT 1 FROM thread_decisions q WHERE q.thread=tasks.child AND q.state='pending')
-                 AND NOT EXISTS(SELECT 1 FROM run_jobs j WHERE j.thread=tasks.child AND json_extract(j.record,'$.state') IN ('queued','running'))
+                 AND NOT EXISTS(SELECT 1 FROM run_jobs j WHERE j.thread=tasks.child AND j.state IN ('queued','running'))
                  AND coalesce((SELECT d.state FROM deliveries d WHERE d.thread=tasks.child ORDER BY d.rowid DESC LIMIT 1),
-                     (SELECT json_extract(j.record,'$.state') FROM run_jobs j WHERE j.id=tasks.request))='uncertain'"
+                     (SELECT j.state FROM run_jobs j WHERE j.id=tasks.request))='uncertain'"
             ))
             .map_err(error)?;
         let rows = stmt

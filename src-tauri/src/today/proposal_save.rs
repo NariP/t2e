@@ -53,11 +53,7 @@ pub(super) fn approve(
             let body = proposal["show"]
                 .as_str()
                 .ok_or("Bot proposal unavailable.")?;
-            db.execute(
-                "INSERT INTO messages(thread,role,body) VALUES(?,'assistant',?)",
-                params![thread, body],
-            )
-            .map_err(err)?;
+            crate::workspace::messages::append_assistant(&db, &thread, &body).map_err(err)?;
             result["bot"] = proposal["id"].clone();
         }
         Some("skill") => {

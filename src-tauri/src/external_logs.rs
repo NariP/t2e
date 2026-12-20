@@ -85,14 +85,11 @@ fn store(
             )
             .map_err(|e| e.to_string())?;
         } else {
-            tx.execute(
-                "INSERT INTO messages(thread,role,body) VALUES(?,?,?)",
-                params![id, entry.role, entry.text],
-            )
-            .map_err(|e| e.to_string())?;
+            let message = crate::workspace::messages::append(&tx, &id, &entry.role, &entry.text)
+                .map_err(|e| e.to_string())?;
             tx.execute(
                 "INSERT INTO external_items(thread,source_key,message) VALUES(?,?,?)",
-                params![id, entry.key, tx.last_insert_rowid()],
+                params![id, entry.key, message],
             )
             .map_err(|e| e.to_string())?;
         }

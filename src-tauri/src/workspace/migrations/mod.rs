@@ -1,5 +1,6 @@
 mod backup;
 mod barrier;
+mod consolidate;
 mod language;
 mod open;
 mod rebuild;
@@ -90,6 +91,116 @@ pub const MIGRATIONS: &[Migration] = &[
              DROP TRIGGER IF EXISTS task_restarted;",
         ),
     },
+    Migration {
+        version: 5,
+        name: "thread_handoff",
+        destructive: true,
+        rebuilds: false,
+        up: Up::Run(|tx| consolidate::flag(tx, "thread_handoff", "thread", "threads", "id", "handoff")),
+    },
+    Migration {
+        version: 6,
+        name: "thread_compacted",
+        destructive: true,
+        rebuilds: false,
+        up: Up::Run(|tx| consolidate::flag(tx, "thread_compacted", "thread", "threads", "id", "compacted")),
+    },
+    Migration {
+        version: 7,
+        name: "inbox_archived",
+        destructive: true,
+        rebuilds: false,
+        up: Up::Run(|tx| consolidate::flag(tx, "inbox_archived", "notice", "notices", "id", "archived")),
+    },
+    Migration {
+        version: 8,
+        name: "inbox_paused",
+        destructive: true,
+        rebuilds: false,
+        up: Up::Run(|tx| consolidate::flag(tx, "inbox_paused", "source", "inbox_sources", "id", "paused")),
+    },
+    Migration {
+        version: 9,
+        name: "inbox_partial",
+        destructive: true,
+        rebuilds: false,
+        up: Up::Run(|tx| consolidate::flag(tx, "inbox_partial", "source", "inbox_sources", "id", "partial")),
+    },
+    Migration {
+        version: 10,
+        name: "inbox_watch_sync",
+        destructive: true,
+        rebuilds: false,
+        up: Up::Run(|tx| consolidate::flag(tx, "inbox_watch_sync", "bot", "bot_renderer_settings", "bot", "watch_synced")),
+    },
+    Migration {
+        version: 11,
+        name: "disabled_workers",
+        destructive: true,
+        rebuilds: false,
+        up: Up::Run(|tx| consolidate::flag(tx, "disabled_workers", "id", "worker_hosts", "id", "disabled")),
+    },
+    Migration {
+        version: 12,
+        name: "inbox_alert_messages",
+        destructive: true,
+        rebuilds: false,
+        up: Up::Run(|tx| consolidate::flag(tx, "inbox_alert_messages", "message", "messages", "id", "inbox_alert")),
+    },
+    Migration {
+        version: 13,
+        name: "message_timestamps",
+        destructive: true,
+        rebuilds: true,
+        up: Up::Run(consolidate::message_timestamps),
+    },
+    Migration {
+        version: 14,
+        name: "peer_reviewers",
+        destructive: true,
+        rebuilds: false,
+        up: Up::Run(consolidate::peer_reviewers),
+    },
+    Migration {
+        version: 15,
+        name: "rename_inferred_feedback",
+        destructive: false,
+        rebuilds: false,
+        up: Up::Sql("ALTER TABLE message_feedback RENAME TO inferred_feedback"),
+    },
+    Migration {
+        version: 16,
+        name: "usage_event_keys",
+        destructive: true,
+        rebuilds: true,
+        up: Up::Run(consolidate::usage_event_keys),
+    },
+    Migration {
+        version: 17,
+        name: "run_job_projections",
+        destructive: false,
+        rebuilds: false,
+        up: Up::Sql(
+            "ALTER TABLE run_jobs ADD COLUMN state TEXT GENERATED ALWAYS AS(json_extract(record,'$.state')) VIRTUAL;
+             ALTER TABLE run_jobs ADD COLUMN next_at INTEGER GENERATED ALWAYS AS(json_extract(record,'$.nextAt')) VIRTUAL;
+             ALTER TABLE run_jobs ADD COLUMN lease_until INTEGER GENERATED ALWAYS AS(json_extract(record,'$.leaseUntil')) VIRTUAL;
+             DROP INDEX run_jobs_state;
+             CREATE INDEX run_jobs_state ON run_jobs(state,started);
+             CREATE INDEX run_jobs_wait_next ON run_jobs(next_at) WHERE subject IS NOT NULL;
+             CREATE INDEX run_jobs_running_lease ON run_jobs(lease_until) WHERE state='running';
+             DROP TRIGGER run_first_state;
+             CREATE TRIGGER run_first_state AFTER INSERT ON run_jobs BEGIN
+                 INSERT INTO run_origins(job,state,at) VALUES(new.id,new.state,new.next_at);
+             END;"
+        ),
+    },
+    Migration {
+        version: 18,
+        name: "restart_resume_timestamps",
+        destructive: true,
+        rebuilds: true,
+        up: Up::Run(consolidate::restart_resume_timestamps),
+    },
 ];
 
 pub const LATEST: i64 = MIGRATIONS[MIGRATIONS.len() - 1].version;
@@ -144,38 +255,52 @@ fn broken_references(db: &Connection) -> Result<usize> {
         .len())
 }
 
-fn step(db: &mut Connection, migration: &Migration) -> Result<()> {
-    if let Up::Baseline(run) = migration.up {
-        run(db)?;
-    }
-    let db = &*db;
-    let _foreign_keys = migration
-        .rebuilds
+fn apply_batch<'a>(
+    db: &Connection,
+    migrations: &'a [Migration],
+) -> std::result::Result<(), (&'a Migration, String)> {
+    let Some(first) = migrations.first() else {
+        return Ok(());
+    };
+    let last = &migrations[migrations.len() - 1];
+    let rebuilds = migrations.iter().any(|migration| migration.rebuilds);
+    let _foreign_keys = rebuilds
         .then(|| ForeignKeysOff::new(db))
-        .transpose()?;
-    let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate).map_err(err)?;
-    if version(&tx)? >= migration.version {
+        .transpose()
+        .map_err(|reason| (first, reason))?;
+    let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)
+        .map_err(|cause| (first, err(cause)))?;
+    let from = version(&tx).map_err(|reason| (first, reason))?;
+    if from >= last.version {
         return Ok(());
     }
-    match migration.up {
-        Up::Baseline(_) => {}
-        Up::Sql(sql) => tx.execute_batch(sql).map_err(err)?,
-        Up::Run(run) => run(&tx)?,
+    for migration in migrations
+        .iter()
+        .filter(|migration| migration.version > from)
+    {
+        let result = match migration.up {
+            Up::Baseline(_) => {
+                Err("The legacy baseline must run before the migration batch.".into())
+            }
+            Up::Sql(sql) => tx.execute_batch(sql).map_err(err),
+            Up::Run(run) => run(&tx),
+        };
+        result.map_err(|reason| (migration, reason))?;
     }
-    if migration.rebuilds {
-        let broken = broken_references(&tx)?;
+    tx.pragma_update(None, "user_version", last.version)
+        .map_err(|cause| (last, err(cause)))?;
+    if rebuilds {
+        let broken = broken_references(&tx).map_err(|reason| (last, reason))?;
         if broken > 0 {
-            return Err(format!("{broken} row(s) point to a missing parent."));
+            return Err((last, format!("{broken} row(s) point to a missing parent.")));
         }
     }
-    tx.pragma_update(None, "user_version", migration.version)
-        .map_err(err)?;
-    tx.commit().map_err(err)
+    tx.commit().map_err(|cause| (last, err(cause)))
 }
 
 pub fn apply(db: &mut Connection, root: &Path, list: &[Migration]) -> Result<()> {
     let from = version(db)?;
-    let pending: Vec<&Migration> = list.iter().filter(|m| m.version > from).collect();
+    let mut pending = &list[list.partition_point(|migration| migration.version <= from)..];
     let Some(first) = pending.first() else {
         return Ok(());
     };
@@ -185,24 +310,29 @@ pub fn apply(db: &mut Connection, root: &Path, list: &[Migration]) -> Result<()>
         .map(|m| m.version);
     let saved = backup::before(db, root, first.version, first_destructive)?;
     enable_wal(db)?;
-    for migration in pending {
-        step(db, migration).map_err(|reason| {
-            let language = Language::read(root);
-            let detail = language.text(
-                "The workspace could not be upgraded and was not opened.",
-                "저장소를 새 형식으로 바꾸지 못해 열지 않았어요.",
-            );
-            let stage = match language {
-                Language::English => format!("Version {}", migration.version),
-                Language::Korean => format!("{}번", migration.version),
-            };
-            let kept = saved.as_ref().map_or_else(String::new, |path| {
-                let label = language.text("Backup before upgrade:", "바꾸기 전 백업:");
-                format!(" {label} {}", path.display())
-            });
-            format!("{detail} ({stage} {}) {reason}{kept}", migration.name)
-        })?;
+    let explain = |migration: &Migration, reason: String| {
+        let language = Language::read(root);
+        let detail = language.text(
+            "The workspace could not be upgraded and was not opened.",
+            "저장소를 새 형식으로 바꾸지 못해 열지 않았어요.",
+        );
+        let stage = match language {
+            Language::English => format!("Version {}", migration.version),
+            Language::Korean => format!("{}번", migration.version),
+        };
+        let kept = saved.as_ref().map_or_else(String::new, |path| {
+            let label = language.text("Backup before upgrade:", "바꾸기 전 백업:");
+            format!(" {label} {}", path.display())
+        });
+        format!("{detail} ({stage} {}) {reason}{kept}", migration.name)
+    };
+    if let Up::Baseline(run) = first.up {
+        run(db).map_err(|reason| explain(first, reason))?;
+        db.pragma_update(None, "user_version", first.version)
+            .map_err(|cause| explain(first, err(cause)))?;
+        pending = &pending[1..];
     }
+    apply_batch(db, pending).map_err(|(migration, reason)| explain(migration, reason))?;
     backup::finished(root, saved.as_deref())
 }
 

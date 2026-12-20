@@ -19,7 +19,7 @@ fn v3_adds_the_five_query_indexes_and_keeps_the_existing_used_indexes() {
     for kept in ["inbox_analysis_pending", "tickets_by_thread"] {
         assert!(before.iter().any(|name| name == kept));
     }
-    apply(&mut db, root.path(), MIGRATIONS).unwrap();
+    s3b_apply(&mut db, &root, 3);
     assert_eq!(version(&db).unwrap(), 3);
     let after = indexes(&db);
     assert!(before.iter().all(|index| after.contains(index)));

@@ -179,10 +179,10 @@ pub fn report(root: &Path, home: &Path) -> Result<Report, String> {
         .prepare(
             "SELECT e.provider,e.source,e.event,e.session,e.model,e.at,
         d.input_tokens,d.output_tokens,d.cache_read_tokens,d.cache_write_tokens,
-        m.profile,coalesce(m.hour,0),coalesce(m.long_context,0),CASE WHEN m.event IS NULL THEN e.usd END
-        FROM usage_events e JOIN usage_details d USING(provider,source,event)
-        LEFT JOIN usage_log_meta m USING(provider,source,event)
-        WHERE (d.from_log=1 OR m.event IS NOT NULL) AND e.at BETWEEN ? AND ? ORDER BY e.source,e.at",
+        m.profile,coalesce(m.hour,0),coalesce(m.long_context,0),CASE WHEN m.event_id IS NULL THEN e.usd END
+        FROM usage_events e JOIN usage_details d ON d.event_id=e.id
+        LEFT JOIN usage_log_meta m ON m.event_id=e.id
+        WHERE (d.from_log=1 OR m.event_id IS NOT NULL) AND e.at BETWEEN ? AND ? ORDER BY e.source,e.at",
         )
         .map_err(super::err)?;
     let mut logs = stmt

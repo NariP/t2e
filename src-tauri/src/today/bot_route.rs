@@ -98,16 +98,9 @@ pub(super) fn handoff(
             |r| r.get(0),
         )
         .map_err(err)?;
-    db.execute(
-        "INSERT INTO messages(thread,role,body)VALUES(?,'user',?)",
-        params![source, text],
-    )
-    .map_err(err)?;
-    db.execute(
-        "INSERT INTO messages(thread,role,body)VALUES(?,'system',?)",
-        params![source, format!("→ {}", d.name)],
-    )
-    .map_err(err)?;
+    crate::workspace::messages::append_user(&db, &source, &text).map_err(err)?;
+    crate::workspace::messages::append_system(&db, &source, &format!("→ {}", d.name))
+        .map_err(err)?;
     db.execute(
         "INSERT INTO bot_handoffs(request,source,bot,thread,prompt) VALUES(?,?,?,?,?)",
         params![request, source, bot, target, text],

@@ -44,6 +44,24 @@ pub(crate) fn with_file_types(list: &mut Value) {
 }
 use crate::err as error;
 
+pub(crate) fn newest_active_thread(
+    db: &Connection,
+    space: &str,
+) -> rusqlite::Result<Option<String>> {
+    db.query_row(
+        "SELECT id FROM threads WHERE space=? AND archived=0 ORDER BY rowid DESC LIMIT 1",
+        [space],
+        |row| row.get(0),
+    )
+    .optional()
+}
+
+pub(crate) fn thread_space(db: &Connection, thread: &str) -> rusqlite::Result<String> {
+    db.query_row("SELECT space FROM threads WHERE id=?", [thread], |row| {
+        row.get(0)
+    })
+}
+
 pub(crate) fn table_exists(db: &Connection, table: &str) -> Result<bool> {
     db.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?)",
@@ -617,10 +635,7 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
         Mutation::LocalExchange { id, text, answer } => {
             crate::jobs::cancel_waits(&tx,&id)?;
             changed(tx.execute("INSERT INTO messages(thread,role,body) SELECT id,'user',? FROM threads WHERE id=? AND archived=0",params![required(&text,64000)?,id]).map_err(error)?)?;
-            tx.execute(
-                "INSERT INTO messages(thread,role,body)VALUES(?,'assistant',?)",
-                params![id, required(&answer, 64000)?],
-            )
+            crate::workspace::messages::append_assistant(&tx, &id, &required(&answer, 64000)?)
             .map_err(error)?;
             tx.execute(
                 "UPDATE threads SET draft='' WHERE id=? AND draft=?",
@@ -710,12 +725,12 @@ pub fn take_resumable() -> Vec<String> {
         .unwrap_or_default()
 }
 pub fn resume_failed(root: &Path, thread: &str, reason: &str) -> Result<()> {
-    database(root)?
-        .execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,'system',?)",
-            params![thread, format!("이어서 시작하지 못했어요: {reason}")],
-        )
-        .map_err(error)?;
+    crate::workspace::messages::append_system(
+        &database(root)?,
+        &thread,
+        &format!("이어서 시작하지 못했어요: {reason}"),
+    )
+    .map_err(error)?;
     Ok(())
 }
 pub(crate) fn running_root(db: &Connection, thread: &str) -> Result<Option<String>> {
@@ -882,11 +897,7 @@ pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
             )
             .map_err(error)?;
         }
-        tx.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,'system',?)",
-            params![thread, RESUME_NOTE],
-        )
-        .map_err(error)?;
+        crate::workspace::messages::append_system(&tx, &thread, &RESUME_NOTE).map_err(error)?;
         tx.commit().map_err(error)?;
         resumed.push(thread);
     }
@@ -916,11 +927,8 @@ pub fn recover_interrupted(db: &mut Connection, thread: &str) -> Result<()> {
         )
         .map_err(error)?;
     if n > 0 {
-        tx.execute(
-            "INSERT INTO messages(thread,role,body) VALUES(?,'system',?)",
-            params![thread, crate::jobs::interruption::NOTICE],
-        )
-        .map_err(error)?;
+        crate::workspace::messages::append_system(&tx, &thread, &crate::jobs::interruption::NOTICE)
+            .map_err(error)?;
     }
     tx.commit().map_err(error)
 }
@@ -1130,14 +1138,16 @@ pub fn turn_with_options(
     if switched.is_none() && !compact {
         let client = followups::client_request(&tx, &request.id, &request.request)?;
         let internal = followups::is_internal(&tx, &request.id, &request.request)?;
-        tx.execute(
-            "INSERT INTO messages(thread,role,body,request,internal)VALUES(?,'user',?,?,?)",
-            params![
-                request.id,
-                super::tools::github_connection::transcript(&tx, request, text)?,
-                client,
-                internal
-            ],
+        super::messages::append_with(
+            &tx,
+            &request.id,
+            "user",
+            &super::tools::github_connection::transcript(&tx, request, text)?,
+            super::messages::Fields {
+                request: Some(&client),
+                internal,
+                ..Default::default()
+            },
         )
         .map_err(error)?;
         sent = Some(tx.last_insert_rowid());
@@ -1218,9 +1228,15 @@ pub fn turn_with_options(
         Err(reason) => {
             let tx = interrupted_transaction(db).map_err(|_| reason.clone())?;
             if let Some(partial) = result.as_ref().ok().filter(|_| !report) {
-                tx.execute(
-                    "INSERT INTO messages(thread,role,body,run) VALUES(?,'assistant',?,?)",
-                    params![request.id, partial, request.request],
+                super::messages::append_with(
+                    &tx,
+                    &request.id,
+                    "assistant",
+                    partial,
+                    super::messages::Fields {
+                        run: Some(&request.request),
+                        ..Default::default()
+                    },
                 )
                 .map_err(error)?;
             }
@@ -1264,22 +1280,22 @@ pub fn turn_with_options(
     } else {
         None
     };
-    tx.execute(
-        "INSERT INTO messages(thread,role,body,internal,run)VALUES(?,?,?,?,?)",
-        params![
-            request.id,
-            if fallback.is_some() || (compact && role == "assistant") {
-                "system"
-            } else {
-                role
-            },
-            fallback.as_deref().or(pending.as_deref()).unwrap_or(body),
-            report && role == "error" && fallback.is_none(),
-            request.request
-        ],
+    let reply_id = super::messages::append_with(
+        &tx,
+        &request.id,
+        if fallback.is_some() || (compact && role == "assistant") {
+            "system"
+        } else {
+            role
+        },
+        fallback.as_deref().or(pending.as_deref()).unwrap_or(body),
+        super::messages::Fields {
+            internal: report && role == "error" && fallback.is_none(),
+            run: Some(&request.request),
+            ..Default::default()
+        },
     )
     .map_err(error)?;
-    let reply_id = tx.last_insert_rowid();
     if pending.is_some() {
         decisions::place_after_reply(&tx, &request.id, &root, reply_id)?;
     }
@@ -1310,7 +1326,21 @@ pub fn turn_with_options(
     if !unfinished {
         relay::report(&tx, &request.id, &root, body, status)?;
         if let Some(parent) = design_parent.filter(|_| status == "done") {
-            tx.execute("INSERT INTO messages(thread,role,body) SELECT ?,'system','부모 대화가 보관되었거나 삭제되어 설계 검토를 건너뛰었어요.' WHERE NOT EXISTS(SELECT 1 FROM threads WHERE id=? AND archived=0)",params![request.id,parent]).map_err(error)?;
+            let parent_active: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM threads WHERE id=? AND archived=0)",
+                    [&parent],
+                    |row| row.get(0),
+                )
+                .map_err(error)?;
+            if !parent_active {
+                super::messages::append_system(
+                    &tx,
+                    &request.id,
+                    "부모 대화가 보관되었거나 삭제되어 설계 검토를 건너뛰었어요.",
+                )
+                .map_err(error)?;
+            }
         }
         delegation::report_in_tx(
             &tx,

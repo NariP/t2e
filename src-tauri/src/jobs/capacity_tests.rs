@@ -16,27 +16,20 @@ fn performance_contract_wait_releases_capacity_and_resumes_once() -> Result<()> 
         )
     }
 
-    let mut db = Connection::open_in_memory().map_err(err)?;
+    let (_profile, mut db) = crate::test_support::profile_database();
     db.execute_batch(
-        "PRAGMA foreign_keys=ON;
-         CREATE TABLE spaces(id TEXT PRIMARY KEY,org TEXT,connected INTEGER);
-         CREATE TABLE threads(id TEXT PRIMARY KEY,space TEXT,archived INTEGER);
-         CREATE TABLE messages(thread TEXT,role TEXT,body TEXT,internal INTEGER NOT NULL DEFAULT 0,request TEXT);
-         CREATE TABLE deliveries(thread TEXT,state TEXT);
-         CREATE TABLE thread_decisions(thread TEXT,state TEXT);
-         CREATE TABLE conversation_mail(target TEXT,state TEXT);
-         INSERT INTO spaces VALUES('project','team',1);
-         INSERT INTO threads VALUES('owner','project',0),('peer','project',0),('next','project',0);",
-    ).map_err(err)?;
-    db.execute_batch(crate::workspace::legacy_baseline::workspace::FOLLOWUPS)
-        .map_err(err)?;
+        "INSERT INTO spaces(id,kind,name,org) VALUES('project','project','Project','team');
+         INSERT INTO threads(id,space,title) VALUES
+           ('owner','project','Owner'),('peer','project','Peer'),('next','project','Next');",
+    )
+    .map_err(err)?;
     crate::jobs::prepare_overview(&db)?;
     let options =
         serde_json::from_value(json!({"runner":Codex,"model":"","effort":null})).map_err(err)?;
     let target = WaitFor::Conversation { id: "peer".into() };
     let waiting = |db: &Connection| -> Result<i64> {
         db.query_row(
-            "SELECT count(*) FROM run_jobs WHERE json_extract(record,'$.state')='waiting'",
+            "SELECT count(*) FROM run_jobs WHERE state='waiting'",
             [],
             |row| row.get(0),
         )
@@ -61,7 +54,7 @@ fn performance_contract_wait_releases_capacity_and_resumes_once() -> Result<()> 
     let next = admit(&mut db, "job-next", 11)?.unwrap();
     assert_eq!(active(&db, 11)?.len(), 2);
     finish(&db, &next)?;
-    db.execute("INSERT INTO deliveries VALUES('peer','submitted')", [])
+    db.execute("INSERT INTO deliveries(request,thread,text,state) VALUES('peer-run','peer','','submitted')", [])
         .map_err(err)?;
     finish(&db, &peer)?;
     assert!(active(&db, 12)?.is_empty());
