@@ -98,7 +98,7 @@ export function ConnectorPanel({
       async () => {
         const owners = org === "all" ? ORGS.map((o) => o.id) : [org];
         const lists = await Promise.all(
-          owners.map((organization) => library.list({ organization })),
+          owners.map((organization) => library.list({ org: organization })),
         );
         const seen = new Set<string>();
         setMade(
@@ -245,7 +245,7 @@ export function ConnectorPanel({
                       <ConnectorKeySettings
                         key={org}
                         connectorId={item.id}
-                        organization={org}
+                        org={org}
                         origin={item.bundle.manifest.baseUrl}
                       />
                     )}

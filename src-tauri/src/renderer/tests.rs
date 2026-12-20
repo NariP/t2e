@@ -24,3 +24,20 @@ fn renderer_rows_survive_reopen_and_reject_stale_writes() {
         "edited elsewhere"
     );
 }
+
+#[test]
+fn journal_accepts_legacy_state_and_stores_the_canonical_key() {
+    let (_profile, mut db) = crate::test_support::profile_database();
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut old = json!({"id":id,"org":"personal","projectId":"","kind":"todo","date":"2026-12-10",
+        "title":"Fixture","content":"note","done":false,"status":"waiting"});
+    let values = change(&mut db, "journal", &id, Some(old.clone()), None).unwrap();
+    assert_eq!(values[0]["state"], "waiting");
+    assert!(values[0].get("status").is_none());
+    let mut expected = values[0].clone();
+    expected["status"] = expected.as_object_mut().unwrap().remove("state").unwrap();
+    old["status"] = json!("in-progress");
+    let after = change(&mut db, "journal", &id, Some(old), Some(expected)).unwrap();
+    assert_eq!(after[0]["state"], "in-progress");
+    assert!(after[0].get("status").is_none());
+}

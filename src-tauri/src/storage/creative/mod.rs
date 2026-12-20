@@ -236,22 +236,28 @@ mod tests;
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Action {
     Engines {
-        organization: String,
+        #[serde(alias = "organization")]
+        org: String,
     },
     Status {
-        organization: String,
-        thread: Option<String>,
+        #[serde(alias = "organization")]
+        org: String,
+        #[serde(rename = "sessionId", alias = "thread")]
+        thread_id: Option<String>,
     },
     Cancel {
-        organization: String,
+        #[serde(alias = "organization")]
+        org: String,
         id: String,
     },
     Retry {
-        organization: String,
+        #[serde(alias = "organization")]
+        org: String,
         id: String,
     },
     Acknowledge {
-        organization: String,
+        #[serde(alias = "organization")]
+        org: String,
         id: String,
     },
 }
@@ -300,7 +306,8 @@ pub struct CreativeEngine {
 #[serde(deny_unknown_fields)]
 pub struct CreativeJob {
     id: String,
-    thread: String,
+    #[serde(rename = "sessionId")]
+    thread_id: String,
     state: String,
     created: i64,
     prompt: String,
@@ -308,7 +315,7 @@ pub struct CreativeJob {
     engine: String,
     saved: bool,
     title: String,
-    organization: String,
+    org: String,
 }
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]

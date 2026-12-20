@@ -10,6 +10,7 @@ use std::path::Path;
 use uuid::Uuid;
 type Result<T> = std::result::Result<T, String>;
 use crate::err;
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "BotFlowStepKind"))]
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 enum Kind {
@@ -19,16 +20,20 @@ enum Kind {
     Design,
     Review,
 }
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "BotFlowStepSeed"))]
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Seed {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     after: Option<Vec<String>>,
     kind: Kind,
     title: String,
-    project: Option<String>,
+    #[serde(rename = "projectId", alias = "project")]
+    project_id: Option<String>,
     branch: Option<String>,
     #[serde(default)]
     base: Option<String>,
@@ -41,8 +46,9 @@ pub struct Draft {
     title: String,
     steps: Vec<Seed>,
 }
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "BotFlowStep"))]
 #[derive(Deserialize, Serialize)]
-struct Step {
+pub(crate) struct Step {
     #[serde(flatten)]
     seed: Seed,
     #[serde(default)]
@@ -187,7 +193,7 @@ fn new_steps(db: &Connection, thread: &str, draft: &Draft) -> Result<Vec<Step>> 
             scope(
                 db,
                 thread,
-                seed.project
+                seed.project_id
                     .as_deref()
                     .ok_or("Choose a project for each agent step.")?,
             )?;
@@ -202,7 +208,7 @@ fn new_steps(db: &Connection, thread: &str, draft: &Draft) -> Result<Vec<Step>> 
                 after: None,
                 kind: Kind::Review,
                 title: "Review design".into(),
-                project: seed.project.clone(),
+                project_id: seed.project_id.clone(),
                 branch: None,
                 base: None,
                 choices: vec![],
@@ -212,7 +218,7 @@ fn new_steps(db: &Connection, thread: &str, draft: &Draft) -> Result<Vec<Step>> 
                 after: None,
                 kind: Kind::Decision,
                 title: "Design review outcome".into(),
-                project: None,
+                project_id: None,
                 branch: None,
                 base: None,
                 choices: vec!["Continue to implementation".into(), "Stop here".into()],

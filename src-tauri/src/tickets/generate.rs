@@ -37,9 +37,10 @@ pub(crate) fn review(root: &Path, origin: &Origin, args: &Value) -> Result<(Stri
     let fields = input
         .as_object_mut()
         .ok_or("Give the generation request as an object.")?;
-    fields.remove("org");
-    fields.insert("organization".into(), json!(org));
-    fields.insert("thread".into(), json!(origin.thread));
+    fields.remove("organization");
+    fields.remove("thread");
+    fields.insert("org".into(), json!(org));
+    fields.insert("sessionId".into(), json!(origin.thread));
     fields.entry("references").or_insert_with(|| json!([]));
     fields
         .entry("schedule")

@@ -242,13 +242,13 @@ fn busy_rejection_is_terminal_and_does_not_starve_an_idle_target() {
     )
     .unwrap();
     let mut idle = spec("Idle", clock(11));
-    idle.thread = None;
+    idle.thread_id = None;
     db.execute(
         "INSERT INTO spaces(id,kind,name,org) VALUES('idle','project','Idle','org')",
         [],
     )
     .unwrap();
-    idle.project = "idle".into();
+    idle.space_id = "idle".into();
     let id = save(&mut db, "org", None, idle, true).unwrap();
     assert_eq!(claim(&mut db, 11).unwrap().unwrap().routine, id);
     let listed = list(&db, "org").unwrap();
@@ -272,7 +272,7 @@ fn busy_rejection_is_terminal_and_does_not_starve_an_idle_target() {
     );
     drop(sql);
     let last = &listed[0]["last"];
-    assert_eq!(last["status"], "rejected");
+    assert_eq!(last["state"], "rejected");
     assert_eq!(last["reason"], "target_busy");
     db.execute("DELETE FROM run_jobs", []).unwrap();
     assert!(claim(&mut db, 12).unwrap().is_none());
@@ -349,7 +349,7 @@ fn a_waiting_parent_defers_followups_even_when_their_own_target_is_new() {
     let (_root, mut db) = setup();
     let parent = save(&mut db, "org", None, spec("Start", clock(1)), true).unwrap();
     let mut child = spec("Continue", after(&parent, "success"));
-    child.thread = None;
+    child.thread_id = None;
     let id = save(&mut db, "org", None, child, true).unwrap();
     let start = claim(&mut db, 1).unwrap().unwrap();
     finish(&mut db, &start.turn.request, "succeeded", "", 2).unwrap();
@@ -455,7 +455,7 @@ fn resuming_missed_clocks_skips_backlog_and_requires_a_new_once_time() {
 fn new_conversation_waits_for_the_other_run_in_its_folder() {
     let (_root, mut db) = setup();
     let mut new = spec("Fresh", clock(100));
-    new.thread = None;
+    new.thread_id = None;
     save(&mut db, "org", None, new, true).unwrap();
     db.execute_batch("INSERT INTO run_jobs(id,thread_id,record) VALUES('live','thread',json_object('state','running','nextAt',0))").unwrap();
     assert!(claim(&mut db, 100).unwrap().is_none());
@@ -710,10 +710,10 @@ fn s3c_a_deleted_target_fails_its_occurrence_without_blocking_other_routines() {
     .unwrap();
     let missing = save(&mut db, "org", None, spec("Missing", clock(100)), true).unwrap();
     let mut live = spec("Live", clock(101));
-    live.thread = Some("available".into());
+    live.thread_id = Some("available".into());
     let live = save(&mut db, "org", None, live, true).unwrap();
     let mut failure = spec("On failure", after(&missing, "failure"));
-    failure.thread = Some("available".into());
+    failure.thread_id = Some("available".into());
     let failure = save(&mut db, "org", None, failure, true).unwrap();
     db.execute_batch(
         "UPDATE threads SET archived=1 WHERE id='thread';
@@ -786,4 +786,39 @@ fn an_unfinished_job_ticket_or_routine_keeps_a_conversation_busy() {
     )
     .unwrap();
     assert!(agent_settled(&db, "thread").unwrap());
+}
+
+#[test]
+fn routines_accept_old_scope_fields_and_store_only_the_canonical_keys() {
+    let (_root, mut db) = setup();
+    for input in [
+        json!({"project":"p","thread":"thread"}),
+        json!({"spaceId":"p","sessionId":"thread"}),
+    ] {
+        let mut value = input;
+        value["name"] = json!("Fixture routine");
+        value["prompt"] = json!("Review the result");
+        value["options"] = json!({"runner":"codex","model":""});
+        value["trigger"] = clock(120);
+        value["purpose"] = json!("reminder");
+        let id = save(
+            &mut db,
+            "org",
+            None,
+            serde_json::from_value(value).unwrap(),
+            false,
+        )
+        .unwrap();
+        let encoded: String = db
+            .query_row("SELECT definition FROM routines WHERE id=?", [&id], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let persisted: Value = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(persisted["spaceId"], "p");
+        assert_eq!(persisted["sessionId"], "thread");
+        assert_eq!(persisted["purpose"], "reminder");
+        assert!(persisted.get("project").is_none());
+        assert!(persisted.get("thread").is_none());
+    }
 }

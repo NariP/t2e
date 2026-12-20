@@ -133,7 +133,7 @@ const fixture = build({
       if (location.hash === "#screen")
         return <ScreenFallback failed={{ ko: "화면을 그리지 못했어요.", en: "Couldn't draw this screen." }}><Fragile/></ScreenFallback>;
       return <>
-        <ConnectorKeySettings connectorId="mail-connector" organization="personal" origin="https://mail.example.invalid"/>
+        <ConnectorKeySettings connectorId="mail-connector" org="personal" origin="https://mail.example.invalid"/>
         <button type="button" onClick={() => notify("Request deleted.")}>Confirm</button>
         <button type="button" onClick={() => appToast.info("Synced workspace.")}>Toast Info</button>
         <button type="button" onClick={() => appToast.warning("Rate limit near.")}>Toast Warning</button>
@@ -159,7 +159,7 @@ const fixture = build({
 function directory() {
   const ref = {
     connectorId: "mail-connector",
-    organization: "personal",
+    org: "personal",
     origin: "https://mail.example.invalid",
   };
   const s = saveAccount(emptyDirectory(), {

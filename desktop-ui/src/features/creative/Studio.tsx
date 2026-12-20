@@ -61,7 +61,7 @@ function ConversationResults({ thread, writable = true, close }: PanelProps) {
   const [org, filter] = useState("all");
   const ids = organizations.filter((o) => !all || org === "all" || o.id === org).map((o) => o.id);
   const { rows, error, revision } = useProgress(ids);
-  const here = rows.filter((row) => row.thread === thread);
+  const here = rows.filter((row) => row.sessionId === thread);
   const [search, write] = useState("");
   const [kind, select] = useState("");
   const selected = all ? undefined : thread;

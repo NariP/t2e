@@ -75,7 +75,8 @@ pub struct Run {
     pub revision: u64,
     pub title: String,
     pub org: String,
-    pub thread: String,
+    #[serde(rename = "sessionId", alias = "thread")]
+    pub thread_id: String,
     pub auto: bool,
     pub test: bool,
     pub options: crate::workspace::Options,
@@ -83,7 +84,8 @@ pub struct Run {
     pub inputs: Map<String, Value>,
     pub steps: Vec<Step>,
     pub cursor: usize,
-    pub status: Status,
+    #[serde(alias = "status")]
+    pub state: Status,
     pub items: BTreeMap<String, Vec<Item>>,
     pub checks: BTreeSet<String>,
     #[serde(default)]
@@ -162,9 +164,9 @@ pub fn insert(db: &Connection, run: &Run) -> Result<()> {
             run.id.to_string(),
             run.artifact.to_string(),
             run.org,
-            run.thread,
+            run.thread_id,
             serde_json::to_string(run).map_err(err)?,
-            run.status.name()
+            run.state.name()
         ],
     )
     .map_err(err)?;
@@ -195,7 +197,7 @@ pub fn save(db: &Connection, before: &str, run: &Run) -> Result<bool> {
     Ok(db
         .execute(
             "UPDATE workflow_runs SET body=?,state=?,updated_at=unixepoch() WHERE id=? AND body=?",
-            params![body, run.status.name(), run.id.to_string(), before],
+            params![body, run.state.name(), run.id.to_string(), before],
         )
         .map_err(err)?
         == 1)
@@ -334,7 +336,7 @@ impl Run {
                 .filter(|i| matches!(i.outcome, Outcome::Done(_) | Outcome::Accepted(_)))
                 .count()
         };
-        let (successes, total_items) = if self.status == Status::Done {
+        let (successes, total_items) = if self.state == Status::Done {
             self.items.values().fold((0, 0), |(done, total), items| {
                 (done + completed(items), total + items.len())
             })
@@ -366,7 +368,7 @@ impl Run {
                 _ => None,
             })
             .collect();
-        let question = match (self.status, current) {
+        let question = match (self.state, current) {
             (Status::Ask, Some(line)) => self.question(line, &lines),
             _ => Value::Null,
         };
@@ -388,8 +390,8 @@ impl Run {
         let is_work = |line: &&Line| line.op == Op::Run;
         json!({
             "results":self.results(&lines),
-            "id":self.id,"workflow":self.artifact,"title":self.title,"thread":self.thread,
-            "test":self.test,"auto":self.auto,"state":self.status,
+            "id":self.id,"workflow":self.artifact,"title":self.title,"sessionId":self.thread_id,
+            "test":self.test,"auto":self.auto,"state":self.state,
             "step":current.map(|line| &line.step.id),
             "completed":lines.iter().take(self.cursor).filter(is_work).count(),
             "total":lines.iter().filter(is_work).count(),
@@ -420,7 +422,7 @@ impl Run {
             };
             marks.insert(line.step.id.clone(), json!(mark));
         }
-        let moving = self.status.open() && self.status != Status::Failed;
+        let moving = self.state.open() && self.state != Status::Failed;
         if moving {
             if let Some(line) = lines.get(self.cursor) {
                 marks.insert(line.step.id.clone(), json!("now"));
@@ -499,7 +501,7 @@ impl Run {
     }
 
     fn results(&self, lines: &[Line]) -> Value {
-        if self.status != Status::Done || self.test {
+        if self.state != Status::Done || self.test {
             return json!([]);
         }
         for line in lines.iter().rev().filter(|line| line.within.is_empty()) {
@@ -611,10 +613,10 @@ impl Run {
                     ..failed_item(String::new())
                 }],
             );
-            self.status = Status::Done;
+            self.state = Status::Done;
         } else {
             self.items.insert(key, vec![failed_item(error)]);
-            self.status = Status::Failed;
+            self.state = Status::Failed;
         }
     }
 
@@ -679,9 +681,9 @@ impl Run {
 
     pub fn advance(&mut self) -> Result<Option<Work>> {
         let lines = self.lines();
-        while self.status == Status::Running {
+        while self.state == Status::Running {
             let Some(line) = lines.get(self.cursor) else {
-                self.status = Status::Done;
+                self.state = Status::Done;
                 break;
             };
             let key = self.here(line);
@@ -699,7 +701,7 @@ impl Run {
                 {
                     self.cursor += 1;
                 } else {
-                    self.status = Status::Check;
+                    self.state = Status::Check;
                 }
                 continue;
             }
@@ -707,7 +709,7 @@ impl Run {
                 if self.items.contains_key(&key) {
                     self.cursor += 1;
                 } else {
-                    self.status = Status::Ask;
+                    self.state = Status::Ask;
                 }
                 continue;
             }
@@ -724,7 +726,7 @@ impl Run {
                 self.items[&key].iter().any(|row| wanted(&row.outcome))
             };
             if has(|o| matches!(o, Outcome::Uncertain(_))) {
-                self.status = Status::Uncertain;
+                self.state = Status::Uncertain;
             } else if has(|o| {
                 matches!(
                     o,
@@ -733,9 +735,9 @@ impl Run {
             }) {
                 return Ok(Some(work));
             } else if has(|o| matches!(o, Outcome::Approval(_))) {
-                self.status = Status::Approval;
+                self.state = Status::Approval;
             } else if has(|o| matches!(o, Outcome::Failed(_))) {
-                self.status = Status::Failed;
+                self.state = Status::Failed;
             } else {
                 self.cursor += 1;
             }
@@ -762,7 +764,7 @@ impl Run {
         let Action::Ask(ask) = &line.step.action else {
             return Err("Nothing to answer".into());
         };
-        if self.status != Status::Ask || self.here(line) != key {
+        if self.state != Status::Ask || self.here(line) != key {
             return Err("This question has changed. Read its latest status.".into());
         }
         let value = answer(ask, value)?;
@@ -774,13 +776,13 @@ impl Run {
             }],
         );
         self.cursor += 1;
-        self.status = Status::Running;
+        self.state = Status::Running;
         Ok(())
     }
 
     pub fn set_auto(&mut self, enabled: bool) {
         self.auto = enabled;
-        if !enabled || !matches!(self.status, Status::Approval | Status::Running) {
+        if !enabled || !matches!(self.state, Status::Approval | Status::Running) {
             return;
         }
         for item in self.current_items().into_iter().flatten() {
@@ -788,11 +790,11 @@ impl Run {
                 item.outcome = Outcome::Pending;
             }
         }
-        self.status = Status::Running;
+        self.state = Status::Running;
     }
 
     pub fn approve(&mut self, ids: &[Uuid]) -> Result<()> {
-        if !matches!(self.status, Status::Approval | Status::Running) {
+        if !matches!(self.state, Status::Approval | Status::Running) {
             return Err("Approval is no longer pending".into());
         }
         let mut found = false;
@@ -813,12 +815,12 @@ impl Run {
         if !found {
             return Err("Approval is no longer pending".into());
         }
-        self.status = Status::Running;
+        self.state = Status::Running;
         Ok(())
     }
 
     pub fn resolve(&mut self, id: Uuid, again: bool) -> Result<()> {
-        if self.status != Status::Uncertain {
+        if self.state != Status::Uncertain {
             return Err("Nothing needs review.".into());
         }
         let items = self.current_items().ok_or("No step to review")?;
@@ -835,13 +837,13 @@ impl Run {
             .iter()
             .any(|i| matches!(i.outcome, Outcome::Uncertain(_)))
         {
-            self.status = Status::Running;
+            self.state = Status::Running;
         }
         Ok(())
     }
 
     pub fn retry(&mut self) -> Result<()> {
-        if self.status != Status::Failed {
+        if self.state != Status::Failed {
             return Err("Only failed items can be retried.".into());
         }
         let lines = self.lines();
@@ -857,7 +859,7 @@ impl Run {
         if let Some(key) = key.filter(|_| unbuilt) {
             self.items.remove(&key);
         }
-        self.status = Status::Running;
+        self.state = Status::Running;
         Ok(())
     }
 
@@ -867,7 +869,7 @@ impl Run {
         let Action::Check(Check { redo, .. }) = &line.step.action else {
             return Err("No step to check".into());
         };
-        if self.status != Status::Check || line.step.id != step {
+        if self.state != Status::Check || line.step.id != step {
             return Err("This check has changed.".into());
         }
         let key = self.here(line);
@@ -904,7 +906,7 @@ impl Run {
             self.checks.insert(key);
             self.cursor += 1;
         }
-        self.status = Status::Running;
+        self.state = Status::Running;
         Ok(())
     }
 }

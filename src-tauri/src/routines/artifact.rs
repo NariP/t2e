@@ -4,12 +4,13 @@ use uuid::Uuid;
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[cfg_attr(test, ts(rename = "RoutineArtifact"))]
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Reference {
     pub id: Uuid,
-    pub organization: String,
-    #[serde(default)]
-    pub project: Option<String>,
+    #[serde(alias = "organization")]
+    pub org: String,
+    #[serde(default, alias = "project")]
+    pub project_id: Option<String>,
 }
 pub fn resolve(
     root: &Path,
@@ -17,7 +18,7 @@ pub fn resolve(
     project: Option<&str>,
     reference: &Reference,
 ) -> Result<String, String> {
-    if reference.organization != organization || reference.project.as_deref() != project {
+    if reference.org != organization || reference.project_id.as_deref() != project {
         return Err("Scheduled artifact scope does not match this routine".into());
     }
     let row = crate::artifacts::handle(

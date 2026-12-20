@@ -23,7 +23,8 @@ pub struct Memory {
 pub struct Lesson {
     pub key: String,
     pub text: String,
-    pub source: String,
+    #[serde(alias = "source")]
+    pub origin: String,
     pub updated_at: i64,
 }
 
@@ -152,7 +153,7 @@ impl Memory {
                     memory.lessons.push(kept.unwrap_or_else(|| Lesson {
                         key: lesson_key(text),
                         text: text.to_owned(),
-                        source: "user".into(),
+                        origin: "user".into(),
                         updated_at: now,
                     }));
                 }
@@ -230,7 +231,7 @@ impl Memory {
         self.lessons.push(Lesson {
             key: key.into(),
             text: text.into(),
-            source: source.into(),
+            origin: source.into(),
             updated_at: now,
         });
         let total = |all: &[Lesson]| all.iter().map(|l| l.text.chars().count()).sum::<usize>();

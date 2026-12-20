@@ -165,13 +165,17 @@ impl Rpc<'_> {
 
     pub(super) fn routine_card(&self, args: &Value) -> Result<Value> {
         let id = field(args, "id")?;
-        let project = field(args, "projectId")?;
+        let project = args
+            .get("spaceId")
+            .or_else(|| args.get("projectId"))
+            .and_then(Value::as_str)
+            .ok_or("Choose a routine space")?;
         self.space(project)?;
         self.routines()?
             .as_array_mut()
             .and_then(|rows| {
                 rows.iter_mut()
-                    .find(|row| row["id"] == id && row["projectId"] == project)
+                    .find(|row| row["id"] == id && row["spaceId"] == project)
             })
             .map(Value::take)
             .ok_or_else(|| "Unknown routine".into())
@@ -185,7 +189,7 @@ impl Rpc<'_> {
         };
         let card = self.routine_card(item)?;
         let id = field(&card, "id")?;
-        let project = field(&card, "projectId")?;
+        let project = field(&card, "spaceId")?;
         let org = self.space(project)?;
         let enabled = parse(item["enabled"].clone())?;
         let action = if cmd == "chat_routine_toggle" {
@@ -204,15 +208,23 @@ impl Rpc<'_> {
                 )
                 .map_err(|_| "Unknown routine")
                 .and_then(|s| serde_json::from_str(&s).map_err(|_| "Invalid routine"))?;
-            if spec["project"] != project {
+            if spec["spaceId"] != project {
                 return Err("Wrong project".into());
             }
-            if let Some(session) = item["targetSessionId"].as_str() {
+            let (canonical, legacy) = (item.get("sessionId"), item.get("targetSessionId"));
+            if canonical
+                .zip(legacy)
+                .is_some_and(|(left, right)| left != right)
+            {
+                return Err("Wrong session".into());
+            }
+            let session_id = canonical.or(legacy).cloned().unwrap_or(Value::Null);
+            if let Some(session) = session_id.as_str() {
                 if self.session(session)? != project {
                     return Err("Wrong session".into());
                 }
             }
-            spec["thread"] = item["targetSessionId"].clone();
+            spec["sessionId"] = session_id;
             spec["name"] = item["name"].clone();
             spec["prompt"] = item["prompt"].clone();
             spec["options"]["runner"] = item["provider"].clone();
@@ -229,7 +241,7 @@ impl Rpc<'_> {
                     .as_array()
                     .and_then(|r| r.iter().find(|v| v["id"] == parent))
                     .ok_or("Unknown parent routine")?;
-                if self.space(field(source, "projectId")?)? != org {
+                if self.space(field(source, "spaceId")?)? != org {
                     return Err("Wrong parent".into());
                 }
                 json!({"kind":"after","parent":parent,"on":item["afterStatus"].as_str().unwrap_or("success")})

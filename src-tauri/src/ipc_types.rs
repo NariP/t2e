@@ -38,6 +38,8 @@ fn rust_ipc_types_match_the_generated_typescript() {
         types: BTreeMap::new(),
         seen: BTreeSet::new(),
     };
+    bindings.visit::<crate::routines::model::Definition>();
+    bindings.visit::<crate::flows::Step>();
     let mut commands = BTreeMap::new();
     fn missing<T>() -> T {
         unreachable!("used only to infer command response types")
@@ -842,6 +844,26 @@ fn rust_ipc_types_match_the_generated_typescript() {
         "weather_places",
         direct(&mut bindings, || {
             crate::weather_location::weather_places(missing(), missing())
+        }),
+    );
+    commands.insert(
+        "google_receipts",
+        direct(&mut bindings, || {
+            crate::artifacts::google::google_receipts(missing(), missing(), missing(), missing())
+        }),
+    );
+    commands.insert(
+        "google_authorize",
+        suspended(&mut bindings, async {
+            crate::artifacts::google::google_authorize(
+                missing(),
+                missing(),
+                missing(),
+                missing(),
+                missing(),
+                missing(),
+            )
+            .await
         }),
     );
     let mut output = String::new();

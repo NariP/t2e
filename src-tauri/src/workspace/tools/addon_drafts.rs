@@ -7,7 +7,7 @@ use std::path::Path;
 const KINDS: [&str; 3] = ["addon", "workflow", "script"];
 
 fn context(org: &str, project: Option<&str>) -> Value {
-    json!({"organization": org, "project": project})
+    json!({"org": org, "projectId": project})
 }
 
 fn editable(root: &Path, context: &Value) -> Result<Vec<Value>> {
@@ -186,8 +186,8 @@ pub fn review(root: &Path, id: &str) -> Result<Value> {
 pub fn decide(root: &Path, id: &str, decision: &str, context: &Value) -> Result<Value> {
     let db = crate::workspace::model::database(root)?;
     let draft = load(&db, id)?;
-    if context["organization"] != draft.org.as_str()
-        || context["project"].as_str() != draft.project.as_deref()
+    if !serde_json::from_value::<crate::artifacts::ArtifactContext>(context.clone())
+        .is_ok_and(|scope| scope.matches_scope(&draft.org, draft.project.as_deref()))
     {
         return Err("Save this draft in the conversation's own organization.".into());
     }
@@ -240,13 +240,6 @@ pub fn decide(root: &Path, id: &str, decision: &str, context: &Value) -> Result<
 
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
-struct AddonDraftContext {
-    organization: String,
-    project: Option<String>,
-}
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AddonBase {
     artifact_id: String,
@@ -261,7 +254,7 @@ pub struct AddonDraftReply {
     bundle: Bundle,
     kind: String,
     state: String,
-    context: AddonDraftContext,
+    context: crate::artifacts::ArtifactContext,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     base: Option<AddonBase>,

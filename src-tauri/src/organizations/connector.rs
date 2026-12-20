@@ -41,7 +41,8 @@ struct KeyDefault {
 #[serde(rename_all = "camelCase")]
 struct Binding {
     connector_id: String,
-    organization: String,
+    #[serde(alias = "organization")]
+    org: String,
     origin: String,
     service: String,
     key_id: Option<String>,
@@ -83,6 +84,18 @@ fn choose<'a>(
     (candidates, intended)
 }
 
+pub(crate) fn canonical_binding(mut binding: Value) -> Result<Value, String> {
+    if let Some(fields) = binding.as_object_mut() {
+        if let Some(legacy) = fields.remove("organization") {
+            if fields.get("org").is_some_and(|current| current != &legacy) {
+                return Err("Invalid credential settings.".into());
+            }
+            fields.insert("org".into(), legacy);
+        }
+    }
+    Ok(binding)
+}
+
 pub struct AccountChoice {
     pub chosen: Option<String>,
     pub candidates: Vec<String>,
@@ -98,7 +111,7 @@ pub fn account_choice(
     let Some(binding) = settings
         .bindings
         .iter()
-        .find(|b| b.organization == org && b.connector_id == connector_id)
+        .find(|b| b.org == org && b.connector_id == connector_id)
     else {
         return Ok(None);
     };
@@ -124,7 +137,7 @@ pub fn authorize_reference(
     let binding = settings
         .bindings
         .iter()
-        .find(|b| b.organization == org && b.connector_id == connector_id);
+        .find(|b| b.org == org && b.connector_id == connector_id);
     let Some(binding) = binding else {
         if requires_auth || selected.is_some() {
             return Err("Connect credentials for this connector and organization.".into());

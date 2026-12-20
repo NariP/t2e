@@ -84,7 +84,7 @@ export function Sources({
   useEffect(() => {
     let live = true;
     library
-      .list({ organization: org })
+      .list({ org })
       .then((list) => {
         if (!live) return;
         setItems(list);
@@ -101,7 +101,7 @@ export function Sources({
   const options = buildNotificationConnectorOptions(items);
   const item = selectedConnector(options, id);
   const boundId = directory?.connectorBindings?.find(
-    (b) => b.organization === org && b.connectorId === item?.id,
+    (b) => b.org === org && b.connectorId === item?.id,
   )?.keyId;
   const available = sourceAccounts(accounts, org, service, boundId);
   const guide = targetGuide(service);

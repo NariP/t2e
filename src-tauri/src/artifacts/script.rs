@@ -103,7 +103,7 @@ fn plan(root: &ProfileRoot, req: &Run, defined: &[ToolStep]) -> Result<Vec<Value
         let account = req.accounts.get(&step.connector);
         crate::organizations::connector::authorize_reference(
             &settings,
-            &req.context.organization,
+            &req.context.org,
             &step.connector.to_string(),
             &url,
             account.map(String::as_str),

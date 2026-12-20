@@ -39,7 +39,7 @@ test("a saved calendar routine keeps its conversation and repeat, pauses, and ac
   assert.equal(first.last, null);
   const [paused] = await control(h, org, { kind: "toggle", id: first.id, enabled: false });
   assert.equal(paused.enabled, false);
-  assert.equal(paused.spec.thread, thread);
+  assert.equal(paused.spec.sessionId, thread);
   assert.equal(paused.spec.trigger.repeat, "weekdays");
   const rows = await save(h, org, {
     name: "Publish",
@@ -87,7 +87,7 @@ test("scheduled routines deliver once to the selected thread and run the eligibl
   assert.equal(await tick(), false);
   const results = await rows();
   assert.equal(results.length, 2);
-  assert.ok(results.every((row) => row.last.status === "succeeded"));
+  assert.ok(results.every((row) => row.last.state === "succeeded"));
   const next = results.find((r) => r.id === parent.id).nextAt;
   assert.ok(next > parent.nextAt);
   const history = await cmd("workspace_query", { kind: "messages", id: thread, before: null });
@@ -150,7 +150,8 @@ test("AC-45 a scheduled workflow follows the same renamed source across projects
   const [scheduled] = await routines();
   assert.equal(scheduled.spec.name, "Test Monday");
   assert.equal(scheduled.spec.artifactRef.id, record.id);
-  assert.equal(scheduled.spec.artifactRef.project, projects[0]);
+  assert.equal(scheduled.spec.artifactRef.projectId, projects[0]);
+  assert.equal(scheduled.spec.artifactRef.org, "personal");
   const renamed = await call({
     op: "edit",
     id: record.id,
@@ -186,7 +187,7 @@ test("AC-45 a scheduled workflow follows the same renamed source across projects
   assert.equal(await h.invoke("fixture_routine_tick", { at: scheduled.nextAt }), true);
   const [outcome] = await routines();
   const messages = await h.invoke("workspace_query", {
-    request: { kind: "messages", id: outcome.last.thread },
+    request: { kind: "messages", id: outcome.last.sessionId },
   });
   const result = messages.find((m) => m.role === "assistant");
   assert.match(result.text, /Renamed report/);
@@ -324,7 +325,7 @@ test("AC-47 a shared workflow run spends the work account, stays out of ungrante
   await call({ op: "share", id: p.id, revision: grant.revision, context: own, grants: [] });
   assert.equal(await h.invoke("fixture_routine_tick", { at: scheduled.nextAt }), true);
   const [completed] = await routines();
-  assert.equal(completed.last.status, "failed");
+  assert.equal(completed.last.state, "failed");
   assert.match(completed.last.detail, /scope/i);
   assert.equal(await calls(), before);
 });

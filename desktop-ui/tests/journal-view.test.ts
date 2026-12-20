@@ -24,7 +24,8 @@ test("setTodoStatus stores trimmed completion evidence on done and clears it whe
   const doneAt = "2026-12-11T09:00:00.000Z";
   const completed = setTodoStatus(base, "done", doneAt, "  PR #42 merged  ");
   assert.equal(completed.done, true);
-  assert.equal(completed.status, "done");
+  assert.equal(completed.state, "done");
+  assert.equal(completed.status, undefined);
   assert.equal(completed.completedAt, doneAt);
   assert.deepEqual(completed.completion, { evidence: "PR #42 merged", at: doneAt });
 

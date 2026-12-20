@@ -10,7 +10,7 @@ export async function selectConnectorKey(
 ) {
   return resolveConnectorKey(
     await readDirectory(),
-    { connectorId, organization, origin },
+    { connectorId, org: organization, origin },
     requiresAuth,
   );
 }
@@ -22,7 +22,7 @@ export function chooseConnectorKey(
   id: string,
 ) {
   return updateDirectory((s) => {
-    const choice = resolveConnectorKey(s, { connectorId, organization, origin }, true);
+    const choice = resolveConnectorKey(s, { connectorId, org: organization, origin }, true);
     if (choice.kind === "ready" && choice.id === id) return s;
     if (choice.kind !== "choose" || !choice.ids.includes(id))
       throw new Error("The connector account selection has changed.");

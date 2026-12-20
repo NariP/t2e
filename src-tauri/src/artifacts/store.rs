@@ -46,17 +46,22 @@ use uuid::Uuid;
 
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq, Debug)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Context {
-    organization: String,
-    #[serde(default)]
-    project: Option<String>,
+    #[serde(alias = "organization")]
+    org: String,
+    #[serde(default, alias = "project")]
+    project_id: Option<String>,
 }
 impl Context {
+    pub(crate) fn matches_scope(&self, org: &str, project_id: Option<&str>) -> bool {
+        self.org == org && self.project_id.as_deref() == project_id
+    }
+
     fn validate(&self) -> Result<(), String> {
-        if !manifest::identifier(&self.organization)
+        if !manifest::identifier(&self.org)
             || self
-                .project
+                .project_id
                 .as_deref()
                 .is_some_and(|p| !manifest::identifier(p))
         {
@@ -65,8 +70,7 @@ impl Context {
         Ok(())
     }
     fn includes(&self, other: &Context) -> bool {
-        self.organization == other.organization
-            && (self.project.is_none() || self.project == other.project)
+        self.org == other.org && (self.project_id.is_none() || self.project_id == other.project_id)
     }
 }
 
@@ -141,12 +145,11 @@ impl Meta {
     fn visible(&self, context: Option<&Context>) -> bool {
         self.owner.is_none()
             || context.is_some_and(|c| {
-                self.owner.as_ref() == Some(&c.organization)
-                    || self.grants.iter().any(|g| g.includes(c))
+                self.owner.as_ref() == Some(&c.org) || self.grants.iter().any(|g| g.includes(c))
             })
     }
     fn owns(&self, context: Option<&Context>) -> bool {
-        self.owner.is_none() || self.owner.as_ref() == context.map(|c| &c.organization)
+        self.owner.is_none() || self.owner.as_ref() == context.map(|c| &c.org)
     }
 }
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -382,7 +385,7 @@ fn normalize_owner(bundle: &Bundle, context: Option<&Context>) -> Result<Option<
     Ok(Some(
         context
             .ok_or("Select an organization for this artifact")?
-            .organization
+            .org
             .clone(),
     ))
 }

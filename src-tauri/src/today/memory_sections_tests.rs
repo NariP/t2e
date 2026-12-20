@@ -68,7 +68,7 @@ fn lessons_are_records_replaced_by_key_with_their_own_budget() {
         memory.lessons[0].text,
         "Deploy only after the full test run"
     );
-    assert_eq!(memory.lessons[0].source, "feedback");
+    assert_eq!(memory.lessons[0].origin, "feedback");
     assert_eq!(memory.lessons[0].updated_at, 2);
     assert!(memory
         .upsert_lesson("long", &"x".repeat(LESSON_MAX_CHARS + 1), "bot", 3)
@@ -102,7 +102,7 @@ fn a_lesson_written_as_text_keeps_its_record_or_gets_a_stable_key() {
     let prior = vec![Lesson {
         key: "cli-first".into(),
         text: "Use the CLI".into(),
-        source: "bot".into(),
+        origin: "bot".into(),
         updated_at: 4,
     }];
     let memory = Memory::parse(
@@ -111,7 +111,7 @@ fn a_lesson_written_as_text_keeps_its_record_or_gets_a_stable_key() {
         50,
     );
     assert_eq!(memory.lessons[0], prior[0]);
-    assert_eq!(memory.lessons[1].source, "user");
+    assert_eq!(memory.lessons[1].origin, "user");
     assert_eq!(memory.lessons[1].updated_at, 50);
     assert_eq!(memory.lessons[1].key, lesson_key("Ask before sending"));
     assert_eq!(

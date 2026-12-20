@@ -85,7 +85,11 @@ fn fit_step_result(body: &str, budget: usize) -> String {
 
 fn start(db: &rusqlite::Transaction<'_>, thread: &str, f: &Flow, i: usize) -> Result<Turn> {
     let step = &f.steps[i];
-    let project = step.seed.project.as_deref().ok_or("Missing flow project")?;
+    let project = step
+        .seed
+        .project_id
+        .as_deref()
+        .ok_or("Missing flow project")?;
     scope(db, thread, project)?;
     let paused:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM bot_renderer_settings WHERE bot_id=(SELECT space_id AS space FROM threads WHERE id=?) AND paused=1)",[thread],|r|r.get(0)).map_err(err)?;
     if paused {

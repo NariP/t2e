@@ -172,7 +172,7 @@ export function Balances({ org = "all", language }: { org?: string; language: La
     await attempt(
       async () => {
         setItems(
-          (await library.list({ organization: entry.orgId })).filter(
+          (await library.list({ org: entry.orgId })).filter(
             (i) =>
               i.bundle.manifest.kind === "connector" &&
               i.bundle.manifest.actions?.some((a) => a.operation === "read"),
@@ -196,9 +196,8 @@ export function Balances({ org = "all", language }: { org?: string; language: La
 
   const item = items.find((i) => i.id === id);
   const boundService = link
-    ? directory?.connectorBindings?.find(
-        (b) => b.connectorId === id && b.organization === link.orgId,
-      )?.service
+    ? directory?.connectorBindings?.find((b) => b.connectorId === id && b.org === link.orgId)
+        ?.service
     : undefined;
 
   return (

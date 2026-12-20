@@ -158,3 +158,23 @@ fn gmail_edit_requires_both_scopes_and_limits_requests_to_the_current_mailbox() 
         }
     }
 }
+
+#[test]
+fn pending_google_receipts_read_legacy_org_and_write_canonical_org() {
+    let id = Uuid::new_v4();
+    let connector = Uuid::new_v4();
+    let old = json!({"id": id, "connector": connector, "service": "gmail",
+        "label": "Fixture account", "organization": "personal"});
+    let mut expected = old.clone();
+    expected.as_object_mut().unwrap().remove("organization");
+    expected["org"] = json!("personal");
+    for saved in [old, expected.clone()] {
+        let receipt: Receipt = serde_json::from_value(saved).unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        begin_receipt(folder.path(), &receipt).unwrap();
+        let encoded: Value =
+            serde_json::from_slice(&std::fs::read(pending_path(folder.path(), id)).unwrap())
+                .unwrap();
+        assert_eq!(encoded, expected);
+    }
+}

@@ -13,7 +13,7 @@ import {
 } from "../desktop-ui/src/features/organizations/policy.ts";
 const ref = {
   connectorId: "library-item",
-  organization: "personal",
+  org: "personal",
   origin: "https://mail.example.invalid",
 };
 function accounts() {

@@ -98,7 +98,7 @@ fn lessons_are_upserted_by_key_removed_by_key_and_need_their_section() {
         memory.lessons[0].text,
         "Use the logged-in CLI for env checks"
     );
-    assert_eq!(memory.lessons[0].source, "bot");
+    assert_eq!(memory.lessons[0].origin, "bot");
     assert!(memory.lessons[0].updated_at > 0);
     assert!(text(&db).ends_with("## Lessons\n- Use the logged-in CLI for env checks"));
     assert!(apply(

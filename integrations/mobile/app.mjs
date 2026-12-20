@@ -57,7 +57,7 @@ async function act(work) {
 async function openThread(thread) {
   speech.stop();
   const epoch = ++requests;
-  const data = await post("/api/command", { kind: "read", id: thread.id });
+  const data = await post("/api/command", { kind: "read", sessionId: thread.id });
   if (epoch !== requests) return;
   currentThread = thread.id;
   el("title").textContent = thread.title;
@@ -146,7 +146,7 @@ el("draft").onsubmit = (event) => {
   const text = new FormData(event.currentTarget).get("draft");
   if (currentThread)
     void act(async () => {
-      await post("/api/command", { kind: "draft", id: currentThread, text });
+      await post("/api/command", { kind: "draft", sessionId: currentThread, text });
       el("status").textContent = "Draft saved.";
     });
 };

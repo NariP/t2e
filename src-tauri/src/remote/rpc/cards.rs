@@ -114,8 +114,8 @@ impl Rpc<'_> {
                     return addon_drafts::review(root, id);
                 }
                 let context = &args["context"];
-                if context["organization"] != org
-                    || context["project"].as_str() != project.as_deref()
+                if !serde_json::from_value::<crate::artifacts::ArtifactContext>(context.clone())
+                    .is_ok_and(|scope| scope.matches_scope(&org, project.as_deref()))
                 {
                     return Err("Outside device scope".into());
                 }

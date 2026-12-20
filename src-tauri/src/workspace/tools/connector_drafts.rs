@@ -222,7 +222,7 @@ fn view(root: &Path, id: &str, draft: &Draft) -> Result<Value> {
         "origin": base_url,
         "accounts": accounts(root, &draft.org)?,
         "state": draft.state,
-        "context": {"organization": draft.org, "project": draft.project},
+        "context": {"org": draft.org, "projectId": draft.project},
     });
     if let Some(engine) = engine {
         out["engine"] = engine.choices();
@@ -283,9 +283,10 @@ fn bind(root: &Path, org: &str, artifact: &str, base_url: &str, account: &str) -
         .cloned()
         .unwrap_or_default()
         .into_iter()
-        .filter(|b| !(b["connectorId"] == artifact && b["organization"] == org))
-        .collect();
-    bindings.push(json!({"connectorId": artifact, "organization": org, "origin": origin, "service": service, "keyId": account}));
+        .map(crate::organizations::connector::canonical_binding)
+        .collect::<Result<Vec<_>>>()?;
+    bindings.retain(|b| !(b["connectorId"] == artifact && b["org"] == org));
+    bindings.push(json!({"connectorId": artifact, "org": org, "origin": origin, "service": service, "keyId": account}));
     settings["connectorBindings"] = json!(bindings);
     profile.write("organizations", &settings).map_err(error)
 }
@@ -299,8 +300,8 @@ pub fn decide(
 ) -> Result<Value> {
     let db = crate::workspace::model::database(root)?;
     let draft = load(&db, id)?;
-    if context["organization"] != draft.org.as_str()
-        || context["project"].as_str() != draft.project.as_deref()
+    if !serde_json::from_value::<crate::artifacts::ArtifactContext>(context.clone())
+        .is_ok_and(|scope| scope.matches_scope(&draft.org, draft.project.as_deref()))
     {
         return Err("Register this draft in the conversation's own organization.".into());
     }
@@ -330,7 +331,7 @@ pub fn decide(
             return Err("Choose an account available in this organization.".into());
         }
     }
-    let context = json!({"organization": draft.org, "project": draft.project});
+    let context = json!({"org": draft.org, "projectId": draft.project});
     let created = crate::artifacts::handle(
         root,
         match &draft.target {
@@ -360,13 +361,6 @@ pub fn decide(
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
-struct ConnectorDraftContext {
-    organization: String,
-    project: Option<String>,
-}
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(serde::Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
 struct ConnectorDraftAccount {
     id: Option<String>,
     name: Option<String>,
@@ -389,7 +383,7 @@ pub struct ConnectorDraftReply {
     origin: String,
     accounts: Vec<ConnectorDraftAccount>,
     state: String,
-    context: ConnectorDraftContext,
+    context: crate::artifacts::ArtifactContext,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     engine: Option<Value>,

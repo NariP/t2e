@@ -171,7 +171,7 @@ async fn command(
     };
     let secret = token.clone();
     match tokio::task::spawn_blocking(move || {
-        let decision = match &cmd {store::Command::Answer{thread,id,..}=>Some((thread.clone(),id.clone())),_=>None};
+        let decision = match &cmd {store::Command::Answer{thread_id,decision_id,..}=>Some((thread_id.clone(),decision_id.clone())),_=>None};
         let mut db = database(&c.root)?;
         let data = store::access(&mut db, &secret, cmd, store::unix_now())?;
         if let Some((thread,id))=decision {

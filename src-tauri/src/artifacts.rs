@@ -10,6 +10,7 @@ pub use store::execution::{
 pub use store::git::{at_commit, at_commit_at, InstallPreview};
 pub use store::weather;
 pub(crate) use store::workflow_definition;
+pub(crate) use store::Context as ArtifactContext;
 pub use store::{engine, manifest, market, script};
 
 pub(crate) fn require_installed(

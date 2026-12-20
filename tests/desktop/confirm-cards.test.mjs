@@ -363,7 +363,7 @@ test("AC-48 artifact_share renders a t2e-confirm card, cancelling keeps scope un
   const sharedRows = await listIn({ organization: "company", project: marketing });
   assert.equal(sharedRows.length, 1);
   assert.equal(sharedRows[0].id, created.id, "target sees the same original artifact ID");
-  assert.deepEqual(sharedRows[0].grants, [{ organization: "company", project: marketing }]);
+  assert.deepEqual(sharedRows[0].grants, [{ org: "company", projectId: marketing }]);
   const ownerRows = await listIn({ organization: "personal", project: mine });
   assert.equal(ownerRows.length, 1, "no copy is created in owner project");
   assert.equal(ownerRows[0].id, created.id);

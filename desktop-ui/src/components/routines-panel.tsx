@@ -93,10 +93,10 @@ export function AgentSettledChip({ state }: { state: AgentSettledState }) {
 }
 
 type Routine = {
-  targetSessionId?: string | null;
+  sessionId?: string | null;
   lastMessageId?: string | null;
   id: string;
-  projectId: string;
+  spaceId: string;
   name: string;
   provider: Provider;
   prompt: string;
@@ -158,7 +158,7 @@ export function RoutinesPanel({
       const s = savedModelSelection("claude");
       setDraft({
         id: "",
-        projectId: today.id,
+        spaceId: today.id,
         name: seed.title.slice(0, 80),
         provider: "claude",
         prompt: seed.prompt,
@@ -206,7 +206,7 @@ export function RoutinesPanel({
             const s = savedModelSelection("claude");
             setDraft({
               id: "",
-              projectId: firstProjectId,
+              spaceId: firstProjectId,
               name: "",
               provider: "claude",
               prompt: "",
@@ -276,33 +276,33 @@ export function RoutinesPanel({
               </label>
               <Select
                 label="루틴 프로젝트"
-                value={draft.projectId}
+                value={draft.spaceId}
                 onValueChange={(projectId) =>
-                  setDraft({ ...draft, projectId, targetSessionId: null })
+                  setDraft({ ...draft, spaceId: projectId, sessionId: null })
                 }
                 options={projects.map((p) => ({ value: p.id, label: p.name }))}
               />
               <Select
                 label="실행할 대화"
-                value={draft.targetSessionId || "new"}
+                value={draft.sessionId || "new"}
                 onValueChange={(value) =>
-                  setDraft({ ...draft, targetSessionId: value === "new" ? null : value })
+                  setDraft({ ...draft, sessionId: value === "new" ? null : value })
                 }
                 options={[
                   { value: "new", label: "새 대화 만들기" },
                   ...sessions
-                    .filter((s) => s.projectId === draft.projectId && !s.archived)
+                    .filter((s) => s.projectId === draft.spaceId && !s.archived)
                     .map((s) => ({
                       value: s.id,
                       label: `${s.title}${["running", "waiting", "queued"].includes(s.status) ? " · 작업 후 실행" : ""}`,
                     })),
-                  ...(draft.targetSessionId &&
-                  !sessions.some((s) => s.id === draft.targetSessionId && !s.archived)
-                    ? [{ value: draft.targetSessionId, label: "대상을 다시 선택하세요" }]
+                  ...(draft.sessionId &&
+                  !sessions.some((s) => s.id === draft.sessionId && !s.archived)
+                    ? [{ value: draft.sessionId, label: "대상을 다시 선택하세요" }]
                     : []),
                 ]}
               />
-              {draft.targetSessionId ? (
+              {draft.sessionId ? (
                 <p>
                   기존 대화의 기록·실행기·모델·권한을 그대로 이어받아요. 작업 중에는 대기 메시지로
                   표시됩니다.
@@ -310,7 +310,7 @@ export function RoutinesPanel({
               ) : (
                 ""
               )}
-              {!draft.targetSessionId && (
+              {!draft.sessionId && (
                 <Select
                   label="루틴 실행기"
                   value={draft.provider}
@@ -360,8 +360,8 @@ export function RoutinesPanel({
                         ? items.find(
                             (r) =>
                               r.id !== draft.id &&
-                              projects.find((p) => p.id === r.projectId)?.org ===
-                                projects.find((p) => p.id === draft.projectId)?.org,
+                              projects.find((p) => p.id === r.spaceId)?.org ===
+                                projects.find((p) => p.id === draft.spaceId)?.org,
                           )?.id
                         : null,
                     afterStatus: draft.afterStatus || "success",
@@ -372,8 +372,8 @@ export function RoutinesPanel({
                   ...(items.some(
                     (r) =>
                       r.id !== draft.id &&
-                      projects.find((p) => p.id === r.projectId)?.org ===
-                        projects.find((p) => p.id === draft.projectId)?.org,
+                      projects.find((p) => p.id === r.spaceId)?.org ===
+                        projects.find((p) => p.id === draft.spaceId)?.org,
                   )
                     ? [{ value: "dependency", label: "다른 루틴이 끝나면" }]
                     : []),
@@ -389,8 +389,8 @@ export function RoutinesPanel({
                       .filter(
                         (r) =>
                           r.id !== draft.id &&
-                          projects.find((p) => p.id === r.projectId)?.org ===
-                            projects.find((p) => p.id === draft.projectId)?.org,
+                          projects.find((p) => p.id === r.spaceId)?.org ===
+                            projects.find((p) => p.id === draft.spaceId)?.org,
                       )
                       .map((r) => ({ value: r.id, label: r.name }))}
                   />
@@ -430,7 +430,7 @@ export function RoutinesPanel({
         {items
           .filter(
             (r) =>
-              projects.some((p) => p.id === r.projectId) &&
+              projects.some((p) => p.id === r.spaceId) &&
               r.name.toLowerCase().includes(query.toLowerCase()) &&
               (filter === "all" || r.enabled === (filter === "enabled")),
           )
@@ -439,7 +439,7 @@ export function RoutinesPanel({
               <div className="briefing-meta">
                 <span>
                   {r.enabled ? "예약됨" : "일시정지"} ·{" "}
-                  {projects.find((p) => p.id === r.projectId)?.name}
+                  {projects.find((p) => p.id === r.spaceId)?.name}
                 </span>
                 <StatusBadge tone="neutral">
                   {WHEN_BUSY_LABEL[resolveRoutineWhenBusy(r)]}
@@ -453,8 +453,8 @@ export function RoutinesPanel({
               </div>
               <h3>{r.name}</h3>
               <p>
-                {r.targetSessionId
-                  ? `기존 대화 · ${sessions.find((s) => s.id === r.targetSessionId)?.title || "대상 대화 확인 필요"}`
+                {r.sessionId
+                  ? `기존 대화 · ${sessions.find((s) => s.id === r.sessionId)?.title || "대상 대화 확인 필요"}`
                   : "새 대화에서 실행"}
               </p>
               <p>{r.prompt}</p>
@@ -478,7 +478,7 @@ export function RoutinesPanel({
                   onClick={() =>
                     r.lastSession &&
                     onProject({
-                      projectId: r.projectId,
+                      projectId: r.spaceId,
                       sessionId: r.lastSession,
                       provider: r.provider,
                       prompt: "",
@@ -503,7 +503,7 @@ export function RoutinesPanel({
           ))}
         {!items.some(
           (r) =>
-            projects.some((p) => p.id === r.projectId) &&
+            projects.some((p) => p.id === r.spaceId) &&
             r.name.toLowerCase().includes(query.toLowerCase()) &&
             (filter === "all" || r.enabled === (filter === "enabled")),
         ) && (

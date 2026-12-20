@@ -20,6 +20,7 @@ async function routineChat(t) {
   const path = join(app.root, "routine-project");
   await mkdir(path);
   const { id: project } = await act({ kind: "connectProject", org, path });
+  const { id: thread } = await act({ kind: "newThread", space: project, title: "Routine check" });
   const [routine] = await app.backend.invoke("routines_control", {
     organization: org,
     action: {
@@ -31,13 +32,12 @@ async function routineChat(t) {
         project,
         prompt: "Summarize the synthetic notes",
         options: { runner: "codex", model: "", effort: null },
-        thread: null,
+        thread,
         artifactRef: null,
         trigger: { kind: "clock", at, repeat: "weekdays" },
       },
     },
   });
-  const { id: thread } = await act({ kind: "newThread", space: project, title: "Routine check" });
   await act({
     kind: "localExchange",
     id: thread,
@@ -52,7 +52,7 @@ async function routineChat(t) {
       view.doc.querySelector('section[aria-label="루틴"]'),
     "routine card",
   );
-  return { app, view, card, routine, project };
+  return { app, view, card, routine, project, thread };
 }
 
 const row = (card, name) =>
@@ -72,10 +72,10 @@ const routineCalls = (app) =>
   );
 
 test("a routine card in a conversation shows the saved schedule and state and pauses and resumes the routine through the host after confirming", async (t) => {
-  const { app, view, card, routine } = await routineChat(t);
+  const { app, view, card, routine, thread } = await routineChat(t);
   assert.equal(card.querySelector("strong").textContent, "Morning summary");
   assert.match(card.querySelector("header").textContent, /예약 켜짐/);
-  assert.equal(row(card, "실행할 대화"), "새 대화");
+  assert.equal(row(card, "실행할 대화"), `기존 대화 · ${thread}`);
   assert.match(row(card, "예약"), /^평일 · /);
   assert.equal(row(card, "최근 결과"), "아직 실행하지 않았어요");
   assert.ok(!card.textContent.includes("실행 위치"), "AI routine card has no location wording");

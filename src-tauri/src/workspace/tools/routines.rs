@@ -8,7 +8,7 @@ pub(super) fn list(ctx: &Context, scope: &Scope) -> Result<Value> {
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|row| row["spec"]["project"].as_str() == Some(scope.space.as_str()))
+            .filter(|row| row["spec"]["spaceId"].as_str() == Some(scope.space.as_str()))
             .cloned()
             .collect();
         return Ok(json!({"routines": filtered}));
@@ -66,6 +66,15 @@ pub(super) fn save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
     } else {
         super::workflows::routine_reference(ctx, scope, args)?
     };
+    let current_session = args.get("sessionId");
+    let legacy_session = args.get("targetSessionId");
+    if matches!((current_session, legacy_session), (Some(new), Some(old)) if new != old) {
+        return Err("Choose one target session for the routine.".into());
+    }
+    let session = current_session
+        .or(legacy_session)
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty());
     let action: Action = serde_json::from_value(json!({
         "enabled":args["enabled"].as_bool().unwrap_or(true),
         "id":id,
@@ -74,11 +83,11 @@ pub(super) fn save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
             "artifactRef":workflow,
             "name":args["name"].as_str().unwrap_or(""),
             "options":{"effort":null,"model":"","runner":runner},
-            "project":scope.space,
+            "spaceId":scope.space,
             "prompt":args["prompt"].as_str().unwrap_or(""),
             "purpose":args["purpose"].as_str().filter(|p| !p.is_empty()),
             "precheck":args.get("precheck").cloned().unwrap_or(Value::Null),
-            "thread":args["targetSessionId"].as_str().filter(|id| !id.is_empty()),
+            "sessionId":session,
             "trigger":trigger,
             "whenBusy":args.get("whenBusy").cloned().unwrap_or(json!("queue")),
         },
@@ -91,7 +100,7 @@ pub(super) fn save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
             .into_iter()
             .flatten()
             .find(|row| row["id"] == existing_id)
-            .is_some_and(|row| row["spec"]["project"] != scope.space)
+            .is_some_and(|row| row["spec"]["spaceId"] != scope.space)
         {
             return Err("Choose a routine belonging to this project.".into());
         }
@@ -145,7 +154,7 @@ pub(super) fn manage(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value
         .flatten()
         .find(|row| row["id"] == id)
         .ok_or("No such routine in this organization.")?;
-    if scope.project && found["spec"]["project"] != scope.space {
+    if scope.project && found["spec"]["spaceId"] != scope.space {
         return Err("Choose a routine belonging to this project.".into());
     }
     control(ctx.root, &org, operation)?;

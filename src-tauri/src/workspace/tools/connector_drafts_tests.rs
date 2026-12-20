@@ -120,7 +120,7 @@ fn a_template_draft_registers_once_with_its_account_only_when_the_user_presses_r
         .unwrap();
     assert_eq!(
         settings["connectorBindings"],
-        json!([{"connectorId":artifact,"organization":"personal","origin":"https://data-eu.mixpanel.com","service":"analytics","keyId":"key-1"}])
+        json!([{"connectorId":artifact,"org":"personal","origin":"https://data-eu.mixpanel.com","service":"analytics","keyId":"key-1"}])
     );
 }
 

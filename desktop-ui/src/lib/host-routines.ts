@@ -1,29 +1,16 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { SavedRoutine } from "./capture-records";
 import { botOwner, visibleOrganizations } from "./host-workspace";
+import type { RoutineDefinition } from "./ipc.generated";
 
 interface Row {
   id: string;
   enabled: boolean;
   nextAt: number | null;
-  last: { status: string; thread: string | null } | null;
-  spec: {
-    name: string;
-    project: string;
-    options: { runner: SavedRoutine["provider"]; model: string; effort: string | null };
-    prompt: string;
-    thread: string | null;
-    afterRoutine?: string;
-    afterStatus?: string;
-    whenBusy?: "queue" | "skip" | "reject";
+  last: { state: string; sessionId: string | null } | null;
+  spec: RoutineDefinition & {
     agentSettled?: boolean;
     settledState?: string;
-    precheck?: { command: string; timeoutSecs: number };
-    trigger:
-      | { kind: "clock"; at: number; repeat: string }
-      | { kind: "interval"; minutes: number; anchor: number }
-      | { kind: "cron"; expr: string; tz?: string }
-      | { kind: "after"; parent: string; on: string };
   };
 }
 const action = (organization: string, action: Record<string, unknown>) =>
@@ -39,15 +26,14 @@ function display(row: Row) {
   return {
     id: row.id,
     name: spec.name,
-    projectId: spec.project,
+    spaceId: spec.spaceId,
     provider: spec.options.runner,
     model: spec.options.model,
     effort: spec.options.effort,
     prompt: spec.prompt,
     enabled: row.enabled,
     location: "Mac",
-    targetSessionId: spec.thread,
-    targetSession: spec.thread,
+    sessionId: spec.sessionId,
     whenBusy: spec.whenBusy ?? "queue",
     agentSettled: spec.agentSettled,
     settledState: spec.settledState,
@@ -60,8 +46,8 @@ function display(row: Row) {
     precheckTimeoutSecs: spec.precheck?.timeoutSecs ?? 15,
     afterRoutine: spec.trigger.kind === "after" ? spec.trigger.parent : null,
     afterStatus: spec.trigger.kind === "after" ? spec.trigger.on : null,
-    lastStatus: row.last?.status ?? null,
-    lastSession: row.last?.thread ?? null,
+    lastStatus: row.last?.state ?? null,
+    lastSession: row.last?.sessionId ?? null,
   };
 }
 export async function listRoutines() {
@@ -76,7 +62,7 @@ export async function listRoutines() {
 export async function routineCommand(command: string, args: Record<string, unknown>) {
   if (command === "save_routine") {
     const item = args.item as SavedRoutine;
-    const org = botOwner(item.projectId);
+    const org = botOwner(item.spaceId);
     const kind = String(item.scheduleKind || "clock");
     const anchor = Date.parse(item.nextRun);
     const anchorSec = Number.isFinite(anchor)
@@ -111,7 +97,7 @@ export async function routineCommand(command: string, args: Record<string, unkno
       spec: {
         ...previous?.spec,
         name: item.name,
-        project: item.projectId,
+        spaceId: item.spaceId,
         prompt: item.prompt,
         options: {
           ...previous?.spec.options,
@@ -119,7 +105,7 @@ export async function routineCommand(command: string, args: Record<string, unkno
           model: item.model ?? "",
           effort: item.effort || null,
         },
-        thread: item.targetSessionId ?? null,
+        sessionId: item.sessionId ?? null,
         whenBusy: item.whenBusy ?? previous?.spec.whenBusy ?? "queue",
         precheck,
         trigger,
@@ -127,11 +113,13 @@ export async function routineCommand(command: string, args: Record<string, unkno
     });
   }
   const item = (await listRoutines()).find(
-    (r) => r.id === args.id && (!args.projectId || r.projectId === args.projectId),
+    (r) =>
+      r.id === args.id &&
+      (!(args.spaceId ?? args.projectId) || r.spaceId === (args.spaceId ?? args.projectId)),
   );
   if (!item) throw Error("이 조직에서 루틴을 찾을 수 없어요.");
   if (command === "chat_routine") return item;
-  const org = botOwner(item.projectId);
+  const org = botOwner(item.spaceId);
   if (command === "remove_routine") return action(org, { kind: "remove", id: item.id });
   const rows = await action(org, {
     kind: "compareToggle",

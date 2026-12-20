@@ -7,25 +7,23 @@ use serde_json::{json, Value};
 impl Action {
     pub(crate) fn target(&self) -> (&str, Option<&str>) {
         match self {
-            Self::Engines { organization } | Self::Status { organization, .. } => {
-                (organization, None)
+            Self::Engines { org } | Self::Status { org, .. } => (org, None),
+            Self::Cancel { org, id } | Self::Retry { org, id } | Self::Acknowledge { org, id } => {
+                (org, Some(id))
             }
-            Self::Cancel { organization, id }
-            | Self::Retry { organization, id }
-            | Self::Acknowledge { organization, id } => (organization, Some(id)),
         }
     }
 }
 
 pub(crate) fn handle(root: &ProfileRoot, action: Action) -> Result<Value> {
-    if let Action::Engines { organization } = &action {
-        return super::engines(root, organization).map(Value::Array);
+    if let Action::Engines { org } = &action {
+        return super::engines(root, org).map(Value::Array);
     }
     let (org, id) = action.target();
     let hidden = privacy(root, org)?;
     let db = media_host::db(&root.0)?;
     let visible = format!("org=?1 AND thread_id IN (SELECT t.id {THREADS})");
-    if let Action::Status { thread, .. } = &action {
+    if let Action::Status { thread_id, .. } = &action {
         let mut st = db
             .prepare(&format!(
                 "SELECT j.id,j.thread_id,j.state,j.created_at,
@@ -40,7 +38,7 @@ pub(crate) fn handle(root: &ProfileRoot, action: Action) -> Result<Value> {
             .map_err(err)?;
         let mut names = std::collections::HashMap::new();
         let rows = st
-            .query_map(params![org, hidden, thread], |r| {
+            .query_map(params![org, hidden, thread_id], |r| {
                 let connector = r.get::<_, String>(6)?;
                 let engine = names.entry(connector.clone()).or_insert_with(|| {
                     let query = json!({"op":"get","id":connector,"context":{"organization":org}});
@@ -55,7 +53,7 @@ pub(crate) fn handle(root: &ProfileRoot, action: Action) -> Result<Value> {
                 });
                 Ok(json!({
                   "id":r.get::<_,String>(0)?,
-                  "thread":r.get::<_,String>(1)?,
+                  "sessionId":r.get::<_,String>(1)?,
                   "state":r.get::<_,String>(2)?,
                   "created":r.get::<_,i64>(3)?,
                   "prompt":r.get::<_,String>(4)?,
@@ -63,7 +61,7 @@ pub(crate) fn handle(root: &ProfileRoot, action: Action) -> Result<Value> {
                   "engine":engine,
                   "saved":r.get::<_,bool>(7)?,
                   "title":r.get::<_,String>(8)?,
-                  "organization":org
+                  "org":org
                 }))
             })
             .map_err(err)?;

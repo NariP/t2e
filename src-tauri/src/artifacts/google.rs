@@ -512,11 +512,14 @@ pub async fn google_import_client(root: tauri::State<'_, ProfileRoot>) -> Result
     .await
     .map_err(|e| e.to_string())?
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "GoogleConnectionReceipt"))]
 #[derive(Serialize, Deserialize)]
 pub struct Receipt {
     id: Uuid,
     service: String,
-    organization: String,
+    #[serde(alias = "organization")]
+    org: String,
     connector: Uuid,
     label: String,
 }
@@ -561,7 +564,7 @@ pub fn google_receipts(
         let receipt: Receipt =
             serde_json::from_reader(std::fs::File::open(entry.path()).map_err(|e| e.to_string())?)
                 .map_err(|_| "Invalid pending connection")?;
-        if receipt.organization != organization || receipt.connector != connector {
+        if receipt.org != organization || receipt.connector != connector {
             continue;
         }
         if Some(receipt.id) == finished {
@@ -621,7 +624,7 @@ pub async fn google_authorize(
         let receipt = Receipt {
             id: Uuid::new_v4(),
             service: service.name().into(),
-            organization,
+            org: organization,
             connector,
             label,
         };

@@ -7,6 +7,7 @@ import { attempt } from "@/lib/attempt";
 import { openCaptureSource } from "@/lib/capture-records";
 import { errorMessage } from "@/lib/error-text";
 import { useHostEvent } from "@/lib/host-events";
+import type { CreativeJob as Job } from "@/lib/ipc.generated";
 import { signals } from "@/lib/signals";
 import { useNow } from "@/lib/use-now";
 import { call, nativeWorkspace } from "@/lib/workspace";
@@ -14,18 +15,6 @@ import { ImageIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import "./progress.css";
 
-type Job = {
-  id: string;
-  thread: string;
-  organization: string;
-  state: string;
-  created: number;
-  prompt: string;
-  title: string;
-  engine: string;
-  model: string;
-  saved: boolean;
-};
 const labels = ["대기", "만드는 중", "확인 필요", "실패"];
 function phase(job: Job) {
   if (job.state === "queued") return 0;
@@ -63,7 +52,9 @@ export function useProgress(organizations: string[], thread?: string) {
       () => {
         void Promise.all(
           ids.map((organization) =>
-            call("creative_action", { request: { op: "status", organization, thread } }),
+            call("creative_action", {
+              request: { op: "status", org: organization, sessionId: thread },
+            }),
           ),
         )
           .then((lists) => {
@@ -110,7 +101,7 @@ export function Progress({
     await attempt(
       () =>
         call("creative_action", {
-          request: { op, id: job.id, organization: job.organization },
+          request: { op, id: job.id, org: job.org },
         }),
       (e) => fail(errorMessage(e, "작업 상태를 변경하지 못했어요.")),
     );
@@ -128,7 +119,7 @@ export function Progress({
             className="generation-link"
             onClick={() => {
               close?.();
-              openCaptureSource({ sessionId: job.thread, messageId: "" });
+              openCaptureSource({ sessionId: job.sessionId, messageId: "" });
             }}
           >
             <ImageIcon size={20} aria-hidden />

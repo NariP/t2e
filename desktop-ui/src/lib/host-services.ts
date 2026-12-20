@@ -11,15 +11,13 @@ async function bindPolish(connectorId: string, org: string, origin: string, acco
   if (
     !service ||
     dir.connectorBindings?.some(
-      (b) => b.connectorId === connectorId && b.organization === org && b.service === service,
+      (b) => b.connectorId === connectorId && b.org === org && b.service === service,
     )
   )
     return;
   if (new URL(origin).origin !== "https://generativelanguage.googleapis.com")
     throw Error("커넥터 자격 설정에서 이 주소에 사용할 계정을 먼저 연결해 주세요.");
-  await updateDirectory((s) =>
-    bindConnector(s, { connectorId, organization: org, origin }, service),
-  );
+  await updateDirectory((s) => bindConnector(s, { connectorId, org, origin }, service));
 }
 async function weatherCommand(command: string, args: Record<string, unknown>) {
   if (command === "weather_places")
@@ -42,7 +40,7 @@ export async function serviceCommand(command: string, args: Record<string, unkno
   const org = args.org ?? (currentOrg === "all" ? PERSONAL : currentOrg);
   if (typeof org !== "string" || !ORGS.some((row) => row.id === org))
     throw Error("사용할 조직을 선택해 주세요.");
-  const context = { organization: org };
+  const context = { org };
   const connectors = (await library.list(context)).filter(
     (item) => item.origin && item.bundle.manifest.kind === "connector",
   );

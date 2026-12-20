@@ -28,7 +28,7 @@ export async function prepareSource({
   if (provider) {
     targetItem = await library.install(
       { origin: `local:inbox/${org}/${provider}`, commit: null, bundle: item.bundle },
-      { organization: org },
+      { org },
     );
     onInstall(targetItem);
   }
@@ -56,7 +56,7 @@ export async function prepareSource({
       await updateDirectory((s) =>
         bindConnector(
           s,
-          { organization: org, connectorId: connector, origin },
+          { org, connectorId: connector, origin },
           chosenAccount.service,
           chosenAccount.id,
         ),

@@ -91,7 +91,7 @@ export function ChatConnectorDraft({ id, canExecute }: { id: string; canExecute:
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => open("vault-add", review.context.organization)}
+                      onClick={() => open("vault-add", review.context.org)}
                     >
                       키 등록 열기
                     </Button>

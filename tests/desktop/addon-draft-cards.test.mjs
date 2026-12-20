@@ -94,7 +94,7 @@ test("AC-23 AC-26 an add-on asked for in chat opens a preview card, closing save
   save.click();
   await until(() => second.textContent.includes("원본으로 저장했어요"), "saved card");
   assert.equal(decisions(app, "save").length, 1, "a double click saves once");
-  assert.deepEqual(decisions(app, "save")[0].args.context, scope);
+  assert.deepEqual(decisions(app, "save")[0].args.context, { org: "personal", projectId: project });
   const saved = await originals(app, scope, "addon");
   assert.equal(saved.length, 1, "exactly one original is made");
   assert.deepEqual(saved[0].bundle, addon());
@@ -300,7 +300,7 @@ test("AC-48 a personal workflow is shared with a company project only after 공�
   button(confirm, "공유").click();
   await until(() => confirm.textContent.includes("공유했어요"), "shared");
   const shared = await library(app, { op: "get", id: made.id, context: owner });
-  assert.deepEqual(shared.grants, [{ organization: "company", project: marketing }]);
+  assert.deepEqual(shared.grants, [{ org: "company", projectId: marketing }]);
 
   await plan(app, {
     "Report에 열 추가 단계를 넣어 줘": [

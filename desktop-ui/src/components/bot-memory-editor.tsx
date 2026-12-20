@@ -70,7 +70,7 @@ function LessonList({
         <li key={lesson.key} className="flex items-start gap-2">
           <span className="flex-1">{lesson.text}</span>
           <small className="shrink-0 text-muted-foreground">
-            {lessonSourceLabel(lesson.source)} · {formatDate(lesson.updatedAt * 1000)}
+            {lessonSourceLabel(lesson.origin)} · {formatDate(lesson.updatedAt * 1000)}
           </small>
           <Button
             type="button"

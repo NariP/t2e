@@ -112,6 +112,21 @@ fn save_entry(db: &Connection, id: &str, row: Option<&Value>, existing: bool) ->
     db.execute("INSERT INTO renderer_journal(entry_id,public_id,metadata) VALUES(?,?,?) ON CONFLICT(entry_id) DO UPDATE SET metadata=excluded.metadata",params![saved,id,row.to_string()]).map_err(err)?;
     Ok(())
 }
+fn journal_entry_keys(mut row: Value) -> Result<Value> {
+    if let Some(fields) = row.as_object_mut() {
+        if let Some(legacy) = fields.remove("status") {
+            if fields
+                .get("state")
+                .is_some_and(|current| current != &legacy)
+            {
+                return Err("기록 상태가 서로 다릅니다. 다시 확인해 주세요.".into());
+            }
+            fields.insert("state".into(), legacy);
+        }
+    }
+    Ok(row)
+}
+
 fn change(
     db: &mut Connection,
     key: &str,
@@ -119,6 +134,14 @@ fn change(
     value: Option<Value>,
     expected: Option<Value>,
 ) -> Result<Value> {
+    let (value, expected) = if key == "journal" {
+        (
+            value.map(journal_entry_keys).transpose()?,
+            expected.map(journal_entry_keys).transpose()?,
+        )
+    } else {
+        (value, expected)
+    };
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;

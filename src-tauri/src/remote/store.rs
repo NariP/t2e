@@ -201,12 +201,15 @@ pub fn invalidate_codes(db: &Connection) -> Result<()> {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Command {
     ClientRequest {
-        thread: String,
-        id: Uuid,
+        #[serde(rename = "sessionId", alias = "thread")]
+        thread_id: String,
+        #[serde(rename = "requestId", alias = "id")]
+        request_id: Uuid,
         text: String,
     },
     ClientResult {
-        id: Uuid,
+        #[serde(rename = "requestId", alias = "id")]
+        request_id: Uuid,
     },
     Identity,
     Today {
@@ -216,8 +219,10 @@ pub enum Command {
     Notices,
     Decisions,
     Answer {
-        thread: String,
-        id: String,
+        #[serde(rename = "sessionId", alias = "thread")]
+        thread_id: String,
+        #[serde(rename = "decisionId", alias = "id")]
+        decision_id: String,
         answer: String,
     },
     MarkRead {
@@ -225,10 +230,12 @@ pub enum Command {
     },
     Threads,
     Read {
-        id: String,
+        #[serde(rename = "sessionId", alias = "id")]
+        thread_id: String,
     },
     Draft {
-        id: String,
+        #[serde(rename = "sessionId", alias = "id")]
+        thread_id: String,
         text: String,
     },
 }
@@ -295,10 +302,14 @@ pub fn access(db: &mut Connection, token: &str, command: Command, time: i64) -> 
     }
     let answered = matches!(&command, Command::Answer { .. });
     let res = match command {
-        Command::ClientResult { id } => super::clients::result(&tx, &orgs, &device, id, time)?,
-        Command::ClientRequest { thread, id, text } => {
-            super::clients::incoming(&tx, &orgs, &device, &thread, id, &text, time)?
+        Command::ClientResult { request_id } => {
+            super::clients::result(&tx, &orgs, &device, request_id, time)?
         }
+        Command::ClientRequest {
+            thread_id,
+            request_id,
+            text,
+        } => super::clients::incoming(&tx, &orgs, &device, &thread_id, request_id, &text, time)?,
         Command::Identity => {
             json!({"organization":orgs.first(),"organizations":orgs,"writable":writable})
         }
@@ -323,12 +334,21 @@ pub fn access(db: &mut Connection, token: &str, command: Command, time: i64) -> 
             }
             json!({"writable":writable,"items":items})
         }
-        Command::Answer { thread, id, answer } => {
+        Command::Answer {
+            thread_id,
+            decision_id,
+            answer,
+        } => {
             if !writable {
                 return Err("Read-only device".into());
             }
-            require_thread(&tx, &orgs, &thread)?;
-            match crate::workspace::model::decisions::answer_in_tx(&tx, &thread, &id, &answer)? {
+            require_thread(&tx, &orgs, &thread_id)?;
+            match crate::workspace::model::decisions::answer_in_tx(
+                &tx,
+                &thread_id,
+                &decision_id,
+                &answer,
+            )? {
                 crate::workspace::model::decisions::Resolution::Done(value) => value,
                 crate::workspace::model::decisions::Resolution::Expired(message) => {
                     tx.commit().map_err(err)?;
@@ -339,31 +359,36 @@ pub fn access(db: &mut Connection, token: &str, command: Command, time: i64) -> 
         Command::Threads => {
             json!({"organization":orgs.first(),"organizations":orgs,"writable":writable,"threads":threads(&tx,&orgs)?})
         }
-        Command::Read { id } => {
-            require_thread(&tx, &orgs, &id)?;
+        Command::Read { thread_id } => {
+            require_thread(&tx, &orgs, &thread_id)?;
             let mut stmt=tx.prepare("SELECT role,substr(body,1,32768),request FROM (SELECT role,body,request,id FROM messages WHERE internal=0 AND thread_id=? ORDER BY id DESC LIMIT 80) ORDER BY id").map_err(err)?;
             let rows = stmt
-                .query_map([&id], |r| {
+                .query_map([&thread_id], |r| {
                     Ok(json!({"role":r.get::<_,String>(0)?,"text":r.get::<_,String>(1)?,"request":r.get::<_,Option<String>>(2)?}))
                 })
                 .map_err(err)?;
             let draft: String = tx
-                .query_row("SELECT draft FROM threads WHERE id=?", [&id], |r| r.get(0))
+                .query_row("SELECT draft FROM threads WHERE id=?", [&thread_id], |r| {
+                    r.get(0)
+                })
                 .map_err(err)?;
             let messages = rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
-            let queue = crate::workspace::model::followups::visible(&tx, &id)?;
+            let queue = crate::workspace::model::followups::visible(&tx, &thread_id)?;
             json!({"messages":messages,"followUps":queue,"draft":draft,"writable":writable})
         }
-        Command::Draft { id, text } => {
+        Command::Draft { thread_id, text } => {
             if !writable {
                 return Err("Read-only device".into());
             }
             if text.len() > 32768 {
                 return Err("Draft is too long".into());
             }
-            require_thread(&tx, &orgs, &id)?;
-            tx.execute("UPDATE threads SET draft=? WHERE id=?", params![text, id])
-                .map_err(err)?;
+            require_thread(&tx, &orgs, &thread_id)?;
+            tx.execute(
+                "UPDATE threads SET draft=? WHERE id=?",
+                params![text, thread_id],
+            )
+            .map_err(err)?;
             json!({"saved":true})
         }
     };

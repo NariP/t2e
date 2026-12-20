@@ -2,27 +2,17 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { formatDateTime } from "@/lib/format";
+import type { listRoutines } from "@/lib/host-routines";
 import { call } from "@/lib/workspace";
 import { Clock3, Pause, Play, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../ui/button";
 import { StatusBadge, type StatusTone } from "../ui/status-badge";
 
-type RoutineCard = {
-  targetSession?: string | null;
-  id: string;
-  name: string;
-  enabled: boolean;
+type RoutineCard = Awaited<ReturnType<typeof listRoutines>>[number] & {
   schedule?: string;
-  nextRun?: string;
-  repeat?: string;
-  afterRoutine?: string | null;
-  lastStatus?: string | null;
   lastSuccess?: string;
   pendingBatches?: number;
-  whenBusy?: "queue" | "skip" | "reject";
-  agentSettled?: boolean;
-  settledState?: string;
 };
 const labels: Record<string, string> = {
   success: "완료",
@@ -96,7 +86,7 @@ export function ChatRoutine({
     setError("");
     await attempt(
       async () => {
-        const data = await call("chat_routine", { id, projectId });
+        const data = await call("chat_routine", { id, spaceId: projectId });
         if (version === request.current) setItem(data);
       },
       (e) => {
@@ -137,7 +127,7 @@ export function ChatRoutine({
       async () => {
         const data = await call("chat_routine_toggle", {
           id,
-          projectId,
+          spaceId: projectId,
           enabled: !item.enabled,
           expected: item.enabled,
         });
@@ -187,7 +177,7 @@ export function ChatRoutine({
           <dl>
             <div>
               <dt>실행할 대화</dt>
-              <dd>{item.targetSession ? `기존 대화 · ${item.targetSession}` : "새 대화"}</dd>
+              <dd>{item.sessionId ? `기존 대화 · ${item.sessionId}` : "새 대화"}</dd>
             </div>
             <div>
               <dt>예약</dt>

@@ -141,7 +141,7 @@ fn start_code(
     item: &Item,
     asks: bool,
 ) -> Result<Outcome> {
-    let folder = code_folder(root, scope, &run.thread)?;
+    let folder = code_folder(root, scope, &run.thread_id)?;
     if let Some(review) = code_review(run, item, &folder, asks)? {
         return Ok(review);
     }
@@ -155,7 +155,7 @@ fn start_code(
             input: input["input"].clone(),
             minutes: input["minutes"].as_u64().unwrap_or(10),
             folder,
-            scratch: workspace::scratch::folder(root, &run.thread)?,
+            scratch: workspace::scratch::folder(root, &run.thread_id)?,
             process_home: root.join("process-home"),
             home: crate::onboarding::profiles::personal_home(),
             test: run.test,
@@ -198,7 +198,7 @@ pub(super) fn lookup_result(
             let text: Option<String> = db
                 .query_row(
                     "SELECT output FROM background_commands WHERE id=? AND thread_id=?",
-                    params![id, run.thread],
+                    params![id, run.thread_id],
                     |r| r.get(0),
                 )
                 .optional()
@@ -206,10 +206,11 @@ pub(super) fn lookup_result(
             (status, json!({"jobId":id,"output":text}))
         }
         "generation" => {
-            let status = crate::storage::creative::job_state(db, &run.org, Some(&run.thread), id)?;
+            let status =
+                crate::storage::creative::job_state(db, &run.org, Some(&run.thread_id), id)?;
             let mut query=db.prepare("SELECT digest,name FROM creative_outputs WHERE job=? AND thread_id=? ORDER BY rowid").map_err(crate::err)?;
             let outputs = query
-                .query_map(params![id, run.thread], |r| {
+                .query_map(params![id, run.thread_id], |r| {
                     Ok(json!({"digest":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?}))
                 })
                 .map_err(crate::err)?
@@ -233,10 +234,10 @@ pub(super) fn lookup_result(
                     "The result could not be found.".into(),
                 )));
             }
-            if child.status.needs_user() {
+            if child.state.needs_user() {
                 return Ok(None);
             }
-            (Some(child.status.name().to_owned()), child.view())
+            (Some(child.state.name().to_owned()), child.view())
         }
         "swarmBoard" => {
             let row: Option<(String, Option<String>, Option<String>)> = db
@@ -374,7 +375,7 @@ fn with_permission(
 
 fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -> Result<Outcome> {
     let db = database(root)?;
-    let mut scope = scope(&db, &run.thread)?;
+    let mut scope = scope(&db, &run.thread_id)?;
     if super::organization(root, &scope, &json!({"org":run.org})).is_err()
         || super::artifact(root, &scope, &run.org, run.artifact).is_err()
     {
@@ -387,7 +388,7 @@ fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -
     let ctx = Context {
         db: &db,
         root,
-        thread: &run.thread,
+        thread: &run.thread_id,
         options: &run.options,
         notify: &note,
         read_only: run.test && action != "workflow_run",
@@ -425,7 +426,7 @@ fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -
     let asks: Option<String> = db
         .query_row(
             "SELECT mode FROM permissions WHERE thread_id=?",
-            [&run.thread],
+            [&run.thread_id],
             |r| r.get(0),
         )
         .optional()
@@ -466,7 +467,7 @@ fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -
         if let Err(reason) = crate::tickets::commit(root, ticket) {
             return Ok(Outcome::Failed(reason));
         }
-        let report = crate::tickets::read_for(&db, &run.thread, ticket)?;
+        let report = crate::tickets::read_for(&db, &run.thread_id, ticket)?;
         if report["state"] == "failed" {
             let reason = report["error"].as_str().unwrap_or_default().to_owned();
             return Ok(failed(action, read, &input, reason));
@@ -538,7 +539,7 @@ fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -
     let outcome = await_result(action, raw);
     if let Outcome::Waiting { kind, id } = &outcome {
         if matches!(kind.as_str(), "background" | "generation") {
-            crate::jobs::reserve(&db, &run.thread, kind, id)?;
+            crate::jobs::reserve(&db, &run.thread_id, kind, id)?;
         }
     }
     Ok(outcome)
@@ -546,7 +547,7 @@ fn execute(app: &AppHandle, root: &Path, run: &Run, action: &str, item: &Item) -
 
 impl Tools for Host<'_> {
     fn read_only(&self, run: &Run, action: &str, input: &Value) -> bool {
-        scope(self.db, &run.thread).is_ok_and(|scope| {
+        scope(self.db, &run.thread_id).is_ok_and(|scope| {
             let context = super::artifact_context(&run.org, &scope);
             read_only(self.root, &context, action, input)
         })
@@ -603,7 +604,7 @@ fn run_due(app: &AppHandle, root: &Path) -> Result<Option<bool>> {
                 moved = true;
                 let _ = app.emit("t2e:workflow", run.id);
                 crate::jobs::start_wakes(app, root);
-                if run.status != state::Status::Running {
+                if run.state != state::Status::Running {
                     crate::routines::start(app, root);
                 }
             }

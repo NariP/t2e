@@ -319,10 +319,18 @@ fn a_routine_is_saved_for_this_project_and_listed_back() {
     assert_eq!(renamed["id"], json!(id));
     let listed = call(&f.db, &f.thread, "routines", &json!({}));
     assert_eq!(listed["routines"].as_array().unwrap().len(), 1);
-    assert_eq!(listed["routines"][0]["spec"]["thread"], json!(f.sibling));
+    assert_eq!(listed["routines"][0]["spec"]["sessionId"], json!(f.sibling));
+    let canonical = call(
+        &f.db,
+        &f.thread,
+        "routine_save",
+        &json!({"id":id,"name":"Evening check","prompt":"Check the build","nextRun":"2030-01-02T18:00:00+09:00","repeat":"once","enabled":false,"sessionId":f.sibling}),
+    );
+    assert_eq!(canonical["id"], json!(id));
     for refused in [
         json!({"id":"","name":"Bad time","prompt":"x","nextRun":"tomorrow","repeat":"daily","enabled":true}),
         json!({"id":"","name":"Elsewhere","prompt":"x","nextRun":"2030-01-02T09:00:00Z","repeat":"daily","enabled":true,"targetSessionId":f.foreign}),
+        json!({"id":"","name":"Conflicting session","nextRun":"2030-01-02T09:00:00Z","sessionId":null,"targetSessionId":f.sibling}),
         json!({"id":"","name":"Bad repeat","prompt":"x","nextRun":"2030-01-02T09:00:00Z","repeat":"hourly","enabled":true}),
     ] {
         assert!(call(&f.db, &f.thread, "routine_save", &refused)["error"].is_string());
@@ -1679,7 +1687,8 @@ fn workflow_routines_start_the_saved_steps_without_a_model_turn() {
     let run: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(run["artifact"], json!(id));
     assert_eq!(run["auto"], true);
-    assert_eq!(run["status"], "running");
+    assert_eq!(run["sessionId"], f.thread);
+    assert_eq!(run["state"], "running");
     crate::routines::model::reconcile(&mut db, 1_800_000_000, true).unwrap();
     assert_eq!(
         db.query_row("SELECT state AS status FROM routine_runs", [], |r| r

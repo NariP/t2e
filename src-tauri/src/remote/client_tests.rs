@@ -58,10 +58,8 @@ fn external_requests_require_the_selected_device_and_owner_review_and_do_not_rep
         call(&mut db, &one, request.clone()).unwrap()["state"],
         "pending"
     );
-    assert_eq!(
-        call(&mut db, &one, request.clone()).unwrap()["state"],
-        "pending"
-    );
+    let canonical = json!({"kind":"clientRequest","requestId":id,"sessionId":thread,"text":"Reviewed question"});
+    assert_eq!(call(&mut db, &one, canonical).unwrap()["state"], "pending");
     assert!(call(&mut db, &other, request.clone()).is_err());
     assert_eq!(
         clients::inbox(&db, "acme", 102).unwrap()[0]["prompt"],
@@ -119,8 +117,8 @@ fn multi_org_client_requests_follow_thread_ownership_and_current_device_scope() 
         .unwrap();
         let id = Uuid::new_v4();
         let request = store::Command::ClientRequest {
-            thread: org.into(),
-            id,
+            thread_id: org.into(),
+            request_id: id,
             text: "question".into(),
         };
         let sent = store::access(&mut db, &token, request, now);
@@ -141,8 +139,13 @@ fn multi_org_client_requests_follow_thread_ownership_and_current_device_scope() 
         clients::accept(&mut db, org, id, now).unwrap();
         clients::respond(&mut db, org, id, org, now).unwrap();
         assert_eq!(
-            store::access(&mut db, &token, store::Command::ClientResult { id }, now).unwrap()
-                ["response"],
+            store::access(
+                &mut db,
+                &token,
+                store::Command::ClientResult { request_id: id },
+                now
+            )
+            .unwrap()["response"],
             org
         );
         if org == "b" {
@@ -151,9 +154,13 @@ fn multi_org_client_requests_follow_thread_ownership_and_current_device_scope() 
             assert_eq!(clients::inbox(&db, org, now).unwrap(), json!([]));
             assert!(clients::accept(&mut db, org, id, now).is_err());
             assert!(clients::respond(&mut db, org, id, org, now).is_err());
-            assert!(
-                store::access(&mut db, &token, store::Command::ClientResult { id }, now).is_err()
-            );
+            assert!(store::access(
+                &mut db,
+                &token,
+                store::Command::ClientResult { request_id: id },
+                now
+            )
+            .is_err());
         }
     }
 }

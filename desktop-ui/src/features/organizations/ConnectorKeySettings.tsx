@@ -20,7 +20,7 @@ export function ConnectorKeySettings({
   const t = useText();
   const { directory, error } = useDirectory();
   const saved = directory?.connectorBindings?.find(
-    (b) => b.connectorId === ref.connectorId && b.organization === ref.organization,
+    (b) => b.connectorId === ref.connectorId && b.org === ref.org,
   );
   const [opened, open] = useState(false);
   const [service, selectService] = useState("");
@@ -43,7 +43,7 @@ export function ConnectorKeySettings({
   const origin = optionalSync(() => connectorOrigin(ref.origin), null);
   if (origin === null) return null;
   const eligible = directory.accounts.filter(
-    (a) => !a.archived && !a.needsReconnect && a.scope.includes(ref.organization),
+    (a) => !a.archived && !a.needsReconnect && a.scope.includes(ref.org),
   );
   if (!opened)
     return (
@@ -73,7 +73,7 @@ export function ConnectorKeySettings({
       }}
     >
       <p className="text-[13px] leading-relaxed text-muted-foreground">
-        {directory.organizations.find((o) => o.id === ref.organization)?.name} · {origin}
+        {directory.organizations.find((o) => o.id === ref.org)?.name} · {origin}
       </p>
       <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
         {t("Allow service credentials for this origin", "이 주소에 사용할 서비스")}{" "}

@@ -77,7 +77,7 @@ fn go(db: &Connection, id: Uuid, tools: &Calls) -> Run {
     for _ in 0..60 {
         tick(db, id, Uuid::new_v4(), tools).unwrap();
         let (_, run) = state::load(db, id).unwrap().unwrap();
-        if run.status != Status::Running {
+        if run.state != Status::Running {
             return run;
         }
     }
@@ -96,7 +96,7 @@ fn the_average_flow_asks_three_times_and_survives_a_restart() {
     let (db, id, tools) = start(average(), json!({"count":3}), false);
     for (round, number) in [3, 4, 5].into_iter().enumerate() {
         let run = go(&db, id, &tools);
-        assert_eq!(run.status, Status::Ask);
+        assert_eq!(run.state, Status::Ask);
         let view = run.view();
         assert_eq!(view["question"]["text"], format!("숫자 {round}"));
         assert_eq!(view["rounds"][0]["round"], round + 1);
@@ -105,7 +105,7 @@ fn the_average_flow_asks_three_times_and_survives_a_restart() {
         reply(&db, id, json!(number.to_string()));
     }
     let run = go(&db, id, &tools);
-    assert_eq!(run.status, Status::Done);
+    assert_eq!(run.state, Status::Done);
     assert_eq!(run.view()["results"][0]["avg"], 4.0);
     assert_eq!(tools.seen.borrow().len(), 4);
 }
@@ -114,16 +114,16 @@ fn the_average_flow_asks_three_times_and_survives_a_restart() {
 fn a_loop_can_run_zero_times_and_stops_at_its_limit() {
     let (db, id, tools) = start(average(), json!({"count":0}), false);
     let run = go(&db, id, &tools);
-    assert_eq!(run.status, Status::Done);
+    assert_eq!(run.state, Status::Done);
     assert_eq!(run.view()["results"][0]["avg"], 0.0);
 
     let (db, id, tools) = start(average(), json!({"count":9}), false);
     for _ in 0..5 {
-        assert_eq!(go(&db, id, &tools).status, Status::Ask);
+        assert_eq!(go(&db, id, &tools).state, Status::Ask);
         reply(&db, id, json!(1));
     }
     let run = go(&db, id, &tools);
-    assert_eq!(run.status, Status::Failed);
+    assert_eq!(run.state, Status::Failed);
     assert_eq!(tools.seen.borrow().len(), 5);
     assert!(run.view()["steps"].to_string().contains("5번을 넘겨"));
 }
@@ -141,7 +141,7 @@ fn both_sides_of_a_branch_run_only_when_chosen_and_share_their_result() {
     };
     for (n, expected) in [(11, vec!["big"]), (10, vec!["small", "extra"])] {
         let (db, id, tools) = start(flow(), json!({"n":n}), false);
-        assert_eq!(go(&db, id, &tools).status, Status::Done);
+        assert_eq!(go(&db, id, &tools).state, Status::Done);
         let seen = tools.seen.borrow();
         let ways: Vec<_> = seen.iter().filter_map(|(_, i)| i["way"].as_str()).collect();
         assert_eq!(ways, expected);
@@ -162,13 +162,13 @@ fn a_failure_inside_a_loop_is_retried_in_the_same_round() {
     }
     tools.down.set(true);
     let failed = go(&db, id, &tools);
-    assert_eq!(failed.status, Status::Failed);
+    assert_eq!(failed.state, Status::Failed);
     assert_eq!(failed.view()["marks"]["add"], "failed");
     tools.down.set(false);
     let (before, mut run) = state::load(&db, id).unwrap().unwrap();
     run.retry().unwrap();
     assert!(state::save(&db, &before, &run).unwrap());
-    assert_eq!(go(&db, id, &tools).status, Status::Done);
+    assert_eq!(go(&db, id, &tools).state, Status::Done);
     let rounds: Vec<_> = tools
         .seen
         .borrow()
@@ -188,10 +188,10 @@ fn a_test_run_stops_where_the_way_is_unknown_and_runs_code_and_questions() {
          "then":[{"id":"after","do":"sessions","input":{}}]}
     ]));
     let (db, id, tools) = start(flow, json!({}), true);
-    assert_eq!(go(&db, id, &tools).status, Status::Ask);
+    assert_eq!(go(&db, id, &tools).state, Status::Ask);
     reply(&db, id, json!("하나"));
     let run = go(&db, id, &tools);
-    assert_eq!(run.status, Status::Done);
+    assert_eq!(run.state, Status::Done);
     let seen = tools.seen.borrow();
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].1["who"], "하나");
@@ -274,7 +274,7 @@ fn only_recent_rounds_are_kept() {
         tick(&db, id, Uuid::new_v4(), &tools).unwrap();
     }
     let (_, run) = state::load(&db, id).unwrap().unwrap();
-    assert_eq!(run.status, Status::Done);
+    assert_eq!(run.state, Status::Done);
     assert_eq!(tools.seen.borrow().len(), 30);
     assert!(run.items.len() <= 20, "{}", run.items.len());
     assert!(run.items.contains_key("add#30"));

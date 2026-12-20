@@ -26,7 +26,10 @@ impl Rpc<'_> {
                 }
                 let mut result = creative::handle(&self.root, action)?;
                 if let Some(rows) = result.as_array_mut() {
-                    rows.retain(|row| self.session(row["thread"].as_str().unwrap_or("")).is_ok());
+                    rows.retain(|row| {
+                        self.session(row["sessionId"].as_str().unwrap_or(""))
+                            .is_ok()
+                    });
                 }
                 Ok(result)
             }

@@ -84,7 +84,7 @@ async function servicesApp(t, providers) {
     });
     bindings.push({
       connectorId: item.id,
-      organization: org,
+      org,
       origin: new URL(bundle.manifest.baseUrl).origin,
       service,
       keyId: id,
@@ -140,7 +140,7 @@ test("a Slack vault account installs and binds its inbox preset before the first
   assert.deepEqual(saved.connectorBindings, [
     {
       connectorId: item.id,
-      organization: org,
+      org,
       keyId: account.id,
       service: "slack",
       origin: "https://slack.com",
@@ -517,7 +517,7 @@ test("today's calendar snapshot shows on Today once across connections even afte
     });
     bindings.push({
       connectorId: item.id,
-      organization: org,
+      org,
       origin: new URL(bundle.manifest.baseUrl).origin,
       service: `google-calendar-${id}`,
       keyId: id,

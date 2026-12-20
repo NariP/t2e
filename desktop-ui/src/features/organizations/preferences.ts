@@ -173,7 +173,7 @@ export function visibleDirectory(s: Directory, p: Privacy): Directory {
       profiles: s.git.profiles.filter((item) => show(item.org)),
       bindings: s.git.bindings.filter((b) => show(b.org)),
     },
-    connectorBindings: s.connectorBindings?.filter((b) => show(b.organization)),
+    connectorBindings: s.connectorBindings?.filter((b) => show(b.org)),
   };
 }
 

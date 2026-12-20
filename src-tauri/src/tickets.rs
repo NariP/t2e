@@ -321,7 +321,8 @@ struct ReviewRow {
 #[serde(rename_all = "camelCase")]
 struct GenerationKey {
     connector_id: String,
-    organization: String,
+    #[serde(alias = "organization")]
+    org: String,
     origin: String,
 }
 
@@ -389,7 +390,7 @@ pub fn ticket_cancel(root: State<ProfileRoot>, ticket: String) -> Result<TicketO
 fn ticket_command_wire_preserves_review_details_and_optional_outcome_fields() {
     let reviewed = json!({"ticket":"token","kind":"tool","state":"pending","expires":42,
         "title":"Fixture","rows":[{"label":"Name","value":"Example"}],"confirmLabel":"Confirm","danger":false,
-        "generationKey":{"connectorId":"fixture","organization":"personal","origin":"https://example.invalid"}});
+        "generationKey":{"connectorId":"fixture","org":"personal","origin":"https://example.invalid"}});
     let confirmed = json!({"state":"done","message":"Completed"});
     let cancelled = json!({"state":"cancelled"});
     assert_eq!(

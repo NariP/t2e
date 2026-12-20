@@ -157,10 +157,10 @@ fn sources(
             "SELECT r.id, r.org,
                     coalesce(nullif(trim(json_extract(r.definition, '$.name')), ''), r.id),
                     r.next_at,
-                    nullif(trim(coalesce(json_extract(r.definition, '$.project'), '')), ''),
-                    nullif(trim(coalesce(json_extract(r.definition, '$.thread'), '')), '')
+                    nullif(trim(coalesce(json_extract(r.definition, '$.spaceId'), '')), ''),
+                    nullif(trim(coalesce(json_extract(r.definition, '$.sessionId'), '')), '')
              FROM routines r
-             LEFT JOIN spaces sp ON sp.id = json_extract(r.definition, '$.project')
+             LEFT JOIN spaces sp ON sp.id = json_extract(r.definition, '$.spaceId')
              WHERE r.enabled = 1
                AND json_extract(r.definition, '$.purpose') = 'reminder'
                AND (sp.id IS NULL OR (sp.org=r.org AND sp.connected=1))

@@ -59,7 +59,7 @@ fn setup_with(db: Connection, test: bool) -> (Connection, Run, Fake) {
         revision: 1,
         title: "test".into(),
         org: "example".into(),
-        thread: "thread".into(),
+        thread_id: "thread".into(),
         auto: false,
         test,
         options: serde_json::from_value(
@@ -73,7 +73,7 @@ fn setup_with(db: Connection, test: bool) -> (Connection, Run, Fake) {
             {"id":"work","do":"generate","each":"{{inputs.items}}","input":{"n":"{{item}}"}}
         ]))
         .unwrap(),
-        status: Status::Running,
+        state: Status::Running,
         cursor: 0,
         items: Default::default(),
         checks: Default::default(),
@@ -91,7 +91,7 @@ fn retry_calls_only_two_failed_ids_out_of_nine() {
         tick(&db, run.id, epoch, &tools).unwrap();
     }
     let (before, mut failed) = state::load(&db, run.id).unwrap().unwrap();
-    assert_eq!(failed.status, Status::Failed);
+    assert_eq!(failed.state, Status::Failed);
     let expected = failed.items["work"]
         .iter()
         .filter(|i| matches!(i.outcome, Outcome::Failed(_)))
@@ -112,7 +112,7 @@ fn retry_calls_only_two_failed_ids_out_of_nine() {
         expected
     );
     assert_eq!(
-        state::load(&db, run.id).unwrap().unwrap().1.status,
+        state::load(&db, run.id).unwrap().unwrap().1.state,
         Status::Done
     );
 }
@@ -124,7 +124,7 @@ fn test_mode_runs_reads_and_skips_all_generation_items() {
         tick(&db, run.id, Uuid::new_v4(), &tools).unwrap();
     }
     let (_, saved) = state::load(&db, run.id).unwrap().unwrap();
-    assert_eq!(saved.status, Status::Done);
+    assert_eq!(saved.state, Status::Done);
     assert_eq!(tools.seen.borrow().len(), 1);
     assert_eq!(saved.items["work"].len(), 9);
     assert!(saved.items["work"]
@@ -150,7 +150,7 @@ fn restart_keeps_completed_receipts_and_never_replays_unknown_writes() {
     tick(&db, run.id, Uuid::new_v4(), &tools).unwrap();
     let (_, saved) = state::load(&db, run.id).unwrap().unwrap();
     assert!(matches!(saved.items["read"][0].outcome, Outcome::Done(_)));
-    assert_eq!(saved.status, Status::Uncertain);
+    assert_eq!(saved.state, Status::Uncertain);
     assert_eq!(tools.seen.borrow().len(), 1);
 }
 
@@ -255,7 +255,7 @@ fn a_task_a_workflow_waits_for_belongs_to_it_until_the_run_ends() {
     assert!(!state::owns(&db, "thread", "other").unwrap());
     assert!(!state::owns(&db, "elsewhere", "child").unwrap());
     let (before, mut run) = state::load(&db, run.id).unwrap().unwrap();
-    run.status = Status::Stopped;
+    run.state = Status::Stopped;
     assert!(state::save(&db, &before, &run).unwrap());
     assert!(!state::owns(&db, "thread", "child").unwrap());
 }
@@ -264,12 +264,12 @@ fn a_task_a_workflow_waits_for_belongs_to_it_until_the_run_ends() {
 fn turning_auto_mode_on_releases_a_run_that_is_waiting_for_approval() {
     let (_, mut run, _) = setup(false);
     at_work(&mut run, vec![Outcome::Approval(json!({}))]);
-    run.status = Status::Approval;
+    run.state = Status::Approval;
     run.set_auto(false);
-    assert_eq!(run.status, Status::Approval);
+    assert_eq!(run.state, Status::Approval);
     run.set_auto(true);
     assert!(run.auto);
-    assert_eq!(run.status, Status::Running);
+    assert_eq!(run.state, Status::Running);
     assert!(matches!(run.items["work"][0].outcome, Outcome::Pending));
 }
 
@@ -283,13 +283,13 @@ fn an_unknown_send_continues_only_after_every_item_is_answered() {
             Outcome::Uncertain(String::new()),
         ],
     );
-    run.status = Status::Uncertain;
+    run.state = Status::Uncertain;
     let ids: Vec<_> = run.items["work"].iter().map(|i| i.id).collect();
     assert!(run.resolve(Uuid::new_v4(), true).is_err());
     run.resolve(ids[0], false).unwrap();
-    assert_eq!(run.status, Status::Uncertain);
+    assert_eq!(run.state, Status::Uncertain);
     run.resolve(ids[1], true).unwrap();
-    assert_eq!(run.status, Status::Running);
+    assert_eq!(run.state, Status::Running);
     assert!(matches!(run.items["work"][0].outcome, Outcome::Done(_)));
     assert!(matches!(run.items["work"][1].outcome, Outcome::Pending));
 }
@@ -300,7 +300,7 @@ fn a_finished_run_shows_the_results_of_its_last_step() {
     at_work(&mut run, vec![Outcome::Done(json!({"output":"film.mp4"}))]);
     assert_eq!(run.view()["results"], json!([]));
     run.cursor = run.steps.len();
-    run.status = Status::Done;
+    run.state = Status::Done;
     assert_eq!(run.view()["results"][0]["output"], "film.mp4");
 }
 
@@ -309,11 +309,11 @@ fn approving_items_runs_what_was_reviewed_and_leaves_the_rest() {
     let (_, mut run, _) = setup(false);
     let review = || Outcome::Approval(json!({"input":{"name":"tidy","version":2}}));
     at_work(&mut run, vec![review(), review(), review()]);
-    run.status = Status::Approval;
+    run.state = Status::Approval;
     let ids: Vec<_> = run.items["work"].iter().map(|i| i.id).collect();
     assert!(run.approve(&[Uuid::new_v4()]).is_err());
     run.approve(&ids[..1]).unwrap();
-    assert_eq!(run.status, Status::Running);
+    assert_eq!(run.state, Status::Running);
     run.approve(&ids[1..2]).unwrap();
     let rows = &run.items["work"];
     assert!(rows[0].approved && rows[1].approved && !rows[2].approved);
@@ -331,7 +331,7 @@ fn long_results_are_shortened_on_the_card() {
         vec![Outcome::Done(json!({"output":"a".repeat(9000)}))],
     );
     run.cursor = run.steps.len();
-    run.status = Status::Done;
+    run.state = Status::Done;
     let shown = run.view()["results"][0]["output"].as_str().unwrap().len();
     assert!(shown < 2100, "{shown}");
 }

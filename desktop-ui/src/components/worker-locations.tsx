@@ -87,7 +87,7 @@ export function WorkerLocations({ org }: { org: string }) {
     let live = true;
     setState(null);
     ignoreOptional(
-      library.list({ organization: org }).then((items) => {
+      library.list({ org }).then((items) => {
         if (!live) return;
         setAddons(
           items.flatMap((item) => {

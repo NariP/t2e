@@ -12,8 +12,10 @@ use uuid::Uuid;
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Request {
-    pub organization: String,
-    pub thread: String,
+    #[serde(alias = "organization")]
+    pub org: String,
+    #[serde(rename = "sessionId", alias = "thread")]
+    pub thread_id: String,
     pub connector: Uuid,
     pub revision: u64,
     #[serde(default)]
@@ -41,7 +43,7 @@ impl Request {
         Some(self.account.as_str()).filter(|id| !id.is_empty())
     }
     fn manifest(&self, root: &ProfileRoot) -> Result<Value> {
-        let context = json!({"organization":self.organization});
+        let context = json!({"organization":self.org});
         let item = crate::artifacts::handle(
             &root.0,
             json!({"op":"get","id":self.connector,"context":context}),
@@ -71,7 +73,7 @@ impl Request {
             .unwrap_or_else(|| json!({}));
         crate::organizations::connector::authorize_reference(
             &dir,
-            &self.organization,
+            &self.org,
             &self.connector.to_string(),
             &url,
             self.account(),
@@ -80,11 +82,11 @@ impl Request {
         Ok(())
     }
     pub fn visible(&self, root: &ProfileRoot, db: &Connection) -> Result<()> {
-        let hidden = privacy(root, &self.organization)?;
+        let hidden = privacy(root, &self.org)?;
         let exists: bool = db
             .query_row(
                 &format!("SELECT EXISTS(SELECT t.id {THREADS} AND t.id=?3)"),
-                params![self.organization, hidden, self.thread],
+                params![self.org, hidden, self.thread_id],
                 |r| r.get(0),
             )
             .map_err(err)?;
@@ -126,7 +128,7 @@ impl Request {
         let mut seen = std::collections::BTreeSet::new();
         for r in &self.references {
             media::validate_name(&r.name)?;
-            let bytes:i64=db.query_row("SELECT size FROM media_objects o JOIN media_links l ON l.digest=o.digest WHERE l.thread_id=? AND l.name=? AND l.digest=?",params![self.thread,r.name,r.digest],|row|row.get(0)).map_err(|_|"This reference is no longer in the conversation")?;
+            let bytes:i64=db.query_row("SELECT size FROM media_objects o JOIN media_links l ON l.digest=o.digest WHERE l.thread_id=? AND l.name=? AND l.digest=?",params![self.thread_id,r.name,r.digest],|row|row.get(0)).map_err(|_|"This reference is no longer in the conversation")?;
             if !seen.insert((&r.name, &r.digest))
                 || mime(&r.name).is_none_or(|m| self.kind == "image" && !m.starts_with("image/"))
             {
@@ -187,7 +189,7 @@ pub(super) fn review(root: &ProfileRoot, input: Value, now: i64) -> Result<Value
     r.visible(root, &db)?;
     let m = r.manifest(root)?;
     let key = if m["requiresAuth"] == true && r.account().is_none() {
-        json!({"connectorId":r.connector,"organization":r.organization,"origin":m["baseUrl"]})
+        json!({"connectorId":r.connector,"org":r.org,"origin":m["baseUrl"]})
     } else {
         r.authorize(root, &m)?;
         Value::Null
@@ -200,8 +202,8 @@ pub(super) fn review(root: &ProfileRoot, input: Value, now: i64) -> Result<Value
             tx,
             &id,
             Change::Draft {
-                thread: &r.thread,
-                org: &r.organization,
+                thread: &r.thread_id,
+                org: &r.org,
                 input: &input,
                 due: r.schedule.max(now),
                 created: now,

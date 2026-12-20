@@ -13,8 +13,8 @@ export function scopeContext(scope: string): ArtifactContext {
   const fallback = currentOrg === ALL ? PERSONAL : currentOrg;
   const organization = isTag(org) ? org : fallback;
   return kind === "project" && project && project !== "none" && isTag(org)
-    ? { organization, project }
-    : { organization };
+    ? { org: organization, projectId: project }
+    : { org: organization };
 }
 
 function jobText(job: AddonJob) {
@@ -73,7 +73,7 @@ export function AddonTabView({ tab, scope }: { tab: AddonTab; scope: string }) {
       <header className="flex flex-col gap-1">
         <h2>{tab.title}</h2>
         <small className="text-xs text-muted-foreground">
-          {manifest.name} {manifest.version} · {orgName(context.organization)}
+          {manifest.name} {manifest.version} · {orgName(context.org)}
         </small>
       </header>
       {isAddonView(view) ? (

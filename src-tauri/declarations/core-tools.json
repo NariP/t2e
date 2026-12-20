@@ -62,7 +62,7 @@
   {
     "name": "routine_save",
     "mutating": true,
-    "description": "routine_save:{workflowId?:UUID,purpose?:reminder|task,id:\"\" for new,name,provider:claude|codex|gemini,prompt,model:null,effort:null,nextRun?:ISO8601,repeat?:once|daily|weekdays|weekly,intervalMinutes?:5..10080,cron?:string,tz?:UTC|local,precheck?:{command:string,timeoutSecs?:1..30},enabled:boolean,lastStatus:null,lastSession:null,targetSessionId?:existingSessionId,afterRoutine?:routineId,afterStatus?:success|failure|always,whenBusy?:queue|skip|reject}. Returns the saved id. Use it when editing a routine. Schedule only explicit reminder requests; clarify ambiguous date/time before saving. Use intervalMinutes or 5-field cron with optional precheck (a zero-token shell command run before waking the AI; non-zero skips with 0 tokens, exit 0 forwards up to 4000 stdout chars as reference data). targetSessionId continues that existing unarchived conversation in the SAME project, using the selected provider. A busy target uses whenBusy (default queue). Omit/null for a new conversation, which waits for other runs in the same folder. Never say routines can only create new sessions. afterRoutine runs on a future completion in the same organization, no replay of old completed runs; nextRun is ignored for dependencies."
+    "description": "routine_save:{workflowId?:UUID,purpose?:reminder|task,id:\"\" for new,name,provider:claude|codex|gemini,prompt,model:null,effort:null,nextRun?:ISO8601,repeat?:once|daily|weekdays|weekly,intervalMinutes?:5..10080,cron?:string,tz?:UTC|local,precheck?:{command:string,timeoutSecs?:1..30},enabled:boolean,lastStatus:null,lastSession:null,sessionId?:existingSessionId,afterRoutine?:routineId,afterStatus?:success|failure|always,whenBusy?:queue|skip|reject}. Returns the saved id. Use it when editing a routine. Schedule only explicit reminder requests; clarify ambiguous date/time before saving. Use intervalMinutes or 5-field cron with optional precheck (a zero-token shell command run before waking the AI; non-zero skips with 0 tokens, exit 0 forwards up to 4000 stdout chars as reference data). sessionId continues that existing unarchived conversation in the SAME project, using the selected provider. A busy target uses whenBusy (default queue). Omit/null for a new conversation, which waits for other runs in the same folder. Never say routines can only create new sessions. afterRoutine runs on a future completion in the same organization, no replay of old completed runs; nextRun is ignored for dependencies."
   },
   {
     "name": "journal_list",
@@ -214,7 +214,7 @@
   {
     "name": "flow_propose",
     "mutating": false,
-    "description": "flow_propose:{title:string,steps:[{kind:\"work\"|\"design\"|\"user\"|\"decision\",title:string,project?:string,branch?:string,base?:string,choices?:string[]}]} or {templateId:string} (bot chat only) saves a flow DRAFT: steps run in order once the user approves the card. work and design need a project inside this bot's scope; design automatically gets a review and a continue/stop decision after it; user is the person's own step (sign in, connect a device); decision needs 2-10 choices. branch/base describe a branch stack. 1-30 steps. Use it when work has an order or needs the user mid-way; otherwise bot_run. Put the returned show block in your answer; never claim the flow was approved or started. Never write your own t2e-flow JSON.",
+    "description": "flow_propose:{title:string,steps:[{kind:\"work\"|\"design\"|\"user\"|\"decision\",title:string,projectId?:string,branch?:string,base?:string,choices?:string[]}]} or {templateId:string} (bot chat only) saves a flow DRAFT: steps run in order once the user approves the card. work and design need a project inside this bot's scope; design automatically gets a review and a continue/stop decision after it; user is the person's own step (sign in, connect a device); decision needs 2-10 choices. branch/base describe a branch stack. 1-30 steps. Use it when work has an order or needs the user mid-way; otherwise bot_run. Put the returned show block in your answer; never claim the flow was approved or started. Never write your own t2e-flow JSON.",
     "botChat": true
   },
   {
@@ -388,7 +388,7 @@
   },
   {
     "name": "artifact_share",
-    "description": "artifact_share:{artifactId,targets:[{org,project?}]} prepares sharing an original that this conversation's organization owns (workflow, script or connector) with other organizations or projects; project is a project id or exact name. The original keeps its id and is not copied; the target can then use and change it. It returns a confirmation card show block: put it in your reply exactly. Nothing is shared until the user confirms on the card; read the outcome later with ticket:{ticket}.",
+    "description": "artifact_share:{artifactId,targets:[{org,projectId?}]} prepares sharing an original that this conversation's organization owns (workflow, script or connector) with other organizations or projects; projectId accepts a project id or exact name. The original keeps its id and is not copied; the target can then use and change it. It returns a confirmation card show block: put it in your reply exactly. Nothing is shared until the user confirms on the card; read the outcome later with ticket:{ticket}.",
     "mutating": false
   },
   {

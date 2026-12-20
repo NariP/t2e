@@ -55,7 +55,7 @@ function Review({ state, ko, done, review, repo }: Props & { repo: string }) {
   useEffect(() => {
     let live = true;
     library
-      .list({ organization: org, project })
+      .list({ org, projectId: project })
       .then((all) => {
         if (!live) return;
         const matches = all.filter(
@@ -93,7 +93,7 @@ function Review({ state, ko, done, review, repo }: Props & { repo: string }) {
         revision: item.revision,
         action,
         requestId: crypto.randomUUID(),
-        context: { organization: org, project },
+        context: { org, projectId: project },
         mode: "ask",
         account: key.id,
         confirmed: true,
@@ -114,7 +114,7 @@ function Review({ state, ko, done, review, repo }: Props & { repo: string }) {
             void work(async () => {
               const saved = await library.create(
                 pullConnector(repo),
-                { organization: org, project },
+                { org, projectId: project },
                 crypto.randomUUID(),
               );
               setOptions([saved]);
@@ -148,11 +148,7 @@ function Review({ state, ko, done, review, repo }: Props & { repo: string }) {
       )}
       {item && (
         <>
-          <ConnectorKeySettings
-            connectorId={item.id}
-            organization={org}
-            origin="https://api.github.com"
-          />
+          <ConnectorKeySettings connectorId={item.id} org={org} origin="https://api.github.com" />
           <Button
             disabled={busy}
             onClick={() =>

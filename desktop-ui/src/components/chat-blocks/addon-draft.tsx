@@ -49,10 +49,7 @@ export function ChatAddonDraft({ id, canExecute }: { id: string; canExecute: boo
     if (!review || !canExecute) return;
     return run("export", async () => {
       if (!review.artifactId) return;
-      const context = review.context.project
-        ? { organization: review.context.organization, project: review.context.project }
-        : { organization: review.context.organization };
-      const folder = await library.export(review.artifactId, context);
+      const folder = await library.export(review.artifactId, review.context);
       if (live()) setExported(folder);
     });
   };

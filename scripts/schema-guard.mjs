@@ -4,6 +4,7 @@ import { constants, DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { inspectBindings } from "./schema-guard-bindings.mjs";
 import { recordSqlCoverage, sqlCoverage } from "./schema-guard-coverage.mjs";
+import { inspectJsonKeyNames } from "./schema-guard-json-keys.mjs";
 import { expandSqlTemplates, isQuery } from "./schema-guard-templates.mjs";
 
 const SNAPSHOT = "src-tauri/schema.sql";
@@ -80,6 +81,7 @@ export const BUDGET = {
   timeNames: 0,
   threadRefWithoutFk: 0,
   foreignKeyColumnNames: 0,
+  jsonKeyNames: 0,
   threadExtensions: 12,
   messageExtensions: 7,
   unusedTables: 0,
@@ -94,7 +96,7 @@ export const BUDGET = {
   selectStars: 0,
   bindingMismatches: 0,
   workspaceUnpreparedSql: 0,
-  unexecutedSql: 26,
+  unexecutedSql: 25,
 };
 
 function open(schema) {
@@ -692,6 +694,7 @@ export async function inspectRepository(root) {
     ...tables,
     ...inspectSources(files, tables.tables),
     ...inspectMigrations(files),
+    jsonKeyNames: inspectJsonKeyNames(files),
     ...inspectStateWrites([...files, ...exampleFiles]),
     ...inspectQueryShape([...files, ...exampleFiles]),
     ...plans,

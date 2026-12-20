@@ -5,6 +5,7 @@ mod language;
 mod open;
 mod rebuild;
 mod recovery;
+mod stored_keys;
 mod strict;
 
 use crate::err;
@@ -257,6 +258,13 @@ pub const MIGRATIONS: &[Migration] = &[
         destructive: true,
         rebuilds: false,
         up: Up::Sql(include_str!("rename_columns.sql")),
+    },
+    Migration {
+        version: 27,
+        name: "normalize_stored_workspace_keys",
+        destructive: true,
+        rebuilds: false,
+        up: Up::Run(stored_keys::migrate),
     },
 ];
 

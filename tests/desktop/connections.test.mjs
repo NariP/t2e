@@ -198,7 +198,7 @@ test("F08-09 a GitHub CLI account in the vault looks up repositories through its
   const run = calls(app, "run_artifact_action").at(-1).args.call;
   assert.deepEqual(
     [run.id, run.action, run.account, run.context],
-    [installed.id, "github", account, { organization: "company-a" }],
+    [installed.id, "github", account, { org: "company-a" }],
   );
 });
 
@@ -607,7 +607,7 @@ async function connectGmail(t, expectedService) {
     ["company-a", ["company-a"], "oauth", "google-gmail"],
   );
   assert.deepEqual(
-    saved.connectorBindings.map((b) => [b.connectorId, b.organization]),
+    saved.connectorBindings.map((b) => [b.connectorId, b.org]),
     [[connector.id, "company-a"]],
   );
   assert.deepEqual(calls(app, "google_receipts").at(-1).args, {
@@ -674,7 +674,7 @@ test("F08-11 Google Calendar defaults to editing and requests the edit scope aft
     ["company-a", ["company-a"], "oauth", "google-calendar"],
   );
   assert.deepEqual(
-    saved.connectorBindings.map((b) => [b.connectorId, b.organization]),
+    saved.connectorBindings.map((b) => [b.connectorId, b.org]),
     [[connector.id, "company-a"]],
   );
 });

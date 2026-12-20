@@ -28,7 +28,7 @@ export function ConnectorAccount({
     if (!allowed) return;
     let live = true;
     library
-      .list({ organization: org })
+      .list({ org })
       .then((rows) => {
         if (live) setItem(rows.find((row) => row.bundle.manifest.provider === service));
       })
@@ -59,7 +59,7 @@ export function ConnectorAccount({
         setItem(
           await library.install(
             { origin: `local:accounts/${org}/${service}`, commit: null, bundle },
-            { organization: org },
+            { org },
           ),
         );
       },

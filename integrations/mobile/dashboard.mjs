@@ -51,8 +51,8 @@ export function display(panel, kind, data, dispatch) {
         if (input.value.trim())
           dispatch({
             kind: "answer",
-            thread: item.thread,
-            id: item.id,
+            sessionId: item.thread,
+            decisionId: item.id,
             answer: input.value.trim(),
           });
       };

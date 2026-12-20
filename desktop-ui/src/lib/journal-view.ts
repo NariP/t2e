@@ -18,6 +18,7 @@ export type JournalEntry = {
   captureState?: "pending" | "ready";
   source?: { sessionId: string; messageId: string; text?: string };
   receipts?: { sessionId: string; messageId: string }[];
+  state?: TodoStatus;
   status?: TodoStatus;
   sourceUrl?: string;
   updatedAt?: string;
@@ -48,7 +49,8 @@ export function periodRange(date: string, period: JournalPeriod) {
 }
 export function todoStatus(entry: JournalEntry): TodoStatus {
   if (entry.done) return "done";
-  if (entry.status === "in-progress" || entry.status === "waiting") return entry.status;
+  const state = entry.state ?? entry.status;
+  if (state === "in-progress" || state === "waiting") return state;
   return "todo";
 }
 export function inPeriod(entry: JournalEntry, range: { start: string; end: string }) {
@@ -82,7 +84,8 @@ export function setTodoStatus(
   const completion = todoCompletion(entry, status, now, evidence?.trim());
   return {
     ...entry,
-    status,
+    status: undefined,
+    state: status,
     done: status === "done",
     updatedAt: now,
     completedAt: status === "done" ? now : undefined,

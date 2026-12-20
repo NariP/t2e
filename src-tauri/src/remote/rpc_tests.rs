@@ -999,6 +999,8 @@ async fn mobile_capture_preserves_private_entries_and_checks_existing_routines()
     let args = json!({"id":rid,"projectId":"p","expected":false,"enabled":true});
     let card = rpc(&router, &reader, "chat_routine", args.clone(), 200).await;
     assert_eq!(card["enabled"], false);
+    assert_eq!(card["spaceId"], "p");
+    assert_eq!(card["sessionId"], "t");
     rpc(&router, &reader, "chat_routine_toggle", args.clone(), 403).await;
     assert_eq!(
         rpc(&router, &writer, "chat_routine_toggle", args.clone(), 200).await["enabled"],
@@ -1013,6 +1015,7 @@ async fn mobile_capture_preserves_private_entries_and_checks_existing_routines()
         rpc(&router, &reader, "chat_routine", args, 200).await["prompt"],
         "Revised"
     );
+    item.as_object_mut().unwrap().remove("sessionId");
     item["targetSessionId"] = json!("u");
     rpc(&router, &writer, "save_routine", json!({"item":item}), 403).await;
     rpc(

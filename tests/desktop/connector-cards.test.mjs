@@ -110,7 +110,10 @@ test("AC-28 asking to connect an API opens a preview card without approval, clos
   register.click();
   await until(() => second.textContent.includes("등록했어요"), "registered card");
   assert.equal(decisions(app, "register").length, 1, "a double click registers once");
-  assert.deepEqual(decisions(app, "register")[0].args.context, scope);
+  assert.deepEqual(decisions(app, "register")[0].args.context, {
+    org: "personal",
+    projectId: project,
+  });
   const saved = await connectors(app, scope);
   assert.equal(saved.length, 1, "exactly one connector is saved");
   assert.deepEqual(saved[0].bundle.manifest, manifest, "the saved connector is the reviewed one");
@@ -288,7 +291,7 @@ test("F08-07 a template draft shows the template's actions, region and account h
   assert.deepEqual(after.connectorBindings, [
     {
       connectorId: saved.id,
-      organization: "personal",
+      org: "personal",
       origin: `https://${template.regions.eu}`,
       service: "analytics",
       keyId: account,

@@ -12,14 +12,14 @@ pub fn tick(db: &Connection, id: Uuid, epoch: Uuid, tools: &impl Tools) -> Resul
     let Some((before, mut run)) = load(db, id)? else {
         return Ok(None);
     };
-    if run.status != Status::Running {
+    if run.state != Status::Running {
         return Ok(None);
     }
     if let Some(parent) = run.parent {
         match load(db, parent)? {
-            Some((_, parent)) if parent.status != Status::Stopped => (),
+            Some((_, parent)) if parent.state != Status::Stopped => (),
             _ => {
-                run.status = Status::Stopped;
+                run.state = Status::Stopped;
                 return Ok(save(db, &before, &run)?.then_some(run));
             }
         }

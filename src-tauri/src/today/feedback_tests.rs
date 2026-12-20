@@ -224,7 +224,7 @@ fn low_scores_observe_and_teach_the_bot_while_high_scores_keep_the_methods_used(
     let lessons = crate::today::bots::memory::load(&db, "b").unwrap().lessons;
     assert_eq!(lessons.len(), 1);
     assert_eq!(lessons[0].key, "use-cli-not-token");
-    assert_eq!(lessons[0].source, "feedback");
+    assert_eq!(lessons[0].origin, "feedback");
     let pending = crate::today::proposals::pending_for_tests(&db, "one");
     assert_eq!(
         pending,

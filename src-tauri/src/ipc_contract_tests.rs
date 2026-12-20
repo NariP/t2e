@@ -183,7 +183,7 @@ fn presentation_replies_keep_distinct_ids_and_optional_payloads() {
     );
     same_reply::<storage::creative::CreativeReply>(
         "creative_action",
-        json!([{"id":"fixture","thread":"fixture","state":"running","created":1,"prompt":"Fixture","model":"fixture","engine":"Fixture","saved":false,"title":"Fixture","organization":"personal"}]),
+        json!([{"id":"fixture","sessionId":"fixture","state":"running","created":1,"prompt":"Fixture","model":"fixture","engine":"Fixture","saved":false,"title":"Fixture","org":"personal"}]),
     );
     same_reply::<Vec<today::balance::ServiceBalance>>(
         "usage_balances",
@@ -202,7 +202,7 @@ fn presentation_replies_keep_distinct_ids_and_optional_payloads() {
 #[test]
 fn operations_keep_existing_jobs_diffs_tickets_and_readiness_keys() {
     use crate::{inbox, onboarding, organizations, renderer, tickets, weather_location};
-    let (_folder, db) = crate::test_support::profile_database();
+    let (_folder, mut db) = crate::test_support::profile_database();
     assert_eq!(
         serde_json::to_value(inbox::collector::status(&db, "personal").unwrap()).unwrap(),
         json!({"enabled":false,"lastAttempt":null,"failed":0}),
@@ -216,10 +216,25 @@ fn operations_keep_existing_jobs_diffs_tickets_and_readiness_keys() {
         json!({"git":false,"status":"Git 저장소가 아닙니다.","diff":""})
     );
     same_reply::<BTreeMap<String, renderer::replies::TaskProgress>>("task_progress", json!({}));
-    same_reply::<tickets::TicketReview>(
-        "ticket_review",
-        json!({"ticket":"fixture","kind":"fixture","state":"pending","expires":123,"display":{"description":"Fixture"}}),
-    );
+    let origin = crate::test_support::conversation(&mut db, "fixture", "Origin");
+    let target = crate::test_support::conversation(&mut db, "fixture", "Target");
+    let prepared = tickets::prepare(
+        &profile.0,
+        &db,
+        &tickets::Origin {
+            thread: origin,
+            org: "personal".into(),
+            space: "fixture".into(),
+            project: true,
+        },
+        "session.archive",
+        &json!({"ids":[target]}),
+    )
+    .unwrap();
+    let review = tickets::review(&profile.0, prepared["ticket"].as_str().unwrap()).unwrap();
+    assert_eq!(review["state"], "pending");
+    assert_eq!(review["rows"][0]["value"], "Target");
+    same_reply::<tickets::TicketReview>("ticket_review", review);
     same_reply::<tickets::TicketOutcome>(
         "ticket_commit",
         json!({"state":"done","message":"Fixture"}),

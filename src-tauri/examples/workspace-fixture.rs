@@ -930,10 +930,11 @@ fn main() -> Result<(), String> {
                         Some("calendarRead" | "calendarEdit") => "google-calendar",
                         _ => return Err("Invalid Google permission".into()),
                     };
-                    Ok(json!({
-                        "id":uuid::Uuid::new_v4(),"organization":args["organization"],
+                    let receipt: t2e::artifacts::google::Receipt = serde_json::from_value(json!({
+                        "id":uuid::Uuid::new_v4(),"org":args["organization"],
                         "label":args["label"],"connector":args["connector"],"service":service
-                    }))
+                    })).map_err(|e|e.to_string())?;
+                    serde_json::to_value(receipt).map_err(|e|e.to_string())
                 }
                 "google_cancel" => Ok(Value::Null),
                 "telegram_account"=>telegram.handle(&root.0,args["organization"].as_str().ok_or("Missing org")?,serde_json::from_value(args["connector"].clone()).map_err(|e|e.to_string())?,serde_json::from_value(args["action"].clone()).map_err(|e|e.to_string())?,|op,_,_|Ok(match op{

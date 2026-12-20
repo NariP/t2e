@@ -348,12 +348,17 @@ async fn c7_scoped_draft_reviews_and_storage() {
         rpc(&f.router, &f.other, &review, args.clone(), 403).await;
         rpc(&f.router, &f.writer, &decide, args.clone(), 403).await;
         args["context"]["organization"] = json!("personal");
+        let reviewed = rpc(&f.router, &f.reader, &review, args.clone(), 200).await;
+        assert_eq!(reviewed["state"], "draft");
         assert_eq!(
-            rpc(&f.router, &f.reader, &review, args.clone(), 200).await["state"],
-            "draft"
+            reviewed["context"],
+            json!({"org":"personal","projectId":"p"})
         );
         rpc(&f.router, &f.reader, &decide, args.clone(), 403).await;
+        let legacy = args.clone();
+        args["context"] = reviewed["context"].clone();
         assert_eq!(f.send(&decide, args).await["state"], "discarded");
+        assert_eq!(f.send(&decide, legacy).await["state"], "discarded");
     }
     std::fs::create_dir_all(root.join("managed/cache")).unwrap();
     std::fs::write(root.join("managed/cache/old.bin"), b"old").unwrap();

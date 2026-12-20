@@ -52,7 +52,7 @@ export function TelegramAccount({
                 service: "telegram",
                 kind: "session",
               }),
-              { organization, connectorId: item.id, origin: "https://telegram.org" },
+              { org: organization, connectorId: item.id, origin: "https://telegram.org" },
               "telegram",
               result.id,
             ),

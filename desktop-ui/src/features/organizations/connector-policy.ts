@@ -1,10 +1,7 @@
+import type { GenerationKey } from "../../lib/ipc.generated.ts";
 import { type Directory, decideKey } from "./policy.ts";
 
-export interface BindingContext {
-  connectorId: string;
-  organization: string;
-  origin: string;
-}
+export type BindingContext = GenerationKey;
 export interface ConnectorBinding extends BindingContext {
   service: string;
   keyId?: string;
@@ -15,7 +12,7 @@ export type ConnectorChoice =
   | { kind: "anonymous" | "unbound" | "unavailable" };
 
 function sameInstall(binding: ConnectorBinding, where: BindingContext) {
-  return binding.connectorId === where.connectorId && binding.organization === where.organization;
+  return binding.connectorId === where.connectorId && binding.org === where.org;
 }
 
 export function connectorOrigin(input: string) {
@@ -31,12 +28,18 @@ export function bindConnector(
   service: string,
   keyId?: string,
 ): Directory {
-  if (!ref.connectorId.trim() || !s.organizations.some((o) => o.id === ref.organization))
+  if (!ref.connectorId.trim() || !s.organizations.some((o) => o.id === ref.org))
     throw new Error("Choose a connector and organization.");
   const origin = connectorOrigin(ref.origin);
-  if (decideKey(s, ref.organization, service, keyId).kind === "unavailable")
+  if (decideKey(s, ref.org, service, keyId).kind === "unavailable")
     throw new Error("No available account for this service.");
-  const binding: ConnectorBinding = { ...ref, origin, service, keyId };
+  const binding: ConnectorBinding = {
+    connectorId: ref.connectorId,
+    org: ref.org,
+    origin,
+    service,
+    keyId,
+  };
   return {
     ...s,
     connectorBindings: [
@@ -67,6 +70,6 @@ export function resolveConnectorKey(
     return { kind: "unavailable" };
   }
   if (origin !== saved.origin) return { kind: "unavailable" };
-  const choice = decideKey(s, ref.organization, saved.service, saved.keyId);
+  const choice = decideKey(s, ref.org, saved.service, saved.keyId);
   return choice.kind === "choose" ? { ...choice, service: saved.service } : choice;
 }

@@ -1,4 +1,5 @@
-export type BotLesson = { key: string; text: string; source: string; updatedAt: number };
+import type { Lesson } from "./ipc.generated";
+export type BotLesson = Lesson;
 export type BotMemorySections = {
   soul: string[];
   facts: string[];

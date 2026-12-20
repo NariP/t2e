@@ -351,7 +351,10 @@ fn a_conversation_generation_waits_for_its_confirmation_card_before_anything_is_
     assert!(card["warnings"][0].as_str().unwrap().contains("유료"));
     assert!(queue::due(&db, i64::MAX / 2).unwrap().is_empty());
     assert_eq!(call("generation_status", json!({}))["jobs"], json!([]));
-    assert_eq!(card["generationKey"]["connectorId"], id);
+    assert_eq!(
+        card["generationKey"],
+        json!({"connectorId":id,"org":"personal","origin":"https://api.mureka.ai"})
+    );
     assert!(crate::tickets::commit(&root.0, &ticket).is_err());
     assert!(queue::due(&db, i64::MAX / 2).unwrap().is_empty());
     root.write("organizations",&json!({"organizations":[{"id":"personal"}],"connectorBindings":[{"organization":"personal","connectorId":id,"service":"mureka","origin":"https://api.mureka.ai","keyId":"account"}],"accounts":[{"id":"account","scope":["personal"],"service":"mureka"}]})).unwrap();

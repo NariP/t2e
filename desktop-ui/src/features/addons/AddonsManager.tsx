@@ -297,8 +297,7 @@ export function AddonsManager() {
           onCancel={() => setPreview(null)}
           onInstall={(targetOrg) =>
             run(async () => {
-              const context =
-                preview.bundle.manifest.kind === "addon" ? null : { organization: targetOrg };
+              const context = preview.bundle.manifest.kind === "addon" ? null : { org: targetOrg };
               const installed = await library.install(preview, context);
               setPreview(null);
               setDone(`${installed.bundle.manifest.name}을 설치했어요.`);

@@ -51,16 +51,31 @@ fn phone_codes_scope_a_rolling_revocable_device_session() {
     assert_eq!(threads["threads"].as_array().unwrap().len(), 1);
     assert_eq!(threads["threads"][0]["id"], a);
     assert_eq!(
-        access(&mut db, &token, Command::Read { id: a.clone() }, 511).unwrap()["messages"][1]
-            ["text"],
+        access(
+            &mut db,
+            &token,
+            Command::Read {
+                thread_id: a.clone()
+            },
+            511
+        )
+        .unwrap()["messages"][1]["text"],
         "ready"
     );
-    assert!(access(&mut db, &token, Command::Read { id: b.clone() }, 512).is_err());
+    assert!(access(
+        &mut db,
+        &token,
+        Command::Read {
+            thread_id: b.clone()
+        },
+        512
+    )
+    .is_err());
     assert!(access(
         &mut db,
         &token,
         Command::Draft {
-            id: a.clone(),
+            thread_id: a.clone(),
             text: "no".into()
         },
         513
@@ -77,7 +92,7 @@ fn phone_codes_scope_a_rolling_revocable_device_session() {
         &mut db,
         &writer,
         Command::Draft {
-            id: a,
+            thread_id: a,
             text: "cross-scope".into()
         },
         602
@@ -88,7 +103,7 @@ fn phone_codes_scope_a_rolling_revocable_device_session() {
             &mut db,
             &writer,
             Command::Draft {
-                id: b,
+                thread_id: b,
                 text: "draft".into()
             },
             603
@@ -1022,7 +1037,15 @@ fn phone_conversation_reads_carry_request_ids_and_only_the_scoped_queue() {
     }
     let (code, _) = issue(&mut db, "a", false, 100).unwrap();
     let token = pair(&mut db, &code, "Phone", 101).unwrap();
-    let read = access(&mut db, &token, Command::Read { id: mine.clone() }, 102).unwrap();
+    let read = access(
+        &mut db,
+        &token,
+        Command::Read {
+            thread_id: mine.clone(),
+        },
+        102,
+    )
+    .unwrap();
     assert_eq!(read["messages"][0]["request"], "a-direct");
     assert_eq!(read["messages"][1]["request"], serde_json::Value::Null);
     assert_eq!(
@@ -1030,7 +1053,7 @@ fn phone_conversation_reads_carry_request_ids_and_only_the_scoped_queue() {
         model::followups::list(&db, &mine).unwrap()
     );
     assert_eq!(read["followUps"][0]["request"], submitted);
-    assert!(access(&mut db, &token, Command::Read { id: other }, 103).is_err());
+    assert!(access(&mut db, &token, Command::Read { thread_id: other }, 103).is_err());
 }
 
 #[test]
@@ -1077,8 +1100,8 @@ fn answering_an_expired_live_decision_from_phone_clears_it_and_reports_expiry() 
         &mut db,
         &token,
         Command::Answer {
-            thread: thread.clone(),
-            id,
+            thread_id: thread.clone(),
+            decision_id: id,
             answer: "approve".into(),
         },
         now,
@@ -1333,13 +1356,15 @@ fn multi_org_phone_scopes_threads_dashboard_decisions_and_writes() {
         let allowed = org != "c";
         assert_eq!(
             call(Command::Draft {
-                id: org.into(),
+                thread_id: org.into(),
                 text: org.into()
             })
             .is_ok(),
             allowed
         );
-        let read = call(Command::Read { id: org.into() });
+        let read = call(Command::Read {
+            thread_id: org.into(),
+        });
         if allowed {
             assert_eq!(read.unwrap()["draft"], org);
         } else {
@@ -1347,8 +1372,8 @@ fn multi_org_phone_scopes_threads_dashboard_decisions_and_writes() {
         }
         assert_eq!(
             call(Command::Answer {
-                thread: org.into(),
-                id: org.into(),
+                thread_id: org.into(),
+                decision_id: org.into(),
                 answer: "deny".into()
             })
             .is_ok(),
@@ -1374,14 +1399,18 @@ fn multi_org_phone_scopes_threads_dashboard_decisions_and_writes() {
     assert!(access(
         &mut db,
         &token,
-        Command::Read { id: "b".into() },
+        Command::Read {
+            thread_id: "b".into()
+        },
         unix_now()
     )
     .is_err());
     assert!(access(
         &mut db,
         &token,
-        Command::Read { id: "a".into() },
+        Command::Read {
+            thread_id: "a".into()
+        },
         unix_now()
     )
     .is_ok());

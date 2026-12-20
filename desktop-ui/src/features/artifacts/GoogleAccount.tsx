@@ -4,6 +4,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { attempt } from "@/lib/attempt";
+import type { NativeCommandReplies } from "@/lib/ipc.generated";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { bindConnector } from "../organizations/connector-policy";
@@ -12,13 +13,7 @@ import { saveAccount } from "../organizations/policy";
 import { updateDirectory } from "../organizations/store";
 import type { Artifact } from "./author";
 
-type Receipt = {
-  id: string;
-  label: string;
-  organization: string;
-  service: string;
-  connector: string;
-};
+type Receipt = NativeCommandReplies["google_authorize"];
 type GoogleAccountProps = { item: Artifact; organization: string; onConnected?: () => void };
 
 export function GoogleAccount(props: GoogleAccountProps) {
@@ -50,7 +45,11 @@ function GoogleAccountForm({ item, organization, onConnected }: GoogleAccountPro
   useEffect(() => {
     mounted.current = true;
     let current = true;
-    invoke<Receipt[]>("google_receipts", { organization, connector: item.id, finished: null }).then(
+    invoke<NativeCommandReplies["google_receipts"]>("google_receipts", {
+      organization,
+      connector: item.id,
+      finished: null,
+    }).then(
       (values) => {
         if (current) setPending(values);
       },
@@ -65,7 +64,7 @@ function GoogleAccountForm({ item, organization, onConnected }: GoogleAccountPro
   }, [organization, item.id]);
   async function finish(receipt: Receipt) {
     const origin = item.bundle.manifest.baseUrl;
-    if (!origin || receipt.connector !== item.id || receipt.organization !== organization)
+    if (!origin || receipt.connector !== item.id || receipt.org !== organization)
       throw Error(
         t(
           "This sign-in belongs to another organization or connector.",
@@ -83,12 +82,12 @@ function GoogleAccountForm({ item, organization, onConnected }: GoogleAccountPro
       };
       return bindConnector(
         saveAccount(s, account),
-        { organization, connectorId: item.id, origin },
+        { org: organization, connectorId: item.id, origin },
         receipt.service,
         receipt.id,
       );
     });
-    const rest = await invoke<Receipt[]>("google_receipts", {
+    const rest = await invoke<NativeCommandReplies["google_receipts"]>("google_receipts", {
       organization,
       connector: item.id,
       finished: receipt.id,

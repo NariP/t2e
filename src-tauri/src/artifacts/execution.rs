@@ -121,11 +121,11 @@ pub fn execute(
         let db = crate::workspace::model::database(root)?;
         crate::today::proposals::validate_context(
             &db,
-            &call.context.organization,
+            &call.context.org,
             thread,
-            call.context.project.as_deref(),
+            call.context.project_id.as_deref(),
         )?;
-        Some((db, call.context.organization.clone(), thread))
+        Some((db, call.context.org.clone(), thread))
     } else {
         None
     };
@@ -210,7 +210,7 @@ pub fn execute(
             && super::deployment::uses_cli(&url),
         public_no_credentials: matches!(&provider, Some(Provider::OpenMeteo)),
         url,
-        organization: call.context.organization,
+        organization: call.context.org,
         connector_id: call.id.to_string(),
         account: call.account,
         requires_auth,

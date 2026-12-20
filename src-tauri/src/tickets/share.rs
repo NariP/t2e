@@ -12,7 +12,7 @@ pub(super) const SHARE: Kind = Kind {
 };
 
 fn here(origin: &Origin) -> Value {
-    json!({"organization": origin.org, "project": origin.project.then(|| origin.space.clone())})
+    json!({"org": origin.org, "projectId": origin.project.then(|| origin.space.clone())})
 }
 
 fn kind_label(kind: &str) -> &'static str {
@@ -79,7 +79,7 @@ fn prepare(root: &Path, db: &Connection, origin: &Origin, args: &Value) -> Resul
     let targets = args["targets"]
         .as_array()
         .filter(|t| !t.is_empty() && t.len() <= 20)
-        .ok_or("Give 1–20 targets as [{org, project?}].")?;
+        .ok_or("Give 1–20 targets as [{org, projectId?}].")?;
     let mut grants: Vec<Value> = item["grants"].as_array().cloned().unwrap_or_default();
     let mut rows = vec![
         (
@@ -96,16 +96,21 @@ fn prepare(root: &Path, db: &Connection, origin: &Origin, args: &Value) -> Resul
             .iter()
             .find(|(o, _)| o == org)
             .ok_or_else(|| format!("Unknown organization “{org}”."))?;
-        let (grant, place) = match target["project"].as_str().filter(|p| !p.trim().is_empty()) {
+        let (grant, place) = match target
+            .get("projectId")
+            .or_else(|| target.get("project"))
+            .and_then(Value::as_str)
+            .filter(|p| !p.trim().is_empty())
+        {
             Some(wanted) => {
                 let (pid, pname) = project(db, org, wanted.trim())?;
                 (
-                    json!({"organization": org, "project": pid}),
+                    json!({"org": org, "projectId": pid}),
                     format!("{org_name} · {pname}"),
                 )
             }
             None => (
-                json!({"organization": org, "project": null}),
+                json!({"org": org, "projectId": null}),
                 format!("{org_name} 전체"),
             ),
         };

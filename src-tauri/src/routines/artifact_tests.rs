@@ -14,8 +14,8 @@ fn a_scheduled_reference_sees_renamed_shared_source_until_grant_is_revoked() {
     call(json!({"op":"share","id":id,"context":personal,"revision":1,"grants":[work]}));
     let saved = Reference {
         id,
-        organization: "staff".into(),
-        project: Some("marketing".into()),
+        org: "staff".into(),
+        project_id: Some("marketing".into()),
     };
     assert!(resolve(root, "staff", Some("marketing"), &saved)
         .unwrap()

@@ -1,3 +1,5 @@
+import type { Context as NativeArtifactContext } from "@/lib/ipc.generated";
+
 export type Kind = "connector" | "addon" | "workflow" | "script";
 export type Action = {
   id: string;
@@ -71,7 +73,8 @@ export type Manifest = {
   pages?: { service: string; host: string; paths: string[] }[];
 };
 export type Bundle = { manifest: Manifest; files: Record<string, Document> };
-export type ArtifactContext = { organization: string; project?: string };
+export type ArtifactContext = Pick<NativeArtifactContext, "org"> &
+  Partial<Pick<NativeArtifactContext, "projectId">>;
 export type Artifact = {
   id: string;
   revision: number;

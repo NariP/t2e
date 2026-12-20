@@ -86,7 +86,7 @@ fn sharing_waits_for_the_card_and_lets_the_target_project_edit_the_same_original
         &f,
         &f.mine,
         "artifact_share",
-        json!({"artifactId":id,"targets":[{"org":"company","project":f.marketing}]}),
+        json!({"artifactId":id,"targets":[{"org":"company","projectId":f.marketing}]}),
     );
     let ticket = made["ticket"].as_str().unwrap().to_owned();
     assert_eq!(

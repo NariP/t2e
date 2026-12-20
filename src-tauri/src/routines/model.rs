@@ -74,10 +74,12 @@ pub enum WhenBusy {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Definition {
     pub name: String,
-    pub project: String,
+    #[serde(alias = "project")]
+    pub space_id: String,
     pub options: Options,
     pub prompt: String,
-    pub thread: Option<String>,
+    #[serde(rename = "sessionId", alias = "thread")]
+    pub thread_id: Option<String>,
     pub trigger: Trigger,
     #[serde(default)]
     pub when_busy: WhenBusy,
@@ -96,7 +98,7 @@ pub struct Dispatch {
     pub turn: Turn,
 }
 
-pub(crate) const LIST: &str = "SELECT r.id,r.definition,r.enabled,r.next_at,(SELECT json_object('status',state,'reason',CASE WHEN detail='target_busy' THEN detail END,'detail',detail,'thread',thread_id,'at',due) FROM routine_runs WHERE routine_id=r.id ORDER BY rowid DESC LIMIT 1) FROM routines r WHERE r.org=? ORDER BY json_extract(r.definition,'$.name'),r.id";
+pub(crate) const LIST: &str = "SELECT r.id,r.definition,r.enabled,r.next_at,(SELECT json_object('state',state,'reason',CASE WHEN detail='target_busy' THEN detail END,'detail',detail,'sessionId',thread_id,'at',due) FROM routine_runs WHERE routine_id=r.id ORDER BY rowid DESC LIMIT 1) FROM routines r WHERE r.org=? ORDER BY json_extract(r.definition,'$.name'),r.id";
 pub fn advance(at: i64, repeat: Repeat, now: i64) -> Result<Option<i64>> {
     if repeat == Repeat::Once {
         return Ok(None);
@@ -286,18 +288,18 @@ pub fn check(db: &Connection, id: &str, org: &str, spec: &Definition) -> Result<
     let scoped: bool = db
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM spaces WHERE id=? AND org=? AND (kind IN ('project','today') OR (kind='bot' AND ? IS NOT NULL)))",
-            params![spec.project, org, spec.thread],
+            params![spec.space_id, org, spec.thread_id],
             |r| r.get(0),
         )
         .map_err(err)?;
     if !scoped {
         return Err("Choose a project in this organization.".into());
     }
-    if let Some(thread) = &spec.thread {
+    if let Some(thread) = &spec.thread_id {
         let valid: bool = db
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM threads WHERE id=? AND space_id=?)",
-                params![thread, spec.project],
+                params![thread, spec.space_id],
                 |r| r.get(0),
             )
             .map_err(err)?;
@@ -306,11 +308,11 @@ pub fn check(db: &Connection, id: &str, org: &str, spec: &Definition) -> Result<
         }
     }
     if let Some(reference) = &spec.artifact_ref {
-        if reference.organization != org
+        if reference.org != org
             || reference
-                .project
+                .project_id
                 .as_deref()
-                .is_some_and(|p| p != spec.project)
+                .is_some_and(|p| p != spec.space_id)
         {
             return Err("Choose an artifact in this routine's scope.".into());
         }
@@ -426,7 +428,7 @@ pub fn save(
         Some(id) => {
             let existing: Option<String> = tx
                 .query_row(
-                    "SELECT json_extract(definition,'$.project') FROM routines WHERE id=? AND org=?",
+                    "SELECT json_extract(definition,'$.spaceId') FROM routines WHERE id=? AND org=?",
                     params![id, org],
                     |r| r.get(0),
                 )
@@ -435,7 +437,7 @@ pub fn save(
             let Some(project) = existing else {
                 return Err("Routine is unavailable.".into());
             };
-            if project != spec.project {
+            if project != spec.space_id {
                 return Err("Choose a routine belonging to this project.".into());
             }
             id.to_owned()
@@ -521,12 +523,13 @@ pub struct RoutineRow {
 
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RoutineRunStatus {
-    status: String,
+    state: String,
     reason: Option<String>,
     detail: Option<String>,
-    thread: Option<String>,
+    #[serde(rename = "sessionId")]
+    thread_id: Option<String>,
     at: i64,
 }
 
@@ -713,7 +716,7 @@ pub fn claim_due(db: &mut Connection, now: i64) -> Result<(Option<Dispatch>, Vec
             .execute(
                 "UPDATE routine_runs SET state='failed',detail=?1,thread_id=NULL
              WHERE id=?2 AND ?3 IS NOT NULL AND NOT EXISTS(SELECT 1 FROM threads WHERE id=?3)",
-                params![INACTIVE_TARGET, request, spec.thread],
+                params![INACTIVE_TARGET, request, spec.thread_id],
             )
             .map_err(err)?;
         if missing != 0 {
@@ -725,7 +728,7 @@ pub fn claim_due(db: &mut Connection, now: i64) -> Result<(Option<Dispatch>, Vec
             });
             continue;
         }
-        if spec.thread.is_none() && folder_busy(&tx, &spec.project)? {
+        if spec.thread_id.is_none() && folder_busy(&tx, &spec.space_id)? {
             tx.execute(
                 "UPDATE routine_runs SET detail='target_busy' WHERE id=?",
                 [&request],
@@ -734,8 +737,8 @@ pub fn claim_due(db: &mut Connection, now: i64) -> Result<(Option<Dispatch>, Vec
             continue;
         }
         let settled = |id: &str| agent_settled(&tx, id);
-        let parent = parent.filter(|id| Some(id) != spec.thread.as_ref());
-        if spec.thread.as_deref().map(settled).transpose()? == Some(false)
+        let parent = parent.filter(|id| Some(id) != spec.thread_id.as_ref());
+        if spec.thread_id.as_deref().map(settled).transpose()? == Some(false)
             || parent.as_deref().map(settled).transpose()? == Some(false)
         {
             let status = match spec.when_busy {
@@ -750,7 +753,7 @@ pub fn claim_due(db: &mut Connection, now: i64) -> Result<(Option<Dispatch>, Vec
             };
             tx.execute(
                 "UPDATE routine_runs SET state=?,detail=?,thread_id=? WHERE id=?",
-                params![outcome.status, outcome.reason, spec.thread, request],
+                params![outcome.status, outcome.reason, spec.thread_id, request],
             )
             .map_err(err)?;
             if status != "ready" {
@@ -761,13 +764,13 @@ pub fn claim_due(db: &mut Connection, now: i64) -> Result<(Option<Dispatch>, Vec
         if dispatch.is_some() {
             continue;
         }
-        let thread = if let Some(id) = &spec.thread {
+        let thread = if let Some(id) = &spec.thread_id {
             id.clone()
         } else {
             let id = Uuid::new_v4().simple().to_string();
             tx.execute(
                 "INSERT INTO threads(id,space_id,title) VALUES(?,?,?)",
-                params![id, spec.project, spec.name],
+                params![id, spec.space_id, spec.name],
             )
             .map_err(err)?;
             id

@@ -67,7 +67,7 @@ fn queue_and_decisions_count_unique_visible_conversations() {
 fn open_threads_aggregates_journal_notices_and_routines_and_auto_gcs_on_completion() {
     let tmp = tempfile::tempdir().unwrap();
     let root = ProfileRoot::open(tmp.path().to_owned()).unwrap();
-    let db = database(&root.0).unwrap();
+    let mut db = database(&root.0).unwrap();
     crate::inbox::model::setup(&db).unwrap();
     crate::routines::model::install(&db).unwrap();
 
@@ -122,9 +122,9 @@ fn open_threads_aggregates_journal_notices_and_routines_and_auto_gcs_on_completi
 
     db.execute(
         "INSERT INTO routines(id,org,definition,enabled,next_at) VALUES
-        ('rtn-rem','a','{\"name\":\"Follow up invoice\",\"project\":\"proj-a\",\"options\":{\"runner\":\"claude\",\"model\":\"\",\"effort\":null},\"prompt\":\"Check\",\"thread\":\"thr-a\",\"trigger\":{\"kind\":\"clock\",\"at\":1797200000,\"repeat\":\"once\"},\"artifactRef\":null,\"purpose\":\"reminder\"}',1,1797200000),
-        ('rtn-task','a','{\"name\":\"Nightly build\",\"project\":\"proj-a\",\"options\":{\"runner\":\"claude\",\"model\":\"\",\"effort\":null},\"prompt\":\"Build\",\"thread\":null,\"trigger\":{\"kind\":\"clock\",\"at\":1797200000,\"repeat\":\"daily\"},\"artifactRef\":null,\"purpose\":\"task\"}',1,1797200000),
-        ('rtn-off','a','{\"name\":\"Paused reminder\",\"project\":\"proj-a\",\"options\":{\"runner\":\"claude\",\"model\":\"\",\"effort\":null},\"prompt\":\"Check\",\"thread\":null,\"trigger\":{\"kind\":\"clock\",\"at\":1797200000,\"repeat\":\"once\"},\"artifactRef\":null,\"purpose\":\"reminder\"}',0,1797200000)",
+        ('rtn-rem','a','{\"name\":\"Follow up invoice\",\"spaceId\":\"proj-a\",\"options\":{\"runner\":\"claude\",\"model\":\"\",\"effort\":null},\"prompt\":\"Check\",\"sessionId\":\"thr-a\",\"trigger\":{\"kind\":\"clock\",\"at\":1797200000,\"repeat\":\"once\"},\"artifactRef\":null,\"purpose\":\"reminder\"}',1,1797200000),
+        ('rtn-task','a','{\"name\":\"Nightly build\",\"spaceId\":\"proj-a\",\"options\":{\"runner\":\"claude\",\"model\":\"\",\"effort\":null},\"prompt\":\"Build\",\"sessionId\":null,\"trigger\":{\"kind\":\"clock\",\"at\":1797200000,\"repeat\":\"daily\"},\"artifactRef\":null,\"purpose\":\"task\"}',1,1797200000),
+        ('rtn-off','a','{\"name\":\"Paused reminder\",\"spaceId\":\"proj-a\",\"options\":{\"runner\":\"claude\",\"model\":\"\",\"effort\":null},\"prompt\":\"Check\",\"sessionId\":null,\"trigger\":{\"kind\":\"clock\",\"at\":1797200000,\"repeat\":\"once\"},\"artifactRef\":null,\"purpose\":\"reminder\"}',0,1797200000)",
         [],
     )
     .unwrap();
@@ -171,6 +171,19 @@ fn open_threads_aggregates_journal_notices_and_routines_and_auto_gcs_on_completi
     assert_eq!(routine_item["projectId"], "proj-a");
     assert_eq!(routine_item["routineId"], "rtn-rem");
     assert!(routine_item["dueAt"].as_str().is_some());
+
+    // A legacy schema may have reminders without any recorded runs.
+    let before_runs = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)
+        .unwrap();
+    before_runs.execute("DROP TABLE routine_runs", []).unwrap();
+    let old_items = super::open_threads::list(&before_runs, "a", &[]).unwrap();
+    assert!(old_items.iter().any(|item| {
+        item.id == "routine:rtn-rem"
+            && item.project_id.as_deref() == Some("proj-a")
+            && item.source_ref == "thread:#thr-a"
+    }));
+    before_runs.rollback().unwrap();
 
     db.execute("UPDATE journal SET evidence='Cancelled' WHERE id=1", [])
         .unwrap();
@@ -221,8 +234,8 @@ fn open_threads_excludes_hidden_organizations_under_f15_07_privacy() {
     .unwrap();
     db.execute(
         "INSERT INTO routines(id,org,definition,enabled,next_at) VALUES
-        ('ra','a','{\"name\":\"Visible reminder\",\"project\":\"pa\",\"options\":{\"runner\":\"claude\",\"model\":\"\",\"effort\":null},\"prompt\":\"Check\",\"thread\":null,\"trigger\":{\"kind\":\"clock\",\"at\":1797200000,\"repeat\":\"once\"},\"artifactRef\":null,\"purpose\":\"reminder\"}',1,1797200000),
-        ('rb','b','{\"name\":\"Hidden reminder\",\"project\":\"pb\",\"options\":{\"runner\":\"claude\",\"model\":\"\",\"effort\":null},\"prompt\":\"Check\",\"thread\":null,\"trigger\":{\"kind\":\"clock\",\"at\":1797200000,\"repeat\":\"once\"},\"artifactRef\":null,\"purpose\":\"reminder\"}',1,1797200000)",
+        ('ra','a','{\"name\":\"Visible reminder\",\"spaceId\":\"pa\",\"options\":{\"runner\":\"claude\",\"model\":\"\",\"effort\":null},\"prompt\":\"Check\",\"sessionId\":null,\"trigger\":{\"kind\":\"clock\",\"at\":1797200000,\"repeat\":\"once\"},\"artifactRef\":null,\"purpose\":\"reminder\"}',1,1797200000),
+        ('rb','b','{\"name\":\"Hidden reminder\",\"spaceId\":\"pb\",\"options\":{\"runner\":\"claude\",\"model\":\"\",\"effort\":null},\"prompt\":\"Check\",\"sessionId\":null,\"trigger\":{\"kind\":\"clock\",\"at\":1797200000,\"repeat\":\"once\"},\"artifactRef\":null,\"purpose\":\"reminder\"}',1,1797200000)",
         [],
     )
     .unwrap();

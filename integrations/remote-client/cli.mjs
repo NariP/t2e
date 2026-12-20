@@ -46,12 +46,17 @@ export async function main(argv) {
   }
   if (op === "threads" || op === "status")
     return call(config, { kind: op === "threads" ? "threads" : "identity" });
-  if (op === "read" && target) return call(config, { kind: "read", id: target });
+  if (op === "read" && target) return call(config, { kind: "read", sessionId: target });
   if (op === "draft" && target)
-    return call(config, { kind: "draft", id: target, text: await text() });
+    return call(config, { kind: "draft", sessionId: target, text: await text() });
   if (op === "request" && target && id)
-    return call(config, { kind: "clientRequest", thread: target, id, text: await text() });
-  if (op === "result" && target) return call(config, { kind: "clientResult", id: target });
+    return call(config, {
+      kind: "clientRequest",
+      sessionId: target,
+      requestId: id,
+      text: await text(),
+    });
+  if (op === "result" && target) return call(config, { kind: "clientResult", requestId: target });
   throw Error(
     "Use pair ORIGIN NAME, status, threads, read THREAD, draft THREAD, request THREAD UUID, or result UUID.",
   );

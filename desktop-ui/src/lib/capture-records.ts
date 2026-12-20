@@ -9,7 +9,8 @@ export type RecordSource = { sessionId: string; messageId: string; text?: string
 export type SavedRoutine = {
   purpose?: "reminder" | "task";
   id: string;
-  projectId: string;
+  spaceId: string;
+  sessionId?: string | null;
   name: string;
   provider: Provider;
   prompt: string;
@@ -24,6 +25,19 @@ export type SavedRoutine = {
   source?: RecordSource;
   [key: string]: unknown;
 };
+type LegacySavedRoutine = SavedRoutine & {
+  projectId?: string;
+  targetSessionId?: string | null;
+};
+
+function normalizeRoutines(rows: LegacySavedRoutine[]): SavedRoutine[] {
+  return rows.map(({ projectId, targetSessionId, ...row }) => ({
+    ...row,
+    spaceId: row.spaceId ?? projectId ?? "",
+    sessionId: row.sessionId === undefined ? targetSessionId : row.sessionId,
+  }));
+}
+
 type State = { entries: JournalEntry[]; routines: SavedRoutine[]; ready: boolean; error: string };
 let state: State = { entries: [], routines: [], ready: false, error: "" };
 const listeners = new Set<() => void>();
@@ -38,7 +52,9 @@ export function refreshCapture() {
   flight = (async () => {
     const results = await Promise.allSettled([
       readRecords<JournalEntry[]>("journal", []),
-      nativeWorkspace ? poll("list_routines") : readRecords<SavedRoutine[]>("routines", []),
+      nativeWorkspace
+        ? poll("list_routines")
+        : readRecords<LegacySavedRoutine[]>("routines", []).then(normalizeRoutines),
     ]);
     const [journal, routines] = results;
     const next: State = {

@@ -84,11 +84,11 @@ fn children(db: &rusqlite::Connection, run: &Run) -> Result<Vec<(String, Run)>> 
 }
 
 fn attention(db: &rusqlite::Connection, run: &Run) -> Result<Option<(String, Run)>> {
-    if run.status != Status::Running {
+    if run.state != Status::Running {
         return Ok(None);
     }
     for (before, child) in children(db, run)? {
-        if child.status.needs_user() {
+        if child.state.needs_user() {
             return Ok(Some((before, child)));
         }
         if let Some(nested) = attention(db, &child)? {
@@ -101,8 +101,8 @@ fn attention(db: &rusqlite::Connection, run: &Run) -> Result<Option<(String, Run
 fn stop_children(db: &rusqlite::Connection, run: &Run) -> Result<()> {
     for (before, mut child) in children(db, run)? {
         stop_children(db, &child)?;
-        if child.status.open() {
-            child.status = Status::Stopped;
+        if child.state.open() {
+            child.state = Status::Stopped;
             code::stop(child.id);
             state::save(db, &before, &child)?;
         }
@@ -112,7 +112,7 @@ fn stop_children(db: &rusqlite::Connection, run: &Run) -> Result<()> {
 
 fn switch_auto(db: &rusqlite::Connection, id: Uuid, enabled: bool) -> Result<()> {
     while let Some((before, mut run)) = state::load(db, id)? {
-        if matches!(run.status, Status::Done | Status::Stopped) {
+        if matches!(run.state, Status::Done | Status::Stopped) {
             break;
         }
         run.set_auto(enabled);
@@ -246,7 +246,7 @@ pub(super) fn routine_reference(ctx: &Context, scope: &Scope, args: &Value) -> R
     let id = uuid(args, "workflowId")?;
     let item = artifact(ctx.root, scope, &org, id)?;
     workflow_inputs(&item["bundle"]["manifest"], &Value::Null, false)?;
-    Ok(json!({"id":id,"organization":org,"project":scope.space}))
+    Ok(json!({"id":id,"org":org,"projectId":scope.space}))
 }
 
 pub(crate) fn begin_scheduled(
@@ -311,7 +311,7 @@ fn start_run(
             .ok_or("Missing workflow title")?
             .into(),
         org,
-        thread: ctx.thread.into(),
+        thread_id: ctx.thread.into(),
         auto,
         test,
         options: ctx.options.clone(),
@@ -319,7 +319,7 @@ fn start_run(
         inputs: values,
         steps: serde_json::from_value(manifest["steps"].clone()).map_err(error)?,
         cursor: 0,
-        status: Status::Running,
+        state: Status::Running,
         items: Default::default(),
         checks: Default::default(),
         loops: Default::default(),
@@ -438,7 +438,7 @@ pub(super) fn control(ctx: &Context, scope: &Scope, args: &Value, trusted: bool)
     }
     let id = uuid(args, "runId")?;
     let (before, run) = state::load(ctx.db, id)?.ok_or("Workflow run unavailable")?;
-    if run.thread != ctx.thread
+    if run.thread_id != ctx.thread
         || organization(ctx.root, scope, &json!({"org":run.org})).is_err()
         || artifact(ctx.root, scope, &run.org, run.artifact).is_err()
     {
@@ -472,8 +472,8 @@ pub(super) fn control(ctx: &Context, scope: &Scope, args: &Value, trusted: bool)
     };
     let (before, mut run) = target.unwrap_or((before, run));
     match action {
-        "stop" if run.status.open() => {
-            run.status = Status::Stopped;
+        "stop" if run.state.open() => {
+            run.state = Status::Stopped;
             code::stop(run.id);
         }
         "reply" => {
@@ -562,7 +562,8 @@ pub struct WorkflowRunView {
     id: Uuid,
     workflow: Uuid,
     title: String,
-    thread: String,
+    #[serde(rename = "sessionId")]
+    thread_id: String,
     test: bool,
     auto: bool,
     state: state::Status,

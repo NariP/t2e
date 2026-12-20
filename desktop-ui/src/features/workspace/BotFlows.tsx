@@ -4,6 +4,7 @@ import { Input, Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { errorMessage } from "@/lib/error-text";
 import { onChangeEventsReady, useHostEvent } from "@/lib/host-events";
+import type { BotFlowStep } from "@/lib/ipc.generated";
 import { signals } from "@/lib/signals";
 import { useAction } from "@/lib/use-action";
 import { useInterval } from "@/lib/use-event";
@@ -11,29 +12,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useText } from "../organizations/language";
 import type { Project } from "./api";
-type Step = {
-  attempts?: number;
-  after?: string[];
-  id?: string;
-  kind: "user" | "decision" | "work" | "design" | "review";
-  title: string;
-  project?: string;
-  branch?: string;
-  base?: string;
-  result?: string;
-  state: string;
-  choices: string[];
-  child?: string;
-  answer?: string;
-  error?: string;
-};
 type Flow = {
   current?: number;
   id: string;
   rev: number;
   state: string;
   draft: { title: string };
-  steps: Step[];
+  steps: BotFlowStep[];
 };
 type Snapshot = { flows: Flow[]; templates: { id: string; title: string }[] };
 const FLOW_STATE: Record<string, [string, string]> = {
@@ -73,7 +58,7 @@ export function BotFlows({
   const [snapshot, setSnapshot] = useState<Snapshot>({ flows: [], templates: [] });
   const [title, setTitle] = useState("");
   const [draft, setDraft] = useState(() =>
-    JSON.stringify([{ kind: "work", title: "", project: projects[0]?.id ?? "" }], null, 2),
+    JSON.stringify([{ kind: "work", title: "", projectId: projects[0]?.id ?? "" }], null, 2),
   );
   const { busy, error, run: execute, setError } = useAction("");
   const generation = useRef(0);
@@ -234,10 +219,10 @@ export function BotFlows({
                       </p>
                     )}
                     {s.answer && <span> · {s.answer}</span>}
-                    {s.child && s.project && (
+                    {s.child && s.projectId && (
                       <Button
                         variant="ghost"
-                        onClick={() => onOpen(s.project as string, s.child as string)}
+                        onClick={() => onOpen(s.projectId as string, s.child as string)}
                       >
                         {t("Open task", "작업 대화 열기")} · {s.title}
                       </Button>

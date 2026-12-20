@@ -16,7 +16,7 @@ fn seed(id: &str) -> u64 {
 fn server(root: &ProfileRoot, r: &Request, location: &str) -> Option<ResultSource> {
     let item = crate::artifacts::handle(
         &root.0,
-        json!({"op":"get","id":r.connector,"context":{"organization":r.organization}}),
+        json!({"op":"get","id":r.connector,"context":{"organization":r.org}}),
     )
     .ok()?;
     let manifest = &item["bundle"]["manifest"];
@@ -25,7 +25,7 @@ fn server(root: &ProfileRoot, r: &Request, location: &str) -> Option<ResultSourc
     let same = url::Url::parse(location).ok()?.origin() == home.origin();
     (engine.own_server && same).then(|| ResultSource {
         connector: r.connector.to_string(),
-        organization: r.organization.clone(),
+        organization: r.org.clone(),
         account: r.account().map(str::to_owned),
     })
 }
@@ -41,7 +41,12 @@ fn input(db: &Connection, id: &str, r: &Request) -> Result<Value> {
             .map_err(err)? as usize;
         let mut bytes = Vec::with_capacity(size);
         for ix in 0..size.div_ceil(media::CHUNK) {
-            bytes.extend(media::read_chunk(db, &r.thread, &item.digest, ix as i64)?)
+            bytes.extend(media::read_chunk(
+                db,
+                &r.thread_id,
+                &item.digest,
+                ix as i64,
+            )?)
         }
         refs.push(json!({"mime":queue::mime(&item.name).ok_or("Unknown media type")?,"data":STANDARD.encode(bytes)}));
     }
@@ -96,16 +101,16 @@ fn save(
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(err)?;
     for (name, file) in staged {
-        let m = media::store_in(&tx, &r.thread, &name, file)?;
+        let m = media::store_in(&tx, &r.thread_id, &name, file)?;
         tx.execute(
             "INSERT INTO creative_outputs(job,thread_id,digest,name) VALUES(?,?,?,?)",
-            params![id, r.thread, m.digest, name],
+            params![id, r.thread_id, m.digest, name],
         )
         .map_err(err)?;
     }
     crate::workspace::messages::append_assistant(
         &tx,
-        &r.thread,
+        &r.thread_id,
         &format!("{}\n\n{shown}", r.model),
     )
     .map_err(err)?;
@@ -119,7 +124,7 @@ fn keep(
     staged: &mut [(String, File)],
 ) -> Result<String> {
     use std::io::Seek;
-    let folder = crate::storage::made_media::output_folder(&root.0, db, &r.thread)?;
+    let folder = crate::storage::made_media::output_folder(&root.0, db, &r.thread_id)?;
     std::fs::create_dir_all(&folder).map_err(err)?;
     let mut shown = vec![];
     for (name, file) in staged {
@@ -234,7 +239,7 @@ pub(super) fn tick(
         {
             continue;
         }
-        let call = json!({"id":r.connector,"revision":r.revision,"action":if submitting{r.action()}else{"status"},"account":r.account(),"requestId":request,"context":{"organization":r.organization},"confirmed":true,"mode":"ask","body":body});
+        let call = json!({"id":r.connector,"revision":r.revision,"action":if submitting{r.action()}else{"status"},"account":r.account(),"requestId":request,"context":{"organization":r.org},"confirmed":true,"mode":"ask","body":body});
         match send(call) {
             Ok(v) if v["state"] == "done" && v["urls"].is_array() => {
                 let outputs = v["urls"].to_string();

@@ -13,7 +13,7 @@ export type AddonJob = {
 };
 const useJobs = create<Record<string, AddonJob>>(() => ({}));
 export const addonJobKey = (addon: string, script: string, context: ArtifactContext) =>
-  JSON.stringify([addon, script, context.organization, context.project ?? null]);
+  JSON.stringify([addon, script, context.org, context.projectId ?? null]);
 export const useAddonJob = (key: string) => useJobs((state) => state[key]);
 const put = (key: string, job: AddonJob) => useJobs.setState({ [key]: job });
 export const outOfScope =
@@ -30,7 +30,7 @@ async function accountsFor(addon: Artifact, script: string, context: ArtifactCon
     const manifest = connector.bundle.manifest;
     const choice = await selectConnectorKey(
       connector.id,
-      context.organization,
+      context.org,
       manifest.baseUrl ?? "",
       !!manifest.requiresAuth,
     );

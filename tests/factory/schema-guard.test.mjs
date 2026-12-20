@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { inspectJsonKeyNames } from "../../scripts/schema-guard-json-keys.mjs";
 import {
   BUDGET,
   allowedSql,
@@ -442,4 +443,38 @@ test("the prepared catalog includes assembled product queries and the separate w
       query.startsWith("worker/worker.sqlite3: jobs/worker.rs:"),
     ),
   );
+});
+
+test("JSON key guard rejects newly written legacy names but permits explicit reader aliases", () => {
+  const old = [
+    {
+      name: "routines/model.rs",
+      text: "struct Definition {\n    pub project: String,\n    pub thread: Option<String>,\n}\njson_extract(definition,'$.project')",
+    },
+    {
+      name: "extensions/provider.rs",
+      text: 'let external = json!({"organization": "provider", "project": "service"});',
+    },
+    { name: "flows.rs", text: "struct Seed {\n    project: Option<String>,\n}" },
+  ];
+  const canonical = [
+    {
+      name: "routines/model.rs",
+      text: 'struct Definition {\n    #[serde(alias = "project")]\n    pub space_id: String,\n    #[serde(rename = "sessionId", alias = "thread")]\n    pub thread_id: Option<String>,\n}',
+    },
+    old[1],
+    {
+      name: "flows.rs",
+      text: 'struct Seed {\n    #[serde(rename = "projectId", alias = "project")]\n    project_id: Option<String>,\n}',
+    },
+  ];
+  const reports = (files) =>
+    inspectJsonKeyNames(files).filter(
+      (line) => line.startsWith("routines/model.rs:") || line.startsWith("extensions/"),
+    );
+  assert.match(reports(old).join("\n"), /legacy JSON read/u);
+  assert.match(reports(old).join("\n"), /reintroduces project/u);
+  assert.deepEqual(reports(canonical), []);
+  assert.ok(inspectJsonKeyNames(old).includes("flows.rs: Seed reintroduces project"));
+  assert.ok(!inspectJsonKeyNames(canonical).some((error) => error.startsWith("flows.rs:")));
 });

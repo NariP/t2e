@@ -130,8 +130,8 @@ impl Rpc<'_> {
             let rows = routines::control(&self.root.0, org, routines::Action::List)?;
             for r in rows.as_array().into_iter().flatten() {
                 let s = &r["spec"];
-                if self.space(field(s, "project")?).is_err()
-                    || s["thread"]
+                if self.space(field(s, "spaceId")?).is_err()
+                    || s["sessionId"]
                         .as_str()
                         .is_some_and(|id| self.session(id).is_err())
                 {
@@ -144,11 +144,11 @@ impl Rpc<'_> {
                     .and_then(|n| chrono::DateTime::from_timestamp(n, 0))
                     .map(|v| v.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
                     .unwrap_or_default();
-                results.push(json!({"id":r["id"],"name":s["name"],"projectId":s["project"],"provider":s["options"]["runner"],
+                results.push(json!({"id":r["id"],"name":s["name"],"spaceId":s["spaceId"],"provider":s["options"]["runner"],
                     "model":s["options"]["model"],"effort":s["options"]["effort"],"prompt":s["prompt"],"enabled":r["enabled"],
-                    "location":"Mac","targetSessionId":s["thread"],"targetSession":s["thread"],"whenBusy":s["whenBusy"].as_str().unwrap_or("queue"),
+                    "location":"Mac","sessionId":s["sessionId"],"whenBusy":s["whenBusy"].as_str().unwrap_or("queue"),
                     "agentSettled":s["agentSettled"],"settledState":s["settledState"],"nextRun":next,"repeat":trigger["repeat"].as_str().unwrap_or("once"),
-                    "afterRoutine":trigger["parent"],"afterStatus":trigger["on"],"lastStatus":r["last"]["status"],"lastSession":r["last"]["thread"]}));
+                    "afterRoutine":trigger["parent"],"afterStatus":trigger["on"],"lastStatus":r["last"]["state"],"lastSession":r["last"]["sessionId"]}));
             }
         }
         Ok(Value::Array(results))

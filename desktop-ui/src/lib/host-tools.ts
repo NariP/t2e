@@ -64,7 +64,7 @@ export async function connectorResources(args: Args) {
   if (!account || !ORGS.some((o) => o.id === organization))
     throw Error("조회할 계정과 조직을 선택해 주세요.");
   const action = account.service === "oci" ? "oracle" : account.service;
-  const items = await library.list({ organization });
+  const items = await library.list({ org: organization });
   for (const item of items) {
     const manifest = item.bundle.manifest;
     if (
@@ -80,7 +80,7 @@ export async function connectorResources(args: Args) {
         id: item.id,
         revision: item.revision,
         action,
-        context: { organization },
+        context: { org: organization },
         account: key.id,
         body: { scope: account.serviceScope ?? "" },
         requestId: crypto.randomUUID(),
