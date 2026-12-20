@@ -1,0 +1,9 @@
+use super::{consolidate, Migration, Up};
+
+const S3B: &[Migration] = &[Migration {
+    version: 5,
+    name: "thread_handoff",
+    destructive: true,
+    rebuilds: false,
+    up: Up::Run(|tx| consolidate::flag(tx, "thread_handoff", "thread", "threads", "id", "handoff")),
+}];
