@@ -1,5 +1,5 @@
 use super::{
-    download, err, media_host, prepare,
+    download, err, media_host,
     queue::{self, Request},
     Download, ProfileRoot, Result,
 };
@@ -142,7 +142,6 @@ pub(super) fn tick(
     fetch: &mut impl FnMut(&Download) -> Result<File>,
 ) -> Result<usize> {
     let mut db = media_host::db(&root.0)?;
-    prepare(&db)?;
     let lock = OpenOptions::new()
         .create(true)
         .truncate(false)

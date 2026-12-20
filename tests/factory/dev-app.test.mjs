@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { DEV_ID, runningWork, signingIdentity } from "../../scripts/dev-app.mjs";
+import { knownVersion } from "../../scripts/dev-profile.mjs";
 
 test("the dev app build uses its own bundle name and identifier", async () => {
   const config = JSON.parse(await readFile("src-tauri/tauri.dev.conf.json", "utf8"));
@@ -40,4 +41,14 @@ test("installing is held back while a conversation is still working", async (t) 
     INSERT INTO deliveries VALUES('4','c','hi','submitted'),('5','b','hi','done');`);
   db.close();
   assert.deepEqual(runningWork(file).sort(), ["Build bot", "Sending"]);
+});
+
+test("a workspace written by a newer checkout is not touched", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "t2e-dev-app-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "workspace.sqlite3");
+  const db = new DatabaseSync(file);
+  db.exec(`PRAGMA user_version=${knownVersion() + 1}`);
+  db.close();
+  assert.throws(() => runningWork(file), /newer version/);
 });

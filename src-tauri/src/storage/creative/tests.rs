@@ -378,7 +378,7 @@ fn a_conversation_generation_waits_for_its_confirmation_card_before_anything_is_
 #[test]
 fn panel_keeps_history_and_scopes_actions_to_visible_jobs() {
     let (_dir, root, db) = without_studio();
-    prepare(&db).unwrap();
+    crate::workspace::legacy_baseline::on_demand::creative(&db).unwrap();
     db.execute_batch("INSERT INTO threads(id,space,title) VALUES('a2','a','Second')")
         .unwrap();
     for (id, thread, state) in [

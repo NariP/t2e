@@ -3,15 +3,6 @@ use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::path::Path;
 
-pub const SCHEMA:&str="
-CREATE TABLE IF NOT EXISTS renderer_feedback(message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,body TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS feedback_order(seq INTEGER PRIMARY KEY,message INTEGER UNIQUE NOT NULL REFERENCES renderer_feedback(message) ON DELETE CASCADE);
-INSERT INTO feedback_order(message) SELECT message FROM renderer_feedback WHERE NOT EXISTS(SELECT 1 FROM feedback_order) ORDER BY message;
-CREATE TRIGGER IF NOT EXISTS feedback_added AFTER INSERT ON renderer_feedback BEGIN INSERT OR REPLACE INTO feedback_order(message) VALUES(new.message); END;
-CREATE TRIGGER IF NOT EXISTS feedback_updated AFTER UPDATE ON renderer_feedback BEGIN DELETE FROM feedback_order WHERE message=old.message; INSERT INTO feedback_order(message) VALUES(new.message); END;
-CREATE TABLE IF NOT EXISTS thread_handoff(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE);
-CREATE TABLE IF NOT EXISTS run_outcomes(thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,request TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(thread,request));";
-
 const PRINCIPLES:&str="독자가 이해할 수 있도록 핵심 결과와 이유, 필요한 다음 행동을 먼저 설명하세요. 내부 추론이나 도구의 임시 표현을 옮기지 말고 전문용어에는 맥락을 주세요.
 이미 받은 승인은 같은 범위에서 존중하고 필요한 승인 절차는 지키세요. 큰 범위 변경, 직접 풀 수 없는 문제, 사용자 결정이 필요한 경우나 되돌릴 수 없는 작업 직전에만 멈추고 이유와 필요한 선택을 설명하세요. 승인된 범위 안의 통상적인 선택은 직접 하세요.
 간결함을 위해 필요한 작업이나 근거를 생략하지 마세요. 계획, 직접 확인한 결과, 미완료 사항을 구분하고 실행 가능한 후속 작업은 끝까지 처리하세요.

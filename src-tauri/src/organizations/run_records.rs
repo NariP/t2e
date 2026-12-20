@@ -3,7 +3,6 @@ use serde_json::Value;
 use std::path::Path;
 type Result<T> = std::result::Result<T, String>;
 use crate::err;
-pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS automatic_run_records(memory INTEGER PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,origin TEXT NOT NULL CHECK(origin='automatic'),request TEXT NOT NULL UNIQUE,created_at INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS automatic_run_date ON automatic_run_records(created_at);CREATE TABLE IF NOT EXISTS automatic_prune(id INTEGER PRIMARY KEY CHECK(id=1),day INTEGER NOT NULL);";
 fn days(value: Option<&Value>) -> i64 {
     value
         .and_then(|v| v["runHistoryDays"].as_i64())
@@ -43,19 +42,10 @@ pub(crate) fn prune_due(db: &Connection, retention: Option<i64>) -> Result<()> {
     Ok(())
 }
 pub fn policy_change(root: &Path, new: &Value) -> Result<()> {
-    let path = root.join("workspace.sqlite3");
-    if !path.is_file() {
+    if !root.join("workspace.sqlite3").is_file() {
         return Ok(());
     }
-    let db = Connection::open(path).map_err(err)?;
-    db.busy_timeout(std::time::Duration::from_secs(4))
-        .map_err(err)?;
-    crate::workspace::model::configure_connection(&db)?;
-    let exists:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='automatic_run_records')",[],|r|r.get(0)).map_err(err)?;
-    if exists {
-        prune(&db, days(Some(new)))?
-    }
-    Ok(())
+    prune(&crate::workspace::model::database(root)?, days(Some(new)))
 }
 pub fn record(
     db: &Connection,
@@ -77,11 +67,7 @@ pub fn record(
             .collect::<String>()
     };
     let summary = format!("{}\n{}", compact(input, 150), compact(answer, 420));
-    db.execute(
-        "INSERT INTO memories(space,category,body) VALUES(?,'run',?)",
-        params![space, summary],
-    )
-    .map_err(err)?;
-    db.execute("INSERT INTO automatic_run_records(memory,origin,request,created_at)VALUES(?,'automatic',?,unixepoch())",params![db.last_insert_rowid(),request]).map_err(err)?;
+    let memory = crate::workspace::model::memory_tools::add(db, &space, "run", &summary)?;
+    db.execute("INSERT INTO automatic_run_records(memory,origin,request,created_at)VALUES(?,'automatic',?,unixepoch())",params![memory,request]).map_err(err)?;
     Ok(())
 }

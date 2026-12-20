@@ -10,29 +10,6 @@ pub struct Cursor {
     edit: i64,
 }
 
-pub fn migrate(db: &Connection) -> Result<()> {
-    let present: bool = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='edit_version')",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(error)?;
-    if !present {
-        let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
-            .map_err(error)?;
-        let present:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='edit_version')",[],|r|r.get(0)).map_err(error)?;
-        if !present {
-            tx.execute_batch(
-                "ALTER TABLE messages ADD COLUMN edit_version INTEGER NOT NULL DEFAULT 0",
-            )
-            .map_err(error)?;
-        }
-        tx.commit().map_err(error)?;
-    }
-    db.execute_batch("CREATE INDEX IF NOT EXISTS messages_by_edit ON messages(thread,edit_version)")
-        .map_err(error)
-}
 pub fn page(
     db: &Connection,
     id: &str,

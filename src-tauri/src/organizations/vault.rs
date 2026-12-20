@@ -134,7 +134,8 @@ pub(crate) fn write_secrets_with(
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(sql)?;
-    tx.execute_batch(SCHEMA).map_err(sql)?;
+    tx.execute_batch(crate::workspace::legacy_baseline::other_files::VAULT)
+        .map_err(sql)?;
     accessible(&tx)?;
     let key = master(&tx, root, provider, true)?;
     for &(id, secret) in entries {
@@ -180,7 +181,6 @@ pub(super) fn read_matching(
     decrypt(&key, id.as_bytes(), &value)
 }
 
-const SCHEMA:&str="CREATE TABLE IF NOT EXISTS vault_key(id INTEGER PRIMARY KEY CHECK(id=1),wrapped_key BLOB NOT NULL);CREATE TABLE IF NOT EXISTS secrets(id TEXT PRIMARY KEY,ciphertext BLOB NOT NULL);CREATE TABLE IF NOT EXISTS vault_state(id INTEGER PRIMARY KEY CHECK(id=1),locked INTEGER NOT NULL);";
 fn locked(db: &Connection) -> Result<bool, String> {
     let exists: bool = db
         .query_row(
@@ -246,7 +246,8 @@ pub fn control(
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(sql)?;
-    tx.execute_batch(SCHEMA).map_err(sql)?;
+    tx.execute_batch(crate::workspace::legacy_baseline::other_files::VAULT)
+        .map_err(sql)?;
     if action == "initialize" {
         accessible(&tx)?;
         master(&tx, root, provider, true)?;

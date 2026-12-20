@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { withDevProfile } from "../../scripts/dev-profile.mjs";
+import { knownVersion, withDevProfile } from "../../scripts/dev-profile.mjs";
 
 test("development window gets a consistent private copy; nested auth and future jobs stay behind", async (t) => {
   const source = await mkdtemp(join(tmpdir(), "t2e-dev-source-"));
@@ -101,4 +101,25 @@ test("cloned development SQLite strips runner_profiles.account_hint without chan
     .prepare("SELECT account_hint FROM runner_profiles WHERE id=?")
     .get("prof_claude_work");
   assert.equal(srcRow.account_hint, "real-user@work.example");
+});
+
+test("the copy keeps the schema version and a newer workspace is refused", async (t) => {
+  const source = await mkdtemp(join(tmpdir(), "t2e-dev-version-"));
+  t.after(() => rm(source, { recursive: true, force: true }));
+  const db = new DatabaseSync(join(source, "workspace.sqlite3"));
+  t.after(() => db.close());
+  db.exec("CREATE TABLE sample(note TEXT); PRAGMA user_version=1");
+  await withDevProfile(source, async (env) => {
+    const copy = new DatabaseSync(join(env.T2E_PROFILE_ROOT, "workspace.sqlite3"));
+    try {
+      assert.equal(copy.prepare("PRAGMA user_version").get().user_version, 1);
+    } finally {
+      copy.close();
+    }
+  });
+  db.exec(`PRAGMA user_version=${knownVersion() + 1}`);
+  await assert.rejects(
+    withDevProfile(source, async () => assert.fail("must not start")),
+    /newer version/,
+  );
 });

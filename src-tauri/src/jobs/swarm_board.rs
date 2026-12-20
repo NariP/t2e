@@ -7,57 +7,6 @@ pub(crate) const MAX_ATTEMPT_OUTBOUND: usize = 32;
 pub(crate) const MAX_SENDER_TARGET_IN_FLIGHT: usize = 4;
 pub(crate) const DEFAULT_LEASE_SECS: i64 = 900;
 
-pub(crate) const SWARM_BOARD_SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS swarm_boards(
-    id TEXT PRIMARY KEY,
-    org_id TEXT NOT NULL,
-    repo_root TEXT NOT NULL,
-    title TEXT NOT NULL,
-    created_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS swarm_tasks(
-    id TEXT PRIMARY KEY,
-    board_id TEXT NOT NULL REFERENCES swarm_boards(id) ON DELETE CASCADE,
-    title TEXT NOT NULL,
-    status TEXT NOT NULL,
-    claimed_by TEXT,
-    lease_until INTEGER,
-    summary TEXT,
-    artifacts_json TEXT NOT NULL DEFAULT '[]',
-    updated_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS swarm_messages(
-    id TEXT PRIMARY KEY,
-    board_id TEXT NOT NULL REFERENCES swarm_boards(id) ON DELETE CASCADE,
-    author TEXT NOT NULL,
-    body TEXT NOT NULL,
-    mentions_json TEXT NOT NULL DEFAULT '[]',
-    artifacts_json TEXT NOT NULL DEFAULT '[]',
-    created_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS swarm_message_acks(
-    board_id TEXT NOT NULL,
-    message_id TEXT NOT NULL,
-    mention_handle TEXT NOT NULL,
-    acked_at INTEGER NOT NULL,
-    PRIMARY KEY (board_id, message_id, mention_handle)
-);
-CREATE TABLE IF NOT EXISTS swarm_members(
-    board_id TEXT NOT NULL REFERENCES swarm_boards(id) ON DELETE CASCADE,
-    handle TEXT NOT NULL,
-    thread_id TEXT,
-    role TEXT NOT NULL DEFAULT 'worker',
-    bot_id TEXT,
-    depth INTEGER NOT NULL DEFAULT 1,
-    state TEXT NOT NULL DEFAULT 'idle',
-    worktree_branch TEXT,
-    worktree_path TEXT,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    PRIMARY KEY (board_id, handle)
-);
-";
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SwarmBoard {
@@ -302,50 +251,6 @@ fn row_to_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<SwarmMessage> {
         artifact_paths: serde_json::from_str(&artifacts_raw).unwrap_or_default(),
         created_at: row.get(6)?,
     })
-}
-
-fn ensure_column(db: &Connection, table: &str, column: &str, definition: &str) -> Result<()> {
-    let exists: bool = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)",
-            params![table, column],
-            |r| r.get(0),
-        )
-        .map_err(err)?;
-    if !exists {
-        db.execute(
-            &format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"),
-            [],
-        )
-        .map_err(err)?;
-    }
-    Ok(())
-}
-
-pub(crate) fn ensure_schema(db: &Connection) -> Result<()> {
-    db.execute_batch(SWARM_BOARD_SCHEMA).map_err(err)?;
-    for (col, def) in [
-        ("project_id", "TEXT NOT NULL DEFAULT ''"),
-        ("lead_thread", "TEXT NOT NULL DEFAULT ''"),
-        ("lead_bot", "TEXT"),
-        ("staging_branch", "TEXT"),
-        ("staging_path", "TEXT"),
-        ("state", "TEXT NOT NULL DEFAULT 'active'"),
-        ("max_concurrent", "INTEGER NOT NULL DEFAULT 3"),
-        ("max_depth", "INTEGER NOT NULL DEFAULT 2"),
-        ("summary", "TEXT"),
-        ("updated_at", "INTEGER NOT NULL DEFAULT 0"),
-    ] {
-        ensure_column(db, "swarm_boards", col, def)?;
-    }
-    for (col, def) in [
-        ("detail", "TEXT NOT NULL DEFAULT ''"),
-        ("depends_on_json", "TEXT NOT NULL DEFAULT '[]'"),
-        ("branch", "TEXT"),
-    ] {
-        ensure_column(db, "swarm_tasks", col, def)?;
-    }
-    Ok(())
 }
 
 pub(crate) fn create_board(
@@ -1521,7 +1426,7 @@ mod tests {
             .unwrap();
         tx.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
         tx.commit().unwrap();
-        ensure_schema(&db).unwrap();
+        crate::workspace::legacy_baseline::jobs::swarm_boards(&db).unwrap();
         db
     }
 

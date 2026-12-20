@@ -1,0 +1,58 @@
+use super::*;
+
+#[test]
+fn queued_commands_wait_while_an_update_holds_new_starts() {
+    let root = tempfile::tempdir().unwrap();
+    let db = open(root.path()).unwrap();
+    db.execute_batch(
+        "INSERT INTO threads(id,space,title) VALUES('t','today','T');
+         INSERT INTO background_commands(id,thread,recipe,script,cwd,state) VALUES('job','t','build','build','.','queued');",
+    )
+    .unwrap();
+    let state = || -> String {
+        db.query_row("SELECT state FROM background_commands", [], |r| r.get(0))
+            .unwrap()
+    };
+    let program = Path::new("/usr/bin/true");
+    let held = hold_starts(root.path()).unwrap();
+    dispatch(root.path(), program, None).unwrap();
+    assert_eq!(state(), "queued");
+    drop(held);
+    let other_process = fs::File::create(root.path().join("background-starts.lock")).unwrap();
+    other_process.lock().unwrap();
+    dispatch(root.path(), program, None).unwrap();
+    assert_eq!(state(), "queued", "the hold reaches worker processes");
+    drop(other_process);
+    dispatch(root.path(), program, None).unwrap();
+    assert_eq!(state(), "starting");
+}
+
+#[test]
+fn an_update_is_refused_while_a_worker_lives_and_starts_resume_after_it() {
+    let root = tempfile::tempdir().unwrap();
+    let db = open(root.path()).unwrap();
+    let mut worker = Command::new("/bin/sh")
+        .args(["-c", "read wait", "--t2e-project-job", "/profile", "job"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    db.execute_batch("INSERT INTO threads(id,space,title) VALUES('t','today','T')")
+        .unwrap();
+    db.execute("INSERT INTO background_commands(id,thread,recipe,script,cwd,state,pid,started) VALUES('job','t','build','build','.','running',?,unixepoch())", [worker.id()])
+        .unwrap();
+    assert!(crate::storage::hold_background_work(root.path()).is_err());
+    worker.kill().unwrap();
+    worker.wait().unwrap();
+    drop(crate::storage::hold_background_work(root.path()).unwrap());
+    db.execute_batch("UPDATE background_commands SET state='queued',pid=NULL")
+        .unwrap();
+    dispatch(root.path(), Path::new("/usr/bin/true"), None).unwrap();
+    let left: i64 = db
+        .query_row(
+            "SELECT count(*) FROM background_commands WHERE state='queued'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(left, 0);
+}

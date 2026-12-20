@@ -231,24 +231,6 @@ pub(super) fn stop(ctx: &Context, args: &Value) -> Result<Value> {
     Ok(json!({"droppedQueued":dropped,"sessionId":child,"stopped":true}))
 }
 
-pub(in crate::workspace) fn install_profiles(db: &rusqlite::Connection) -> Result<()> {
-    db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS bot_profile_revisions(
-        bot TEXT PRIMARY KEY REFERENCES spaces(id) ON DELETE CASCADE,revision INTEGER NOT NULL);
-        CREATE TRIGGER IF NOT EXISTS bot_memory_revision AFTER UPDATE OF memory ON spaces
-        WHEN new.kind='bot' AND new.memory!=old.memory BEGIN
-          INSERT INTO bot_profile_revisions VALUES(new.id,1)
-            ON CONFLICT(bot) DO UPDATE SET revision=revision+1;
-        END;
-        CREATE TABLE IF NOT EXISTS soul_change_notice(
-          id INTEGER PRIMARY KEY,bot TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
-          org TEXT NOT NULL,before_rev INTEGER NOT NULL,after_rev INTEGER NOT NULL,
-          diff_summary TEXT NOT NULL,acknowledged INTEGER NOT NULL DEFAULT 0,
-          message INTEGER NOT NULL,UNIQUE(bot,after_rev))",
-    )
-    .map_err(error)
-}
-
 pub(super) fn revision(db: &rusqlite::Connection, bot: &str) -> Result<i64> {
     db.query_row(
         "SELECT coalesce((SELECT revision FROM bot_profile_revisions WHERE bot=?),0)",

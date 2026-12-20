@@ -44,7 +44,8 @@ fn setup(test: bool) -> (Connection, Run, Fake) {
 }
 
 fn setup_with(db: Connection, test: bool) -> (Connection, Run, Fake) {
-    db.execute_batch(state::SCHEMA).unwrap();
+    db.execute_batch(crate::workspace::legacy_baseline::workspace::WORKFLOWS)
+        .unwrap();
     let run = Run {
         id: Uuid::new_v4(),
         artifact: Uuid::new_v4(),

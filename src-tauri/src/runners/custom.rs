@@ -5,34 +5,6 @@ use url::{Host, Url};
 
 pub(crate) type Result<T> = std::result::Result<T, String>;
 
-pub(crate) const CUSTOM_PROVIDERS_SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS custom_providers(
-    id TEXT PRIMARY KEY,
-    label TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    base_url TEXT NOT NULL,
-    default_model TEXT NOT NULL,
-    supports_tools INTEGER NOT NULL,
-    supports_vision INTEGER NOT NULL,
-    supports_code_mode INTEGER NOT NULL,
-    is_local INTEGER NOT NULL,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS custom_provider_profiles(
-    id TEXT PRIMARY KEY,
-    provider_id TEXT NOT NULL REFERENCES custom_providers(id) ON DELETE CASCADE,
-    label TEXT NOT NULL,
-    vault_key_alias TEXT NOT NULL DEFAULT '',
-    org_id TEXT,
-    is_active INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-CREATE UNIQUE INDEX IF NOT EXISTS custom_provider_profiles_active_idx
-    ON custom_provider_profiles(provider_id) WHERE is_active = 1;
-";
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ProviderKind {
@@ -214,8 +186,10 @@ fn is_loopback_host(host: &Host<&str>) -> bool {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn ensure_schema(db: &Connection) -> Result<()> {
-    db.execute_batch(CUSTOM_PROVIDERS_SCHEMA).map_err(err)
+    db.execute_batch(crate::workspace::legacy_baseline::workspace::CUSTOM_PROVIDERS)
+        .map_err(err)
 }
 
 pub(crate) fn validate_endpoint_url(kind: ProviderKind, raw_url: &str) -> Result<String> {

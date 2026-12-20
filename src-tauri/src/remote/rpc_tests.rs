@@ -1201,7 +1201,7 @@ async fn generation_panel_respects_read_only_and_organization_scope() {
             &json!({"organizations":[{"id":"shared"},{"id":"private"}]}),
         )
         .unwrap();
-    crate::storage::creative::prepare(&db).unwrap();
+    crate::workspace::legacy_baseline::on_demand::creative(&db).unwrap();
     db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','bot','bot','shared');INSERT INTO threads(id,space,title) VALUES('t','p','talk')").unwrap();
     db.execute("INSERT INTO creative_jobs(id,thread,org,state,input,due,created) VALUES('j','t','shared','queued',?,1,1)",[json!({"prompt":"river","connector":"missing","model":"test"}).to_string()]).unwrap();
     let saved =

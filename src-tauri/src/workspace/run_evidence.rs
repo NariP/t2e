@@ -3,19 +3,6 @@ use crate::workspace::tools::{error, number, Context, Result as ToolResult};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
-pub(in crate::workspace) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS run_lessons(
-    org TEXT NOT NULL,
-    space TEXT NOT NULL,
-    key TEXT NOT NULL,
-    method TEXT NOT NULL,
-    status TEXT NOT NULL,
-    detail TEXT NOT NULL,
-    duration_secs INTEGER,
-    updated INTEGER NOT NULL,
-    PRIMARY KEY(org, space, key)
-);
-CREATE INDEX IF NOT EXISTS run_lessons_space ON run_lessons(org, space, updated DESC);";
-
 const MAX_LESSONS_PER_SPACE: i64 = 30;
 
 fn clip_one_line(text: &str, limit: usize) -> String {

@@ -9,22 +9,16 @@ use crate::{
     },
 };
 use std::path::Path;
-#[cfg(test)]
-#[path = "bot_autonomy_tests.rs"]
-mod tests;
-pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS bot_auto(id TEXT PRIMARY KEY,origin TEXT UNIQUE NOT NULL,bot TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,parent TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,project TEXT NOT NULL REFERENCES spaces(id),kind TEXT NOT NULL,phase TEXT NOT NULL,text TEXT NOT NULL,recommendation TEXT NOT NULL,state TEXT NOT NULL,target TEXT REFERENCES threads(id) ON DELETE CASCADE);CREATE INDEX IF NOT EXISTS bot_auto_due ON bot_auto(state);CREATE TABLE IF NOT EXISTS bot_auto_risk(job TEXT PRIMARY KEY REFERENCES bot_auto(id) ON DELETE CASCADE,category TEXT NOT NULL,design INTEGER NOT NULL);";
 #[path = "bot_design.rs"]
 mod design;
 #[path = "bot_receipts.rs"]
 mod receipts;
 #[path = "bot_results.rs"]
 pub(crate) mod results;
+#[cfg(test)]
+#[path = "bot_autonomy_tests.rs"]
+mod tests;
 
-pub(crate) fn install(db: &Connection) -> Result<()> {
-    db.execute_batch(receipts::SCHEMA).map_err(err)?;
-    db.execute_batch(design::SCHEMA).map_err(err)?;
-    results::install(db)
-}
 pub fn finished(
     db: &Connection,
     parent: &str,
@@ -466,3 +460,6 @@ pub fn conclude(db: &Connection, job: &Job, outcome: Result<()>) -> Result<()> {
     }
     tx.commit().map_err(err)
 }
+
+#[cfg(test)]
+pub(crate) use crate::workspace::legacy_baseline::today::autonomy as install;

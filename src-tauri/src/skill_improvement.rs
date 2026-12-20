@@ -3,18 +3,6 @@ type Result<T> = std::result::Result<T, String>;
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde_json::{json, Value};
 
-pub(crate) const SCHEMA:&str="CREATE TABLE IF NOT EXISTS prompt_observations(
-    message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,org TEXT NOT NULL,
-    space TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,pattern TEXT NOT NULL,correction INTEGER NOT NULL);
-    CREATE INDEX IF NOT EXISTS repeated_prompts ON prompt_observations(org,space,pattern);
-    CREATE TABLE IF NOT EXISTS improvement_proposals(
-    id INTEGER PRIMARY KEY,org TEXT NOT NULL,space TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
-    pattern TEXT NOT NULL,target TEXT NOT NULL,patch TEXT NOT NULL,reason TEXT NOT NULL,UNIQUE(org,space,pattern,target));
-    CREATE TABLE IF NOT EXISTS improvement_verifications(
-    id INTEGER PRIMARY KEY,proposal INTEGER NOT NULL REFERENCES improvement_proposals(id) ON DELETE CASCADE,
-    metrics TEXT NOT NULL,created_at INTEGER NOT NULL DEFAULT(unixepoch()));
-    CREATE INDEX IF NOT EXISTS proposal_metrics ON improvement_verifications(proposal,id)";
-
 fn score_candidate(successes: u64, samples: u64, total: u64) -> f64 {
     if samples == 0 {
         return f64::MAX;

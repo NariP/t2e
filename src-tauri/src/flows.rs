@@ -10,7 +10,6 @@ use std::path::Path;
 use uuid::Uuid;
 type Result<T> = std::result::Result<T, String>;
 use crate::err;
-pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS bot_flows(id TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,body TEXT NOT NULL);CREATE INDEX IF NOT EXISTS bot_flow_thread ON bot_flows(thread);CREATE TABLE IF NOT EXISTS bot_flow_jobs(request TEXT PRIMARY KEY,flow TEXT NOT NULL REFERENCES bot_flows(id) ON DELETE CASCADE);CREATE TABLE IF NOT EXISTS bot_flow_templates(id TEXT PRIMARY KEY,bot TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,draft TEXT NOT NULL);";
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 enum Kind {

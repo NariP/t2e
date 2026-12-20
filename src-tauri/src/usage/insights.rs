@@ -4,21 +4,6 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-pub(super) const SCHEMA: &str = "
-    CREATE TABLE IF NOT EXISTS usage_details(
-        provider TEXT NOT NULL,source TEXT NOT NULL,event TEXT NOT NULL,
-        turn INTEGER NOT NULL,from_log INTEGER NOT NULL,
-        input_tokens INTEGER NOT NULL,output_tokens INTEGER NOT NULL,
-        cache_read_tokens INTEGER NOT NULL,cache_write_tokens INTEGER NOT NULL,
-        PRIMARY KEY(provider,source,event),
-        FOREIGN KEY(provider,source,event) REFERENCES usage_events(provider,source,event) ON DELETE CASCADE
-    );
-    CREATE TABLE IF NOT EXISTS usage_signals(
-        provider TEXT NOT NULL,session TEXT NOT NULL,at INTEGER NOT NULL,
-        category TEXT NOT NULL,position INTEGER NOT NULL,from_app INTEGER NOT NULL,
-        PRIMARY KEY(at,provider,session,category,position)
-    );";
-
 pub struct Config {
     pub top_n: usize,
     pub include_direct: bool,

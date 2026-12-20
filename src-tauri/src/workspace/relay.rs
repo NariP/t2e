@@ -4,18 +4,6 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS conversation_mail(request TEXT PRIMARY KEY,source TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,target TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,action TEXT NOT NULL,instruction TEXT NOT NULL,queue_request TEXT NOT NULL UNIQUE,state TEXT NOT NULL DEFAULT 'queued',closed INTEGER NOT NULL DEFAULT 0);CREATE INDEX IF NOT EXISTS mail_by_source ON conversation_mail(source);
-CREATE TABLE IF NOT EXISTS relay_notices(message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,delivered INTEGER NOT NULL DEFAULT 0);
-CREATE INDEX IF NOT EXISTS notices_pending ON relay_notices(thread,delivered,message);";
-pub fn install(db: &Connection) -> Result<()> {
-    db.execute_batch(SCHEMA).map_err(error)?;
-    super::add_column(
-        db,
-        "conversation_mail",
-        "closed",
-        "ALTER TABLE conversation_mail ADD COLUMN closed INTEGER NOT NULL DEFAULT 0",
-    )
-}
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Letter {

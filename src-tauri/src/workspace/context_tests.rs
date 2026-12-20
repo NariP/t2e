@@ -270,7 +270,7 @@ fn parity_legacy_profile_keeps_messages_and_feedback_on_upgrade() {
         let db = database(f.profile.path()).unwrap();
         db.execute_batch("DROP TRIGGER IF EXISTS feedback_updated; DROP TRIGGER IF EXISTS feedback_added;
             DROP TABLE IF EXISTS feedback_order; DROP TABLE IF EXISTS thread_handoff;
-            DROP TABLE IF EXISTS relay_notices; DROP TABLE IF EXISTS run_outcomes;
+            DROP TABLE IF EXISTS relay_notices; DROP TABLE IF EXISTS run_outcomes; PRAGMA user_version=0;
             CREATE TABLE IF NOT EXISTS renderer_feedback(message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,body TEXT NOT NULL);").unwrap();
         db.execute(
             "INSERT INTO messages(thread,role,body) VALUES(?,'assistant','legacy answer')",

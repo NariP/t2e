@@ -24,7 +24,6 @@ mod suggestions;
 #[cfg(test)]
 #[path = "bot_tests.rs"]
 mod tests;
-pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS bot_config(bot TEXT PRIMARY KEY REFERENCES spaces(id) ON DELETE CASCADE,definition TEXT,revision INTEGER NOT NULL DEFAULT 0,position INTEGER,motion INTEGER NOT NULL DEFAULT 1,autonomous INTEGER NOT NULL DEFAULT 0);CREATE TABLE IF NOT EXISTS bot_ask(bot TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,kind TEXT NOT NULL,PRIMARY KEY(bot,kind));CREATE TABLE IF NOT EXISTS bot_proposals(id INTEGER PRIMARY KEY,org TEXT NOT NULL,bot TEXT REFERENCES spaces(id),version INTEGER NOT NULL,definition TEXT NOT NULL,state TEXT NOT NULL);CREATE INDEX IF NOT EXISTS bot_proposals_pending ON bot_proposals(id) WHERE state='pending';CREATE INDEX IF NOT EXISTS bot_proposals_org ON bot_proposals(org,state);CREATE TABLE IF NOT EXISTS bot_handoffs(request TEXT PRIMARY KEY,source TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,bot TEXT NOT NULL REFERENCES spaces(id),thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,prompt TEXT NOT NULL);";
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {

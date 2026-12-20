@@ -24,7 +24,6 @@ impl LocalData {
     }
     fn connection(&self) -> Result<rusqlite::Connection, String> {
         let db = database(&self.root)?;
-        db.execute_batch("CREATE TABLE IF NOT EXISTS deployment_cache (key TEXT PRIMARY KEY, value TEXT NOT NULL)").map_err(|e|e.to_string())?;
         Ok(db)
     }
     pub fn read(&self, key: &str) -> Result<Value, String> {

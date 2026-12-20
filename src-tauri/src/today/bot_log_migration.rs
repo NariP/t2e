@@ -776,8 +776,10 @@ pub(crate) fn apply_profile(path: &std::path::Path, today: NaiveDate, now: i64) 
     db.busy_timeout(std::time::Duration::from_secs(30))
         .map_err(err)?;
     crate::workspace::model::configure_connection(&db)?;
-    db.execute_batch(memory::SCHEMA).map_err(err)?;
-    db.execute_batch(log::SCHEMA).map_err(err)?;
+    db.execute_batch(crate::workspace::legacy_baseline::today::BOT_MEMORY)
+        .map_err(err)?;
+    db.execute_batch(crate::workspace::legacy_baseline::today::BOT_LOG)
+        .map_err(err)?;
     let mut stmt = db
         .prepare("SELECT id,org FROM spaces WHERE kind='bot' AND connected=1 ORDER BY org,id")
         .map_err(err)?;

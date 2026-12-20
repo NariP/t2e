@@ -104,11 +104,10 @@ pub async fn browser_page(
         .map_err(|_| "Page action failed")?
 }
 
-fn table(db: &rusqlite::Connection) -> Result<(), String> {
-    db.execute_batch("CREATE TABLE IF NOT EXISTS browser_publications(ticket TEXT PRIMARY KEY,org TEXT NOT NULL,origin TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL DEFAULT(unixepoch()));CREATE INDEX IF NOT EXISTS browser_pub_org ON browser_publications(org,created)").map_err(|e|e.to_string())
-}
 pub(crate) fn receipts(db: &rusqlite::Connection, org: &str) -> Result<Value, String> {
-    table(db)?;
+    if !crate::workspace::model::table_exists(db, "browser_publications")? {
+        return Ok(json!([]));
+    }
     let mut q=db.prepare("SELECT origin,state,created FROM browser_publications WHERE org=? ORDER BY created DESC,rowid DESC LIMIT 30").map_err(|e|e.to_string())?;
     let list=q.query_map([org],|r|Ok(json!({"origin":r.get::<_,String>(0)?,"state":r.get::<_,String>(1)?,"at":r.get::<_,i64>(2)?}))).map_err(|e|e.to_string())?.collect::<rusqlite::Result<Vec<_>>>().map_err(|e|e.to_string())?;
     Ok(json!(list))

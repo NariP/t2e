@@ -1,36 +1,6 @@
 use super::{changed, error, required, rows, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
-pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS tasks(request TEXT PRIMARY KEY,parent TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,child TEXT UNIQUE NOT NULL REFERENCES threads(id) ON DELETE CASCADE,prompt TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'ready',finished INTEGER);
-CREATE TABLE IF NOT EXISTS task_continuations(request TEXT PRIMARY KEY,child TEXT NOT NULL REFERENCES tasks(child) ON DELETE CASCADE,prompt TEXT NOT NULL,delivery TEXT UNIQUE NOT NULL);
-CREATE TABLE IF NOT EXISTS task_envelopes(child TEXT PRIMARY KEY REFERENCES tasks(child) ON DELETE CASCADE,grants TEXT NOT NULL DEFAULT '[]',refs TEXT NOT NULL DEFAULT '[]',updated INTEGER NOT NULL DEFAULT (unixepoch()));
-CREATE INDEX IF NOT EXISTS task_continuations_child ON task_continuations(child);
-CREATE INDEX IF NOT EXISTS tasks_parent ON tasks(parent);CREATE INDEX IF NOT EXISTS tasks_finished ON tasks(state,finished);";
-const ENDED: &str = "
-CREATE TRIGGER IF NOT EXISTS task_ended AFTER UPDATE OF state ON tasks
-WHEN NEW.state IN ('failed','cancelled') AND OLD.state<>NEW.state BEGIN
- UPDATE thread_decisions SET state='cancelled' WHERE thread=NEW.child AND state='pending';
- DELETE FROM bot_receipts WHERE child=NEW.child AND status='waiting';
-END;
-CREATE TRIGGER IF NOT EXISTS task_put_away AFTER UPDATE OF archived ON threads
-WHEN NEW.archived=1 AND OLD.archived=0 AND EXISTS(SELECT 1 FROM tasks WHERE child=NEW.id) BEGIN
- UPDATE thread_decisions SET state='cancelled' WHERE thread=NEW.id AND state='pending';
- DELETE FROM bot_receipts WHERE child=NEW.id AND status='waiting';
-END;
-CREATE TRIGGER IF NOT EXISTS task_restarted AFTER UPDATE OF state ON tasks
-WHEN NEW.state='ready' AND NEW.interrupted=1 BEGIN
- UPDATE tasks SET interrupted=0 WHERE request=NEW.request;
-END;";
-pub(super) fn install(db: &Connection) -> Result<()> {
-    db.execute_batch(SCHEMA).map_err(error)?;
-    super::add_column(
-        db,
-        "tasks",
-        "interrupted",
-        "ALTER TABLE tasks ADD COLUMN interrupted INTEGER NOT NULL DEFAULT 0",
-    )?;
-    db.execute_batch(ENDED).map_err(error)
-}
 pub(super) fn close_left_decisions(db: &Connection) -> Result<()> {
     db.execute_batch(
         "UPDATE thread_decisions SET state='denied',answer='expired' WHERE state='pending' AND id IN (SELECT decision FROM live_decisions) AND thread IN (SELECT child FROM tasks);

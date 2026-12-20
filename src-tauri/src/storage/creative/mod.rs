@@ -46,20 +46,6 @@ fn privacy(root: &ProfileRoot, org: &str) -> Result<String> {
     }
     Ok(p["privacy"]["bots"].to_string())
 }
-pub(crate) fn prepare(db: &Connection) -> Result<()> {
-    db.execute_batch("CREATE TABLE IF NOT EXISTS creative_seen(job TEXT PRIMARY KEY,state TEXT NOT NULL); CREATE TABLE IF NOT EXISTS creative_jobs(id TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,org TEXT NOT NULL,input TEXT NOT NULL,state TEXT NOT NULL,due INTEGER NOT NULL,created INTEGER NOT NULL,remote TEXT NOT NULL DEFAULT '',outputs TEXT NOT NULL DEFAULT '[]',error TEXT NOT NULL DEFAULT '',attempts INTEGER NOT NULL DEFAULT 0); CREATE INDEX IF NOT EXISTS creative_jobs_due ON creative_jobs(state,due); CREATE TABLE IF NOT EXISTS creative_outputs(job TEXT NOT NULL,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,digest TEXT NOT NULL,name TEXT NOT NULL,PRIMARY KEY(job,digest,name));
-    CREATE TRIGGER IF NOT EXISTS creative_receipt AFTER UPDATE OF state ON creative_jobs
-    WHEN new.state<>old.state AND new.state IN ('done','failed','uncertain','blocked')
-    AND EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=new.thread AND s.org=new.org)
-    BEGIN
-        INSERT INTO async_results(thread,kind,target,summary)
-        VALUES(new.thread,'generation',new.id,'Generation '||new.state||': '||substr(CASE WHEN new.state='done' THEN
-            coalesce((SELECT group_concat(name,', ') FROM creative_outputs WHERE job=new.id),new.outputs)
-            ELSE new.error END,1,2000))
-        ON CONFLICT(thread,kind,target) DO UPDATE SET summary=excluded.summary;
-        INSERT INTO messages(thread,role,body) SELECT new.thread,'system','Generation '||new.state||': '||new.error WHERE new.state<>'done';
-    END;").map_err(err)
-}
 const THREADS:&str=" FROM threads t JOIN spaces s ON t.space=s.id WHERE s.org=?1 AND s.connected=1 AND t.archived=0 AND NOT EXISTS(SELECT 1 FROM json_each(?2) WHERE value=s.id)";
 #[cfg(test)]
 pub fn index(root: &ProfileRoot, org: &str, search: &str, offset: u32) -> Result<Value> {
@@ -79,7 +65,6 @@ pub(crate) fn results(
 
     let bots = privacy(root, org)?;
     let db = media_host::db(&root.0)?;
-    prepare(&db)?;
     let mut items = Vec::with_capacity(60);
     let mut total = 0;
     let mut add = |make: &mut dyn FnMut() -> Value| {

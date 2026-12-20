@@ -7,51 +7,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-pub(super) fn install(db: &Connection) -> Result<()> {
-    db.execute_batch("CREATE TABLE IF NOT EXISTS detail_versions(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, controls INTEGER NOT NULL DEFAULT 0, reset INTEGER NOT NULL DEFAULT 0);").map_err(error)?;
-    db.execute_batch("CREATE TRIGGER IF NOT EXISTS detail_message_edit
-        AFTER UPDATE OF body,role,request ON messages
-        WHEN new.edit_version=old.edit_version AND (new.body IS NOT old.body OR new.role IS NOT old.role OR new.request IS NOT old.request)
-        BEGIN UPDATE messages SET edit_version=1+(SELECT max(edit_version) FROM messages WHERE thread=new.thread) WHERE id=new.id; END;").map_err(error)?;
-    for action in ["INSERT", "UPDATE OF state,answer"] {
-        let name = action
-            .split_whitespace()
-            .next()
-            .unwrap_or(action)
-            .to_lowercase();
-        db.execute_batch(&format!("CREATE TRIGGER IF NOT EXISTS detail_thread_decisions_{name} AFTER {action} ON thread_decisions
-            BEGIN INSERT INTO detail_versions(thread,controls) SELECT id,1 FROM threads WHERE id IN(new.thread,
-                (SELECT parent FROM tasks WHERE child=new.thread),
-                (SELECT p.parent FROM tasks p WHERE p.child=(SELECT parent FROM tasks WHERE child=new.thread)))
-            ON CONFLICT(thread) DO UPDATE SET controls=controls+1; END;"))
-        .map_err(error)?;
-    }
-    for (table, column, actions) in [
-        ("conversation_context", "controls", "insert update delete"),
-        ("followups", "controls", "insert update delete"),
-        ("run_activities", "controls", "insert update delete"),
-        ("messages", "reset", "delete"),
-        ("message_attachments", "reset", "insert update delete"),
-    ] {
-        for action in actions.split_whitespace() {
-            let row = if action == "delete" { "old" } else { "new" };
-            let key = if table == "message_attachments" {
-                format!("(SELECT thread FROM messages WHERE id={row}.message)")
-            } else {
-                format!("{row}.thread")
-            };
-            db.execute_batch(&format!(
-                "CREATE TRIGGER IF NOT EXISTS detail_{table}_{action} AFTER {action} ON {table}
-            WHEN EXISTS(SELECT 1 FROM threads WHERE id={key})
-            BEGIN INSERT INTO detail_versions(thread,{column}) VALUES({key},1)
-            ON CONFLICT(thread) DO UPDATE SET {column}={column}+1; END;"
-            ))
-            .map_err(error)?;
-        }
-    }
-    Ok(())
-}
-
 pub(crate) fn mark_details(
     db: &Connection,
     sessions: &mut [Value],

@@ -1,5 +1,5 @@
 use chrono::{DateTime, Days, Local, NaiveDate, TimeZone};
-use rusqlite::{params, Connection, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
 fn start(day: NaiveDate) -> Result<DateTime<Local>, String> {
@@ -69,33 +69,6 @@ pub fn fields(raw: &Value) -> Result<Fields, String> {
         when,
         starts,
     })
-}
-pub fn setup(db: &Connection) -> rusqlite::Result<()> {
-    db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS inbox_calendar_snapshot(
-            notice INTEGER PRIMARY KEY REFERENCES notices(id) ON DELETE CASCADE,
-            day TEXT NOT NULL,
-            starts INTEGER NOT NULL DEFAULT 0
-        );
-        CREATE TABLE IF NOT EXISTS inbox_calendar_runs(
-            source TEXT PRIMARY KEY REFERENCES inbox_sources(id) ON DELETE CASCADE,
-            day TEXT NOT NULL,
-            ok INTEGER NOT NULL
-        );",
-    )?;
-    let has_start = |db: &Connection| -> rusqlite::Result<bool> {
-        db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('inbox_calendar_snapshot') WHERE name='starts')",[],|r|r.get(0))
-    };
-    if !has_start(db)? {
-        let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
-        if !has_start(&tx)? {
-            tx.execute_batch(
-                "ALTER TABLE inbox_calendar_snapshot ADD COLUMN starts INTEGER NOT NULL DEFAULT 0",
-            )?;
-        }
-        tx.commit()?;
-    }
-    Ok(())
 }
 pub fn status(db: &Connection, id: &str, day: NaiveDate, ok: bool) -> Result<(), String> {
     db.execute(

@@ -14,10 +14,13 @@ pub const USAGE_LIMIT: &str = "Subscription usage limit reached.";
 pub(crate) mod bridge;
 mod codex_stream;
 pub mod dev_servers;
+pub(crate) mod legacy_baseline;
+pub mod migrations;
 pub mod model;
 #[path = "workspace/review.rs"]
 pub mod review;
 pub(crate) mod scratch;
+mod startup;
 pub(crate) mod stream;
 mod tiers;
 pub mod tools;

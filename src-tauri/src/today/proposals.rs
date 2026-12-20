@@ -7,11 +7,6 @@ use std::collections::{BTreeMap, BTreeSet};
 #[path = "proposal_tests.rs"]
 mod tests;
 
-pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS proposal_activity(message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,at INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS proposal_activity_at ON proposal_activity(at);CREATE TABLE IF NOT EXISTS proposal_tool(id INTEGER PRIMARY KEY,org TEXT NOT NULL,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,connector TEXT NOT NULL,action TEXT NOT NULL,at INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS proposal_tool_at ON proposal_tool(at);CREATE TABLE IF NOT EXISTS proposal_data(id INTEGER PRIMARY KEY REFERENCES today_proposals(id) ON DELETE CASCADE,org TEXT NOT NULL,kind TEXT NOT NULL,fingerprint TEXT NOT NULL,spaces TEXT NOT NULL,action_names TEXT NOT NULL,UNIQUE(org,kind,fingerprint));CREATE TABLE IF NOT EXISTS proposal_scan(org TEXT PRIMARY KEY,day TEXT NOT NULL);CREATE TABLE IF NOT EXISTS proposal_card(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,proposal INTEGER NOT NULL REFERENCES today_proposals(id) ON DELETE CASCADE,message INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE);
-CREATE TABLE IF NOT EXISTS proposal_details(id INTEGER PRIMARY KEY REFERENCES today_proposals(id) ON DELETE CASCADE,day TEXT NOT NULL,details TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS proposal_day ON proposal_details(day);
-CREATE TABLE IF NOT EXISTS proposal_judgments(id INTEGER PRIMARY KEY,org TEXT NOT NULL,day TEXT NOT NULL,kind TEXT NOT NULL,fingerprint TEXT NOT NULL,outcome TEXT NOT NULL,record TEXT NOT NULL,at INTEGER NOT NULL DEFAULT(unixepoch()));";
-
 const DIRECT_REQUEST: &str = "m.internal=0 AND m.role='user'
     AND NOT EXISTS(SELECT 1 FROM routine_runs WHERE id=m.request)
     AND NOT EXISTS(SELECT 1 FROM bot_auto WHERE id=m.request)

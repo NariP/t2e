@@ -18,25 +18,6 @@ pub fn unix_now() -> i64 {
 pub(super) fn hash(secret: &str) -> String {
     crate::sha256_hex(secret.as_bytes())
 }
-pub(super) fn schema(db: &Connection) -> Result<()> {
-    db.execute_batch("CREATE TABLE IF NOT EXISTS remote_codes(digest TEXT PRIMARY KEY,org TEXT NOT NULL,writable INTEGER NOT NULL,expires INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0);
-        CREATE TABLE IF NOT EXISTS remote_devices(id TEXT PRIMARY KEY,digest TEXT NOT NULL UNIQUE,name TEXT NOT NULL,org TEXT NOT NULL,writable INTEGER NOT NULL,expires INTEGER NOT NULL);").map_err(err)?;
-    let migrated: bool = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('remote_codes') WHERE name='attempts')",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(err)?;
-    if !migrated {
-        db.execute(
-            "ALTER TABLE remote_codes ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0",
-            [],
-        )
-        .map_err(err)?;
-    }
-    Ok(())
-}
 fn encode_orgs(orgs: &[String]) -> Result<String> {
     if orgs.is_empty()
         || orgs
@@ -106,7 +87,6 @@ pub(super) fn issue_many(
     time: i64,
 ) -> Result<(String, i64)> {
     let encoded = encode_orgs(orgs)?;
-    schema(db)?;
     let code = loop {
         let mut bytes = [0; 4];
         getrandom::getrandom(&mut bytes).map_err(err)?;
@@ -156,7 +136,6 @@ pub fn pair(db: &mut Connection, code: &str, name: &str, time: i64) -> Result<St
     {
         return Err("Invalid pairing request".into());
     }
-    schema(db)?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
@@ -200,7 +179,6 @@ pub fn pair(db: &mut Connection, code: &str, name: &str, time: i64) -> Result<St
     Ok(token)
 }
 pub fn devices(db: &Connection) -> Result<Value> {
-    schema(db)?;
     let mut stmt = db
         .prepare("SELECT id,name,org,writable,expires FROM remote_devices ORDER BY name,id")
         .map_err(err)?;
@@ -219,13 +197,11 @@ pub fn devices(db: &Connection) -> Result<Value> {
     ))
 }
 pub fn revoke(db: &mut Connection, id: &str) -> Result<()> {
-    schema(db)?;
     db.execute("DELETE FROM remote_devices WHERE id=?", [id])
         .map_err(err)?;
     Ok(())
 }
 pub fn pending_code(db: &Connection, now: i64) -> Result<Option<String>> {
-    schema(db)?;
     db.query_row(
         "SELECT digest FROM remote_codes WHERE expires>? ORDER BY rowid DESC LIMIT 1",
         [now],
@@ -235,7 +211,6 @@ pub fn pending_code(db: &Connection, now: i64) -> Result<Option<String>> {
     .map_err(err)
 }
 pub fn invalidate_codes(db: &Connection) -> Result<()> {
-    schema(db)?;
     db.execute("DELETE FROM remote_codes", []).map_err(err)?;
     Ok(())
 }
@@ -321,13 +296,11 @@ pub(super) fn authenticate(db: &Connection, token: &str, time: i64) -> Result<De
     Ok(Device { id, orgs, writable })
 }
 pub(super) fn logout(db: &Connection, token: &str) -> Result<()> {
-    schema(db)?;
     db.execute("DELETE FROM remote_devices WHERE digest=?", [hash(token)])
         .map_err(err)?;
     Ok(())
 }
 pub fn access(db: &mut Connection, token: &str, command: Command, time: i64) -> Result<Value> {
-    schema(db)?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
@@ -353,14 +326,12 @@ pub fn access(db: &mut Connection, token: &str, command: Command, time: i64) -> 
         }
         Command::Board => json!({"writable":writable,"items":super::dashboard::board(&tx,&orgs)?}),
         Command::Notices => {
-            crate::inbox::model::setup(&tx)?;
             json!({"writable":writable,"items":super::dashboard::notices(&tx,&orgs)?})
         }
         Command::MarkRead { id } => {
             if !writable {
                 return Err("Read-only device".into());
             }
-            crate::inbox::model::setup(&tx)?;
             super::dashboard::mark_read(&tx, &orgs, id)?
         }
 

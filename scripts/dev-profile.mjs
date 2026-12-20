@@ -1,8 +1,26 @@
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync, backup } from "node:sqlite";
+
+const MIGRATIONS = new URL("../src-tauri/src/workspace/migrations/mod.rs", import.meta.url);
+
+export function knownVersion() {
+  const versions = readFileSync(MIGRATIONS, "utf8").matchAll(/\bversion:\s*(\d+)/gu);
+  return Math.max(...[...versions].map(([, version]) => Number(version)));
+}
+
+export function workspaceVersion(db) {
+  const { user_version: found } = db.prepare("PRAGMA user_version").get();
+  const known = knownVersion();
+  if (found > known)
+    throw new Error(
+      `This workspace was written by a newer version (${found}; this checkout knows ${known}).`,
+    );
+  return found;
+}
 
 async function metadata(path) {
   try {
@@ -28,13 +46,17 @@ async function cloneProfile(source, target) {
   if (stat) {
     if (!stat.isFile()) throw new Error("Choose a regular file for the workspace database.");
     const db = new DatabaseSync(workspace, { readOnly: true, allowExtension: false });
+    let version;
     try {
+      version = workspaceVersion(db);
       await backup(db, join(target, "workspace.sqlite3"));
     } finally {
       db.close();
     }
     const copy = new DatabaseSync(join(target, "workspace.sqlite3"));
     try {
+      if (workspaceVersion(copy) !== version)
+        throw new Error("The copied workspace has another schema version.");
       const hasProfiles = copy
         .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='runner_profiles'")
         .get();

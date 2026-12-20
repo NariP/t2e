@@ -3,7 +3,6 @@ use crate::workspace::Options;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
-pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS thread_decisions(id TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,source TEXT NOT NULL UNIQUE,root TEXT NOT NULL,kind TEXT NOT NULL,prompt TEXT NOT NULL,choices TEXT NOT NULL,options TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'pending',answer TEXT NOT NULL DEFAULT '',resume TEXT UNIQUE);CREATE INDEX IF NOT EXISTS pending_by_thread ON thread_decisions(thread,state);";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Card {
@@ -112,27 +111,6 @@ pub(super) fn record_card(
 }
 pub fn pending(db: &Connection, org: Option<&str>, thread: Option<&str>) -> Result<Value> {
     rows(db,"SELECT json_object('id',d.id,'thread',d.thread,'org',s.org,'kind',d.kind,'prompt',d.prompt,'choices',json(d.choices),'options',json(CASE WHEN d.kind='gitConnection' THEN json_object('repository',s.path) WHEN d.kind='loginCode' THEN json_remove(d.options,'$.resume') ELSE d.options END),'questions',coalesce(json(l.questions),json('[]')),'state',d.state,'answer',d.answer) FROM thread_decisions d JOIN threads t ON t.id=d.thread JOIN spaces s ON s.id=t.space LEFT JOIN live_decisions l ON l.decision=d.id WHERE (d.state='pending' OR (d.kind='loginCode' AND d.state='expired')) AND t.archived=0 AND s.connected=1 AND (?1 IS NULL OR s.org=?1) AND (?2 IS NULL OR t.id=?2) ORDER BY d.rowid",params![org,thread])
-}
-pub fn migrate(db: &Connection) -> Result<()> {
-    let placed = |db: &Connection| {
-        db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('thread_decisions') WHERE name='placed')",
-            [],
-            |r| r.get::<_, bool>(0),
-        )
-        .map_err(error)
-    };
-    if !placed(db)? {
-        let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
-            .map_err(error)?;
-        if !placed(&tx)? {
-            tx.execute_batch("ALTER TABLE thread_decisions ADD COLUMN placed INTEGER;
-                UPDATE thread_decisions SET placed=coalesce((SELECT max(m.id) FROM messages m WHERE m.thread=thread_decisions.thread AND m.request=thread_decisions.root),(SELECT max(m.id) FROM messages m WHERE m.thread=thread_decisions.thread),0);").map_err(error)?;
-        }
-        tx.commit().map_err(error)?;
-    }
-    db.execute_batch("CREATE TRIGGER IF NOT EXISTS decision_placed AFTER INSERT ON thread_decisions WHEN new.placed IS NULL
-        BEGIN UPDATE thread_decisions SET placed=coalesce((SELECT max(id) FROM messages),0) WHERE id=new.id; END;").map_err(error)
 }
 pub fn place_after_reply(db: &Connection, thread: &str, root: &str, reply: i64) -> Result<()> {
     db.execute("UPDATE thread_decisions SET placed=?1 WHERE thread=?2 AND root=?3 AND state='pending' AND placed<?1

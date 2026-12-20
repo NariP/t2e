@@ -2,8 +2,6 @@ use super::{err, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
-pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS bot_plans(id TEXT PRIMARY KEY,bot TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,body TEXT NOT NULL);CREATE INDEX IF NOT EXISTS bot_plans_bot ON bot_plans(bot);";
-
 pub(crate) struct Step {
     pub title: String,
     pub after: Vec<usize>,

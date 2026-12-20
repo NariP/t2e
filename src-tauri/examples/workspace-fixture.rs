@@ -1032,7 +1032,6 @@ fn main() -> Result<(), String> {
                     Ok(Value::Null)
                 }
                 "collector_status" => {
-                    t2e::inbox::model::setup(&db)?;
                     t2e::inbox::collector::status(
                         &db,
                         args["organization"]

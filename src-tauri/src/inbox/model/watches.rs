@@ -1,16 +1,7 @@
 use super::{error, rows, source, Result, CLASSIFIED};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::{json, Value};
-pub(super) const SCHEMA:&str="CREATE TABLE IF NOT EXISTS inbox_watches(
- id INTEGER PRIMARY KEY,bot TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,source TEXT NOT NULL REFERENCES inbox_sources(id) ON DELETE CASCADE,
- sender TEXT NOT NULL,subject TEXT NOT NULL,priority INTEGER NOT NULL,since INTEGER NOT NULL,UNIQUE(bot,source,sender,subject));
- CREATE TABLE IF NOT EXISTS inbox_watch_sync(bot TEXT PRIMARY KEY REFERENCES spaces(id) ON DELETE CASCADE);
- CREATE TABLE IF NOT EXISTS inbox_watch_claims(bot TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,notice INTEGER NOT NULL REFERENCES notices(id) ON DELETE CASCADE,token TEXT NOT NULL,due INTEGER NOT NULL,attempts INTEGER NOT NULL,PRIMARY KEY(bot,notice));
- CREATE TABLE IF NOT EXISTS inbox_alert_messages(message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE);
- CREATE TABLE IF NOT EXISTS inbox_handoffs(
- bot TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,notice INTEGER NOT NULL REFERENCES notices(id) ON DELETE CASCADE,
- thread TEXT REFERENCES threads(id) ON DELETE SET NULL,PRIMARY KEY(bot,notice));";
-pub(super) fn migrate(db: &Connection) -> Result<()> {
+pub(crate) fn migrate(db: &Connection) -> Result<()> {
     let mut stmt=db.prepare("SELECT x.bot,s.org FROM bot_renderer_settings x JOIN spaces s ON s.id=x.bot
         WHERE json_type(x.meta,'$.watch')='object' AND NOT EXISTS(SELECT 1 FROM inbox_watch_sync WHERE bot=x.bot)").map_err(error)?;
     let rows = stmt

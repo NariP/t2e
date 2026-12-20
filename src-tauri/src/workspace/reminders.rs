@@ -1,10 +1,6 @@
 use super::{error, Result};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
-pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS journal_captures(entry INTEGER PRIMARY KEY REFERENCES journal(id) ON DELETE CASCADE,kind TEXT NOT NULL CHECK(kind IN ('idea','reminder')),due INTEGER,delivered INTEGER);
-CREATE INDEX IF NOT EXISTS journal_due ON journal_captures(due) WHERE due IS NOT NULL AND delivered IS NULL;
-CREATE TABLE IF NOT EXISTS journal_destinations(space TEXT PRIMARY KEY REFERENCES spaces(id),thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE);";
-
 pub fn save(db: &Connection, id: i64, kind: &str, due: Option<i64>, now: i64) -> Result<()> {
     if kind == "reminder" {
         let due = due.ok_or("Choose the reminder time")?;

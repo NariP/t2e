@@ -1,0 +1,414 @@
+[
+  {
+    "file": "artifacts/google.rs",
+    "sql": "SELECT EXISTS(SELECT 1 FROM secrets WHERE id=?1)"
+  },
+  {
+    "file": "browser/chrome_import/mod.rs",
+    "sql": "SELECT CAST(value AS INTEGER) FROM meta WHERE key='version'"
+  },
+  {
+    "file": "browser/chrome_import/mod.rs",
+    "sql": "SELECT host_key,name,value,encrypted_value,path,expires_utc,has_expires,is_secure,is_httponly,samesite,{partition} FROM cookies"
+  },
+  {
+    "file": "browser/forms/mod.rs",
+    "sql": "SELECT EXISTS(SELECT 1 FROM secrets WHERE id=?1)"
+  },
+  {
+    "file": "browser/login/mod.rs",
+    "sql": "INSERT INTO browser_logins VALUES(?,?,?,?)"
+  },
+  {
+    "file": "browser/login/mod.rs",
+    "sql": "SELECT id,label FROM browser_logins WHERE org=? AND origin=? ORDER BY label"
+  },
+  {
+    "file": "browser/login/mod.rs",
+    "sql": "SELECT EXISTS(SELECT 1 FROM secrets WHERE id=?)"
+  },
+  {
+    "file": "browser/login/mod.rs",
+    "sql": "SELECT 1 FROM browser_logins WHERE id=? AND org=? AND origin=?"
+  },
+  {
+    "file": "browser/login/mod.rs",
+    "sql": "DELETE FROM browser_logins WHERE org=? AND origin=? AND id=?"
+  },
+  {
+    "file": "browser/login/mod.rs",
+    "sql": "DELETE FROM secrets WHERE id=?"
+  },
+  {
+    "file": "browser/page.rs",
+    "sql": "SELECT origin,state,created FROM browser_publications WHERE org=? ORDER BY created DESC,rowid DESC LIMIT 30"
+  },
+  {
+    "file": "desktop_pet/mod.rs",
+    "sql": "SELECT count(*) FROM run_jobs j JOIN threads t ON j.thread=t.id JOIN spaces s ON t.space=s.id WHERE {VISIBLE} AND json_extract(j.record,'$.state')='running'"
+  },
+  {
+    "file": "desktop_pet/mod.rs",
+    "sql": "SELECT t.id,s.id,s.org,t.title FROM threads t JOIN spaces s ON s.id=t.space WHERE {VISIBLE} AND (t.id IN(SELECT value FROM json_each(?2)) OR EXISTS(SELECT 1 FROM thread_decisions d WHERE d.thread=t.id AND d.state='pending')) ORDER BY t.id"
+  },
+  {
+    "file": "inbox/alerts.rs",
+    "sql": "SELECT (NOT ?2 AND EXISTS(SELECT 1 FROM messages m JOIN inbox_alert_messages a ON a.message=m.id WHERE m.thread=?1 AND m.id>coalesce((SELECT through FROM thread_checkpoints WHERE thread=?1),0) AND NOT {})) OR EXISTS(SELECT 1 FROM tasks k JOIN messages m ON m.thread=k.parent JOIN inbox_alert_messages a ON a.message=m.id WHERE k.child=?1 AND m.id<?4 AND m.id>coalesce((SELECT through FROM thread_checkpoints WHERE thread=k.parent),0) AND NOT {})"
+  },
+  {
+    "file": "inbox/analysis.rs",
+    "sql": "SELECT n.id,s.org,json_extract(s.config,'$.service'),a.fingerprint,a.attempts, json_object('id',n.id,'title',n.title,'sender',n.sender,'place',n.place,'body',substr(n.body,1,12000),'important',n.important) FROM inbox_analysis a JOIN notices n ON n.id=a.notice JOIN inbox_sources s ON s.id=n.source WHERE a.result IS NULL AND a.attempts<3 AND a.due<=?1 AND n.source NOT IN (SELECT source FROM inbox_paused) AND n.id NOT IN (SELECT notice FROM inbox_archived) AND ({}) IS NULL ORDER BY s.org,json_extract(s.config,'$.service'),n.id LIMIT 6"
+  },
+  {
+    "file": "inbox/model.rs",
+    "sql": "WITH inputs AS ( SELECT s.id,s.org,s.rowid AS registered, CASE WHEN json_extract(s.config,'$.account')!='' AND json_extract(s.config,'$.service') NOT IN ('calendar','telegram') THEN json_array(json_extract(s.config,'$.account'),json_extract(s.config,'$.service'), json_extract(s.config,'$.readAction'), CASE WHEN json_extract(s.config,'$.service')!='gmail' THEN json_extract(s.config,'$.target') END) END AS shared_key FROM inbox_sources s WHERE s.id NOT IN (SELECT source FROM inbox_paused) )"
+  },
+  {
+    "file": "inbox/model.rs",
+    "sql": "WITH feedback AS ( SELECT n.source,n.place,n.sender,coalesce(n.level,0) level FROM notices n JOIN inbox_sources s ON s.id=n.source WHERE s.org=?1 AND ( (n.level IS NOT NULL AND n.reacted>=unixepoch()-2592000) OR (n.level IS NULL AND n.unread=1 AND n.at BETWEEN unixepoch()-2592000 AND unixepoch()-259200) ) ), stats AS ( SELECT source,place,sender,cast(round(15*(avg(level)-1)) AS INTEGER) adjustment FROM feedback GROUP BY source,place,sender HAVING count(*)>=5 ), channel_stats AS ( SELECT source,place,cast(round(15*(avg(level)-1)) AS INTEGER) adjustment FROM feedback GROUP BY source,place HAVING count(*)>=5 ), scored AS ( SELECT n.*,s.org,s.name AS source_name,json_extract(s.config,'$.replyAction') AS reply_action,coalesce(f.adjustment,ch.adjustment,0) adjustment, EXISTS(SELECT 1 FROM spaces p WHERE p.kind='project' AND p.org=s.org AND p.connected=1 AND instr(lower(n.title||' '||n.body),lower(p.name))>0) project_match, json_extract(s.config,'$.service') AS service, json_extract(s.config,'$.target') AS target, a.result AS analysis,"
+  },
+  {
+    "file": "inbox/model.rs",
+    "sql": "SELECT json_object('id',id,'source',source,'sourceName',source_name,'archived',json(CASE WHEN EXISTS(SELECT 1 FROM inbox_archived a WHERE a.notice=classified.id) THEN 'true' ELSE 'false' END),'sender',sender,'title',title,'body',body,'place',place,'timestamp',at,'url',url,'bucket',bucket,'score',score,'summary',json_extract(analysis,'$.summary'), 'classification',json(CASE WHEN policy IS NULL AND analysis IS NOT NULL THEN json_object( 'label',CASE WHEN service!='slack' THEN json_extract(analysis,'$.label') WHEN bucket='reply' AND score>=80 THEN 'reply_important' WHEN bucket='reply' THEN 'reply' WHEN score>=35 THEN 'fyi' ELSE 'low' END, 'score',score,'confidence',1,'needsReply',json(CASE WHEN bucket='reply' THEN 'true' ELSE 'false' END), 'learned',CASE WHEN adjustment!=0 THEN printf('%+d',adjustment) END) END),'adjustment',adjustment,'projectMatch',json(CASE WHEN project_match THEN 'true' ELSE 'false' END),'unread',json(CASE WHEN unread THEN 'true' ELSE 'false' END),'todo',todo,'canReply',json(CASE WHEN reply_action IS NOT NULL AND reply_target!='' THEN 'true' ELSE 'false' END),'replyState',(SELECT phase FROM inbox_replies WHERE notice=classified.id ORDER BY rowid DESC LIMIT 1)) FROM classified WHERE (?4 OR bucket!='hide') ORDER BY CASE bucket WHEN 'reply' THEN 0 WHEN 'important' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,score DESC,id DESC LIMIT 100 OFFSET ?5"
+  },
+  {
+    "file": "inbox/model.rs",
+    "sql": "WITH related AS ( SELECT n.id FROM notices original JOIN inbox_sources origin ON origin.id=original.source JOIN inbox_sources peer ON peer.id=origin.id OR ( json_extract(origin.config,'$.account')!='' AND json_extract(peer.config,'$.account')=json_extract(origin.config,'$.account') AND json_extract(peer.config,'$.service')=json_extract(origin.config,'$.service') ) JOIN notices n ON n.source=peer.id AND n.external=original.external WHERE original.id=?1 AND origin.org=?2 )"
+  },
+  {
+    "file": "inbox/model.rs",
+    "sql": "INSERT OR IGNORE INTO inbox_archived(notice) SELECT id FROM related"
+  },
+  {
+    "file": "inbox/model.rs",
+    "sql": "DELETE FROM inbox_archived WHERE notice IN related"
+  },
+  {
+    "file": "inbox/model.rs",
+    "sql": "UPDATE notices SET unread=1 WHERE id IN related"
+  },
+  {
+    "file": "jobs/interruption.rs",
+    "sql": "SELECT EXISTS({PENDING})"
+  },
+  {
+    "file": "jobs/resume.rs",
+    "sql": "SELECT root FROM ({PARKED}) WHERE thread=? ORDER BY at DESC LIMIT 1"
+  },
+  {
+    "file": "jobs/resume.rs",
+    "sql": "SELECT EXISTS(SELECT 1 FROM ({PARKED}) WHERE thread=? AND root=?)"
+  },
+  {
+    "file": "jobs/resume.rs",
+    "sql": "SELECT EXISTS({READY})"
+  },
+  {
+    "file": "jobs/resume.rs",
+    "sql": "SELECT MIN(CASE WHEN state IN ('complete','failed','interrupted','cancelled') THEN 0 ELSE ? END) FROM ({BACKGROUND})"
+  },
+  {
+    "file": "jobs/resume.rs",
+    "sql": "SELECT EXISTS({RESULTS})"
+  },
+  {
+    "file": "jobs/resume.rs",
+    "sql": "SELECT MIN(lease) FROM ({PENDING})"
+  },
+  {
+    "file": "jobs/resume.rs",
+    "sql": "WITH completed AS MATERIALIZED (SELECT * FROM ({BACKGROUND}) WHERE state IN ('complete','failed','interrupted','cancelled')) UPDATE run_jobs SET result=(SELECT 'Background '||state||COALESCE(', exit '||code,'')||char(10)||tail FROM completed WHERE completed.id=run_jobs.id),record=json_set(record,'$.nextAt',?1) WHERE id IN (SELECT id FROM completed) AND deadline>?1"
+  },
+  {
+    "file": "jobs/resume.rs",
+    "sql": "WITH completed AS MATERIALIZED ({READY}) UPDATE run_jobs SET result=(SELECT summary FROM completed WHERE completed.id=run_jobs.id), record=json_set(record,'$.nextAt',?1) WHERE id IN (SELECT id FROM completed) AND deadline>?1"
+  },
+  {
+    "file": "jobs/resume.rs",
+    "sql": "SELECT DISTINCT thread FROM ({PENDING}) WHERE lease<=?"
+  },
+  {
+    "file": "jobs/resume.rs",
+    "sql": "UPDATE wait_resumes SET lease=?2 WHERE followup IN (SELECT followup FROM ({PENDING}) WHERE lease<=?1)"
+  },
+  {
+    "file": "jobs/resume.rs",
+    "sql": "UPDATE async_results SET lease=?2 WHERE followup IN (SELECT followup FROM ({PENDING}) WHERE lease<=?1)"
+  },
+  {
+    "file": "native_controls/mod.rs",
+    "sql": "DELETE FROM reviews WHERE expires<unixepoch()"
+  },
+  {
+    "file": "native_controls/mod.rs",
+    "sql": "INSERT INTO reviews VALUES(?,?,?,unixepoch()+120)"
+  },
+  {
+    "file": "native_controls/mod.rs",
+    "sql": "SELECT bundle,snapshot FROM reviews WHERE id=? AND expires>=unixepoch()"
+  },
+  {
+    "file": "native_controls/mod.rs",
+    "sql": "DELETE FROM reviews WHERE id=? AND expires>=unixepoch()"
+  },
+  {
+    "file": "organizations/vault.rs",
+    "sql": "SELECT wrapped_key FROM vault_key WHERE id=1"
+  },
+  {
+    "file": "organizations/vault.rs",
+    "sql": "INSERT INTO vault_key(id,wrapped_key) VALUES(1,?1)"
+  },
+  {
+    "file": "organizations/vault.rs",
+    "sql": "INSERT INTO secrets(id,ciphertext) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET ciphertext=excluded.ciphertext"
+  },
+  {
+    "file": "organizations/vault.rs",
+    "sql": "SELECT ciphertext FROM secrets WHERE id=?1"
+  },
+  {
+    "file": "organizations/vault.rs",
+    "sql": "SELECT EXISTS(SELECT 1 FROM vault_state WHERE id=1 AND locked=1)"
+  },
+  {
+    "file": "organizations/vault.rs",
+    "sql": "SELECT EXISTS(SELECT 1 FROM vault_key WHERE id=1)"
+  },
+  {
+    "file": "organizations/vault.rs",
+    "sql": "SELECT COUNT(*) FROM secrets"
+  },
+  {
+    "file": "organizations/vault.rs",
+    "sql": "INSERT INTO vault_state VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET locked=excluded.locked"
+  },
+  {
+    "file": "organizations/vault_transfer.rs",
+    "sql": "SELECT ciphertext FROM secrets WHERE id=? AND length(ciphertext)<=1048576"
+  },
+  {
+    "file": "organizations/vault_transfer.rs",
+    "sql": "Select accounts from this transfer preview."
+  },
+  {
+    "file": "remote/clients.rs",
+    "sql": "SELECT state,response FROM client_requests WHERE id=?1 AND device=?2 AND expires>?3 AND org IN ({})"
+  },
+  {
+    "file": "remote/dashboard.rs",
+    "sql": "SELECT json_object('id',c.id,'organization',s.org,'project',s.name,'prompt',substr(a.prompt,1,2000),'state',a.state) FROM tasks a JOIN threads c ON a.child=c.id JOIN spaces s ON c.space=s.id WHERE s.org IN ({}) AND s.connected=1 AND c.archived=0 ORDER BY a.rowid DESC LIMIT 100"
+  },
+  {
+    "file": "remote/dashboard.rs",
+    "sql": "SELECT json_object('kind',kind,'organization',org,'title',title,'body',substr(body,1,1500),'day',day, 'done',json(CASE WHEN evidence<>'' THEN 'true' ELSE 'false' END)) FROM journal WHERE day=?1 AND org IN ({}) ORDER BY id DESC LIMIT 100"
+  },
+  {
+    "file": "remote/dashboard.rs",
+    "sql": "UPDATE notices SET unread=0,level=max(coalesce(level,0),1),reacted=unixepoch() WHERE id=?1 AND source IN (SELECT id FROM inbox_sources WHERE org IN ({}))"
+  },
+  {
+    "file": "remote/store.rs",
+    "sql": "SELECT s.org FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=?1 AND s.org IN ({}) AND s.connected=1 AND t.archived=0"
+  },
+  {
+    "file": "remote/store.rs",
+    "sql": "SELECT t.id,t.title,s.kind,s.name,s.org FROM threads t JOIN spaces s ON s.id=t.space WHERE s.org IN ({}) AND s.kind!='today' AND s.connected=1 AND t.archived=0 ORDER BY t.rowid DESC LIMIT 250"
+  },
+  {
+    "file": "routines/model.rs",
+    "sql": "SELECT EXISTS(SELECT 1 FROM {table} WHERE thread=? AND {condition})"
+  },
+  {
+    "file": "storage/creative/mod.rs",
+    "sql": "SELECT l.thread,l.digest,l.name,o.size,EXISTS(SELECT 1 FROM creative_outputs g WHERE g.thread=l.thread AND g.name=l.name AND g.digest=l.digest) FROM media_links l JOIN media_objects o ON l.digest=o.digest WHERE l.thread IN(SELECT t.id {THREADS}) AND instr(lower(l.name),lower(?3))>0 AND (?4 IS NULL OR l.thread=?4) ORDER BY l.rowid DESC"
+  },
+  {
+    "file": "storage/creative/queue.rs",
+    "sql": "SELECT EXISTS(SELECT t.id {THREADS} AND t.id=?3)"
+  },
+  {
+    "file": "storage/creative/queue.rs",
+    "sql": "SELECT id,state,due,error,json_extract(input,'$.prompt'),remote,thread FROM creative_jobs WHERE thread IN(SELECT t.id {THREADS}) AND state!='draft' ORDER BY created DESC,rowid DESC LIMIT 150"
+  },
+  {
+    "file": "storage/creative/status.rs",
+    "sql": "SELECT j.id,j.thread,j.state,j.created, substr(json_extract(j.input,'$.prompt'),1,160), json_extract(j.input,'$.model'),json_extract(j.input,'$.connector'), j.remote!='' OR j.outputs!='[]',(SELECT title FROM threads WHERE id=j.thread) FROM creative_jobs j WHERE {visible} AND (?3 IS NULL OR thread=?3) AND state NOT IN ('draft','done','cancelled') AND NOT EXISTS(SELECT 1 FROM creative_seen WHERE job=j.id AND state=j.state) ORDER BY created DESC,j.rowid DESC"
+  },
+  {
+    "file": "storage/creative/status.rs",
+    "sql": "UPDATE creative_jobs SET state='cancelled' WHERE {visible} AND id=?3 AND state='queued'"
+  },
+  {
+    "file": "storage/creative/status.rs",
+    "sql": "UPDATE creative_jobs SET state=CASE WHEN remote!='' THEN 'polling' ELSE 'saving' END, due=unixepoch(),attempts=0,error='' WHERE {visible} AND id=?3 AND state='blocked' AND (remote!='' OR outputs!='[]')"
+  },
+  {
+    "file": "storage/creative/status.rs",
+    "sql": "INSERT OR REPLACE INTO creative_seen(job,state) SELECT id,state FROM creative_jobs WHERE {visible} AND id=?3 AND state IN ('failed','uncertain','blocked')"
+  },
+  {
+    "file": "storage/media.rs",
+    "sql": "SELECT t.id,t.title,length(CAST(t.title AS BLOB))+length(CAST(t.draft AS BLOB))+COALESCE((SELECT sum(length(CAST(body AS BLOB))+length(CAST(feedback AS BLOB))) FROM messages m WHERE m.thread=t.id),0)+COALESCE((SELECT sum(length(CAST(text AS BLOB))) FROM deliveries d WHERE d.thread=t.id),0) FROM threads t WHERE t.archived=1 AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=t.id AND d.state='submitted'){guard} ORDER BY t.id"
+  },
+  {
+    "file": "today/bot_log.rs",
+    "sql": "SELECT {COLUMNS} FROM bot_log WHERE bot=? AND org=? AND key=?"
+  },
+  {
+    "file": "today/bot_log.rs",
+    "sql": "SELECT {COLUMNS} FROM bot_log WHERE bot=?1 AND org=?2 AND (date<?3 OR (date=?3 AND id<?4)) ORDER BY date DESC,id DESC LIMIT ?5"
+  },
+  {
+    "file": "today/bot_log.rs",
+    "sql": "SELECT {COLUMNS} FROM bot_log WHERE bot=?1 AND org=?2 AND (key LIKE ?3 ESCAPE '\\\\' OR title LIKE ?3 ESCAPE '\\\\' OR body LIKE ?3 ESCAPE '\\\\') ORDER BY date DESC,id DESC LIMIT ?4"
+  },
+  {
+    "file": "today/bots.rs",
+    "sql": "SELECT s.id,s.name,s.org,s.memory,coalesce(c.motion,1),c.definition,coalesce({job},CASE WHEN EXISTS(SELECT 1 FROM tasks a JOIN threads t ON a.parent=t.id WHERE t.space=s.id AND a.state='ready') THEN json_object('state','assigned') ELSE json_object('state','idle') END),{last_reply},(SELECT substr(a.prompt,1,160) FROM tasks a JOIN threads t ON a.parent=t.id WHERE t.space=s.id ORDER BY a.rowid DESC LIMIT 1) ,(SELECT json_group_array(k.kind) FROM bot_ask k WHERE k.bot=s.id),(SELECT count(*) FROM bot_auto a WHERE a.bot=s.id AND a.state='gated'),coalesce(c.revision,0),coalesce(x.meta,'{{}}'),coalesce(x.paused,0),(SELECT json_object('enabled',json(iif(r.enabled,'true','false')),'time',r.hm) FROM bot_report r WHERE r.bot=s.id),(SELECT json_group_array(json(p.body)) FROM bot_plans p WHERE p.bot=s.id),coalesce(c.autonomous,0) FROM spaces s LEFT JOIN bot_renderer_settings x ON x.bot=s.id LEFT JOIN bot_config c ON c.bot=s.id WHERE s.kind='bot' AND s.connected=1 ORDER BY s.org,coalesce(c.position,2147483647),s.rowid"
+  },
+  {
+    "file": "today/feedback.rs",
+    "sql": "SELECT m.id,s.org,s.id,(SELECT p.space FROM tasks k JOIN threads p ON p.id=k.parent WHERE k.child=m.thread), substr(m.body,1,{EXCERPT}),r.role,substr(r.body,-{EXCERPT}) FROM proposal_activity a JOIN messages m ON m.id=a.message JOIN threads t ON t.id=m.thread JOIN spaces s ON s.id=t.space JOIN messages r ON r.id=(SELECT max(x.id) FROM messages x WHERE x.thread=m.thread AND x.id<m.id AND x.internal=0 AND x.role IN ('user','assistant')) WHERE a.at>=? AND s.connected=1 AND NOT EXISTS(SELECT 1 FROM message_feedback f WHERE f.message=m.id) ORDER BY m.id DESC LIMIT 400"
+  },
+  {
+    "file": "today/open_threads.rs",
+    "sql": "SELECT j.id, j.org, {source_id_col}, CASE WHEN j.source IS NOT NULL THEN 'msg:#' || j.source ELSE 'journal:#' || j.id END, j.title, {due_col}, nullif(trim(j.day), ''), j.project FROM journal j{joins} WHERE j.kind = 'todo' AND trim(coalesce(j.evidence, '')) = '' AND (j.project IS NULL OR (sp.org=j.org AND sp.connected=1)) AND (?1 = '' OR j.org = ?1) AND j.org NOT IN (SELECT value FROM json_each(?2))"
+  },
+  {
+    "file": "today/open_threads.rs",
+    "sql": "WITH base AS ( SELECT n.id, s.org, n.title, n.sender, n.attention, n.at, n.url, {policy_expr} AS policy FROM notices n JOIN inbox_sources s ON s.id = n.source WHERE n.unread = 1 AND coalesce(json_extract(s.config, '$.service'), '') != 'calendar' AND (?1 = '' OR s.org = ?1) AND s.org NOT IN (SELECT value FROM json_each(?2)){archived_filter}{replies_filter} ) SELECT id, org, coalesce(nullif(trim(url), ''), 'notice:#' || id), coalesce(nullif(trim(title), ''), sender), at FROM base WHERE coalesce(policy, CASE WHEN attention != 0 THEN 'reply' ELSE 'other' END) = 'reply'"
+  },
+  {
+    "file": "today/open_threads.rs",
+    "sql": "SELECT r.id, r.org, coalesce(nullif(trim(json_extract(r.definition, '$.name')), ''), r.id), r.next_at, nullif(trim(coalesce(json_extract(r.definition, '$.project'), '')), ''), nullif(trim(coalesce(json_extract(r.definition, '$.thread'), '')), '') FROM routines r LEFT JOIN spaces sp ON sp.id = json_extract(r.definition, '$.project') WHERE r.enabled = 1 AND json_extract(r.definition, '$.purpose') = 'reminder' AND (sp.id IS NULL OR (sp.org=r.org AND sp.connected=1)) AND (?1 = '' OR r.org = ?1) AND r.org NOT IN (SELECT value FROM json_each(?2)){once_done_filter}"
+  },
+  {
+    "file": "today/open_threads.rs",
+    "sql": "UPDATE open_threads SET status='resolved',snooze_until=NULL WHERE status='open' AND (?1='' OR org_id=?1) AND org_id NOT IN (SELECT value FROM json_each(?2)) AND (org_id,source_ref) IN ({completed})"
+  },
+  {
+    "file": "today/proposal_card.rs",
+    "sql": "SELECT p.id,p.title,coalesce(d.kind,''),p.state,coalesce(d.spaces,'[]'),coalesce(d.action_names,'[]') FROM today_proposals p LEFT JOIN proposal_data d ON p.id=d.id WHERE p.org=? {where_clause} ORDER BY p.id DESC"
+  },
+  {
+    "file": "today/proposals.rs",
+    "sql": "SELECT m.body,({DIRECT_REQUEST}) FROM messages m WHERE m.thread=? AND m.role='user' ORDER BY m.id DESC LIMIT 1"
+  },
+  {
+    "file": "today/proposals.rs",
+    "sql": "INSERT OR IGNORE INTO proposal_activity SELECT m.id,?2 FROM messages m WHERE m.id=?1 AND {DIRECT_REQUEST}"
+  },
+  {
+    "file": "today/proposals.rs",
+    "sql": "SELECT t.space,a.at,substr(m.body,1,1024),m.id FROM proposal_activity a JOIN messages m ON m.id=a.message JOIN threads t ON t.id=m.thread JOIN spaces s ON s.id=t.space WHERE (CASE WHEN s.id='today' AND s.org='' THEN 'personal' ELSE s.org END)=? AND s.connected=1 AND a.at>=? AND {DIRECT_REQUEST} ORDER BY a.at DESC,a.message DESC LIMIT 300"
+  },
+  {
+    "file": "workspace/checkpoint.rs",
+    "sql": "SELECT m.id,m.role,m.body FROM messages m WHERE {VISIBLE} ORDER BY m.id DESC LIMIT {limit}"
+  },
+  {
+    "file": "workspace/delegation.rs",
+    "sql": "SELECT child,request,coalesce((SELECT active FROM bot_design_reviews WHERE (design=child OR review=child) AND state IN ('checking','fixing')),request) FROM tasks WHERE state='ready' AND NOT({RESTING}) AND NOT EXISTS(SELECT 1 FROM thread_decisions q WHERE q.thread=tasks.child AND q.state='pending') AND NOT EXISTS(SELECT 1 FROM run_jobs j WHERE j.thread=tasks.child AND json_extract(j.record,'$.state') IN ('queued','running')) AND coalesce((SELECT d.state FROM deliveries d WHERE d.thread=tasks.child ORDER BY d.rowid DESC LIMIT 1), (SELECT json_extract(j.record,'$.state') FROM run_jobs j WHERE j.id=tasks.request))='uncertain'"
+  },
+  {
+    "file": "workspace/delegation.rs",
+    "sql": "UPDATE threads SET archived=1 WHERE archived=0 AND id IN (SELECT child FROM tasks WHERE state='done' AND finished<=? AND NOT({RESTING}))"
+  },
+  {
+    "file": "workspace/delegation.rs",
+    "sql": "SELECT min(finished)+1800 FROM tasks WHERE state='done' AND NOT({RESTING})"
+  },
+  {
+    "file": "workspace/feed.rs",
+    "sql": "SELECT {MESSAGE_JSON} FROM messages m WHERE m.internal=0 AND m.thread=? AND m.id>? ORDER BY m.id LIMIT 50"
+  },
+  {
+    "file": "workspace/feed.rs",
+    "sql": "SELECT {MESSAGE_JSON} FROM messages m WHERE m.internal=0 AND m.thread=? AND m.edit_version>? AND m.id BETWEEN ? AND ? ORDER BY m.id"
+  },
+  {
+    "file": "workspace/feed.rs",
+    "sql": "SELECT {MESSAGE_JSON} FROM (SELECT * FROM messages WHERE internal=0 AND thread=? AND id<? ORDER BY id DESC LIMIT 50) m ORDER BY m.id"
+  },
+  {
+    "file": "workspace/followups.rs",
+    "sql": "SELECT json_object('id',f.id,'text',f.text,'state',f.state,'error',f.error,'request',{CLIENT_REQUEST},'internal',EXISTS(SELECT 1 FROM wait_resumes WHERE followup=f.id) OR EXISTS(SELECT 1 FROM async_results WHERE followup=f.id)) FROM followups f WHERE f.thread=? AND NOT(f.state='running' AND EXISTS(SELECT 1 FROM messages m WHERE m.thread=f.thread AND m.role='user' AND m.request={CLIENT_REQUEST})) ORDER BY f.rank,f.id"
+  },
+  {
+    "file": "workspace/followups.rs",
+    "sql": "SELECT {CLIENT_REQUEST} FROM followups f WHERE f.thread=? AND f.request=?"
+  },
+  {
+    "file": "workspace/history.rs",
+    "sql": "SELECT id,json_object('role',role,'text',body) FROM messages WHERE thread=?1 AND id>?2 AND internal=0 AND role IN ('user','assistant') AND NOT EXISTS(SELECT 1 FROM relay_notices WHERE message=messages.id) ORDER BY id {ascending} LIMIT 100"
+  },
+  {
+    "file": "workspace/history.rs",
+    "sql": "SELECT id,body FROM messages m WHERE thread=?1 AND id<?2 AND internal=0 AND role='user' AND NOT EXISTS(SELECT 1 FROM relay_notices n WHERE n.message=m.id) ORDER BY id {order} LIMIT {limit}"
+  },
+  {
+    "file": "workspace/model.rs",
+    "sql": "SELECT {MESSAGE_JSON} FROM (SELECT * FROM messages WHERE thread=? AND id<? ORDER BY id DESC LIMIT 50) m ORDER BY m.id"
+  },
+  {
+    "file": "workspace/model.rs",
+    "sql": "SELECT d.thread,d.request, t.archived=0 AND NOT EXISTS(SELECT 1 FROM bot_report_batches b WHERE b.request=d.request) AND NOT EXISTS(SELECT 1 FROM run_jobs j WHERE j.id=d.request AND json_extract(j.record,'$.result.reason')='execution_interrupted') AND NOT {review} AND NOT EXISTS(SELECT 1 FROM restart_resumes x WHERE x.request=d.request), max(coalesce((SELECT started FROM run_jobs j WHERE j.id=d.request),0),coalesce((SELECT max(at) FROM run_activities a WHERE a.request=d.request),0)), (SELECT settings FROM thread_run_settings s WHERE s.thread=d.thread) FROM deliveries d JOIN threads t ON t.id=d.thread WHERE d.state='submitted'"
+  },
+  {
+    "file": "workspace/stale_tasks.rs",
+    "sql": "SELECT k.child,k.request FROM tasks k WHERE k.state='ready' AND NOT({LIVE}) AND {MOVED}+?1<=?2"
+  },
+  {
+    "file": "workspace/stale_tasks.rs",
+    "sql": "SELECT min({MOVED}+?1) FROM tasks k WHERE k.state='ready' AND NOT({LIVE})"
+  },
+  {
+    "file": "workspace/tools/conversations.rs",
+    "sql": "SELECT count(*) FROM threads t WHERE {filter}"
+  },
+  {
+    "file": "workspace/tools/conversations.rs",
+    "sql": "SELECT t.id,t.title,t.archived, EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=t.id AND d.state='submitted'), coalesce((SELECT substr(m.body,1,{SUMMARY}) FROM messages m WHERE m.thread=t.id AND m.internal=0 AND m.role='assistant' ORDER BY m.id DESC LIMIT 1),''), coalesce((SELECT max(m.id) FROM messages m WHERE m.thread=t.id AND m.internal=0),0) AS latest FROM threads t WHERE {filter} ORDER BY latest DESC,t.rowid DESC LIMIT ?4 OFFSET ?5"
+  },
+  {
+    "file": "workspace/tools/journal.rs",
+    "sql": "SELECT json_object('kind',kind,'project',project,'day',day,'tag',tag,'title',title,'body',body) FROM journal WHERE id=?3 AND {VISIBLE}"
+  },
+  {
+    "file": "workspace/tools/journal.rs",
+    "sql": "SELECT json_object('id',id,'kind',kind,'date',day,'title',title,'content',body,'topic',tag,'projectId',project,'done',json(CASE WHEN evidence<>'' THEN 'true' ELSE 'false' END),'evidence',evidence) FROM journal WHERE {VISIBLE} AND day BETWEEN ?3 AND ?4 ORDER BY day DESC,id DESC LIMIT 200"
+  },
+  {
+    "file": "workspace/tools/memory.rs",
+    "sql": "SELECT m.revision FROM memories m JOIN spaces s ON s.id=m.space WHERE {visible} AND m.id=?5 AND (?6 IS NULL OR m.scope_kind=?6)"
+  },
+  {
+    "file": "workspace/tools/memory.rs",
+    "sql": "SELECT m.id,m.category,m.body FROM memories m JOIN spaces s ON s.id=m.space WHERE m.space=?4 AND m.category!='run' AND m.archived=0 AND m.namespace!='do_not' AND {} ORDER BY m.category='decision' DESC,m.id DESC LIMIT 40"
+  },
+  {
+    "file": "workspace/tools/memory.rs",
+    "sql": "SELECT count(*) {from}"
+  },
+  {
+    "file": "workspace/tools/memory.rs",
+    "sql": "SELECT m.id,m.scope_kind,m.namespace,m.certainty,m.category,m.source_ref, substr(coalesce(nullif(m.excerpt,''),m.body),1,120),m.archived,m.revision{detail} {from}{paging}"
+  },
+  {
+    "file": "workspace/tools/memory.rs",
+    "sql": "SELECT m.id,m.revision FROM memories m JOIN spaces s ON s.id=m.space WHERE {visible} AND m.space=?5 AND coalesce(nullif(m.org,''),s.org)=?6 AND m.scope_kind=?7 AND m.category=?8 AND m.body=?9 AND m.namespace=?10 AND m.certainty=?11 AND m.source_ref=?12 AND m.archived=?13"
+  },
+  {
+    "file": "workspace/tools/memory.rs",
+    "sql": "DELETE FROM memories WHERE id IN ( SELECT m.id FROM memories m JOIN spaces s ON s.id=m.space WHERE {visible} AND m.id=?5 AND m.scope_kind='project')"
+  },
+  {
+    "file": "workspace/tools/scripts.rs",
+    "sql": "SELECT {COLUMNS} FROM scripts WHERE org=? AND scope IN ('global',?) ORDER BY name"
+  },
+  {
+    "file": "workspace/tools/scripts.rs",
+    "sql": "SELECT {COLUMNS} FROM scripts WHERE org=? AND scope IN ('global',?) AND (name=? OR id=?) ORDER BY scope='global' LIMIT 1"
+  }
+]

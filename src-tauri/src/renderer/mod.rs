@@ -13,12 +13,6 @@ use serde_json::{json, Value};
 use tauri::State;
 type Result<T> = std::result::Result<T, String>;
 use crate::err;
-fn storage(root: &ProfileRoot) -> Result<Connection> {
-    let db = database(&root.0)?;
-    db.execute_batch("CREATE TABLE IF NOT EXISTS renderer_records(key TEXT PRIMARY KEY,value TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS renderer_journal(entry INTEGER PRIMARY KEY REFERENCES journal(id) ON DELETE CASCADE,public_id TEXT UNIQUE NOT NULL,metadata TEXT NOT NULL);").map_err(err)?;
-    Ok(db)
-}
 fn valid(key: &str) -> Result<()> {
     if key.is_empty()
         || key.len() > 120
@@ -158,11 +152,11 @@ fn change(
 }
 #[tauri::command(async)]
 pub fn read_app_data(root: State<ProfileRoot>, key: String) -> Result<Value> {
-    read(&storage(&root)?, &key)
+    read(&database(&root.0)?, &key)
 }
 #[tauri::command(async)]
 pub fn save_app_data(root: State<ProfileRoot>, key: String, value: Value) -> Result<()> {
-    put(&storage(&root)?, &key, &value)
+    put(&database(&root.0)?, &key, &value)
 }
 #[tauri::command(async)]
 pub fn mutate_app_record(
@@ -172,7 +166,7 @@ pub fn mutate_app_record(
     value: Option<Value>,
     expected: Option<Value>,
 ) -> Result<Value> {
-    change(&mut storage(&root)?, &key, &id, value, expected)
+    change(&mut database(&root.0)?, &key, &id, value, expected)
 }
 #[cfg(test)]
 mod tests;
@@ -183,9 +177,9 @@ pub(crate) fn change_journal(
     value: Option<Value>,
     expected: Option<Value>,
 ) -> Result<()> {
-    change(&mut storage(root)?, "journal", id, value, expected).map(|_| ())
+    change(&mut database(&root.0)?, "journal", id, value, expected).map(|_| ())
 }
 
 pub(crate) fn journal_entries(root: &ProfileRoot) -> Result<Value> {
-    read(&storage(root)?, "journal")
+    read(&database(&root.0)?, "journal")
 }

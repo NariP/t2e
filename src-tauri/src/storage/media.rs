@@ -33,15 +33,6 @@ pub fn mime(name: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
-pub fn setup(db: &Connection) -> Result<()> {
-    db.execute_batch("CREATE TABLE IF NOT EXISTS media_objects(digest TEXT PRIMARY KEY, size INTEGER NOT NULL);
- CREATE TABLE IF NOT EXISTS media_chunks(digest TEXT NOT NULL REFERENCES media_objects(digest) ON DELETE CASCADE, sequence INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(digest,sequence));
- CREATE TABLE IF NOT EXISTS media_links(thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,digest TEXT NOT NULL REFERENCES media_objects(digest),name TEXT NOT NULL,PRIMARY KEY(thread,digest,name));
- CREATE INDEX IF NOT EXISTS media_links_by_object ON media_links(digest,thread);
- CREATE TABLE IF NOT EXISTS media_drafts(thread TEXT NOT NULL,digest TEXT NOT NULL,name TEXT NOT NULL,PRIMARY KEY(thread,digest,name),FOREIGN KEY(thread,digest,name) REFERENCES media_links(thread,digest,name) ON DELETE CASCADE);
- CREATE TRIGGER IF NOT EXISTS drop_unused_media AFTER DELETE ON media_links BEGIN
- DELETE FROM media_objects WHERE digest=OLD.digest AND NOT EXISTS(SELECT 1 FROM media_links WHERE digest=OLD.digest); END;").map_err(error)
-}
 #[derive(Serialize, Clone, PartialEq, Eq, Debug)]
 pub struct Media {
     pub digest: String,
@@ -245,3 +236,6 @@ pub fn usage(db: &Connection) -> Result<(u64, u64)> {
         u64::try_from(attachments).map_err(error)?,
     ))
 }
+
+#[cfg(test)]
+pub(crate) use crate::workspace::legacy_baseline::workspace::media as setup;

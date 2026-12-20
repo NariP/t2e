@@ -5,8 +5,6 @@ use rusqlite::{params, Connection, OptionalExtension};
 mod checkpoint;
 pub use checkpoint::checkpoint;
 
-pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS thread_checkpoints(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,through INTEGER NOT NULL,summary TEXT NOT NULL);CREATE TABLE IF NOT EXISTS thread_compacted(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE);";
-
 pub struct Context {
     pub text: String,
     pub compact_through: Option<i64>,

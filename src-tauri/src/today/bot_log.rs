@@ -4,8 +4,6 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS bot_log(id INTEGER PRIMARY KEY,bot TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,org TEXT NOT NULL,key TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,date TEXT NOT NULL,source TEXT NOT NULL DEFAULT '',tags TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(tags)),created INTEGER NOT NULL,updated INTEGER NOT NULL,UNIQUE(bot,key));CREATE INDEX IF NOT EXISTS bot_log_recent ON bot_log(bot,date DESC,id DESC);";
-
 pub(crate) const TITLE_MAX: usize = 80;
 pub(crate) const BODY_MAX: usize = 4000;
 const KEY_MAX: usize = 80;

@@ -6,7 +6,6 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 const EXAMPLES: &str = include_str!("../../../declarations/generation-examples.json");
-const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS connector_draft_targets(draft TEXT PRIMARY KEY,connector TEXT NOT NULL,revision INTEGER NOT NULL);CREATE TABLE IF NOT EXISTS connector_drafts(id TEXT PRIMARY KEY,thread TEXT NOT NULL,org TEXT NOT NULL,project TEXT,bundle TEXT NOT NULL,template TEXT,region TEXT,hint TEXT,state TEXT NOT NULL DEFAULT 'draft',artifact TEXT,created INTEGER NOT NULL DEFAULT(unixepoch()))";
 
 pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     let folder = crate::artifacts::templates::folder().ok();
@@ -92,7 +91,6 @@ pub(super) fn call_with(
         .iter()
         .map(|a| json!({"id": a.id, "title": a.title, "operation": a.operation}))
         .collect();
-    ctx.db.execute_batch(SCHEMA).map_err(error)?;
     let id = uuid::Uuid::new_v4().to_string();
     ctx.db
         .execute(
@@ -156,7 +154,6 @@ type DraftRow = (
 );
 
 fn load(db: &Connection, id: &str) -> Result<Draft> {
-    db.execute_batch(SCHEMA).map_err(error)?;
     let row: Option<DraftRow> = db
         .query_row(
             "SELECT org,project,bundle,template,region,hint,state,artifact FROM connector_drafts WHERE id=?",

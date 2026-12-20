@@ -58,7 +58,15 @@ fn main() {
                 std::env::var_os("T2E_PROFILE_ROOT").map(PathBuf::from),
                 dev::isolated(),
             )?;
-            let root = ProfileRoot::start(path)?;
+            let root = match ProfileRoot::start(path.clone()) {
+                Ok(root) => root,
+                Err(error) => {
+                    eprintln!("{error}");
+                    let path = path.canonicalize().unwrap_or(path);
+                    workspace::migrations::show_start_failure(&path, &error);
+                    std::process::exit(1);
+                }
+            };
             t2e::simulator::install(&root.0).map_err(std::io::Error::other)?;
             t2e::simulator::use_resources(app.path().resource_dir()?.join("simulator"));
             t2e::browser::attach(app.handle().clone());

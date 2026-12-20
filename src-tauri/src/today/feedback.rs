@@ -7,10 +7,6 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS message_feedback(message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,reply INTEGER NOT NULL,positivity INTEGER NOT NULL CHECK(positivity BETWEEN 0 AND 100),correction INTEGER NOT NULL,source TEXT NOT NULL,methods TEXT NOT NULL DEFAULT '[]',at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS feedback_scan(id INTEGER PRIMARY KEY CHECK(id=1),day TEXT NOT NULL,calls INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS feedback_log(id INTEGER PRIMARY KEY,at INTEGER NOT NULL,outcome TEXT NOT NULL,record TEXT NOT NULL CHECK(json_valid(record)));";
-
 const RULES: &str = include_str!("../../declarations/feedback-rules.json");
 pub const CALLS_PER_DAY: i64 = 5;
 pub const BATCH: usize = 20;

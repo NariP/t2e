@@ -35,7 +35,9 @@ fn conversation(db: &mut Connection) -> String {
 fn fallback_requires_installation_and_login_and_never_rotates_profiles() {
     let root = tempdir().unwrap();
     let mut db = database(root.path()).unwrap();
-    profiles::ensure_schema(&db).unwrap();
+    db.execute_batch(crate::workspace::legacy_baseline::workspace::RUNNER_PROFILES)
+        .unwrap();
+    profiles::ensure_defaults(&db).unwrap();
     db.execute("INSERT INTO runner_profiles(id,runner,label,account_hint,is_active,created_at,updated_at) VALUES('prof_claude_spare','claude','Spare','fixture',0,0,0)",[]).unwrap();
     let strategy = ActiveProfileCrossRunnerStrategy::new(LocalRunnerReadiness);
     let select = |current: RunnerId| {

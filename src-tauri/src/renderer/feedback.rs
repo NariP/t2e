@@ -32,7 +32,6 @@ pub(crate) fn update(
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
-    tx.execute_batch("CREATE TABLE IF NOT EXISTS renderer_feedback(message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,body TEXT NOT NULL)").map_err(err)?;
     if let Some(input) = value {
         let id: i64 = mid
             .ok_or("평가할 답변을 선택해 주세요.")?

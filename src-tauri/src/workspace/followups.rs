@@ -3,8 +3,6 @@ use crate::workspace::Options;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
-pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS followups(id INTEGER PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,text TEXT NOT NULL,options TEXT NOT NULL,rank INTEGER NOT NULL,state TEXT NOT NULL DEFAULT 'ready',request TEXT NOT NULL DEFAULT(lower(hex(randomblob(16)))),error TEXT NOT NULL DEFAULT '');CREATE INDEX IF NOT EXISTS followups_order ON followups(thread,state,rank,id);";
-pub const LINKS: &str = "CREATE TRIGGER IF NOT EXISTS followups_forget_reused_submission AFTER INSERT ON followups BEGIN UPDATE renderer_queue_submissions SET row_id=0 WHERE row_id=new.id; END;";
 const CLIENT_REQUEST: &str = "coalesce((SELECT q.request FROM renderer_queue_submissions q WHERE q.row_id=f.id AND q.thread=f.thread ORDER BY q.rowid DESC LIMIT 1),f.request)";
 #[derive(Deserialize, Copy, Clone)]
 #[serde(rename_all = "camelCase")]

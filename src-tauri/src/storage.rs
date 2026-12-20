@@ -192,8 +192,9 @@ pub(crate) fn report(root: &std::path::Path) -> Result<Report> {
     Ok(report)
 }
 const REVIEW_SECONDS: i64 = 15 * 60;
-fn reviews(db: &rusqlite::Connection) -> Result<()> {
-    db.execute_batch("CREATE TABLE IF NOT EXISTS storage_reviews(ticket TEXT PRIMARY KEY,thread TEXT NOT NULL,selected TEXT NOT NULL,items TEXT NOT NULL,expires INTEGER NOT NULL);DELETE FROM storage_reviews WHERE expires<unixepoch()")
+fn forget_expired(db: &rusqlite::Connection) -> Result<()> {
+    db.execute("DELETE FROM storage_reviews WHERE expires<unixepoch()", [])
+        .map(|_| ())
         .map_err(|e| e.to_string())
 }
 pub(crate) fn review(
@@ -203,7 +204,7 @@ pub(crate) fn review(
     selected: &[String],
 ) -> Result<serde_json::Value> {
     let plan = disk::preview(root, selected)?;
-    reviews(db)?;
+    forget_expired(db)?;
     let ticket = uuid::Uuid::new_v4().to_string();
     let items = serde_json::to_value(&plan.items).map_err(|e| e.to_string())?;
     db.execute(
@@ -223,7 +224,7 @@ fn reviewed(
     db: &rusqlite::Connection,
     ticket: &str,
 ) -> Result<(Vec<String>, serde_json::Value, i64)> {
-    reviews(db)?;
+    forget_expired(db)?;
     let (selected, items, expires): (String, String, i64) = db
         .query_row(
             "SELECT selected,items,expires FROM storage_reviews WHERE ticket=? AND expires>=unixepoch()",
@@ -374,6 +375,17 @@ pub async fn release_status(app: AppHandle) -> Result<Option<String>> {
     }
 }
 
+pub(crate) fn hold_background_work(
+    root: &std::path::Path,
+) -> Result<crate::organizations::background::StartsHeld> {
+    let held = crate::organizations::background::hold_starts(root)?;
+    let db = crate::workspace::model::database(root)?;
+    if crate::workspace::migrations::live_workers(&db)? {
+        return Err("진행 중인 백그라운드 작업이 끝난 뒤 업데이트해 주세요.".into());
+    }
+    Ok(held)
+}
+
 #[tauri::command]
 pub async fn release_install(
     app: AppHandle,
@@ -384,8 +396,12 @@ pub async fn release_install(
         return Err("Updates are disabled for isolated profiles".into());
     }
     let _permit = InstallPermit::acquire(&state.distribution)?;
+    drop(hold_background_work(&app.state::<ProfileRoot>().0)?);
     let cfg = tauri_update::configured()?.ok_or("No release channel configured")?;
-    tauri_update::install(&app, &cfg, &version).await
+    tauri_update::install(&app, &cfg, &version, || {
+        hold_background_work(&app.state::<ProfileRoot>().0)
+    })
+    .await
 }
 
 pub(crate) fn release_status_for_tool() -> Result<Option<String>> {

@@ -317,7 +317,7 @@ fn p66_existing_database_keeps_the_original_task_and_serializes_pending_revision
     )
     .unwrap();
     let old = Connection::open(home.path().join("workspace.sqlite3")).unwrap();
-    old.execute_batch("DROP TABLE IF EXISTS task_continuations")
+    old.execute_batch("DROP TABLE IF EXISTS task_continuations; PRAGMA user_version=0;")
         .unwrap();
     drop(old);
     let mut db = database(home.path()).unwrap();

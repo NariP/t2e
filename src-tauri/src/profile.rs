@@ -28,7 +28,9 @@ impl ProfileRoot {
         let root = Self::open(path)?;
         crate::organizations::git_routing::clear_stale(&root.0)?;
         let _resumable =
-            crate::workspace::model::recover_after_restart(&root.0).map_err(io::Error::other)?;
+            crate::workspace::model::recover_after_restart(&root.0).map_err(|reason| {
+                io::Error::other(crate::workspace::migrations::Unavailable(reason))
+            })?;
         Ok(root)
     }
 

@@ -473,7 +473,9 @@ fn boot_restore_backs_off_two_five_fifteen_thirty_seconds_for_five_attempts() {
 fn remote_preference_migrates_old_tables_and_keeps_ports_across_reopen() {
     let root = tempdir().unwrap();
     let db = model::database(root.path()).unwrap();
-    db.execute_batch("DROP TABLE IF EXISTS remote_preference;CREATE TABLE remote_preference(id INTEGER PRIMARY KEY CHECK(id=1),restore INTEGER NOT NULL,error TEXT);INSERT INTO remote_preference VALUES(1,1,'old')").unwrap();
+    db.execute_batch("DROP TABLE IF EXISTS remote_preference;CREATE TABLE remote_preference(id INTEGER PRIMARY KEY CHECK(id=1),restore INTEGER NOT NULL,error TEXT);INSERT INTO remote_preference VALUES(1,1,'old');PRAGMA user_version=0").unwrap();
+    drop(db);
+    let db = model::database(root.path()).unwrap();
     assert_eq!(
         super::preference::read(&db).unwrap(),
         (true, Some("old".into()))
@@ -1221,7 +1223,7 @@ fn multi_org_issue_checks_every_selection_and_preserves_legacy_requests() {
 fn multi_org_legacy_code_and_device_rows_keep_their_single_scope() {
     let dir = tempdir().unwrap();
     let mut db = model::database(dir.path()).unwrap();
-    schema(&db).unwrap();
+    crate::workspace::legacy_baseline::on_demand::remote(&db).unwrap();
     let code = "01234567";
     db.execute(
         "INSERT INTO remote_codes(digest,org,writable,expires) VALUES(?,'a',0,300)",
@@ -1418,7 +1420,7 @@ async fn multi_org_preview_uses_each_allowed_scope_and_hides_other_snapshots() {
 #[test]
 fn multi_org_reissue_replaces_overlapping_codes_but_keeps_separate_scopes() {
     let mut db = rusqlite::Connection::open_in_memory().unwrap();
-    schema(&db).unwrap();
+    crate::workspace::legacy_baseline::on_demand::remote(&db).unwrap();
     let old = "01234567";
     db.execute(
         "INSERT INTO remote_codes(digest,org,writable,expires) VALUES(?,'a',1,300)",
@@ -1442,6 +1444,7 @@ fn multi_org_reissue_replaces_overlapping_codes_but_keeps_separate_scopes() {
 fn numeric_pairing_migrates_old_codes_and_limits_guesses() {
     let mut db = rusqlite::Connection::open_in_memory().unwrap();
     db.execute_batch("CREATE TABLE remote_codes(digest TEXT PRIMARY KEY,org TEXT NOT NULL,writable INTEGER NOT NULL,expires INTEGER NOT NULL)").unwrap();
+    crate::workspace::legacy_baseline::on_demand::remote(&db).unwrap();
     for _ in 0..16 {
         let (code, _) = issue(&mut db, "shared", false, 10).unwrap();
         assert_eq!(code.len(), 8);

@@ -19,27 +19,6 @@ use tauri::State;
 
 type Result<T> = std::result::Result<T, String>;
 use crate::err;
-pub(crate) fn install(db: &Connection) -> Result<()> {
-    db.execute_batch("CREATE TABLE IF NOT EXISTS today_dialogues(request TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,status TEXT NOT NULL); CREATE TABLE IF NOT EXISTS today_balances(org TEXT NOT NULL,service TEXT NOT NULL,value TEXT NOT NULL,unit TEXT NOT NULL,PRIMARY KEY(org,service)); CREATE TABLE IF NOT EXISTS today_proposals(id INTEGER PRIMARY KEY,org TEXT NOT NULL,title TEXT NOT NULL,state TEXT NOT NULL); CREATE TABLE IF NOT EXISTS saved_requests(id INTEGER PRIMARY KEY,org TEXT NOT NULL,text TEXT NOT NULL,runner TEXT NOT NULL,done INTEGER NOT NULL,created INTEGER NOT NULL DEFAULT(unixepoch())); CREATE INDEX IF NOT EXISTS saved_requests_org ON saved_requests(org,id); CREATE TABLE IF NOT EXISTS bot_report(bot TEXT PRIMARY KEY REFERENCES spaces(id),hm TEXT NOT NULL,enabled INTEGER NOT NULL,language TEXT NOT NULL,last_day TEXT); CREATE TABLE IF NOT EXISTS bot_daily_received(bot TEXT NOT NULL REFERENCES spaces(id),day TEXT NOT NULL,thread TEXT NOT NULL REFERENCES threads(id),PRIMARY KEY(bot,day));").map_err(err)?;
-    db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS today_message_times(
-        message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
-        at INTEGER NOT NULL DEFAULT(unixepoch()));
-        CREATE INDEX IF NOT EXISTS today_messages_at ON today_message_times(at);",
-    )
-    .map_err(err)?;
-    db.execute_batch(open_threads::SCHEMA).map_err(err)?;
-    db.execute_batch(proposals::SCHEMA).map_err(err)?;
-    db.execute_batch(bots::renderer::SCHEMA).map_err(err)?;
-    db.execute_batch(bots::SCHEMA).map_err(err)?;
-    db.execute_batch(bots::memory::SCHEMA).map_err(err)?;
-    db.execute_batch(bots::log::SCHEMA).map_err(err)?;
-    db.execute_batch(feedback::SCHEMA).map_err(err)?;
-    db.execute_batch(bots::creation::SCHEMA).map_err(err)?;
-    db.execute_batch(bots::calls::SCHEMA).map_err(err)?;
-    db.execute_batch(bots::plans::SCHEMA).map_err(err)?;
-    db.execute_batch(bots::autonomy::SCHEMA).map_err(err)
-}
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Action {
@@ -120,7 +99,6 @@ fn dispatch_visible(
     if org.trim().is_empty() {
         return Err("Choose an organization.".into());
     }
-    install(db)?;
     match action {
         Action::Bot { operation } => bots::control(db, org, *operation, hidden),
         Action::SelectSuggestion { thread, selector } => {
@@ -285,3 +263,6 @@ pub mod balance;
 
 #[cfg(test)]
 mod proactive_tests;
+
+#[cfg(test)]
+pub(crate) use crate::workspace::legacy_baseline::today::setup as install;

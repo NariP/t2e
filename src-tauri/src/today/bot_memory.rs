@@ -3,8 +3,6 @@ use crate::today::memory_sections::{
     line, Lesson, Memory, Slot, LESSONS_MAX, LESSONS_MAX_CHARS, LINES_MAX_CHARS,
 };
 
-pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS bot_memory_sections(bot TEXT PRIMARY KEY REFERENCES spaces(id) ON DELETE CASCADE,data TEXT NOT NULL CHECK(json_valid(data)));";
-
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct Patch {

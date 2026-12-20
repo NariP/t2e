@@ -118,7 +118,6 @@ fn texts(db: &Connection, sql: &str, org: &str) -> Result<Vec<String>> {
     Ok(vals)
 }
 fn briefing(db: &Connection, org: &str) -> Result<Value> {
-    crate::inbox::model::setup(db)?;
     Ok(
         json!({"projects":texts(db,"SELECT name FROM spaces WHERE kind='project' AND connected=1 AND org=? ORDER BY name LIMIT 30",org)?,"assignments":texts(db,"SELECT substr(a.prompt,1,220)||' ('||a.state||')' FROM tasks a JOIN threads t ON t.id=a.parent JOIN spaces s ON s.id=t.space WHERE s.org=? ORDER BY a.rowid DESC LIMIT 20",org)?,"notifications":texts(db,"SELECT substr(n.title,1,240) FROM notices n JOIN inbox_sources s ON s.id=n.source WHERE s.org=? AND n.unread ORDER BY n.important DESC,n.id DESC LIMIT 20",org)?,"openTodos":texts(db,"SELECT substr(title,1,240) FROM journal WHERE kind='todo' AND evidence='' AND org=? ORDER BY day,id LIMIT 25",org)?,"balances":texts(db,"SELECT service||' '||value||' '||unit FROM today_balances WHERE org=? ORDER BY service",org)?}),
     )
@@ -205,7 +204,6 @@ pub(crate) fn respond_started(
     started: impl FnOnce(),
     mut answer: impl FnMut(&str) -> Result<String>,
 ) -> Result<()> {
-    install(db)?;
     let bots = if input.kind == Kind::Meeting {
         let bots = members(db, &input.organization, &input.text, hidden)?;
         if bots.is_empty() {

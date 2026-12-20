@@ -1,10 +1,11 @@
-use t2e::workspace::model;
+use t2e::workspace::{migrations, model};
 
 const SNAPSHOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/schema.sql");
 
 fn fresh_schema() -> String {
     let root = tempfile::tempdir().unwrap();
     let db = model::database(root.path()).unwrap();
+    assert_eq!(migrations::version(&db).unwrap(), migrations::LATEST);
     let mut query = db
         .prepare(
             "SELECT sql FROM sqlite_schema

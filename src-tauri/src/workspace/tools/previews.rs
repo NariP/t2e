@@ -4,7 +4,6 @@ use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::Path;
 
-const PREVIEW_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS chat_previews(id TEXT PRIMARY KEY,org TEXT NOT NULL,project TEXT,source TEXT NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL,bytes INTEGER NOT NULL DEFAULT 0,content TEXT,url TEXT,expires INTEGER,created INTEGER NOT NULL DEFAULT(unixepoch()));";
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_INLINE_BYTES: usize = 256 * 1024;
 
@@ -113,7 +112,6 @@ pub(super) fn call_with(
     args: &Value,
     host: &dyn Host,
 ) -> Result<Value> {
-    ctx.db.execute_batch(PREVIEW_SCHEMA).map_err(error)?;
     let org = organization(ctx.root, scope, args)?;
     let raw = word(args, "action");
     let action = if raw.is_empty() { "list" } else { raw.as_str() };

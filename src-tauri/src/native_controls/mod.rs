@@ -38,7 +38,10 @@ pub fn handle(
         return host(&json!({"op":if matches!(action,Action::Apps){"apps"}else{"permission"}}));
     }
     let db = Connection::open(root.join("native-controls.sqlite")).map_err(err)?;
-    db.execute_batch("CREATE TABLE IF NOT EXISTS reviews(id TEXT PRIMARY KEY,bundle TEXT NOT NULL,snapshot TEXT NOT NULL,expires INTEGER NOT NULL);DELETE FROM reviews WHERE expires<unixepoch()").map_err(err)?;
+    db.execute_batch(crate::workspace::legacy_baseline::other_files::NATIVE_CONTROLS)
+        .map_err(err)?;
+    db.execute("DELETE FROM reviews WHERE expires<unixepoch()", [])
+        .map_err(err)?;
     match action {
         Action::Inspect { bundle } => {
             if !bundle_id(&bundle) {

@@ -1,4 +1,4 @@
-use super::{err, media_host, prepare, privacy, Action, ProfileRoot, Result, THREADS};
+use super::{err, media_host, privacy, Action, ProfileRoot, Result, THREADS};
 use rusqlite::params;
 use serde_json::{json, Value};
 
@@ -22,7 +22,6 @@ pub(crate) fn handle(root: &ProfileRoot, action: Action) -> Result<Value> {
     let (org, id) = action.target();
     let hidden = privacy(root, org)?;
     let db = media_host::db(&root.0)?;
-    prepare(&db)?;
     let visible = format!("org=?1 AND thread IN (SELECT t.id {THREADS})");
     if let Action::Status { thread, .. } = &action {
         let mut st = db

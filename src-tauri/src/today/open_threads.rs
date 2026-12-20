@@ -4,14 +4,6 @@ use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
-pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS open_threads(
-    org_id TEXT NOT NULL,
-    source_ref TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','resolved')),
-    snooze_until INTEGER,
-    PRIMARY KEY(org_id,source_ref)
-)";
-
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenThreadItem {

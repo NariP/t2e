@@ -10,7 +10,7 @@ mod tests;
 use crate::onboarding::RunnerId;
 use chrono::{Days, Local, TimeZone};
 use logs::scan;
-use rusqlite::{params, Connection, TransactionBehavior};
+use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::path::Path;
 use uuid::Uuid;
@@ -18,37 +18,6 @@ type Result<T> = std::result::Result<T, String>;
 use crate::err;
 fn open(root: &Path) -> Result<Connection> {
     crate::workspace::model::database(root)
-}
-pub(crate) fn setup(connection: &mut Connection) -> Result<()> {
-    let db = connection
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(err)?;
-    db.execute_batch("CREATE TABLE IF NOT EXISTS usage_events(provider TEXT NOT NULL,source TEXT NOT NULL,event TEXT NOT NULL,session TEXT NOT NULL,model TEXT NOT NULL,at INTEGER NOT NULL,tokens INTEGER NOT NULL,usd REAL,PRIMARY KEY(provider,source,event));CREATE INDEX IF NOT EXISTS usage_period ON usage_events(at);CREATE INDEX IF NOT EXISTS usage_session ON usage_events(provider,session,source);CREATE TABLE IF NOT EXISTS usage_limits(provider TEXT NOT NULL,profile_id TEXT NOT NULL DEFAULT '',bucket TEXT NOT NULL,used REAL NOT NULL,reset INTEGER NOT NULL,seen INTEGER NOT NULL,PRIMARY KEY(provider,profile_id,bucket));DROP TABLE IF EXISTS usage_files;CREATE TABLE IF NOT EXISTS usage_cursors(digest TEXT PRIMARY KEY,stamp TEXT NOT NULL,cursor TEXT NOT NULL);").map_err(err)?;
-    let has_profile: bool = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('usage_limits') WHERE name='profile_id')",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(err)?;
-    if !has_profile {
-        db.execute_batch(
-            "ALTER TABLE usage_limits RENAME TO usage_limits_legacy;
-             CREATE TABLE usage_limits(provider TEXT NOT NULL,profile_id TEXT NOT NULL DEFAULT '',bucket TEXT NOT NULL,used REAL NOT NULL,reset INTEGER NOT NULL,seen INTEGER NOT NULL,PRIMARY KEY(provider,profile_id,bucket));
-             INSERT INTO usage_limits(provider,profile_id,bucket,used,reset,seen) SELECT provider,'',bucket,used,reset,seen FROM usage_limits_legacy;
-             DROP TABLE usage_limits_legacy;",
-        )
-        .map_err(err)?;
-    }
-    db.execute_batch(insights::SCHEMA).map_err(err)?;
-    db.execute_batch("CREATE TABLE IF NOT EXISTS usage_log_meta(
-        provider TEXT NOT NULL,source TEXT NOT NULL,event TEXT NOT NULL,
-        profile TEXT NOT NULL,hour INTEGER NOT NULL,long_context INTEGER NOT NULL,
-        PRIMARY KEY(provider,source,event),
-        FOREIGN KEY(provider,source,event) REFERENCES usage_events(provider,source,event) ON DELETE CASCADE
-    );").map_err(err)?;
-    db.commit().map_err(err)?;
-    Ok(())
 }
 #[derive(Default, Clone, Copy)]
 struct Tokens {

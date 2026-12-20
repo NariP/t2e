@@ -13,8 +13,6 @@ type Result<T> = std::result::Result<T, String>;
 const LIFETIME: i64 = 86_400;
 const KEEP: i64 = 30 * 86_400;
 pub(crate) const AGAIN: &str = "다시 확인해 주세요.";
-const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS tickets(ticket TEXT PRIMARY KEY,thread TEXT NOT NULL,org TEXT NOT NULL,space TEXT NOT NULL,project INTEGER NOT NULL,kind TEXT NOT NULL,payload TEXT NOT NULL,card TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'pending',message TEXT,error TEXT,result TEXT,boot TEXT,expires INTEGER NOT NULL,created INTEGER NOT NULL);
-CREATE INDEX IF NOT EXISTS tickets_by_thread ON tickets(thread)";
 const UNCONFIRMED: &str = "확인되지 않은 실행: 실행 도중 앱이 꺼져 결과를 확인하지 못했어요. 대상의 상태를 직접 확인해 주세요.";
 
 use crate::err as error;
@@ -67,10 +65,6 @@ fn boot() -> &'static str {
     BOOT.get_or_init(|| uuid::Uuid::new_v4().to_string())
 }
 
-pub(crate) fn setup(db: &Connection) -> Result<()> {
-    db.execute_batch(SCHEMA).map_err(error)
-}
-
 fn open(root: &Path) -> Result<Connection> {
     crate::workspace::model::database(root)
 }
@@ -84,7 +78,6 @@ pub(crate) fn prepare(
 ) -> Result<Value> {
     let kind = kind(name)?;
     let draft = (kind.prepare)(root, db, origin, args)?;
-    setup(db)?;
     db.execute("DELETE FROM tickets WHERE created<unixepoch()-?", [KEEP])
         .map_err(error)?;
     let ticket = uuid::Uuid::new_v4().to_string();
@@ -227,7 +220,6 @@ pub fn review(root: &Path, ticket: &str) -> Result<Value> {
 }
 
 pub(crate) fn read_for(db: &Connection, thread: &str, ticket: &str) -> Result<Value> {
-    setup(db)?;
     let row = read(db, ticket).ok().filter(|row| row.thread == thread);
     row.map(|row| outcome(&row, true)).ok_or_else(|| {
         "No confirmation card with that ticket was made in this conversation.".into()
@@ -255,7 +247,6 @@ fn origin(db: &Connection, row: &Row) -> Result<Origin> {
 
 pub fn commit(root: &Path, ticket: &str) -> Result<Value> {
     let mut db = crate::workspace::model::database(root)?;
-    setup(&db)?;
     let row = read(&db, ticket)?;
     match row.state.as_str() {
         "pending" => {}

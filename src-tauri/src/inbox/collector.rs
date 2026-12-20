@@ -219,7 +219,9 @@ pub fn headless_requested() -> Option<Result<()>> {
         let path = home()?
             .join("Library/Application Support")
             .join(crate::dev::bundle_identifier());
-        if !path.join("workspace.sqlite3").is_file() {
+        let workspace = path.join("workspace.sqlite3");
+        crate::workspace::migrations::forbid_upgrades();
+        if !workspace.is_file() || crate::workspace::migrations::is_behind(&workspace)? {
             return Ok(());
         }
         #[cfg(target_os = "macos")]

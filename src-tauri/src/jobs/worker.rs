@@ -104,32 +104,6 @@ impl Service for LocalService<'_> {
             .ok_or("Share the current site from a paired Chrome profile first".into())
     }
 }
-fn config(root: &Path) -> Result<Connection> {
-    let mut db = database(root)?;
-    let tx = db
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(err)?;
-    tx.execute_batch("CREATE TABLE IF NOT EXISTS worker_hosts(id TEXT PRIMARY KEY,org TEXT NOT NULL,name TEXT NOT NULL,alias TEXT NOT NULL,capabilities TEXT NOT NULL,UNIQUE(org,alias))").map_err(err)?;
-    let columns = tx
-        .prepare("PRAGMA table_info(worker_hosts)")
-        .map_err(err)?
-        .query_map([], |row| row.get::<_, String>(1))
-        .map_err(err)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(err)?;
-    for column in ["connector_id", "account_id"] {
-        if !columns.iter().any(|name| name == column) {
-            tx.execute(
-                &format!("ALTER TABLE worker_hosts ADD COLUMN {column} TEXT"),
-                [],
-            )
-            .map_err(err)?;
-        }
-    }
-    tx.execute_batch("CREATE TABLE IF NOT EXISTS disabled_workers(id TEXT PRIMARY KEY REFERENCES worker_hosts(id) ON DELETE CASCADE);").map_err(err)?;
-    tx.commit().map_err(err)?;
-    Ok(db)
-}
 fn ssh(alias: &str, input: Input) -> Result<Value> {
     known_alias(alias)?;
     if std::env::var_os("T2E_PROFILE_ROOT").is_some() {
@@ -256,7 +230,7 @@ fn connect_with_source(
     }
     let caps: Capabilities = serde_json::from_value(remote["capabilities"].clone())
         .map_err(|_| "Invalid worker capabilities")?;
-    let mut db = config(root)?;
+    let mut db = database(root)?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
@@ -287,7 +261,7 @@ fn connect_with_source(
 }
 pub fn locations(root: &Path, org: &str) -> Result<Value> {
     t2e_worker::validate_id(org)?;
-    let db = config(root)?;
+    let db = database(root)?;
     let mut st = db
         .prepare("SELECT id,name,capabilities,connector_id,account_id FROM worker_hosts WHERE org=? AND id NOT IN(SELECT id FROM disabled_workers) ORDER BY name,id")
         .map_err(err)?;
@@ -328,7 +302,7 @@ pub(super) fn send_with(
         t2e_worker::tick(&mut db, &local, now)?;
         return Ok(result);
     }
-    let db = config(root)?;
+    let db = database(root)?;
     let alias: String = db
         .query_row(
             "SELECT alias FROM worker_hosts WHERE org=? AND id=? AND id NOT IN(SELECT id FROM disabled_workers)",
@@ -557,7 +531,7 @@ pub fn run_with(
             organization,
             location,
         } => {
-            config(root)?
+            database(root)?
                 .execute(
                     "INSERT OR IGNORE INTO disabled_workers SELECT id FROM worker_hosts WHERE org=? AND id=?",
                     params![organization, location],
@@ -641,11 +615,12 @@ mod source_tests {
     fn migrates_legacy_hosts_once_without_losing_worker_data() {
         let root = tempfile::tempdir().unwrap();
         database(root.path()).unwrap().execute_batch(
-            "CREATE TABLE worker_hosts(id TEXT PRIMARY KEY,org TEXT NOT NULL,name TEXT NOT NULL,alias TEXT NOT NULL,capabilities TEXT NOT NULL,UNIQUE(org,alias));
+            "DROP TABLE disabled_workers; DROP TABLE worker_hosts; PRAGMA user_version=0;
+             CREATE TABLE worker_hosts(id TEXT PRIMARY KEY,org TEXT NOT NULL,name TEXT NOT NULL,alias TEXT NOT NULL,capabilities TEXT NOT NULL,UNIQUE(org,alias));
              INSERT INTO worker_hosts VALUES('old','personal','Old','work','{\"journal\":true}');"
         ).unwrap();
         for _ in 0..2 {
-            let db = config(root.path()).unwrap();
+            let db = database(root.path()).unwrap();
             let row: (String, Option<String>, Option<String>) = db
                 .query_row(
                     "SELECT alias,connector_id,account_id FROM worker_hosts WHERE id='old'",

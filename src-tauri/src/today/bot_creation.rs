@@ -2,11 +2,6 @@ use super::{decide, err, Connection, Definition, OptionalExtension, Result};
 use rusqlite::params;
 use serde_json::{json, Value};
 
-pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS bot_creation_requests(
-    thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-    request TEXT NOT NULL, proposal INTEGER NOT NULL UNIQUE REFERENCES bot_proposals(id),
-    PRIMARY KEY(thread,request));";
-
 pub(super) const INSTRUCTIONS: &str = "When the user asks for a bot, or a persistent responsibility keeps coming back, first call bots to reuse an existing one, then call bot_propose with the name, responsibility, reason and the user message IDs it rests on. Ask a question if its purpose is unclear. bot_propose only saves a proposal: put its returned show block in your answer and the user creates the bot by accepting the card. T2E never acts on code blocks in your answer.";
 
 pub fn list(db: &Connection, org: Option<&str>, state: &str) -> Result<Vec<Value>> {

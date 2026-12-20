@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { workspaceVersion } from "./dev-profile.mjs";
 
 export const DEV_ID = "app.t2e.desktop.dev";
 const NAME = "t2e.Dev.app";
@@ -18,6 +19,7 @@ export function runningWork(file) {
   if (!existsSync(file)) return [];
   const db = new DatabaseSync(file, { readOnly: true });
   try {
+    workspaceVersion(db);
     return db
       .prepare(
         `SELECT t.title FROM run_jobs j JOIN threads t ON t.id=j.thread

@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   BUDGET,
+  allowedSql,
+  allowedSqlProblems,
   budgetProblems,
+  inspectMigrations,
   inspectPlans,
   inspectRepository,
   inspectSchema,
@@ -141,6 +144,120 @@ test("an index no query uses and no foreign key needs is reported", () => {
   assert.deepEqual(inspectPlans(schema, files, []).unusedIndexes, ["notes_by_kind"]);
 });
 
+test("schema statements belong to migrations and the frozen baseline", () => {
+  const ddl = (name) => ({
+    name,
+    text: `fn f(db: &Connection) { db.execute_batch("CREATE TABLE IF NOT EXISTS a(id); CREATE UNIQUE INDEX b ON a(id)"); }
+      fn g(db: &Connection) { db.execute_batch(&format!("ALTER TABLE {t} ADD COLUMN c")); }`,
+  });
+  const files = [
+    ddl("notes.rs"),
+    ddl("notes_tests.rs"),
+    ddl("workspace/migrations/rebuild.rs"),
+    ddl("workspace/legacy_baseline/today.rs"),
+  ];
+  assert.deepEqual(inspectMigrations(files).ddlOutsideMigrations, [
+    "notes.rs:1 CREATE TABLE",
+    "notes.rs:1 CREATE UNIQUE INDEX",
+    "notes.rs:2 ALTER TABLE",
+  ]);
+});
+
+test("schema statements are found in any case and at any place in a batch", () => {
+  const files = [
+    {
+      name: "notes.rs",
+      text: `fn f(db: &Connection) { db.execute_batch("DELETE FROM a; create table b(id); Create Index c ON b(id)"); }`,
+    },
+  ];
+  assert.deepEqual(
+    inspectMigrations(files).ddlOutsideMigrations.map((item) => item.toLowerCase()),
+    ["notes.rs:1 create table", "notes.rs:1 create index"],
+  );
+});
+
+test("every statement of a batch is compiled and checked for scans", () => {
+  const files = [
+    {
+      name: "feed.rs",
+      text: `fn a(db: &Connection) { db.execute_batch("PRAGMA foreign_keys=ON; DELETE FROM messages WHERE id=1; UPDATE messages SET gone=';' WHERE id=1;
+        DELETE FROM messages WHERE body='x'"); }`,
+    },
+  ];
+  const found = inspectPlans(PARENTS, files, ["messages"]);
+  assert.deepEqual(found.unpreparedSql, ["feed.rs: UPDATE messages SET gone=';' WHERE id=1"]);
+  assert.deepEqual(found.largeTableScans, ["feed.rs:2 messages"]);
+});
+
+test("a comment in front of a statement does not hide it", () => {
+  const files = [
+    {
+      name: "feed.rs",
+      text: `const A: &str = r#"SELECT id FROM threads WHERE id=1; -- a note; with a semicolon
+        UPDATE messages SET missing=1 WHERE id=1; /* another */ DELETE FROM gone"#;
+      const B: &str = "-- one\\n UPDATE messages SET absent=1 WHERE id=1";`,
+    },
+  ];
+  assert.deepEqual(inspectPlans(PARENTS, files, []).unpreparedSql, [
+    "feed.rs: UPDATE messages SET missing=1 WHERE id=1",
+    "feed.rs: DELETE FROM gone",
+    "feed.rs: UPDATE messages SET absent=1 WHERE id=1",
+  ]);
+});
+
+test("dropping objects and creating views also belongs to migrations", () => {
+  const files = [
+    {
+      name: "notes.rs",
+      text: `fn f(db: &Connection) { db.execute_batch("DROP TABLE a; drop index b; DROP TRIGGER c; DROP VIEW d; CREATE VIEW e AS SELECT 1"); }`,
+    },
+  ];
+  assert.equal(inspectMigrations(files).ddlOutsideMigrations.length, 5);
+});
+
+test("the list of SQL that cannot be compiled names each statement", () => {
+  const allowed = [
+    { file: "a.rs", sql: "SELECT x FROM y" },
+    { file: "a.rs", sql: "SELECT z FROM y" },
+  ];
+  const found = allowed.map(({ file, sql }) => `${file}: ${sql}`);
+  assert.deepEqual(allowedSqlProblems(found, allowed), []);
+  const swapped = allowedSqlProblems([found[0], "a.rs: SELECT other FROM y"], allowed);
+  assert.equal(swapped.length, 2, "fixing one and breaking another still fails");
+  assert.match(swapped[0], /SELECT other FROM y/);
+  assert.match(swapped[1], /SELECT z FROM y.*remove/s);
+});
+
+test("migration versions start at one and leave no gap", () => {
+  const list = (...versions) => [
+    {
+      name: "workspace/migrations/mod.rs",
+      text: versions.map((n) => `Migration { version: ${n}, name: "x" }`).join(),
+    },
+  ];
+  assert.deepEqual(inspectMigrations(list(1, 2, 3)).migrationGaps, []);
+  assert.deepEqual(inspectMigrations(list(1, 3, 3)).migrationGaps, ["2 is 3"]);
+  assert.deepEqual(inspectMigrations(list()).migrationGaps, ["no migrations"]);
+});
+
+test("a query that does not compile against the snapshot is listed", () => {
+  const files = [
+    {
+      name: "feed.rs",
+      text: `fn a(db: &Connection) { db.prepare("SELECT body FROM messages WHERE id=?"); }
+        fn b(db: &Connection) { db.prepare("SELECT gone FROM messages WHERE id=?"); }
+        fn c(db: &Connection) { db.execute("INSERT INTO missing(id) VALUES(?)", [1]); }
+        fn d() -> &'static str { "Select a conversation first" }
+        fn e() -> &'static str { "Update the app from the settings" }`,
+    },
+    { name: "feed_tests.rs", text: `fn a() { db.prepare("SELECT gone FROM messages WHERE 1"); }` },
+  ];
+  assert.deepEqual(inspectPlans(PARENTS, files, []).unpreparedSql, [
+    "feed.rs: SELECT gone FROM messages WHERE id=?",
+    "feed.rs: INSERT INTO missing(id) VALUES(?)",
+  ]);
+});
+
 test("a budget fails when the count rises and when it can be lowered", () => {
   const budget = { fkWithoutIndex: 1, notStrict: 0 };
   assert.deepEqual(budgetProblems({ fkWithoutIndex: ["a(b)"], notStrict: [] }, budget), []);
@@ -156,5 +273,7 @@ test("a budget fails when the count rises and when it can be lowered", () => {
 test("the repository stays within its schema budget", async () => {
   const found = await inspectRepository(new URL("../..", import.meta.url).pathname);
   assert.deepEqual(budgetProblems(found, BUDGET), []);
-  assert.equal(BUDGET.deferredTransactions, 0);
+  assert.deepEqual(allowedSqlProblems(found.unpreparedSql, await allowedSql()), []);
+  for (const rule of ["deferredTransactions", "ddlOutsideMigrations", "migrationGaps"])
+    assert.equal(BUDGET[rule], 0);
 });

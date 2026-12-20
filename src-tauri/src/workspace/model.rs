@@ -17,7 +17,7 @@ pub(crate) mod imported_folders;
 #[path = "journal.rs"]
 pub mod journal;
 #[path = "memory_tools.rs"]
-mod memory_tools;
+pub(crate) mod memory_tools;
 #[path = "relay.rs"]
 pub mod relay;
 #[path = "reminders.rs"]
@@ -46,10 +46,7 @@ pub(crate) fn with_file_types(list: &mut Value) {
 }
 use crate::err as error;
 
-const RESTART_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS restart_resumes(request TEXT PRIMARY KEY);
-    CREATE TABLE IF NOT EXISTS restart_resume_links(target TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,root TEXT NOT NULL);";
-
-fn table_exists(db: &Connection, table: &str) -> Result<bool> {
+pub(crate) fn table_exists(db: &Connection, table: &str) -> Result<bool> {
     db.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?)",
         [table],
@@ -107,254 +104,9 @@ pub(crate) fn completion_transaction<'a>(
 }
 
 pub fn database(root: &Path) -> Result<Connection> {
-    std::fs::create_dir_all(root).map_err(error)?;
-    use std::{
-        collections::HashMap,
-        os::unix::fs::MetadataExt,
-        path::PathBuf,
-        sync::{Arc, LazyLock, Mutex},
-    };
-    type Init = Arc<Mutex<Option<(u64, u64)>>>;
-    static PROFILES: LazyLock<Mutex<HashMap<PathBuf, Init>>> = LazyLock::new(Default::default);
-    let path = root
-        .canonicalize()
-        .map_err(error)?
-        .join("workspace.sqlite3");
-    let init = PROFILES
-        .lock()
-        .map_err(error)?
-        .entry(path.clone())
-        .or_default()
-        .clone();
-    let mut ready = init.lock().map_err(error)?;
-    let mut db = Connection::open(&path).map_err(error)?;
-    db.busy_timeout(Duration::from_secs(4)).map_err(error)?;
-    configure_connection(&db)?;
-    let file = path.metadata().map_err(error)?;
-    let identity = (file.dev(), file.ino());
-    if *ready != Some(identity) || !table_exists(&db, "threads")? {
-        let mode: String = db
-            .query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))
-            .map_err(error)?;
-        if mode != "wal" {
-            return Err("Workspace requires WAL support.".into());
-        }
-        initialize(&mut db)?;
-        *ready = Some(identity);
-    }
-    Ok(db)
+    super::migrations::database(root)
 }
 
-fn initialize(db: &mut Connection) -> Result<()> {
-    db.execute_batch("
-        CREATE TABLE IF NOT EXISTS spaces(id TEXT PRIMARY KEY DEFAULT(lower(hex(randomblob(16)))), kind TEXT NOT NULL, name TEXT NOT NULL, org TEXT NOT NULL, path TEXT UNIQUE, connected INTEGER NOT NULL DEFAULT 1, memory TEXT NOT NULL DEFAULT '');
-        CREATE TABLE IF NOT EXISTS threads(id TEXT PRIMARY KEY DEFAULT(lower(hex(randomblob(16)))), space TEXT NOT NULL REFERENCES spaces(id),title TEXT NOT NULL,draft TEXT NOT NULL DEFAULT '',archived INTEGER NOT NULL DEFAULT 0);
-        CREATE INDEX IF NOT EXISTS threads_by_space ON threads(space,archived);
-        CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,role TEXT NOT NULL,body TEXT NOT NULL, rating TEXT NOT NULL DEFAULT '',feedback TEXT NOT NULL DEFAULT '');
-        CREATE TABLE IF NOT EXISTS permissions(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,mode TEXT NOT NULL CHECK(mode IN ('ask','risky','allow')));
-        CREATE TABLE IF NOT EXISTS memories(id INTEGER PRIMARY KEY,space TEXT NOT NULL REFERENCES spaces(id), category TEXT NOT NULL CHECK(category IN ('note','run','decision','observation')),body TEXT NOT NULL);
-        CREATE INDEX IF NOT EXISTS memories_by_space ON memories(space,id);
-        CREATE TABLE IF NOT EXISTS thread_run_settings(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, request TEXT NOT NULL, settings TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS deliveries(request TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,text TEXT NOT NULL,state TEXT NOT NULL);
-        CREATE INDEX IF NOT EXISTS messages_by_thread ON messages(thread,id);
-        CREATE INDEX IF NOT EXISTS deliveries_by_thread ON deliveries(thread,state);
-        INSERT OR IGNORE INTO spaces(id,kind,name,org) VALUES('today','today','Today','');
-        CREATE TABLE IF NOT EXISTS message_attachments(message INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,digest TEXT NOT NULL,name TEXT NOT NULL,PRIMARY KEY(message,digest,name));").map_err(error)?;
-    crate::storage::media::setup(db)?;
-    db.execute_batch(crate::external_logs::SCHEMA)
-        .map_err(error)?;
-    super::tools::approval::install(db)?;
-    db.execute_batch(super::tools::workflows::state::SCHEMA)
-        .map_err(error)?;
-    db.execute_batch(super::tools::projects::folders::SCHEMA)
-        .map_err(error)?;
-    db.execute_batch(super::scratch::SCHEMA).map_err(error)?;
-    db.execute_batch(decisions::SCHEMA).map_err(error)?;
-    db.execute_batch(RESTART_SCHEMA).map_err(error)?;
-    db.execute_batch(memory_tools::SCHEMA).map_err(error)?;
-    db.execute_batch(fallback::SCHEMA).map_err(error)?;
-    db.execute_batch(crate::flows::SCHEMA).map_err(error)?;
-    db.execute_batch(super::review::SCHEMA).map_err(error)?;
-    db.execute_batch(history::SCHEMA).map_err(error)?;
-    db.execute_batch(crate::workspace::bridge::SCHEMA)
-        .map_err(error)?;
-    db.execute_batch(super::bridge::run_evidence::SCHEMA)
-        .map_err(error)?;
-    add_thread_session_profile(db)?;
-    crate::onboarding::profiles::ensure_schema(db)?;
-    feed::migrate(db)?;
-    add_message_columns(db)?;
-    decisions::migrate(db)?;
-    migrate_memories(db)?;
-    db.execute_batch("CREATE TABLE IF NOT EXISTS renderer_queue_submissions(request TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,body TEXT NOT NULL,row_id INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS renderer_submissions(request TEXT PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE);
-        CREATE TABLE IF NOT EXISTS thread_activity(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,updated TEXT NOT NULL);
-        CREATE TRIGGER IF NOT EXISTS renderer_thread_created AFTER INSERT ON threads BEGIN
-        INSERT INTO thread_activity VALUES(new.id,strftime('%Y-%m-%dT%H:%M:%fZ','now')); END;
-        DROP TRIGGER IF EXISTS renderer_message_added;").map_err(error)?;
-    crate::today::install(db)?;
-    db.execute_batch(crate::usage::context::SCHEMA)
-        .map_err(error)?;
-    db.execute_batch(run_context::SCHEMA).map_err(error)?;
-    relay::install(db)?;
-    db.execute_batch(followups::SCHEMA).map_err(error)?;
-    db.execute_batch(followups::LINKS).map_err(error)?;
-    delegation::install(db)?;
-    db.execute_batch(journal::SCHEMA).map_err(error)?;
-    db.execute_batch(reminders::SCHEMA).map_err(error)?;
-    db.execute_batch(crate::organizations::project_git::SCHEMA)
-        .map_err(error)?;
-    db.execute_batch(crate::organizations::run_records::SCHEMA)
-        .map_err(error)?;
-    let retention = crate::organizations::run_records::pending_retention(db)?;
-    crate::organizations::run_records::prune_due(db, retention)?;
-    imported_folders::setup(db)?;
-    sync::install(db)?;
-    crate::usage::setup(db)?;
-    crate::tickets::setup(db)?;
-    crate::inbox::model::setup(db)?;
-    crate::runners::custom::ensure_schema(db)?;
-    crate::jobs::swarm_board::ensure_schema(db)?;
-    crate::jobs::prepare_overview(db)?;
-    crate::today::bots::autonomy::install(db)?;
-    crate::routines::model::install(db)?;
-    db.execute_batch(crate::skill_improvement::SCHEMA)
-        .map_err(error)?;
-    super::tools::install_profiles(db)?;
-    db.execute_batch(crate::organizations::background::SCHEMA)
-        .map_err(error)?;
-    db.execute_batch(crate::renderer::catalog::SCHEMA)
-        .map_err(error)?;
-    Ok(())
-}
-fn add_message_columns(db: &Connection) -> Result<()> {
-    for (name, statement) in [
-        ("request", "ALTER TABLE messages ADD COLUMN request TEXT"),
-        ("run", "ALTER TABLE messages ADD COLUMN run TEXT"),
-        (
-            "internal",
-            "ALTER TABLE messages ADD COLUMN internal INTEGER NOT NULL DEFAULT 0",
-        ),
-    ] {
-        add_column(db, "messages", name, statement)?;
-    }
-    Ok(())
-}
-fn add_column(db: &Connection, table: &str, name: &str, statement: &str) -> Result<()> {
-    let exists = |db: &Connection| {
-        db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name=?)",
-            [table, name],
-            |r| r.get::<_, bool>(0),
-        )
-        .map_err(error)
-    };
-    if exists(db)? {
-        return Ok(());
-    }
-    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
-        .map_err(error)?;
-    if !exists(&tx)? {
-        tx.execute_batch(statement).map_err(error)?;
-    }
-    tx.commit().map_err(error)
-}
-fn migrate_memories(db: &Connection) -> Result<()> {
-    let had_fts: bool = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='memories_fts')",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(error)?;
-    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
-        .map_err(error)?;
-    for (name, ddl) in [
-        (
-            "org",
-            "ALTER TABLE memories ADD COLUMN org TEXT NOT NULL DEFAULT ''",
-        ),
-        (
-            "scope_kind",
-            "ALTER TABLE memories ADD COLUMN scope_kind TEXT NOT NULL DEFAULT 'project'",
-        ),
-        (
-            "namespace",
-            "ALTER TABLE memories ADD COLUMN namespace TEXT NOT NULL DEFAULT 'fact'",
-        ),
-        (
-            "certainty",
-            "ALTER TABLE memories ADD COLUMN certainty TEXT NOT NULL DEFAULT 'fact'",
-        ),
-        (
-            "source_ref",
-            "ALTER TABLE memories ADD COLUMN source_ref TEXT NOT NULL DEFAULT ''",
-        ),
-        (
-            "excerpt",
-            "ALTER TABLE memories ADD COLUMN excerpt TEXT NOT NULL DEFAULT ''",
-        ),
-        (
-            "archived",
-            "ALTER TABLE memories ADD COLUMN archived INTEGER NOT NULL DEFAULT 0",
-        ),
-        (
-            "revision",
-            "ALTER TABLE memories ADD COLUMN revision INTEGER NOT NULL DEFAULT 1",
-        ),
-    ] {
-        let present: bool = tx
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('memories') WHERE name=?)",
-                [name],
-                |r| r.get(0),
-            )
-            .map_err(error)?;
-        if !present {
-            tx.execute_batch(ddl).map_err(error)?;
-        }
-    }
-    tx.execute_batch(
-        "UPDATE memories SET org=coalesce((SELECT s.org FROM spaces s WHERE s.id=memories.space),'') WHERE org='';
-        UPDATE memories SET scope_kind=coalesce((SELECT CASE WHEN s.kind='project' THEN 'project' WHEN s.kind='today' THEN 'personal' ELSE 'org' END FROM spaces s WHERE s.id=memories.space),'project') WHERE scope_kind='project' AND space IN (SELECT id FROM spaces WHERE kind!='project');
-        UPDATE memories SET excerpt=substr(body,1,120) WHERE excerpt='' AND body!='';
-        CREATE INDEX IF NOT EXISTS memories_by_org_scope ON memories(org,scope_kind,archived,id);
-        CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(body,excerpt,content='memories',content_rowid='id',tokenize='unicode61');
-        CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
-            INSERT INTO memories_fts(rowid,body,excerpt) VALUES(new.id,new.body,new.excerpt);
-        END;
-        CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
-            INSERT INTO memories_fts(memories_fts,rowid,body,excerpt) VALUES('delete',old.id,old.body,old.excerpt);
-        END;
-        CREATE TRIGGER IF NOT EXISTS memories_au AFTER UPDATE ON memories BEGIN
-            INSERT INTO memories_fts(memories_fts,rowid,body,excerpt) VALUES('delete',old.id,old.body,old.excerpt);
-            INSERT INTO memories_fts(rowid,body,excerpt) VALUES(new.id,new.body,new.excerpt);
-        END;",
-    )
-    .map_err(error)?;
-    if !had_fts {
-        tx.execute_batch("INSERT INTO memories_fts(memories_fts) VALUES('rebuild');")
-            .map_err(error)?;
-    }
-    tx.commit().map_err(error)
-}
-fn add_thread_session_profile(db: &Connection) -> Result<()> {
-    let sql =
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('thread_sessions') WHERE name='profile_id')";
-    let present: bool = db.query_row(sql, [], |r| r.get(0)).map_err(error)?;
-    if present {
-        return Ok(());
-    }
-    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
-        .map_err(error)?;
-    let present: bool = tx.query_row(sql, [], |r| r.get(0)).map_err(error)?;
-    if !present {
-        tx.execute_batch(
-            "ALTER TABLE thread_sessions ADD COLUMN profile_id TEXT NOT NULL DEFAULT ''",
-        )
-        .map_err(error)?;
-    }
-    tx.commit().map_err(error)
-}
 pub(crate) fn link_attachments(
     tx: &Connection,
     thread: &str,
@@ -365,7 +117,6 @@ pub(crate) fn link_attachments(
     if files.is_empty() {
         return Ok(());
     }
-    crate::storage::media::setup(tx)?;
     for file in files {
         let valid: bool = tx
             .query_row(
@@ -787,8 +538,11 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
         Mutation::SaveMemory{id,space,category,text}=>{
             let body=required(&text,12000)?;
             let saved:i64=match id {
-                Some(id)=>tx.query_row("UPDATE memories SET category=?,body=? WHERE id=? AND space=? RETURNING id",params![category,body,id,space],|r|r.get(0)).map_err(error)?,
-                None=>tx.query_row("INSERT INTO memories(space,category,body) SELECT id,?,? FROM spaces WHERE id=? AND kind='project' AND connected=1 RETURNING id",params![category,body,space],|r|r.get(0)).map_err(error)?,
+                Some(id)=>tx.query_row("UPDATE memories SET excerpt=CASE WHEN excerpt=substr(body,1,120) THEN substr(?2,1,120) ELSE excerpt END,category=?1,body=?2 WHERE id=?3 AND space=?4 RETURNING id",params![category,body,id,space],|r|r.get(0)).map_err(error)?,
+                None=>{
+                    let project:String=tx.query_row("SELECT id FROM spaces WHERE id=? AND kind='project' AND connected=1",[space],|r|r.get(0)).map_err(error)?;
+                    memory_tools::add(&tx,&project,&category,body)?
+                }
             };
             json!({"id":saved})
         }
@@ -1343,7 +1097,6 @@ pub fn turn_with_options(
             task,
             allow: crate::today::bots::allowed_actions(&tx, &request.id)?,
             read_only: {
-                tx.execute_batch(super::review::SCHEMA).map_err(error)?;
                 tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM peer_reviews WHERE thread=?1 AND ?2 LIKE request||'-%') OR EXISTS(SELECT 1 FROM bot_design_reviews WHERE review=?1)",
                     params![request.id, request.request],

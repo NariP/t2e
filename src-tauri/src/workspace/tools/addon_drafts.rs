@@ -4,7 +4,6 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::Path;
 
-const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS addon_drafts(id TEXT PRIMARY KEY,thread TEXT NOT NULL,org TEXT NOT NULL,project TEXT,bundle TEXT NOT NULL,base TEXT,base_revision INTEGER,base_name TEXT,state TEXT NOT NULL DEFAULT 'draft',artifact TEXT,created INTEGER NOT NULL DEFAULT(unixepoch()))";
 const KINDS: [&str; 3] = ["addon", "workflow", "script"];
 
 fn context(org: &str, project: Option<&str>) -> Value {
@@ -76,7 +75,6 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
         None => None,
     };
     bundle.validate()?;
-    ctx.db.execute_batch(SCHEMA).map_err(error)?;
     let id = uuid::Uuid::new_v4().to_string();
     ctx.db
         .execute(
@@ -130,7 +128,6 @@ type DraftRow = (
 );
 
 fn load(db: &Connection, id: &str) -> Result<Draft> {
-    db.execute_batch(SCHEMA).map_err(error)?;
     let row: Option<DraftRow> = db
         .query_row(
             "SELECT org,project,bundle,base,base_revision,base_name,state,artifact FROM addon_drafts WHERE id=?",

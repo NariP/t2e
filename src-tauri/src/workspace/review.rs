@@ -4,7 +4,6 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 use std::path::Path;
 
-pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS peer_reviews(request TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,selection TEXT NOT NULL,snapshot TEXT NOT NULL,stage TEXT NOT NULL,first_reply TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS peer_reviews_by_thread ON peer_reviews(thread); CREATE TABLE IF NOT EXISTS peer_review_order(request TEXT PRIMARY KEY REFERENCES peer_reviews(request) ON DELETE CASCADE,first_reviewer TEXT NOT NULL CHECK(first_reviewer IN ('claude','codex'))); CREATE TABLE IF NOT EXISTS peer_review_pair(request TEXT PRIMARY KEY REFERENCES peer_reviews(request) ON DELETE CASCADE,first_reviewer TEXT NOT NULL,second_reviewer TEXT NOT NULL);";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {

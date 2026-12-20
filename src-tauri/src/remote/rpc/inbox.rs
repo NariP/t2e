@@ -114,7 +114,6 @@ impl Rpc<'_> {
         Ok(json!({"sources":sources,"items":items}))
     }
     pub(super) fn inbox(&mut self, cmd: &str, args: &Value) -> Result<Value> {
-        model::setup(self.db)?;
         if matches!(cmd, "inbox_state" | "notices" | "notices_list") {
             return self.notifications(args["org"].as_str());
         }

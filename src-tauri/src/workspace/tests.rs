@@ -1362,7 +1362,8 @@ fn a_peer_review_run_reaches_the_runner_read_only() {
         .as_str()
         .unwrap()
         .to_owned();
-    db.execute_batch(crate::workspace::review::SCHEMA).unwrap();
+    db.execute_batch(crate::workspace::legacy_baseline::workspace::PEER_REVIEWS)
+        .unwrap();
     db.execute(
         "INSERT INTO peer_reviews(request,thread,selection,snapshot,stage) VALUES('rev',?,'[]','diff','first')",
         [&id],
@@ -1861,8 +1862,8 @@ fn a_cancelled_inquiry_is_shown_for_half_an_hour_and_old_records_are_not() {
             action TEXT NOT NULL,instruction TEXT NOT NULL,queue_request TEXT NOT NULL UNIQUE,state TEXT NOT NULL DEFAULT 'queued');",
     )
     .unwrap();
-    relay::install(&db).unwrap();
-    relay::install(&db).unwrap();
+    crate::workspace::legacy_baseline::workspace::relay(&db).unwrap();
+    crate::workspace::legacy_baseline::workspace::relay(&db).unwrap();
     db.execute_batch(
         "PRAGMA foreign_keys=OFF;
          CREATE TABLE threads(id TEXT PRIMARY KEY,title TEXT);

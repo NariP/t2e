@@ -87,9 +87,6 @@ pub struct Dispatch {
 }
 
 pub(crate) const LIST: &str = "SELECT r.id,r.definition,r.enabled,r.next_at,(SELECT json_object('status',status,'reason',CASE WHEN detail='target_busy' THEN detail END,'detail',detail,'thread',thread,'at',due) FROM routine_runs WHERE routine=r.id ORDER BY rowid DESC LIMIT 1) FROM routines r WHERE r.org=? ORDER BY json_extract(r.definition,'$.name'),r.id";
-pub fn install(db: &Connection) -> Result<()> {
-    db.execute_batch("CREATE TABLE IF NOT EXISTS routines(id TEXT PRIMARY KEY,org TEXT NOT NULL,definition TEXT NOT NULL,enabled INTEGER NOT NULL,next_at INTEGER, parent TEXT REFERENCES routines(id) DEFERRABLE INITIALLY DEFERRED); CREATE INDEX IF NOT EXISTS routines_by_org ON routines(org); CREATE INDEX IF NOT EXISTS routines_due ON routines(next_at) WHERE enabled=1 AND next_at IS NOT NULL; CREATE INDEX IF NOT EXISTS routines_after ON routines(parent) WHERE parent IS NOT NULL; CREATE TABLE IF NOT EXISTS routine_runs(id TEXT PRIMARY KEY,routine TEXT NOT NULL REFERENCES routines(id),cause TEXT NOT NULL,due INTEGER NOT NULL,thread TEXT,status TEXT NOT NULL,detail TEXT,UNIQUE(routine,cause)); CREATE INDEX IF NOT EXISTS routine_pending ON routine_runs(status,due);").map_err(err)
-}
 pub fn advance(at: i64, repeat: Repeat, now: i64) -> Result<Option<i64>> {
     if repeat == Repeat::Once {
         return Ok(None);
@@ -894,13 +891,6 @@ pub fn promote_weekly_memories(
     if !allowed {
         return Err("Choose a project in this organization.".into());
     }
-    tx.execute_batch(
-        "CREATE TABLE IF NOT EXISTS weekly_memory_candidates(
-        org_scope TEXT NOT NULL,project TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
-        scope_kind TEXT NOT NULL,kind TEXT NOT NULL,pattern TEXT NOT NULL,example TEXT NOT NULL,
-        promoted_from_ids TEXT NOT NULL,PRIMARY KEY(org_scope,project,scope_kind,kind,pattern))",
-    )
-    .map_err(err)?;
     tx.execute(
         "DELETE FROM weekly_memory_candidates WHERE org_scope=? AND project=?",
         params![org, project],
@@ -942,3 +932,6 @@ pub fn promote_weekly_memories(
     tx.commit().map_err(err)?;
     Ok(Value::Array(candidates))
 }
+
+#[cfg(test)]
+pub(crate) use crate::workspace::legacy_baseline::jobs::routines as install;

@@ -3,25 +3,6 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
-pub(super) fn setup(db: &mut Connection) -> Result<()> {
-    let has = |db: &Connection| {
-        db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='imported_project_folders')", [], |r| r.get::<_, bool>(0)).map_err(error)
-    };
-    if has(db)? {
-        return Ok(());
-    }
-    let tx = db
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(error)?;
-    if !has(&tx)? {
-        tx.execute_batch("CREATE TABLE IF NOT EXISTS migration_ids(kind TEXT NOT NULL,source TEXT NOT NULL,target TEXT NOT NULL,digest BLOB NOT NULL,PRIMARY KEY(kind,source));
-          CREATE TABLE imported_project_folders(project TEXT PRIMARY KEY REFERENCES spaces(id) ON DELETE CASCADE, approved INTEGER NOT NULL DEFAULT 0);
-          INSERT INTO imported_project_folders(project) SELECT DISTINCT s.id FROM migration_ids m JOIN spaces s ON m.target=s.id WHERE m.kind='project' AND s.kind='project';
-          UPDATE spaces SET connected=0 WHERE id IN (SELECT project FROM imported_project_folders);").map_err(error)?;
-    }
-    tx.commit().map_err(error)
-}
-
 pub(crate) fn connect(
     db: &Connection,
     org: &str,

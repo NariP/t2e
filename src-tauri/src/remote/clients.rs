@@ -5,13 +5,6 @@ use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, String>;
 use crate::err;
-pub(super) fn setup(db: &Connection) -> Result<()> {
-    super::store::schema(db)?;
-    db.execute_batch("CREATE TABLE IF NOT EXISTS client_requests(id TEXT PRIMARY KEY, org TEXT NOT NULL, device TEXT NOT NULL, thread TEXT, prompt TEXT NOT NULL, state TEXT NOT NULL, response TEXT, expires INTEGER NOT NULL);
-       CREATE INDEX IF NOT EXISTS client_request_device ON client_requests(device,expires);
-       CREATE INDEX IF NOT EXISTS client_request_org ON client_requests(org,expires);
-       CREATE TRIGGER IF NOT EXISTS forget_client_requests AFTER DELETE ON remote_devices BEGIN DELETE FROM client_requests WHERE device=OLD.id; END;").map_err(err)
-}
 fn checked(text: &str) -> Result<&str> {
     let text = text.trim();
     if text.is_empty() || text.len() > 32768 {
@@ -27,7 +20,6 @@ struct Entry<'a> {
     text: &'a str,
 }
 fn create(db: &Connection, entry: Entry<'_>, now: i64) -> Result<Value> {
-    setup(db)?;
     let Entry {
         org,
         device,
@@ -77,7 +69,6 @@ pub(super) fn result(
     id: Uuid,
     now: i64,
 ) -> Result<Value> {
-    setup(db)?;
     let sql = format!(
         "SELECT state,response FROM client_requests
         WHERE id=?1 AND device=?2 AND expires>?3 AND org IN ({})",
@@ -97,7 +88,6 @@ pub(super) fn result(
     .ok_or("Request is unavailable".into())
 }
 pub(super) fn inbox(db: &Connection, org: &str, now: i64) -> Result<Value> {
-    setup(db)?;
     if !store::visible(db, org) {
         return Ok(json!([]));
     }
@@ -148,7 +138,6 @@ fn scoped_request(
 }
 
 pub(super) fn accept(db: &mut Connection, org: &str, id: Uuid, now: i64) -> Result<Value> {
-    setup(db)?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
@@ -179,7 +168,6 @@ pub(super) fn respond(
     text: &str,
     now: i64,
 ) -> Result<Value> {
-    setup(db)?;
     let text = checked(text)?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)

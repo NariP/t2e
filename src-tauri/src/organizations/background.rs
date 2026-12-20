@@ -1,5 +1,5 @@
 use super::project_git;
-use crate::workspace::model;
+use crate::workspace::{migrations, model};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -27,14 +27,6 @@ pub(crate) fn directory(root: &Path, thread: &str) -> Result<(PathBuf, String)> 
         org,
     ))
 }
-pub(crate) const SCHEMA:&str="CREATE TABLE IF NOT EXISTS background_commands(id TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,recipe TEXT NOT NULL,script TEXT NOT NULL,cwd TEXT NOT NULL,state TEXT NOT NULL,pid INTEGER,started INTEGER,output TEXT NOT NULL DEFAULT '',code INTEGER);CREATE INDEX IF NOT EXISTS background_queue ON background_commands(state);
-CREATE TRIGGER IF NOT EXISTS background_receipt AFTER UPDATE OF state ON background_commands
-WHEN old.state IN ('running','starting') AND new.state IN ('complete','failed','interrupted')
-BEGIN
-    INSERT INTO async_results(thread,kind,target,summary) VALUES(new.thread,'background',new.id,
-    new.recipe||' · '||new.state||coalesce(', exit '||new.code,'')||char(10)||substr(new.output,-2000))
-    ON CONFLICT(thread,kind,target) DO UPDATE SET summary=excluded.summary;
-END;";
 fn open(root: &Path) -> Result<Connection> {
     model::database(root)
 }
@@ -82,6 +74,25 @@ pub enum Action {
     },
 }
 const LIMIT_SECONDS: i64 = 2 * 60 * 60;
+pub(crate) fn is_alive(pid: i32) -> bool {
+    rustix::process::Pid::from_raw(pid).is_some_and(|id| {
+        !rustix::process::test_kill_process(id).is_err_and(|e| e == rustix::io::Errno::SRCH)
+    })
+}
+pub(crate) fn is_worker(pid: i32, id: &str) -> bool {
+    if !is_alive(pid) {
+        return false;
+    }
+    Command::new("/bin/ps")
+        .args(["-ww", "-o", "args=", "-p", &pid.to_string()])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .is_none_or(|out| {
+            let args = String::from_utf8_lossy(&out.stdout);
+            args.contains("--t2e-project-job") && args.contains(id)
+        })
+}
 fn kill_group(pid: Option<i32>) {
     if let Some(group) = pid.and_then(rustix::process::Pid::from_raw) {
         let _ = rustix::process::kill_process_group(group, rustix::process::Signal::TERM);
@@ -164,12 +175,7 @@ pub(crate) fn recover(db: &mut Connection) -> Result<()> {
         finish(db, &id, "failed", None, "Stopped after two hours.")?;
     }
     for (id, pid) in active {
-        if pid
-            .and_then(rustix::process::Pid::from_raw)
-            .is_none_or(|id| {
-                rustix::process::test_kill_process(id).is_err_and(|e| e == rustix::io::Errno::SRCH)
-            })
-        {
+        if !pid.is_some_and(is_alive) {
             finish(
                 db,
                 &id,
@@ -194,10 +200,26 @@ pub(crate) fn refill(root: &Path, db: &Connection, app: &tauri::AppHandle) -> Re
     }
     Ok(())
 }
+const STARTS: &str = "background-starts.lock";
+
+pub(crate) struct StartsHeld {
+    _gate: fs::File,
+}
+
+pub(crate) fn hold_starts(root: &Path) -> Result<StartsHeld> {
+    let gate = migrations::until(std::time::Duration::from_secs(5), || {
+        migrations::exclusive_file(root, STARTS)
+    })?;
+    Ok(StartsHeld { _gate: gate })
+}
+
 fn dispatch(root: &Path, program: &Path, app: Option<&tauri::AppHandle>) -> Result<()> {
     let mut db = open(root)?;
     recover(&mut db)?;
     loop {
+        let Some(_starting) = migrations::share_file(root, STARTS)? else {
+            return Ok(());
+        };
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(err)?;
@@ -402,6 +424,7 @@ pub fn headless() -> Option<Result<()>> {
     if args.next().as_deref() != Some(std::ffi::OsStr::new("--t2e-project-job")) {
         return None;
     }
+    crate::workspace::migrations::forbid_upgrades();
     Some((|| {
         let path = PathBuf::from(args.next().ok_or("Missing job profile")?);
         let id = args
@@ -427,3 +450,7 @@ pub fn job_state(db: &Connection, org: &str, id: &str) -> Result<Option<String>>
     }
     db.query_row("SELECT j.state FROM background_commands j JOIN threads t ON j.thread=t.id JOIN spaces s ON s.id=t.space WHERE j.id=? AND s.org=?",params![id,org],|r|r.get(0)).optional().map_err(err)
 }
+
+#[cfg(test)]
+#[path = "background_tests.rs"]
+mod tests;

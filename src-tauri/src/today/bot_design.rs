@@ -1,8 +1,4 @@
 use super::*;
-pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS bot_design_reviews(
- design TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
- review TEXT UNIQUE NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
- active TEXT UNIQUE NOT NULL,round INTEGER NOT NULL,state TEXT NOT NULL);";
 
 fn clip(text: &str, limit: usize) -> String {
     text.trim().chars().take(limit).collect()

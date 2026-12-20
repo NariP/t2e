@@ -2,7 +2,6 @@ use super::{err, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
-pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS conversation_context(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,used INTEGER,window INTEGER,cached INTEGER,input INTEGER);";
 #[derive(Default, Serialize)]
 pub struct Meter {
     pub used: Option<i64>,

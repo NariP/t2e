@@ -8,11 +8,6 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
-pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS workflow_runs(
-    id TEXT PRIMARY KEY, artifact TEXT NOT NULL, org TEXT NOT NULL, thread TEXT NOT NULL,
-    body TEXT NOT NULL, state TEXT NOT NULL, updated INTEGER NOT NULL DEFAULT (unixepoch())
-); CREATE INDEX IF NOT EXISTS workflow_runs_state ON workflow_runs(state,updated);";
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Status {

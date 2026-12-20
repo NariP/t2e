@@ -10,7 +10,6 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, String>;
-pub const SCHEMA:&str="CREATE TABLE IF NOT EXISTS project_worktrees(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, state TEXT NOT NULL CHECK(state IN ('active','source','removing')))";
 use crate::err;
 const FILE_LIMIT: usize = 256 * 1024;
 fn git_process(cwd: &Path) -> Command {

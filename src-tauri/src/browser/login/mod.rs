@@ -16,7 +16,6 @@ type Result<T> = std::result::Result<T, String>;
 fn err(_: impl std::fmt::Display) -> String {
     "Could not access the saved login".into()
 }
-const SCHEMA:&str="CREATE TABLE IF NOT EXISTS browser_logins(id TEXT PRIMARY KEY REFERENCES secrets(id),org TEXT NOT NULL,origin TEXT NOT NULL,label TEXT NOT NULL,UNIQUE(org,origin,label))";
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Credential {
@@ -50,7 +49,8 @@ fn save(
     let id = Uuid::new_v4();
     let bytes = Zeroizing::new(serde_json::to_vec(cred).map_err(err)?);
     vault::write_secrets_with(root, key, &[(&id.to_string(), &bytes)], |db| {
-        db.execute_batch(SCHEMA).map_err(err)?;
+        db.execute_batch(crate::workspace::legacy_baseline::other_files::BROWSER_LOGINS)
+            .map_err(err)?;
         db.execute(
             "INSERT INTO browser_logins VALUES(?,?,?,?)",
             params![id.to_string(), org, origin, label.trim()],
@@ -120,7 +120,8 @@ pub(crate) fn labels(root: &Path, org: &str, origin: &str) -> Result<Value> {
         return Ok(json!([]));
     }
     let db = Connection::open(path).map_err(err)?;
-    db.execute_batch(SCHEMA).map_err(err)?;
+    db.execute_batch(crate::workspace::legacy_baseline::other_files::BROWSER_LOGINS)
+        .map_err(err)?;
     let mut q = db
         .prepare("SELECT id,label FROM browser_logins WHERE org=? AND origin=? ORDER BY label")
         .map_err(err)?;
@@ -152,7 +153,8 @@ fn read(
     key: &impl vault::WrappingKey,
 ) -> Result<Credential> {
     let db = Connection::open(root.join("vault.sqlite")).map_err(err)?;
-    db.execute_batch(SCHEMA).map_err(err)?;
+    db.execute_batch(crate::workspace::legacy_baseline::other_files::BROWSER_LOGINS)
+        .map_err(err)?;
     let bound: Option<i64> = db
         .query_row(
             "SELECT 1 FROM browser_logins WHERE id=? AND org=? AND origin=?",

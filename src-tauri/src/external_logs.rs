@@ -9,8 +9,6 @@ pub mod skills;
 mod tests;
 type Result<T> = std::result::Result<T, String>;
 
-pub(crate) const SCHEMA:&str="CREATE TABLE IF NOT EXISTS external_logs(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, project TEXT NOT NULL,runner TEXT NOT NULL,remote_id TEXT NOT NULL,path TEXT NOT NULL,stamp TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT '',UNIQUE(runner,remote_id));
-    CREATE TABLE IF NOT EXISTS external_items(thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,source_key TEXT NOT NULL,message INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,PRIMARY KEY(thread,source_key));";
 fn open(root: &Path) -> Result<Connection> {
     model::database(root)
 }

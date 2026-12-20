@@ -7,10 +7,6 @@ use std::{
 type Result<T> = std::result::Result<T, String>;
 use crate::err as error;
 
-pub(crate) const SCHEMA:&str="CREATE TABLE IF NOT EXISTS runner_scratch(thread TEXT PRIMARY KEY,due INTEGER NOT NULL);
-CREATE TRIGGER IF NOT EXISTS runner_scratch_finished AFTER UPDATE OF state ON deliveries
-WHEN NEW.state<>'submitted' BEGIN UPDATE runner_scratch SET due=unixepoch()+604800 WHERE thread=NEW.thread; END;";
-
 pub(crate) fn safe_id(id: &str) -> bool {
     matches!(Path::new(id).components().next(),Some(Component::Normal(name)) if name==id)
 }

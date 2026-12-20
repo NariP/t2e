@@ -9,8 +9,6 @@ mod bot_calls;
 mod bot_consult;
 mod bot_handoff;
 mod bots;
-mod write_paths;
-pub(super) use bots::install_profiles;
 mod briefing;
 mod browser;
 mod browser_control;
@@ -55,6 +53,7 @@ mod tickets;
 mod waits;
 mod weather;
 pub mod workflows;
+mod write_paths;
 pub(super) type Result<T> = std::result::Result<T, String>;
 pub enum Effect<'a> {
     Drain(&'a str),

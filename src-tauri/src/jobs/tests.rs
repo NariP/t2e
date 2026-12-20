@@ -286,10 +286,9 @@ fn generation_completion_restores_original_runner_settings_and_queues_one_scoped
         .as_str()
         .unwrap()
         .to_owned();
-    db.execute_batch("CREATE TABLE IF NOT EXISTS creative_jobs(id TEXT PRIMARY KEY,org TEXT,thread TEXT,state TEXT)").unwrap();
     let item = uuid::Uuid::new_v4().to_string();
     db.execute(
-        "INSERT INTO creative_jobs(id,org,thread,state)VALUES(?,'work',?,'polling')",
+        "INSERT INTO creative_jobs(id,org,thread,input,state,due,created)VALUES(?,'work',?,'{}','polling',0,0)",
         rusqlite::params![item, thread],
     )
     .unwrap();
@@ -1359,7 +1358,7 @@ fn idle_background_deadline_is_scheduled_and_result_is_delivered_once_after_reop
 fn generation_terminal_transitions_return_each_result_to_its_origin_once() {
     let root = tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
-    crate::storage::creative::prepare(&db).unwrap();
+    crate::workspace::legacy_baseline::on_demand::creative(&db).unwrap();
     db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('s','project','Project','org');
     INSERT INTO threads(id,space,title) VALUES('a','s','A');
     INSERT INTO thread_run_settings VALUES('a','first','{\"runner\":\"codex\",\"model\":\"selected\"}');
@@ -1444,7 +1443,7 @@ fn existing_profile_preserves_records_and_avoids_duplicate_group_result_on_upgra
         now(),
     )
     .unwrap();
-    db.execute_batch("DROP TRIGGER background_receipt; DROP TABLE async_results; DROP TABLE journal_record_keys; PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+    db.execute_batch("DROP TRIGGER background_receipt; DROP TABLE async_results; DROP TABLE journal_record_keys; PRAGMA user_version=0; PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
     drop(db);
     let new = tempdir().unwrap();
     std::fs::copy(

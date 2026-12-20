@@ -13,7 +13,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 pub type Result<T> = std::result::Result<T, String>;
-use crate::err;
+use crate::{err, workspace::migrations::Reader};
 pub fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -21,18 +21,6 @@ pub fn now() -> i64 {
         .as_secs() as i64
 }
 static CHANGED: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
-pub(super) fn init(db: &Connection) -> Result<()> {
-    db.execute_batch("CREATE TABLE IF NOT EXISTS run_jobs(id TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,record TEXT NOT NULL,started INTEGER NOT NULL DEFAULT 0,short_count INTEGER NOT NULL DEFAULT 0,short_seconds INTEGER NOT NULL DEFAULT 0,subject TEXT,deadline INTEGER,result TEXT);
-        CREATE TABLE IF NOT EXISTS run_origins(job TEXT PRIMARY KEY REFERENCES run_jobs(id) ON DELETE CASCADE,state TEXT NOT NULL,at INTEGER NOT NULL);
-        CREATE TRIGGER IF NOT EXISTS run_first_state AFTER INSERT ON run_jobs BEGIN
-        INSERT INTO run_origins(job,state,at) VALUES(NEW.id,json_extract(NEW.record,'$.state'),json_extract(NEW.record,'$.nextAt'));END;
-        CREATE INDEX IF NOT EXISTS run_jobs_state ON run_jobs(json_extract(record,'$.state'),started);
-        CREATE INDEX IF NOT EXISTS run_jobs_wait ON run_jobs(subject) WHERE subject IS NOT NULL;
-        CREATE TABLE IF NOT EXISTS run_policy(id INTEGER PRIMARY KEY CHECK(id=1),stall INTEGER NOT NULL);
-        INSERT OR IGNORE INTO run_policy VALUES(1,30);
-        DROP TABLE IF EXISTS interrupted_notices_ack;").map_err(err)?;
-    super::resume::init(db)
-}
 struct Selected<'a> {
     db: &'a Connection,
     id: &'a str,
@@ -606,47 +594,23 @@ pub(super) fn next_due(root: &Path) -> Result<Option<i64>> {
     if !path.is_file() {
         return Ok(None);
     }
-    let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(err)?;
-    let exists = |table: &str| {
-        db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)",
-            [table],
-            |r| r.get::<_, bool>(0),
-        )
-        .map_err(err)
-    };
-    if exists("wait_resumes")? && !exists("async_results")? {
+    let Reader::Current(db) = crate::workspace::migrations::reader(&path)? else {
         return Ok(Some(0));
-    }
-    let waits = if exists("run_jobs")? {
-        db.query_row(
+    };
+    let waits = db
+        .query_row(
             "SELECT MIN(json_extract(record,'$.nextAt')) FROM run_jobs WHERE subject IS NOT NULL",
             [],
             |r| r.get::<_, Option<i64>>(0),
         )
-        .map_err(err)?
-    } else {
-        None
-    };
-    let scratch = if exists("runner_scratch")? {
-        db.query_row("SELECT min(due) FROM runner_scratch", [], |r| {
+        .map_err(err)?;
+    let scratch = db
+        .query_row("SELECT min(due) FROM runner_scratch", [], |r| {
             r.get::<_, Option<i64>>(0)
         })
-        .map_err(err)?
-    } else {
-        None
-    };
-    let archive = if exists("tasks")? {
-        crate::workspace::model::delegation::next_archive_at(&db)?
-    } else {
-        None
-    };
-    let check = if exists("run_jobs")? && exists("deliveries")? {
-        interruption::due(&db)?
-    } else {
-        None
-    };
+        .map_err(err)?;
+    let archive = crate::workspace::model::delegation::next_archive_at(&db)?;
+    let check = interruption::due(&db)?;
     Ok(waits
         .into_iter()
         .chain(check)
@@ -1307,97 +1271,5 @@ fn performance_contract_forty_status_changes_keep_only_initial_and_latest_state(
 }
 
 #[cfg(test)]
-#[test]
-fn performance_contract_wait_releases_capacity_and_resumes_once() -> Result<()> {
-    use super::resume;
-    use crate::workspace::model::followups;
-    use RunnerId::Codex;
-
-    fn finish(db: &Connection, job: &Job) -> Result<()> {
-        kit::finish(
-            &Selected { db, id: &job.id },
-            job,
-            State::Succeeded,
-            Value::Null,
-            0,
-        )
-    }
-
-    let mut db = Connection::open_in_memory().map_err(err)?;
-    db.execute_batch(
-        "PRAGMA foreign_keys=ON;
-         CREATE TABLE spaces(id TEXT PRIMARY KEY,org TEXT,connected INTEGER);
-         CREATE TABLE threads(id TEXT PRIMARY KEY,space TEXT,archived INTEGER);
-         CREATE TABLE messages(thread TEXT,role TEXT,body TEXT,internal INTEGER NOT NULL DEFAULT 0,request TEXT);
-         CREATE TABLE deliveries(thread TEXT,state TEXT);
-         CREATE TABLE thread_decisions(thread TEXT,state TEXT);
-         CREATE TABLE conversation_mail(target TEXT,state TEXT);
-         INSERT INTO spaces VALUES('project','team',1);
-         INSERT INTO threads VALUES('owner','project',0),('peer','project',0),('next','project',0);",
-    ).map_err(err)?;
-    db.execute_batch(followups::SCHEMA).map_err(err)?;
-    init(&db)?;
-    let options =
-        serde_json::from_value(json!({"runner":Codex,"model":"","effort":null})).map_err(err)?;
-    let target = WaitFor::Conversation { id: "peer".into() };
-    let waiting = |db: &Connection| -> Result<i64> {
-        db.query_row(
-            "SELECT count(*) FROM run_jobs WHERE json_extract(record,'$.state')='waiting'",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(err)
-    };
-    for id in ["owner", "peer", "next"] {
-        let turn = Turn {
-            id: id.into(),
-            request: format!("job-{id}"),
-            text: "test".into(),
-        };
-        enroll(&mut db, &turn, Codex, true, 10)?;
-    }
-    let owner = admit(&mut db, "job-owner", 10)?.unwrap();
-    let peer = admit(&mut db, "job-peer", 10)?.unwrap();
-    assert!(admit(&mut db, "job-next", 10)?.is_none());
-    assert_eq!((active(&db, 10)?.len(), waiting(&db)?), (2, 0));
-
-    wait_for(&mut db, &owner.id, &target, None, 11)?;
-    resume::remember(&db, &owner.id, &options)?;
-    assert_eq!((active(&db, 11)?.len(), waiting(&db)?), (1, 1));
-    let next = admit(&mut db, "job-next", 11)?.unwrap();
-    assert_eq!(active(&db, 11)?.len(), 2);
-    finish(&db, &next)?;
-    db.execute("INSERT INTO deliveries VALUES('peer','submitted')", [])
-        .map_err(err)?;
-    finish(&db, &peer)?;
-    assert!(active(&db, 12)?.is_empty());
-    assert_eq!(wake(&mut db, 12)?, 0);
-
-    db.execute("UPDATE deliveries SET state='done' WHERE thread='peer'", [])
-        .map_err(err)?;
-    assert_eq!(wake(&mut db, 13)?, 1);
-    assert_eq!((active(&db, 13)?.len(), waiting(&db)?), (0, 0));
-    assert_eq!(resume::dispatchable(&mut db, 13)?, ["owner"]);
-    assert!(resume::dispatchable(&mut db, 13)?.is_empty());
-    let mut resumed = 0;
-    followups::drain(
-        &mut db,
-        "owner",
-        |db, turn, opts| {
-            resumed += 1;
-            assert_eq!(opts.runner, Codex);
-            assert!(turn.text.contains("Conversation succeeded"));
-            enroll(db, turn, opts.runner, false, 14)?;
-            let job = admit(db, &turn.request, 14)?.unwrap();
-            assert_eq!(active(db, 14)?.len(), 1);
-            finish(db, &job)
-        },
-        || {},
-    )?;
-    assert_eq!(resumed, 1);
-    signal(&mut db, &target, "duplicate", 15)?;
-    assert_eq!(wake(&mut db, 15)?, 0);
-    assert!(resume::dispatchable(&mut db, 200)?.is_empty());
-    assert_eq!((active(&db, 15)?.len(), waiting(&db)?), (0, 0));
-    Ok(())
-}
+#[path = "capacity_tests.rs"]
+mod capacity_tests;

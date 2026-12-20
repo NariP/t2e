@@ -1,5 +1,4 @@
 use super::*;
-pub(crate) const SCHEMA:&str="CREATE TABLE IF NOT EXISTS bot_renderer_settings(bot TEXT PRIMARY KEY REFERENCES spaces(id) ON DELETE CASCADE,meta TEXT NOT NULL DEFAULT '{}',paused INTEGER NOT NULL DEFAULT 0);";
 
 pub(super) fn settings(
     tx: &rusqlite::Transaction<'_>,

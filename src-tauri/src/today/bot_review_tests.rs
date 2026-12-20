@@ -247,7 +247,7 @@ fn p67_report_deadlines_survive_upgrade_and_resolved_approvals_disappear() {
     let legacy = Connection::open(old.path().join("workspace.sqlite3")).unwrap();
     legacy
         .execute_batch(
-            "DROP TABLE IF EXISTS bot_receipts; DROP TABLE IF EXISTS bot_design_reviews;",
+            "DROP TABLE IF EXISTS bot_receipts; DROP TABLE IF EXISTS bot_design_reviews; PRAGMA user_version=0;",
         )
         .unwrap();
     drop(legacy);

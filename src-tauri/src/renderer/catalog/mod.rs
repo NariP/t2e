@@ -43,8 +43,6 @@ fn builtins() -> Vec<Connector> {
     ))
     .expect("bundled connector definitions")
 }
-pub(crate) const SCHEMA: &str =
-    "CREATE TABLE IF NOT EXISTS renderer_connectors(id TEXT PRIMARY KEY,body TEXT NOT NULL)";
 fn db(root: &ProfileRoot) -> Result<rusqlite::Connection, String> {
     crate::workspace::model::database(&root.0)
 }

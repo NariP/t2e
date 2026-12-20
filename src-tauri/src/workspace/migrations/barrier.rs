@@ -1,0 +1,100 @@
+use super::Result;
+use crate::{err, organizations::background};
+use rusqlite::Connection;
+use std::{
+    fs::{File, OpenOptions, TryLockError},
+    os::unix::fs::OpenOptionsExt,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+const SCHEMA: &str = "schema.lock";
+pub(super) const RETRY: Duration = Duration::from_millis(100);
+pub(super) const BUSY: &str = "진행 중인 백그라운드 작업이 있어 저장소를 새 형식으로 바꾸지 못했어요. 작업이 끝난 뒤 다시 시도해 주세요.";
+
+fn open(root: &Path, name: &str) -> Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+        .open(root.join(name))
+        .map_err(err)
+}
+
+pub(crate) fn until<T>(
+    wait: Duration,
+    mut attempt: impl FnMut() -> Result<Option<T>>,
+) -> Result<T> {
+    let deadline = Instant::now() + wait;
+    loop {
+        if let Some(done) = attempt()? {
+            return Ok(done);
+        }
+        if Instant::now() >= deadline {
+            return Err(BUSY.into());
+        }
+        std::thread::sleep(RETRY);
+    }
+}
+
+fn taken(result: std::result::Result<(), TryLockError>) -> Result<bool> {
+    match result {
+        Ok(()) => Ok(true),
+        Err(TryLockError::WouldBlock) => Ok(false),
+        Err(TryLockError::Error(e)) => Err(err(e)),
+    }
+}
+
+pub(super) fn share(root: &Path) -> Result<Option<File>> {
+    share_file(root, SCHEMA)
+}
+
+pub(super) fn exclusive(root: &Path) -> Result<Option<File>> {
+    exclusive_file(root, SCHEMA)
+}
+
+pub(crate) fn share_file(root: &Path, name: &str) -> Result<Option<File>> {
+    let file = open(root, name)?;
+    Ok(taken(file.try_lock_shared())?.then_some(file))
+}
+
+pub(crate) fn exclusive_file(root: &Path, name: &str) -> Result<Option<File>> {
+    let file = open(root, name)?;
+    Ok(taken(file.try_lock())?.then_some(file))
+}
+
+pub(crate) fn live_workers(db: &Connection) -> Result<bool> {
+    let installed: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='background_commands')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(err)?;
+    if !installed {
+        return Ok(false);
+    }
+    let mut query = db
+        .prepare(
+            "SELECT id,pid,started>unixepoch()-30 FROM background_commands
+             WHERE state IN ('starting','running')",
+        )
+        .map_err(err)?;
+    let rows = query
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<i32>>(1)?,
+                row.get::<_, Option<bool>>(2)?.unwrap_or(false),
+            ))
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    Ok(rows
+        .into_iter()
+        .any(|(id, pid, recent)| pid.map_or(recent, |pid| background::is_worker(pid, &id))))
+}

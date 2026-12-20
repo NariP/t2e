@@ -1,23 +1,4 @@
 use super::*;
-pub(super) const SCHEMA:&str="
-CREATE TABLE IF NOT EXISTS bot_receipts(
- parent TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
- child TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
- request TEXT NOT NULL,status TEXT NOT NULL,phase TEXT NOT NULL,body TEXT NOT NULL,due INTEGER,
- PRIMARY KEY(child,request,status));
-CREATE INDEX IF NOT EXISTS bot_receipts_due ON bot_receipts(due);
-CREATE TRIGGER IF NOT EXISTS bot_waiting_receipt AFTER INSERT ON thread_decisions
-WHEN NEW.kind='approval' AND NEW.state='pending' BEGIN
- INSERT OR IGNORE INTO bot_receipts
- SELECT t.parent,t.child,NEW.root,'waiting','review',substr(NEW.prompt,1,400),unixepoch()+300
- FROM tasks t JOIN threads p ON p.id=t.parent JOIN spaces b ON b.id=p.space
- WHERE t.child=NEW.thread AND b.kind='bot' AND t.state='ready'
- AND NOT EXISTS(SELECT 1 FROM bot_flow_jobs WHERE request=t.request);
-END;
-CREATE TRIGGER IF NOT EXISTS bot_resolved_receipt AFTER UPDATE OF state ON thread_decisions
-WHEN NEW.state<>'pending' BEGIN
- DELETE FROM bot_receipts WHERE child=NEW.thread AND request=NEW.root AND status='waiting' AND due IS NOT NULL;
-END;";
 pub(super) fn next(db: &Connection) -> Result<Option<i64>> {
     db.query_row("SELECT min(due) FROM bot_receipts", [], |r| r.get(0))
         .map_err(err)

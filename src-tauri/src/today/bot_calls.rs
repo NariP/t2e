@@ -1,8 +1,6 @@
 use super::*;
 use crate::onboarding::RunnerId;
 
-pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS bot_proposal_notes(proposal INTEGER PRIMARY KEY REFERENCES bot_proposals(id) ON DELETE CASCADE,reason TEXT NOT NULL,messages TEXT NOT NULL);";
-
 pub(crate) struct Creation {
     pub key: String,
     pub definition: Definition,

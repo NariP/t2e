@@ -1,7 +1,9 @@
+CREATE TABLE addon_drafts(id TEXT PRIMARY KEY,thread TEXT NOT NULL,org TEXT NOT NULL,project TEXT,bundle TEXT NOT NULL,base TEXT,base_revision INTEGER,base_name TEXT,state TEXT NOT NULL DEFAULT 'draft',artifact TEXT,created INTEGER NOT NULL DEFAULT(unixepoch()));
 CREATE TABLE async_results(thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,kind TEXT NOT NULL,target TEXT NOT NULL,summary TEXT NOT NULL DEFAULT '',handled INTEGER NOT NULL DEFAULT 0,followup INTEGER UNIQUE REFERENCES followups(id) ON DELETE SET NULL,lease INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(thread,kind,target));
 CREATE TABLE automatic_prune(id INTEGER PRIMARY KEY CHECK(id=1),day INTEGER NOT NULL);
 CREATE TABLE automatic_run_records(memory INTEGER PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,origin TEXT NOT NULL CHECK(origin='automatic'),request TEXT NOT NULL UNIQUE,created_at INTEGER NOT NULL);
 CREATE TABLE background_commands(id TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,recipe TEXT NOT NULL,script TEXT NOT NULL,cwd TEXT NOT NULL,state TEXT NOT NULL,pid INTEGER,started INTEGER,output TEXT NOT NULL DEFAULT '',code INTEGER);
+CREATE TABLE balance_sources(org TEXT NOT NULL,service TEXT NOT NULL,config TEXT NOT NULL,PRIMARY KEY(org,service),FOREIGN KEY(org,service) REFERENCES today_balances(org,service) ON DELETE CASCADE);
 CREATE TABLE bot_ask(bot TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,kind TEXT NOT NULL,PRIMARY KEY(bot,kind));
 CREATE TABLE bot_auto(id TEXT PRIMARY KEY,origin TEXT UNIQUE NOT NULL,bot TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,parent TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,project TEXT NOT NULL REFERENCES spaces(id),kind TEXT NOT NULL,phase TEXT NOT NULL,text TEXT NOT NULL,recommendation TEXT NOT NULL,state TEXT NOT NULL,target TEXT REFERENCES threads(id) ON DELETE CASCADE);
 CREATE TABLE bot_auto_risk(job TEXT PRIMARY KEY REFERENCES bot_auto(id) ON DELETE CASCADE,category TEXT NOT NULL,design INTEGER NOT NULL);
@@ -36,8 +38,16 @@ CREATE TABLE bot_report(bot TEXT PRIMARY KEY REFERENCES spaces(id),hm TEXT NOT N
 CREATE TABLE bot_report_batches(
         request TEXT PRIMARY KEY REFERENCES bot_auto(id) ON DELETE CASCADE,
         items TEXT NOT NULL,message INTEGER UNIQUE REFERENCES messages(id) ON DELETE CASCADE);
+CREATE TABLE bot_report_summaries(message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,bot TEXT NOT NULL,name TEXT NOT NULL,language TEXT NOT NULL,packet TEXT NOT NULL,tries INTEGER NOT NULL DEFAULT 0,state TEXT NOT NULL DEFAULT 'pending');
+CREATE TABLE chat_previews(id TEXT PRIMARY KEY,org TEXT NOT NULL,project TEXT,source TEXT NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL,bytes INTEGER NOT NULL DEFAULT 0,content TEXT,url TEXT,expires INTEGER,created INTEGER NOT NULL DEFAULT(unixepoch()));
+CREATE TABLE client_requests(id TEXT PRIMARY KEY, org TEXT NOT NULL, device TEXT NOT NULL, thread TEXT, prompt TEXT NOT NULL, state TEXT NOT NULL, response TEXT, expires INTEGER NOT NULL);
+CREATE TABLE connector_draft_targets(draft TEXT PRIMARY KEY,connector TEXT NOT NULL,revision INTEGER NOT NULL);
+CREATE TABLE connector_drafts(id TEXT PRIMARY KEY,thread TEXT NOT NULL,org TEXT NOT NULL,project TEXT,bundle TEXT NOT NULL,template TEXT,region TEXT,hint TEXT,state TEXT NOT NULL DEFAULT 'draft',artifact TEXT,created INTEGER NOT NULL DEFAULT(unixepoch()));
 CREATE TABLE conversation_context(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,used INTEGER,window INTEGER,cached INTEGER,input INTEGER);
 CREATE TABLE conversation_mail(request TEXT PRIMARY KEY,source TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,target TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,action TEXT NOT NULL,instruction TEXT NOT NULL,queue_request TEXT NOT NULL UNIQUE,state TEXT NOT NULL DEFAULT 'queued',closed INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE creative_jobs(id TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,org TEXT NOT NULL,input TEXT NOT NULL,state TEXT NOT NULL,due INTEGER NOT NULL,created INTEGER NOT NULL,remote TEXT NOT NULL DEFAULT '',outputs TEXT NOT NULL DEFAULT '[]',error TEXT NOT NULL DEFAULT '',attempts INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE creative_outputs(job TEXT NOT NULL,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,digest TEXT NOT NULL,name TEXT NOT NULL,PRIMARY KEY(job,digest,name));
+CREATE TABLE creative_seen(job TEXT PRIMARY KEY,state TEXT NOT NULL);
 CREATE TABLE custom_provider_profiles(
     id TEXT PRIMARY KEY,
     provider_id TEXT NOT NULL REFERENCES custom_providers(id) ON DELETE CASCADE,
@@ -62,7 +72,9 @@ CREATE TABLE custom_providers(
     updated_at INTEGER NOT NULL
 );
 CREATE TABLE deliveries(request TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,text TEXT NOT NULL,state TEXT NOT NULL);
+CREATE TABLE deployment_cache (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE detail_versions(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, controls INTEGER NOT NULL DEFAULT 0, reset INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE disabled_workers(id TEXT PRIMARY KEY REFERENCES worker_hosts(id) ON DELETE CASCADE);
 CREATE TABLE external_items(thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,source_key TEXT NOT NULL,message INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,PRIMARY KEY(thread,source_key));
 CREATE TABLE external_logs(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, project TEXT NOT NULL,runner TEXT NOT NULL,remote_id TEXT NOT NULL,path TEXT NOT NULL,stamp TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT '',UNIQUE(runner,remote_id));
 CREATE TABLE feedback_log(id INTEGER PRIMARY KEY,at INTEGER NOT NULL,outcome TEXT NOT NULL,record TEXT NOT NULL CHECK(json_valid(record)));
@@ -155,9 +167,14 @@ CREATE TABLE proposal_judgments(id INTEGER PRIMARY KEY,org TEXT NOT NULL,day TEX
 CREATE TABLE proposal_scan(org TEXT PRIMARY KEY,day TEXT NOT NULL);
 CREATE TABLE proposal_tool(id INTEGER PRIMARY KEY,org TEXT NOT NULL,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,connector TEXT NOT NULL,action TEXT NOT NULL,at INTEGER NOT NULL);
 CREATE TABLE relay_notices(message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,delivered INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE remote_codes(digest TEXT PRIMARY KEY,org TEXT NOT NULL,writable INTEGER NOT NULL,expires INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE remote_devices(id TEXT PRIMARY KEY,digest TEXT NOT NULL UNIQUE,name TEXT NOT NULL,org TEXT NOT NULL,writable INTEGER NOT NULL,expires INTEGER NOT NULL);
+CREATE TABLE remote_preference(id INTEGER PRIMARY KEY CHECK(id=1),restore INTEGER NOT NULL,error TEXT,local_port INTEGER,external_port INTEGER);
 CREATE TABLE renderer_connectors(id TEXT PRIMARY KEY,body TEXT NOT NULL);
 CREATE TABLE renderer_feedback(message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,body TEXT NOT NULL);
+CREATE TABLE renderer_journal(entry INTEGER PRIMARY KEY REFERENCES journal(id) ON DELETE CASCADE,public_id TEXT UNIQUE NOT NULL,metadata TEXT NOT NULL);
 CREATE TABLE renderer_queue_submissions(request TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,body TEXT NOT NULL,row_id INTEGER NOT NULL);
+CREATE TABLE renderer_records(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE renderer_submissions(request TEXT PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE);
 CREATE TABLE restart_resume_links(target TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,root TEXT NOT NULL);
 CREATE TABLE restart_resumes(request TEXT PRIMARY KEY);
@@ -195,12 +212,14 @@ CREATE TABLE runner_scratch(thread TEXT PRIMARY KEY,due INTEGER NOT NULL);
 CREATE TABLE runner_switch_attempts(root TEXT NOT NULL, runner TEXT NOT NULL, PRIMARY KEY(root, runner));
 CREATE TABLE runner_switches(source TEXT PRIMARY KEY,target TEXT NOT NULL UNIQUE,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,root TEXT NOT NULL);
 CREATE TABLE saved_requests(id INTEGER PRIMARY KEY,org TEXT NOT NULL,text TEXT NOT NULL,runner TEXT NOT NULL,done INTEGER NOT NULL,created INTEGER NOT NULL DEFAULT(unixepoch()));
+CREATE TABLE scripts(id TEXT PRIMARY KEY DEFAULT(lower(hex(randomblob(16)))),org TEXT NOT NULL,scope TEXT NOT NULL,name TEXT NOT NULL,description TEXT NOT NULL,inputs TEXT NOT NULL,steps TEXT NOT NULL,version INTEGER NOT NULL,runs INTEGER NOT NULL DEFAULT 0,failures INTEGER NOT NULL DEFAULT 0,avg_ms INTEGER NOT NULL DEFAULT 0,last_at INTEGER,UNIQUE(org,scope,name));
 CREATE TABLE soul_change_notice(
           id INTEGER PRIMARY KEY,bot TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
           org TEXT NOT NULL,before_rev INTEGER NOT NULL,after_rev INTEGER NOT NULL,
           diff_summary TEXT NOT NULL,acknowledged INTEGER NOT NULL DEFAULT 0,
           message INTEGER NOT NULL,UNIQUE(bot,after_rev));
 CREATE TABLE spaces(id TEXT PRIMARY KEY DEFAULT(lower(hex(randomblob(16)))), kind TEXT NOT NULL, name TEXT NOT NULL, org TEXT NOT NULL, path TEXT UNIQUE, connected INTEGER NOT NULL DEFAULT 1, memory TEXT NOT NULL DEFAULT '');
+CREATE TABLE storage_reviews(ticket TEXT PRIMARY KEY,thread TEXT NOT NULL,selected TEXT NOT NULL,items TEXT NOT NULL,expires INTEGER NOT NULL);
 CREATE TABLE swarm_boards(
     id TEXT PRIMARY KEY,
     org_id TEXT NOT NULL,
@@ -295,10 +314,18 @@ CREATE TABLE usage_signals(
 CREATE TABLE wait_group_items(job TEXT NOT NULL REFERENCES run_jobs(id) ON DELETE CASCADE,idx INTEGER NOT NULL,target TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'pending',outcome TEXT,PRIMARY KEY(job,idx));
 CREATE TABLE wait_resumes(job TEXT PRIMARY KEY REFERENCES run_jobs(id) ON DELETE CASCADE,options TEXT NOT NULL,followup INTEGER UNIQUE,lease INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE wait_roots(job TEXT PRIMARY KEY REFERENCES run_jobs(id) ON DELETE CASCADE,root TEXT NOT NULL);
+CREATE TABLE weekly_memory_candidates(
+        org_scope TEXT NOT NULL,project TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+        scope_kind TEXT NOT NULL,kind TEXT NOT NULL,pattern TEXT NOT NULL,example TEXT NOT NULL,
+        promoted_from_ids TEXT NOT NULL,PRIMARY KEY(org_scope,project,scope_kind,kind,pattern));
+CREATE TABLE worker_hosts(id TEXT PRIMARY KEY,org TEXT NOT NULL,name TEXT NOT NULL,alias TEXT NOT NULL,capabilities TEXT NOT NULL, connector_id TEXT, account_id TEXT,UNIQUE(org,alias));
 CREATE TABLE workflow_runs(
     id TEXT PRIMARY KEY, artifact TEXT NOT NULL, org TEXT NOT NULL, thread TEXT NOT NULL,
     body TEXT NOT NULL, state TEXT NOT NULL, updated INTEGER NOT NULL DEFAULT (unixepoch())
 );
+CREATE TABLE worktree_locks(
+    ticket INTEGER PRIMARY KEY,process TEXT NOT NULL,root BLOB NOT NULL,owner_thread TEXT NOT NULL,
+    command TEXT NOT NULL,acquired_at INTEGER);
 CREATE INDEX async_pending ON async_results(handled) WHERE handled=0;
 CREATE INDEX automatic_run_date ON automatic_run_records(created_at);
 CREATE INDEX background_queue ON background_commands(state);
@@ -309,6 +336,9 @@ CREATE INDEX bot_plans_bot ON bot_plans(bot);
 CREATE INDEX bot_proposals_org ON bot_proposals(org,state);
 CREATE INDEX bot_proposals_pending ON bot_proposals(id) WHERE state='pending';
 CREATE INDEX bot_receipts_due ON bot_receipts(due);
+CREATE INDEX client_request_device ON client_requests(device,expires);
+CREATE INDEX client_request_org ON client_requests(org,expires);
+CREATE INDEX creative_jobs_due ON creative_jobs(state,due);
 CREATE UNIQUE INDEX custom_provider_profiles_active_idx
     ON custom_provider_profiles(provider_id) WHERE is_active = 1;
 CREATE INDEX deliveries_by_thread ON deliveries(thread,state);
@@ -353,6 +383,7 @@ CREATE INDEX today_messages_at ON today_message_times(at);
 CREATE INDEX usage_period ON usage_events(at);
 CREATE INDEX usage_session ON usage_events(provider,session,source);
 CREATE INDEX workflow_runs_state ON workflow_runs(state,updated);
+CREATE INDEX worktree_queue ON worktree_locks(process,root,ticket);
 CREATE TRIGGER background_receipt AFTER UPDATE OF state ON background_commands
 WHEN old.state IN ('running','starting') AND new.state IN ('complete','failed','interrupted')
 BEGIN
@@ -386,6 +417,17 @@ WHEN NEW.kind='approval' AND NEW.state='pending' BEGIN
  WHERE t.child=NEW.thread AND b.kind='bot' AND t.state='ready'
  AND NOT EXISTS(SELECT 1 FROM bot_flow_jobs WHERE request=t.request);
 END;
+CREATE TRIGGER creative_receipt AFTER UPDATE OF state ON creative_jobs
+    WHEN new.state<>old.state AND new.state IN ('done','failed','uncertain','blocked')
+    AND EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space WHERE t.id=new.thread AND s.org=new.org)
+    BEGIN
+        INSERT INTO async_results(thread,kind,target,summary)
+        VALUES(new.thread,'generation',new.id,'Generation '||new.state||': '||substr(CASE WHEN new.state='done' THEN
+            coalesce((SELECT group_concat(name,', ') FROM creative_outputs WHERE job=new.id),new.outputs)
+            ELSE new.error END,1,2000))
+        ON CONFLICT(thread,kind,target) DO UPDATE SET summary=excluded.summary;
+        INSERT INTO messages(thread,role,body) SELECT new.thread,'system','Generation '||new.state||': '||new.error WHERE new.state<>'done';
+    END;
 CREATE TRIGGER decision_placed AFTER INSERT ON thread_decisions WHEN new.placed IS NULL
         BEGIN UPDATE thread_decisions SET placed=coalesce((SELECT max(id) FROM messages),0) WHERE id=new.id; END;
 CREATE TRIGGER detail_conversation_context_delete AFTER delete ON conversation_context
@@ -459,6 +501,7 @@ CREATE TRIGGER drop_unused_media AFTER DELETE ON media_links BEGIN
 CREATE TRIGGER feedback_added AFTER INSERT ON renderer_feedback BEGIN INSERT OR REPLACE INTO feedback_order(message) VALUES(new.message); END;
 CREATE TRIGGER feedback_updated AFTER UPDATE ON renderer_feedback BEGIN DELETE FROM feedback_order WHERE message=old.message; INSERT INTO feedback_order(message) VALUES(new.message); END;
 CREATE TRIGGER followups_forget_reused_submission AFTER INSERT ON followups BEGIN UPDATE renderer_queue_submissions SET row_id=0 WHERE row_id=new.id; END;
+CREATE TRIGGER forget_client_requests AFTER DELETE ON remote_devices BEGIN DELETE FROM client_requests WHERE device=OLD.id; END;
 CREATE TRIGGER memories_ad AFTER DELETE ON memories BEGIN
             INSERT INTO memories_fts(memories_fts,rowid,body,excerpt) VALUES('delete',old.id,old.body,old.excerpt);
         END;

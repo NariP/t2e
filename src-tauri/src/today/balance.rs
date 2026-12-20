@@ -1,4 +1,4 @@
-use super::{database, err, install, Result};
+use super::{database, err, Result};
 use crate::profile::ProfileRoot;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -37,10 +37,6 @@ pub enum Action {
         service: String,
     },
 }
-fn schema(db: &Connection) -> Result<()> {
-    install(db)?;
-    db.execute_batch("CREATE TABLE IF NOT EXISTS balance_sources(org TEXT NOT NULL,service TEXT NOT NULL,config TEXT NOT NULL,PRIMARY KEY(org,service),FOREIGN KEY(org,service) REFERENCES today_balances(org,service) ON DELETE CASCADE);").map_err(err)
-}
 fn number(input: &str) -> Result<&str> {
     let value = input.trim();
     if value.len() > 48
@@ -74,7 +70,6 @@ fn list(db: &Connection, org: &str) -> Result<Value> {
     Ok(Value::Array(out))
 }
 fn edit(db: &mut Connection, org: &str, action: Action) -> Result<Value> {
-    schema(db)?;
     match action {
         Action::Record {
             service,
@@ -177,7 +172,6 @@ pub fn run(
         return Err("Choose an organization.".into());
     }
     let mut db = database(&root.0)?;
-    schema(&db)?;
     match action {
         Action::Connect { service, binding } => {
             bind(root, &db, org, &service, &binding)?;

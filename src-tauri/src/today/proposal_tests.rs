@@ -128,7 +128,7 @@ fn a_selected_routine_opens_a_prefilled_editor_without_saving_plain_text() {
 fn approved_skills_scripts_and_bot_proposals_use_real_stores_only_once() {
     let home = tempfile::tempdir().unwrap();
     let db = crate::workspace::model::database(home.path()).unwrap();
-    db.execute_batch("INSERT INTO threads(id,space,title) VALUES('day','today','Today'); DROP TABLE proposal_details; DROP TABLE runner_returns;").unwrap();
+    db.execute_batch("INSERT INTO threads(id,space,title) VALUES('day','today','Today'); DROP TABLE proposal_details; DROP TABLE runner_returns; PRAGMA user_version=0;").unwrap();
     let upgraded = tempfile::tempdir().unwrap();
     let snapshot = upgraded.path().join("workspace.sqlite3");
     db.execute("VACUUM INTO ?", [snapshot.to_str().unwrap()])

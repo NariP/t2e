@@ -380,7 +380,7 @@ fn an_older_profile_gains_the_interrupted_mark_without_losing_tasks() {
         "DROP TRIGGER IF EXISTS task_restarted; ALTER TABLE tasks DROP COLUMN interrupted;",
     )
     .unwrap();
-    delegation::install(&f.db).unwrap();
+    crate::workspace::legacy_baseline::workspace::tasks(&f.db).unwrap();
     let kept: (String, bool) =
         f.db.query_row(
             "SELECT state,interrupted FROM tasks WHERE child=?",

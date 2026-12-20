@@ -104,7 +104,7 @@ fn browser_preserves_legacy_receipts_without_exposing_other_organizations() {
     let root = tempfile::tempdir().unwrap();
     let db = crate::workspace::model::database(root.path()).unwrap();
     assert_eq!(page::receipts(&db, "acme").unwrap(), json!([]));
-    db.execute_batch("INSERT INTO browser_publications(ticket,org,origin,state,created) VALUES ('1','acme','https://site.example.test','uncertain',1),('2','acme','https://site.example.test','dispatched',2)").unwrap();
+    db.execute_batch("CREATE TABLE browser_publications(ticket TEXT PRIMARY KEY,org TEXT NOT NULL,origin TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL DEFAULT(unixepoch()));INSERT INTO browser_publications(ticket,org,origin,state,created) VALUES ('1','acme','https://site.example.test','uncertain',1),('2','acme','https://site.example.test','dispatched',2)").unwrap();
     drop(db);
     let db = crate::workspace::model::database(root.path()).unwrap();
     let old = page::receipts(&db, "acme").unwrap();

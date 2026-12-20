@@ -6,10 +6,6 @@ use std::{path::Path, sync::LazyLock, thread, time::Duration};
 use uuid::Uuid;
 
 static PROCESS: LazyLock<String> = LazyLock::new(|| Uuid::new_v4().to_string());
-const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS worktree_locks(
-    ticket INTEGER PRIMARY KEY,process TEXT NOT NULL,root BLOB NOT NULL,owner_thread TEXT NOT NULL,
-    command TEXT NOT NULL,acquired_at INTEGER);
-    CREATE INDEX IF NOT EXISTS worktree_queue ON worktree_locks(process,root,ticket)";
 
 pub(super) fn heavy(input: &str) -> Option<String> {
     let mut quote = None;
@@ -87,7 +83,6 @@ pub(super) fn heavy(input: &str) -> Option<String> {
 
 pub(super) fn status(db: &Connection, path: &Path) -> Result<Value> {
     let root = path.canonicalize().map_err(error)?;
-    db.execute_batch(SCHEMA).map_err(error)?;
     db.query_row(
         "SELECT owner_thread,command,acquired_at,count(*) OVER ()-1
         FROM worktree_locks WHERE process=? AND root=? ORDER BY ticket LIMIT 1",
@@ -112,14 +107,10 @@ struct WorktreeLock {
 impl WorktreeLock {
     fn enqueue(profile: &Connection, path: &Path, owner: &str, command: &str) -> Result<Self> {
         let root = path.canonicalize().map_err(error)?;
-        let mut db = Connection::open(profile.path().ok_or("Missing workspace database.")?)
-            .map_err(error)?;
-        crate::workspace::model::configure_connection(&db)?;
-        db.busy_timeout(Duration::from_secs(5)).map_err(error)?;
+        let mut db = crate::workspace::migrations::reopen(profile, Duration::from_secs(5))?;
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
-        tx.execute_batch(SCHEMA).map_err(error)?;
         tx.execute(
             "INSERT INTO worktree_locks(process,root,owner_thread,command) VALUES(?,?,?,?)",
             params![
@@ -294,7 +285,7 @@ mod tests {
     fn same_canonical_root_serializes_and_releases_across_sessions() {
         let root = tempfile::tempdir().unwrap();
         let other = tempfile::tempdir().unwrap();
-        let db = rusqlite::Connection::open(root.path().join("locks.db")).unwrap();
+        let db = crate::workspace::model::database(root.path()).unwrap();
         let first = WorktreeLock::enqueue(&db, root.path(), "a", "cargo test").unwrap();
         let mut second =
             WorktreeLock::enqueue(&db, &root.path().join("."), "b", "pnpm build").unwrap();
@@ -316,7 +307,7 @@ mod tests {
     #[test]
     fn shell_echo_does_not_release_the_lock_before_the_command_finishes() {
         let root = tempfile::tempdir().unwrap();
-        let db = Connection::open(root.path().join("locks.db")).unwrap();
+        let db = crate::workspace::model::database(root.path()).unwrap();
         let terminals = Terminals::shared();
         let id = terminals
             .start_program(Path::new("/bin/sh"), "local")
@@ -342,7 +333,7 @@ mod tests {
     #[test]
     fn contended_build_returns_a_queue_receipt_without_blocking_the_caller() {
         let root = tempfile::tempdir().unwrap();
-        let db = Connection::open(root.path().join("locks.db")).unwrap();
+        let db = crate::workspace::model::database(root.path()).unwrap();
         let holder = WorktreeLock::enqueue(&db, root.path(), "a", "cargo build").unwrap();
         let terminals = Terminals::shared();
         let id = terminals

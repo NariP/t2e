@@ -16,43 +16,6 @@ fn text(s: &str, max: usize) -> Result<&str> {
         Ok(s.trim())
     }
 }
-pub fn setup(db: &Connection) -> Result<()> {
-    super::calendar::setup(db).map_err(error)?;
-    db.execute_batch(watches::SCHEMA).map_err(error)?;
-    db.execute_batch("CREATE TABLE IF NOT EXISTS inbox_sources(id TEXT PRIMARY KEY,org TEXT NOT NULL,name TEXT NOT NULL,config TEXT NOT NULL);
- CREATE INDEX IF NOT EXISTS inbox_sources_by_org ON inbox_sources(org,id);
- CREATE TABLE IF NOT EXISTS inbox_partial(source TEXT PRIMARY KEY REFERENCES inbox_sources(id) ON DELETE CASCADE);
- CREATE TABLE IF NOT EXISTS notices(id INTEGER PRIMARY KEY,source TEXT NOT NULL REFERENCES inbox_sources(id) ON DELETE CASCADE,external TEXT NOT NULL,sender TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,place TEXT NOT NULL,reply_target TEXT NOT NULL,attention INTEGER NOT NULL,important INTEGER NOT NULL,unread INTEGER NOT NULL DEFAULT 1,level INTEGER,reacted INTEGER,todo INTEGER REFERENCES journal(id) ON DELETE SET NULL,UNIQUE(source,external));
- CREATE TABLE IF NOT EXISTS inbox_todo_sources(
-    todo INTEGER PRIMARY KEY REFERENCES journal(id) ON DELETE CASCADE,
-    source_ref TEXT NOT NULL,place TEXT NOT NULL,sender TEXT NOT NULL,at INTEGER);
- CREATE TABLE IF NOT EXISTS inbox_archived(notice INTEGER PRIMARY KEY REFERENCES notices(id) ON DELETE CASCADE);
- CREATE TABLE IF NOT EXISTS inbox_paused(source TEXT PRIMARY KEY REFERENCES inbox_sources(id) ON DELETE CASCADE);
- CREATE INDEX IF NOT EXISTS inbox_feedback ON notices(source,place,sender,reacted);
- CREATE TABLE IF NOT EXISTS inbox_rules(id INTEGER PRIMARY KEY,org TEXT NOT NULL,field TEXT NOT NULL,term TEXT NOT NULL,label TEXT NOT NULL,UNIQUE(org,field,term));
- CREATE TABLE IF NOT EXISTS inbox_error_members(source TEXT NOT NULL REFERENCES inbox_sources(id) ON DELETE CASCADE,peer TEXT NOT NULL,message INTEGER NOT NULL,group_id TEXT NOT NULL,PRIMARY KEY(source,peer,message));
- CREATE INDEX IF NOT EXISTS inbox_errors_group ON inbox_error_members(source,group_id);
- CREATE TABLE IF NOT EXISTS inbox_background(org TEXT PRIMARY KEY);
- CREATE TABLE IF NOT EXISTS inbox_poll(source TEXT PRIMARY KEY REFERENCES inbox_sources(id) ON DELETE CASCADE,attempted INTEGER NOT NULL,next_attempt INTEGER NOT NULL,failures INTEGER NOT NULL DEFAULT 0);
- CREATE TABLE IF NOT EXISTS inbox_replies(ticket TEXT PRIMARY KEY,notice INTEGER NOT NULL REFERENCES notices(id) ON DELETE CASCADE,body TEXT NOT NULL,phase TEXT NOT NULL,source_config TEXT NOT NULL,reviewed_target TEXT NOT NULL,UNIQUE(notice,body));").map_err(error)?;
-    db.execute_batch(super::analysis::SCHEMA).map_err(error)?;
-    for (column, kind) in [("at", "INTEGER"), ("url", "TEXT")] {
-        let present: bool = db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('notices') WHERE name=?)",
-                [column],
-                |r| r.get(0),
-            )
-            .map_err(error)?;
-        if !present {
-            match db.execute_batch(&format!("ALTER TABLE notices ADD COLUMN {column} {kind}")) {
-                Err(e) if !e.to_string().contains("duplicate column") => return Err(error(e)),
-                _ => (),
-            }
-        }
-    }
-    watches::migrate(db)
-}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Source {
@@ -918,3 +881,6 @@ pub fn submit_reply(
     tx.commit().map_err(error)?;
     outcome
 }
+
+#[cfg(test)]
+pub(crate) use crate::workspace::legacy_baseline::inbox::setup;

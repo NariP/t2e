@@ -16,18 +16,6 @@ use tauri::{Emitter, State};
 use uuid::Uuid;
 
 pub const EVENT: &str = "t2e:runner-profiles-changed";
-pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS runner_profiles(
-    id TEXT PRIMARY KEY,
-    runner TEXT NOT NULL,
-    label TEXT NOT NULL,
-    account_hint TEXT NOT NULL DEFAULT '',
-    org_id TEXT,
-    is_active INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-CREATE UNIQUE INDEX IF NOT EXISTS runner_profiles_active_idx
-    ON runner_profiles(runner) WHERE is_active = 1;";
 
 pub const BUSY_ERROR: &str = "현재 실행 중인 작업이 끝난 뒤 프로필을 변경해 주세요.";
 const LABEL_LIMIT: usize = 40;
@@ -127,39 +115,22 @@ pub fn personal_home() -> Option<PathBuf> {
     }
 }
 
-pub fn ensure_schema(db: &Connection) -> Result<(), String> {
-    db.execute_batch(SCHEMA).map_err(err)?;
+pub(crate) fn ensure_defaults(db: &Connection) -> Result<(), String> {
     let now = chrono::Utc::now().timestamp();
     for runner in RunnerId::ALL {
-        let count: i64 = db
-            .query_row(
-                "SELECT count(*) FROM runner_profiles WHERE runner=?",
-                [runner.name()],
-                |r| r.get(0),
-            )
-            .map_err(err)?;
-        if count == 0 {
-            db.execute(
-                "INSERT INTO runner_profiles(id,runner,label,account_hint,org_id,is_active,created_at,updated_at) VALUES(?,?,?,?,NULL,1,?,?)",
-                params![default_id(runner), runner.name(), "기본", "", now, now],
-            )
-            .map_err(err)?;
-        } else {
-            let active_count: i64 = db
-                .query_row(
-                    "SELECT count(*) FROM runner_profiles WHERE runner=? AND is_active=1",
-                    [runner.name()],
-                    |r| r.get(0),
-                )
-                .map_err(err)?;
-            if active_count == 0 {
-                db.execute(
-                    "UPDATE runner_profiles SET is_active=1 WHERE id=(SELECT id FROM runner_profiles WHERE runner=? ORDER BY created_at ASC, rowid ASC LIMIT 1)",
-                    [runner.name()],
-                )
-                .map_err(err)?;
-            }
-        }
+        db.execute(
+            "INSERT INTO runner_profiles(id,runner,label,account_hint,org_id,is_active,created_at,updated_at)
+             SELECT ?1,?2,'기본','',NULL,1,?3,?3 WHERE NOT EXISTS(SELECT 1 FROM runner_profiles WHERE runner=?2)",
+            params![default_id(runner), runner.name(), now],
+        )
+        .map_err(err)?;
+        db.execute(
+            "UPDATE runner_profiles SET is_active=1
+             WHERE id=(SELECT id FROM runner_profiles WHERE runner=?1 ORDER BY created_at ASC, rowid ASC LIMIT 1)
+               AND NOT EXISTS(SELECT 1 FROM runner_profiles WHERE runner=?1 AND is_active=1)",
+            [runner.name()],
+        )
+        .map_err(err)?;
     }
     Ok(())
 }
@@ -409,7 +380,7 @@ pub fn delete_profile(root: &Path, profile_id: &str) -> Result<RunnerProfile, St
         let _ = fs::remove_dir_all(&target.dir);
     }
     let db = open(root)?;
-    ensure_schema(&db)?;
+    ensure_defaults(&db)?;
     active_profile(root, target.runner)
 }
 

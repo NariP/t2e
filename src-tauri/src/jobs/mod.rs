@@ -7,8 +7,20 @@ pub(crate) mod swarm_board;
 pub mod worker;
 use crate::{profile::ProfileRoot, workspace::model::database};
 use core::*;
+pub(crate) fn start(db: &rusqlite::Connection) -> Result<()> {
+    db.execute("INSERT OR IGNORE INTO run_policy VALUES(1,30)", [])
+        .map_err(crate::err)?;
+    resume::start(db)
+}
+#[cfg(test)]
 pub(crate) fn prepare_overview(db: &rusqlite::Connection) -> Result<()> {
-    init(db)
+    crate::workspace::legacy_baseline::jobs::runs(db)?;
+    if crate::workspace::model::table_exists(db, "followups")? {
+        return start(db);
+    }
+    db.execute("INSERT OR IGNORE INTO run_policy VALUES(1,30)", [])
+        .map(|_| ())
+        .map_err(crate::err)
 }
 pub use core::{awaiting_user, close_left_running, wake_waiting_runs, with_options, with_slot};
 pub(crate) use core::{
@@ -17,6 +29,8 @@ pub(crate) use core::{
 };
 #[cfg(test)]
 use policy::{Active, Policy};
+#[cfg(test)]
+use prepare_overview as init;
 pub(crate) use resume::parked;
 use serde::Deserialize;
 use serde_json::{json, Value};

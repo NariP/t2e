@@ -279,7 +279,6 @@ async fn rpc(
     let secret = token.clone();
     match tokio::task::spawn_blocking(move || {
         let mut db = database(&c.root)?;
-        store::schema(&db)?;
         let tx = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;

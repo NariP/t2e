@@ -2,14 +2,10 @@ use super::{error, Context, Result, Scope};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 
-const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS scripts(id TEXT PRIMARY KEY DEFAULT(lower(hex(randomblob(16)))),org TEXT NOT NULL,scope TEXT NOT NULL,name TEXT NOT NULL,description TEXT NOT NULL,inputs TEXT NOT NULL,steps TEXT NOT NULL,version INTEGER NOT NULL,runs INTEGER NOT NULL DEFAULT 0,failures INTEGER NOT NULL DEFAULT 0,avg_ms INTEGER NOT NULL DEFAULT 0,last_at INTEGER,UNIQUE(org,scope,name))";
 const NOT_STEPS: [&str; 4] = ["script_list", "script_run", "script_save", "wait_for"];
 const MAX_STEPS: usize = 30;
 const MAX_INPUTS: usize = 20;
 
-fn setup(db: &Connection) -> Result<()> {
-    db.execute_batch(SCHEMA).map_err(error)
-}
 fn usable(scope: &Scope) -> (&str, &str) {
     (&scope.org, &scope.space)
 }
@@ -32,7 +28,6 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
 }
 const COLUMNS: &str = "id,scope,name,description,inputs,steps,version,runs,failures,avg_ms,last_at";
 pub(super) fn list(db: &Connection, scope: &Scope) -> Result<Value> {
-    setup(db)?;
     let (org, space) = usable(scope);
     let mut stmt = db
         .prepare(&format!(
@@ -86,7 +81,6 @@ fn find(db: &Connection, scope: &Scope, key: &str) -> Result<Value> {
     .ok_or_else(|| "No saved script by that name here. Check script_list.".into())
 }
 pub(super) fn chosen(db: &Connection, scope: &Scope, args: &Value) -> Result<Value> {
-    setup(db)?;
     let key = args["name"]
         .as_str()
         .or(args["id"].as_str())
@@ -203,7 +197,6 @@ pub(super) fn save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
         return Err("Scripts must belong to an organization.".into());
     }
     let db = ctx.db;
-    setup(db)?;
     let name = args["name"].as_str().unwrap_or("").trim();
     if name.is_empty() || name.chars().count() > 60 || name.contains('\n') {
         return Err("A script name has 1 to 60 characters on one line.".into());
@@ -268,7 +261,6 @@ pub(super) fn run_with(
     if ctx.read_only {
         return Err("This conversation is read-only; it cannot run scripts.".into());
     }
-    setup(ctx.db)?;
     let script = chosen(ctx.db, scope, args)?;
     let given = args["inputs"].as_object().cloned().unwrap_or_default();
     let mut inputs = Map::new();

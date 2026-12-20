@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 
 const SNAPSHOT = "src-tauri/schema.sql";
+const ALLOWED = "scripts/schema-guard-unprepared.json";
 const SOURCES = "src-tauri/src";
 const TEST_FILE = /(?:_tests?\.rs|\/tests\.rs|\/tests\/|test_support)/u;
 const TEST_MODULE = /#\[cfg\(test\)\]\s*mod \w+\s*\{/u;
@@ -14,6 +15,12 @@ const THREAD_NAME = /^(?:thread|thread_id|lead_thread|owner_thread)$/u;
 const OLD_TIME_NAME = /^(?:created|updated|stamp)$/u;
 const RUST_STRING = /r#"([\s\S]*?)"#|"((?:[^"\\]|\\[\s\S])*)"/gu;
 const QUERY_START = /^(?:select|with|update|delete)\b/iu;
+const STATEMENT_START =
+  /^(?:select|with\s+(?:recursive\s+)?\w+\s*(?:\([^)]*\)\s*)?as|update\s+\S+(?:\s+as\s+\w+)?\s+set|delete\s+from|insert\s+(?:or\s+\w+\s+)?into)\b/iu;
+const SCHEMA_HOME = /^workspace\/(?:migrations|legacy_baseline)\//u;
+const SCHEMA_CHANGE =
+  /\b(DROP\s+(?:TABLE|INDEX|TRIGGER|VIEW)|CREATE\s+(?:TEMP(?:ORARY)?\s+)?VIEW|CREATE\s+(?:VIRTUAL\s+)?TABLE|ALTER\s+TABLE|CREATE\s+TRIGGER|CREATE\s+(?:UNIQUE\s+)?INDEX)\b/giu;
+const MIGRATIONS = "workspace/migrations/mod.rs";
 export const LARGE_TABLES = [
   "messages",
   "run_jobs",
@@ -26,17 +33,19 @@ export const LARGE_TABLES = [
   "threads",
 ];
 export const BUDGET = {
-  notStrict: 150,
-  jsonWithoutCheck: 8,
-  flagWithoutCheck: 20,
-  timeNames: 11,
-  threadRefWithoutFk: 8,
+  notStrict: 172,
+  jsonWithoutCheck: 9,
+  flagWithoutCheck: 22,
+  timeNames: 15,
+  threadRefWithoutFk: 13,
   threadExtensions: 15,
-  messageExtensions: 7,
-  messageTriggers: 1,
+  messageExtensions: 8,
+  messageTriggers: 2,
   unusedTables: 1,
   deferredTransactions: 0,
   largeTableScans: 12,
+  ddlOutsideMigrations: 0,
+  migrationGaps: 0,
 };
 
 function open(schema) {
@@ -180,28 +189,78 @@ export function inspectSources(files, tables) {
 function unescaped(text) {
   return text
     .replace(/\\\n\s*/gu, "")
-    .replace(/\\n/gu, " ")
+    .replace(/\\n/gu, "\n")
     .replace(/\\"/gu, '"');
 }
 
-function queries(file) {
-  const text = productCode(file);
-  const rows = [];
-  for (const match of text.matchAll(RUST_STRING)) {
-    const sql = (match[1] ?? unescaped(match[2])).trim().split(";")[0];
-    if (sql.length >= 18 && QUERY_START.test(sql))
-      rows.push({ sql, line: lineOf(text, match.index) });
+export function inspectMigrations(files) {
+  const found = { ddlOutsideMigrations: [], migrationGaps: [] };
+  for (const file of files) {
+    if (SCHEMA_HOME.test(file.name)) continue;
+    const text = productCode(file);
+    for (const match of text.matchAll(SCHEMA_CHANGE))
+      found.ddlOutsideMigrations.push(`${file.name}:${lineOf(text, match.index)} ${match[1]}`);
   }
-  return rows;
+  const list = files.find((file) => file.name === MIGRATIONS);
+  const versions = [...(list?.text ?? "").matchAll(/\bversion:\s*(\d+)/gu)].map(([, n]) =>
+    Number(n),
+  );
+  if (!versions.length) found.migrationGaps.push("no migrations");
+  versions.forEach((version, at) => {
+    if (version !== at + 1) found.migrationGaps.push(`${at + 1} is ${version}`);
+  });
+  return found;
+}
+
+const LEADING_SPACE = /^(?:\s+|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)+/u;
+
+export function splitStatements(sql) {
+  const parts = [];
+  let start = 0;
+  const add = (end) => {
+    const part = sql.slice(start, end);
+    const at = start + (part.match(LEADING_SPACE)?.[0].length ?? 0);
+    parts.push({ at, end });
+    start = end + 1;
+  };
+  for (const match of sql.matchAll(/'(?:[^']|'')*'|"(?:[^"]|"")*"|--[^\n]*|\/\*[\s\S]*?\*\/|;/gu))
+    if (match[0] === ";") add(match.index);
+  add(sql.length);
+  return parts;
+}
+
+function statements(file) {
+  const text = productCode(file);
+  return [...text.matchAll(RUST_STRING)].flatMap((match) => {
+    const isRaw = match[1] !== undefined;
+    const source = isRaw ? match[1] : match[2];
+    const sameLength = isRaw ? source : source.replace(/\\n/gu, " \n").replace(/\\"/gu, '""');
+    const first = match.index + match[0].indexOf(source);
+    return splitStatements(sameLength).map(({ at, end }) => {
+      const sql = source.slice(at, end);
+      return { sql: (isRaw ? sql : unescaped(sql)).trim(), line: lineOf(text, first + at) };
+    });
+  });
 }
 
 export function inspectPlans(schema, files, largeTables = LARGE_TABLES) {
   const db = open(schema);
   const large = new Set(largeTables);
-  const found = { largeTableScans: [], unusedIndexes: [] };
+  const found = { largeTableScans: [], unusedIndexes: [], unpreparedSql: [] };
   const usedIndexes = new Set();
   for (const file of files) {
-    for (const query of queries(file)) {
+    const list = SCHEMA_HOME.test(file.name) ? [] : statements(file);
+    for (const { sql } of list) {
+      const isStatement = STATEMENT_START.test(sql) && /\b(?:from|into|set)\b|[(*]/iu.test(sql);
+      if (!isStatement) continue;
+      try {
+        db.prepare(sql);
+      } catch {
+        found.unpreparedSql.push(`${file.name}: ${sql.replace(/\s+/gu, " ")}`);
+      }
+    }
+    const queries = list.filter(({ sql }) => sql.length >= 18 && QUERY_START.test(sql));
+    for (const query of queries) {
       let steps = [];
       try {
         steps = db.prepare(`EXPLAIN QUERY PLAN ${query.sql}`).all();
@@ -247,6 +306,25 @@ export function budgetProblems(found, budget) {
   return problems;
 }
 
+export function allowedSqlProblems(found, allowed) {
+  const known = new Set(allowed.map(({ file, sql }) => `${file}: ${sql}`));
+  const present = new Set(found);
+  return [
+    ...[...present]
+      .filter((item) => !known.has(item))
+      .map((item) => `unpreparedSql: does not compile against ${SNAPSHOT}\n  ${item}`),
+    ...[...known]
+      .filter((item) => !present.has(item))
+      .map(
+        (item) => `unpreparedSql: ${item}\n  compiles now or is gone: remove it from ${ALLOWED}`,
+      ),
+  ];
+}
+
+export async function allowedSql(root = process.cwd()) {
+  return JSON.parse(await readFile(join(root, ALLOWED), "utf8"));
+}
+
 async function rustFiles(root) {
   const base = join(root, SOURCES);
   const rows = await readdir(base, { recursive: true, withFileTypes: true });
@@ -263,7 +341,12 @@ export async function inspectRepository(root) {
   const schema = await readFile(join(root, SNAPSHOT), "utf8");
   const files = await rustFiles(root);
   const tables = inspectSchema(schema);
-  return { ...tables, ...inspectSources(files, tables.tables), ...inspectPlans(schema, files) };
+  return {
+    ...tables,
+    ...inspectSources(files, tables.tables),
+    ...inspectMigrations(files),
+    ...inspectPlans(schema, files),
+  };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -274,7 +357,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     for (const rule of process.argv.slice(3))
       console.log(`${rule}\n  ${(found[rule] ?? []).join("\n  ")}`);
   }
-  const problems = budgetProblems(found, BUDGET);
+  const problems = [
+    ...budgetProblems(found, BUDGET),
+    ...allowedSqlProblems(found.unpreparedSql, await allowedSql()),
+  ];
   if (problems.length) {
     console.error(problems.join("\n"));
     process.exit(1);

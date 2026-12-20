@@ -7,7 +7,7 @@ mod http;
 #[cfg(all(test, unix))]
 #[path = "../examples/support/phone_journey.rs"]
 mod phone_journey;
-mod preference;
+pub(crate) mod preference;
 pub mod previews;
 mod rpc;
 mod serve;

@@ -6,35 +6,21 @@ use crate::err;
 const READY:&str="SELECT j.id,coalesce(nullif(a.summary,''),'Generation '||g.state) AS summary FROM run_jobs j JOIN creative_jobs g ON g.id=json_extract(j.subject,'$.id') LEFT JOIN async_results a ON a.kind='generation' AND a.thread=g.thread AND a.target=g.id JOIN threads t ON t.id=j.thread JOIN spaces s ON s.id=t.space AND g.org=s.org WHERE j.subject IS NOT NULL AND json_extract(j.subject,'$.kind')='generation' AND j.result IS NULL AND t.archived=0 AND s.connected=1 AND g.state IN ('done','failed','cancelled','uncertain','blocked')";
 const BACKGROUND:&str="SELECT j.id,b.state,b.code,substr(b.output,-2000) AS tail FROM run_jobs j JOIN background_commands b ON b.id=json_extract(j.subject,'$.id') JOIN threads t ON t.id=j.thread JOIN spaces s ON s.id=t.space JOIN threads target ON target.id=b.thread JOIN spaces p ON p.id=target.space AND p.org=s.org WHERE j.subject IS NOT NULL AND json_extract(j.subject,'$.kind')='background' AND j.result IS NULL AND t.archived=0 AND s.connected=1 AND p.connected=1";
 const PENDING:&str="SELECT w.followup,w.lease,f.thread FROM (SELECT followup,lease FROM wait_resumes UNION ALL SELECT followup,lease FROM async_results WHERE followup IS NOT NULL) w JOIN followups f ON f.id=w.followup JOIN threads t ON t.id=f.thread JOIN spaces s ON s.id=t.space WHERE f.state IN ('ready','running') AND t.archived=0 AND s.connected=1";
-pub(super) fn init(db: &Connection) -> Result<()> {
-    db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS async_results(thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,kind TEXT NOT NULL,target TEXT NOT NULL,summary TEXT NOT NULL DEFAULT '',handled INTEGER NOT NULL DEFAULT 0,followup INTEGER UNIQUE REFERENCES followups(id) ON DELETE SET NULL,lease INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(thread,kind,target));
-        CREATE INDEX IF NOT EXISTS async_pending ON async_results(handled) WHERE handled=0;
-        CREATE TABLE IF NOT EXISTS wait_resumes(job TEXT PRIMARY KEY REFERENCES run_jobs(id) ON DELETE CASCADE,options TEXT NOT NULL,followup INTEGER UNIQUE,lease INTEGER NOT NULL DEFAULT 0);
-        CREATE TABLE IF NOT EXISTS wait_roots(job TEXT PRIMARY KEY REFERENCES run_jobs(id) ON DELETE CASCADE,root TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS wait_group_items(job TEXT NOT NULL REFERENCES run_jobs(id) ON DELETE CASCADE,idx INTEGER NOT NULL,target TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'pending',outcome TEXT,PRIMARY KEY(job,idx));",
+pub(super) fn start(db: &Connection) -> Result<()> {
+    db.execute(
+        "WITH targets(thread,subject) AS (
+            SELECT thread,subject FROM run_jobs WHERE subject IS NOT NULL
+            UNION ALL SELECT j.thread,i.target FROM wait_group_items i JOIN run_jobs j ON j.id=i.job WHERE j.subject IS NOT NULL
+         )
+         INSERT OR IGNORE INTO async_results(thread,kind,target,handled)
+         SELECT thread,json_extract(subject,'$.kind'),json_extract(subject,'$.id'),1
+         FROM targets WHERE json_extract(subject,'$.kind') IN ('background','generation')",
+        [],
     )
     .map_err(err)?;
-    if exists(db, "followups")? {
-        db.execute_batch(
-            "CREATE TRIGGER IF NOT EXISTS wait_resumes_clear_deleted_followup AFTER DELETE ON followups
-             BEGIN DELETE FROM wait_resumes WHERE followup=old.id; END;
-             WITH targets(thread,subject) AS (
-                SELECT thread,subject FROM run_jobs WHERE subject IS NOT NULL
-                UNION ALL SELECT j.thread,i.target FROM wait_group_items i JOIN run_jobs j ON j.id=i.job WHERE j.subject IS NOT NULL
-             )
-             INSERT OR IGNORE INTO async_results(thread,kind,target,handled)
-             SELECT thread,json_extract(subject,'$.kind'),json_extract(subject,'$.id'),1
-             FROM targets WHERE json_extract(subject,'$.kind') IN ('background','generation');",
-        )
-        .map_err(err)?;
-    }
     prune_completed(db)
 }
 fn prune_completed(db: &Connection) -> Result<()> {
-    if !exists(db, "wait_resumes")? || !exists(db, "followups")? {
-        return Ok(());
-    }
     db.execute(
         "DELETE FROM wait_resumes WHERE followup IS NOT NULL AND NOT EXISTS(SELECT 1 FROM followups f WHERE f.id=wait_resumes.followup)",
         [],
