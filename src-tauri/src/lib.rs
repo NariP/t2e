@@ -35,6 +35,7 @@ pub mod speech_input;
 
 pub mod today;
 
+pub mod upgrade_notice;
 pub mod usage;
 
 pub mod desktop_pet;

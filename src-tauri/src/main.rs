@@ -18,7 +18,69 @@ fn raise_file_limit() {
     }
 }
 
+fn context() -> tauri::Context {
+    tauri::generate_context!()
+}
+
+/// Runs this process as the helper that only shows the workspace upgrade notice.
+fn show_upgrade_notice(language: String, theme: String) {
+    use std::sync::{Arc, Mutex};
+    use t2e::upgrade_notice::{script, PAGE, SIZE};
+    let latest = Arc::new(Mutex::new(String::new()));
+    let draw = {
+        let latest = latest.clone();
+        move |window: &tauri::WebviewWindow| {
+            let line = latest.lock().map(|line| line.clone()).unwrap_or_default();
+            let _ = window.eval(script(&language, &theme, &line));
+        }
+    };
+    let started = tauri::Builder::default()
+        .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            let loaded = draw.clone();
+            let window =
+                WebviewWindowBuilder::new(app, "upgrade-notice", WebviewUrl::App(PAGE.into()))
+                    .title(app.config().product_name.as_deref().unwrap_or("t2e"))
+                    .inner_size(SIZE.0, SIZE.1)
+                    .resizable(false)
+                    .decorations(false)
+                    .transparent(true)
+                    .always_on_top(true)
+                    .skip_taskbar(true)
+                    .incognito(true)
+                    .center()
+                    .on_page_load(move |window, payload| {
+                        if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                            loaded(&window);
+                        }
+                    })
+                    .build()?;
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                // The main process closes this pipe when the upgrade ends, or when it dies.
+                for line in std::io::stdin().lines().map_while(Result::ok) {
+                    if let Ok(mut latest) = latest.lock() {
+                        *latest = line;
+                    }
+                    draw(&window);
+                }
+                handle.exit(0);
+            });
+            Ok(())
+        })
+        .run(context());
+    if let Err(error) = started {
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
+}
+
 fn main() {
+    if let Some((language, theme)) = t2e::upgrade_notice::requested() {
+        show_upgrade_notice(language, theme);
+        return;
+    }
     if let Some(code) = t2e::heavy_gate::headless() {
         std::process::exit(code);
     }
@@ -58,7 +120,11 @@ fn main() {
                 std::env::var_os("T2E_PROFILE_ROOT").map(PathBuf::from),
                 dev::isolated(),
             )?;
-            let root = match ProfileRoot::start(path.clone()) {
+            let notice = t2e::upgrade_notice::watch(&path);
+            let started = ProfileRoot::start(path.clone());
+            // The notice closes before the main window or the failure dialog appears.
+            drop(notice);
+            let root = match started {
                 Ok(root) => root,
                 Err(error) => {
                     eprintln!("{error}");
@@ -380,7 +446,7 @@ fn main() {
                 dispatch(request)
             }
         })
-        .build(tauri::generate_context!())
+        .build(context())
         .expect("Could not start t2e")
         .run(|_, event| {
             if matches!(event, tauri::RunEvent::Exit) {

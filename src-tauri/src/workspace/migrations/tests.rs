@@ -1,5 +1,6 @@
 use super::*;
 
+mod progress;
 mod version_10;
 mod version_11;
 mod version_12;

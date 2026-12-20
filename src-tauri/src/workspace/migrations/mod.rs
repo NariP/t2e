@@ -4,6 +4,7 @@ mod consolidate;
 mod language;
 pub(crate) mod media_split;
 mod open;
+pub mod progress;
 mod rebuild;
 mod recovery;
 mod schedule_zones;
@@ -242,8 +243,17 @@ fn apply_with_backup_format(
         .iter()
         .find(|m| m.destructive || m.rebuilds)
         .map(|m| m.version);
+    let stages = progress::stages(pending, first.version == 1 || first_destructive.is_some());
+    let starts = |stage: progress::Stage| {
+        if stages.contains(&stage) {
+            progress::report(progress::Event::Begin(stage));
+        }
+    };
+    progress::report(progress::Event::Plan(stages.clone()));
+    starts(progress::Stage::Backup);
     let saved = backup::before(db, root, first.version, first_destructive, backup_format)?;
     enable_wal(db)?;
+    starts(progress::Stage::Workspace);
     let explain = |migration: &Migration, reason: String| {
         let language = Language::read(root);
         let detail = language.text(
@@ -273,6 +283,7 @@ fn apply_with_backup_format(
         let (earlier, rest) = pending.split_at(index);
         let (split, later) = rest.split_first().expect("media migration");
         apply_batch(db, earlier, root).map_err(|(migration, reason)| explain(migration, reason))?;
+        starts(progress::Stage::Attachments);
         media_split::prepare(db, root, saved.as_deref())
             .map_err(|reason| explain(split, reason))?;
         apply_batch(db, std::slice::from_ref(split), root)

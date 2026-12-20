@@ -92,6 +92,7 @@ fn attach(
                 _ => (),
             }
         } else {
+            super::progress::report(super::progress::Event::Waiting);
             deadline = (Instant::now() + WAIT).min(limit);
         }
         profile.presence = None;

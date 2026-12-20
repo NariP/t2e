@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en" data-theme="system">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>t2e</title>
+    <style>
+      :root {
+        --surface: #ffffff;
+        --text: #18181b;
+        --muted: #52525b;
+        --track: #ececf0;
+        --bar: #27272a;
+        --on-bar: #ffffff;
+        --line: #dcdce1;
+      }
+      :root[data-theme="dark"] {
+        --surface: #1b181c;
+        --text: #eee6ec;
+        --muted: #aa9eaa;
+        --track: #2e282f;
+        --bar: #eed1df;
+        --on-bar: #392b36;
+        --line: #3a313a;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root[data-theme="system"] {
+          --surface: #1b181c;
+          --text: #eee6ec;
+          --muted: #aa9eaa;
+          --track: #2e282f;
+          --bar: #eed1df;
+          --on-bar: #392b36;
+          --line: #3a313a;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        background: transparent;
+        overflow: hidden;
+        user-select: none;
+        -webkit-user-select: none;
+        cursor: default;
+      }
+      body {
+        font-family: "Geist Variable", "Apple SD Gothic Neo", -apple-system, BlinkMacSystemFont, sans-serif;
+        color: var(--text);
+      }
+      main {
+        height: 100%;
+        padding: 26px 28px 24px;
+        border-radius: 14px;
+        border: 1px solid var(--line);
+        background: var(--surface);
+        display: flex;
+        flex-direction: column;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .mark {
+        width: 34px;
+        height: 34px;
+        flex: none;
+        border-radius: 9px;
+        background: var(--bar);
+        color: var(--on-bar);
+        display: grid;
+        place-items: center;
+        font-size: 13px;
+        font-weight: 700;
+      }
+      h1 {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 600;
+        line-height: 1.3;
+      }
+      p {
+        margin: 12px 0 14px;
+        font-size: 13px;
+        line-height: 1.55;
+        color: var(--muted);
+      }
+      ul {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        font-size: 13px;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      li {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 4px 0;
+        color: var(--muted);
+      }
+      li[data-state="done"] {
+        color: var(--text);
+      }
+      li[data-state="now"] {
+        color: var(--text);
+        font-weight: 600;
+      }
+      .dot {
+        width: 14px;
+        height: 14px;
+        flex: none;
+        border-radius: 50%;
+        border: 1.5px solid var(--line);
+        display: grid;
+        place-items: center;
+        font-size: 9px;
+        line-height: 1;
+        color: transparent;
+      }
+      li[data-state="done"] .dot {
+        background: var(--bar);
+        border-color: var(--bar);
+        color: var(--on-bar);
+      }
+      li[data-state="now"] .dot {
+        border-color: var(--bar);
+        border-top-color: transparent;
+        animation: spin 0.8s linear infinite;
+      }
+      .track {
+        position: relative;
+        height: 4px;
+        margin-top: auto;
+        border-radius: 4px;
+        background: var(--track);
+        overflow: hidden;
+      }
+      .track i {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: 34%;
+        border-radius: 4px;
+        background: var(--bar);
+        animation: slide 1.5s ease-in-out infinite;
+      }
+      @keyframes slide {
+        from {
+          left: -34%;
+        }
+        to {
+          left: 100%;
+        }
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .track i {
+          animation: none;
+          left: 33%;
+        }
+        li[data-state="now"] .dot {
+          animation: none;
+          border-top-color: var(--bar);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main role="status" aria-live="polite">
+      <header>
+        <div class="mark" aria-hidden="true">t2e</div>
+        <h1 data-ko="작업 공간을 업데이트하고 있어요">Updating your workspace</h1>
+      </header>
+      <p data-ko="업데이트 뒤 한 번만 진행돼요. t2e를 끄지 말고 기다려 주세요.">
+        This happens once after an update. Please keep t2e open.
+      </p>
+      <ul data-steps hidden>
+        <li data-step="backup" data-state="todo" hidden>
+          <span class="dot" aria-hidden="true">✓</span><span data-ko="백업 저장">Saving a backup</span>
+        </li>
+        <li data-step="workspace" data-state="todo" hidden>
+          <span class="dot" aria-hidden="true">✓</span
+          ><span data-ko="대화와 설정 업데이트">Updating conversations and settings</span>
+        </li>
+        <li data-step="attachments" data-state="todo" hidden>
+          <span class="dot" aria-hidden="true">✓</span><span data-ko="첨부 파일 옮기기">Moving attachments</span>
+        </li>
+      </ul>
+      <div class="track" aria-hidden="true"><i></i></div>
+    </main>
+  </body>
+</html>
