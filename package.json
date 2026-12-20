@@ -13,6 +13,8 @@
     "dev": "vite",
     "desktop": "node scripts/attribution.mjs && node scripts/build-agent-desktop.mjs && node integrations/simulator/build.mjs && node integrations/agent-bridge/build.mjs && node integrations/browser-engine/build.mjs && node integrations/chrome-extension/build.mjs && node integrations/telegram/build.mjs && node scripts/toolchain.mjs tauri dev",
     "package:desktop": "node scripts/toolchain.mjs tauri build --bundles app",
+    "package:dev": "node scripts/dev-app.mjs",
+    "install:dev": "node scripts/dev-app.mjs --install",
     "package:release": "node scripts/toolchain.mjs tauri build --config src-tauri/tauri.release.conf.json",
     "release:macos": "node scripts/release-macos.mjs",
     "lint": "biome check . && pnpm lint:architecture",

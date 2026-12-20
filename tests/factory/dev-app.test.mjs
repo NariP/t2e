@@ -1,0 +1,43 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import test from "node:test";
+import { DEV_ID, runningWork, signingIdentity } from "../../scripts/dev-app.mjs";
+
+test("the dev app build uses its own bundle name and identifier", async () => {
+  const config = JSON.parse(await readFile("src-tauri/tauri.dev.conf.json", "utf8"));
+  assert.deepEqual(config, { productName: "t2e.Dev", identifier: DEV_ID });
+  const scripts = JSON.parse(await readFile("package.json", "utf8")).scripts;
+  assert.equal(scripts["package:dev"], "node scripts/dev-app.mjs");
+  assert.equal(scripts["install:dev"], "node scripts/dev-app.mjs --install");
+});
+
+test("the Developer ID identity is picked from the keychain list, never a development one", () => {
+  const list = `  1) AAAA "Apple Development: Sample Person (TEAM000001)"
+  2) BBBB "Developer ID Application: Sample Person (TEAM000001)"
+     2 valid identities found`;
+  assert.equal(signingIdentity(list), "Developer ID Application: Sample Person (TEAM000001)");
+  assert.equal(
+    signingIdentity('  1) AAAA "Apple Development: Sample Person (TEAM000001)"'),
+    undefined,
+  );
+});
+
+test("installing is held back while a conversation is still working", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "t2e-dev-app-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "workspace.sqlite3");
+  assert.deepEqual(runningWork(file), [], "a profile that was never opened has no work");
+  const db = new DatabaseSync(file);
+  db.exec(`CREATE TABLE threads(id TEXT PRIMARY KEY,title TEXT);
+    CREATE TABLE run_jobs(id TEXT PRIMARY KEY,thread TEXT,record TEXT);
+    CREATE TABLE deliveries(request TEXT,thread TEXT,text TEXT,state TEXT);
+    INSERT INTO threads VALUES('a','Build bot'),('b','Done chat'),('c','Sending');
+    INSERT INTO run_jobs VALUES('1','a','{"state":"running"}'),('2','b','{"state":"succeeded"}'),
+      ('3','b','{"state":"uncertain"}');
+    INSERT INTO deliveries VALUES('4','c','hi','submitted'),('5','b','hi','done');`);
+  db.close();
+  assert.deepEqual(runningWork(file).sort(), ["Build bot", "Sending"]);
+});
