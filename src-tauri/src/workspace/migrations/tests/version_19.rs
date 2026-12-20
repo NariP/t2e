@@ -37,7 +37,7 @@ fn s3c_incompatible_rows_are_left_in_the_original_schema_and_backup() {
         &db,
         "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name",
     );
-    let failure = apply(&mut db, root.path(), MIGRATIONS).unwrap_err();
+    let failure = apply_fixture(&mut db, root.path(), &fixture_steps()).unwrap_err();
     assert!(failure.contains("deployment_cache"), "{failure}");
     assert_eq!(version(&db).unwrap(), 18);
     assert_eq!(

@@ -41,8 +41,9 @@ fn v1(root: &TempDir) -> Connection {
 }
 
 fn migrate_to_v2(db: &mut Connection, root: &TempDir) -> Result<()> {
-    let end = MIGRATIONS.partition_point(|migration| migration.version <= 2);
-    apply(db, root.path(), &MIGRATIONS[..end])
+    let steps = fixture_steps();
+    let end = steps.partition_point(|migration| migration.version <= 2);
+    apply_fixture(db, root.path(), &steps[..end])
 }
 
 #[test]

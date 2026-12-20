@@ -81,7 +81,7 @@ fn s3c_a_middle_group_failure_rolls_back_earlier_groups() {
     )
     .unwrap();
 
-    let reason = apply(&mut db, root.path(), MIGRATIONS).unwrap_err();
+    let reason = apply_fixture(&mut db, root.path(), &fixture_steps()).unwrap_err();
     assert!(reason.contains("conversation_context"), "{reason}");
     assert_eq!(version(&db).unwrap(), 18);
     let strict: bool = db

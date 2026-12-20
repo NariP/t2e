@@ -107,7 +107,8 @@ fn conflicting_storage_keys_roll_back_the_whole_upgrade() {
     s3b_apply(&mut db, &root, 26);
     db.execute_batch(FIXTURE).unwrap();
     let before = strings(&db, "SELECT definition FROM routines ORDER BY id");
-    let migration = MIGRATIONS.iter().find(|item| item.version == 27).unwrap();
+    let steps = fixture_steps();
+    let migration = steps.iter().find(|item| item.version == 27).unwrap();
     for conflict in [
         r#"{"organization":"team","org":"other"}"#,
         r#"{"organization":"team","organization":"other"}"#,

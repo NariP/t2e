@@ -128,7 +128,7 @@ test("S7 copies split attachments and refuses a copy with missing referenced obj
   const source = await mkdtemp(join(tmpdir(), "t2e-dev-media-"));
   t.after(() => rm(source, { recursive: true, force: true }));
   const workspace = new DatabaseSync(join(source, "workspace.sqlite3"));
-  workspace.exec(`PRAGMA user_version=29;
+  workspace.exec(`PRAGMA user_version=3;
     CREATE TABLE media_links(digest TEXT);
     CREATE TABLE media_drafts(digest TEXT);
     CREATE TABLE message_attachments(digest TEXT);

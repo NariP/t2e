@@ -49,7 +49,7 @@ fn fresh_workspace_schema_matches_the_checked_in_snapshot() {
     assert_eq!(schema(&bootstrapped), migrated_schema);
     assert!(!fresh
         .path()
-        .join("backups/workspace.pre-v29.sqlite3")
+        .join("backups/workspace.pre-v3.sqlite3")
         .exists());
     assert_eq!(
         bootstrapped
@@ -81,7 +81,7 @@ fn empty_workspace_retries_with_the_attachment_database_already_initialized() {
     assert_eq!(migrations::version(&db).unwrap(), migrations::LATEST);
     assert!(!root
         .path()
-        .join("backups/workspace.pre-v29.sqlite3")
+        .join("backups/workspace.pre-v3.sqlite3")
         .exists());
 }
 

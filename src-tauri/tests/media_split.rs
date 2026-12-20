@@ -4,7 +4,7 @@ use t2e::workspace::{migrations, model};
 
 fn old_profile(root: &Path) -> String {
     let mut db = Connection::open(root.join("workspace.sqlite3")).unwrap();
-    let before = migrations::MIGRATIONS.partition_point(|step| step.version <= 28);
+    let before = migrations::MIGRATIONS.partition_point(|step| step.version < migrations::LATEST);
     migrations::apply(&mut db, root, &migrations::MIGRATIONS[..before]).unwrap();
     db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('fixture','project','Fixture','personal');
         INSERT INTO threads(id,space_id,title) VALUES('first','fixture','First'),('second','fixture','Second');").unwrap();
@@ -30,7 +30,7 @@ fn s7_migrated_profile_keeps_links_and_moves_attachment_bytes() {
     let root = tempfile::tempdir().unwrap();
     let digest = old_profile(root.path());
     let db = model::database(root.path()).unwrap();
-    assert_eq!(migrations::version(&db).unwrap(), 29);
+    assert_eq!(migrations::version(&db).unwrap(), migrations::LATEST);
     let media = Connection::open(root.path().join("media.sqlite3")).unwrap();
     let data: Vec<u8> = media
         .query_row(
@@ -55,7 +55,7 @@ fn s7_migrated_profile_keeps_links_and_moves_attachment_bytes() {
         .unwrap());
     assert!(root
         .path()
-        .join("backups/workspace.pre-v29.sqlite3")
+        .join("backups/workspace.pre-v3.sqlite3")
         .is_file());
 }
 

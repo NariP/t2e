@@ -9,6 +9,10 @@ mod recovery;
 mod schedule_zones;
 mod stored_keys;
 mod strict;
+mod workspace_upgrade;
+
+#[cfg(test)]
+pub(crate) use workspace_upgrade::fixture_steps;
 
 use crate::err;
 use language::Language;
@@ -25,6 +29,7 @@ pub use schedule_zones::show as show_schedule_zone_upgrade;
 
 pub type Result<T> = std::result::Result<T, String>;
 
+#[derive(Clone, Copy)]
 pub enum Up {
     Baseline(fn(&mut Connection) -> Result<()>),
     Sql(&'static str),
@@ -33,6 +38,7 @@ pub enum Up {
     MediaSplit,
 }
 
+#[derive(Clone, Copy)]
 pub struct Migration {
     pub version: i64,
     pub name: &'static str,
@@ -51,235 +57,13 @@ pub const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 2,
-        name: "drop_dead_tables",
+        name: "upgrade_workspace",
         destructive: true,
-        rebuilds: false,
-        up: Up::Sql(
-            "DROP TABLE IF EXISTS inquiry_candidates;
-             DROP TABLE IF EXISTS inquiry_runs;
-             DROP TABLE IF EXISTS inquiry_rules;
-             DROP TABLE IF EXISTS skill_drafts;
-             DROP TABLE IF EXISTS skill_last;
-             DROP TABLE IF EXISTS skill_routes;
-             DROP TABLE IF EXISTS migration_last_report;
-             DROP TABLE IF EXISTS thread_context;
-             DROP TABLE IF EXISTS journal_captures;
-             DROP TABLE IF EXISTS journal_destinations;
-             DROP TABLE IF EXISTS browser_publications;
-             DELETE FROM migration_ids WHERE kind NOT IN ('message', 'project');",
-        ),
+        rebuilds: true,
+        up: Up::RunProfile(workspace_upgrade::run),
     },
     Migration {
         version: 3,
-        name: "indexes",
-        destructive: false,
-        rebuilds: false,
-        up: Up::Sql(
-            "CREATE INDEX run_jobs_thread ON run_jobs(thread);
-             CREATE INDEX notices_todo ON notices(todo) WHERE todo IS NOT NULL;
-             CREATE INDEX wait_roots_root ON wait_roots(root);
-             CREATE INDEX restart_resume_links_root_thread ON restart_resume_links(root, thread);
-             CREATE INDEX memories_source_ref ON memories(source_ref);",
-        ),
-    },
-    Migration {
-        version: 4,
-        name: "move_state_triggers",
-        destructive: false,
-        rebuilds: false,
-        up: Up::Sql(
-            "DROP TRIGGER IF EXISTS creative_receipt;
-             DROP TRIGGER IF EXISTS bot_report_fallback;
-             DROP TRIGGER IF EXISTS background_receipt;
-             DROP TRIGGER IF EXISTS bot_waiting_receipt;
-             DROP TRIGGER IF EXISTS bot_resolved_receipt;
-             DROP TRIGGER IF EXISTS task_ended;
-             DROP TRIGGER IF EXISTS task_put_away;
-             DROP TRIGGER IF EXISTS task_restarted;",
-        ),
-    },
-    Migration {
-        version: 5,
-        name: "thread_handoff",
-        destructive: true,
-        rebuilds: false,
-        up: Up::Run(|tx| consolidate::flag(tx, "thread_handoff", "thread", "threads", "id", "handoff")),
-    },
-    Migration {
-        version: 6,
-        name: "thread_compacted",
-        destructive: true,
-        rebuilds: false,
-        up: Up::Run(|tx| consolidate::flag(tx, "thread_compacted", "thread", "threads", "id", "compacted")),
-    },
-    Migration {
-        version: 7,
-        name: "inbox_archived",
-        destructive: true,
-        rebuilds: false,
-        up: Up::Run(|tx| consolidate::flag(tx, "inbox_archived", "notice", "notices", "id", "archived")),
-    },
-    Migration {
-        version: 8,
-        name: "inbox_paused",
-        destructive: true,
-        rebuilds: false,
-        up: Up::Run(|tx| consolidate::flag(tx, "inbox_paused", "source", "inbox_sources", "id", "paused")),
-    },
-    Migration {
-        version: 9,
-        name: "inbox_partial",
-        destructive: true,
-        rebuilds: false,
-        up: Up::Run(|tx| consolidate::flag(tx, "inbox_partial", "source", "inbox_sources", "id", "partial")),
-    },
-    Migration {
-        version: 10,
-        name: "inbox_watch_sync",
-        destructive: true,
-        rebuilds: false,
-        up: Up::Run(|tx| consolidate::flag(tx, "inbox_watch_sync", "bot", "bot_renderer_settings", "bot", "watch_synced")),
-    },
-    Migration {
-        version: 11,
-        name: "disabled_workers",
-        destructive: true,
-        rebuilds: false,
-        up: Up::Run(|tx| consolidate::flag(tx, "disabled_workers", "id", "worker_hosts", "id", "disabled")),
-    },
-    Migration {
-        version: 12,
-        name: "inbox_alert_messages",
-        destructive: true,
-        rebuilds: false,
-        up: Up::Run(|tx| consolidate::flag(tx, "inbox_alert_messages", "message", "messages", "id", "inbox_alert")),
-    },
-    Migration {
-        version: 13,
-        name: "message_timestamps",
-        destructive: true,
-        rebuilds: true,
-        up: Up::Run(consolidate::message_timestamps),
-    },
-    Migration {
-        version: 14,
-        name: "peer_reviewers",
-        destructive: true,
-        rebuilds: false,
-        up: Up::Run(consolidate::peer_reviewers),
-    },
-    Migration {
-        version: 15,
-        name: "rename_inferred_feedback",
-        destructive: false,
-        rebuilds: false,
-        up: Up::Sql("ALTER TABLE message_feedback RENAME TO inferred_feedback"),
-    },
-    Migration {
-        version: 16,
-        name: "usage_event_keys",
-        destructive: true,
-        rebuilds: true,
-        up: Up::Run(consolidate::usage_event_keys),
-    },
-    Migration {
-        version: 17,
-        name: "run_job_projections",
-        destructive: false,
-        rebuilds: false,
-        up: Up::Sql(
-            "ALTER TABLE run_jobs ADD COLUMN state TEXT GENERATED ALWAYS AS(json_extract(record,'$.state')) VIRTUAL;
-             ALTER TABLE run_jobs ADD COLUMN next_at INTEGER GENERATED ALWAYS AS(json_extract(record,'$.nextAt')) VIRTUAL;
-             ALTER TABLE run_jobs ADD COLUMN lease_until INTEGER GENERATED ALWAYS AS(json_extract(record,'$.leaseUntil')) VIRTUAL;
-             DROP INDEX run_jobs_state;
-             CREATE INDEX run_jobs_state ON run_jobs(state,started);
-             CREATE INDEX run_jobs_wait_next ON run_jobs(next_at) WHERE subject IS NOT NULL;
-             CREATE INDEX run_jobs_running_lease ON run_jobs(lease_until) WHERE state='running';
-             DROP TRIGGER run_first_state;
-             CREATE TRIGGER run_first_state AFTER INSERT ON run_jobs BEGIN
-                 INSERT INTO run_origins(job,state,at) VALUES(new.id,new.state,new.next_at);
-             END;"
-        ),
-    },
-    Migration {
-        version: 18,
-        name: "restart_resume_timestamps",
-        destructive: true,
-        rebuilds: true,
-        up: Up::Run(consolidate::restart_resume_timestamps),
-    },
-    Migration {
-        version: 19,
-        name: "strict_deployment",
-        destructive: true,
-        rebuilds: true,
-        up: Up::Run(strict::deployment),
-    },
-    Migration {
-        version: 20,
-        name: "strict_conversation",
-        destructive: true,
-        rebuilds: true,
-        up: Up::Run(strict::conversation),
-    },
-    Migration {
-        version: 21,
-        name: "strict_inbox",
-        destructive: true,
-        rebuilds: true,
-        up: Up::Run(strict::inbox),
-    },
-    Migration {
-        version: 22,
-        name: "strict_jobs",
-        destructive: true,
-        rebuilds: true,
-        up: Up::Run(strict::jobs),
-    },
-    Migration {
-        version: 23,
-        name: "strict_usage",
-        destructive: true,
-        rebuilds: true,
-        up: Up::Run(strict::usage),
-    },
-    Migration {
-        version: 24,
-        name: "strict_bot",
-        destructive: true,
-        rebuilds: true,
-        up: Up::Run(strict::bot),
-    },
-    Migration {
-        version: 25,
-        name: "strict_workspace",
-        destructive: true,
-        rebuilds: true,
-        up: Up::Run(strict::workspace),
-    },
-    Migration {
-        version: 26,
-        name: "rename_workspace_storage",
-        destructive: true,
-        rebuilds: false,
-        up: Up::Sql(include_str!("rename_columns.sql")),
-    },
-    Migration {
-        version: 27,
-        name: "normalize_stored_workspace_keys",
-        destructive: true,
-        rebuilds: false,
-        up: Up::Run(stored_keys::migrate),
-    },
-    Migration {
-        version: 28,
-        name: "schedule_zones",
-        destructive: true,
-        rebuilds: false,
-        up: Up::RunProfile(schedule_zones::migrate),
-    },
-    Migration {
-        version: 29,
         name: "split_attachments",
         destructive: true,
         rebuilds: true,
@@ -379,6 +163,16 @@ fn broken_references(db: &Connection) -> Result<usize> {
         .len())
 }
 
+fn run_step(up: &Up, tx: &Transaction, root: &Path) -> Result<()> {
+    match *up {
+        Up::Baseline(_) => Err("The legacy baseline must run before the migration batch.".into()),
+        Up::Sql(sql) => tx.execute_batch(sql).map_err(err),
+        Up::Run(run) => run(tx),
+        Up::RunProfile(run) => run(tx, root),
+        Up::MediaSplit => media_split::strip(tx),
+    }
+}
+
 fn apply_batch<'a>(
     db: &Connection,
     migrations: &'a [Migration],
@@ -403,16 +197,7 @@ fn apply_batch<'a>(
         .iter()
         .filter(|migration| migration.version > from)
     {
-        let result = match migration.up {
-            Up::Baseline(_) => {
-                Err("The legacy baseline must run before the migration batch.".into())
-            }
-            Up::Sql(sql) => tx.execute_batch(sql).map_err(err),
-            Up::Run(run) => run(&tx),
-            Up::RunProfile(run) => run(&tx, root),
-            Up::MediaSplit => media_split::strip(&tx),
-        };
-        result.map_err(|reason| (migration, reason))?;
+        run_step(&migration.up, &tx, root).map_err(|reason| (migration, reason))?;
     }
     tx.pragma_update(None, "user_version", last.version)
         .map_err(|cause| (last, err(cause)))?;
@@ -427,6 +212,22 @@ fn apply_batch<'a>(
 
 pub fn apply(db: &mut Connection, root: &Path, list: &[Migration]) -> Result<()> {
     let from = version(db)?;
+    apply_with_backup_format(db, root, list, from, backup::Format::for_version(from))
+}
+
+#[cfg(test)]
+pub(crate) fn apply_fixture(db: &mut Connection, root: &Path, list: &[Migration]) -> Result<()> {
+    let from = version(db)?;
+    apply_with_backup_format(db, root, list, from, backup::Format::Embedded)
+}
+
+fn apply_with_backup_format(
+    db: &mut Connection,
+    root: &Path,
+    list: &[Migration],
+    from: i64,
+    backup_format: backup::Format,
+) -> Result<()> {
     let mut pending = &list[list.partition_point(|migration| migration.version <= from)..];
     let Some(first) = pending.first() else {
         return Ok(());
@@ -441,7 +242,7 @@ pub fn apply(db: &mut Connection, root: &Path, list: &[Migration]) -> Result<()>
         .iter()
         .find(|m| m.destructive || m.rebuilds)
         .map(|m| m.version);
-    let saved = backup::before(db, root, first.version, first_destructive)?;
+    let saved = backup::before(db, root, first.version, first_destructive, backup_format)?;
     enable_wal(db)?;
     let explain = |migration: &Migration, reason: String| {
         let language = Language::read(root);

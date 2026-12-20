@@ -83,7 +83,7 @@ async function cloneProfile(source, target) {
     } finally {
       db.close();
     }
-    if (version >= 29) await cloneAttachments(root, target);
+    if (version >= 3) await cloneAttachments(root, target);
     const copy = new DatabaseSync(join(target, "workspace.sqlite3"));
 
     try {

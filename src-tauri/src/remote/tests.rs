@@ -1247,9 +1247,9 @@ fn multi_org_legacy_code_and_device_rows_keep_their_single_scope() {
     use crate::workspace::migrations;
     let dir = tempdir().unwrap();
     let mut db = rusqlite::Connection::open(dir.path().join("workspace.sqlite3")).unwrap();
-    let pending = migrations::MIGRATIONS;
+    let pending = migrations::fixture_steps();
     let before_strict_remote = pending.partition_point(|migration| migration.version < 21);
-    migrations::apply(&mut db, dir.path(), &pending[..before_strict_remote]).unwrap();
+    migrations::apply_fixture(&mut db, dir.path(), &pending[..before_strict_remote]).unwrap();
     let code = "01234567";
     let old_token = "a".repeat(64);
     db.execute(
@@ -1263,7 +1263,7 @@ fn multi_org_legacy_code_and_device_rows_keep_their_single_scope() {
     )
     .unwrap();
 
-    migrations::apply(&mut db, dir.path(), pending).unwrap();
+    migrations::apply_fixture(&mut db, dir.path(), &pending).unwrap();
 
     let token = pair(&mut db, code, "old code", 10).unwrap();
     for token in [&old_token, &token] {

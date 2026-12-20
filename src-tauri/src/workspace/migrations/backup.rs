@@ -74,10 +74,30 @@ fn sync_directory(dir: &Path) -> Result<()> {
         .map_err(err)
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Format {
+    Embedded,
+    Split,
+}
+
+impl Format {
+    pub(super) fn for_version(version: i64) -> Self {
+        if version < super::media_split::VERSION {
+            Self::Embedded
+        } else {
+            Self::Split
+        }
+    }
+}
+
 pub fn write(db: &Connection, target: &Path) -> Result<()> {
+    write_in_format(db, target, Format::for_version(super::version(db)?))
+}
+
+fn write_in_format(db: &Connection, target: &Path, format: Format) -> Result<()> {
     crate::storage::health::allow_backup(db)?;
     let dir = target.parent().ok_or("Missing backup folder.")?;
-    if super::version(db)? < super::media_split::VERSION {
+    if matches!(format, Format::Embedded) {
         stage(db, dir)?.persist(target).map_err(err)?;
         return sync_directory(dir);
     }
@@ -123,19 +143,19 @@ fn names(dir: &Path) -> Result<Vec<String>> {
         .collect())
 }
 
-fn write_retry(db: &Connection, dir: &Path, original: &Path) -> Result<PathBuf> {
+fn write_retry(db: &Connection, dir: &Path, original: &Path, format: Format) -> Result<PathBuf> {
     let stem = original
         .file_stem()
         .and_then(|name| name.to_str())
         .ok_or("Missing original backup name.")?;
     let mut retry = dir.join(format!("{stem}-retry.sqlite3"));
-    if super::version(db)? >= super::media_split::VERSION && occupied(&retry) {
+    if matches!(format, Format::Split) && occupied(&retry) {
         retry = dir.join(format!(
             "{stem}-retry-{}.sqlite3",
             uuid::Uuid::new_v4().simple()
         ));
     }
-    write(db, &retry)?;
+    write_in_format(db, &retry, format)?;
     Ok(retry)
 }
 
@@ -144,6 +164,7 @@ pub(super) fn before(
     root: &Path,
     first: i64,
     first_destructive: Option<i64>,
+    format: Format,
 ) -> Result<Option<PathBuf>> {
     let used: bool = db
         .query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema)", [], |row| {
@@ -170,7 +191,7 @@ pub(super) fn before(
         }
     }
     if let Some(original) = earlier {
-        return Ok(Some(write_retry(db, &dir, &original)?));
+        return Ok(Some(write_retry(db, &dir, &original, format)?));
     }
     let name = match (first, first_destructive) {
         // A previously restored v0 workspace can contain work newer than the permanent backup.
@@ -180,13 +201,17 @@ pub(super) fn before(
     };
     let target = dir.join(&name);
     let saved = if occupied(&target) {
-        write_retry(db, &dir, &target)?
+        write_retry(db, &dir, &target, format)?
     } else {
-        write(db, &target)?;
+        write_in_format(db, &target, format)?;
         target
     };
     fs::write(&marker, name).map_err(err)?;
     Ok(Some(saved))
+}
+
+fn is_media_split_backup(name: &str) -> bool {
+    name == "workspace.pre-v3.sqlite3" || name.starts_with("workspace.pre-v3-retry")
 }
 
 pub(super) fn before_media_split(
@@ -200,17 +225,17 @@ pub(super) fn before_media_split(
         .mode(0o700)
         .create(&folder)
         .map_err(err)?;
-    let path = folder.join("workspace.pre-v29.sqlite3");
+    let path = folder.join("workspace.pre-v3.sqlite3");
     if let Some(current) = current {
         if current
             .file_name()
-            .is_some_and(|name| name.to_string_lossy().starts_with("workspace.pre-v29"))
+            .is_some_and(|name| is_media_split_backup(&name.to_string_lossy()))
         {
             return Ok(());
         }
         let link = if path.exists() {
             folder.join(format!(
-                "workspace.pre-v29-retry-{}.sqlite3",
+                "workspace.pre-v3-retry-{}.sqlite3",
                 uuid::Uuid::new_v4().simple()
             ))
         } else {
@@ -220,9 +245,9 @@ pub(super) fn before_media_split(
         return sync_directory(&folder);
     }
     if path.is_file() {
-        write_retry(db, &folder, &path)?;
+        write_retry(db, &folder, &path, Format::Embedded)?;
     } else {
-        write(db, &path)?;
+        write_in_format(db, &path, Format::Embedded)?;
     }
     Ok(())
 }
@@ -314,7 +339,7 @@ pub(super) fn finished(root: &Path, saved: Option<&Path>) -> Result<()> {
         let path = dir.join(&name);
         if name.starts_with(PREFIX)
             && !name.ends_with(".media.sqlite3")
-            && !name.starts_with("workspace.pre-v29")
+            && !is_media_split_backup(&name)
             && name != FIRST
             && path != saved
             && Some(&path) != original.as_ref()

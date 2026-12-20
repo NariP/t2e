@@ -4,7 +4,7 @@ use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
-pub(super) const VERSION: i64 = 29;
+pub(super) const VERSION: i64 = 3;
 
 pub(super) fn require_room(db: &Connection, root: &Path) -> Result<()> {
     let size: i64 = db

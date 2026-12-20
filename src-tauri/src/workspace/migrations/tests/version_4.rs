@@ -17,8 +17,9 @@ fn v3(root: &TempDir) -> Connection {
         .unwrap();
     db.execute_batch("PRAGMA user_version=1; PRAGMA foreign_keys=ON;")
         .unwrap();
-    let end = MIGRATIONS.partition_point(|migration| migration.version <= 3);
-    apply(&mut db, root.path(), &MIGRATIONS[..end]).unwrap();
+    let steps = fixture_steps();
+    let end = steps.partition_point(|migration| migration.version <= 3);
+    apply_fixture(&mut db, root.path(), &steps[..end]).unwrap();
     assert_eq!(version(&db).unwrap(), 3);
     db
 }
@@ -153,7 +154,7 @@ fn v4_task_and_decision_transitions_match_v3_and_roll_back_together() {
     let root = tempdir().unwrap();
     let mut db = v3(&root);
     db.execute_batch(TASK_FIXTURE).unwrap();
-    s3b_apply(&mut db, &root, LATEST);
+    s3b_apply(&mut db, &root, 28);
     for (id, child) in [("cancelled", "child"), ("archived", "archive")] {
         immediate(&db, |tx| {
             decisions::open(
