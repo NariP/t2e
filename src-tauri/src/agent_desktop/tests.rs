@@ -136,27 +136,47 @@ fn bundled_binary_decodes_batch_snapshot_and_mutation_fields() {
         )
         .unwrap()
     };
-    let entries = json!([
-        {"command":"set-value","args":{"ref_id":OLD,"value":"value","timeout_ms":0}},
-        {"command":"select","args":{"ref_id":OLD,"value":"value","timeout_ms":0}},
-        {"command":"type","args":{"ref_id":OLD,"text":"text","timeout_ms":0}},
-        {"command":"snapshot","args":{"app":"Fixture","window_id":"w-0","surface":"window","compact":true,
-            "skeleton":true,"max_depth":3,"interactive_only":true,"root":OLD,"timeout_ms":1}}
-    ]);
-    // The session deliberately has no refs. Reaching the ref resolver proves
-    // each entry decoded and passed validation, with no live app interaction.
-    let result = call(&[
-        "batch".into(),
-        entries.to_string(),
-        "--timeout-ms=10000".into(),
-    ]);
-    let results = result["data"]["results"]
-        .as_array()
-        .unwrap_or_else(|| panic!("{result}"));
-    assert_eq!(results.len(), 4);
-    for item in results {
-        assert_eq!(item["execution"], "completed", "{item}");
-        assert_eq!(item["error"]["code"], "SNAPSHOT_NOT_FOUND", "{item}");
+    let entries = [
+        json!({"command":"set-value","args":{"ref_id":OLD,"value":"value","timeout_ms":0}}),
+        json!({"command":"select","args":{"ref_id":OLD,"value":"value","timeout_ms":0}}),
+        json!({"command":"type","args":{"ref_id":OLD,"text":"text","timeout_ms":0}}),
+        json!({"command":"snapshot","args":{"app":"Fixture","window_id":"w-0","surface":"window","compact":true,
+            "skeleton":true,"max_depth":3,"interactive_only":true,"root":OLD,"timeout_ms":1}}),
+    ];
+    // Preflight can stop a batch at the first permission error, so each entry
+    // must decode in its own call. An empty session ensures no action is sent.
+    let assert_decoded = |error: &Value| {
+        assert!(
+            matches!(
+                error["code"].as_str(),
+                Some("SNAPSHOT_NOT_FOUND" | "PERM_DENIED")
+            ),
+            "{error}"
+        );
+    };
+    for item in entries {
+        let result = call(&[
+            "batch".into(),
+            json!([item]).to_string(),
+            "--timeout-ms=10000".into(),
+        ]);
+        if result["ok"] == true {
+            let results = result["data"]["results"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{result}"));
+            assert_eq!(results.len(), 1, "{result}");
+            assert_eq!(results[0]["command"], item["command"], "{result}");
+            assert_eq!(results[0]["execution"], "completed", "{result}");
+            assert_decoded(&results[0]["error"]);
+        } else {
+            let error = &result["error"];
+            assert_eq!(error["details"]["batch_index"], 0, "{result}");
+            assert_eq!(
+                error["details"]["batch_command"], item["command"],
+                "{result}"
+            );
+            assert_decoded(error);
+        }
     }
     let unknown = json!([{"command":"snapshot","args":{"unknown_option":true}}]);
     let rejected = call(&["batch".into(), unknown.to_string()]);
@@ -171,7 +191,7 @@ fn bundled_binary_decodes_batch_snapshot_and_mutation_fields() {
         OLD.into(),
         "--timeout-ms=0".into(),
     ]);
-    assert_eq!(wait["error"]["code"], "SNAPSHOT_NOT_FOUND", "{wait}");
+    assert_decoded(&wait["error"]);
 }
 
 fn batch(results: Value) -> Value {
@@ -265,6 +285,102 @@ fn picks_highest_active_surface_and_falls_back_only_to_the_same_app() {
     assert_eq!(result["postObservation"]["surface"], "alert");
     assert_eq!(result["postObservation"]["promotedFrom"], "window");
     assert_eq!(state.scope(NEW).unwrap().surface, "alert");
+}
+
+#[test]
+fn post_batch_uses_window_snapshot_when_the_source_surface_closes() {
+    for source in ["sheet", "popover", "alert", "menu"] {
+        for surfaces_after in [json!([]), json!([{"type":"menubar"}])] {
+            let mut state = NamespaceData::default();
+            execute(
+                &json!({"action":"snapshot","app":"Fixture","surface":source}),
+                false,
+                &mut state,
+                &|_| snapshot(OLD),
+            )
+            .unwrap();
+            assert_eq!(state.scope(OLD).unwrap().surface, source);
+            let result = execute(
+                &json!({"action":"click","ref":OLD}),
+                false,
+                &mut state,
+                &|argv| {
+                    assert_eq!(argv[0], "batch", "must reuse the window snapshot: {argv:?}");
+                    batch(json!([
+                        entry(0, json!({"surfaces":[{"type":source}]})),
+                        entry(1, json!({"delivery":"delivered"})),
+                        entry(2, json!({"surfaces":surfaces_after})),
+                        entry(3, snapshot(NEW)["data"].take())
+                    ]))
+                },
+            )
+            .unwrap();
+            assert_eq!(result["actionExecuted"], true);
+            assert_eq!(result["postObservation"]["ok"], true);
+            assert_eq!(result["postObservation"]["surface"], "window");
+            assert_eq!(state.scope(NEW).unwrap().surface, "window");
+            assert!(!require_ref(&state, OLD));
+        }
+    }
+}
+
+#[test]
+fn post_batch_keeps_window_snapshot_when_surface_inventory_fails() {
+    let mut state = state();
+    let result = execute(
+        &json!({"action":"click","ref":OLD}),
+        false,
+        &mut state,
+        &|argv| {
+            assert_eq!(argv[0], "batch", "must reuse the window snapshot: {argv:?}");
+            batch(json!([
+                entry(1, json!({"delivery":"delivered"})),
+                failure(2, "TIMEOUT", true),
+                entry(3, snapshot(NEW)["data"].take())
+            ]))
+        },
+    )
+    .unwrap();
+    assert_eq!(result["postObservation"]["ok"], true, "{result}");
+    assert_eq!(result["postObservation"]["surface"], "window");
+    assert!(require_ref(&state, NEW));
+    assert!(!require_ref(&state, OLD));
+}
+
+#[test]
+fn post_batch_uses_app_fallback_when_window_and_surface_inventory_both_fail() {
+    let mut state = state();
+    let calls = Cell::new(0);
+    let result = execute(
+        &json!({"action":"click","ref":OLD}),
+        false,
+        &mut state,
+        &|argv| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 1 {
+                assert_eq!(argv[0], "batch");
+                return batch(json!([
+                    entry(1, json!({"delivery":"delivered"})),
+                    failure(2, "TIMEOUT", true),
+                    failure(3, "WINDOW_NOT_FOUND", true)
+                ]));
+            }
+            assert_eq!(calls.get(), 2, "only one app fallback is allowed");
+            assert_eq!(argv[0], "snapshot");
+            assert!(argv.iter().any(|arg| arg == "--app=example.fixture"));
+            assert!(argv.iter().any(|arg| arg == "--surface=window"));
+            assert!(!argv.iter().any(|arg| arg.starts_with("--window-id")));
+            let mut next = snapshot(NEW);
+            next["data"]["window"]["id"] = json!("w-8");
+            next
+        },
+    )
+    .unwrap();
+    assert_eq!(calls.get(), 2);
+    assert_eq!(result["postObservation"]["ok"], true, "{result}");
+    assert_eq!(result["postObservation"]["surface"], "window");
+    assert_eq!(state.scope(NEW).unwrap().window_id.as_deref(), Some("w-8"));
+    assert!(!require_ref(&state, OLD));
 }
 
 #[test]

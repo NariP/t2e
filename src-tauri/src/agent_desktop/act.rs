@@ -119,7 +119,6 @@ fn post_batch(
     batch: &Value,
     base: &TargetScope,
     snapshot: Snapshot,
-    source: &TargetScope,
     options: &Value,
     call: &Call<'_>,
 ) -> Result<(Value, Option<TargetScope>), String> {
@@ -132,14 +131,10 @@ fn post_batch(
         return Ok((observation_failure(value["error"].take()), None));
     }
 
-    let Some(after) = surfaces else {
-        let error =
-            entry(batch, 2).map_or_else(|| stopped_error(batch), |item| item["error"].clone());
-        return Ok((observation_failure(error), None));
-    };
-
     let before = baseline.map_or(&Value::Null, |item| &item["data"]);
-    let surface = active_surface(before, &after["data"]).unwrap_or(&source.surface);
+    let surface = surfaces
+        .and_then(|after| active_surface(before, &after["data"]))
+        .unwrap_or(base.surface.as_str());
     let mut target = base.clone();
     target.surface = surface.into();
     let promoted_from = (surface != base.surface).then_some(base.surface.as_str());
@@ -252,8 +247,8 @@ pub(super) fn run_action(
     }
     let outcome = if let Some(item) = entry(&batch, 1) {
         if succeeded(item) {
-            let observation = post_batch(&batch, &base, snapshot, scope, options, call)
-                .unwrap_or_else(|message| {
+            let observation =
+                post_batch(&batch, &base, snapshot, options, call).unwrap_or_else(|message| {
                     (
                         observation_failure(error("OBSERVATION_FAILED", &message)["error"].clone()),
                         None,
