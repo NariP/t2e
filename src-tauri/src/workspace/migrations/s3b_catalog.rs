@@ -67,4 +67,20 @@ const S3B: &[Migration] = &[
             )
         }),
     },
+    Migration {
+        version: 10,
+        name: "inbox_watch_sync",
+        destructive: true,
+        rebuilds: false,
+        up: Up::Run(|tx| {
+            consolidate::flag(
+                tx,
+                "inbox_watch_sync",
+                "bot",
+                "bot_renderer_settings",
+                "bot",
+                "watch_synced",
+            )
+        }),
+    },
 ];
