@@ -5,6 +5,8 @@ pub const LESSONS_MAX: usize = 30;
 pub const LESSONS_MAX_CHARS: usize = 3000;
 pub const LESSON_MAX_CHARS: usize = 300;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "BotMemory"))]
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct Memory {
@@ -15,6 +17,7 @@ pub struct Memory {
     pub other: Vec<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Lesson {

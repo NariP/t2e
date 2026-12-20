@@ -8,30 +8,21 @@ import { nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { type DeviceAppearance, deviceLayout, framePoint } from "@agent-kit/mobile-view";
 import { ArrowLeft, Download, Hand, Home, RefreshCw, Unplug } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type Device,
+  type Session,
+  appearanceReply,
+  appsReply,
+  deliveryReply,
+  devicesReply,
+  sessionReply,
+  sessionsReply,
+} from "./simulator-policy";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
 import "./simulator-panel.css";
 
-type Geometry = { width: number; height: number; revision: number };
-type Session = {
-  id: string;
-  platform: string;
-  epoch: number;
-  owner: "human" | "agent" | null;
-  state: string;
-  geometry: Geometry | null;
-  capabilities: Record<string, boolean>;
-};
-type Device = {
-  id?: string;
-  name?: string;
-  platform: string;
-  state?: string;
-  unavailable?: boolean;
-  message?: string;
-};
-type Delivery = { delivery: string; error?: { message: string } };
 const ownerLabels: Record<NonNullable<Session["owner"]>, string> = {
   agent: "티투이가 조작 중",
   human: "내가 조작 중",
@@ -57,15 +48,15 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
   const pendingMove = useRef<{ args: Record<string, unknown>; generation: number } | null>(null);
   const local = nativeWorkspace && !remoteWorkspace;
   const rpc = useCallback(
-    <T,>(operation: string, input: Record<string, unknown> = {}) =>
-      invoke<T>("mobile_request", { sessionId: sid, operation, input }),
+    (operation: string, input: Record<string, unknown> = {}) =>
+      invoke("mobile_request", { sessionId: sid, operation, input }),
     [sid],
   );
   const refresh = useCallback(async () => {
     await attempt(
       async () => {
-        setDevices(await rpc<Device[]>("list"));
-        setSession((await rpc<Session[]>("status"))[0] || null);
+        setDevices(devicesReply.parse(await rpc("list")));
+        setSession(sessionsReply.parse(await rpc("status"))[0] || null);
         setError("");
       },
       (e) => {
@@ -102,9 +93,9 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
     () => {
       const at = shown;
       const live = () => shownNow.current === at;
-      void rpc<Session[]>("status")
+      void rpc("status")
         .then((rows) => {
-          if (live()) setSession(rows[0] || null);
+          if (live()) setSession(sessionsReply.parse(rows)[0] || null);
         })
         .catch((e) => {
           if (live()) setError(errorMessage(e, "시뮬레이터 화면을 불러오지 못했어요."));
@@ -125,7 +116,7 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
       }
       await attempt(
         async () => {
-          const bytes = await invoke<ArrayBuffer>("mobile_frame", { sessionId: sid, id });
+          const bytes = await invoke("mobile_frame", { sessionId: sid, id });
           if (!live) return;
           const image = await createImageBitmap(new Blob([bytes]));
           if (!live) {
@@ -164,9 +155,9 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
   useEffect(() => {
     if (!sessionId) return;
     let live = true;
-    void rpc<{ id: string; name?: string }[]>("request", { id: sessionId, action: "apps" })
+    void rpc("request", { id: sessionId, action: "apps" })
       .then((next) => {
-        if (live) setApps(next);
+        if (live) setApps(appsReply.parse(next));
       })
       .catch(() => {
         if (live) setApps([]);
@@ -179,8 +170,8 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
     if (!active || !sessionId) return;
     let live = true;
     ignoreOptional(
-      rpc<DeviceAppearance | null>("request", { id: sessionId, action: "appearance" }).then((v) => {
-        if (live) setAppearance(v);
+      rpc("request", { id: sessionId, action: "appearance" }).then((v) => {
+        if (live) setAppearance(appearanceReply.parse(v));
       }),
     );
     return () => {
@@ -212,11 +203,11 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
   async function connect() {
     const d = devices.find((d) => `${d.platform}:${d.id}` === selected);
     if (!d) return;
-    const s = await rpc<Session>("connect", { platform: d.platform, deviceId: d.id });
+    const s = sessionReply.parse(await rpc("connect", { platform: d.platform, deviceId: d.id }));
     setSession(
       s.owner === "human"
         ? s
-        : await rpc<Session>("claim", { id: s.id, owner: "human", epoch: s.epoch }),
+        : sessionReply.parse(await rpc("claim", { id: s.id, owner: "human", epoch: s.epoch })),
     );
   }
   async function claim(owner: "human" | "agent") {
@@ -224,7 +215,7 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
     if (!s) return;
     generation.current++;
     pointer.current = null;
-    setSession(await rpc<Session>("claim", { id: s.id, owner, epoch: s.epoch }));
+    setSession(sessionReply.parse(await rpc("claim", { id: s.id, owner, epoch: s.epoch })));
   }
   const act = useCallback(
     (args: Record<string, unknown>) => {
@@ -242,13 +233,15 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
         .then(async () => {
           if (pendingMove.current === queued) pendingMove.current = null;
           if (g !== generation.current) return;
-          const r = await rpc<Delivery>("request", {
-            ...queued.args,
-            id: s.id,
-            epoch: s.epoch,
-            geometryRevision: s.geometry?.revision,
-            requestId: crypto.randomUUID(),
-          });
+          const r = deliveryReply.parse(
+            await rpc("request", {
+              ...queued.args,
+              id: s.id,
+              epoch: s.epoch,
+              geometryRevision: s.geometry?.revision,
+              requestId: crypto.randomUUID(),
+            }),
+          );
           if (r.delivery !== "completed")
             throw Error(r.error?.message || "입력 결과를 확인해 주세요.");
         })

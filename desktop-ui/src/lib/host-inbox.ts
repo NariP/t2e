@@ -1,39 +1,21 @@
 import { invoke } from "@tauri-apps/api/core";
+import { z } from "zod";
 import { visibleOrganizations } from "./host-workspace";
-import { type InboxNoticeRow, mapInboxNoticeMeta } from "./inbox-notice-map";
+import { mapInboxNoticeMeta } from "./inbox-notice-map";
 import type { InboxState, Notice, NotificationSource } from "./inbox-store";
+import type { CalendarAgenda, InboxNotice, InboxSourceRow } from "./ipc.generated";
 
-type Source = {
-  enabled?: boolean;
-  lastChecked?: string;
-  id: string;
-  name: string;
-  service: string;
-  account?: string;
-  target?: string;
-};
-type Item = InboxNoticeRow & {
-  id: number;
-  source: string;
-  sourceName: string;
-  title: string;
-  body: string;
-  unread: boolean;
-  archived: boolean;
-  timestamp?: number | null;
-  url?: string | null;
-};
-type Agenda = {
-  events: {
-    id: number;
-    title: string;
-    when: string;
-    source: string;
-    org: string;
-    starts: number;
-    read: boolean;
-  }[];
-  unavailable: string[];
+const sourceIdentity = z.object({
+  name: z.string(),
+  service: z.string(),
+  account: z.string().nullish(),
+  target: z.string().nullish(),
+});
+
+type InboxReads = {
+  calendarAgenda: CalendarAgenda;
+  sources: InboxSourceRow[];
+  list: InboxNotice[];
 };
 function parseLastChecked(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -46,18 +28,23 @@ function parseLastChecked(value: unknown): string | null {
   return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
 }
 
-const action = <T>(request: Record<string, unknown>) => invoke<T>("inbox_action", { request });
+function action<K extends keyof InboxReads>(request: { kind: K } & Record<string, unknown>) {
+  return invoke<InboxReads[K]>("inbox_action", { request });
+}
 
 export async function nativeInbox(): Promise<InboxState> {
   const orgs = visibleOrganizations().map((row) => row.id);
   const [agenda, groups] = await Promise.all([
-    action<Agenda>({ kind: "calendarAgenda", organizations: orgs }),
+    action({ kind: "calendarAgenda", organizations: orgs }),
     Promise.all(
       orgs.map(async (org) => {
-        const sources = await action<Source[]>({ kind: "sources", organization: org });
-        const items: Item[] = [];
+        const sources = (await action({ kind: "sources", organization: org })).map((row) => ({
+          ...row,
+          ...sourceIdentity.parse(row),
+        }));
+        const items: InboxNotice[] = [];
         for (let offset = 0; ; offset += 100) {
-          const rows = await action<Item[]>({
+          const rows = await action({
             kind: "list",
             organization: org,
             offset,

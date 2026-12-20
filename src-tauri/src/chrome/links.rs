@@ -100,12 +100,14 @@ pub(crate) fn settings(
     Ok(data)
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LinkTarget {
     org: String,
     profile_id: String,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChromeProfile {
@@ -116,6 +118,7 @@ pub struct ChromeProfile {
     account: Option<String>,
     label: String,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChromeLinkSettings {
@@ -123,8 +126,10 @@ pub struct ChromeLinkSettings {
     default_profile: Option<LinkTarget>,
     organizations: std::collections::BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     default_hidden: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     show: Option<String>,
 }
 

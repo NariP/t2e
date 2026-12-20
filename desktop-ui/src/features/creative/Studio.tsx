@@ -7,17 +7,14 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { useWorkspaceSelect } from "@/lib/bots";
 import { hidesOrg, useHide } from "@/lib/hide-mode";
+import type { CreativeIndex, CreativeItem } from "@/lib/ipc.generated";
 import { useOrganizations } from "@/lib/orgs";
 import { call } from "@/lib/workspace";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type Asset, Gallery, Preview } from "../storage/WorkspaceMedia";
 import { Progress, useProgress } from "./Progress";
-export type Item = Asset & { category: "project" | "generated" | "attachment" };
-export type Library = {
-  items: Item[];
-  total: number;
-  unavailable: string[];
-};
+export type Item = CreativeItem;
+export type Library = Omit<CreativeIndex, "threads">;
 function canShowThumbnail(item: Item) {
   return item.bytes <= 4 * 1024 * 1024 && /\.(jpe?g|png|webp|avif|gif)$/iu.test(item.name);
 }
@@ -152,7 +149,7 @@ function Results({
       const orgs: string[] = JSON.parse(ids);
       const lists = await Promise.all(
         orgs.map((organization) =>
-          call<Library>("creative_index", {
+          call("creative_index", {
             organization,
             thread,
             search,

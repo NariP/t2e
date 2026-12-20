@@ -38,9 +38,7 @@ export function refreshCapture() {
   flight = (async () => {
     const results = await Promise.allSettled([
       readRecords<JournalEntry[]>("journal", []),
-      nativeWorkspace
-        ? poll<SavedRoutine[]>("list_routines")
-        : readRecords<SavedRoutine[]>("routines", []),
+      nativeWorkspace ? poll("list_routines") : readRecords<SavedRoutine[]>("routines", []),
     ]);
     const [journal, routines] = results;
     const next: State = {

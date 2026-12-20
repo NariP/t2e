@@ -4,34 +4,40 @@ import { errorMessage } from "@/lib/error-text";
 import { formatTime } from "@/lib/format";
 import { call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { useEffect, useState } from "react";
+import { z } from "zod";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
-type Place = {
-  id: number;
-  name: string;
-  country: string;
-  admin1?: string;
-  latitude: number;
-  longitude: number;
-};
-type Weather = {
-  forecast: {
-    current: {
-      temperature_2m: number;
-      apparent_temperature: number;
-      wind_speed_10m: number;
-      weather_code: number;
-    };
-    daily: {
-      time: string[];
-      temperature_2m_max: number[];
-      temperature_2m_min: number[];
-      precipitation_probability_max: number[];
-    };
-  };
-  checkedAt: string;
-  location?: { label: string; observedAt: string };
-};
+const placeReply = z.object({
+  id: z.number(),
+  name: z.string(),
+  country: z.string().nullish(),
+  admin1: z.string().nullish(),
+  latitude: z.number(),
+  longitude: z.number(),
+});
+const placesReply = z.object({ results: z.array(placeReply).nullish() });
+const weatherReply = z.object({
+  forecast: z.object({
+    current: z.object({
+      temperature_2m: z.number().nullable(),
+      apparent_temperature: z.number().nullable(),
+      wind_speed_10m: z.number().nullable(),
+      weather_code: z.number().nullable(),
+    }),
+    daily: z.object({
+      time: z.array(z.string()),
+      temperature_2m_max: z.array(z.number().nullable()),
+      temperature_2m_min: z.array(z.number().nullable()),
+      precipitation_probability_max: z.array(z.number().nullable()),
+    }),
+  }),
+  checkedAt: z.string(),
+  location: z.object({ label: z.string() }).nullish(),
+});
+
+type Place = z.infer<typeof placeReply>;
+type Weather = z.infer<typeof weatherReply>;
+
 export function WeatherPanel() {
   const hostLocationAvailable = nativeWorkspace && !remoteWorkspace;
   const [query, setQuery] = useState("");
@@ -43,10 +49,10 @@ export function WeatherPanel() {
   useEffect(() => {
     if (!hostLocationAvailable) return;
     let active = true;
-    void call<Weather>("weather_current", { allowPrompt: false })
-      .then((value) => {
+    void call("weather_current", { allowPrompt: false })
+      .then((response) => {
         if (active) {
-          setData(value);
+          setData(weatherReply.parse(response));
           setPlace(null);
           setError("");
         }
@@ -69,7 +75,7 @@ export function WeatherPanel() {
     setPlaces([]);
     await attempt(
       async () => {
-        setData(await call<Weather>("weather_current", { allowPrompt: true }));
+        setData(weatherReply.parse(await call("weather_current", { allowPrompt: true })));
       },
       (e) => {
         setError(errorMessage(e, "날씨 위치를 바꾸지 못했어요."));
@@ -84,7 +90,7 @@ export function WeatherPanel() {
     setError("");
     await attempt(
       async () => {
-        const value = await call<{ results?: Place[] }>("weather_places", { query });
+        const value = placesReply.parse(await call("weather_places", { query }));
         setPlaces(value.results || []);
         if (!value.results?.length) setError("일치하는 지역이 없어요. 영문 이름도 시도해 보세요.");
       },
@@ -102,11 +108,11 @@ export function WeatherPanel() {
     setData(null);
     await attempt(
       async () => {
-        const value = await call<Weather>("weather_forecast", {
+        const value = await call("weather_forecast", {
           latitude: p.latitude,
           longitude: p.longitude,
         });
-        setData(value);
+        setData(weatherReply.parse(value));
         setPlace(p);
         setPlaces([]);
       },

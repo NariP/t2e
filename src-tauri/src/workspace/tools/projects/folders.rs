@@ -203,13 +203,16 @@ pub(super) fn request(root: &Path, db: &Connection, args: &Value) -> Result<Valu
     )
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectParent {
     path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     org: Option<String>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectFolderReview {
@@ -223,6 +226,7 @@ pub struct ProjectFolderReview {
     stamp: String,
     bot: bool,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(untagged)]
 pub enum ProjectFolderReply {

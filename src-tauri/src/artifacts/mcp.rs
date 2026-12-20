@@ -23,6 +23,7 @@ pub enum Operation {
     Login { name: String, url: String },
     Status { name: String, url: String },
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Server {

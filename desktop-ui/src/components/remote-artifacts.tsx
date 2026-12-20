@@ -2,23 +2,15 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { formatBytes, formatDateTime, localDateKey } from "@/lib/format";
+import type {
+  ProjectArtifact as Artifact,
+  OpenPreview,
+  PreviewInfo as Preview,
+} from "@/lib/ipc.generated";
 import { call } from "@/lib/workspace";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Button } from "./ui/button";
 import { DatePicker } from "./ui/date-picker";
-type Artifact = { path: string; name: string; size: number; kind: string };
-export type Preview = {
-  id: string;
-  projectId: string;
-  source: string;
-  name: string;
-  kind: string;
-  modified: number;
-  size: number;
-  files: string[];
-  warnings: string[];
-};
-type OpenPreview = { preview: Preview; url: string; expires: number };
 function PreviewImage({ url, name }: { url: string; name: string }) {
   const [failed, setFailed] = useState(false);
   return failed ? (
@@ -32,7 +24,7 @@ function PreviewImage({ url, name }: { url: string; name: string }) {
 function renderPreview(opened: OpenPreview, text: string) {
   switch (opened.preview.kind) {
     case "image":
-      return <PreviewImage key={opened.url} url={opened.url} name={opened.preview.name} />;
+      return <PreviewImage key={opened.url} url={opened.url} name={opened.preview.name ?? ""} />;
     case "video":
       return (
         // biome-ignore lint/a11y/useMediaCaption: 생성하거나 첨부한 미디어라 자막 파일이 없다
@@ -44,9 +36,11 @@ function renderPreview(opened: OpenPreview, text: string) {
         <audio src={opened.url} controls preload="metadata" />
       );
     case "html":
-      return <iframe src={opened.url} title={opened.preview.name} sandbox="allow-scripts" />;
+      return (
+        <iframe src={opened.url} title={opened.preview.name ?? undefined} sandbox="allow-scripts" />
+      );
     case "pdf":
-      return <iframe src={opened.url} title={opened.preview.name} />;
+      return <iframe src={opened.url} title={opened.preview.name ?? undefined} />;
     case "text":
       return <pre>{text}</pre>;
     default:
@@ -82,8 +76,8 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
       }
       if (!projectId) return;
       await Promise.all([
-        call<Artifact[]>("project_artifacts", { projectId, date }),
-        call<Preview[]>("preview_list", { projectId }),
+        call("project_artifacts", { projectId, date }),
+        call("preview_list", { projectId }),
       ])
         .then(([a, p]) => {
           if (seq === openSequence.current) {
@@ -111,7 +105,7 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
     setText("");
     return await attempt(
       async () => {
-        const result = await call<OpenPreview>("preview_open", { id, projectId });
+        const result = await call("preview_open", { id, projectId });
         if (seq !== openSequence.current) return;
         setOpened(result);
         if (result.preview.kind === "text") {
@@ -143,7 +137,7 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
     setError("");
     await attempt(
       async () => {
-        const p = await call<Preview>("preview_create", { projectId, path });
+        const p = await call("preview_create", { projectId, path });
         setSaved((old) => [p, ...old.filter((x) => x.id !== p.id)]);
         await show(p.id);
       },
@@ -205,7 +199,7 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
           </header>
           <div className="remote-preview-stage">{renderPreview(opened, text)}</div>
           <div className="tool-controls">
-            <a href={`${opened.url}?download=1`} download={opened.preview.name}>
+            <a href={`${opened.url}?download=1`} download={opened.preview.name ?? undefined}>
               다운로드
             </a>
             <Button disabled={busy} variant="ghost" onClick={() => void show(opened.preview.id)}>

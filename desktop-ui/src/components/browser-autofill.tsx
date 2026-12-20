@@ -1,6 +1,7 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
+import type { FormPreview as Preview } from "@/lib/ipc.generated";
 import { PERSONAL, orgName, tagLabel } from "@/lib/orgs";
 import { call } from "@/lib/workspace";
 import { useEffect, useEffectEvent, useState } from "react";
@@ -21,13 +22,7 @@ const fields = [
 ] as const;
 type FieldKey = (typeof fields)[number][0];
 const inputTypes: Partial<Record<FieldKey, "email" | "tel">> = { email: "email", tel: "tel" };
-type Profile = Record<string, string>;
-type Preview = {
-  ticket: string;
-  url: string;
-  profile: Profile;
-  fields: { ref: number; key: string; label: string }[];
-};
+type Profile = Preview["profile"];
 export function BrowserAutofill({
   org,
   tab,
@@ -51,8 +46,9 @@ export function BrowserAutofill({
   useEffect(() => {
     let live = true;
     let failed = "내 정보를 불러오지 못했어요.";
-    void call<Profile>("browser_form_profile", { org })
-      .then(async (p) => {
+    void call("browser_form_profile", { org })
+      .then(async (profile) => {
+        const p = profile ?? {};
         if (!live) return;
         setProfile(p);
         setLoaded(true);
@@ -61,7 +57,7 @@ export function BrowserAutofill({
           return;
         }
         failed = "입력할 항목을 확인하지 못했어요.";
-        const v = await call<Preview>("browser_form_prepare", { org, tab });
+        const v = await call("browser_form_prepare", { org, tab });
         if (live) applyPreviewNow(v);
       })
       .catch((e) => {
@@ -80,7 +76,7 @@ export function BrowserAutofill({
     await attempt(
       async () => {
         if (save) await call("browser_form_profile", { org, profile });
-        applyPreview(await call<Preview>("browser_form_prepare", { org, tab }));
+        applyPreview(await call("browser_form_prepare", { org, tab }));
         setEditing(false);
       },
       (e) => {
@@ -97,7 +93,7 @@ export function BrowserAutofill({
     setError("");
     await attempt(
       async () => {
-        const r = await call<{ filled: number; submitted: boolean }>("browser_form_fill", {
+        const r = await call("browser_form_fill", {
           org,
           tab,
           ticket: preview.ticket,
@@ -167,7 +163,7 @@ export function BrowserAutofill({
               }
             >
               <span>
-                <strong>{f.label || fields.find(([key]) => key === f.key)?.[1]}</strong>
+                <strong>{fields.find(([key]) => key === f.key)?.[1]}</strong>
                 <span>{profile[f.key] || "저장된 정보 없음"}</span>
               </span>
             </Checkbox>

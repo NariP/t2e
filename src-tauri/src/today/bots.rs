@@ -24,6 +24,8 @@ mod suggestions;
 #[cfg(test)]
 #[path = "bot_tests.rs"]
 mod tests;
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "BotDefinition"))]
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {

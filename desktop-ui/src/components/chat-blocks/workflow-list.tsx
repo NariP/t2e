@@ -1,18 +1,23 @@
 import { attempt } from "@/lib/attempt";
+import type { WorkflowListItem } from "@/lib/ipc.generated";
 import { useOrganizations } from "@/lib/orgs";
 import { useCallback, useEffect, useState } from "react";
 import { ErrorLine } from "../ui/error-line";
 import { Select } from "../ui/select";
-import { type Risk, type Run, WorkflowCard, request, riskText } from "./workflow";
+import {
+  type Run,
+  WorkflowCard,
+  readFlow,
+  readRisks,
+  readRun,
+  request,
+  riskText,
+} from "./workflow";
 import { FlowButton } from "./workflow-flow";
 import { AutoSwitch } from "./workflow-parts";
-type Item = {
-  id: string;
-  title: string;
-  auto: boolean;
-  risks: Risk[];
-  canToggle: boolean;
-  run?: Run;
+type Item = Omit<WorkflowListItem, "risks" | "run"> & {
+  risks: ReturnType<typeof readRisks>;
+  run: Run | null;
 };
 export function WorkflowList({
   thread,
@@ -35,7 +40,11 @@ export function WorkflowList({
     if (!thread || !chosen) return;
     await attempt(async () => {
       setItems(
-        (await request<{ workflows: Item[] }>(thread, { action: "list", org: chosen })).workflows,
+        (await request(thread, { action: "list", org: chosen })).workflows.map((item) => ({
+          ...item,
+          risks: readRisks(item.risks),
+          run: item.run ? readRun(item.run) : null,
+        })),
       );
       setProblem(null);
     }, setProblem);
@@ -71,7 +80,7 @@ export function WorkflowList({
               <strong>{item.title}</strong>
               <FlowButton
                 title={item.title}
-                load={() => request(thread, { action: "flow", id: item.id, org: chosen })}
+                load={() => readFlow(thread, { id: item.id, org: chosen ?? "" })}
               />
               <AutoSwitch
                 auto={item.auto}

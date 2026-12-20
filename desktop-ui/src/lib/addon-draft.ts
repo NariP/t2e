@@ -1,5 +1,13 @@
 import { z } from "zod";
-import type { Bundle, FlowCondition, FlowStep, Kind, Manifest } from "../features/artifacts/author";
+import type {
+  Bundle as AuthoredBundle,
+  FlowCondition,
+  FlowStep,
+  Manifest,
+} from "../features/artifacts/author";
+import type { Bundle } from "./ipc.generated";
+
+type DraftBundle = Bundle | AuthoredBundle;
 
 export const addonDraftSchema = z.strictObject({ id: z.string().min(1).max(100) });
 export function addonDraftId(source: string): string | null {
@@ -11,18 +19,7 @@ export function addonDraftId(source: string): string | null {
   }
 }
 
-export type AddonDraftReview = {
-  id: string;
-  bundle: Bundle;
-  kind: Exclude<Kind, "connector">;
-  state: "draft" | "saved" | "discarded";
-  context: { organization: string; project: string | null };
-  base?: { artifactId: string; revision: number; name: string };
-  previous?: Bundle;
-  artifactId?: string;
-};
-
-export const KIND_NAMES: Record<AddonDraftReview["kind"], string> = {
+export const KIND_NAMES: Partial<Record<string, string>> = {
   addon: "애드온",
   workflow: "워크플로",
   script: "스크립트",
@@ -74,23 +71,25 @@ function flowRows(steps: (string | FlowStep)[], prefix: string): DraftRow[] {
   });
 }
 const placements = { button: "버튼", menu: "메뉴" };
-export function draftRows({ manifest, files }: Bundle): DraftRow[] {
+export function draftRows({ manifest, files }: DraftBundle): DraftRow[] {
   const rows: DraftRow[] = [];
-  for (const panel of manifest.panels ?? []) rows.push({ label: "화면", value: panel.title });
-  for (const header of manifest.headers ?? [])
+  for (const panel of ("panels" in manifest ? manifest.panels : []) ?? [])
+    rows.push({ label: "화면", value: panel.title });
+  for (const header of ("headers" in manifest ? manifest.headers : []) ?? [])
     rows.push({
       label: "헤더",
       value: `${header.title} (${placements[header.placement ?? "button"]})`,
     });
-  for (const entry of manifest.scripts ?? []) {
+  for (const entry of ("scripts" in manifest ? manifest.scripts : []) ?? []) {
     const doc = files[entry];
     rows.push({ label: "동작", value: doc?.type === "steps" ? doc.steps.join(" → ") : entry });
   }
-  (manifest.steps ?? []).forEach((step, index) => {
+  const steps = "steps" in manifest ? (manifest.steps ?? []) : [];
+  steps.forEach((step, index) => {
     if (typeof step === "string") rows.push({ label: `${index + 1}단계`, value: step });
   });
-  rows.push(...flowRows(manifest.steps ?? [], ""));
-  if (manifest.calls?.length)
+  rows.push(...flowRows(steps, ""));
+  if ("calls" in manifest && manifest.calls?.length)
     rows.push({ label: "커넥터 동작", value: manifest.calls.map((c) => c.action).join(", ") });
   return rows;
 }
@@ -105,11 +104,11 @@ const FIELDS: [keyof Manifest, string][] = [
   ["calls", "커넥터 동작"],
 ];
 const text = (value: unknown) => (typeof value === "string" ? value : "");
-export function draftChanges(previous: Bundle, next: Bundle): string[] {
+export function draftChanges(previous: DraftBundle, next: DraftBundle): string[] {
   const changes: string[] = [];
   for (const [key, label] of FIELDS) {
-    const before = previous.manifest[key];
-    const after = next.manifest[key];
+    const before = Object.getOwnPropertyDescriptor(previous.manifest, key)?.value;
+    const after = Object.getOwnPropertyDescriptor(next.manifest, key)?.value;
     if (JSON.stringify(before ?? null) === JSON.stringify(after ?? null)) continue;
     changes.push(
       key === "name" || key === "version"

@@ -3,8 +3,9 @@ import { attempt } from "@/lib/attempt";
 import { refreshBots } from "@/lib/bots";
 import { openCaptureSource } from "@/lib/capture-records";
 import { errorMessage } from "@/lib/error-text";
+import type { BotCard } from "@/lib/ipc.generated";
 import { ALL, PERSONAL, currentOrg, useOrganizations } from "@/lib/orgs";
-import { type Provider, providerName } from "@/lib/providers";
+import { isProvider, providerName } from "@/lib/providers";
 import { call } from "@/lib/workspace";
 import { Bot, Pause, Play, RefreshCw, Settings2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -13,22 +14,10 @@ import { Input, Textarea } from "../ui/input";
 import { Select } from "../ui/select";
 import { StatusBadge } from "../ui/status-badge";
 import "./bot.css";
-export type BotRecord = {
-  id: string;
-  name: string;
-  projectId: string;
-  status: "proposed" | "active" | "paused" | "dismissed";
-  responsibility: string;
-  reason: string;
-  scopeLabel?: string;
-  org?: string;
-  provider: Provider;
-  skills: string[];
-  memory: string;
-  revision: number;
+type BotRecord = BotCard & {
   tasks?: { id: string; title: string; status: string; lastReply?: string; archived: boolean }[];
 };
-const labels = {
+const labels: Partial<Record<string, string>> = {
   proposed: "생성 제안",
   active: "사용 가능",
   paused: "일시정지",
@@ -54,7 +43,7 @@ export function ChatBot({
     const n = ++generation.current;
     await attempt(
       async () => {
-        const item = await call<BotRecord>("bot_control", {
+        const item = await call("bot_control", {
           projectId,
           operation: "get",
           input: { id },
@@ -81,7 +70,7 @@ export function ChatBot({
       counter.current++;
     };
   }, [load]);
-  async function act(operation: string) {
+  async function act(operation: "run" | "save" | "activate" | "dismiss" | "pause") {
     if (!bot || lock.current || !canExecute) return;
     lock.current = true;
     setBusy(true);
@@ -100,7 +89,7 @@ export function ChatBot({
           request.current = undefined;
           await load();
         } else {
-          const next = await call<BotRecord>("bot_control", {
+          const next = await call("bot_control", {
             projectId,
             operation,
             input: {
@@ -193,13 +182,15 @@ export function ChatBot({
               </label>
               <Select
                 label="기본 실행기"
-                value={draft.provider}
+                value={draft.provider ?? ""}
                 options={[
                   { value: "claude", label: "Claude Code" },
                   { value: "codex", label: "Codex" },
                   { value: "gemini", label: "Gemini" },
                 ]}
-                onValueChange={(v) => setDraft({ ...draft, provider: v as BotRecord["provider"] })}
+                onValueChange={(v) => {
+                  if (isProvider(v)) setDraft({ ...draft, provider: v });
+                }}
               />
               <label>
                 기억

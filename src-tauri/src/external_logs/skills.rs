@@ -278,6 +278,7 @@ fn edit(roots: &[Folder], v: Change) -> Result<Value> {
     }
     Ok(Value::Null)
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunnerSkill {
@@ -528,6 +529,7 @@ fn copy_files(package: &Package, target: &Path) -> Result<()> {
     }
     Ok(())
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SkillDocument {
@@ -535,6 +537,7 @@ pub struct SkillDocument {
     enabled: bool,
     revision: String,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(untagged)]
 pub enum SkillChange {
@@ -683,6 +686,7 @@ pub fn commands_for(
     let (home, proj) = resolve_space(root, project, true)?;
     list_commands(runner.parse()?, home.as_deref(), proj.as_deref())
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunnerCommand {

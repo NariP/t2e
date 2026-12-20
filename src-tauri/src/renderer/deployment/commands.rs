@@ -6,6 +6,7 @@ use serde_json::Value;
 #[path = "wire.rs"]
 pub mod wire;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DashboardAccount {
@@ -15,6 +16,7 @@ pub struct DashboardAccount {
     label: String,
     kind: String,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 pub struct DashboardInventory {
     account: DashboardAccount,
@@ -24,6 +26,7 @@ pub struct DashboardInventory {
     #[serde(flatten)]
     inventory: std::collections::BTreeMap<String, Value>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DashboardOverview {
@@ -31,6 +34,7 @@ pub struct DashboardOverview {
     accounts: Vec<DashboardInventory>,
     read_only: bool,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(untagged)]
 pub enum DeploymentDashboard {

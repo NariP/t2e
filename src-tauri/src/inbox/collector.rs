@@ -54,6 +54,7 @@ pub(super) fn source_lock(root: &Path, id: &str) -> Result<CollectionLock> {
     let id = Uuid::parse_str(id).map_err(|_| "Invalid notification source ID")?;
     lock(root, &format!("{id}.lock"))
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CollectorStatus {

@@ -42,7 +42,7 @@ export function ProjectContextPanel({
       if (kind !== "changes" || !projectId) return;
       const seq = ++seqRef.current;
       if (reset) setDiff(null);
-      await call<Diff>("project_diff", { projectId })
+      await call("project_diff", { projectId })
         .then((v) => {
           if (seq === seqRef.current) setDiff(v);
         })

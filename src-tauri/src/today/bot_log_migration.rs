@@ -454,12 +454,14 @@ pub(crate) fn classify(line: &str, dated_heading: bool) -> (bool, String) {
     (log, reason)
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, Serialize, Clone, Debug)]
 pub(crate) struct Judged {
     pub line: String,
     pub reason: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, Serialize, Clone, Debug)]
 pub(crate) struct Planned {
     pub key: String,

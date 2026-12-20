@@ -19,6 +19,7 @@
       "**/vendor/**",
       "**/target/**",
       "**/.out/**",
+      "desktop-ui/src/lib/ipc.generated.ts",
       "integrations/agent-bridge/*.ts",
       "integrations/agent-bridge/*.json"
     ]

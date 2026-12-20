@@ -39,6 +39,8 @@ pub(crate) enum Call {
     },
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "BotLogEntry"))]
 #[derive(serde::Deserialize, Serialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Entry {
@@ -48,6 +50,7 @@ pub(crate) struct Entry {
     pub source: String,
     pub tags: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub body: Option<String>,
     pub created: i64,
     pub updated: i64,

@@ -99,7 +99,7 @@ async function dispatch(sessionId: string, { action, prompts, requestId }: Group
     return {};
   }
   const { botId, projectId, parentId, tier } = action;
-  return call<Result>("bot_control", {
+  return call("bot_control", {
     projectId: "",
     operation: "run",
     input: {

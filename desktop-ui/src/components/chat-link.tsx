@@ -57,7 +57,7 @@ export function ChatLink({
     pending.current = true;
     setChoice(null);
     setError("");
-    void call<{ notice?: string }>("browser_action", {
+    void call("browser_action", {
       action: "external",
       org,
       tab: crypto.randomUUID(),

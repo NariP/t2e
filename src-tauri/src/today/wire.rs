@@ -3,6 +3,7 @@ use crate::{onboarding::RunnerId, workspace::query_wire::BotGate};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SuggestionCard {
@@ -16,15 +17,18 @@ pub struct SuggestionCard {
     procedure: Value,
     runner: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     open: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     prompt: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     bot: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     script: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Draft {
@@ -35,6 +39,7 @@ pub struct Draft {
     created: i64,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Report {
@@ -42,6 +47,7 @@ pub struct Report {
     enabled: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Snoozed {
@@ -49,6 +55,7 @@ pub struct Snoozed {
     snooze_until: Option<i64>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InboxDispatch {
@@ -56,6 +63,7 @@ pub struct InboxDispatch {
     queued: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BotSuggestion {
@@ -68,8 +76,10 @@ pub struct BotSuggestion {
     status: String,
     evidence: Vec<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     bot_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     field: Option<String>,
     #[serde(
         default,
@@ -79,6 +89,7 @@ pub struct BotSuggestion {
     value: Option<Value>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SuggestionDraft {
@@ -87,25 +98,30 @@ pub struct SuggestionDraft {
     responsibility: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SavedBotId {
     id: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct SuggestionResult {
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     bot: Option<SavedBotId>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SavedSuggestion {
     result: SuggestionResult,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct BotDetails {
@@ -119,6 +135,7 @@ pub struct BotDetails {
     next: Vec<BotGate>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct BotHandoff {
@@ -129,10 +146,12 @@ pub struct BotHandoff {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "crate::present_wire_value"
     )]
+    #[cfg_attr(test, ts(optional))]
     runner: Option<Value>,
     duplicate: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct MemoryThread {
@@ -142,6 +161,7 @@ struct MemoryThread {
     detail: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct MemoryLimits {
@@ -150,6 +170,7 @@ struct MemoryLimits {
     lesson_chars: usize,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemoryView {
@@ -158,6 +179,7 @@ pub struct MemoryView {
     limits: MemoryLimits,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BotLog {
@@ -165,6 +187,7 @@ pub struct BotLog {
     next_before: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemoryMigrationPreview {
@@ -177,6 +200,7 @@ pub struct MemoryMigrationPreview {
     after_chars: usize,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemoryMigrationResult {
@@ -188,6 +212,7 @@ pub struct MemoryMigrationResult {
     after_chars: usize,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemoryResetPreview {
@@ -201,6 +226,7 @@ pub struct MemoryResetPreview {
     project_runs_to_delete: usize,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemoryResetResult {
@@ -216,6 +242,7 @@ pub struct MemoryResetResult {
     details: BotDetails,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OpenBotChat {
@@ -223,6 +250,7 @@ pub struct OpenBotChat {
     project_id: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BotCard {
@@ -237,9 +265,11 @@ pub struct BotCard {
     status: String,
     reason: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     scope_label: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Proposal {
@@ -250,12 +280,14 @@ pub struct Proposal {
     definition: Value,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Proposed {
     id: i64,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProposalDecision {
@@ -268,6 +300,7 @@ pub struct ProposalDecision {
     bot: Option<Value>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
 #[serde(untagged)]
 pub enum TodayResponse {

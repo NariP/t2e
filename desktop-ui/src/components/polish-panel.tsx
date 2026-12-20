@@ -13,7 +13,11 @@ import { Select } from "./ui/select";
 type Result = {
   text: string;
   model: string;
-  usage: { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number };
+  usage: {
+    promptTokenCount?: number;
+    candidatesTokenCount?: number;
+    totalTokenCount?: number | null;
+  };
 };
 export function PolishPanel({ org, onVault }: { org: string; onVault: () => void }) {
   const [accounts, setAccounts] = useState<{ id: string; label: string; org: string }[]>([]);
@@ -31,16 +35,7 @@ export function PolishPanel({ org, onVault }: { org: string; onVault: () => void
   useEffect(() => {
     let alive = true;
     if (nativeWorkspace)
-      void call<
-        {
-          id: string;
-          label: string;
-          org: string;
-          service: string;
-          archived: boolean;
-          hasSecret: boolean;
-        }[]
-      >("vault_accounts", { org })
+      void call("vault_accounts", { org })
         .then((rows) => {
           if (alive) {
             const items = rows.filter((a) => a.service === "gemini" && !a.archived && a.hasSecret);
@@ -58,7 +53,7 @@ export function PolishPanel({ org, onVault }: { org: string; onVault: () => void
   async function run() {
     await execute(
       async () => {
-        setResult(await call<Result>("polish_text", { org, accountId: account, text, humanize }));
+        setResult(await call("polish_text", { org, accountId: account, text, humanize }));
       },
       (e) => errorMessage(e, "다듬기 작업을 마치지 못했어요."),
     );

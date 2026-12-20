@@ -4,7 +4,7 @@ import { errorMessage, optionalRead } from "@/lib/error-text";
 import { TAGS, tagLabel } from "@/lib/orgs";
 import { useAction } from "@/lib/use-action";
 import { useVisibleInterval } from "@/lib/use-event";
-import { type Project, type Workspace, call, nativeWorkspace } from "@/lib/workspace";
+import { type Project, call, nativeWorkspace } from "@/lib/workspace";
 import { Check, Copy, Link2, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { RemoteQrCode } from "./remote-qr-code";
@@ -35,12 +35,10 @@ export function RemoteSettings() {
   const organizations = TAGS.map((id) => ({ id, name: tagLabel(id) }));
   async function refresh() {
     if (!nativeWorkspace) return;
-    await Promise.all([call<Status>("remote_status"), call<Workspace>("workspace_state")]).then(
-      ([s, w]) => {
-        setStatus(s);
-        setProjects(w.projects);
-      },
-    );
+    await Promise.all([call("remote_status"), call("workspace_state")]).then(([s, w]) => {
+      setStatus(s);
+      setProjects(w.projects);
+    });
   }
   useVisibleInterval(
     () =>
@@ -57,7 +55,7 @@ export function RemoteSettings() {
       if (checking) return;
       checking = true;
       await optionalRead(async () => {
-        const next = await call<Status>("remote_status");
+        const next = await call("remote_status");
         if (mounted) {
           setStatus(next);
           if (next.pendingCodeId !== code.id)
@@ -83,7 +81,7 @@ export function RemoteSettings() {
   }
   async function createCode() {
     await act(async () => {
-      const next = await call<PairCode>("remote_code", { organizations: selected, execute });
+      const next = await call("remote_code", { organizations: selected, execute });
       setNow(Date.now());
       setCopied(false);
       setCodeVisible(true);
@@ -91,7 +89,7 @@ export function RemoteSettings() {
     });
   }
   async function check(connect: boolean) {
-    const result = await call<{ connected: boolean }>("remote_tailscale", { connect });
+    const result = await call("remote_tailscale", { connect });
     setConnection(
       result.connected
         ? "Tailscale 연결 확인됨"

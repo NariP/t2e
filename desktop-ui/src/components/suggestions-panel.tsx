@@ -1,11 +1,18 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
-import { type Suggestion, refreshBots, useSuggestions, useWorkspacePart } from "@/lib/bots";
+import {
+  type Suggestion as WorkspaceSuggestion,
+  refreshBots,
+  useSuggestions,
+  useWorkspacePart,
+} from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
+import type { BotSuggestion } from "@/lib/ipc.generated";
 import { signals } from "@/lib/signals";
 import { useAction } from "@/lib/use-action";
 import { call, remoteWorkspace } from "@/lib/workspace";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { z } from "zod";
 import { ChatBot } from "./chat-blocks/bot";
 import { resolveOrgScopeBadge } from "./session-banners";
 import { Button } from "./ui/button";
@@ -112,6 +119,14 @@ export function BeforeAfterVerificationCard({
     </section>
   );
 }
+type Suggestion = WorkspaceSuggestion | BotSuggestion;
+const alternateResult = z.looseObject({
+  open: z.string().optional(),
+  prompt: z.string().optional(),
+  title: z.string().optional(),
+  skill: z.string().optional(),
+  sessionId: z.string().optional(),
+});
 type Draft =
   | { kind: "skill"; name: string; content: string }
   | { kind: "script"; script: unknown }
@@ -148,7 +163,7 @@ function useRemoteSuggestions(enabled: boolean) {
     async (targetRevision: number | undefined) => {
       if (!enabled) return;
       const seq = ++seqRef.current;
-      await call<Suggestion[]>("bot_suggestions", { operation: "list" })
+      await call("bot_suggestions", { operation: "list" })
         .then((r) => {
           if (seq === seqRef.current)
             setState({ revision: targetRevision, rows: r.filter((s) => s.status === "new") });
@@ -182,12 +197,14 @@ function SuggestionCard({
     if (!canExecute || busy) return;
     await execute(fn, (e) => errorMessage(e, "제안을 처리하지 못했어요."));
   };
-  const getDraft = () => call<Draft>("bot_suggestions", { operation: "draft", id: item.id });
+  const getDraft = () => call("bot_suggestions", { operation: "draft", id: item.id });
   function patchOf(d: Draft | null): object {
     if (!d) return item.kind === "bot" ? { name: item.title, responsibility: item.summary } : {};
     if (d.kind === "skill" && "content" in d) return { name: d.name, content: d.content };
-    if (d.kind === "script")
-      return { script: script ? JSON.parse(script) : (d as { script: unknown }).script };
+    if (d.kind === "script") {
+      const stored = "script" in d ? d.script : undefined;
+      return { script: script ? JSON.parse(script) : stored };
+    }
     if (d.kind === "bot" && "responsibility" in d)
       return { name: d.name, responsibility: d.responsibility };
     return {};
@@ -199,24 +216,16 @@ function SuggestionCard({
         throw new Error("스크립트 JSON 형식을 확인해 주세요.");
       },
     );
-    const r = await call<{
-      result?: {
-        open?: string;
-        prompt?: string;
-        title?: string;
-        bot?: { id: string };
-        skill?: string;
-        sessionId?: string;
-      };
-    }>("bot_suggestions", { operation: "accept", id: item.id, patch });
+    const r = await call("bot_suggestions", { operation: "accept", id: item.id, patch });
     const result = r.result || {};
-    if (result.open === "routines") {
+    const other = alternateResult.safeParse(result).data;
+    if (other?.open === "routines") {
       if (remoteWorkspace) setNotice("예약은 Mac의 루틴 화면에서 마무리해 주세요.");
-      else signals.openRoutine.send({ prompt: result.prompt, title: result.title });
+      else signals.openRoutine.send({ prompt: other.prompt, title: other.title });
     }
     if (result.bot?.id) onBot(result.bot.id);
-    if (result.skill) setNotice(`스킬 ${result.skill}을 저장했어요.`);
-    else if (result.sessionId) setNotice("봇 대화에 넣었어요.");
+    if (other?.skill) setNotice(`스킬 ${other.skill}을 저장했어요.`);
+    else if (other?.sessionId) setNotice("봇 대화에 넣었어요.");
     refreshBots();
     onDone();
   }
@@ -227,8 +236,7 @@ function SuggestionCard({
     run(async () => {
       const d = await getDraft();
       setDraft(d);
-      if (d.kind === "script")
-        setScript(JSON.stringify((d as { script: unknown }).script, null, 2));
+      if (d.kind === "script" && "script" in d) setScript(JSON.stringify(d.script, null, 2));
     });
   const dismiss = () =>
     run(async () => {

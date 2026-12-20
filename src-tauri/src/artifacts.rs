@@ -28,6 +28,7 @@ pub(crate) fn require_installed(
         Err(format!("Install the {name} add-on first."))
     }
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(untagged)]
 pub enum ArtifactLibraryReply {

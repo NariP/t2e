@@ -67,6 +67,7 @@ pub(super) fn localized_summary(root: &ProfileRoot, org: Option<&str>, ko: bool)
         "openThreads":items,"openThreadBuckets":ids,"openThreadsSnapshot":snapshot,"suggestions":suggestions}),
     )
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TodayCard {
@@ -76,6 +77,7 @@ pub struct TodayCard {
     name: String,
     state: String,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TodayOverview {

@@ -46,7 +46,7 @@ export function TerminalPanel({ scope, active }: { scope: string; active: boolea
       setAccounts([]);
       return;
     }
-    const rows = await optionalRead(call<VaultKey[]>("vault_accounts", { org: projectOrg }));
+    const rows = await optionalRead(call("vault_accounts", { org: projectOrg }));
     if (rows) {
       setAccounts(rows.filter((a) => !a.archived && a.hasSecret && a.kind === "api-key"));
     }
@@ -61,7 +61,7 @@ export function TerminalPanel({ scope, active }: { scope: string; active: boolea
     if (!projectId || !local) return;
     await attempt(
       async () => {
-        const rows = await poll<Item[]>("terminal_list", { projectId });
+        const rows = await poll("terminal_list", { projectId });
         setItems(rows);
         const focus = takeTerminalFocus(
           projectId,
@@ -118,7 +118,7 @@ export function TerminalPanel({ scope, active }: { scope: string; active: boolea
         if (chosenKeys.length > 0) {
           args.envSecrets = chosenKeys.map(({ name, accountId }) => ({ name, accountId }));
         }
-        const id = await call<string>("terminal_start", args);
+        const id = await call("terminal_start", args);
         await refresh();
         setSelected(id);
       },

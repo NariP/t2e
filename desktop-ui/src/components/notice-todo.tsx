@@ -2,6 +2,7 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
 import { localDateKey } from "@/lib/format";
 import { type Notice, refreshInbox } from "@/lib/inbox-store";
+import type { LinkedTodo } from "@/lib/ipc.generated";
 import { noticeCardDisplay } from "@/lib/notice-display";
 import { OrganizationName } from "@/lib/orgs";
 import { useAction } from "@/lib/use-action";
@@ -15,11 +16,10 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dial
 import { Input, Textarea } from "./ui/input";
 import "./notice-todo.css";
 
-type Todo = { id: string; title: string; date: string; content: string; done: boolean };
 export function NoticeTodo({ notice, compact = false }: { notice: Notice; compact?: boolean }) {
   const [open, setOpen] = useState(false);
   const { busy, error, run: execute } = useAction("");
-  const [saved, setSaved] = useState<Todo | null>(null);
+  const [saved, setSaved] = useState<LinkedTodo | null>(null);
   const [title, setTitle] = useState("");
   const [date, setDate] = useState(localDateKey);
   const [content, setContent] = useState("");
@@ -34,9 +34,7 @@ export function NoticeTodo({ notice, compact = false }: { notice: Notice; compac
     setOpen(true);
     await execute(
       async () => {
-        setSaved(
-          await call<Todo | null>("inbox_todo", { org: notice.org, id: notice.id, draft: null }),
-        );
+        setSaved(await call("inbox_todo", { org: notice.org, id: notice.id, draft: null }));
       },
       (e) => errorMessage(e, "할 일을 저장하지 못했어요."),
     );
@@ -44,7 +42,7 @@ export function NoticeTodo({ notice, compact = false }: { notice: Notice; compac
   async function save() {
     await execute(
       async () => {
-        const entry = await call<Todo>("inbox_todo", {
+        const entry = await call("inbox_todo", {
           org: notice.org,
           id: notice.id,
           draft: { title: title.trim(), date, content },

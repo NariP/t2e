@@ -39,7 +39,7 @@ export function useRepositories(directory: Directory, org: string) {
     };
   }, []);
   const paths = new Map(
-    projects.filter((p) => p.org === org && !p.assistant && p.path).map((p) => [p.path, p.name]),
+    projects.flatMap((p) => (p.org === org && !p.assistant && p.path ? [[p.path, p.name]] : [])),
   );
   const bindings = directory.git?.bindings.filter((b) => b.org === org) ?? [];
   for (const b of bindings)

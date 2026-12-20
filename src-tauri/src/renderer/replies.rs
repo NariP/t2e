@@ -43,6 +43,7 @@ pub fn update(
         }
     };
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplySnapshot {
@@ -53,6 +54,7 @@ pub struct ReplySnapshot {
     messages: [ReplyMessage; 1],
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
 struct ReplyMessage {
     id: String,
@@ -60,6 +62,7 @@ struct ReplyMessage {
     role: ReplyRole,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
 #[serde(rename_all = "lowercase")]
 enum ReplyRole {
@@ -104,14 +107,18 @@ fn saying(text: &str) -> Option<String> {
         .map(|part| part.chars().take(240).collect())
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskProgress {
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     at: Option<i64>,
     steps: i64,
     #[serde(default)]

@@ -1,57 +1,90 @@
-import type { FlowStep } from "@/features/artifacts/author";
+import { flowSteps } from "@/lib/addon-draft";
 import { requestFromUi } from "@/lib/agent-ui-catalog";
 import { attempt } from "@/lib/attempt";
+import type { WorkflowRunView } from "@/lib/ipc.generated";
 import { useVisibleInterval } from "@/lib/use-event";
 import { call } from "@/lib/workspace";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { z } from "zod";
 import { Button } from "../ui/button";
 import { ErrorLine } from "../ui/error-line";
-import { FlowButton, type Mark, SavedFlow } from "./workflow-flow";
+import { FlowButton, SavedFlow } from "./workflow-flow";
 import { Approvals, AskPanel, CheckPanel } from "./workflow-panels";
-import {
-  AutoSwitch,
-  type Output,
-  type Result,
-  Results,
-  type StepItem,
-  StepNote,
-} from "./workflow-parts";
+import { AutoSwitch, Results, StepNote, lines } from "./workflow-parts";
 
-export type CheckItem = { id: string; thumbnail?: Output };
-export type Risk = { id: string; tool: string };
+const output = z.looseObject({ digest: z.string().nullish(), name: z.string() });
+const usableFile = (value: unknown) => output.safeParse(value).data;
+const checkItem = z.looseObject({
+  id: z.string(),
+  thumbnail: z.unknown().optional().transform(usableFile),
+});
+const risk = z.looseObject({ id: z.string(), tool: z.string() });
+const stepItem = z.looseObject({
+  id: z.string(),
+  error: z.string().optional(),
+  uncertain: z.boolean().optional(),
+  reason: z.string().optional(),
+  plan: z
+    .looseObject({
+      tool: z.string().optional(),
+      input: z.unknown().optional(),
+      unknown: z.string().optional(),
+    })
+    .optional(),
+  result: z.unknown().optional(),
+});
+const result = z.looseObject({
+  id: z.string(),
+  outputs: z
+    .unknown()
+    .optional()
+    .transform((value) => {
+      if (!Array.isArray(value)) return [];
+      return value.flatMap((item) => {
+        const file = usableFile(item);
+        return file ? [file] : [];
+      });
+    }),
+  result: z.unknown().optional(),
+  output: z.unknown().optional(),
+});
+const approval = z.looseObject({
+  id: z.string(),
+  review: z.looseObject({ title: z.string(), details: z.unknown().optional() }),
+});
+const question = z.looseObject({
+  key: z.string(),
+  text: z.unknown().transform(lines),
+  type: z.enum(["text", "number", "choice", "file"]),
+  choices: z.array(z.string()),
+});
+const step = z.looseObject({
+  key: z.string().optional(),
+  id: z.string(),
+  round: z.string().nullish(),
+  items: z.array(stepItem),
+});
+const marks = z.record(z.string(), z.enum(["now", "done", "failed", "skipped"]));
+
+export type CheckItem = z.infer<typeof checkItem>;
 export type Choice = "accept" | "redo" | "skip";
-export type Question = {
-  key: string;
-  text: string;
-  type: "text" | "number" | "choice" | "file";
-  choices: string[];
-};
-export type Run = {
-  id: string;
-  title: string;
-  state: string;
-  step: string | null;
-  completed: number;
-  total: number;
-  count: number;
-  itemsTotal: number;
-  auto: boolean;
-  canToggle: boolean;
-  test: boolean;
-  risks: Risk[];
-  items: CheckItem[];
-  approvals: { id: string; review: { title: string; details: unknown } }[];
-  rounds?: { id: string; round: number; max: number }[];
-  marks?: Record<string, Mark>;
-  question?: Question | null;
-  steps: {
-    key?: string;
-    id: string;
-    round?: string | null;
-    items: StepItem[];
-  }[];
-  results?: Result[];
-};
+export type Question = z.infer<typeof question>;
+
+export const readRisks = (rows: unknown) => z.array(risk).parse(rows ?? []);
+export function readRun(raw: WorkflowRunView) {
+  return {
+    ...raw,
+    approvals: z.array(approval).parse(raw.approvals),
+    steps: z.array(step).parse(raw.steps),
+    marks: marks.parse(raw.marks),
+    risks: readRisks(raw.risks),
+    question: question.nullable().parse(raw.question),
+    items: z.array(checkItem).parse(raw.items),
+    results: z.array(result).parse(raw.results),
+  };
+}
+export type Run = ReturnType<typeof readRun>;
+
 const watching = new Set(["running", "check", "ask", "approval", "failed", "uncertain"]);
 const states: Record<string, string> = {
   running: "실행 중",
@@ -63,9 +96,18 @@ const states: Record<string, string> = {
   done: "완료",
   stopped: "중단",
 };
-export const request = <T,>(thread: string, args: Record<string, unknown>) =>
-  call<T>("workflow_card", { thread, request: args });
-export const riskText = (risks: Risk[]) =>
+export const request = <const Request extends Record<string, unknown>>(
+  thread: string,
+  args: Request,
+) => call("workflow_card", { thread, request: args });
+export const readFlow = async (
+  thread: string,
+  args: { runId: string } | { id: string; org: string },
+) => {
+  const response = await request(thread, { action: "flow", ...args });
+  return { ...response, steps: flowSteps(response.steps) };
+};
+export const riskText = (risks: ReturnType<typeof readRisks>) =>
   risks.map(({ id, tool }) => `${id} (${tool})`).join(", ");
 
 const roundMarks = (run: Run) =>
@@ -97,7 +139,7 @@ export function WorkflowCard({
     const turn = ++gate.current;
     await attempt(
       async () => {
-        const next = await request<Run>(thread, { action: "status", runId: id });
+        const next = readRun(await request(thread, { action: "status", runId: id }));
         if (turn === gate.current) {
           setRun((old) => (sameRun(old, next) ? old : next));
           setProblem(null);
@@ -115,7 +157,7 @@ export function WorkflowCard({
     };
   }, [refresh]);
   const readStep = useCallback(
-    (step: string) => request<{ rows: object[] }>(thread, { action: "flow", runId: id, step }),
+    (step: string) => request(thread, { action: "flow", runId: id, step }),
     [id, thread],
   );
   const askStep = (step: string) =>
@@ -137,7 +179,7 @@ export function WorkflowCard({
     setRun({ ...run, ...patch });
     void attempt(
       async () => {
-        const next = await request<Run>(thread, { ...args, runId: id });
+        const next = readRun(await request(thread, { ...args, runId: id }));
         if (turn !== gate.current) return;
         setRun((old) => (sameRun(old, next) ? old : next));
         setProblem(null);
@@ -168,7 +210,7 @@ export function WorkflowCard({
         </strong>
         <FlowButton
           title={run.title}
-          load={() => request(thread, { action: "flow", runId: id })}
+          load={() => readFlow(thread, { runId: id })}
           marks={run.marks}
           rounds={roundMarks(run)}
           read={readStep}
@@ -277,10 +319,7 @@ export function SavedWorkflow({
   thread,
   projectId,
 }: { id: string; org: string; thread: string; projectId: string }) {
-  const load = useCallback(
-    () => request<{ title: string; steps: FlowStep[] }>(thread, { action: "flow", id, org }),
-    [id, org, thread],
-  );
+  const load = useCallback(() => readFlow(thread, { id, org }), [id, org, thread]);
   return (
     <SavedFlow
       load={load}

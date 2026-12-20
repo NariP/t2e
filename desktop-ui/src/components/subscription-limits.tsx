@@ -70,7 +70,7 @@ function LimitCard({ provider }: { provider: Provider }) {
     () =>
       attempt(
         async () => {
-          setData(await call<Limits>("subscription_limits", { provider }));
+          setData(await call("subscription_limits", { provider }));
         },
         (e) => {
           setError(errorMessage(e, "구독 한도를 불러오지 못했어요."));

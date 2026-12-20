@@ -14,6 +14,7 @@ import { connectorResources, engineCapabilities, sessionServers } from "./host-t
 import { botOwner, readWorkspace, visibleOrganizations, workspaceSnapshot } from "./host-workspace";
 import { noticeLink } from "./inbox-notice-map";
 import { ORGS } from "./orgs";
+import type { ProviderProfile } from "./provider-profile";
 import type { Memory } from "./workspace";
 import type { SyncRequest } from "./workspace-sync";
 
@@ -138,7 +139,7 @@ export async function hostCommand(command: string, args: Record<string, unknown>
         )
           throw Error("이 서비스에 사용할 계정을 선택해 주세요.");
       }
-      return invoke("mutate_app_record", {
+      return invoke<ProviderProfile[]>("mutate_app_record", {
         key: "providers",
         id: p.id,
         value: p,

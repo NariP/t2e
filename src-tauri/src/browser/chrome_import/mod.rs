@@ -18,6 +18,7 @@ type Result<T> = std::result::Result<T, String>;
 const SECTION: &str = "browser-chrome-import";
 const WINDOWS_EPOCH: i64 = 11_644_473_600;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Profile {
     id: String,
@@ -335,6 +336,7 @@ fn replace(store: &mut impl CookieStore, cookies: &[Cookie]) -> Result<()> {
     })
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Imported {
     imported: usize,
@@ -397,12 +399,14 @@ fn listing(app: &AppHandle, org: &str, root: &Path) -> Result<Value> {
         remembered(&app.state::<ProfileRoot>(), org).filter(|id| rows.iter().any(|p| &p.id == id));
     Ok(json!({"profiles":rows,"remembered":saved}))
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ImportProfiles {
     profiles: Vec<Profile>,
     remembered: Option<String>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum ChromeImportReply {

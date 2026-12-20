@@ -1,10 +1,5 @@
 import { ConnectorKeySettings } from "@/features/organizations/ConnectorKeySettings";
-import {
-  CONFIRM_STATES,
-  type ConfirmOutcome,
-  type ConfirmTicket,
-  applyTicketOutcome,
-} from "@/lib/confirm-ticket";
+import { CONFIRM_STATES, applyTicketOutcome } from "@/lib/confirm-ticket";
 import { errorMessage } from "@/lib/error-text";
 import { formatTime } from "@/lib/format";
 import { call } from "@/lib/workspace";
@@ -20,7 +15,7 @@ function failurePrefix(loadError: unknown, actionError: unknown) {
   return "작업을 완료하지 못했어요.";
 }
 
-const readTicket = (ticket: string) => call<ConfirmTicket>("ticket_review", { ticket });
+const readTicket = (ticket: string) => call("ticket_review", { ticket });
 
 export function ChatConfirm({ ticket, canExecute }: { ticket: string; canExecute: boolean }) {
   const { review, loadError, failure, busy, update, refresh, run } = useReviewCard(
@@ -34,7 +29,7 @@ export function ChatConfirm({ ticket, canExecute }: { ticket: string; canExecute
     return run(
       "decide",
       async () => {
-        const outcome = await call<ConfirmOutcome>(command, { ticket });
+        const outcome = await call(command, { ticket });
         update((prev) => (prev ? applyTicketOutcome(prev, outcome) : prev));
       },
       refresh,

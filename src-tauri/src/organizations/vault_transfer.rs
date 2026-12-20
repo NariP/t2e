@@ -168,11 +168,13 @@ fn pending() -> &'static Mutex<Option<Transfer>> {
     static T: OnceLock<Mutex<Option<Transfer>>> = OnceLock::new();
     T.get_or_init(Mutex::default)
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
 pub struct VaultTransferReview {
     ticket: String,
     entries: Vec<PublicAccount>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
 struct PublicAccount {
     id: String,

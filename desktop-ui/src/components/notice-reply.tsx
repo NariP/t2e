@@ -48,12 +48,7 @@ export function NoticeReply({ notice, compact = false }: { notice: Notice; compa
     await execute(
       async () => {
         if (!draft) {
-          const reviewed = await call<{
-            ticket: string;
-            source: string;
-            body: string;
-            target: string;
-          }>("inbox_action", {
+          const reviewed = await call("inbox_action", {
             request: {
               kind: "draftReply",
               organization: notice.org,

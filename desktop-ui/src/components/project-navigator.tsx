@@ -186,7 +186,7 @@ export function ProjectNavigator({
       async () => {
         const path = await pickFolder();
         if (typeof path !== "string") return;
-        const p = await call<{ id: string }>("connect_project", { path, org: target });
+        const p = await call("connect_project", { path, org: target });
         await workspaceStore.refresh();
         onOpenProject(p.id, path.split("/").pop() || "프로젝트");
       },
@@ -345,7 +345,7 @@ export function ProjectNavigator({
                     key={s.id}
                     row={s}
                     current={s.id === sessionId}
-                    path={projects.find((p) => p.id === s.projectId)?.path}
+                    path={projects.find((p) => p.id === s.projectId)?.path ?? undefined}
                     bot={
                       s.kind === "bot-task" && s.botId
                         ? bots.find((x) => x.id === s.botId)

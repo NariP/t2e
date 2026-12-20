@@ -1,6 +1,8 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
+import type { listSkills } from "@/lib/host-skills";
+import type { SkillDocument } from "@/lib/ipc.generated";
 import { PROVIDERS, type Provider, providerName } from "@/lib/providers";
 import { useWorkspaceProjects } from "@/lib/use-workspace";
 import { call, nativeWorkspace } from "@/lib/workspace";
@@ -10,15 +12,8 @@ import { Button } from "./ui/button";
 import { Input, Textarea } from "./ui/input";
 import { Item } from "./ui/rows";
 import { Select } from "./ui/select";
-type Skill = {
-  path: string;
-  name: string;
-  scope: string;
-  enabled: boolean;
-  editable: boolean;
-  content: string;
-  revision: string;
-};
+type Skill = Awaited<ReturnType<typeof listSkills>>[number];
+type OpenSkill = Skill & SkillDocument;
 function emptySkillMessage(needsProject: boolean, query: string) {
   if (needsProject) return "프로젝트를 선택해 주세요.";
   return query ? "검색 결과가 없어요." : "표시할 스킬이 없어요.";
@@ -29,7 +24,7 @@ export function SkillManager({ org }: { org: string }) {
   const [projectId, setProject] = useState("");
   const [scope, setScope] = useState("global");
   const [skills, setSkills] = useState<Skill[]>([]);
-  const [selected, setSelected] = useState<Skill | null>(null);
+  const [selected, setSelected] = useState<OpenSkill | null>(null);
   const [content, setContent] = useState("");
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
@@ -64,7 +59,7 @@ export function SkillManager({ org }: { org: string }) {
         setError("");
         setBusy(true);
       }
-      await call<Skill[]>("list_skills", { provider, projectId: validProject || null })
+      await call("list_skills", { provider, projectId: validProject || null })
         .then((s) => {
           if (seq === seqRef.current) setSkills(s);
         })
@@ -243,7 +238,7 @@ export function SkillManager({ org }: { org: string }) {
               onClick={() => {
                 setBusy(true);
                 setError("");
-                void call<{ content: string; revision: string }>("read_skill", {
+                void call("read_skill", {
                   provider,
                   projectId: validProject || null,
                   scope: s.scope,
@@ -296,7 +291,7 @@ export function EngineTools({
   useEffect(() => {
     if (!opened) return;
     let live = true;
-    void call<Catalog>("engine_capabilities", { provider, projectId })
+    void call("engine_capabilities", { provider, projectId })
       .then((d) => {
         if (live) setData(d);
       })

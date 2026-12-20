@@ -109,6 +109,7 @@ fn current_stall(db: &rusqlite::Connection) -> Result<i64> {
     db.query_row("SELECT stall FROM run_policy WHERE id=1", [], |r| r.get(0))
         .map_err(|e| e.to_string())
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RunJob {
@@ -126,12 +127,14 @@ pub struct RunJob {
     stalled: bool,
     result: Value,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RunJobs {
     jobs: Vec<RunJob>,
     stall_minutes: i64,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct JobConversation {
@@ -140,6 +143,7 @@ pub struct JobConversation {
     space: String,
     space_id: String,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct Capabilities {
@@ -147,6 +151,7 @@ struct Capabilities {
     browser: bool,
     github: bool,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkerLocation {
@@ -154,6 +159,7 @@ pub struct WorkerLocation {
     name: String,
     capabilities: Capabilities,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RemoteWorkerLocation {
@@ -164,33 +170,39 @@ pub struct RemoteWorkerLocation {
     connector_id: Option<String>,
     account_id: Option<String>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(untagged)]
 pub enum Location {
     Local(WorkerLocation),
     Remote(RemoteWorkerLocation),
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct HostAlias {
     alias: String,
     label: String,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkerHosts {
     hosts: Vec<HostAlias>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkerConnected {
     id: String,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkerDisconnected {
     disconnected: bool,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize)]
 #[serde(untagged)]
 pub enum JobReply {

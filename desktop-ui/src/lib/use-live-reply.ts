@@ -28,7 +28,7 @@ function subscribe(id: string, receive: (update: ReplyUpdate) => void) {
   };
   async function snapshot() {
     const at = ++revision;
-    const value = await call<Frame | null>("reply_snapshot", { sessionId: id });
+    const value = await call("reply_snapshot", { sessionId: id });
     if (!closed && at === revision && value) deliver(value);
   }
   async function start() {

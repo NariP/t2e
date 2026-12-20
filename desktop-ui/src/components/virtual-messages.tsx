@@ -252,7 +252,7 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
     setFeedback([]);
     const load = () => {
       ignoreOptional(
-        poll<Feedback[]>("message_feedback", { sessionId: session.id }).then((rows) => {
+        poll("message_feedback", { sessionId: session.id }).then((rows) => {
           if (!disposed) setFeedback(rows);
         }),
       );

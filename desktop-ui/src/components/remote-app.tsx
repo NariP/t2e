@@ -33,7 +33,7 @@ import {
   type Workspace,
   call,
 } from "@/lib/workspace";
-import { type SyncResponse, createWorkspaceSync } from "@/lib/workspace-sync";
+import { createWorkspaceSync } from "@/lib/workspace-sync";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { AgentMark } from "./agent-mark";
 import { BotNextApproval } from "./bot-next-approval";
@@ -109,7 +109,7 @@ export default function RemoteApp() {
   const pendingLink = useRef(remoteTarget(location.search));
   const [missingLink, setMissingLink] = useState(false);
   const workspaceSync = useRef(
-    createWorkspaceSync((request) => call<SyncResponse>("workspace_sync", { request })),
+    createWorkspaceSync((request) => call("workspace_sync", { request })),
   );
   const detailId = useRef(sessionId);
   useLayoutEffect(() => {
@@ -243,7 +243,7 @@ export default function RemoteApp() {
           setData({ projects: [], sessions: [] });
           publishRemoteWorkspace({ projects: [], sessions: [] });
           workspaceSync.current = createWorkspaceSync((request) =>
-            call<SyncResponse>("workspace_sync", { request }),
+            call("workspace_sync", { request }),
           );
           setReady(true);
           syncFailures.current = 0;
@@ -387,7 +387,7 @@ export default function RemoteApp() {
       async () => {
         const sid = identity?.execute
           ? (
-              await call<{ sessionId: string }>("bot_control", {
+              await call("bot_control", {
                 projectId: "",
                 operation: "chat",
                 input: { id },
@@ -452,7 +452,7 @@ export default function RemoteApp() {
           prompt.includes("@") &&
           data.bots?.some((b) => b.status === "active")
         ) {
-          const council = await call<{ council: boolean; sessionId?: string }>("today_council", {
+          const council = await call("today_council", {
             prompt,
             clientMessageId,
             org: today.org,
@@ -468,7 +468,7 @@ export default function RemoteApp() {
             return;
           }
         }
-        const id = await call<string>(item.delivery ? "submit_followup" : "start_work", {
+        const id = await call(item.delivery ? "submit_followup" : "start_work", {
           immediate: item.delivery === "now",
           clientMessageId,
           projectId,

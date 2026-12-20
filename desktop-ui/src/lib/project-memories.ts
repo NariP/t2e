@@ -16,7 +16,7 @@ export function useProjectMemories(
     if (!loadKey || !projectId) return;
     let live = true;
     ignoreOptional(
-      call<Memory[]>("project_memories", { projectId }).then((rows) => {
+      call("project_memories", { projectId }).then((rows) => {
         if (live) setState({ key: loadKey, projectId, rows });
       }),
     );

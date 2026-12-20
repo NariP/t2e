@@ -139,6 +139,7 @@ pub(crate) fn conversation_group(
     Ok((key, title))
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChromeReceipt {
@@ -161,22 +162,28 @@ pub fn chrome_review_receipts(
         .collect()
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChromeOpened {
     opened: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     org: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     profile_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     notice: Option<String>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize)]
 pub struct ChromeProfilePrompt {
     code: &'static str,
     message: &'static str,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize)]
 #[serde(untagged)]
 pub enum ChromeOpenError {

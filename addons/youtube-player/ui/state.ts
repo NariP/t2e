@@ -2,7 +2,7 @@ import { create } from "../../../desktop-ui/src/features/addons/store.ts";
 export type Playback = {
   ready: boolean;
   ended?: boolean;
-  videoId?: string;
+  videoId?: string | null;
   repeat?: "off" | "all" | "one";
   shuffle?: boolean;
   canRepeatAll?: boolean;

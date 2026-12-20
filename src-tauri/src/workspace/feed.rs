@@ -3,6 +3,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Cursor {
@@ -10,6 +11,7 @@ pub struct Cursor {
     edit: i64,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct StoredMessage {
@@ -26,6 +28,7 @@ pub struct StoredMessage {
     attachments: Vec<MessageAttachment>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct MessageAttachment {
@@ -36,6 +39,7 @@ struct MessageAttachment {
     mime: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
 pub struct MessageFeed {
     reporting: bool,

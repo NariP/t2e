@@ -21,6 +21,13 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChatLink } from "./chat-link";
+import {
+  type DeploymentLink,
+  type Overview,
+  type Resource,
+  type Snapshot,
+  readSnapshot,
+} from "./deployment-dashboard-policy";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import { Input } from "./ui/input";
@@ -32,39 +39,6 @@ import { type BuildQueue, CloudBuildApprovals } from "./cloud-build-approvals";
 import { CloudReleaseDisclosure, CloudReleases, type ReleaseQueue } from "./cloud-releases";
 import { type ActionsData, GitHubActions } from "./github-actions";
 import { ServerDeployment } from "./server-deployment";
-type Resource = {
-  id: string;
-  name: string;
-  kind: string;
-  state: string;
-  health: string;
-  region: string;
-  updatedAt: string | null;
-  url: string;
-  detail: string;
-};
-type DeploymentLink = {
-  id: string;
-  host: string;
-  label: string;
-  note: string;
-  server?: string | null;
-  github: null | { accountId: string; repo: string; workflowId: number; reference: string };
-};
-type Snapshot = {
-  deploymentLinks?: DeploymentLink[];
-  account: { id: string; org: string; service: string; label: string; kind: string };
-  target: string;
-  rows: Resource[];
-  groups: { kind: string; count?: number; error?: string | null; limited?: boolean }[];
-  checkedAt: string | null;
-  attemptedAt: string | null;
-  stale: boolean;
-  error?: string | null;
-  note?: string;
-  limited?: boolean;
-};
-type Overview = { org: string; accounts: Snapshot[] };
 const kinds: Record<string, string> = {
   repository: "저장소",
   project: "프로젝트",
@@ -373,14 +347,14 @@ export function DeploymentDashboard({
     const gen = generation.current;
     await attempt(
       async () => {
-        const v = await call<Overview>("deployment_dashboard", {
+        const v = await call("deployment_dashboard", {
           org,
           accountId: null,
           target: null,
           refresh: false,
         });
         if (gen === generation.current) {
-          setData(v);
+          setData({ ...v, accounts: v.accounts.map(readSnapshot) });
           setError("");
         }
       },
@@ -426,12 +400,14 @@ export function DeploymentDashboard({
     setBusy((old) => new Set([...old, key]));
     return await attempt(
       async () => {
-        const result = await call<Snapshot>("deployment_dashboard", {
-          org,
-          accountId: s.account.id,
-          target,
-          refresh: true,
-        });
+        const result = readSnapshot(
+          await call("deployment_dashboard", {
+            org,
+            accountId: s.account.id,
+            target,
+            refresh: true,
+          }),
+        );
         if (gen !== generation.current) return;
         if (target) {
           if (detailTarget.current === key) setDetail(result);
@@ -477,14 +453,14 @@ export function DeploymentDashboard({
     setDetail(empty);
     return await attempt(
       async () => {
-        const cached = await call<Snapshot>("deployment_dashboard", {
+        const cached = await call("deployment_dashboard", {
           org,
           accountId: s.account.id,
           target: id,
           refresh: false,
         });
         if (gen !== generation.current || detailTarget.current !== key) return;
-        setDetail(cached);
+        setDetail(readSnapshot(cached));
         await refresh(s, id);
       },
       (e) => {
@@ -802,7 +778,7 @@ export function DeploymentChatCard({
         initial={result}
       />
     );
-  const deployment = result as Snapshot | Overview;
+  const deployment = result;
   const items = scopeDeployments(
     "accounts" in deployment ? deployment.accounts : [deployment],
     context,

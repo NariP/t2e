@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { type MediaItem, mediaMime } from "./creative-media";
 import { errorMessage } from "./error-text.ts";
-import { call, remoteWorkspace } from "./workspace";
+import { call } from "./workspace";
 
 function blobOf(data: string) {
   const [head = "", body = ""] = data.split(",", 2);
@@ -13,13 +13,13 @@ async function read(item: MediaItem): Promise<string | Blob> {
   if (item.url) return item.url;
   const { projectId, sessionId, path, attachmentId } = item;
   if (attachmentId) {
-    const data = await call<string>("attachment_media", { projectId, id: attachmentId });
+    const data = await call("attachment_media", { projectId, id: attachmentId });
     return item.kind !== "image" && data.startsWith("data:") ? blobOf(data) : data;
   }
   if (!path || !projectId) throw Error("미리보기 주소를 찾지 못했어요.");
   const args = { projectId, path, ...(sessionId ? { sessionId } : {}) };
-  if (remoteWorkspace) return blobOf(await call<string>("artifact_preview", args));
-  const bytes = await call<ArrayBuffer>("artifact_preview", args);
+  const bytes = await call("artifact_preview", args);
+  if (typeof bytes === "string") return blobOf(bytes);
   const ext = path.split(".").pop()?.toLowerCase() || "";
   return new Blob([bytes], { type: mediaMime[ext] || "application/octet-stream" });
 }

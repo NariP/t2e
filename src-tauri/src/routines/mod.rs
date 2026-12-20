@@ -46,6 +46,7 @@ pub enum Action {
         enabled: bool,
     },
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
 #[serde(untagged)]
 pub enum RoutinesResponse {

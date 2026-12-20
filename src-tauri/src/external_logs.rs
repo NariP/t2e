@@ -230,6 +230,7 @@ pub async fn external_choose(
     app.state::<Monitor>().0.notify_one();
     Ok(Some(id))
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExternalSource {
@@ -270,6 +271,7 @@ pub fn search(
     Ok(json!({"sessions":rows,"cursor":more.then(||(u64::from(offset)+50).to_string())}))
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExternalSession {
@@ -279,6 +281,7 @@ pub struct ExternalSession {
     cwd: String,
     updated_at: Option<String>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExternalSearch {
@@ -315,12 +318,14 @@ pub fn sync_one(root: &Path, session_id: &str) -> Result<Value> {
     Ok(json!({"status":"updated"}))
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 enum SyncState {
     Current,
     Updated,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExternalSync {

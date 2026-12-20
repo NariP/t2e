@@ -6,7 +6,7 @@ import { onChangeEventsReady, onHostEvent } from "./host-events";
 import { createPollStore } from "./poll-store";
 import { signals } from "./signals";
 import { type Workspace, call, nativeWorkspace, remoteWorkspace } from "./workspace";
-import { type SyncResponse, createWorkspaceSync } from "./workspace-sync";
+import { createWorkspaceSync } from "./workspace-sync";
 const useRunFailures = create<Record<string, string>>(() => ({}));
 export function useRunError(thread?: string) {
   const reason = useRunFailures((state) => (thread ? state[thread] : undefined));
@@ -20,7 +20,7 @@ export function useRunError(thread?: string) {
 }
 const empty: Workspace = { projects: [], sessions: [] };
 const interests = new Map<string, number>();
-const client = createWorkspaceSync((request) => call<SyncResponse>("workspace_sync", { request }));
+const client = createWorkspaceSync((request) => call("workspace_sync", { request }));
 async function read() {
   if (!nativeWorkspace)
     return import.meta.env.MODE === "preview"

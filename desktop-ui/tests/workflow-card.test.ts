@@ -13,9 +13,12 @@ test("workflow auto mode updates immediately and keeps the same card after the r
       contents: `
         import {createRoot} from "react-dom/client";
         import {WorkflowCard} from "./components/chat-blocks/workflow";
-        createRoot(document.getElementById("root")).render(
-          <WorkflowCard id="run" thread="thread" projectId="project" canExecute />
-        );
+        const root = createRoot(document.getElementById("root"));
+        window.showWorkflowCase = (scenario) => {
+          window.workflowCase = scenario;
+          root.render(<WorkflowCard key={scenario} id="run" thread="thread" projectId="project" canExecute />);
+        };
+        window.showWorkflowCase("done");
       `,
     },
     bundle: true,
@@ -41,10 +44,16 @@ test("workflow auto mode updates immediately and keeps the same card after the r
             "./markdown": "export const ChatMarkdown = ({text}) => <p>{text}</p>;",
             "@/lib/workspace": `
           const initial={id:"run",title:"예제",state:"done",completed:1,total:1,count:0,
-            itemsTotal:0,auto:false,canToggle:true,items:[],approvals:[],risks:[],steps:[],
-            results:[{id:"r",outputs:[{digest:"d",name:"film.png"}]},{id:"s",output:"rendered"}]};
+            itemsTotal:0,auto:false,canToggle:true,approvals:[],risks:[],steps:[{id:"execute",round:null,items:[{id:"r",done:true},{id:"plan",plan:{unknown:"branch"}}]}],
+            items:[{id:"r",thumbnail:null}],question:null,marks:{},
+            results:[{id:"r",outputs:[{digest:"d",name:"film.png"},{name:"report.csv"}]},{id:"s",output:{line:"rendered"},outputs:null}]};
           export function call(_,args) {
-            if(args.request.action==="status")return Promise.resolve(initial);
+            if(args.request.action==="status") {
+              if(window.workflowCase === "check") return Promise.resolve({...initial,state:"check",items:[{id:"check",thumbnail:{name:"table.csv"}}]});
+              if(window.workflowCase === "ask") return Promise.resolve({...initial,state:"ask",
+                question:{key:"answer",text:42,type:"number",choices:[]}});
+              return Promise.resolve(initial);
+            }
             window.requested=args.request;
             return new Promise(resolve => window.confirmWorkflow=()=>resolve({...initial,auto:true}));
           }
@@ -69,13 +78,30 @@ test("workflow auto mode updates immediately and keeps the same card after the r
   const card = control.closest("section");
   assert.equal(view.doc.querySelector('[aria-label="결과"] .thumb')?.textContent, "film.png");
   assert.match(view.doc.querySelector('[aria-label="결과"]')?.textContent ?? "", /rendered/u);
+  assert.match(view.doc.querySelector('[aria-label="결과"]')?.textContent ?? "", /report\.csv/u);
   control.click();
   await view.find(() => control.getAttribute("aria-checked") === "true", "optimistic switch");
   assert.equal(control.disabled, true);
-  const fixture = view.doc.defaultView as (Window & { confirmWorkflow?: () => void }) | null;
+  const fixture = view.doc.defaultView as
+    | (Window & { confirmWorkflow?: () => void; showWorkflowCase?: (value: string) => void })
+    | null;
   assert.ok(fixture?.confirmWorkflow);
   fixture.confirmWorkflow();
   await view.find(() => !control.disabled, "saved switch");
   assert.equal(control.getAttribute("aria-checked"), "true");
   assert.ok(view.doc.querySelector('[role="switch"]')?.closest("section") === card);
+  const showCase = fixture.showWorkflowCase;
+  assert.ok(showCase);
+  showCase("check");
+  await view.find(
+    () => view.doc.querySelector('[aria-label="확인할 항목"]')?.textContent?.includes("table.csv"),
+    "check item with file name",
+  );
+  assert.match(view.doc.body.textContent ?? "", /선택 저장/u);
+  showCase("ask");
+  await view.find(
+    () => [...view.doc.querySelectorAll("strong")].some((element) => element.textContent === "42"),
+    "numeric question",
+  );
+  assert.match(view.doc.body.textContent ?? "", /멈추기/u);
 });

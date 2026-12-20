@@ -43,6 +43,9 @@ pub mod weather_location;
 
 pub mod renderer;
 
+#[cfg(test)]
+mod ipc_types;
+
 // Preserve an explicit JSON null while still allowing an absent member.
 fn present_wire_value<'de, D: serde::Deserializer<'de>>(
     value: D,

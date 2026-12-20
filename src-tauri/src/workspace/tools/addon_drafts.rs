@@ -238,12 +238,14 @@ pub fn decide(root: &Path, id: &str, decision: &str, context: &Value) -> Result<
     view(root, id, &load(&db, id)?)
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct AddonDraftContext {
     organization: String,
     project: Option<String>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AddonBase {
@@ -251,6 +253,7 @@ struct AddonBase {
     revision: i64,
     name: String,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AddonDraftReply {
@@ -260,10 +263,13 @@ pub struct AddonDraftReply {
     state: String,
     context: AddonDraftContext,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     base: Option<AddonBase>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     previous: Option<Bundle>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     artifact_id: Option<String>,
 }
 

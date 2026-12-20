@@ -58,7 +58,7 @@ export function MessageFeedback({
       async () => {
         const value = normalizeFeedback(catalog, { keys, note: body });
         onUpdate(
-          await call<Feedback[]>("message_feedback", {
+          await call("message_feedback", {
             sessionId,
             messageId,
             value,
@@ -70,7 +70,7 @@ export function MessageFeedback({
       async (e) => {
         setError(errorMessage(e, "평가를 저장하지 못했어요."));
         await optionalRead(async () => {
-          onUpdate(await call<Feedback[]>("message_feedback", { sessionId }));
+          onUpdate(await call("message_feedback", { sessionId }));
         });
         return false;
       },

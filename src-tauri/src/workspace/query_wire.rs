@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LatestReview {
@@ -13,6 +14,7 @@ pub struct LatestReview {
     paths: Vec<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PendingDecision {
@@ -28,6 +30,7 @@ pub struct PendingDecision {
     answer: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecentDecision {
@@ -41,6 +44,7 @@ pub struct RecentDecision {
     after: i64,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RelayTarget {
@@ -52,6 +56,7 @@ pub struct RelayTarget {
     bot: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RelayReceipt {
@@ -64,6 +69,7 @@ pub struct RelayReceipt {
     expired: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Followup {
@@ -75,6 +81,7 @@ pub struct Followup {
     internal: i64,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Relation {
@@ -88,6 +95,7 @@ pub struct Relation {
     state: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct BotTask {
@@ -96,6 +104,7 @@ pub struct BotTask {
     detail: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct JournalEntry {
@@ -115,6 +124,8 @@ pub struct JournalEntry {
     evidence: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "WorkspaceMemory"))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Memory {
@@ -123,6 +134,7 @@ pub struct Memory {
     text: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Project {
@@ -132,6 +144,7 @@ pub struct Project {
     path: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct BotGate {
@@ -144,6 +157,7 @@ pub struct BotGate {
     project: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct BotDailyReport {
@@ -151,6 +165,7 @@ struct BotDailyReport {
     time: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Bot {
@@ -173,13 +188,17 @@ pub struct Bot {
     gated: i64,
     plans: Vec<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     watch_after: Option<BTreeMap<String, i64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     watch_seen: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     next: Option<Vec<BotGate>>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BotProposal {
@@ -192,6 +211,7 @@ pub struct BotProposal {
     status: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum RendererBot {
@@ -199,6 +219,7 @@ pub enum RendererBot {
     Proposal(BotProposal),
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RendererSession {
@@ -225,11 +246,14 @@ pub struct RendererSession {
     updated_at: Option<String>,
     permission: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     detail_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     history_key: Option<i64>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SettingsHistory {
@@ -241,19 +265,24 @@ struct SettingsHistory {
     outcome: Value,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RendererIndex {
     projects: Vec<Project>,
     sessions: Vec<RendererSession>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     bots: Option<Vec<RendererBot>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     approvals: Option<Vec<PendingDecision>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     suggestion_key: Option<u64>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ThreadListItem {
@@ -264,6 +293,7 @@ pub struct ThreadListItem {
     status: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Thread {
@@ -275,6 +305,7 @@ pub struct Thread {
     permission: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LeadRoute {
@@ -284,6 +315,7 @@ pub struct LeadRoute {
     source: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Activity {
@@ -294,6 +326,7 @@ pub struct Activity {
     at: i64,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RendererOrder {
@@ -301,18 +334,23 @@ pub struct RendererOrder {
     sessions: Vec<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Conditional<T> {
     revision: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     rows: Option<T>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     patch: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     order: Option<RendererOrder>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
 #[serde(untagged)]
 pub enum QueryResponse {

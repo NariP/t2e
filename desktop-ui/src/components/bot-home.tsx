@@ -138,7 +138,7 @@ export function BotHome({
   const sessionId = chatId || bot?.chatSessionId || "";
   const openChat = useEffectEvent((botId: string) => {
     if (!bot) return;
-    void call<{ sessionId: string; projectId: string }>("bot_control", {
+    void call("bot_control", {
       projectId: "",
       operation: "chat",
       input: { id: botId },
@@ -322,7 +322,7 @@ export function BotSidePanel({
     setError("");
     await attempt(
       async () => {
-        const r = await call<{ sessionId: string }>("bot_control", {
+        const r = await call("bot_control", {
           projectId: "",
           operation: "watchAlert",
           input: { id: bot.id, notice: Number(n.id) },

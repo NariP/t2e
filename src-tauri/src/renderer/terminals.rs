@@ -12,6 +12,7 @@ use std::{
         Arc, Mutex,
     },
 };
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize)]
 pub struct TerminalRead {
     pub reset: bool,
@@ -478,6 +479,7 @@ pub fn mcp_login(
         Mask::new(vec![]),
     )
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize)]
 pub struct TerminalStatus {
     id: String,

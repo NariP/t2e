@@ -21,6 +21,7 @@ pub enum Market {
     List { url: String },
     Preview { url: String, package_id: String },
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Catalog {
@@ -28,6 +29,7 @@ pub struct Catalog {
     name: String,
     packages: Vec<Package>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Package {
@@ -36,6 +38,7 @@ struct Package {
     repository: String,
     commit: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     path: Option<String>,
 }
 fn title(s: &str) -> bool {
@@ -199,6 +202,7 @@ pub fn review_file(
     temp.persist(output).map_err(|e| e.to_string())?;
     Ok(json!({"reviewed":commit}))
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct MarketplacePackage {
@@ -206,6 +210,7 @@ pub struct MarketplacePackage {
     commit: String,
     bundle: crate::artifacts::manifest::Bundle,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum MarketplaceReply {

@@ -64,7 +64,7 @@ const store = createPollStore(
   empty,
   () =>
     nativeWorkspace
-      ? call<InboxState>("inbox_state", { org: "all" })
+      ? call("inbox_state", { org: "all" })
       : Promise.resolve(
           import.meta.env.MODE === "preview"
             ? ((window as Window & { t2ePreview?: { inbox: InboxState } }).t2ePreview?.inbox ??

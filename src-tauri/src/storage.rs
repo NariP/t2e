@@ -260,6 +260,7 @@ pub fn clean_reviewed(root: &std::path::Path, ticket: &str) -> Result<()> {
     }
     disk::clean(root, &plan)
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize)]
 pub struct StorageReview {
     items: Vec<disk::Item>,
@@ -294,6 +295,7 @@ pub fn storage_notice(root: State<ProfileRoot>, state: State<Maintenance>) -> Re
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct PowerView {
     settings: SleepSettings,
     manual: Mode,
@@ -439,6 +441,7 @@ pub(crate) fn install_release(version: &str) -> Result<()> {
 }
 #[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SystemStatus {
     memory_bytes: Option<u64>,
     memory_used: Option<u64>,

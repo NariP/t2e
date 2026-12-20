@@ -56,7 +56,7 @@ type InsightProjectInput = {
   id: string;
   name: string;
   org: string;
-  path?: string;
+  path?: string | null;
 };
 
 export function buildLocalInsights(input: {

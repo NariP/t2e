@@ -77,6 +77,7 @@ pub(crate) fn update(
     tx.commit().map_err(err)?;
     serde_json::from_str(&data).map_err(err)
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MessageFeedback {

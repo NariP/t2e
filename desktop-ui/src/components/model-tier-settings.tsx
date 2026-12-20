@@ -54,26 +54,26 @@ export function ModelTierSettings() {
   const usable = nativeWorkspace && !remoteWorkspace;
   useEffect(() => {
     if (!usable) return;
-    void call<TierTable>("model_tiers", { operation: "get" })
+    void call("model_tiers", { operation: "get" })
       .then((next) => {
         cachedTierTable = next;
         setSaved(next);
         setTable(next);
       })
       .catch((e) => setError(errorMessage(e, "모델 등급표를 불러오지 못했어요.")));
-    void call<ModelChoice[]>("model_catalog", { provider: "claude" })
+    void call("model_catalog", { provider: "claude" })
       .then((list) => {
         cachedTierCatalogs.set("claude", list);
         setClaude(list);
       })
       .catch(() => setClaude((prev) => prev ?? []));
-    void call<ModelChoice[]>("model_catalog", { provider: "codex" })
+    void call("model_catalog", { provider: "codex" })
       .then((list) => {
         cachedTierCatalogs.set("codex", list);
         setCodex(list);
       })
       .catch(() => setCodex((prev) => prev ?? []));
-    void call<ModelChoice[]>("model_catalog", { provider: "gemini" })
+    void call("model_catalog", { provider: "gemini" })
       .then((list) => {
         cachedTierCatalogs.set("gemini", list);
         setGemini(list);
@@ -102,7 +102,7 @@ export function ModelTierSettings() {
     setError("");
     await attempt(
       async () => {
-        const next = await call<TierTable>("model_tiers", { operation, input: table });
+        const next = await call("model_tiers", { operation, input: table });
         setSaved(next);
         setTable(next);
         notify(

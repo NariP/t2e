@@ -163,6 +163,7 @@ pub async fn workspace_pick_folder() -> Result<Option<String>, String> {
         .await
         .map(|f| f.path().to_string_lossy().into_owned()))
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct SkillTag {
     name: String,
@@ -175,6 +176,7 @@ fn is_skill_word(word: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "_-:.".contains(c))
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize, Clone)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Options {
@@ -184,16 +186,21 @@ pub struct Options {
     pub(crate) skills: Vec<SkillTag>,
     pub(crate) runner: RunnerId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub tier: Option<String>,
     model: String,
     effort: Option<Effort>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     custom_provider_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     custom_profile_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     enable_code_mode: Option<bool>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
 enum Effort {

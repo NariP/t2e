@@ -34,7 +34,7 @@ export function FigmaConnectionPanel() {
   const onProfileChange = useEffectEvent(() => {
     if (status !== null && nativeWorkspace && !busy) {
       void run(async () => {
-        setStatus(await call<Record<string, string>>("figma_connection_status"));
+        setStatus(await call("figma_connection_status"));
       });
     }
   });
@@ -58,7 +58,7 @@ export function FigmaConnectionPanel() {
         disabled={!nativeWorkspace || busy}
         onClick={() =>
           void run(async () => {
-            setStatus(await call<Record<string, string>>("figma_connection_status"));
+            setStatus(await call("figma_connection_status"));
           })
         }
       >
@@ -84,7 +84,7 @@ export function FigmaConnectionPanel() {
               onClick={() =>
                 void run(async () => {
                   setStatus(
-                    await call<Record<string, string>>("login_figma", {
+                    await call("login_figma", {
                       provider,
                     }),
                   );

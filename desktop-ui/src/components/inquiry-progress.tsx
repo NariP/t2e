@@ -8,7 +8,6 @@ type Item = {
   status: "pending" | "answering" | "cancelled";
   targetBusy: boolean;
   question: string;
-  createdAt: string;
   error?: string | null;
 };
 function inquiryStatus(i: Item) {
@@ -39,7 +38,7 @@ export function InquiryProgress({ sessionId }: { sessionId?: string }) {
     let timer = 0;
     const tick = async () => {
       await optionalRead(async () => {
-        const r = await poll<Item[]>("inquiry_progress", { sessionId });
+        const r = await poll("inquiry_progress", { sessionId });
         if (!stop) setItems(r);
       });
       if (!stop) timer = window.setTimeout(tick, document.hidden ? 30000 : 4000);

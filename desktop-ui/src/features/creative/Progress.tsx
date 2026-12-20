@@ -63,7 +63,7 @@ export function useProgress(organizations: string[], thread?: string) {
       () => {
         void Promise.all(
           ids.map((organization) =>
-            call<Job[]>("creative_action", { request: { op: "status", organization, thread } }),
+            call("creative_action", { request: { op: "status", organization, thread } }),
           ),
         )
           .then((lists) => {

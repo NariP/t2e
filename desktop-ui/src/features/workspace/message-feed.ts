@@ -1,25 +1,8 @@
-type ConversationContext = {
-  used: number | null;
-  window: number | null;
-  input: number | null;
-  cached: number | null;
-};
-export type Message = {
-  id: number;
-  role: "user" | "assistant" | "error" | "system";
-  text: string;
-  rating: string;
-  feedback: string;
-};
+import type { Cursor, MessageFeed, StoredMessage } from "@/lib/ipc.generated";
 
-export type MessageCursor = { message: number; edit: number };
-export type MessagePage = {
-  suggestion?: number | null;
-  context?: ConversationContext | null;
-  cursor: MessageCursor;
-  messages: Message[];
-  more: boolean;
-};
+export type Message = StoredMessage;
+export type MessageCursor = Cursor;
+export type MessagePage = MessageFeed;
 
 export function reconcileMessages(previous: Message[], incoming: Message[]): Message[] {
   if (!incoming.length) return previous;

@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 pub type Result<T> = std::result::Result<T, String>;
 use crate::err;
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Repeat {
@@ -19,6 +20,7 @@ pub enum Repeat {
 fn default_precheck_timeout() -> u64 {
     15
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Precheck {
@@ -26,6 +28,7 @@ pub struct Precheck {
     #[serde(default = "default_precheck_timeout")]
     pub timeout_secs: u64,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Trigger {
@@ -44,9 +47,11 @@ pub enum Trigger {
     Cron {
         expr: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
         tz: Option<String>,
     },
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Condition {
@@ -54,6 +59,7 @@ pub enum Condition {
     Failure,
     Always,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WhenBusy {
@@ -62,6 +68,8 @@ pub enum WhenBusy {
     Skip,
     Reject,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "RoutineDefinition"))]
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Definition {
@@ -75,8 +83,10 @@ pub struct Definition {
     pub when_busy: WhenBusy,
     pub artifact_ref: Option<Reference>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub purpose: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub precheck: Option<Precheck>,
 }
 pub struct Dispatch {
@@ -498,6 +508,7 @@ pub fn set_enabled(
     }
     tx.commit().map_err(err)
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RoutineRow {
@@ -508,6 +519,7 @@ pub struct RoutineRow {
     last: Option<RoutineRunStatus>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RoutineRunStatus {
@@ -936,6 +948,7 @@ pub fn next(db: &Connection, now: i64) -> Result<Option<i64>> {
     db.query_row("SELECT min(at) FROM (SELECT min(next_at) AS at FROM routines WHERE enabled=1 UNION ALL SELECT min(CASE WHEN state='ready' AND coalesce(detail,'')!='target_busy' THEN ?1 ELSE ?1+5 END) FROM routine_runs WHERE state IN ('ready','submitted','waiting'))",[now],|r|r.get(0)).map_err(err)
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
 pub struct WeeklyMemoryCandidate {
     org_scope: String,
@@ -948,6 +961,7 @@ pub struct WeeklyMemoryCandidate {
     promoted_from_ids: Vec<i64>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
 #[serde(rename_all = "lowercase")]
 enum CandidateState {

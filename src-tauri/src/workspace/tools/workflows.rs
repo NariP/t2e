@@ -539,6 +539,7 @@ pub use code::shutdown;
 pub(crate) use host::notify;
 pub use host::start;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct WorkflowRound {
@@ -546,12 +547,14 @@ struct WorkflowRound {
     round: u32,
     max: Option<u32>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct WorkflowApproval {
     id: Uuid,
     review: Value,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowRunView {
@@ -575,10 +578,13 @@ pub struct WorkflowRunView {
     steps: Vec<Value>,
     marks: std::collections::BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     can_toggle: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     risks: Option<Vec<Value>>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct WorkflowListItem {
@@ -590,37 +596,44 @@ struct WorkflowListItem {
     risks: Vec<Value>,
     run: Option<WorkflowRunView>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkflowList {
     workflows: Vec<WorkflowListItem>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkflowStarted {
     run: WorkflowRunView,
     instruction: String,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkflowAuto {
     id: Uuid,
     auto: bool,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkflowDefinition {
     id: Uuid,
     title: String,
-    steps: Value,
+    steps: crate::artifacts::workflow_definition::Steps,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     org: Option<String>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkflowStepRows {
     rows: Vec<WorkflowStepDetail>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct WorkflowStepDetail {
@@ -630,16 +643,20 @@ struct WorkflowStepDetail {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "crate::present_wire_value"
     )]
+    #[cfg_attr(test, ts(optional = nullable))]
     result: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     error: Option<String>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "crate::present_wire_value"
     )]
+    #[cfg_attr(test, ts(optional = nullable))]
     plan: Option<Value>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(untagged)]
 pub enum WorkflowReply {

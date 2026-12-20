@@ -94,6 +94,7 @@ pub(crate) fn gemini(mut cmd: Command) -> Result<Vec<Value>> {
         )
         .collect())
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunnerModel {

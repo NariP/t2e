@@ -230,6 +230,7 @@ pub fn workspace_build_lock_status(
     serde_json::from_value(status["lock"].take()).map_err(err)
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Suggestion {
@@ -281,6 +282,7 @@ pub struct Verification {
     after_corrections: Option<u64>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct ScoredCandidate {
@@ -291,11 +293,13 @@ struct ScoredCandidate {
     successes: u64,
     score: f64,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RankedCandidates {
     candidates: Vec<ScoredCandidate>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct ImprovementProposal {
@@ -309,17 +313,20 @@ struct ImprovementProposal {
     verification: Option<VerificationMetrics>,
     state: String,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ImprovementProposals {
     proposals: Vec<ImprovementProposal>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ImprovementObservation {
     samples: i64,
     proposal: Option<ImprovementProposal>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct VerificationMetrics {
@@ -620,6 +627,7 @@ pub fn swarm_board_ack_mentions(
     )
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
 #[serde(transparent)]
 pub struct BoardStatus(swarm::SwarmBoardStatus);

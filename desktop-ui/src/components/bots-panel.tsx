@@ -1,6 +1,7 @@
 import { ErrorLine } from "@/components/ui/error-line";
-import { type BotRow, botState, useBotView, useBots, useSyncedProjects } from "@/lib/bots";
+import { botState, useBotView, useBots, useSyncedProjects } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
+import type { BotProposal } from "@/lib/ipc.generated";
 import { type Session, call, remoteWorkspace } from "@/lib/workspace";
 import { MessageSquare } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -49,12 +50,12 @@ export function BotsPanel({
   const editingSessions = useBotView(editing).sessions;
   const managing = !botId || !!editing;
   const [hidden, setHidden] = useState(false);
-  const [dismissed, setDismissed] = useState<BotRow[]>([]);
+  const [dismissed, setDismissed] = useState<BotProposal[]>([]);
   const [error, setError] = useState("");
   useEffect(() => {
     if (!hidden || remoteWorkspace) return;
     let live = true;
-    void call<BotRow[]>("bot_control", { projectId: "", operation: "list", input: {} })
+    void call("bot_control", { projectId: "", operation: "list", input: {} })
       .then((rows) => {
         if (live) setDismissed(rows.filter((b) => b.status === "dismissed"));
       })

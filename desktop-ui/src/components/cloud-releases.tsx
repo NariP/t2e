@@ -3,11 +3,13 @@ import { attempt } from "@/lib/attempt";
 import { type DeploymentContext, scopeDeployments } from "@/lib/deployment-scope";
 import { errorMessage } from "@/lib/error-text";
 import { formatDateTime } from "@/lib/format";
+import type { CloudReleaseQueue, CloudReleaseReceipt, PreparedRelease } from "@/lib/ipc.generated";
 import { OrganizationName } from "@/lib/orgs";
 import { useDeploymentRefresh } from "@/lib/use-deployment-refresh";
 import { call } from "@/lib/workspace";
 import { RefreshCw, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { z } from "zod";
 import { DeploymentConfirmation, commitDeployment } from "./deployment-confirmation";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
@@ -17,24 +19,21 @@ import { StatusBadge, type StatusTone } from "./ui/status-badge";
 import "./cloud-build-approvals.css";
 import "./cloud-releases.css";
 import { withKeys } from "@/lib/keys";
-type Row = {
-  id: string;
-  name: string;
-  state: string;
-  target?: string;
-  branch?: string;
-  commit?: string;
-  stages?: { id: string; name: string }[];
-};
-export type ReleaseQueue = {
+const releaseStage = z.looseObject({ id: z.string().nullable(), name: z.string().nullable() });
+const releaseRow = z.looseObject({
+  id: z.string(),
+  name: z.string().nullable(),
+  state: z.string().nullable(),
+  target: z.string().nullish(),
+  branch: z.string().nullish(),
+  commit: z.string().nullish(),
+  stages: z.array(releaseStage).optional(),
+});
+type Row = z.infer<typeof releaseRow>;
+export type ReleaseQueue = Omit<CloudReleaseQueue, "kind" | "rows" | "pipelines"> & {
   kind: "cloud-releases";
-  org: string;
-  account: { id: string; label: string; service: string };
   rows: Row[];
   pipelines: Row[];
-  authentication: string;
-  limited: boolean;
-  checkedAt: string;
 };
 type Action =
   | { action: "vercel_redeploy"; deployment: string; production: boolean; latest: boolean }
@@ -47,32 +46,22 @@ type Action =
       approve: boolean;
       reason: string;
     };
-type Summary = {
-  operation: string;
-  sourceMode?: string;
-  reason?: string;
-  environment?: string;
-  rebuild?: boolean;
-  note?: string;
-  deployment?: Row;
-  pipeline?: Row;
-  stage?: string;
-  stages?: { name: string; type: string }[];
-};
-type Prepared = {
-  ticket: string;
-  expiresAt: number;
-  org: string;
-  account: { label: string };
-  summary: Summary;
-};
-type Outcome = {
-  accepted: boolean;
-  message: string;
-  error?: string;
-  result?: Row;
-  auditSaved: boolean;
-};
+const releaseSummary = z.looseObject({
+  operation: z.string(),
+  sourceMode: z.string().optional(),
+  reason: z.string().optional(),
+  environment: z.string().optional(),
+  rebuild: z.boolean().optional(),
+  note: z.string().optional(),
+  deployment: releaseRow.optional(),
+  pipeline: releaseRow.optional(),
+  stage: z.string().optional(),
+  stages: z
+    .array(z.looseObject({ name: z.string().nullable(), type: z.string().nullable() }))
+    .optional(),
+});
+type Prepared = Omit<PreparedRelease, "summary"> & { summary: z.infer<typeof releaseSummary> };
+type Outcome = CloudReleaseReceipt;
 const releaseStates: Record<string, { label: string; tone: StatusTone }> = {
   READY: { label: "준비됨", tone: "success" },
   ERROR: { label: "실패", tone: "error" },
@@ -92,8 +81,8 @@ const confirmationLabels: Record<string, string> = {
   "배포 거절": "확인하고 거절",
 };
 
-function State({ value }: { value: string }) {
-  const state = releaseStates[value];
+function State({ value }: { value: string | null }) {
+  const state = releaseStates[value ?? ""];
   return <StatusBadge tone={state?.tone ?? "neutral"}>{state?.label ?? value}</StatusBadge>;
 }
 
@@ -128,7 +117,7 @@ export function CloudReleases({
     const gen = version.current;
     await attempt(
       async () => {
-        const v = await call<ReleaseQueue>("cloud_release_list", {
+        const v = await call("cloud_release_list", {
           org,
           accountId,
           deploymentId: null,
@@ -136,10 +125,21 @@ export function CloudReleases({
         if (gen === version.current) {
           const filter = (rows: Row[]) =>
             scopeDeployments(
-              [{ account: v.account, target: "", rows: rows.map((r) => ({ ...r, url: "" })) }],
+              [
+                {
+                  account: v.account,
+                  target: "",
+                  rows: rows.map((r) => ({ ...r, name: r.name ?? "", url: "" })),
+                },
+              ],
               contextRef.current,
             )[0]?.rows || [];
-          setQueue({ ...v, rows: filter(v.rows), pipelines: filter(v.pipelines) });
+          setQueue({
+            ...v,
+            kind: "cloud-releases",
+            rows: filter(z.array(releaseRow).parse(v.rows)),
+            pipelines: filter(z.array(releaseRow).parse(v.pipelines)),
+          });
         }
       },
       (e) => {
@@ -190,8 +190,9 @@ export function CloudReleases({
     const gen = version.current;
     await attempt(
       async () => {
-        const p = await call<Prepared>("cloud_release_prepare", { org, accountId, request });
-        if (gen === version.current) setPrepared(p);
+        const p = await call("cloud_release_prepare", { org, accountId, request });
+        if (gen === version.current)
+          setPrepared({ ...p, summary: releaseSummary.parse(p.summary) });
       },
       (e) => {
         if (gen === version.current) setError(errorMessage(e, "릴리스 정보를 불러오지 못했어요."));
@@ -207,8 +208,7 @@ export function CloudReleases({
     void commitDeployment({
       lock: working,
       version,
-      work: () =>
-        call<Outcome>("cloud_release_commit", { org, accountId, ticket: prepared.ticket }),
+      work: () => call("cloud_release_commit", { org, accountId, ticket: prepared.ticket }),
       complete: (result) => {
         setOutcome(result);
         setWatchUntil(result.accepted ? Date.now() + 120000 : 0);
@@ -230,7 +230,7 @@ export function CloudReleases({
     const gen = version.current;
     await attempt(
       async () => {
-        const row = await call<Row>("cloud_release_list", { org, accountId, deploymentId: id });
+        const row = await call("cloud_release_list", { org, accountId, deploymentId: id });
         if (gen === version.current)
           setQueue((q) => (q ? { ...q, rows: q.rows.map((r) => (r.id === id ? row : r)) } : q));
       },
@@ -243,7 +243,7 @@ export function CloudReleases({
       },
     );
   };
-  const released = outcome?.result;
+  const released = releaseRow.pick({ id: true }).safeParse(outcome?.result).data;
   const trackedRelease = released ? queue?.rows.find((r) => r.id === released.id) : null;
   const awaitingRelease = !!outcome?.accepted && !trackedRelease && watchUntil > 0;
   useDeploymentRefresh(
@@ -253,7 +253,7 @@ export function CloudReleases({
       !queue?.rows.some((r) => r.stages?.length) &&
       (awaitingRelease ||
         !!queue?.rows.some((r) =>
-          ["IN_PROGRESS", "BUILDING", "QUEUED", "INITIALIZING", "ACCEPTED"].includes(r.state),
+          ["IN_PROGRESS", "BUILDING", "QUEUED", "INITIALIZING", "ACCEPTED"].includes(r.state ?? ""),
         )),
     load,
   );
@@ -317,7 +317,10 @@ export function CloudReleases({
           className={`build-approval-outcome ${outcome.accepted ? "confirmed" : "unconfirmed"}`}
         >
           <strong>{outcome.message}</strong>
-          {outcome.result?.id && <span>요청 대상 {outcome.result.id}</span>}
+          {outcome.result &&
+            typeof outcome.result === "object" &&
+            "id" in outcome.result &&
+            typeof outcome.result.id === "string" && <span>요청 대상 {outcome.result.id}</span>}
           {outcome.error && <span>{outcome.error}</span>}
           {!outcome.auditSaved && (
             <span>결과 기록 저장 실패. 재전송하지 말고 콘솔을 확인해 주세요.</span>
@@ -390,7 +393,7 @@ export function CloudReleases({
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={disabled || !["READY", "ERROR", "CANCELED"].includes(r.state)}
+                    disabled={disabled || !["READY", "ERROR", "CANCELED"].includes(r.state ?? "")}
                     onClick={() =>
                       void review({
                         action: "vercel_redeploy",
@@ -405,7 +408,7 @@ export function CloudReleases({
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={disabled || !["READY", "ERROR", "CANCELED"].includes(r.state)}
+                    disabled={disabled || !["READY", "ERROR", "CANCELED"].includes(r.state ?? "")}
                     onClick={() =>
                       void review({
                         action: "vercel_redeploy",
@@ -451,7 +454,7 @@ export function CloudReleases({
                             void review({
                               action: "oracle_approve",
                               deployment: r.id,
-                              stage: stage.id,
+                              stage: stage.id ?? "",
                               approve: false,
                               reason,
                             })
@@ -467,7 +470,7 @@ export function CloudReleases({
                             void review({
                               action: "oracle_approve",
                               deployment: r.id,
-                              stage: stage.id,
+                              stage: stage.id ?? "",
                               approve: true,
                               reason,
                             })

@@ -39,7 +39,7 @@ export function BotMemoryReset({
     if (disabled || busy) return;
     await execute(
       async () => {
-        const result = await call<BotMemoryResetPreview>("bot_control", {
+        const result = await call("bot_control", {
           projectId: "",
           operation: "memoryReset",
           input: {

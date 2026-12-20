@@ -43,7 +43,7 @@ export function SettingsPanel({
   const [petError, setPetError] = useState("");
   useEffect(() => {
     if (nativeWorkspace && !remoteWorkspace)
-      void call<{ enabled: boolean }>("desktop_pet_state")
+      void call("desktop_pet_state")
         .then((v) => setPet(v.enabled))
         .catch((e) => setPetError(errorMessage(e, "설정을 바꾸지 못했어요.")));
   }, []);
@@ -82,9 +82,7 @@ export function SettingsPanel({
       gemini: savedModelSelection("gemini"),
     });
     if (nativeWorkspace && !remoteWorkspace)
-      ignoreOptional(
-        call<{ enabled: boolean }>("desktop_pet_state").then((v) => setPet(v.enabled)),
-      );
+      ignoreOptional(call("desktop_pet_state").then((v) => setPet(v.enabled)));
   });
   const [debug, setDebug] = useDebug();
   function update(key: string, value: string) {
@@ -194,7 +192,7 @@ export function SettingsPanel({
                     checked={pet}
                     onChange={(enabled) => {
                       setPetError("");
-                      void call<{ enabled: boolean }>("desktop_pet_set", { enabled })
+                      void call("desktop_pet_set", { enabled })
                         .then((v) => setPet(v.enabled))
                         .catch((e) => {
                           const message = errorMessage(e, "설정을 바꾸지 못했어요.");

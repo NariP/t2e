@@ -42,7 +42,14 @@ type Draft = {
   kind: string;
   secret: string;
 };
-const NO_CONNECTOR: Connector = { id: "", name: "", adapter: "", url: "", capabilities: [] };
+const NO_CONNECTOR: Connector = {
+  schemaVersion: 1,
+  id: "",
+  name: "",
+  adapter: "",
+  url: "",
+  capabilities: [],
+};
 const orgName = (value?: string) => (value === ALL ? "전체" : value && tagLabel(value));
 const kinds = [
   { value: "oauth", label: "Google 로그인" },
@@ -140,10 +147,7 @@ export function VaultPanel({
     const counter = generation;
     const version = ++counter.current;
     if (nativeWorkspace) {
-      void Promise.all([
-        call<Account[]>("vault_accounts", { org }),
-        call<Connector[]>("connector_catalog"),
-      ])
+      void Promise.all([call("vault_accounts", { org }), call("connector_catalog")])
         .then(([items, catalog]) => {
           if (counter.current === version) {
             setAccounts(items);
@@ -162,7 +166,7 @@ export function VaultPanel({
   signals.vaultChange.useOn(() => {
     if (!nativeWorkspace) return;
     const version = loadedVersion.current;
-    void call<Account[]>("vault_accounts", { org })
+    void call("vault_accounts", { org })
       .then((items) => {
         if (generation.current === version) setAccounts(items);
       })
@@ -191,7 +195,7 @@ export function VaultPanel({
       const version = generation.current;
       await attempt(
         async () => {
-          const result = await call<ResourceResult>("connector_resources", {
+          const result = await call("connector_resources", {
             org: account.org,
             id: account.id,
           });
@@ -224,7 +228,7 @@ export function VaultPanel({
         id: account.id,
         archived: !account.archived,
       });
-      const items = await call<Account[]>("vault_accounts", { org });
+      const items = await call("vault_accounts", { org });
       if (version === generation.current) setAccounts(items);
     });
   }
@@ -291,7 +295,7 @@ export function VaultPanel({
           service={service as "gmail" | "google-calendar"}
           org={org}
           onConnected={() =>
-            void call<Account[]>("vault_accounts", { org })
+            void call("vault_accounts", { org })
               .then(setAccounts)
               .catch((e) => setError(errorMessage(e, "금고 작업을 마치지 못했어요.")))
           }
@@ -332,10 +336,7 @@ export function VaultPanel({
                   onClick={() =>
                     void action(async () => {
                       const version = generation.current;
-                      const result = await call<{
-                        identities: Identity[];
-                        message: string;
-                      }>("discover_connector", { service });
+                      const result = await call("discover_connector", { service });
                       if (version === generation.current) {
                         setDiscovered(result.identities);
                         setDiscoveryNote(result.message);
@@ -568,7 +569,7 @@ export function VaultPanel({
                 void action(async () => {
                   const version = generation.current;
                   await call("save_vault_account", { input: payload });
-                  const items = await call<Account[]>("vault_accounts", {
+                  const items = await call("vault_accounts", {
                     org,
                   });
                   if (version === generation.current) {

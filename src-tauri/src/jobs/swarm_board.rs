@@ -7,6 +7,7 @@ pub(crate) const MAX_ATTEMPT_OUTBOUND: usize = 32;
 pub(crate) const MAX_SENDER_TARGET_IN_FLIGHT: usize = 4;
 pub(crate) const DEFAULT_LEASE_SECS: i64 = 900;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SwarmBoard {
@@ -17,6 +18,7 @@ pub(crate) struct SwarmBoard {
     pub created_at: i64,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum TaskStatus {
@@ -44,6 +46,7 @@ impl TaskStatus {
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SwarmTask {
@@ -58,6 +61,7 @@ pub(crate) struct SwarmTask {
     pub updated_at: i64,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SwarmMessage {
@@ -77,6 +81,7 @@ pub(crate) struct ActorContext {
     pub repo_root: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SwarmMember {
@@ -93,6 +98,7 @@ pub(crate) struct SwarmMember {
     pub updated_at: i64,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SwarmTaskView {
@@ -110,6 +116,7 @@ pub(crate) struct SwarmTaskView {
     pub updated_at: i64,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SwarmQuotaSummary {
@@ -118,6 +125,7 @@ pub(crate) struct SwarmQuotaSummary {
     pub my_outbound: usize,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SwarmBoardStatus {

@@ -170,6 +170,7 @@ pub(crate) fn results(
     }
     Ok(json!({"items":items,"total":total,"threads":threads,"unavailable":unavailable}))
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct CreativeThread {
@@ -177,12 +178,14 @@ struct CreativeThread {
     title: String,
     space: String,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct CreativeSource {
     project: String,
     item: super::outputs::Output,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct CreativeItem {
@@ -191,10 +194,13 @@ struct CreativeItem {
     digest: String,
     category: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     source: Option<CreativeSource>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     thread: Option<String>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreativeIndex {
@@ -265,6 +271,7 @@ pub(crate) fn check_draft(root: &ProfileRoot, org: &str, id: &str) -> Result<()>
 pub(crate) fn history(root: &ProfileRoot, org: &str) -> Result<Vec<Value>> {
     queue::list(root, org)
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct CreativeModelChoice {
@@ -274,6 +281,7 @@ struct CreativeModelChoice {
     duration: Option<crate::artifacts::engine::Range>,
     references: usize,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreativeEngine {
@@ -287,6 +295,7 @@ pub struct CreativeEngine {
     paid: bool,
     own_server: bool,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreativeJob {
@@ -301,6 +310,7 @@ pub struct CreativeJob {
     title: String,
     organization: String,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(untagged)]
 pub enum CreativeReply {

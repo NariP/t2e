@@ -449,6 +449,7 @@ pub(crate) fn revoke_preview(id: uuid::Uuid) {
         }
     }
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RemoteDevice {
@@ -459,6 +460,7 @@ pub struct RemoteDevice {
     writable: bool,
     expires: i64,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RemoteStatus {
@@ -468,6 +470,7 @@ pub struct RemoteStatus {
     restore_on_launch: bool,
     restore_error: Option<String>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PairingCode {
@@ -475,6 +478,7 @@ pub struct PairingCode {
     code: String,
     expires: i64,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ClientRequest {
@@ -486,12 +490,14 @@ pub struct ClientRequest {
     device: String,
     thread_title: Option<String>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClientRequestState {
     id: uuid::Uuid,
     state: String,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(untagged)]
 pub enum RemoteReply {

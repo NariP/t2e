@@ -163,6 +163,7 @@ pub fn shutdown() {
     }
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize)]
 pub struct LoginStarted {
     id: String,

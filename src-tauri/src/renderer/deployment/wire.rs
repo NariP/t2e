@@ -5,12 +5,14 @@ pub(super) fn decode<T: DeserializeOwned>(value: Value) -> Result<T, String> {
     serde_json::from_value(value).map_err(crate::err)
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct BuildRegions {
     options: Vec<RegionChoice>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct RegionChoice {
@@ -18,6 +20,7 @@ struct RegionChoice {
     label: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct DeploymentAccount {
@@ -26,6 +29,7 @@ struct DeploymentAccount {
     identity: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Build {
@@ -44,6 +48,7 @@ struct Build {
     decision: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 struct QueuedBuild {
     #[serde(flatten)]
@@ -51,6 +56,7 @@ struct QueuedBuild {
     attempt: Value,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CloudBuildQueue {
@@ -66,6 +72,7 @@ pub struct CloudBuildQueue {
     limited: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PreparedBuildDecision {
@@ -77,6 +84,7 @@ pub struct PreparedBuildDecision {
     org: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BuildDecisionReceipt {
@@ -89,6 +97,7 @@ pub struct BuildDecisionReceipt {
     audit_saved: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct ReleaseAccount {
@@ -97,6 +106,7 @@ struct ReleaseAccount {
     service: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct ActionAccount {
@@ -104,6 +114,7 @@ struct ActionAccount {
     label: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CloudReleaseQueue {
@@ -117,6 +128,7 @@ pub struct CloudReleaseQueue {
     checked_at: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct OracleApprovalStage {
@@ -125,6 +137,7 @@ pub struct OracleApprovalStage {
     state: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CloudReleaseDetail {
@@ -135,6 +148,7 @@ pub struct CloudReleaseDetail {
     stages: Vec<OracleApprovalStage>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum CloudReleaseList {
@@ -142,6 +156,7 @@ pub enum CloudReleaseList {
     Detail(CloudReleaseDetail),
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PreparedRelease {
@@ -152,6 +167,7 @@ pub struct PreparedRelease {
     summary: Value,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CloudReleaseReceipt {
@@ -162,6 +178,7 @@ pub struct CloudReleaseReceipt {
     message: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct GitHubWorkflow {
@@ -171,6 +188,7 @@ struct GitHubWorkflow {
     state: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct GitHubRun {
@@ -187,6 +205,7 @@ struct GitHubRun {
     url: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct GitHubApprovalEnvironment {
@@ -196,6 +215,7 @@ struct GitHubApprovalEnvironment {
     wait_minutes: Value,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct GitHubApproval {
@@ -203,6 +223,7 @@ struct GitHubApproval {
     environments: Vec<GitHubApprovalEnvironment>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GitHubWorkflows {
@@ -220,6 +241,7 @@ pub struct GitHubWorkflows {
     checked_at: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct GitHubInput {
@@ -232,6 +254,7 @@ struct GitHubInput {
     options: Value,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GitHubWorkflowSchema {
@@ -248,6 +271,7 @@ pub struct GitHubWorkflowSchema {
     url: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PreparedGitHubAction {
@@ -260,6 +284,7 @@ pub struct PreparedGitHubAction {
     preview: Value,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GitHubActionReceipt {

@@ -83,6 +83,7 @@ impl Payload {
         })
     }
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreviewInfo {
@@ -98,6 +99,7 @@ pub struct PreviewInfo {
     url: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize)]
 pub struct OpenPreview {
     preview: PreviewInfo,

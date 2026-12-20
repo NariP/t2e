@@ -10,7 +10,7 @@ import "./today-notices.css";
 let check: Promise<number | null> | null = null;
 let settled = false;
 const readNotice = () => {
-  check ??= call<number | null>("storage_notice");
+  check ??= call("storage_notice");
   return check;
 };
 

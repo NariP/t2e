@@ -16,8 +16,8 @@ type RoutineCard = {
   schedule?: string;
   nextRun?: string;
   repeat?: string;
-  afterRoutine?: string;
-  lastStatus?: string;
+  afterRoutine?: string | null;
+  lastStatus?: string | null;
   lastSuccess?: string;
   pendingBatches?: number;
   whenBusy?: "queue" | "skip" | "reject";
@@ -70,7 +70,7 @@ function getSchedule(item: RoutineCard) {
   return `${repeat[item.repeat || ""] || ""} · ${item.nextRun ? date(item.nextRun) : "-"}`;
 }
 
-function RoutineResult({ status }: { status?: string }) {
+function RoutineResult({ status }: { status?: string | null }) {
   if (!status) return "아직 실행하지 않았어요";
   return (
     <StatusBadge tone={statusTones[status] ?? "neutral"}>{labels[status] || status}</StatusBadge>
@@ -96,7 +96,7 @@ export function ChatRoutine({
     setError("");
     await attempt(
       async () => {
-        const data = await call<RoutineCard>("chat_routine", { id, projectId });
+        const data = await call("chat_routine", { id, projectId });
         if (version === request.current) setItem(data);
       },
       (e) => {
@@ -135,7 +135,7 @@ export function ChatRoutine({
     setError("");
     await attempt(
       async () => {
-        const data = await call<RoutineCard>("chat_routine_toggle", {
+        const data = await call("chat_routine_toggle", {
           id,
           projectId,
           enabled: !item.enabled,

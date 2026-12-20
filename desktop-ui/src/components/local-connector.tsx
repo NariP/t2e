@@ -48,7 +48,7 @@ function SystemStatusCard() {
   async function check() {
     await execute(
       async () => {
-        setData(await call<SystemStatus>("system_status", {}));
+        setData(await call("system_status", {}));
       },
       (e) => errorMessage(e, "로컬 커넥터를 실행하지 못했어요."),
     );

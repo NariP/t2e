@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { engineCommandCache as cache } from "./engine-command-cache";
 import type { EngineCommand } from "./engine-commands";
 import { call, nativeWorkspace } from "./workspace";
-type Catalog = { commands: EngineCommand[] };
 const pending = new Map<string, Promise<EngineCommand[]>>();
 export function useEngineCommands(
   provider: string,
@@ -24,7 +23,7 @@ export function useEngineCommands(
     const fresh = saved && Date.now() - saved.at < 60000 ? saved.commands : null;
     let request = fresh ? Promise.resolve(fresh) : pending.get(key);
     if (!request) {
-      request = call<Catalog>("engine_capabilities", { provider, projectId })
+      request = call("engine_capabilities", { provider, projectId })
         .then((c) => {
           const commands = c.commands.filter((x) => x.enabled);
           cache.set(key, { at: Date.now(), commands });

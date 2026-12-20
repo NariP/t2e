@@ -376,30 +376,36 @@ pub(crate) fn fill_for_tab(
     )?;
     Ok(json!({"filled": true, "submitted": false}))
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct LoginAccount {
     id: String,
     label: String,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LoginAccounts {
     origin: String,
     accounts: Vec<LoginAccount>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     ticket: Option<Uuid>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewLoginId {
     id: Uuid,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LoginFilled {
     filled: bool,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum BrowserLoginReply {

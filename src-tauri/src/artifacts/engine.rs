@@ -9,12 +9,14 @@ use std::{
 const RATIOS: [&str; 5] = ["1:1", "16:9", "9:16", "4:3", "3:4"];
 pub const REFERENCES: usize = 3;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Adapter {
     Http,
     Workflow,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Shape {
@@ -23,6 +25,7 @@ pub enum Shape {
     Number,
     NonZero,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rule {
@@ -39,6 +42,7 @@ impl Rule {
         })
     }
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Health {
@@ -46,12 +50,14 @@ pub struct Health {
     pub query: BTreeMap<String, String>,
     pub expect: Rule,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Range {
     pub min: i64,
     pub max: i64,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Make {
@@ -59,20 +65,24 @@ pub struct Make {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resolutions: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub duration: Option<Range>,
     #[serde(default)]
     pub references: usize,
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub body: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub task_at: Option<String>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Slot {
     pub node: String,
     pub input: String,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Slots {
@@ -94,6 +104,7 @@ impl Slots {
             .chain(&self.seed)
     }
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Workflow {
@@ -103,6 +114,7 @@ pub struct Workflow {
     pub sizes: BTreeMap<String, [u32; 2]>,
     pub result_path: String,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Engine {
@@ -119,6 +131,7 @@ pub struct Engine {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub results_at: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub workflow: Option<Workflow>,
 }
 

@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type { StatusTone } from "../components/ui/status-badge";
-import type { Bundle } from "../features/artifacts/author";
-import type { EngineChoices } from "../features/creative/engine";
+import type { ConnectorDraftReply } from "./ipc.generated";
 
 export type Operation = "create" | "read" | "update" | "delete";
 export const OPERATIONS: Record<Operation, { label: string; tone: StatusTone }> = {
@@ -23,25 +22,18 @@ export function connectorDraftId(source: string): string | null {
   }
 }
 
-export type DraftAccount = { id: string; name: string; service: string };
-export type DraftReview = {
-  id: string;
-  bundle: Bundle;
-  requiresAuth: boolean;
-  accounts: DraftAccount[];
-  state: "draft" | "registered" | "discarded";
-  context: { organization: string; project: string | null };
-  template?: string;
-  region?: string;
-  authHint?: string;
-  artifactId?: string;
-  origin?: string;
-  engine?: EngineChoices & { workflow: boolean };
-  changes?: { name: string; origin: string };
-};
+const engineSummary = z.looseObject({
+  makes: z.array(z.looseObject({ references: z.number() })),
+  workflow: z.boolean(),
+  paid: z.boolean(),
+  ownServer: z.boolean(),
+});
 
-export function draftDetails(review: DraftReview): string[] {
-  const { origin, engine, changes } = review;
+export function draftDetails(
+  review: Pick<ConnectorDraftReply, "origin" | "engine" | "changes" | "requiresAuth">,
+): string[] {
+  const { origin, changes } = review;
+  const { data: engine } = engineSummary.safeParse(review.engine);
   const lines = [];
   if (changes && changes.origin !== origin) lines.push(`주소 변경 ${changes.origin} → ${origin}`);
   else if (origin) lines.push(`주소 ${origin}`);

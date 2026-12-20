@@ -39,7 +39,7 @@ import {
   useState,
 } from "react";
 import { YoutubePlayerControls } from "./controls.tsx";
-import { controlPage } from "./page.ts";
+import { controlPage, readPageCatalog } from "./page.ts";
 import { type YoutubeTrack, sameYoutubeCatalog, youtubeQueue } from "./queue.ts";
 import { ADDON_KEY, takeYoutube } from "./request.ts";
 import { type Playback, publishYoutubePlayer, removeYoutubePlayer } from "./state.ts";
@@ -58,7 +58,6 @@ type Playlist = {
   shared?: boolean;
 };
 type Tab = { id: string; url: string };
-type CatalogPage = { items: YoutubeTrack[]; url: string };
 function TrackPlayItem({
   track,
   current,
@@ -300,10 +299,7 @@ function YoutubePanelBody({
       inflight = true;
       return await attempt(
         async () => {
-          const data = await controlPage<CatalogPage>(
-            { addon, org: space, tab: catalog.id },
-            "catalog",
-          );
+          const data = await readPageCatalog({ addon, org: space, tab: catalog.id });
           if (!live) return;
           if (sameYoutubeCatalog(data.url, catalog.url) && data.items?.length) {
             setResults(data.items);
@@ -363,11 +359,7 @@ function YoutubePanelBody({
     }
     await attempt(
       async () => {
-        const v = await controlPage<Playback>(
-          { addon, org: space, tab: playTab.id },
-          action,
-          value,
-        );
+        const v = await controlPage({ addon, org: space, tab: playTab.id }, action, value);
         if (v.error) throw new Error(v.error);
         setPlayer(v);
         setError("");
@@ -423,13 +415,10 @@ function YoutubePanelBody({
       inflight = true;
       return await attempt(
         async () => {
-          const state = await controlPage<Playback>({ addon, org: space, tab: playTabId }, "state");
+          const state = await controlPage({ addon, org: space, tab: playTabId }, "state");
           if (!live) return;
           if (state.ready && state.videoId === playRequest.id) {
-            const result = await controlPage<Playback>(
-              { addon, org: space, tab: playTabId },
-              "play",
-            );
+            const result = await controlPage({ addon, org: space, tab: playTabId }, "play");
             if (live) {
               setPlayer(result);
               setPlayRequest(null);
@@ -472,7 +461,7 @@ function YoutubePanelBody({
       void playTrack(queue, cursor);
     } else move(1);
   });
-  const lastVideoId = useRef<string | undefined>(undefined);
+  const lastVideoId = useRef<string | null | undefined>(undefined);
   const syncVideoView = useEffectEvent((tabId: string) => {
     ignoreOptional(controlPage({ addon, org: space, tab: tabId }, "video_view", embedded ? 1 : 0));
   });
@@ -484,7 +473,7 @@ function YoutubePanelBody({
       if (inflight) return;
       inflight = true;
       await optionalRead(async () => {
-        const v = await controlPage<Playback>({ addon, org: space, tab: playTabId }, "state");
+        const v = await controlPage({ addon, org: space, tab: playTabId }, "state");
         if (live) {
           setPlayer(v);
           if (v.videoId !== lastVideoId.current) {

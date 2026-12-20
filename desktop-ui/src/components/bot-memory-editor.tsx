@@ -30,7 +30,7 @@ export function useBotMemory(botId: string, revision: number) {
   const [reloadTick, setReloadTick] = useState(0);
   useEffect(() => {
     let live = true;
-    void call<BotMemoryView>("bot_control", {
+    void call("bot_control", {
       projectId: "",
       operation: "memory",
       input: { id: botId, revision: revision + reloadTick },

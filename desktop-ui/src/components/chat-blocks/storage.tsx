@@ -29,7 +29,7 @@ function Rows({ items, label }: { items: StorageItem[]; label: string }) {
   );
 }
 
-const readStorage = (ticket: string) => call<StorageReview>("storage_review", { ticket });
+const readStorage = (ticket: string) => call("storage_review", { ticket });
 
 export function ChatStorage({
   ticket,

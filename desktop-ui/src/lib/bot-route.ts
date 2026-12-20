@@ -50,7 +50,7 @@ export function useBotRoute(
     if (!id || !nativeWorkspace) return;
     let live = true;
     ignoreOptional(
-      call<Answer>("bot_route", { sessionId: id, provider: runner, manual }).then((answer) => {
+      call("bot_route", { sessionId: id, provider: runner, manual }).then((answer) => {
         if (live) setState({ key, read, answer });
       }),
     );

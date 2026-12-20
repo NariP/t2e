@@ -102,7 +102,7 @@ export function CheckPanel({
   );
 }
 
-function ReviewDetails({ details }: { details: unknown }) {
+function ReviewDetails({ details }: { details?: unknown }) {
   const code = (details as { code?: unknown } | null)?.code;
   if (typeof code !== "string")
     return <pre className="my-1 whitespace-pre-wrap font-sans">{lines(details)}</pre>;

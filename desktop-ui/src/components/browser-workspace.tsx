@@ -105,7 +105,7 @@ export function BrowserWorkspace({
       void Promise.all(
         tags.map(async (tag) => ({
           org: tag,
-          ...(await call<BrowserLoginState>("browser_login_spaces", { org: tag })),
+          ...(await call("browser_login_spaces", { org: tag })),
         })),
       )
         .then((groups) => {

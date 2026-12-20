@@ -2,6 +2,13 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, optionalSync } from "@/lib/error-text";
 import { formatDateTime } from "@/lib/format";
+import type {
+  BuildDecisionReceipt,
+  CloudBuildQueue,
+  JsonValue,
+  Build as NativeBuild,
+  PreparedBuildDecision,
+} from "@/lib/ipc.generated";
 import { OrganizationName } from "@/lib/orgs";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { ArrowUpRight, Check, RefreshCw, ShieldCheck, TriangleAlert, X } from "lucide-react";
@@ -12,50 +19,11 @@ import { DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Select } from "./ui/select";
 import { StatusBadge } from "./ui/status-badge";
 import "./cloud-build-approvals.css";
-type Build = {
-  id: string;
-  project: string;
-  region: string;
-  status: string;
-  approvalState: string;
-  createdAt: string;
-  trigger: string;
-  repository: string;
-  branch: string;
-  tag: string;
-  commit: string;
-  url: string;
-  decision: string;
-  attempt?: { state: string; decision: string } | null;
-};
-export type BuildQueue = {
-  kind: "cloud-builds";
-  org: string;
-  account: { id: string; label: string; identity: string };
-  project: string;
-  region: string;
-  rows: Build[];
-  checkedAt: string;
-  canApprove: boolean;
-  permissionError?: string | null;
-  limited: boolean;
-};
-type Prepared = {
-  ticket: string;
-  expiresAt: number;
-  decision: "APPROVED" | "REJECTED";
-  build: Build;
-  account: BuildQueue["account"];
-  org: string;
-};
-type Outcome = {
-  confirmed: boolean;
-  decision: string;
-  build: Build;
-  message: string;
-  error?: string | null;
-  auditSaved: boolean;
-};
+type Build = NativeBuild & { attempt?: JsonValue };
+export type BuildQueue = Omit<CloudBuildQueue, "kind"> & { kind: "cloud-builds" };
+type Prepared = PreparedBuildDecision;
+type Outcome = BuildDecisionReceipt;
+
 function ConsoleLink({ build }: { build: Build }) {
   let href: string | undefined;
   optionalSync(() => {
@@ -171,7 +139,7 @@ export function CloudBuildApprovals({
     () =>
       attempt(
         () =>
-          call<{ options: { value: string; label: string }[] }>("cloud_build_regions", {
+          call("cloud_build_regions", {
             org,
             accountId,
             project,
@@ -192,13 +160,13 @@ export function CloudBuildApprovals({
     const gen = version.current;
     await attempt(
       async () => {
-        const result = await call<BuildQueue>("cloud_build_list", {
+        const result = await call("cloud_build_list", {
           org,
           accountId,
           project,
           region,
         });
-        if (gen === version.current) setQueue(result);
+        if (gen === version.current) setQueue({ ...result, kind: "cloud-builds" });
       },
       (e) => {
         if (gen === version.current) {
@@ -271,7 +239,7 @@ export function CloudBuildApprovals({
     setOutcome(null);
     await attempt(
       async () => {
-        const value = await call<Prepared>("cloud_build_prepare", {
+        const value = await call("cloud_build_prepare", {
           org,
           accountId,
           project,
@@ -296,7 +264,7 @@ export function CloudBuildApprovals({
     void commitDeployment({
       lock: submitting,
       version,
-      work: () => call<Outcome>("cloud_build_commit", { org, accountId, ticket: prepared.ticket }),
+      work: () => call("cloud_build_commit", { org, accountId, ticket: prepared.ticket }),
       complete: setOutcome,
       setWorking: (v) => setPending(v ? "commit" : ""),
       close: () => setPrepared(null),

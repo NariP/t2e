@@ -241,6 +241,7 @@ pub fn refresh(root: &Path, runner: RunnerId, mut cmd: Command, at: i64) -> Resu
     });
     Ok(result)
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct UsageTotal {
@@ -250,6 +251,7 @@ struct UsageTotal {
     tokens: i64,
     usd: Option<f64>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct UsageLimit {
@@ -260,6 +262,7 @@ struct UsageLimit {
     resets_at: i64,
     seen: i64,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct UsageWindow {
@@ -267,6 +270,7 @@ struct UsageWindow {
     resets_at: i64,
     window_duration_mins: Option<i64>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct UsageGroup {
@@ -274,6 +278,7 @@ struct UsageGroup {
     #[serde(flatten)]
     windows: std::collections::BTreeMap<String, UsageWindow>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SubscriptionQuota {
@@ -282,6 +287,7 @@ struct SubscriptionQuota {
     account_hint: String,
     rate_limits_by_limit_id: std::collections::BTreeMap<String, UsageGroup>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct UsageQuota {

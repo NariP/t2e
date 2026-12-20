@@ -6,6 +6,7 @@ pub(crate) type Result<T> = std::result::Result<T, String>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub(crate) enum ToolSafetyClass {
     ReadOnly,
     Write,
@@ -71,6 +72,7 @@ pub(crate) enum BatchDecision {
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub(crate) struct BatchPolicy {
     safety: Option<ToolSafetyClass>,
     actions: Vec<String>,

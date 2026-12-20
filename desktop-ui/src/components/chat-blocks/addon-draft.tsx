@@ -1,13 +1,8 @@
 import { AddonFrame } from "@/features/addons/AddonFrame";
 import { isAddonView } from "@/features/addons/frame-document";
 import { library } from "@/features/artifacts/client";
-import {
-  type AddonDraftReview,
-  KIND_NAMES,
-  draftChanges,
-  draftRows,
-  flowSteps,
-} from "@/lib/addon-draft";
+import { KIND_NAMES, draftChanges, draftRows, flowSteps } from "@/lib/addon-draft";
+import type { AddonDraftReply } from "@/lib/ipc.generated";
 import { call, remoteWorkspace } from "@/lib/workspace";
 import { useState } from "react";
 import { requestSettingsTab } from "../settings-panel";
@@ -19,7 +14,7 @@ import { FlowButton } from "./workflow-flow";
 import { CodeFold } from "./workflow-parts";
 import "./addon-draft.css";
 
-const STATES: Record<AddonDraftReview["state"], { tone: StatusTone; label: string }> = {
+const STATES: Partial<Record<string, { tone: StatusTone; label: string }>> = {
   draft: { tone: "warning", label: "저장 전" },
   saved: { tone: "success", label: "저장함" },
   discarded: { tone: "neutral", label: "닫음" },
@@ -31,18 +26,18 @@ function failurePrefix(loadError: unknown, exportError: unknown) {
   return "초안을 저장하지 못했어요.";
 }
 
-const readDraft = (id: string) => call<AddonDraftReview>("addon_draft_review", { id });
+const readDraft = (id: string) => call("addon_draft_review", { id });
 
 export function ChatAddonDraft({ id, canExecute }: { id: string; canExecute: boolean }) {
   const { review, loadError, failure, busy, update, run, live } = useReviewCard<
-    AddonDraftReview,
+    AddonDraftReply,
     "decide" | "export"
   >(readDraft, id);
   const [exported, setExported] = useState("");
   const decide = (decision: "save" | "discard") => {
     if (!review || !canExecute) return;
     return run("decide", async () => {
-      const next = await call<AddonDraftReview>("addon_draft_decide", {
+      const next = await call("addon_draft_decide", {
         id,
         decision,
         context: review.context,
@@ -68,12 +63,12 @@ export function ChatAddonDraft({ id, canExecute }: { id: string; canExecute: boo
   const failed = loadError ?? failure?.error ?? null;
   const manifest = review?.bundle.manifest;
   const drafting = review?.state === "draft";
-  const badge = reviewBadge(failed != null, review ? STATES[review.state] : null);
-  const kind = review ? KIND_NAMES[review.kind] : "제작물";
+  const badge = reviewBadge(failed != null, review ? (STATES[review.state] ?? null) : null);
+  const kind = (review && KIND_NAMES[review.kind]) || "제작물";
   const rows = review ? draftRows(review.bundle) : [];
   const changes = review?.previous ? draftChanges(review.previous, review.bundle) : [];
-  const flow = flowSteps(manifest?.steps);
-  const panel = manifest?.panels?.[0];
+  const flow = flowSteps(manifest && "steps" in manifest ? manifest.steps : undefined);
+  const panel = manifest?.kind === "addon" ? manifest.panels[0] : undefined;
   const view = panel && review ? review.bundle.files[panel.entry] : undefined;
   return (
     <section className="chat-block addon-draft-card" aria-label={`${kind} 초안`}>

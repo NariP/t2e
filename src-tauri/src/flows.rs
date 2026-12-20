@@ -455,12 +455,14 @@ mod advance;
 #[path = "flows/tests.rs"]
 mod tests;
 use advance::advance;
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FlowTemplate {
     id: String,
     title: Option<String>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 pub struct SavedFlow {
     id: Uuid,
@@ -470,6 +472,7 @@ pub struct SavedFlow {
     #[serde(flatten)]
     saved: std::collections::BTreeMap<String, Value>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct BotFlows {

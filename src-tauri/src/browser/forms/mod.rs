@@ -12,6 +12,7 @@ use std::{
 use tauri::{AppHandle, Manager, Webview};
 use uuid::Uuid;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Eq, PartialEq, Ord, PartialOrd)]
 #[serde(rename_all = "kebab-case")]
 pub enum Key {
@@ -306,6 +307,7 @@ pub(crate) fn preview_metadata(app: &AppHandle, org: &str, tab: Uuid) -> Result<
         "awaitingUserReview": true,
     }))
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct ReviewedField {
@@ -314,6 +316,7 @@ struct ReviewedField {
     key: Key,
     value: String,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FormPreview {
@@ -322,11 +325,13 @@ pub struct FormPreview {
     fields: Vec<ReviewedField>,
     profile: Profile,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FilledFields {
     filled: usize,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum BrowserFormReply {

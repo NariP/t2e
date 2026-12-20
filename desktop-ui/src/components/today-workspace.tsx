@@ -57,7 +57,7 @@ import { TodayBriefingPopover } from "./today-briefing-popover";
 import { NoticeGroups, useTodayNotices } from "./today-notices";
 import { StorageNotice } from "./today-storage-notice";
 import { useFailureToast } from "./ui/toast";
-import { type Overview, useTodayOverview } from "./use-today-overview";
+import { useTodayOverview } from "./use-today-overview";
 import { VirtualMessages, useTranscriptFollow } from "./virtual-messages";
 import { useWorkbench } from "./workbench";
 export { classifyOpenThreadDue };
@@ -182,7 +182,7 @@ const useBriefing = () => {
       sameRows(a.cards, b.cards),
   );
   const key = useWorkspaceSelect(activityKey, Object.is);
-  const { overview, refresh, overviewError } = useTodayOverview<Overview>(key);
+  const { overview, refresh, overviewError } = useTodayOverview(key);
   if (!overview)
     return {
       ...local,
@@ -456,7 +456,7 @@ export function TodayWorkspace({
           text.includes("@") &&
           activeBots.length
         ) {
-          const council = await call<{ council: boolean; sessionId?: string }>("today_council", {
+          const council = await call("today_council", {
             prompt: text,
             clientMessageId,
             org: assistantProject?.org || org,
@@ -485,7 +485,7 @@ export function TodayWorkspace({
             attachments,
           });
         } else {
-          const started = await call<string>("start_assistant", {
+          const started = await call("start_assistant", {
             manualRunner: !!assistantId && chosenRunnerThread.current === assistantId,
             clientMessageId,
             org: assistantProject?.org || org,

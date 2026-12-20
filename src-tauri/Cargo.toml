@@ -54,6 +54,7 @@ objc2-web-kit = { version = "0.3.2", default-features = false, features = ["WKWe
 rusqlite = { version = "0.38", features = ["trace"] }
 tauri = { version = "2.12.5", features = ["test"] }
 tower = { version = "0.5", features = ["util"] }
+ts-rs = { version = "=12.0.1", features = ["serde-json-impl", "uuid-impl", "no-serde-warnings"] }
 
 [build-dependencies]
 tauri-build = { version = "2.7.4", features = [] }

@@ -407,6 +407,7 @@ pub(crate) fn run_dialogue(
     })
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectHandoff {

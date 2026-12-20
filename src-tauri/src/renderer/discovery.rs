@@ -26,6 +26,7 @@ fn string(value: &Value, key: &str) -> String {
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Identity {
     pub identity: String,
     pub label: String,
@@ -34,6 +35,7 @@ pub struct Identity {
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Discovery {
     pub identities: Vec<Identity>,
     pub message: String,

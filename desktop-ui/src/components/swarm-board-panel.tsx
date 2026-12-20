@@ -617,7 +617,7 @@ export function SwarmBoardPanel({ scope }: { scope: string }) {
     <ProjectBoards
       key={scope}
       org={org}
-      path={project.path}
+      path={project.path ?? ""}
       thread={thread}
       peers={sessions.filter((s) => s.id !== thread)}
     />

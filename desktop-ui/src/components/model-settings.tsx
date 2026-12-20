@@ -173,7 +173,7 @@ function catalog(provider: Provider, profileKey = "") {
   const cacheKey = `${provider}:${profileKey}`;
   const cached = catalogs.get(cacheKey);
   if (cached) return cached;
-  const request = call<ModelChoice[]>("model_catalog", { provider }).catch((error) => {
+  const request = call("model_catalog", { provider }).catch((error) => {
     catalogs.delete(cacheKey);
     throw error;
   });
@@ -295,7 +295,10 @@ export function ModelSettings({
       seqRef.current++;
     };
   }, [provider, activeProfileKey, loadCatalog]);
-  const efforts = models?.find((item) => item.id === model)?.efforts || [];
+  const efforts =
+    models
+      ?.find((item) => item.id === model)
+      ?.efforts.filter((value) => typeof value === "string") ?? [];
   function change(selection: ModelSelection) {
     if (!selection.customProviderId) {
       writeStored(`my-agent.model.${provider}`, selection.model);

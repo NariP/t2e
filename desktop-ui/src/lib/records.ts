@@ -3,7 +3,10 @@ import { readStored, readStoredJson, writeStoredJson } from "./stored";
 import { call, nativeWorkspace, poll } from "./workspace";
 const changed = (key: string) => signals.recordsChange.send(key);
 export async function readRecords<T>(key: string, fallback: T): Promise<T> {
-  if (nativeWorkspace) return (await poll<T | null>("read_app_data", { key })) ?? fallback;
+  if (nativeWorkspace) {
+    const stored = await poll("read_app_data", { key });
+    return (stored as T | null) ?? fallback;
+  }
   return readStoredJson<T | null>(`t2e.${key}`, null) ?? fallback;
 }
 export async function saveRecords(key: string, value: unknown) {
@@ -20,7 +23,10 @@ export async function mutateRecord<T extends { id: string }>(
   value: T | null,
   expected: T | null,
 ): Promise<T[]> {
-  if (nativeWorkspace) return call<T[]>("mutate_app_record", { key, id, value, expected });
+  if (nativeWorkspace) {
+    const stored = await call("mutate_app_record", { key, id, value, expected });
+    return stored as T[];
+  }
   const current: T[] = JSON.parse(readStored(`t2e.${key}`) || "[]");
   if (JSON.stringify(current.find((v) => v.id === id) || null) !== JSON.stringify(expected))
     throw new Error(

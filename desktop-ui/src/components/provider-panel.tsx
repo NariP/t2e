@@ -3,6 +3,7 @@ import { attemptSync } from "@/lib/attempt";
 import { type Connector, connectorVisible } from "@/lib/connector-spec";
 import { errorMessage } from "@/lib/error-text";
 import { isShared, visibleIn } from "@/lib/orgs";
+import type { ProviderProfile as Provider } from "@/lib/provider-profile";
 import { preferredProviderId } from "@/lib/provider-selection";
 import { readRecords } from "@/lib/records";
 import { useAction } from "@/lib/use-action";
@@ -14,15 +15,6 @@ import { Checkbox } from "./ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
-type Provider = {
-  id: string;
-  org: string;
-  label: string;
-  service: string;
-  accountId: string;
-  model: string;
-  budget?: { dailyUsd: number; requestUsd: number } | null;
-};
 type Account = {
   id: string;
   org: string;
@@ -61,10 +53,8 @@ export function ProviderPanel({ org, onVault }: { org: string; onVault: () => vo
     let live = true;
     void Promise.all([
       readRecords<Provider[]>("providers", []),
-      nativeWorkspace ? call<Account[]>("vault_accounts", { org }) : Promise.resolve([]),
-      nativeWorkspace
-        ? call<Connector[]>("connector_catalog")
-        : Promise.resolve(builtin as Connector[]),
+      nativeWorkspace ? call("vault_accounts", { org }) : Promise.resolve([]),
+      nativeWorkspace ? call("connector_catalog") : Promise.resolve(builtin as Connector[]),
     ])
       .then(([p, a, c]) => {
         if (live) {
@@ -138,7 +128,7 @@ export function ProviderPanel({ org, onVault }: { org: string; onVault: () => vo
     await execute(
       async () => {
         setProviders(
-          await call<Provider[]>("provider_save", {
+          await call("provider_save", {
             provider: draft,
             expected: providers.find((p) => p.id === draft.id) || null,
           }),

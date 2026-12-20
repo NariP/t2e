@@ -61,7 +61,7 @@ export function SecretEntry({ org: contextOrg, active }: { org: string; active: 
     const counter = generation;
     const version = ++counter.current;
     if (nativeWorkspace && !remoteWorkspace)
-      void call<Connector[]>("connector_catalog")
+      void call("connector_catalog")
         .then((rows) => {
           if (version !== counter.current) return;
           const options = rows.filter((connector) => availableForManualEntry(connector, org));

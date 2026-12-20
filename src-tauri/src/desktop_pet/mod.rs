@@ -136,6 +136,7 @@ pub async fn pet_set(app: AppHandle, root: State<'_, ProfileRoot>, enabled: bool
     save_window_preference(&root, enabled)?;
     Ok(enabled)
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WaitingConversation {
@@ -144,6 +145,7 @@ pub struct WaitingConversation {
     org: String,
     title: String,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PetStatus {

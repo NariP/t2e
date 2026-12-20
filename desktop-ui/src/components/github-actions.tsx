@@ -2,11 +2,20 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, optionalSync } from "@/lib/error-text";
 import { formatDateTime } from "@/lib/format";
+import { workflowOptions } from "@/lib/github-action-options";
+import type {
+  GitHubActionReceipt,
+  GitHubRun,
+  GitHubWorkflowSchema,
+  GitHubWorkflows,
+  PreparedGitHubAction,
+} from "@/lib/ipc.generated";
 import { OrganizationName } from "@/lib/orgs";
 import { useDeploymentRefresh } from "@/lib/use-deployment-refresh";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { ArrowUpRight, GitBranch, Play, RefreshCw, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { z } from "zod";
 import { DeploymentConfirmation, commitDeployment } from "./deployment-confirmation";
 import { Button } from "./ui/button";
 import { DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
@@ -15,73 +24,65 @@ import { Select } from "./ui/select";
 import { StatusBadge, type StatusTone } from "./ui/status-badge";
 import "./cloud-build-approvals.css";
 import "./github-actions.css";
-type Run = {
-  id: number;
-  name: string;
-  title: string;
-  status: string;
-  conclusion: string;
-  branch: string;
-  sha: string;
-  attempt: number;
-  event: string;
-  updatedAt: string;
-  url: string;
+type Run = Omit<GitHubRun, "id" | "attempt"> & { id: number; attempt: number | null };
+const workflowId = z.looseObject({ id: z.number() });
+const env = z.looseObject({
+  id: z.number(),
+  name: z.string(),
+  canApprove: z.boolean().nullable(),
+  waitMinutes: z.number().nullable(),
+});
+type Env = z.infer<typeof env>;
+const schemaPreview = z.looseObject({
+  name: z.string(),
+  ref: z.string(),
+  sha: z.string(),
+  url: z.string(),
+});
+const preview = z.looseObject({
+  schema: schemaPreview.optional(),
+  run: schemaPreview.omit({ ref: true }).extend({ branch: z.string() }).optional(),
+  inputs: z.record(z.string(), z.unknown()).optional(),
+  environment: z.looseObject({ id: z.number(), name: z.string() }).optional(),
+});
+type Prepared = Omit<PreparedGitHubAction, "preview"> & { preview: z.infer<typeof preview> };
+type Outcome = GitHubActionReceipt;
+type Schema = Omit<GitHubWorkflowSchema, "inputs"> & {
+  inputs: (Omit<GitHubWorkflowSchema["inputs"][number], "options"> & {
+    options: ReturnType<typeof workflowOptions>;
+  })[];
 };
-type Env = { id: number; name: string; canApprove: boolean; waitMinutes: number };
-export type ActionsData = {
+export type ActionsData = Omit<
+  GitHubWorkflows,
+  "kind" | "runs" | "approvals" | "workflows" | "defaultBranch"
+> & {
   kind: "github-actions";
-  org: string;
-  account: { id: string; label: string; identity: string };
-  repo: string;
-  defaultBranch: string;
-  canDispatch: boolean;
-  workflows: { id: number; name: string; path: string; state: string }[];
   runs: Run[];
   approvals: { run: Run; environments: Env[] }[];
-  errors: string[];
-  checkedAt: string;
-  limited: boolean;
+  workflows: (GitHubWorkflows["workflows"][number] & { id: number })[];
+  defaultBranch: string;
 };
-type Schema = {
-  workflowId: number;
-  name: string;
-  path: string;
-  ref: string;
-  sha: string;
-  url: string;
-  canDispatch: boolean;
-  inputs: {
-    name: string;
-    description: string;
-    type: string;
-    required: boolean;
-    default: unknown;
-    options?: string[] | null;
-  }[];
-};
-type Prepared = {
-  ticket: string;
-  expiresAt: number;
-  org: string;
-  repo: string;
-  action: string;
-  account: ActionsData["account"];
-  preview: {
-    schema?: Schema;
-    inputs?: Record<string, unknown>;
-    run?: Run;
-    environment?: { id: number; name: string };
+
+function readRun(run: GitHubRun): Run {
+  return {
+    ...run,
+    id: z.number().parse(run.id),
+    attempt: z.number().nullable().parse(run.attempt),
   };
-};
-type Outcome = {
-  accepted: boolean;
-  message: string;
-  error?: string | null;
-  url: string;
-  run: Run | null;
-  auditSaved: boolean;
-};
+}
+function readActions(data: GitHubWorkflows): ActionsData {
+  return {
+    ...data,
+    kind: "github-actions",
+    defaultBranch: z.string().nullable().parse(data.defaultBranch) || "",
+    workflows: data.workflows.map((row) => ({ ...row, ...workflowId.parse(row) })),
+    runs: data.runs.map(readRun),
+    approvals: data.approvals.map((row) => ({
+      run: readRun(row.run),
+      environments: z.array(env).parse(row.environments),
+    })),
+  };
+}
 const labels: Record<string, string> = {
   queued: "대기",
   in_progress: "실행 중",
@@ -122,7 +123,7 @@ const runTones: Record<string, StatusTone> = {
   pending: "info",
   requested: "info",
 };
-function Status({ run }: { run: Run }) {
+function Status({ run }: { run: Pick<Run, "status" | "conclusion"> }) {
   const status = run.conclusion || run.status;
   return <StatusBadge tone={runTones[status] ?? "neutral"}>{labels[status] || status}</StatusBadge>;
 }
@@ -168,7 +169,10 @@ function WorkflowInput({
         disabled={disabled}
         options={[
           { value: "", label: "선택해 주세요" },
-          ...(field.options || []).map((option) => ({ value: option, label: option })),
+          ...(field.options || []).map((option) => ({
+            value: String(option),
+            label: String(option),
+          })),
         ]}
       />
     );
@@ -222,7 +226,7 @@ export function GitHubActions({
     const gen = version.current;
     await attempt(
       async () => {
-        const d = await call<ActionsData>("github_actions_list", { org, accountId, repo });
+        const d = readActions(await call("github_actions_list", { org, accountId, repo }));
         if (gen === version.current) {
           setData(d);
           setReference((r) => r || d.defaultBranch);
@@ -308,7 +312,7 @@ export function GitHubActions({
     setSchema(null);
     await attempt(
       async () => {
-        const s = await call<Schema>("github_actions_schema", {
+        const s = await call("github_actions_schema", {
           org,
           accountId,
           repo,
@@ -316,7 +320,13 @@ export function GitHubActions({
           reference,
         });
         if (gen === version.current && sv === schemaVersion.current) {
-          setSchema(s);
+          setSchema({
+            ...s,
+            inputs: s.inputs.map((field) => ({
+              ...field,
+              options: workflowOptions(field.options),
+            })),
+          });
           setInputs(
             Object.fromEntries(
               s.inputs
@@ -345,12 +355,12 @@ export function GitHubActions({
     setOutcome(null);
     await attempt(
       async () => {
-        const p = await call<Prepared>("github_actions_prepare", {
+        const p = await call("github_actions_prepare", {
           org,
           accountId,
           request: { repo, ...request },
         });
-        if (gen === version.current) setPrepared(p);
+        if (gen === version.current) setPrepared({ ...p, preview: preview.parse(p.preview) });
       },
       (e) => {
         if (gen === version.current)
@@ -367,8 +377,7 @@ export function GitHubActions({
     void commitDeployment({
       lock: lock,
       version,
-      work: () =>
-        call<Outcome>("github_actions_commit", { org, accountId, ticket: prepared.ticket }),
+      work: () => call("github_actions_commit", { org, accountId, ticket: prepared.ticket }),
       complete: (result) => {
         setOutcome(result);
         setWatchUntil(result.accepted ? Date.now() + 120000 : 0);

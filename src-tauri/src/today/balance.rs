@@ -8,6 +8,7 @@ use uuid::Uuid;
 #[cfg(test)]
 #[path = "balance_tests.rs"]
 mod tests;
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Binding {
@@ -181,6 +182,7 @@ pub fn run(
         other => edit(&mut db, org, other),
     }
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ServiceBalance {

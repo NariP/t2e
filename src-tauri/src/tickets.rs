@@ -297,23 +297,75 @@ pub fn cancel(root: &Path, ticket: &str) -> Result<Value> {
     Ok(json!({"state":"cancelled"}))
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TicketState {
+    Pending,
+    Running,
+    Done,
+    Failed,
+    Cancelled,
+    Expired,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ReviewRow {
+    label: String,
+    value: String,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GenerationKey {
+    connector_id: String,
+    organization: String,
+    origin: String,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TicketReview {
     ticket: String,
     kind: String,
     expires: i64,
-    state: String,
+    state: TicketState,
+    title: String,
+    rows: Vec<ReviewRow>,
+    confirm_label: String,
+    danger: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    warnings: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    generation_key: Option<GenerationKey>,
     #[serde(flatten)]
     details: std::collections::BTreeMap<String, Value>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TicketOutcome {
-    state: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    state: TicketState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     message: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     error: Option<String>,
 }
 
@@ -335,7 +387,9 @@ pub fn ticket_cancel(root: State<ProfileRoot>, ticket: String) -> Result<TicketO
 #[cfg(test)]
 #[test]
 fn ticket_command_wire_preserves_review_details_and_optional_outcome_fields() {
-    let reviewed = json!({"ticket":"token","kind":"tool","state":"pending","expires":42,"generationKey":"example"});
+    let reviewed = json!({"ticket":"token","kind":"tool","state":"pending","expires":42,
+        "title":"Fixture","rows":[{"label":"Name","value":"Example"}],"confirmLabel":"Confirm","danger":false,
+        "generationKey":{"connectorId":"fixture","organization":"personal","origin":"https://example.invalid"}});
     let confirmed = json!({"state":"done","message":"Completed"});
     let cancelled = json!({"state":"cancelled"});
     assert_eq!(

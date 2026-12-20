@@ -41,7 +41,7 @@ export function ConnectProjectDialog({
           onSubmit={(e) => {
             e.preventDefault();
             void attempt(async () => {
-              const p = await call<{ id: string }>("connect_project", {
+              const p = await call("connect_project", {
                 path,
                 org: org === "all" ? newProjectTag : org,
               });

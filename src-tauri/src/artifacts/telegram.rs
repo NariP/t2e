@@ -249,6 +249,7 @@ pub fn collect_with(
     )?;
     read(&cap)
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, serde::Serialize)]
 pub struct TelegramChoice {
     peer: String,
@@ -256,6 +257,7 @@ pub struct TelegramChoice {
     #[serde(flatten)]
     details: std::collections::BTreeMap<String, Value>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TelegramProgress {

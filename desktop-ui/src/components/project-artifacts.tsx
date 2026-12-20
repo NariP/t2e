@@ -3,12 +3,12 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { formatBytes, localDateKey } from "@/lib/format";
+import type { ProjectArtifact as Artifact } from "@/lib/ipc.generated";
 import { call } from "@/lib/workspace";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { MediaPreviewButton } from "./media-preview";
 import { Button } from "./ui/button";
 import { DatePicker } from "./ui/date-picker";
-type Artifact = { path: string; name: string; size: number; modified: number; kind: string };
 export function ProjectArtifacts({ projectId }: { projectId: string }) {
   const [phoneUrl, setPhoneUrl] = useState("");
   const [phoneBusy, setPhoneBusy] = useState(false);
@@ -17,7 +17,7 @@ export function ProjectArtifacts({ projectId }: { projectId: string }) {
     setError("");
     await attempt(
       async () => {
-        const preview = await call<{ url: string }>("preview_create", {
+        const preview = await call("preview_create", {
           projectId,
           path: item.path,
         });
@@ -51,7 +51,7 @@ export function ProjectArtifacts({ projectId }: { projectId: string }) {
       setPending(null);
       setError("");
     }
-    void call<Artifact[]>("project_artifacts", { projectId: targetProjectId, date: targetDate })
+    void call("project_artifacts", { projectId: targetProjectId, date: targetDate })
       .then((x) => {
         if (seq === seqRef.current) setItems(x);
       })
@@ -132,7 +132,7 @@ export function ProjectArtifacts({ projectId }: { projectId: string }) {
                 id: item.path,
                 projectId,
                 path: item.path,
-                name: item.name,
+                name: item.name ?? "",
                 kind: item.kind as "image" | "video" | "audio",
                 source: "프로젝트 파일",
               }}

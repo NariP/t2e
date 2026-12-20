@@ -12,6 +12,7 @@ use tauri::State;
 type Result<T> = std::result::Result<T, String>;
 use crate::err;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize)]
 pub struct ProjectArtifact {
     path: String,

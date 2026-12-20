@@ -184,6 +184,7 @@ pub fn handle(
     Ok(json!({"completed":results.len(),"total":rows.len(),"results":results}))
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScriptStep {
@@ -197,6 +198,7 @@ pub struct ScriptStep {
     account: Option<String>,
     input: Value,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ScriptReview {
@@ -204,17 +206,21 @@ pub struct ScriptReview {
     run_id: Uuid,
     steps: Vec<ScriptStep>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ScriptResult {
     completed: usize,
     total: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     failed_step: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     error: Option<String>,
     results: Vec<Value>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, serde::Serialize)]
 #[serde(untagged)]
 pub enum ScriptReply {

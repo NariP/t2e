@@ -455,6 +455,7 @@ fn notify<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     let _ = app.emit(EVENT, ());
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RunnerProfilesStatus {
@@ -462,6 +463,7 @@ pub struct RunnerProfilesStatus {
     providers: std::collections::BTreeMap<String, ProviderProfilesStatus>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ProviderProfilesStatus {
@@ -470,6 +472,7 @@ struct ProviderProfilesStatus {
     profiles: Vec<RunnerProfileStatus>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RunnerProfileStatus {

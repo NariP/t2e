@@ -18,7 +18,7 @@ export function projectSessions(
 
 export function projectGroups(projects: import("./workspace").Project[]) {
   const connected = projects.filter((p) => !p.assistant);
-  const path = (s: string) => s.replace(/\/+$/, "");
+  const path = (s: string | null) => s?.replace(/\/+$/, "") ?? "";
   const groupId = (id: string) => {
     const own = connected.find((p) => p.id === id);
     if (!own || !own.path) return id;

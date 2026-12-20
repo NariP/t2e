@@ -66,7 +66,9 @@ export function OriginalTerminal({
     resize();
     const input = terminal.onData((text) => {
       writes = writes
-        .then(() => call<void>("terminal_write", { id, text }))
+        .then(async () => {
+          await call("terminal_write", { id, text });
+        })
         .catch((e) => {
           if (live) setError(errorMessage(e, "대화 정보를 불러오지 못했어요."));
         });
@@ -74,12 +76,7 @@ export function OriginalTerminal({
     async function poll() {
       const again = await attempt(
         async () => {
-          const data = await call<{
-            reset: boolean;
-            next: number;
-            bytes: number[];
-            running: boolean;
-          }>("terminal_read", { id, since });
+          const data = await call("terminal_read", { id, since });
           if (!live) return false;
           if (data.reset) terminal.reset();
           if (data.bytes.length) terminal.write(new Uint8Array(data.bytes));
@@ -188,7 +185,7 @@ function SessionCommand({
   useEffect(() => {
     let live = true;
     if (command === "status" && nativeWorkspace)
-      void call<Engines>("engines_status")
+      void call("engines_status")
         .then((v) => {
           if (live) setEngines(v);
         })

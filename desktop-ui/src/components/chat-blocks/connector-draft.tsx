@@ -1,4 +1,4 @@
-import { type DraftReview, draftDetails, isOperation } from "@/lib/connector-actions";
+import { draftDetails, isOperation } from "@/lib/connector-actions";
 import { signals } from "@/lib/signals";
 import { call, remoteWorkspace } from "@/lib/workspace";
 import { useState } from "react";
@@ -11,13 +11,13 @@ import { useWorkbench } from "../workbench";
 import { reviewBadge, useReviewCard } from "./use-review-card";
 import "./connector-draft.css";
 
-const STATES: Record<DraftReview["state"], { tone: StatusTone; label: string }> = {
+const STATES: Partial<Record<string, { tone: StatusTone; label: string }>> = {
   draft: { tone: "warning", label: "등록 전" },
   registered: { tone: "success", label: "등록함" },
   discarded: { tone: "neutral", label: "닫음" },
 };
 
-const readDraft = (id: string) => call<DraftReview>("connector_draft_review", { id });
+const readDraft = (id: string) => call("connector_draft_review", { id });
 
 export function ChatConnectorDraft({ id, canExecute }: { id: string; canExecute: boolean }) {
   const { open } = useWorkbench();
@@ -29,7 +29,7 @@ export function ChatConnectorDraft({ id, canExecute }: { id: string; canExecute:
   function decide(decision: "register" | "discard") {
     if (!review || !canExecute) return;
     return run("decide", async () => {
-      const next = await call<DraftReview>("connector_draft_decide", {
+      const next = await call("connector_draft_decide", {
         id,
         decision,
         account: decision === "register" && account ? account : null,
@@ -40,9 +40,13 @@ export function ChatConnectorDraft({ id, canExecute }: { id: string; canExecute:
   }
   const failed = loadError ?? failure?.error ?? null;
   const manifest = review?.bundle.manifest;
+  const accounts =
+    review?.accounts.flatMap((a) =>
+      a.id ? [{ value: a.id, label: `${a.name} · ${a.service}` }] : [],
+    ) ?? [];
   const drafting = review?.state === "draft";
   const chosen = review?.accounts.some((a) => a.id === account) ? account : "";
-  const badge = reviewBadge(failed != null, review ? STATES[review.state] : null);
+  const badge = reviewBadge(failed != null, review ? (STATES[review.state] ?? null) : null);
   return (
     <section className="chat-block connector-draft-card" aria-label="커넥터 미리보기">
       <header className="connector-draft-title">
@@ -59,7 +63,7 @@ export function ChatConnectorDraft({ id, canExecute }: { id: string; canExecute:
             </p>
           ))}
           <ul className="connector-draft-actions" aria-label="동작">
-            {(manifest.actions ?? []).map((action) => (
+            {(manifest.kind === "connector" ? manifest.actions : []).map((action) => (
               <li key={action.id}>
                 <span>{action.title}</span>
                 {isOperation(action.operation) && <OperationBadge operation={action.operation} />}
@@ -69,7 +73,7 @@ export function ChatConnectorDraft({ id, canExecute }: { id: string; canExecute:
           {drafting && review.requiresAuth && (
             <div className="connector-draft-account">
               {review.authHint && <p className="connector-draft-line">{review.authHint}</p>}
-              {review.accounts.length > 0 ? (
+              {accounts.length > 0 ? (
                 <Select
                   label="쓸 계정"
                   required
@@ -77,10 +81,7 @@ export function ChatConnectorDraft({ id, canExecute }: { id: string; canExecute:
                   disabled={!canExecute || busy}
                   value={chosen}
                   onValueChange={setAccount}
-                  options={review.accounts.map((a) => ({
-                    value: a.id,
-                    label: `${a.name} · ${a.service}`,
-                  }))}
+                  options={accounts}
                 />
               ) : (
                 <>

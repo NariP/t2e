@@ -59,7 +59,7 @@ export function McpPanel({ scope, active }: { scope: string; active: boolean }) 
     const seq = ++revision.current;
     await attempt(
       async () => {
-        const result = await call<{ servers: Server[] }>("engine_capabilities", {
+        const result = await call("engine_capabilities", {
           provider: "claude",
           projectId: pid,
           serverStatus: true,
@@ -109,7 +109,7 @@ export function McpPanel({ scope, active }: { scope: string; active: boolean }) 
     setError("");
     return await attempt(
       async () => {
-        const id = await call<string>("mcp_login", { projectId: pid, server: server.name });
+        const id = await call("mcp_login", { projectId: pid, server: server.name });
         if (!alive.current) {
           void call("terminal_close", { id });
           return;

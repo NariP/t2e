@@ -41,7 +41,7 @@ export function VaultStorage({ org }: { org: string }) {
   const [expanded, setExpanded] = useState(false);
   const local = nativeWorkspace && !remoteWorkspace;
   const refresh = () => {
-    void call<Status>("local_vault_status")
+    void call("local_vault_status")
       .then(setStatus)
       .catch((e) => setError(errorMessage(e, "저장 위치를 바꾸지 못했어요.")));
   };
@@ -54,7 +54,7 @@ export function VaultStorage({ org }: { org: string }) {
     if (busy) return;
     await execute(
       async () => {
-        setStatus(await call<Status>("local_vault_action", { action, id: id ?? null }));
+        setStatus(await call("local_vault_action", { action, id: id ?? null }));
       },
       (e) => errorMessage(e, "저장 위치를 바꾸지 못했어요."),
     );

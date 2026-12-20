@@ -1,6 +1,7 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { useWorkspacePart } from "@/lib/bots";
+import type { DevServer } from "@/lib/dev-server-reply";
 import { errorMessage } from "@/lib/error-text";
 import { poll as ask, call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { ChevronDown, ExternalLink, Server, Square, Trash2 } from "lucide-react";
@@ -8,15 +9,6 @@ import { useEffect, useState } from "react";
 import { ChatLink } from "./chat-link";
 import { Button } from "./ui/button";
 import "./session-servers.css";
-type DevServer = {
-  id: string;
-  label: string;
-  cwd: string;
-  pid: number;
-  status: "running" | "stopped" | "failed";
-  ports: number[];
-  startedAt: string;
-};
 const serverLabels: Record<DevServer["status"], string> = {
   running: "실행 중",
   failed: "실행 실패",
@@ -45,7 +37,7 @@ export function SessionServers({
     const poll = async () => {
       await attempt(
         async () => {
-          const rows = await ask<DevServer[]>("session_servers", {
+          const rows = await ask("session_servers", {
             sessionId,
             action: "list",
             id: null,

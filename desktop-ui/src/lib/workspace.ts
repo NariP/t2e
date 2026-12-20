@@ -5,12 +5,19 @@ import type { BotRow, Suggestion } from "./bots";
 import type { Operation } from "./connector-actions";
 import { useHide, withoutHiddenOrgs } from "./hide-mode";
 import { hostCommand } from "./host-commands";
+import type { CommandReply } from "./host-replies";
+import type {
+  EnginesStatus,
+  Project as NativeProject,
+  RecentDecision,
+  RunnerModel,
+} from "./ipc.generated";
 import { mark } from "./jank-probe";
 import { publishOnSuccess } from "./signals";
 import { createStablePoll } from "./stable-poll.ts";
 export const remoteWorkspace = location.pathname === "/remote" || location.pathname === "/remote/";
 export const nativeWorkspace = isTauri() || remoteWorkspace;
-export type Project = { assistant?: boolean; id: string; name: string; path: string; org: string };
+export type Project = NativeProject & { assistant?: boolean };
 export type Memory = {
   id: string;
   projectId: string;
@@ -44,22 +51,8 @@ export type Approval = {
     options?: { label: string; description?: string }[];
   }[];
 };
-export type DecisionRecord = {
-  id: string;
-  thread: string;
-  kind: string;
-  state: string;
-  answer: string;
-  prompt: string;
-  plan: boolean;
-  after: number;
-};
-export type ModelChoice = {
-  id: string;
-  name: string;
-  description: string;
-  efforts: string[];
-};
+export type DecisionRecord = RecentDecision;
+export type ModelChoice = RunnerModel;
 export type Session = {
   summaryOnly?: boolean;
   loginCodeStatus?: string;
@@ -149,12 +142,7 @@ export type Workspace = {
   botsRevision?: number;
 };
 export type PermissionMode = "bypass" | "guarded" | "ask";
-export type Engines = {
-  nodeFound: boolean;
-  claude: { installed: boolean; subscription: boolean };
-  codex: { installed: boolean; subscription: boolean };
-  gemini: { installed: boolean; subscription: boolean };
-};
+export type Engines = EnginesStatus;
 export class RemoteRpcError extends Error {
   readonly status: number;
   constructor(message: string, status: number) {
@@ -179,12 +167,16 @@ export function remoteCall<T>(command: string, args?: Record<string, unknown>): 
     return body.result as T;
   });
 }
-export function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
-  if (remoteWorkspace) return publishOnSuccess(command, args, remoteCall<T>(command, args));
+export function call<
+  C extends string,
+  const A extends Record<string, unknown> | undefined = undefined,
+>(command: C, args?: A): Promise<CommandReply<C, A>> {
+  if (remoteWorkspace)
+    return publishOnSuccess(command, args, remoteCall<CommandReply<C, A>>(command, args));
   if (!nativeWorkspace)
     return Promise.reject(new Error("프로젝트 연결과 실행은 설치한 T2E Mac 앱에서 이용해 주세요."));
   const started = performance.now();
-  const pending = (hostCommand(command, args) as Promise<T>)
+  const pending = (hostCommand(command, args) as Promise<CommandReply<C, A>>)
     .then((result) =>
       command === "workspace_sync" ? result : withoutHiddenOrgs(result, useHide.getState()),
     )
@@ -192,7 +184,10 @@ export function call<T>(command: string, args?: Record<string, unknown>): Promis
   return publishOnSuccess(command, args, pending);
 }
 
-export const poll = createStablePoll(call) as <T>(
-  command: string,
-  args?: Record<string, unknown>,
-) => Promise<T>;
+const pollOnce = createStablePoll(call);
+export function poll<
+  C extends string,
+  const A extends Record<string, unknown> | undefined = undefined,
+>(command: C, args?: A): Promise<CommandReply<C, A>> {
+  return pollOnce(command, args) as Promise<CommandReply<C, A>>;
+}

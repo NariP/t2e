@@ -23,7 +23,7 @@ export function BrowserSavedLogin({
   const [done, setDone] = useState(false);
   useEffect(() => {
     let live = true;
-    void call<Preview>("browser_login_accounts", { org, tab })
+    void call("browser_login_accounts", { org, tab })
       .then((p) => {
         if (live) {
           setPreview(p);

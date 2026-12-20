@@ -34,7 +34,7 @@ function display(row: Row) {
   const interval = spec.trigger.kind === "interval" ? spec.trigger : null;
   const cron = spec.trigger.kind === "cron" ? spec.trigger : null;
   const at = row.nextAt ?? clock?.at ?? interval?.anchor;
-  const scheduleKind =
+  const scheduleKind: "clock" | "interval" | "cron" =
     spec.trigger.kind === "interval" || spec.trigger.kind === "cron" ? spec.trigger.kind : "clock";
   return {
     id: row.id,

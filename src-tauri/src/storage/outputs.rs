@@ -8,6 +8,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 use walkdir::WalkDir;
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Output {
     pub name: String,

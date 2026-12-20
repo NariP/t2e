@@ -108,7 +108,7 @@ type Routine = {
   lastStatus: string | null;
   lastSession: string | null;
   afterRoutine?: string | null;
-  afterStatus?: string;
+  afterStatus?: string | null;
   lastDependencyRun?: string | null;
   whenBusy?: RoutineWhenBusy;
   agentSettled?: boolean;
@@ -145,7 +145,7 @@ export function RoutinesPanel({
   const { busy, error, run: execute, setError } = useAction("");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
-  const refresh = () => poll<Routine[]>("list_routines").then(setItems);
+  const refresh = () => poll("list_routines").then(setItems);
   const now = useNow(60000);
   const ready = projects.length > 0;
   const offered = `${seed?.nonce}\n${ready}`;

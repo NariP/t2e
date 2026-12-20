@@ -71,7 +71,7 @@ export function ConnectorPanel({
   useEffect(() => {
     let live = true;
     if (nativeWorkspace)
-      void call<Connector[]>("connector_catalog")
+      void call("connector_catalog")
         .then((v) => {
           if (live) setItems(v);
         })
@@ -288,7 +288,7 @@ export function ConnectorPanel({
               e.preventDefault();
               await execute(
                 async () => {
-                  const item = await call<Connector>("add_connector", { name, url });
+                  const item = await call("add_connector", { name, url });
                   setItems((old) => [...old, item]);
                   setAdding(false);
                   setName("");

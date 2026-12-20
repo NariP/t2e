@@ -16,6 +16,7 @@ pub fn weather_forecast(latitude: f64, longitude: f64) -> Result<Value, String> 
         |call| crate::artifacts::send_http(call, None),
     )
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize)]
 pub struct NativeLocation {
     pub latitude: f64,

@@ -121,6 +121,7 @@ fn comparison(
     Ok((branch, from))
 }
 const LIMIT: usize = 4 * 1024 * 1024;
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize)]
 pub struct ProjectDiff {
     git: bool,
@@ -173,6 +174,7 @@ fn project_diff_wire_keeps_git_status_and_diff() {
     );
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CodeListing {
@@ -180,6 +182,7 @@ pub struct CodeListing {
     git: bool,
     truncated: bool,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChangedFile {
@@ -188,6 +191,7 @@ pub struct ChangedFile {
     deleted: Option<u64>,
     status: String,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct GitChanges {
@@ -196,24 +200,29 @@ pub struct GitChanges {
     files: Vec<ChangedFile>,
     git: bool,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TextPreview {
     text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     truncated: Option<bool>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SkippedPreview {
     skipped: String,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(untagged)]
 pub enum FilePreview {
     Text(TextPreview),
     Skipped(SkippedPreview),
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileView {
@@ -221,6 +230,7 @@ pub struct FileView {
     location: String,
     after: FilePreview,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileDiff {
@@ -230,6 +240,7 @@ pub struct FileDiff {
     after: FilePreview,
     from: Option<String>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(untagged)]
 pub enum CodeViewReply {
@@ -625,6 +636,7 @@ pub(crate) fn chat_diff(root: &Path, thread: &str) -> Result<Value, String> {
     let diff = command(&dir, &args, LIMIT)?;
     Ok(json!({"status":String::from_utf8_lossy(&status),"diff":String::from_utf8_lossy(&diff)}))
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct PullRequest {
@@ -634,6 +646,7 @@ struct PullRequest {
     base: String,
     draft: bool,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SessionGitState {

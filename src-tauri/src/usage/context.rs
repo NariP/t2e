@@ -2,6 +2,7 @@ use super::{err, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Default, Serialize)]
 pub struct Meter {
     pub used: Option<i64>,

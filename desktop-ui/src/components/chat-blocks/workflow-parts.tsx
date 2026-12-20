@@ -4,8 +4,8 @@ import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { ChatMarkdown } from "./markdown";
 
-export type Output = { digest: string; name: string };
-export type Result = { id: string; outputs?: Output[]; result?: unknown; output?: string };
+export type Output = { digest?: string | null; name: string };
+export type Result = { id: string; outputs?: Output[] | null; result?: unknown; output?: unknown };
 
 export function lines(value: unknown): string {
   if (value === null || value === undefined) return "";
@@ -27,7 +27,7 @@ export function OutputThumb({
   projectId,
 }: { id: string; file: Output; thread: string; projectId: string }) {
   const kind = mediaKind(file.name);
-  if (!kind) return <span>{file.name}</span>;
+  if (!kind || !file.digest) return <span>{file.name}</span>;
   const { name, digest } = file;
   return (
     <MediaThumb item={{ id, kind, name, projectId, sessionId: thread, attachmentId: digest }} />

@@ -44,6 +44,7 @@ use std::{
 };
 use uuid::Uuid;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Context {
@@ -124,6 +125,7 @@ pub enum Request {
         context: Option<Context>,
     },
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Meta {
@@ -147,6 +149,7 @@ impl Meta {
         self.owner.is_none() || self.owner.as_ref() == context.map(|c| &c.organization)
     }
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Item {

@@ -170,7 +170,7 @@ function CodeBrowser({
   }
   const loadChanges = useCallback(async () => {
     const seq = ++changesSeq.current;
-    await codeView<Changes>(where, "changes")
+    await codeView(where, "changes")
       .then((v) => {
         if (seq === changesSeq.current) {
           setChanges(v);
@@ -193,7 +193,7 @@ function CodeBrowser({
   useEffect(() => {
     if (tab !== "files" || files) return;
     let live = true;
-    void codeView<FileList>(where, "files")
+    void codeView(where, "files")
       .then((v) => {
         if (live) setFiles(v);
       })
@@ -214,7 +214,7 @@ function CodeBrowser({
   const loadPair = useCallback(async () => {
     if (!path) return;
     const seq = ++pairSeq.current;
-    await codeView<FilePair>(where, "file", { path, diff: asDiff })
+    await codeView(where, "file", { path, diff: asDiff })
       .then((v) => {
         if (seq === pairSeq.current) setPair(v);
       })
@@ -249,16 +249,22 @@ function CodeBrowser({
   function renderEditor() {
     if (!path) return null;
     if (!pair) return error ? null : <output>불러오는 중…</output>;
-    if (pair.after.skipped === "binary") return <BinaryFile where={where} path={path} />;
-    const skipped = pair.after.skipped || pair.before?.skipped;
-    if (skipped) return <p>{skippedText[skipped]}</p>;
+    const after = pair.after;
+    const before = "before" in pair ? pair.before : undefined;
+    const beforeText = before && "text" in before ? before.text : "";
+    if ("skipped" in after && after.skipped === "binary")
+      return <BinaryFile where={where} path={path} />;
+    const skipped =
+      ("skipped" in after && after.skipped) || (before && "skipped" in before && before.skipped);
+    if (skipped)
+      return <p>{skipped === "binary" ? skippedText.binary : skippedText["too-large"]}</p>;
     return (
       <Suspense fallback={<output>코드 화면 준비 중…</output>}>
-        {pair.after.truncated && <TruncatedText />}
+        {"truncated" in after && after.truncated && <TruncatedText />}
         <CodeEditor
           path={path}
-          after={pair.after.text || ""}
-          before={asDiff ? pair.before?.text || "" : undefined}
+          after={"text" in after ? after.text : ""}
+          before={asDiff ? beforeText : undefined}
           mode={mode}
           line={line}
         />

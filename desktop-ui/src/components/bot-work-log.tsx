@@ -7,7 +7,7 @@ import { Input } from "./ui/input";
 export type BotLogLoader = (botId: string, query: string) => Promise<BotLogPage>;
 
 export const loadBotLog: BotLogLoader = (botId, query) =>
-  call<BotLogPage>("bot_control", {
+  call("bot_control", {
     projectId: "",
     operation: "log",
     input: { id: botId, query: query.trim() || undefined },

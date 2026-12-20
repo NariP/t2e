@@ -7,6 +7,7 @@ pub fn version() -> u32 {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ApiSpec {
     #[serde(default)]
     pub input_fields: Vec<super::fields::Field>,
@@ -26,12 +27,15 @@ pub struct ApiSpec {
     #[serde(default)]
     pub balance: Option<Balance>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub billing_console: Option<BillingConsole>,
     #[serde(default)]
     pub resources: Option<Resources>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "ConnectorAuth"))]
 pub enum Auth {
     None,
     Bearer,
@@ -40,6 +44,8 @@ pub enum Auth {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "ConnectorRequest"))]
 pub struct Operation {
     pub path: String,
     pub method: String,
@@ -50,6 +56,7 @@ pub struct Operation {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Fields {
     #[serde(default)]
     pub task_id: Vec<String>,
@@ -62,20 +69,26 @@ pub struct Fields {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "ConnectorBalance"))]
 pub struct Balance {
     pub path: String,
     pub amount: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub currency: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub currency_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub items: Option<String>,
     #[serde(default = "one")]
     pub scale: f64,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Resources {
     pub path: String,
     pub items: Vec<String>,
@@ -86,6 +99,7 @@ pub struct Resources {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct BillingConsole {
     pub url: String,
     pub labels: Vec<String>,
@@ -96,6 +110,8 @@ fn one() -> f64 {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "ConnectorManifest"))]
 pub struct Manifest {
     pub schema_version: u32,
     pub connectors: Vec<Connector>,

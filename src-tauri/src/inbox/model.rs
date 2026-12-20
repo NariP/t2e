@@ -16,6 +16,8 @@ fn text(s: &str, max: usize) -> Result<&str> {
         Ok(s.trim())
     }
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "InboxSourceDefinition"))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Source {

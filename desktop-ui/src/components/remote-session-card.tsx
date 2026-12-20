@@ -26,7 +26,7 @@ export function RemoteSessionCard({
       checking.current = true;
       void attempt(
         async () => {
-          setStatus(await call<Status>("remote_status"));
+          setStatus(await call("remote_status"));
           setError("");
         },
         (e) => {

@@ -43,7 +43,7 @@ export function EnergyControl() {
   const refresh = async () => {
     await attempt(
       async () => {
-        setState(await poll<PowerView>("sleep_settings", {}));
+        setState(await poll("sleep_settings", {}));
         setError("");
       },
       (e) => {
@@ -55,7 +55,7 @@ export function EnergyControl() {
   async function choose(mode: Mode, hour: boolean) {
     await execute(
       async () => {
-        setState(await call<PowerView>("sleep_manual", { mode, hour }));
+        setState(await call("sleep_manual", { mode, hour }));
       },
       (e) => errorMessage(e, "잠자기 방지 설정을 바꾸지 못했어요."),
     );

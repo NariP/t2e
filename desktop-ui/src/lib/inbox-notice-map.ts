@@ -1,26 +1,34 @@
-import type { Notice } from "./inbox-store";
-export type InboxNoticeRow = {
-  classification?: Notice["classification"] | null;
-  summary?: Notice["summary"] | null;
-  bucket: string;
-  score: number;
-  sender: string;
-  place: string;
-};
+import { z } from "zod";
+import type { InboxNotice } from "./ipc.generated";
+const summaryView = z.object({
+  status: z.enum(["ready", "failed"]),
+  request: z.string(),
+  action: z.string().nullable(),
+  evidence: z.string().optional(),
+  model: z.string(),
+  updatedAt: z.string(),
+});
 
-export function mapInboxNoticeMeta(service: string, row: InboxNoticeRow) {
+export function mapInboxNoticeMeta(service: string, row: InboxNotice) {
   const important = row.bucket === "reply" || row.bucket === "important";
-  const label = important ? "important" : row.bucket;
+  const label = important ? "important" : (row.bucket ?? "");
+  const summary = summaryView.safeParse(row.summary);
   return {
     important,
-    reason: row.bucket,
-    summary: row.summary ?? undefined,
-    classification: row.classification ?? {
-      label,
-      rule: true as const,
-      score: row.score,
-      confidence: 1,
-    },
+    reason: row.bucket ?? "",
+    summary: summary.data,
+    classification: row.classification
+      ? {
+          ...row.classification,
+          label: row.classification.label ?? "",
+          learned: row.classification.learned ?? undefined,
+        }
+      : {
+          label,
+          rule: true as const,
+          score: row.score,
+          confidence: 1,
+        },
     context: {
       sender: row.sender,
       location: row.place,

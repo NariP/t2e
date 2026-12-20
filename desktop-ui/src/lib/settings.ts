@@ -138,12 +138,17 @@ export function usePersistentPreferences() {
     await attempt(
       async () => {
         const seen = edits.current;
-        const map = await call<Record<string, string> | null>("read_app_data", {
+        const map = await call("read_app_data", {
           key: "preferences",
         });
         if (alive.current && map && edits.current === seen) {
           loading.current = true;
-          applyStored(applying, map);
+          const values = Object.fromEntries(
+            Object.entries(map).flatMap(([key, value]) =>
+              typeof value === "string" ? [[key, value]] : [],
+            ),
+          );
+          applyStored(applying, values);
         }
         if (alive.current) await followProfile();
       },
@@ -210,7 +215,7 @@ function applyStored(applying: { current: boolean }, map: Record<string, string>
   }
 }
 async function followProfile() {
-  const shown = await optionalRead(call<{ enabled: boolean }>("desktop_pet_state"), null);
+  const shown = await optionalRead(call("desktop_pet_state"), null);
   const [guide, pet] = await Promise.all([
     readProfileSection<{ language?: string }>("onboarding"),
     readProfileSection<{ enabled?: boolean }>("desktop-pet"),

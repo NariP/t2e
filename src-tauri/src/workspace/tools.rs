@@ -152,6 +152,7 @@ pub fn script_context(db: &Connection, thread: &str) -> Result<String> {
 }
 #[derive(serde::Deserialize, serde::Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Declaration {
     pub name: String,
     pub description: String,

@@ -952,18 +952,21 @@ pub fn handle(root: &Path, thread: &str, action: &str, rel: Option<&str>) -> Res
         _ => Err("Unknown repository tool.".into()),
     }
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorktreeState {
     active: bool,
     path: Option<String>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChangedPath {
     path: String,
     status: String,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkingFile {
@@ -971,6 +974,7 @@ pub struct WorkingFile {
     text: Option<String>,
     diff: String,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(untagged)]
 pub enum ProjectGitReply {

@@ -1,28 +1,11 @@
 import { z } from "zod";
 import type { StatusTone } from "../components/ui/status-badge";
 
-export type ConfirmState = "pending" | "running" | "done" | "failed" | "cancelled" | "expired";
-export type ConfirmRow = { label: string; value: string };
-export type ConfirmTicket = {
-  ticket: string;
-  kind: string;
-  generationKey?: import("../features/organizations/connector-policy").BindingContext;
-  title: string;
-  summary?: string;
-  rows: ConfirmRow[];
-  warnings?: string[];
-  confirmLabel: string;
-  danger: boolean;
-  expires: number;
-  state: ConfirmState;
-  message?: string;
-  error?: string;
-};
-export type ConfirmOutcome = {
-  state: ConfirmState;
-  message?: string;
-  error?: string;
-};
+import type { TicketOutcome, TicketReview, TicketState } from "./ipc.generated";
+
+export type ConfirmState = TicketState;
+export type ConfirmTicket = TicketReview;
+export type ConfirmOutcome = TicketOutcome;
 
 export const confirmTicketSchema = z.strictObject({ ticket: z.string().min(1).max(100) });
 export function confirmTicketId(source: string): string | null {
@@ -44,10 +27,6 @@ export const CONFIRM_STATES: Record<ConfirmState, { tone: StatusTone; label: str
 };
 
 export function applyTicketOutcome(review: ConfirmTicket, outcome: ConfirmOutcome): ConfirmTicket {
-  return {
-    ...review,
-    state: outcome.state,
-    message: outcome.message,
-    error: outcome.error,
-  };
+  const { message: previousMessage, error: previousError, ...fields } = review;
+  return { ...fields, ...outcome };
 }

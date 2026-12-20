@@ -361,7 +361,7 @@ export function ProjectWorkspace({
   useEffect(() => {
     let alive = true;
     if (nativeWorkspace) {
-      void call<Engines>("engines_status")
+      void call("engines_status")
         .then((v) => {
           if (alive) setEngines(v);
         })
@@ -658,7 +658,7 @@ export function ProjectWorkspace({
             attachments,
           });
         } else {
-          const sid = await call<string>("start_work", {
+          const sid = await call("start_work", {
             manualRunner: !!session?.id && chosenRunnerThread.current === session?.id,
             clientMessageId,
             permissionMode: bot?.permission ?? permission,
@@ -942,7 +942,7 @@ export function ProjectWorkspace({
               <>
                 <div className="work-project-heading">
                   <div>
-                    <p title={project.path}>
+                    <p title={project.path ?? undefined}>
                       {[tagLabel(project.org), project.path].filter(Boolean).join(" · ")}
                     </p>
                     {currentGit && <SessionGitLine git={currentGit} />}

@@ -230,7 +230,7 @@ function SavedFile({ file, projectId }: { file: SavedAttachment; projectId: stri
     let live = true;
     if (file.mime.startsWith("image/"))
       ignoreOptional(
-        call<string>("attachment_image", { projectId, id: file.id }).then((data) => {
+        call("attachment_image", { projectId, id: file.id }).then((data) => {
           if (live) setImage(data);
         }),
       );

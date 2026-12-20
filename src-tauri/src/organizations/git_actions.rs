@@ -19,6 +19,7 @@ use uuid::Uuid;
 type Result<T> = std::result::Result<T, String>;
 use crate::err;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Operation {
@@ -472,6 +473,7 @@ impl Cards {
         Ok(json!({"operation":op,"head":oid(cwd,"HEAD")?,"conflict":conflict}))
     }
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct GitOverview {
@@ -483,6 +485,7 @@ pub struct GitOverview {
     rebasing: bool,
     remote: Option<String>,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct GitActionSubject {
@@ -497,12 +500,14 @@ struct GitActionSubject {
     remote: Option<String>,
     organization: String,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct GitActionReview {
     token: Uuid,
     subject: GitActionSubject,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct GitActionResult {
@@ -510,6 +515,7 @@ pub struct GitActionResult {
     head: String,
     conflict: bool,
 }
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum GitActionReply {

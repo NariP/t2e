@@ -2,6 +2,7 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { formatDateTime } from "@/lib/format";
+import type { ExternalSearch, ExternalSession } from "@/lib/ipc.generated";
 import { PERSONAL, isTag } from "@/lib/orgs";
 import { type Provider, providerName } from "@/lib/providers";
 import { type Project, type Session, call, remoteWorkspace } from "@/lib/workspace";
@@ -13,14 +14,6 @@ import { Item } from "./ui/rows";
 import { Select } from "./ui/select";
 import "./resume-session-picker.css";
 type Source = "t2e" | Provider;
-type ExternalSession = {
-  id: string;
-  provider: Provider;
-  title: string;
-  cwd: string;
-  updatedAt: string;
-};
-type Page = { sessions: ExternalSession[]; cursor: string | null };
 export function ResumeSessionPicker({
   sessions,
   projects,
@@ -34,7 +27,7 @@ export function ResumeSessionPicker({
 }) {
   const [source, setSource] = useState<Source>("t2e");
   const [search, setSearch] = useState("");
-  const [page, setPage] = useState<Page>({ sessions: [], cursor: null });
+  const [page, setPage] = useState<ExternalSearch>({ sessions: [], cursor: null });
   const [loading, setLoading] = useState(false);
   const [opening, setOpening] = useState("");
   const [error, setError] = useState("");
@@ -56,7 +49,7 @@ export function ResumeSessionPicker({
     const version = ++counter.current;
     if (!external) return;
     const timer = setTimeout(() => {
-      void call<Page>("search_external_sessions", {
+      void call("search_external_sessions", {
         provider: source,
         search,
         cursor: null,
@@ -84,7 +77,7 @@ export function ResumeSessionPicker({
     setError("");
     await attempt(
       async () => {
-        const next = await call<Page>("search_external_sessions", {
+        const next = await call("search_external_sessions", {
           provider: source,
           search,
           cursor: page.cursor,
@@ -113,7 +106,7 @@ export function ResumeSessionPicker({
     setError("");
     await attempt(
       async () => {
-        const session = await call<Session>("import_external_session", {
+        const session = await call("import_external_session", {
           provider: row.provider,
           remoteId: row.id,
           org: isTag(org) ? org : PERSONAL,
@@ -180,10 +173,10 @@ export function ResumeSessionPicker({
               onClick={() =>
                 void attempt(
                   async () => {
-                    const id = await call<string | null>("external_choose", { project: scopedId });
+                    const id = await call("external_choose", { project: scopedId });
                     if (id) {
                       await workspaceStore.refresh();
-                      const session = await call<Session>("import_external_session", {
+                      const session = await call("import_external_session", {
                         projectId: scopedId,
                         remoteId: id,
                       });
@@ -214,7 +207,7 @@ export function ResumeSessionPicker({
                   {providerName(s.provider, true)} ·{" "}
                   {projects.find((p) => p.id === s.projectId)?.name || "오늘"}
                 </span>
-                <small>{formatDateTime(s.updatedAt)}</small>
+                <small>{s.updatedAt ? formatDateTime(s.updatedAt) : ""}</small>
               </Item>
             ))
           : page.sessions.map((s) => (
@@ -227,7 +220,7 @@ export function ResumeSessionPicker({
               >
                 <strong>{opening === s.id ? "대화 불러오는 중…" : s.title}</strong>
                 <span>{s.cwd}</span>
-                <small>{formatDateTime(s.updatedAt)}</small>
+                <small>{s.updatedAt ? formatDateTime(s.updatedAt) : ""}</small>
               </Item>
             ))}
       </div>

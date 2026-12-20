@@ -16,7 +16,7 @@ export function scopeDeployments<T extends Snapshot>(items: T[], context?: Deplo
   if (!context) return items;
   const { project, session } = context;
   const names = new Set(
-    [project?.name, project?.path.split("/").filter(Boolean).at(-1)].filter(
+    [project?.name, project?.path?.split("/").filter(Boolean).at(-1)].filter(
       (v): v is string => !!v,
     ),
   );

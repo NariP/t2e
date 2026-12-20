@@ -44,7 +44,7 @@ export function BotTierButton({
   const [error, setError] = useState("");
   useEffect(() => {
     if (!open) return;
-    void call<TierTable>("model_tiers", { operation: "get" })
+    void call("model_tiers", { operation: "get" })
       .then((next) => {
         setTable(next);
         setError("");

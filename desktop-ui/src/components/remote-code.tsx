@@ -1,7 +1,7 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { useWorkspaceSelect } from "@/lib/bots";
 import { codePlaces, samePlaces } from "@/lib/code-places";
-import { type CodeTarget, type FilePair, codeView, useCodeTarget } from "@/lib/code-view";
+import { type CodeTarget, codeView, useCodeTarget } from "@/lib/code-view";
 import { errorMessage } from "@/lib/error-text";
 import { call } from "@/lib/workspace";
 import { useEffect, useState } from "react";
@@ -15,13 +15,13 @@ type Props = { projectId: string; target: CodeTarget };
 async function loadCode({ projectId, target }: Props): Promise<Content> {
   const scope = { projectId, sessionId: target.sessionId };
   if (target.path) {
-    const file = await codeView<FilePair>(scope, "file", { path: target.path, diff: false });
-    if (file.after.skipped)
+    const file = await codeView(scope, "file", { path: target.path, diff: false });
+    if ("skipped" in file.after)
       return { text: "파일이 너무 크거나 텍스트 형식이 아니에요. Mac에서 확인해 주세요." };
     return { text: file.after.text || "내용이 없는 파일이에요." };
   }
-  if (target.tab === "files") return codeView<{ files: string[] }>(scope, "files");
-  const changes = await codeView<{ files: { path: string }[] }>(scope, "changes");
+  if (target.tab === "files") return codeView(scope, "files");
+  const changes = await codeView(scope, "changes");
   return { files: changes.files.map((file) => file.path) };
 }
 
@@ -33,7 +33,7 @@ function CodeBody({ projectId, target }: Props) {
     let live = true;
     const load = async () => {
       if (!diff) return loadCode({ projectId, target: current });
-      const result = await call<{ status: string; diff: string }>("project_diff", { projectId });
+      const result = await call("project_diff", { projectId });
       return {
         text:
           [result.status, result.diff].filter(Boolean).join("\n") ||

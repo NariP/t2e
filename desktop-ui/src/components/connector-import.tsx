@@ -2,13 +2,13 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import type { Connector } from "@/lib/connector-spec";
 import { errorMessage } from "@/lib/error-text";
+import type { ConnectorManifest as Manifest } from "@/lib/ipc.generated";
 import { useAction } from "@/lib/use-action";
 import { call } from "@/lib/workspace";
 import { useState } from "react";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 import { FileButton } from "./ui/file-button";
-type Manifest = { schemaVersion: number; connectors: Connector[] };
 export function ConnectorImport({ onImported }: { onImported: (items: Connector[]) => void }) {
   const [open, setOpen] = useState(false);
   const [definition, setDefinition] = useState("");
@@ -23,7 +23,7 @@ export function ConnectorImport({ onImported }: { onImported: (items: Connector[
         if (file.size > 1_000_000) throw new Error("정의 파일은 최대 1MB입니다.");
         const text = await file.text();
         setDefinition(text);
-        setPreview(await call<Manifest>("validate_connectors", { definition: text }));
+        setPreview(await call("validate_connectors", { definition: text }));
       },
       (e) => {
         setError(errorMessage(e, "커넥터를 가져오지 못했어요."));
@@ -33,7 +33,7 @@ export function ConnectorImport({ onImported }: { onImported: (items: Connector[
   async function save() {
     await execute(
       async () => {
-        const items = await call<Connector[]>("import_connectors", { definition });
+        const items = await call("import_connectors", { definition });
         onImported(items);
         setOpen(false);
         setPreview(null);

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { ChangedFile, CodeListing, FileDiff, FileView } from "./ipc.generated";
 import { readStored, writeStored } from "./stored";
 import { call } from "./workspace";
 export type CodeTarget = {
@@ -8,15 +9,9 @@ export type CodeTarget = {
   tab?: "changes" | "files";
   nonce: number;
 };
-export type ChangedFile = {
-  path: string;
-  added: number | null;
-  deleted: number | null;
-  status: "modified" | "untracked" | "deleted";
-};
-type Side = { text?: string; skipped?: "binary" | "too-large"; truncated?: boolean };
-export type FilePair = { path: string; from?: string; before?: Side; after: Side };
-export type FileList = { files: string[]; git?: boolean; truncated?: boolean };
+export type { ChangedFile };
+export type FilePair = FileView | FileDiff;
+export type FileList = CodeListing;
 const useTarget = create<CodeTarget>(() => ({ nonce: 0 }));
 const set = (next: Partial<CodeTarget>) =>
   useTarget.setState((old) => ({ ...old, ...next, nonce: old.nonce + 1 }), true);
@@ -35,12 +30,12 @@ export function showInCodeView(next: {
 export function useCodeTarget() {
   return useTarget();
 }
-export function codeView<T>(
+export function codeView<W extends "changes" | "files" | "file" | "reveal">(
   t: { sessionId?: string; projectId?: string },
-  what: "changes" | "files" | "file" | "reveal",
+  what: W,
   input: Record<string, unknown> = {},
 ) {
-  return call<T>("code_view", {
+  return call("code_view", {
     sessionId: t.sessionId || null,
     projectId: t.projectId || null,
     what,

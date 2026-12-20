@@ -11,7 +11,6 @@ import { Pressable } from "./ui/rows";
 import "./desktop-pet.css";
 
 type Waiting = { sessionId: string; title: string; botId?: string | null; org?: string | null };
-type PetState = { motion: string; working: number; waiting?: Waiting[] };
 
 function resolveMood(motion: string, working: number, talking: boolean): TiiMood {
   if (talking) return "talk";
@@ -70,8 +69,8 @@ export function DesktopPet() {
     inflight.current = true;
     void attempt(
       async () => {
-        const state = await call<PetState>("desktop_pet_state");
-        setMotion(state.motion);
+        const state = await call("desktop_pet_state");
+        setMotion(state.motion ?? "idle");
         setWorking(state.working);
         setWaiting(state.waiting ?? []);
       },

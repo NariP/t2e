@@ -1,18 +1,6 @@
-export type SessionGit = {
-  repo: string;
-  branch: string;
-  worktree: string | null;
-  changed: number;
-  upstream: string | null;
-  mergeInto: string | null;
-  base?: string | null;
-  ahead?: number | null;
-  behind?: number | null;
-  inProgress?: "rebase" | "merge" | "cherry-pick" | null;
-  conflicts?: string[] | null;
-  undo?: string | null;
-  pr: { number: number; url: string; state: string; base: string; draft: boolean } | null;
-};
+import type { SessionGitState } from "./ipc.generated";
+
+export type SessionGit = SessionGitState;
 
 export function mergeTarget(g: SessionGit) {
   return g.pr?.base || g.mergeInto || (g.upstream ? g.upstream.replace(/^origin\//, "") : null);

@@ -12,6 +12,7 @@ use std::{
     process::Command,
 };
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Selected {

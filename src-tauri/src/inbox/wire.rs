@@ -3,6 +3,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{Number, Value};
 use std::collections::BTreeMap;
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InboxNotice {
@@ -28,6 +29,7 @@ pub struct InboxNotice {
     reply_state: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Classification {
@@ -38,6 +40,7 @@ struct Classification {
     learned: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct InboxSummary {
@@ -47,6 +50,7 @@ pub struct InboxSummary {
     count: i64,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InboxSourceRow {
@@ -54,11 +58,13 @@ pub struct InboxSourceRow {
     enabled: bool,
     partial_search: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     last_checked: Option<String>,
     #[serde(flatten)]
     settings: BTreeMap<String, Value>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct InboxRule {
@@ -68,6 +74,7 @@ pub struct InboxRule {
     label: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WatchRule {
@@ -78,6 +85,7 @@ pub struct WatchRule {
     important_only: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WatchedNotice {
@@ -88,6 +96,7 @@ pub struct WatchedNotice {
     thread: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CalendarAgenda {
@@ -95,6 +104,7 @@ pub struct CalendarAgenda {
     unavailable: Vec<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct CalendarEvent {
@@ -108,6 +118,7 @@ struct CalendarEvent {
     read: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct OriginalNotice {
@@ -115,18 +126,21 @@ pub struct OriginalNotice {
     url: Option<String>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct InboxSourceCreated {
     id: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct InboxTodoCreated {
     id: i64,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LinkedTodo {
@@ -140,12 +154,14 @@ pub struct LinkedTodo {
     timestamp: Option<i64>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct InboxHandoff {
     thread: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct InboxReplyDraft {
@@ -155,6 +171,7 @@ pub struct InboxReplyDraft {
     body: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
 #[serde(untagged)]
 pub enum InboxResponse {

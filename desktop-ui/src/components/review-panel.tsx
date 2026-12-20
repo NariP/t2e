@@ -41,7 +41,7 @@ export function ReviewPanel({
   async function start() {
     await execute(
       async () => {
-        const sid = await call<string>("mutual_review", {
+        const sid = await call("mutual_review", {
           projectId: id,
           first,
           second,

@@ -39,6 +39,7 @@ fn status(id: RunnerId, executable: Option<&Path>, profile: &profiles::RunnerPro
     })
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EnginesStatus {
@@ -48,6 +49,7 @@ pub struct EnginesStatus {
     gemini: EngineStatus,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct EngineStatus {
