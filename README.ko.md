@@ -103,6 +103,8 @@ pnpm dev:profile
 
 버전별 변경 사항은 [CHANGELOG.md](CHANGELOG.md)에서 볼 수 있습니다.
 
+t2e는 베타입니다. 문제를 발견하면 [이슈](https://github.com/NariP/t2e/issues/new/choose)로 알려 주세요. 기능 제안과 질문은 [Discussions](https://github.com/NariP/t2e/discussions)에서, 보안 문제는 [SECURITY.md](SECURITY.md)의 방법으로 받습니다.
+
 ---
 
 <details>
@@ -155,6 +157,14 @@ flowchart LR
 GitHub Actions의 [`release.yml`](.github/workflows/release.yml)은 `release/*` 브랜치를 푸시하면 앱을 빌드하고 서명·공증해 둡니다. 같은 커밋에 `v*` 태그를 푸시하면 빌드와 검증이 통과했는지 확인하고 그 파일을 게시합니다.
 
 </details>
+
+---
+
+## 외부 서비스와 약관
+
+t2e는 Anthropic, OpenAI, Google을 비롯한 어떤 AI 제공사와도 제휴하지 않았고, 이들의 승인이나 보증을 받은 제품이 아닙니다. Claude, Codex, Gemini 등은 각 소유자의 상표입니다.
+
+t2e는 사용자가 직접 설치하고 로그인한 공식 CLI를 실행하거나, 사용자가 등록한 API 키로 요청을 보냅니다. 각 서비스의 계정, 요금, 사용 한도와 이용 약관 준수는 사용자의 책임입니다. 사용하기 전에 해당 서비스의 약관이 이런 사용 방식을 허용하는지 확인하세요.
 
 ---
 

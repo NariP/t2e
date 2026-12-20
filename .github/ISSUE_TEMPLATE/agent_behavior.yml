@@ -1,0 +1,74 @@
+name: AI 동작 제보 · Agent behavior
+description: AI나 봇이 시킨 것과 다르게 행동했거나, 물어보지 않고 무언가를 했을 때 알려 주세요. Report an agent or bot that did something other than what you asked, or acted without asking.
+labels: ["agent-behavior"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        승인 없이 돈을 쓰거나, 메시지를 보내거나, 파일을 지우는 등 **보안에 관한 문제**라면 여기에 쓰지 말고 [비공개로 알려 주세요](https://github.com/NariP/t2e/security/advisories/new).
+        If the agent spent money, sent messages, or deleted files without approval, or the problem is otherwise **security-related**, please [report it privately](https://github.com/NariP/t2e/security/advisories/new) instead.
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: 확인 · Checklist
+      options:
+        - label: 이 글에 API 키, 토큰, 비밀번호, 개인 대화 내용이 들어 있지 않아요. This report contains no API keys, tokens, passwords, or private conversation content.
+          required: true
+  - type: textarea
+    id: asked
+    attributes:
+      label: 무엇을 시켰나요? · What did you ask for?
+      description: 개인 정보는 지우고 요청을 옮겨 적어 주세요. Paste the request with private details removed.
+    validations:
+      required: true
+  - type: textarea
+    id: did
+    attributes:
+      label: 실제로 무엇을 했나요? · What did it do?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 어떻게 하기를 기대했나요? · What should it have done?
+    validations:
+      required: true
+  - type: dropdown
+    id: approval
+    attributes:
+      label: 승인 카드 · Approval card
+      options:
+        - 승인 카드가 떴고 허용했어요 · A card appeared and I allowed it
+        - 승인 카드가 떴고 거절했는데 진행했어요 · A card appeared, I denied it, and it went ahead
+        - 승인 카드가 뜨지 않았어요 · No card appeared
+        - 모르겠어요 · Not sure
+    validations:
+      required: true
+  - type: input
+    id: mode
+    attributes:
+      label: 권한 설정과 봇 능동성 · Permission mode and bot initiative
+      placeholder: "예: 위험할 때 묻기, 봇 능동성 '알아서'"
+  - type: input
+    id: model
+    attributes:
+      label: AI와 모델 · Runner and model
+      placeholder: "예: Claude Code · Opus"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 앱 버전과 macOS 버전 · App and macOS version
+      placeholder: "예: 0.1.0-beta.8, macOS 15.2"
+    validations:
+      required: true
+  - type: dropdown
+    id: repeat
+    attributes:
+      label: 다시 일어나나요? · Does it happen again?
+      options:
+        - 매번 · Every time
+        - 가끔 · Sometimes
+        - 한 번뿐 · Only once
+        - 다시 해 보지 않았어요 · I did not try again

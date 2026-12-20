@@ -103,6 +103,8 @@ pnpm dev:profile
 
 See [CHANGELOG.md](CHANGELOG.md) for changes by version.
 
+t2e is in beta. If something does not work, [open an issue](https://github.com/NariP/t2e/issues/new/choose). Share feature ideas and questions in [Discussions](https://github.com/NariP/t2e/discussions), and report security problems as described in [SECURITY.md](SECURITY.md).
+
 ---
 
 <details>
@@ -155,6 +157,14 @@ flowchart LR
 The GitHub Actions workflow [`release.yml`](.github/workflows/release.yml) builds, signs, and notarizes the app when a `release/*` branch is pushed. Pushing a `v*` tag on the same commit publishes those files once the build and checks have passed.
 
 </details>
+
+---
+
+## Third-Party Services and Terms
+
+t2e is not affiliated with, endorsed by, or sponsored by Anthropic, OpenAI, Google, or any other AI provider. Claude, Codex, Gemini, and other names are trademarks of their respective owners.
+
+t2e runs the official CLIs that you install and sign in to yourself, or sends requests with API keys that you register. You are responsible for your accounts, costs, usage limits, and compliance with each service's terms. Check that a service's terms allow this kind of use before you rely on it.
 
 ---
 
