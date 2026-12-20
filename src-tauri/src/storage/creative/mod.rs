@@ -111,7 +111,7 @@ pub(crate) fn results(
         let (id, title, space) = row.map_err(err)?;
         threads.push(json!({"id":id,"title":title,"space":space}));
     }
-    let mut st=db.prepare(&format!("SELECT l.thread_id,l.digest,l.name,o.size,EXISTS(SELECT 1 FROM creative_outputs g WHERE g.thread_id=l.thread_id AND g.name=l.name AND g.digest=l.digest) FROM media_links l JOIN media_objects o ON l.digest=o.digest WHERE l.thread_id IN(SELECT t.id {THREADS}) AND instr(lower(l.name),lower(?3))>0 AND (?4 IS NULL OR l.thread_id=?4) ORDER BY l.rowid DESC")).map_err(err)?;
+    let mut st=db.prepare(&format!("SELECT l.thread_id,l.digest,l.name,o.size,EXISTS(SELECT 1 FROM creative_outputs g WHERE g.thread_id=l.thread_id AND g.name=l.name AND g.digest=l.digest) FROM media_links l JOIN media_store.media_objects o ON l.digest=o.digest WHERE l.thread_id IN(SELECT t.id {THREADS}) AND instr(lower(l.name),lower(?3))>0 AND (?4 IS NULL OR l.thread_id=?4) ORDER BY l.rowid DESC")).map_err(err)?;
     for row in st
         .query_map(params![org, bots, search, thread], |r| {
             Ok((

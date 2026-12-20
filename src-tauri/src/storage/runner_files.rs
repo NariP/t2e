@@ -1,7 +1,6 @@
 use super::{media, media_host};
 use crate::onboarding::RunnerId;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
@@ -87,7 +86,9 @@ pub(crate) fn prepare(
         if !seen.insert((&file.name, &file.digest)) {
             return Err("Duplicate attachment selection".into());
         }
-        let len:usize=db.query_row("SELECT o.size FROM media_links l JOIN media_objects o ON o.digest=l.digest WHERE l.thread_id=? AND l.digest=? AND l.name=?",params![thread,file.digest,file.name],|r|r.get::<_,u32>(0)).optional().map_err(|e|e.to_string())?.ok_or("Attachment is unavailable in this conversation")? as usize;
+        let len = media::linked_size(&db, thread, &file.digest, &file.name)?
+            .ok_or("Attachment is unavailable in this conversation")? as usize;
+
         total += len;
         if len == 0 || len > 20 * 1024 * 1024 || total > 30 * 1024 * 1024 {
             return Err("Send files up to 20 MB each and 30 MB combined.".into());
@@ -174,15 +175,8 @@ pub(crate) fn stage(
         if !seen.insert((&file.name, &file.digest)) {
             return Err("Duplicate attachment selection".into());
         }
-        let len: usize = db
-            .query_row(
-                "SELECT o.size FROM media_links l JOIN media_objects o ON o.digest=l.digest WHERE l.thread_id=? AND l.digest=? AND l.name=?",
-                params![thread, file.digest, file.name],
-                |r| r.get::<_, u32>(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?
-            .ok_or("Selected attachment is unavailable in this conversation")? as usize;
+        let len = media::linked_size(&db, thread, &file.digest, &file.name)?
+            .ok_or("Attachment is unavailable in this conversation")? as usize;
         total += len;
         if len == 0 || len > 20 * 1024 * 1024 || total > 30 * 1024 * 1024 {
             return Err("Send files up to 20 MB each and 30 MB combined.".into());

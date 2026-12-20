@@ -32,13 +32,8 @@ fn server(root: &ProfileRoot, r: &Request, location: &str) -> Option<ResultSourc
 fn input(db: &Connection, id: &str, r: &Request) -> Result<Value> {
     let mut refs = vec![];
     for item in &r.references {
-        let size: usize = db
-            .query_row(
-                "SELECT size FROM media_objects WHERE digest=?",
-                [&item.digest],
-                |r| r.get::<_, u32>(0),
-            )
-            .map_err(err)? as usize;
+        let size = media::linked_size(db, &r.thread_id, &item.digest, &item.name)?
+            .ok_or("This reference is no longer in the conversation")? as usize;
         let mut bytes = Vec::with_capacity(size);
         for ix in 0..size.div_ceil(media::CHUNK) {
             bytes.extend(media::read_chunk(
@@ -97,11 +92,12 @@ fn save(
         staged.push((name, file));
     }
     let shown = keep(root, db, r, &mut staged)?;
+    let mut objects = media::ObjectWrites::open(db)?;
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(err)?;
     for (name, file) in staged {
-        let m = media::store_in(&tx, &r.thread_id, &name, file)?;
+        let m = media::store_in(&tx, &mut objects, &r.thread_id, &name, file)?;
         tx.execute(
             "INSERT INTO creative_outputs(job,thread_id,digest,name) VALUES(?,?,?,?)",
             params![id, r.thread_id, m.digest, name],
@@ -319,4 +315,50 @@ fn retry(
         set_state(tx, id, Change::Retry { state, error, due })
     })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::creative::queue::Reference;
+
+    #[test]
+    fn s7_creative_reads_reference_bytes_from_the_second_database() {
+        let (_profile, mut db) = crate::test_support::profile_database();
+        db.execute(
+            "INSERT INTO threads(id,space_id,title) VALUES('attachment','today','Fixture')",
+            [],
+        )
+        .unwrap();
+        let attachment = media::store(
+            &mut db,
+            "attachment",
+            "fixture.png",
+            std::io::Cursor::new(b"fixture"),
+        )
+        .unwrap();
+        let request = Request {
+            org: "personal".into(),
+            thread_id: "attachment".into(),
+            connector: Uuid::nil(),
+            revision: 1,
+            account: String::new(),
+            kind: "image".into(),
+            model: "auto".into(),
+            prompt: "Synthetic image".into(),
+            ratio: "1:1".into(),
+            duration: 6,
+            resolution: "720p".into(),
+            schedule: 0,
+            references: vec![Reference {
+                digest: attachment.digest,
+                name: attachment.name,
+            }],
+        };
+        let rendered = input(&db, "fixture", &request).unwrap();
+        assert_eq!(
+            rendered["references"][0],
+            json!({"mime":"image/png","data":"Zml4dHVyZQ=="})
+        );
+    }
 }

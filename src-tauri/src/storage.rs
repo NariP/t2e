@@ -6,6 +6,7 @@ pub(crate) mod health;
 pub(crate) mod made_media;
 pub(crate) mod maintenance;
 pub(crate) mod media;
+pub(crate) mod media_database;
 pub mod media_host;
 #[cfg(test)]
 mod media_tests;
@@ -165,6 +166,9 @@ pub fn start_power_schedule(app: &AppHandle) {
                 Err(reason) => eprintln!("Workspace integrity check: {reason}"),
                 _ => (),
             }
+        }
+        if let Err(error) = media_database::collect_daily(&root.0) {
+            eprintln!("Attachment cleanup: {error}");
         }
         let secs = 60 - chrono::Utc::now().second();
         std::thread::sleep(Duration::from_secs(u64::from(secs)));

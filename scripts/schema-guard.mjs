@@ -92,14 +92,14 @@ export const BUDGET = {
   largeTableScans: 5,
   ddlOutsideMigrations: 0,
   migrationGaps: 0,
-  triggers: 30,
+  triggers: 29,
   messageTriggers: 0,
   stateWriters: 0,
   implicitInsertColumns: 0,
   selectStars: 0,
   bindingMismatches: 0,
   workspaceUnpreparedSql: 0,
-  unexecutedSql: 25,
+  unexecutedSql: 24,
 };
 
 function open(schema) {
@@ -506,8 +506,12 @@ export function inspectStateWrites(files) {
   return { stateWriters };
 }
 
-export function inspectPlans(schema, files, largeTables = LARGE_TABLES) {
+export function inspectPlans(schema, files, largeTables = LARGE_TABLES, mediaSchema = "") {
   const db = open(schema);
+  if (mediaSchema) {
+    db.exec("ATTACH DATABASE ':memory:' AS media_store");
+    db.exec(mediaSchema.replace(/^CREATE TABLE IF NOT EXISTS /gmu, "$&media_store."));
+  }
   const large = new Set(largeTables);
   const found = {
     largeTableScans: [],
@@ -711,10 +715,18 @@ export async function inspectRepository(root, fixtureSql = "") {
       })),
   );
   const tables = inspectSchema(schema);
+  const mediaSchema = await readFile(join(root, "src-tauri/media-schema.sql"), "utf8").catch(
+    (error) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    },
+  );
   const plans = inspectPlans(
     `${schema}
 ${fixtureSql}`,
     files,
+    LARGE_TABLES,
+    mediaSchema,
   );
   return {
     ...tables,

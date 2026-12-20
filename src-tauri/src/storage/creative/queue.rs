@@ -128,7 +128,9 @@ impl Request {
         let mut seen = std::collections::BTreeSet::new();
         for r in &self.references {
             media::validate_name(&r.name)?;
-            let bytes:i64=db.query_row("SELECT size FROM media_objects o JOIN media_links l ON l.digest=o.digest WHERE l.thread_id=? AND l.name=? AND l.digest=?",params![self.thread_id,r.name,r.digest],|row|row.get(0)).map_err(|_|"This reference is no longer in the conversation")?;
+            let bytes = media::linked_size(db, &self.thread_id, &r.digest, &r.name)?
+                .ok_or("This reference is no longer in the conversation")?;
+
             if !seen.insert((&r.name, &r.digest))
                 || mime(&r.name).is_none_or(|m| self.kind == "image" && !m.starts_with("image/"))
             {

@@ -1,5 +1,6 @@
 use super::{
-    apply, backup, barrier, enable_wal, newer, version, Language, Result, LATEST, MIGRATIONS,
+    apply, backup, barrier, enable_wal, media_split, newer, version, Language, Result, LATEST,
+    MIGRATIONS,
 };
 use crate::{err, workspace::model::configure_connection};
 use rusqlite::{Connection, OpenFlags};
@@ -81,6 +82,7 @@ fn attach(
             let db = connect(path)?;
             match version(&db)? {
                 LATEST => {
+                    crate::storage::media_database::attach(&db, root)?;
                     profile.presence = Some(presence);
                     profile.waited = false;
                     return Ok(db);
@@ -122,12 +124,16 @@ pub(super) fn open(root: &Path, may_upgrade: bool) -> Result<Connection> {
     if profile.presence.is_some() && identity(&path).ok() == profile.ready {
         let db = connect(&path)?;
         if version(&db)? == LATEST {
+            crate::storage::media_database::attach(&db, &root)?;
             return Ok(db);
         }
     }
     let db = attach(&mut profile, &root, &path, may_upgrade)?;
     backup::settled(&root);
     enable_wal(&db)?;
+    if may_upgrade {
+        media_split::retry_vacuum(&db);
+    }
     crate::workspace::startup::run(&db)?;
     profile.ready = Some(identity(&path)?);
     profile.opened = true;
@@ -139,7 +145,13 @@ pub(crate) fn reopen(db: &Connection, wait: Duration) -> Result<Connection> {
     configure_connection(&copy)?;
     copy.busy_timeout(wait).map_err(err)?;
     match version(&copy)? {
-        LATEST => Ok(copy),
+        LATEST => {
+            crate::storage::media_database::attach(
+                &copy,
+                crate::storage::media_database::profile(db)?,
+            )?;
+            Ok(copy)
+        }
         found if found > LATEST => Err(newer(Language::for_database(&copy), found)),
         _ => Err(behind(Language::for_database(&copy))),
     }
@@ -164,6 +176,7 @@ pub(crate) fn reader(path: &Path) -> Result<Reader> {
     configure_connection(&db)?;
     match version(&db)? {
         LATEST => {
+            crate::storage::media_database::attach(&db, root)?;
             profile.presence = Some(presence);
             profile.opened = true;
             Ok(Reader::Current(db))
@@ -244,6 +257,72 @@ fn is_readable(path: &Path) -> bool {
     })
 }
 
+fn restored_attachment_source(saved: &Path) -> Result<Option<Connection>> {
+    use crate::storage::media_database as media;
+    let workspace =
+        crate::sqlite::open_with_flags(saved, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(err)?;
+    if version(&workspace)? < media_split::VERSION {
+        if !crate::workspace::model::table_exists(&workspace, "media_objects")? {
+            return Ok(None);
+        }
+        media_split::verify_objects(&workspace, &workspace)?;
+        return Ok(Some(workspace));
+    }
+    let path = media::backup_path(saved)?;
+    media::attach_path(&workspace, &path)?;
+    media::verify_references(&workspace)?;
+    let source = media::reader(&path)?;
+    media_split::verify_objects(&source, &source)?;
+    Ok(Some(source))
+}
+
+fn restore_attachments(root: &Path, source: Option<&Connection>) -> Result<()> {
+    use crate::storage::media_database as media;
+    let path = root.join(media::FILE);
+    if source.is_none() && !path.is_file() {
+        return Ok(());
+    }
+    let _objects = media::keep_objects(root)?;
+    if let Ok(mut current) = media::writer(root) {
+        let healthy: bool = current
+            .query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0))
+            .is_ok_and(|value| value == "ok");
+        if healthy {
+            if let Some(source) = source {
+                media_split::copy_objects(source, &mut current, true)?;
+                media_split::verify_objects(source, &current)?;
+            }
+            return Ok(());
+        }
+    }
+
+    // The replaced bytes and WAL were saved before this runs. Stage a usable replacement
+    // on the same filesystem, so an interruption can never leave a partially written file.
+    let staged = tempfile::tempdir_in(root).map_err(err)?;
+    let mut current = media::initialize(staged.path())?;
+    if let Some(source) = source {
+        media_split::copy_objects(source, &mut current, false)?;
+        media_split::verify_objects(source, &current)?;
+    }
+    let busy: i64 = current
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+        .map_err(err)?;
+    if busy != 0 {
+        return Err("The replacement attachment database is still busy.".into());
+    }
+    drop(current);
+    let replacement = staged.path().join(media::FILE);
+    File::open(&replacement)
+        .and_then(|file| file.sync_all())
+        .map_err(err)?;
+    remove_if_present(&root.join("media.sqlite3-wal"))?;
+    remove_if_present(&root.join("media.sqlite3-shm"))?;
+    fs::rename(replacement, &path).map_err(err)?;
+    File::open(root)
+        .and_then(|file| file.sync_all())
+        .map_err(err)
+}
+
 pub(super) fn restore_with(
     root: &Path,
     saved: &Path,
@@ -273,6 +352,7 @@ pub(super) fn restore_with(
     })?;
     let readable = is_readable(&path);
     check_backup(saved, language)?;
+    let attachments = restored_attachment_source(saved)?;
     let staged = tempfile::NamedTempFile::new_in(&root).map_err(err)?;
     fs::copy(saved, staged.path()).map_err(err)?;
     staged.as_file().sync_all().map_err(err)?;
@@ -280,6 +360,7 @@ pub(super) fn restore_with(
         merge_journal(&path, language)?;
     }
     let kept = backup::keep_replaced(&root, &path)?;
+    restore_attachments(&root, attachments.as_ref())?;
     let moved = !readable && journal.exists();
     if moved {
         fs::rename(&journal, &kept).map_err(err)?;

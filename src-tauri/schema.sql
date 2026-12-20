@@ -498,12 +498,6 @@ CREATE TABLE "live_decisions" (
     decision_id TEXT PRIMARY KEY REFERENCES thread_decisions(id) ON DELETE CASCADE,
     questions TEXT NOT NULL
 ) STRICT;
-CREATE TABLE "media_chunks" (
-    digest TEXT NOT NULL REFERENCES media_objects(digest) ON DELETE CASCADE,
-    sequence INTEGER NOT NULL,
-    data BLOB NOT NULL,
-    PRIMARY KEY(digest,sequence)
-) STRICT;
 CREATE TABLE "media_drafts" (
     thread_id TEXT NOT NULL,
     digest TEXT NOT NULL,
@@ -512,15 +506,11 @@ CREATE TABLE "media_drafts" (
     FOREIGN KEY(thread_id,digest,name) REFERENCES media_links(thread_id,digest,name) ON DELETE CASCADE
 ) STRICT;
 CREATE TABLE "media_links" (
-    thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-    digest TEXT NOT NULL REFERENCES media_objects(digest),
-    name TEXT NOT NULL,
-    PRIMARY KEY(thread_id,digest,name)
-) STRICT;
-CREATE TABLE "media_objects" (
-    digest TEXT PRIMARY KEY,
-    size INTEGER NOT NULL
-) STRICT;
+        thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+        digest TEXT NOT NULL,
+        name TEXT NOT NULL,
+        PRIMARY KEY(thread_id,digest,name)
+    ) STRICT;
 CREATE TABLE "memories" (
     id INTEGER PRIMARY KEY,
     space_id TEXT NOT NULL REFERENCES spaces(id),
@@ -1305,8 +1295,6 @@ CREATE TRIGGER detail_thread_decisions_update AFTER UPDATE OF state,answer ON th
                 (SELECT parent_thread_id FROM tasks WHERE child_thread_id=new.thread_id),
                 (SELECT p.parent_thread_id FROM tasks p WHERE p.child_thread_id=(SELECT parent_thread_id FROM tasks WHERE child_thread_id=new.thread_id)))
             ON CONFLICT(thread_id) DO UPDATE SET controls=controls+1; END;
-CREATE TRIGGER drop_unused_media AFTER DELETE ON media_links BEGIN
- DELETE FROM media_objects WHERE digest=OLD.digest AND NOT EXISTS(SELECT 1 FROM media_links WHERE digest=OLD.digest); END;
 CREATE TRIGGER feedback_added AFTER INSERT ON renderer_feedback BEGIN INSERT OR REPLACE INTO feedback_order(message_id) VALUES(new.message_id); END;
 CREATE TRIGGER feedback_updated AFTER UPDATE ON renderer_feedback BEGIN DELETE FROM feedback_order WHERE message_id=old.message_id; INSERT INTO feedback_order(message_id) VALUES(new.message_id); END;
 CREATE TRIGGER followups_forget_reused_submission AFTER INSERT ON followups BEGIN UPDATE renderer_queue_submissions SET row_id=0 WHERE row_id=new.id; END;

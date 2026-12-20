@@ -29,7 +29,14 @@ fn saved_at(path: &Path) -> Option<(SystemTime, PathBuf)> {
 fn newest_backup(root: &Path) -> Option<(SystemTime, PathBuf)> {
     backup::list(root)
         .into_iter()
-        .filter(|path| peek(path).is_some_and(|found| found <= LATEST))
+        .filter(|path| {
+            peek(path).is_some_and(|found| {
+                found <= LATEST
+                    && (found < super::media_split::VERSION
+                        || crate::storage::media_database::backup_path(path)
+                            .is_ok_and(|media| media.is_file()))
+            })
+        })
         .filter_map(|path| saved_at(&path))
         .max()
 }

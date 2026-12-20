@@ -100,3 +100,120 @@ fn running_delivery_keeps_archived_thread_out_of_cleanup() {
     db.execute("UPDATE threads SET archived=1", []).unwrap();
     assert!(plan_sessions(&db, &["a".into()]).is_err());
 }
+
+#[test]
+fn s7_cleanup_protects_pending_writes_and_keeps_orphans_for_a_day() {
+    let (profile, mut db) = profile();
+    let bytes = vec![42; 2 * CHUNK + 379];
+    let upload = store(&mut db, "a", "shared.png", Cursor::new(&bytes)).unwrap();
+    store(&mut db, "b", "shared.png", Cursor::new(&bytes)).unwrap();
+    let media = super::media_database::writer(profile.path()).unwrap();
+    let now = crate::clock::now();
+    media
+        .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+        .unwrap();
+    let before_bytes = std::fs::metadata(profile.path().join(super::media_database::FILE))
+        .unwrap()
+        .len();
+    let day = super::media_database::DAY;
+    let lock = super::media_database::keep_objects(profile.path()).unwrap();
+    assert_eq!(
+        super::media_database::collect(profile.path(), &db, now).unwrap(),
+        None
+    );
+    drop(lock);
+    media
+        .execute(
+            "UPDATE media_objects SET unlinked_at=? WHERE digest=?",
+            rusqlite::params![now - day, upload.digest],
+        )
+        .unwrap();
+    super::media_database::verify_references(&db).unwrap();
+    db.execute("DELETE FROM threads WHERE id='a'", []).unwrap();
+    assert_eq!(
+        super::media_database::collect(profile.path(), &db, now).unwrap(),
+        Some(0)
+    );
+    assert_eq!(
+        read_chunk(&db, "b", &upload.digest, 0).unwrap(),
+        &bytes[..CHUNK]
+    );
+    db.execute("DELETE FROM threads WHERE id='b'", []).unwrap();
+    assert_eq!(
+        super::media_database::collect(profile.path(), &db, now).unwrap(),
+        Some(0)
+    );
+    assert_eq!(
+        super::media_database::collect(profile.path(), &db, now + day - 1).unwrap(),
+        Some(0)
+    );
+    assert_eq!(
+        super::media_database::collect(profile.path(), &db, now + day).unwrap(),
+        Some(1)
+    );
+    let rows: i64 = media
+        .query_row("SELECT count(*) FROM media_chunks", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(rows, 0);
+    let after = std::fs::metadata(profile.path().join(super::media_database::FILE))
+        .unwrap()
+        .len();
+    let page_size: i64 = media
+        .pragma_query_value(None, "page_size", |row| row.get(0))
+        .unwrap();
+    let free: i64 = media
+        .pragma_query_value(None, "freelist_count", |row| row.get(0))
+        .unwrap();
+    assert_eq!(free, 0);
+    assert!(before_bytes - after >= bytes.len() as u64 - page_size as u64);
+}
+
+#[test]
+fn s7_export_reads_the_linked_attachment_from_the_second_database() {
+    let (profile, mut db) = profile();
+    let file = store(&mut db, "a", "preview.png", Cursor::new(b"fixture")).unwrap();
+    let root = crate::profile::ProfileRoot(profile.path().to_owned());
+    let exported = super::renderer_files::attachment(&root, "today", &file.digest, true).unwrap();
+    assert_eq!(exported, "data:image/png;base64,Zml4dHVyZQ==");
+    assert!(super::renderer_files::attachment(&root, "another", &file.digest, true).is_err());
+}
+
+#[test]
+fn s7_a_failed_link_leaves_a_reclaimable_orphan() {
+    let (profile, mut db) = profile();
+    let mut objects = ObjectWrites::open(&db).unwrap();
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    let bytes = b"Saved before the link";
+    assert!(store_in(
+        &tx,
+        &mut objects,
+        "absent",
+        "orphan.png",
+        Cursor::new(bytes)
+    )
+    .is_err());
+    drop(tx);
+    drop(objects);
+    let media = super::media_database::writer(profile.path()).unwrap();
+    let digest = crate::sha256_hex(bytes);
+    let body: Vec<u8> = media
+        .query_row(
+            "SELECT data FROM media_chunks WHERE digest=?",
+            [&digest],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(body, bytes);
+    let now = crate::clock::now();
+    let day = super::media_database::DAY;
+    assert_eq!(
+        super::media_database::collect(profile.path(), &db, now).unwrap(),
+        Some(0)
+    );
+    assert_eq!(
+        super::media_database::collect(profile.path(), &db, now + day).unwrap(),
+        Some(1)
+    );
+}

@@ -2,6 +2,7 @@ mod backup;
 mod barrier;
 mod consolidate;
 mod language;
+pub(crate) mod media_split;
 mod open;
 mod rebuild;
 mod recovery;
@@ -29,6 +30,7 @@ pub enum Up {
     Sql(&'static str),
     Run(fn(&Transaction) -> Result<()>),
     RunProfile(fn(&Transaction, &Path) -> Result<()>),
+    MediaSplit,
 }
 
 pub struct Migration {
@@ -276,6 +278,13 @@ pub const MIGRATIONS: &[Migration] = &[
         rebuilds: false,
         up: Up::RunProfile(schedule_zones::migrate),
     },
+    Migration {
+        version: 29,
+        name: "split_attachments",
+        destructive: true,
+        rebuilds: true,
+        up: Up::MediaSplit,
+    },
 ];
 
 pub const LATEST: i64 = MIGRATIONS[MIGRATIONS.len() - 1].version;
@@ -295,7 +304,7 @@ fn newer(language: Language, found: i64) -> String {
     }
 }
 
-fn enable_wal(db: &Connection) -> Result<()> {
+pub(crate) fn enable_wal(db: &Connection) -> Result<()> {
     let mode: String = db
         .query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))
         .map_err(err)?;
@@ -360,6 +369,7 @@ fn apply_batch<'a>(
             Up::Sql(sql) => tx.execute_batch(sql).map_err(err),
             Up::Run(run) => run(&tx),
             Up::RunProfile(run) => run(&tx, root),
+            Up::MediaSplit => media_split::strip(&tx),
         };
         result.map_err(|reason| (migration, reason))?;
     }
@@ -380,6 +390,12 @@ pub fn apply(db: &mut Connection, root: &Path, list: &[Migration]) -> Result<()>
     let Some(first) = pending.first() else {
         return Ok(());
     };
+    if pending
+        .iter()
+        .any(|migration| matches!(migration.up, Up::MediaSplit))
+    {
+        media_split::require_room(db, root)?;
+    }
     let first_destructive = pending
         .iter()
         .find(|m| m.destructive || m.rebuilds)
@@ -407,6 +423,21 @@ pub fn apply(db: &mut Connection, root: &Path, list: &[Migration]) -> Result<()>
         db.pragma_update(None, "user_version", first.version)
             .map_err(|cause| explain(first, err(cause)))?;
         pending = &pending[1..];
+    }
+    if let Some(index) = pending
+        .iter()
+        .position(|migration| matches!(migration.up, Up::MediaSplit))
+    {
+        let (earlier, rest) = pending.split_at(index);
+        let (split, later) = rest.split_first().expect("media migration");
+        apply_batch(db, earlier, root).map_err(|(migration, reason)| explain(migration, reason))?;
+        media_split::prepare(db, root, saved.as_deref())
+            .map_err(|reason| explain(split, reason))?;
+        apply_batch(db, std::slice::from_ref(split), root)
+            .map_err(|(migration, reason)| explain(migration, reason))?;
+        media_split::stop("removed");
+        media_split::retry_vacuum(db);
+        pending = later;
     }
     apply_batch(db, pending, root).map_err(|(migration, reason)| explain(migration, reason))?;
     backup::finished(root, saved.as_deref())

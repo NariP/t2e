@@ -20,7 +20,7 @@ fn folder(root: &Path) -> PathBuf {
     root.join("backups")
 }
 
-fn free_bytes(path: &Path) -> Result<u64> {
+pub(super) fn free_bytes(path: &Path) -> Result<u64> {
     let stat = rustix::fs::statvfs(path).map_err(err)?;
     Ok(stat.f_bavail.saturating_mul(stat.f_frsize))
 }
@@ -40,9 +40,7 @@ pub(super) fn ensure_room(need: u64, free: u64, language: Language) -> Result<()
     Ok(())
 }
 
-pub fn write(db: &Connection, target: &Path) -> Result<()> {
-    crate::storage::health::allow_backup(db)?;
-    let dir = target.parent().ok_or("Missing backup folder.")?;
+fn stage(db: &Connection, dir: &Path) -> Result<tempfile::NamedTempFile> {
     let size: i64 = db
         .query_row(
             "SELECT page_count*page_size FROM pragma_page_count,pragma_page_size",
@@ -67,10 +65,55 @@ pub fn write(db: &Connection, target: &Path) -> Result<()> {
         }
     }
     partial.as_file().sync_all().map_err(err)?;
-    partial.persist(target).map_err(err)?;
+    Ok(partial)
+}
+
+fn sync_directory(dir: &Path) -> Result<()> {
     fs::File::open(dir)
-        .and_then(|dir| dir.sync_all())
+        .and_then(|file| file.sync_all())
         .map_err(err)
+}
+
+pub fn write(db: &Connection, target: &Path) -> Result<()> {
+    crate::storage::health::allow_backup(db)?;
+    let dir = target.parent().ok_or("Missing backup folder.")?;
+    if super::version(db)? < super::media_split::VERSION {
+        stage(db, dir)?.persist(target).map_err(err)?;
+        return sync_directory(dir);
+    }
+    use crate::storage::media_database as media;
+    let root = media::profile(db)?;
+    let _objects = media::keep_objects(root)?;
+    let attachment_target = media::backup_path(target)?;
+    if occupied(target) {
+        return Err("Choose an unused path for the paired workspace backup.".into());
+    }
+    let workspace = stage(db, dir)?;
+    let media = media::reader(&root.join(media::FILE))?;
+    let attachments = stage(&media, dir)?;
+    let staged_workspace = crate::sqlite::open_with_flags(
+        workspace.path(),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .map_err(err)?;
+    media::attach_path(&staged_workspace, attachments.path())?;
+    media::verify_references(&staged_workspace)?;
+    drop(staged_workspace);
+    attachments
+        .persist_noclobber(&attachment_target)
+        .map_err(err)?;
+    sync_directory(dir)?;
+    if let Err(error) = workspace.persist_noclobber(target) {
+        let _ = fs::remove_file(&attachment_target);
+        return Err(err(error));
+    }
+    sync_directory(dir)
+}
+
+fn occupied(workspace: &Path) -> bool {
+    workspace.exists()
+        || crate::storage::media_database::backup_path(workspace)
+            .is_ok_and(|attachment| attachment.exists())
 }
 
 fn names(dir: &Path) -> Result<Vec<String>> {
@@ -85,7 +128,13 @@ fn write_retry(db: &Connection, dir: &Path, original: &Path) -> Result<PathBuf> 
         .file_stem()
         .and_then(|name| name.to_str())
         .ok_or("Missing original backup name.")?;
-    let retry = dir.join(format!("{stem}-retry.sqlite3"));
+    let mut retry = dir.join(format!("{stem}-retry.sqlite3"));
+    if super::version(db)? >= super::media_split::VERSION && occupied(&retry) {
+        retry = dir.join(format!(
+            "{stem}-retry-{}.sqlite3",
+            uuid::Uuid::new_v4().simple()
+        ));
+    }
     write(db, &retry)?;
     Ok(retry)
 }
@@ -130,7 +179,7 @@ pub(super) fn before(
         _ => format!("{PREFIX}{first}.sqlite3"),
     };
     let target = dir.join(&name);
-    let saved = if target.is_file() {
+    let saved = if occupied(&target) {
         write_retry(db, &dir, &target)?
     } else {
         write(db, &target)?;
@@ -140,29 +189,115 @@ pub(super) fn before(
     Ok(Some(saved))
 }
 
+pub(super) fn before_media_split(
+    db: &Connection,
+    root: &Path,
+    current: Option<&Path>,
+) -> Result<()> {
+    let folder = folder(root);
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&folder)
+        .map_err(err)?;
+    let path = folder.join("workspace.pre-v29.sqlite3");
+    if let Some(current) = current {
+        if current
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with("workspace.pre-v29"))
+        {
+            return Ok(());
+        }
+        let link = if path.exists() {
+            folder.join(format!(
+                "workspace.pre-v29-retry-{}.sqlite3",
+                uuid::Uuid::new_v4().simple()
+            ))
+        } else {
+            path
+        };
+        fs::hard_link(current, link).map_err(err)?;
+        return sync_directory(&folder);
+    }
+    if path.is_file() {
+        write_retry(db, &folder, &path)?;
+    } else {
+        write(db, &path)?;
+    }
+    Ok(())
+}
+
 pub(super) fn list(root: &Path) -> Vec<PathBuf> {
     let dir = folder(root);
     names(&dir)
         .unwrap_or_default()
         .into_iter()
-        .filter(|name| name.starts_with(PREFIX) && name.ends_with(".sqlite3"))
+        .filter(|name| {
+            name.starts_with(PREFIX)
+                && name.ends_with(".sqlite3")
+                && !name.ends_with(".media.sqlite3")
+        })
         .map(|name| dir.join(name))
         .collect()
 }
 
 pub(super) fn keep_replaced(root: &Path, current: &Path) -> Result<PathBuf> {
+    use crate::storage::media_database as media;
     let dir = folder(root);
     fs::create_dir_all(&dir).map_err(err)?;
-    let target = dir.join("workspace.replaced.sqlite3");
-    let journal = dir.join("workspace.replaced.sqlite3-wal");
-    for path in [&target, &journal] {
-        match fs::remove_file(path) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(err(e)),
-            _ => (),
+    let nominal = dir.join("workspace.replaced.sqlite3");
+    let target = if occupied(&nominal) {
+        dir.join(format!(
+            "workspace.replaced-{}.sqlite3",
+            uuid::Uuid::new_v4().simple()
+        ))
+    } else {
+        nominal
+    };
+    let journal = companion_wal(&target);
+    let sidecar = media::backup_path(&target)?;
+    let sidecar_wal = companion_wal(&sidecar);
+    let media_path = root.join(media::FILE);
+    let _objects = media::keep_objects(root)?;
+    if media_path.is_file() {
+        if let Ok(snapshot) = media::reader(&media_path).and_then(|db| stage(&db, &dir)) {
+            snapshot.persist(&sidecar).map_err(err)?;
+            remove_missing_ok(&sidecar_wal)?;
+        } else {
+            copy_preserving_bytes(&media_path, &sidecar, &dir)?;
+            let live_wal = root.join("media.sqlite3-wal");
+            if live_wal.is_file() {
+                copy_preserving_bytes(&live_wal, &sidecar_wal, &dir)?;
+            } else {
+                remove_missing_ok(&sidecar_wal)?;
+            }
         }
+        sync_directory(&dir)?;
     }
     fs::hard_link(current, &target).map_err(err)?;
+    sync_directory(&dir)?;
     Ok(journal)
+}
+
+fn companion_wal(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push("-wal");
+    PathBuf::from(name)
+}
+
+fn remove_missing_ok(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(err(e)),
+        _ => Ok(()),
+    }
+}
+
+fn copy_preserving_bytes(source: &Path, destination: &Path, dir: &Path) -> Result<()> {
+    let file = tempfile::NamedTempFile::new_in(dir).map_err(err)?;
+    fs::copy(source, file.path()).map_err(err)?;
+    file.as_file().sync_all().map_err(err)?;
+    file.persist(destination).map_err(err)?;
+    Ok(())
 }
 
 pub(super) fn settled(root: &Path) {
@@ -178,12 +313,17 @@ pub(super) fn finished(root: &Path, saved: Option<&Path>) -> Result<()> {
     for name in names(&dir)? {
         let path = dir.join(&name);
         if name.starts_with(PREFIX)
+            && !name.ends_with(".media.sqlite3")
+            && !name.starts_with("workspace.pre-v29")
             && name != FIRST
             && path != saved
             && Some(&path) != original.as_ref()
             && saved != dir.join(FIRST)
         {
-            fs::remove_file(path).map_err(err)?;
+            fs::remove_file(&path).map_err(err)?;
+            if let Ok(paired) = crate::storage::media_database::backup_path(&path) {
+                let _ = fs::remove_file(paired);
+            }
         }
     }
     settled(root);

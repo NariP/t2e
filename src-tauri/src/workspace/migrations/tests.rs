@@ -264,7 +264,10 @@ fn a_used_workspace_is_backed_up_once_before_its_first_version() {
     let before = old(&root);
     drop(before);
     drop(model::database(root.path()).unwrap());
-    assert_eq!(saved(&root), ["workspace.pre-v1.sqlite3"]);
+    assert_eq!(
+        saved(&root),
+        ["workspace.pre-v1.sqlite3", "workspace.pre-v29.sqlite3"]
+    );
     let path = root.path().join("backups/workspace.pre-v1.sqlite3");
     assert_eq!(path.metadata().unwrap().permissions().mode() & 0o077, 0);
     let copy = Connection::open(&path).unwrap();
@@ -487,8 +490,8 @@ fn a_process_that_opened_the_workspace_cannot_restore_it() {
     assert_eq!(bodies(&file(&root)), ["After"]);
 
     let read = tempdir().unwrap();
-    let raw = old(&read);
-    raw.pragma_update(None, "user_version", LATEST).unwrap();
+    let mut raw = old(&read);
+    apply(&mut raw, read.path(), MIGRATIONS).unwrap();
     let Reader::Current(_open) = reader(&file(&read)).unwrap() else {
         panic!("current")
     };
@@ -1137,6 +1140,11 @@ fn a_file_replaced_while_waiting_for_the_lock_is_the_one_that_opens() {
     let waiting = moved.path().join("profile");
     fs::create_dir(&waiting).unwrap();
     fs::copy(file(&root), waiting.join("workspace.sqlite3")).unwrap();
+    fs::copy(
+        root.path().join("media.sqlite3"),
+        waiting.join("media.sqlite3"),
+    )
+    .unwrap();
     let restoring = barrier::exclusive(&waiting).unwrap().unwrap();
     std::thread::scope(|scope| {
         let opened = scope.spawn(|| {
@@ -1148,6 +1156,11 @@ fn a_file_replaced_while_waiting_for_the_lock_is_the_one_that_opens() {
             _ => vec![],
         });
         std::thread::sleep(Duration::from_millis(150));
+        fs::rename(
+            crate::storage::media_database::backup_path(&replacement).unwrap(),
+            waiting.join("media.sqlite3"),
+        )
+        .unwrap();
         fs::rename(&replacement, waiting.join("workspace.sqlite3")).unwrap();
         drop(restoring);
         assert_eq!(opened.join().unwrap(), ["New file"]);
@@ -1239,6 +1252,11 @@ fn a_read_connection_keeps_the_workspace_claimed_while_it_is_opened_for_writing(
     for _ in 0..60 {
         let root = tempdir().unwrap();
         fs::copy(&copy, file(&root)).unwrap();
+        fs::copy(
+            crate::storage::media_database::backup_path(&copy).unwrap(),
+            root.path().join("media.sqlite3"),
+        )
+        .unwrap();
         let Reader::Current(_reading) = reader(&file(&root)).unwrap() else {
             panic!("current")
         };
@@ -1355,7 +1373,11 @@ fn a_start_that_cannot_open_the_workspace_says_why_and_offers_the_newest_backup(
     let recent = newer.path().join("backups/workspace.pre-v9.sqlite3");
     fs::copy(&saved, &recent).unwrap();
     let unusable = newer.path().join("backups/workspace.pre-v10.sqlite3");
-    write_backup(&db, &unusable).unwrap();
+    fs::copy(&recent, &unusable).unwrap();
+    Connection::open(&unusable)
+        .unwrap()
+        .pragma_update(None, "user_version", LATEST + 1)
+        .unwrap();
     drop(db);
     let failure = start_failure(&newer);
     let recent = recent.canonicalize().unwrap();
@@ -1490,4 +1512,105 @@ fn s6_restoring_a_healthy_backup_discards_the_previous_integrity_state() {
     let db = model::database(root.path()).unwrap();
     assert_eq!(version(&db).unwrap(), LATEST);
     assert_eq!(strings(&db, "SELECT body FROM messages"), ["Earlier"]);
+}
+
+#[test]
+fn s7_media_child_process() {
+    let Some(root) = std::env::var_os("T2E_TEST_MEDIA_SPLIT_ROOT") else {
+        return;
+    };
+    model::database(Path::new(&root)).unwrap();
+    panic!("migration did not stop at the requested step");
+}
+
+#[test]
+fn s7_split_resumes_after_process_death_at_every_boundary() {
+    use std::process::Command;
+    for phase in ["copied", "verified", "removed"] {
+        let root = tempdir().unwrap();
+        let mut db = old(&root);
+        s3b_apply(&mut db, &root, 28);
+        let bytes = b"one verified chunk";
+        let digest = crate::sha256_hex(bytes);
+        db.execute(
+            "INSERT INTO media_objects(digest,size) VALUES(?1,?2)",
+            rusqlite::params![digest, bytes.len() as i64],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO media_chunks(digest,sequence,data) VALUES(?1,0,?2)",
+            rusqlite::params![digest, &bytes[..]],
+        )
+        .unwrap();
+        drop(db);
+        let result = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "workspace::migrations::tests::s7_media_child_process",
+            ])
+            .env("T2E_TEST_MEDIA_SPLIT_ROOT", root.path())
+            .env("T2E_TEST_MEDIA_SPLIT_STOP", phase)
+            .output()
+            .unwrap();
+        assert_eq!(
+            result.status.code(),
+            Some(71),
+            "{phase}: {}",
+            String::from_utf8_lossy(&result.stdout)
+        );
+        let raw = Connection::open(file(&root)).unwrap();
+        assert_eq!(
+            version(&raw).unwrap(),
+            if phase == "removed" { 29 } else { 28 }
+        );
+        assert_eq!(
+            model::table_exists(&raw, "media_chunks").unwrap(),
+            phase != "removed"
+        );
+        if phase == "removed" {
+            assert!(media_split::vacuum_pending(&raw).unwrap());
+        }
+        drop(raw);
+        let reopened = model::database(root.path()).unwrap();
+        assert_eq!(version(&reopened).unwrap(), 29);
+        assert!(!media_split::vacuum_pending(&reopened).unwrap());
+        let body: Vec<u8> = reopened
+            .query_row(
+                "SELECT data FROM media_store.media_chunks WHERE digest=?",
+                [&digest],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(body, bytes);
+    }
+}
+
+#[test]
+fn s7_digest_mismatch_leaves_old_attachment_tables_and_version_intact() {
+    let root = tempdir().unwrap();
+    let mut db = old(&root);
+    s3b_apply(&mut db, &root, 28);
+    let digest = crate::sha256_hex(b"valid");
+    db.execute(
+        "INSERT INTO media_objects(digest,size) VALUES(?1,5)",
+        [&digest],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO media_chunks(digest,sequence,data) VALUES(?1,0,?2)",
+        rusqlite::params![digest, &b"other"[..]],
+    )
+    .unwrap();
+    assert!(apply(&mut db, root.path(), MIGRATIONS)
+        .unwrap_err()
+        .contains("content verification"));
+    assert_eq!(version(&db).unwrap(), 28);
+    let chunk: Vec<u8> = db
+        .query_row(
+            "SELECT data FROM media_chunks WHERE digest=?",
+            [&digest],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(chunk, b"other");
 }

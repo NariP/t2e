@@ -37,6 +37,36 @@ async function settings(root, name) {
   if (!info.isFile()) throw new Error("Choose a regular file for development settings.");
   return JSON.parse(await readFile(file, "utf8"));
 }
+async function cloneAttachments(root, target) {
+  const file = join(root, "media.sqlite3");
+  if (!(await metadata(file))?.isFile()) {
+    throw new Error("The workspace's attachment database is missing.");
+  }
+  const source = new DatabaseSync(file, { readOnly: true, allowExtension: false });
+  const copy = join(target, "media.sqlite3");
+  try {
+    await backup(source, copy);
+  } finally {
+    source.close();
+  }
+  const workspace = new DatabaseSync(join(target, "workspace.sqlite3"), { readOnly: true });
+  try {
+    workspace.prepare("ATTACH DATABASE ? AS media_store").run(copy);
+    const missing = workspace
+      .prepare(`SELECT EXISTS(
+      SELECT 1 FROM (
+        SELECT digest FROM media_links UNION SELECT digest FROM message_attachments
+        UNION SELECT digest FROM media_drafts
+      ) refs WHERE NOT EXISTS(SELECT 1 FROM media_store.media_objects o WHERE o.digest=refs.digest)
+    ) AS missing`)
+      .get();
+    if (missing.missing) {
+      throw new Error("Attachments changed during the copy. Start the copied profile again.");
+    }
+  } finally {
+    workspace.close();
+  }
+}
 async function cloneProfile(source, target) {
   const root = await realpath(source);
   const workspace = join(root, "workspace.sqlite3");
@@ -53,7 +83,9 @@ async function cloneProfile(source, target) {
     } finally {
       db.close();
     }
+    if (version >= 29) await cloneAttachments(root, target);
     const copy = new DatabaseSync(join(target, "workspace.sqlite3"));
+
     try {
       if (workspaceVersion(copy) !== version)
         throw new Error("The copied workspace has another schema version.");

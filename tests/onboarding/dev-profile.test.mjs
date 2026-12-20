@@ -123,3 +123,44 @@ test("the copy keeps the schema version and a newer workspace is refused", async
     /newer version/,
   );
 });
+
+test("S7 copies split attachments and refuses a copy with missing referenced objects", async (t) => {
+  const source = await mkdtemp(join(tmpdir(), "t2e-dev-media-"));
+  t.after(() => rm(source, { recursive: true, force: true }));
+  const workspace = new DatabaseSync(join(source, "workspace.sqlite3"));
+  workspace.exec(`PRAGMA user_version=29;
+    CREATE TABLE media_links(digest TEXT);
+    CREATE TABLE media_drafts(digest TEXT);
+    CREATE TABLE message_attachments(digest TEXT);
+    INSERT INTO media_links VALUES('fixture');`);
+  workspace.close();
+  const media = new DatabaseSync(join(source, "media.sqlite3"));
+  try {
+    media.exec(`PRAGMA user_version=1;
+      CREATE TABLE media_objects(digest TEXT PRIMARY KEY);
+      CREATE TABLE media_chunks(digest TEXT, sequence INTEGER, data BLOB);
+      INSERT INTO media_objects VALUES('fixture');
+      INSERT INTO media_chunks VALUES('fixture',0,X'010203');`);
+    await withDevProfile(source, async (env) => {
+      assert.ok((await readdir(env.T2E_PROFILE_ROOT)).includes("media.sqlite3"));
+      const copied = new DatabaseSync(join(env.T2E_PROFILE_ROOT, "media.sqlite3"), {
+        readOnly: true,
+      });
+      try {
+        assert.equal(
+          copied.prepare("SELECT hex(data) AS bytes FROM media_chunks").get().bytes,
+          "010203",
+        );
+      } finally {
+        copied.close();
+      }
+    });
+    media.exec("DELETE FROM media_objects");
+    await assert.rejects(
+      withDevProfile(source, async () => assert.fail("must not open the incomplete copy")),
+      /Attachments changed during the copy/,
+    );
+  } finally {
+    media.close();
+  }
+});
