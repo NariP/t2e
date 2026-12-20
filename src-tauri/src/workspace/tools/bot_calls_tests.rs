@@ -1091,7 +1091,7 @@ fn resuming_a_task_reports_followup_id_and_pending_ahead_and_merge_waiver_allows
     );
     for idx in 1..=30 {
         f.db.execute(
-            "INSERT INTO followups(thread,text,options,rank,state) VALUES(?1,?2,'{}',?3,'sent')",
+            "INSERT INTO followups(thread,text,options,rank,state) VALUES(?1,?2,'{}',?3,'failed')",
             rusqlite::params![child, format!("old {idx}"), idx],
         )
         .unwrap();

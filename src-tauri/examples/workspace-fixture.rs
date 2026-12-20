@@ -893,7 +893,7 @@ fn main() -> Result<(), String> {
                     &root.0.join("fixture-package"),
                 )?)
                 .map_err(|e| e.to_string()),
-                "fixture_thread_activity" => db.execute("UPDATE thread_activity SET updated=?1 WHERE thread=?2",[args["updated"].as_str().ok_or("Specify fixture time")?,args["id"].as_str().ok_or("Specify thread")?]).map(|n|json!(n)).map_err(|e|e.to_string()),
+                "fixture_thread_activity" => db.execute("UPDATE thread_activity SET updated_at=unixepoch(?1) WHERE thread=?2",[args["updated"].as_str().ok_or("Specify fixture time")?,args["id"].as_str().ok_or("Specify thread")?]).map(|n|json!(n)).map_err(|e|e.to_string()),
                 "fixture_archive_tick" => t2e::workspace::model::delegation::archive_due(&db,args["at"].as_i64().ok_or("Specify fixture time")?).map(|n|json!(n)),
                 "fixture_report_tick" => t2e::today::report_tick(&mut db,args["at"].as_i64().ok_or("Specify fixture time")?).map(|next|json!(next)),
                 "fixture_flow_autonomy"=> {

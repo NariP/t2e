@@ -1730,7 +1730,7 @@ fn renderer_index_prioritizes_pending_task_decisions_until_resolved() {
     assert_eq!(approvals[0]["thread"], "child");
     assert_eq!(approvals[0]["prompt"], "Check changes");
     db.execute(
-        "UPDATE thread_decisions SET state='approved' WHERE id='ask'",
+        "UPDATE thread_decisions SET state='answered',answer='approve' WHERE id='ask'",
         [],
     )
     .unwrap();
@@ -1910,24 +1910,17 @@ fn parity_index_only_sends_changed_threads_and_invalidates_selected_details() {
 
 #[test]
 fn a_cancelled_inquiry_is_shown_for_half_an_hour_and_old_records_are_not() {
-    let db = Connection::open_in_memory().unwrap();
+    let profile = tempdir().unwrap();
+    let db = database(profile.path()).unwrap();
     db.execute_batch(
-        "PRAGMA foreign_keys=ON;
-         CREATE TABLE conversation_mail(request TEXT PRIMARY KEY,source TEXT NOT NULL,target TEXT NOT NULL,
-            action TEXT NOT NULL,instruction TEXT NOT NULL,queue_request TEXT NOT NULL UNIQUE,state TEXT NOT NULL DEFAULT 'queued');",
-    )
-    .unwrap();
-    crate::workspace::legacy_baseline::workspace::relay(&db).unwrap();
-    crate::workspace::legacy_baseline::workspace::relay(&db).unwrap();
-    db.execute_batch(
-        "PRAGMA foreign_keys=OFF;
-         CREATE TABLE threads(id TEXT PRIMARY KEY,title TEXT);
-         CREATE TABLE followups(id INTEGER PRIMARY KEY,request TEXT,state TEXT);
-         INSERT INTO threads VALUES('from','From'),('to','To');
+        "INSERT INTO spaces(id,kind,name,org) VALUES('inquiry-project','project','Fixture','personal');
+         INSERT INTO threads(id,space,title) VALUES
+            ('from','inquiry-project','From'),('to','inquiry-project','To');
          INSERT INTO conversation_mail(request,source,target,action,instruction,queue_request,state) VALUES
             ('old','from','to','ask','Old','q0','cancelled'),('now','from','to','ask','Now','q1','queued'),
             ('open','from','to','ask','Open','q2','queued');
-         INSERT INTO followups(request,state) VALUES('q1','ready'),('q2','ready');",
+         INSERT INTO followups(thread,text,options,rank,request) VALUES
+            ('to','Now','{}',1,'q1'),('to','Open','{}',2,'q2');",
     )
     .unwrap();
     let expired = || -> std::collections::BTreeMap<String, bool> {
@@ -1945,11 +1938,75 @@ fn a_cancelled_inquiry_is_shown_for_half_an_hour_and_old_records_are_not() {
     let shown = expired();
     assert!(shown["old"] && !shown["now"] && !shown["open"]);
     db.execute(
-        "UPDATE conversation_mail SET closed=closed-1801 WHERE request='now'",
+        "UPDATE conversation_mail SET closed_at=closed_at-1801 WHERE request='now'",
         [],
     )
     .unwrap();
     assert!(expired()["now"]);
+
+    let queued: i64 = db
+        .query_row("SELECT id FROM followups WHERE request='q2'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    followups::control(&db, "to", queued, followups::Control::Delete, "", None).unwrap();
+    let closed_at: i64 = db
+        .query_row(
+            "SELECT closed_at FROM conversation_mail WHERE request='open' AND state='cancelled'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(closed_at > 0);
+    assert!(!expired()["open"]);
+}
+
+#[test]
+fn s3c_today_uses_latest_activity_before_thread_insertion_order() {
+    let profile = tempdir().unwrap();
+    let db = database(profile.path()).unwrap();
+    db.execute_batch(
+        "INSERT OR IGNORE INTO spaces(id,kind,name,org) VALUES('today','today','Today','');
+         INSERT INTO threads(id,space,title) VALUES
+             ('first','today','First'), ('second','today','Second');
+         UPDATE thread_activity SET updated_at=20 WHERE thread='first';
+         UPDATE thread_activity SET updated_at=10 WHERE thread='second';",
+    )
+    .unwrap();
+    assert_eq!(active_today(&db).unwrap().as_deref(), Some("first"));
+    db.execute("UPDATE threads SET archived=1 WHERE id='first'", [])
+        .unwrap();
+    assert_eq!(active_today(&db).unwrap().as_deref(), Some("second"));
+}
+
+#[test]
+fn s3c_task_envelope_keeps_the_latest_grants_and_references() {
+    let profile = tempdir().unwrap();
+    let db = database(profile.path()).unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('envelope-project','project','Fixture','personal');
+         INSERT INTO threads(id,space,title) VALUES
+             ('parent','envelope-project','Parent'), ('child','envelope-project','Child');
+         INSERT INTO tasks(request,parent,child,prompt) VALUES('fixture','parent','child','Task');",
+    ).unwrap();
+    delegation::save_envelope(&db, "child", &["old".into()], &["old-ref".into()]).unwrap();
+    db.execute(
+        "UPDATE task_envelopes SET updated_at=1 WHERE child='child'",
+        [],
+    )
+    .unwrap();
+    delegation::save_envelope(&db, "child", &["current".into()], &["source".into()]).unwrap();
+    let saved = delegation::read_envelope(&db, "child").unwrap().unwrap();
+    assert_eq!(saved.grants, ["current"]);
+    assert_eq!(saved.refs, ["source"]);
+    let updated_at: i64 = db
+        .query_row(
+            "SELECT updated_at FROM task_envelopes WHERE child='child'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(updated_at > 1);
 }
 
 #[test]

@@ -635,7 +635,7 @@ async fn phone_today_requires_every_visible_and_hidden_organization() {
         .unwrap();
     }
     db.execute_batch(r#"INSERT INTO threads(id,space,title) VALUES('desktop','today','Desktop'),('older','today','Old');
-        UPDATE thread_activity SET updated='2000-01-01' WHERE thread='older';
+        UPDATE thread_activity SET updated_at=unixepoch('2000-01-01') WHERE thread='older';
         INSERT INTO messages(thread,role,body) VALUES('desktop','user','Shared conversation');
         INSERT INTO thread_run_settings(thread,request,settings) VALUES('desktop','turn','{"runner":"codex","model":"fixture","effort":null}');
         INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES('ask','desktop','turn','turn','approval','Allow?','[]','{"runner":"codex","model":"fixture","effort":null}');"#).unwrap();
@@ -1203,7 +1203,7 @@ async fn generation_panel_respects_read_only_and_organization_scope() {
         .unwrap();
     crate::workspace::legacy_baseline::on_demand::creative(&db).unwrap();
     db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','bot','bot','shared');INSERT INTO threads(id,space,title) VALUES('t','p','talk')").unwrap();
-    db.execute("INSERT INTO creative_jobs(id,thread,org,state,input,due,created) VALUES('j','t','shared','queued',?,1,1)",[json!({"prompt":"river","connector":"missing","model":"test"}).to_string()]).unwrap();
+    db.execute("INSERT INTO creative_jobs(id,thread,org,state,input,due,created_at) VALUES('j','t','shared','queued',?,1,1)",[json!({"prompt":"river","connector":"missing","model":"test"}).to_string()]).unwrap();
     let saved =
         crate::storage::media::store(&mut db, "t", "image.png", std::io::Cursor::new(b"fixture"))
             .unwrap();

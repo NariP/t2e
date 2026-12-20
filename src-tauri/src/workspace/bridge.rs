@@ -603,7 +603,7 @@ pub(crate) fn expire(db: &rusqlite::Transaction<'_>, thread: &str) -> Result<(),
     .map_err(|e| e.to_string())?;
     decisions::settle(db, Settlement::ExpireLiveThread, [thread])?;
     decisions::settle(db, Settlement::CloseLoginThread, [thread])?;
-    db.execute("DELETE FROM live_decisions WHERE thread=?", [thread])
+    db.execute("DELETE FROM live_decisions WHERE decision IN (SELECT id FROM thread_decisions WHERE thread=?)", [thread])
         .map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -688,8 +688,8 @@ fn ask(db: &Connection, request: &Request, event: &Value) -> Result<(), String> 
             ],
         )?;
         tx.execute(
-            "INSERT OR IGNORE INTO live_decisions(decision,thread,questions) VALUES(?,?,?)",
-            params![id, request.thread, Value::Array(questions).to_string()],
+            "INSERT OR IGNORE INTO live_decisions(decision,questions) VALUES(?,?)",
+            params![id, Value::Array(questions).to_string()],
         )
         .map_err(crate::err)?;
         Ok(())
@@ -764,7 +764,7 @@ pub(crate) fn answer(
 ) -> Result<Answer, String> {
     let row: Option<(String, String, String)> = db
         .query_row(
-            "SELECT d.kind,d.choices,l.questions FROM live_decisions l JOIN thread_decisions d ON d.id=l.decision WHERE l.decision=? AND l.thread=? AND d.state='pending'",
+            "SELECT d.kind,d.choices,l.questions FROM live_decisions l JOIN thread_decisions d ON d.id=l.decision WHERE l.decision=? AND d.thread=? AND d.state='pending'",
             params![id, thread],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )

@@ -94,7 +94,7 @@ fn execute(
 ) -> Result<()> {
     let active:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM spaces s JOIN threads t ON t.space=s.id WHERE s.id=? AND s.org=? AND s.connected=1 AND t.id=? AND t.archived=0)",rusqlite::params![task.spec.project,task.org,task.turn.id],|r|r.get(0)).map_err(|e|e.to_string())?;
     if !active {
-        return Err("Routine project or conversation is no longer active.".into());
+        return Err(model::INACTIVE_TARGET.into());
     }
     if let Some(reference) = task.spec.artifact_ref.as_ref() {
         let steps = artifact::resolve(root, &task.org, Some(&task.spec.project), reference)?;

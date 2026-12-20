@@ -146,7 +146,8 @@ fn multi_org_client_requests_follow_thread_ownership_and_current_device_scope() 
             org
         );
         if org == "b" {
-            db.execute("UPDATE remote_devices SET org='a'", []).unwrap();
+            db.execute("UPDATE remote_devices SET org=json_array('a')", [])
+                .unwrap();
             assert_eq!(clients::inbox(&db, org, now).unwrap(), json!([]));
             assert!(clients::accept(&mut db, org, id, now).is_err());
             assert!(clients::respond(&mut db, org, id, org, now).is_err());

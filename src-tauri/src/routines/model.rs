@@ -586,6 +586,8 @@ pub struct BusyOutcome {
     pub reason: &'static str,
 }
 
+pub(super) const INACTIVE_TARGET: &str = "Routine project or conversation is no longer active.";
+
 pub fn claim_due(db: &mut Connection, now: i64) -> Result<(Option<Dispatch>, Vec<BusyOutcome>)> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -661,6 +663,22 @@ pub fn claim_due(db: &mut Connection, now: i64) -> Result<(Option<Dispatch>, Vec
     let mut changed = Vec::new();
     for (request, routine, org, raw, parent) in ready {
         let spec: Definition = serde_json::from_str(&raw).map_err(err)?;
+        let missing = tx
+            .execute(
+                "UPDATE routine_runs SET status='failed',detail=?1,thread=NULL
+             WHERE id=?2 AND ?3 IS NOT NULL AND NOT EXISTS(SELECT 1 FROM threads WHERE id=?3)",
+                params![INACTIVE_TARGET, request, spec.thread],
+            )
+            .map_err(err)?;
+        if missing != 0 {
+            schedule_dependents(&tx, &request, "failure", now)?;
+            changed.push(BusyOutcome {
+                routine,
+                status: "failed",
+                reason: "target_missing",
+            });
+            continue;
+        }
         if spec.thread.is_none() && folder_busy(&tx, &spec.project)? {
             tx.execute(
                 "UPDATE routine_runs SET detail='target_busy' WHERE id=?",
@@ -737,6 +755,10 @@ fn complete(db: &Connection, request: &str, state: &str, detail: &str, at: i64) 
     } else {
         "failure"
     };
+    schedule_dependents(db, request, condition, at)
+}
+
+fn schedule_dependents(db: &Connection, request: &str, condition: &str, at: i64) -> Result<()> {
     let mut q=db.prepare("SELECT id FROM routines WHERE parent=(SELECT routine FROM routine_runs WHERE id=?) AND enabled=1 AND json_extract(definition,'$.trigger.on') IN (?, 'always')").map_err(err)?;
     let ids = q
         .query_map(params![request, condition], |r| r.get::<_, String>(0))

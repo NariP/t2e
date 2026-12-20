@@ -100,7 +100,7 @@ fn archiving_from_the_conversation_waits_for_the_card_and_runs_once() {
     assert_eq!(card["rows"][0]["value"], "Old draft", "{card}");
     let created: i64 =
         f.db.query_row(
-            "SELECT created FROM tickets WHERE ticket=?",
+            "SELECT created_at FROM tickets WHERE ticket=?",
             [&ticket],
             |r| r.get(0),
         )

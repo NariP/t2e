@@ -130,7 +130,7 @@ pub(crate) fn control_in_tx(
         Control::Delete => {
             super::delegation::close_revision(db, &original, "cancelled")?;
             db.execute(
-                "UPDATE conversation_mail SET state='cancelled',closed=unixepoch() WHERE queue_request=?",
+                "UPDATE conversation_mail SET state='cancelled',closed_at=unixepoch() WHERE queue_request=?",
                 [original],
             )
             .map_err(error)?;

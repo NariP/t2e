@@ -193,7 +193,7 @@ pub fn save(db: &Connection, before: &str, run: &Run) -> Result<bool> {
     }
     Ok(db
         .execute(
-            "UPDATE workflow_runs SET body=?,state=?,updated=unixepoch() WHERE id=? AND body=?",
+            "UPDATE workflow_runs SET body=?,state=?,updated_at=unixepoch() WHERE id=? AND body=?",
             params![body, run.status.name(), run.id.to_string(), before],
         )
         .map_err(err)?

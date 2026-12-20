@@ -13,6 +13,29 @@ fn line(path: &Path, v: Value) {
     .unwrap();
 }
 #[test]
+fn s3c_external_search_returns_iso_activity_times_in_newest_first_order() {
+    let root = tempfile::tempdir().unwrap();
+    let db = open(root.path()).unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org,path) VALUES('fixture','project','Project','personal','/fixture');
+         INSERT INTO threads(id,space,title) VALUES
+           ('old','fixture','Release review'), ('new','fixture','Release notes');
+         INSERT INTO external_logs(thread,project,runner,remote_id,path) VALUES
+           ('old','fixture','claude','old','old.jsonl'), ('new','fixture','claude','new','new.jsonl');
+         UPDATE thread_activity SET updated_at=unixepoch('2024-01-01T00:00:00Z') WHERE thread='old';
+         UPDATE thread_activity SET updated_at=unixepoch('2025-01-01T00:00:00Z') WHERE thread='new';",
+    ).unwrap();
+    let result = search(root.path(), "fixture", "claude", "release", None).unwrap();
+    assert_eq!(
+        result["sessions"],
+        json!([
+            {"id":"new","provider":"claude","title":"Release notes","cwd":"/fixture","updatedAt":"2025-01-01T00:00:00.000Z"},
+            {"id":"old","provider":"claude","title":"Release review","cwd":"/fixture","updatedAt":"2024-01-01T00:00:00.000Z"},
+        ])
+    );
+}
+
+#[test]
 fn selected_same_repo_imports_claude_and_codex_continues_once_after_restart_only() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path().join("repo");

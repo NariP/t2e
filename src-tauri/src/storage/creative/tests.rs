@@ -388,7 +388,7 @@ fn panel_keeps_history_and_scopes_actions_to_visible_jobs() {
         ("d", "a1", "done"),
         ("e", "b1", "queued"),
     ] {
-        db.execute("INSERT INTO creative_jobs(id,thread,org,state,input,due,created,remote) VALUES(?,?,'personal',?,?,1,1,'saved')",params![id,thread,state,json!({"prompt":id,"model":"test","connector":"missing"}).to_string()]).unwrap();
+        db.execute("INSERT INTO creative_jobs(id,thread,org,state,input,due,created_at,remote) VALUES(?,?,'personal',?,?,1,1,'saved')",params![id,thread,state,json!({"prompt":id,"model":"test","connector":"missing"}).to_string()]).unwrap();
     }
     let act = |op: &str, id: &str| {
         handle(

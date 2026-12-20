@@ -54,7 +54,7 @@ fn assign(f: &Fixture, key: &str, at: i64) -> String {
         .unwrap()
         .to_owned();
     f.db.execute(
-        "UPDATE thread_activity SET updated=strftime('%Y-%m-%dT%H:%M:%fZ',?,'unixepoch') WHERE thread=?",
+        "UPDATE thread_activity SET updated_at=? WHERE thread=?",
         params![at, child],
     )
     .unwrap();
@@ -347,13 +347,13 @@ fn reopening_the_app_closes_a_task_whose_dead_run_was_asking_for_approval() {
     job(&f, "asking", &child, "uncertain", START, "uncertain");
     ask(&f, "live", &child, "asking", "approval");
     f.db.execute(
-        "INSERT INTO live_decisions(decision,thread,questions) VALUES('live',?,'[]')",
-        [&child],
+        "INSERT INTO live_decisions(decision,questions) VALUES('live','[]')",
+        [],
     )
     .unwrap();
     ask(&f, "chat", "parent", "chat-run", "approval");
     f.db.execute(
-        "INSERT INTO live_decisions(decision,thread,questions) VALUES('chat','parent','[]')",
+        "INSERT INTO live_decisions(decision,questions) VALUES('chat','[]')",
         [],
     )
     .unwrap();

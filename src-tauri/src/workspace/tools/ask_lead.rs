@@ -46,7 +46,7 @@ fn resolve_lead(ctx: &Context, org_fallback: &str, board_id: Option<&str>) -> Re
         let row: Option<(String, Option<String>, String)> = ctx
             .db
             .query_row(
-                "SELECT lead_thread, lead_bot, org_id FROM swarm_boards WHERE id=?1",
+                "SELECT coalesce(lead_thread,''), lead_bot, org_id FROM swarm_boards WHERE id=?1",
                 [bid],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
@@ -72,7 +72,7 @@ fn resolve_lead(ctx: &Context, org_fallback: &str, board_id: Option<&str>) -> Re
                 let via_member: Option<(String, Option<String>, String)> = ctx
                     .db
                     .query_row(
-                        "SELECT b.lead_thread, b.lead_bot, b.org_id
+                        "SELECT coalesce(b.lead_thread,''), b.lead_bot, b.org_id
                          FROM swarm_members m JOIN swarm_boards b ON b.id=m.board_id
                          WHERE m.thread_id=?1 ORDER BY m.created_at DESC LIMIT 1",
                         [ctx.thread],
@@ -362,6 +362,43 @@ mod tests {
     use super::super::tests::call_noting;
     use crate::workspace::model::database;
     use serde_json::json;
+
+    #[test]
+    fn s3c_board_lead_lookups_accept_a_deleted_leads_thread() {
+        let home = tempfile::tempdir().unwrap();
+        let db = database(home.path()).unwrap();
+        db.execute_batch(
+            "INSERT INTO spaces(id,kind,name,org) VALUES('swarm-fixture','project','Fixture','team');
+             INSERT INTO threads(id,space,title) VALUES
+               ('lead','swarm-fixture','Lead'), ('member','swarm-fixture','Member');
+             INSERT INTO swarm_boards(id,org_id,repo_root,title,created_at,lead_thread)
+               VALUES('board','team','fixture','Fixture',1,'lead');
+             INSERT INTO swarm_members(board_id,handle,thread_id,created_at,updated_at)
+               VALUES('board','member','member',1,1);",
+        ).unwrap();
+        let options = serde_json::from_value(json!({"runner":"claude","model":""})).unwrap();
+        let ctx = super::Context {
+            db: &db,
+            root: home.path(),
+            thread: "member",
+            options: &options,
+            notify: &|_| {},
+            read_only: true,
+        };
+
+        for board in [Some("board"), None] {
+            let lead = super::resolve_lead(&ctx, "fallback", board).unwrap();
+            assert_eq!(lead.lead_thread, "lead");
+            assert_eq!(lead.org_id, "team");
+        }
+        db.execute("DELETE FROM threads WHERE id='lead'", [])
+            .unwrap();
+        for board in [Some("board"), None] {
+            let lead = super::resolve_lead(&ctx, "fallback", board).unwrap();
+            assert_eq!(lead.lead_thread, "");
+            assert_eq!(lead.org_id, "team");
+        }
+    }
 
     #[test]
     fn f03_03_ask_lead_resolves_fact_and_respects_autonomy_and_bot_ask_matrix() {

@@ -19,7 +19,27 @@ const FLAG_NAME =
 const STATE_NAME = /^(?:state|status|phase)$/u;
 const THREAD_NAME = /^(?:thread|thread_id|lead_thread|owner_thread)$/u;
 const OLD_TIME_NAME = /^(?:created|updated)$/u;
+const OPEN_STATE_WITHOUT_CHECK = {
+  "bot_receipts.phase": "A bot tier from settings can be any string.",
+  "routine_runs.cause": "The occurrence key can include a timestamp or the ID of a parent run.",
+};
+const EXTRA_JSON_COLUMNS = new Set([
+  "deployment_cache.value",
+  "remote_codes.org",
+  "remote_devices.org",
+  "run_jobs.record",
+]);
 const THREAD_REF_WITHOUT_FK = {
+  "addon_drafts.thread":
+    "Drafts can be reviewed and saved from their project after the source thread is removed.",
+  "connector_drafts.thread":
+    "Drafts can be reviewed and registered from their project after the source thread is removed.",
+  "client_requests.thread":
+    "The request keeps its original thread for idempotency and responses after thread removal.",
+  "storage_reviews.thread":
+    "Storage reviews are found by ticket and scope, independently of their originating thread.",
+  "worktree_locks.owner_thread":
+    "The process that owns the filesystem lock releases it independently of the thread.",
   "runner_scratch.thread":
     "The row identifies a scratch directory to remove after the thread is deleted.",
 };
@@ -40,11 +60,12 @@ export const LARGE_TABLES = [
   "threads",
 ];
 export const BUDGET = {
-  notStrict: 154,
-  jsonWithoutCheck: 9,
-  flagWithoutCheck: 20,
-  timeNames: 12,
-  threadRefWithoutFk: 12,
+  notStrict: 0,
+  jsonWithoutCheck: 0,
+  flagWithoutCheck: 0,
+  stateWithoutCheck: 0,
+  timeNames: 0,
+  threadRefWithoutFk: 0,
   threadExtensions: 12,
   messageExtensions: 7,
   unusedTables: 0,
@@ -59,7 +80,7 @@ export const BUDGET = {
   selectStars: 0,
   bindingMismatches: 0,
   workspaceUnpreparedSql: 0,
-  unexecutedSql: 137,
+  unexecutedSql: 132,
 };
 
 function open(schema) {
@@ -122,7 +143,7 @@ export function inspectSchema(schema) {
     .all();
   for (const { name, sql } of tables) {
     found.tables.push(name);
-    const columns = db.prepare(`PRAGMA table_info("${name}")`).all();
+    const columns = db.prepare(`PRAGMA table_xinfo("${name}")`).all();
     const primaryKey = columns
       .filter((column) => column.pk > 0)
       .sort((a, b) => a.pk - b.pk)
@@ -140,7 +161,9 @@ export function inspectSchema(schema) {
     for (const column of columns) {
       const label = `${name}.${column.name}`;
       const holdsJson =
-        /_json$/u.test(column.name) || /^'(?:\[\]|\{\})'$/u.test(column.dflt_value ?? "");
+        EXTRA_JSON_COLUMNS.has(label) ||
+        /_json$/u.test(column.name) ||
+        /^'(?:\[\]|\{\})'$/u.test(column.dflt_value ?? "");
       if (holdsJson && !hasCheck(sql, column.name, "json_valid\\s*\\(\\s*COLUMN\\s*\\)")) {
         found.jsonWithoutCheck.push(label);
       }
@@ -148,7 +171,11 @@ export function inspectSchema(schema) {
       if (isFlag && !hasCheck(sql, column.name, "COLUMN\\s+IN\\s*\\(\\s*0\\s*,\\s*1\\s*\\)")) {
         found.flagWithoutCheck.push(label);
       }
-      if (STATE_NAME.test(column.name) && !hasCheck(sql, column.name, "COLUMN\\s+IN\\b")) {
+      if (
+        STATE_NAME.test(column.name) &&
+        !Object.hasOwn(OPEN_STATE_WITHOUT_CHECK, label) &&
+        !hasCheck(sql, column.name, "COLUMN\\s+IN\\b")
+      ) {
         found.stateWithoutCheck.push(label);
       }
       const isTextTime = /_at$/u.test(column.name) && !/^INT/iu.test(column.type);
@@ -669,8 +696,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.error(problems.join("\n"));
     process.exit(1);
   }
-  const notes = ["fkWithoutIndex", "stateWithoutCheck", "unusedIndexes"].map(
-    (rule) => `${rule} ${found[rule].length}`,
-  );
+  const notes = ["fkWithoutIndex", "unusedIndexes"].map((rule) => `${rule} ${found[rule].length}`);
   console.log(`Schema guard: 0 problem(s). Not enforced: ${notes.join(", ")}.`);
 }

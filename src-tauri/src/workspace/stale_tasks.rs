@@ -18,8 +18,7 @@ const LIVE: &str = "EXISTS(SELECT 1 FROM deliveries d WHERE d.thread=k.child AND
     OR EXISTS(SELECT 1 FROM run_jobs j WHERE j.thread=k.child AND j.state IN ('queued','running','waiting'))
     OR EXISTS(SELECT 1 FROM followups f WHERE f.thread=k.child AND f.state IN ('ready','running','sending','held','awaiting_start'))
     OR EXISTS(SELECT 1 FROM thread_decisions q WHERE q.thread=k.child AND q.state='pending')";
-const MOVED: &str =
-    "max(coalesce((SELECT unixepoch(updated) FROM thread_activity WHERE thread=k.child),0),
+const MOVED: &str = "max(coalesce((SELECT updated_at FROM thread_activity WHERE thread=k.child),0),
     coalesce((SELECT max(started) FROM run_jobs WHERE thread=k.child),0),
     coalesce((SELECT max(at) FROM run_activities WHERE thread=k.child),0))";
 

@@ -40,12 +40,19 @@ impl Tools for Fake {
 }
 
 fn setup(test: bool) -> (Connection, Run, Fake) {
-    setup_with(Connection::open_in_memory().unwrap(), test)
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(include_str!("../../../../schema.sql"))
+        .unwrap();
+    crate::sqlite_trace::attach(&db);
+    setup_with(db, test)
 }
 
 fn setup_with(db: Connection, test: bool) -> (Connection, Run, Fake) {
-    db.execute_batch(crate::workspace::legacy_baseline::workspace::WORKFLOWS)
-        .unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('wf-project','project','Fixture','example');
+         INSERT INTO threads(id,space,title) VALUES('thread','wf-project','Fixture');",
+    )
+    .unwrap();
     let run = Run {
         id: Uuid::new_v4(),
         artifact: Uuid::new_v4(),
@@ -128,8 +135,10 @@ fn test_mode_runs_reads_and_skips_all_generation_items() {
 #[test]
 fn restart_keeps_completed_receipts_and_never_replays_unknown_writes() {
     let temp = tempfile::tempdir().unwrap();
-    let file = temp.path().join("runs.sqlite");
-    let (db, run, tools) = setup_with(Connection::open(&file).unwrap(), false);
+    let (db, run, tools) = setup_with(
+        crate::workspace::model::database(temp.path()).unwrap(),
+        false,
+    );
     let epoch = Uuid::new_v4();
     tick(&db, run.id, epoch, &tools).unwrap();
     let (before, mut run) = state::load(&db, run.id).unwrap().unwrap();
@@ -137,7 +146,7 @@ fn restart_keeps_completed_receipts_and_never_replays_unknown_writes() {
     run.current_items().unwrap()[0].outcome = Outcome::Claimed { epoch, read: false };
     assert!(state::save(&db, &before, &run).unwrap());
     drop(db);
-    let db = Connection::open(file).unwrap();
+    let db = crate::workspace::model::database(temp.path()).unwrap();
     tick(&db, run.id, Uuid::new_v4(), &tools).unwrap();
     let (_, saved) = state::load(&db, run.id).unwrap().unwrap();
     assert!(matches!(saved.items["read"][0].outcome, Outcome::Done(_)));

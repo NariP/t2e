@@ -62,7 +62,7 @@ pub(crate) struct NewEntry<'a> {
     pub date: NaiveDate,
 }
 
-const COLUMNS: &str = "key,title,date,source,tags,created,updated,body";
+const COLUMNS: &str = "key,title,date,source,tags,created_at,updated_at,body";
 
 fn entry(row: &Row, with_body: bool) -> rusqlite::Result<Entry> {
     let tags: String = row.get(4)?;
@@ -157,8 +157,8 @@ pub(crate) fn add(
         )
         .map_err(err)?;
     db.execute(
-        "INSERT INTO bot_log(bot,org,key,title,body,date,source,tags,created,updated) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?9)
-         ON CONFLICT(bot,key) DO UPDATE SET title=excluded.title,body=excluded.body,source=excluded.source,tags=excluded.tags,updated=excluded.updated",
+        "INSERT INTO bot_log(bot,org,key,title,body,date,source,tags,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?9)
+         ON CONFLICT(bot,key) DO UPDATE SET title=excluded.title,body=excluded.body,source=excluded.source,tags=excluded.tags,updated_at=excluded.updated_at",
         params![bot, org, key, title, body, input.date.to_string(), source, json!(tags).to_string(), now],
     )
     .map_err(err)?;

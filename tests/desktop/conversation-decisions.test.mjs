@@ -81,10 +81,7 @@ test("an approval raised by a tool shows its action as the title with the detail
     JSON.stringify({ runner: "codex", model: "", effort: null }),
   );
   card.run(live, thread, `live:${live}`, live, "Run command\nmake release", "{}");
-  db.prepare("INSERT INTO live_decisions(decision,thread,questions) VALUES(?,?,'[]')").run(
-    live,
-    thread,
-  );
+  db.prepare("INSERT INTO live_decisions(decision,questions) VALUES(?,'[]')").run(live);
   db.close();
   const view = await app.restart();
   const ui = dom(view);
@@ -141,9 +138,8 @@ test("a multi-question card shows each question header and options, requires all
   db.prepare(
     "INSERT INTO thread_decisions(id,thread,source,root,kind,prompt,choices,options) VALUES(?,?,?,?,'question',?,'[]','{}')",
   ).run(multi, thread, `live:${multi}`, multi, "Target environment?\nRun smoke suite?");
-  db.prepare("INSERT INTO live_decisions(decision,thread,questions) VALUES(?,?,?)").run(
+  db.prepare("INSERT INTO live_decisions(decision,questions) VALUES(?,?)").run(
     multi,
-    thread,
     JSON.stringify(questions),
   );
   db.close();

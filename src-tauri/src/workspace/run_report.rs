@@ -48,6 +48,58 @@ fn valid_counts(value: &Value) -> bool {
         reason.is_null() || short_text(reason, 300)
     }
 }
+#[derive(Clone, Copy)]
+pub(in crate::workspace) enum LessonStatus {
+    Completed,
+    Failed,
+    Fallback,
+    Partial,
+    Incomplete,
+    NeedsInput,
+}
+
+impl LessonStatus {
+    #[cfg(test)]
+    pub(in crate::workspace) const ALL: [Self; 6] = [
+        Self::Completed,
+        Self::Failed,
+        Self::Fallback,
+        Self::Partial,
+        Self::Incomplete,
+        Self::NeedsInput,
+    ];
+
+    pub(in crate::workspace) fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Fallback => "fallback",
+            Self::Partial => "partial",
+            Self::Incomplete => "incomplete",
+            Self::NeedsInput => "needs_input",
+        }
+    }
+
+    pub(super) fn from_report(raw: &str) -> Option<Self> {
+        match raw {
+            "completed" => Some(Self::Completed),
+            "partial" => Some(Self::Partial),
+            "incomplete" => Some(Self::Incomplete),
+            "needs_input" => Some(Self::NeedsInput),
+            _ => None,
+        }
+    }
+
+    pub(super) fn from_lesson(raw: &str) -> Option<Self> {
+        match raw {
+            "completed" => Some(Self::Completed),
+            "failed" => Some(Self::Failed),
+            "fallback" => Some(Self::Fallback),
+            _ => None,
+        }
+    }
+}
+
 fn valid_lesson(value: &Value) -> bool {
     if value.is_null() {
         return true;
@@ -63,7 +115,7 @@ fn valid_lesson(value: &Value) -> bool {
     }
     let valid_outcome = obj
         .get("outcome")
-        .is_none_or(|v| matches!(v.as_str(), Some("completed" | "failed" | "fallback")));
+        .is_none_or(|v| v.as_str().and_then(LessonStatus::from_lesson).is_some());
     short_text(obj.get("key").unwrap_or(&Value::Null), 80)
         && short_text(obj.get("method").unwrap_or(&Value::Null), 80)
         && short_text(obj.get("summary").unwrap_or(&Value::Null), 180)
@@ -120,15 +172,18 @@ pub(in crate::workspace) fn valid(outcome: &Value) -> bool {
         outcome["evidenceKind"].as_str(),
         Some("direct" | "inferred")
     ) && text(&outcome["basis"]);
-    match outcome["status"].as_str() {
-        Some("partial") => {
+    match outcome["status"]
+        .as_str()
+        .and_then(LessonStatus::from_report)
+    {
+        Some(LessonStatus::Partial) => {
             let has_lead = short_text(&outcome["lead"], 220) || short_text(&outcome["answer"], 220);
             has_lead && valid_items(&outcome["items"], true) && !evidence.is_empty() && labelled
         }
-        Some("completed") => {
+        Some(LessonStatus::Completed) => {
             valid_items(&outcome["items"], false) && !evidence.is_empty() && remaining.is_empty()
         }
-        Some("incomplete" | "needs_input") => {
+        Some(LessonStatus::Incomplete | LessonStatus::NeedsInput) => {
             valid_items(&outcome["items"], false) && !remaining.is_empty()
         }
         _ => false,

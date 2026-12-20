@@ -34,7 +34,7 @@ pub fn targets(db: &Connection, id: &str) -> Result<Value> {
     rows(db,"SELECT json_object('id',t.id,'title',t.title,'space',s.id,'spaceName',s.name,'org',s.org,'bot',CASE WHEN s.kind='bot' THEN s.id ELSE NULL END) FROM threads origin JOIN spaces source ON source.id=origin.space JOIN spaces s ON source.org=s.org JOIN threads t ON t.space=s.id WHERE origin.id=? AND t.id<>origin.id AND t.archived=0 AND origin.archived=0 AND s.connected=1 AND source.connected=1 ORDER BY s.name,t.title,t.id",[id])
 }
 pub fn receipts(db: &Connection, id: &str) -> Result<Value> {
-    rows(db,"SELECT json_object('request',m.request,'target',m.target,'title',t.title,'action',m.action,'instruction',m.instruction,'state',CASE WHEN f.id IS NOT NULL AND m.state IN ('queued','failed') THEN f.state ELSE m.state END,'expired',json(CASE WHEN m.state='cancelled' AND m.closed<unixepoch()-1800 THEN 'true' ELSE 'false' END)) FROM conversation_mail m JOIN threads t ON t.id=m.target LEFT JOIN followups f ON f.request=m.queue_request WHERE m.source=? ORDER BY m.rowid DESC LIMIT 50",[id])
+    rows(db,"SELECT json_object('request',m.request,'target',m.target,'title',t.title,'action',m.action,'instruction',m.instruction,'state',CASE WHEN f.id IS NOT NULL AND m.state IN ('queued','failed') THEN f.state ELSE m.state END,'expired',json(CASE WHEN m.state='cancelled' AND m.closed_at<unixepoch()-1800 THEN 'true' ELSE 'false' END)) FROM conversation_mail m JOIN threads t ON t.id=m.target LEFT JOIN followups f ON f.request=m.queue_request WHERE m.source=? ORDER BY m.rowid DESC LIMIT 50",[id])
 }
 pub fn send(db: &Connection, letter: Letter) -> Result<Value> {
     let Letter {
@@ -173,7 +173,7 @@ pub fn cancel(db: &Connection, source: &str, request: &str) -> Result<Value> {
         return Err("That inquiry is already running and cannot be cancelled.".into());
     }
     db.execute(
-        "UPDATE conversation_mail SET state='cancelled',closed=unixepoch() WHERE request=? AND source=?",
+        "UPDATE conversation_mail SET state='cancelled',closed_at=unixepoch() WHERE request=? AND source=?",
         params![key, source],
     )
     .map_err(error)?;

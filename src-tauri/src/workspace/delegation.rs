@@ -219,7 +219,7 @@ pub(super) fn close_left_decisions(db: &Connection) -> Result<()> {
     crate::workspace::transitions::immediate(db, |tx| {
         decisions::settle(tx, Settlement::ExpireTaskLiveCards, [])?;
         tx.execute(
-            "DELETE FROM live_decisions WHERE thread IN (SELECT child FROM tasks)",
+            "DELETE FROM live_decisions WHERE decision IN (SELECT d.id FROM thread_decisions d JOIN tasks k ON k.child=d.thread)",
             [],
         )
         .map_err(error)?;
@@ -799,8 +799,8 @@ pub(crate) fn save_envelope(
     let grants_json = serde_json::to_string(grants).map_err(error)?;
     let refs_json = serde_json::to_string(refs).map_err(error)?;
     db.execute(
-        "INSERT INTO task_envelopes(child,grants,refs,updated) VALUES(?1,?2,?3,unixepoch())
-         ON CONFLICT(child) DO UPDATE SET grants=excluded.grants,refs=excluded.refs,updated=excluded.updated",
+        "INSERT INTO task_envelopes(child,grants,refs,updated_at) VALUES(?1,?2,?3,unixepoch())
+         ON CONFLICT(child) DO UPDATE SET grants=excluded.grants,refs=excluded.refs,updated_at=excluded.updated_at",
         params![child, grants_json, refs_json],
     )
     .map_err(error)?;

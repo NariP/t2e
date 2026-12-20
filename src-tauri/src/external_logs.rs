@@ -246,7 +246,7 @@ pub fn search(
         .transpose()
         .map_err(|_| "Invalid page")?
         .unwrap_or(0);
-    let mut stmt = db.prepare("SELECT t.id,t.title,s.path,(SELECT updated FROM thread_activity WHERE thread=t.id) FROM external_logs e JOIN threads t ON t.id=e.thread JOIN spaces s ON s.id=e.project WHERE s.connected=1 AND s.id=?1 AND e.runner=?2 AND instr(lower(t.title),lower(?3))>0 ORDER BY 4 DESC,t.id LIMIT 51 OFFSET ?4").map_err(|e|e.to_string())?;
+    let mut stmt = db.prepare("SELECT t.id,t.title,s.path,strftime('%Y-%m-%dT%H:%M:%fZ',(SELECT updated_at FROM thread_activity WHERE thread=t.id),'unixepoch') FROM external_logs e JOIN threads t ON t.id=e.thread JOIN spaces s ON s.id=e.project WHERE s.connected=1 AND s.id=?1 AND e.runner=?2 AND instr(lower(t.title),lower(?3))>0 ORDER BY 4 DESC,t.id LIMIT 51 OFFSET ?4").map_err(|e|e.to_string())?;
     let mut rows = stmt.query_map(params![project_id,provider,search.trim(),offset], |r| Ok(json!({"id":r.get::<_,String>(0)?,"provider":provider,"title":r.get::<_,String>(1)?,"cwd":r.get::<_,String>(2)?,"updatedAt":r.get::<_,Option<String>>(3)?}))).map_err(|e|e.to_string())?.collect::<rusqlite::Result<Vec<_>>>().map_err(|e|e.to_string())?;
     let more = rows.len() > 50;
     rows.truncate(50);

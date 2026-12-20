@@ -5,6 +5,7 @@ mod language;
 mod open;
 mod rebuild;
 mod recovery;
+mod strict;
 
 use crate::err;
 use language::Language;
@@ -200,6 +201,55 @@ pub const MIGRATIONS: &[Migration] = &[
         destructive: true,
         rebuilds: true,
         up: Up::Run(consolidate::restart_resume_timestamps),
+    },
+    Migration {
+        version: 19,
+        name: "strict_deployment",
+        destructive: true,
+        rebuilds: true,
+        up: Up::Run(strict::deployment),
+    },
+    Migration {
+        version: 20,
+        name: "strict_conversation",
+        destructive: true,
+        rebuilds: true,
+        up: Up::Run(strict::conversation),
+    },
+    Migration {
+        version: 21,
+        name: "strict_inbox",
+        destructive: true,
+        rebuilds: true,
+        up: Up::Run(strict::inbox),
+    },
+    Migration {
+        version: 22,
+        name: "strict_jobs",
+        destructive: true,
+        rebuilds: true,
+        up: Up::Run(strict::jobs),
+    },
+    Migration {
+        version: 23,
+        name: "strict_usage",
+        destructive: true,
+        rebuilds: true,
+        up: Up::Run(strict::usage),
+    },
+    Migration {
+        version: 24,
+        name: "strict_bot",
+        destructive: true,
+        rebuilds: true,
+        up: Up::Run(strict::bot),
+    },
+    Migration {
+        version: 25,
+        name: "strict_workspace",
+        destructive: true,
+        rebuilds: true,
+        up: Up::Run(strict::workspace),
     },
 ];
 

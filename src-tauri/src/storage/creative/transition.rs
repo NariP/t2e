@@ -67,7 +67,7 @@ pub(super) fn set_state(tx: &Transaction<'_>, id: &str, change: Change<'_>) -> R
     let visible = || format!("org=?1 AND thread IN (SELECT t.id {THREADS})");
     let changed = match change {
         Change::Draft { thread, org, input, due, created } => tx.execute(
-            "INSERT INTO creative_jobs(id,thread,org,input,state,due,created) VALUES(?,?,?,?,'draft',?,?)",
+            "INSERT INTO creative_jobs(id,thread,org,input,state,due,created_at) VALUES(?,?,?,?,'draft',?,?)",
             params![id,thread,org,input,due,created],
         ),
         Change::Queue { input, org } => tx.execute(

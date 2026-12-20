@@ -9,7 +9,14 @@ mod version_15;
 mod version_16;
 mod version_17;
 mod version_18;
+mod version_19;
 mod version_2;
+mod version_20;
+mod version_21;
+mod version_22;
+mod version_23;
+mod version_24;
+mod version_25;
 mod version_3;
 mod version_4;
 mod version_5;
@@ -36,6 +43,17 @@ fn s3b_apply(db: &mut Connection, root: &TempDir, through: i64) {
 
 fn step(db: &Connection, migration: &Migration) -> Result<()> {
     apply_batch(db, std::slice::from_ref(migration)).map_err(|(_, reason)| reason)
+}
+
+fn assert_s3c_strict(db: &Connection, table: &str) {
+    let strict: bool = db
+        .query_row(
+            "SELECT strict FROM pragma_table_list WHERE schema='main' AND name=?",
+            [table],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(strict, "{table} must be STRICT");
 }
 
 fn s3b_fixture(root: &TempDir, through: i64) -> Connection {

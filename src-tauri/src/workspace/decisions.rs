@@ -72,7 +72,7 @@ pub fn settle(tx: &Transaction<'_>, change: Settlement, args: impl Params) -> Re
     let sql = match change {
         Settlement::Answer => "UPDATE thread_decisions SET state=?,answer=?,resume=? WHERE id=? AND thread=? AND state='pending' RETURNING thread,root,state",
         Settlement::AnswerLive => "UPDATE thread_decisions SET state=?,answer=? WHERE id=? AND state='pending' RETURNING thread,root,state",
-        Settlement::ExpireLiveThread => "UPDATE thread_decisions SET state='denied',answer='expired' WHERE state='pending' AND id IN (SELECT decision FROM live_decisions WHERE thread=?) RETURNING thread,root,state",
+        Settlement::ExpireLiveThread => "UPDATE thread_decisions SET state='denied',answer='expired' WHERE state='pending' AND thread=? AND id IN (SELECT decision FROM live_decisions) RETURNING thread,root,state",
         Settlement::ExpireLiveCard => "UPDATE thread_decisions SET state='denied',answer='expired' WHERE id=? AND state='pending' AND id IN (SELECT decision FROM live_decisions) RETURNING thread,root,state",
         Settlement::ExpireTaskLiveCards => "UPDATE thread_decisions SET state='denied',answer='expired' WHERE state='pending' AND id IN (SELECT decision FROM live_decisions) AND thread IN (SELECT child FROM tasks) RETURNING thread,root,state",
         Settlement::ExpireLoginAfterRestart => "UPDATE thread_decisions SET state='expired',options=json_set(options,'$.code.expiresAt',0) WHERE kind='loginCode' AND state='pending' RETURNING thread,root,state",

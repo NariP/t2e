@@ -78,7 +78,7 @@ pub(crate) fn prepare(
 ) -> Result<Value> {
     let kind = kind(name)?;
     let draft = (kind.prepare)(root, db, origin, args)?;
-    db.execute("DELETE FROM tickets WHERE created<unixepoch()-?", [KEEP])
+    db.execute("DELETE FROM tickets WHERE created_at<unixepoch()-?", [KEEP])
         .map_err(error)?;
     let ticket = uuid::Uuid::new_v4().to_string();
     let rows: Vec<Value> = draft
@@ -99,7 +99,7 @@ pub(crate) fn prepare(
         card["warnings"] = json!(draft.warnings);
     }
     db.execute(
-        "INSERT INTO tickets(ticket,thread,org,space,project,kind,payload,card,expires,created) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,unixepoch()+?9,unixepoch())",
+        "INSERT INTO tickets(ticket,thread,org,space,project,kind,payload,card,expires,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,unixepoch()+?9,unixepoch())",
         params![
             ticket,
             origin.thread,

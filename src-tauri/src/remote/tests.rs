@@ -1066,8 +1066,8 @@ fn answering_an_expired_live_decision_from_phone_clears_it_and_reports_expiry() 
     )
     .unwrap();
     db.execute(
-        "INSERT INTO live_decisions(decision,thread,questions) VALUES(?,?,'[]')",
-        rusqlite::params![id, thread],
+        "INSERT INTO live_decisions(decision,questions) VALUES(?,'[]')",
+        [&id],
     )
     .unwrap();
     let now = unix_now();
@@ -1221,26 +1221,39 @@ fn multi_org_issue_checks_every_selection_and_preserves_legacy_requests() {
 
 #[test]
 fn multi_org_legacy_code_and_device_rows_keep_their_single_scope() {
+    use crate::workspace::migrations;
     let dir = tempdir().unwrap();
-    let mut db = model::database(dir.path()).unwrap();
-    crate::workspace::legacy_baseline::on_demand::remote(&db).unwrap();
+    let mut db = rusqlite::Connection::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let pending = migrations::MIGRATIONS;
+    let before_strict_remote = pending.partition_point(|migration| migration.version < 21);
+    migrations::apply(&mut db, dir.path(), &pending[..before_strict_remote]).unwrap();
     let code = "01234567";
+    let (device_code, _) = issue(&mut db, "a", false, 1).unwrap();
+    let old_token = pair(&mut db, &device_code, "old device", 2).unwrap();
+    db.execute("UPDATE remote_devices SET org='a'", []).unwrap();
     db.execute(
         "INSERT INTO remote_codes(digest,org,writable,expires) VALUES(?,'a',0,300)",
         [hash(code)],
     )
     .unwrap();
-    let token = pair(&mut db, code, "old", 10).unwrap();
-    assert_eq!(
-        access(&mut db, &token, Command::Identity, 10).unwrap()["organizations"],
-        json!(["a"])
-    );
-    db.execute("UPDATE remote_devices SET org='a'", []).unwrap();
-    assert_eq!(devices(&db).unwrap()[0]["organizations"], json!(["a"]));
-    let identity = access(&mut db, &token, Command::Identity, 11).unwrap();
-    assert_eq!(identity["organizations"], json!(["a"]));
-    assert_eq!(identity["organization"], "a");
-    assert_eq!(identity["writable"], false);
+
+    migrations::apply(&mut db, dir.path(), pending).unwrap();
+
+    let token = pair(&mut db, code, "old code", 10).unwrap();
+    for token in [&old_token, &token] {
+        let identity = access(&mut db, token, Command::Identity, 11).unwrap();
+        assert_eq!(identity["organizations"], json!(["a"]));
+        assert_eq!(identity["organization"], "a");
+        assert_eq!(identity["writable"], false);
+    }
+    let scopes: i64 = db
+        .query_row(
+            "SELECT count(*) FROM remote_devices WHERE org=json_array('a')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(scopes, 2);
 }
 
 #[test]

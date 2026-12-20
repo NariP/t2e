@@ -580,16 +580,21 @@ impl Tools for Host<'_> {
     }
 }
 
-fn run_due(app: &AppHandle, root: &Path) -> Result<Option<bool>> {
-    let db = database(root)?;
+fn running_runs(db: &Connection) -> Result<Vec<String>> {
     let mut stmt = db
-        .prepare("SELECT id FROM workflow_runs WHERE state='running' ORDER BY updated,id")
+        .prepare("SELECT id FROM workflow_runs WHERE state='running' ORDER BY updated_at,id")
         .map_err(crate::err)?;
     let ids = stmt
-        .query_map([], |r| r.get::<_, String>(0))
+        .query_map([], |row| row.get(0))
         .map_err(crate::err)?
-        .collect::<rusqlite::Result<Vec<_>>>()
+        .collect::<rusqlite::Result<_>>()
         .map_err(crate::err)?;
+    Ok(ids)
+}
+
+fn run_due(app: &AppHandle, root: &Path) -> Result<Option<bool>> {
+    let db = database(root)?;
+    let ids = running_runs(&db)?;
     let host = Host { root, db: &db, app };
     let mut moved = false;
     for id in &ids {
@@ -657,6 +662,22 @@ pub fn start(app: &AppHandle, root: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn s3c_workflow_scheduler_picks_running_runs_in_update_order() {
+        let root = tempfile::tempdir().unwrap();
+        let db = database(root.path()).unwrap();
+        db.execute_batch(
+            "INSERT INTO spaces(id,kind,name,org) VALUES('scheduler','project','Fixture','team');
+             INSERT INTO threads(id,space,title) VALUES('wf','scheduler','Fixture');
+             INSERT INTO workflow_runs(id,artifact,org,thread,body,state,updated_at) VALUES
+                ('latest','fixture','team','wf','{}','running',20),
+                ('earlier','fixture','team','wf','{}','running',10),
+                ('finished','fixture','team','wf','{}','done',5);",
+        )
+        .unwrap();
+        assert_eq!(running_runs(&db).unwrap(), ["earlier", "latest"]);
+    }
 
     #[test]
     fn auto_mode_executes_the_exact_prepared_send_without_a_prompt() {

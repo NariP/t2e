@@ -199,7 +199,7 @@ async fn c6_creation_card_from_shared_today() {
 #[tokio::test]
 async fn c7_ticket_review_scoped_and_one_time_decision() {
     let f = Phone::new();
-    f.db.execute_batch("INSERT INTO tickets(ticket,thread,org,space,project,kind,payload,card,expires,created) VALUES('tick','work','personal','p',1,'fixture','{}','{}',unixepoch()+60,unixepoch())").unwrap();
+    f.db.execute_batch("INSERT INTO tickets(ticket,thread,org,space,project,kind,payload,card,expires,created_at) VALUES('tick','work','personal','p',1,'fixture','{}','{}',unixepoch()+60,unixepoch())").unwrap();
     let a = json!({"ticket":"tick"});
     rpc(&f.router, &f.other, "ticket_review", a.clone(), 403).await;
     rpc(&f.router, &f.reader, "ticket_cancel", a.clone(), 403).await;

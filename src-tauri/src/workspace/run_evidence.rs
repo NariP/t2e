@@ -1,4 +1,4 @@
-use super::run_report;
+use super::run_report::{self, LessonStatus};
 use crate::workspace::tools::{error, number, Context, Result as ToolResult};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -16,21 +16,18 @@ fn clip_one_line(text: &str, limit: usize) -> String {
     out
 }
 
-pub(in crate::workspace) struct LessonEntry<'a> {
-    pub org: &'a str,
-    pub space: &'a str,
-    pub key: &'a str,
-    pub method: &'a str,
-    pub status: &'a str,
-    pub detail: &'a str,
-    pub duration_secs: Option<i64>,
-    pub now: i64,
+struct LessonEntry<'a> {
+    org: &'a str,
+    space: &'a str,
+    key: &'a str,
+    method: &'a str,
+    status: LessonStatus,
+    detail: &'a str,
+    duration_secs: Option<i64>,
+    now: i64,
 }
 
-pub(in crate::workspace) fn record_lesson(
-    db: &Connection,
-    entry: &LessonEntry<'_>,
-) -> Result<(), String> {
+fn record_lesson(db: &Connection, entry: &LessonEntry<'_>) -> Result<(), String> {
     let key = clip_one_line(entry.key, 80);
     let method = clip_one_line(&run_report::masked(entry.method), 80);
     let detail = clip_one_line(&run_report::masked(entry.detail), 180);
@@ -38,20 +35,20 @@ pub(in crate::workspace) fn record_lesson(
         return Ok(());
     }
     db.execute(
-        "INSERT INTO run_lessons(org,space,key,method,status,detail,duration_secs,updated)
+        "INSERT INTO run_lessons(org,space,key,method,status,detail,duration_secs,updated_at)
          VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
          ON CONFLICT(org,space,key) DO UPDATE SET
            method=excluded.method,
            status=excluded.status,
            detail=excluded.detail,
            duration_secs=excluded.duration_secs,
-           updated=excluded.updated",
+           updated_at=excluded.updated_at",
         params![
             entry.org,
             entry.space,
             key,
             method,
-            entry.status,
+            entry.status.as_str(),
             detail,
             entry.duration_secs,
             entry.now
@@ -60,7 +57,7 @@ pub(in crate::workspace) fn record_lesson(
     .map_err(|e| e.to_string())?;
     db.execute(
         "DELETE FROM run_lessons WHERE org=?1 AND space=?2 AND key NOT IN (
-            SELECT key FROM run_lessons WHERE org=?1 AND space=?2 ORDER BY updated DESC LIMIT ?3
+            SELECT key FROM run_lessons WHERE org=?1 AND space=?2 ORDER BY updated_at DESC LIMIT ?3
          )",
         params![entry.org, entry.space, MAX_LESSONS_PER_SPACE],
     )
@@ -76,6 +73,15 @@ pub(in crate::workspace) fn record_from_outcome(
     duration_secs: Option<i64>,
     now: i64,
 ) -> Result<(), String> {
+    if !run_report::valid(outcome) {
+        return Ok(());
+    }
+    let Some(status) = outcome["status"]
+        .as_str()
+        .and_then(LessonStatus::from_report)
+    else {
+        return Ok(());
+    };
     let space: Option<String> = crate::workspace::model::thread_space(db, thread)
         .optional()
         .map_err(|e| e.to_string())?;
@@ -102,8 +108,8 @@ pub(in crate::workspace) fn record_from_outcome(
             let status = lesson
                 .get("outcome")
                 .and_then(Value::as_str)
-                .or_else(|| outcome["status"].as_str())
-                .unwrap_or("completed");
+                .and_then(LessonStatus::from_lesson)
+                .unwrap_or(status);
             return record_lesson(
                 db,
                 &LessonEntry {
@@ -124,9 +130,6 @@ pub(in crate::workspace) fn record_from_outcome(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     else {
-        return Ok(());
-    };
-    let Some(status) = outcome["status"].as_str().filter(|s| !s.is_empty()) else {
         return Ok(());
     };
     let kind = outcome["evidenceKind"].as_str().unwrap_or("inferred");
@@ -180,7 +183,7 @@ pub(in crate::workspace) fn record_run_failure(
             space: &space,
             key: &key,
             method: runner,
-            status: "failed",
+            status: LessonStatus::Failed,
             detail: clean_error,
             duration_secs,
             now,
@@ -233,8 +236,8 @@ pub(in crate::workspace) fn tool_read(ctx: &Context, args: &Value) -> ToolResult
     let mut stmt = ctx
         .db
         .prepare(
-            "SELECT key,method,status,detail,duration_secs,updated FROM run_lessons
-             WHERE org=?1 AND space=?2 ORDER BY updated DESC LIMIT 30",
+            "SELECT key,method,status,detail,duration_secs,updated_at FROM run_lessons
+             WHERE org=?1 AND space=?2 ORDER BY updated_at DESC LIMIT 30",
         )
         .map_err(error)?;
     let rows = stmt
@@ -325,6 +328,43 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
+    fn s3c_invalid_runner_status_is_never_saved_as_a_lesson() {
+        let dir = tempdir().unwrap();
+        let db = database(dir.path()).unwrap();
+        db.execute_batch(
+            "INSERT INTO spaces(id,kind,name,org) VALUES('p1','project','Proj','org1');
+             INSERT INTO threads(id,space,title) VALUES('t1','p1','Task');",
+        )
+        .unwrap();
+
+        let mut outcome = json!({
+            "source":"agent_report",
+            "status":"completed",
+            "summary":"Ran the fixture",
+            "evidence":["Fixture passed"],
+            "remaining":[],
+            "evidenceKind":"direct",
+            "basis":"Fixture log",
+            "lesson":{"key":"fixture","method":"run","outcome":"unknown","summary":"Fixture result"}
+        });
+        record_from_outcome(&db, "t1", "org1", &outcome, None, 1).unwrap();
+        outcome["lesson"]["outcome"] = json!("fallback");
+        outcome["status"] = json!("unknown");
+        record_from_outcome(&db, "t1", "org1", &outcome, None, 2).unwrap();
+        let count: i64 = db
+            .query_row("SELECT count(*) FROM run_lessons", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
+
+        outcome["status"] = json!("completed");
+        record_from_outcome(&db, "t1", "org1", &outcome, None, 3).unwrap();
+        let status: String = db
+            .query_row("SELECT status FROM run_lessons", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(status, "fallback");
+    }
+
+    #[test]
     fn lessons_respect_per_space_cap_mask_secrets_and_overwrite_for_run_evidence_tool() {
         let dir = tempdir().unwrap();
         let db = database(dir.path()).unwrap();
@@ -356,7 +396,7 @@ mod tests {
                     space: "p1",
                     key: &key,
                     method: "vercel-cli",
-                    status: "completed",
+                    status: LessonStatus::Completed,
                     detail: &detail,
                     duration_secs: Some(12),
                     now: 100 + i,
@@ -388,8 +428,11 @@ mod tests {
             "t1",
             "org1",
             &json!({
+                "source":"agent_report",
                 "status":"completed",
                 "summary":"Switched to CLI deploy",
+                "evidence":["CLI exit 0"],
+                "remaining":[],
                 "evidenceKind":"direct",
                 "basis":"CLI exit 0",
                 "lesson":{

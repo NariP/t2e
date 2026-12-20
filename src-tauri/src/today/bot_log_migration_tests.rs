@@ -25,6 +25,11 @@ Calm release manager";
 fn fixture() -> (tempfile::TempDir, Connection) {
     let home = tempfile::tempdir().unwrap();
     let db = crate::workspace::model::database(home.path()).unwrap();
+    seed_bots(&db);
+    (home, db)
+}
+
+fn seed_bots(db: &Connection) {
     db.execute(
         "INSERT INTO spaces(id,kind,name,org,memory) VALUES('b','bot','Planner','one',?)",
         [LEGACY],
@@ -34,7 +39,6 @@ fn fixture() -> (tempfile::TempDir, Connection) {
         "INSERT INTO spaces(id,kind,name,org,memory) VALUES('c','bot','Quiet','one','Prefers tables.'),('x','bot','Far','two','2026-12-01 v1 배포 완료');",
     )
     .unwrap();
-    (home, db)
 }
 
 fn lines(v: &Value, field: &str) -> Vec<String> {
@@ -195,13 +199,18 @@ fn template_lines_under_a_dated_heading_stay_and_keep_the_heading() {
 
 #[test]
 fn applying_every_bot_in_a_profile_database_creates_the_log_table_and_is_idempotent() {
-    let (home, db) = fixture();
-    db.execute_batch(
-        "DROP TABLE bot_log; DROP TABLE bot_memory_sections; PRAGMA journal_mode=WAL;",
-    )
-    .unwrap();
+    let home = tempfile::tempdir().unwrap();
     let path = home.path().join("workspace.sqlite3");
+    let old = Connection::open(&path).unwrap();
+    old.execute_batch(include_str!("../../tests/fixtures/schema-v1.sql"))
+        .unwrap();
+    seed_bots(&old);
+    old.execute_batch("DROP TABLE bot_log; DROP TABLE bot_memory_sections;")
+        .unwrap();
+    drop(old);
+
     let first = apply_profile(&path, day("2026-12-18"), 5).unwrap();
+    let db = crate::workspace::model::database(home.path()).unwrap();
     let bots: Vec<&str> = first
         .as_array()
         .unwrap()

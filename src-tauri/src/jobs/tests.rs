@@ -288,7 +288,7 @@ fn generation_completion_restores_original_runner_settings_and_queues_one_scoped
         .to_owned();
     let item = uuid::Uuid::new_v4().to_string();
     db.execute(
-        "INSERT INTO creative_jobs(id,org,thread,input,state,due,created)VALUES(?,'work',?,'{}','polling',0,0)",
+        "INSERT INTO creative_jobs(id,org,thread,input,state,due,created_at)VALUES(?,'work',?,'{}','polling',0,0)",
         rusqlite::params![item, thread],
     )
     .unwrap();
@@ -1364,7 +1364,7 @@ fn generation_terminal_transitions_return_each_result_to_its_origin_once() {
     db.execute_batch(r#"INSERT INTO spaces(id,kind,name,org) VALUES('s','project','Project','org');
     INSERT INTO threads(id,space,title) VALUES('a','s','A');
     INSERT INTO thread_run_settings VALUES('a','first','{"runner":"codex","model":"selected"}');
-    INSERT INTO creative_jobs(id,thread,org,input,state,due,created,outputs)
+    INSERT INTO creative_jobs(id,thread,org,input,state,due,created_at,outputs)
     VALUES('one','a','org','{}','polling',1,1,'["result.wav"]'),('two','a','org','{}','polling',1,1,'[]');"#).unwrap();
     crate::storage::creative::set_test_state(&db, "one", "done", "").unwrap();
     crate::storage::creative::set_test_state(&db, "two", "failed", "provider error").unwrap();

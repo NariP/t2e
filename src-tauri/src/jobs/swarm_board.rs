@@ -680,7 +680,7 @@ pub(crate) fn configure_team_board(
         rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate).map_err(err)?;
     tx.execute(
         "UPDATE swarm_boards
-         SET project_id=?1, lead_thread=?2, lead_bot=?3, staging_branch=?4, staging_path=?5,
+         SET project_id=?1, lead_thread=nullif(?2,''), lead_bot=?3, staging_branch=?4, staging_path=?5,
              max_concurrent=?6, max_depth=?7, state='active', updated_at=?8
          WHERE id=?9",
         params![
@@ -1288,7 +1288,7 @@ pub(crate) fn board_status(
         Option<String>,
     ) = db
         .query_row(
-            "SELECT state, project_id, lead_thread, lead_bot, staging_branch, staging_path, max_concurrent, max_depth, summary
+            "SELECT state, project_id, coalesce(lead_thread,''), lead_bot, staging_branch, staging_path, max_concurrent, max_depth, summary
              FROM swarm_boards WHERE id = ?1",
             [&board.id],
             |r| {
@@ -1680,7 +1680,14 @@ mod tests {
 
     #[test]
     fn swarm_board_renews_heartbeat_and_reports_team_status() {
-        let db = test_db();
+        let root = tempfile::tempdir().unwrap();
+        let db = crate::workspace::model::database(root.path()).unwrap();
+        db.execute_batch(
+            "INSERT INTO spaces(id,kind,name,org) VALUES('proj_1','project','Fixture','org_main');
+             INSERT INTO threads(id,space,title) VALUES
+               ('lead','proj_1','Lead'), ('thread_w1','proj_1','Worker');",
+        )
+        .unwrap();
         let lead = actor("lead", "org_main", "/repos/t2e");
         let w = actor("worker-1", "org_main", "/repos/t2e");
         create_board_conn(&db, "board_st", &lead, "Team Status", 100).unwrap();

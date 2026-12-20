@@ -538,8 +538,8 @@ fn expired_live_decision_is_cleared_from_pending_when_answered_after_run_ends() 
     )
     .unwrap();
     db.execute(
-        "INSERT INTO live_decisions(decision,thread,questions) VALUES(?,?,'[]')",
-        rusqlite::params![id, fixture.thread],
+        "INSERT INTO live_decisions(decision,questions) VALUES(?,'[]')",
+        [id],
     )
     .unwrap();
     let err = model::mutate(

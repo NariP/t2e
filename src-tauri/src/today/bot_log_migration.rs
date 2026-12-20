@@ -772,14 +772,14 @@ pub(crate) fn apply(
 
 #[cfg(test)]
 pub(crate) fn apply_profile(path: &std::path::Path, today: NaiveDate, now: i64) -> Result<Value> {
-    let db = crate::sqlite::open(path).map_err(err)?;
-    db.busy_timeout(std::time::Duration::from_secs(30))
-        .map_err(err)?;
-    crate::workspace::model::configure_connection(&db)?;
-    db.execute_batch(crate::workspace::legacy_baseline::today::BOT_MEMORY)
-        .map_err(err)?;
-    db.execute_batch(crate::workspace::legacy_baseline::today::BOT_LOG)
-        .map_err(err)?;
+    let root = path
+        .parent()
+        .filter(|_| {
+            path.file_name()
+                .is_some_and(|name| name == "workspace.sqlite3")
+        })
+        .ok_or("Choose a workspace.sqlite3 database in a profile directory.")?;
+    let db = crate::workspace::model::database(root)?;
     let mut stmt = db
         .prepare("SELECT id,org FROM spaces WHERE kind='bot' AND connected=1 ORDER BY org,id")
         .map_err(err)?;

@@ -71,7 +71,7 @@ pub enum Action {
     },
 }
 fn drafts(db: &Connection, org: &str) -> Result<Value> {
-    let mut q=db.prepare("SELECT json_object('id',id,'text',text,'runner',runner,'done',json(CASE WHEN done THEN 'true' ELSE 'false' END),'created',created) FROM saved_requests WHERE org=? ORDER BY id DESC").map_err(err)?;
+    let mut q=db.prepare("SELECT json_object('id',id,'text',text,'runner',runner,'done',json(CASE WHEN done THEN 'true' ELSE 'false' END),'created',created_at) FROM saved_requests WHERE org=? ORDER BY id DESC").map_err(err)?;
     let values = q
         .query_map([org], |r| r.get::<_, String>(0))
         .map_err(err)?
@@ -266,3 +266,34 @@ mod proactive_tests;
 
 #[cfg(test)]
 pub(crate) use crate::workspace::legacy_baseline::today::setup as install;
+
+#[cfg(test)]
+#[test]
+fn s3c_saved_drafts_keep_the_created_value_in_the_today_response() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    let saved = dispatch(
+        &mut db,
+        "personal",
+        Action::SaveDraft {
+            id: None,
+            text: "Fixture draft".into(),
+            runner: RunnerId::Claude,
+            done: false,
+        },
+    )
+    .unwrap();
+    let id = saved[0]["id"].as_i64().unwrap();
+    db.execute(
+        "UPDATE saved_requests SET created_at=1234567890 WHERE id=?",
+        [id],
+    )
+    .unwrap();
+    let visible = dispatch(&mut db, "personal", Action::Drafts).unwrap();
+    assert_eq!(visible[0]["created"], 1234567890);
+    assert_eq!(visible[0]["text"], "Fixture draft");
+    assert_eq!(
+        dispatch(&mut db, "another", Action::Drafts).unwrap(),
+        json!([])
+    );
+}
