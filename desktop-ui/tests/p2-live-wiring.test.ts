@@ -54,11 +54,6 @@ async function setup(t: import("node:test").TestContext, native = true) {
       "workspace_build_lock_status",
       { owner_thread: "t", command: "cargo test", acquired_at: 100, queued_waiters: 2 },
     ],
-    [
-      "jobs_interrupted_work_list",
-      [{ jobId: "job", kind: "chat", prompt: "Check build", reason: "app_restarted" }],
-    ],
-    ["jobs_interrupted_work_ack", 1],
   ]);
   Object.assign(win, {
     __TAURI_INTERNALS__: {
@@ -277,21 +272,8 @@ test("profile switch keeps pinned selection and shows the backend session count"
   assert.match(text(), /새 실행부터.*4개/);
 });
 
-test("interrupted work remains visible on ack failure and clears after successful retry", async (t) => {
-  const { ui, calls, replies, text, click } = await setup(t);
-  await ui.render(ui.InterruptedWorkBanner, { thread: "t" });
-  assert.match(text(), /Check build/);
-  replies.set("jobs_interrupted_work_ack", new Error("offline"));
-  await click(".is-interrupted button");
-  assert.match(text(), /Check build/);
-  replies.set("jobs_interrupted_work_ack", 1);
-  replies.set("jobs_interrupted_work_list", []);
-  await click(".is-interrupted button");
-  assert.deepEqual(calls.find((c) => c.name === "jobs_interrupted_work_ack")?.args, {
-    thread: "t",
-    jobIds: ["job"],
-  });
-  assert.doesNotMatch(text(), /Check build/);
+test("the build lock banner reads the lock for its conversation", async (t) => {
+  const { ui, calls, text } = await setup(t);
   await ui.render(ui.BuildLockBanner, { thread: "t" });
   assert.match(text(), /cargo test/);
   assert.deepEqual(calls.at(-1)?.args, { thread: "t" });
@@ -300,7 +282,6 @@ test("interrupted work remains visible on ack failure and clears after successfu
 test("standalone and injected controls do not issue native requests", async (t) => {
   const { ui, calls, win } = await setup(t, false);
   await ui.render(ui.CustomProviderRegistry, {});
-  await ui.render(ui.InterruptedWorkBanner, { thread: "t" });
   await ui.p2.customProvidersList();
   Object.assign(globalThis, { isTauri: true });
   await ui.render(ui.CustomProviderRegistry, { providers: [], onChange: () => {} });
@@ -309,8 +290,6 @@ test("standalone and injected controls do not issue native requests", async (t) 
     profiles: [],
     onSelectGlobal: () => {},
   });
-  await ui.render(ui.InterruptedWorkBanner, { thread: "t", items: [], onDismiss: () => {} });
-  assert.ok(!win.document.querySelector(".is-interrupted"));
   assert.deepEqual(calls, []);
 });
 
@@ -343,24 +322,6 @@ test("typed board, ranking and batch adapters preserve Rust payload keys and opt
   assert.equal(await p2.customProvidersList(), undefined);
   replies.set("custom_providers_list", new Error("database busy"));
   await assert.rejects(p2.customProvidersList(), /database busy/);
-});
-
-test("an empty interrupted prompt still allows acknowledging all job ids", async (t) => {
-  const { ui, calls, replies, click, text } = await setup(t);
-  replies.set("jobs_interrupted_work_list", [
-    { jobId: "a", kind: "delegated", prompt: "", reason: "app_restarted" },
-    { jobId: "b", kind: "chat", prompt: "Review", reason: "app_restarted" },
-  ]);
-  await ui.render(ui.InterruptedWorkBanner, { thread: "owner" });
-  assert.match(text(), /2건/);
-  replies.set("jobs_interrupted_work_list", []);
-  replies.set("jobs_interrupted_work_ack", 2);
-  await click(".session-banner-head button");
-  assert.deepEqual(calls.find((c) => c.name === "jobs_interrupted_work_ack")?.args, {
-    thread: "owner",
-    jobIds: ["a", "b"],
-  });
-  assert.doesNotMatch(text(), /Review/);
 });
 
 test("a malformed vault alias is rejected before creating an incomplete provider", async (t) => {

@@ -9,10 +9,6 @@
   background: var(--card);
   font-size: 13px;
 }
-.session-banner.is-interrupted {
-  border-color: var(--status-warning);
-  background: var(--status-warning-surface);
-}
 .session-banner.is-skill {
   border-color: var(--brand-subtle-border);
   background: var(--brand-subtle);

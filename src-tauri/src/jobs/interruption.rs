@@ -6,7 +6,7 @@ use rusqlite::params;
 use serde_json::json;
 
 pub(crate) const REASON: &str = "실행이 중단됐어요. 이미 처리된 작업이 있는지 확인해 주세요.";
-const NOTICE: &str = r#"실행이 중단됐어요. 지금까지 받은 내용을 확인한 뒤 이어갈 수 있어요.
+pub(crate) const NOTICE: &str = r#"실행이 중단됐어요. 지금까지 받은 내용을 확인한 뒤 이어갈 수 있어요.
 ```t2e-next
 {"exclusive":true,"options":[{"type":"reply","label":"이어서 진행","prompt":"중단된 작업의 대화와 실행 기록을 확인하고 남은 일만 진행해 주세요. 이미 끝난 작업은 반복하지 마세요. 외부 전송 등 결과가 불분명한 동작은 재실행하지 말고 먼저 사용자에게 확인해 주세요."}]}
 ```"#;

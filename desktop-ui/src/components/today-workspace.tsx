@@ -15,14 +15,12 @@ import type { Provider } from "@/lib/providers";
 import { setQuote, useQuote, withQuote } from "@/lib/reply-quote";
 import { sessionStatusLabel, shouldShowTodayStatus } from "@/lib/session-status";
 import { signals } from "@/lib/signals";
-import { readStoredJson, writeStoredJson } from "@/lib/stored";
 import { useUiRequest } from "@/lib/use-ui-request";
 import { ChatComposer } from "./chat-composer";
 import { deferred } from "./deferred";
 import { FollowupComposerContext, useFollowupComposer } from "./followup-composer";
 import { LatestMessageButton } from "./latest-message-button";
 import { ReplyChip } from "./reply-quote";
-import { InterruptedWorkBanner, extractInterruptedWorkForThread } from "./session-banners";
 import { type FailedEntry, SubmittedMessage, useSubmittedDraft } from "./submitted-draft";
 import { Button } from "./ui/button";
 import { inputGroup } from "./ui/rows";
@@ -355,14 +353,6 @@ export function TodayWorkspace({
   const [permission, setPermission] = useState<PermissionMode>("guarded");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [ackedInterrupted, setAckedInterrupted] = useState<string[]>(() =>
-    readStoredJson<string[]>("t2e.interrupted-work-acked", []),
-  );
-  const acknowledgeInterrupted = (ids: string[]) => {
-    const next = [...new Set([...ackedInterrupted, ...ids])];
-    setAckedInterrupted(next);
-    writeStoredJson("t2e.interrupted-work-acked", next);
-  };
   const globalProject = data.assistantProjects.find((p) => p.org === org);
   const current = currentToday(data.assistantSessions, globalProject?.id);
   const history = data.assistantSessions.find((s) => s.id === historyId && s.id !== current?.id);
@@ -625,21 +615,6 @@ export function TodayWorkspace({
               />
             )}
             <div className="today-conversation" aria-live="polite">
-              {(() => {
-                const interruptedItems = extractInterruptedWorkForThread(assistant).filter(
-                  (item) => !ackedInterrupted.includes(item.id),
-                );
-                if (!interruptedItems.length) return null;
-                return (
-                  <InterruptedWorkBanner
-                    items={interruptedItems}
-                    onDismiss={(item) => acknowledgeInterrupted([item.id])}
-                    onAcknowledgeAll={() =>
-                      acknowledgeInterrupted(interruptedItems.map((item) => item.id))
-                    }
-                  />
-                );
-              })()}
               {assistant && (
                 <DecisionRenderer
                   value={(a, sessionId) => (

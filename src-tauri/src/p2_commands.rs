@@ -4,7 +4,7 @@ use crate::{
     runners::custom,
     workspace::{model::database, tools},
 };
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -226,31 +226,6 @@ pub fn workspace_build_lock_status(
 ) -> Result<Option<BuildLockStatus>> {
     let mut status = workspace_tool(&root, &thread, "terminal", json!({"action":"lock"}), true)?;
     serde_json::from_value(status["lock"].take()).map_err(err)
-}
-
-#[tauri::command(async)]
-pub fn jobs_interrupted_work_list(
-    root: State<'_, ProfileRoot>,
-    thread: String,
-) -> Result<Vec<jobs::InterruptedWork>> {
-    jobs::interrupted_work_for_thread(&database(&root.0)?, &thread)
-}
-
-#[tauri::command(async)]
-pub fn jobs_interrupted_work_ack(
-    root: State<'_, ProfileRoot>,
-    thread: String,
-    job_ids: Vec<String>,
-) -> Result<usize> {
-    let mut db = database(&root.0)?;
-    let tx = db
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(err)?;
-    let mut pending = jobs::interrupted_work_for_thread(&tx, &thread)?;
-    pending.retain(|item| job_ids.contains(&item.job_id));
-    jobs::acknowledge_interrupted_work(&tx, &pending)?;
-    tx.commit().map_err(err)?;
-    Ok(pending.len())
 }
 
 #[derive(Deserialize, Serialize)]
@@ -707,8 +682,6 @@ mod tests {
                     crate::p2_commands::custom_provider_profile_delete,
                     crate::p2_commands::custom_provider_check_capabilities,
                     crate::p2_commands::workspace_build_lock_status,
-                    crate::p2_commands::jobs_interrupted_work_list,
-                    crate::p2_commands::jobs_interrupted_work_ack,
                     crate::p2_commands::skill_improvement_score_candidates,
                     crate::p2_commands::skill_improvement_observe,
                     crate::p2_commands::skill_improvement_proposals,
@@ -893,31 +866,6 @@ mod tests {
             params![id, serde_json::to_string(&job).unwrap()],
         )
         .unwrap();
-    }
-
-    #[test]
-    fn restart_acknowledges_only_visible_interrupted_work_once() {
-        let f = Fixture::new();
-        seed_job(&f.db(), "interrupted", agent_kit_task_queue::State::Running);
-        let list = || f.ok("jobs_interrupted_work_list", json!({"thread":"owner"}));
-        assert_eq!(list(), json!([]));
-        jobs::close_left_running(&f.db()).unwrap();
-        let rows = list();
-        assert_eq!(rows[0]["jobId"], "interrupted");
-        assert_eq!(rows[0]["reason"], "app_restarted");
-        assert_eq!(rows[0]["prompt"], "Check release");
-        let ack = |thread: &str| {
-            f.ok(
-                "jobs_interrupted_work_ack",
-                json!({"thread":thread,"jobIds":["interrupted","interrupted"]}),
-            )
-        };
-        assert_eq!(ack("outside"), 0);
-        assert_eq!(list(), rows);
-        assert_eq!(ack("owner"), 1);
-        jobs::close_left_running(&f.db()).unwrap();
-        assert_eq!(ack("owner"), 0);
-        assert_eq!(list(), json!([]));
     }
 
     #[test]

@@ -41,7 +41,6 @@ export type BuildLock = {
   acquired_at: number | null;
   queued_waiters: number;
 };
-export type InterruptedWork = { jobId: string; kind: string; prompt: string; reason: string };
 export type Candidate = {
   id: string;
   org_scope: string;
@@ -197,10 +196,6 @@ export const p2 = {
     request<string[]>("custom_provider_check_capabilities", { providerId, request: requestFlags }),
   workspaceBuildLockStatus: (thread: string) =>
     request<BuildLock | null>("workspace_build_lock_status", { thread }),
-  jobsInterruptedWorkList: (thread: string) =>
-    request<InterruptedWork[]>("jobs_interrupted_work_list", { thread }),
-  jobsInterruptedWorkAck: (thread: string, jobIds: string[]) =>
-    request<number>("jobs_interrupted_work_ack", { thread, jobIds }),
   skillImprovementScoreCandidates: (thread: string, candidates: Candidate[]) =>
     request<{ candidates: (Candidate & { score: number })[] }>(
       "skill_improvement_score_candidates",

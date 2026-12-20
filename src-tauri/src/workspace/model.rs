@@ -1163,7 +1163,11 @@ pub fn recover_interrupted(db: &mut Connection, thread: &str) -> Result<()> {
         )
         .map_err(error)?;
     if n > 0 {
-        tx.execute("INSERT INTO messages(thread,role,body) VALUES(?,'error','The previous run was interrupted. Check the result before sending a new request.')",[thread]).map_err(error)?;
+        tx.execute(
+            "INSERT INTO messages(thread,role,body) VALUES(?,'system',?)",
+            params![thread, crate::jobs::interruption::NOTICE],
+        )
+        .map_err(error)?;
     }
     tx.commit().map_err(error)
 }

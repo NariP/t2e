@@ -522,6 +522,13 @@ fn interrupted_delivery_has_visible_status_and_can_be_archived_without_resending
             .len(),
         1
     );
+    let body: String = db
+        .query_row("SELECT body FROM messages WHERE thread=?", [&id], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(body.starts_with("실행이 중단됐어요."), "{body}");
+    assert!(body.contains("\"label\":\"이어서 진행\""), "{body}");
     let r = Turn {
         id: id.clone(),
         request: "unknown".into(),

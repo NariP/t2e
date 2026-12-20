@@ -25,10 +25,8 @@ import { ProjectDiffTab, ProjectMemoryDialog, ProjectMemoryTab } from "./project
 import { ReplyChip } from "./reply-quote";
 import {
   BuildLockBanner,
-  InterruptedWorkBanner,
   SkillPromotionBanner,
   type SkillPromotionSuggestion,
-  extractInterruptedWorkForThread,
 } from "./session-banners";
 import { type FailedEntry, SubmittedMessage, useSubmittedDraft } from "./submitted-draft";
 import { TaskOutcomeCard } from "./task-outcome-card";
@@ -983,16 +981,8 @@ export function ProjectWorkspace({
                         skillPromo && !dismissedPromos.includes(skillPromo.id) ? skillPromo : null;
                       return (
                         <>
-                          {session && (
-                            <>
-                              <InterruptedWorkBanner
-                                thread={session.id}
-                                items={extractInterruptedWorkForThread(session)}
-                              />
-                              {!project.assistant && (
-                                <BuildLockBanner key={session.id} thread={session.id} />
-                              )}
-                            </>
+                          {session && !project.assistant && (
+                            <BuildLockBanner key={session.id} thread={session.id} />
                           )}
                           {visibleSkillPromo && (
                             <SkillPromotionBanner

@@ -697,8 +697,6 @@ fn forwarder(path: &Path) -> Result<Forwarder, String> {
             t2e::p2_commands::custom_provider_profile_delete,
             t2e::p2_commands::custom_provider_check_capabilities,
             t2e::p2_commands::workspace_build_lock_status,
-            t2e::p2_commands::jobs_interrupted_work_list,
-            t2e::p2_commands::jobs_interrupted_work_ack,
             t2e::p2_commands::skill_improvement_score_candidates,
             t2e::p2_commands::skill_improvement_observe,
             t2e::p2_commands::skill_improvement_proposals,

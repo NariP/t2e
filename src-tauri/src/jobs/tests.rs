@@ -1171,37 +1171,22 @@ fn long_term_wait_until_accepts_multi_day_deadline_up_to_90_days() {
     .is_err());
 }
 #[test]
-fn interrupted_work_notice_lists_app_restarted_jobs_and_acknowledges_once() {
+fn the_retired_interrupted_notice_table_is_dropped_from_existing_profiles() {
     let root = tempdir().unwrap();
-    let mut db = crate::workspace::model::database(root.path()).unwrap();
-    let owner = crate::workspace::model::mutate(
-        &mut db,
-        crate::workspace::model::Mutation::NewThread {
-            space: "today".into(),
-            title: "Owner".into(),
-        },
+    let db = crate::workspace::model::database(root.path()).unwrap();
+    db.execute_batch(
+        "CREATE TABLE interrupted_notices_ack(job TEXT PRIMARY KEY,acked_at INTEGER NOT NULL)",
     )
-    .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    .unwrap();
     init(&db).unwrap();
-    let turn = Turn {
-        id: owner.clone(),
-        request: "req-interrupted-1".into(),
-        text: "Run full verify".into(),
-    };
-    enroll(&mut db, &turn, Claude, true, 10).unwrap();
-    admit(&mut db, "req-interrupted-1", 10).unwrap().unwrap();
-    close_left_running(&db).unwrap();
-    let items = interrupted_work_for_thread(&db, &owner).unwrap();
-    assert_eq!(items.len(), 1);
-    assert_eq!(items[0].job_id, "req-interrupted-1");
-    let notice = format_interrupted_notice(&items).unwrap();
-    assert!(notice.contains("req-interrupted-1"));
-    assert!(notice.contains("app_restarted"));
-    acknowledge_interrupted_work(&db, &items).unwrap();
-    assert!(interrupted_work_for_thread(&db, &owner).unwrap().is_empty());
+    let left: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='interrupted_notices_ack')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(!left);
 }
 
 fn exercise_reused_followup(legacy: bool) {

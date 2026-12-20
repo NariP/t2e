@@ -10,10 +10,7 @@ use core::*;
 pub(crate) fn prepare_overview(db: &rusqlite::Connection) -> Result<()> {
     init(db)
 }
-pub use core::{
-    acknowledge_interrupted_work, awaiting_user, close_left_running, format_interrupted_notice,
-    interrupted_work_for_thread, wake_waiting_runs, with_options, with_slot, InterruptedWork,
-};
+pub use core::{awaiting_user, close_left_running, wake_waiting_runs, with_options, with_slot};
 pub(crate) use core::{
     cancel_waits, close_left_queued, decision_denied, forget_queued, left_queued, WaitFor,
     WaitPolicy,

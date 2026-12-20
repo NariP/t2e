@@ -52,8 +52,6 @@ async function loadPart1() {
             normalizeSoulChangeNotice,
           } from "./src/components/bot-settings.tsx";
           export {
-            InterruptedWorkBanner,
-            extractInterruptedWorkForThread,
           } from "./src/components/session-banners.tsx";
           const roots = [];
           export function renderInto(target, Component, props) {
@@ -156,48 +154,6 @@ test("SoulChangeNoticeBanner shows before_rev -> after_rev, diff_summary, and ac
     buttons.find((b) => b.textContent?.includes("변경 보기"))?.click();
     buttons.find((b) => b.textContent?.includes("확인"))?.click();
     assert.deepEqual(events, ["view", "ack"]);
-  } finally {
-    close();
-  }
-});
-
-test("InterruptedWorkBanner displays interrupted jobs and supports dismiss/acknowledge", async () => {
-  const { mod, dom, close } = await loadPart1();
-  try {
-    const items = mod.extractInterruptedWorkForThread(
-      {
-        id: "thr-1",
-        activities: [
-          {
-            text: "cargo test --lib",
-            detail: "t2e:job:interrupted:2026-12-12T08:30:00Z",
-          },
-        ],
-        interrupted_work_for_thread: [
-          {
-            id: "job-9",
-            job_label: "Nightly build check",
-            interrupted_at: "2026-12-12T09:00:00Z",
-          },
-        ],
-      },
-      undefined,
-    );
-    assert.equal(items.length, 2);
-    const dismissed: string[] = [];
-    const rootEl = dom.window.document.getElementById("root")!;
-    mod.renderInto(rootEl, mod.InterruptedWorkBanner, {
-      items,
-      onDismiss: (item: { id: string }) => dismissed.push(item.id),
-      onAcknowledgeAll: () => dismissed.push("all"),
-    });
-    const text = rootEl.textContent ?? "";
-    assert.match(text, /Nightly build check/);
-    assert.match(text, /cargo test --lib/);
-
-    const buttons = [...rootEl.querySelectorAll("button")];
-    buttons.find((b) => b.textContent?.includes("모두 확인"))?.click();
-    assert.deepEqual(dismissed, ["all"]);
   } finally {
     close();
   }

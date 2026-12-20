@@ -30,7 +30,7 @@ pub(super) fn init(db: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS run_jobs_wait ON run_jobs(subject) WHERE subject IS NOT NULL;
         CREATE TABLE IF NOT EXISTS run_policy(id INTEGER PRIMARY KEY CHECK(id=1),stall INTEGER NOT NULL);
         INSERT OR IGNORE INTO run_policy VALUES(1,30);
-        CREATE TABLE IF NOT EXISTS interrupted_notices_ack(job TEXT PRIMARY KEY REFERENCES run_jobs(id) ON DELETE CASCADE,acked_at INTEGER NOT NULL);").map_err(err)?;
+        DROP TABLE IF EXISTS interrupted_notices_ack;").map_err(err)?;
     super::resume::init(db)
 }
 struct Selected<'a> {
@@ -514,104 +514,6 @@ pub(crate) fn decision_denied(db: &Connection, thread: &str, original: &str) -> 
             State::Cancelled,
             "Permission denied by user.",
         )?;
-    }
-    Ok(())
-}
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct InterruptedWork {
-    pub job_id: String,
-    pub kind: String,
-    pub prompt: String,
-    pub reason: String,
-}
-pub fn interrupted_work_for_thread(db: &Connection, thread: &str) -> Result<Vec<InterruptedWork>> {
-    let has_jobs: bool = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='run_jobs')",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(err)?;
-    if !has_jobs {
-        return Ok(Vec::new());
-    }
-    let has_ack: bool = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='interrupted_notices_ack')",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(err)?;
-    let has_tasks: bool = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='tasks')",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(err)?;
-    let ack_filter = if has_ack {
-        "AND id NOT IN (SELECT job FROM interrupted_notices_ack)"
-    } else {
-        ""
-    };
-    let prompt_expr = if has_tasks {
-        "coalesce((SELECT substr(t.prompt,1,120) FROM tasks t WHERE t.request=run_jobs.id LIMIT 1),coalesce(json_extract(record,'$.payload.text'),''))"
-    } else {
-        "coalesce(json_extract(record,'$.payload.text'),'')"
-    };
-    let sql = format!(
-        "SELECT id,coalesce(json_extract(record,'$.kind'),'run'),{prompt_expr},coalesce(json_extract(record,'$.result.reason'),'app_restarted') FROM run_jobs WHERE thread=?1 AND json_extract(record,'$.state')='uncertain' AND json_extract(record,'$.result.reason')='app_restarted' {ack_filter} ORDER BY rowid DESC LIMIT 5"
-    );
-    let mut st = db.prepare(&sql).map_err(err)?;
-    let rows = st
-        .query_map([thread], |r| {
-            Ok(InterruptedWork {
-                job_id: r.get(0)?,
-                kind: r.get(1)?,
-                prompt: r.get(2)?,
-                reason: r.get(3)?,
-            })
-        })
-        .map_err(err)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(err)?;
-    Ok(rows)
-}
-pub fn format_interrupted_notice(items: &[InterruptedWork]) -> Option<String> {
-    if items.is_empty() {
-        return None;
-    }
-    let list = items
-        .iter()
-        .map(|item| {
-            let summary = item.prompt.trim();
-            if summary.is_empty() {
-                format!("[{}] ({}, {})", item.job_id, item.reason, item.kind)
-            } else {
-                format!(
-                    "[{}] ({}, {}: {})",
-                    item.job_id, item.reason, item.kind, summary
-                )
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("; ");
-    Some(format!(
-        "Interrupted prior jobs on restart (verify state before continuing): {list}"
-    ))
-}
-pub fn acknowledge_interrupted_work(db: &Connection, items: &[InterruptedWork]) -> Result<()> {
-    if items.is_empty() {
-        return Ok(());
-    }
-    let at = now();
-    for item in items {
-        db.execute(
-            "INSERT OR IGNORE INTO interrupted_notices_ack(job,acked_at) VALUES(?,?)",
-            params![item.job_id, at],
-        )
-        .map_err(err)?;
     }
     Ok(())
 }
