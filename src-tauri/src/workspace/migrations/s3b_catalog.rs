@@ -35,4 +35,20 @@ const S3B: &[Migration] = &[
             consolidate::flag(tx, "inbox_archived", "notice", "notices", "id", "archived")
         }),
     },
+    Migration {
+        version: 8,
+        name: "inbox_paused",
+        destructive: true,
+        rebuilds: false,
+        up: Up::Run(|tx| {
+            consolidate::flag(
+                tx,
+                "inbox_paused",
+                "source",
+                "inbox_sources",
+                "id",
+                "paused",
+            )
+        }),
+    },
 ];
