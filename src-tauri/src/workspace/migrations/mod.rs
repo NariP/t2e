@@ -314,6 +314,47 @@ pub(crate) fn enable_wal(db: &Connection) -> Result<()> {
     Ok(())
 }
 
+fn bootstrap_empty(db: &mut Connection, root: &Path) -> Result<bool> {
+    if version(db)? != 0
+        || db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema)",
+                [],
+                |row| row.get::<_, bool>(0),
+            )
+            .map_err(err)?
+    {
+        return Ok(false);
+    }
+
+    // Commit the empty attachment store first so a restart can attach it once the workspace is current.
+    let media = crate::storage::media_database::initialize(root)?;
+    let detached: bool = media
+        .query_row("SELECT EXISTS(SELECT 1 FROM media_objects)", [], |row| {
+            row.get(0)
+        })
+        .map_err(err)?;
+    if detached {
+        return Err(Language::read(root)
+            .text(
+                "Attachments already exist and were preserved. If you have a matching workspace backup, restore it before reopening.",
+                "기존 첨부 데이터는 보존했어요. 첨부와 짝이 맞는 작업 DB 백업이 있다면 복원한 뒤 다시 열어 주세요.",
+            )
+            .into());
+    }
+
+    enable_wal(db)?;
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    tx.execute_batch(include_str!("../../../schema.sql"))
+        .map_err(err)?;
+    tx.pragma_update(None, "user_version", LATEST)
+        .map_err(err)?;
+    tx.commit().map_err(err)?;
+    Ok(true)
+}
+
 struct ForeignKeysOff<'a>(&'a Connection);
 
 impl<'a> ForeignKeysOff<'a> {

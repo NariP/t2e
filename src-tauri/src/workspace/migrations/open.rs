@@ -1,6 +1,6 @@
 use super::{
-    apply, backup, barrier, enable_wal, media_split, newer, version, Language, Result, LATEST,
-    MIGRATIONS,
+    apply, backup, barrier, bootstrap_empty, enable_wal, media_split, newer, version, Language,
+    Result, LATEST, MIGRATIONS,
 };
 use crate::{err, workspace::model::configure_connection};
 use rusqlite::{Connection, OpenFlags};
@@ -98,7 +98,9 @@ fn attach(
         if let Some(_gate) = barrier::exclusive(root)? {
             let mut db = connect(path)?;
             if !barrier::live_workers(&db)? {
-                apply(&mut db, root, MIGRATIONS)?;
+                if !bootstrap_empty(&mut db, root)? {
+                    apply(&mut db, root, MIGRATIONS)?;
+                }
                 deadline = Instant::now() + WAIT;
                 continue;
             }

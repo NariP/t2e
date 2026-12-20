@@ -973,7 +973,9 @@ fn restart_unstarted(db: &mut Connection, now: i64) -> Result<Vec<String>> {
     Ok(restarted)
 }
 pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
-    if !root.join("workspace.sqlite3").is_file() {
+    if !root.join("workspace.sqlite3").is_file()
+        && !root.join(crate::storage::media_database::FILE).exists()
+    {
         return Ok(vec![]);
     }
     let mut db = database(root)?;
