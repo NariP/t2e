@@ -194,6 +194,40 @@ fn bundled_binary_decodes_batch_snapshot_and_mutation_fields() {
     assert_decoded(&wait["error"]);
 }
 
+#[test]
+#[cfg(target_os = "macos")]
+fn bundled_daemon_keeps_serving_after_a_rejected_request() {
+    use std::io::{BufRead, BufReader, Write};
+    let binary = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.out/agent-desktop/agent-desktop");
+    let profile = tempfile::tempdir().unwrap();
+    let mut process = Command::new(binary)
+        .args(["--session", "daemon-contract", "daemon"])
+        .env("AGENT_DESKTOP_HOME", profile.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut input = process.stdin.take().unwrap();
+    let mut output = BufReader::new(process.stdout.take().unwrap());
+    for (id, argv, ok) in [
+        (1, vec!["status"], true),
+        (2, vec!["--headed", "status"], false),
+        (3, vec!["status"], true),
+    ] {
+        writeln!(input, "{}", json!({"id":id,"argv":argv,"timeout_ms":5000})).unwrap();
+        input.flush().unwrap();
+        let mut line = String::new();
+        output.read_line(&mut line).unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["id"], id, "{reply}");
+        assert_eq!(reply["result"]["ok"], ok, "{reply}");
+        assert_eq!(reply["events"], json!([]));
+    }
+    drop(input);
+    assert!(process.wait().unwrap().success());
+}
+
 fn batch(results: Value) -> Value {
     json!({"ok":true,"data":{"completed_entries":1,"results":results}})
 }

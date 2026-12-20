@@ -3,5 +3,5 @@
   "commit": "2b0a7334fc111730454b726e6800aa41cdafc093",
   "url": "https://codeload.github.com/vercel-labs/agent-desktop/tar.gz/2b0a7334fc111730454b726e6800aa41cdafc093",
   "sha256": "b8e5c536ba6e66f2e82b6863c198e06f1d11fcdfc100d44de0a871a38a82dc7f",
-  "patch": "ax-array-fallback.patch"
+  "patches": ["ax-array-fallback.patch", "in-process-daemon.patch"]
 }

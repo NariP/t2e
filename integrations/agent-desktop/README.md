@@ -4,25 +4,25 @@ T2E bundles Vercel Labs [agent-desktop](https://github.com/vercel-labs/agent-des
 
 ## Build
 
-`scripts/build-agent-desktop.mjs` runs as part of `pnpm build`:
+`pnpm build:agent-desktop` builds the bundle directly and also runs as part of `pnpm build`:
 
 1. Downloads the source archive pinned in `upstream.json` (commit and SHA-256) and refuses any other bytes.
-2. Applies `ax-array-fallback.patch`. Some apps reject array reads but allow a direct attribute read; the patch retries those reads directly for every app. It has no app-specific branch.
+2. Applies the generic AX array read fallback and the in-process daemon with AXObserver.
 3. Builds the CLI and its macOS helper with the upstream lockfile into `.out/agent-desktop/`, with the license and a notice.
 
-The source and Cargo cache live under `src-tauri/target/agent-desktop`. Re-extraction only happens when the pin or the patch changes. To upgrade, review and update `upstream.json` and the patch together.
+The source and Cargo cache live under `src-tauri/target/agent-desktop`. Re-extraction only happens when the pin or either patch changes. The generated `THIRD_PARTY_NOTICES` records the upstream commit and each patch digest.
 
 ## Use
 
-The agent calls `desktop` with `status`, then `list_windows` and `snapshot` for the app the user asked about, then acts on a returned ref (click, set_value/type, select, check/uncheck, expand/collapse, scroll) and takes a new snapshot to confirm the effect.
+Start with `status`, then use `list_windows` and `snapshot` for the requested app. Mutations return a `postObservation` with fresh refs. A conversation’s headless daemon waits for AX notifications before taking the post-action snapshot. Up to 16 notification summaries from recently controlled apps are returned on the next tool call as `eventsSinceLastCall`.
 
 ## Boundaries
 
 - Headless only: no focus stealing, physical keys, clipboard, screenshots or switching to visible input.
-- Refs are accepted only from the latest snapshot of the same conversation and organization. Any action clears them.
+- Refs stay inside the conversation and organization that received them. A delivered action invalidates the old refs.
 - Read-only runs, such as peer reviews, can only look.
-- Security settings, Keychain and password windows are refused by name. Permissions are checked by the CLI; nothing bypasses them.
-- One request at a time, a 20-second limit and 1 MB of output. A result that cannot be confirmed is reported as unknown and is not retried.
+- The app name and bundle ID checks also apply to observed apps. The CLI checks Accessibility permission.
+- One request per conversation at a time, with a 35-second deadline and a 4 MiB response limit. If the daemon stops answering, the result is reported as unknown and the request is never sent again.
 - Snapshots stay in a private (0700) folder in the app profile. No trace is recorded.
 
 ## Manual check

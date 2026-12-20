@@ -1,4 +1,7 @@
-use super::request::TargetScope;
+use super::{
+    daemon::Daemon,
+    request::{is_blocked_app, TargetScope},
+};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -21,6 +24,8 @@ struct Generation {
 #[derive(Default)]
 pub(super) struct NamespaceData {
     generations: VecDeque<Generation>,
+    pub(super) daemon: Option<Daemon>,
+    pub(super) pending_events: VecDeque<Value>,
 }
 
 impl NamespaceData {
@@ -45,6 +50,36 @@ impl NamespaceData {
 
     pub(super) fn clear(&mut self) {
         self.generations.clear();
+    }
+}
+
+pub(super) fn append_events(pending: &mut VecDeque<Value>, events: Vec<Value>) {
+    const MAX_EVENTS: usize = 16;
+    const KINDS: &[&str] = &[
+        "window-created",
+        "sheet-created",
+        "menu-opened",
+        "menu-closed",
+        "focused-element-changed",
+    ];
+    for event in events {
+        let Some(kind) = event["kind"].as_str().filter(|kind| KINDS.contains(kind)) else {
+            continue;
+        };
+        let Some(app) = event["app"]
+            .as_str()
+            .filter(|app| !app.is_empty() && app.len() <= 160)
+        else {
+            continue;
+        };
+        let bundle = event["bundle_id"].as_str().unwrap_or_default();
+        if is_blocked_app(app, bundle) || bundle.len() > 160 {
+            continue;
+        }
+        if pending.len() == MAX_EVENTS {
+            pending.pop_front();
+        }
+        pending.push_back(serde_json::json!({"kind":kind, "app":app, "bundle_id":bundle}));
     }
 }
 
@@ -81,6 +116,14 @@ struct NamespaceSlot {
 impl NamespaceSlot {
     fn idle(&self) -> bool {
         Arc::strong_count(&self.exec_lock) == 1
+    }
+
+    fn stop_daemon(&self) {
+        let mut state = self
+            .exec_lock
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        drop(state.daemon.take());
     }
 }
 
@@ -130,6 +173,7 @@ impl Namespaces {
         self.0.retain(|key, slot| {
             let expired = now.saturating_duration_since(slot.last_used) >= NAMESPACE_TTL;
             if slot.idle() && (slot.retired || expired) {
+                slot.stop_daemon();
                 delete_session(&key.root, &key.id);
                 return false;
             }
@@ -158,8 +202,10 @@ impl Namespaces {
                 .min_by_key(|(_, slot)| slot.last_used)
                 .map(|(key, _)| key.clone())
                 .ok_or(BUSY)?;
-            delete_session(&oldest.root, &oldest.id);
-            self.0.remove(&oldest);
+            if let Some(slot) = self.0.remove(&oldest) {
+                slot.stop_daemon();
+                delete_session(&oldest.root, &oldest.id);
+            }
         }
         let lock = Arc::new(Mutex::new(NamespaceData::default()));
         self.0.insert(
@@ -238,6 +284,31 @@ pub(super) fn clear_thread(root: &Path, thread: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn events_are_bounded_sanitized_and_scoped_by_namespace() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let notice = |i| json!({"kind":"window-created","app":format!("Fixture {i}"),"bundle_id":"example.fixture","title":"private"});
+        with_namespace(dir.path(), "work", "chat", |_, state| {
+            let mut events: Vec<_> = (0..18).map(notice).collect();
+            events.push(json!({"kind":"window-created","app":"Localized","bundle_id":"com.apple.Passwords"}));
+            events.push(json!({"kind":"arbitrary","app":"Fixture"}));
+            append_events(&mut state.pending_events, events);
+            assert_eq!(state.pending_events.len(), 16);
+            assert_eq!(state.pending_events.front().unwrap()["app"], "Fixture 2");
+            assert_eq!(state.pending_events.back().unwrap()["app"], "Fixture 17");
+            assert!(state.pending_events.iter().all(|event| event.get("title").is_none()));
+            Ok(())
+        }).unwrap();
+        for (org, chat) in [("work", "other"), ("home", "chat")] {
+            with_namespace(dir.path(), org, chat, |_, state| {
+                assert!(state.pending_events.is_empty());
+                Ok(())
+            })
+            .unwrap();
+        }
+    }
 
     #[test]
     fn eviction_and_expiry_remove_session_directories_without_evicting_a_busy_slot() {

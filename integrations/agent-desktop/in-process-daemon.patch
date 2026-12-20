@@ -1,0 +1,884 @@
+diff --git a/crates/macos/src/desktop_watcher.rs b/crates/macos/src/desktop_watcher.rs
+new file mode 100644
+index 0000000..5973727
+--- /dev/null
++++ b/crates/macos/src/desktop_watcher.rs
+@@ -0,0 +1,81 @@
++use std::{
++    ffi::{CString, c_char, c_void},
++    ptr::NonNull,
++    time::Duration,
++};
++
++use serde_json::Value;
++
++unsafe extern "C" {
++    fn agent_desktop_with_autorelease_pool(run: extern "C" fn(*mut c_void), state: *mut c_void);
++    fn agent_desktop_watcher_new(blocked: *const c_char) -> *mut c_void;
++    fn agent_desktop_watcher_drop(handle: *mut c_void);
++    fn agent_desktop_watcher_watch(handle: *mut c_void, app: *const c_char) -> i32;
++    fn agent_desktop_watcher_mark() -> f64;
++    fn agent_desktop_watcher_settle(handle: *mut c_void, pid: i32, mark: f64, budget: f64);
++    fn agent_desktop_watcher_drain(handle: *mut c_void, length: *mut usize) -> *mut u8;
++    fn agent_desktop_free_bridge_bytes(bytes: *mut u8);
++}
++
++pub fn with_autorelease_pool<F: FnOnce() -> R, R>(body: F) -> R {
++    extern "C" fn run<F: FnOnce() -> R, R>(state: *mut c_void) {
++        // The synchronous bridge passes the stack state back exactly once.
++        let (body, result) = unsafe { &mut *state.cast::<(Option<F>, Option<R>)>() };
++        if let Some(body) = body.take() {
++            *result = Some(body());
++        }
++    }
++    let mut state = (Some(body), None);
++    unsafe {
++        agent_desktop_with_autorelease_pool(
++            run::<F, R>,
++            (&mut state as *mut (Option<F>, Option<R>)).cast(),
++        )
++    };
++    match state.1 {
++        Some(result) => result,
++        None => unreachable!("autorelease bridge did not call its body"),
++    }
++}
++
++pub struct DesktopWatcher(NonNull<c_void>);
++
++impl DesktopWatcher {
++    pub fn new(blocked: &[String]) -> Option<Self> {
++        let blocked = CString::new(serde_json::to_vec(blocked).ok()?).ok()?;
++        // The bridge copies the list, starts its run loop and returns a retained handle.
++        NonNull::new(unsafe { agent_desktop_watcher_new(blocked.as_ptr()) }).map(Self)
++    }
++
++    pub fn watch(&self, app: &str) -> i32 {
++        let Ok(app) = CString::new(app) else { return 0 };
++        unsafe { agent_desktop_watcher_watch(self.0.as_ptr(), app.as_ptr()) }
++    }
++
++    pub fn mark() -> f64 {
++        unsafe { agent_desktop_watcher_mark() }
++    }
++
++    pub fn settle(&self, pid: i32, mark: f64, budget: Duration) {
++        unsafe { agent_desktop_watcher_settle(self.0.as_ptr(), pid, mark, budget.as_secs_f64()) }
++    }
++
++    pub fn drain(&self) -> Vec<Value> {
++        let mut length = 0;
++        let bytes = unsafe { agent_desktop_watcher_drain(self.0.as_ptr(), &mut length) };
++        if bytes.is_null() {
++            return Vec::new();
++        }
++        // The native bridge transfers a malloc-owned byte buffer of this exact length.
++        let events = serde_json::from_slice(unsafe { std::slice::from_raw_parts(bytes, length) })
++            .unwrap_or_default();
++        unsafe { agent_desktop_free_bridge_bytes(bytes) };
++        events
++    }
++}
++
++impl Drop for DesktopWatcher {
++    fn drop(&mut self) {
++        unsafe { agent_desktop_watcher_drop(self.0.as_ptr()) }
++    }
++}
+diff --git a/crates/macos/src/lib.rs b/crates/macos/src/lib.rs
+index c13a12a..2682a9b 100644
+--- a/crates/macos/src/lib.rs
++++ b/crates/macos/src/lib.rs
+@@ -2,12 +2,14 @@
+
+ mod actions;
+ mod adapter;
++mod desktop_watcher;
+ mod input;
+ mod notifications;
+ mod system;
+ mod tree;
+
+ pub use adapter::MacOSAdapter;
++pub use desktop_watcher::{DesktopWatcher, with_autorelease_pool};
+ pub use input::clipboard::helper_entry_from_env as clipboard_helper_from_env;
+ pub use system::cocoa_runtime::ensure_cocoa_multithreaded;
+ pub use system::permissions::permission_guide::entry_from_env as permission_guide_from_env;
+diff --git a/crates/macos/src/system/appkit_bridge.m b/crates/macos/src/system/appkit_bridge.m
+index d512200..72a9a30 100644
+--- a/crates/macos/src/system/appkit_bridge.m
++++ b/crates/macos/src/system/appkit_bridge.m
+@@ -1,4 +1,5 @@
+ #import <AppKit/AppKit.h>
++#import <ApplicationServices/ApplicationServices.h>
+ #include <stdbool.h>
+ #include <stdint.h>
+ #include <stdlib.h>
+@@ -272,3 +273,308 @@ AgentDesktopBytesResult agent_desktop_copy_workspace_snapshot_json(void) {
+ void agent_desktop_free_bridge_bytes(uint8_t *bytes) {
+     free(bytes);
+ }
++
++static const NSUInteger ADMaxWatchedApps = 4;
++static const NSUInteger ADMaxEvents = 16;
++static const double ADQuietSeconds = 0.040;
++static const double ADFallbackSeconds = 0.080;
++
++@class ADDesktopWatcher;
++
++@interface ADDesktopWatch : NSObject
++@property(nonatomic, weak) ADDesktopWatcher *owner;
++@property(nonatomic, strong) NSRunningApplication *app;
++@property(nonatomic) AXObserverRef observer;
++@end
++
++@implementation ADDesktopWatch
++- (void)dealloc {
++    if (_observer != NULL) CFRelease(_observer);
++}
++@end
++
++@interface ADDesktopWatcher : NSObject
++@property(nonatomic, strong) NSSet<NSString *> *blocked;
++@property(nonatomic, strong) NSCondition *ready;
++@property(nonatomic, strong) NSMutableArray<ADDesktopWatch *> *subscriptions;
++@property(nonatomic, strong) NSMutableArray<NSDictionary *> *events;
++@property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSNumber *> *lastNotice;
++@property(nonatomic) CFRunLoopRef loop;
++@property(nonatomic) BOOL stopping;
++@property(nonatomic) double averageSettle;
++- (void)run;
++- (void)stop;
++- (pid_t)watch:(NSString *)target;
++- (void)signal:(NSString *)kind from:(NSRunningApplication *)app;
++- (void)settle:(pid_t)pid after:(double)mark budget:(double)budget;
++- (NSArray<NSDictionary *> *)drain;
++@end
++
++static double ad_uptime(void) {
++    return NSProcessInfo.processInfo.systemUptime;
++}
++
++static void ad_ax_callback(AXObserverRef observer, AXUIElementRef element,
++                           CFStringRef notification, void *context) {
++    (void)observer;
++    (void)element;
++    @autoreleasepool {
++        ADDesktopWatch *watch = (__bridge ADDesktopWatch *)context;
++        NSString *kind = nil;
++        if (CFEqual(notification, kAXWindowCreatedNotification)) kind = @"window-created";
++        else if (CFEqual(notification, kAXSheetCreatedNotification)) kind = @"sheet-created";
++        else if (CFEqual(notification, kAXMenuOpenedNotification)) kind = @"menu-opened";
++        else if (CFEqual(notification, kAXMenuClosedNotification)) kind = @"menu-closed";
++        else if (CFEqual(notification, kAXFocusedUIElementChangedNotification)) kind = @"focused-element-changed";
++        if (kind != nil) [watch.owner signal:kind from:watch.app];
++    }
++}
++
++static void ad_keep_run_loop_alive(void *context) {
++    (void)context;
++}
++
++@implementation ADDesktopWatcher
++
++- (void)remove:(ADDesktopWatch *)watch {
++    CFRunLoopRemoveSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(watch.observer),
++                          kCFRunLoopDefaultMode);
++    [self.subscriptions removeObjectIdenticalTo:watch];
++    [self.ready lock];
++    [self.lastNotice removeObjectForKey:@(watch.app.processIdentifier)];
++    [self.ready broadcast];
++    [self.ready unlock];
++}
++
++- (void)run {
++    @autoreleasepool {
++        CFRunLoopRef loop = CFRunLoopGetCurrent();
++        CFRunLoopSourceContext context = { .perform = ad_keep_run_loop_alive };
++        CFRunLoopSourceRef keepAlive = CFRunLoopSourceCreate(NULL, 0, &context);
++        if (keepAlive == NULL) return;
++        CFRunLoopAddSource(loop, keepAlive, kCFRunLoopDefaultMode);
++        NSNotificationCenter *center = NSWorkspace.sharedWorkspace.notificationCenter;
++        __weak ADDesktopWatcher *weakWatcher = self;
++        id token = [center addObserverForName:NSWorkspaceDidTerminateApplicationNotification
++                                      object:nil queue:nil usingBlock:^(NSNotification *note) {
++            ADDesktopWatcher *watcher = weakWatcher;
++            NSRunningApplication *app = note.userInfo[NSWorkspaceApplicationKey];
++            if (watcher == nil || app == nil) return;
++            [watcher.ready lock];
++            if (watcher.loop != NULL && !watcher.stopping) {
++                CFRunLoopPerformBlock(watcher.loop, kCFRunLoopDefaultMode, ^{
++                    for (ADDesktopWatch *watch in [watcher.subscriptions copy]) {
++                        if ([watch.app isEqual:app]) [watcher remove:watch];
++                    }
++                });
++                CFRunLoopWakeUp(watcher.loop);
++            }
++            [watcher.ready unlock];
++        }];
++        [self.ready lock];
++        self.loop = loop;
++        [self.ready broadcast];
++        [self.ready unlock];
++        for (;;) {
++            [self.ready lock];
++            BOOL stopping = self.stopping;
++            [self.ready unlock];
++            if (stopping) break;
++            @autoreleasepool {
++                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.250, false);
++                for (ADDesktopWatch *watch in [self.subscriptions copy]) {
++                    if (watch.app.terminated) [self remove:watch];
++                }
++            }
++        }
++        [center removeObserver:token];
++        for (ADDesktopWatch *watch in [self.subscriptions copy]) [self remove:watch];
++        [self.ready lock];
++        self.loop = NULL;
++        [self.ready unlock];
++        CFRunLoopRemoveSource(loop, keepAlive, kCFRunLoopDefaultMode);
++        CFRelease(keepAlive);
++    }
++}
++
++- (void)stop {
++    [self.ready lock];
++    self.stopping = YES;
++    if (self.loop != NULL) CFRunLoopStop(self.loop);
++    [self.ready broadcast];
++    [self.ready unlock];
++}
++
++- (BOOL)permits:(NSRunningApplication *)app {
++    NSString *name = agent_desktop_application_name(app);
++    NSString *bundle = app.bundleIdentifier ?: @"";
++    return app != nil && !app.terminated && app.processIdentifier > 0 &&
++        app.processIdentifier != getpid() && name.length > 0 &&
++        [name lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= 160 &&
++        [bundle lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= 160 &&
++        ![self.blocked containsObject:name.lowercaseString] &&
++        ![self.blocked containsObject:bundle.lowercaseString];
++}
++
++- (pid_t)registerTarget:(NSString *)target {
++    if (!AXIsProcessTrusted()) return 0;
++    NSRunningApplication *selected = nil;
++    for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
++        NSString *name = agent_desktop_application_name(app);
++        NSString *bundle = app.bundleIdentifier;
++        if ((name != nil && [name caseInsensitiveCompare:target] == NSOrderedSame) ||
++            (bundle != nil && [bundle caseInsensitiveCompare:target] == NSOrderedSame)) {
++            if (selected != nil || ![self permits:app]) return 0;
++            selected = app;
++        }
++    }
++    if (selected == nil) return 0;
++    pid_t pid = selected.processIdentifier;
++    for (ADDesktopWatch *watch in [self.subscriptions copy]) {
++        if (watch.app.processIdentifier != pid) continue;
++        if (watch.app.terminated || ![watch.app.launchDate isEqual:selected.launchDate]) {
++            [self remove:watch];
++            break;
++        }
++        [self.subscriptions removeObjectIdenticalTo:watch];
++        [self.subscriptions addObject:watch];
++        return pid;
++    }
++
++    if (self.subscriptions.count == ADMaxWatchedApps) [self remove:self.subscriptions.firstObject];
++    AXObserverRef observer = NULL;
++    if (AXObserverCreate(pid, ad_ax_callback, &observer) != kAXErrorSuccess) return 0;
++    ADDesktopWatch *watch = [ADDesktopWatch new];
++    watch.app = selected;
++    watch.owner = self;
++    watch.observer = observer;
++    AXUIElementRef element = AXUIElementCreateApplication(pid);
++    if (element == NULL) return 0;
++    AXUIElementSetMessagingTimeout(element, 0.04f);
++    CFStringRef names[] = { kAXWindowCreatedNotification, kAXSheetCreatedNotification,
++        kAXMenuOpenedNotification, kAXMenuClosedNotification, kAXFocusedUIElementChangedNotification };
++    BOOL registered = NO;
++    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
++        if (AXObserverAddNotification(observer, element, names[i], (__bridge void *)watch) == kAXErrorSuccess) {
++            registered = YES;
++        }
++    }
++    CFRelease(element);
++    if (!registered) return 0;
++    [self.subscriptions addObject:watch];
++    CFRunLoopAddSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(observer), kCFRunLoopDefaultMode);
++    return pid;
++}
++
++- (pid_t)watch:(NSString *)target {
++    double expires = ad_uptime() + 0.040;
++    [self.ready lock];
++    while (self.loop == NULL && !self.stopping && ad_uptime() < expires) {
++        if (![self.ready waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:MAX(0, expires - ad_uptime())]]) break;
++    }
++    if (self.loop == NULL || self.stopping) {
++        [self.ready unlock];
++        return 0;
++    }
++    dispatch_semaphore_t done = dispatch_semaphore_create(0);
++    __block pid_t pid = 0;
++    CFRunLoopPerformBlock(self.loop, kCFRunLoopDefaultMode, ^{
++        @autoreleasepool {
++            @try {
++                if (ad_uptime() < expires) pid = [self registerTarget:target];
++            } @catch (NSException *exception) {
++                (void)exception;
++                pid = 0;
++            } @finally {
++                dispatch_semaphore_signal(done);
++            }
++        }
++    });
++    CFRunLoopWakeUp(self.loop);
++    [self.ready unlock];
++    int64_t remaining = (int64_t)(MAX(0, expires - ad_uptime()) * NSEC_PER_SEC);
++    return dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, remaining)) == 0 ? pid : 0;
++}
++
++- (void)signal:(NSString *)kind from:(NSRunningApplication *)app {
++    if (![self permits:app]) return;
++    NSDictionary *notice = @{ @"kind":kind, @"app":agent_desktop_application_name(app),
++                              @"bundle_id":app.bundleIdentifier ?: @"" };
++    [self.ready lock];
++    self.lastNotice[@(app.processIdentifier)] = @(ad_uptime());
++    if (self.events.count == ADMaxEvents) [self.events removeObjectAtIndex:0];
++    [self.events addObject:notice];
++    [self.ready broadcast];
++    [self.ready unlock];
++}
++
++- (void)settle:(pid_t)pid after:(double)mark budget:(double)budget {
++    double started = ad_uptime();
++    if (pid <= 0) {
++        [NSThread sleepForTimeInterval:MIN(ADFallbackSeconds, budget)];
++        return;
++    }
++    double ceiling = MIN(budget, MIN(0.600, MAX(0.250, self.averageSettle * 2 + 0.080)));
++    [self.ready lock];
++    while (!self.stopping) {
++        double last = self.lastNotice[@(pid)].doubleValue;
++        double ready = last >= mark ? last + ADQuietSeconds : started + ADFallbackSeconds;
++        double remaining = MIN(ready, started + ceiling) - ad_uptime();
++        if (remaining <= 0) break;
++        [self.ready waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:remaining]];
++    }
++    [self.ready unlock];
++    self.averageSettle = self.averageSettle * 0.75 + (ad_uptime() - started) * 0.25;
++}
++
++- (NSArray<NSDictionary *> *)drain {
++    [self.ready lock];
++    NSArray<NSDictionary *> *events = [self.events copy];
++    [self.events removeAllObjects];
++    [self.ready unlock];
++    return events;
++}
++@end
++
++void agent_desktop_with_autorelease_pool(void (*run)(void *), void *state) {
++    @autoreleasepool { run(state); }
++}
++
++void *agent_desktop_watcher_new(const char *blockedJSON) {
++    NSData *data = [[NSString stringWithUTF8String:blockedJSON] dataUsingEncoding:NSUTF8StringEncoding];
++    NSArray<NSString *> *blocked = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
++    if (![blocked isKindOfClass:NSArray.class]) return NULL;
++    ADDesktopWatcher *watcher = [ADDesktopWatcher new];
++    watcher.blocked = [NSSet setWithArray:blocked];
++    watcher.ready = [NSCondition new];
++    watcher.subscriptions = [NSMutableArray array];
++    watcher.events = [NSMutableArray array];
++    watcher.lastNotice = [NSMutableDictionary dictionary];
++    [NSThread detachNewThreadWithBlock:^{ [watcher run]; }];
++    return (__bridge_retained void *)watcher;
++}
++
++void agent_desktop_watcher_drop(void *handle) {
++    ADDesktopWatcher *watcher = (__bridge_transfer ADDesktopWatcher *)handle;
++    [watcher stop];
++}
++
++int32_t agent_desktop_watcher_watch(void *handle, const char *target) {
++    return [(__bridge ADDesktopWatcher *)handle watch:[NSString stringWithUTF8String:target]];
++}
++
++double agent_desktop_watcher_mark(void) { return ad_uptime(); }
++
++void agent_desktop_watcher_settle(void *handle, int32_t pid, double mark, double budget) {
++    [(__bridge ADDesktopWatcher *)handle settle:pid after:mark budget:budget];
++}
++
++uint8_t *agent_desktop_watcher_drain(void *handle, size_t *length) {
++    NSArray<NSDictionary *> *events = [(__bridge ADDesktopWatcher *)handle drain];
++    NSData *data = [NSJSONSerialization dataWithJSONObject:events options:0 error:NULL];
++    *length = data.length;
++    if (*length == 0) return NULL;
++    uint8_t *bytes = malloc(*length);
++    if (bytes != NULL) memcpy(bytes, data.bytes, *length);
++    return bytes;
++}
+diff --git a/src/batch/execution.rs b/src/batch/execution.rs
+index 4a01ff3..cc50c69 100644
+--- a/src/batch/execution.rs
++++ b/src/batch/execution.rs
+@@ -18,7 +18,23 @@ pub(super) fn execute(
+     permission_report: &PermissionReport,
+     context: &CommandContext,
+ ) -> Result<Value, AppError> {
+-    let deadline = Deadline::after(args.timeout_ms)
++    execute_observed(args, adapter, permission_report, context, None, None)
++}
++
++pub(crate) type EntryHook<'a> = dyn FnMut(usize, Option<bool>, Deadline) + 'a;
++
++pub(crate) fn execute_observed(
++    args: BatchArgs,
++    adapter: &dyn PlatformAdapter,
++    permission_report: &PermissionReport,
++    context: &CommandContext,
++    parent: Option<Deadline>,
++    mut hook: Option<&mut EntryHook<'_>>,
++) -> Result<Value, AppError> {
++    let timeout = parent.map_or(args.timeout_ms, |deadline| {
++        args.timeout_ms.min(deadline.remaining_ms())
++    });
++    let deadline = Deadline::after(timeout)
+         .map_err(|error| error.with_disposition(DeliverySemantics::not_delivered()))?;
+     let batch_context = context.clone().with_inherited_deadline(deadline);
+     let mut commands = prepare(&args.commands_json, permission_report, &batch_context)?;
+@@ -100,12 +116,18 @@ pub(super) fn execute(
+             .with_inherited_deadline(deadline)
+             .with_event_baseline(current_baseline);
+         let command = std::mem::replace(&mut commands[index].command, Commands::Version);
++        if let Some(hook) = hook.as_deref_mut() {
++            hook(index, None, deadline);
++        }
+         let entry = super::result_entry::completed_entry(
+             index,
+             &commands[index].name,
+             crate::dispatch::dispatch(command, adapter, permission_report, &item_context),
+         );
+         let failed = entry["ok"] != true;
++        if let Some(hook) = hook.as_deref_mut() {
++            hook(index, Some(!failed), deadline);
++        }
+         let (entry, oversized) = super::result_entry::bounded_completed_entry(
+             index,
+             &commands[index].name,
+diff --git a/src/batch/execution_tests.rs b/src/batch/execution_tests.rs
+index a72c06b..e1a9468 100644
+--- a/src/batch/execution_tests.rs
++++ b/src/batch/execution_tests.rs
+@@ -115,6 +115,44 @@ fn dispatches_each_entry_at_most_once() {
+     assert_eq!(output["not_started_entries"], 0);
+ }
+
++#[test]
++fn observed_batch_runs_its_hook_between_delivery_and_following_observations() {
++    let adapter = adapter();
++    let mut transitions = Vec::new();
++    let mut observe = |index, delivered, deadline: Deadline| {
++        assert!(deadline.remaining() <= Duration::from_secs(1));
++        transitions.push((index, delivered, adapter.clears.load(Ordering::SeqCst)));
++    };
++    let result = execute_observed(
++        args(
++            json!([
++                {"command":"version"},
++                {"command":"clipboard-clear"},
++                {"command":"version"}
++            ]),
++            25_000,
++        ),
++        &adapter,
++        &PermissionReport::default(),
++        &CommandContext::default(),
++        Some(Deadline::after(1_000).unwrap()),
++        Some(&mut observe),
++    )
++    .unwrap();
++    assert_eq!(result["completed_entries"], 3);
++    assert_eq!(
++        transitions,
++        [
++            (0, None, 0),
++            (0, Some(true), 0),
++            (1, None, 0),
++            (1, Some(true), 1),
++            (2, None, 1),
++            (2, Some(true), 1),
++        ]
++    );
++}
++
+ #[test]
+ fn expired_batch_never_starts_the_entry() {
+     let adapter = adapter();
+diff --git a/src/batch/mod.rs b/src/batch/mod.rs
+index 2baf984..8dec1f6 100644
+--- a/src/batch/mod.rs
++++ b/src/batch/mod.rs
+@@ -18,6 +18,7 @@ use crate::{
+
+ mod bounded_json;
+ mod execution;
++pub(crate) use execution::{EntryHook, execute_observed};
+ mod preparation;
+ mod result_entry;
+
+diff --git a/src/daemon.rs b/src/daemon.rs
+new file mode 100644
+index 0000000..6958a77
+--- /dev/null
++++ b/src/daemon.rs
+@@ -0,0 +1,257 @@
++use std::{
++    io::{self, BufRead, BufWriter, Write},
++    process::ExitCode,
++    time::Duration,
++};
++
++use agent_desktop_core::{AppError, Deadline, commands::batch::BatchCommand};
++use agent_desktop_macos::{DesktopWatcher, with_autorelease_pool};
++use clap::{Arg, ArgAction, ArgMatches, Parser};
++use serde::{Deserialize, Serialize};
++use serde_json::Value;
++
++use crate::{Cli, Commands, response};
++
++const MAX_REQUEST_BYTES: usize = 1_048_576;
++const MAX_RESPONSE_BYTES: usize = 4_194_304;
++const MAX_TIMEOUT_MS: u64 = 35_000;
++
++#[derive(Deserialize)]
++#[serde(deny_unknown_fields)]
++struct Request {
++    id: u64,
++    argv: Vec<String>,
++    timeout_ms: u64,
++    watch_app: Option<String>,
++}
++
++#[derive(Serialize)]
++struct Reply {
++    id: u64,
++    result: agent_desktop_core::response::output::Response,
++    events: Vec<Value>,
++}
++
++pub(crate) fn command() -> clap::Command {
++    clap::Command::new("daemon")
++        .about("Serve isolated headless desktop requests over stdin and stdout")
++        .arg(
++            Arg::new("blocked-app")
++                .long("blocked-app")
++                .action(ArgAction::Append),
++        )
++}
++
++pub(crate) fn serve(root: &ArgMatches, daemon: &ArgMatches) -> ExitCode {
++    let Some(session) = root.get_one::<String>("session") else {
++        eprintln!("agent-desktop daemon: an explicit --session is required");
++        return ExitCode::FAILURE;
++    };
++    if agent_desktop_core::context::validate_session_id(session).is_err() {
++        eprintln!("agent-desktop daemon: invalid --session");
++        return ExitCode::FAILURE;
++    }
++    let blocked: Vec<String> = daemon
++        .get_many::<String>("blocked-app")
++        .into_iter()
++        .flatten()
++        .map(|item| item.to_lowercase())
++        .collect();
++    crate::init_tracing(false);
++    let mut worker = Worker {
++        session,
++        blocked,
++        watcher: None,
++    };
++    match worker.run(io::stdin().lock(), BufWriter::new(io::stdout().lock())) {
++        Ok(()) => ExitCode::SUCCESS,
++        Err(error) => crate::report_output_failure(error),
++    }
++}
++
++struct Worker<'a> {
++    session: &'a str,
++    blocked: Vec<String>,
++    watcher: Option<DesktopWatcher>,
++}
++
++impl Worker<'_> {
++    fn run(&mut self, mut reader: impl BufRead, mut writer: impl Write) -> io::Result<()> {
++        let mut line = Vec::new();
++        while read_line(&mut reader, &mut line)? {
++            let request: Request = serde_json::from_slice(&line).map_err(io::Error::other)?;
++            let id = request.id;
++            let reply = with_autorelease_pool(|| {
++                let events = self
++                    .watcher
++                    .as_ref()
++                    .map_or_else(Vec::new, DesktopWatcher::drain);
++                let result = self
++                    .request(request)
++                    .unwrap_or_else(|error| response("daemon", Err(error)));
++                Reply { id, result, events }
++            });
++            let encoded = serde_json::to_vec(&reply).map_err(io::Error::other)?;
++            if encoded.len() > MAX_RESPONSE_BYTES {
++                return Err(io::Error::new(
++                    io::ErrorKind::InvalidData,
++                    "daemon response too large",
++                ));
++            }
++            writer.write_all(&encoded)?;
++            writer.write_all(b"\n")?;
++            writer.flush()?;
++        }
++        Ok(())
++    }
++
++    fn request(
++        &mut self,
++        request: Request,
++    ) -> Result<agent_desktop_core::response::output::Response, AppError> {
++        let deadline = Deadline::after(request.timeout_ms.min(MAX_TIMEOUT_MS))
++            .map_err(|error| crate::pre_dispatch_error(error.into()))?;
++        let mut cli = Cli::try_parse_from(
++            std::iter::once("agent-desktop").chain(request.argv.iter().map(String::as_str)),
++        )
++        .map_err(|error| {
++            AppError::invalid_input(crate::diagnostic::clap_error_summary(&error.to_string()))
++        })?;
++        if cli.identity.session.is_some()
++            || cli.identity.agent_id.is_some()
++            || cli.interaction.headed
++            || cli.visual_debug.debug
++            || cli.trace.is_some()
++            || cli.trace_strict
++        {
++            return Err(AppError::invalid_input(
++                "daemon only accepts headless commands in its own session",
++            ));
++        }
++        cli.identity.session = Some(self.session.to_owned());
++        let Some(mut cmd) = cli.command.take() else {
++            return Err(AppError::invalid_input("daemon requires a command"));
++        };
++        if crate::cli_args::stdin::input(&mut cmd).is_some() {
++            return Err(AppError::invalid_input(
++                "daemon commands must include input in the request",
++            ));
++        }
++
++        let name = cmd.name();
++        let target = match &cmd {
++            Commands::Batch(args) => Some(batch_target(&args.commands_json)?),
++            Commands::Status
++            | Commands::ListApps(_)
++            | Commands::ListWindows(_)
++            | Commands::Snapshot(_)
++            | Commands::Get(_) => None,
++            _ if allowed_action(name) => request.watch_app.as_deref().map(str::to_owned),
++            _ => {
++                return Err(AppError::invalid_input(
++                    "command is not available in daemon mode",
++                ));
++            }
++        };
++        let pid = if let Some(target) = target.as_deref() {
++            if self.watcher.is_none() {
++                self.watcher = DesktopWatcher::new(&self.blocked);
++            }
++            self.watcher
++                .as_ref()
++                .map_or(0, |watcher| watcher.watch(target))
++        } else {
++            0
++        };
++        let mut mark = 0.0;
++        let mut settle = |index, completed, budget: Deadline| {
++            if index != 1 {
++                return;
++            }
++            match completed {
++                None => mark = DesktopWatcher::mark(),
++                Some(true) => {
++                    let remaining = budget.remaining();
++                    if let Some(watcher) = &self.watcher {
++                        watcher.settle(pid, mark, remaining);
++                    } else {
++                        std::thread::sleep(remaining.min(Duration::from_millis(80)));
++                    }
++                }
++                Some(false) => {}
++            }
++        };
++        let hook: Option<&mut crate::batch::EntryHook<'_>> =
++            matches!(cmd, Commands::Batch(_)).then_some(&mut settle);
++        Ok(response(
++            name,
++            crate::execute_with_deadline(cli, cmd, Some(deadline), None, hook),
++        ))
++    }
++}
++
++fn allowed_action(name: &str) -> bool {
++    matches!(
++        name,
++        "click"
++            | "check"
++            | "uncheck"
++            | "expand"
++            | "collapse"
++            | "set-value"
++            | "select"
++            | "type"
++            | "scroll"
++    )
++}
++
++fn batch_target(commands: &str) -> Result<String, AppError> {
++    let entries: Vec<BatchCommand> = agent_desktop_core::commands::batch::parse_commands(commands)?;
++    if let [before, action, after, snapshot] = entries.as_slice() {
++        if before.command == "list-surfaces"
++            && allowed_action(&action.command)
++            && after.command == "list-surfaces"
++            && snapshot.command == "snapshot"
++            && entries.iter().all(|item| item.session.is_none())
++        {
++            if let Some(target) = before.args["app"].as_str().filter(|app| !app.is_empty()) {
++                if after.args["app"] == target && snapshot.args["app"] == target {
++                    return Ok(target.to_owned());
++                }
++            }
++        }
++    }
++    Err(AppError::invalid_input(
++        "daemon batch requires surface inventory, one action, surface inventory and snapshot in one session",
++    ))
++}
++
++fn read_line(reader: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<bool> {
++    line.clear();
++    loop {
++        let chunk = reader.fill_buf()?;
++        if chunk.is_empty() {
++            return if line.is_empty() {
++                Ok(false)
++            } else {
++                Err(io::Error::new(
++                    io::ErrorKind::UnexpectedEof,
++                    "partial daemon request",
++                ))
++            };
++        }
++        let newline = chunk.iter().position(|&byte| byte == b'\n');
++        let count = newline.map_or(chunk.len(), |index| index + 1);
++        if line.len() + count > MAX_REQUEST_BYTES {
++            return Err(io::Error::new(
++                io::ErrorKind::InvalidData,
++                "daemon request too large",
++            ));
++        }
++        line.extend_from_slice(&chunk[..count]);
++        reader.consume(count);
++        if newline.is_some() {
++            return Ok(true);
++        }
++    }
++}
+diff --git a/src/main.rs b/src/main.rs
+index 112b304..d59147f 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -4,6 +4,8 @@ mod batch;
+ mod cli;
+ mod cli_args;
+ mod command_policy;
++#[cfg(target_os = "macos")]
++mod daemon;
+ mod diagnostic;
+ mod dispatch;
+ mod mcp;
+@@ -87,6 +89,10 @@ fn run() -> ExitCode {
+     if let Some(("mcp", mcp_matches)) = matches.subcommand() {
+         return mcp::serve(mcp_matches);
+     }
++    #[cfg(target_os = "macos")]
++    if let Some(("daemon", daemon_matches)) = matches.subcommand() {
++        return daemon::serve(&matches, daemon_matches);
++    }
+     let mut cli = match Cli::from_arg_matches(&matches) {
+         Ok(c) => c,
+         Err(e) => return report_parse_failure(e),
+@@ -115,9 +121,12 @@ fn run() -> ExitCode {
+     )
+ }
+
+-/// The parsed command tree: every `Commands` variant plus `mcp`, which serves them.
++/// The parsed command tree includes the CLI commands and stdio servers.
+ fn root_command() -> clap::Command {
+-    Cli::command().subcommand(mcp::command())
++    let command = Cli::command().subcommand(mcp::command());
++    #[cfg(target_os = "macos")]
++    let command = command.subcommand(daemon::command());
++    command
+ }
+
+ fn report_parse_failure(e: clap::Error) -> ExitCode {
+@@ -144,7 +153,7 @@ fn report_parse_failure(e: clap::Error) -> ExitCode {
+ }
+
+ fn execute(cli: Cli, cmd: Commands) -> Result<serde_json::Value, AppError> {
+-    execute_with_deadline(cli, cmd, None, None)
++    execute_with_deadline(cli, cmd, None, None, None)
+ }
+
+ fn execute_with_deadline(
+@@ -152,6 +161,7 @@ fn execute_with_deadline(
+     cmd: Commands,
+     deadline: Option<agent_desktop_core::Deadline>,
+     baseline: Option<agent_desktop_core::SignalBaseline>,
++    batch_hook: Option<&mut batch::EntryHook<'_>>,
+ ) -> Result<serde_json::Value, AppError> {
+     if let Some(deadline) = deadline.filter(|deadline| deadline.is_expired()) {
+         return Err(pre_dispatch_error(deadline.timeout_error().into()));
+@@ -202,7 +212,7 @@ fn execute_with_deadline(
+             if let Some(wait) = wait_selector.as_ref() {
+                 validate_wait_for_command(&cmd, wait)?;
+             }
+-            execute_with_adapter(cmd, &context, &cli.visual_debug, deadline)
++            execute_with_adapter(cmd, &context, &cli.visual_debug, deadline, batch_hook)
+         }
+     }
+ }
+@@ -254,6 +264,7 @@ fn execute_with_adapter(
+     context: &CommandContext,
+     debug: &visual_debug::options::DebugOptions,
+     deadline: Option<agent_desktop_core::Deadline>,
++    batch_hook: Option<&mut batch::EntryHook<'_>>,
+ ) -> Result<serde_json::Value, AppError> {
+     #[cfg(target_os = "windows")]
+     if let Err(bootstrap_error) = agent_desktop_windows::ensure_owned_process_mta_and_dpi() {
+@@ -298,7 +309,12 @@ fn execute_with_adapter(
+     if let Some(deadline) = deadline.filter(|deadline| deadline.is_expired()) {
+         return Err(pre_dispatch_error(deadline.timeout_error().into()));
+     }
+-    let mut result = dispatch::dispatch(cmd, adapter, &report, context);
++    let mut result = match (cmd, batch_hook) {
++        (Commands::Batch(args), Some(hook)) => {
++            batch::execute_observed(args, adapter, &report, context, deadline, Some(hook))
++        }
++        (cmd, _) => dispatch::dispatch(cmd, adapter, &report, context),
++    };
+     if let Some(capture) = capture {
+         capture.finish(&mut result, adapter, context);
+     }

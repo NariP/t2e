@@ -1,13 +1,14 @@
 use serde_json::{json, Value};
 use std::{
-    io::Read,
+    cell::RefCell,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    sync::{mpsc, OnceLock},
+    process::Command,
+    sync::OnceLock,
     time::{Duration, Instant},
 };
 
 mod act;
+mod daemon;
 mod observation;
 mod request;
 mod session;
@@ -32,17 +33,8 @@ fn binary() -> Result<&'static Path, String> {
         .ok_or_else(|| "Mac 앱 제어 도구가 앱에 없어요. 앱을 다시 빌드해 주세요.".into())
 }
 
-fn invoke(
-    binary: &Path,
-    root: &Path,
-    namespace: &str,
-    args: &[String],
-    deadline: Instant,
-) -> Result<Value, String> {
+fn desktop_command(binary: &Path, root: &Path, namespace: &str) -> Result<Command, String> {
     use std::os::unix::fs::PermissionsExt;
-    if Instant::now() >= deadline {
-        return Ok(unknown_result());
-    }
     let dir = root.join("agent-desktop");
     if dir
         .symlink_metadata()
@@ -61,10 +53,26 @@ fn invoke(
     ] {
         command.env_remove(key);
     }
-    let mut child = command
+    command
         .env("AGENT_DESKTOP_HOME", &dir)
         .arg("--session")
-        .arg(namespace)
+        .arg(namespace);
+    Ok(command)
+}
+
+#[cfg(test)]
+fn invoke(
+    binary: &Path,
+    root: &Path,
+    namespace: &str,
+    args: &[String],
+    deadline: Instant,
+) -> Result<Value, String> {
+    use std::{io::Read, process::Stdio, sync::mpsc};
+    if Instant::now() >= deadline {
+        return Ok(unknown_result());
+    }
+    let mut child = desktop_command(binary, root, namespace)?
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -155,10 +163,33 @@ pub fn run(
     let binary = binary()?;
     session::with_namespace(root, org, thread, |namespace, state| {
         let deadline = Instant::now() + PROCESS_TIMEOUT;
-        execute(args, read_only, state, &|argv| {
-            invoke(binary, root, namespace, argv, deadline)
-                .unwrap_or_else(|message| observation::error("DESKTOP_UNAVAILABLE", &message))
-        })
+        let watch_app = args["ref"]
+            .as_str()
+            .and_then(|r| state.scope(r).ok())
+            .map(|scope| scope.app_target().to_owned());
+        let transport = RefCell::new((
+            state.daemon.take(),
+            std::mem::take(&mut state.pending_events),
+        ));
+        let mut result = execute(args, read_only, state, &|argv| {
+            let mut transport = transport.borrow_mut();
+            let (value, events) = daemon::Daemon::request(
+                &mut transport.0,
+                binary,
+                root,
+                namespace,
+                argv,
+                watch_app.as_deref(),
+                deadline,
+            );
+            session::append_events(&mut transport.1, events);
+            value
+        });
+        (state.daemon, state.pending_events) = transport.into_inner();
+        if let Ok(result) = &mut result {
+            result["eventsSinceLastCall"] = json!(std::mem::take(&mut state.pending_events));
+        }
+        result
     })
 }
 
@@ -170,3 +201,6 @@ pub(crate) fn clear_thread(db_path: Option<&str>, thread: &str) {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+use std::process::Stdio;

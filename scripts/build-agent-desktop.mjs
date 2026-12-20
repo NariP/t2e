@@ -44,7 +44,7 @@ export function agentDesktopPlan(argv, sourceDir) {
   };
 }
 
-async function prepareSource(manifest, patch) {
+async function prepareSource(manifest, patches) {
   const archive = join(cache, "source.tar.gz");
   mkdirSync(cache, { recursive: true });
   let bytes = existsSync(archive) ? readFileSync(archive) : null;
@@ -57,7 +57,7 @@ async function prepareSource(manifest, patch) {
     writeFileSync(archive, bytes);
   }
   const marker = join(cache, "source.marker");
-  const wanted = `v2:${digest(bytes)}:${digest(readFileSync(patch))}`;
+  const wanted = `v3:${digest(bytes)}:${patches.map(({ sha256 }) => sha256).join(":")}`;
   const current = existsSync(marker) ? readFileSync(marker, "utf8") : "";
   if (current !== wanted || !existsSync(join(source, "Cargo.toml"))) {
     rmSync(source, { recursive: true, force: true });
@@ -67,8 +67,10 @@ async function prepareSource(manifest, patch) {
       cwd: source,
       env: { ...process.env, GIT_CEILING_DIRECTORIES: cache },
     };
-    execFileSync("/usr/bin/git", ["apply", "--check", patch], patchOptions);
-    execFileSync("/usr/bin/git", ["apply", patch], patchOptions);
+    for (const { path } of patches) {
+      execFileSync("/usr/bin/git", ["apply", "--check", path], patchOptions);
+      execFileSync("/usr/bin/git", ["apply", path], patchOptions);
+    }
     writeFileSync(marker, wanted);
   }
 }
@@ -81,8 +83,11 @@ async function main() {
     return;
   }
   const manifest = JSON.parse(readFileSync(join(pin, "upstream.json"), "utf8"));
-  const patch = resolve(pin, manifest.patch);
-  await prepareSource(manifest, patch);
+  const patches = manifest.patches.map((name) => {
+    const path = resolve(pin, name);
+    return { name, path, sha256: digest(readFileSync(path)) };
+  });
+  await prepareSource(manifest, patches);
   execFileSync(process.execPath, [join(repo, "scripts/toolchain.mjs"), ...cargo], {
     stdio: "inherit",
     env: { ...process.env, CARGO_TARGET_DIR: join(cache, "cargo") },
@@ -115,7 +120,7 @@ async function main() {
   copyFileSync(join(source, "LICENSE"), join(out, "LICENSE"));
   writeFileSync(
     join(out, "THIRD_PARTY_NOTICES"),
-    `agent-desktop ${manifest.version} — Vercel Labs\nhttps://github.com/vercel-labs/agent-desktop\nApache License 2.0. See LICENSE.\nT2E modification: generic bounded AX array read fallback.\nUpstream commit: ${manifest.commit}\nPatch SHA-256: ${digest(readFileSync(patch))}\n`,
+    `agent-desktop ${manifest.version} — Vercel Labs\nhttps://github.com/vercel-labs/agent-desktop\nApache License 2.0. See LICENSE.\nT2E modifications: generic bounded AX array read fallback, in-process headless daemon, and AXObserver settle and notifications.\nUpstream commit: ${manifest.commit}\n${patches.map(({ name, sha256 }) => `Patch SHA-256 (${name}): ${sha256}\n`).join("")}`,
   );
 }
 

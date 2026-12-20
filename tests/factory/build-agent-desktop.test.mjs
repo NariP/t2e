@@ -53,7 +53,7 @@ test("the default build still produces both release binaries for packaging and s
   ]);
 });
 
-test("fetch-only applies the patch inside the checkout and leaves no packaged output", async (t) => {
+test("fetch-only applies both patches in order inside the checkout and leaves no packaged output", async (t) => {
   await mkdir(".out", { recursive: true });
   const root = await mkdtemp(resolve(".out/agent-desktop-test-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -74,12 +74,16 @@ test("fetch-only applies the patch inside the checkout and leaves no packaged ou
     JSON.stringify({
       url: `data:application/gzip;base64,${archive.toString("base64")}`,
       sha256: createHash("sha256").update(archive).digest("hex"),
-      patch: "local.patch",
+      patches: ["local.patch", "daemon.patch"],
     }),
   );
   await writeFile(
     join(pin, "local.patch"),
     "diff --git a/Cargo.toml b/Cargo.toml\n--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1 +1 @@\n-before\n+after\n",
+  );
+  await writeFile(
+    join(pin, "daemon.patch"),
+    "diff --git a/Cargo.toml b/Cargo.toml\n--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1 +1 @@\n-after\n+daemon\n",
   );
   const result = execFileSync(process.execPath, [script, "--fetch-only"], {
     cwd: root,
@@ -93,6 +97,6 @@ test("fetch-only applies the patch inside the checkout and leaves no packaged ou
     "--manifest-path",
     join(root, manifest),
   ]);
-  assert.equal(await readFile(join(root, manifest), "utf8"), "after\n");
+  assert.equal(await readFile(join(root, manifest), "utf8"), "daemon\n");
   assert.equal(existsSync(join(root, ".out/agent-desktop")), false);
 });

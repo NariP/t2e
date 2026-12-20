@@ -7,27 +7,28 @@ const SNAPSHOT_TIMEOUT_MS: u64 = 8_000;
 const MAX_GET_CHARS: u64 = 8_000;
 pub(super) const BLOCKED: &str = "보안 설정과 비밀번호 승인은 직접 처리해 주세요.";
 
+pub(super) const BLOCKED_APPS: &[&str] = &[
+    "securityagent",
+    "keychain access",
+    "passwords",
+    "system settings",
+    "system preferences",
+    "키체인 접근",
+    "암호",
+    "시스템 설정",
+    "t2e",
+    "티투이",
+    "t2e.dev",
+    "app.t2e.desktop",
+    "app.t2e.desktop.dev",
+    "com.apple.securityagent",
+    "com.apple.keychainaccess",
+    "com.apple.passwords",
+    "com.apple.systempreferences",
+    "com.apple.systemsettings",
+];
+
 pub(super) fn is_blocked_app(name: &str, bundle_id: &str) -> bool {
-    const BLOCKED_APPS: &[&str] = &[
-        "securityagent",
-        "keychain access",
-        "passwords",
-        "system settings",
-        "system preferences",
-        "키체인 접근",
-        "암호",
-        "시스템 설정",
-        "t2e",
-        "티투이",
-        "t2e.dev",
-        "app.t2e.desktop",
-        "app.t2e.desktop.dev",
-        "com.apple.securityagent",
-        "com.apple.keychainaccess",
-        "com.apple.passwords",
-        "com.apple.systempreferences",
-        "com.apple.systemsettings",
-    ];
     [name, bundle_id]
         .iter()
         .any(|id| BLOCKED_APPS.contains(&id.to_lowercase().as_str()))

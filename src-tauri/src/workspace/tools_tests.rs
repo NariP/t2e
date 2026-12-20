@@ -913,21 +913,31 @@ fn fake_desktop() -> std::sync::MutexGuard<'static, ()> {
         std::fs::write(
             &path,
             r#"#!/bin/sh
+[ "$3" = daemon ] || exit 1
 mkdir -p "$AGENT_DESKTOP_HOME/sessions/$2"
-case "$3" in
-  snapshot)
-    printf '%s' '{"ok":true,"data":{"app":{"name":"Fixture","bundle_id":"example.fixture"},"snapshot_id":"s1","ref_count":1,"tree":{"role":"window","children":[{"role":"button","name":"Go","ref_id":"@s1:e1"}]}}}'
-    ;;
-  batch)
-    case "$4" in
-      *'"ref_id":"@s1:e1"'*) next='@s2:e1' ;;
-      *'"ref_id":"@s2:e1"'*) next='@s3:e1' ;;
-      *) exit 1 ;;
-    esac
-    printf '{"ok":true,"data":{"results":[{"index":1,"execution":"completed","ok":true,"data":{"delivery":"delivered"}},{"index":2,"execution":"completed","ok":true,"data":{"surfaces":[]}},{"index":3,"execution":"completed","ok":true,"data":{"app":{"name":"Fixture","bundle_id":"example.fixture"},"snapshot_id":"%s","ref_count":1,"tree":{"role":"window","children":[{"role":"button","name":"Go","ref_id":"%s"}]}}}]}}' "${next%:e1}" "$next"
-    ;;
-  *) printf '{"ok":true,"data":{"argv":"%s"}}' "$*" ;;
-esac
+pending='[]'
+while IFS= read -r request; do
+  events="$pending"
+  pending='[]'
+  id=${request#*'"id":'}
+  id=${id%%,*}
+  case "$request" in
+    *'"argv":["snapshot"'*)
+      result='{"ok":true,"data":{"app":{"name":"Fixture","bundle_id":"example.fixture"},"snapshot_id":"s1","ref_count":1,"tree":{"role":"window","children":[{"role":"button","name":"Go","ref_id":"@s1:e1"}]}}}'
+      ;;
+    *'"argv":["batch"'*)
+      case "$request" in
+        *'@s1:e1'*) next='@s2:e1' ;;
+        *'@s2:e1'*) next='@s3:e1' ;;
+        *) exit 1 ;;
+      esac
+      pending='[{"kind":"window-created","app":"Fixture","bundle_id":"example.fixture","title":"private"}]'
+      result=$(printf '{"ok":true,"data":{"results":[{"index":1,"execution":"completed","ok":true,"data":{"delivery":"delivered"}},{"index":2,"execution":"completed","ok":true,"data":{"surfaces":[]}},{"index":3,"execution":"completed","ok":true,"data":{"app":{"name":"Fixture","bundle_id":"example.fixture"},"snapshot_id":"%s","ref_count":1,"tree":{"role":"window","children":[{"role":"button","name":"Go","ref_id":"%s"}]}}}]}}' "${next%:e1}" "$next")
+      ;;
+    *) result='{"ok":true,"data":{"argv":"fixture status"}}' ;;
+  esac
+  printf '{"id":%s,"result":%s,"events":%s}\n' "$id" "$result" "$events"
+done
 "#,
         )
         .unwrap();
@@ -971,6 +981,15 @@ fn desktop_acts_on_fresh_refs_from_this_conversation_and_returns_the_next_snapsh
         call(&f.db, &f.thread, "desktop", &press)["error"].is_string(),
         "a delivered action invalidates every older ref"
     );
+    let sibling = call(&f.db, &f.sibling, "desktop", &json!({"action":"status"}));
+    assert_eq!(sibling["eventsSinceLastCall"], json!([]));
+    let observed = call(&f.db, &f.thread, "desktop", &json!({"action":"status"}));
+    assert_eq!(
+        observed["eventsSinceLastCall"],
+        json!([{"kind":"window-created","app":"Fixture","bundle_id":"example.fixture"}])
+    );
+    let drained = call(&f.db, &f.thread, "desktop", &json!({"action":"status"}));
+    assert_eq!(drained["eventsSinceLastCall"], json!([]));
     let next = call(
         &f.db,
         &f.thread,
