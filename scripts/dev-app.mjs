@@ -19,7 +19,7 @@ export function runningWork(file) {
   if (!existsSync(file)) return [];
   const db = new DatabaseSync(file, { readOnly: true });
   try {
-    const threadColumn = workspaceVersion(db) >= 26 ? "thread_id" : "thread";
+    const threadColumn = workspaceVersion(db) >= 2 ? "thread_id" : "thread";
     return db
       .prepare(
         `SELECT t.title FROM run_jobs j JOIN threads t ON t.id=j.${threadColumn}

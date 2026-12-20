@@ -27,8 +27,9 @@ test("the Developer ID identity is picked from the keychain list, never a develo
 });
 
 for (const [version, threadColumn] of [
-  [25, "thread"],
-  [26, "thread_id"],
+  [1, "thread"],
+  [2, "thread_id"],
+  [knownVersion(), "thread_id"],
 ]) {
   test(`installing is held back while a conversation is still working in version ${version}`, async (t) => {
     const dir = await mkdtemp(join(tmpdir(), "t2e-dev-app-"));

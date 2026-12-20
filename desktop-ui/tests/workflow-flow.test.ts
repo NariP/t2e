@@ -52,6 +52,8 @@ const run = {
   risks: [],
   items: [],
   approvals: [],
+  marks: {},
+  results: [],
   rounds: [{ id: "loop", round: 2, max: 10 }],
   question: { key: "x#2", text: "숫자를 입력해 주세요", type: "number", choices: [] },
   steps: [],

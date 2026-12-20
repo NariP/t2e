@@ -20,9 +20,6 @@
   "src-tauri/src/artifacts/github.rs": [
     "api.github.com"
   ],
-  "src-tauri/src/artifacts/gmail.rs": [
-    "www.googleapis.com"
-  ],
   "src-tauri/src/artifacts/google.rs": [
     "accounts.google.com",
     "oauth2.googleapis.com",

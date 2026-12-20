@@ -144,8 +144,8 @@ pub fn page_data(
 #[cfg(test)]
 #[test]
 fn message_feed_wire_agrees_with_sql_for_user_and_assistant_rows() {
-    let db = rusqlite::Connection::open_in_memory().unwrap();
-    db.execute_batch(include_str!("../../schema.sql")).unwrap();
+    let profile = tempfile::tempdir().unwrap();
+    let db = super::database(profile.path()).unwrap();
     db.execute_batch("
         INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','team');
         INSERT INTO threads(id,space_id,title) VALUES('t','p','Thread');

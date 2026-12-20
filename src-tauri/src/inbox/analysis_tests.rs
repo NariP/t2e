@@ -464,9 +464,11 @@ fn p71_migrates_watch_skips_old_no_reply_paused_and_prevents_double_handoff() {
     ingest(&mut db, "org", &id, &sample(1)).unwrap();
     db.execute("INSERT INTO bot_renderer_settings(bot_id,meta) VALUES('watcher',?)",[json!({"watch":{"sources":[id,other],"from":"Guest","subject":"확인,Meeting","importantOnly":true}}).to_string()]).unwrap();
     let old = tempdir().unwrap();
-    db.execute(
-        "VACUUM INTO ?",
-        [old.path().join("workspace.sqlite3").to_str().unwrap()],
+    let snapshot = old.path().join("workspace.sqlite3");
+    crate::workspace::migrations::write_backup(&db, &snapshot).unwrap();
+    std::fs::rename(
+        old.path().join("workspace.sqlite3.media.sqlite3"),
+        old.path().join("media.sqlite3"),
     )
     .unwrap();
     drop(db);

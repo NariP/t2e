@@ -583,7 +583,9 @@ test("hide mode masks hidden-org profiles and MCP / Figma panels show active pro
           }
           return [];
         }
-        if (command === "model_catalog") return [{ id: "opus", name: "Opus" }];
+        if (command === "model_catalog") {
+          return [{ id: "opus", name: "Opus", description: "", efforts: [] }];
+        }
         if (command === "usage_refresh_quota") {
           const group = currentProfiles().providers[args?.runner ?? "claude"];
           const active = group?.profiles?.find((p) => p.id === group.activeProfileId || p.isActive);

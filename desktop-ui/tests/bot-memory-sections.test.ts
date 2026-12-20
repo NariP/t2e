@@ -12,7 +12,7 @@ const view = {
       {
         key: "cli",
         text: "Use the logged-in CLI first",
-        source: "feedback",
+        origin: "feedback",
         updatedAt: 1797000000,
       },
     ],

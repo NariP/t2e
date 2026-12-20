@@ -316,13 +316,13 @@ async function paired(
       return result({ sessionId: "chat" });
     }
     if (generation && command === "creative_action") {
-      assert.equal(args.request.organization, first);
+      assert.equal(args.request.org, first);
       assert.equal(args.request.op, "status");
       return result([
         {
           id: "job",
-          thread: args.request.thread || "nested",
-          organization: first,
+          sessionId: args.request.sessionId || "nested",
+          org: first,
           engine: "Engine",
           model: "Model",
           prompt: "Harbor",

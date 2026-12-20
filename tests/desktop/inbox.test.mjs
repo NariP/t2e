@@ -874,7 +874,7 @@ test("all organizations keeps the inbox global while connections and sources fol
     );
   await view.find(() => installs().length === 3, "three connector installations");
   assert.deepEqual(
-    installs().map((c) => c.args.request.context.organization),
+    installs().map((c) => c.args.request.context.org),
     ["team", "team", "team"],
   );
   await register(view, h, "Slack", { account: account.label, target: "C123" });
