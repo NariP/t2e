@@ -34,6 +34,7 @@ import { CaptureReceipts as CaptureReceiptsView } from "./capture-receipts";
 import { ChatMarkdown } from "./chat-blocks/markdown";
 import { ChatProgress } from "./chat-progress";
 import { MessageAttachments } from "./composer-attachments";
+import { CompactionNotice } from "./context-indicator";
 import { FollowupList as FollowupListView } from "./followup-controls";
 import { DecisionSlot, useDecisionEntries } from "./inline-decisions";
 import { InquiryProgress as InquiryProgressView } from "./inquiry-progress";
@@ -477,6 +478,7 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
           </ChatProgress>
         </div>
       )}
+      <CompactionNotice session={session} />
       <FollowupList session={session} canExecute={canExecute} variant={variant} />
     </>
   );

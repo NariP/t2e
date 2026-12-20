@@ -208,8 +208,15 @@ export function ContextIndicator({ session }: { session?: Session }) {
                 className="context-indicator"
                 aria-label={label}
                 aria-expanded={expanded}
+                data-compacting={isCompacting(session) || undefined}
               >
-                <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true">
+                <svg
+                  className="context-ring"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 20 20"
+                  aria-hidden="true"
+                >
                   <circle className="context-ring-track" cx="10" cy="10" r="7" />
                   {remaining !== null && (
                     <circle

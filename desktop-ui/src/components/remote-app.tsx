@@ -41,7 +41,6 @@ import { LoginCodeCard } from "./chat-blocks/login-code";
 import { WorkflowList } from "./chat-blocks/workflow-list";
 import { ChatComposer } from "./chat-composer";
 import { setAttachmentDraft, useComposerAttachments } from "./composer-attachments";
-import { CompactionNotice } from "./context-indicator";
 import { DeploymentChatCard, DeploymentDashboard } from "./deployment-dashboard";
 import { FollowupComposerContext, useFollowupComposer } from "./followup-composer";
 import { savedModelSelection } from "./model-settings";
@@ -823,7 +822,6 @@ export default function RemoteApp() {
     const isSending = !!inFlightOutgoing && !isCommand;
     return (
       <div className="remote-compose-dock">
-        <CompactionNotice session={session} />
         {project?.assistant && !botChat && (
           <RemoteTodayDrawers readOnly={!identity.execute} sessionId={sessionId} />
         )}

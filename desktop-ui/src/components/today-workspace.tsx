@@ -18,7 +18,6 @@ import { signals } from "@/lib/signals";
 import { readStoredJson, writeStoredJson } from "@/lib/stored";
 import { useUiRequest } from "@/lib/use-ui-request";
 import { ChatComposer } from "./chat-composer";
-import { CompactionNotice } from "./context-indicator";
 import { deferred } from "./deferred";
 import { FollowupComposerContext, useFollowupComposer } from "./followup-composer";
 import { LatestMessageButton } from "./latest-message-button";
@@ -710,7 +709,6 @@ export function TodayWorkspace({
           {conversation && follow.away && (
             <LatestMessageButton className="transcript-latest" onClick={follow.latest} />
           )}
-          <CompactionNotice session={assistant} />
           <TodayBriefingPopover {...summary} />
           <ChatComposer
             formRef={editForm}

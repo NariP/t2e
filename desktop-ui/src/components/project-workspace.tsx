@@ -18,7 +18,6 @@ import { useExternalSessionSync } from "@/lib/use-external-session-sync";
 import { useUiRequest } from "@/lib/use-ui-request";
 import { ChatComposer } from "./chat-composer";
 import { ConnectProjectDialog } from "./connect-project-dialog";
-import { CompactionNotice } from "./context-indicator";
 import { deferred } from "./deferred";
 import { FollowupComposerContext, useFollowupComposer } from "./followup-composer";
 import { LatestMessageButton } from "./latest-message-button";
@@ -734,7 +733,6 @@ export function ProjectWorkspace({
   const sessionStatus = session?.status;
   const sessionKind = session?.kind;
   const sessionRunId = session?.runId;
-  const compactionNotice = <CompactionNotice session={session} />;
   const hasProvider =
     !!selection.customProviderId ||
     !!engines?.[bot?.provider || session?.provider || provider].subscription;
@@ -1093,7 +1091,6 @@ export function ProjectWorkspace({
                         onDone={() => setPendingSettings(null)}
                       />
                     )}
-                    {compactionNotice}
                     {!paused && session && project && (
                       <ConversationStrip
                         key={session.id}
