@@ -482,6 +482,8 @@ pub enum Mutation {
         #[serde(default, rename = "manualRunner")]
         manual_runner: bool,
         attachments: Vec<crate::storage::runner_files::Selected>,
+        #[serde(default)]
+        skills: Vec<super::SkillTag>,
     },
     QueueMessage {
         id: String,
@@ -737,12 +739,15 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
         },
         Mutation::RelayMessage(letter)=>relay::send(&tx,letter)?,
         Mutation::QueueMessage{id,text,options}=>{crate::jobs::cancel_waits(&tx,&id)?;followups::add(&tx,&id,&text,options)?},
-        Mutation::QueueSubmission{thread,request,text,first,attachments,provider,manual_runner}=>{
+        Mutation::QueueSubmission{thread,request,text,first,attachments,provider,manual_runner,skills}=>{
             uuid::Uuid::parse_str(&request).map_err(error)?;
             let mut body=json!({"text":text,"attachments":attachments,"first":first});
             if let Some(runner)=provider{
                 body["provider"]=json!(runner.name());
                 body["manualRunner"]=json!(manual_runner);
+            }
+            if !skills.is_empty(){
+                body["skills"]=json!(skills);
             }
             let body=body.to_string();
             let previous:Option<(String,String,i64)>=tx.query_row("SELECT thread,body,row_id FROM renderer_queue_submissions WHERE request=?",[&request],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(error)?;
@@ -760,6 +765,7 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
                     }
                 }
                 opts.attachments=attachments;
+                opts.skills=skills;
                 crate::jobs::cancel_waits(&tx,&thread)?;
                 let row=followups::add(&tx,&thread,&text,opts)?;let id=row["id"].as_i64().ok_or("대기 메시지 저장 실패")?;
                 if first { followups::control(&tx,&thread,id,followups::Control::First,"",None)?; }
@@ -1357,6 +1363,10 @@ pub fn turn_with_options(
         .as_object_mut()
         .ok_or("Invalid run options.")?
         .remove("attachments");
+    settings
+        .as_object_mut()
+        .ok_or("Invalid run options.")?
+        .remove("skills");
     tx.execute(
         "UPDATE followups SET options=?,state='ready' WHERE thread=? AND state='awaiting_start'
         AND EXISTS(SELECT 1 FROM tasks WHERE request=? AND child=followups.thread)",

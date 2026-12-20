@@ -14,6 +14,7 @@ import { ModelSettings } from "./model-settings";
 import { PermissionControl } from "./permission-control";
 import { ProviderProfileSelect } from "./provider-profile-select";
 import type { useSlashLauncher } from "./slash-launcher";
+import { TagHighlights } from "./tag-highlights";
 import { Button } from "./ui/button";
 import { Textarea } from "./ui/input";
 import { VoiceInput } from "./voice-input";
@@ -58,7 +59,7 @@ type Props = {
   ignoreDrop?: boolean;
   editor: ReturnType<typeof useFollowupComposer>;
   attachment: ReturnType<typeof useComposerAttachments>;
-  slash?: Pick<ReturnType<typeof useSlashLauncher>, "menu" | "inputProps" | "onKeyDown">;
+  slash?: Pick<ReturnType<typeof useSlashLauncher>, "menu" | "inputProps" | "onKeyDown" | "tags">;
   header?: ReactNode;
   beforeFiles?: ReactNode;
   afterFiles?: ReactNode;
@@ -228,6 +229,11 @@ export function ChatComposer({
           {afterFiles}
         </>
       )}
+      <TagHighlights
+        input={inputRef}
+        value={draft}
+        ranges={editor.editing ? [] : (slash?.tags ?? [])}
+      />
       <Textarea
         bare
         ref={inputRef}

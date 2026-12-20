@@ -1987,3 +1987,76 @@ fn recent_decisions_stay_in_place_once_answered_and_reload_only_when_they_change
     assert_eq!(rows[48]["answer"].as_str().unwrap().chars().count(), 300);
     assert_eq!(rows[49]["id"], "card");
 }
+
+#[test]
+fn tagged_skills_are_sanitized_queued_with_the_message_and_not_kept_as_run_settings() {
+    let options: super::super::Options = serde_json::from_value(json!({
+        "runner":"claude","model":"","effort":null,
+        "skills":[
+            {"name":"code-review","insert":"/code-review"},
+            {"name":"code-review","insert":"/code-review"},
+            {"name":"triage","insert":"$triage"},
+            {"name":"bad name","insert":"/bad"},
+            {"name":"path","insert":"../etc"},
+            {"name":"plugin:deep.skill_1","insert":"/plugin:deep.skill_1"}
+        ]
+    }))
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(options.skill_tags()).unwrap(),
+        json!([
+            {"name":"code-review","insert":"/code-review"},
+            {"name":"triage","insert":"$triage"},
+            {"name":"plugin:deep.skill_1","insert":"/plugin:deep.skill_1"}
+        ])
+    );
+    let plain: super::super::Options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    assert!(plain.skill_tags().is_empty());
+    assert!(serde_json::to_value(&plain)
+        .unwrap()
+        .get("skills")
+        .is_none());
+
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let thread = action(
+        &mut db,
+        json!({"kind":"newThread","space":"today","title":"Tags"}),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let direct = Turn {
+        id: thread.clone(),
+        request: "a5f0c7f2-2d1b-4c55-9e57-3a1b2c3d4e60".into(),
+        text: "Start".into(),
+    };
+    turn(&mut db, &direct, |_| Ok("Started".into())).unwrap();
+    action(
+        &mut db,
+        json!({"kind":"queueSubmission","thread":thread,"request":"0b6f1f3e-5a43-4d3c-8a0e-6f7e8d9c0b1b","text":"then /simplify","first":false,"attachments":[],"skills":[{"name":"simplify","insert":"/simplify"}]}),
+    )
+    .unwrap();
+    let queued: String = db
+        .query_row(
+            "SELECT options FROM followups WHERE thread=?",
+            [&thread],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&queued).unwrap()["skills"],
+        json!([{"name":"simplify","insert":"/simplify"}])
+    );
+    let settings: Option<String> = db
+        .query_row(
+            "SELECT settings FROM thread_run_settings WHERE thread=?",
+            [&thread],
+            |r| r.get(0),
+        )
+        .optional()
+        .unwrap();
+    assert!(!settings.unwrap_or_default().contains("skills"));
+}

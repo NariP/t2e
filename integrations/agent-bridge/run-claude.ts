@@ -12,7 +12,7 @@ import {presentApproval} from './approval-presentation.ts';
 import {classifyClaudeTool} from './risk.ts';
 import {grant} from './risk.ts';
 import {approvalStep, runApprovals} from './run-grants.ts';
-import {contextPrompt} from "./context.ts";
+import {contextPrompt,skillNote} from "./context.ts";
 import {claudeLimits} from './limits.ts';
 import {claudeTools} from './app-tools.ts';
 import {claudeContent} from "./attachments.ts";
@@ -143,7 +143,7 @@ export async function runClaude(host: RunHost) {
   }
   host.acceptInput=async packet=>{
     const uuid=(packet.id ?? '').replace(/^remote-/,"");
-    const content=claudeContent(packet.prompt,packet.attachments);
+    const content=claudeContent(packet.prompt+skillNote(packet.skills),packet.attachments);
     awaiting.add(uuid);submitted.add(uuid);latestInputId=uuid;
     inputs.push({type:"user",uuid,priority:"now",message:{role:"user",content},parent_tool_use_id:null});
     wake?.();

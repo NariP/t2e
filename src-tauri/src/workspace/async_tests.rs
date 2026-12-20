@@ -83,6 +83,7 @@ async fn verify_command_queue(interrupted: bool) {
                 provider: None,
                 manual_runner: false,
                 attachments: vec![],
+                skills: vec![],
             },
         )
         .unwrap();

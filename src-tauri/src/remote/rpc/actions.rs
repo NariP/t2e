@@ -150,6 +150,7 @@ impl Rpc<'_> {
                 provider: parse(args["provider"].clone())?,
                 manual_runner: args["manualRunner"] == true,
                 attachments: parse(json!(attachments))?,
+                skills: vec![],
             })?;
             (self.host.resume)(id.clone());
         } else {

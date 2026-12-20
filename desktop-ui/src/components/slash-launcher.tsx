@@ -2,6 +2,7 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { addonSlashCommands, useInstalledAddons } from "@/features/addons/model";
 import { matchMentionBots } from "@/lib/bot-mentions";
 import { mentionOf, useBots } from "@/lib/bots";
+import { cachedSkills } from "@/lib/engine-command-cache";
 import {
   type EngineCommand,
   filterEngineCommands,
@@ -9,6 +10,7 @@ import {
 } from "@/lib/engine-commands";
 import { findTrigger, rankByName, replaceTrigger } from "@/lib/inline-trigger";
 import { signals } from "@/lib/signals";
+import { tagRanges } from "@/lib/skill-tags";
 import { type SlashCommand, filterSlash, matchSlash, slashRequest } from "@/lib/slash-commands";
 import { useEngineCommands } from "@/lib/use-engine-commands";
 import type { Session } from "@/lib/workspace";
@@ -293,6 +295,11 @@ export function useSlashLauncher({
     execute,
     prepare: (text: string) =>
       slashRequest(text) ?? resolveEngineCommand(text, engineCommands)?.text ?? text,
+    tags: tagRanges(
+      value,
+      cachedSkills(provider),
+      mention && !mention.disabled ? bots.map((bot) => mentionOf(bot.name)) : [],
+    ),
     inputProps: {
       onSelect: (e: SyntheticEvent<HTMLTextAreaElement>) => {
         setBox(e.currentTarget);

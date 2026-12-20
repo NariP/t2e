@@ -157,11 +157,25 @@ pub async fn workspace_pick_folder() -> Result<Option<String>, String> {
         .await
         .map(|f| f.path().to_string_lossy().into_owned()))
 }
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct SkillTag {
+    name: String,
+    insert: String,
+}
+const SKILL_TAG_LIMIT: usize = 8;
+fn is_skill_word(word: &str) -> bool {
+    (1..=80).contains(&word.len())
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-:.".contains(c))
+}
 #[derive(Deserialize, Serialize, Clone)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Options {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     attachments: Vec<crate::storage::runner_files::Selected>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) skills: Vec<SkillTag>,
     pub(crate) runner: RunnerId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tier: Option<String>,
@@ -194,9 +208,25 @@ impl Options {
     pub(crate) fn effort_name(&self) -> Option<&'static str> {
         self.effort.map(Effort::arg)
     }
+    pub(crate) fn skill_tags(&self) -> Vec<&SkillTag> {
+        let mut seen = std::collections::HashSet::new();
+        self.skills
+            .iter()
+            .filter(|tag| {
+                is_skill_word(&tag.name)
+                    && tag
+                        .insert
+                        .strip_prefix(['/', '$'])
+                        .is_some_and(is_skill_word)
+                    && seen.insert(tag.insert.as_str())
+            })
+            .take(SKILL_TAG_LIMIT)
+            .collect()
+    }
     fn builtin(runner: RunnerId) -> Self {
         Self {
             attachments: vec![],
+            skills: vec![],
             runner,
             tier: None,
             model: String::new(),

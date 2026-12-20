@@ -20,6 +20,8 @@ export interface ApiConfig {
 }
 export interface ApiUsage { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }
 
+export interface SkillTag { name: string; insert: string }
+
 export interface RunConfig {
   api?: ApiConfig;
   cwd?: string;
@@ -28,6 +30,7 @@ export interface RunConfig {
   context?: string;
   systemHint?: string;
   attachments?: Attachment[];
+  skills?: SkillTag[];
   provider?: string;
   model?: string | null;
   effort?: string | null;

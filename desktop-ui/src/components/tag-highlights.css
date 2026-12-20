@@ -1,0 +1,18 @@
+.tag-highlights {
+  position: absolute;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 0 solid transparent;
+  color: transparent;
+  pointer-events: none;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.tag-mark {
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--brand) 20%, transparent);
+  color: transparent;
+}
+.tag-mark[data-kind="bot"] {
+  background: color-mix(in srgb, var(--status-info) 20%, transparent);
+}

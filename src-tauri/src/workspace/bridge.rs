@@ -410,6 +410,7 @@ fn start(request: &Request, resume: Option<&str>, memory: Option<&str>, bot_task
         "appTools":true,
         "allowActions":agent.allow,
         "attachments":request.attachments,
+        "skills":request.options.skill_tags(),
         "devServerRoot":request.root.join("dev-servers"),
     });
     if request.options.custom_provider_id.is_some() {
@@ -986,7 +987,9 @@ pub fn steer(root: &Path, db: &Connection, thread: &str, id: i64) -> Result<bool
                 .join(format!("steer-{request}")),
         )?;
         let id = steer_id(&request).ok_or("Invalid queued message")?;
-        Ok::<_, String>(json!({"type":"steer","id":id,"prompt":text,"attachments":attachments}))
+        Ok::<_, String>(
+            json!({"type":"steer","id":id,"prompt":text,"attachments":attachments,"skills":options.skill_tags()}),
+        )
     })();
     match packet {
         Ok(packet) => {

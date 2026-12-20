@@ -1,8 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
+import { cachedSkills } from "./engine-command-cache";
 import { errorText } from "./error-text";
 import { ORGS } from "./orgs";
 import { isProvider } from "./providers";
 import { publishOnSuccess, signals } from "./signals";
+import { taggedSkills } from "./skill-tags";
 export async function lastChatModel(id: string) {
   const { lastRun } = await invoke<{
     lastRun?: {
@@ -85,6 +87,7 @@ export async function startConversation(assistant: boolean, args: Record<string,
   const mode = threadPermission(args.permissionMode);
   await invoke("workspace_mutate", { request: { kind: "permission", id, mode } });
   const attachments = await selectedFiles(id, args.attachments);
+  const skills = taggedSkills(text, cachedSkills(runner));
   await invoke("workspace_run", {
     ...(args.manualRunner === true && { manualRunner: true }),
     request: { id, text, request },
@@ -93,6 +96,7 @@ export async function startConversation(assistant: boolean, args: Record<string,
       model: args.model ?? "",
       effort: args.effort || null,
       attachments,
+      ...(skills.length > 0 && { skills }),
       ...(typeof args.customProviderId === "string" && { customProviderId: args.customProviderId }),
       ...(typeof args.customProfileId === "string" && { customProfileId: args.customProfileId }),
       ...(typeof args.enableCodeMode === "boolean" && { enableCodeMode: args.enableCodeMode }),
@@ -109,6 +113,10 @@ export async function queueConversation(args: Record<string, unknown>) {
   )
     throw Error("대기 메시지를 확인해 주세요.");
   const attachments = await selectedFiles(id, args.attachments);
+  const skills = taggedSkills(
+    args.prompt,
+    cachedSkills(isProvider(args.provider) ? args.provider : undefined),
+  );
   await invoke("workspace_mutate", {
     request: {
       kind: "queueSubmission",
@@ -121,6 +129,7 @@ export async function queueConversation(args: Record<string, unknown>) {
         manualRunner: args.manualRunner === true,
       }),
       attachments,
+      ...(skills.length > 0 && { skills }),
     },
   });
   await invoke("workspace_drain", { id }).catch((cause) => {

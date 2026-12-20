@@ -6,7 +6,7 @@ import {createInterface} from 'node:readline';
 import {commandDenied, deniedTool, geminiArgs, geminiEvents, geminiInfo, softDenied} from './gemini.ts';
 import type {GeminiState} from './gemini.ts';
 import {ensureGeminiProxy, startGeminiTools} from './gemini-tools.ts';
-import {contextPrompt} from './context.ts';
+import {contextPrompt,skillNote} from './context.ts';
 import {attachmentText} from './attachments.ts';
 import type {Inbound, RunHost} from './run-host.ts';
 
@@ -86,7 +86,7 @@ export async function runGemini(host: RunHost) {
       const succeeded = r?.status === 'SUCCESS';
       if (ready && waiting.length && (succeeded || interrupting)) {
         const next = waiting.splice(0);
-        const messages = next.map(message => attachmentText(message.prompt, message.attachments)).join('\n\n');
+        const messages = next.map(message => attachmentText(message.prompt + skillNote(message.skills), message.attachments)).join('\n\n');
         launch(succeeded ? messages : `${CONTINUE}\n\n${messages}`, next).catch(e => end('failed', String(e)));
         return;
       }

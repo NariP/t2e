@@ -1,3 +1,4 @@
+import type {SkillTag} from './types.ts';
 import {pathToFileURL} from 'node:url';
 
 import {toolContent} from './tool-content.ts';
@@ -87,19 +88,21 @@ export async function runCodex(host: RunHost) {
         killed && !host.stopped ? "execution_interrupted" : undefined,
       );
   });
-  async function codexSkillInputs(prompt: string){
+  async function codexSkillInputs(prompt: string,tagged: SkillTag[]=[]){
     const match=prompt.trim().match(/^\$([^\s]+)/);
-    if(!match)return [];
+    if(!match&&!tagged.length)return [];
     const inventory=await request("skills/list",{cwds:[config.cwd]});
-    const skill=inventory.data.flatMap((row: EngineMessage)=>row.skills||[]).find((s: EngineMessage)=>s.name===match[1]&&s.enabled!==false);
-    if(!skill?.path)throw new Error("이 프로젝트에서 사용할 수 있는 스킬이 아닙니다. 목록을 새로고침해 주세요.");
-    return [{type:"skill",name:skill.name,path:skill.path}];
+    const installed: EngineMessage[]=inventory.data.flatMap((row: EngineMessage)=>row.skills||[]).filter((s: EngineMessage)=>s.enabled!==false&&s.path);
+    const leading=match&&installed.find(s=>s.name===match[1]);
+    if(match&&!leading)throw new Error("이 프로젝트에서 사용할 수 있는 스킬이 아닙니다. 목록을 새로고침해 주세요.");
+    const names=new Set([...(leading?[leading.name]:[]),...tagged.map(t=>t.name)]);
+    return installed.filter(s=>names.has(s.name)).map(s=>({type:"skill",name:s.name,path:s.path}));
   }
   host.acceptInput=async packet=>{
     if(!threadId||!turnId){steerAck(packet.id,"defer");return}
     try{
       await request("turn/steer",{threadId,expectedTurnId:turnId,input:[
-        ...await codexSkillInputs(packet.prompt),...codexImages(packet.attachments),{type:"text",text:attachmentText(packet.prompt,packet.attachments),text_elements:[]}
+        ...await codexSkillInputs(packet.prompt,packet.skills),...codexImages(packet.attachments),{type:"text",text:attachmentText(packet.prompt,packet.attachments),text_elements:[]}
       ]});
       steerAck(packet.id,"received");
     }catch(error){steerAck(packet.id,(error as {rpcRejected?: boolean}).rpcRejected?"defer":"uncertain")}
@@ -340,7 +343,7 @@ export async function runCodex(host: RunHost) {
     await request("thread/compact/start",{threadId});
     return;
   }
-  const skillInputs = await codexSkillInputs(prompt);
+  const skillInputs = await codexSkillInputs(prompt, config.skills);
   const turn = await request("turn/start", {
     ...(config.model ? { model: config.model } : {}),
     ...(config.effort ? { effort: config.effort } : {}),

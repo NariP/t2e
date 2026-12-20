@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
+import { engineCommandCache as cache } from "./engine-command-cache";
 import type { EngineCommand } from "./engine-commands";
 import { call, nativeWorkspace } from "./workspace";
 type Catalog = { commands: EngineCommand[] };
-const cache = new Map<string, { at: number; commands: EngineCommand[] }>();
 const pending = new Map<string, Promise<EngineCommand[]>>();
 export function useEngineCommands(
   provider: string,
