@@ -78,18 +78,30 @@ pnpm dev:profile
 
 ## Highlights
 
-- **Today and bot chats**\
-  Open the Today briefing popover above the composer to see pending confirmations, running work, and open threads. In a bot chat, open the Tasks popover in the same place to check progress or expand the full task panel.
-- **macOS layout**\
-  The 40px overlay header aligns the window controls with the 32px action buttons. The right panel starts just below the header.
+- **Hand work to bots**\
+  Create bots with their own responsibility and memory, then call one with `@name` or hand it a job. A bot opens work chats in a project, runs several jobs at once, and reports back when they finish. Build work in a Git project happens in a dedicated worktree on a `bot/<name>` branch, and merging needs your approval. Each bot has its own level of initiative (quiet, suggest, or on its own) and a list of actions it no longer asks about.
+- **Today and the inbox**\
+  The Today chat shows your schedule, to-dos, and items waiting for confirmation in one place. The inbox collects notifications from Slack, Gmail, Google Calendar, Telegram, Notion, and Figma, and a bot can read the ones assigned to it and suggest to-dos.
+- **Approvals inside the chat**\
+  An approval card appears where the request was made and shows the reason, the real target, and the content or command first. Approve a run of steps at once with **Allow for this task**; final buttons such as publish, send, and pay always ask. Credentials stay in a local Vault protected by macOS Keychain and scoped by organization.
+- **One composer**\
+  Type `/` to open panels, screens, and skills, and `@` to call a bot. Messages sent during a run wait in order. Switch runner profiles from the composer and pick models from a tier table by role (`lead`, `design`, `review`, `build`, `light`). When a runner hits its usage limit, the next one continues the work.
+- **Workflows and routines**\
+  Save recurring work as a workflow from a chat. Workflows support conditions, loops, questions, and code steps, and show progress as a flowchart. Routines run at a set time or interval and can check a condition first, so the AI wakes only when needed.
+- **Browser and device control**\
+  Agents read connected Chrome tabs in the background and type, click, upload files, and publish. The built-in browser, iOS and Android simulators, and Mac app control through Accessibility work from the same chat.
+- **Continue on your phone**\
+  Choose the organizations to share and pair a phone with a QR code or an 8-digit number. Continue chats, answer approval and confirmation cards, and preview results from the phone.
+- **Image, video, and music generation**\
+  Register generation services from a chat and ask a bot to create. ComfyUI connects to your own computer or a server you run. Follow running jobs and results in the **Generation status** panel.
 - **Parallel agents**\
-  Use `/board` to coordinate sessions and hand work between agents. Manage routines, inbox items, journal entries, and to-dos in the same workbench.
+  Use `/board` to coordinate sessions and hand work between agents. Manage journal entries and to-dos in the same workbench.
 - **Project memory and usage**\
   Search facts, preferences, and constraints with SQLite FTS5. Send context changes incrementally and inspect token use and cache hit rates with `/insights`.
-- **Approvals and credentials**\
-  The local Vault uses macOS Keychain and scopes credentials by organization. Approval cards bind a single-use token to a specific sensitive action, such as a send, write, or update.
 - **Cloud workers**\
   Run scheduled routines and always-on add-ons with `t2e-worker` on GCP, OCI, AWS, or a custom SSH host while your Mac sleeps.
+
+See [CHANGELOG.md](CHANGELOG.md) for changes by version.
 
 ---
 
@@ -149,3 +161,5 @@ The GitHub Actions workflow [`release.yml`](.github/workflows/release.yml) build
 ## License & Trademark
 
 Licensed under **Apache-2.0**. Redistributions must include [LICENSE](LICENSE), retain attributions in [NOTICE](NOTICE), and follow the branding guidelines in [TRADEMARK.md](TRADEMARK.md) for any public forks or derivative releases.
+
+The Agent Kit under [`vendor/`](vendor/) and [`desktop-ui/vendor/`](desktop-ui/vendor/) is included as source with its notices under the same Apache-2.0 license, so this repository builds without anything else. Its upstream repository is still private and will be published later.
