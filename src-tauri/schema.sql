@@ -399,7 +399,7 @@ CREATE TABLE "inbox_calendar_snapshot" (
     notice_id INTEGER PRIMARY KEY REFERENCES notices(id) ON DELETE CASCADE,
     day TEXT NOT NULL,
     starts INTEGER NOT NULL DEFAULT 0
-) STRICT;
+, end_at INTEGER, all_day TEXT) STRICT;
 CREATE TABLE "inbox_error_members" (
     inbox_source_id TEXT NOT NULL REFERENCES inbox_sources(id) ON DELETE CASCADE,
     peer TEXT NOT NULL,

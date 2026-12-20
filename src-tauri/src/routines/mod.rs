@@ -2,6 +2,7 @@ mod artifact;
 pub(crate) mod model;
 #[cfg(test)]
 mod tests;
+mod zone;
 use crate::{
     profile::ProfileRoot,
     workspace::{self, model::database},
@@ -25,6 +26,11 @@ use tauri::{AppHandle, Emitter, State};
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Action {
     List,
+    SetTimezone {
+        tz: String,
+        #[serde(default, rename = "correctMigration")]
+        correct_migration: bool,
+    },
     PromoteWeeklyMemories {
         project: String,
     },
@@ -52,6 +58,7 @@ pub enum Action {
 pub enum RoutinesResponse {
     Routines(Vec<model::RoutineRow>),
     Candidates(Vec<model::WeeklyMemoryCandidate>),
+    Timezone(zone::ScheduleZoneChanges),
 }
 
 #[tauri::command]
@@ -82,6 +89,14 @@ fn control_data(root: &Path, organization: &str, action: Action) -> Result<Routi
     let mut db = database(root)?;
     match action {
         Action::List => (),
+        Action::SetTimezone {
+            tz,
+            correct_migration,
+        } => {
+            crate::workspace::tools::validate_org(root, organization)?;
+            return zone::change(&mut db, organization, &tz, correct_migration)
+                .map(RoutinesResponse::Timezone);
+        }
         Action::PromoteWeeklyMemories { project } => {
             return model::promote(&mut db, organization, &project, now())
                 .map(RoutinesResponse::Candidates)

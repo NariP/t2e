@@ -252,7 +252,7 @@ pub fn execute(
         }
         Some(Provider::GoogleGmail) => {
             let args = plan.body.take().unwrap_or(Value::Null);
-            super::gmail::run(&plan, &action.id, &args, &mut send)
+            super::gmail::run_for_profile(root, &plan, &action.id, &args, &mut send)
         }
         Some(adapter @ (Provider::Slack | Provider::Notion | Provider::Figma)) => {
             let args = plan.body.take().unwrap_or(Value::Null);

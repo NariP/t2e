@@ -461,11 +461,23 @@ pub fn control(db: &mut Connection, org: &str, action: Action, hidden: &[String]
             if let Some(id) = &bot {
                 check(id)?;
             }
-            migration::preview(&tx, org, bot.as_deref(), hidden, today())?
+            migration::preview(
+                &tx,
+                org,
+                bot.as_deref(),
+                hidden,
+                crate::clock::date_now(&tx),
+            )?
         }
         Action::MemoryMigrationApply { bot } => {
             check(&bot)?;
-            migration::apply(&tx, org, &bot, today(), chrono::Utc::now().timestamp())?
+            migration::apply(
+                &tx,
+                org,
+                &bot,
+                crate::clock::date_now(&tx),
+                chrono::Utc::now().timestamp(),
+            )?
         }
         Action::MemoryReset {
             bot,
@@ -681,7 +693,7 @@ pub(crate) fn sections(
             ("bot_rules", context::RULES.to_owned()),
             ("bot_soul", data),
             ("bot_tasks", tasks),
-            ("bot_log", log::index(db, &id, today())?),
+            ("bot_log", log::index(db, &id, crate::clock::date_now(db))?),
         ]);
     }
     let (data, id) = if let Some((id, org)) = task_bot(db, thread)? {
@@ -692,11 +704,8 @@ pub(crate) fn sections(
     Ok(vec![
         ("bot_rules", context::RULES.to_owned()),
         ("bot_soul", data),
-        ("bot_log", log::index(db, &id, today())?),
+        ("bot_log", log::index(db, &id, crate::clock::date_now(db))?),
     ])
-}
-fn today() -> chrono::NaiveDate {
-    chrono::Local::now().date_naive()
 }
 fn autonomy_mode(db: &Connection, bot: &str) -> Result<Option<String>> {
     let mode: Option<String> = db

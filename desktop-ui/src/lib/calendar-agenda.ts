@@ -28,3 +28,18 @@ export function calendarAgenda(state: InboxState, tag = "all", today = localDay(
 export function calendarTiming(notice: Notice) {
   return notice.body.split("\n")[0]?.split(" · ")[0] || "시간 확인 필요";
 }
+
+export type CalendarTiming = { startAt: number; endAt?: number | null; allDay?: string | null };
+
+export function formatCalendarTime(timing: CalendarTiming, fallback: string) {
+  if (timing.allDay) return `All day · ${timing.allDay}`;
+  if (timing.endAt == null && fallback.includes("–")) return fallback;
+  if (fallback.startsWith("All day · ")) return fallback;
+  const time = new Intl.DateTimeFormat(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  const starts = time.format(new Date(timing.startAt * 1000));
+  return timing.endAt == null ? starts : `${starts}–${time.format(new Date(timing.endAt * 1000))}`;
+}

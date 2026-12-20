@@ -146,7 +146,7 @@ fn todo(ctx: &Context, scope: &Scope, org: &str, notice_id: i64, args: &Value) -
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
-        .unwrap_or_else(|| chrono::Local::now().format("%Y-%m-%d").to_string());
+        .unwrap_or_else(|| crate::clock::today(ctx.root).to_string());
     let attach_project = if scope.project {
         if let Some(requested) = args.get("projectId").filter(|v| !v.is_null()) {
             if requested.as_str().map(str::trim) != Some(scope.space.as_str()) {

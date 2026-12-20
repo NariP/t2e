@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { z } from "zod";
+import { formatCalendarTime } from "./calendar-agenda";
 import { visibleOrganizations } from "./host-workspace";
 import { mapInboxNoticeMeta } from "./inbox-notice-map";
 import type { InboxState, Notice, NotificationSource } from "./inbox-store";
@@ -103,7 +104,7 @@ export async function nativeInbox(): Promise<InboxState> {
       service: "google-calendar",
       org: e.org,
       title: e.title,
-      body: e.when,
+      body: formatCalendarTime({ startAt: e.starts, endAt: e.ends, allDay: e.allDay }, e.when),
       url: "",
       timestamp: new Date(e.starts * 1000).toISOString(),
       read: e.read,

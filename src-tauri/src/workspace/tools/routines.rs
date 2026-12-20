@@ -15,6 +15,27 @@ pub(super) fn list(ctx: &Context, scope: &Scope) -> Result<Value> {
     }
     Ok(json!({"routines": listed}))
 }
+pub(super) fn set_timezone(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
+    if ctx.read_only {
+        return Err("This conversation is read-only; it cannot change schedule time zones.".into());
+    }
+    let tz = args["tz"]
+        .as_str()
+        .ok_or("Choose an IANA time zone.")?
+        .to_owned();
+    let org = super::organization(ctx.root, scope, args)?;
+    let changed = control(
+        ctx.root,
+        &org,
+        Action::SetTimezone {
+            tz,
+            correct_migration: args["correctMigration"].as_bool().unwrap_or(false),
+        },
+    )?;
+    (ctx.notify)(Effect::Routines);
+    Ok(changed)
+}
+
 pub(super) fn save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     if ctx.read_only {
         return Err("This conversation is read-only; it cannot save routines.".into());
@@ -52,7 +73,7 @@ pub(super) fn save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
                     .and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
                     .ok_or("nextRun must be an ISO 8601 time with an offset.")?
                     .timestamp();
-                json!({"at":at,"kind":"clock","repeat":args["repeat"].as_str().unwrap_or("once")})
+                json!({"at":at,"kind":"clock","repeat":args["repeat"].as_str().unwrap_or("once"),"tz":args["tz"].as_str()})
             }
         }
     };

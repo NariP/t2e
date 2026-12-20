@@ -1,6 +1,6 @@
 use super::{err, Result};
 use crate::workspace::{self, model::RunContext, Options};
-use chrono::{Days, Local, NaiveTime, TimeZone, Timelike};
+use chrono::{Days, NaiveTime, Timelike};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -335,11 +335,8 @@ fn clip(text: &str) -> String {
     text.chars().take(500).collect()
 }
 
-fn local_day(now: i64) -> Result<(String, u32, chrono::NaiveDate)> {
-    let time = Local
-        .timestamp_opt(now, 0)
-        .single()
-        .ok_or("Invalid clock")?;
+fn local_day(now: i64, zone: chrono_tz::Tz) -> Result<(String, u32, chrono::NaiveDate)> {
+    let time = crate::clock::at(now, zone).ok_or("Invalid clock")?;
     Ok((
         time.date_naive().to_string(),
         time.hour(),
@@ -353,7 +350,7 @@ pub(crate) fn scan_with(
     limits: Thresholds,
     mut judge: impl FnMut(&str) -> Result<Value>,
 ) -> Result<()> {
-    let (day, hour, _) = local_day(now)?;
+    let (day, hour, _) = local_day(now, crate::clock::zone_for(db))?;
     if hour < 4 {
         return Ok(());
     }
@@ -364,8 +361,8 @@ pub(crate) fn scan_with(
     loop {
         let used: i64 = db
             .query_row(
-                "SELECT CASE WHEN day=? THEN calls ELSE 0 END FROM feedback_scan WHERE id=1",
-                [&day],
+                "SELECT CASE WHEN day>?1 THEN ?2 WHEN day=?1 THEN calls ELSE 0 END FROM feedback_scan WHERE id=1",
+                params![day, CALLS_PER_DAY],
                 |r| r.get(0),
             )
             .optional()
@@ -382,7 +379,7 @@ pub(crate) fn scan_with(
             return Ok(());
         }
         db.execute(
-            "INSERT INTO feedback_scan(id,day,calls) VALUES(1,?1,1) ON CONFLICT(id) DO UPDATE SET calls=CASE WHEN day=?1 THEN calls+1 ELSE 1 END,day=?1",
+            "INSERT INTO feedback_scan(id,day,calls) VALUES(1,?1,1) ON CONFLICT(id) DO UPDATE SET calls=CASE WHEN day=?1 THEN calls+1 ELSE 1 END,day=?1 WHERE day<=?1",
             [&day],
         )
         .map_err(err)?;
@@ -461,11 +458,12 @@ fn light(root: &Path, prompt: &str) -> Result<Value> {
 }
 
 pub fn tick(db: &mut Connection, now: i64, limits: Thresholds) -> Result<Option<i64>> {
-    let (day, hour, date) = local_day(now)?;
+    let (day, hour, date) = local_day(now, crate::clock::zone_for(db))?;
     let next_day = date.checked_add_days(Days::new(1)).ok_or("Invalid day")?;
-    let next = super::reports::stamp(
+    let next = crate::clock::stamp(
         if hour < 4 { date } else { next_day },
         NaiveTime::from_hms_opt(4, 0, 0).ok_or("Invalid hour")?,
+        crate::clock::zone_for(db),
     )?;
     if hour < 4 {
         return Ok(Some(next));

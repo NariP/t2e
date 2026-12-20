@@ -257,6 +257,7 @@ dispatch! { ctx, scope, action, args;
     "bot_stop" => bots::stop(ctx, args),
     "routines" => routines::list(ctx, scope),
     "routine_save" => routines::save(ctx, scope, args),
+    "routine_set_timezone" => routines::set_timezone(ctx, scope, args),
     "routine_manage" => routines::manage(ctx, scope, args),
     "send_session" => conversations::send_session(ctx, scope, args),
     "settings" => settings::call(ctx, args),

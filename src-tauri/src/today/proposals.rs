@@ -1,5 +1,5 @@
 use super::{err, Result};
-use chrono::{Datelike, Days, Local, NaiveTime, TimeZone, Timelike};
+use chrono::{Datelike, Days, NaiveTime, Timelike};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -162,7 +162,7 @@ fn candidates(db: &Connection, org: &str, since: i64) -> Result<Vec<Candidate>> 
         let mut weekdays = BTreeMap::new();
         let mut spaces = BTreeSet::new();
         for (_, v) in &group {
-            if let Some(time) = Local.timestamp_opt(v.at, 0).single() {
+            if let Some(time) = crate::clock::at(v.at, crate::clock::zone_for(db)) {
                 days.insert(time.date_naive());
                 *times.entry(time.hour()).or_insert(0) += 1;
                 *weekdays

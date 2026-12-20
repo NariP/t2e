@@ -115,6 +115,9 @@ struct CalendarEvent {
     source: String,
     org: String,
     starts: i64,
+    ends: Option<i64>,
+    #[serde(rename = "allDay")]
+    all_day: Option<String>,
     read: bool,
 }
 

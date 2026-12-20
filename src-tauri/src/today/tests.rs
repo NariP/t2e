@@ -44,8 +44,8 @@ fn reports_deliver_three_lines_once_at_bots_time_to_its_organization_today() {
         .unwrap()
         .timestamp();
     db.execute("INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt,state,finished) VALUES('r','bot-thread','job-thread','Finish report','done',?)",[at-40]).unwrap();
-    set_report(&db, "org", "a", "18:00", true, "en").unwrap();
-    assert!(set_report(&db, "wrong", "a", "18:00", true, "en").is_err());
+    set_report(&db, "org", "a", "18:00", true, "en", None).unwrap();
+    assert!(set_report(&db, "wrong", "a", "18:00", true, "en", None).is_err());
     assert!(report_tick(&mut db, at - 1).unwrap().unwrap() > at - 1);
     assert_eq!(
         db.query_row("SELECT count(*) FROM messages", [], |r| r.get::<_, u32>(0))
@@ -77,7 +77,7 @@ fn a_daily_report_is_summarized_by_the_model_and_keeps_the_list_when_that_fails(
         .timestamp();
     db.execute("INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt,state,finished) VALUES('r1','bot-thread','job-one','Finish report','archived',?)",[at-4000]).unwrap();
     db.execute("INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt,state,finished) VALUES('r2','bot-thread','job-two','Draft notes','failed',?)",[at-40]).unwrap();
-    set_report(&db, "org", "a", "18:00", true, "en").unwrap();
+    set_report(&db, "org", "a", "18:00", true, "en", None).unwrap();
     report_tick(&mut db, at).unwrap();
     let body = |db: &Connection| -> String {
         db.query_row("SELECT body FROM messages JOIN threads t ON t.id=messages.thread_id WHERE t.space_id='today:org'",[],|r|r.get(0)).unwrap()
@@ -195,4 +195,42 @@ fn meeting_bots_answer_knowing_their_role_and_recent_work() {
     assert!(writer.contains("Write release notes"));
     assert!(writer.contains("Draft the changelog"));
     assert!(prompts.last().unwrap().contains("hand"));
+}
+
+#[test]
+fn s5_reports_use_the_saved_zone_and_never_replay_an_earlier_date() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('a','bot','Alpha','org')")
+        .unwrap();
+    set_report(
+        &db,
+        "org",
+        "a",
+        "09:00",
+        true,
+        "en",
+        Some("America/New_York"),
+    )
+    .unwrap();
+    set_report(&db, "org", "a", "09:00", true, "en", None).unwrap();
+    let stamp = |value| {
+        chrono::DateTime::parse_from_rfc3339(value)
+            .unwrap()
+            .timestamp()
+    };
+    assert_eq!(
+        report_tick(&mut db, stamp("2026-03-08T12:59:00Z")).unwrap(),
+        Some(stamp("2026-03-08T13:00:00Z"))
+    );
+    report_tick(&mut db, stamp("2026-03-09T13:00:00Z")).unwrap();
+    report_tick(&mut db, stamp("2026-03-08T14:00:00Z")).unwrap();
+    let last = db
+        .query_row(
+            "SELECT last_day FROM bot_report WHERE bot_id='a'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .unwrap();
+    assert_eq!(last, "2026-03-09");
 }

@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useStore } from "zustand";
+import { type CalendarTiming, formatCalendarTime } from "./calendar-agenda";
 import { hidesOrg, useHide } from "./hide-mode";
 import { ALL, visibleIn } from "./orgs.ts";
 import { createPollStore } from "./poll-store";
@@ -49,6 +50,7 @@ export type Notice = {
   body: string;
   url: string;
   timestamp: string;
+  calendarTiming?: CalendarTiming;
   important: boolean;
   reason: string;
   read: boolean;
@@ -64,7 +66,14 @@ const store = createPollStore(
   empty,
   () =>
     nativeWorkspace
-      ? call("inbox_state", { org: "all" })
+      ? call("inbox_state", { org: "all" }).then((state) => ({
+          ...state,
+          items: state.items.map((notice) =>
+            notice.calendarTiming
+              ? { ...notice, body: formatCalendarTime(notice.calendarTiming, notice.body) }
+              : notice,
+          ),
+        }))
       : Promise.resolve(
           import.meta.env.MODE === "preview"
             ? ((window as Window & { t2ePreview?: { inbox: InboxState } }).t2ePreview?.inbox ??

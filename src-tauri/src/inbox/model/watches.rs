@@ -98,20 +98,27 @@ pub(super) fn remove(tx: &Transaction, org: &str, bot_id: &str, id: i64) -> Resu
     Ok(Value::Null)
 }
 pub(crate) const MATCH: &str = r#" FROM classified n WHERE n.bucket!='hide' AND EXISTS(
- SELECT 1 FROM inbox_watches w WHERE w.bot_id=?4 AND w.inbox_source_id=n.source AND n.id>w.since
+ SELECT 1 FROM inbox_watches w WHERE w.bot_id=?5 AND w.inbox_source_id=n.source AND n.id>w.since
  AND (w.priority=0 OR n.bucket='reply' OR (n.service<>'slack' AND n.bucket IN ('important','service_impact','recruiting')))
  AND (trim(w.sender,', ')='' OR EXISTS(SELECT 1 FROM json_each('['||replace(json_quote(w.sender),',','","')||']') WHERE trim(value)<>'' AND instr(lower(n.sender),lower(trim(value)))>0))
  AND (trim(w.subject,', ')='' OR EXISTS(SELECT 1 FROM json_each('['||replace(json_quote(w.subject),',','","')||']') WHERE trim(value)<>'' AND instr(lower(n.title),lower(trim(value)))>0)))"#;
 pub(super) fn list(db: &Connection, org: &str, id: &str) -> Result<Value> {
     bot(db, org, id)?;
-    rows(db,&format!("{CLASSIFIED} SELECT json_object('id',n.id,'title',n.title,'sender',n.sender,'source',n.source_name,'thread',(SELECT thread_id FROM inbox_handoffs h WHERE h.bot_id=?4 AND h.notice_id=n.id)){MATCH} ORDER BY n.id DESC LIMIT 100"),params![org,"",false,id])
+    rows(db,&format!("{CLASSIFIED} SELECT json_object('id',n.id,'title',n.title,'sender',n.sender,'source',n.source_name,'thread',(SELECT thread_id FROM inbox_handoffs h WHERE h.bot_id=?5 AND h.notice_id=n.id)){MATCH} ORDER BY n.id DESC LIMIT 100"),params![org,"",false,crate::clock::date_now(db).to_string(),id])
 }
 pub(super) fn handoff(tx: &Transaction, org: &str, id: &str, n: i64, lang: &str) -> Result<Value> {
     bot(tx, org, id)?;
     let (title, body, sender, place): (String, String, String, String) = tx
         .query_row(
-            &format!("{CLASSIFIED} SELECT n.title,n.body,n.sender,n.place{MATCH} AND n.id=?5"),
-            params![org, "", false, id, n],
+            &format!("{CLASSIFIED} SELECT n.title,n.body,n.sender,n.place{MATCH} AND n.id=?6"),
+            params![
+                org,
+                "",
+                false,
+                crate::clock::date_now(tx).to_string(),
+                id,
+                n
+            ],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()

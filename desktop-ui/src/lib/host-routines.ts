@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { SavedRoutine } from "./capture-records";
 import { botOwner, visibleOrganizations } from "./host-workspace";
-import type { RoutineDefinition } from "./ipc.generated";
+import type { RoutineDefinition, ScheduleZoneChanges } from "./ipc.generated";
 
 interface Row {
   id: string;
@@ -15,6 +15,12 @@ interface Row {
 }
 const action = (organization: string, action: Record<string, unknown>) =>
   invoke<Row[]>("routines_control", { organization, action });
+export function setScheduleTimeZone(organization: string, tz: string, correctMigration: boolean) {
+  return invoke<ScheduleZoneChanges>("routines_control", {
+    organization,
+    action: { kind: "setTimezone", tz, correctMigration },
+  });
+}
 function display(row: Row) {
   const { spec } = row;
   const clock = spec.trigger.kind === "clock" ? spec.trigger : null;

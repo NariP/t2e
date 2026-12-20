@@ -44,7 +44,7 @@ fn s3b_apply(db: &mut Connection, root: &TempDir, through: i64) {
 }
 
 fn step(db: &Connection, migration: &Migration) -> Result<()> {
-    apply_batch(db, std::slice::from_ref(migration)).map_err(|(_, reason)| reason)
+    apply_batch(db, std::slice::from_ref(migration), Path::new(".")).map_err(|(_, reason)| reason)
 }
 
 fn assert_s3c_strict(db: &Connection, table: &str) {
@@ -1444,3 +1444,7 @@ fn opening_waits_longer_while_another_process_is_upgrading() {
         });
     }
 }
+
+#[cfg(test)]
+#[path = "tests/version_28.rs"]
+mod version_28;

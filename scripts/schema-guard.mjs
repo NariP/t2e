@@ -79,6 +79,8 @@ export const BUDGET = {
   flagWithoutCheck: 0,
   stateWithoutCheck: 0,
   timeNames: 0,
+  localClockReads: 0,
+  sqlLocaltime: 0,
   threadRefWithoutFk: 0,
   foreignKeyColumnNames: 0,
   jsonKeyNames: 0,
@@ -258,7 +260,12 @@ function lineOf(text, index) {
 }
 
 export function inspectSources(files, tables) {
-  const found = { unusedTables: [], deferredTransactions: [] };
+  const found = {
+    unusedTables: [],
+    deferredTransactions: [],
+    localClockReads: [],
+    sqlLocaltime: [],
+  };
   const sources = files.map((file) => ({ name: file.name, text: productCode(file) }));
   for (const table of tables) {
     const name = escaped(table);
@@ -269,6 +276,14 @@ export function inspectSources(files, tables) {
     if (!sources.some((source) => used.test(source.text))) found.unusedTables.push(table);
   }
   for (const source of sources) {
+    if (source.name !== "clock.rs") {
+      for (const match of source.text.matchAll(/\b(?:Local::now|chrono::Local)\b/gu)) {
+        found.localClockReads.push(`${source.name}:${lineOf(source.text, match.index)}`);
+      }
+    }
+    for (const match of source.text.matchAll(/'localtime'/giu)) {
+      found.sqlLocaltime.push(`${source.name}:${lineOf(source.text, match.index)}`);
+    }
     for (const match of source.text.matchAll(/\.(?:unchecked_)?transaction\(\)/gu)) {
       found.deferredTransactions.push(`${source.name}:${lineOf(source.text, match.index)}`);
     }

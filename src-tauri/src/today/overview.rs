@@ -46,7 +46,7 @@ pub(super) fn localized_summary(root: &ProfileRoot, org: Option<&str>, ko: bool)
     }
     drop(rows);
     drop(st);
-    let now = chrono::Local::now();
+    let now = crate::clock::local_now(&tx);
     let items = open_threads::refresh(
         &tx,
         org.unwrap_or_default(),

@@ -8,7 +8,7 @@ pub mod renderer_report;
 #[cfg(test)]
 mod tests;
 use crate::onboarding::RunnerId;
-use chrono::{Days, Local, TimeZone};
+use chrono::Days;
 use logs::scan;
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
@@ -333,26 +333,19 @@ pub(crate) fn capture(root: &Path, runner: RunnerId, model: &str, raw: &str) -> 
     let db = open(root)?;
     record_app(&db, runner, model, raw, chrono::Utc::now().timestamp())
 }
-fn period(now: i64) -> Result<i64> {
-    let d = Local
-        .timestamp_opt(now, 0)
-        .single()
+fn period(now: i64, zone: chrono_tz::Tz) -> Result<i64> {
+    let day = crate::clock::day_of(now, zone)
         .ok_or("Invalid clock")?
-        .date_naive()
         .checked_sub_days(Days::new(6))
         .ok_or("Invalid date")?;
-    Local
-        .from_local_datetime(&d.and_time(chrono::NaiveTime::MIN))
-        .earliest()
-        .map(|d| d.timestamp())
-        .ok_or("Invalid local date".into())
+    crate::clock::stamp(day, chrono::NaiveTime::MIN, zone)
 }
 fn report(db: &Connection, now: i64) -> Result<Value> {
     report_for(db, now, true)
 }
 
 fn report_for(db: &Connection, now: i64, include_direct: bool) -> Result<Value> {
-    let since = period(now)?;
+    let since = period(now, crate::clock::zone_for(db))?;
     let mut q = db.prepare(
         "SELECT provider,model,source,SUM(tokens),CASE WHEN COUNT(usd)=COUNT(*) THEN SUM(usd) END
          FROM usage_events e WHERE at BETWEEN ?1 AND ?2 AND (source='app' OR

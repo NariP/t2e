@@ -153,10 +153,8 @@ fn schedule(
     now: i64,
     run: impl FnOnce(&mut Connection, Scan) -> Result<()>,
 ) -> Result<Option<i64>> {
-    let time = Local
-        .timestamp_opt(now, 0)
-        .single()
-        .ok_or("Invalid clock")?;
+    let zone = crate::clock::zone_for(db);
+    let time = crate::clock::at(now, zone).ok_or("Invalid clock")?;
     let date = time.date_naive();
     let day = date.to_string();
     let since = now - 14 * 86400;
@@ -196,9 +194,10 @@ fn schedule(
     } else {
         date.checked_add_days(Days::new(1)).ok_or("Invalid day")?
     };
-    super::super::reports::stamp(
+    crate::clock::stamp(
         next,
         NaiveTime::from_hms_opt(4, 0, 0).ok_or("Invalid hour")?,
+        zone,
     )
     .map(Some)
 }

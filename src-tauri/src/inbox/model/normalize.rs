@@ -22,6 +22,8 @@ pub(super) struct Event {
     pub place: String,
     pub target: String,
     pub starts: i64,
+    pub ends: Option<i64>,
+    pub all_day: Option<String>,
     pub attention: bool,
     pub important: bool,
     pub at: Option<i64>,
@@ -70,7 +72,7 @@ fn rich(v: &Value) -> String {
         .collect::<Vec<_>>()
         .join("")
 }
-pub(super) fn normalize(src: &Source, v: &Value) -> Result<Vec<Event>> {
+pub(super) fn normalize(src: &Source, v: &Value, zone: chrono_tz::Tz) -> Result<Vec<Event>> {
     if v["ok"].as_bool() == Some(false) || v["object"] == "error" || v["err"].is_string() {
         return Err("Connector reported an error".into());
     }
@@ -97,6 +99,8 @@ pub(super) fn normalize(src: &Source, v: &Value) -> Result<Vec<Event>> {
     for raw in rows {
         let mut e = Event {
             starts: 0,
+            ends: None,
+            all_day: None,
             id: string(raw, "id"),
             sender: string(raw, "sender"),
             title: string(raw, "title"),
@@ -112,12 +116,14 @@ pub(super) fn normalize(src: &Source, v: &Value) -> Result<Vec<Event>> {
         };
         match src.service.as_str() {
             "calendar" => {
-                let fields = crate::inbox::calendar::fields(raw)?;
+                let fields = crate::inbox::calendar::fields(raw, zone)?;
                 e.id = fields.external;
                 e.title = fields.title;
                 e.place = fields.place;
                 e.body = fields.when;
                 e.starts = fields.starts;
+                e.ends = fields.ends;
+                e.all_day = fields.all_day;
                 e.at = (fields.starts > 0).then_some(fields.starts);
             }
             "gmail" => {

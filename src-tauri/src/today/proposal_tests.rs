@@ -532,3 +532,28 @@ fn the_judgment_log_keeps_only_the_latest_two_hundred_records() {
         .unwrap());
     assert!(!oldest.is_empty());
 }
+
+#[test]
+fn s5_proposals_remain_claimed_after_a_westward_date_change() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Project','org');
+        INSERT INTO threads(id,space_id,title) VALUES('t','p','Project');
+        INSERT INTO proposal_scan(org,day) VALUES('org','2026-12-09');",
+    )
+    .unwrap();
+    for day in 4..=6 {
+        seed(&db, "t", day, 9, "review duplicate database invoices");
+    }
+    tick_with(&mut db, at(8, 8), |_| {
+        panic!("a previous date must not use another call")
+    })
+    .unwrap();
+    let last = db
+        .query_row("SELECT day FROM proposal_scan WHERE org='org'", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .unwrap();
+    assert_eq!(last, "2026-12-09");
+}

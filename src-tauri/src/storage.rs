@@ -21,7 +21,7 @@ mod tauri_update;
 mod tests;
 
 use crate::profile::ProfileRoot;
-use chrono::{Local, Timelike};
+use chrono::Timelike;
 use disk::{Report, Result};
 use power::{Mode, SleepSettings};
 use serde::Serialize;
@@ -77,8 +77,8 @@ impl PowerState {
             .map(|(mode, _)| mode)
             .unwrap_or_else(|| self.settings.mode(minute, self.jobs))
     }
-    fn update(&mut self, isolated: bool) -> Result<()> {
-        let now = Local::now();
+    fn update(&mut self, root: &std::path::Path, isolated: bool) -> Result<()> {
+        let now = chrono::Utc::now().with_timezone(&crate::clock::user_zone(root));
         self.apply_at(
             (now.hour() * 60 + now.minute()) as u16,
             Instant::now(),
@@ -144,15 +144,18 @@ pub fn start_power_schedule(app: &AppHandle) {
     std::thread::spawn(move || loop {
         let state = app.state::<Maintenance>();
         let root = app.state::<ProfileRoot>();
+        if let Err(error) = crate::clock::refresh_user_zone(&root.0) {
+            eprintln!("Could not update the profile time zone: {error}");
+        }
         if let Ok(mut power) = state.power.lock() {
             if let Ok(config) = disk::load_or_default(&root.0, "sleep-settings.json") {
                 power.settings = config;
             }
-            if let Err(e) = power.update(false) {
+            if let Err(e) = power.update(&root.0, false) {
                 power.error = Some(e);
             }
         }
-        let secs = 60 - Local::now().second();
+        let secs = 60 - chrono::Utc::now().second();
         std::thread::sleep(Duration::from_secs(u64::from(secs)));
     });
 }
@@ -162,7 +165,7 @@ pub fn local_work(app: &AppHandle) -> LocalWork {
     let state = app.state::<Maintenance>();
     if let Ok(mut power) = state.power.lock() {
         power.jobs += 1;
-        if let Err(e) = power.update(isolated()) {
+        if let Err(e) = power.update(&app.state::<ProfileRoot>().0, isolated()) {
             power.error = Some(e);
         }
     }
@@ -173,7 +176,7 @@ impl Drop for LocalWork {
         let state = self.0.state::<Maintenance>();
         if let Ok(mut power) = state.power.lock() {
             power.jobs = power.jobs.saturating_sub(1);
-            if let Err(e) = power.update(isolated()) {
+            if let Err(e) = power.update(&self.0.state::<ProfileRoot>().0, isolated()) {
                 power.error = Some(e);
             }
         };
@@ -339,13 +342,18 @@ pub(crate) fn sleep_preference(
     ))
 }
 #[tauri::command(async)]
-pub fn sleep_manual(state: State<Maintenance>, mode: Mode, hour: bool) -> Result<PowerView> {
+pub fn sleep_manual(
+    root: State<ProfileRoot>,
+    state: State<Maintenance>,
+    mode: Mode,
+    hour: bool,
+) -> Result<PowerView> {
     let mut power = lock(&state.power)?;
     power.manual = (mode != Mode::Off).then_some((
         mode,
         hour.then(|| Instant::now() + Duration::from_secs(3600)),
     ));
-    power.update(isolated())?;
+    power.update(&root.0, isolated())?;
     power.error = None;
     Ok(view(&power))
 }

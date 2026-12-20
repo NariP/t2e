@@ -1,6 +1,8 @@
 use super::artifact::Reference;
+use crate::clock;
 use crate::workspace::{model::Turn, Options};
-use chrono::{Datelike, Days, Duration, Local, TimeZone, Timelike, Utc, Weekday};
+use chrono::{Datelike, Days, Duration, NaiveDateTime, Timelike, Weekday};
+use chrono_tz::Tz;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -35,6 +37,19 @@ pub enum Trigger {
     Clock {
         at: i64,
         repeat: Repeat,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        tz: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(as = "Option<String>", optional))]
+        wall: Option<NaiveDateTime>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            rename = "inferredZone"
+        )]
+        #[cfg_attr(test, ts(optional))]
+        inferred_zone: Option<bool>,
     },
     After {
         parent: String,
@@ -99,36 +114,44 @@ pub struct Dispatch {
 }
 
 pub(crate) const LIST: &str = "SELECT r.id,r.definition,r.enabled,r.next_at,(SELECT json_object('state',state,'reason',CASE WHEN detail='target_busy' THEN detail END,'detail',detail,'sessionId',thread_id,'at',due) FROM routine_runs WHERE routine_id=r.id ORDER BY rowid DESC LIMIT 1) FROM routines r WHERE r.org=? ORDER BY json_extract(r.definition,'$.name'),r.id";
+#[cfg(test)]
 pub fn advance(at: i64, repeat: Repeat, now: i64) -> Result<Option<i64>> {
+    let zone = clock::system_zone().unwrap_or(Tz::UTC);
+    advance_in(at, repeat, None, now, zone)
+}
+
+pub(super) fn wall_anchor(at: i64, zone: Tz) -> Result<NaiveDateTime> {
+    clock::at(at, zone)
+        .map(|stamp| stamp.naive_local())
+        .ok_or_else(|| "Invalid schedule time.".into())
+}
+
+pub(super) fn advance_in(
+    at: i64,
+    repeat: Repeat,
+    wall: Option<NaiveDateTime>,
+    now: i64,
+    zone: Tz,
+) -> Result<Option<i64>> {
     if repeat == Repeat::Once {
         return Ok(None);
     }
-    let base = Local
-        .timestamp_opt(at, 0)
-        .single()
-        .ok_or("Invalid schedule time.")?;
-    let current = Local
-        .timestamp_opt(now, 0)
-        .single()
-        .ok_or("Invalid current time.")?;
+    let base = match wall {
+        Some(wall) => wall,
+        None => wall_anchor(at, zone)?,
+    };
+    let current = clock::day_of(now, zone).ok_or("Invalid current time.")?;
+    let day = base.date();
     let step = if repeat == Repeat::Weekly { 7 } else { 1 };
-    let elapsed = (current.date_naive() - base.date_naive()).num_days().max(0) as u64;
-    let mut days = (elapsed / step * step).max(step);
+    let elapsed = (current - day).num_days().max(0) as u64;
+    let mut days = elapsed / step * step;
     loop {
-        let date = base
-            .date_naive()
+        let date = day
             .checked_add_days(Days::new(days))
             .ok_or("Schedule exceeds the calendar.")?;
         if repeat != Repeat::Weekdays || !matches!(date.weekday(), Weekday::Sat | Weekday::Sun) {
-            let wanted = date.and_time(base.time());
-            if let Some(next) = (0..=180).find_map(|minute| {
-                Local
-                    .from_local_datetime(&(wanted + Duration::minutes(minute)))
-                    .earliest()
-            }) {
-                if next.timestamp() > now {
-                    return Ok(Some(next.timestamp()));
-                }
+            if let Some(next) = clock::next_at(date.and_time(base.time()), zone, now) {
+                return Ok(Some(next));
             }
         }
         days += step;
@@ -215,60 +238,50 @@ fn parse_cron_field(
     }
     Ok((false, allowed))
 }
+#[cfg(test)]
 pub fn next_cron_after(expr: &str, tz: Option<&str>, now: i64) -> Result<i64> {
+    let default = clock::system_zone().unwrap_or(Tz::UTC);
+    cron_after(expr, clock::scheduled_zone(tz, default)?, now)
+}
+
+pub(super) fn cron_after(expr: &str, zone: Tz, now: i64) -> Result<i64> {
     let fields: Vec<&str> = expr.split_whitespace().collect();
     if fields.len() != 5 {
         return Err("Cron expression must have 5 fields (min hour dom month dow).".into());
     }
-    let use_utc = match tz.map(str::trim).filter(|s| !s.is_empty()) {
-        None | Some("local") => false,
-        Some("UTC") => true,
-        Some(_) => return Err("Cron timezone must be local or UTC.".into()),
-    };
     let (_, mins) = parse_cron_field(fields[0], 0, 59, false)?;
     let (_, hours) = parse_cron_field(fields[1], 0, 23, false)?;
     let (dom_wild, doms) = parse_cron_field(fields[2], 1, 31, false)?;
     let (_, months) = parse_cron_field(fields[3], 1, 12, false)?;
     let (dow_wild, dows) = parse_cron_field(fields[4], 0, 7, true)?;
 
-    let mut ts = ((now.div_euclid(60)) + 1) * 60;
+    let start = clock::at(now, zone).ok_or("Invalid clock.")?.naive_local();
+    let mut candidate = start
+        .with_second(0)
+        .and_then(|value| value.with_nanosecond(0))
+        .ok_or("Invalid clock.")?;
     for _ in 0..527_040 {
-        let (minute, hour, dom, month, dow) = if use_utc {
-            let Some(dt) = Utc.timestamp_opt(ts, 0).single() else {
-                ts += 60;
-                continue;
-            };
-            (
-                dt.minute() as usize,
-                dt.hour() as usize,
-                dt.day() as usize,
-                dt.month() as usize,
-                dt.weekday().num_days_from_sunday() as usize,
-            )
-        } else {
-            let Some(dt) = Local.timestamp_opt(ts, 0).single() else {
-                ts += 60;
-                continue;
-            };
-            (
-                dt.minute() as usize,
-                dt.hour() as usize,
-                dt.day() as usize,
-                dt.month() as usize,
-                dt.weekday().num_days_from_sunday() as usize,
-            )
-        };
+        let dom = doms[candidate.day() as usize];
+        let dow = dows[candidate.weekday().num_days_from_sunday() as usize];
         let day_match = if !dom_wild && !dow_wild {
-            doms[dom] || dows[dow]
+            dom || dow
         } else {
-            doms[dom] && dows[dow]
+            dom && dow
         };
-        if mins[minute] && hours[hour] && months[month] && day_match {
-            return Ok(ts);
+        if day_match
+            && months[candidate.month() as usize]
+            && hours[candidate.hour() as usize]
+            && mins[candidate.minute() as usize]
+        {
+            if let Some(at) = clock::next_at(candidate, zone, now) {
+                return Ok(at);
+            }
         }
-        ts += 60;
+        candidate = candidate
+            .checked_add_signed(Duration::minutes(1))
+            .ok_or("Schedule exceeds the calendar.")?;
     }
-    Err("Cron expression does not match any time within 366 days.".into())
+    Err("Cron expression has no occurrence in the next year.".into())
 }
 pub fn check(db: &Connection, id: &str, org: &str, spec: &Definition) -> Result<()> {
     if spec
@@ -328,22 +341,20 @@ pub fn check(db: &Connection, id: &str, org: &str, spec: &Definition) -> Result<
     }
     match &spec.trigger {
         Trigger::Clock { at, .. } => {
-            Local
-                .timestamp_opt(*at, 0)
-                .single()
-                .ok_or("Invalid schedule time.")?;
+            chrono::DateTime::from_timestamp(*at, 0).ok_or("Invalid schedule time.")?;
         }
         Trigger::Interval { minutes, anchor } => {
             if !(5..=10_080).contains(minutes) {
                 return Err("Interval trigger must be between 5 and 10080 minutes.".into());
             }
-            Local
-                .timestamp_opt(*anchor, 0)
-                .single()
-                .ok_or("Invalid interval anchor time.")?;
+            chrono::DateTime::from_timestamp(*anchor, 0).ok_or("Invalid interval anchor time.")?;
         }
         Trigger::Cron { expr, tz } => {
-            next_cron_after(expr, tz.as_deref(), Local::now().timestamp())?;
+            cron_after(
+                expr,
+                clock::scheduled_zone(tz.as_deref(), clock::zone_for(db))?,
+                clock::now(),
+            )?;
         }
         Trigger::After { parent, .. } => {
             let valid: bool = db
@@ -361,54 +372,127 @@ pub fn check(db: &Connection, id: &str, org: &str, spec: &Definition) -> Result<
     }
     Ok(())
 }
-fn resume_time(spec: &Definition) -> Result<Option<i64>> {
-    let now = Local::now().timestamp();
+fn resume_time(db: &Connection, spec: &Definition) -> Result<Option<i64>> {
+    let now = clock::now();
     match &spec.trigger {
-        Trigger::Clock { at, repeat } => {
-            if *at > now {
+        Trigger::Clock {
+            at,
+            repeat,
+            tz,
+            wall,
+            ..
+        } => {
+            if *repeat == Repeat::Once && *at > now {
                 return Ok(Some(*at));
             }
-            advance(*at, *repeat, now)?
-                .map(Some)
-                .ok_or_else(|| "Choose a future time to restart this one-time routine.".into())
+            advance_in(
+                *at,
+                *repeat,
+                *wall,
+                now,
+                clock::scheduled_zone(tz.as_deref(), clock::zone_for(db))?,
+            )?
+            .map(Some)
+            .ok_or_else(|| "Choose a future time to restart this one-time routine.".into())
         }
         Trigger::Interval { minutes, anchor } => Ok(Some(next_interval(*anchor, *minutes, now))),
-        Trigger::Cron { expr, tz } => next_cron_after(expr, tz.as_deref(), now).map(Some),
+        Trigger::Cron { expr, tz } => cron_after(
+            expr,
+            clock::scheduled_zone(tz.as_deref(), clock::zone_for(db))?,
+            now,
+        )
+        .map(Some),
         Trigger::After { .. } => Ok(None),
     }
 }
 
 pub fn put(db: &Connection, id: &str, org: &str, spec: &Definition, enabled: bool) -> Result<()> {
+    let mut spec = spec.clone();
+    let default = clock::zone_for(db);
+    match &mut spec.trigger {
+        Trigger::Clock {
+            at,
+            repeat,
+            tz,
+            wall,
+            ..
+        } if *repeat != Repeat::Once => {
+            let zone = clock::scheduled_zone(tz.as_deref(), default)?;
+            *tz = Some(zone.name().to_owned());
+            if wall.is_none() {
+                *wall = Some(wall_anchor(*at, zone)?);
+            }
+        }
+        Trigger::Cron { tz, .. } => {
+            *tz = Some(
+                clock::scheduled_zone(tz.as_deref(), default)?
+                    .name()
+                    .to_owned(),
+            );
+        }
+        _ => (),
+    }
+
     let (at, parent): (Option<i64>, Option<&str>) = match &spec.trigger {
-        Trigger::Clock { at, .. } => (Some(*at), None),
+        Trigger::Clock {
+            at,
+            repeat,
+            tz,
+            wall,
+            ..
+        } => {
+            let due = if *repeat == Repeat::Once || wall.is_none() {
+                Some(*at)
+            } else {
+                advance_in(
+                    *at,
+                    *repeat,
+                    *wall,
+                    clock::now(),
+                    clock::scheduled_zone(tz.as_deref(), default)?,
+                )?
+            };
+            (due, None)
+        }
         Trigger::Interval { minutes, anchor } => (
             Some(if *anchor > 0 {
                 *anchor
             } else {
-                Local::now().timestamp() + (*minutes as i64) * 60
+                clock::now() + (*minutes as i64) * 60
             }),
             None,
         ),
         Trigger::Cron { expr, tz } => (
-            Some(next_cron_after(
+            Some(cron_after(
                 expr,
-                tz.as_deref(),
-                Local::now().timestamp(),
+                clock::scheduled_zone(tz.as_deref(), default)?,
+                clock::now(),
             )?),
             None,
         ),
         Trigger::After { parent, .. } => (None, Some(parent.as_str())),
     };
-    let restarting = enabled
-        && db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM routines WHERE id=? AND org=? AND enabled=0)",
-                params![id, org],
-                |r| r.get::<_, bool>(0),
-            )
-            .map_err(err)?;
-    let at = if restarting { resume_time(spec)? } else { at };
-    let changed=db.execute("INSERT INTO routines(id,org,definition,enabled,next_at,parent_id) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(id) DO UPDATE SET definition=excluded.definition,enabled=excluded.enabled,next_at=CASE WHEN routines.enabled=0 AND excluded.enabled=1 THEN excluded.next_at WHEN json_extract(routines.definition,'$.trigger') = json_extract(excluded.definition,'$.trigger') THEN routines.next_at ELSE excluded.next_at END,parent_id=excluded.parent_id WHERE routines.org=excluded.org",params![id,org,serde_json::to_string(spec).map_err(err)?,enabled,at,parent]).map_err(err)?;
+    let previous: Option<(bool, String)> = db
+        .query_row(
+            "SELECT enabled,definition FROM routines WHERE id=? AND org=?",
+            params![id, org],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(err)?;
+    let restarting = enabled && previous.as_ref().is_some_and(|(enabled, _)| !enabled);
+    let unchanged = previous
+        .as_ref()
+        .and_then(|(_, raw)| serde_json::from_str::<Value>(raw).ok())
+        .is_some_and(|previous| {
+            serde_json::to_value(&spec.trigger).is_ok_and(|trigger| previous["trigger"] == trigger)
+        });
+    let at = if restarting {
+        resume_time(db, &spec)?
+    } else {
+        at
+    };
+    let changed=db.execute("INSERT INTO routines(id,org,definition,enabled,next_at,parent_id) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(id) DO UPDATE SET definition=excluded.definition,enabled=excluded.enabled,next_at=CASE WHEN ?7 THEN routines.next_at ELSE excluded.next_at END,parent_id=excluded.parent_id WHERE routines.org=excluded.org",params![id,org,serde_json::to_string(&spec).map_err(err)?,enabled,at,parent,unchanged && !restarting]).map_err(err)?;
     if changed != 1 {
         return Err("Routine belongs to another organization.".into());
     }
@@ -418,7 +502,7 @@ pub fn save(
     db: &mut Connection,
     org: &str,
     id: Option<&str>,
-    spec: Definition,
+    mut spec: Definition,
     enabled: bool,
 ) -> Result<String> {
     let tx = db
@@ -426,19 +510,52 @@ pub fn save(
         .map_err(err)?;
     let id = match id {
         Some(id) => {
-            let existing: Option<String> = tx
+            let existing: Option<(String, Option<i64>)> = tx
                 .query_row(
-                    "SELECT json_extract(definition,'$.spaceId') FROM routines WHERE id=? AND org=?",
+                    "SELECT definition,next_at FROM routines WHERE id=? AND org=?",
                     params![id, org],
-                    |r| r.get(0),
+                    |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()
                 .map_err(err)?;
-            let Some(project) = existing else {
+            let Some((previous, next_at)) = existing else {
                 return Err("Routine is unavailable.".into());
             };
-            if project != spec.space_id {
+            let previous: Definition = serde_json::from_str(&previous).map_err(err)?;
+            if previous.space_id != spec.space_id {
                 return Err("Choose a routine belonging to this project.".into());
+            }
+            match (&mut spec.trigger, previous.trigger) {
+                (Trigger::Cron { tz, .. }, Trigger::Cron { tz: previous, .. }) if tz.is_none() => {
+                    *tz = previous;
+                }
+                (
+                    Trigger::Clock {
+                        tz,
+                        wall,
+                        at,
+                        inferred_zone,
+                        repeat,
+                    },
+                    Trigger::Clock {
+                        tz: previous,
+                        wall: prior_wall,
+                        at: prior_at,
+                        inferred_zone: prior_inferred,
+                        repeat: prior_repeat,
+                    },
+                ) if tz.is_none() => {
+                    *tz = previous;
+                    if *repeat == prior_repeat
+                        && (*at == prior_at || Some(*at) == next_at)
+                        && wall.is_none()
+                    {
+                        *at = prior_at;
+                        *wall = prior_wall;
+                        *inferred_zone = prior_inferred;
+                    }
+                }
+                _ => (),
             }
             id.to_owned()
         }
@@ -492,7 +609,7 @@ pub fn set_enabled(
         .optional()
         .map_err(err)?;
     let next = if let (true, Some(raw)) = (enabled, paused) {
-        resume_time(&serde_json::from_str(&raw).map_err(err)?)?
+        resume_time(&tx, &serde_json::from_str(&raw).map_err(err)?)?
     } else {
         None
     };
@@ -659,9 +776,16 @@ pub fn claim_due(db: &mut Connection, now: i64) -> Result<(Option<Dispatch>, Vec
     for (id, raw, at) in due {
         let spec: Definition = serde_json::from_str(&raw).map_err(err)?;
         match spec.trigger {
-            Trigger::Clock { at: anchor, repeat } => {
+            Trigger::Clock {
+                at: anchor,
+                repeat,
+                tz,
+                wall,
+                ..
+            } => {
                 enqueue(&tx, &id, &format!("clock:{at}"), at)?;
-                let next = advance(anchor, repeat, now)?;
+                let zone = clock::scheduled_zone(tz.as_deref(), clock::zone_for(&tx))?;
+                let next = advance_in(anchor, repeat, wall, now, zone)?;
                 tx.execute(
                     "UPDATE routines SET next_at=?1,enabled=(?1 IS NOT NULL) WHERE id=?2",
                     params![next, id],
@@ -679,7 +803,11 @@ pub fn claim_due(db: &mut Connection, now: i64) -> Result<(Option<Dispatch>, Vec
             }
             Trigger::Cron { expr, tz } => {
                 enqueue(&tx, &id, &format!("cron:{at}"), at)?;
-                let next = Some(next_cron_after(&expr, tz.as_deref(), now.max(at))?);
+                let next = Some(cron_after(
+                    &expr,
+                    clock::scheduled_zone(tz.as_deref(), clock::zone_for(&tx))?,
+                    now.max(at),
+                )?);
                 tx.execute(
                     "UPDATE routines SET next_at=?1,enabled=1 WHERE id=?2",
                     params![next, id],
@@ -844,6 +972,61 @@ pub fn finish(
     complete(&tx, request, state, detail, at)?;
     tx.commit().map_err(err)
 }
+pub(super) const RECONCILE_PATH: &str = "WITH RECURSIVE paths(request,thread) AS (
+    VALUES(?1,?2)
+    UNION SELECT s.target,p.thread FROM paths p JOIN runner_switches s ON s.source=p.request AND s.thread_id=p.thread
+    UNION SELECT w.job_id,p.thread FROM paths p JOIN wait_roots w ON w.root=p.request
+    UNION SELECT r.target,p.thread FROM paths p JOIN restart_resume_links r ON r.root=p.request AND r.thread_id=p.thread
+), latest(job) AS (
+    SELECT max(j.rowid) FROM paths p LEFT JOIN run_jobs j ON j.id=p.request AND j.thread_id=p.thread
+)
+SELECT j.state,
+    (SELECT f.state FROM paths p CROSS JOIN followups f
+      WHERE f.thread_id=p.thread
+        AND (f.request=p.request OR f.id=(SELECT followup_id FROM wait_resumes WHERE job_id=p.request))
+        AND (f.state<>'failed' OR p.request=j.id OR NOT EXISTS(SELECT 1 FROM run_jobs WHERE id=p.request))
+      ORDER BY f.state='failed',f.id DESC LIMIT 1)
+FROM latest l LEFT JOIN run_jobs j ON j.rowid=l.job";
+
+type Reconciliation = (String, Option<String>, Option<String>);
+
+fn reconciliation_rows(
+    db: &Connection,
+    has_jobs: bool,
+    has_resumes: bool,
+) -> Result<Vec<Reconciliation>> {
+    if !has_jobs || !has_resumes {
+        let sql = if has_jobs {
+            "SELECT q.id,j.state,NULL FROM routine_runs q LEFT JOIN run_jobs j ON j.id=q.id WHERE q.state IN ('submitted','waiting')"
+        } else {
+            "SELECT id,NULL,NULL FROM routine_runs WHERE state IN ('submitted','waiting')"
+        };
+        let mut query = db.prepare(sql).map_err(err)?;
+        let rows = query
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(err)?;
+        return rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err);
+    }
+
+    let mut active = db
+        .prepare("SELECT id,thread_id FROM routine_runs WHERE state IN ('submitted','waiting')")
+        .map_err(err)?;
+    let mut paths = db.prepare(RECONCILE_PATH).map_err(err)?;
+    let rows = active
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        })
+        .map_err(err)?;
+    rows.map(|row| {
+        let (id, thread) = row?;
+        let (state, resumed) =
+            paths.query_row(params![id, thread], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok((id, state, resumed))
+    })
+    .collect::<rusqlite::Result<Vec<_>>>()
+    .map_err(err)
+}
+
 pub fn reconcile(db: &mut Connection, at: i64, restart: bool) -> Result<()> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -862,39 +1045,7 @@ pub fn reconcile(db: &mut Connection, at: i64, restart: bool) -> Result<()> {
             |r| r.get(0),
         )
         .map_err(err)?;
-    let sql = if has_jobs && has_resumes {
-        "WITH RECURSIVE paths(root,request,thread) AS (
-            SELECT id,id,thread_id FROM routine_runs WHERE state IN ('submitted','waiting')
-            UNION SELECT p.root,s.target,p.thread FROM paths p JOIN runner_switches s ON s.source=p.request AND s.thread_id=p.thread
-            UNION SELECT p.root,w.job_id,p.thread FROM paths p JOIN wait_roots w ON w.root=p.request
-            UNION SELECT p.root,r.target,p.thread FROM paths p JOIN restart_resume_links r ON r.root=p.request AND r.thread_id=p.thread
-        ), latest(root,job) AS (
-            SELECT p.root,max(j.rowid) FROM paths p LEFT JOIN run_jobs j ON j.id=p.request AND j.thread_id=p.thread GROUP BY p.root
-        )
-        SELECT l.root,j.state,
-           (SELECT f.state FROM paths p JOIN followups f ON f.thread_id=p.thread AND
-              (f.request=p.request OR f.id=(SELECT followup_id FROM wait_resumes WHERE job_id=p.request))
-             WHERE p.root=l.root AND (f.state<>'failed' OR p.request=j.id OR NOT EXISTS(SELECT 1 FROM run_jobs WHERE id=p.request))
-             ORDER BY f.state='failed',f.id DESC LIMIT 1)
-          FROM latest l LEFT JOIN run_jobs j ON j.rowid=l.job"
-    } else if has_jobs {
-        "SELECT q.id,j.state,NULL FROM routine_runs q LEFT JOIN run_jobs j ON j.id=q.id WHERE q.state IN ('submitted','waiting')"
-    } else {
-        "SELECT id,NULL,NULL FROM routine_runs WHERE state IN ('submitted','waiting')"
-    };
-    let mut stmt = tx.prepare(sql).map_err(err)?;
-    let rows = stmt
-        .query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, Option<String>>(1)?,
-                r.get::<_, Option<String>>(2)?,
-            ))
-        })
-        .map_err(err)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(err)?;
-    drop(stmt);
+    let rows = reconciliation_rows(&tx, has_jobs, has_resumes)?;
     for (id, state, resumed) in rows {
         let workflow: Option<String> = tx
             .query_row(

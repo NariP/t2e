@@ -109,7 +109,7 @@ impl Rpc<'_> {
             }
         }
         for event in agenda["events"].as_array().into_iter().flatten() {
-            items.push(json!({"id":event["id"].to_string(),"sourceId":event["source"],"service":"google-calendar","org":event["org"],"title":event["title"],"body":event["when"],"url":"","timestamp":iso(&event["starts"]),"read":event["read"],"archived":false,"important":true,"reason":"calendar"}));
+            items.push(json!({"id":event["id"].to_string(),"sourceId":event["source"],"service":"google-calendar","org":event["org"],"title":event["title"],"body":event["when"],"calendarTiming":{"startAt":event["starts"],"endAt":event["ends"],"allDay":event["allDay"]},"url":"","timestamp":iso(&event["starts"]),"read":event["read"],"archived":false,"important":true,"reason":"calendar"}));
         }
         Ok(json!({"sources":sources,"items":items}))
     }

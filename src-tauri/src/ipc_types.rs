@@ -777,7 +777,7 @@ fn rust_ipc_types_match_the_generated_typescript() {
     commands.insert(
         "sleep_manual",
         direct(&mut bindings, || {
-            crate::storage::sleep_manual(missing(), missing(), missing())
+            crate::storage::sleep_manual(missing(), missing(), missing(), missing())
         }),
     );
     commands.insert(

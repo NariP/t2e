@@ -15,6 +15,7 @@ import { HideSettings } from "./hide-settings-card";
 import { savedModelSelection } from "./model-settings";
 import { OrganizationManager } from "./organization-manager";
 import { RemoteSettings } from "./remote-settings";
+import { ScheduleTimeZoneSettings } from "./schedule-time-zone-settings";
 import { ServerSettings } from "./server-settings";
 import { SettingsTabs } from "./settings-tabs";
 import { Button } from "./ui/button";
@@ -205,6 +206,7 @@ export function SettingsPanel({
               )}
             </div>
           </section>
+          {nativeWorkspace && !remoteWorkspace && <ScheduleTimeZoneSettings />}
           <HideSettings />
           <section className="settings-section">
             <div className="settings-group-head">

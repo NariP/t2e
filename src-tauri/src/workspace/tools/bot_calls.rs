@@ -495,7 +495,7 @@ pub(super) fn log(ctx: &Context, args: &Value) -> Result<Value> {
             }
             writable(ctx.db, ctx.thread)?;
         }
-        let now = chrono::Local::now();
+        let now = crate::clock::local_now(ctx.db);
         work_log::call(ctx.db, &org, &bot, input, now.timestamp(), now.date_naive())
     })();
     outcome.map_err(|e: String| format!("bot_log: {e}"))

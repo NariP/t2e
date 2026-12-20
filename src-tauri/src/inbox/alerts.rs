@@ -32,18 +32,28 @@ fn batch(
 ) -> Result<Vec<Value>> {
     let sql=format!("{CLASSIFIED} SELECT json_object('id',n.id,'sender',substr(n.sender,1,100),
         'category',n.bucket,'request',json_extract(n.analysis,'$.summary.request'),'action',json_extract(n.analysis,'$.summary.action'))
-        {MATCH} AND n.service=?5 AND json_extract(n.analysis,'$.summary.status')='ready'
+        {MATCH} AND n.service=?6 AND json_extract(n.analysis,'$.summary.status')='ready'
         AND n.archived=0
         AND n.paused=0
-        AND NOT EXISTS(SELECT 1 FROM inbox_handoffs WHERE notice_id=n.id AND bot_id=?4)
-        AND ((?7='' AND NOT EXISTS(SELECT 1 FROM inbox_watch_claims WHERE notice_id=n.id AND bot_id=?4 AND (due>?6 OR attempts>=3)))
-            OR EXISTS(SELECT 1 FROM inbox_watch_claims WHERE notice_id=n.id AND bot_id=?4 AND token=?7))
+        AND NOT EXISTS(SELECT 1 FROM inbox_handoffs WHERE notice_id=n.id AND bot_id=?5)
+        AND ((?8='' AND NOT EXISTS(SELECT 1 FROM inbox_watch_claims WHERE notice_id=n.id AND bot_id=?5 AND (due>?7 OR attempts>=3)))
+            OR EXISTS(SELECT 1 FROM inbox_watch_claims WHERE notice_id=n.id AND bot_id=?5 AND token=?8))
         ORDER BY n.id LIMIT 3");
     let mut stmt = db.prepare(&sql).map_err(error)?;
     let rows = stmt
-        .query_map(params![org, "", true, bot, service, now, token], |r| {
-            r.get::<_, String>(0)
-        })
+        .query_map(
+            params![
+                org,
+                "",
+                true,
+                crate::clock::date_now(db).to_string(),
+                bot,
+                service,
+                now,
+                token
+            ],
+            |r| r.get::<_, String>(0),
+        )
         .map_err(error)?;
     rows.map(|r| serde_json::from_str(&r.map_err(error)?).map_err(error))
         .collect()
@@ -149,7 +159,7 @@ pub(crate) fn alert_in_context(db: &Connection, thread: &str) -> Result<bool> {
 
 pub(crate) fn manual(db: &Connection, org: &str, bot: &str, notice: i64) -> Result<Value> {
     active(db, bot, org)?.ok_or("Choose an active bot.")?;
-    let raw:String=db.query_row(&format!("{CLASSIFIED} SELECT json_object('id',n.id,'sender',n.sender,'request',coalesce(json_extract(n.analysis,'$.summary.request'),substr(n.body,1,1200),n.title)) {MATCH} AND n.id=?5"),params![org,"",false,bot,notice],|r|r.get(0)).optional().map_err(error)?.ok_or("Notification does not match this bot.")?;
+    let raw:String=db.query_row(&format!("{CLASSIFIED} SELECT json_object('id',n.id,'sender',n.sender,'request',coalesce(json_extract(n.analysis,'$.summary.request'),substr(n.body,1,1200),n.title)) {MATCH} AND n.id=?6"),params![org,"",false,crate::clock::date_now(db).to_string(),bot,notice],|r|r.get(0)).optional().map_err(error)?.ok_or("Notification does not match this bot.")?;
     let prior: Option<Option<String>> = db
         .query_row(
             "SELECT thread_id AS thread FROM inbox_handoffs WHERE bot_id=? AND notice_id=?",

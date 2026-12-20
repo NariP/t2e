@@ -131,11 +131,12 @@ fn collect_source(
         return Err("This collection source is paused.".into());
     }
     collector::checked(&db, id, chrono::Utc::now().timestamp())?;
-    let requested_day = chrono::Local::now().date_naive();
+    let zone = crate::clock::user_zone(&root.0);
+    let requested_day = crate::clock::today(&root.0);
     let snapshot = (|| {
         let manifest = validate_connector(&root.0, org, &src)?;
         let input = match (manifest["provider"].as_str(), src.service.as_str()) {
-            (Some("googleCalendar"), "calendar") => Some(calendar::bounds(requested_day)?),
+            (Some("googleCalendar"), "calendar") => Some(calendar::bounds(requested_day, zone)?),
             (Some(_), "slack" | "notion" | "figma" | "telegram") => {
                 Some(json!({"target":src.target}))
             }

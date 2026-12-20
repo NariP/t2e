@@ -619,7 +619,7 @@ pub(crate) fn reset(db: &Connection, org: &str, bot: &str, opts: ResetOptions) -
         }));
     }
     let ts = now();
-    let local_date = chrono::Local::now().date_naive();
+    let local_date = crate::clock::date_now(db);
     let mut backup_keys = Vec::new();
     if !raw_memory.trim().is_empty() {
         let chunks = chunk_text_for_log(&raw_memory, 3500);

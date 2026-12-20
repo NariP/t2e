@@ -58,6 +58,7 @@ pub enum Action {
         time: String,
         enabled: bool,
         language: String,
+        tz: Option<String>,
     },
     OpenThreads,
     ContinueInProject {
@@ -164,8 +165,9 @@ fn dispatch_visible(
             time,
             enabled,
             language,
+            tz,
         } => {
-            set_report(db, org, &bot, &time, enabled, &language)?;
+            set_report(db, org, &bot, &time, enabled, &language, tz.as_deref())?;
             report(db, org, &bot)
         }
         Action::ContinueInProject {

@@ -822,3 +822,160 @@ fn routines_accept_old_scope_fields_and_store_only_the_canonical_keys() {
         assert!(persisted.get("thread").is_none());
     }
 }
+
+fn s5_utc(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> i64 {
+    chrono::Utc
+        .with_ymd_and_hms(year, month, day, hour, minute, 0)
+        .single()
+        .unwrap()
+        .timestamp()
+}
+
+#[test]
+fn s5_cron_stays_at_nine_across_dst_and_ignores_host_zone() {
+    let zone = Some("America/New_York");
+    assert_eq!(
+        next_cron_after("0 9 * * *", zone, s5_utc(2026, 3, 7, 0, 0)).unwrap(),
+        s5_utc(2026, 3, 7, 14, 0)
+    );
+    assert_eq!(
+        next_cron_after("0 9 * * *", zone, s5_utc(2026, 3, 8, 0, 0)).unwrap(),
+        s5_utc(2026, 3, 8, 13, 0)
+    );
+}
+
+#[test]
+fn s5_missing_cron_minute_runs_at_start_of_gap_end() {
+    let due = s5_utc(2026, 3, 8, 7, 0);
+    let zone = Some("America/New_York");
+    assert_eq!(next_cron_after("30 2 * * *", zone, due - 60).unwrap(), due);
+    assert_eq!(
+        next_cron_after("30 2 * * *", zone, due).unwrap(),
+        s5_utc(2026, 3, 9, 6, 30)
+    );
+}
+
+#[test]
+fn s5_repeated_cron_minute_fires_only_in_first_fold() {
+    let due = s5_utc(2026, 11, 1, 5, 30);
+    let zone = Some("America/New_York");
+    assert_eq!(next_cron_after("30 1 * * *", zone, due - 60).unwrap(), due);
+    assert_eq!(
+        next_cron_after("30 1 * * *", zone, due).unwrap(),
+        s5_utc(2026, 11, 2, 6, 30)
+    );
+    assert_eq!(
+        next_cron_after("30 2 * * *", zone, due).unwrap(),
+        s5_utc(2026, 11, 1, 7, 30)
+    );
+}
+
+#[test]
+fn s5_routine_reconciliation_avoids_automatic_indexes() {
+    let (_root, db) = setup();
+    let sql = format!("EXPLAIN QUERY PLAN {RECONCILE_PATH}");
+    let mut query = db.prepare(&sql).unwrap();
+    let steps = query
+        .query_map(["request", "thread"], |row| row.get::<_, String>(3))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert!(
+        !steps.iter().any(|step| step.contains("AUTOMATIC")),
+        "{steps:?}"
+    );
+}
+
+#[test]
+fn s5_bulk_zone_change_preserves_wall_time_and_org_boundaries() {
+    let (root, mut db) = setup();
+    let anchor = s5_utc(2026, 3, 7, 14, 0);
+    let repeating = save(
+        &mut db,
+        "org",
+        None,
+        spec(
+            "Daily",
+            json!({"kind":"clock","repeat":"daily","at":anchor,"tz":"America/New_York"}),
+        ),
+        true,
+    )
+    .unwrap();
+    let once = save(&mut db, "org", None, spec("One time", clock(anchor)), true).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('bot-a','bot','Alpha','org'),('bot-b','bot','Beta','other');
+        INSERT INTO bot_report(bot_id,hm,enabled,language,tz) VALUES('bot-a','09:00',1,'en','UTC'),('bot-b','09:00',1,'en','UTC');").unwrap();
+    let changed = super::control(
+        root.path(),
+        "org",
+        super::Action::SetTimezone {
+            tz: "America/Los_Angeles".into(),
+            correct_migration: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(changed, json!({"routines":1, "reports":1}));
+    let (raw, due): (String, i64) = db
+        .query_row(
+            "SELECT definition,next_at FROM routines WHERE id=?",
+            [&repeating],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    let fields: Value = serde_json::from_str(&raw).unwrap();
+    let next = |db: &Connection| -> i64 {
+        db.query_row(
+            "SELECT next_at FROM routines WHERE id=?",
+            [&repeating],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    let renamed = spec(
+        "Renamed daily",
+        json!({"kind":"clock","repeat":"daily","at":due}),
+    );
+    save(&mut db, "org", Some(&repeating), renamed, true).unwrap();
+    assert_eq!(next(&db), due);
+    toggle(&mut db, "org", &repeating, false).unwrap();
+    toggle(&mut db, "org", &repeating, true).unwrap();
+    assert_eq!(next(&db), due);
+    assert_eq!(fields["trigger"]["wall"], "2026-03-07T09:00:00");
+    let zone = crate::clock::parse("America/Los_Angeles").unwrap();
+    use chrono::Timelike;
+    assert_eq!(crate::clock::at(due, zone).unwrap().hour(), 9);
+    assert_eq!(
+        db.query_row("SELECT next_at FROM routines WHERE id=?", [once], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        anchor
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT tz FROM bot_report WHERE bot_id='bot-b'",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "UTC"
+    );
+}
+
+#[test]
+fn s5_clock_recurrence_resolves_gap_and_fold_once() {
+    let zone = crate::clock::parse("America/New_York").unwrap();
+    let gap = s5_utc(2026, 3, 7, 7, 30);
+    assert_eq!(
+        advance_in(gap, Repeat::Daily, None, gap, zone).unwrap(),
+        Some(s5_utc(2026, 3, 8, 7, 0))
+    );
+    let fold = s5_utc(2026, 10, 31, 5, 30);
+    let first = s5_utc(2026, 11, 1, 5, 30);
+    assert_eq!(
+        advance_in(fold, Repeat::Daily, None, fold, zone).unwrap(),
+        Some(first)
+    );
+    assert_eq!(
+        advance_in(fold, Repeat::Daily, None, first, zone).unwrap(),
+        Some(s5_utc(2026, 11, 2, 6, 30))
+    );
+}

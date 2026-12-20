@@ -1,5 +1,5 @@
 use super::Result;
-use chrono::{DateTime, Local, NaiveDate, TimeZone};
+use chrono::{DateTime, NaiveDate, TimeZone};
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -383,7 +383,7 @@ pub fn list(db: &Connection, org: &str, hidden: &[String]) -> Result<Vec<OpenThr
     let mut items = awake(
         db,
         sources(db, org, hidden, &hidden_bots)?,
-        Local::now().timestamp(),
+        crate::clock::now(),
     )?;
     items.truncate(50);
     Ok(items)

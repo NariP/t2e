@@ -1,5 +1,5 @@
 use super::{error, normalize::Event, Result};
-use chrono::{DateTime, Local};
+use chrono::DateTime;
 use rusqlite::{params, Transaction};
 use serde::Deserialize;
 use serde_json::Value;
@@ -71,7 +71,7 @@ pub(super) fn unread(tx: &Transaction, source: &str, input: &Value) -> Result<Ve
         if let Some(group) = parse_error(&e.text) {
             let day = DateTime::parse_from_rfc3339(&e.date)
                 .map_err(|_| "Telegram message date is invalid")?
-                .with_timezone(&Local)
+                .with_timezone(&crate::clock::zone_for(tx))
                 .date_naive();
             let key = serde_json::to_vec(&[
                 &e.peer,
@@ -92,6 +92,8 @@ pub(super) fn unread(tx: &Transaction, source: &str, input: &Value) -> Result<Ve
             };
             notices.push(Event {
                 starts: 0,
+                ends: None,
+                all_day: None,
                 id: format!("{}:{}", e.peer, e.id),
                 sender: place.clone(),
                 title: if place.is_empty() {
@@ -122,6 +124,8 @@ pub(super) fn unread(tx: &Transaction, source: &str, input: &Value) -> Result<Ve
         }
         notices.push(Event {
             starts: 0,
+            ends: None,
+            all_day: None,
             id,
             title: format!("[{}] {} · {}", group.app, group.exception, group.location)
                 .chars()

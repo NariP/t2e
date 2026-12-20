@@ -1,5 +1,5 @@
 pub use super::pricing::TokenBreakdown as Tokens;
-use chrono::{DateTime, Duration, Local};
+use chrono::{DateTime, Days};
 use serde::Serialize;
 use serde_json::Value;
 use std::{
@@ -99,9 +99,6 @@ struct Event {
     from_app: bool,
     bucket: Bucket,
 }
-fn date(timestamp: i64) -> Option<String> {
-    day_in(timestamp, &Local)
-}
 fn day_in<Z: chrono::TimeZone>(timestamp: i64, zone: &Z) -> Option<String> {
     let at = DateTime::from_timestamp(timestamp, 0)?.with_timezone(zone);
     Some(at.date_naive().to_string())
@@ -128,18 +125,17 @@ pub fn get_usage(root: tauri::State<crate::profile::ProfileRoot>) -> Result<Repo
 }
 pub fn report(root: &Path, home: &Path) -> Result<Report, String> {
     let mut db = super::open(root)?;
-    let now = Local::now();
-    let since = (now - Duration::days(6))
+    let zone = crate::clock::user_zone(root);
+    let now = chrono::Utc::now().with_timezone(&zone);
+    let first_day = now
         .date_naive()
-        .and_time(chrono::NaiveTime::MIN)
-        .and_local_timezone(Local)
-        .earliest()
-        .ok_or("Invalid usage window")?;
+        .checked_sub_days(Days::new(6))
+        .ok_or("Invalid usage day")?;
+    let since = crate::clock::stamp(first_day, chrono::NaiveTime::MIN, zone)?;
     let app = super::logs::scan_profiles(&mut db, root, now.timestamp())?;
     let direct = super::logs::scan(&mut db, home, now.timestamp())?;
     super::backfill_null_usd(&mut db)?;
-    let insights =
-        super::insights::analyze(&db, since.timestamp(), now.timestamp(), &Default::default())?;
+    let insights = super::insights::analyze(&db, since, now.timestamp(), &Default::default())?;
     let mut stmt = db
         .prepare("SELECT DISTINCT session FROM usage_events WHERE source='app'")
         .map_err(super::err)?;
@@ -152,7 +148,7 @@ pub fn report(root: &Path, home: &Path) -> Result<Report, String> {
     let files_scanned = app.checked + direct.checked;
     let skipped_lines = app.skipped + direct.skipped;
     let today = now.format("%Y-%m-%d").to_string();
-    let start = since.format("%Y-%m-%d").to_string();
+    let start = first_day.to_string();
     let mut claude_found = home.join(".claude/projects").exists();
     let mut codex_found = home.join(".codex/sessions").exists();
     let mut buckets = BTreeMap::new();
@@ -185,9 +181,7 @@ pub fn report(root: &Path, home: &Path) -> Result<Report, String> {
         WHERE (d.from_log=1 OR m.event_id IS NOT NULL) AND e.at BETWEEN ? AND ? ORDER BY e.source,e.at",
         )
         .map_err(super::err)?;
-    let mut logs = stmt
-        .query([since.timestamp(), now.timestamp()])
-        .map_err(super::err)?;
+    let mut logs = stmt.query([since, now.timestamp()]).map_err(super::err)?;
     let mut legacy = None;
     let mut events = BTreeMap::new();
     while let Some(row) = logs.next().map_err(super::err)? {
@@ -260,7 +254,7 @@ pub fn report(root: &Path, home: &Path) -> Result<Report, String> {
                 tokens,
                 long_context: count(12)? != 0,
                 recorded: row.get(13).map_err(super::err)?,
-                date: date(row.get(5).map_err(super::err)?).ok_or("Invalid log date")?,
+                date: day_in(row.get(5).map_err(super::err)?, &zone).ok_or("Invalid log date")?,
                 from_app: !matches!(bucket, Bucket::Terminal),
                 bucket,
             });

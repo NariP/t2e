@@ -1,5 +1,6 @@
 use super::*;
 use crate::today::proposals::note;
+use chrono::Local;
 use chrono::TimeZone;
 
 fn at(day: u32, hour: u32) -> i64 {
@@ -318,4 +319,29 @@ fn thresholds_come_from_preferences_and_fall_back_when_inconsistent() {
         Thresholds::from_preferences(&json!({"learning":{"low":90,"high":30}})),
         Thresholds { low: 40, high: 80 }
     );
+}
+
+#[test]
+fn s5_feedback_remains_claimed_after_a_westward_date_change() {
+    let (_root, mut db) = fixture();
+    db.execute(
+        "INSERT INTO feedback_scan(id,day,calls) VALUES(1,'2026-12-05',2)",
+        [],
+    )
+    .unwrap();
+    say(&db, "t", "assistant", "Draft ready", at(3, 8));
+    say(&db, "t", "user", "좋네요 이대로 진행해 주세요", at(3, 9));
+    assert!(tick(&mut db, at(4, 8), LIMITS).unwrap().is_some());
+    scan_with(&mut db, at(4, 8), LIMITS, |_| {
+        panic!("a previous date must not use another call")
+    })
+    .unwrap();
+    let claims = db
+        .query_row(
+            "SELECT day||':'||calls FROM feedback_scan WHERE id=1",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .unwrap();
+    assert_eq!(claims, "2026-12-05:2");
 }

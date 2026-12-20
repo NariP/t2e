@@ -79,7 +79,7 @@ impl Rpc<'_> {
         };
         let journal = ids(self.journal()?);
         let routines = ids(self.routines()?);
-        let now = chrono::Local::now().timestamp();
+        let now = crate::clock::now();
         let mut items = Vec::new();
         let mut suggestions = Vec::new();
         for org in &self.device.orgs {

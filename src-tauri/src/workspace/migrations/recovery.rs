@@ -78,7 +78,8 @@ fn explain_in(root: &Path, error: &std::io::Error, language: Language) -> StartF
     let can_restore = is_workspace && !open::was_opened(root);
     let found = can_restore.then(|| newest_backup(root)).flatten();
     if let Some((at, path)) = &found {
-        let at = chrono::DateTime::<chrono::Local>::from(*at)
+        let at = chrono::DateTime::<chrono::Utc>::from(*at)
+            .with_timezone(&crate::clock::user_zone(root))
             .format(language.text("%Y-%m-%d %H:%M", "%Y년 %-m월 %-d일 %H:%M"));
         let instruction = match language {
             Language::English => format!(

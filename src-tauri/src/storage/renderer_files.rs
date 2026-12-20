@@ -1,7 +1,7 @@
 use super::{media, outputs, project_host::project_folder};
 use crate::{profile::ProfileRoot, workspace::model::database};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use chrono::{DateTime, Local, NaiveDate};
+use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::params;
 use serde_json::Value;
 use std::{
@@ -49,8 +49,12 @@ fn artifact_rows(root: &Path, project_id: &str, date: &str) -> Result<Vec<Projec
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => return Err(err(e)),
         };
-        let time: DateTime<Local> = meta.modified().map_err(err)?.into();
-        if time.date_naive() == day {
+        let time: DateTime<Utc> = meta.modified().map_err(err)?.into();
+        if time
+            .with_timezone(&crate::clock::user_zone(root))
+            .date_naive()
+            == day
+        {
             rows.push(ProjectArtifact {
                 path: item.name.clone(),
                 name: path.file_name().and_then(|s| s.to_str()).map(str::to_owned),

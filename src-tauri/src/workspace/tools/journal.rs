@@ -255,7 +255,7 @@ fn synthesize_daily_journal(
     if day.len() != 10 || chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").is_err() {
         return Err("Choose a valid journal date.".into());
     }
-    let now = chrono::Local::now();
+    let now = crate::clock::local_now(db);
     let mut open = open_threads::scoped(db, org, hidden, now.timestamp())?;
     open.retain(|item| {
         project.is_none() || item.project_id.is_none() || item.project_id.as_deref() == project

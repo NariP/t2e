@@ -331,7 +331,7 @@ pub fn ingest_on(
     let events = if src.service == "telegram" {
         telegram::unread(&tx, id, data)?
     } else {
-        normalize(&src, data)?
+        normalize(&src, data, crate::clock::zone_for(&tx))?
     };
     let partial = src.service == "slack" && data["partialSearch"] == true;
     tx.execute(
@@ -396,7 +396,7 @@ pub fn ingest_on(
                 WHERE inbox_analysis.fingerprint!=excluded.fingerprint",params![notice_id,format!("{fingerprint:x}")]).map_err(error)?;
         }
         if let Some(day) = &snapshot {
-            tx.execute("INSERT OR REPLACE INTO inbox_calendar_snapshot(notice_id,day,starts) SELECT id,?1,?4 FROM notices WHERE inbox_source_id=?2 AND external=?3",params![day,id,e.id,e.starts]).map_err(error)?;
+            tx.execute("INSERT OR REPLACE INTO inbox_calendar_snapshot(notice_id,day,starts,end_at,all_day) SELECT id,?1,?4,?5,?6 FROM notices WHERE inbox_source_id=?2 AND external=?3",params![day,id,e.id,e.starts,e.ends,e.all_day]).map_err(error)?;
         }
     }
     if src.service == "slack" && src.target.is_empty() {
@@ -443,7 +443,7 @@ pub(super) const CLASSIFIED: &str = concat!("WITH feedback AS (
   EXISTS(SELECT 1 FROM spaces p WHERE p.kind='project' AND p.org=s.org AND p.connected=1 AND instr(lower(n.title||' '||n.body),lower(p.name))>0) project_match,
  json_extract(s.config,'$.service') AS service, json_extract(s.config,'$.target') AS target,
  a.result AS analysis, ",notice_policy!()," policy
- FROM notices n JOIN inbox_sources s ON s.id=n.inbox_source_id LEFT JOIN inbox_analysis a ON a.notice_id=n.id LEFT JOIN stats f ON f.source=n.inbox_source_id AND f.place=n.place AND f.sender=n.sender LEFT JOIN channel_stats ch ON ch.source=n.inbox_source_id AND ch.place=n.place WHERE s.org=?1 AND (json_extract(s.config,'$.service')!='calendar' OR EXISTS(SELECT 1 FROM inbox_calendar_snapshot cs JOIN inbox_calendar_runs r ON r.inbox_source_id=n.inbox_source_id AND r.ok=1 AND r.day=cs.day WHERE cs.notice_id=n.id AND cs.day=date('now','localtime'))) AND (?2='' OR instr(lower(n.title||' '||n.body||' '||n.sender||' '||n.place),lower(?2))>0) AND (?3=0 OR n.unread=1)
+ FROM notices n JOIN inbox_sources s ON s.id=n.inbox_source_id LEFT JOIN inbox_analysis a ON a.notice_id=n.id LEFT JOIN stats f ON f.source=n.inbox_source_id AND f.place=n.place AND f.sender=n.sender LEFT JOIN channel_stats ch ON ch.source=n.inbox_source_id AND ch.place=n.place WHERE s.org=?1 AND (json_extract(s.config,'$.service')!='calendar' OR EXISTS(SELECT 1 FROM inbox_calendar_snapshot cs JOIN inbox_calendar_runs r ON r.inbox_source_id=n.inbox_source_id AND r.ok=1 AND r.day=cs.day WHERE cs.notice_id=n.id AND cs.day=?4)) AND (?2='' OR instr(lower(n.title||' '||n.body||' '||n.sender||' '||n.place),lower(?2))>0) AND (?3=0 OR n.unread=1)
 ), adjusted AS (
  SELECT id,source,sender,title,body,place,at,url,important,attention,unread,archived,paused,todo,reply_target,org,source_name,reply_action,adjustment,project_match,service,target,analysis,policy,
  max(0,min(100,coalesce(json_extract(analysis,'$.score'),
@@ -465,7 +465,7 @@ const LIST: &str = "SELECT json_object('id',id,'source',source,'sourceName',sour
         WHEN bucket='reply' AND score>=80 THEN 'reply_important' WHEN bucket='reply' THEN 'reply'
         WHEN score>=35 THEN 'fyi' ELSE 'low' END,
     'score',score,'confidence',1,'needsReply',json(CASE WHEN bucket='reply' THEN 'true' ELSE 'false' END),
-    'learned',CASE WHEN adjustment!=0 THEN printf('%+d',adjustment) END) END),'adjustment',adjustment,'projectMatch',json(CASE WHEN project_match THEN 'true' ELSE 'false' END),'unread',json(CASE WHEN unread THEN 'true' ELSE 'false' END),'todo',todo,'canReply',json(CASE WHEN reply_action IS NOT NULL AND reply_target!='' THEN 'true' ELSE 'false' END),'replyState',(SELECT phase FROM inbox_replies WHERE notice_id=classified.id ORDER BY rowid DESC LIMIT 1)) FROM classified WHERE (?4 OR bucket!='hide') ORDER BY CASE bucket WHEN 'reply' THEN 0 WHEN 'important' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,score DESC,id DESC LIMIT 100 OFFSET ?5";
+    'learned',CASE WHEN adjustment!=0 THEN printf('%+d',adjustment) END) END),'adjustment',adjustment,'projectMatch',json(CASE WHEN project_match THEN 'true' ELSE 'false' END),'unread',json(CASE WHEN unread THEN 'true' ELSE 'false' END),'todo',todo,'canReply',json(CASE WHEN reply_action IS NOT NULL AND reply_target!='' THEN 'true' ELSE 'false' END),'replyState',(SELECT phase FROM inbox_replies WHERE notice_id=classified.id ORDER BY rowid DESC LIMIT 1)) FROM classified WHERE (?5 OR bucket!='hide') ORDER BY CASE bucket WHEN 'reply' THEN 0 WHEN 'important' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,score DESC,id DESC LIMIT 100 OFFSET ?6";
 fn notice(db: &Connection, org: &str, id: i64) -> Result<(String, String, String, String)> {
     db.query_row("SELECT n.inbox_source_id AS source,n.title,n.body,n.reply_target FROM notices n JOIN inbox_sources s ON s.id=n.inbox_source_id WHERE n.id=?2 AND s.org=?1",params![org,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(error)?.ok_or_else(||"Notification is unavailable in this organization".into())
 }
@@ -480,7 +480,14 @@ pub(crate) fn notice_page(
     rows(
         db,
         &format!("{CLASSIFIED} {LIST}"),
-        params![org, search, unread, include_hidden, offset],
+        params![
+            org,
+            search,
+            unread,
+            crate::clock::date_now(db).to_string(),
+            include_hidden,
+            offset
+        ],
     )
 }
 const RELATED: &str = "WITH related AS (
@@ -559,7 +566,12 @@ pub fn dispatch(db: &mut Connection, action: Action) -> Result<Value> {
             return rows(
                 db,
                 &format!("{CLASSIFIED}{page}"),
-                params![organization, "", true],
+                params![
+                    organization,
+                    "",
+                    true,
+                    crate::clock::date_now(db).to_string()
+                ],
             );
         }
         Action::Sources { organization } => {

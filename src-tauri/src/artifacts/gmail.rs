@@ -162,7 +162,18 @@ fn mail_body(message: &Value) -> String {
     body.chars().take(60_000).collect()
 }
 
+#[cfg(test)]
 pub fn run(
+    base: &HttpAction,
+    action: &str,
+    args: &Value,
+    send: &mut impl FnMut(&HttpAction) -> Result<Value, String>,
+) -> Result<Value, String> {
+    run_for_profile(std::path::Path::new("."), base, action, args, send)
+}
+
+pub fn run_for_profile(
+    profile: &std::path::Path,
     base: &HttpAction,
     action: &str,
     args: &Value,
@@ -197,12 +208,9 @@ pub fn run(
         request.body = None;
         return send(&request);
     }
-    let since = chrono::Local::now()
-        .date_naive()
-        .and_hms_opt(0, 0, 0)
-        .and_then(|midnight| midnight.and_local_timezone(chrono::Local).earliest())
-        .map(|t| t.timestamp())
-        .ok_or("Local midnight is unavailable")?;
+    let zone = crate::clock::user_zone(profile);
+    let day = chrono::Utc::now().with_timezone(&zone).date_naive();
+    let since = crate::clock::stamp(day, chrono::NaiveTime::MIN, zone)?;
     let inbox = format!(
         r#"in:inbox after:{since} ((-category:promotions -category:social) OR is:starred OR ({{category:promotions category:social}} {{채용 구인 공고 포지션 리크루터 면접 지원서 hiring recruiter "job alert" "job opening" "job offer"}}))"#
     );

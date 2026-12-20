@@ -484,7 +484,7 @@ pub fn build_continue_in_project_handoff(
         body.push_str(&format!("\n- {citation} {excerpt}"));
         citations.push(citation);
     }
-    let now = chrono::Local::now();
+    let now = crate::clock::local_now(&tx);
     let mut items = open_threads::scoped(&tx, org, hidden_bots, now.timestamp())?;
     tx.commit().map_err(err)?;
     items.retain(|item| match item.project_id.as_deref() {

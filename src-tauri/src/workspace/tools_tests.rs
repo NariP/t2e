@@ -1706,3 +1706,48 @@ fn workflow_routines_start_the_saved_steps_without_a_model_turn() {
         "succeeded"
     );
 }
+
+#[test]
+fn s5_conversation_can_change_schedule_zones_only_with_write_access() {
+    let f = fixture();
+    let seed = json!({"name":"Daily","prompt":"Check in","cron":"0 9 * * *","tz":"UTC"});
+    let repeated = call(
+        &f.db,
+        &f.thread,
+        "routine_save",
+        &json!({
+            "name":"New York", "prompt":"Check in", "nextRun":"2036-12-20T09:00:00-05:00", "repeat":"daily", "tz":"America/New_York"
+        }),
+    );
+    let repeated = repeated["id"].as_str().unwrap();
+    let timezone: String =
+        f.db.query_row(
+            "SELECT json_extract(definition,'$.trigger.tz') FROM routines WHERE id=?",
+            [repeated],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(timezone, "America/New_York");
+    let saved = call(&f.db, &f.thread, "routine_save", &seed);
+    let id = saved["id"].as_str().unwrap();
+    let change = json!({"tz":"America/New_York"});
+    let denied = call_as(
+        &f.db,
+        &f.thread,
+        "routine_set_timezone",
+        &change,
+        &|_| {},
+        true,
+    );
+    assert!(denied["error"].is_string());
+    let changed = call(&f.db, &f.thread, "routine_set_timezone", &change);
+    assert_eq!(changed["routines"], 1);
+    let zone: String =
+        f.db.query_row(
+            "SELECT json_extract(definition,'$.trigger.tz') FROM routines WHERE id=?",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(zone, "America/New_York");
+}

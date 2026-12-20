@@ -89,6 +89,7 @@ pub(super) fn settings(
                             .as_bool()
                             .ok_or("Invalid report setting")?,
                         "ko",
+                        report["tz"].as_str(),
                     )?;
                 }
                 for key in ["avatar", "watch", "autonomy"] {

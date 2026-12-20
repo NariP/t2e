@@ -4,6 +4,7 @@ pub mod artifacts;
 pub mod browser;
 pub mod changes;
 pub mod chrome;
+pub mod clock;
 pub mod dev;
 pub mod flows;
 mod git_pool;

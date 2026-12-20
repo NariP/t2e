@@ -93,6 +93,19 @@ fn main() {
             t2e::artifacts::templates::use_folder(templates);
             let store = root.webview_id();
             if !dev::isolated() {
+                if let Ok((_, true)) = t2e::clock::refresh_user_zone(&root.0) {
+                    rfd::MessageDialog::new()
+                        .set_title("Computer time zone unavailable")
+                        .set_description(
+                            "t2e is using UTC because the computer time zone could not be read.",
+                        )
+                        .show();
+                }
+                if let Err(error) = workspace::migrations::show_schedule_zone_upgrade(&root.0) {
+                    eprintln!("Schedule time zone notice: {error}");
+                }
+            }
+            if !dev::isolated() {
                 chrome::resume_if_registered(&root.0).map_err(std::io::Error::other)?;
             }
             storage::creative::start(app.handle(), &root.0);

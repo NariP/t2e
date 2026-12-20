@@ -5,6 +5,7 @@ mod language;
 mod open;
 mod rebuild;
 mod recovery;
+mod schedule_zones;
 mod stored_keys;
 mod strict;
 
@@ -19,6 +20,7 @@ pub(crate) use open::{database, reader, reopen, Reader};
 pub use open::{forbid_upgrades, is_behind, restore};
 pub use rebuild::rebuild;
 pub use recovery::{explain, show as show_start_failure, StartFailure, Unavailable};
+pub use schedule_zones::show as show_schedule_zone_upgrade;
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -26,6 +28,7 @@ pub enum Up {
     Baseline(fn(&mut Connection) -> Result<()>),
     Sql(&'static str),
     Run(fn(&Transaction) -> Result<()>),
+    RunProfile(fn(&Transaction, &Path) -> Result<()>),
 }
 
 pub struct Migration {
@@ -266,6 +269,13 @@ pub const MIGRATIONS: &[Migration] = &[
         rebuilds: false,
         up: Up::Run(stored_keys::migrate),
     },
+    Migration {
+        version: 28,
+        name: "schedule_zones",
+        destructive: true,
+        rebuilds: false,
+        up: Up::RunProfile(schedule_zones::migrate),
+    },
 ];
 
 pub const LATEST: i64 = MIGRATIONS[MIGRATIONS.len() - 1].version;
@@ -323,6 +333,7 @@ fn broken_references(db: &Connection) -> Result<usize> {
 fn apply_batch<'a>(
     db: &Connection,
     migrations: &'a [Migration],
+    root: &Path,
 ) -> std::result::Result<(), (&'a Migration, String)> {
     let Some(first) = migrations.first() else {
         return Ok(());
@@ -349,6 +360,7 @@ fn apply_batch<'a>(
             }
             Up::Sql(sql) => tx.execute_batch(sql).map_err(err),
             Up::Run(run) => run(&tx),
+            Up::RunProfile(run) => run(&tx, root),
         };
         result.map_err(|reason| (migration, reason))?;
     }
@@ -397,7 +409,7 @@ pub fn apply(db: &mut Connection, root: &Path, list: &[Migration]) -> Result<()>
             .map_err(|cause| explain(first, err(cause)))?;
         pending = &pending[1..];
     }
-    apply_batch(db, pending).map_err(|(migration, reason)| explain(migration, reason))?;
+    apply_batch(db, pending, root).map_err(|(migration, reason)| explain(migration, reason))?;
     backup::finished(root, saved.as_deref())
 }
 

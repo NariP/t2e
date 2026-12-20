@@ -371,7 +371,7 @@ fn scan_roots(
     now: i64,
 ) -> Result<Scanned> {
     use std::os::unix::fs::MetadataExt;
-    let since = period(now)?;
+    let since = period(now, crate::clock::zone_for(db))?;
     let mut scanned = Scanned::default();
     for (adapter, base, source, profile_id) in roots {
         if !base.is_dir() {
@@ -464,14 +464,14 @@ pub(super) fn scan_profiles(db: &mut Connection, root: &Path, now: i64) -> Resul
             roots.push((adapter, profile.dir.join(rel), "app", profile.id.clone()));
         }
     }
-    let since = period(now)?;
+    let since = period(now, crate::clock::zone_for(db))?;
     let scanned = scan_roots(db, roots, now)?;
     prune(db, since)?;
     Ok(scanned)
 }
 
 pub(super) fn scan(db: &mut Connection, home: &Path, now: i64) -> Result<Scanned> {
-    let since = period(now)?;
+    let since = period(now, crate::clock::zone_for(db))?;
     let roots = RunnerId::ALL
         .into_iter()
         .flat_map(|id| {

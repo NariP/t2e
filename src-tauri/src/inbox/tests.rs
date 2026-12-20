@@ -1084,3 +1084,25 @@ fn a_read_slack_notice_stays_read_when_only_the_mention_spelling_changes() {
     .unwrap();
     assert_eq!(notices(&mut db, "work")[0]["unread"], true);
 }
+
+#[test]
+fn s5_calendar_time_uses_instants_and_keeps_all_day_dates() {
+    let zone = crate::clock::parse("America/New_York").unwrap();
+    let timed = super::calendar::fields(
+        &json!({"calendarId":"c","eventId":"e",
+        "start":{"dateTime":"2026-03-08T09:00:00-04:00"},
+        "end":{"dateTime":"2026-03-08T10:00:00-04:00"}}),
+        zone,
+    )
+    .unwrap();
+    assert_eq!(timed.ends.unwrap() - timed.starts, 3600);
+    assert_eq!(timed.all_day, None);
+    let all_day = super::calendar::fields(
+        &json!({"calendarId":"c","eventId":"e",
+        "start":{"date":"2026-03-08"}}),
+        zone,
+    )
+    .unwrap();
+    assert_eq!(all_day.all_day.as_deref(), Some("2026-03-08"));
+    assert_eq!(all_day.ends, None);
+}
