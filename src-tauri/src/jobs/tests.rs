@@ -731,15 +731,18 @@ fn reopening_the_app_closes_runs_left_from_the_last_session() {
         )
         .unwrap();
     assert_eq!(delivery, "uncertain");
-    let notes: i64 = db
-        .query_row(
-            "SELECT count(*) FROM messages WHERE thread=? AND role='error'",
-            [&thread],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(notes, 1);
+    let notices = || {
+        db.prepare("SELECT role,body FROM messages WHERE thread=? AND role IN ('system','error') ORDER BY id")
+            .unwrap()
+            .query_map([&thread], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    };
+    let expected = [("system".to_owned(), super::interruption::NOTICE.to_owned())];
+    assert_eq!(notices(), expected);
     crate::workspace::model::recover_after_restart(root.path()).unwrap();
+    assert_eq!(notices(), expected);
     let empty = tempdir().unwrap();
     crate::workspace::model::recover_after_restart(empty.path()).unwrap();
     assert!(!empty.path().join("workspace.sqlite3").exists());
@@ -890,7 +893,10 @@ fn reopening_the_app_resumes_recent_quit_runs_once_and_skips_the_rest() {
         .unwrap();
     assert_eq!(
         notes,
-        vec!["앱을 다시 켜서 하던 일을 이어서 진행해요.".to_owned()]
+        vec![
+            super::interruption::NOTICE.to_owned(),
+            "앱을 다시 켜서 하던 일을 이어서 진행해요.".to_owned(),
+        ]
     );
     let again: String = db
         .query_row(
