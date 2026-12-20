@@ -41,20 +41,31 @@ fn resolve_paths(
     root: &ProfileRoot,
     project: Option<String>,
 ) -> Result<(Option<PathBuf>, Option<PathBuf>)> {
-    let proj = project
+    resolve_space(root, project, false)
+}
+fn resolve_space(
+    root: &ProfileRoot,
+    space: Option<String>,
+    any_conversation: bool,
+) -> Result<(Option<PathBuf>, Option<PathBuf>)> {
+    let proj = space
         .map(|id| {
-            model::database(&root.0)?
+            let found: Option<(String, Option<String>)> = model::database(&root.0)?
                 .query_row(
-                    "SELECT path FROM spaces WHERE connected=1 AND kind='project' AND id=?",
+                    "SELECT kind,path FROM spaces WHERE connected=1 AND id=?",
                     [id],
-                    |r| r.get::<_, String>(0),
+                    |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()
-                .map_err(|e| e.to_string())?
-                .map(PathBuf::from)
-                .ok_or_else(|| "Choose a connected project.".to_string())
+                .map_err(|e| e.to_string())?;
+            match found {
+                Some((kind, Some(path))) if kind == "project" => Ok(Some(PathBuf::from(path))),
+                Some((kind, _)) if any_conversation && kind != "project" => Ok(None),
+                _ => Err("Choose a connected project.".to_string()),
+            }
         })
-        .transpose()?;
+        .transpose()?
+        .flatten();
     let home =
         if cfg!(test) || std::env::var_os("T2E_PROFILE_ROOT").is_some() || crate::dev::isolated() {
             Some(root.0.join("runner-home"))
@@ -276,7 +287,8 @@ pub fn runner_skills(
     list_for(&root, project, runner)
 }
 pub fn list_for(root: &ProfileRoot, project: Option<String>, runner: String) -> Result<Vec<Value>> {
-    list_rows(&scopes(root, project, runner)?)
+    let (home, proj) = resolve_space(root, project, true)?;
+    list_rows(&folders(runner.parse()?, home.as_deref(), proj.as_deref())?)
 }
 pub fn elsewhere(
     root: &ProfileRoot,
@@ -640,7 +652,7 @@ pub fn commands_for(
     project: Option<String>,
     runner: String,
 ) -> Result<Vec<Value>> {
-    let (home, proj) = resolve_paths(root, project)?;
+    let (home, proj) = resolve_space(root, project, true)?;
     list_commands(runner.parse()?, home.as_deref(), proj.as_deref())
 }
 #[tauri::command(async)]

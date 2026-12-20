@@ -241,3 +241,44 @@ fn creating_first_user_skill_syncs_symlink_into_existing_isolated_profiles() {
 
     assert!(claude_prof.dir.join("skills/first-skill/SKILL.md").exists());
 }
+
+#[test]
+fn bot_and_today_conversations_list_user_skills_and_commands_without_a_project_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = ProfileRoot(dir.path().join("profile"));
+    let db = model::database(&root.0).unwrap();
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(project.join(".claude/commands")).unwrap();
+    std::fs::write(project.join(".claude/commands/ship.md"), "Ship it").unwrap();
+    db.execute(
+        "INSERT INTO spaces(id,kind,name,org,path) VALUES('bot-space','bot','Bot','personal',NULL),
+         ('today-space','today','Today','personal',NULL),('proj-space','project','P','personal',?1),
+         ('gone-space','project','Gone','personal',NULL)",
+        [project.to_str().unwrap()],
+    )
+    .unwrap();
+    db.execute("UPDATE spaces SET connected=0 WHERE id='gone-space'", [])
+        .unwrap();
+    drop(db);
+    let names = |space: &str| -> Vec<String> {
+        commands_for(&root, Some(space.into()), "claude".into())
+            .unwrap()
+            .iter()
+            .map(|c| c["insert"].as_str().unwrap().trim().to_owned())
+            .collect()
+    };
+    for space in ["bot-space", "today-space"] {
+        assert!(names(space).contains(&"/clear".to_owned()), "{space}");
+        assert!(!names(space).contains(&"/ship".to_owned()), "{space}");
+        assert!(list_for(&root, Some(space.into()), "claude".into()).is_ok());
+    }
+    assert!(names("proj-space").contains(&"/ship".to_owned()));
+    for missing in ["gone-space", "nowhere"] {
+        assert_eq!(
+            commands_for(&root, Some(missing.into()), "claude".into())
+                .err()
+                .unwrap(),
+            "Choose a connected project."
+        );
+    }
+}
