@@ -1,9 +1,5 @@
 import type { BotRow } from "./bots.ts";
 
-function mentionOf(name: string): string {
-  return /\s/.test(name) ? `@{${name}}` : `@${name}`;
-}
-
 function botCoversOrg(bot: BotRow, org: string): boolean {
   if (!org) return true;
   if (bot.org === org) return true;
@@ -36,8 +32,4 @@ export function matchMentionBots(
         b.name.toLowerCase().startsWith(query),
     )
     .slice(0, 6);
-}
-
-export function applyMention(prompt: string, botName: string): string {
-  return prompt.replace(/@[^\s@{}]*$/, `${mentionOf(botName)} `);
 }

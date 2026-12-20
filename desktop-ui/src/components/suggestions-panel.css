@@ -55,9 +55,6 @@
   font-family: ui-monospace, monospace;
   font-size: 12px;
 }
-.mention-menu :is(small, [data-inline="small"]) {
-  color: var(--muted-foreground);
-}
 .suggestion-change {
   display: flex;
   flex-direction: column;

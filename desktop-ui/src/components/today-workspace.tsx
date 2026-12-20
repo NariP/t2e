@@ -35,7 +35,6 @@ import { claimAddonText, readInstalledAddons } from "@/features/addons/model";
 import { perWorkspace, sameRows, useBots, useWorkspaceSelect } from "@/lib/bots";
 import { type Preference, settingRequest } from "@/lib/settings";
 import { useAppToolEvents } from "@/lib/use-app-tool-events";
-import { applyMention, useBotMentions } from "@/lib/use-bot-mentions";
 import { useStopControls } from "@/lib/use-stopping";
 import {
   currentToday,
@@ -49,7 +48,6 @@ import { useRunError, workspaceStore } from "@/lib/workspace-store";
 import { ArrowRight, FolderOpen } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ApprovalCard } from "./approval-card";
-import { BotMentionPopover } from "./bot-mention-popover";
 import { useComposerAttachments } from "./composer-attachments";
 import { DecisionRenderer } from "./inline-decisions";
 import { JournalPanel } from "./journal-panel";
@@ -420,7 +418,6 @@ export function TodayWorkspace({
   }, [composeBot, onDraftOpened]);
   const bots = useBots();
   const activeBots = bots.filter((b) => b.status === "active");
-  const mentionMatches = useBotMentions(prompt, { disabled: queueEdit.editing });
   useAppToolEvents(assistant, true, open);
   const runError = useRunError(assistantId);
   useFailureToast(`today-${useId()}`, error || runError.reason, "오늘 작업을 마치지 못했어요.");
@@ -532,6 +529,7 @@ export function TodayWorkspace({
     session: assistant,
     value: prompt,
     onChange: setPrompt,
+    mention: { disabled: queueEdit.editing },
     onAttach: attachment.pick,
     onModel: () => setModelRequest((v) => v + 1),
     onNew: newAssistant,
@@ -724,21 +722,11 @@ export function TodayWorkspace({
             value={prompt}
             onChange={setPrompt}
             voiceActive={voiceActive}
-            popupOpen={mentionMatches.length > 0}
             onSend={() => launch(prompt)}
             deferSend={route.pending ? route.submitWhenReady : undefined}
             slash={slash}
             header={<ErrorLine>{route.error}</ErrorLine>}
             beforeFiles={quote && assistant && <ReplyChip sessionId={assistant.id} quote={quote} />}
-            afterFiles={
-              <BotMentionPopover
-                bots={mentionMatches}
-                onPick={(b) => {
-                  setPrompt((p) => applyMention(p, b.name));
-                  input.current?.focus();
-                }}
-              />
-            }
             tools={{
               permission: { value: permission, onChange: setPermission, disabled: active },
               runner: {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyMention, matchMentionBots } from "../src/lib/bot-mentions.ts";
+import { matchMentionBots } from "../src/lib/bot-mentions.ts";
 import type { BotRow } from "../src/lib/bots.ts";
 
 function bot(overrides: Partial<BotRow> & { id: string; name: string }): BotRow {
@@ -54,9 +54,4 @@ test("matchMentionBots filters by active status, org, project scope, prefix, and
     [],
   );
   assert.deepEqual(matchMentionBots(bots, "email foo@bar", { org: "org-a" }), []);
-});
-
-test("applyMention replaces trailing mention token with formatted handle", () => {
-  assert.equal(applyMention("hello @qa", "QA Bot"), "hello @{QA Bot} ");
-  assert.equal(applyMention("@re", "Reviewer"), "@Reviewer ");
 });

@@ -52,13 +52,11 @@ import {
 } from "@/lib/bots";
 import { type Preference, settingRequest } from "@/lib/settings";
 import { useAppToolEvents } from "@/lib/use-app-tool-events";
-import { applyMention, useBotMentions } from "@/lib/use-bot-mentions";
 import { useStopControls } from "@/lib/use-stopping";
 import { useWorkspaceError } from "@/lib/use-workspace";
 import { useRunError, workspaceStore } from "@/lib/workspace-store";
 import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
 import { ApprovalCard } from "./approval-card";
-import { BotMentionPopover } from "./bot-mention-popover";
 import {
   type DraftAttachment,
   moveAttachmentDraft,
@@ -534,11 +532,6 @@ export function ProjectWorkspace({
   ]);
   const editForm = useRef<HTMLFormElement>(null);
   const queueEdit = useFollowupComposer(session?.id, !busy && !session?.reviewOnly, editForm);
-  const mentionMatches = useBotMentions(prompt, {
-    org: project?.org,
-    projectId: project?.id,
-    disabled: !!bot || queueEdit.editing,
-  });
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const quote = useQuote(session?.id);
   useEffect(() => {
@@ -600,6 +593,7 @@ export function ProjectWorkspace({
       setPrompt(v);
       saveDraft(draftKey, v);
     },
+    mention: { org: project?.org, projectId: project?.id, disabled: !!bot || queueEdit.editing },
     onAttach: attachment.pick,
     onModel: () => setModelRequest((v) => v + 1),
     onNew: () => newSession(),
@@ -1118,7 +1112,6 @@ export function ProjectWorkspace({
                         saveDraft(draftKey, text);
                       }}
                       voiceActive={voiceActive}
-                      popupOpen={mentionMatches.length > 0}
                       onSend={() => void sendDraft()}
                       deferSend={route.pending ? route.submitWhenReady : undefined}
                       slash={slash}
@@ -1131,20 +1124,7 @@ export function ProjectWorkspace({
                         )
                       }
                       afterFiles={
-                        <>
-                          {quote && session && <ReplyChip sessionId={session.id} quote={quote} />}
-                          {!bot && (
-                            <BotMentionPopover
-                              bots={mentionMatches}
-                              onPick={(b) => {
-                                const next = applyMention(prompt, b.name);
-                                setPrompt(next);
-                                saveDraft(draftKey, next);
-                                composerInput.current?.focus();
-                              }}
-                            />
-                          )}
-                        </>
+                        quote && session && <ReplyChip sessionId={session.id} quote={quote} />
                       }
                       tools={{
                         permission: bot

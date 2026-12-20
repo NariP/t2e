@@ -44,6 +44,7 @@ import { ChatComposer } from "./chat-composer";
 import { setAttachmentDraft, useComposerAttachments } from "./composer-attachments";
 import { DeploymentChatCard, DeploymentDashboard } from "./deployment-dashboard";
 import { FollowupComposerContext, useFollowupComposer } from "./followup-composer";
+import { InlineMenu } from "./inline-menu";
 import { savedModelSelection } from "./model-settings";
 import { NotificationInbox } from "./notification-inbox";
 import { PhoneApprovalCard } from "./phone-approval-card";
@@ -58,7 +59,6 @@ import { RemoteTodayDrawers } from "./today-briefing-popover";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
-import { Item } from "./ui/rows";
 import { Select } from "./ui/select";
 import { useChatViewport } from "./use-chat-viewport";
 import { useHomeScreenInstall } from "./use-home-screen-install";
@@ -745,63 +745,48 @@ export default function RemoteApp() {
       session && text.startsWith("/") && !text.includes(" ") && matches.length > 0;
     if (shouldShowCommands)
       return (
-        <div className="slash-menu" aria-label="대화 명령">
-          {matches.map(([id, label]) => (
-            <Item
-              size="sm"
-              type="button"
-              key={id}
-              onClick={() => {
-                if (id === "/create") {
-                  showGeneration(true);
-                  setPrompt("");
-                } else if (id === "/workflow") {
-                  setWorkflowOpen(true);
-                  setPrompt("");
-                } else if (id === "/resume") {
-                  setResumeOpen(true);
-                  setPrompt("");
-                } else if (id === "/rename") editTitle();
-                else {
-                  setPrompt(id);
-                  input.current?.focus();
-                }
-              }}
-            >
-              <span>
-                <strong>{id}</strong>
-                <small>{label}</small>
-              </span>
-            </Item>
-          ))}
-        </div>
+        <InlineMenu
+          touch
+          label="대화 명령"
+          items={matches.map(([id, label]) => ({
+            key: id,
+            group: "명령",
+            name: id,
+            kind: label,
+            description: label,
+          }))}
+          onPick={(index) => {
+            const id = matches[index]?.[0];
+            if (id === "/create") showGeneration(true);
+            else if (id === "/workflow") setWorkflowOpen(true);
+            else if (id === "/resume") setResumeOpen(true);
+            if (id === "/rename") return editTitle();
+            const opensPanel = ["/create", "/workflow", "/resume"].includes(id ?? "");
+            setPrompt(opensPanel ? "" : (id ?? ""));
+            if (!opensPanel) input.current?.focus();
+          }}
+        />
       );
     const shouldShowSkills =
       /^[/\$]/.test(text) && !matches.length && !isCommand && !skillInvocation?.args;
     if (!shouldShowSkills) return null;
     const hasNoSkills = !skillMatches.length && !skillCatalog.loading && !skillCatalog.error;
     return (
-      <div className="slash-menu" aria-label="스킬 선택">
-        {skillMatches.map((c) => (
-          <Item
-            size="sm"
-            type="button"
-            key={c.insert}
-            onClick={() => {
-              setPrompt(c.insert);
-              input.current?.focus();
-            }}
-          >
-            <span>
-              <strong>{c.insert.trim()}</strong>
-              <small>스킬</small>
-            </span>
-            <span>
-              {c.description.slice(0, 180)}
-              {c.description.length > 180 ? "…" : ""}
-            </span>
-          </Item>
-        ))}
+      <InlineMenu
+        touch
+        label="스킬 선택"
+        items={skillMatches.map((c) => ({
+          key: c.insert,
+          group: "스킬",
+          name: c.insert.trim(),
+          kind: "스킬",
+          description: c.description,
+        }))}
+        onPick={(index) => {
+          setPrompt(skillMatches[index]?.insert ?? "");
+          input.current?.focus();
+        }}
+      >
         {skillCatalog.loading && <output>설치된 스킬 확인 중…</output>}
         {skillCatalog.error && (
           <p role="alert">
@@ -812,7 +797,7 @@ export default function RemoteApp() {
           </p>
         )}
         {hasNoSkills && <p>일치하는 스킬이 없어요.</p>}
-      </div>
+      </InlineMenu>
     );
   };
 

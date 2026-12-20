@@ -56,7 +56,6 @@ type Props = {
   readOnly?: boolean;
   modifiedEnter?: boolean;
   ignoreDrop?: boolean;
-  popupOpen?: boolean;
   editor: ReturnType<typeof useFollowupComposer>;
   attachment: ReturnType<typeof useComposerAttachments>;
   slash?: Pick<ReturnType<typeof useSlashLauncher>, "menu" | "inputProps" | "onKeyDown">;
@@ -159,7 +158,6 @@ export function ChatComposer({
   onChange,
   onSend,
   placeholder,
-  popupOpen,
   readOnly,
   toolbarClass,
   voiceActive,
@@ -189,7 +187,7 @@ export function ChatComposer({
   function onEscape(event: KeyboardEvent<HTMLTextAreaElement>) {
     const action = escapeAction({
       composing: false,
-      menuOpen: !!popupOpen,
+      menuOpen: false,
       editing: editor.editing,
       running: actions.running,
     });

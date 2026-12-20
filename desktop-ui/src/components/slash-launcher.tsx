@@ -1,19 +1,59 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { addonSlashCommands, useInstalledAddons } from "@/features/addons/model";
+import { matchMentionBots } from "@/lib/bot-mentions";
+import { mentionOf, useBots } from "@/lib/bots";
 import {
   type EngineCommand,
   filterEngineCommands,
   resolveEngineCommand,
 } from "@/lib/engine-commands";
+import { findTrigger, rankByName, replaceTrigger } from "@/lib/inline-trigger";
 import { signals } from "@/lib/signals";
 import { type SlashCommand, filterSlash, matchSlash, slashRequest } from "@/lib/slash-commands";
 import { useEngineCommands } from "@/lib/use-engine-commands";
 import type { Session } from "@/lib/workspace";
-import { type KeyboardEvent, useId, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type SyntheticEvent, useId, useMemo, useRef, useState } from "react";
 import { deferred } from "./deferred";
+import { InlineMenu, type InlineMenuItem } from "./inline-menu";
 import { Button } from "./ui/button";
-import { Item } from "./ui/rows";
 import { useWorkbench } from "./workbench";
+
+type Command = SlashCommand | EngineCommand;
+type Entry = { item: InlineMenuItem; pick: () => void };
+const GROUPS = ["스킬", "실행기 명령", "화면", "동작"];
+function describe(c: Command): InlineMenuItem {
+  if ("insert" in c) {
+    const kind = c.kind === "command" ? "실행기 명령" : "스킬";
+    const name = c.insert.trim();
+    return {
+      key: `${kind}:${name}:${c.name}`,
+      group: kind,
+      name,
+      kind,
+      description: c.description,
+    };
+  }
+  const group = "panel" in c || "page" in c ? "화면" : "동작";
+  return {
+    key: `slash:${c.name}`,
+    group,
+    name: `/${c.name}`,
+    kind: c.label,
+    description: c.description,
+  };
+}
+function arrange(commands: Command[], query: string) {
+  const ranked = rankByName(
+    commands.map((command) => ({ command, item: describe(command) })),
+    query,
+    (row) => row.item.name,
+  );
+  return GROUPS.flatMap((group) => ranked.filter((row) => row.item.group === group));
+}
+const isInlineCommand = (c: Command) =>
+  "insert" in c
+    ? c.kind !== "command"
+    : "panel" in c || "page" in c || ("action" in c && c.action !== "help");
 
 const RemoteSessionCard = deferred<
   React.ComponentProps<typeof import("./remote-session-card")["RemoteSessionCard"]>
@@ -28,9 +68,11 @@ export function useSlashLauncher({
   session,
   provider,
   projectId,
+  mention,
 }: {
   provider: string;
   projectId?: string;
+  mention?: { org?: string; projectId?: string; disabled?: boolean };
   session?: Session;
   value: string;
   onChange: (v: string) => void;
@@ -59,22 +101,76 @@ export function useSlashLauncher({
     setDismissed(value === picked);
     setError("");
   }
+  const [box, setBox] = useState<HTMLTextAreaElement | null>(null);
+  const [, setCaretMoved] = useState(0);
+  const caret = box && box.value === value ? box.selectionStart : value.length;
   const searching = /^[/\$]/.test(value.trimStart());
+  const trigger = searching ? null : findTrigger(value, caret, mention ? "/$@" : "/$");
+  const midSlash = !!trigger && trigger.char !== "@" && !trigger.leading;
   const installedAddons = useInstalledAddons().items;
   const addonCommands = useMemo(() => addonSlashCommands(installedAddons), [installedAddons]);
-  const catalog = useEngineCommands(provider, projectId, searching);
+  const catalog = useEngineCommands(provider, projectId, searching || midSlash);
   const engineCommands = useMemo(
     () => catalog.commands.filter((c) => !matchSlash(`/${c.name}`, addonCommands)),
     [catalog.commands, addonCommands],
   );
   const invocation = searching ? resolveEngineCommand(value, engineCommands) : null;
-  const matches: (SlashCommand | EngineCommand)[] = searching
-    ? [
-        ...(value.trimStart().startsWith("$") ? [] : filterSlash(value, addonCommands)),
-        ...filterEngineCommands(value, engineCommands),
-      ]
-    : [];
-  const visible = searching && !dismissed && !invocation?.args;
+  const bots = useBots();
+  function replace(insert: string) {
+    if (!trigger) return;
+    const next = replaceTrigger(value, trigger, insert);
+    setPicked(next.text);
+    onChange(next.text);
+    setDismissed(true);
+    setError("");
+    requestAnimationFrame(() => {
+      box?.focus();
+      box?.setSelectionRange(next.caret, next.caret);
+    });
+  }
+  function entries(): Entry[] {
+    const word = trigger ? trigger.char + trigger.query : value;
+    const found = (allowSlash: boolean) => [
+      ...(allowSlash ? filterSlash(word, addonCommands) : []),
+      ...filterEngineCommands(word, engineCommands),
+    ];
+    if (searching)
+      return arrange(found(!value.trimStart().startsWith("$")), value.trim().slice(1)).map(
+        ({ command, item }) => ({ item, pick: () => choose(command) }),
+      );
+    if (trigger && midSlash)
+      return arrange(found(trigger.char === "/").filter(isInlineCommand), trigger.query).map(
+        ({ command, item }) => ({
+          item,
+          pick: () => {
+            replace("insert" in command ? command.insert.trim() : "");
+            if (!("insert" in command)) run(command);
+          },
+        }),
+      );
+    if (trigger?.char !== "@") return [];
+    return matchMentionBots(bots, value.slice(0, caret), mention).map((bot) => ({
+      item: {
+        key: `bot:${bot.id}`,
+        group: "봇",
+        name: mentionOf(bot.name),
+        kind: "봇",
+        description: (bot.responsibility.split("\n")[0] ?? "").slice(0, 120),
+      },
+      pick: () => replace(mentionOf(bot.name)),
+    }));
+  }
+  const matches = entries();
+  const visible = searching ? !dismissed && !invocation?.args : !dismissed && matches.length > 0;
+  function run(command: SlashCommand) {
+    if (command.name === "remote-control") setRemoteFor(session?.id ?? "");
+    else if ("panel" in command) open(command.panel);
+    else if ("page" in command) signals.navigate.send(command.page);
+    else if (!("action" in command)) return;
+    else if (command.action === "new") onNew();
+    else if (command.action === "model") onModel();
+    else if (command.action === "attach") onAttach();
+  }
   function choose(command: SlashCommand | EngineCommand) {
     if ("insert" in command) {
       setPicked(command.insert);
@@ -98,15 +194,7 @@ export function useSlashLauncher({
     onChange("");
     setDismissed(true);
     setError("");
-    if (command.name === "remote-control") {
-      setRemoteFor(session?.id ?? "");
-      return;
-    }
-    if ("panel" in command) open(command.panel);
-    else if ("page" in command) signals.navigate.send(command.page);
-    else if (command.action === "new") onNew();
-    else if (command.action === "model") onModel();
-    else if (command.action === "attach") onAttach();
+    run(command);
   }
   function execute(text: string) {
     if (/^지금\s*만드는\s*거\s*보여\s*줘[.!?]?$/u.test(text.trim())) {
@@ -160,9 +248,9 @@ export function useSlashLauncher({
     if (visible && e.key === "Enter" && !e.shiftKey && slashRequest(value)) return false;
     if (visible && ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab")) {
       e.preventDefault();
-      const exact = matchSlash(value, addonCommands);
+      const exact = searching && matchSlash(value, addonCommands);
       if (exact) choose(exact);
-      else if (matches[selected]) choose(matches[selected]);
+      else if (matches[selected]) matches[selected].pick();
       else execute(value);
       return true;
     }
@@ -174,34 +262,16 @@ export function useSlashLauncher({
         <RemoteSessionCard key={remoteFor} session={session} onClose={() => setRemoteFor(null)} />
       )}
       {visible && (
-        // biome-ignore lint/a11y/useSemanticElements: 입력칸이 aria-activedescendant로 조작하는 자동완성 목록이다. 네이티브 select로는 이 팝업을 만들 수 없다
-        // biome-ignore lint/a11y/useFocusableInteractive: 입력칸이 aria-activedescendant로 조작하는 자동완성 목록이다. 네이티브 select로는 이 팝업을 만들 수 없다
-        <div className="slash-menu" ref={list} id={id} role="listbox" aria-label="명령어 선택">
-          {matches.map((c, i) => (
-            <Item
-              size="sm"
-              key={"insert" in c ? `${c.kind ?? "skill"}:${c.insert}:${c.name}` : `slash:${c.name}`}
-              id={`${id}-${i}`}
-              type="button"
-              // biome-ignore lint/a11y/useSemanticElements: 입력칸이 aria-activedescendant로 조작하는 자동완성 목록이다. 네이티브 select로는 이 팝업을 만들 수 없다
-              role="option"
-              aria-selected={i === selected}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => choose(c)}
-            >
-              <span>
-                <strong>{"insert" in c ? c.insert.trim() : `/${c.name}`}</strong>
-                <small>
-                  {"insert" in c ? (c.kind === "command" ? "실행기 명령" : "스킬") : c.label}
-                </small>
-              </span>
-              <span>
-                {c.description.length > 180 ? `${c.description.slice(0, 180)}…` : c.description}
-              </span>
-            </Item>
-          ))}
-          {catalog.loading && <output>설치된 스킬 확인 중…</output>}
-          {catalog.error && (
+        <InlineMenu
+          id={id}
+          ref={list}
+          label={trigger?.char === "@" ? "봇 부르기" : "명령어 선택"}
+          items={matches.map((entry) => entry.item)}
+          selected={selected}
+          onPick={(index) => matches[index]?.pick()}
+        >
+          {searching && catalog.loading && <output>설치된 스킬 확인 중…</output>}
+          {searching && catalog.error && (
             <ErrorLine>
               {catalog.error}{" "}
               <Button variant="outline" size="xs" type="button" onClick={catalog.retry}>
@@ -212,7 +282,7 @@ export function useSlashLauncher({
           {!matches.length && !catalog.loading && !catalog.error && (
             <p>일치하는 명령어나 스킬이 없어요. /help로 목록을 확인하세요.</p>
           )}
-        </div>
+        </InlineMenu>
       )}
       <ErrorLine>{error}</ErrorLine>
     </>
@@ -224,6 +294,10 @@ export function useSlashLauncher({
     prepare: (text: string) =>
       slashRequest(text) ?? resolveEngineCommand(text, engineCommands)?.text ?? text,
     inputProps: {
+      onSelect: (e: SyntheticEvent<HTMLTextAreaElement>) => {
+        setBox(e.currentTarget);
+        setCaretMoved(e.currentTarget.selectionStart);
+      },
       "aria-controls": visible ? id : undefined,
       "aria-expanded": visible,
       "aria-autocomplete": "list" as const,
