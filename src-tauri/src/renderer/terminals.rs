@@ -4,7 +4,6 @@ use crate::organizations::{
     vault::{self, WrappingKey},
 };
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
-use serde_json::{json, Value};
 use std::{
     collections::{HashMap, VecDeque},
     io::{Read, Write},
@@ -13,6 +12,14 @@ use std::{
         Arc, Mutex,
     },
 };
+#[derive(serde::Serialize)]
+pub struct TerminalRead {
+    pub reset: bool,
+    pub next: u64,
+    pub bytes: Vec<u8>,
+    pub running: bool,
+}
+
 const MAX_BUFFER: usize = 2 * 1024 * 1024;
 #[derive(Default)]
 struct Output {
@@ -221,16 +228,23 @@ impl Terminals {
     pub fn project(&self, id: &str) -> Result<String, String> {
         Ok(self.get(id)?.project.clone())
     }
-    pub fn list(&self, project: &str) -> Result<Value, String> {
+    pub fn list(&self, project: &str) -> Result<Vec<TerminalStatus>, String> {
         let items = self.items.lock().map_err(|_| "터미널 오류")?;
         let mut rows = items
             .iter()
             .filter(|(_, t)| t.project == project)
             .collect::<Vec<_>>();
         rows.sort_by_key(|(_, t)| t.created);
-        Ok(json!(rows.into_iter().map(|(id,t)|json!({"id":id,"provider":t.provider,"running":!t.done.load(Ordering::SeqCst)})).collect::<Vec<_>>()))
+        Ok(rows
+            .into_iter()
+            .map(|(id, t)| TerminalStatus {
+                id: id.clone(),
+                provider: t.provider.clone(),
+                running: !t.done.load(Ordering::SeqCst),
+            })
+            .collect())
     }
-    pub fn read(&self, id: &str, since: u64) -> Result<Value, String> {
+    pub fn read(&self, id: &str, since: u64) -> Result<TerminalRead, String> {
         let t = self.get(id)?;
         let out = t.output.lock().map_err(|_| "출력 오류")?;
         let start = since
@@ -243,9 +257,12 @@ impl Terminals {
             .take(65536)
             .copied()
             .collect::<Vec<_>>();
-        Ok(
-            json!({"reset":since<out.offset,"next":start+bytes.len() as u64,"bytes":bytes,"running":!t.done.load(Ordering::SeqCst)}),
-        )
+        Ok(TerminalRead {
+            reset: since < out.offset,
+            next: start + bytes.len() as u64,
+            bytes,
+            running: !t.done.load(Ordering::SeqCst),
+        })
     }
     pub fn write(&self, id: &str, text: &str) -> Result<(), String> {
         if text.len() > 65536 {
@@ -461,12 +478,19 @@ pub fn mcp_login(
         Mask::new(vec![]),
     )
 }
+#[derive(serde::Serialize)]
+pub struct TerminalStatus {
+    id: String,
+    provider: String,
+    running: bool,
+}
+
 #[tauri::command(async)]
-pub fn terminal_list(project_id: String) -> Result<Value, String> {
+pub fn terminal_list(project_id: String) -> Result<Vec<TerminalStatus>, String> {
     Terminals::shared().list(&project_id)
 }
 #[tauri::command(async)]
-pub fn terminal_read(id: String, since: u64) -> Result<Value, String> {
+pub fn terminal_read(id: String, since: u64) -> Result<TerminalRead, String> {
     Terminals::shared().read(&id, since)
 }
 #[tauri::command(async)]

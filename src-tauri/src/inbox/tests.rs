@@ -359,20 +359,22 @@ fn headless_collector_reads_only_enabled_sources_throttles_parallel_ticks_and_re
     run(1180, &mut calls, true);
     run(1250, &mut calls, false);
     assert_eq!(calls, 2);
-    assert_eq!(super::collector::status(&db, org).unwrap()["failed"], 1);
+    assert_eq!(super::collector::status(&db, org).unwrap().failed, 1);
     run(1360, &mut calls, false);
     assert_eq!(calls, 3);
-    super::collector::set_enabled(&root, org, false, |on| {
+    let disabled = super::collector::set_enabled(&root, org, false, |on| {
         installs.push(on);
         Ok(())
     })
     .unwrap();
+    assert_eq!(
+        serde_json::to_value(disabled).unwrap(),
+        json!({"enabled":false,"lastAttempt":1360,"failed":0})
+    );
     assert_eq!(installs, [true, false]);
     run(1800, &mut calls, false);
     assert_eq!(calls, 3);
-    assert!(!super::collector::status(&db, org).unwrap()["enabled"]
-        .as_bool()
-        .unwrap());
+    assert!(!super::collector::status(&db, org).unwrap().enabled);
 }
 
 #[test]
@@ -385,8 +387,8 @@ fn failed_install_cannot_enable_collection_or_change_another_organization() {
             .is_err()
     );
     assert_eq!(
-        super::collector::status(&db, "personal").unwrap()["enabled"],
-        false
+        serde_json::to_value(super::collector::status(&db, "personal").unwrap()).unwrap(),
+        json!({"enabled":false,"lastAttempt":null,"failed":0})
     );
     assert!(super::collector::set_enabled(&root, "other", true, |_| panic!("no source")).is_err());
 }
@@ -905,7 +907,7 @@ fn collector_polls_shared_inputs_once_but_keeps_distinct_targets_and_backoff() {
     assert_eq!(calls.len(), 3);
     assert_eq!(summary, json!({"attempted":3,"failed":3}));
     for org in ["a", "b"] {
-        assert_eq!(super::collector::status(&db, org).unwrap()["failed"], 2);
+        assert_eq!(super::collector::status(&db, org).unwrap().failed, 2);
     }
     assert_eq!(
         super::collector::tick(&root, 1001, |_, _, _| panic!()).unwrap()["attempted"],
@@ -916,7 +918,7 @@ fn collector_polls_shared_inputs_once_but_keeps_distinct_targets_and_backoff() {
         3
     );
     for org in ["a", "b"] {
-        assert_eq!(super::collector::status(&db, org).unwrap()["failed"], 0);
+        assert_eq!(super::collector::status(&db, org).unwrap().failed, 0);
     }
 }
 

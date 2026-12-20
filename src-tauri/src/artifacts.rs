@@ -28,15 +28,25 @@ pub(crate) fn require_installed(
         Err(format!("Install the {name} add-on first."))
     }
 }
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(untagged)]
+pub enum ArtifactLibraryReply {
+    Items(Vec<store::Item>),
+    Item(store::Item),
+    Preview(manifest::Bundle),
+    ExportPath(String),
+}
+
 #[tauri::command]
 pub async fn artifact_library(
     root: tauri::State<'_, crate::profile::ProfileRoot>,
     request: serde_json::Value,
-) -> Result<serde_json::Value, String> {
+) -> Result<ArtifactLibraryReply, String> {
     let path = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || handle(&path, request))
+    let value = tauri::async_runtime::spawn_blocking(move || handle(&path, request))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    serde_json::from_value(value).map_err(crate::err)
 }
 
 pub fn replace_retired(

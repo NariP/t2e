@@ -281,19 +281,73 @@ pub struct Verification {
     after_corrections: Option<u64>,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ScoredCandidate {
+    id: String,
+    org_scope: String,
+    target: Suggestion,
+    samples: u64,
+    successes: u64,
+    score: f64,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RankedCandidates {
+    candidates: Vec<ScoredCandidate>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ImprovementProposal {
+    id: i64,
+    target: String,
+    patch: String,
+    reason: String,
+    org_scope: String,
+    space: String,
+    message_ids: Vec<i64>,
+    verification: Option<VerificationMetrics>,
+    state: String,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImprovementProposals {
+    proposals: Vec<ImprovementProposal>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImprovementObservation {
+    samples: i64,
+    proposal: Option<ImprovementProposal>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct VerificationMetrics {
+    before_samples: u64,
+    after_samples: u64,
+    before_successes: u64,
+    after_successes: u64,
+    before_rate: f64,
+    after_rate: f64,
+    before_correction_rate: f64,
+    after_correction_rate: f64,
+    rollback_recommended: bool,
+}
+
 #[tauri::command(async)]
 pub fn skill_improvement_score_candidates(
     root: State<'_, ProfileRoot>,
     thread: String,
     candidates: Vec<Candidate>,
-) -> Result<Value> {
-    workspace_tool(
+) -> Result<RankedCandidates> {
+    let reply = workspace_tool(
         &root,
         &thread,
         "skills",
         json!({"action":"rank","candidates":candidates}),
         true,
-    )
+    )?;
+    serde_json::from_value(reply).map_err(err)
 }
 
 #[tauri::command(async)]
@@ -301,21 +355,25 @@ pub fn skill_improvement_observe(
     root: State<'_, ProfileRoot>,
     thread: String,
     observation: Observation,
-) -> Result<Value> {
+) -> Result<ImprovementObservation> {
     let mut args = serde_json::to_value(observation).map_err(err)?;
     args["action"] = json!("observe");
-    workspace_tool(&root, &thread, "skills", args, false)
+    serde_json::from_value(workspace_tool(&root, &thread, "skills", args, false)?).map_err(err)
 }
 
 #[tauri::command(async)]
-pub fn skill_improvement_proposals(root: State<'_, ProfileRoot>, thread: String) -> Result<Value> {
-    workspace_tool(
+pub fn skill_improvement_proposals(
+    root: State<'_, ProfileRoot>,
+    thread: String,
+) -> Result<ImprovementProposals> {
+    let reply = workspace_tool(
         &root,
         &thread,
         "skills",
         json!({"action":"proposals"}),
         true,
-    )
+    )?;
+    serde_json::from_value(reply).map_err(err)
 }
 
 #[tauri::command(async)]
@@ -323,10 +381,10 @@ pub fn skill_improvement_verify(
     root: State<'_, ProfileRoot>,
     thread: String,
     record: Verification,
-) -> Result<Value> {
+) -> Result<VerificationMetrics> {
     let mut args = serde_json::to_value(record).map_err(err)?;
     args["action"] = json!("verify");
-    workspace_tool(&root, &thread, "skills", args, false)
+    serde_json::from_value(workspace_tool(&root, &thread, "skills", args, false)?).map_err(err)
 }
 fn board_context_for(
     root: &ProfileRoot,
@@ -562,16 +620,19 @@ pub fn swarm_board_ack_mentions(
     )
 }
 
+#[derive(Serialize)]
+#[serde(transparent)]
+pub struct BoardStatus(swarm::SwarmBoardStatus);
+
 #[tauri::command(async)]
 pub fn swarm_board_status(
     root: State<'_, ProfileRoot>,
     thread: String,
     board_id: String,
     project_id: Option<String>,
-) -> Result<serde_json::Value> {
+) -> Result<BoardStatus> {
     let (db, actor) = board_context_for(&root, &thread, Some(&board_id), project_id.as_deref())?;
-    let status = swarm::board_status(&db, &actor, &board_id, jobs::clock())?;
-    serde_json::to_value(status).map_err(err)
+    swarm::board_status(&db, &actor, &board_id, jobs::clock()).map(BoardStatus)
 }
 
 #[derive(Deserialize)]

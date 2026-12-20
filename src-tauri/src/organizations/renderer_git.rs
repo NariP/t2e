@@ -121,17 +121,29 @@ fn comparison(
     Ok((branch, from))
 }
 const LIMIT: usize = 4 * 1024 * 1024;
+#[derive(serde::Serialize)]
+pub struct ProjectDiff {
+    git: bool,
+    status: String,
+    diff: String,
+}
+
 #[tauri::command(async)]
-pub fn project_diff(root: State<ProfileRoot>, project_id: String) -> Result<Value, String> {
+pub fn project_diff(root: State<ProfileRoot>, project_id: String) -> Result<ProjectDiff, String> {
     diff_for(&root, &project_id)
 }
-pub(crate) fn diff_for(root: &ProfileRoot, project_id: &str) -> Result<Value, String> {
+
+pub(crate) fn diff_for(root: &ProfileRoot, project_id: &str) -> Result<ProjectDiff, String> {
     let dir = project_folder(&root.0, project_id)?;
     if !dir.is_dir() {
         return Err("프로젝트 폴더를 열 수 없어요.".into());
     }
     if line(&dir, &["rev-parse", "--is-inside-work-tree"]).is_err() {
-        return Ok(json!({"git":false,"status":"Git 저장소가 아닙니다.","diff":""}));
+        return Ok(ProjectDiff {
+            git: false,
+            status: "Git 저장소가 아닙니다.".into(),
+            diff: String::new(),
+        });
     }
     let status = command(&dir, &["status", "--short", "--", "."], LIMIT)?;
     let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "--relative"];
@@ -140,10 +152,94 @@ pub(crate) fn diff_for(root: &ProfileRoot, project_id: &str) -> Result<Value, St
     }
     args.extend(["--", "."]);
     let diff = command(&dir, &args, LIMIT)?;
-    Ok(
-        json!({"git":true,"status":String::from_utf8_lossy(&status),"diff":String::from_utf8_lossy(&diff)}),
-    )
+    Ok(ProjectDiff {
+        git: true,
+        status: String::from_utf8_lossy(&status).into_owned(),
+        diff: String::from_utf8_lossy(&diff).into_owned(),
+    })
 }
+
+#[cfg(test)]
+#[test]
+fn project_diff_wire_keeps_git_status_and_diff() {
+    let response = ProjectDiff {
+        git: true,
+        status: " M file".into(),
+        diff: "content".into(),
+    };
+    assert_eq!(
+        serde_json::to_value(response).unwrap(),
+        json!({"git":true,"status":" M file","diff":"content"})
+    );
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CodeListing {
+    files: Vec<String>,
+    git: bool,
+    truncated: bool,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChangedFile {
+    path: String,
+    added: Option<u64>,
+    deleted: Option<u64>,
+    status: String,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GitChanges {
+    base: Option<String>,
+    from: Option<String>,
+    files: Vec<ChangedFile>,
+    git: bool,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TextPreview {
+    text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    truncated: Option<bool>,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkippedPreview {
+    skipped: String,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(untagged)]
+pub enum FilePreview {
+    Text(TextPreview),
+    Skipped(SkippedPreview),
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileView {
+    path: String,
+    location: String,
+    after: FilePreview,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileDiff {
+    path: String,
+    location: String,
+    before: FilePreview,
+    after: FilePreview,
+    from: Option<String>,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(untagged)]
+pub enum CodeViewReply {
+    Listing(CodeListing),
+    Changes(GitChanges),
+    File(FileView),
+    Diff(FileDiff),
+    Revealed,
+}
+
 #[tauri::command(async)]
 pub fn code_view(
     root: State<ProfileRoot>,
@@ -151,18 +247,20 @@ pub fn code_view(
     project_id: Option<String>,
     what: String,
     input: Option<Value>,
-) -> Result<Value, String> {
+) -> Result<CodeViewReply, String> {
     let input = input.unwrap_or(Value::Null);
     if what == "reveal" {
-        return reveal(&root, session_id.as_deref(), project_id.as_deref(), &input);
+        reveal(&root, session_id.as_deref(), project_id.as_deref(), &input)?;
+        return Ok(CodeViewReply::Revealed);
     }
-    view_for(
+    let reply = view_for(
         &root,
         session_id.as_deref(),
         project_id.as_deref(),
         &what,
         &input,
-    )
+    )?;
+    serde_json::from_value(reply).map_err(crate::err)
 }
 fn reveal(
     root: &ProfileRoot,
@@ -527,13 +625,40 @@ pub(crate) fn chat_diff(root: &Path, thread: &str) -> Result<Value, String> {
     let diff = command(&dir, &args, LIMIT)?;
     Ok(json!({"status":String::from_utf8_lossy(&status),"diff":String::from_utf8_lossy(&diff)}))
 }
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct PullRequest {
+    number: u64,
+    url: String,
+    state: String,
+    base: String,
+    draft: bool,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SessionGitState {
+    repo: String,
+    branch: String,
+    worktree: Option<String>,
+    changed: usize,
+    upstream: Option<String>,
+    merge_into: Option<String>,
+    base: Option<String>,
+    ahead: Option<u64>,
+    behind: Option<u64>,
+    in_progress: Option<String>,
+    conflicts: Vec<String>,
+    undo: Option<String>,
+    pr: Option<PullRequest>,
+}
+
 #[tauri::command(async)]
 pub fn session_git(
     root: State<ProfileRoot>,
     ids: Vec<String>,
     pr: Option<bool>,
-) -> Result<Value, String> {
-    session_git_for(&root, ids, pr)
+) -> Result<std::collections::BTreeMap<String, Option<SessionGitState>>, String> {
+    serde_json::from_value(session_git_for(&root, ids, pr)?).map_err(crate::err)
 }
 pub(crate) fn session_git_for(
     root: &ProfileRoot,

@@ -3,7 +3,7 @@ use crate::{profile::ProfileRoot, workspace::model::database};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use chrono::{DateTime, Local, NaiveDate};
 use rusqlite::params;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::{
     fs,
     path::{Component, Path, PathBuf},
@@ -12,15 +12,31 @@ use tauri::State;
 type Result<T> = std::result::Result<T, String>;
 use crate::err;
 
+#[derive(serde::Serialize)]
+pub struct ProjectArtifact {
+    path: String,
+    name: Option<String>,
+    size: u64,
+    kind: String,
+    modified: i64,
+    snapshot: outputs::Output,
+}
+
 #[tauri::command(async)]
 pub fn project_artifacts(
     root: State<ProfileRoot>,
     project_id: String,
     date: String,
-) -> Result<Vec<Value>> {
-    artifacts(&root.0, &project_id, &date)
+) -> Result<Vec<ProjectArtifact>> {
+    artifact_rows(&root.0, &project_id, &date)
 }
 pub(crate) fn artifacts(root: &Path, project_id: &str, date: &str) -> Result<Vec<Value>> {
+    artifact_rows(root, project_id, date)?
+        .into_iter()
+        .map(|row| serde_json::to_value(row).map_err(err))
+        .collect()
+}
+fn artifact_rows(root: &Path, project_id: &str, date: &str) -> Result<Vec<ProjectArtifact>> {
     let folder = project_folder(root, project_id)?;
     let day = NaiveDate::parse_from_str(date, "%Y-%m-%d").map_err(err)?;
     let mut rows = Vec::new();
@@ -34,7 +50,14 @@ pub(crate) fn artifacts(root: &Path, project_id: &str, date: &str) -> Result<Vec
         };
         let time: DateTime<Local> = meta.modified().map_err(err)?.into();
         if time.date_naive() == day {
-            rows.push(json!({"path":item.name,"name":path.file_name().and_then(|s|s.to_str()),"size":item.bytes,"kind":item.kind,"modified":time.timestamp(),"snapshot":item}));
+            rows.push(ProjectArtifact {
+                path: item.name.clone(),
+                name: path.file_name().and_then(|s| s.to_str()).map(str::to_owned),
+                size: item.bytes,
+                kind: item.kind.clone(),
+                modified: time.timestamp(),
+                snapshot: item,
+            });
         }
     }
     Ok(rows)

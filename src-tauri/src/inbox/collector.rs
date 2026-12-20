@@ -1,6 +1,7 @@
 use super::{database, model::Result};
 use crate::profile::ProfileRoot;
 use rusqlite::{params, Connection};
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
     fs::{self, File, OpenOptions},
@@ -53,15 +54,32 @@ pub(super) fn source_lock(root: &Path, id: &str) -> Result<CollectionLock> {
     let id = Uuid::parse_str(id).map_err(|_| "Invalid notification source ID")?;
     lock(root, &format!("{id}.lock"))
 }
-pub fn status(db: &Connection, org: &str) -> Result<Value> {
-    db.query_row("SELECT EXISTS(SELECT 1 FROM inbox_background WHERE org=?1),max(p.attempted),coalesce(sum(p.failures>0),0) FROM inbox_sources s LEFT JOIN inbox_poll p ON p.inbox_source_id=s.id WHERE s.org=?1",[org],|r|Ok(json!({"enabled":r.get::<_,bool>(0)?,"lastAttempt":r.get::<_,Option<i64>>(1)?,"failed":r.get::<_,i64>(2)?}))).map_err(error)
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectorStatus {
+    pub enabled: bool,
+    pub last_attempt: Option<i64>,
+    pub failed: i64,
+}
+
+pub fn status(db: &Connection, org: &str) -> Result<CollectorStatus> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM inbox_background WHERE org=?1),max(p.attempted),coalesce(sum(p.failures>0),0) FROM inbox_sources s LEFT JOIN inbox_poll p ON p.inbox_source_id=s.id WHERE s.org=?1",
+        [org],
+        |row| Ok(CollectorStatus {
+            enabled: row.get(0)?,
+            last_attempt: row.get(1)?,
+            failed: row.get(2)?,
+        }),
+    )
+    .map_err(error)
 }
 pub fn set_enabled(
     root: &ProfileRoot,
     org: &str,
     enabled: bool,
     configure: impl FnOnce(bool) -> Result<()>,
-) -> Result<Value> {
+) -> Result<CollectorStatus> {
     let _lock = lock(&root.0, "configuration.lock")?;
     let db = database(&root.0)?;
     if enabled {
@@ -167,7 +185,7 @@ fn isolated() -> bool {
     crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some()
 }
 #[tauri::command(async)]
-pub fn collector_status(root: State<ProfileRoot>, organization: String) -> Result<Value> {
+pub fn collector_status(root: State<ProfileRoot>, organization: String) -> Result<CollectorStatus> {
     status(&database(&root.0)?, &organization)
 }
 #[tauri::command(async)]
@@ -175,7 +193,7 @@ pub fn collector_set(
     root: State<ProfileRoot>,
     organization: String,
     enabled: bool,
-) -> Result<Value> {
+) -> Result<CollectorStatus> {
     ensure_scheduling()?;
     set_enabled(&root, &organization, enabled, configure)
 }
@@ -250,4 +268,37 @@ fn a_finished_collection_releases_its_lock_even_if_a_child_inherited_the_handle(
     let next = lock(profile.path(), "collector.lock").unwrap();
     drop(next);
     drop(inherited);
+}
+
+#[cfg(test)]
+#[test]
+fn collector_status_and_set_keep_the_boolean_counts_and_null_timestamp() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = ProfileRoot(tmp.path().to_owned());
+    let db = database(tmp.path()).unwrap();
+    db.execute(
+        "INSERT INTO inbox_sources(id,org,name,config) VALUES('fixture','personal','Fixture','{}')",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(status(&db, "personal").unwrap()).unwrap(),
+        serde_json::json!({"enabled":false,"lastAttempt":null,"failed":0})
+    );
+    assert_eq!(
+        serde_json::to_value(
+            set_enabled(&root, "personal", true, |enabled| {
+                assert!(enabled);
+                Ok(())
+            })
+            .unwrap()
+        )
+        .unwrap(),
+        serde_json::json!({"enabled":true,"lastAttempt":null,"failed":0})
+    );
+    db.execute("INSERT INTO inbox_poll(inbox_source_id,attempted,next_attempt,failures) VALUES('fixture',7,8,1)", []).unwrap();
+    assert_eq!(
+        serde_json::to_value(status(&db, "personal").unwrap()).unwrap(),
+        serde_json::json!({"enabled":true,"lastAttempt":7,"failed":1})
+    );
 }

@@ -455,12 +455,42 @@ fn notify<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     let _ = app.emit(EVENT, ());
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RunnerProfilesStatus {
+    node_found: bool,
+    providers: std::collections::BTreeMap<String, ProviderProfilesStatus>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ProviderProfilesStatus {
+    installed: bool,
+    active_profile_id: String,
+    profiles: Vec<RunnerProfileStatus>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RunnerProfileStatus {
+    id: String,
+    runner: RunnerId,
+    label: String,
+    account_hint: String,
+    org_id: Option<String>,
+    is_active: bool,
+    connected: bool,
+}
+
 #[tauri::command]
-pub async fn runner_profiles_status(root: State<'_, ProfileRoot>) -> Result<Value, String> {
+pub async fn runner_profiles_status(
+    root: State<'_, ProfileRoot>,
+) -> Result<RunnerProfilesStatus, String> {
     let path = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || status_payload(&path))
+    let value = tauri::async_runtime::spawn_blocking(move || status_payload(&path))
         .await
-        .map_err(err)?
+        .map_err(err)??;
+    serde_json::from_value(value).map_err(err)
 }
 
 #[tauri::command]

@@ -1,5 +1,6 @@
 use super::*;
 use crate::workspace::model;
+use serde_json::{json, Value};
 use std::path::Path;
 use zeroize::Zeroizing;
 
@@ -39,12 +40,7 @@ fn output(terminals: &Terminals, id: &str, needle: &str) -> String {
     let mut shown = String::new();
     for _ in 0..200 {
         let read = terminals.read(id, 0).unwrap();
-        let bytes: Vec<u8> = read["bytes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|b| b.as_u64().unwrap() as u8)
-            .collect();
+        let bytes = read.bytes;
         shown = String::from_utf8_lossy(&bytes).into_owned();
         if shown.contains(needle) {
             break;
@@ -74,6 +70,15 @@ fn a_chosen_vault_key_reaches_only_that_program_and_its_value_is_hidden_in_outpu
         )
         .unwrap();
     let shown = output(&terminals, &id, "end-of-output");
+    let read = terminals.read(&id, u64::MAX).unwrap();
+    assert_eq!(
+        serde_json::to_value(&read).unwrap(),
+        json!({"reset":false,"next":read.next,"bytes":[],"running":true})
+    );
+    assert_eq!(
+        serde_json::to_value(terminals.list(&project).unwrap()).unwrap(),
+        json!([{"id":id,"provider":"shell","running":true}])
+    );
     assert!(shown.contains("[REDACTED]"), "{shown}");
     assert!(!shown.contains(SECRET), "{shown}");
     assert!(std::env::var_os("EXAMPLE_API_KEY").is_none());
@@ -96,7 +101,7 @@ fn a_key_from_another_account_tag_or_with_a_plain_name_is_refused_before_startin
     };
     assert!(start(json!([{"name":"EXAMPLE_API_KEY","accountId":ACCOUNT}])).is_err());
     assert!(start(json!([{"name":"PATH","id":ACCOUNT}])).is_err());
-    assert_eq!(terminals.list(&project).unwrap(), json!([]));
+    assert!(terminals.list(&project).unwrap().is_empty());
 }
 
 #[test]
@@ -131,7 +136,7 @@ fn login_code_requires_owned_silent_unchanged_prompt_and_never_echoes() {
     }
     assert!(dir.path().join("accepted").exists());
     let data = t.read(&id, 0).unwrap();
-    let bytes: Vec<u8> = serde_json::from_value(data["bytes"].clone()).unwrap();
+    let bytes = data.bytes;
     let shown = String::from_utf8_lossy(&bytes);
     assert!(!shown.contains("7Q4X19"));
     assert!(shown.contains("[REDACTED] Welcome back"), "{shown}");

@@ -139,14 +139,49 @@ pub(crate) fn conversation_group(
     Ok((key, title))
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChromeReceipt {
+    origin: String,
+    step: String,
+    state: String,
+    at: u64,
+}
+
 #[tauri::command(async)]
 pub fn chrome_review_receipts(
     root: State<ProfileRoot>,
     organization_id: String,
     thread_id: String,
-) -> Result<Vec<serde_json::Value>, String> {
+) -> Result<Vec<ChromeReceipt>, String> {
     let (key, _) = conversation_group(&root.0, &organization_id, &thread_id)?;
-    host::review_receipts(&root.0, &organization_id, &key, host::now())
+    host::review_receipts(&root.0, &organization_id, &key, host::now())?
+        .into_iter()
+        .map(|v| serde_json::from_value(v).map_err(crate::err))
+        .collect()
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChromeOpened {
+    opened: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    org: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    profile_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notice: Option<String>,
+}
+#[derive(serde::Serialize)]
+pub struct ChromeProfilePrompt {
+    code: &'static str,
+    message: &'static str,
+}
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub enum ChromeOpenError {
+    Profile(ChromeProfilePrompt),
+    Message(String),
 }
 
 #[tauri::command]
@@ -156,9 +191,9 @@ pub async fn chrome_open_url(
     profile_id: Option<String>,
     thread_id: Option<String>,
     url: String,
-) -> Result<serde_json::Value, serde_json::Value> {
+) -> Result<ChromeOpened, ChromeOpenError> {
     let root = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let result = tauri::async_runtime::spawn_blocking(move || {
         let org = organization_id.as_deref().filter(|id| !id.is_empty());
         let Some(thread) = thread_id else {
             return links::open(&root, org, profile_id.as_deref(), &[url]);
@@ -176,9 +211,13 @@ pub async fn chrome_open_url(
         Ok(json!({"opened":1}))
     })
     .await
-    .map_err(|e| json!(e.to_string()))?
+    .map_err(|e| ChromeOpenError::Message(e.to_string()))?
     .map_err(|error| match links::guidance(&error) {
-        Some(message) => json!({"code":"chrome_profile_required","message":message}),
-        None => json!(error),
-    })
+        Some(message) => ChromeOpenError::Profile(ChromeProfilePrompt {
+            code: "chrome_profile_required",
+            message,
+        }),
+        None => ChromeOpenError::Message(error),
+    })?;
+    serde_json::from_value(result).map_err(|e| ChromeOpenError::Message(e.to_string()))
 }

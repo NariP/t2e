@@ -238,15 +238,45 @@ pub fn decide(root: &Path, id: &str, decision: &str, context: &Value) -> Result<
     view(root, id, &load(&db, id)?)
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct AddonDraftContext {
+    organization: String,
+    project: Option<String>,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AddonBase {
+    artifact_id: String,
+    revision: i64,
+    name: String,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AddonDraftReply {
+    id: String,
+    bundle: Bundle,
+    kind: String,
+    state: String,
+    context: AddonDraftContext,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    base: Option<AddonBase>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    previous: Option<Bundle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    artifact_id: Option<String>,
+}
+
 #[tauri::command]
 pub async fn addon_draft_review(
     root: tauri::State<'_, crate::profile::ProfileRoot>,
     id: String,
-) -> std::result::Result<Value, String> {
+) -> std::result::Result<AddonDraftReply, String> {
     let path = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || review(&path, &id))
+    let value = tauri::async_runtime::spawn_blocking(move || review(&path, &id))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    serde_json::from_value(value).map_err(error)
 }
 
 #[tauri::command]
@@ -255,11 +285,13 @@ pub async fn addon_draft_decide(
     id: String,
     decision: String,
     context: Value,
-) -> std::result::Result<Value, String> {
+) -> std::result::Result<AddonDraftReply, String> {
     let path = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || decide(&path, &id, &decision, &context))
-        .await
-        .map_err(|e| e.to_string())?
+    let value =
+        tauri::async_runtime::spawn_blocking(move || decide(&path, &id, &decision, &context))
+            .await
+            .map_err(|e| e.to_string())??;
+    serde_json::from_value(value).map_err(error)
 }
 
 #[cfg(test)]

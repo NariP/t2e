@@ -363,16 +363,25 @@ pub enum Mutation {
     },
 }
 
-fn rows(db: &Connection, sql: &str, args: impl Params) -> Result<Value> {
+fn read_rows<T: serde::de::DeserializeOwned>(
+    db: &Connection,
+    sql: &str,
+    args: impl Params,
+) -> Result<Vec<T>> {
     let mut stmt = db.prepare(sql).map_err(error)?;
     let mut rows = stmt.query(args).map_err(error)?;
     let mut values = Vec::new();
     while let Some(row) = rows.next().map_err(error)? {
         let raw: String = row.get(0).map_err(error)?;
-        values.push(serde_json::from_str::<Value>(&raw).map_err(error)?);
+        values.push(serde_json::from_str(&raw).map_err(error)?);
     }
-    Ok(Value::Array(values))
+    Ok(values)
 }
+
+fn rows(db: &Connection, sql: &str, args: impl Params) -> Result<Value> {
+    read_rows(db, sql, args).map(Value::Array)
+}
+
 pub(super) fn required(s: &str, max: usize) -> Result<&str> {
     let text = s.trim();
     if text.is_empty() || text.chars().count() > max {
@@ -493,6 +502,14 @@ pub(crate) fn new_thread(tx: &Connection, space: &str, title: &str) -> Result<St
     Ok(id)
 }
 pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
+    serde_json::to_value(mutate_data(db, m)?).map_err(error)
+}
+
+pub(super) fn mutate_data(db: &mut Connection, m: Mutation) -> Result<super::MutationResponse> {
+    use super::mutation_wire::{MutationResponse as Reply, SavedId};
+    fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
+        serde_json::from_value(value).map_err(error)
+    }
     let folder = match &m {
         Mutation::ConnectProject { path, .. } | Mutation::ReconnectImportedProject { path, .. } => {
             Some(imported_folders::validate_folder(path)?)
@@ -503,59 +520,139 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(error)?;
     let result = match m {
-        Mutation::AnswerDecision{thread,id,answer}=>match decisions::answer_in_tx(&tx,&thread,&id,&zeroize::Zeroizing::new(answer))?{
-            decisions::Resolution::Done(value)=>value,
-            decisions::Resolution::Expired(message)=>{tx.commit().map_err(error)?;return Err(message);}
-        },
-        Mutation::RelayMessage(letter)=>relay::send(&tx,letter)?,
-        Mutation::QueueMessage{id,text,options}=>{crate::jobs::cancel_waits(&tx,&id)?;followups::add(&tx,&id,&text,options)?},
-        Mutation::QueueSubmission{thread,request,text,first,attachments,provider,manual_runner,skills}=>{
+        Mutation::AnswerDecision { thread, id, answer } => {
+            match decisions::answer_in_tx(&tx, &thread, &id, &zeroize::Zeroizing::new(answer))? {
+                decisions::Resolution::Done(value) => Reply::Decision(decode(value)?),
+                decisions::Resolution::Expired(message) => {
+                    tx.commit().map_err(error)?;
+                    return Err(message);
+                }
+            }
+        }
+        Mutation::RelayMessage(letter) => Reply::Relay(decode(relay::send(&tx, letter)?)?),
+        Mutation::QueueMessage { id, text, options } => {
+            crate::jobs::cancel_waits(&tx, &id)?;
+            Reply::Row(decode(followups::add(&tx, &id, &text, options)?)?)
+        }
+        Mutation::QueueSubmission {
+            thread,
+            request,
+            text,
+            first,
+            attachments,
+            provider,
+            manual_runner,
+            skills,
+        } => {
             uuid::Uuid::parse_str(&request).map_err(error)?;
-            let mut body=json!({"text":text,"attachments":attachments,"first":first});
-            if let Some(runner)=provider{
-                body["provider"]=json!(runner.name());
-                body["manualRunner"]=json!(manual_runner);
+            let mut body = json!({"text":text,"attachments":attachments,"first":first});
+            if let Some(runner) = provider {
+                body["provider"] = json!(runner.name());
+                body["manualRunner"] = json!(manual_runner);
             }
-            if !skills.is_empty(){
-                body["skills"]=json!(skills);
+            if !skills.is_empty() {
+                body["skills"] = json!(skills);
             }
-            let body=body.to_string();
+            let body = body.to_string();
             let previous:Option<(String,String,i64)>=tx.query_row("SELECT thread_id AS thread,body,row_id FROM renderer_queue_submissions WHERE request=?",[&request],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(error)?;
-            if let Some((owner,prior,id))=previous {
-                if owner!=thread||prior!=body{return Err("다른 대기 메시지에 사용된 요청 ID입니다.".into());}json!({"id":id})
-            }else{
+            if let Some((owner, prior, id)) = previous {
+                if owner != thread || prior != body {
+                    return Err("다른 대기 메시지에 사용된 요청 ID입니다.".into());
+                }
+                Reply::Row(SavedId { id })
+            } else {
                 let settings:Option<String>=tx.query_row("SELECT json_remove(settings,'$.request') FROM thread_run_settings WHERE thread_id=?",[&thread],|r|r.get(0)).optional().map_err(error)?;
-                let mut opts:super::Options=match settings {
-                    Some(settings)=>serde_json::from_str(&settings).map_err(error)?,
-                    None=>crate::today::bots::autonomy::review_reply_options(&tx,&thread)?,
+                let mut opts: super::Options = match settings {
+                    Some(settings) => serde_json::from_str(&settings).map_err(error)?,
+                    None => crate::today::bots::autonomy::review_reply_options(&tx, &thread)?,
                 };
-                if let Some(runner)=provider {
-                    if runner!=opts.runner||crate::today::bots::calls::this_bot(&tx,&thread)?.is_some() {
-                        opts=super::Options::builtin(runner);
+                if let Some(runner) = provider {
+                    if runner != opts.runner
+                        || crate::today::bots::calls::this_bot(&tx, &thread)?.is_some()
+                    {
+                        opts = super::Options::builtin(runner);
                     }
                 }
-                opts.attachments=attachments;
-                opts.skills=skills;
-                crate::jobs::cancel_waits(&tx,&thread)?;
-                let row=followups::add(&tx,&thread,&text,opts)?;let id=row["id"].as_i64().ok_or("대기 메시지 저장 실패")?;
-                if first { followups::control_in_tx(&tx,&thread,id,followups::Control::First,"",None)?; }
+                opts.attachments = attachments;
+                opts.skills = skills;
+                crate::jobs::cancel_waits(&tx, &thread)?;
+                let row = followups::add(&tx, &thread, &text, opts)?;
+                let id = row["id"].as_i64().ok_or("대기 메시지 저장 실패")?;
+                if first {
+                    followups::control_in_tx(
+                        &tx,
+                        &thread,
+                        id,
+                        followups::Control::First,
+                        "",
+                        None,
+                    )?;
+                }
                 tx.execute("INSERT INTO renderer_queue_submissions(request,thread_id,body,row_id) VALUES(?,?,?,?)",params![request,thread,body,id]).map_err(error)?;
-                row
+                Reply::Row(SavedId { id })
             }
-        },
-        Mutation::QueueControl{thread,id,op,text,expected}=>followups::control_in_tx(&tx,&thread,id,op,&text,expected.as_deref())?,
-        Mutation::CardTask(choice)=>card_task::prepare(&tx,choice)?,
-        Mutation::ResumeTask{bot,project,child,text,request}=>delegation::resume_in_tx(&tx,&bot,&project,&child,&text,&request)?,
-        Mutation::Delegate{from,project,text,request}=>delegation::create_in_tx(&tx,&from,&project,&text,&request)?,
-        Mutation::CancelAssignment{parent,request}=>delegation::cancel_in_tx(&tx,&parent,&request)?,
-        Mutation::SaveEntry{entry}=>journal::save(&tx,entry)?,
-        Mutation::CompleteEntry{id,evidence}=>changed(tx.execute("UPDATE journal SET evidence=? WHERE id=? AND kind='todo'",params![required(&evidence,4000)?,id]).map_err(error)?)?,
-        Mutation::DeleteEntry{id}=>changed(tx.execute("DELETE FROM journal WHERE id=?",[id]).map_err(error)?)?,
-        Mutation::Permission{id,mode}=>{
-            changed(tx.execute("INSERT INTO permissions(thread_id,mode) VALUES(?,?) ON CONFLICT(thread_id) DO UPDATE SET mode=excluded.mode",params![id,mode]).map_err(error)?)?
         }
-        Mutation::SaveMemory{id,space,category,text}=>{
-            let body=required(&text,12000)?;
+        Mutation::QueueControl {
+            thread,
+            id,
+            op,
+            text,
+            expected,
+        } => {
+            followups::control_in_tx(&tx, &thread, id, op, &text, expected.as_deref())?;
+            Reply::Empty
+        }
+        Mutation::CardTask(choice) => Reply::CardTask(decode(card_task::prepare(&tx, choice)?)?),
+        Mutation::ResumeTask {
+            bot,
+            project,
+            child,
+            text,
+            request,
+        } => Reply::Resumed(decode(delegation::resume_in_tx(
+            &tx, &bot, &project, &child, &text, &request,
+        )?)?),
+        Mutation::Delegate {
+            from,
+            project,
+            text,
+            request,
+        } => Reply::Named(decode(delegation::create_in_tx(
+            &tx, &from, &project, &text, &request,
+        )?)?),
+        Mutation::CancelAssignment { parent, request } => {
+            delegation::cancel_in_tx(&tx, &parent, &request)?;
+            Reply::Empty
+        }
+        Mutation::SaveEntry { entry } => Reply::Journal(decode(journal::save(&tx, entry)?)?),
+        Mutation::CompleteEntry { id, evidence } => {
+            changed(
+                tx.execute(
+                    "UPDATE journal SET evidence=? WHERE id=? AND kind='todo'",
+                    params![required(&evidence, 4000)?, id],
+                )
+                .map_err(error)?,
+            )?;
+            Reply::Empty
+        }
+        Mutation::DeleteEntry { id } => {
+            changed(
+                tx.execute("DELETE FROM journal WHERE id=?", [id])
+                    .map_err(error)?,
+            )?;
+            Reply::Empty
+        }
+        Mutation::Permission { id, mode } => {
+            changed(tx.execute("INSERT INTO permissions(thread_id,mode) VALUES(?,?) ON CONFLICT(thread_id) DO UPDATE SET mode=excluded.mode",params![id,mode]).map_err(error)?)?;
+            Reply::Empty
+        }
+        Mutation::SaveMemory {
+            id,
+            space,
+            category,
+            text,
+        } => {
+            let body = required(&text, 12000)?;
             let saved:i64=match id {
                 Some(id)=>tx.query_row("UPDATE memories SET excerpt=CASE WHEN excerpt=substr(body,1,120) THEN substr(?2,1,120) ELSE excerpt END,category=?1,body=?2
                     WHERE id=?3 AND space_id=?4 AND (org='' OR org=(SELECT org FROM spaces WHERE id=?4)) RETURNING id",params![category,body,id,space],|r|r.get(0)).map_err(error)?,
@@ -564,19 +661,45 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
                     memory_tools::add(&tx,&project,&category,body)?
                 }
             };
-            json!({"id":saved})
+            Reply::Row(SavedId { id: saved })
         }
-        Mutation::DeleteMemory{id,space}=>changed(tx.execute("DELETE FROM memories WHERE id=?1 AND space_id=?2
-            AND (org='' OR org=(SELECT org FROM spaces WHERE id=?2))",params![id,space]).map_err(error)?)?,
-        Mutation::ConnectProject { org, .. } => imported_folders::connect_folder(&tx,&org,folder.as_deref().ok_or("Choose a folder.")?,None)?,
-        Mutation::ReconnectImportedProject { id, org, .. } => imported_folders::connect_folder(&tx,&org,folder.as_deref().ok_or("Choose a folder.")?,Some(&id))?,
-        Mutation::DisconnectProject { id } => changed(
-            tx.execute(
-                "UPDATE spaces SET connected=0 WHERE id=? AND kind='project'",
-                [id],
-            )
-            .map_err(error)?,
-        )?,
+        Mutation::DeleteMemory { id, space } => {
+            changed(
+                tx.execute(
+                    "DELETE FROM memories WHERE id=?1 AND space_id=?2
+            AND (org='' OR org=(SELECT org FROM spaces WHERE id=?2))",
+                    params![id, space],
+                )
+                .map_err(error)?,
+            )?;
+            Reply::Empty
+        }
+        Mutation::ConnectProject { org, .. } => {
+            Reply::Named(decode(imported_folders::connect_folder(
+                &tx,
+                &org,
+                folder.as_deref().ok_or("Choose a folder.")?,
+                None,
+            )?)?)
+        }
+        Mutation::ReconnectImportedProject { id, org, .. } => {
+            Reply::Named(decode(imported_folders::connect_folder(
+                &tx,
+                &org,
+                folder.as_deref().ok_or("Choose a folder.")?,
+                Some(&id),
+            )?)?)
+        }
+        Mutation::DisconnectProject { id } => {
+            changed(
+                tx.execute(
+                    "UPDATE spaces SET connected=0 WHERE id=? AND kind='project'",
+                    [id],
+                )
+                .map_err(error)?,
+            )?;
+            Reply::Empty
+        }
         Mutation::NewBot { name, org } => {
             let id: String = tx
                 .query_row(
@@ -585,66 +708,100 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
                     |r| r.get(0),
                 )
                 .map_err(error)?;
-            json!({"id":id})
+            Reply::Named(SavedId { id })
         }
         Mutation::BotMemory { id, text } => {
             let org: Option<String> = tx
-                .query_row("SELECT org FROM spaces WHERE id=? AND kind='bot'", [&id], |r| r.get(0))
+                .query_row(
+                    "SELECT org FROM spaces WHERE id=? AND kind='bot'",
+                    [&id],
+                    |r| r.get(0),
+                )
                 .optional()
                 .map_err(error)?;
             let Some(org) = org else {
-                return changed(0);
+                changed(0)?;
+                return Ok(Reply::Empty);
             };
             crate::today::bots::memory::save_text(&tx, &org, &id, &text)?;
-            changed(1)?
+            Reply::Empty
         }
-        Mutation::SubmissionThread { space, request, title } => {
-            required(&request,128)?;
+        Mutation::SubmissionThread {
+            space,
+            request,
+            title,
+        } => {
+            required(&request, 128)?;
             let existing:Option<(String,String)>=tx.query_row("SELECT t.id,t.space_id AS space FROM renderer_submissions r JOIN threads t ON t.id=r.thread_id WHERE r.request=?",[&request],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(error)?;
-            let id=if let Some((id,owner))=existing {
-                if owner!=space {return Err("Submission belongs to another workspace.".into())}
+            let id = if let Some((id, owner)) = existing {
+                if owner != space {
+                    return Err("Submission belongs to another workspace.".into());
+                }
                 id
             } else {
-                let current = if space == "today" { active_today(&tx)? } else { None };
+                let current = if space == "today" {
+                    active_today(&tx)?
+                } else {
+                    None
+                };
                 let id = match current {
                     Some(id) => id,
                     None => new_thread(&tx, &space, &title)?,
                 };
-                tx.execute("INSERT INTO renderer_submissions(request,thread_id) VALUES(?,?)",params![request,id]).map_err(error)?;
+                tx.execute(
+                    "INSERT INTO renderer_submissions(request,thread_id) VALUES(?,?)",
+                    params![request, id],
+                )
+                .map_err(error)?;
                 id
             };
-            json!({"id":id})
+            Reply::Named(SavedId { id })
         }
-        Mutation::NewThread { space, title } => json!({"id":new_thread(&tx,&space,&title)?}),
-        Mutation::Draft { id, text } => changed(
-            tx.execute("UPDATE threads SET draft=? WHERE id=?", params![text, id])
+        Mutation::NewThread { space, title } => Reply::Named(SavedId {
+            id: new_thread(&tx, &space, &title)?,
+        }),
+        Mutation::Draft { id, text } => {
+            changed(
+                tx.execute("UPDATE threads SET draft=? WHERE id=?", params![text, id])
+                    .map_err(error)?,
+            )?;
+            Reply::Empty
+        }
+        Mutation::Rename { id, title } => {
+            changed(
+                tx.execute(
+                    "UPDATE threads SET title=? WHERE id=?",
+                    params![required(&title, 256)?, id],
+                )
                 .map_err(error)?,
-        )?,
-        Mutation::Rename { id, title } => changed(
-            tx.execute(
-                "UPDATE threads SET title=? WHERE id=?",
-                params![required(&title, 256)?, id],
-            )
-            .map_err(error)?,
-        )?,
-        Mutation::ArchiveThread { id, archived } => changed(
-            delegation::set_archived(&tx, delegation::Archive::Set { id:&id, archived })?,
-        )?,
-        Mutation::DeleteThread { id } => changed(
-            tx.execute("DELETE FROM threads WHERE id=? AND archived=1", [id])
-                .map_err(error)?,
-        )?,
+            )?;
+            Reply::Empty
+        }
+        Mutation::ArchiveThread { id, archived } => {
+            changed(delegation::set_archived(
+                &tx,
+                delegation::Archive::Set { id: &id, archived },
+            )?)?;
+            Reply::Empty
+        }
+        Mutation::DeleteThread { id } => {
+            changed(
+                tx.execute("DELETE FROM threads WHERE id=? AND archived=1", [id])
+                    .map_err(error)?,
+            )?;
+            Reply::Empty
+        }
         Mutation::LocalExchange { id, text, answer } => {
-            crate::jobs::cancel_waits(&tx,&id)?;
+            crate::jobs::cancel_waits(&tx, &id)?;
             changed(tx.execute("INSERT INTO messages(thread_id,role,body) SELECT id,'user',? FROM threads WHERE id=? AND archived=0",params![required(&text,64000)?,id]).map_err(error)?)?;
             crate::workspace::messages::append_assistant(&tx, &id, &required(&answer, 64000)?)
-            .map_err(error)?;
+                .map_err(error)?;
             tx.execute(
                 "UPDATE threads SET draft='' WHERE id=? AND draft=?",
                 params![id, text],
             )
             .map_err(error)?;
-            Value::Null
+            Reply::Empty
         }
         Mutation::Feedback {
             id,
@@ -660,7 +817,8 @@ pub fn mutate(db: &mut Connection, m: Mutation) -> Result<Value> {
                     params![rating, feedback, id],
                 )
                 .map_err(error)?,
-            )?
+            )?;
+            Reply::Empty
         }
     };
     tx.commit().map_err(error)?;

@@ -170,6 +170,40 @@ pub(crate) fn results(
     }
     Ok(json!({"items":items,"total":total,"threads":threads,"unavailable":unavailable}))
 }
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct CreativeThread {
+    id: String,
+    title: String,
+    space: String,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct CreativeSource {
+    project: String,
+    item: super::outputs::Output,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct CreativeItem {
+    name: String,
+    bytes: u64,
+    digest: String,
+    category: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<CreativeSource>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thread: Option<String>,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreativeIndex {
+    items: Vec<CreativeItem>,
+    threads: Vec<CreativeThread>,
+    total: usize,
+    unavailable: Vec<String>,
+}
+
 #[tauri::command(async)]
 pub fn creative_index(
     root: State<ProfileRoot>,
@@ -178,15 +212,16 @@ pub fn creative_index(
     offset: u32,
     thread: Option<String>,
     kind: Option<String>,
-) -> Result<Value> {
-    results(
+) -> Result<CreativeIndex> {
+    let reply = results(
         &root,
         &organization,
         &search,
         offset,
         thread.as_deref(),
         kind.as_deref(),
-    )
+    )?;
+    serde_json::from_value(reply).map_err(err)
 }
 #[cfg(test)]
 mod tests;
@@ -230,9 +265,53 @@ pub(crate) fn check_draft(root: &ProfileRoot, org: &str, id: &str) -> Result<()>
 pub(crate) fn history(root: &ProfileRoot, org: &str) -> Result<Vec<Value>> {
     queue::list(root, org)
 }
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct CreativeModelChoice {
+    kind: String,
+    models: Vec<String>,
+    resolutions: Vec<String>,
+    duration: Option<crate::artifacts::engine::Range>,
+    references: usize,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreativeEngine {
+    connector: String,
+    revision: u64,
+    name: String,
+    requires_auth: bool,
+    account: Option<String>,
+    makes: Vec<CreativeModelChoice>,
+    ratios: Vec<String>,
+    paid: bool,
+    own_server: bool,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreativeJob {
+    id: String,
+    thread: String,
+    state: String,
+    created: i64,
+    prompt: String,
+    model: String,
+    engine: String,
+    saved: bool,
+    title: String,
+    organization: String,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(untagged)]
+pub enum CreativeReply {
+    Engines(Vec<CreativeEngine>),
+    Jobs(Vec<CreativeJob>),
+    Changed,
+}
+
 #[tauri::command(async)]
-pub fn creative_action(root: State<ProfileRoot>, request: Action) -> Result<Value> {
-    handle(&root, request)
+pub fn creative_action(root: State<ProfileRoot>, request: Action) -> Result<CreativeReply> {
+    serde_json::from_value(handle(&root, request)?).map_err(err)
 }
 pub struct Download {
     pub url: String,

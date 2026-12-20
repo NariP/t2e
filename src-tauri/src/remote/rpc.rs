@@ -172,11 +172,12 @@ impl Rpc<'_> {
                     self.session(id)?;
                 }
                 let replies = self.host.app.as_ref().map(|app| app.state::<Replies>());
-                progress(
+                let rows = progress(
                     self.db,
                     replies.as_deref().unwrap_or(&Replies::default()),
                     &ids,
-                )
+                )?;
+                serde_json::to_value(rows).map_err(crate::err)
             }
             "organizations" => self.organizations(),
             "today_overview" => self.today_drawer(),
@@ -246,7 +247,8 @@ impl Rpc<'_> {
                 let id = field(args, "sessionId")?;
                 self.session(id)?;
                 let app = self.host.app.as_ref().ok_or("Desktop unavailable")?;
-                crate::renderer::replies::reply_snapshot(app.state(), id.into())
+                let snapshot = crate::renderer::replies::reply_snapshot(app.state(), id.into())?;
+                serde_json::to_value(snapshot).map_err(crate::err)
             }
             _ => {
                 self.write()?;
@@ -265,11 +267,26 @@ impl Rpc<'_> {
                 id,
                 field(args, "date")?,
             )?)),
-            "preview_list" => Ok(Value::Array(previews::list(self.previews, &org, id)?)),
-            "preview_open" => previews::open(self.previews, &org, id, parse(args["id"].clone())?),
+            "preview_list" => {
+                serde_json::to_value(previews::list(self.previews, &org, id)?).map_err(crate::err)
+            }
+            "preview_open" => serde_json::to_value(previews::open(
+                self.previews,
+                &org,
+                id,
+                parse(args["id"].clone())?,
+            )?)
+            .map_err(crate::err),
             "preview_create" => {
                 self.write()?;
-                previews::create(root, self.previews, self.origin, id, field(args, "path")?)
+                serde_json::to_value(previews::create(
+                    root,
+                    self.previews,
+                    self.origin,
+                    id,
+                    field(args, "path")?,
+                )?)
+                .map_err(crate::err)
             }
             "artifact_preview" => {
                 let session = args["sessionId"].as_str();

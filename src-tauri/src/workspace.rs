@@ -18,6 +18,10 @@ pub(crate) mod legacy_baseline;
 pub(crate) mod messages;
 pub mod migrations;
 pub mod model;
+pub(crate) mod query_wire;
+pub use query_wire::QueryResponse;
+mod mutation_wire;
+pub use mutation_wire::MutationResponse;
 #[path = "workspace/review.rs"]
 pub mod review;
 pub(crate) mod scratch;
@@ -34,11 +38,12 @@ pub fn workspace_query(
     request: Query,
     summary: Option<bool>,
     known: Option<String>,
-) -> Result<Value, String> {
+) -> Result<QueryResponse, String> {
     if matches!(request, Query::RendererIndex) && summary == Some(true) {
-        return renderer_summary(&profile.0, known.as_deref());
+        return renderer_summary(&profile.0, known.as_deref())
+            .and_then(query_wire::renderer_summary);
     }
-    model::conditional_query(
+    query_wire::query(
         &database(&profile.0)?,
         request,
         summary == Some(true),
@@ -93,7 +98,7 @@ fn renderer_summary(root: &Path, known: Option<&str>) -> Result<Value, String> {
 pub fn workspace_mutate(
     profile: State<'_, ProfileRoot>,
     request: Mutation,
-) -> Result<Value, String> {
+) -> Result<MutationResponse, String> {
     let mut db = database(&profile.0)?;
     if let Mutation::ArchiveThread { id, archived: true } = &request {
         let lock = thread_lock(&profile.0, id)?;
@@ -101,7 +106,7 @@ pub fn workspace_mutate(
             "This conversation is running. Finish the current reply before archiving it.".to_owned()
         })?;
         model::recover_interrupted(&mut db, id)?;
-        return model::mutate(&mut db, request);
+        return model::mutate_data(&mut db, request);
     }
     let wake_changed = matches!(
         &request,
@@ -129,12 +134,17 @@ pub fn workspace_mutate(
         Mutation::ResumeTask { child, .. } => Some(child.clone()),
         _ => None,
     };
-    let value = model::mutate(&mut db, request)?;
-    if let (Some(child), Some(followup_id)) = (resumed, value["followupId"].as_i64()) {
-        bridge::steer(&profile.0, &db, &child, followup_id)?;
+    let value = model::mutate_data(&mut db, request)?;
+    if let (Some(child), MutationResponse::Resumed(result)) = (resumed, &value) {
+        if let Some(followup_id) = result.followup_id {
+            bridge::steer(&profile.0, &db, &child, followup_id)?;
+        }
     }
     if let Some((thread, id)) = first {
-        if let Some(id) = id.or_else(|| value["id"].as_i64()) {
+        if let Some(id) = id.or(match &value {
+            MutationResponse::Row(saved) => Some(saved.id),
+            _ => None,
+        }) {
             bridge::steer(&profile.0, &db, &thread, id)?;
         }
     }

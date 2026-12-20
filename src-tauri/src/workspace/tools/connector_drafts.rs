@@ -357,15 +357,59 @@ pub fn decide(
     view(root, id, &load(&db, id)?)
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct ConnectorDraftContext {
+    organization: String,
+    project: Option<String>,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct ConnectorDraftAccount {
+    id: Option<String>,
+    name: Option<String>,
+    service: Option<String>,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct ConnectorChanges {
+    name: String,
+    origin: String,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConnectorDraftReply {
+    id: String,
+    bundle: Bundle,
+    requires_auth: bool,
+    origin: String,
+    accounts: Vec<ConnectorDraftAccount>,
+    state: String,
+    context: ConnectorDraftContext,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    engine: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    changes: Option<ConnectorChanges>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    template: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    region: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    auth_hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    artifact_id: Option<String>,
+}
+
 #[tauri::command]
 pub async fn connector_draft_review(
     root: tauri::State<'_, ProfileRoot>,
     id: String,
-) -> std::result::Result<Value, String> {
+) -> std::result::Result<ConnectorDraftReply, String> {
     let path = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || review(&path, &id))
+    let value = tauri::async_runtime::spawn_blocking(move || review(&path, &id))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    serde_json::from_value(value).map_err(error)
 }
 
 #[tauri::command]
@@ -375,13 +419,14 @@ pub async fn connector_draft_decide(
     decision: String,
     account: Option<String>,
     context: Value,
-) -> std::result::Result<Value, String> {
+) -> std::result::Result<ConnectorDraftReply, String> {
     let path = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let value = tauri::async_runtime::spawn_blocking(move || {
         decide(&path, &id, &decision, account.as_deref(), &context)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    serde_json::from_value(value).map_err(error)
 }
 
 #[cfg(test)]

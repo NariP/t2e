@@ -94,11 +94,20 @@ pub(crate) fn gemini(mut cmd: Command) -> Result<Vec<Value>> {
         )
         .collect())
 }
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunnerModel {
+    id: String,
+    name: String,
+    description: String,
+    efforts: Vec<Value>,
+}
+
 #[tauri::command]
 pub async fn model_catalog(
     root: tauri::State<'_, crate::profile::ProfileRoot>,
     provider: RunnerId,
-) -> Result<Vec<Value>> {
+) -> Result<Vec<RunnerModel>> {
     if crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
         return Err("개발 프로필에서는 개인 실행기 조회가 비활성화돼요.".into());
     }
@@ -110,7 +119,10 @@ pub async fn model_catalog(
         auth.prepare_profile_dir(&profile.dir, real_home.as_deref())?;
         let mut cmd = Command::new(provider.executable()?);
         auth.apply_profile_env(&mut cmd, &profile.dir, real_home.as_deref());
-        models(provider, cmd)
+        models(provider, cmd)?
+            .into_iter()
+            .map(|v| serde_json::from_value(v).map_err(crate::err))
+            .collect()
     })
     .await
     .map_err(|e| e.to_string())?

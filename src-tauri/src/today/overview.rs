@@ -67,12 +67,34 @@ pub(super) fn localized_summary(root: &ProfileRoot, org: Option<&str>, ko: bool)
         "openThreads":items,"openThreadBuckets":ids,"openThreadsSnapshot":snapshot,"suggestions":suggestions}),
     )
 }
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TodayCard {
+    thread: String,
+    title: String,
+    space: String,
+    name: String,
+    state: String,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TodayOverview {
+    projects: i64,
+    waiting: i64,
+    running: i64,
+    cards: Vec<TodayCard>,
+    open_threads: Vec<open_threads::OpenThreadItem>,
+    open_thread_buckets: std::collections::BTreeMap<String, Vec<String>>,
+    open_threads_snapshot: String,
+    suggestions: Vec<String>,
+}
+
 #[tauri::command(async)]
 pub fn today_overview(
     root: tauri::State<ProfileRoot>,
     organization: Option<String>,
-) -> Result<Value> {
-    summary(&root, organization.as_deref())
+) -> Result<TodayOverview> {
+    serde_json::from_value(summary(&root, organization.as_deref())?).map_err(err)
 }
 #[cfg(test)]
 #[path = "overview_tests.rs"]

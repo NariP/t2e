@@ -43,6 +43,13 @@ pub mod weather_location;
 
 pub mod renderer;
 
+// Preserve an explicit JSON null while still allowing an absent member.
+fn present_wire_value<'de, D: serde::Deserializer<'de>>(
+    value: D,
+) -> Result<Option<serde_json::Value>, D::Error> {
+    serde::Deserialize::deserialize(value).map(Some)
+}
+
 pub(crate) fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
@@ -69,3 +76,6 @@ mod helper_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod ipc_contract_tests;

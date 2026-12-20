@@ -163,13 +163,19 @@ pub fn shutdown() {
     }
 }
 
+#[derive(serde::Serialize)]
+pub struct LoginStarted {
+    id: String,
+    state: &'static str,
+}
+
 #[tauri::command(async)]
 pub fn gh_login_start(
     window: tauri::WebviewWindow,
     root: tauri::State<'_, ProfileRoot>,
     organization_id: String,
     host: String,
-) -> Result<Value, String> {
+) -> Result<LoginStarted, String> {
     let known = match root.read("organizations").map_err(|_| FAILED)? {
         Some(dir) => dir["organizations"]
             .as_array()
@@ -183,7 +189,10 @@ pub fn gh_login_start(
     let program =
         find_gh(&path).or_else(|_| find_gh(OsStr::new("/opt/homebrew/bin:/usr/local/bin")))?;
     let session = register(&organization_id, &host)?;
-    let result = json!({"id":session.id,"state":"starting"});
+    let result = LoginStarted {
+        id: session.id.clone(),
+        state: "starting",
+    };
     let root = root.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
         execute(

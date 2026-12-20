@@ -12,7 +12,7 @@ pub type Result<T> = std::result::Result<T, String>;
 const GROUPS: [&str; 5] = ["cache", "temp", "media", "sessions", "attachments"];
 const THRESHOLD: u64 = 2_000_000_000;
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Item {
     pub id: String,
     pub bytes: u64,

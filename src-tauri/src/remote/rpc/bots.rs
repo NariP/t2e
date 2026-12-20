@@ -8,7 +8,13 @@ impl Rpc<'_> {
         self.org(org)?;
         let action = parse(json!({"kind":"bot","operation":operation}))?;
         if let Some(app) = &self.host.app {
-            today::today_control(app.state(), app.clone(), org.into(), action)
+            serde_json::to_value(today::today_control(
+                app.state(),
+                app.clone(),
+                org.into(),
+                action,
+            )?)
+            .map_err(crate::err)
         } else {
             today::dispatch(self.db, org, action)
         }

@@ -251,7 +251,27 @@ fn busy_rejection_is_terminal_and_does_not_starve_an_idle_target() {
     idle.project = "idle".into();
     let id = save(&mut db, "org", None, idle, true).unwrap();
     assert_eq!(claim(&mut db, 11).unwrap().unwrap().routine, id);
-    let last = list(&db, "org").unwrap()[0]["last"].clone();
+    let listed = list(&db, "org").unwrap();
+    let mut sql = db.prepare(super::model::LIST).unwrap();
+    let expected = sql
+        .query_map(["org"], |row| row.get::<_, Option<String>>(4))
+        .unwrap()
+        .map(|row| {
+            row.unwrap()
+                .map_or(Value::Null, |value| serde_json::from_str(&value).unwrap())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        expected,
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["last"].clone())
+            .collect::<Vec<_>>()
+    );
+    drop(sql);
+    let last = &listed[0]["last"];
     assert_eq!(last["status"], "rejected");
     assert_eq!(last["reason"], "target_busy");
     db.execute("DELETE FROM run_jobs", []).unwrap();

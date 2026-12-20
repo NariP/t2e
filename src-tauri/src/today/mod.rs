@@ -1,3 +1,5 @@
+mod wire;
+pub use wire::TodayResponse;
 pub(crate) mod bots;
 pub(crate) mod feedback;
 pub(crate) mod memory_sections;
@@ -235,7 +237,7 @@ pub fn today_control(
     app: tauri::AppHandle,
     organization: String,
     action: Action,
-) -> Result<Value> {
+) -> Result<TodayResponse> {
     let changed = match &action {
         Action::SetReport { .. } => true,
         Action::Bot { operation } if bots::reads_suggestions(operation) => false,
@@ -250,7 +252,8 @@ pub fn today_control(
     let mut db = database(&root.0)?;
     let organization = proposal_org(&db, organization, &action)?;
     let hidden = dialogue::privacy(&root.0, &organization)?;
-    let out = dispatch_visible(&mut db, &organization, action, &hidden)?;
+    let parse = wire::parser(&action);
+    let out = parse(dispatch_visible(&mut db, &organization, action, &hidden)?)?;
     if changed {
         crate::routines::start(&app, &root.0)
     }

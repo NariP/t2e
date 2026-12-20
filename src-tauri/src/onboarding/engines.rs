@@ -39,12 +39,32 @@ fn status(id: RunnerId, executable: Option<&Path>, profile: &profiles::RunnerPro
     })
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EnginesStatus {
+    node_found: bool,
+    claude: EngineStatus,
+    codex: EngineStatus,
+    gemini: EngineStatus,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct EngineStatus {
+    installed: bool,
+    subscription: bool,
+    active_profile_id: String,
+    active_profile_label: String,
+    account_hint: String,
+}
+
 #[tauri::command]
-pub async fn engines_status(root: tauri::State<'_, ProfileRoot>) -> Result<Value, String> {
+pub async fn engines_status(root: tauri::State<'_, ProfileRoot>) -> Result<EnginesStatus, String> {
     let path = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || read(&path))
+    let value = tauri::async_runtime::spawn_blocking(move || read(&path))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|error| error.to_string())??;
+    serde_json::from_value(value).map_err(crate::err)
 }
 
 pub fn read(root: &Path) -> Result<Value, String> {

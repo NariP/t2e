@@ -3,7 +3,7 @@ use crate::workspace::{model::Turn, Options};
 use chrono::{Datelike, Days, Duration, Local, TimeZone, Timelike, Utc, Weekday};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use uuid::Uuid;
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -498,7 +498,32 @@ pub fn set_enabled(
     }
     tx.commit().map_err(err)
 }
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutineRow {
+    id: String,
+    spec: Value,
+    enabled: bool,
+    next_at: Option<i64>,
+    last: Option<RoutineRunStatus>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RoutineRunStatus {
+    status: String,
+    reason: Option<String>,
+    detail: Option<String>,
+    thread: Option<String>,
+    at: i64,
+}
+
+#[cfg(test)]
 pub fn list(db: &Connection, org: &str) -> Result<Value> {
+    serde_json::to_value(list_data(db, org)?).map_err(err)
+}
+
+pub fn list_data(db: &Connection, org: &str) -> Result<Vec<RoutineRow>> {
     let mut query = db.prepare(LIST).map_err(err)?;
     let rows = query
         .query_map([org], |r| {
@@ -514,9 +539,18 @@ pub fn list(db: &Connection, org: &str) -> Result<Value> {
     let mut out = vec![];
     for row in rows {
         let (id, spec, enabled, next, last) = row.map_err(err)?;
-        out.push(json!({"id":id,"spec":serde_json::from_str::<Value>(&spec).map_err(err)?,"enabled":enabled,"nextAt":next,"last":last.map(|s|serde_json::from_str::<Value>(&s)).transpose().map_err(err)?}));
+        out.push(RoutineRow {
+            id,
+            spec: serde_json::from_str(&spec).map_err(err)?,
+            enabled,
+            next_at: next,
+            last: last
+                .map(|value| serde_json::from_str(&value))
+                .transpose()
+                .map_err(err)?,
+        });
     }
-    Ok(Value::Array(out))
+    Ok(out)
 }
 fn enqueue(db: &Connection, id: &str, cause: &str, time: i64) -> Result<()> {
     db.execute(
@@ -902,12 +936,30 @@ pub fn next(db: &Connection, now: i64) -> Result<Option<i64>> {
     db.query_row("SELECT min(at) FROM (SELECT min(next_at) AS at FROM routines WHERE enabled=1 UNION ALL SELECT min(CASE WHEN state='ready' AND coalesce(detail,'')!='target_busy' THEN ?1 ELSE ?1+5 END) FROM routine_runs WHERE state IN ('ready','submitted','waiting'))",[now],|r|r.get(0)).map_err(err)
 }
 
-pub fn promote_weekly_memories(
+#[derive(Serialize)]
+pub struct WeeklyMemoryCandidate {
+    org_scope: String,
+    project: String,
+    scope_kind: String,
+    kind: String,
+    pattern: String,
+    example: String,
+    state: CandidateState,
+    promoted_from_ids: Vec<i64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+enum CandidateState {
+    Candidate,
+}
+
+pub fn promote(
     db: &mut Connection,
     org: &str,
     project: &str,
     now: i64,
-) -> Result<Value> {
+) -> Result<Vec<WeeklyMemoryCandidate>> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
@@ -950,11 +1002,19 @@ pub fn promote_weekly_memories(
         .map_err(err)?;
     let mut candidates = Vec::new();
     for (scope, kind, pattern, example, ids) in rows {
-        candidates.push(json!({"org_scope":org,"project":project,"scope_kind":scope,"kind":kind,"pattern":pattern,
-            "example":example,"state":"candidate","promoted_from_ids":serde_json::from_str::<Vec<i64>>(&ids).map_err(err)?}));
+        candidates.push(WeeklyMemoryCandidate {
+            org_scope: org.into(),
+            project: project.into(),
+            scope_kind: scope,
+            kind,
+            pattern,
+            example,
+            state: CandidateState::Candidate,
+            promoted_from_ids: serde_json::from_str(&ids).map_err(err)?,
+        });
     }
     tx.commit().map_err(err)?;
-    Ok(Value::Array(candidates))
+    Ok(candidates)
 }
 
 #[cfg(test)]

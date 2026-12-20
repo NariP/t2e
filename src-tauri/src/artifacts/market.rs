@@ -23,7 +23,7 @@ pub enum Market {
 }
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Catalog {
+pub struct Catalog {
     schema_version: u32,
     name: String,
     packages: Vec<Package>,
@@ -199,9 +199,23 @@ pub fn review_file(
     temp.persist(output).map_err(|e| e.to_string())?;
     Ok(json!({"reviewed":commit}))
 }
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MarketplacePackage {
+    origin: String,
+    commit: String,
+    bundle: crate::artifacts::manifest::Bundle,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum MarketplaceReply {
+    Catalog(Catalog),
+    Package(Box<MarketplacePackage>),
+}
+
 #[tauri::command]
-pub async fn artifact_market(request: Market) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+pub async fn artifact_market(request: Market) -> Result<MarketplaceReply, String> {
+    let value = tauri::async_runtime::spawn_blocking(move || {
         handle(
             request,
             |url| {
@@ -229,5 +243,6 @@ pub async fn artifact_market(request: Market) -> Result<Value, String> {
         )
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    serde_json::from_value(value).map_err(crate::err)
 }

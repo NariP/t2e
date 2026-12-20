@@ -75,6 +75,12 @@ fn a_new_addon_draft_is_saved_once_only_when_the_user_presses_save() {
     assert_eq!(made["draft"]["files"], json!(["views/main.json"]));
     assert!(saved(&f).is_empty());
     let shown = review(f.profile.path(), &id).unwrap();
+    let reply: AddonDraftReply = serde_json::from_value(shown.clone()).unwrap();
+    assert_eq!(
+        serde_json::to_value(reply).unwrap(),
+        shown,
+        "addon_draft_review"
+    );
     assert_eq!(shown["state"], "draft");
     assert!(shown.get("base").is_none());
     assert_eq!(
@@ -90,6 +96,12 @@ fn a_new_addon_draft_is_saved_once_only_when_the_user_presses_save() {
     )
     .is_err());
     let done = decide(f.profile.path(), &id, "save", &context).unwrap();
+    let reply: AddonDraftReply = serde_json::from_value(done.clone()).unwrap();
+    assert_eq!(
+        serde_json::to_value(reply).unwrap(),
+        done,
+        "addon_draft_decide"
+    );
     assert_eq!(done["state"], "saved");
     let artifact = done["artifactId"].as_str().unwrap().to_owned();
     let again = decide(f.profile.path(), &id, "save", &context).unwrap();

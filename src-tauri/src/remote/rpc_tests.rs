@@ -461,7 +461,13 @@ async fn rpc_artifacts_and_previews_are_bound_to_project_and_device_scope() {
     let args =
         json!({"projectId":"p","date":chrono::Local::now().date_naive(),"path":"report.txt"});
     let files = rpc(&router, &reader, "project_artifacts", args.clone(), 200).await;
-    assert_eq!(files[0]["name"], "report.txt");
+    let modified = files[0]["modified"].as_i64().unwrap();
+    let version = files[0]["snapshot"]["version"].as_str().unwrap();
+    assert_eq!(
+        files,
+        json!([{"path":"report.txt","name":"report.txt","size":5,"kind":"document","modified":modified,
+                       "snapshot":{"name":"report.txt","kind":"document","bytes":5,"version":version}}])
+    );
     rpc(&router, &reader, "preview_create", args.clone(), 403).await;
     rpc(&router, &outsider, "project_artifacts", args.clone(), 403).await;
     std::fs::write(folder.join("card.png"), "card").unwrap();
@@ -475,9 +481,26 @@ async fn rpc_artifacts_and_previews_are_bound_to_project_and_device_scope() {
         rpc(&router, &outsider, "artifact_preview", args, 403).await;
     }
     let link = rpc(&router, &writer, "preview_create", args, 200).await;
-    let args = json!({"id":link["id"],"projectId":"p"});
+    let preview_id = link["id"].as_str().unwrap();
+    let modified = link["modified"].as_i64().unwrap();
+    assert_eq!(
+        link,
+        json!({
+            "id": preview_id, "projectId":"p", "source":"report.txt", "name":"report.txt",
+            "kind":"text", "modified":modified, "size":5, "files":["report.txt"], "warnings":[],
+            "url": format!("{ORIGIN}/api/preview/{preview_id}")
+        })
+    );
+    let args = json!({"id":preview_id,"projectId":"p"});
     rpc(&router, &outsider, "preview_remove", args.clone(), 403).await;
-    rpc(&router, &reader, "preview_open", args.clone(), 200).await;
+    assert_eq!(
+        rpc(&router, &reader, "preview_open", args.clone(), 200).await,
+        json!({"preview":link,"url":link["url"],"expires":modified+15*60})
+    );
+    assert_eq!(
+        rpc(&router, &reader, "preview_list", args.clone(), 200).await,
+        json!([link])
+    );
     rpc(&router, &writer, "preview_remove", args.clone(), 200).await;
     assert_eq!(
         rpc(&router, &reader, "preview_list", args, 200).await,

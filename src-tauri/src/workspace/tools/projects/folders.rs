@@ -203,11 +203,39 @@ pub(super) fn request(root: &Path, db: &Connection, args: &Value) -> Result<Valu
     )
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectParent {
+    path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    org: Option<String>,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectFolderReview {
+    parent: String,
+    target: String,
+    org: String,
+    count: u64,
+    bytes: u64,
+    names: Vec<String>,
+    warning: Option<String>,
+    stamp: String,
+    bot: bool,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(untagged)]
+pub enum ProjectFolderReply {
+    Parent(ProjectParent),
+    Review(ProjectFolderReview),
+    Opened,
+}
+
 #[tauri::command(async)]
 pub fn workspace_project_folder(
     root: tauri::State<crate::profile::ProfileRoot>,
     request: Value,
-) -> Result<Value> {
+) -> Result<ProjectFolderReply> {
     let db = crate::workspace::model::database(&root.0)?;
     if let Some(id) = request["project"].as_str() {
         let (org, path): (String, String) = db
@@ -240,7 +268,7 @@ pub fn workspace_project_folder(
         if !status.success() {
             return Err("Finder에서 열 수 없어요.".into());
         }
-        return Ok(Value::Null);
+        return Ok(ProjectFolderReply::Opened);
     }
-    self::request(&root.0, &db, &request)
+    serde_json::from_value(self::request(&root.0, &db, &request)?).map_err(error)
 }

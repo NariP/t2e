@@ -77,6 +77,16 @@ pub(crate) fn update(
     tx.commit().map_err(err)?;
     serde_json::from_str(&data).map_err(err)
 }
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MessageFeedback {
+    message_id: String,
+    excerpt: String,
+    keys: Vec<String>,
+    note: String,
+    score: i64,
+}
+
 #[tauri::command(async)]
 pub fn message_feedback(
     root: State<ProfileRoot>,
@@ -84,12 +94,13 @@ pub fn message_feedback(
     message_id: Option<String>,
     value: Option<Value>,
     expected: Option<Value>,
-) -> Result<Value> {
-    update(
+) -> Result<Vec<MessageFeedback>> {
+    let values = update(
         &mut database(&root.0)?,
         &session_id,
         message_id.as_deref(),
         value.as_ref(),
         expected.as_ref(),
-    )
+    )?;
+    serde_json::from_value(values).map_err(err)
 }

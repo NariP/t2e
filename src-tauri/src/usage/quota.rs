@@ -241,16 +241,68 @@ pub fn refresh(root: &Path, runner: RunnerId, mut cmd: Command, at: i64) -> Resu
     });
     Ok(result)
 }
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct UsageTotal {
+    provider: String,
+    model: String,
+    source: String,
+    tokens: i64,
+    usd: Option<f64>,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UsageLimit {
+    provider: String,
+    profile_id: String,
+    bucket: String,
+    used: f64,
+    resets_at: i64,
+    seen: i64,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UsageWindow {
+    used_percent: f64,
+    resets_at: i64,
+    window_duration_mins: Option<i64>,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UsageGroup {
+    limit_name: String,
+    #[serde(flatten)]
+    windows: std::collections::BTreeMap<String, UsageWindow>,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SubscriptionQuota {
+    profile_id: String,
+    profile_label: String,
+    account_hint: String,
+    rate_limits_by_limit_id: std::collections::BTreeMap<String, UsageGroup>,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct UsageQuota {
+    since: i64,
+    through: i64,
+    rows: Vec<UsageTotal>,
+    limits: Vec<UsageLimit>,
+    insights: Value,
+    subscription: SubscriptionQuota,
+}
+
 #[tauri::command]
 pub async fn usage_refresh_quota(
     root: tauri::State<'_, ProfileRoot>,
     runner: RunnerId,
-) -> Result<Value> {
+) -> Result<UsageQuota> {
     if std::env::var_os("T2E_PROFILE_ROOT").is_some() || crate::dev::isolated() {
         return Err("Personal quota lookup is disabled in isolated profiles.".into());
     }
     let path = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let value = tauri::async_runtime::spawn_blocking(move || {
         refresh(
             &path,
             runner,
@@ -259,5 +311,6 @@ pub async fn usage_refresh_quota(
         )
     })
     .await
-    .map_err(err)?
+    .map_err(err)??;
+    serde_json::from_value(value).map_err(err)
 }

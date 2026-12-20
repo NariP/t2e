@@ -83,8 +83,30 @@ impl Payload {
         })
     }
 }
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewInfo {
+    id: Uuid,
+    project_id: String,
+    source: String,
+    name: Option<String>,
+    kind: String,
+    modified: i64,
+    size: u64,
+    files: Vec<String>,
+    warnings: Vec<String>,
+    url: String,
+}
+
+#[derive(serde::Serialize)]
+pub struct OpenPreview {
+    preview: PreviewInfo,
+    url: String,
+    expires: i64,
+}
+
 struct Snapshot {
-    project: Option<serde_json::Value>,
+    project: Option<PreviewInfo>,
     org: String,
     expires: i64,
     payload: Payload,
@@ -157,7 +179,7 @@ pub fn preview_create(
     remote: State<super::Remote>,
     project_id: String,
     path: String,
-) -> Result<serde_json::Value, String> {
+) -> Result<PreviewInfo, String> {
     let active = remote.0.lock().map_err(|_| "Remote service unavailable")?;
     let service = active.as_ref().ok_or("먼저 원격 연결을 켜 주세요.")?;
     create(
@@ -174,7 +196,7 @@ pub(super) fn create(
     origin: &str,
     project_id: &str,
     path: &str,
-) -> Result<serde_json::Value, String> {
+) -> Result<PreviewInfo, String> {
     use crate::storage::{outputs, project_host};
     let org = project_org(root, project_id)?;
     let folder = project_host::project_folder(root, project_id)?
@@ -192,7 +214,21 @@ pub(super) fn create(
     let now = super::store::unix_now();
     let mut bank = shared.lock().map_err(|_| "Preview service unavailable")?;
     let id = bank.publish(&org, payload, 15, now)?;
-    let data = serde_json::json!({"id":id,"projectId":project_id,"source":path,"name":file.file_name().and_then(|s|s.to_str()),"kind":kind,"modified":now,"size":item.bytes,"files":[path],"warnings":[],"url":format!("{origin}/api/preview/{id}")});
+    let data = PreviewInfo {
+        id,
+        project_id: project_id.into(),
+        source: path.into(),
+        name: file
+            .file_name()
+            .and_then(|part| part.to_str())
+            .map(str::to_owned),
+        kind: kind.into(),
+        modified: now,
+        size: item.bytes,
+        files: vec![path.into()],
+        warnings: Vec::new(),
+        url: format!("{origin}/api/preview/{id}"),
+    };
     bank.0.get_mut(&id).ok_or("Preview unavailable")?.project = Some(data.clone());
     Ok(data)
 }
@@ -201,7 +237,7 @@ pub fn preview_list(
     root: State<crate::profile::ProfileRoot>,
     remote: State<super::Remote>,
     project_id: String,
-) -> Result<Vec<serde_json::Value>, String> {
+) -> Result<Vec<PreviewInfo>, String> {
     let org = project_org(&root.0, &project_id)?;
     let active = remote.0.lock().map_err(|_| "Remote service unavailable")?;
     let Some(service) = active.as_ref() else {
@@ -213,17 +249,17 @@ pub(super) fn list(
     shared: &Shared,
     org: &str,
     project_id: &str,
-) -> Result<Vec<serde_json::Value>, String> {
+) -> Result<Vec<PreviewInfo>, String> {
     let bank = shared.lock().map_err(|_| "Preview service unavailable")?;
     let mut rows: Vec<_> = bank
         .0
         .values()
         .filter(|s| s.org == org && s.expires > super::store::unix_now())
         .filter_map(|s| s.project.as_ref())
-        .filter(|r| r["projectId"] == project_id)
+        .filter(|r| r.project_id == project_id)
         .cloned()
         .collect();
-    rows.sort_by_key(|v| std::cmp::Reverse(v["modified"].as_i64()));
+    rows.sort_by_key(|v| std::cmp::Reverse(v.modified));
     Ok(rows)
 }
 #[tauri::command(async)]
@@ -232,7 +268,7 @@ pub fn preview_open(
     remote: State<super::Remote>,
     project_id: String,
     id: Uuid,
-) -> Result<serde_json::Value, String> {
+) -> Result<OpenPreview, String> {
     let org = project_org(&root.0, &project_id)?;
     let active = remote.0.lock().map_err(|_| "Remote service unavailable")?;
     let service = active.as_ref().ok_or("Remote access is off")?;
@@ -243,7 +279,7 @@ pub(super) fn open(
     org: &str,
     project_id: &str,
     id: Uuid,
-) -> Result<serde_json::Value, String> {
+) -> Result<OpenPreview, String> {
     let bank = shared.lock().map_err(|_| "Preview service unavailable")?;
     let snapshot = bank
         .0
@@ -253,9 +289,13 @@ pub(super) fn open(
     let data = snapshot
         .project
         .as_ref()
-        .filter(|p| p["projectId"] == project_id)
+        .filter(|p| p.project_id == project_id)
         .ok_or("Choose a preview in this project")?;
-    Ok(serde_json::json!({"preview":data,"url":data["url"],"expires":snapshot.expires}))
+    Ok(OpenPreview {
+        preview: data.clone(),
+        url: data.url.clone(),
+        expires: snapshot.expires,
+    })
 }
 
 pub(super) fn remove(shared: &Shared, orgs: &[String], id: Uuid) -> Result<(), String> {

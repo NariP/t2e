@@ -306,11 +306,46 @@ pub(crate) fn preview_metadata(app: &AppHandle, org: &str, tab: Uuid) -> Result<
         "awaitingUserReview": true,
     }))
 }
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewedField {
+    #[serde(rename = "ref")]
+    reference: u16,
+    key: Key,
+    value: String,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FormPreview {
+    ticket: Uuid,
+    url: String,
+    fields: Vec<ReviewedField>,
+    profile: Profile,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FilledFields {
+    filled: usize,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum BrowserFormReply {
+    Preview(FormPreview),
+    Filled(FilledFields),
+    Profile(Profile),
+    Saved,
+}
+
 #[tauri::command]
-pub async fn browser_form(app: AppHandle, org: String, action: Action) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || apply(&app, org, action))
+pub async fn browser_form(
+    app: AppHandle,
+    org: String,
+    action: Action,
+) -> Result<BrowserFormReply, String> {
+    let value = tauri::async_runtime::spawn_blocking(move || apply(&app, org, action))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    serde_json::from_value(value).map_err(crate::err)
 }
 #[cfg(test)]
 mod tests;

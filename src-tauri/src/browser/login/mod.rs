@@ -376,16 +376,50 @@ pub(crate) fn fill_for_tab(
     )?;
     Ok(json!({"filled": true, "submitted": false}))
 }
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct LoginAccount {
+    id: String,
+    label: String,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoginAccounts {
+    origin: String,
+    accounts: Vec<LoginAccount>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ticket: Option<Uuid>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewLoginId {
+    id: Uuid,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoginFilled {
+    filled: bool,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum BrowserLoginReply {
+    Accounts(LoginAccounts),
+    Saved(NewLoginId),
+    Filled(LoginFilled),
+    Forgotten,
+}
+
 #[tauri::command]
 pub async fn browser_login(
     app: AppHandle,
     org: String,
     tab: Uuid,
     action: Action,
-) -> Result<Value> {
-    tauri::async_runtime::spawn_blocking(move || control(&app, org, tab, action))
+) -> Result<BrowserLoginReply> {
+    let value = tauri::async_runtime::spawn_blocking(move || control(&app, org, tab, action))
         .await
-        .map_err(err)?
+        .map_err(err)??;
+    serde_json::from_value(value).map_err(err)
 }
 #[cfg(test)]
 mod tests;

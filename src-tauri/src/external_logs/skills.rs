@@ -278,13 +278,26 @@ fn edit(roots: &[Folder], v: Change) -> Result<Value> {
     }
     Ok(Value::Null)
 }
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunnerSkill {
+    folder: String,
+    name: String,
+    scope: String,
+    enabled: bool,
+    editable: bool,
+}
+
 #[tauri::command(async)]
 pub fn runner_skills(
     root: State<'_, ProfileRoot>,
     project: Option<String>,
     runner: String,
-) -> Result<Vec<Value>> {
-    list_for(&root, project, runner)
+) -> Result<Vec<RunnerSkill>> {
+    list_for(&root, project, runner)?
+        .into_iter()
+        .map(|v| serde_json::from_value(v).map_err(crate::err))
+        .collect()
 }
 pub fn list_for(root: &ProfileRoot, project: Option<String>, runner: String) -> Result<Vec<Value>> {
     let (home, proj) = resolve_space(root, project, true)?;
@@ -515,14 +528,29 @@ fn copy_files(package: &Package, target: &Path) -> Result<()> {
     }
     Ok(())
 }
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkillDocument {
+    content: String,
+    enabled: bool,
+    revision: String,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(untagged)]
+pub enum SkillChange {
+    Created(RunnerSkill),
+    Document(SkillDocument),
+    Empty,
+}
+
 #[tauri::command(async)]
 pub fn runner_skill_change(
     root: State<'_, ProfileRoot>,
     project: Option<String>,
     runner: String,
     change: Change,
-) -> Result<Value> {
-    handle(&root, project, runner, change)
+) -> Result<SkillChange> {
+    serde_json::from_value(handle(&root, project, runner, change)?).map_err(crate::err)
 }
 fn command_description(path: &Path) -> String {
     let Ok(file) = fs::File::open(path) else {
@@ -655,13 +683,28 @@ pub fn commands_for(
     let (home, proj) = resolve_space(root, project, true)?;
     list_commands(runner.parse()?, home.as_deref(), proj.as_deref())
 }
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunnerCommand {
+    name: String,
+    description: String,
+    insert: String,
+    kind: String,
+    enabled: bool,
+    scope: String,
+    builtin: bool,
+}
+
 #[tauri::command(async)]
 pub fn runner_commands(
     root: State<'_, ProfileRoot>,
     project: Option<String>,
     runner: String,
-) -> Result<Vec<Value>> {
-    commands_for(&root, project, runner)
+) -> Result<Vec<RunnerCommand>> {
+    commands_for(&root, project, runner)?
+        .into_iter()
+        .map(|v| serde_json::from_value(v).map_err(crate::err))
+        .collect()
 }
 #[cfg(test)]
 #[path = "skills_tests.rs"]

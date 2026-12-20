@@ -230,9 +230,24 @@ pub async fn external_choose(
     app.state::<Monitor>().0.notify_one();
     Ok(Some(id))
 }
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExternalSource {
+    thread: String,
+    runner: String,
+    file: Option<String>,
+    error: String,
+}
+
 #[tauri::command(async)]
-pub fn external_sources(root: State<'_, ProfileRoot>, project: String) -> Result<Vec<Value>> {
-    list(&root.0, &project)
+pub fn external_sources(
+    root: State<'_, ProfileRoot>,
+    project: String,
+) -> Result<Vec<ExternalSource>> {
+    list(&root.0, &project)?
+        .into_iter()
+        .map(|v| serde_json::from_value(v).map_err(crate::err))
+        .collect()
 }
 
 pub fn search(
@@ -255,6 +270,22 @@ pub fn search(
     Ok(json!({"sessions":rows,"cursor":more.then(||(u64::from(offset)+50).to_string())}))
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExternalSession {
+    id: String,
+    provider: String,
+    title: String,
+    cwd: String,
+    updated_at: Option<String>,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExternalSearch {
+    sessions: Vec<ExternalSession>,
+    cursor: Option<String>,
+}
+
 #[tauri::command(async)]
 pub fn search_external_sessions(
     root: State<ProfileRoot>,
@@ -262,8 +293,15 @@ pub fn search_external_sessions(
     provider: String,
     search: String,
     cursor: Option<String>,
-) -> Result<Value> {
-    self::search(&root.0, &project_id, &provider, &search, cursor.as_deref())
+) -> Result<ExternalSearch> {
+    serde_json::from_value(self::search(
+        &root.0,
+        &project_id,
+        &provider,
+        &search,
+        cursor.as_deref(),
+    )?)
+    .map_err(crate::err)
 }
 
 pub fn sync_one(root: &Path, session_id: &str) -> Result<Value> {
@@ -277,7 +315,19 @@ pub fn sync_one(root: &Path, session_id: &str) -> Result<Value> {
     Ok(json!({"status":"updated"}))
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum SyncState {
+    Current,
+    Updated,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExternalSync {
+    status: SyncState,
+}
+
 #[tauri::command(async)]
-pub fn sync_external_session(root: State<ProfileRoot>, session_id: String) -> Result<Value> {
-    sync_one(&root.0, &session_id)
+pub fn sync_external_session(root: State<ProfileRoot>, session_id: String) -> Result<ExternalSync> {
+    serde_json::from_value(sync_one(&root.0, &session_id)?).map_err(crate::err)
 }

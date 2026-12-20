@@ -168,10 +168,23 @@ fn pending() -> &'static Mutex<Option<Transfer>> {
     static T: OnceLock<Mutex<Option<Transfer>>> = OnceLock::new();
     T.get_or_init(Mutex::default)
 }
+#[derive(Serialize)]
+pub struct VaultTransferReview {
+    ticket: String,
+    entries: Vec<PublicAccount>,
+}
+#[derive(Serialize)]
+struct PublicAccount {
+    id: String,
+    name: String,
+    service: String,
+    kind: String,
+}
+
 #[tauri::command]
 pub async fn choose_vault_transfer(
     root: tauri::State<'_, ProfileRoot>,
-) -> Result<Option<Value>, String> {
+) -> Result<Option<VaultTransferReview>, String> {
     let root = root.0.clone();
     let folder = rfd::AsyncFileDialog::new()
         .set_title("Choose a local T2E profile to transfer accounts from")
@@ -181,7 +194,19 @@ pub async fn choose_vault_transfer(
         let t = folder
             .map(|f| Transfer::review(&root, f.path()))
             .transpose()?;
-        let view = t.as_ref().map(Transfer::summary);
+        let view = t.as_ref().map(|transfer| VaultTransferReview {
+            ticket: transfer.ticket.clone(),
+            entries: transfer
+                .entries
+                .iter()
+                .map(|account| PublicAccount {
+                    id: account.id.clone(),
+                    name: account.name.clone(),
+                    service: account.service.clone(),
+                    kind: account.kind.clone(),
+                })
+                .collect(),
+        });
         *pending().lock().map_err(|_| "Transfer unavailable")? = t;
         Ok(view)
     })

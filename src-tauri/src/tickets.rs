@@ -297,17 +297,57 @@ pub fn cancel(root: &Path, ticket: &str) -> Result<Value> {
     Ok(json!({"state":"cancelled"}))
 }
 
-#[tauri::command(async)]
-pub fn ticket_review(root: State<ProfileRoot>, ticket: String) -> Result<Value> {
-    review(&root.0, &ticket)
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct TicketReview {
+    ticket: String,
+    kind: String,
+    expires: i64,
+    state: String,
+    #[serde(flatten)]
+    details: std::collections::BTreeMap<String, Value>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TicketOutcome {
+    state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
 }
 
 #[tauri::command(async)]
-pub fn ticket_commit(root: State<ProfileRoot>, ticket: String) -> Result<Value> {
-    commit(&root.0, &ticket)
+pub fn ticket_review(root: State<ProfileRoot>, ticket: String) -> Result<TicketReview> {
+    serde_json::from_value(review(&root.0, &ticket)?).map_err(error)
 }
 
 #[tauri::command(async)]
-pub fn ticket_cancel(root: State<ProfileRoot>, ticket: String) -> Result<Value> {
-    cancel(&root.0, &ticket)
+pub fn ticket_commit(root: State<ProfileRoot>, ticket: String) -> Result<TicketOutcome> {
+    serde_json::from_value(commit(&root.0, &ticket)?).map_err(error)
+}
+
+#[tauri::command(async)]
+pub fn ticket_cancel(root: State<ProfileRoot>, ticket: String) -> Result<TicketOutcome> {
+    serde_json::from_value(cancel(&root.0, &ticket)?).map_err(error)
+}
+
+#[cfg(test)]
+#[test]
+fn ticket_command_wire_preserves_review_details_and_optional_outcome_fields() {
+    let reviewed = json!({"ticket":"token","kind":"tool","state":"pending","expires":42,"generationKey":"example"});
+    let confirmed = json!({"state":"done","message":"Completed"});
+    let cancelled = json!({"state":"cancelled"});
+    assert_eq!(
+        serde_json::to_value(serde_json::from_value::<TicketReview>(reviewed.clone()).unwrap())
+            .unwrap(),
+        reviewed
+    );
+    for value in [confirmed, cancelled] {
+        assert_eq!(
+            serde_json::to_value(serde_json::from_value::<TicketOutcome>(value.clone()).unwrap())
+                .unwrap(),
+            value
+        );
+    }
 }

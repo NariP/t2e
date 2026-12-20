@@ -455,15 +455,37 @@ mod advance;
 #[path = "flows/tests.rs"]
 mod tests;
 use advance::advance;
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FlowTemplate {
+    id: String,
+    title: Option<String>,
+}
+#[derive(Deserialize, Serialize)]
+pub struct SavedFlow {
+    id: Uuid,
+    rev: u32,
+    state: String,
+    // Draft/step/runtime fields from older profiles are passed through as stored.
+    #[serde(flatten)]
+    saved: std::collections::BTreeMap<String, Value>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BotFlows {
+    flows: Vec<SavedFlow>,
+    templates: Vec<FlowTemplate>,
+}
+
 #[tauri::command]
 pub async fn bot_flow(
     app: tauri::AppHandle,
     root: tauri::State<'_, crate::profile::ProfileRoot>,
     thread: String,
     action: Action,
-) -> Result<Value> {
+) -> Result<BotFlows> {
     let root = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let value = tauri::async_runtime::spawn_blocking(move || {
         let changed = !matches!(action, Action::List);
         let result = drive_desktop(&app, &root, thread, action);
         if changed {
@@ -472,7 +494,8 @@ pub async fn bot_flow(
         result
     })
     .await
-    .map_err(err)?
+    .map_err(err)??;
+    serde_json::from_value(value).map_err(err)
 }
 
 pub(crate) fn resume_due(app: &tauri::AppHandle, root: &Path, db: &Connection) -> Result<bool> {

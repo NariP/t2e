@@ -419,11 +419,20 @@ fn submit(api: &impl Api, action: &Action, summary: &Value) -> Result<Value, Str
 pub fn list(vault: &Vault, org: &str, id: &str, deployment: Option<&str>) -> Result<Value, String> {
     let a = vault.account(org, id)?;
     let api = Provider::new(vault, &a)?;
+    list_api(&api, &a, org, deployment)
+}
+
+fn list_api(
+    api: &impl Api,
+    a: &Account,
+    org: &str,
+    deployment: Option<&str>,
+) -> Result<Value, String> {
     if let Some(id) = deployment {
         if a.service != OCI || !ocid(id, "devopsdeployment") {
             return Err("Oracle 배포 ID 오류".into());
         }
-        let v = oracle_get(&api, &a, "deployment", "--deployment-id", id)?;
+        let v = oracle_get(api, a, "deployment", "--deployment-id", id)?;
         let mut row = oracle_row(&v);
         row["stages"] = json!(stages(&v));
         return Ok(row);

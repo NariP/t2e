@@ -347,3 +347,32 @@ fn vercel_base_env_override_accepts_only_loopback_urls() {
     );
     assert_eq!(resolved_base(None, true), "https://api.vercel.com");
 }
+
+#[test]
+fn cloud_release_wire_preserves_provider_queue_and_oracle_approval_detail() {
+    let d = "ocid1.devopsdeployment.oc1.test";
+    let api = Mock::default();
+    api.reads.borrow_mut().insert(
+        format!("devops deployment get --deployment-id {d}"),
+        json!({"data":{
+            "id":d,"compartment-id":"ocid1.compartment.oc1.test",
+            "display-name":"Fixture Release","lifecycle-state":"IN_PROGRESS",
+            "deploy-pipeline-id":"ocid1.devopsdeploypipeline.oc1.test",
+            "deployment-execution-progress":{"deploy-stage-execution-progress":{
+                "manual":{"deploy-stage-type":"MANUAL_APPROVAL","status":"IN_PROGRESS",
+                    "deploy-stage-id":"ocid1.devopsdeploystage.oc1.test","deploy-stage-display-name":"Approve"}
+            }}
+        }}),
+    );
+    api.reads
+        .borrow_mut()
+        .insert("/v6/deployments?limit=30".into(), json!({"deployments":[]}));
+    for legacy in [
+        list_api(&api, &account("vercel"), "hobby", None).unwrap(),
+        list_api(&api, &account(OCI), "hobby", Some(d)).unwrap(),
+    ] {
+        let reply =
+            super::super::commands::wire::decode_cloud_release_list(legacy.clone()).unwrap();
+        assert_eq!(serde_json::to_value(reply).unwrap(), legacy);
+    }
+}

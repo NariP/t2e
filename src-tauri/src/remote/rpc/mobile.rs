@@ -35,7 +35,11 @@ impl Rpc<'_> {
             self.project_org(field(args, "projectId")?)?;
         }
         if cmd == "project_diff" {
-            return renderer_git::diff_for(&self.root, field(args, "projectId")?);
+            return serde_json::to_value(renderer_git::diff_for(
+                &self.root,
+                field(args, "projectId")?,
+            )?)
+            .map_err(crate::err);
         }
         renderer_git::remote_view_for(
             &self.root,

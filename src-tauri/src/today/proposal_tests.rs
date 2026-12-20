@@ -203,8 +203,19 @@ fn approved_skills_scripts_and_bot_proposals_use_real_stores_only_once() {
         if kind == "script" {
             assert!(!home.path().join("studio/scripts/repeat-2").exists());
         }
-        let result = decide(&mut db, &org, "day", id, "save", "claude", &[]).unwrap();
+        let action = super::super::Action::DecideSuggestion {
+            thread: "day".into(),
+            id,
+            decision: "save".into(),
+            runner: "claude".into(),
+        };
+        let parse = super::super::wire::parser(&action);
+        let result = super::super::dispatch(&mut db, &org, action).unwrap();
         assert_eq!(result["state"], "saved");
+        assert_eq!(
+            serde_json::to_value(parse(result.clone()).unwrap()).unwrap(),
+            result
+        );
         decide(&mut db, &org, "day", id, "save", "claude", &[]).unwrap();
         match kind {
             "skill" => assert!(std::fs::read_to_string(

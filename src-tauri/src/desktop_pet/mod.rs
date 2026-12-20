@@ -136,8 +136,30 @@ pub async fn pet_set(app: AppHandle, root: State<'_, ProfileRoot>, enabled: bool
     save_window_preference(&root, enabled)?;
     Ok(enabled)
 }
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WaitingConversation {
+    id: String,
+    space: String,
+    org: String,
+    title: String,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PetStatus {
+    working: i64,
+    waiting: Vec<WaitingConversation>,
+    motion: Option<String>,
+    enabled: bool,
+    language: String,
+}
+
 #[tauri::command(async)]
-pub fn pet_status(app: AppHandle, root: State<ProfileRoot>, state: State<Pet>) -> Result<Value> {
+pub fn pet_status(
+    app: AppHandle,
+    root: State<ProfileRoot>,
+    state: State<Pet>,
+) -> Result<PetStatus> {
     require(&root)?;
     let mut value = snapshot(&root, &state)?;
     value["motion"] = json!(state.1.lock().map_err(err)?.clone());
@@ -147,7 +169,7 @@ pub fn pet_status(app: AppHandle, root: State<ProfileRoot>, state: State<Pet>) -
         .map_err(err)?
         .and_then(|s| s["language"].as_str().map(|v| json!(v)))
         .unwrap_or(json!("en"));
-    Ok(value)
+    serde_json::from_value(value).map_err(err)
 }
 #[tauri::command]
 pub fn pet_drag(window: WebviewWindow) -> Result<()> {

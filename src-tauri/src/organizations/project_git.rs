@@ -952,17 +952,48 @@ pub fn handle(root: &Path, thread: &str, action: &str, rel: Option<&str>) -> Res
         _ => Err("Unknown repository tool.".into()),
     }
 }
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorktreeState {
+    active: bool,
+    path: Option<String>,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChangedPath {
+    path: String,
+    status: String,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkingFile {
+    path: String,
+    text: Option<String>,
+    diff: String,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(untagged)]
+pub enum ProjectGitReply {
+    Worktree(WorktreeState),
+    Changes(Vec<ChangedPath>),
+    File(WorkingFile),
+    Reference(String),
+}
+
 #[tauri::command]
 pub async fn project_git(
     root: tauri::State<'_, ProfileRoot>,
     thread: String,
     action: String,
     path: Option<String>,
-) -> Result<Value> {
+) -> Result<ProjectGitReply> {
     let root = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || handle(&root, &thread, &action, path.as_deref()))
-        .await
-        .map_err(err)?
+    let value = tauri::async_runtime::spawn_blocking(move || {
+        handle(&root, &thread, &action, path.as_deref())
+    })
+    .await
+    .map_err(err)??;
+    serde_json::from_value(value).map_err(err)
 }
 
 #[cfg(test)]

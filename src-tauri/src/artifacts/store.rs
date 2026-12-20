@@ -147,9 +147,9 @@ impl Meta {
         self.owner.is_none() || self.owner.as_ref() == context.map(|c| &c.organization)
     }
 }
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Item {
+pub struct Item {
     #[serde(flatten)]
     meta: Meta,
     folder: String,

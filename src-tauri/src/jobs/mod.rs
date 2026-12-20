@@ -109,26 +109,133 @@ fn current_stall(db: &rusqlite::Connection) -> Result<i64> {
     db.query_row("SELECT stall FROM run_policy WHERE id=1", [], |r| r.get(0))
         .map_err(|e| e.to_string())
 }
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RunJob {
+    queued_at: Option<i64>,
+    id: String,
+    thread: String,
+    title: String,
+    org: String,
+    space_id: String,
+    kind: String,
+    lane: Option<String>,
+    runner: Option<String>,
+    state: String,
+    started: i64,
+    stalled: bool,
+    result: Value,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RunJobs {
+    jobs: Vec<RunJob>,
+    stall_minutes: i64,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct JobConversation {
+    id: String,
+    title: String,
+    space: String,
+    space_id: String,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct Capabilities {
+    journal: bool,
+    browser: bool,
+    github: bool,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerLocation {
+    id: String,
+    name: String,
+    capabilities: Capabilities,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoteWorkerLocation {
+    id: String,
+    name: String,
+    // This snapshot belongs to the installed worker version. Older workers can omit keys.
+    capabilities: Value,
+    connector_id: Option<String>,
+    account_id: Option<String>,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(untagged)]
+pub enum Location {
+    Local(WorkerLocation),
+    Remote(RemoteWorkerLocation),
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct HostAlias {
+    alias: String,
+    label: String,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerHosts {
+    hosts: Vec<HostAlias>,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerConnected {
+    id: String,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerDisconnected {
+    disconnected: bool,
+}
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub enum JobReply {
+    Status(RunJobs),
+    Conversations(Vec<JobConversation>),
+    Locations(Vec<Location>),
+    Hosts(WorkerHosts),
+    Connected(WorkerConnected),
+    Disconnected(WorkerDisconnected),
+    // The selected worker owns the shape of its add-on and tool result.
+    WorkerResult(Value),
+}
+fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
+    serde_json::from_value(value).map_err(crate::err)
+}
+
 #[tauri::command]
 pub async fn jobs_control(
     profile: State<'_, ProfileRoot>,
     app: AppHandle,
     action: Action,
-) -> Result<Value> {
+) -> Result<JobReply> {
     let root = profile.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut db = database(&root)?;
         match action {
-            Action::Status => return list(&db),
+            Action::Status => return decode(list(&db)?).map(JobReply::Status),
             Action::Worker { request } => {
+                let encode: fn(Value) -> Result<JobReply> = match &request {
+                    worker::Action::Locations { .. } => |v| decode(v).map(JobReply::Locations),
+                    worker::Action::DiscoverHosts { .. } => |v| decode(v).map(JobReply::Hosts),
+                    worker::Action::Connect { .. } => |v| decode(v).map(JobReply::Connected),
+                    worker::Action::Disconnect { .. } => |v| decode(v).map(JobReply::Disconnected),
+                    _ => |v| Ok(JobReply::WorkerResult(v)),
+                };
                 let value = worker::run(&root, request)?;
                 start_wakes(&app, &root);
-                return Ok(value);
+                return encode(value);
             }
             Action::Stall { minutes } => {
                 stall_policy(&db, Some(minutes))?;
             }
-            Action::Conversations { organization } => return choices(&db, &organization),
+            Action::Conversations { organization } => {
+                return decode(choices(&db, &organization)?).map(JobReply::Conversations)
+            }
             Action::Cancel { id } => cancel(&mut db, &id)?,
             Action::Watch {
                 thread,
@@ -145,7 +252,7 @@ pub async fn jobs_control(
         start_wakes(&app, &root);
         let value = list(&db)?;
         let _ = app.emit("t2e:jobs", ());
-        Ok(value)
+        decode(value).map(JobReply::Status)
     })
     .await
     .map_err(|e| e.to_string())?

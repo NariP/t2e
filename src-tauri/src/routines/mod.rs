@@ -7,7 +7,7 @@ use crate::{
     workspace::{self, model::database},
 };
 use model::{Definition, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -46,17 +46,24 @@ pub enum Action {
         enabled: bool,
     },
 }
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum RoutinesResponse {
+    Routines(Vec<model::RoutineRow>),
+    Candidates(Vec<model::WeeklyMemoryCandidate>),
+}
+
 #[tauri::command]
 pub async fn routines_control(
     root: State<'_, ProfileRoot>,
     app: AppHandle,
     organization: String,
     action: Action,
-) -> Result<Value> {
+) -> Result<RoutinesResponse> {
     let root = root.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let changed = !matches!(action, Action::List);
-        let response = control(&root, &organization, action)?;
+        let response = control_data(&root, &organization, action)?;
         if changed {
             start(&app, &root);
             let _ = app.emit("t2e:jobs", ());
@@ -67,11 +74,16 @@ pub async fn routines_control(
     .map_err(|e| e.to_string())?
 }
 pub fn control(root: &Path, organization: &str, action: Action) -> Result<Value> {
+    serde_json::to_value(control_data(root, organization, action)?).map_err(crate::err)
+}
+
+fn control_data(root: &Path, organization: &str, action: Action) -> Result<RoutinesResponse> {
     let mut db = database(root)?;
     match action {
         Action::List => (),
         Action::PromoteWeeklyMemories { project } => {
-            return model::promote_weekly_memories(&mut db, organization, &project, now())
+            return model::promote(&mut db, organization, &project, now())
+                .map(RoutinesResponse::Candidates)
         }
         Action::CompareToggle {
             id,
@@ -84,7 +96,7 @@ pub fn control(root: &Path, organization: &str, action: Action) -> Result<Value>
         }
         Action::Toggle { id, enabled } => model::toggle(&mut db, organization, &id, enabled)?,
     }
-    model::list(&db, organization)
+    model::list_data(&db, organization).map(RoutinesResponse::Routines)
 }
 fn execute(
     run: impl FnOnce(&crate::workspace::model::Turn, workspace::Options) -> Result<()>,

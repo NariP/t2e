@@ -75,6 +75,12 @@ fn a_template_draft_registers_once_with_its_account_only_when_the_user_presses_r
     assert_eq!(made["draft"]["actions"][0]["operation"], "read");
     assert_eq!(installed(&f), 0);
     let shown = review(f.profile.path(), &id).unwrap();
+    let reply: ConnectorDraftReply = serde_json::from_value(shown.clone()).unwrap();
+    assert_eq!(
+        serde_json::to_value(reply).unwrap(),
+        shown,
+        "connector_draft_review"
+    );
     assert_eq!(shown["state"], "draft");
     assert_eq!(shown["requiresAuth"], true);
     assert_eq!(shown["region"], "eu");
@@ -96,6 +102,12 @@ fn a_template_draft_registers_once_with_its_account_only_when_the_user_presses_r
     assert!(decide(f.profile.path(), &id, "register", Some("key-3"), &context).is_err());
     assert_eq!(installed(&f), 0);
     let done = decide(f.profile.path(), &id, "register", Some("key-1"), &context).unwrap();
+    let reply: ConnectorDraftReply = serde_json::from_value(done.clone()).unwrap();
+    assert_eq!(
+        serde_json::to_value(reply).unwrap(),
+        done,
+        "connector_draft_decide"
+    );
     assert_eq!(done["state"], "registered");
     let artifact = done["artifactId"].as_str().unwrap().to_owned();
     let again = decide(f.profile.path(), &id, "register", Some("key-1"), &context).unwrap();

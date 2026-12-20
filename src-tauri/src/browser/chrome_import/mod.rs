@@ -18,7 +18,7 @@ type Result<T> = std::result::Result<T, String>;
 const SECTION: &str = "browser-chrome-import";
 const WINDOWS_EPOCH: i64 = 11_644_473_600;
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Profile {
     id: String,
     label: String,
@@ -335,7 +335,7 @@ fn replace(store: &mut impl CookieStore, cookies: &[Cookie]) -> Result<()> {
     })
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Imported {
     imported: usize,
     sites: usize,
@@ -397,19 +397,32 @@ fn listing(app: &AppHandle, org: &str, root: &Path) -> Result<Value> {
         remembered(&app.state::<ProfileRoot>(), org).filter(|id| rows.iter().any(|p| &p.id == id));
     Ok(json!({"profiles":rows,"remembered":saved}))
 }
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportProfiles {
+    profiles: Vec<Profile>,
+    remembered: Option<String>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum ChromeImportReply {
+    Profiles(ImportProfiles),
+    Imported(Imported),
+}
+
 #[tauri::command]
 pub async fn browser_chrome_import(
     app: AppHandle,
     webview: Webview,
     org: String,
     action: Action,
-) -> Result<Value> {
+) -> Result<ChromeImportReply> {
     if webview.label() != "main" {
         return Err("Import Chrome logins from the t2e window.".into());
     }
     super::scope(&app, &org)?;
     let root = chrome_root()?;
-    match action {
+    let reply = match action {
         Action::Profiles {} => {
             tauri::async_runtime::spawn_blocking(move || listing(&app, &org, &root))
                 .await
@@ -439,7 +452,8 @@ pub async fn browser_chrome_import(
         })
         .await
         .map_err(|e| e.to_string())?,
-    }
+    }?;
+    serde_json::from_value(reply).map_err(crate::err)
 }
 #[cfg(target_os = "macos")]
 fn run_import(app: &AppHandle, org: &str, root: &Path, profile: &str) -> Result<Value> {

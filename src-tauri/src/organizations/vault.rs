@@ -260,13 +260,22 @@ pub fn control(
     tx.commit().map_err(sql)?;
     status(root)
 }
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct VaultStatus {
+    initialized: bool,
+    locked: bool,
+    count: i64,
+}
+
 #[tauri::command]
 pub async fn vault_control(
     root: tauri::State<'_, crate::profile::ProfileRoot>,
     action: String,
-) -> Result<serde_json::Value, String> {
+) -> Result<VaultStatus, String> {
     let root = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || control(&root, &Keychain, &action))
+    let value = tauri::async_runtime::spawn_blocking(move || control(&root, &Keychain, &action))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    serde_json::from_value(value).map_err(crate::err)
 }

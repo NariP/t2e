@@ -185,7 +185,7 @@ impl Rpc<'_> {
                     app.state(),
                     runner,
                 ))
-                .map(Value::Array);
+                .and_then(|models| serde_json::to_value(models).map_err(crate::err));
             }
         }
         Ok(json!([]))

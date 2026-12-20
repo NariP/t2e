@@ -3,6 +3,8 @@ mod analysis;
 mod calendar;
 pub mod collector;
 pub mod model;
+mod wire;
+pub use wire::InboxResponse;
 #[cfg(test)]
 mod tests;
 
@@ -63,8 +65,9 @@ fn validate_connector(root: &Path, org: &str, src: &Source) -> Result<Value> {
     Ok(manifest.clone())
 }
 #[tauri::command(async)]
-pub fn inbox_action(root: State<ProfileRoot>, request: Action) -> Result<Value> {
-    act(&root, request)
+pub fn inbox_action(root: State<ProfileRoot>, request: Action) -> Result<InboxResponse> {
+    let decode = wire::response_for(&request);
+    decode(act(&root, request)?)
 }
 pub fn act(root: &ProfileRoot, request: Action) -> Result<Value> {
     if let Action::SaveSource {

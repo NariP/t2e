@@ -64,7 +64,8 @@ fn decision(args: &Value) -> Result<String> {
 impl Rpc<'_> {
     pub(super) fn mutate(&mut self, mutation: Mutation) -> Result<Value> {
         if let Some(app) = &self.host.app {
-            workspace::workspace_mutate(app.state(), mutation)
+            serde_json::to_value(workspace::workspace_mutate(app.state(), mutation)?)
+                .map_err(crate::err)
         } else {
             model::mutate(self.db, mutation)
         }

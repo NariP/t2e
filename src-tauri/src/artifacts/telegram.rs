@@ -249,16 +249,32 @@ pub fn collect_with(
     )?;
     read(&cap)
 }
+#[derive(Deserialize, serde::Serialize)]
+pub struct TelegramChoice {
+    peer: String,
+    title: String,
+    #[serde(flatten)]
+    details: std::collections::BTreeMap<String, Value>,
+}
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TelegramProgress {
+    id: Uuid,
+    stage: String,
+    label: String,
+    choices: Vec<TelegramChoice>,
+}
+
 #[tauri::command]
 pub async fn telegram_account(
     root: tauri::State<'_, ProfileRoot>,
     organization: String,
     connector: Uuid,
     action: Action,
-) -> Result<Value, String> {
+) -> Result<Option<TelegramProgress>, String> {
     static LOGINS: OnceLock<Logins> = OnceLock::new();
     let path = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let value = tauri::async_runtime::spawn_blocking(move || {
         LOGINS.get_or_init(Logins::default).handle(
             &path,
             &organization,
@@ -269,7 +285,8 @@ pub async fn telegram_account(
         )
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    serde_json::from_value(value).map_err(crate::err)
 }
 #[cfg(test)]
 #[path = "telegram/tests.rs"]

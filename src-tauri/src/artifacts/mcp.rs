@@ -23,8 +23,9 @@ pub enum Operation {
     Login { name: String, url: String },
     Status { name: String, url: String },
 }
-#[derive(Serialize, Clone)]
-struct Server {
+#[derive(Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Server {
     name: String,
     url: Option<String>,
     status: String,
@@ -297,9 +298,9 @@ pub async fn mcp_connections(
     root: tauri::State<'_, crate::profile::ProfileRoot>,
     runner: Runner,
     operation: Operation,
-) -> Result<Value> {
+) -> Result<Vec<Server>> {
     let root_path = root.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let value = tauri::async_runtime::spawn_blocking(move || {
         let id = match runner {
             Runner::Codex => crate::onboarding::RunnerId::Codex,
             Runner::Claude => crate::onboarding::RunnerId::Claude,
@@ -311,7 +312,8 @@ pub async fn mcp_connections(
         })
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    serde_json::from_value(value).map_err(crate::err)
 }
 #[cfg(test)]
 #[path = "mcp/tests.rs"]

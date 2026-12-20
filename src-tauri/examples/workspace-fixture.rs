@@ -956,8 +956,15 @@ fn main() -> Result<(), String> {
                     }
                     terminals.open_shell(&root.0, args["projectId"].as_str().ok_or("Project required")?, Path::new("/bin/sh"), &[], &organization_fixture::TestKey, &serde_json::from_value::<Vec<t2e::organizations::terminal_keys::Selection>>(if args["envSecrets"].is_null() { json!([]) } else { args["envSecrets"].clone() }).map_err(|e| e.to_string())?).map(Value::String)
                 }
-                "terminal_list" => terminals.list(args["projectId"].as_str().ok_or("Project required")?),
-                "terminal_read" => terminals.read(args["id"].as_str().ok_or("Terminal required")?, args["since"].as_u64().ok_or("Offset required")?),
+                "terminal_list" => {
+                    let project = args["projectId"].as_str().ok_or("Project required")?;
+                    serde_json::to_value(terminals.list(project)?).map_err(|error| error.to_string())
+                }
+                "terminal_read" => {
+                    let id = args["id"].as_str().ok_or("Terminal required")?;
+                    let since = args["since"].as_u64().ok_or("Offset required")?;
+                    serde_json::to_value(terminals.read(id, since)?).map_err(|error| error.to_string())
+                }
                 "terminal_write" => terminals.write(args["id"].as_str().ok_or("Terminal required")?, args["text"].as_str().ok_or("Text required")?).map(|_| Value::Null),
                 "terminal_resize" => terminals.resize(args["id"].as_str().ok_or("Terminal required")?, args["cols"].as_u64().ok_or("Columns required")? as u16, args["rows"].as_u64().ok_or("Rows required")? as u16).map(|_| Value::Null),
                 "terminal_close" => terminals.close(args["id"].as_str().ok_or("Terminal required")?).map(|_| Value::Null),
@@ -1065,22 +1072,16 @@ fn main() -> Result<(), String> {
                     )?;
                     Ok(Value::Null)
                 }
-                "collector_status" => {
-                    t2e::inbox::collector::status(
-                        &db,
-                        args["organization"]
-                            .as_str()
-                            .ok_or("Organization missing")?,
-                    )
-                }
-                "collector_set" => t2e::inbox::collector::set_enabled(
+                "collector_status" => serde_json::to_value(t2e::inbox::collector::status(
+                    &db,
+                    args["organization"].as_str().ok_or("Organization missing")?,
+                )?).map_err(|error| error.to_string()),
+                "collector_set" => serde_json::to_value(t2e::inbox::collector::set_enabled(
                     &root,
-                    args["organization"]
-                        .as_str()
-                        .ok_or("Organization missing")?,
+                    args["organization"].as_str().ok_or("Organization missing")?,
                     args["enabled"].as_bool().ok_or("Enabled required")?,
                     |_| Ok(()),
-                ),
+                )?).map_err(|error| error.to_string()),
                 "inbox_action" => t2e::inbox::act(
                     &root,
                     serde_json::from_value(component).map_err(|e| e.to_string())?,

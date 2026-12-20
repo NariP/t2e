@@ -629,12 +629,15 @@ mod source_tests {
                 )
                 .unwrap();
             assert_eq!(row, ("work".into(), None, None));
+            let reply = locations(root.path(), "personal").unwrap();
             assert_eq!(
-                locations(root.path(), "personal").unwrap()[1],
+                reply[1],
                 json!({
                     "id":"old","name":"Old","capabilities":{"journal":true},"connectorId":null,"accountId":null
                 })
             );
+            let typed = super::super::decode::<Vec<super::super::Location>>(reply.clone()).unwrap();
+            assert_eq!(serde_json::to_value(typed).unwrap(), reply);
         }
     }
 

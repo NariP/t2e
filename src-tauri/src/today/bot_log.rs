@@ -39,7 +39,7 @@ pub(crate) enum Call {
     },
 }
 
-#[derive(Serialize, Debug, Clone, PartialEq)]
+#[derive(serde::Deserialize, Serialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Entry {
     pub key: String,

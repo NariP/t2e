@@ -3,6 +3,40 @@ use super::{
 };
 use crate::profile::ProfileRoot;
 use serde_json::Value;
+#[path = "wire.rs"]
+pub mod wire;
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DashboardAccount {
+    id: String,
+    org: String,
+    service: String,
+    label: String,
+    kind: String,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+pub struct DashboardInventory {
+    account: DashboardAccount,
+    target: String,
+    stale: bool,
+    // Cached inventory contains fields specific to each deployment provider.
+    #[serde(flatten)]
+    inventory: std::collections::BTreeMap<String, Value>,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DashboardOverview {
+    org: String,
+    accounts: Vec<DashboardInventory>,
+    read_only: bool,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(untagged)]
+pub enum DeploymentDashboard {
+    Overview(DashboardOverview),
+    Inventory(DashboardInventory),
+}
 
 #[tauri::command]
 pub async fn deployment_dashboard(
@@ -11,9 +45,9 @@ pub async fn deployment_dashboard(
     account_id: Option<String>,
     target: Option<String>,
     refresh: Option<bool>,
-) -> Result<Value, String> {
+) -> Result<DeploymentDashboard, String> {
     let root = ProfileRoot(root.0.clone());
-    tauri::async_runtime::spawn_blocking(move || {
+    let value = tauri::async_runtime::spawn_blocking(move || {
         dashboard(
             &root,
             &org,
@@ -24,7 +58,8 @@ pub async fn deployment_dashboard(
         )
     })
     .await
-    .map_err(|_| "배포 상황판 조회 실패")?
+    .map_err(|_| "배포 상황판 조회 실패")??;
+    serde_json::from_value(value).map_err(crate::err)
 }
 pub type Probe<'a> = &'a dyn Fn(&Value, &str) -> Result<Value, String>;
 pub fn dashboard(
@@ -53,13 +88,14 @@ pub async fn cloud_build_regions(
     org: String,
     account_id: String,
     project: String,
-) -> Result<Value, String> {
+) -> Result<wire::BuildRegions, String> {
     let v = Vault::deployments(&root, &org)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    let reply = tauri::async_runtime::spawn_blocking(move || {
         cloud_builds::regions(&v, &org, &account_id, &project)
     })
     .await
-    .map_err(|_| "리전 조회 실패")?
+    .map_err(|_| "리전 조회 실패")??;
+    wire::decode(reply)
 }
 #[tauri::command]
 pub async fn cloud_build_list(
@@ -68,14 +104,15 @@ pub async fn cloud_build_list(
     account_id: String,
     project: String,
     region: String,
-) -> Result<Value, String> {
+) -> Result<wire::CloudBuildQueue, String> {
     let d = LocalData::profile(&root.0);
     let v = Vault::deployments(&root, &org)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    let reply = tauri::async_runtime::spawn_blocking(move || {
         cloud_builds::list(&d, &v, &org, &account_id, &project, &region)
     })
     .await
-    .map_err(|_| "빌드 조회 실패")?
+    .map_err(|_| "빌드 조회 실패")??;
+    wire::decode(reply)
 }
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
@@ -88,13 +125,13 @@ pub async fn cloud_build_prepare<R: tauri::Runtime>(
     region: String,
     build_id: String,
     decision: String,
-) -> Result<Value, String> {
+) -> Result<wire::PreparedBuildDecision, String> {
     if window.label() != "main" {
         return Err("티투이의 빌드 승인 화면에서 실행해 주세요.".into());
     }
     let d = LocalData::profile(&root.0);
     let v = Vault::deployments(&root, &org)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    let reply = tauri::async_runtime::spawn_blocking(move || {
         cloud_builds::prepare(
             &d,
             &v,
@@ -109,7 +146,8 @@ pub async fn cloud_build_prepare<R: tauri::Runtime>(
         )
     })
     .await
-    .map_err(|_| "승인 확인창 준비 실패")?
+    .map_err(|_| "승인 확인창 준비 실패")??;
+    wire::decode(reply)
 }
 #[tauri::command]
 pub async fn cloud_build_commit<R: tauri::Runtime>(
@@ -118,17 +156,18 @@ pub async fn cloud_build_commit<R: tauri::Runtime>(
     org: String,
     account_id: String,
     ticket: String,
-) -> Result<Value, String> {
+) -> Result<wire::BuildDecisionReceipt, String> {
     if window.label() != "main" {
         return Err("티투이의 빌드 승인 화면에서 실행해 주세요.".into());
     }
     let d = LocalData::profile(&root.0);
     let v = Vault::deployments(&root, &org)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    let reply = tauri::async_runtime::spawn_blocking(move || {
         cloud_builds::commit(&d, &v, &org, &account_id, &ticket)
     })
     .await
-    .map_err(|_| "승인 처리 결과를 확인하지 못했어요. 재전송하지 말고 콘솔에서 확인해 주세요.")?
+    .map_err(|_| "승인 처리 결과를 확인하지 못했어요. 재전송하지 말고 콘솔에서 확인해 주세요.")??;
+    wire::decode(reply)
 }
 #[tauri::command]
 pub async fn cloud_release_list(
@@ -136,13 +175,14 @@ pub async fn cloud_release_list(
     org: String,
     account_id: String,
     deployment_id: Option<String>,
-) -> Result<Value, String> {
+) -> Result<wire::CloudReleaseList, String> {
     let v = Vault::deployments(&root, &org)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    let reply = tauri::async_runtime::spawn_blocking(move || {
         cloud_releases::list(&v, &org, &account_id, deployment_id.as_deref())
     })
     .await
-    .map_err(|_| "배포 조회 실패")?
+    .map_err(|_| "배포 조회 실패")??;
+    wire::decode_cloud_release_list(reply)
 }
 #[tauri::command]
 pub async fn cloud_release_prepare<R: tauri::Runtime>(
@@ -151,17 +191,18 @@ pub async fn cloud_release_prepare<R: tauri::Runtime>(
     org: String,
     account_id: String,
     request: cloud_releases::Action,
-) -> Result<Value, String> {
+) -> Result<wire::PreparedRelease, String> {
     if window.label() != "main" {
         return Err("티투이 확인창에서 실행해 주세요.".into());
     }
     let d = LocalData::profile(&root.0);
     let v = Vault::deployments(&root, &org)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    let reply = tauri::async_runtime::spawn_blocking(move || {
         cloud_releases::prepare(&d, &v, &org, &account_id, request)
     })
     .await
-    .map_err(|_| "확인창 준비 실패")?
+    .map_err(|_| "확인창 준비 실패")??;
+    wire::decode(reply)
 }
 #[tauri::command]
 pub async fn cloud_release_commit<R: tauri::Runtime>(
@@ -170,17 +211,18 @@ pub async fn cloud_release_commit<R: tauri::Runtime>(
     org: String,
     account_id: String,
     ticket: String,
-) -> Result<Value, String> {
+) -> Result<wire::CloudReleaseReceipt, String> {
     if window.label() != "main" {
         return Err("티투이 확인창에서 실행해 주세요.".into());
     }
     let d = LocalData::profile(&root.0);
     let v = Vault::deployments(&root, &org)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    let reply = tauri::async_runtime::spawn_blocking(move || {
         cloud_releases::commit(&d, &v, &org, &account_id, &ticket)
     })
     .await
-    .map_err(|_| "전송 결과 불명확. 재전송하지 말고 콘솔에서 확인해 주세요.")?
+    .map_err(|_| "전송 결과 불명확. 재전송하지 말고 콘솔에서 확인해 주세요.")??;
+    wire::decode(reply)
 }
 #[tauri::command]
 pub async fn github_actions_list(
@@ -188,11 +230,14 @@ pub async fn github_actions_list(
     org: String,
     account_id: String,
     repo: String,
-) -> Result<Value, String> {
+) -> Result<wire::GitHubWorkflows, String> {
     let v = Vault::deployments(&root, &org)?;
-    tauri::async_runtime::spawn_blocking(move || github_actions::list(&v, &org, &account_id, &repo))
-        .await
-        .map_err(|_| "GitHub 조회 실패")?
+    let reply = tauri::async_runtime::spawn_blocking(move || {
+        github_actions::list(&v, &org, &account_id, &repo)
+    })
+    .await
+    .map_err(|_| "GitHub 조회 실패")??;
+    wire::decode(reply)
 }
 #[tauri::command]
 pub async fn github_actions_schema(
@@ -202,13 +247,14 @@ pub async fn github_actions_schema(
     repo: String,
     workflow_id: u64,
     reference: String,
-) -> Result<Value, String> {
+) -> Result<wire::GitHubWorkflowSchema, String> {
     let v = Vault::deployments(&root, &org)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    let reply = tauri::async_runtime::spawn_blocking(move || {
         github_actions::schema(&v, &org, &account_id, &repo, workflow_id, &reference)
     })
     .await
-    .map_err(|_| "워크플로 조회 실패")?
+    .map_err(|_| "워크플로 조회 실패")??;
+    wire::decode(reply)
 }
 #[tauri::command]
 pub async fn github_actions_prepare<R: tauri::Runtime>(
@@ -217,17 +263,18 @@ pub async fn github_actions_prepare<R: tauri::Runtime>(
     org: String,
     account_id: String,
     request: github_actions::Action,
-) -> Result<Value, String> {
+) -> Result<wire::PreparedGitHubAction, String> {
     if window.label() != "main" {
         return Err("티투이 Mac 앱 확인창에서 실행해 주세요.".into());
     }
     let d = LocalData::profile(&root.0);
     let v = Vault::deployments(&root, &org)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    let reply = tauri::async_runtime::spawn_blocking(move || {
         github_actions::prepare(&d, &v, &org, &account_id, request)
     })
     .await
-    .map_err(|_| "확인창 준비 실패")?
+    .map_err(|_| "확인창 준비 실패")??;
+    wire::decode(reply)
 }
 #[tauri::command]
 pub async fn github_actions_commit<R: tauri::Runtime>(
@@ -236,17 +283,18 @@ pub async fn github_actions_commit<R: tauri::Runtime>(
     org: String,
     account_id: String,
     ticket: String,
-) -> Result<Value, String> {
+) -> Result<wire::GitHubActionReceipt, String> {
     if window.label() != "main" {
         return Err("티투이 Mac 앱 확인창에서 실행해 주세요.".into());
     }
     let d = LocalData::profile(&root.0);
     let v = Vault::deployments(&root, &org)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    let reply = tauri::async_runtime::spawn_blocking(move || {
         github_actions::commit(&d, &v, &org, &account_id, &ticket)
     })
     .await
-    .map_err(|_| "전송 결과 불명확. 재시도하지 말고 GitHub에서 확인해 주세요.")?
+    .map_err(|_| "전송 결과 불명확. 재시도하지 말고 GitHub에서 확인해 주세요.")??;
+    wire::decode(reply)
 }
 pub enum ChatRead<'a> {
     Actions { repo: &'a str },

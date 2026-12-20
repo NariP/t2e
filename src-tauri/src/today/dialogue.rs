@@ -407,7 +407,7 @@ pub(crate) fn run_dialogue(
     })
 }
 
-#[derive(Serialize)]
+#[derive(serde::Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectHandoff {
     org_id: String,

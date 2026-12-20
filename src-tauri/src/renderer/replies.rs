@@ -1,5 +1,6 @@
 use rusqlite::{Connection, OptionalExtension};
-use serde_json::{json, Map, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::{collections::HashMap, sync::Mutex};
 use tauri::{Emitter, Manager};
 
@@ -42,10 +43,50 @@ pub fn update(
         }
     };
 }
-#[tauri::command(async)]
-pub fn reply_snapshot(state: tauri::State<Replies>, session_id: String) -> Result<Value, String> {
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplySnapshot {
+    session_id: String,
+    run_id: String,
+    updated_at: String,
+    sequence: u64,
+    messages: [ReplyMessage; 1],
+}
+
+#[derive(Serialize)]
+struct ReplyMessage {
+    id: String,
+    text: String,
+    role: ReplyRole,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+enum ReplyRole {
+    Assistant,
+}
+
+fn snapshot(state: &Replies, session_id: String) -> Result<Option<ReplySnapshot>, String> {
     let rows = state.0.lock().map_err(|_| "응답 상태를 읽지 못했어요.")?;
-    Ok(rows.get(&session_id).map(|r|json!({"sessionId":session_id,"runId":r.request,"updatedAt":r.at,"sequence":r.sequence,"messages":[{"id":format!("live:{}",r.request),"text":r.text,"role":"assistant"}]})).unwrap_or(Value::Null))
+    Ok(rows.get(&session_id).map(|reply| ReplySnapshot {
+        session_id: session_id.clone(),
+        run_id: reply.request.clone(),
+        updated_at: reply.at.clone(),
+        sequence: reply.sequence,
+        messages: [ReplyMessage {
+            id: format!("live:{}", reply.request),
+            text: reply.text.clone(),
+            role: ReplyRole::Assistant,
+        }],
+    }))
+}
+
+#[tauri::command(async)]
+pub fn reply_snapshot(
+    state: tauri::State<Replies>,
+    session_id: String,
+) -> Result<Option<ReplySnapshot>, String> {
+    snapshot(&state, session_id)
 }
 
 fn saying(text: &str) -> Option<String> {
@@ -63,8 +104,28 @@ fn saying(text: &str) -> Option<String> {
         .map(|part| part.chars().take(240).collect())
 }
 
-pub fn progress(db: &Connection, replies: &Replies, ids: &[String]) -> Result<Value, String> {
-    let mut out = Map::new();
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskProgress {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    at: Option<i64>,
+    steps: i64,
+    #[serde(default)]
+    said: Option<String>,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+pub fn progress(
+    db: &Connection,
+    replies: &Replies,
+    ids: &[String],
+) -> Result<HashMap<String, TaskProgress>, String> {
+    let mut out = HashMap::new();
     for id in ids.iter().take(12) {
         let said = replies
             .0
@@ -72,7 +133,7 @@ pub fn progress(db: &Connection, replies: &Replies, ids: &[String]) -> Result<Va
             .map_err(|_| "응답 상태를 읽지 못했어요.")?
             .get(id)
             .and_then(|reply| saying(&reply.text));
-        let row: Option<Value> = db
+        let row: Option<TaskProgress> = db
             .query_row(
                 "SELECT json_object('text',substr(text,1,400),'detail',substr(detail,1,400),'at',at,
                  'steps',(SELECT count(*) FROM run_activities b WHERE b.request=a.request AND b.detail<>'실행 중'))
@@ -85,9 +146,9 @@ pub fn progress(db: &Connection, replies: &Replies, ids: &[String]) -> Result<Va
             .optional()
             .map_err(crate::err)?
             .and_then(|text| serde_json::from_str(&text).ok());
-        let mut entry = row.unwrap_or_else(|| json!({"steps":0}));
-        entry["said"] = json!(said);
-        entry["error"] = db
+        let mut entry = row.unwrap_or_default();
+        entry.said = said;
+        entry.error = db
             .query_row(
                 "SELECT CASE WHEN role='error' THEN substr(body,1,400) END FROM messages
                  WHERE thread_id=? AND role IN ('assistant','error') ORDER BY id DESC LIMIT 1",
@@ -96,11 +157,10 @@ pub fn progress(db: &Connection, replies: &Replies, ids: &[String]) -> Result<Va
             )
             .optional()
             .map_err(crate::err)?
-            .flatten()
-            .map_or(Value::Null, Value::String);
+            .flatten();
         out.insert(id.clone(), entry);
     }
-    Ok(Value::Object(out))
+    Ok(out)
 }
 
 #[tauri::command(async)]
@@ -108,13 +168,61 @@ pub fn task_progress(
     root: tauri::State<'_, crate::profile::ProfileRoot>,
     state: tauri::State<'_, Replies>,
     ids: Vec<String>,
-) -> Result<Value, String> {
+) -> Result<HashMap<String, TaskProgress>, String> {
     progress(&crate::workspace::model::database(&root.0)?, &state, &ids)
 }
 
 #[cfg(test)]
 mod tests {
     use super::saying;
+
+    #[test]
+    fn reply_snapshot_wire_keeps_live_message_and_null_shapes() {
+        let replies = super::Replies::default();
+        assert_eq!(
+            serde_json::to_value(super::snapshot(&replies, "missing".into()).unwrap()).unwrap(),
+            serde_json::Value::Null
+        );
+        replies.0.lock().unwrap().insert(
+            "chat".into(),
+            super::Reply {
+                request: "run".into(),
+                sequence: 2,
+                at: "time".into(),
+                text: "Draft".into(),
+            },
+        );
+        assert_eq!(
+            serde_json::to_value(super::snapshot(&replies, "chat".into()).unwrap()).unwrap(),
+            serde_json::json!({
+                "sessionId": "chat", "runId": "run", "updatedAt": "time", "sequence": 2,
+                "messages": [{"id": "live:run", "text": "Draft", "role": "assistant"}]
+            })
+        );
+    }
+
+    #[test]
+    fn task_progress_wire_keeps_sql_keys_and_absent_activity_fields() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("../../schema.sql")).unwrap();
+        db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Fixture','team');
+            INSERT INTO threads(id,space_id,title) VALUES('chat','p','Chat'),('idle','p','Idle');
+            INSERT INTO run_jobs(id,thread_id,record) VALUES('run','chat','{\"state\":\"running\",\"nextAt\":0}');
+            INSERT INTO run_activities(thread_id,request,text,detail,at) VALUES('chat','run','Testing','Finished',1);").unwrap();
+        let result = super::progress(
+            &db,
+            &super::Replies::default(),
+            &["chat".into(), "idle".into()],
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(result).unwrap(),
+            serde_json::json!({
+                "chat":{"text":"Testing","detail":"Finished","at":1,"steps":1,"error":null,"said":null},
+                "idle":{"steps":0,"error":null,"said":null}
+            })
+        );
+    }
 
     #[test]
     fn the_latest_finished_thought_is_shown_without_code() {

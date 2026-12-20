@@ -596,12 +596,7 @@ fn the_project_terminal_gets_the_same_identity_and_credential() {
     let start = Instant::now();
     let output = loop {
         let read = terminals.read(&id, 0).unwrap();
-        let bytes: Vec<u8> = read["bytes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|b| b.as_u64().unwrap() as u8)
-            .collect();
+        let bytes = read.bytes;
         let text = String::from_utf8_lossy(&bytes).into_owned();
         if text.lines().any(|l| {
             l.trim()

@@ -181,16 +181,26 @@ pub fn run(
         other => edit(&mut db, org, other),
     }
 }
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceBalance {
+    service: String,
+    value: String,
+    unit: String,
+    binding: Option<Binding>,
+}
+
 #[tauri::command(async)]
 pub fn usage_balances(
     root: State<ProfileRoot>,
     organization: String,
     action: Action,
-) -> Result<Value> {
-    run(&root, &organization, action, |call| {
+) -> Result<Vec<ServiceBalance>> {
+    let reply = run(&root, &organization, action, |call| {
         if crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
             return Err("Online balances are disabled in isolated profiles.".into());
         }
         crate::artifacts::run_local_action(&root, call)
-    })
+    })?;
+    serde_json::from_value(reply).map_err(err)
 }

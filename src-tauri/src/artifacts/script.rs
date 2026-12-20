@@ -184,17 +184,56 @@ pub fn handle(
     Ok(json!({"completed":results.len(),"total":rows.len(),"results":results}))
 }
 
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptStep {
+    connector: Uuid,
+    name: String,
+    revision: u64,
+    action: String,
+    title: String,
+    operation: crate::artifacts::manifest::Operation,
+    endpoint: String,
+    account: Option<String>,
+    input: Value,
+}
+#[derive(Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScriptReview {
+    ticket: String,
+    run_id: Uuid,
+    steps: Vec<ScriptStep>,
+}
+#[derive(Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScriptResult {
+    completed: usize,
+    total: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failed_step: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+    results: Vec<Value>,
+}
+#[derive(Deserialize, serde::Serialize)]
+#[serde(untagged)]
+pub enum ScriptReply {
+    Review(ScriptReview),
+    Result(ScriptResult),
+}
+
 #[tauri::command]
 pub async fn artifact_script(
     root: tauri::State<'_, ProfileRoot>,
     request: Run,
-) -> Result<Value, String> {
+) -> Result<ScriptReply, String> {
     let root = ProfileRoot(root.0.clone());
-    tauri::async_runtime::spawn_blocking(move || {
+    let value = tauri::async_runtime::spawn_blocking(move || {
         handle(&root, request, |call| {
             crate::artifacts::run_local_action(&root, call)
         })
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    serde_json::from_value(value).map_err(crate::err)
 }

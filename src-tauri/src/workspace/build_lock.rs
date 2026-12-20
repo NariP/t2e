@@ -155,21 +155,19 @@ fn monitor(terminals: &Terminals, id: &str, marker: &[u8]) {
     let mut tail = Vec::new();
     let mut next = 0;
     while let Ok(page) = terminals.read(id, next) {
-        if page["running"] != true {
+        if !page.running {
             break;
         }
-        let Some(bytes) = page["bytes"].as_array() else {
-            break;
-        };
-        if page["reset"] == true {
+        let bytes = &page.bytes;
+        if page.reset {
             tail.clear()
         }
-        tail.extend(bytes.iter().filter_map(|n| n.as_u64().map(|n| n as u8)));
+        tail.extend_from_slice(bytes);
         if tail.windows(marker.len()).any(|window| window == marker) {
             break;
         }
         tail.drain(..tail.len().saturating_sub(marker.len() - 1));
-        next = page["next"].as_u64().unwrap_or(next);
+        next = page.next;
         if bytes.len() < 65536 {
             thread::sleep(Duration::from_millis(80))
         }

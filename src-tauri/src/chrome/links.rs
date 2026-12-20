@@ -100,12 +100,40 @@ pub(crate) fn settings(
     Ok(data)
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LinkTarget {
+    org: String,
+    profile_id: String,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChromeProfile {
+    org: String,
+    profile_id: String,
+    paused: bool,
+    profile_name: String,
+    account: Option<String>,
+    label: String,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChromeLinkSettings {
+    profiles: Vec<ChromeProfile>,
+    default_profile: Option<LinkTarget>,
+    organizations: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    default_hidden: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    show: Option<String>,
+}
+
 #[tauri::command(async)]
 pub fn chrome_link_settings(
     root: State<ProfileRoot>,
     change: Option<LinkChange>,
-) -> Result<Value, String> {
-    settings(&root.0, "", change)
+) -> Result<ChromeLinkSettings, String> {
+    serde_json::from_value(settings(&root.0, "", change)?).map_err(crate::err)
 }
 
 pub(crate) fn open(

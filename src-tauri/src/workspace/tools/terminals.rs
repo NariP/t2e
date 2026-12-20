@@ -27,24 +27,19 @@ fn text(args: &Value, key: &str) -> Result<String> {
         .ok_or_else(|| format!("Add {key}."))
 }
 
-fn page(read: &Value) -> Value {
-    let bytes: Vec<u8> = read["bytes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|n| n.as_u64().and_then(|n| u8::try_from(n).ok()))
-        .collect();
+fn page(read: &crate::renderer::terminals::TerminalRead) -> Value {
+    let bytes = &read.bytes;
     let mut cut = bytes.len().min(READ_BYTES);
     while cut < bytes.len() && cut > 0 && bytes[cut] & 0xC0 == 0x80 {
         cut -= 1;
     }
-    let next = read["next"].as_u64().unwrap_or(0) - (bytes.len() - cut) as u64;
+    let next = read.next - (bytes.len() - cut) as u64;
     json!({
         "text": String::from_utf8_lossy(&bytes[..cut]),
         "next": next,
         "more": cut < bytes.len(),
-        "running": read["running"],
-        "reset": read["reset"],
+        "running": read.running,
+        "reset": read.reset,
     })
 }
 
@@ -89,7 +84,7 @@ fn run(
         return Err("Add the command to run as text.".into());
     }
     let wait = std::time::Duration::from_secs(wait_seconds(args));
-    let mut next = terminals.read(id, u64::MAX)?["next"].as_u64().unwrap_or(0);
+    let mut next = terminals.read(id, u64::MAX)?.next;
     let token = uuid::Uuid::new_v4();
     let queued = match build_lock::heavy(command) {
         Some(heavy) => {
@@ -107,23 +102,17 @@ fn run(
     let mut output = Vec::new();
     loop {
         let page = terminals.read(id, next)?;
-        if page["reset"] == true {
+        if page.reset {
             output.clear();
         }
-        output.extend(
-            page["bytes"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|n| n.as_u64().and_then(|n| u8::try_from(n).ok())),
-        );
-        next = page["next"].as_u64().unwrap_or(next);
+        output.extend_from_slice(&page.bytes);
+        next = page.next;
         if let Some((end, code)) = finished(&output, &marker) {
             return Ok(
                 json!({"done":true,"timedOut":false,"exitCode":code,"tail":tail(&output[..end]),"next":next}),
             );
         }
-        if page["running"] != true {
+        if !page.running {
             return Ok(
                 json!({"done":false,"running":false,"timedOut":false,"exitCode":null,"tail":tail(&output),"next":next,
                 "note":"The shell ended before the command finished."}),

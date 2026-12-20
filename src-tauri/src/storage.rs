@@ -260,9 +260,23 @@ pub fn clean_reviewed(root: &std::path::Path, ticket: &str) -> Result<()> {
     }
     disk::clean(root, &plan)
 }
+#[derive(serde::Serialize)]
+pub struct StorageReview {
+    items: Vec<disk::Item>,
+    expires: i64,
+}
+
 #[tauri::command(async)]
-pub fn storage_review(root: State<ProfileRoot>, ticket: String) -> Result<serde_json::Value> {
-    review_items(&root.0, &ticket)
+pub fn storage_review(root: State<ProfileRoot>, ticket: String) -> Result<StorageReview> {
+    storage_review_data(&root.0, &ticket)
+}
+fn storage_review_data(root: &std::path::Path, ticket: &str) -> Result<StorageReview> {
+    let db = crate::workspace::model::database(root)?;
+    let (_, items, expires) = reviewed(&db, ticket)?;
+    Ok(StorageReview {
+        items: serde_json::from_value(items).map_err(crate::err)?,
+        expires,
+    })
 }
 #[tauri::command(async)]
 pub fn storage_clean_reviewed(
@@ -668,4 +682,21 @@ mod assertion_acceptance {
             .unwrap();
         observe(display, (false, false));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn storage_review_keeps_the_original_items_and_expiration() {
+    let (profile, db) = crate::test_support::profile_database();
+    db.execute_batch(
+        "INSERT INTO threads(id,space_id,title) VALUES('fixture-thread','today','Fixture');",
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO storage_reviews(ticket,thread_id,selected,items,expires) VALUES('fixture','fixture-thread','[]',?,unixepoch()+60)",
+        [r#"[{"id":"fixture","bytes":20,"busy":false}]"#],
+    ).unwrap();
+    let old = review_items(profile.path(), "fixture").unwrap();
+    let typed = storage_review_data(profile.path(), "fixture").unwrap();
+    assert_eq!(serde_json::to_value(typed).unwrap(), old);
 }

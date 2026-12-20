@@ -449,12 +449,64 @@ pub(crate) fn revoke_preview(id: uuid::Uuid) {
         }
     }
 }
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RemoteDevice {
+    id: String,
+    name: String,
+    organization: String,
+    organizations: Vec<String>,
+    writable: bool,
+    expires: i64,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoteStatus {
+    pending_code_id: Option<String>,
+    url: Option<String>,
+    devices: Vec<RemoteDevice>,
+    restore_on_launch: bool,
+    restore_error: Option<String>,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PairingCode {
+    id: String,
+    code: String,
+    expires: i64,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClientRequest {
+    id: String,
+    prompt: String,
+    state: String,
+    response: Option<String>,
+    thread: Option<String>,
+    device: String,
+    thread_title: Option<String>,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClientRequestState {
+    id: uuid::Uuid,
+    state: String,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(untagged)]
+pub enum RemoteReply {
+    Status(RemoteStatus),
+    PairingCode(PairingCode),
+    ClientInbox(Vec<ClientRequest>),
+    ClientState(ClientRequestState),
+}
+
 #[tauri::command]
 pub async fn remote_control(
     profile: State<'_, ProfileRoot>,
     remote: State<'_, Remote>,
     action: Action,
-) -> Result<Value, String> {
+) -> Result<RemoteReply, String> {
     let root = profile.0.clone();
     let lock = Arc::clone(&remote.0);
     let host = remote
@@ -462,9 +514,10 @@ pub async fn remote_control(
         .lock()
         .map_err(|_| "Remote service unavailable")?
         .clone();
-    tauri::async_runtime::spawn_blocking(move || control(host, &lock, root, action))
+    let value = tauri::async_runtime::spawn_blocking(move || control(host, &lock, root, action))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    serde_json::from_value(value).map_err(crate::err)
 }
 #[cfg(test)]
 mod rpc_tests;
