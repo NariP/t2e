@@ -129,3 +129,14 @@ pub(super) fn usage_event_keys(tx: &Transaction) -> Result<()> {
     tx.execute_batch("CREATE INDEX usage_source_session ON usage_events(source,session);")
         .map_err(err)
 }
+
+pub(super) fn restart_resume_timestamps(tx: &Transaction) -> Result<()> {
+    rebuild(
+        tx,
+        "restart_resumes",
+        "(request TEXT PRIMARY KEY, created_at INTEGER NOT NULL DEFAULT (unixepoch())) STRICT",
+        &[("request", "request")],
+    )?;
+    tx.execute_batch("CREATE INDEX restart_resumes_created ON restart_resumes(created_at);")
+        .map_err(err)
+}

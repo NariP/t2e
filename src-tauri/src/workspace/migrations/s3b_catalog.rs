@@ -104,4 +104,11 @@ const S3B: &[Migration] = &[
              END;"
         ),
     },
+    Migration {
+        version: 18,
+        name: "restart_resume_timestamps",
+        destructive: true,
+        rebuilds: true,
+        up: Up::Run(consolidate::restart_resume_timestamps),
+    },
 ];
