@@ -20,8 +20,6 @@ pub mod journal;
 pub(crate) mod memory_tools;
 #[path = "relay.rs"]
 pub mod relay;
-#[path = "reminders.rs"]
-pub mod reminders;
 #[path = "run_context.rs"]
 mod run_context;
 #[path = "stale_tasks.rs"]

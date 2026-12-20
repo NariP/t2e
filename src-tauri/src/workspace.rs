@@ -88,8 +88,7 @@ fn renderer_summary(root: &Path, known: Option<&str>) -> Result<Value, String> {
     Ok(response)
 }
 #[tauri::command(async)]
-pub fn workspace_mutate<R: tauri::Runtime>(
-    app: tauri::AppHandle<R>,
+pub fn workspace_mutate(
     profile: State<'_, ProfileRoot>,
     request: Mutation,
 ) -> Result<Value, String> {
@@ -102,10 +101,6 @@ pub fn workspace_mutate<R: tauri::Runtime>(
         model::recover_interrupted(&mut db, id)?;
         return model::mutate(&mut db, request);
     }
-    let journal = matches!(
-        &request,
-        Mutation::SaveEntry { .. } | Mutation::DeleteEntry { .. }
-    );
     let wake_changed = matches!(
         &request,
         Mutation::AnswerDecision { .. }
@@ -143,10 +138,6 @@ pub fn workspace_mutate<R: tauri::Runtime>(
     }
     if wake_changed {
         crate::jobs::notify_wakes(&profile.0);
-    }
-    if journal {
-        use tauri::Emitter;
-        let _ = app.emit("t2e:journal-scheduled", ());
     }
     Ok(value)
 }

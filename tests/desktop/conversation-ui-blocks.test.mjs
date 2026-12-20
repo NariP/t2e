@@ -284,7 +284,6 @@ test("the remaining t2e-ui components draw in a reply: layout and text, tabs and
       title: "Check the proof",
       body: "Print shop",
       source: null,
-      remindAt: null,
     },
   });
   const specs = [report, live({ routine: routine.id, bot })];

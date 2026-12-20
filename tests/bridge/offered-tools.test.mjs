@@ -276,7 +276,6 @@ test("browser, chrome_profile, and mobile allow read actions without approval an
     "list",
     "snapshot",
     "inspect",
-    "receipts",
     "login_accounts",
     "open",
     "navigate",
@@ -284,6 +283,7 @@ test("browser, chrome_profile, and mobile allow read actions without approval an
     "close",
   ])
     assert.equal(needsAppToolApproval("browser", { action }), false, action);
+  assert.doesNotMatch(toolHelp("browser").instructions, /\breceipts\b/);
   for (const action of ["button", "autofill", "login_fill"])
     assert.equal(needsAppToolApproval("browser", { action }), true, action);
 

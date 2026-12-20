@@ -211,8 +211,8 @@
   },
   {
     "suite": "node",
-    "file": "tests/backend/journal-reminders.test.mjs",
-    "name": "saved ideas and rescheduled reminders reach the originating project conversation exactly once",
+    "file": "tests/backend/journal-memos.test.mjs",
+    "name": "a saved memo keeps its original message link after an edit",
     "ids": [
       "F06-02"
     ]

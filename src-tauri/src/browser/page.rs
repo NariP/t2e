@@ -6,7 +6,6 @@ use uuid::Uuid;
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Action {
-    Receipts {},
     Link { started: f64, target: String },
     Button { started: f64, label: String },
     Inspect {},
@@ -38,10 +37,6 @@ pub(crate) fn page_run(
     }
     if matches!(&action,Action::Search{text,..} if text.len()>1024) {
         return Err("Search text exceeds limit".into());
-    }
-    if matches!(action, Action::Receipts {}) {
-        let db = crate::workspace::model::database(&app.state::<crate::profile::ProfileRoot>().0)?;
-        return receipts(&db, org);
     }
     let destination = match &action {
         Action::Link { target, .. } => {
@@ -102,13 +97,4 @@ pub async fn browser_page(
     tauri::async_runtime::spawn_blocking(move || page_run(&app, &org, tab, &url, action))
         .await
         .map_err(|_| "Page action failed")?
-}
-
-pub(crate) fn receipts(db: &rusqlite::Connection, org: &str) -> Result<Value, String> {
-    if !crate::workspace::model::table_exists(db, "browser_publications")? {
-        return Ok(json!([]));
-    }
-    let mut q=db.prepare("SELECT origin,state,created FROM browser_publications WHERE org=? ORDER BY created DESC,rowid DESC LIMIT 30").map_err(|e|e.to_string())?;
-    let list=q.query_map([org],|r|Ok(json!({"origin":r.get::<_,String>(0)?,"state":r.get::<_,String>(1)?,"at":r.get::<_,i64>(2)?}))).map_err(|e|e.to_string())?.collect::<rusqlite::Result<Vec<_>>>().map_err(|e|e.to_string())?;
-    Ok(json!(list))
 }

@@ -207,7 +207,7 @@ pub(crate) struct StartsHeld {
 }
 
 pub(crate) fn hold_starts(root: &Path) -> Result<StartsHeld> {
-    let gate = migrations::until(std::time::Duration::from_secs(5), || {
+    let gate = migrations::until(root, std::time::Duration::from_secs(5), || {
         migrations::exclusive_file(root, STARTS)
     })?;
     Ok(StartsHeld { _gate: gate })

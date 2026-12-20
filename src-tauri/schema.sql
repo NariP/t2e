@@ -124,8 +124,6 @@ CREATE TABLE inbox_watches(
  id INTEGER PRIMARY KEY,bot TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,source TEXT NOT NULL REFERENCES inbox_sources(id) ON DELETE CASCADE,
  sender TEXT NOT NULL,subject TEXT NOT NULL,priority INTEGER NOT NULL,since INTEGER NOT NULL,UNIQUE(bot,source,sender,subject));
 CREATE TABLE journal(id INTEGER PRIMARY KEY,kind TEXT NOT NULL CHECK(kind IN ('todo','journal','memo')),org TEXT NOT NULL,project TEXT REFERENCES spaces(id),day TEXT NOT NULL,tag TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,source INTEGER REFERENCES messages(id) ON DELETE SET NULL,evidence TEXT NOT NULL DEFAULT '');
-CREATE TABLE journal_captures(entry INTEGER PRIMARY KEY REFERENCES journal(id) ON DELETE CASCADE,kind TEXT NOT NULL CHECK(kind IN ('idea','reminder')),due INTEGER,delivered INTEGER);
-CREATE TABLE journal_destinations(space TEXT PRIMARY KEY REFERENCES spaces(id),thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE);
 CREATE TABLE journal_record_keys(key TEXT PRIMARY KEY,entry INTEGER NOT NULL UNIQUE REFERENCES journal(id) ON DELETE CASCADE);
 CREATE TABLE live_decisions(decision TEXT PRIMARY KEY REFERENCES thread_decisions(id) ON DELETE CASCADE,thread TEXT NOT NULL,questions TEXT NOT NULL);
 CREATE TABLE media_chunks(digest TEXT NOT NULL REFERENCES media_objects(digest) ON DELETE CASCADE, sequence INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(digest,sequence));
@@ -274,7 +272,6 @@ CREATE TABLE tasks(request TEXT PRIMARY KEY,parent TEXT NOT NULL REFERENCES thre
 CREATE TABLE thread_activity(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,updated TEXT NOT NULL);
 CREATE TABLE thread_checkpoints(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,through INTEGER NOT NULL,summary TEXT NOT NULL);
 CREATE TABLE thread_compacted(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE);
-CREATE TABLE thread_context(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,digest TEXT NOT NULL);
 CREATE TABLE thread_context_sections(thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,runner TEXT NOT NULL,section TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(thread,runner,section));
 CREATE TABLE thread_decisions(id TEXT PRIMARY KEY,thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,source TEXT NOT NULL UNIQUE,root TEXT NOT NULL,kind TEXT NOT NULL,prompt TEXT NOT NULL,choices TEXT NOT NULL,options TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'pending',answer TEXT NOT NULL DEFAULT '',resume TEXT UNIQUE, placed INTEGER);
 CREATE TABLE thread_handoff(thread TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE);
@@ -347,15 +344,16 @@ CREATE INDEX inbox_analysis_pending ON inbox_analysis(due) WHERE result IS NULL 
 CREATE INDEX inbox_errors_group ON inbox_error_members(source,group_id);
 CREATE INDEX inbox_feedback ON notices(source,place,sender,reacted);
 CREATE INDEX inbox_sources_by_org ON inbox_sources(org,id);
-CREATE INDEX journal_due ON journal_captures(due) WHERE due IS NOT NULL AND delivered IS NULL;
 CREATE INDEX journal_scope_date ON journal(org,day);
 CREATE INDEX mail_by_source ON conversation_mail(source);
 CREATE INDEX media_links_by_object ON media_links(digest,thread);
 CREATE INDEX memories_by_org_scope ON memories(org,scope_kind,archived,id);
 CREATE INDEX memories_by_space ON memories(space,id);
+CREATE INDEX memories_source_ref ON memories(source_ref);
 CREATE INDEX messages_by_edit ON messages(thread,edit_version);
 CREATE INDEX messages_by_thread ON messages(thread,id);
 CREATE INDEX notices_pending ON relay_notices(thread,delivered,message);
+CREATE INDEX notices_todo ON notices(todo) WHERE todo IS NOT NULL;
 CREATE INDEX peer_reviews_by_thread ON peer_reviews(thread);
 CREATE INDEX pending_by_thread ON thread_decisions(thread,state);
 CREATE INDEX proposal_activity_at ON proposal_activity(at);
@@ -363,12 +361,14 @@ CREATE INDEX proposal_day ON proposal_details(day);
 CREATE INDEX proposal_metrics ON improvement_verifications(proposal,id);
 CREATE INDEX proposal_tool_at ON proposal_tool(at);
 CREATE INDEX repeated_prompts ON prompt_observations(org,space,pattern);
+CREATE INDEX restart_resume_links_root_thread ON restart_resume_links(root, thread);
 CREATE INDEX routine_pending ON routine_runs(status,due);
 CREATE INDEX routines_after ON routines(parent) WHERE parent IS NOT NULL;
 CREATE INDEX routines_by_org ON routines(org);
 CREATE INDEX routines_due ON routines(next_at) WHERE enabled=1 AND next_at IS NOT NULL;
 CREATE INDEX run_activities_thread ON run_activities(thread,id);
 CREATE INDEX run_jobs_state ON run_jobs(json_extract(record,'$.state'),started);
+CREATE INDEX run_jobs_thread ON run_jobs(thread);
 CREATE INDEX run_jobs_wait ON run_jobs(subject) WHERE subject IS NOT NULL;
 CREATE INDEX run_lessons_space ON run_lessons(org, space, updated DESC);
 CREATE UNIQUE INDEX runner_profiles_active_idx
@@ -382,6 +382,7 @@ CREATE INDEX tickets_by_thread ON tickets(thread);
 CREATE INDEX today_messages_at ON today_message_times(at);
 CREATE INDEX usage_period ON usage_events(at);
 CREATE INDEX usage_session ON usage_events(provider,session,source);
+CREATE INDEX wait_roots_root ON wait_roots(root);
 CREATE INDEX workflow_runs_state ON workflow_runs(state,updated);
 CREATE INDEX worktree_queue ON worktree_locks(process,root,ticket);
 CREATE TRIGGER background_receipt AFTER UPDATE OF state ON background_commands

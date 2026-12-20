@@ -330,7 +330,6 @@ fn cycle(app: &AppHandle, root: &Path, first: bool) -> Result<Option<i64>> {
     if !crate::today::pending_reports(&db)?.is_empty() {
         summarize_in_background(app, root);
     }
-    let reminders = crate::workspace::model::reminders::tick(&mut db, now())?;
     if db.total_changes() > before {
         let _ = app.emit("t2e:jobs", ());
     }
@@ -366,7 +365,6 @@ fn cycle(app: &AppHandle, root: &Path, first: bool) -> Result<Option<i64>> {
     }
     Ok(model::next(&db, now())?
         .into_iter()
-        .chain(reminders)
         .chain(reports)
         .chain(suggestions)
         .chain(stale)

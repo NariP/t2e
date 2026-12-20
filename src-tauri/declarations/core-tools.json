@@ -502,15 +502,14 @@
   {
     "name": "browser",
     "botChat": true,
-    "batch": {"actions": ["", "list", "snapshot", "inspect", "receipts", "login_accounts"]},
+    "batch": {"actions": ["", "list", "snapshot", "inspect", "login_accounts"]},
     "mutating": true,
-    "description": "browser:{action?:list|open|show|navigate|back|forward|reload|sound|close|inspect|snapshot|receipts|link|button|scroll|search|login_accounts|login_fill|autofill,org?,tabId?,url?,show?,started?,target?,label?,direction?,text?,accountId?,on?} controls the isolated in-app WebView for this organization. Reads (list, inspect, snapshot, receipts, login_accounts) and HTTP(S) navigation/tab housekeeping (open, show, navigate, back, forward, reload, scroll, close, sound, link) run directly in writable chats; publish, upload, evaluate, credential fill, and non-HTTP(S) URLs require approval and never expose saved passwords or contact profile field values. Tabs start muted; use sound with on:true only when the user wants to hear a page. Use connected Chrome for file attachments and publication, with user confirmation.",
+    "description": "browser:{action?:list|open|show|navigate|back|forward|reload|sound|close|inspect|snapshot|link|button|scroll|search|login_accounts|login_fill|autofill,org?,tabId?,url?,show?,started?,target?,label?,direction?,text?,accountId?,on?} controls the isolated in-app WebView for this organization. Reads (list, inspect, snapshot, login_accounts) and HTTP(S) navigation/tab housekeeping (open, show, navigate, back, forward, reload, scroll, close, sound, link) run directly in writable chats; publish, upload, evaluate, credential fill, and non-HTTP(S) URLs require approval and never expose saved passwords or contact profile field values. Tabs start muted; use sound with on:true only when the user wants to hear a page. Use connected Chrome for file attachments and publication, with user confirmation.",
     "readOnlyActions": [
       "",
       "list",
       "snapshot",
       "inspect",
-      "receipts",
       "login_accounts"
     ]
   },

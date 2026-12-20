@@ -1,4 +1,4 @@
-use super::Result;
+use super::{Language, Result};
 use crate::err;
 use rusqlite::{
     backup::{Backup, StepResult},
@@ -25,12 +25,17 @@ fn free_bytes(path: &Path) -> Result<u64> {
     Ok(stat.f_bavail.saturating_mul(stat.f_frsize))
 }
 
-pub(super) fn ensure_room(need: u64, free: u64) -> Result<()> {
+pub(super) fn ensure_room(need: u64, free: u64, language: Language) -> Result<()> {
     if free < need.saturating_add(SPARE_BYTES) {
-        return Err(format!(
-            "저장소를 새 형식으로 바꾸기 전에 백업할 공간이 모자라요. {}MB를 비우고 다시 열어 주세요.",
-            (need.saturating_add(SPARE_BYTES) - free).div_ceil(1024 * 1024)
-        ));
+        let missing = (need.saturating_add(SPARE_BYTES) - free).div_ceil(1024 * 1024);
+        return Err(match language {
+            Language::English => format!(
+                "There is not enough space to back up the workspace before upgrading. Free {missing} MB and open the app again."
+            ),
+            Language::Korean => format!(
+                "저장소를 새 형식으로 바꾸기 전에 백업할 공간이 모자라요. {missing}MB를 비우고 다시 열어 주세요."
+            ),
+        });
     }
     Ok(())
 }
@@ -44,7 +49,11 @@ pub fn write(db: &Connection, target: &Path) -> Result<()> {
             |row| row.get(0),
         )
         .map_err(err)?;
-    ensure_room(size.max(0) as u64, free_bytes(dir)?)?;
+    ensure_room(
+        size.max(0) as u64,
+        free_bytes(dir)?,
+        Language::for_database(db),
+    )?;
     let partial = tempfile::Builder::new()
         .prefix(PARTIAL)
         .tempfile_in(dir)
@@ -74,7 +83,7 @@ pub(super) fn before(
     db: &Connection,
     root: &Path,
     first: i64,
-    rewrites: bool,
+    first_destructive: Option<i64>,
 ) -> Result<Option<PathBuf>> {
     let used: bool = db
         .query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema)", [], |row| {
@@ -87,10 +96,10 @@ pub(super) fn before(
         .ok()
         .map(|name| dir.join(name.trim()))
         .filter(|path| path.is_file());
-    if first > 1 && earlier.is_some() {
-        return Ok(earlier);
+    if let Some(earlier) = earlier {
+        return Ok(Some(earlier));
     }
-    if !used || (first > 1 && !rewrites) {
+    if !used || (first > 1 && first_destructive.is_none()) {
         return Ok(None);
     }
     fs::DirBuilder::new()
@@ -103,17 +112,16 @@ pub(super) fn before(
             let _ = fs::remove_file(dir.join(name));
         }
     }
-    if first == 1 {
-        let target = dir.join(FIRST);
-        if !target.exists() {
-            write(db, &target)?;
-        }
-        fs::write(&marker, FIRST).map_err(err)?;
-        return Ok(Some(target));
-    }
-    let name = format!("{PREFIX}{first}.sqlite3");
+    let name = match (first, first_destructive) {
+        // A previously restored v0 workspace can contain work newer than the permanent backup.
+        (1, Some(version)) if dir.join(FIRST).exists() => format!("{PREFIX}{version}.sqlite3"),
+        (1, _) => FIRST.to_owned(),
+        _ => format!("{PREFIX}{first}.sqlite3"),
+    };
     let target = dir.join(&name);
-    write(db, &target)?;
+    if name != FIRST || !target.exists() {
+        write(db, &target)?;
+    }
     fs::write(&marker, name).map_err(err)?;
     Ok(Some(target))
 }

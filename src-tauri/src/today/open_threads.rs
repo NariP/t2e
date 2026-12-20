@@ -47,33 +47,21 @@ fn sources(
     let mut items = Vec::new();
 
     if has_table(db, "journal")? {
-        let has_captures = has_table(db, "journal_captures")?;
         let has_rj = has_table(db, "renderer_journal")?;
-        let due_col = if has_captures { "jc.due" } else { "NULL" };
-        let source_id_col = if has_rj {
-            "coalesce(rj.public_id, cast(j.id as text))"
+        let (source_id_col, renderer_join) = if has_rj {
+            (
+                "coalesce(rj.public_id, cast(j.id as text))",
+                "LEFT JOIN renderer_journal rj ON rj.entry = j.id",
+            )
         } else {
-            "cast(j.id as text)"
+            ("cast(j.id as text)", "")
         };
-        let joins = format!(
-            "{}{}{}",
-            if has_captures {
-                " LEFT JOIN journal_captures jc ON jc.entry = j.id"
-            } else {
-                ""
-            },
-            if has_rj {
-                " LEFT JOIN renderer_journal rj ON rj.entry = j.id"
-            } else {
-                ""
-            },
-            " LEFT JOIN spaces sp ON sp.id = j.project"
-        );
         let sql = format!(
             "SELECT j.id, j.org, {source_id_col},
                     CASE WHEN j.source IS NOT NULL THEN 'msg:#' || j.source ELSE 'journal:#' || j.id END,
-                    j.title, {due_col}, nullif(trim(j.day), ''), j.project
-             FROM journal j{joins}
+                    j.title, nullif(trim(j.day), ''), j.project
+             FROM journal j {renderer_join}
+             LEFT JOIN spaces sp ON sp.id = j.project
              WHERE j.kind = 'todo'
                AND trim(coalesce(j.evidence, '')) = ''
                AND (j.project IS NULL OR (sp.org=j.org AND sp.connected=1))
@@ -84,8 +72,6 @@ fn sources(
         let rows = stmt
             .query_map(params![org_filter, hidden_json], |r| {
                 let row_id: i64 = r.get(0)?;
-                let due_ts: Option<i64> = r.get(5)?;
-                let day: Option<String> = r.get(6)?;
                 Ok(OpenThreadItem {
                     id: format!("journal:{row_id}"),
                     org: r.get(1)?,
@@ -93,8 +79,8 @@ fn sources(
                     source_id: r.get(2)?,
                     source_ref: r.get(3)?,
                     title: r.get(4)?,
-                    due_at: ts_iso(due_ts).or(day),
-                    project_id: r.get(7)?,
+                    due_at: r.get(5)?,
+                    project_id: r.get(6)?,
                     routine_id: None,
                 })
             })

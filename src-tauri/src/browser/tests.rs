@@ -100,17 +100,8 @@ fn p78_builtin_actions_exclude_upload_and_publication() {
 }
 
 #[test]
-fn browser_preserves_legacy_receipts_without_exposing_other_organizations() {
-    let root = tempfile::tempdir().unwrap();
-    let db = crate::workspace::model::database(root.path()).unwrap();
-    assert_eq!(page::receipts(&db, "acme").unwrap(), json!([]));
-    db.execute_batch("CREATE TABLE browser_publications(ticket TEXT PRIMARY KEY,org TEXT NOT NULL,origin TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL DEFAULT(unixepoch()));INSERT INTO browser_publications(ticket,org,origin,state,created) VALUES ('1','acme','https://site.example.test','uncertain',1),('2','acme','https://site.example.test','dispatched',2)").unwrap();
-    drop(db);
-    let db = crate::workspace::model::database(root.path()).unwrap();
-    let old = page::receipts(&db, "acme").unwrap();
-    assert_eq!(old[0]["state"], "dispatched");
-    assert_eq!(old[1]["state"], "uncertain");
-    assert_eq!(page::receipts(&db, "other").unwrap(), json!([]));
+fn browser_rejects_the_removed_publication_receipts_action() {
+    assert!(serde_json::from_value::<page::Action>(json!({"kind": "receipts"})).is_err());
 }
 #[test]
 fn a_named_login_space_belongs_to_its_organization_whatever_the_add_on() {

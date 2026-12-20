@@ -1,4 +1,4 @@
-use super::Result;
+use super::{Language, Result};
 use crate::{err, organizations::background};
 use rusqlite::Connection;
 use std::{
@@ -10,7 +10,12 @@ use std::{
 
 const SCHEMA: &str = "schema.lock";
 pub(super) const RETRY: Duration = Duration::from_millis(100);
-pub(super) const BUSY: &str = "진행 중인 백그라운드 작업이 있어 저장소를 새 형식으로 바꾸지 못했어요. 작업이 끝난 뒤 다시 시도해 주세요.";
+pub(super) fn busy(language: Language) -> &'static str {
+    language.text(
+        "The workspace could not be upgraded while background work is running. Try again when it finishes.",
+        "진행 중인 백그라운드 작업이 있어 저장소를 새 형식으로 바꾸지 못했어요. 작업이 끝난 뒤 다시 시도해 주세요.",
+    )
+}
 
 fn open(root: &Path, name: &str) -> Result<File> {
     OpenOptions::new()
@@ -25,6 +30,7 @@ fn open(root: &Path, name: &str) -> Result<File> {
 }
 
 pub(crate) fn until<T>(
+    root: &Path,
     wait: Duration,
     mut attempt: impl FnMut() -> Result<Option<T>>,
 ) -> Result<T> {
@@ -34,7 +40,7 @@ pub(crate) fn until<T>(
             return Ok(done);
         }
         if Instant::now() >= deadline {
-            return Err(BUSY.into());
+            return Err(busy(Language::read(root)).into());
         }
         std::thread::sleep(RETRY);
     }

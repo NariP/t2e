@@ -32,7 +32,6 @@ fn write(db: &Connection, org: &str, id: Option<i64>, fields: &Value) -> Result<
         "kind":fields["kind"],
         "org":org,
         "project":fields["project"],
-        "remindAt":null,
         "source":null,
         "tag":fields["tag"],
         "title":fields["title"],

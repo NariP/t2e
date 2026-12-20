@@ -33,17 +33,17 @@ export const LARGE_TABLES = [
   "threads",
 ];
 export const BUDGET = {
-  notStrict: 172,
+  notStrict: 169,
   jsonWithoutCheck: 9,
-  flagWithoutCheck: 22,
+  flagWithoutCheck: 21,
   timeNames: 15,
   threadRefWithoutFk: 13,
-  threadExtensions: 15,
+  threadExtensions: 14,
   messageExtensions: 8,
   messageTriggers: 2,
-  unusedTables: 1,
+  unusedTables: 0,
   deferredTransactions: 0,
-  largeTableScans: 12,
+  largeTableScans: 5,
   ddlOutsideMigrations: 0,
   migrationGaps: 0,
 };

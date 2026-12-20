@@ -17,8 +17,6 @@ pub struct Entry {
     source: Option<i64>,
     #[serde(rename = "sourceRef")]
     source_ref: Option<String>,
-    #[serde(rename = "remindAt")]
-    remind_at: Option<i64>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,11 +45,11 @@ pub fn list(db: &Connection, f: Filter) -> Result<Value> {
     date(db, &f.start)?;
     date(db, &f.end)?;
     rows(db,
-        "SELECT json_object('id',j.id,'kind',coalesce(c.kind,j.kind),'remindAt',c.due,'deliveredAt',c.delivered,
+        "SELECT json_object('id',j.id,'kind',j.kind,
             'org',j.org,'project',j.project,'day',j.day,'tag',j.tag,'title',j.title,'body',j.body,
             'source',j.source,'sourceRef','msg:#'||j.source,'sourceThread',m.thread,'sourceSpace',t.space,
             'sourceArchived',coalesce(t.archived,0),'evidence',j.evidence)
-         FROM journal j LEFT JOIN journal_captures c ON c.entry=j.id
+         FROM journal j
          LEFT JOIN messages m ON j.source=m.id LEFT JOIN threads t ON t.id=m.thread
          WHERE (?1 IS NULL OR j.org=?1) AND (?2 IS NULL OR j.project=?2) AND (?3='' OR j.tag=?3)
          AND j.day BETWEEN ?4 AND ?5 ORDER BY j.day,j.id",
@@ -74,48 +72,25 @@ pub fn save(db: &Connection, e: Entry) -> Result<Value> {
     if let Some(id) = source {
         validate_source(db, id, &e.org, e.project.as_deref())?;
     }
-    let stored_kind = match e.kind.as_str() {
-        "idea" | "reminder" | "memo" => "memo",
-        "todo" => "todo",
-        "journal" => "journal",
-        _ => return Err("Unknown record type".into()),
-    };
+    if !matches!(e.kind.as_str(), "memo" | "todo" | "journal") {
+        return Err("Unknown record type".into());
+    }
     let row = |r: &rusqlite::Row<'_>| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?));
     let (id, source) = match e.id {
         Some(id) => db.query_row(
             "UPDATE journal SET day=?,tag=?,title=?,body=?,source=coalesce(source,?)
              WHERE id=? AND org=? AND project IS ? AND kind=? RETURNING id,source",
-            params![
-                e.day,
-                e.tag,
-                title,
-                e.body,
-                source,
-                id,
-                e.org,
-                e.project,
-                stored_kind
-            ],
+            params![e.day, e.tag, title, e.body, source, id, e.org, e.project, e.kind],
             row,
         ),
         None => db.query_row(
             "INSERT INTO journal(kind,org,project,day,tag,title,body,source)
              VALUES(?,?,?,?,?,?,?,?) RETURNING id,source",
-            params![
-                stored_kind,
-                e.org,
-                e.project,
-                e.day,
-                e.tag,
-                title,
-                e.body,
-                source
-            ],
+            params![e.kind, e.org, e.project, e.day, e.tag, title, e.body, source],
             row,
         ),
     }
     .map_err(error)?;
-    super::reminders::save(db, id, &e.kind, e.remind_at, chrono::Utc::now().timestamp())?;
     Ok(saved_source(json!({"id":id}), source))
 }
 

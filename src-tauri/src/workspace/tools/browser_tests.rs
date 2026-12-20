@@ -78,7 +78,6 @@ impl BrowserHost for FakeBrowser {
             PageAction::Button { .. } => "button",
             PageAction::Scroll { .. } => "scroll",
             PageAction::Search { .. } => "search",
-            PageAction::Receipts {} => "receipts",
         };
         self.pages
             .borrow_mut()
@@ -157,7 +156,7 @@ fn setup(org: &str) -> (tempfile::TempDir, rusqlite::Connection, Scope) {
 }
 
 #[test]
-fn open_list_page_actions_and_receipts_enforce_url_org_and_read_only() {
+fn open_list_and_page_actions_enforce_url_org_and_read_only() {
     let (dir, db, scope) = setup("org-a");
     let options: crate::workspace::Options =
         serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
@@ -266,10 +265,9 @@ fn open_list_page_actions_and_receipts_enforce_url_org_and_read_only() {
             .contains("connected Chrome")
     );
 
-    db.execute_batch("CREATE TABLE IF NOT EXISTS browser_publications(ticket TEXT PRIMARY KEY,org TEXT NOT NULL,origin TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL DEFAULT(unixepoch()));INSERT INTO browser_publications(ticket,org,origin,state) VALUES('t1','org-a','https://example.invalid','dispatched'),('t2','org-b','https://other.invalid','dispatched');").unwrap();
-    let receipts = call_with(&ro, &scope, &json!({"action": "receipts"}), &fake).unwrap();
-    assert_eq!(receipts["receipts"].as_array().unwrap().len(), 1);
-    assert_eq!(receipts["receipts"][0]["origin"], "https://example.invalid");
+    let old_action = json!({"action": "receipts"});
+    assert!(call_with(&ro, &scope, &old_action, &fake).is_err());
+    assert!(call_with(&rw, &scope, &old_action, &fake).is_err());
 
     let tab = tab_id.parse().unwrap();
     let sound = json!({"action":"sound","tabId":tab_id,"on":true});

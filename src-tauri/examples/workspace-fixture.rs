@@ -929,7 +929,7 @@ fn main() -> Result<(), String> {
                 "terminal_close" => terminals.close(args["id"].as_str().ok_or("Terminal required")?).map(|_| Value::Null),
                 "dev_servers" => t2e::workspace::dev_servers::manage(
                     &root.0,
-                    &std::env::current_dir().map_err(|e| e.to_string())?.join(".out/agent-bridge/dev-servers.mjs"),
+                    &std::env::current_dir().map_err(|e| e.to_string())?.join(".out/agent-bridge/dev-servers.mjs").canonicalize().map_err(|e| e.to_string())?,
                     args["thread"].as_str().ok_or("Thread required")?,
                     args["action"].as_str().ok_or("Action required")?,
                     args["id"].as_str(),
@@ -1083,7 +1083,6 @@ fn main() -> Result<(), String> {
                     args["summary"]==true,
                     args["known"].as_str(),
                 ),
-                "journal_fixture_tick"=>t2e::workspace::model::reminders::tick(&mut db,args["now"].as_i64().ok_or("Missing fixture time")?).map(|next|json!(next)),
                 "workspace_mutate" => {
                     let first = match component["kind"].as_str() {
                         Some("queueControl") => component["op"] == "first",

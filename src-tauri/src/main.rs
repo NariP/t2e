@@ -100,14 +100,6 @@ fn main() {
             t2e::routines::start(app.handle(), &root.0);
             t2e::workspace::tools::workflows::start(app.handle(), &root.0);
             t2e::changes::start(app.handle(), &root.0);
-            {
-                use tauri::Listener;
-                let handle = app.handle().clone();
-                let path = root.0.clone();
-                app.listen("t2e:journal-scheduled", move |_| {
-                    t2e::routines::start(&handle, &path);
-                });
-            }
             remote::restore(app.handle(), &root.0);
             let resume_root = root.0.clone();
             app.manage(root);

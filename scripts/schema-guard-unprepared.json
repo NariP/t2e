@@ -40,10 +40,6 @@
     "sql": "DELETE FROM secrets WHERE id=?"
   },
   {
-    "file": "browser/page.rs",
-    "sql": "SELECT origin,state,created FROM browser_publications WHERE org=? ORDER BY created DESC,rowid DESC LIMIT 30"
-  },
-  {
     "file": "desktop_pet/mod.rs",
     "sql": "SELECT count(*) FROM run_jobs j JOIN threads t ON j.thread=t.id JOIN spaces s ON t.space=s.id WHERE {VISIBLE} AND json_extract(j.record,'$.state')='running'"
   },
@@ -273,7 +269,7 @@
   },
   {
     "file": "today/open_threads.rs",
-    "sql": "SELECT j.id, j.org, {source_id_col}, CASE WHEN j.source IS NOT NULL THEN 'msg:#' || j.source ELSE 'journal:#' || j.id END, j.title, {due_col}, nullif(trim(j.day), ''), j.project FROM journal j{joins} WHERE j.kind = 'todo' AND trim(coalesce(j.evidence, '')) = '' AND (j.project IS NULL OR (sp.org=j.org AND sp.connected=1)) AND (?1 = '' OR j.org = ?1) AND j.org NOT IN (SELECT value FROM json_each(?2))"
+    "sql": "SELECT j.id, j.org, {source_id_col}, CASE WHEN j.source IS NOT NULL THEN 'msg:#' || j.source ELSE 'journal:#' || j.id END, j.title, nullif(trim(j.day), ''), j.project FROM journal j {renderer_join} LEFT JOIN spaces sp ON sp.id = j.project WHERE j.kind = 'todo' AND trim(coalesce(j.evidence, '')) = '' AND (j.project IS NULL OR (sp.org=j.org AND sp.connected=1)) AND (?1 = '' OR j.org = ?1) AND j.org NOT IN (SELECT value FROM json_each(?2))"
   },
   {
     "file": "today/open_threads.rs",

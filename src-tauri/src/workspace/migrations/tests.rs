@@ -1,4 +1,8 @@
 use super::*;
+
+mod version_2;
+mod version_3;
+
 use crate::workspace::model;
 use std::{
     fs,
@@ -138,11 +142,14 @@ fn a_used_workspace_is_backed_up_once_before_its_first_version() {
         .unwrap();
     drop(copy);
 
-    let db = Connection::open(file(&root)).unwrap();
-    db.pragma_update(None, "user_version", 0).unwrap();
-    drop(db);
-    drop(model::database(root.path()).unwrap());
-    let copy = Connection::open(&path).unwrap();
+    let retry = tempdir().unwrap();
+    drop(old(&retry));
+    let retry_backups = retry.path().join("backups");
+    fs::create_dir(&retry_backups).unwrap();
+    let retry_path = retry_backups.join("workspace.pre-v1.sqlite3");
+    fs::copy(&path, &retry_path).unwrap();
+    drop(model::database(retry.path()).unwrap());
+    let copy = Connection::open(retry_path).unwrap();
     assert_eq!(
         strings(&copy, "SELECT body FROM messages"),
         ["first backup"]
@@ -157,7 +164,7 @@ fn a_newer_workspace_is_refused_and_its_file_is_left_alone() {
     drop(db);
     let before = fs::read(file(&root)).unwrap();
     let reason = model::database(root.path()).unwrap_err();
-    assert!(reason.contains("더 새 버전"), "{reason}");
+    assert!(reason.contains("a newer version"), "{reason}");
     assert!(reader(&file(&root)).is_err());
     assert!(is_behind(&file(&root)).is_err());
     assert_eq!(fs::read(file(&root)).unwrap(), before);
@@ -203,7 +210,7 @@ fn a_failed_migration_keeps_the_version_and_schema_and_names_the_backup() {
         ..add(2, Up::Sql("CREATE TABLE half(id); DROP TABLE missing;"))
     };
     let reason = apply(&mut db, root.path(), &[failing]).unwrap_err();
-    for part in ["2번", "sample", "missing", "workspace.pre-v2.sqlite3"] {
+    for part in ["Version 2", "sample", "missing", "workspace.pre-v2.sqlite3"] {
         assert!(reason.contains(part), "{part}: {reason}");
     }
     assert_eq!(version(&db).unwrap(), 1);
@@ -247,9 +254,14 @@ fn an_upgrade_that_rewrites_data_is_backed_up_once_and_replaces_the_previous_bac
 
 #[test]
 fn a_backup_needs_room_for_the_whole_file() {
-    assert!(backup::ensure_room(10, 1 << 30).is_ok());
-    let reason = backup::ensure_room(1 << 30, 1 << 20).unwrap_err();
-    assert!(reason.contains("공간"), "{reason}");
+    assert!(backup::ensure_room(10, 1 << 30, Language::English).is_ok());
+    for (language, expected) in [
+        (Language::English, "not enough space"),
+        (Language::Korean, "공간"),
+    ] {
+        let reason = backup::ensure_room(1 << 30, 1 << 20, language).unwrap_err();
+        assert!(reason.contains(expected), "{reason}");
+    }
 }
 
 fn written_since_backup(root: &TempDir) -> PathBuf {
@@ -327,7 +339,7 @@ fn a_process_that_opened_the_workspace_cannot_restore_it() {
     let db = model::database(root.path()).unwrap();
     let saved = root.path().join("backups/workspace.pre-v1.sqlite3");
     let reason = restore(root.path(), &saved).unwrap_err();
-    assert!(reason.contains("다시 시작"), "{reason}");
+    assert!(reason.contains("Restart the app"), "{reason}");
     db.execute_batch("UPDATE messages SET body='After'")
         .unwrap();
     drop(db);
@@ -439,6 +451,42 @@ fn retrying_an_unfinished_upgrade_still_names_its_backup() {
             "{round}: {reason}"
         );
     }
+}
+
+#[test]
+fn upgrading_after_restoring_v0_backs_up_new_work_without_overwriting_the_first_backup() {
+    let root = tempdir().unwrap();
+    let migrations = [
+        add(1, Up::Baseline(crate::workspace::legacy_baseline::run)),
+        Migration {
+            destructive: true,
+            ..add(2, Up::Sql("DROP TABLE missing"))
+        },
+    ];
+    let mut db = old(&root);
+    let original = root.path().join("backups/workspace.pre-v1.sqlite3");
+    let retry = root.path().join("backups/workspace.pre-v2.sqlite3");
+    let first = apply(&mut db, root.path(), &migrations).unwrap_err();
+    assert!(first.contains("workspace.pre-v1.sqlite3"), "{first}");
+    drop(db);
+
+    restore(root.path(), &original).unwrap();
+    let mut db = Connection::open(file(&root)).unwrap();
+    assert_eq!(version(&db).unwrap(), 0);
+    db.execute("UPDATE messages SET body='Saved after restoring'", [])
+        .unwrap();
+    let later = apply(&mut db, root.path(), &migrations).unwrap_err();
+    assert!(later.contains("workspace.pre-v2.sqlite3"), "{later}");
+    assert_eq!(bodies(&original), ["Earlier"]);
+    assert_eq!(bodies(&retry), ["Saved after restoring"]);
+    assert_eq!(version(&Connection::open(&retry).unwrap()).unwrap(), 0);
+
+    let retry_error = apply(&mut db, root.path(), &migrations).unwrap_err();
+    assert!(
+        retry_error.contains("workspace.pre-v2.sqlite3"),
+        "{retry_error}"
+    );
+    assert_eq!(bodies(&retry), ["Saved after restoring"]);
 }
 
 fn relations() -> Connection {
@@ -576,7 +624,7 @@ fn an_upgrade_waits_for_a_process_that_still_has_the_workspace_open() {
     drop(old(&root));
     let other = barrier::share(root.path()).unwrap().unwrap();
     let reason = model::database(root.path()).unwrap_err();
-    assert!(reason.contains("백그라운드 작업"), "{reason}");
+    assert!(reason.contains("background work"), "{reason}");
     assert_eq!(version(&Connection::open(file(&root)).unwrap()).unwrap(), 0);
     assert!(saved(&root).is_empty());
     let again = Instant::now();
@@ -866,8 +914,87 @@ fn start_failure(root: &TempDir) -> StartFailure {
 }
 
 #[test]
+fn startup_failures_read_the_display_language_without_opening_the_database() {
+    for (language, expected) in [
+        (None, "Could not open the saved records. Reason: "),
+        (Some("en"), "Could not open the saved records. Reason: "),
+        (Some("fr"), "Could not open the saved records. Reason: "),
+        (Some("ko"), "저장된 기록을 열지 못했어요. 이유: "),
+    ] {
+        let root = tempdir().unwrap();
+        if let Some(language) = language {
+            crate::profile::ProfileRoot(root.path().to_owned())
+                .write("onboarding", &serde_json::json!({"language": language}))
+                .unwrap();
+        }
+        fs::write(file(&root), "not a database").unwrap();
+        let failure = start_failure(&root);
+        assert!(failure.message.starts_with(expected), "{}", failure.message);
+        assert!(failure.backup.is_none());
+    }
+}
+
+#[test]
+fn migration_and_restore_errors_use_the_profile_language() {
+    for language in [Language::English, Language::Korean] {
+        let root = tempdir().unwrap();
+        crate::profile::ProfileRoot(root.path().to_owned())
+            .write(
+                "onboarding",
+                &serde_json::json!({"language": language.text("en", "ko")}),
+            )
+            .unwrap();
+        let mut db = old(&root);
+        assert_eq!(
+            open::open(root.path(), false).unwrap_err(),
+            language.text(
+                "The workspace needs to be upgraded. Open the app first.",
+                "저장소를 새 형식으로 바꿔야 해요. 앱을 먼저 열어 주세요."
+            ),
+        );
+        let gate = barrier::share(root.path()).unwrap().unwrap();
+        assert_eq!(
+            model::database(root.path()).unwrap_err(),
+            barrier::busy(language)
+        );
+        drop(gate);
+
+        let damaged = root.path().join("damaged.sqlite3");
+        fs::write(&damaged, "not a database").unwrap();
+        assert_eq!(
+            restore(root.path(), &damaged).unwrap_err(),
+            language.text("The backup file is damaged.", "백업 파일이 손상됐어요."),
+        );
+
+        let steps = [
+            add(1, Up::Baseline(crate::workspace::legacy_baseline::run)),
+            Migration {
+                destructive: true,
+                ..add(2, Up::Sql("DROP TABLE missing"))
+            },
+        ];
+        let error = apply(&mut db, root.path(), &steps).unwrap_err();
+        assert!(error.contains(language.text("Version 2", "2번")), "{error}");
+        assert!(
+            error.contains(language.text("Backup before upgrade:", "바꾸기 전 백업:")),
+            "{error}"
+        );
+        drop(db);
+        drop(model::database(root.path()).unwrap());
+        let error = restore(root.path(), &damaged).unwrap_err();
+        assert!(
+            error.contains(language.text("Restart the app", "다시 시작")),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn a_start_that_cannot_open_the_workspace_says_why_and_offers_the_newest_backup() {
     let newer = tempdir().unwrap();
+    crate::profile::ProfileRoot(newer.path().to_owned())
+        .write("onboarding", &serde_json::json!({"language": "ko"}))
+        .unwrap();
     let saved = written_since_backup(&newer);
     let db = Connection::open(file(&newer)).unwrap();
     db.pragma_update(None, "user_version", LATEST + 1).unwrap();
@@ -900,8 +1027,7 @@ fn a_start_that_cannot_open_the_workspace_says_why_and_offers_the_newest_backup(
     assert!(failure.backup.is_none());
     assert!(failure
         .message
-        .starts_with("저장된 기록을 열지 못했어요. 이유: "));
-    assert!(!failure.message.contains("되돌릴"));
+        .starts_with("Could not open the saved records. Reason: "));
 }
 
 #[test]
@@ -912,7 +1038,7 @@ fn a_start_held_back_by_background_work_only_asks_to_wait() {
     let failure = start_failure(&root);
     assert_eq!(
         failure.message,
-        "진행 중인 백그라운드 작업이 있어요. 작업이 끝난 뒤 다시 열어 주세요."
+        "Background work is still running. Open the app again when it finishes."
     );
     assert!(failure.backup.is_none());
 }
@@ -925,7 +1051,7 @@ fn a_restore_is_not_offered_for_other_failures_or_after_the_workspace_opened() {
     let failure = explain(&root.path().canonicalize().unwrap(), &other);
     assert_eq!(
         failure.message,
-        "저장된 기록을 열지 못했어요. 이유: no permission"
+        "Could not open the saved records. Reason: no permission"
     );
     assert!(failure.backup.is_none());
 
@@ -958,7 +1084,7 @@ fn opening_waits_longer_while_another_process_is_upgrading() {
             assert!(
                 !result
                     .as_ref()
-                    .is_err_and(|reason| reason.contains(barrier::BUSY)),
+                    .is_err_and(|reason| reason == barrier::busy(Language::English)),
                 "{result:?}"
             );
         });

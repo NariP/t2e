@@ -76,16 +76,18 @@ fn save_entry(db: &Connection, id: &str, row: Option<&Value>, existing: bool) ->
         .map(str::parse::<i64>)
         .transpose()
         .map_err(err)?;
-    let (capture, due): (Option<String>, Option<i64>) = db
-        .query_row(
-            "SELECT kind,due FROM journal_captures WHERE entry=?",
-            [number],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()
-        .map_err(err)?
-        .unwrap_or_default();
-    let entry=serde_json::from_value(json!({"id":number,"org":row["org"],"kind":capture.as_deref().or(row["kind"].as_str()),"project":project,"source":source,"day":row["date"],"tag":row["topic"].as_str().unwrap_or_default(),"title":row["title"],"body":row["content"].as_str().unwrap_or_default(),"remindAt":due})).map_err(err)?;
+    let entry = serde_json::from_value(json!({
+        "id": number,
+        "org": row["org"],
+        "kind": row["kind"],
+        "project": project,
+        "source": source,
+        "day": row["date"],
+        "tag": row["topic"].as_str().unwrap_or_default(),
+        "title": row["title"],
+        "body": row["content"].as_str().unwrap_or_default(),
+    }))
+    .map_err(err)?;
     let saved = journal::save(db, entry)?["id"]
         .as_i64()
         .ok_or("기록 ID 오류")?;

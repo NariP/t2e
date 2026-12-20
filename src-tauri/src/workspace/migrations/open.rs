@@ -1,4 +1,6 @@
-use super::{apply, backup, barrier, enable_wal, newer, version, Result, LATEST, MIGRATIONS};
+use super::{
+    apply, backup, barrier, enable_wal, newer, version, Language, Result, LATEST, MIGRATIONS,
+};
 use crate::{err, workspace::model::configure_connection};
 use rusqlite::{Connection, OpenFlags};
 use std::{
@@ -19,7 +21,14 @@ const WAIT: Duration = if cfg!(test) {
     Duration::from_secs(10)
 };
 const UPGRADE_LIMIT: Duration = Duration::from_secs(120);
-const BEHIND: &str = "저장소를 새 형식으로 바꿔야 해요. 앱을 먼저 열어 주세요.";
+fn behind(language: Language) -> String {
+    language
+        .text(
+            "The workspace needs to be upgraded. Open the app first.",
+            "저장소를 새 형식으로 바꿔야 해요. 앱을 먼저 열어 주세요.",
+        )
+        .into()
+}
 
 static UPGRADES_FORBIDDEN: AtomicBool = AtomicBool::new(false);
 
@@ -77,8 +86,8 @@ fn attach(
                     profile.waited = false;
                     return Ok(db);
                 }
-                found if found > LATEST => return Err(newer(found)),
-                _ if !may_upgrade => return Err(BEHIND.into()),
+                found if found > LATEST => return Err(newer(Language::read(root), found)),
+                _ if !may_upgrade => return Err(behind(Language::read(root))),
                 _ => (),
             }
         } else {
@@ -95,7 +104,7 @@ fn attach(
         }
         if Instant::now() >= deadline {
             profile.waited = true;
-            return Err(barrier::BUSY.into());
+            return Err(barrier::busy(Language::read(root)).into());
         }
         std::thread::sleep(barrier::RETRY);
     }
@@ -132,8 +141,8 @@ pub(crate) fn reopen(db: &Connection, wait: Duration) -> Result<Connection> {
     configure_connection(&copy)?;
     match version(&copy)? {
         LATEST => Ok(copy),
-        found if found > LATEST => Err(newer(found)),
-        _ => Err(BEHIND.into()),
+        found if found > LATEST => Err(newer(Language::for_database(&copy), found)),
+        _ => Err(behind(Language::for_database(&copy))),
     }
 }
 
@@ -149,7 +158,7 @@ pub(crate) fn reader(path: &Path) -> Result<Reader> {
     let mut profile = slot.lock().map_err(err)?;
     let presence = match profile.presence.take() {
         Some(presence) => presence,
-        None => barrier::until(UPGRADE_LIMIT, || barrier::share(root))?,
+        None => barrier::until(root, UPGRADE_LIMIT, || barrier::share(root))?,
     };
     let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(err)?;
     db.busy_timeout(Duration::from_secs(4)).map_err(err)?;
@@ -159,7 +168,7 @@ pub(crate) fn reader(path: &Path) -> Result<Reader> {
             profile.opened = true;
             Ok(Reader::Current(db))
         }
-        found if found > LATEST => Err(newer(found)),
+        found if found > LATEST => Err(newer(Language::read(root), found)),
         _ => Ok(Reader::Behind),
     }
 }
@@ -180,28 +189,43 @@ pub(super) fn was_opened(root: &Path) -> bool {
         .unwrap_or(true)
 }
 
-fn check_backup(saved: &Path) -> Result<()> {
+fn check_backup(saved: &Path, language: Language) -> Result<()> {
     let source =
         Connection::open_with_flags(saved, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(err)?;
-    let health: String = source
-        .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
-        .map_err(err)?;
-    if health != "ok" {
-        return Err("백업 파일이 손상됐어요.".into());
+    let damaged = || {
+        language
+            .text("The backup file is damaged.", "백업 파일이 손상됐어요.")
+            .to_owned()
+    };
+    match source.query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0)) {
+        Ok(health) if health == "ok" => {}
+        Ok(_) => return Err(damaged()),
+        Err(error) => {
+            use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+            return Err(match error.sqlite_error_code() {
+                Some(DatabaseCorrupt | NotADatabase) => damaged(),
+                _ => err(error),
+            });
+        }
     }
     match version(&source)? {
-        found if found > LATEST => Err(newer(found)),
+        found if found > LATEST => Err(newer(language, found)),
         _ => Ok(()),
     }
 }
 
-fn merge_journal(path: &Path) -> Result<()> {
+fn merge_journal(path: &Path, language: Language) -> Result<()> {
     let db = connect(path)?;
     let blocked: bool = db
         .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
         .map_err(err)?;
     if blocked {
-        return Err("다른 프로그램이 저장소를 쓰고 있어요.".into());
+        return Err(language
+            .text(
+                "Another program is writing to the workspace.",
+                "다른 프로그램이 저장소를 쓰고 있어요.",
+            )
+            .into());
     }
     Ok(())
 }
@@ -226,17 +250,21 @@ pub(super) fn restore_with(
     replace: impl FnOnce(tempfile::NamedTempFile, &Path) -> Result<()>,
 ) -> Result<()> {
     let root = root.canonicalize().map_err(err)?;
+    let language = Language::read(&root);
     let path = root.join("workspace.sqlite3");
     let journal = root.join("workspace.sqlite3-wal");
     let slot = slot(&path)?;
     let mut profile = slot.lock().map_err(err)?;
     if profile.opened {
-        return Err(
-            "이미 열린 저장소는 되돌릴 수 없어요. 앱을 다시 시작한 뒤 되돌려 주세요.".into(),
-        );
+        return Err(language
+            .text(
+                "An open workspace cannot be restored. Restart the app before restoring it.",
+                "이미 열린 저장소는 되돌릴 수 없어요. 앱을 다시 시작한 뒤 되돌려 주세요.",
+            )
+            .into());
     }
     profile.presence = None;
-    let _gate = barrier::until(WAIT, || {
+    let _gate = barrier::until(&root, WAIT, || {
         let Some(gate) = barrier::exclusive(&root)? else {
             return Ok(None);
         };
@@ -244,12 +272,12 @@ pub(super) fn restore_with(
         Ok((!busy).then_some(gate))
     })?;
     let readable = is_readable(&path);
-    check_backup(saved)?;
+    check_backup(saved, language)?;
     let staged = tempfile::NamedTempFile::new_in(&root).map_err(err)?;
     fs::copy(saved, staged.path()).map_err(err)?;
     staged.as_file().sync_all().map_err(err)?;
     if readable {
-        merge_journal(&path)?;
+        merge_journal(&path, language)?;
     }
     let kept = backup::keep_replaced(&root, &path)?;
     let moved = !readable && journal.exists();
@@ -266,5 +294,7 @@ pub(super) fn restore_with(
     remove_if_present(&root.join("workspace.sqlite3-shm"))?;
     File::open(&root)
         .and_then(|dir| dir.sync_all())
-        .map_err(err)
+        .map_err(err)?;
+    backup::settled(&root);
+    Ok(())
 }
