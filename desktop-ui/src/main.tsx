@@ -19,10 +19,18 @@ import "./message-content.css";
 const DesktopPet = lazy(() =>
   import("./components/desktop-pet").then((m) => ({ default: m.DesktopPet })),
 );
+const CommandBar = lazy(() => import("./components/command-bar"));
 const RemoteApp = lazy(() => import("./components/remote-app"));
 
-const isPetWindow = new URLSearchParams(location.search).has("pet");
-const shouldTrackJank = isTauri() && !remoteWorkspace && !isPetWindow;
+const query = new URLSearchParams(location.search);
+const isPetWindow = query.has("pet");
+const isCommandBar = isTauri() && query.get("bar") === "1";
+const isAuxiliary = isPetWindow || isCommandBar;
+const shouldTrackJank = isTauri() && !remoteWorkspace && !isAuxiliary;
+if (isCommandBar) {
+  document.documentElement.style.background = "transparent";
+  document.body.style.background = "transparent";
+}
 
 if (shouldTrackJank) {
   let stop: (() => void) | undefined;
@@ -46,6 +54,12 @@ if (shouldTrackJank) {
   );
 }
 function renderWindow() {
+  if (isCommandBar)
+    return (
+      <Suspense fallback={null}>
+        <CommandBar />
+      </Suspense>
+    );
   if (isPetWindow)
     return (
       <Suspense fallback={null}>
@@ -75,7 +89,7 @@ if (!root) throw Error("Missing #root");
 ReactDOM.createRoot(root).render(
   <React.StrictMode>
     {renderWindow()}
-    {!isPetWindow && <CapturePanelHost />}
-    {!isPetWindow && <Toaster />}
+    {!isAuxiliary && <CapturePanelHost />}
+    {!isAuxiliary && <Toaster />}
   </React.StrictMode>,
 );

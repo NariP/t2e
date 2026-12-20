@@ -6,10 +6,11 @@ import { applyWindowChrome, isMacDesktopOverlay } from "./lib/window-chrome";
 async function mount() {
   const tauri = isTauri();
   const remote = location.pathname.startsWith("/remote");
-  const pet = new URLSearchParams(location.search).has("pet");
+  const query = new URLSearchParams(location.search);
+  const auxiliary = query.has("pet") || (tauri && query.get("bar") === "1");
   const platform = navigator.platform || navigator.userAgent;
-  applyWindowChrome(document, isMacDesktopOverlay({ tauri, remote, pet, platform }));
-  if (tauri && !remote && !pet) {
+  applyWindowChrome(document, isMacDesktopOverlay({ tauri, remote, pet: auxiliary, platform }));
+  if (tauri && !remote && !auxiliary) {
     const [directory, preferences] = await Promise.all([
       invoke<{ organizations: { id: string; name: string }[]; current: string | null } | null>(
         "read_profile_section",
@@ -29,7 +30,7 @@ async function mount() {
     const { setHiddenBots } = await import("./lib/host-workspace");
     setHiddenBots(hidden?.bots ?? []);
   }
-  if (!remote && !pet) {
+  if (!remote && !auxiliary) {
     const { directoryStore } = await import("./features/organizations/store");
     const { preferencesStore } = await import("./features/organizations/preferences-store");
     const { visibleDirectory } = await import("./features/organizations/preferences");

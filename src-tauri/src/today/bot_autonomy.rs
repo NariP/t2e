@@ -505,7 +505,13 @@ fn begin_at(root: &Path, db: &mut Connection, first: bool, now: i64) -> Result<O
     })();
     Ok(Some(Start { job, options }))
 }
-fn bot_options(root: &Path, db: &Connection, org: &str, bot: &str, tier: &str) -> Result<Options> {
+pub(crate) fn bot_options(
+    root: &Path,
+    db: &Connection,
+    org: &str,
+    bot: &str,
+    tier: &str,
+) -> Result<Options> {
     let d = definition(db, org, bot)?;
     let runner = d
         .runner

@@ -1,0 +1,1 @@
+{"identifier":"command-bar-events","description":"Listen for command bar, speech and local workspace events.","webviews":["command-bar"],"permissions":["core:event:allow-listen","core:event:allow-unlisten"]}

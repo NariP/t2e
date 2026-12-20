@@ -60,7 +60,6 @@ fn desktop_command(binary: &Path, root: &Path, namespace: &str) -> Result<Comman
     Ok(command)
 }
 
-#[cfg(test)]
 fn invoke(
     binary: &Path,
     root: &Path,
@@ -191,6 +190,51 @@ pub fn run(
         }
         result
     })
+}
+
+pub(crate) use request::is_blocked_app;
+
+pub(crate) fn front_window_id(
+    root: &Path,
+    source: &crate::command_bar::FrontWindow,
+) -> Option<String> {
+    if source.window_title.is_empty() || is_blocked_app(&source.app_name, &source.bundle_id) {
+        return None;
+    }
+    let app = if source.bundle_id.is_empty() {
+        &source.app_name
+    } else {
+        &source.bundle_id
+    };
+    let value = invoke(
+        binary().ok()?,
+        root,
+        "command-bar-capture",
+        &["list-windows".into(), format!("--app={app}")],
+        Instant::now() + Duration::from_secs(2),
+    )
+    .ok()?;
+    match_front_window(&value["data"], source)
+}
+
+pub(crate) fn match_front_window(
+    windows: &Value,
+    source: &crate::command_bar::FrontWindow,
+) -> Option<String> {
+    let mut matches = windows.as_array()?.iter().filter(|window| {
+        window["pid"].as_i64() == Some(i64::from(source.pid))
+            && window["title"]
+                .as_str()
+                .is_some_and(|title| title.chars().take(160).eq(source.window_title.chars()))
+    });
+    let row = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    let id = row["id"].as_str()?;
+    id.strip_prefix("w-")
+        .filter(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))?;
+    Some(id.into())
 }
 
 pub(crate) fn clear_thread(db_path: Option<&str>, thread: &str) {

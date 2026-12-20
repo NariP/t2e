@@ -4,6 +4,7 @@ use tauri::{
 };
 
 const CLOSE_TAB: &str = "close-active-tab";
+const COMMAND_BAR: &str = "open-command-bar";
 
 fn closes_window(text: &str) -> bool {
     text.replace('&', "").trim().starts_with("Close")
@@ -25,6 +26,8 @@ fn without_close(menu: &Submenu<Wry>) -> tauri::Result<bool> {
 pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::default(app)?;
     let close_tab = MenuItem::with_id(app, CLOSE_TAB, "탭 닫기", true, Some("CmdOrCtrl+W"))?;
+    #[cfg(target_os = "macos")]
+    let command_bar = MenuItem::with_id(app, COMMAND_BAR, "커맨드 바 열기", true, None::<&str>)?;
     let mut placed = false;
     for item in menu.items()? {
         let MenuItemKind::Submenu(submenu) = item else {
@@ -32,6 +35,8 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         };
         if without_close(&submenu)? && !placed {
             submenu.prepend(&close_tab)?;
+            #[cfg(target_os = "macos")]
+            submenu.prepend(&command_bar)?;
             placed = true;
         }
     }
@@ -39,6 +44,10 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 }
 
 pub fn handle(app: &AppHandle, event: &MenuEvent) {
+    if event.id().as_ref() == COMMAND_BAR {
+        crate::command_bar::open(app);
+        return;
+    }
     if event.id().as_ref() != CLOSE_TAB {
         return;
     }

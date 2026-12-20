@@ -1,7 +1,35 @@
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use tauri::{Emitter, Manager};
+use uuid::Uuid;
 
 static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+static ACTIVE_SESSION: Mutex<Recording> = Mutex::new(Recording(None));
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Session {
+    id: Uuid,
+    label: &'static str,
+}
+
+#[derive(Default)]
+struct Recording(Option<Session>);
+
+impl Recording {
+    fn start(&mut self, session: Session) -> Result<Option<Session>, String> {
+        if self.0.is_some_and(|old| old.id == session.id) {
+            return Err("이미 사용 중인 음성 입력 요청이에요.".into());
+        }
+        Ok(self.0.replace(session))
+    }
+
+    fn route(&mut self, id: Uuid, terminal: bool) -> Option<&'static str> {
+        let session = self.0.filter(|session| session.id == id)?;
+        if terminal {
+            self.0 = None;
+        }
+        Some(session.label)
+    }
+}
 
 #[cfg(target_os = "macos")]
 extern "C" {
@@ -19,19 +47,40 @@ extern "C" fn receive(value: *const std::ffi::c_char) {
         return;
     }
     let bytes = unsafe { std::ffi::CStr::from_ptr(value) }.to_bytes();
-    if let (Some(app), Ok(event)) = (
-        APP.get(),
-        serde_json::from_slice::<serde_json::Value>(bytes),
-    ) {
-        let _ = app.emit_to(tauri::EventTarget::webview("main"), "t2e:speech", event);
+    let Ok(event) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return;
+    };
+    let Some(id) = event["id"].as_str().and_then(|id| Uuid::parse_str(id).ok()) else {
+        return;
+    };
+    let terminal = matches!(
+        event["state"].as_str(),
+        Some("done" | "error" | "cancelled")
+    );
+    let label = ACTIVE_SESSION
+        .lock()
+        .ok()
+        .and_then(|mut state| state.route(id, terminal));
+    if let (Some(app), Some(label)) = (APP.get(), label) {
+        let _ = app.emit_to(tauri::EventTarget::webview(label), "t2e:speech", event);
     }
 }
 
-fn validate(view: &tauri::Webview, id: &str) -> Result<(), String> {
-    if view.label() != "main" || uuid::Uuid::parse_str(id).is_err() {
-        return Err("음성 입력 요청을 확인할 수 없어요.".into());
+fn validate(label: &str, id: &str) -> Result<Session, String> {
+    let label = match label {
+        "main" => "main",
+        "command-bar" => "command-bar",
+        _ => return Err("음성 입력 요청을 확인할 수 없어요.".into()),
+    };
+    let id = Uuid::parse_str(id).map_err(|_| "잘못된 음성 입력 요청이에요.")?;
+    Ok(Session { id, label })
+}
+
+#[cfg(target_os = "macos")]
+fn native_stop(session: Session, cancel: bool) {
+    if let Ok(id) = std::ffi::CString::new(session.id.to_string()) {
+        unsafe { t2e_speech_stop(id.as_ptr(), cancel) };
     }
-    Ok(())
 }
 
 #[tauri::command]
@@ -43,19 +92,23 @@ pub fn speech_input_start(
     if crate::dev::isolated() {
         return Err("The microphone is disabled in isolated profiles.".into());
     }
-    validate(&view, &id)?;
+    let session = validate(view.label(), &id)?;
     #[cfg(target_os = "macos")]
     {
-        APP.get_or_init(|| view.app_handle().clone());
-        let id = std::ffi::CString::new(id).map_err(|_| "잘못된 음성 입력 요청이에요.")?;
-        unsafe {
-            let locale = match language.as_str() {
-                "ko" => c"ko-KR",
-                "en" => c"en-US",
-                _ => return Err("Unsupported speech language.".into()),
-            };
-            t2e_speech_start(id.as_ptr(), locale.as_ptr(), receive);
+        let locale = match language.as_str() {
+            "ko" => c"ko-KR",
+            "en" => c"en-US",
+            _ => return Err("Unsupported speech language.".into()),
+        };
+        let app = APP.get_or_init(|| view.app_handle().clone());
+        let id = std::ffi::CString::new(session.id.to_string()).map_err(crate::err)?;
+        let mut active = ACTIVE_SESSION.lock().map_err(crate::err)?;
+        if let Some(old) = active.start(session)? {
+            native_stop(old, true);
+            let _ = app.emit_to(tauri::EventTarget::webview(old.label), "t2e:speech",
+                serde_json::json!({"id":old.id.to_string(),"state":"cancelled","text":"","message":""}));
         }
+        unsafe { t2e_speech_start(id.as_ptr(), locale.as_ptr(), receive) };
         Ok(())
     }
     #[cfg(not(target_os = "macos"))]
@@ -64,13 +117,49 @@ pub fn speech_input_start(
 
 #[tauri::command]
 pub fn speech_input_stop(view: tauri::Webview, id: String, cancel: bool) -> Result<(), String> {
-    validate(&view, &id)?;
+    let session = validate(view.label(), &id)?;
     #[cfg(target_os = "macos")]
     {
-        let id = std::ffi::CString::new(id).map_err(|_| "잘못된 음성 입력 요청이에요.")?;
-        unsafe {
-            t2e_speech_stop(id.as_ptr(), cancel);
+        let active = ACTIVE_SESSION.lock().map_err(crate::err)?;
+        if active.0 == Some(session) {
+            native_stop(session, cancel);
         }
     }
     Ok(())
+}
+
+pub(crate) fn cancel_window(label: &str) {
+    #[cfg(target_os = "macos")]
+    if let Ok(mut active) = ACTIVE_SESSION.lock() {
+        if let Some(session) = active.0.filter(|session| session.label == label) {
+            active.0 = None;
+            native_stop(session, true);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_composers_can_start_speech_and_late_events_cannot_reach_a_new_owner() {
+        let main = validate("main", &Uuid::new_v4().to_string()).unwrap();
+        let bar = validate("command-bar", &Uuid::new_v4().to_string()).unwrap();
+        assert!(validate("desktop-pet", &main.id.to_string()).is_err());
+        assert!(validate("command-bar", "invalid").is_err());
+        let mut active = Recording::default();
+        assert_eq!(active.start(main).unwrap(), None);
+        assert!(active
+            .start(Session {
+                id: main.id,
+                label: bar.label
+            })
+            .is_err());
+        assert_eq!(active.start(bar).unwrap(), Some(main));
+        assert_eq!(active.route(main.id, true), None);
+        assert_eq!(active.route(bar.id, false), Some(bar.label));
+        assert_eq!(active.route(bar.id, true), Some(bar.label));
+        assert_eq!(active.route(bar.id, false), None);
+    }
 }

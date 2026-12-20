@@ -60,6 +60,72 @@ fn rust_ipc_types_match_the_generated_typescript() {
     }
 
     commands.insert(
+        "command_bar_state",
+        direct(&mut bindings, || {
+            crate::command_bar::command_bar_state(missing(), missing(), missing(), missing())
+        }),
+    );
+    commands.insert(
+        "command_bar_submit",
+        suspended(&mut bindings, async {
+            crate::command_bar::command_bar_submit(
+                missing(),
+                missing(),
+                missing(),
+                missing(),
+                missing(),
+                missing(),
+                missing(),
+            )
+            .await
+        }),
+    );
+    commands.insert(
+        "command_bar_decide",
+        direct(&mut bindings, || {
+            crate::command_bar::command_bar_decide(
+                missing(),
+                missing(),
+                missing(),
+                missing(),
+                missing(),
+                missing(),
+                missing(),
+            )
+        }),
+    );
+    commands.insert(
+        "command_bar_stop",
+        direct(&mut bindings, || {
+            crate::command_bar::command_bar_stop(missing(), missing(), missing())
+        }),
+    );
+    commands.insert(
+        "command_bar_dismiss",
+        direct(&mut bindings, || {
+            crate::command_bar::command_bar_dismiss(missing(), missing(), missing())
+        }),
+    );
+    commands.insert(
+        "command_bar_open_main",
+        direct(&mut bindings, || {
+            crate::command_bar::command_bar_open_main(missing(), missing(), missing(), missing())
+        }),
+    );
+    commands.insert(
+        "command_bar_set",
+        direct(&mut bindings, || {
+            crate::command_bar::command_bar_set(
+                missing(),
+                missing(),
+                missing(),
+                missing(),
+                missing(),
+                missing(),
+            )
+        }),
+    );
+    commands.insert(
         "addon_draft_decide",
         suspended(&mut bindings, async {
             crate::workspace::tools::addon_drafts::addon_draft_decide(

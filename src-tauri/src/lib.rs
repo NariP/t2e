@@ -38,6 +38,7 @@ pub mod today;
 pub mod upgrade_notice;
 pub mod usage;
 
+pub mod command_bar;
 pub mod desktop_pet;
 
 pub mod external_logs;

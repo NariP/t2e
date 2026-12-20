@@ -60,10 +60,10 @@ impl Store for Selected<'_> {
     }
 }
 fn load(db: &Connection, id: &str) -> Result<Job> {
-    Selected { db, id }
-        .list()?
-        .pop()
-        .ok_or("Job is unavailable".into())
+    desktop_run(db, id)?.ok_or("Job is unavailable".into())
+}
+pub(crate) fn desktop_run(db: &Connection, id: &str) -> Result<Option<Job>> {
+    Ok(Selected { db, id }.list()?.pop())
 }
 pub(super) fn enroll(
     db: &mut Connection,

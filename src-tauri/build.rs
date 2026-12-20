@@ -3,6 +3,7 @@ fn main() {
     println!("cargo:rerun-if-changed=native/SpeechInput.swift");
     println!("cargo:rerun-if-changed=native/WeatherLocation.swift");
     println!("cargo:rerun-if-changed=native/NativeControls.swift");
+    println!("cargo:rerun-if-changed=native/CommandPanel.swift");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         let out = std::env::var("OUT_DIR").unwrap();
         let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap();
@@ -25,6 +26,7 @@ fn main() {
                 "native/SpeechInput.swift",
                 "native/WeatherLocation.swift",
                 "native/NativeControls.swift",
+                "native/CommandPanel.swift",
                 "-o",
                 &format!("{out}/libt2e_speech.a"),
             ])
@@ -54,6 +56,8 @@ fn main() {
             "CoreLocation",
             "ApplicationServices",
             "AppKit",
+            "Carbon",
+            "WebKit",
         ] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }

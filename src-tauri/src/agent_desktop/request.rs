@@ -28,7 +28,7 @@ pub(super) const BLOCKED_APPS: &[&str] = &[
     "com.apple.systemsettings",
 ];
 
-pub(super) fn is_blocked_app(name: &str, bundle_id: &str) -> bool {
+pub(crate) fn is_blocked_app(name: &str, bundle_id: &str) -> bool {
     [name, bundle_id]
         .iter()
         .any(|id| BLOCKED_APPS.contains(&id.to_lowercase().as_str()))

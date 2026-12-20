@@ -1,6 +1,6 @@
 pub(crate) mod codemode_batch;
 mod core;
-pub(crate) use core::interruption;
+pub(crate) use core::{desktop_run, interruption};
 mod policy;
 mod resume;
 pub(crate) mod swarm_board;

@@ -1,0 +1,256 @@
+mod commands;
+mod conversation;
+pub use commands::*;
+mod window;
+
+use crate::profile::ProfileRoot;
+use serde::{Deserialize, Serialize};
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+use tauri::{AppHandle, Emitter, Manager, Webview};
+
+const LABEL: &str = "command-bar";
+const COOLDOWN: Duration = Duration::from_millis(500);
+const FINISH_DISPLAY: Duration = Duration::from_secs(6);
+
+pub fn window_permits(label: &str, command: &str, url: &url::Url, development: bool) -> bool {
+    if label != LABEL {
+        return crate::desktop_pet::permits(label, command, url, development);
+    }
+    crate::browser::shell_navigation(url, development)
+        && matches!(
+            command,
+            "command_bar_state"
+                | "command_bar_submit"
+                | "command_bar_decide"
+                | "command_bar_stop"
+                | "command_bar_dismiss"
+                | "command_bar_open_main"
+                | "command_bar_set"
+                | "change_events_active"
+                | "speech_input_start"
+                | "speech_input_stop"
+        )
+}
+
+fn owner(view: &Webview) -> Result<(), String> {
+    if view.label() == LABEL {
+        Ok(())
+    } else {
+        Err("커맨드 바에서 실행해 주세요.".into())
+    }
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FrontWindow {
+    pub pid: i32,
+    pub bundle_id: String,
+    pub app_name: String,
+    pub window_title: String,
+    #[serde(default)]
+    pub window_id: Option<String>,
+}
+
+impl FrontWindow {
+    fn sanitized(mut self) -> Option<Self> {
+        let blocked = crate::agent_desktop::is_blocked_app(&self.app_name, &self.bundle_id);
+        let has_identity = self.pid > 0
+            && !self.app_name.is_empty()
+            && self.app_name.len() <= 160
+            && self.bundle_id.len() <= 160
+            && !self.app_name.chars().any(char::is_control)
+            && !self.bundle_id.chars().any(char::is_control);
+        if blocked || !has_identity {
+            return None;
+        }
+        self.window_title = self
+            .window_title
+            .chars()
+            .filter(|ch| !ch.is_control())
+            .take(160)
+            .collect();
+        self.window_id = None;
+        Some(self)
+    }
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Mode {
+    #[default]
+    Hidden,
+    Input,
+    Hud,
+    Approval,
+    Done,
+    Error,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub enum Shortcut {
+    #[default]
+    #[serde(rename = "Alt+Space")]
+    OptionSpace,
+    #[serde(rename = "Alt+Shift+Space")]
+    OptionShiftSpace,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum HudPosition {
+    TopRight,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Settings {
+    enabled: bool,
+    shortcut: Shortcut,
+    attach_frontmost_window: bool,
+    hud_position: HudPosition,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            shortcut: Shortcut::default(),
+            attach_frontmost_window: true,
+            hud_position: HudPosition::TopRight,
+        }
+    }
+}
+
+fn settings(root: &ProfileRoot) -> Result<Settings, String> {
+    root.read("command-bar")
+        .map_err(crate::err)?
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(crate::err)
+        .map(Option::unwrap_or_default)
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Serialize)]
+pub struct Target {
+    id: String,
+    name: String,
+    org: String,
+    kind: String,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Debug, Serialize)]
+pub struct Decision {
+    id: String,
+    kind: String,
+    prompt: String,
+    choices: Vec<String>,
+    questions: Vec<serde_json::Value>,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Work {
+    session_id: String,
+    request: String,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BarStatus {
+    mode: Mode,
+    settings: Settings,
+    shortcut_error: Option<String>,
+    context: Option<FrontWindow>,
+    targets: Vec<Target>,
+    work: Option<Work>,
+    status: Option<String>,
+    detail: Option<String>,
+    decision: Option<Decision>,
+    can_decide: bool,
+}
+
+#[derive(Default)]
+struct Current {
+    mode: Mode,
+    generation: u64,
+    source: Option<FrontWindow>,
+    work: Option<Work>,
+    submitting: bool,
+    shown_decision: Option<(String, Instant)>,
+    finished_at: Option<Instant>,
+    error: Option<String>,
+    shortcut_error: Option<String>,
+}
+
+impl Current {
+    fn can_decide(&self, id: &str, now: Instant) -> bool {
+        self.mode == Mode::Approval
+            && self.shown_decision.as_ref().is_some_and(|(shown, since)| {
+                shown == id && now.saturating_duration_since(*since) >= COOLDOWN
+            })
+    }
+
+    fn observe_decision(&mut self, decision: Option<&Decision>, now: Instant) {
+        if let Some(decision) = decision {
+            if self
+                .shown_decision
+                .as_ref()
+                .is_none_or(|(id, _)| *id != decision.id)
+            {
+                self.shown_decision = Some((decision.id.clone(), now));
+            }
+        } else {
+            self.shown_decision = None;
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct CommandBar(Mutex<Current>);
+
+pub fn restore(app: &AppHandle, root: &ProfileRoot) {
+    if let Ok(settings) = settings(root) {
+        window::shortcut(app, &settings);
+    }
+}
+
+pub fn open(app: &AppHandle) {
+    window::open(app);
+}
+
+fn update_window(app: &AppHandle, old: Mode, new: Mode) {
+    if old != new {
+        window::present(app, new);
+    }
+}
+
+fn notify(app: &AppHandle) {
+    let _ = app.emit_to(LABEL, "t2e:command-bar", ());
+}
+
+fn hide(app: &AppHandle) {
+    if let Ok(mut current) = app.state::<CommandBar>().0.lock() {
+        current.mode = Mode::Hidden;
+        current.generation = current.generation.wrapping_add(1);
+        current.source = None;
+        current.shown_decision = None;
+    }
+    crate::speech_input::cancel_window(LABEL);
+    window::present(app, Mode::Hidden);
+    notify(app);
+}
+
+#[cfg(test)]
+mod tests;

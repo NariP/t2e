@@ -1,0 +1,147 @@
+import AppKit
+import ApplicationServices
+import Carbon
+import WebKit
+
+final class CommandPanel: NSPanel {
+    weak var webView: WKWebView?
+    var acceptsKeys = false
+    override var canBecomeKey: Bool { acceptsKeys }
+    override var canBecomeMain: Bool { false }
+
+    init(content: NSView) {
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 640, height: 190),
+                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        title = "t2e Command Bar"
+        isReleasedWhenClosed = false
+        isFloatingPanel = true
+        hidesOnDeactivate = false
+        becomesKeyOnlyIfNeeded = true
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        level = .statusBar
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        contentView = content
+        webView = Self.findWebView(content)
+    }
+
+    private static func findWebView(_ view: NSView) -> WKWebView? {
+        if let webView = view as? WKWebView { return webView }
+        return view.subviews.lazy.compactMap(findWebView).first
+    }
+
+    func present(input: Bool, size: NSSize) {
+        let mouse = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main else { return }
+        let visible = screen.visibleFrame.insetBy(dx: 16, dy: 12)
+        let width = min(size.width, visible.width)
+        let height = min(size.height, visible.height)
+        let x = input ? visible.midX - width / 2 : visible.maxX - width
+        setFrame(NSRect(x: x, y: visible.maxY - height, width: width, height: height), display: true)
+        acceptsKeys = input
+        if input {
+            orderFrontRegardless()
+            makeKey()
+            if let webView = webView ?? contentView.flatMap(Self.findWebView) {
+                self.webView = webView
+                makeFirstResponder(webView)
+            }
+        } else {
+            if isKeyWindow { resignKey() }
+            orderFrontRegardless()
+        }
+    }
+}
+
+private typealias PanelCallback = @convention(c) (Int32) -> Void
+
+private final class CommandPanelHost: NSObject, NSWindowDelegate {
+    static let shared = CommandPanelHost()
+    var panel: CommandPanel?
+    var callback: PanelCallback?
+    var registration: EventHotKeyRef?
+    var hotkeyHandler: EventHandlerRef?
+
+    func windowDidResignKey(_ notification: Notification) {
+        if panel?.acceptsKeys == true { callback?(1) }
+    }
+
+    func register(_ shortcut: Int32) -> OSStatus {
+        if let registration { UnregisterEventHotKey(registration); self.registration = nil }
+        guard shortcut != 0 else { return noErr }
+        if hotkeyHandler == nil {
+            var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+            let status = InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+                guard let event else { return OSStatus(eventNotHandledErr) }
+                var identity = EventHotKeyID()
+                let status = GetEventParameter(event, EventParamName(kEventParamDirectObject),
+                                               EventParamType(typeEventHotKeyID), nil,
+                                               MemoryLayout<EventHotKeyID>.size, nil, &identity)
+                guard status == noErr, identity.signature == 0x54324542, identity.id == 1 else {
+                    return OSStatus(eventNotHandledErr)
+                }
+                CommandPanelHost.shared.callback?(0)
+                return noErr
+            }, 1, &spec, nil, &hotkeyHandler)
+            guard status == noErr else { return status }
+        }
+        let modifiers = shortcut == 2 ? optionKey | shiftKey : optionKey
+        return RegisterEventHotKey(UInt32(kVK_Space), UInt32(modifiers),
+                                   EventHotKeyID(signature: 0x54324542, id: 1),
+                                   GetApplicationEventTarget(), 0, &registration)
+    }
+}
+
+@_cdecl("t2e_command_bar_attach")
+public func commandBarAttach(_ owner: UnsafeMutableRawPointer, _ callback: @escaping @convention(c) (Int32) -> Void) -> Bool {
+    let host = CommandPanelHost.shared
+    host.callback = callback
+    if host.panel != nil { return true }
+    let window = Unmanaged<NSWindow>.fromOpaque(owner).takeUnretainedValue()
+    guard let content = window.contentView else { return false }
+    window.contentView = nil
+    let panel = CommandPanel(content: content)
+    panel.delegate = host
+    host.panel = panel
+    return true
+}
+
+@_cdecl("t2e_command_bar_present")
+public func commandBarPresent(_ mode: Int32) {
+    guard let panel = CommandPanelHost.shared.panel else { return }
+    switch mode {
+    case 0:
+        panel.acceptsKeys = false
+        panel.orderOut(nil)
+    case 1: panel.present(input: true, size: NSSize(width: 640, height: 204))
+    case 2: panel.present(input: false, size: NSSize(width: 300, height: 44))
+    case 3: panel.present(input: false, size: NSSize(width: 340, height: 176))
+    default: panel.present(input: false, size: NSSize(width: 360, height: 104))
+    }
+}
+
+@_cdecl("t2e_command_bar_shortcut")
+public func commandBarShortcut(_ shortcut: Int32, _ callback: @escaping @convention(c) (Int32) -> Void) -> Int32 {
+    CommandPanelHost.shared.callback = callback
+    return CommandPanelHost.shared.register(shortcut)
+}
+
+@_cdecl("t2e_command_bar_frontmost")
+public func commandBarFrontmost() -> UnsafeMutablePointer<CChar>? {
+    guard let app = NSWorkspace.shared.frontmostApplication, !app.isTerminated, let name = app.localizedName else { return nil }
+    let pid = app.processIdentifier
+    let element = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(element, 0.035)
+    var focused: CFTypeRef?
+    var title: CFTypeRef?
+    if AXUIElementCopyAttributeValue(element, kAXFocusedWindowAttribute as CFString, &focused) == .success,
+       let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() {
+        AXUIElementCopyAttributeValue(unsafeDowncast(focused, to: AXUIElement.self), kAXTitleAttribute as CFString, &title)
+    }
+    let data: [String: Any] = ["pid": pid, "appName": name, "bundleId": app.bundleIdentifier ?? "",
+                               "windowTitle": String(((title as? String) ?? "").prefix(160))]
+    guard let bytes = try? JSONSerialization.data(withJSONObject: data),
+          let text = String(data: bytes, encoding: .utf8) else { return nil }
+    return strdup(text)
+}

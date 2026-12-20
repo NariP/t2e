@@ -110,6 +110,7 @@ fn main() {
         .manage(t2e::simulator::Simulator::shared().clone())
         .manage(t2e::external_logs::Monitor::default())
         .manage(t2e::desktop_pet::Pet::default())
+        .manage(t2e::command_bar::CommandBar::default())
         .manage(remote::Remote::shared().clone())
         .menu(t2e::app_menu::build)
         .on_menu_event(|app, event| t2e::app_menu::handle(app, &event))
@@ -226,6 +227,7 @@ fn main() {
                 .hidden_title(true)
                 .traffic_light_position(tauri::LogicalPosition::new(14.0, 20.0));
             builder.build()?;
+            t2e::command_bar::restore(app.handle(), &app.state::<ProfileRoot>());
             Ok(())
         })
         .invoke_handler({
@@ -417,6 +419,13 @@ fn main() {
                 workspace::model::fallback::workspace_run,
                 workspace::workspace_drain,
                 workspace::review::workspace_review,
+                t2e::command_bar::command_bar_state,
+                t2e::command_bar::command_bar_submit,
+                t2e::command_bar::command_bar_decide,
+                t2e::command_bar::command_bar_stop,
+                t2e::command_bar::command_bar_dismiss,
+                t2e::command_bar::command_bar_open_main,
+                t2e::command_bar::command_bar_set,
                 t2e::speech_input::speech_input_start,
                 t2e::speech_input::speech_input_stop,
                 profile::read_profile_section,
@@ -425,7 +434,7 @@ fn main() {
             move |request: tauri::ipc::Invoke<tauri::Wry>| {
                 let view = request.message.webview_ref();
                 if !view.url().is_ok_and(|url| {
-                    t2e::desktop_pet::permits(
+                    t2e::command_bar::window_permits(
                         view.label(),
                         request.message.command(),
                         &url,

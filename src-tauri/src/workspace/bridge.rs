@@ -409,6 +409,9 @@ fn start(request: &Request, resume: Option<&str>, memory: Option<&str>, bot_task
         "skills":request.options.skill_tags(),
         "devServerRoot":request.root.join("dev-servers"),
     });
+    if let Some(context) = &request.options.untrusted_context {
+        start["untrustedContext"] = json!(context);
+    }
     if request.options.custom_provider_id.is_some() {
         return start;
     }

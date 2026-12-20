@@ -8,6 +8,7 @@ export function Select({
   value,
   onValueChange,
   onOpenChange,
+  open,
   options,
   label,
   disabled,
@@ -19,6 +20,7 @@ export function Select({
 }: {
   value: string;
   onValueChange: (value: string) => void;
+  open?: boolean;
   onOpenChange?: (open: boolean) => void;
   options: { value: string; label: string; icon?: ReactNode; disabled?: boolean }[];
   label: string;
@@ -36,6 +38,7 @@ export function Select({
       disabled={disabled}
       name={name}
       required={required}
+      open={open}
       onOpenChange={onOpenChange}
       onValueChange={(next) => onValueChange(next === emptyValue ? "" : next)}
     >
