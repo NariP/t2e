@@ -40,24 +40,38 @@ pub(super) fn check_observed_app(data: &mut Value) -> Option<Value> {
     }
     if let Some(name) = name {
         let identities = running_identities(name);
-        if identities.iter().any(blocked_identity) {
-            return Some(error("APP_BLOCKED", BLOCKED));
-        }
-        if let Some(id) = unique_bundle(&identities) {
-            data["bundle_id"] = json!(id);
-        }
+        return apply_running_identities(data, &identities);
+    }
+    None
+}
+
+fn apply_running_identities(data: &mut Value, identities: &[Value]) -> Option<Value> {
+    if identities.iter().any(blocked_identity) {
+        return Some(error("APP_BLOCKED", BLOCKED));
+    }
+    if let Some(id) = unique_bundle(identities) {
+        data["bundle_id"] = json!(id);
     }
     None
 }
 
 fn unique_bundle(identities: &[Value]) -> Option<&str> {
-    let id = identities.first()?["bundle_id"]
-        .as_str()
-        .filter(|s| !s.is_empty())?;
-    identities
+    let mut regular = identities
         .iter()
-        .all(|app| app["bundle_id"] == id)
-        .then_some(id)
+        .filter(|app| app["activation_policy"] == "regular");
+    if let Some(app) = regular.next() {
+        if regular.next().is_none() {
+            return app["bundle_id"].as_str().filter(|id| !id.is_empty());
+        }
+    }
+
+    let mut candidates = identities
+        .iter()
+        .filter(|app| app["activation_policy"] != "prohibited");
+    let id = candidates.next()?["bundle_id"]
+        .as_str()
+        .filter(|id| !id.is_empty())?;
+    candidates.all(|app| app["bundle_id"] == id).then_some(id)
 }
 
 pub(super) fn paginate_get(value: &mut Value, offset: usize, max_chars: usize) {
@@ -316,4 +330,67 @@ pub(super) fn prepare_snapshot(value: Value) -> Value {
         data["observation"] = json!({"status":"partial","guidance":"화면 일부만 읽었어요. 반환되지 않은 대상이 없다고 단정하지 말고 필요한 창이나 surface를 좁혀 확인하세요."});
     }
     value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn identity(policy: &str, bundle: &str) -> Value {
+        json!({"name":"Fixture", "bundle_id":bundle, "activation_policy":policy})
+    }
+
+    #[test]
+    fn unique_bundle_prefers_the_regular_app_among_same_name_helpers() {
+        let apps = [
+            identity("accessory", "example.accessory"),
+            identity("regular", "example.regular"),
+            identity("prohibited", "example.prohibited"),
+        ];
+        assert_eq!(unique_bundle(&apps), Some("example.regular"));
+        assert_eq!(
+            unique_bundle(&[apps[2].clone(), apps[0].clone()]),
+            Some("example.accessory")
+        );
+        assert_eq!(unique_bundle(&[apps[2].clone()]), None);
+    }
+
+    #[test]
+    fn a_blocked_live_helper_rejects_the_match_before_selecting_the_regular_app() {
+        for policy in ["accessory", "prohibited"] {
+            let regular = identity("regular", "example.regular");
+            let blocked = identity(policy, "com.apple.Passwords");
+            for matches in [
+                [regular.clone(), blocked.clone()],
+                [blocked.clone(), regular.clone()],
+            ] {
+                let mut data = json!({"app":"Fixture"});
+                let rejection = apply_running_identities(&mut data, &matches).unwrap();
+                assert_eq!(rejection["error"]["code"], "APP_BLOCKED");
+                assert!(data["bundle_id"].is_null());
+            }
+        }
+    }
+
+    #[test]
+    fn unique_bundle_preserves_ambiguity_and_the_shared_bundle_fallback() {
+        let regular = identity("regular", "example.regular");
+        let accessory = identity("accessory", "example.accessory");
+        assert_eq!(
+            unique_bundle(&[
+                regular.clone(),
+                identity("regular", "example.other"),
+                accessory.clone()
+            ]),
+            None
+        );
+        assert_eq!(
+            unique_bundle(&[accessory.clone(), identity("accessory", "example.other")]),
+            None
+        );
+        assert_eq!(
+            unique_bundle(&[regular.clone(), regular]),
+            Some("example.regular")
+        );
+    }
 }

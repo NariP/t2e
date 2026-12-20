@@ -82,7 +82,15 @@ public func axAppIdentities(_ raw: UnsafePointer<CChar>?) -> UnsafeMutablePointe
         let bundle = app.bundleIdentifier ?? ""
         guard name.caseInsensitiveCompare(target) == .orderedSame ||
                 bundle.caseInsensitiveCompare(target) == .orderedSame else { return nil }
-        return ["name": name, "bundle_id": bundle]
+        let policy: String
+        switch app.activationPolicy {
+        case .regular: policy = "regular"
+        case .accessory: policy = "accessory"
+        case .prohibited: policy = "prohibited"
+        @unknown default: policy = "unknown"
+        }
+        // Keep every live match so Rust can check blocked aliases before ranking.
+        return ["name": name, "bundle_id": bundle, "activation_policy": policy]
     }
     guard let bytes = try? JSONSerialization.data(withJSONObject: apps),
           let text = String(data: bytes, encoding: .utf8) else { return nil }

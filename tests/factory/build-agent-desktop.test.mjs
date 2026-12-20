@@ -100,3 +100,36 @@ test("fetch-only applies both patches in order inside the checkout and leaves no
   assert.equal(await readFile(join(root, manifest), "utf8"), "daemon\n");
   assert.equal(existsSync(join(root, ".out/agent-desktop")), false);
 });
+
+test("the macOS watcher checks live aliases before preferring a unique regular app", async (t) => {
+  const appkit = resolve(source, "crates/macos/src/system");
+  if (process.platform !== "darwin" || !existsSync(join(appkit, "appkit_bridge.m"))) {
+    t.skip("requires the patched macOS source from build:agent-desktop");
+    return;
+  }
+  await mkdir(".out", { recursive: true });
+  const root = await mkdtemp(resolve(".out/watcher-selection-test-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const fixture = resolve("tests/factory/fixtures/agent-desktop-watcher.m");
+  const binary = join(root, "watcher-selection");
+  execFileSync("/usr/bin/xcrun", [
+    "--sdk",
+    "macosx",
+    "clang",
+    "-fobjc-arc",
+    "-fblocks",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-I",
+    appkit,
+    fixture,
+    "-framework",
+    "AppKit",
+    "-framework",
+    "ApplicationServices",
+    "-o",
+    binary,
+  ]);
+  execFileSync(binary, []);
+});

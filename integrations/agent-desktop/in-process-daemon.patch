@@ -105,7 +105,7 @@ index c13a12a..2682a9b 100644
  pub use system::cocoa_runtime::ensure_cocoa_multithreaded;
  pub use system::permissions::permission_guide::entry_from_env as permission_guide_from_env;
 diff --git a/crates/macos/src/system/appkit_bridge.m b/crates/macos/src/system/appkit_bridge.m
-index d512200..72a9a30 100644
+index d512200..a4981d7 100644
 --- a/crates/macos/src/system/appkit_bridge.m
 +++ b/crates/macos/src/system/appkit_bridge.m
 @@ -1,4 +1,5 @@
@@ -114,13 +114,14 @@ index d512200..72a9a30 100644
  #include <stdbool.h>
  #include <stdint.h>
  #include <stdlib.h>
-@@ -272,3 +273,308 @@ AgentDesktopBytesResult agent_desktop_copy_workspace_snapshot_json(void) {
+@@ -272,3 +273,335 @@ AgentDesktopBytesResult agent_desktop_copy_workspace_snapshot_json(void) {
  void agent_desktop_free_bridge_bytes(uint8_t *bytes) {
      free(bytes);
  }
 +
 +static const NSUInteger ADMaxWatchedApps = 4;
 +static const NSUInteger ADMaxEvents = 16;
++static const double ADRegistrationSeconds = 0.150;
 +static const double ADQuietSeconds = 0.040;
 +static const double ADFallbackSeconds = 0.080;
 +
@@ -261,18 +262,44 @@ index d512200..72a9a30 100644
 +        ![self.blocked containsObject:bundle.lowercaseString];
 +}
 +
-+- (pid_t)registerTarget:(NSString *)target {
-+    if (!AXIsProcessTrusted()) return 0;
-+    NSRunningApplication *selected = nil;
-+    for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
++- (NSRunningApplication *)preferredTarget:(NSString *)target
++                            inApplications:(NSArray<NSRunningApplication *> *)applications {
++    NSMutableArray<NSRunningApplication *> *matches = [NSMutableArray array];
++    for (NSRunningApplication *app in applications) {
++        if (app.terminated) continue;
 +        NSString *name = agent_desktop_application_name(app);
 +        NSString *bundle = app.bundleIdentifier;
 +        if ((name != nil && [name caseInsensitiveCompare:target] == NSOrderedSame) ||
 +            (bundle != nil && [bundle caseInsensitiveCompare:target] == NSOrderedSame)) {
-+            if (selected != nil || ![self permits:app]) return 0;
-+            selected = app;
++            // A blocked live alias vetoes the match even when its policy would
++            // otherwise exclude it from selection.
++            if (![self permits:app]) return nil;
++            [matches addObject:app];
 +        }
 +    }
++
++    NSUInteger eligibleCount = 0;
++    NSUInteger regularCount = 0;
++    NSRunningApplication *eligible = nil;
++    NSRunningApplication *regular = nil;
++    for (NSRunningApplication *app in matches) {
++        NSApplicationActivationPolicy policy = app.activationPolicy;
++        if (policy == NSApplicationActivationPolicyProhibited) continue;
++        eligible = app;
++        eligibleCount++;
++        if (policy == NSApplicationActivationPolicyRegular) {
++            regular = app;
++            regularCount++;
++        }
++    }
++    if (regularCount == 1) return regular;
++    return eligibleCount == 1 ? eligible : nil;
++}
++
++- (pid_t)registerTarget:(NSString *)target {
++    if (!AXIsProcessTrusted()) return 0;
++    NSRunningApplication *selected =
++        [self preferredTarget:target inApplications:NSWorkspace.sharedWorkspace.runningApplications];
 +    if (selected == nil) return 0;
 +    pid_t pid = selected.processIdentifier;
 +    for (ADDesktopWatch *watch in [self.subscriptions copy]) {
@@ -312,7 +339,7 @@ index d512200..72a9a30 100644
 +}
 +
 +- (pid_t)watch:(NSString *)target {
-+    double expires = ad_uptime() + 0.040;
++    double expires = ad_uptime() + ADRegistrationSeconds;
 +    [self.ready lock];
 +    while (self.loop == NULL && !self.stopping && ad_uptime() < expires) {
 +        if (![self.ready waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:MAX(0, expires - ad_uptime())]]) break;
