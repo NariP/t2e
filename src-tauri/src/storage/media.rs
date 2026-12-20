@@ -268,11 +268,14 @@ pub fn erase(db: &mut Connection, review: &Review) -> Result<()> {
     if plan_sessions(&tx, &selected)? != *review {
         return Err("Session references changed. Review cleanup again.".into());
     }
-    for id in selected {
+    for id in &selected {
         tx.execute("DELETE FROM threads WHERE id=? AND archived=1", [id])
             .map_err(error)?;
     }
     tx.commit().map_err(error)?;
+    for id in selected {
+        crate::agent_desktop::clear_thread(db.path(), &id);
+    }
     Ok(())
 }
 

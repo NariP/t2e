@@ -72,3 +72,19 @@ public func t2eNativeAX(_ raw:UnsafePointer<CChar>?) -> UnsafeMutablePointer<CCh
 }
 @_cdecl("t2e_free_ax")
 public func freeNativeAX(_ ptr:UnsafeMutablePointer<CChar>?){free(ptr)}
+
+@_cdecl("t2e_ax_app_identities")
+public func axAppIdentities(_ raw: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>? {
+    guard let raw, let target = String(validatingUTF8: raw) else { return nil }
+    let apps: [[String: String]] = NSWorkspace.shared.runningApplications.compactMap { app in
+        guard !app.isTerminated else { return nil }
+        let name = app.localizedName ?? ""
+        let bundle = app.bundleIdentifier ?? ""
+        guard name.caseInsensitiveCompare(target) == .orderedSame ||
+                bundle.caseInsensitiveCompare(target) == .orderedSame else { return nil }
+        return ["name": name, "bundle_id": bundle]
+    }
+    guard let bytes = try? JSONSerialization.data(withJSONObject: apps),
+          let text = String(data: bytes, encoding: .utf8) else { return nil }
+    return strdup(text)
+}

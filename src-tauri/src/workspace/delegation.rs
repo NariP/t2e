@@ -169,7 +169,12 @@ pub(super) enum Archive<'a> {
     Due { cutoff: i64 },
 }
 
-pub(super) fn set_archived(tx: &Transaction<'_>, change: Archive<'_>) -> Result<usize> {
+pub(super) struct ArchiveOutcome {
+    pub changed: usize,
+    archived: Vec<String>,
+}
+
+pub(super) fn set_archived(tx: &Transaction<'_>, change: Archive<'_>) -> Result<ArchiveOutcome> {
     let was_archived = if let Archive::Set { id, .. } = change {
         tx.query_row("SELECT archived=0 FROM threads WHERE id=?", [id], |r| {
             r.get::<_, bool>(0)
@@ -212,7 +217,13 @@ pub(super) fn set_archived(tx: &Transaction<'_>, change: Archive<'_>) -> Result<
             }
         }
     }
-    Ok(rows.len())
+    Ok(ArchiveOutcome {
+        changed: rows.len(),
+        archived: rows
+            .into_iter()
+            .filter_map(|(id, archived)| archived.then_some(id))
+            .collect(),
+    })
 }
 pub(super) fn close_left_decisions(db: &Connection) -> Result<()> {
     use super::decisions::{self, Settlement};
@@ -480,9 +491,11 @@ fn abandon_in_tx(db: &Transaction<'_>, child: &str, key: &str, reason: &str) -> 
     Ok(())
 }
 pub fn put_away(db: &Connection, parent: &str, child: &str) -> Result<bool> {
-    immediate(db, |tx| {
-        set_archived(tx, Archive::Task { parent, child }).map(|changed| changed > 0)
-    })
+    let outcome = immediate(db, |tx| set_archived(tx, Archive::Task { parent, child }))?;
+    for id in outcome.archived {
+        crate::agent_desktop::clear_thread(db.path(), &id);
+    }
+    Ok(outcome.changed > 0)
 }
 pub fn stop(db: &Connection, parent: &str, child: &str) -> Result<i64> {
     immediate(db, |tx| stop_in_tx(tx, parent, child))
@@ -776,10 +789,13 @@ pub fn archive_due(db: &Connection, at: i64) -> Result<usize> {
     let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
         .map_err(error)?;
     let cutoff = at.saturating_sub(1800);
-    let changed = set_archived(&tx, Archive::Due { cutoff })?;
+    let outcome = set_archived(&tx, Archive::Due { cutoff })?;
     set_state(&tx, TaskChange::Archive { cutoff })?;
     tx.commit().map_err(error)?;
-    Ok(changed)
+    for id in outcome.archived {
+        crate::agent_desktop::clear_thread(db.path(), &id);
+    }
+    Ok(outcome.changed)
 }
 pub fn next_archive_at(db: &Connection) -> Result<Option<i64>> {
     db.query_row(

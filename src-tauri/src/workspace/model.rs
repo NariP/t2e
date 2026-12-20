@@ -520,6 +520,12 @@ pub(super) fn mutate_data(db: &mut Connection, m: Mutation) -> Result<super::Mut
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(error)?;
+    let close_desktop = match &m {
+        Mutation::ArchiveThread { id, archived: true } | Mutation::DeleteThread { id } => {
+            Some(id.clone())
+        }
+        _ => None,
+    };
     let result = match m {
         Mutation::AnswerDecision { thread, id, answer } => {
             match decisions::answer_in_tx(&tx, &thread, &id, &zeroize::Zeroizing::new(answer))? {
@@ -779,10 +785,10 @@ pub(super) fn mutate_data(db: &mut Connection, m: Mutation) -> Result<super::Mut
             Reply::Empty
         }
         Mutation::ArchiveThread { id, archived } => {
-            changed(delegation::set_archived(
-                &tx,
-                delegation::Archive::Set { id: &id, archived },
-            )?)?;
+            changed(
+                delegation::set_archived(&tx, delegation::Archive::Set { id: &id, archived })?
+                    .changed,
+            )?;
             Reply::Empty
         }
         Mutation::DeleteThread { id } => {
@@ -823,6 +829,9 @@ pub(super) fn mutate_data(db: &mut Connection, m: Mutation) -> Result<super::Mut
         }
     };
     tx.commit().map_err(error)?;
+    if let Some(thread) = close_desktop {
+        crate::agent_desktop::clear_thread(db.path(), &thread);
+    }
     Ok(result)
 }
 #[cfg(test)]

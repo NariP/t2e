@@ -912,7 +912,23 @@ fn fake_desktop() -> std::sync::MutexGuard<'static, ()> {
         let path = dir.join("agent-desktop");
         std::fs::write(
             &path,
-            "#!/bin/sh\ncase \" $* \" in\n *' snapshot '*) printf '{\"ok\":true,\"data\":{\"ref_count\":1,\"tree\":{\"role\":\"window\",\"children\":[{\"role\":\"button\",\"name\":\"Go\",\"ref_id\":\"@s1:e1\"}]}}}' ;;\n *) printf '{\"ok\":true,\"data\":{\"argv\":\"%s\"}}' \"$*\" ;;\nesac\n",
+            r#"#!/bin/sh
+mkdir -p "$AGENT_DESKTOP_HOME/sessions/$2"
+case "$3" in
+  snapshot)
+    printf '%s' '{"ok":true,"data":{"app":{"name":"Fixture","bundle_id":"example.fixture"},"snapshot_id":"s1","ref_count":1,"tree":{"role":"window","children":[{"role":"button","name":"Go","ref_id":"@s1:e1"}]}}}'
+    ;;
+  batch)
+    case "$4" in
+      *'"ref_id":"@s1:e1"'*) next='@s2:e1' ;;
+      *'"ref_id":"@s2:e1"'*) next='@s3:e1' ;;
+      *) exit 1 ;;
+    esac
+    printf '{"ok":true,"data":{"results":[{"index":1,"execution":"completed","ok":true,"data":{"delivery":"delivered"}},{"index":2,"execution":"completed","ok":true,"data":{"surfaces":[]}},{"index":3,"execution":"completed","ok":true,"data":{"app":{"name":"Fixture","bundle_id":"example.fixture"},"snapshot_id":"%s","ref_count":1,"tree":{"role":"window","children":[{"role":"button","name":"Go","ref_id":"%s"}]}}}]}}' "${next%:e1}" "$next"
+    ;;
+  *) printf '{"ok":true,"data":{"argv":"%s"}}' "$*" ;;
+esac
+"#,
         )
         .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -922,7 +938,7 @@ fn fake_desktop() -> std::sync::MutexGuard<'static, ()> {
 }
 
 #[test]
-fn desktop_acts_only_on_a_ref_from_this_conversations_latest_snapshot() {
+fn desktop_acts_on_fresh_refs_from_this_conversation_and_returns_the_next_snapshot() {
     let _one = fake_desktop();
     let f = fixture();
     let press = json!({"action":"click","ref":"@s1:e1"});
@@ -937,7 +953,7 @@ fn desktop_acts_only_on_a_ref_from_this_conversations_latest_snapshot() {
         &f.db,
         &f.thread,
         "desktop",
-        &json!({"action":"snapshot","app":"Notes"}),
+        &json!({"action":"snapshot","app":"Fixture"}),
     );
     assert_eq!(snapshot["data"]["tree"]["children"][0]["ref_id"], "@s1:e1");
     assert!(
@@ -945,17 +961,23 @@ fn desktop_acts_only_on_a_ref_from_this_conversations_latest_snapshot() {
         "another conversation cannot use this snapshot's refs"
     );
     let pressed = call(&f.db, &f.thread, "desktop", &press);
-    assert!(
-        pressed["data"]["argv"]
-            .as_str()
-            .unwrap()
-            .contains("click @s1:e1"),
-        "{pressed}"
+    assert_eq!(pressed["ok"], true, "{pressed}");
+    assert_eq!(pressed["actionExecuted"], true);
+    assert_eq!(
+        pressed["postObservation"]["tree"]["children"][0]["ref_id"],
+        "@s2:e1"
     );
     assert!(
         call(&f.db, &f.thread, "desktop", &press)["error"].is_string(),
-        "every action needs a fresh snapshot"
+        "a delivered action invalidates every older ref"
     );
+    let next = call(
+        &f.db,
+        &f.thread,
+        "desktop",
+        &json!({"action":"click","ref":"@s2:e1"}),
+    );
+    assert_eq!(next["actionExecuted"], true, "{next}");
     assert!(call(
         &f.db,
         &f.thread,
@@ -966,11 +988,40 @@ fn desktop_acts_only_on_a_ref_from_this_conversations_latest_snapshot() {
 }
 
 #[test]
+fn archiving_a_conversation_removes_its_desktop_session() {
+    let _one = fake_desktop();
+    let mut f = fixture();
+    let look = json!({"action":"snapshot","app":"Fixture"});
+    assert_eq!(call(&f.db, &f.sibling, "desktop", &look)["ok"], true);
+    let sessions = f.profile.path().join("agent-desktop/sessions");
+    assert_eq!(std::fs::read_dir(&sessions).unwrap().count(), 1);
+    act(
+        &mut f.db,
+        json!({"kind":"archiveThread","id":f.sibling,"archived":true}),
+    );
+    assert_eq!(std::fs::read_dir(&sessions).unwrap().count(), 0);
+    act(
+        &mut f.db,
+        json!({"kind":"archiveThread","id":f.sibling,"archived":false}),
+    );
+    let old = call(
+        &f.db,
+        &f.sibling,
+        "desktop",
+        &json!({"action":"click","ref":"@s1:e1"}),
+    );
+    assert!(old["error"].is_string(), "{old}");
+}
+
+#[test]
 fn a_read_only_run_can_look_at_an_app_but_not_press() {
     let _one = fake_desktop();
     let f = fixture();
     let look = |args: Value| call_as(&f.db, &f.thread, "desktop", &args, &|_| {}, true);
-    assert_eq!(look(json!({"action":"snapshot","app":"Notes"}))["ok"], true);
+    assert_eq!(
+        look(json!({"action":"snapshot","app":"Fixture"}))["ok"],
+        true
+    );
     assert!(look(json!({"action":"click","ref":"@s1:e1"}))["error"].is_string());
 }
 
