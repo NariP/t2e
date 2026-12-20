@@ -83,4 +83,20 @@ const S3B: &[Migration] = &[
             )
         }),
     },
+    Migration {
+        version: 11,
+        name: "disabled_workers",
+        destructive: true,
+        rebuilds: false,
+        up: Up::Run(|tx| {
+            consolidate::flag(
+                tx,
+                "disabled_workers",
+                "id",
+                "worker_hosts",
+                "id",
+                "disabled",
+            )
+        }),
+    },
 ];
