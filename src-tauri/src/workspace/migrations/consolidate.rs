@@ -79,3 +79,53 @@ pub(super) fn peer_reviewers(tx: &Transaction) -> Result<()> {
          DROP TABLE peer_review_order;"
     ).map_err(err)
 }
+
+pub(super) fn usage_event_keys(tx: &Transaction) -> Result<()> {
+    for child in ["usage_details", "usage_log_meta"] {
+        let orphans: i64 = tx.query_row(
+            &format!("SELECT count(*) FROM {child} c WHERE NOT EXISTS (
+                SELECT 1 FROM usage_events u WHERE (u.provider,u.source,u.event)=(c.provider,c.source,c.event))"),
+            [],
+            |row| row.get(0),
+        ).map_err(err)?;
+        if orphans != 0 {
+            return Err(format!("{child}: {orphans} rows have no usage event."));
+        }
+    }
+    rebuild(
+        tx,
+        "usage_events",
+        "(id INTEGER PRIMARY KEY, provider TEXT NOT NULL, source TEXT NOT NULL, event TEXT NOT NULL,
+          session TEXT NOT NULL, model TEXT NOT NULL, at INTEGER NOT NULL, tokens INTEGER NOT NULL,
+          usd REAL, UNIQUE(provider,source,event)) STRICT",
+        &[
+            ("provider", "provider"), ("source", "source"), ("event", "event"),
+            ("session", "session"), ("model", "model"), ("at", "at"), ("tokens", "tokens"), ("usd", "usd"),
+        ],
+    )?;
+    rebuild(
+        tx,
+        "usage_details",
+        "(event_id INTEGER PRIMARY KEY REFERENCES usage_events(id) ON DELETE CASCADE,
+          turn INTEGER NOT NULL, from_log INTEGER NOT NULL CHECK(from_log IN (0,1)),
+          input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL,
+          cache_read_tokens INTEGER NOT NULL, cache_write_tokens INTEGER NOT NULL) STRICT",
+        &[
+            ("event_id", "(SELECT u.id FROM usage_events u WHERE (u.provider,u.source,u.event)=(usage_details.provider,usage_details.source,usage_details.event))"),
+            ("turn", "turn"), ("from_log", "from_log"), ("input_tokens", "input_tokens"),
+            ("output_tokens", "output_tokens"), ("cache_read_tokens", "cache_read_tokens"), ("cache_write_tokens", "cache_write_tokens"),
+        ],
+    )?;
+    rebuild(
+        tx,
+        "usage_log_meta",
+        "(event_id INTEGER PRIMARY KEY REFERENCES usage_events(id) ON DELETE CASCADE,
+          profile TEXT NOT NULL, hour INTEGER NOT NULL, long_context INTEGER NOT NULL CHECK(long_context IN (0,1))) STRICT",
+        &[
+            ("event_id", "(SELECT u.id FROM usage_events u WHERE (u.provider,u.source,u.event)=(usage_log_meta.provider,usage_log_meta.source,usage_log_meta.event))"),
+            ("profile", "profile"), ("hour", "hour"), ("long_context", "long_context"),
+        ],
+    )?;
+    tx.execute_batch("CREATE INDEX usage_source_session ON usage_events(source,session);")
+        .map_err(err)
+}

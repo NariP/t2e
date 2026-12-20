@@ -136,4 +136,11 @@ const S3B: &[Migration] = &[
         rebuilds: false,
         up: Up::Sql("ALTER TABLE message_feedback RENAME TO inferred_feedback"),
     },
+    Migration {
+        version: 16,
+        name: "usage_event_keys",
+        destructive: true,
+        rebuilds: true,
+        up: Up::Run(consolidate::usage_event_keys),
+    },
 ];
