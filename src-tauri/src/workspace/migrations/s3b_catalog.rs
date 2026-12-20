@@ -99,4 +99,20 @@ const S3B: &[Migration] = &[
             )
         }),
     },
+    Migration {
+        version: 12,
+        name: "inbox_alert_messages",
+        destructive: true,
+        rebuilds: false,
+        up: Up::Run(|tx| {
+            consolidate::flag(
+                tx,
+                "inbox_alert_messages",
+                "message",
+                "messages",
+                "id",
+                "inbox_alert",
+            )
+        }),
+    },
 ];
