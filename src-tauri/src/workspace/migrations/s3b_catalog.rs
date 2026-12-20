@@ -122,4 +122,11 @@ const S3B: &[Migration] = &[
         rebuilds: true,
         up: Up::Run(consolidate::message_timestamps),
     },
+    Migration {
+        version: 14,
+        name: "peer_reviewers",
+        destructive: true,
+        rebuilds: false,
+        up: Up::Run(consolidate::peer_reviewers),
+    },
 ];

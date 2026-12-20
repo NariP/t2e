@@ -56,3 +56,26 @@ pub(super) fn message_timestamps(tx: &Transaction) -> Result<()> {
         ],
     )
 }
+
+pub(super) fn peer_reviewers(tx: &Transaction) -> Result<()> {
+    let orphans: i64 = tx.query_row(
+        "SELECT (SELECT count(*) FROM peer_review_order o WHERE NOT EXISTS(SELECT 1 FROM peer_reviews r WHERE r.request=o.request))
+              + (SELECT count(*) FROM peer_review_pair p WHERE NOT EXISTS(SELECT 1 FROM peer_reviews r WHERE r.request=p.request))",
+        [],
+        |row| row.get(0),
+    ).map_err(err)?;
+    if orphans != 0 {
+        return Err(format!("Peer reviewers: {orphans} rows have no review."));
+    }
+    tx.execute_batch(
+        "ALTER TABLE peer_reviews ADD COLUMN first_reviewer TEXT NOT NULL DEFAULT 'claude';
+         ALTER TABLE peer_reviews ADD COLUMN second_reviewer TEXT NOT NULL DEFAULT 'codex';
+         UPDATE peer_reviews SET first_reviewer='codex',second_reviewer='claude'
+            WHERE request IN (SELECT request FROM peer_review_order WHERE first_reviewer='codex');
+         UPDATE peer_reviews AS r SET (first_reviewer,second_reviewer) =
+            (SELECT first_reviewer,second_reviewer FROM peer_review_pair p WHERE p.request=r.request)
+            WHERE r.request IN (SELECT request FROM peer_review_pair);
+         DROP TABLE peer_review_pair;
+         DROP TABLE peer_review_order;"
+    ).map_err(err)
+}
