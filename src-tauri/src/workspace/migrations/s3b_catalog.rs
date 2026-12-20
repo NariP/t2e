@@ -115,4 +115,11 @@ const S3B: &[Migration] = &[
             )
         }),
     },
+    Migration {
+        version: 13,
+        name: "message_timestamps",
+        destructive: true,
+        rebuilds: true,
+        up: Up::Run(consolidate::message_timestamps),
+    },
 ];

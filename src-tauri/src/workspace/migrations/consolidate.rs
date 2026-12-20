@@ -29,3 +29,30 @@ pub(super) fn flag(
     tx.execute_batch(&format!("DROP TABLE {child};"))
         .map_err(err)
 }
+
+pub(super) fn message_timestamps(tx: &Transaction) -> Result<()> {
+    rebuild(
+        tx,
+        "messages",
+        "(id INTEGER PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+          role TEXT NOT NULL, body TEXT NOT NULL, rating TEXT NOT NULL DEFAULT '',
+          feedback TEXT NOT NULL DEFAULT '', edit_version INTEGER NOT NULL DEFAULT 0,
+          request TEXT, run TEXT, internal INTEGER NOT NULL DEFAULT 0 CHECK(internal IN (0,1)),
+          inbox_alert INTEGER NOT NULL DEFAULT 0 CHECK(inbox_alert IN (0,1)),
+          created_at INTEGER DEFAULT (unixepoch())) STRICT",
+        &[
+            ("id", "id"),
+            ("thread", "thread"),
+            ("role", "role"),
+            ("body", "body"),
+            ("rating", "rating"),
+            ("feedback", "feedback"),
+            ("edit_version", "edit_version"),
+            ("request", "request"),
+            ("run", "run"),
+            ("internal", "internal"),
+            ("inbox_alert", "inbox_alert"),
+            ("created_at", "NULL"),
+        ],
+    )
+}
