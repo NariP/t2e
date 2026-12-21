@@ -98,7 +98,8 @@
   color: var(--foreground);
   width: 100%;
 }
-.approval-card {
+.approval-card,
+.decision-receipt {
   border: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
   background: var(--card);
   border-radius: 12px;
@@ -106,8 +107,16 @@
   margin: 16px 0;
   box-shadow: var(--shadow-row);
 }
-.approval-card > strong {
+.approval-card > strong,
+.decision-receipt > strong {
   font-size: 15px;
+}
+.decision-outcome {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-height: 32px;
+  margin: 14px 0 0;
 }
 .approval-actions,
 .inline-card-actions {

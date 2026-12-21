@@ -28,7 +28,7 @@ const approval = (view, text) =>
   );
 
 const receipts = (view) =>
-  [...view.doc.querySelectorAll(".work-transcript .decision-receipt button")].map((el) =>
+  [...view.doc.querySelectorAll(".work-transcript .decision-outcome")].map((el) =>
     el.textContent.trim(),
   );
 
@@ -91,10 +91,7 @@ test("F13-02 chat git tool reads state and diff without approval and amends only
 
   button(firstCard, "거절").click();
   await until(() => !view.doc.querySelector(".approval-card"), "denied approval closes");
-  await until(
-    () => receipts(view).includes("✕ 거절됨 — Git · amend"),
-    "denied card stays as a receipt",
-  );
+  await until(() => receipts(view).includes("✕ 거절됨"), "denied card stays as a receipt");
   assert.equal(
     git(path, "log", "-1", "--format=%s"),
     "First",
@@ -106,7 +103,7 @@ test("F13-02 chat git tool reads state and diff without approval and amends only
   button(secondCard, "이번만 허용").click();
   await until(() => !view.doc.querySelector(".approval-card"), "approved card closes");
   await until(
-    () => receipts(view).includes("✓ 실행됨 · 이번만 허용 — Git · amend"),
+    () => receipts(view).includes("✓ 실행됨 · 이번만 허용"),
     "approved card stays as a receipt",
   );
   await until(

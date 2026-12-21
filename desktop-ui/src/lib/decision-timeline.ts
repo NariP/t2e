@@ -44,21 +44,33 @@ export function isClosedDecision(record: DecisionRecord) {
   return closedStates.has(record.state) || record.answer === "expired";
 }
 
-export function receiptText(record: DecisionRecord) {
-  const title = decisionTitle(record);
-  if (isClosedDecision(record)) return `만료됨 — ${title}`;
-  if (record.state === "denied" || record.answer === "deny") return `✕ 거절됨 — ${title}`;
+export function outcomeText(record: DecisionRecord) {
+  if (isClosedDecision(record)) return "만료됨";
+  if (record.state === "denied" || record.answer === "deny") return "✕ 거절됨";
   switch (record.kind) {
     case "question":
       return `답변: ${answerSummary(record.answer)}`;
     case "loginCode":
-      return `${loginReceipts[record.state] ?? "✓ 입력됨"} — ${title}`;
+      return loginReceipts[record.state] ?? "✓ 입력됨";
     case "gitConnection":
-      return `✓ GitHub 연결됨 — ${title}`;
+      return "✓ GitHub 연결됨";
   }
-  if (record.plan) return `✓ 계획 승인 — ${title}`;
-  if (record.answer === "approve_run") return `✓ 실행됨 · 이 작업 동안 허용 — ${title}`;
-  return `✓ 실행됨 · 이번만 허용 — ${title}`;
+  if (record.plan) return "✓ 계획 승인";
+  if (record.answer === "approve_run") return "✓ 실행됨 · 이 작업 동안 허용";
+  return "✓ 실행됨 · 이번만 허용";
+}
+
+export function answeredApproval(record: DecisionRecord): Approval {
+  const isQuestion = record.kind === "question";
+  return {
+    id: record.id,
+    kind: record.kind,
+    title: isQuestion ? record.prompt : decisionTitle(record),
+    details: isQuestion ? "" : decisionDetails(record),
+    ...(record.presentation
+      ? { presentation: record.presentation as Approval["presentation"] }
+      : {}),
+  };
 }
 
 export function decisionEntries(

@@ -30,7 +30,8 @@
 .work-diff pre,
 .work-activities pre,
 .work-context pre,
-.approval-card pre {
+.approval-card pre,
+.decision-receipt pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: 12px;

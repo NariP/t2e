@@ -42,6 +42,9 @@ pub struct RecentDecision {
     prompt: String,
     plan: bool,
     after: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    presentation: Option<Value>,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]

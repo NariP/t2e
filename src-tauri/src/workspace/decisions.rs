@@ -239,7 +239,7 @@ pub fn place_after_reply(db: &Connection, thread: &str, root: &str, reply: i64) 
     Ok(())
 }
 pub fn recent(db: &Connection, thread: &str) -> Result<Value> {
-    rows(db,"SELECT json_object('id',d.id,'thread',d.thread_id,'kind',d.kind,'state',d.state,'answer',CASE WHEN d.kind IN ('loginCode','gitConnection') THEN '' ELSE substr(d.answer,1,300) END,'prompt',substr(d.prompt,1,600),'plan',json(CASE WHEN coalesce(json_array_length(d.options,'$.presentation.steps'),0)>0 THEN 'true' ELSE 'false' END),'after',coalesce(d.placed,0))
+    rows(db,"SELECT json_object('id',d.id,'thread',d.thread_id,'kind',d.kind,'state',d.state,'answer',CASE WHEN d.kind IN ('loginCode','gitConnection') THEN '' ELSE substr(d.answer,1,300) END,'prompt',substr(d.prompt,1,600),'plan',json(CASE WHEN coalesce(json_array_length(d.options,'$.presentation.steps'),0)>0 THEN 'true' ELSE 'false' END),'after',coalesce(d.placed,0),'presentation',CASE WHEN d.state<>'pending' AND d.kind NOT IN ('loginCode','gitConnection') THEN json(json_extract(d.options,'$.presentation')) END)
         FROM (SELECT d.rowid AS position,d.id,d.thread_id,d.kind,d.state,d.answer,d.prompt,d.options,d.placed FROM thread_decisions d JOIN threads t ON t.id=d.thread_id
             WHERE (d.thread_id=?1 OR (EXISTS(SELECT 1 FROM threads c JOIN spaces s ON s.id=c.space_id WHERE c.id=?1 AND s.kind='bot')
                 AND d.thread_id IN (SELECT child_thread_id FROM tasks WHERE parent_thread_id=?1 UNION SELECT g.child_thread_id FROM tasks g JOIN tasks p ON g.parent_thread_id=p.child_thread_id WHERE p.parent_thread_id=?1)))

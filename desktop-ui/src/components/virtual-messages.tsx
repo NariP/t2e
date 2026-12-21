@@ -390,13 +390,7 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
         </p>
       );
     if ("decision" in row)
-      return (
-        <DecisionSlot
-          entry={row.decision}
-          from={decisions.origin(row.decision.sessionId)}
-          release={messages.length}
-        />
-      );
+      return <DecisionSlot entry={row.decision} from={decisions.origin(row.decision.sessionId)} />;
     if ("group" in row)
       return <NoticePlatformGroup group={row.group} readOnly={!canExecute} chronological />;
     if (row.from)

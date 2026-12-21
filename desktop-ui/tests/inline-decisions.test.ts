@@ -7,8 +7,8 @@ import { buildUi as build, renderComponent } from "../../tests/support/ui.mjs";
 import {
   type DecisionEntry,
   decisionEntries,
+  outcomeText,
   placeDecisions,
-  receiptText,
 } from "../src/lib/decision-timeline.ts";
 import type { Approval, DecisionRecord } from "../src/lib/workspace.ts";
 
@@ -32,29 +32,26 @@ const approval = (id = "d"): Approval => ({
   details: "",
 });
 
-test("answered cards collapse to one-line receipts that say what happened", () => {
+test("an answered card says what happened", () => {
   const cases: [Partial<DecisionRecord>, string][] = [
-    [{}, "✓ 실행됨 · 이번만 허용 — Run build"],
-    [{ answer: "approve_run" }, "✓ 실행됨 · 이 작업 동안 허용 — Run build"],
-    [{ plan: true, prompt: "Publish plan\nsteps" }, "✓ 계획 승인 — Publish plan"],
-    [{ state: "denied", answer: "deny" }, "✕ 거절됨 — Run build"],
-    [{ state: "denied", answer: "expired" }, "만료됨 — Run build"],
-    [{ kind: "loginCode", state: "expired", answer: "", prompt: "Code" }, "만료됨 — Code"],
+    [{}, "✓ 실행됨 · 이번만 허용"],
+    [{ answer: "approve_run" }, "✓ 실행됨 · 이 작업 동안 허용"],
+    [{ plan: true, prompt: "Publish plan\nsteps" }, "✓ 계획 승인"],
+    [{ state: "denied", answer: "deny" }, "✕ 거절됨"],
+    [{ state: "denied", answer: "expired" }, "만료됨"],
+    [{ kind: "loginCode", state: "expired", answer: "", prompt: "Code" }, "만료됨"],
     [{ kind: "question", prompt: "Which tone?", answer: "Friendly" }, "답변: Friendly"],
     [
       { kind: "question", prompt: "Pick", answer: '{"Tone?":"Calm","Size?":"Short"}' },
       "답변: Calm, Short",
     ],
-    [{ kind: "question", prompt: "Pick", answer: "deny" }, "✕ 거절됨 — Pick"],
-    [{ kind: "loginCode", state: "filled", answer: "", prompt: "Sign in" }, "✓ 입력됨 — Sign in"],
-    [
-      { kind: "gitConnection", prompt: "Connect GitHub", answer: "" },
-      "✓ GitHub 연결됨 — Connect GitHub",
-    ],
+    [{ kind: "question", prompt: "Pick", answer: "deny" }, "✕ 거절됨"],
+    [{ kind: "loginCode", state: "filled", answer: "", prompt: "Sign in" }, "✓ 입력됨"],
+    [{ kind: "gitConnection", prompt: "Connect GitHub", answer: "" }, "✓ GitHub 연결됨"],
   ];
-  for (const [over, text] of cases) assert.equal(receiptText(record(over)), text);
+  for (const [over, text] of cases) assert.equal(outcomeText(record(over)), text);
   assert.equal(
-    receiptText(record({ kind: "question", answer: "x".repeat(200) })).length,
+    outcomeText(record({ kind: "question", answer: "x".repeat(200) })).length,
     "답변: ".length + 80,
   );
 });
@@ -116,12 +113,24 @@ test("cards keep their place between messages and unplaced pending cards go last
   assert.equal(first[0]?.key, "top");
 });
 
-test("a receipt expands its original details read-only", async (t) => {
+test("an answered card keeps what it showed, read-only, with the outcome in place of the buttons", async (t) => {
+  const answered = record({
+    answer: "approve_run",
+    presentation: {
+      title: "Run build",
+      reason: "Builds the app",
+      targets: [{ label: "Folder", value: "sample-app" }],
+      blocks: [{ kind: "command", label: "Command", body: "cargo build" }],
+    },
+  } as Partial<DecisionRecord>);
   const view = await renderComponent(t, {
     setup: `
       import { DecisionRenderer, DecisionSlot } from "./components/inline-decisions";
       const entry = { key: "decision:d", id: "d", sessionId: "s", after: 1, record: ${JSON.stringify(
-        record({ answer: "approve_run" }),
+        answered,
+      )} };
+      const plain = { key: "decision:q", id: "q", sessionId: "s", after: 1, record: ${JSON.stringify(
+        record({ id: "q" }),
       )} };
       const pending = { key: "decision:p", id: "p", sessionId: "child", after: 1, approval: ${JSON.stringify(
         approval("p"),
@@ -129,19 +138,24 @@ test("a receipt expands its original details read-only", async (t) => {
     `,
     component: `<>
       <DecisionSlot entry={entry} />
+      <DecisionSlot entry={plain} />
       <DecisionRenderer value={(a, session) => <article className="approval-card">{a.title} @ {session}</article>}>
         <DecisionSlot entry={pending} from="Project · Task" />
       </DecisionRenderer>
     </>`,
   });
-  const line = view.screen.getByRole("button", { name: /이 작업 동안 허용/u });
-  assert.equal(line.getAttribute("aria-expanded"), "false");
-  assert.equal(line.textContent, "✓ 실행됨 · 이 작업 동안 허용 — Run build");
-  await view.user.click(line);
-  assert.equal(line.getAttribute("aria-expanded"), "true");
-  const details = view.doc.querySelector(".decision-receipt-details");
-  assert.match(details?.textContent ?? "", /Run build[\s\S]*cargo build/u);
-  assert.equal(details?.querySelectorAll("button,input,textarea").length, 0);
+  const card = view.doc.querySelector(`[data-decision="d"] .decision-receipt`);
+  assert.match(
+    card?.textContent ?? "",
+    /Run build[\s\S]*Builds the app[\s\S]*sample-app[\s\S]*cargo build/u,
+  );
+  assert.equal(
+    card?.querySelector(".decision-outcome")?.textContent,
+    "✓ 실행됨 · 이 작업 동안 허용",
+  );
+  assert.equal(card?.querySelectorAll("input,textarea").length, 0);
+  const old = view.doc.querySelector(`[data-decision="q"] .decision-receipt`);
+  assert.match(old?.textContent ?? "", /Run build[\s\S]*cargo build[\s\S]*이번만 허용/u);
   assert.equal(view.doc.querySelector(".approval-card")?.textContent, "Run build @ child");
   assert.equal(view.doc.querySelector(`[data-decision="p"] p`)?.textContent, "Project · Task");
 });
@@ -159,10 +173,7 @@ test("every surface passes its pending card into the transcript instead of a doc
     /<DecisionRenderer value=\{renderDecision\}>\s*<VirtualMessages/su,
   );
   const timeline = component("virtual-messages.tsx");
-  assert.match(
-    timeline,
-    /<DecisionSlot\s+entry=\{row\.decision\}[^>]*release=\{messages\.length\}/u,
-  );
+  assert.match(timeline, /<DecisionSlot\s+entry=\{row\.decision\}/u);
   assert.match(
     component("project-workspace.tsx"),
     /header=\{\s*(?:<>\s*\{)?follow\.away && \(\s*<LatestMessageButton\s+className="transcript-latest"/u,
@@ -223,7 +234,7 @@ function bundle() {
                   return (
                     <div key={item.key} ref={virtual.measureElement} data-index={item.index} className="virtual-message" style={{transform: "translateY(" + item.start + "px)"}}>
                       {row.decision
-                        ? <DecisionRenderer value={() => <article className="approval-card" style={{height: 220}}>Run build</article>}><DecisionSlot entry={row.decision} release={count} /></DecisionRenderer>
+                        ? <DecisionRenderer value={() => <article className="approval-card" style={{height: 220}}>Run build</article>}><DecisionSlot entry={row.decision} /></DecisionRenderer>
                         : <p data-i={row.i} style={{height: 60, margin: 0}}>Message {row.i}</p>}
                     </div>
                   );
@@ -315,19 +326,20 @@ test("a new card follows at the bottom and answering it keeps the scroll and mes
   const before = await positions(page);
   await step(page, "phase", "answered");
   assert.equal(await page.locator(".approval-card").count(), 0);
-  assert.equal(
-    await page.locator(".decision-receipt button").textContent(),
-    "✓ 실행됨 · 이번만 허용 — Run build",
+  assert.match(
+    (await page.locator(".decision-receipt").textContent()) ?? "",
+    /Run build/u,
+    "the card stays with its content",
   );
-  assert.deepEqual(await positions(page), before);
-  const slot = page.locator(".decision-slot");
-  assert.ok(await slot.evaluate((el) => Number.parseFloat(el.style.minHeight) > 200));
-  await step(page, "more", 40);
   assert.equal(
-    await slot.evaluate((el) => el.style.minHeight),
-    "",
-    "a new message releases the space",
+    await page.evaluate(() => {
+      const el = document.querySelector(".work-transcript") as HTMLElement;
+      return el.scrollHeight - el.clientHeight - el.scrollTop;
+    }),
+    0,
+    "still at the bottom",
   );
+  assert.equal(await page.locator(".decision-slot").evaluate((el) => el.style.minHeight), "");
 });
 
 test("a reader scrolled up keeps the same lines in place when a card is answered", async (t) => {
@@ -340,5 +352,7 @@ test("a reader scrolled up keeps the same lines in place when a card is answered
   await settle(page);
   const before = await positions(page);
   await step(page, "phase", "answered");
-  assert.deepEqual(await positions(page), before);
+  const { scrollHeight: _, ...kept } = before;
+  const { scrollHeight: __, ...after } = await positions(page);
+  assert.deepEqual(after, kept);
 });
