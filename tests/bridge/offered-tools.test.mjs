@@ -387,6 +387,15 @@ test("bot chats can inspect browsers and open http(s) links without prompting wh
   assert.match(fixedRules({ botChat: true }), /never with shell open/i);
 });
 
+test("a bot chat is told to hand connected Chrome page work to a task", () => {
+  offer(["browser", "chrome_profile", "bot_run"], declared, true);
+  const rules = fixedRules({ botChat: true });
+  assert.match(rules, /connected Chrome[^\n]*bot_run/u);
+  assert.match(rules, /never answer that it cannot be done/iu);
+  offer(["browser", "chrome_profile", "browser_control", "bot_run"], declared, false);
+  assert.doesNotMatch(fixedRules({ botTask: true }), /never answer that it cannot be done/iu);
+});
+
 test("web guidance names the isolated browser and paired Chrome tools only", () => {
   offerAsApp(["browser", "chrome_profile", "desktop", "open_links"]);
   const web = toolHelp("web").instructions;
