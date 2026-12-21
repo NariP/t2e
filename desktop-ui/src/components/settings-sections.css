@@ -13,10 +13,6 @@
   padding: 20px 24px 32px;
 }
 .utility-page > .settings-panel {
-  background: var(--background);
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  box-shadow: var(--shadow-canvas);
   max-width: 1020px;
 }
 .settings-panel > .settings-tabs > .app-tabbar {
