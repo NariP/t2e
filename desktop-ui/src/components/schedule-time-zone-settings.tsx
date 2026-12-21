@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { hidesOrg, useHide } from "@/lib/hide-mode";
 import { setScheduleTimeZone } from "@/lib/host-routines";
@@ -24,14 +25,16 @@ export function ScheduleTimeZoneSettings() {
     setSaving(true);
     setResult("");
     setError("");
-    try {
-      const changed = await setScheduleTimeZone(selected, zone.trim(), correctMigration);
-      setResult(`루틴 ${changed.routines}개와 봇 보고 ${changed.reports}개의 시간대를 변경했어요.`);
-    } catch (reason) {
-      setError(errorMessage(reason, "예약 시간대를 변경하지 못했어요."));
-    } finally {
-      setSaving(false);
-    }
+    await attempt(
+      async () => {
+        const changed = await setScheduleTimeZone(selected, zone.trim(), correctMigration);
+        setResult(
+          `루틴 ${changed.routines}개와 봇 보고 ${changed.reports}개의 시간대를 변경했어요.`,
+        );
+      },
+      (reason) => setError(errorMessage(reason, "예약 시간대를 변경하지 못했어요.")),
+      () => setSaving(false),
+    );
   }
   return (
     <section className="settings-section">

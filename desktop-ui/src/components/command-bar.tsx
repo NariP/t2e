@@ -4,6 +4,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { VoiceInput } from "@/components/voice-input";
+import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { onChangeEventsReady, useHostEvent } from "@/lib/host-events";
 import type { BarStatus, Settings, Target } from "@/lib/ipc.generated";
@@ -85,16 +86,18 @@ export default function CommandBar() {
       return;
     }
     refreshing.current = true;
-    try {
-      do {
-        refreshAgain.current = false;
-        setState(await invoke<BarStatus>("command_bar_state"));
-      } while (refreshAgain.current);
-    } catch (reason) {
-      setError(errorMessage(reason, "커맨드 바 상태를 읽지 못했어요."));
-    } finally {
-      refreshing.current = false;
-    }
+    await attempt(
+      async () => {
+        do {
+          refreshAgain.current = false;
+          setState(await invoke<BarStatus>("command_bar_state"));
+        } while (refreshAgain.current);
+      },
+      (reason) => setError(errorMessage(reason, "커맨드 바 상태를 읽지 못했어요.")),
+      () => {
+        refreshing.current = false;
+      },
+    );
   }, []);
 
   useHostEvent(["t2e:jobs", "t2e:workspace-changed", "t2e:command-bar"], () => void refresh());
@@ -128,32 +131,34 @@ export default function CommandBar() {
     if (busy) return;
     setBusy(true);
     setError("");
-    try {
-      await action();
-      await refresh();
-    } catch (reason) {
-      setError(errorMessage(reason, "커맨드 바 요청을 처리하지 못했어요."));
-    } finally {
-      setBusy(false);
-    }
+    await attempt(
+      async () => {
+        await action();
+        await refresh();
+      },
+      (reason) => setError(errorMessage(reason, "커맨드 바 요청을 처리하지 못했어요.")),
+      () => setBusy(false),
+    );
   };
   const submit = async () => {
     if (!text.trim() || recording || busy || sending) return;
     setSending(true);
     setError("");
-    try {
-      await invoke("command_bar_submit", {
-        target: selectedTarget(state?.targets ?? [], target),
-        text,
-        attachContext: attach,
-      });
-      setText("");
-    } catch (reason) {
-      setError(errorMessage(reason, "커맨드 바 요청을 처리하지 못했어요."));
-    } finally {
-      setSending(false);
-      await refresh();
-    }
+    await attempt(
+      async () => {
+        await invoke("command_bar_submit", {
+          target: selectedTarget(state?.targets ?? [], target),
+          text,
+          attachContext: attach,
+        });
+        setText("");
+      },
+      (reason) => setError(errorMessage(reason, "커맨드 바 요청을 처리하지 못했어요.")),
+      async () => {
+        setSending(false);
+        await refresh();
+      },
+    );
   };
   const dismiss = () => void run(() => invoke("command_bar_dismiss"));
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
