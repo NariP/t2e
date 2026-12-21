@@ -150,3 +150,89 @@ fn an_alert_message_carries_the_notices_it_covers() {
         .unwrap();
     assert_eq!(kept, 2, "the handoff outlives its message");
 }
+
+fn posted(reply: &str) -> String {
+    let f = fixture();
+    f.db.execute_batch(
+        "INSERT INTO inbox_sources(id,org,name,config) VALUES('s','work','Source','{}');
+        INSERT INTO notices(id,inbox_source_id,external,sender,title,body,place,reply_target,attention,important)
+        VALUES(7,'s','a','Ann','First','body','room','',0,0);",
+    )
+    .unwrap();
+    let bot: String =
+        f.db.query_row("SELECT space_id FROM threads WHERE id=?", [&f.chat], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let items = [serde_json::json!({"id":7,"sender":"Ann","request":"first"})];
+    let thread = super::post(&f.db, &bot, &items, reply).unwrap();
+    f.db.query_row(
+        "SELECT body FROM messages WHERE thread_id=? AND inbox_alert=1",
+        [&thread],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+
+fn buttons(body: &str) -> Option<serde_json::Value> {
+    let (_, block) = body.split_once("\n\n```t2e-next\n")?;
+    serde_json::from_str(block.strip_suffix("\n```")?).ok()
+}
+
+#[test]
+fn a_proposal_with_choices_ends_with_reply_buttons() {
+    let body = posted(
+        r#"{"text":"Reply with the schedule.","options":[{"label":" Draft a reply ","prompt":"Draft a reply with the schedule."},{"label":"Skip","prompt":"Leave this alert."}]}"#,
+    );
+    assert!(body.starts_with("알림 #7 · Ann · first\n\nReply with the schedule.\n\n"));
+    assert_eq!(
+        buttons(&body).unwrap(),
+        serde_json::json!({"options":[
+            {"type":"reply","label":"Draft a reply","prompt":"Draft a reply with the schedule."},
+            {"type":"reply","label":"Skip","prompt":"Leave this alert."}
+        ]})
+    );
+}
+
+#[test]
+fn a_proposal_keeps_at_most_three_short_choices_without_code_marks() {
+    let long = "가".repeat(900);
+    let body = posted(
+        &serde_json::json!({"text":"t","options":[
+            {"label":"a`b","prompt":"p```\nq"},
+            {"label":"","prompt":"empty label"},
+            {"label":long,"prompt":long},
+            {"label":"3","prompt":"3"},
+            {"label":"4","prompt":"4"},
+        ]})
+        .to_string(),
+    );
+    let options = buttons(&body).unwrap()["options"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(options.len(), 3);
+    assert_eq!(options[0]["label"], "aˋb");
+    assert_eq!(options[0]["prompt"], "pˋˋˋ\nq");
+    assert_eq!(options[1]["label"].as_str().unwrap().chars().count(), 80);
+    assert_eq!(options[1]["prompt"].as_str().unwrap().chars().count(), 400);
+    assert_eq!(options[2]["label"], "3");
+    assert_eq!(body.matches("```").count(), 2);
+}
+
+#[test]
+fn a_proposal_without_choices_stays_plain_text() {
+    for reply in [
+        "Plain `text` proposal",
+        r#"{"text":"Only text","options":[]}"#,
+    ] {
+        let body = posted(reply);
+        assert!(!body.contains("t2e-next"), "{body}");
+        assert!(!body.contains('`'), "{body}");
+        assert!(
+            body.ends_with("전송·게시·환불은 확인 후 진행합니다."),
+            "{body}"
+        );
+    }
+    assert!(posted(r#"{"text":"Only text","options":[]}"#).contains("\n\nOnly text\n\n"));
+}
