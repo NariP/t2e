@@ -62,7 +62,7 @@ fn rust_ipc_types_match_the_generated_typescript() {
     commands.insert(
         "command_bar_state",
         direct(&mut bindings, || {
-            crate::command_bar::command_bar_state(missing(), missing(), missing(), missing())
+            crate::command_bar::command_bar_state(missing(), missing(), missing())
         }),
     );
     commands.insert(
@@ -84,7 +84,6 @@ fn rust_ipc_types_match_the_generated_typescript() {
         "command_bar_decide",
         direct(&mut bindings, || {
             crate::command_bar::command_bar_decide(
-                missing(),
                 missing(),
                 missing(),
                 missing(),

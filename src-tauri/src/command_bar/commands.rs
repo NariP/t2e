@@ -11,7 +11,6 @@ pub fn command_bar_state(
     app: AppHandle,
     root: State<'_, ProfileRoot>,
     state: State<'_, CommandBar>,
-    pet: State<'_, crate::desktop_pet::Pet>,
 ) -> Result<BarStatus, String> {
     let preferences = settings(&root)?;
     let (work, mut mode, generation) = {
@@ -31,9 +30,7 @@ pub fn command_bar_state(
             if conversation::visible(&root, &db, work).is_ok() {
                 let (run, message) = conversation::run_state(&db, work)?;
                 if !matches!(run.as_str(), "done" | "error") {
-                    decision = conversation::pending(&db, work)?.filter(|_| {
-                        crate::desktop_pet::target(&root, &pet, &work.session_id).is_ok()
-                    });
+                    decision = conversation::pending(&db, work)?;
                 }
                 mode = match (run.as_str(), decision.is_some()) {
                     ("done", _) => Mode::Done,
@@ -201,7 +198,6 @@ pub fn command_bar_decide(
     app: AppHandle,
     root: State<'_, ProfileRoot>,
     state: State<'_, CommandBar>,
-    pet: State<'_, crate::desktop_pet::Pet>,
     id: String,
     answer: String,
 ) -> Result<(), String> {
@@ -211,7 +207,7 @@ pub fn command_bar_decide(
         return Err("현재 표시 중인 결정을 다시 확인해 주세요.".into());
     }
     let work = bar.work.as_ref().ok_or("실행 중인 대화가 없어요.")?;
-    conversation::decide(&root, &pet, work, &id, answer)?;
+    conversation::decide(&root, work, &id, answer)?;
     workspace::schedule_drain(&app, work.session_id.clone());
     drop(bar);
     notify(&app);

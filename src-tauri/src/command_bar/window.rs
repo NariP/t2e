@@ -67,6 +67,7 @@ fn attach(app: &AppHandle, root: &ProfileRoot) -> Result<(), String> {
             .inner_size(640.0, 204.0)
             .visible(false)
             .focused(false)
+            .accept_first_mouse(true)
             .decorations(false)
             .transparent(true)
             .data_store_identifier(root.webview_id())

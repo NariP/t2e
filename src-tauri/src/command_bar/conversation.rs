@@ -187,12 +187,10 @@ pub(super) fn pending(db: &Connection, work: &Work) -> Result<Option<Decision>, 
 
 pub(super) fn decide(
     root: &ProfileRoot,
-    pet: &crate::desktop_pet::Pet,
     work: &Work,
     id: &str,
     answer: String,
 ) -> Result<(), String> {
-    crate::desktop_pet::target(root, pet, &work.session_id)?;
     let mut db = model::database(&root.0)?;
     visible(root, &db, work)?;
     let current = pending(&db, work)?

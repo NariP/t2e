@@ -206,3 +206,70 @@ fn approval_card_includes_action_targets_and_details() {
         "Send message\nChannel: fixture\nMessage: full message\nDeliver: test\nExternal"
     );
 }
+
+#[test]
+fn private_mode_keeps_today_approval_available_but_blocks_hidden_targets() {
+    use crate::workspace::model::decisions::{self, Opening};
+
+    let (dir, mut db) = crate::test_support::profile_database();
+    let root = ProfileRoot(dir.path().to_path_buf());
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES
+            ('hidden-project','project','Hidden project','hidden-org'),
+            ('hidden-bot','bot','Hidden bot','visible-org');",
+    )
+    .unwrap();
+    root.write(
+        "preferences",
+        &json!({"privacy":{"enabled":true,"organizations":["hidden-org"],"bots":["hidden-bot"]}}),
+    )
+    .unwrap();
+
+    let options = workspace::Options::builtin(crate::onboarding::RunnerId::Claude);
+    let options = serde_json::to_string(&options).unwrap();
+    let fixture = |db: &mut rusqlite::Connection, space: &str| {
+        let session_id = crate::test_support::conversation(db, space, space);
+        let id = format!("approval-{space}");
+        let request = format!("run-{space}");
+        workspace::transitions::immediate(db, |tx| {
+            decisions::open(
+                tx,
+                Opening::Card,
+                rusqlite::params![
+                    id,
+                    session_id,
+                    request,
+                    request,
+                    "approval",
+                    "Run the operation?",
+                    r#"["approve","deny"]"#,
+                    options,
+                ],
+            )
+        })
+        .unwrap();
+        (
+            Work {
+                session_id,
+                request,
+            },
+            id,
+        )
+    };
+    let (work, id) = fixture(&mut db, "today");
+    for space in ["hidden-project", "hidden-bot"] {
+        let (hidden, hidden_id) = fixture(&mut db, space);
+        assert!(conversation::visible(&root, &db, &hidden).is_err());
+        assert!(conversation::decide(&root, &hidden, &hidden_id, "approve".into()).is_err());
+        assert!(conversation::decide(&root, &work, &hidden_id, "approve".into()).is_err());
+        assert_eq!(
+            conversation::pending(&db, &hidden).unwrap().unwrap().id,
+            hidden_id
+        );
+    }
+
+    conversation::visible(&root, &db, &work).unwrap();
+    assert_eq!(conversation::pending(&db, &work).unwrap().unwrap().id, id);
+    conversation::decide(&root, &work, &id, "approve".into()).unwrap();
+    assert!(conversation::pending(&db, &work).unwrap().is_none());
+}
