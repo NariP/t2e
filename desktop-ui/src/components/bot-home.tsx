@@ -70,7 +70,7 @@ const moodLabel: Record<string, string> = {
   done: "방금 끝냄",
   think: "생각 중",
   paused: "멈춤",
-  idle: "대기",
+  idle: "쉬는 중",
 };
 export function BotHome({
   id,

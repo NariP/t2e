@@ -31,7 +31,7 @@ test("each bot's floating spirit follows its work state and stops moving everywh
       `${label} spirit`,
     );
   const box = await s.openBot("Moody");
-  await mood("대기");
+  await mood("쉬는 중");
   assert.ok(rail().querySelector("canvas.bot-avatar"));
   await s.say(box, "일을 맡겨 줘");
   await mood("작업 중");
