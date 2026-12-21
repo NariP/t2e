@@ -124,6 +124,7 @@ export function clearCaptureSource() {
 export function openCaptureSource(source: RecordSource) {
   sourceTarget = source;
   signals.captureSource.send(source);
+  if (!source.messageId) sourceTarget = undefined;
 }
 export function belongsToMessage(
   item: { source?: RecordSource; receipts?: RecordSource[] },

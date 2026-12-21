@@ -45,7 +45,7 @@ export function useTranscriptFollow(
   }, [scrollRef, stickRef, setAway, positions, identity]);
   signals.captureSource.useOn((detail) => {
     const target = detail as RecordSource | undefined;
-    if (target && identity.includes(target.sessionId)) {
+    if (target?.messageId && identity.includes(target.sessionId)) {
       pending.current = undefined;
       stickRef.current = false;
       setAway(true);
