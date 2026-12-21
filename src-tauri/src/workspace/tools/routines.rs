@@ -1,8 +1,9 @@
 use super::{error, Context, Effect, Result, Scope};
 use crate::routines::{control, Action};
 use serde_json::{json, Value};
-pub(super) fn list(ctx: &Context, scope: &Scope) -> Result<Value> {
-    let listed = control(ctx.root, &scope.org, Action::List)?;
+pub(super) fn list(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
+    let org = super::organization(ctx.root, scope, args)?;
+    let listed = control(ctx.root, &org, Action::List)?;
     if scope.project {
         let filtered: Vec<Value> = listed
             .as_array()
