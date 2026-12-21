@@ -112,3 +112,41 @@ fn a_task_follows_how_its_parent_stood_when_the_task_started() {
     let handed = delegate(&mut f, "handed");
     assert!(requires_confirmation(&f.db, &handed).unwrap());
 }
+
+#[test]
+fn an_alert_message_carries_the_notices_it_covers() {
+    let f = fixture();
+    f.db.execute_batch(
+        "INSERT INTO inbox_sources(id,org,name,config) VALUES('s','work','Source','{}');
+        INSERT INTO notices(id,inbox_source_id,external,sender,title,body,place,reply_target,attention,important)
+        VALUES(7,'s','a','Ann','First','body','room','',0,0),(9,'s','b','Bo','Second','body','room','',0,0);",
+    )
+    .unwrap();
+    let bot: String =
+        f.db.query_row("SELECT space_id FROM threads WHERE id=?", [&f.chat], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let items = [
+        serde_json::json!({"id":9,"sender":"Bo","request":"second"}),
+        serde_json::json!({"id":7,"sender":"Ann","request":"first"}),
+    ];
+    let thread = super::post(&f.db, &bot, &items, "proposal").unwrap();
+    say(&f, &thread, "user", "reply", false);
+
+    let feed = crate::workspace::model::feed::page_data(&f.db, &thread, None, None, None).unwrap();
+    let rows = serde_json::to_value(feed).unwrap()["messages"].clone();
+    assert_eq!(rows[0]["notices"], serde_json::json!([7, 9]));
+    assert!(rows[1].get("notices").is_none());
+
+    f.db.execute("DELETE FROM messages WHERE id=?", [rows[0]["id"].as_i64()])
+        .unwrap();
+    let kept: i64 =
+        f.db.query_row(
+            "SELECT count(*) FROM inbox_handoffs WHERE message_id IS NULL AND thread_id=?",
+            [&thread],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(kept, 2, "the handoff outlives its message");
+}

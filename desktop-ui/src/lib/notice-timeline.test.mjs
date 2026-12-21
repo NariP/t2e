@@ -76,3 +76,17 @@ test("chat batches are oldest first internally; late collection still appears at
     {},
   );
 });
+test("an alert message shows the cards of the notices it covers just above it", () => {
+  const lookup = new Map([
+    ["7", notice("7", "slack")],
+    ["9", notice("9", "gmail")],
+  ]);
+  const alert = { ...message("alert"), notices: ["7", "9", "gone"] };
+  const rows = noticeTimeline([message("a"), alert, message("b")], [], {}, lookup).rows;
+  assert.deepEqual(order(rows), ["a", "7", "9", "alert", "b"]);
+  assert.deepEqual(
+    rows.filter((r) => "group" in r).map((r) => r.key),
+    ["alert:alert:slack", "alert:alert:gmail"],
+  );
+  assert.deepEqual(order(noticeTimeline([alert], [], {}).rows), ["alert"]);
+});

@@ -70,6 +70,13 @@ pub const MIGRATIONS: &[Migration] = &[
         rebuilds: true,
         up: Up::MediaSplit,
     },
+    Migration {
+        version: 4,
+        name: "link_alert_messages",
+        destructive: false,
+        rebuilds: false,
+        up: Up::Sql(include_str!("link_alert_messages.sql")),
+    },
 ];
 
 pub const LATEST: i64 = MIGRATIONS[MIGRATIONS.len() - 1].version;

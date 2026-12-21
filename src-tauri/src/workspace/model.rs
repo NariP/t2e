@@ -32,7 +32,7 @@ use serde_json::{json, Value};
 use std::{path::Path, time::Duration};
 
 pub type Result<T> = std::result::Result<T, String>;
-pub(crate) const MESSAGE_JSON: &str = "json_object('id',m.id,'role',m.role,'text',m.body,'rating',m.rating,'feedback',m.feedback,'request',m.request,'run',m.run,'model',(SELECT model FROM run_models WHERE run=m.run),'internal',json(CASE WHEN m.internal THEN 'true' ELSE 'false' END),'reports',json((SELECT items FROM bot_report_batches WHERE message_id=m.id AND m.role='assistant')),'attachments',(SELECT json_group_array(json(f)) FROM (SELECT json_object('id',a.digest,'name',a.name,'size',o.size) f FROM message_attachments a JOIN media_store.media_objects o ON o.digest=a.digest WHERE a.message_id=m.id ORDER BY a.rowid)))";
+pub(crate) const MESSAGE_JSON: &str = "json_object('id',m.id,'role',m.role,'text',m.body,'rating',m.rating,'feedback',m.feedback,'request',m.request,'run',m.run,'model',(SELECT model FROM run_models WHERE run=m.run),'internal',json(CASE WHEN m.internal THEN 'true' ELSE 'false' END),'notices',(SELECT json_group_array(notice_id) FROM (SELECT notice_id FROM inbox_handoffs WHERE message_id=m.id ORDER BY notice_id) HAVING count(*)>0),'reports',json((SELECT items FROM bot_report_batches WHERE message_id=m.id AND m.role='assistant')),'attachments',(SELECT json_group_array(json(f)) FROM (SELECT json_object('id',a.digest,'name',a.name,'size',o.size) f FROM message_attachments a JOIN media_store.media_objects o ON o.digest=a.digest WHERE a.message_id=m.id ORDER BY a.rowid)))";
 pub(crate) fn with_file_types(list: &mut Value) {
     for message in list.as_array_mut().into_iter().flatten() {
         for file in message["attachments"].as_array_mut().into_iter().flatten() {

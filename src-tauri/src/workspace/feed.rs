@@ -24,6 +24,9 @@ pub struct StoredMessage {
     run: Option<String>,
     model: Option<String>,
     internal: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    notices: Option<Vec<i64>>,
     reports: Option<Value>,
     attachments: Vec<MessageAttachment>,
 }

@@ -66,17 +66,20 @@ export function noticeTimeline(
     byMessage.set(g.after, [...(byMessage.get(g.after) || []), { key, group: g.group }]);
   }
   const rows: TranscriptRow[] = [...(byMessage.get("") || [])];
-  messages.forEach((message, index) => {
-    if (!message.internal) rows.push({ key: rowKey(message), message, index });
-    else if (lookup) {
-      const handed = handedNoticeIds(message)
-        .map((id) => lookup.get(id))
-        .filter((n): n is Notice => !!n);
-      const byService = new Map<string, Notice[]>();
-      for (const n of handed) byService.set(n.service, [...(byService.get(n.service) || []), n]);
-      for (const [service, list] of byService)
-        rows.push({ key: `handed:${message.id}:${service}`, group: { service, notices: list } });
+  const cards = (key: string, ids: string[]) => {
+    const byService = new Map<string, Notice[]>();
+    for (const id of ids) {
+      const n = lookup?.get(id);
+      if (n) byService.set(n.service, [...(byService.get(n.service) || []), n]);
     }
+    for (const [service, list] of byService)
+      rows.push({ key: `${key}:${service}`, group: { service, notices: list } });
+  };
+  messages.forEach((message, index) => {
+    if (!message.internal) {
+      cards(`alert:${message.id}`, message.notices || []);
+      rows.push({ key: rowKey(message), message, index });
+    } else cards(`handed:${message.id}`, handedNoticeIds(message));
     rows.push(...(byMessage.get(message.id) || []));
   });
   const retained = Object.entries(anchors)

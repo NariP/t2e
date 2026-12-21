@@ -110,6 +110,7 @@ export type Session = {
   messages: {
     author?: string;
     internal?: boolean;
+    notices?: string[];
     reports?: {
       title: string;
       body: string;

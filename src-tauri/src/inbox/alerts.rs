@@ -70,13 +70,10 @@ pub(crate) fn chat(db: &Connection, bot: &str) -> Result<String> {
 fn post(db: &Connection, bot: &str, items: &[Value], proposal: &str) -> Result<String> {
     let thread = chat(db, bot)?;
     let mut lines = vec![];
+    let mut ids = vec![];
     for item in items {
         let id = item["id"].as_i64().ok_or("Missing alert id")?;
-        db.execute(
-            "INSERT INTO inbox_handoffs(bot_id,notice_id,thread_id) VALUES(?,?,?)",
-            params![bot, id, thread],
-        )
-        .map_err(error)?;
+        ids.push(id);
         lines.push(format!(
             "알림 #{id} · {} · {}",
             item["sender"].as_str().unwrap_or_default(),
@@ -89,7 +86,7 @@ fn post(db: &Connection, bot: &str, items: &[Value], proposal: &str) -> Result<S
         proposal.trim().chars().take(1600).collect::<String>()
     )
     .replace('`', "ˋ");
-    crate::workspace::messages::append_with(
+    let message = crate::workspace::messages::append_with(
         db,
         &thread,
         "assistant",
@@ -100,6 +97,13 @@ fn post(db: &Connection, bot: &str, items: &[Value], proposal: &str) -> Result<S
         },
     )
     .map_err(error)?;
+    for id in ids {
+        db.execute(
+            "INSERT INTO inbox_handoffs(bot_id,notice_id,thread_id,message_id) VALUES(?,?,?,?)",
+            params![bot, id, thread, message],
+        )
+        .map_err(error)?;
+    }
     workspace::history::mark(db, &thread)?;
     Ok(thread)
 }

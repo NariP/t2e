@@ -83,6 +83,7 @@ type Page = {
     run?: string | null;
     model?: string | null;
     internal?: boolean;
+    notices?: number[] | null;
     reports?: Message["reports"];
     attachments?: Session["messages"][number]["attachments"];
   }[];
@@ -384,11 +385,13 @@ async function readDetail(
       const old = history.messages[index];
       const attachments = row.attachments?.length ? row.attachments : undefined;
       const request = row.request ?? undefined;
+      const notices = row.notices?.length ? row.notices.map(String) : undefined;
       if (
         old?.text === row.text &&
         old.role === row.role &&
         old.request === request &&
         old.internal === row.internal &&
+        JSON.stringify(old.notices) === JSON.stringify(notices) &&
         JSON.stringify(old.reports) === JSON.stringify(row.reports ?? undefined) &&
         JSON.stringify(old.attachments) === JSON.stringify(attachments)
       )
@@ -398,6 +401,7 @@ async function readDetail(
         role: row.role,
         text: row.text,
         internal: row.internal,
+        notices,
         reports: row.reports ?? undefined,
         ...(row.run ? { run: row.run, model: row.model } : {}),
         request,

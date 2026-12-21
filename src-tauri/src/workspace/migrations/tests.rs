@@ -1575,9 +1575,9 @@ fn s7_split_resumes_after_process_death_at_every_boundary() {
         assert_eq!(
             version(&raw).unwrap(),
             if phase == "removed" {
-                LATEST
+                split_version()
             } else {
-                LATEST - 1
+                split_version() - 1
             }
         );
         assert_eq!(
@@ -1621,7 +1621,7 @@ fn s7_digest_mismatch_leaves_old_attachment_tables_and_version_intact() {
     assert!(apply(&mut db, root.path(), MIGRATIONS)
         .unwrap_err()
         .contains("content verification"));
-    assert_eq!(version(&db).unwrap(), LATEST - 1);
+    assert_eq!(version(&db).unwrap(), split_version() - 1);
     let chunk: Vec<u8> = db
         .query_row(
             "SELECT data FROM media_chunks WHERE digest=?",
@@ -1630,4 +1630,12 @@ fn s7_digest_mismatch_leaves_old_attachment_tables_and_version_intact() {
         )
         .unwrap();
     assert_eq!(chunk, b"other");
+}
+
+fn split_version() -> i64 {
+    MIGRATIONS
+        .iter()
+        .find(|migration| matches!(migration.up, Up::MediaSplit))
+        .unwrap()
+        .version
 }

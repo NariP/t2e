@@ -410,7 +410,7 @@ CREATE TABLE "inbox_error_members" (
 CREATE TABLE "inbox_handoffs" (
     bot_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
     notice_id INTEGER NOT NULL REFERENCES notices(id) ON DELETE CASCADE,
-    thread_id TEXT REFERENCES threads(id) ON DELETE SET NULL,
+    thread_id TEXT REFERENCES threads(id) ON DELETE SET NULL, message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
     PRIMARY KEY(bot_id,notice_id)
 ) STRICT;
 CREATE TABLE "inbox_poll" (
@@ -1173,6 +1173,7 @@ CREATE INDEX followups_order ON followups(thread_id,state,rank,id);
 CREATE INDEX inbox_analysis_pending ON inbox_analysis(due) WHERE result IS NULL AND attempts<3;
 CREATE INDEX inbox_errors_group ON inbox_error_members(inbox_source_id,group_id);
 CREATE INDEX inbox_feedback ON notices(inbox_source_id,place,sender,reacted);
+CREATE INDEX inbox_handoff_message ON inbox_handoffs(message_id);
 CREATE INDEX inbox_sources_by_org ON inbox_sources(org,id);
 CREATE INDEX journal_scope_date ON journal(org,day);
 CREATE INDEX mail_by_source ON conversation_mail(source_thread_id);
