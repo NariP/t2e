@@ -436,6 +436,7 @@ export type NativeCommandReplies = {
   jobs_control: JobReply;
   mcp_connections: Array<Server>;
   mcp_login: string;
+  media_download: string;
   message_feedback: Array<MessageFeedback>;
   model_catalog: Array<RunnerModel>;
   mutate_app_record: JsonValue;

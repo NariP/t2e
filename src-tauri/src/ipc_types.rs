@@ -786,6 +786,19 @@ fn rust_ipc_types_match_the_generated_typescript() {
         }),
     );
     commands.insert(
+        "media_download",
+        direct(&mut bindings, || {
+            crate::storage::renderer_files::media_download(
+                missing(),
+                missing(),
+                missing(),
+                missing(),
+                missing(),
+                missing(),
+            )
+        }),
+    );
+    commands.insert(
         "connector_catalog",
         direct(&mut bindings, || {
             crate::renderer::catalog::connector_catalog(missing())
