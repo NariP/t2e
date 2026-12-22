@@ -43,6 +43,13 @@ fn command() -> Result<(Command, String), String> {
     Ok((cmd, super::github_cli::ORIGIN.into()))
 }
 
+pub(super) fn host_token(login: &str) -> Result<(url::Url, Zeroizing<Vec<u8>>), String> {
+    let (_, origin) = command()?;
+    let host = url::Url::parse(&origin).map_err(|_| FAILED)?;
+    let key = token(&host, login)?;
+    Ok((host, key))
+}
+
 pub(super) fn accounts() -> Result<Vec<String>, String> {
     let (mut cmd, _) = command()?;
     let output = crate::git_pool::query(cmd.args([

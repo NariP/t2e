@@ -886,6 +886,87 @@ fn a_project_folder_of_repositories_routes_each_child_repository_and_its_worktre
 }
 
 #[test]
+fn gh_runs_as_the_account_a_repository_pins_in_its_own_credential_helper() {
+    use crate::organizations::gh_accounts::FAKE;
+    let f = fixture();
+    let gh = f.home.join("gh");
+    fs::write(
+        &gh,
+        format!(
+            r#"#!/bin/sh
+set -eu
+test "$1 $2 $3" = "auth token --user"
+case "$4" in
+ pinned) echo {TOKEN};;
+ *) exit 1;;
+esac
+"#
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
+    FAKE.set(Some((gh, f.server.origin.clone())));
+    let pin = |login: &str| {
+        format!(
+            "!f() {{ t=$(gh auth token --user '{login}') && [ -n \"$t\" ] || exit 1; GH_TOKEN=\"$t\" gh auth git-credential \"$@\"; }}; f"
+        )
+    };
+    let folder = f.home.join("workspace");
+    let origin = format!("{}/acme/app.git", f.server.origin);
+    let own = child(&f, &folder, "repo-own", &origin);
+    git(&own, &["config", "credential.helper", &pin("pinned")]);
+    use_folder(&f, &folder);
+    let lookup = |_: &str| None;
+    let read = secret(&f);
+    let value = |routing: &Routing, name: &str| {
+        routing
+            .variables()
+            .iter()
+            .find(|(n, _)| n == name)
+            .and_then(|(_, v)| v.clone())
+            .map(PathBuf::from)
+    };
+    let routing = prepare_project(&f.root, "p", &read, &lookup)
+        .unwrap()
+        .unwrap();
+    let hosts =
+        fs::read_to_string(value(&routing, "GH_CONFIG_DIR").unwrap().join("hosts.yml")).unwrap();
+    assert!(
+        hosts.starts_with("127.0.0.1:") && hosts.contains(TOKEN),
+        "{hosts}"
+    );
+    assert!(routing
+        .variables()
+        .iter()
+        .any(|(name, value)| name == "GH_TOKEN" && value.is_none()));
+    let global = fs::read_to_string(value(&routing, "GIT_CONFIG_GLOBAL").unwrap()).unwrap();
+    assert!(!global.contains("credential"), "{global}");
+    assert_eq!(routing.masks().len(), 1);
+
+    settings(&f, json!([]));
+    let unbound = prepare_project(&f.root, "p", &read, &lookup)
+        .unwrap()
+        .unwrap();
+    assert!(value(&unbound, "GH_CONFIG_DIR").is_some());
+    assert!(value(&unbound, "GIT_CONFIG_GLOBAL").is_none());
+
+    let other = child(&f, &folder, "repo-other", &origin);
+    git(
+        &other,
+        &["config", "credential.helper", &pin("someone-else")],
+    );
+    assert!(prepare_project(&f.root, "p", &read, &lookup)
+        .unwrap()
+        .is_none());
+    git(&other, &["config", "--unset", "credential.helper"]);
+    git(&own, &["config", "credential.helper", "store"]);
+    assert!(prepare_project(&f.root, "p", &read, &lookup)
+        .unwrap()
+        .is_none());
+    FAKE.set(None);
+}
+
+#[test]
 fn a_project_folder_refuses_child_remotes_outside_the_profile_before_any_request() {
     let f = fixture();
     let folder = f.home.join("workspace");
