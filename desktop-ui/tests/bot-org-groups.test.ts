@@ -39,11 +39,11 @@ test("every bot is shown, grouped in fixed org order, keeping order inside a gro
 });
 test("a bot's scope badge shows organization names, never their ids", () => {
   const orgs = [
-    { id: "42132e71-d344-4cfe-aa1a-06a039037fb4", name: "globex" },
+    { id: "00000000-0000-4000-8000-000000000001", name: "globex" },
     { id: "acme", name: "Acme" },
   ];
   const own = [
-    { id: "p1", org: "42132e71-d344-4cfe-aa1a-06a039037fb4" },
+    { id: "p1", org: "00000000-0000-4000-8000-000000000001" },
     { id: "p2", org: "acme" },
     { id: "p3", org: "acme" },
   ];
