@@ -309,6 +309,38 @@ fn git_projects_keep_their_git_file_list_and_changes() {
         (file["before"].clone(), file["after"].clone()),
         (json!({"text":"one\n"}), json!({"text":"two\n"}))
     );
+    assert!(changes.get("first").is_none());
+    let opened = view_for(&root, None, Some(&space), "changes", &json!({"first":true})).unwrap();
+    assert_eq!(opened["files"], changes["files"]);
+    assert_eq!(
+        opened["first"], file,
+        "the first changed file arrives with the list"
+    );
+    for from in [
+        changes["from"].clone(),
+        json!("not-a-commit"),
+        json!("--help"),
+    ] {
+        let again = view_for(
+            &root,
+            None,
+            Some(&space),
+            "file",
+            &json!({"path":"a.txt","from":from}),
+        )
+        .unwrap();
+        assert_eq!(
+            again, file,
+            "a known comparison commit is reused, anything else is recomputed"
+        );
+    }
+    std::fs::write(repo_path.join(".git/index.lock"), "").unwrap();
+    let locked = view_for(&root, None, Some(&space), "changes", &Value::Null).unwrap();
+    assert_eq!(
+        locked["files"], changes["files"],
+        "a busy index does not stop the list"
+    );
+    std::fs::remove_file(repo_path.join(".git/index.lock")).unwrap();
     let linked = view_for(
         &root,
         None,

@@ -11,6 +11,7 @@ import {
   saveDiffMode,
   useCodeTarget,
 } from "@/lib/code-view";
+import { createViewCache } from "@/lib/code-view-cache";
 import { errorMessage } from "@/lib/error-text";
 import { RefreshCw } from "lucide-react";
 import {
@@ -29,58 +30,23 @@ import { MenuButton } from "../ui/rows";
 import { Select } from "../ui/select";
 import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 import "./code-view.css";
+import { ChangeList } from "./change-list";
 import { BinaryFile, PlainFolderNote, TruncatedList, TruncatedText } from "./file-notes";
-const CodeEditor = lazy(() => import("./editor"));
+const loadEditor = () => import("./editor");
+const CodeEditor = lazy(loadEditor);
 type Tab = "changes" | "files";
-type Changes = { base: string | null; files: ChangedFile[]; git?: boolean };
+type Changes = {
+  base: string | null;
+  from?: string | null;
+  files: ChangedFile[];
+  git?: boolean;
+  first?: FilePair;
+};
+const keptViews = createViewCache<Changes, FilePair>();
 const skippedText = {
   binary: "바이너리 파일이라 내용을 보여 주지 않아요.",
   "too-large": "파일이 너무 커서 보여 주지 않아요.",
 };
-function ChangeSummary({ file: f }: { file: ChangedFile }) {
-  if (f.status === "untracked") return "new";
-  if (f.status === "deleted") return "deleted";
-  return (
-    <>
-      {!!f.added && <span className="code-view-add">+{f.added}</span>}{" "}
-      {!!f.deleted && <span className="code-view-del">−{f.deleted}</span>}
-    </>
-  );
-}
-
-function ChangeList({
-  changes,
-  failed,
-  path,
-  pick,
-}: {
-  changes: Changes | null;
-  failed: boolean;
-  path: string;
-  pick: (path: string) => void;
-}) {
-  if (!changes) return failed ? null : <output>불러오는 중…</output>;
-  if (!changes.files.length) return <p>바뀐 파일이 없어요.</p>;
-  return (
-    <ul className="code-view-list">
-      {changes.files.map((f) => (
-        <li key={f.path}>
-          <MenuButton
-            type="button"
-            aria-current={f.path === path || undefined}
-            title={f.path}
-            onClick={() => pick(f.path)}
-          >
-            <span className="code-view-name">{f.path.split("/").pop()}</span>
-            <small>
-              <ChangeSummary file={f} />
-            </small>
-          </MenuButton>
-        </li>
-      ))}
-    </ul>
-  );
-}
 export function CodeViewPanel({ projectId }: { projectId: string }) {
   const { sessionId } = useCodeTarget();
   const { direct, places } = useWorkspaceSelect(
@@ -136,18 +102,29 @@ function CodeBrowser({
   const target = useCodeTarget();
   const { sessionId, projectId } = scope;
   const where = useMemo(() => ({ sessionId, projectId }), [sessionId, projectId]);
+  const place = `${sessionId ?? ""}\n${projectId ?? ""}`;
+  const [kept] = useState(() => keptViews.read(place));
   const [chosenTab, setTab] = useState<Tab>("changes");
   const [mode, setMode] = useState<DiffMode>(readDiffMode);
   const [whole, setWhole] = useState(false);
-  const [changes, setChanges] = useState<Changes | null>(null);
+  const [changes, setChanges] = useState<Changes | null>(kept?.changes ?? null);
   const [listing, setFiles] = useState<FileList | null>(null);
   const files = listing?.files ?? null;
   const plain = changes?.git === false;
   const tab: Tab = plain ? "files" : chosenTab;
   const [query, setQuery] = useState("");
-  const [path, setPath] = useState("");
+  const [path, setPath] = useState(kept?.path ?? "");
   const [line, setLine] = useState<number>();
-  const [pair, setPair] = useState<FilePair | null>(null);
+  const [pair, setPair] = useState<FilePair | null>(kept?.pair ?? null);
+  const first = useRef<FilePair | null>(null);
+  const from = useRef(kept?.changes.from);
+  const shownPath = useRef(path);
+  useEffect(() => {
+    shownPath.current = path;
+  }, [path]);
+  useEffect(() => {
+    void loadEditor();
+  }, []);
   const [error, setError] = useState("");
   const changesSeq = useRef(0);
   const pairSeq = useRef(0);
@@ -170,9 +147,11 @@ function CodeBrowser({
   }
   const loadChanges = useCallback(async () => {
     const seq = ++changesSeq.current;
-    await codeView(where, "changes")
+    await codeView(where, "changes", shownPath.current ? {} : { first: true })
       .then((v) => {
         if (seq === changesSeq.current) {
+          first.current = shownPath.current ? null : (v.first ?? null);
+          from.current = v.from;
           setChanges(v);
           setPath((p) => p || v.files[0]?.path || "");
         }
@@ -214,7 +193,13 @@ function CodeBrowser({
   const loadPair = useCallback(async () => {
     if (!path) return;
     const seq = ++pairSeq.current;
-    await codeView(where, "file", { path, diff: asDiff })
+    const ready = first.current;
+    first.current = null;
+    if (ready && asDiff && ready.path === path) {
+      setPair(ready);
+      return;
+    }
+    await codeView(where, "file", { path, diff: asDiff, from: from.current ?? undefined })
       .then((v) => {
         if (seq === pairSeq.current) setPair(v);
       })
@@ -229,6 +214,10 @@ function CodeBrowser({
       pairSeq.current++;
     };
   }, [loadPair]);
+  useEffect(() => {
+    const isDiff = !!pair && "before" in pair && pair.path === path;
+    if (changes?.git) keptViews.write(place, { changes, path, pair: isDiff ? pair : null });
+  }, [place, changes, path, pair]);
   function refresh() {
     setError("");
     setFiles(null);

@@ -199,6 +199,9 @@ pub struct GitChanges {
     from: Option<String>,
     files: Vec<ChangedFile>,
     git: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    first: Option<FileDiff>,
 }
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -327,42 +330,13 @@ pub(crate) fn view_for(
     }
     if what == "file" {
         let path = input["path"].as_str().ok_or("파일을 선택해 주세요.")?;
-        let location = code_folder::locate(path, &folders)?;
-        let inside = !Path::new(path).is_absolute() && location == dir.join(path);
-        let after = match code_folder::read(&location)? {
-            Some(after) => after,
-            None if git && inside => json!({"text":""}),
-            None => return Err("파일이 지워졌어요.".into()),
-        };
-        let location = location.canonicalize().unwrap_or(location);
-        if input["diff"].as_bool() == Some(false) {
-            return Ok(json!({"path":path,"location":location,"after":after}));
-        }
-        if !(git && inside) {
-            return Ok(
-                json!({"path":path,"location":location,"from":null,"before":{"text":""},"after":after}),
-            );
-        }
-        let (_, from) = comparison(&dir, input["base"].as_str())?;
-        let mut before = json!({"text":""});
-        if let Some(sha) = from.as_ref() {
-            let prefix = line(&dir, &["rev-parse", "--show-prefix"])?;
-            let object = format!("{sha}:{prefix}{path}");
-            if let Ok(size) = line(&dir, &["cat-file", "-s", &object]) {
-                before = if size.parse::<usize>().map_or(true, |n| n > 262144) {
-                    json!({"skipped":"too-large"})
-                } else {
-                    let raw = command(&dir, &["cat-file", "blob", &object], 262144)?;
-                    match std::str::from_utf8(&raw) {
-                        Ok(s) if !s.contains('\0') => json!({"text":s}),
-                        _ => json!({"skipped":"binary"}),
-                    }
-                };
-            }
-        }
-        return Ok(
-            json!({"path":path,"location":location,"from":from,"before":before,"after":after}),
-        );
+        let diff = input["diff"].as_bool() != Some(false);
+        return file_for(&dir, &folders, git, path, diff, || {
+            Ok(match known_commit(&dir, input["from"].as_str()) {
+                Some(sha) => Some(sha),
+                None => comparison(&dir, input["base"].as_str())?.1,
+            })
+        });
     }
     if what != "changes" {
         return Err("지원하지 않는 코드 조회입니다.".into());
@@ -387,31 +361,119 @@ pub(crate) fn view_for(
         diff.push("--cached");
     }
     diff.extend(["--", "."]);
-    for entry in names(&command(&dir, &diff, LIMIT)?)? {
+    let started = Instant::now();
+    let (changed, untracked) = std::thread::scope(|scope| {
+        let untracked = scope.spawn(|| {
+            command(
+                &dir,
+                &[
+                    "ls-files",
+                    "-z",
+                    "--others",
+                    "--exclude-standard",
+                    "--",
+                    ".",
+                ],
+                LIMIT,
+            )
+        });
+        let changed = command(&dir, &diff, LIMIT);
+        (changed, untracked.join())
+    });
+    let (changed, untracked) = (
+        changed?,
+        untracked.map_err(|_| "Git 변경 목록을 읽지 못했어요.")??,
+    );
+    if started.elapsed() > SLOW_DIFF {
+        let stale = dir.clone();
+        std::thread::spawn(move || refresh_index(&stale));
+    }
+    for entry in names(&changed)? {
         let mut parts = entry.splitn(3, '\t');
         let add = parts.next().and_then(|n| n.parse::<u64>().ok());
         let del = parts.next().and_then(|n| n.parse::<u64>().ok());
         let path = parts.next().ok_or("Git 변경 목록 형식 오류")?;
         files.insert(path.to_string(),json!({"path":path,"added":add,"deleted":del,"status":if dir.join(path).symlink_metadata().is_ok(){"modified"}else{"deleted"}}));
     }
-    for path in names(&command(
-        &dir,
-        &[
-            "ls-files",
-            "-z",
-            "--others",
-            "--exclude-standard",
-            "--",
-            ".",
-        ],
-        LIMIT,
-    )?)? {
+    for path in names(&untracked)? {
         files.insert(
             path.into(),
             json!({"path":path,"added":null,"deleted":0,"status":"untracked"}),
         );
     }
-    Ok(json!({"base":base,"from":from,"files":files.into_values().collect::<Vec<_>>(),"git":true}))
+    let files: Vec<Value> = files.into_values().collect();
+    let first = (input["first"].as_bool() == Some(true))
+        .then(|| files.first().and_then(|file| file["path"].as_str()))
+        .flatten()
+        .and_then(|path| file_for(&dir, &folders, true, path, true, || Ok(from.clone())).ok());
+    let mut reply = json!({"base":base,"from":from,"files":files,"git":true});
+    if let Some(first) = first {
+        reply["first"] = first;
+    }
+    Ok(reply)
+}
+
+const SLOW_DIFF: Duration = Duration::from_millis(150);
+
+fn refresh_index(dir: &Path) {
+    let _ = command(
+        dir,
+        &["status", "--porcelain", "-z", "--untracked-files=no"],
+        LIMIT,
+    );
+}
+
+fn known_commit(dir: &Path, sha: Option<&str>) -> Option<String> {
+    let sha = sha?;
+    let is_hash = matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit());
+    if !is_hash {
+        return None;
+    }
+    commit(dir, sha)
+}
+
+fn file_for(
+    dir: &Path,
+    folders: &[PathBuf],
+    git: bool,
+    path: &str,
+    diff: bool,
+    from: impl FnOnce() -> Result<Option<String>, String>,
+) -> Result<Value, String> {
+    let location = code_folder::locate(path, folders)?;
+    let inside = !Path::new(path).is_absolute() && location == dir.join(path);
+    let after = match code_folder::read(&location)? {
+        Some(after) => after,
+        None if git && inside => json!({"text":""}),
+        None => return Err("파일이 지워졌어요.".into()),
+    };
+    let location = location.canonicalize().unwrap_or(location);
+    if !diff {
+        return Ok(json!({"path":path,"location":location,"after":after}));
+    }
+    if !(git && inside) {
+        return Ok(
+            json!({"path":path,"location":location,"from":null,"before":{"text":""},"after":after}),
+        );
+    }
+    let from = from()?;
+    let mut before = json!({"text":""});
+    if let Some(sha) = from.as_ref() {
+        let prefix = line(dir, &["rev-parse", "--show-prefix"])?;
+        let object = format!("{sha}:{prefix}{path}");
+        if let Ok(size) = line(dir, &["cat-file", "-s", &object]) {
+            before = if size.parse::<usize>().map_or(true, |n| n > 262144) {
+                json!({"skipped":"too-large"})
+            } else {
+                let raw = command(dir, &["cat-file", "blob", &object], 262144)?;
+                match std::str::from_utf8(&raw) {
+                    Ok(s) if !s.contains('\0') => json!({"text":s}),
+                    _ => json!({"skipped":"binary"}),
+                }
+            };
+        }
+    }
+    Ok(json!({"path":path,"location":location,"from":from,"before":before,"after":after}))
 }
 
 fn parse_pr(raw: &[u8]) -> Option<Value> {
