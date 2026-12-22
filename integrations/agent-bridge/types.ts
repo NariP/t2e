@@ -45,6 +45,7 @@ export interface RunConfig {
   allowedSkills?: string[];
   allowedMcps?: string[];
   appTools?: boolean;
+  overlay?: boolean;
   actions?: string[];
   tools?: ToolDeclaration[];
   agyPath?: string;

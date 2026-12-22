@@ -46,7 +46,7 @@ impl Pet {
         Ok(())
     }
 }
-const VISIBLE:&str="t.archived=0 AND s.connected=1 AND (coalesce(json_extract(?1,'$.enabled'),0)=0 OR
+const VISIBLE:&str="t.archived=0 AND s.connected=1 AND s.kind!='overlay' AND (coalesce(json_extract(?1,'$.enabled'),0)=0 OR
  ((s.org!='' OR (json_array_length(?1,'$.organizations')=0 AND json_array_length(?1,'$.bots')=0)) AND NOT EXISTS(SELECT 1 FROM json_each(?1,'$.organizations') WHERE value=s.org)
  AND (s.kind!='bot' OR NOT EXISTS(SELECT 1 FROM json_each(?1,'$.bots') WHERE value=s.id))))";
 pub fn snapshot(root: &ProfileRoot, state: &Pet) -> Result<Value> {

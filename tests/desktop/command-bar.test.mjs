@@ -10,9 +10,10 @@ test("command bar is a separate event-only webview with generated command respon
     "core:event:allow-unlisten",
   ]);
   const ipc = readFileSync("desktop-ui/src/lib/ipc.generated.ts", "utf8");
-  for (const name of ["state", "submit", "decide", "stop", "dismiss", "open_main", "set"]) {
+  for (const name of ["state", "submit", "decide", "stop", "dismiss", "input", "reset", "set"]) {
     assert.match(ipc, new RegExp(`command_bar_${name}:`));
   }
+  assert.doesNotMatch(ipc, /command_bar_open_main:/u);
 });
 
 test("frontmost window text is JSON metadata separate from the original request", async () => {
@@ -33,63 +34,95 @@ test("frontmost window text is JSON metadata separate from the original request"
   assert.equal(contextPrompt({ prompt }), prompt);
 });
 
-test("the command bar boots with minimal IPC and can stop a queued submission", async () => {
+test("Tii Overlay submits, opens follow-up input, stops, and resets inside the overlay", async () => {
   const { buildDesktop, mountDesktop } = await import("./dom-fixture.mjs");
-  const calls = [];
   let mode = "input";
-  let stopCalled = false;
-  const pending = Promise.withResolvers();
+  let sessionId = null;
+  let stopped = false;
+  let lastReply = null;
+  const submissions = [];
   const work = { sessionId: "fixture", request: "fixture-run" };
   const app = mountDesktop(
     await buildDesktop(),
     {
-      async invoke(command) {
-        calls.push(command);
+      async invoke(command, args) {
         if (command === "change_events_active") return true;
         if (command === "command_bar_state") {
           return {
             mode,
+            sessionId,
+            lastReply,
             work: mode === "hud" ? work : null,
-            status: mode === "hud" ? "queued" : null,
+            status: mode === "hud" ? "running" : null,
             settings: { enabled: true, shortcut: "Alt+Space", attachFrontmostWindow: true },
-            targets: [{ id: "today", name: "오늘", org: "", kind: "today" }],
           };
         }
         if (command === "command_bar_submit") {
+          submissions.push(args);
+          sessionId = work.sessionId;
           mode = "hud";
-          return pending.promise;
+          lastReply = "열었어요";
+          return work;
         }
-        if (command === "command_bar_stop") {
-          stopCalled = true;
-          pending.resolve(work);
+        if (command === "command_bar_input") {
+          assert.deepEqual(Object.keys(args), ["answer"]);
+          mode = "input";
           return;
         }
-        throw Error(`Unexpected command in the command bar: ${command}`);
+        if (command === "command_bar_stop") {
+          stopped = true;
+          return;
+        }
+        if (command === "command_bar_reset") {
+          sessionId = null;
+          lastReply = null;
+          return;
+        }
+        throw Error(`Unexpected Tii Overlay command: ${command}`);
       },
     },
     { path: "/index.html?bar=1", events: true },
   );
-  try {
-    assert.equal((await app.button("대화 대상")).textContent, "오늘");
-    assert.ok(calls.includes("command_bar_state"));
-    assert.ok(
-      calls.every((command) => ["change_events_active", "command_bar_state"].includes(command)),
-    );
+  async function send(text) {
     const input = await app.find(
       () => app.doc.querySelector('textarea[aria-label="보낼 요청"]'),
-      "command prompt",
+      "Tii Overlay prompt",
     );
     const win = app.doc.defaultView;
     Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value").set.call(
       input,
-      "가짜 작업",
+      text,
     );
     input.dispatchEvent(new win.Event("input", { bubbles: true }));
     await app.click("요청 보내기");
+  }
+  try {
+    await app.find(
+      () => app.doc.querySelector("strong")?.textContent === "티이 오버레이",
+      "Tii Overlay header",
+    );
+    await app.click("단축키 설정");
+    await app.find(
+      () => app.doc.querySelector('[aria-label="티이 오버레이 단축키"]'),
+      "Tii Overlay shortcut setting",
+    );
+    await app.click("단축키 설정");
+    assert.ok(!app.doc.querySelector('[aria-label="대화 대상"]'));
+    await send("앱 열어 줘");
     await app.click("작업 중단");
-    assert.equal(stopCalled, true);
+    assert.equal(stopped, true);
+    await app.click("입력창 열기");
+    await app.find(() => app.doc.body.textContent.includes("열었어요"), "last reply");
+    await send("이어서 확인해 줘");
+    await app.click("입력창 열기");
+    await app.click("새 세션");
+    await app.find(() => !app.doc.body.textContent.includes("열었어요"), "reset session");
+    assert.deepEqual(
+      submissions.map(({ text }) => text),
+      ["앱 열어 줘", "이어서 확인해 줘"],
+    );
+    assert.ok(submissions.every((args) => !Object.hasOwn(args, "target")));
   } finally {
-    pending.resolve(work);
     app.close();
   }
 });

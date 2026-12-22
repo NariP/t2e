@@ -425,6 +425,7 @@ mod tests {
         )
         .unwrap();
         let agent = Agent {
+            overlay: false,
             message: String::new(),
             preface: String::new(),
             memory: vec![],
@@ -513,6 +514,7 @@ mod tests {
         )
         .unwrap();
         let agent = Agent {
+            overlay: false,
             message: String::new(),
             preface: String::new(),
             memory: vec![],

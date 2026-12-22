@@ -27,7 +27,8 @@ pub fn window_permits(label: &str, command: &str, url: &url::Url, development: b
                 | "command_bar_decide"
                 | "command_bar_stop"
                 | "command_bar_dismiss"
-                | "command_bar_open_main"
+                | "command_bar_input"
+                | "command_bar_reset"
                 | "command_bar_set"
                 | "change_events_active"
                 | "speech_input_start"
@@ -39,7 +40,7 @@ fn owner(view: &Webview) -> Result<(), String> {
     if view.label() == LABEL {
         Ok(())
     } else {
-        Err("커맨드 바에서 실행해 주세요.".into())
+        Err("티이 오버레이에서 실행해 주세요.".into())
     }
 }
 
@@ -139,15 +140,6 @@ fn settings(root: &ProfileRoot) -> Result<Settings, String> {
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Clone, Serialize)]
-pub struct Target {
-    id: String,
-    name: String,
-    org: String,
-    kind: String,
-}
-
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, Serialize)]
 pub struct Decision {
     id: String,
@@ -173,7 +165,10 @@ pub struct BarStatus {
     settings: Settings,
     shortcut_error: Option<String>,
     context: Option<FrontWindow>,
-    targets: Vec<Target>,
+    session_id: Option<String>,
+    last_reply: Option<String>,
+    answering: bool,
+    queued: bool,
     work: Option<Work>,
     status: Option<String>,
     detail: Option<String>,
@@ -187,6 +182,10 @@ struct Current {
     generation: u64,
     source: Option<FrontWindow>,
     work: Option<Work>,
+    next_work: Option<Work>,
+    session_id: Option<String>,
+    last_reply: Option<String>,
+    answering: bool,
     submitting: bool,
     shown_decision: Option<(String, Instant)>,
     finished_at: Option<Instant>,
@@ -196,7 +195,7 @@ struct Current {
 
 impl Current {
     fn can_decide(&self, id: &str, now: Instant) -> bool {
-        self.mode == Mode::Approval
+        (self.mode == Mode::Approval || (self.mode == Mode::Input && self.answering))
             && self.shown_decision.as_ref().is_some_and(|(shown, since)| {
                 shown == id && now.saturating_duration_since(*since) >= COOLDOWN
             })
@@ -246,6 +245,7 @@ fn hide(app: &AppHandle) {
         current.generation = current.generation.wrapping_add(1);
         current.source = None;
         current.shown_decision = None;
+        current.answering = false;
     }
     crate::speech_input::cancel_window(LABEL);
     window::present(app, Mode::Hidden);

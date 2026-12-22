@@ -36,6 +36,7 @@ fn fixture() -> Fixture {
 }
 fn agent(permission: &str) -> Agent {
     Agent {
+        overlay: false,
         message: "Fix the failing check".into(),
         preface: "Follow the workspace rules.".into(),
         memory: vec![

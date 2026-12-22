@@ -54,7 +54,7 @@ fn observation_failure(error: Value) -> Value {
     })
 }
 
-fn observation_result(
+pub(super) fn observation_result(
     value: Value,
     scope: &TargetScope,
     snapshot: &Snapshot,

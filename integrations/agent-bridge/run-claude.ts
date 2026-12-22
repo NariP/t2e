@@ -157,20 +157,21 @@ export async function runClaude(host: RunHost) {
       env,
       abortController: controller,
       extraArgs:{"no-chrome":null},
-      permissionMode: !config.readOnly && config.permissionMode==="bypass" && !config.botChat ? "bypassPermissions" : "default",
-      ...(!config.readOnly && config.permissionMode==="bypass" && !config.botChat ? {allowDangerouslySkipPermissions:true} : {}),
-      ...(config.appTools&&!config.readOnly ? {mcpServers:{...allowedServers(config,env),...claudeTools(appTool)}} : {}),
+      permissionMode: !config.readOnly && config.permissionMode==="bypass" && !config.botChat && !config.overlay ? "bypassPermissions" : "default",
+      ...(!config.readOnly && config.permissionMode==="bypass" && !config.botChat && !config.overlay ? {allowDangerouslySkipPermissions:true} : {}),
+      ...(config.appTools&&!config.readOnly ? {mcpServers:{...(config.overlay ? {} : allowedServers(config,env)),...claudeTools(appTool)}} : {}),
+      ...(config.overlay ? { tools: [], persistSession: true } : {}),
       ...(config.readOnly ? { tools: ["Read", "Glob", "Grep"] } : {}),
       ...(config.botChat ? { disallowedTools: ["Bash","BashOutput","KillShell","Edit","MultiEdit","Write","NotebookEdit"] } : {}),
       ...(config.botChat || config.botTask || config.strictMcp ? { strictMcpConfig: true } : {}),
       ...(config.model ? { model: config.model } : {}),
       ...(config.effort ? { effort: config.effort as EffortLevel } : {}),
-      settingSources: config.botChat ? [] : config.botTask ? ["project", "local"] : ["user", "project", "local"],
+      settingSources: config.botChat || config.overlay ? [] : config.botTask ? ["project", "local"] : ["user", "project", "local"],
       ...(config.workDirs?.length ? { additionalDirectories: config.workDirs } : {}),
       ...(config.resume ? { resume: config.resume } : {}),
       includePartialMessages: true,
       hooks: {PreToolUse:[{matcher:"Bash",hooks:claudeBashHooks(config).map(hook=>sdkHook(hook))},...(!config.readOnly&&config.permissionMode==='bypass'&&!config.botChat?[{matcher:'AskUserQuestion',timeout:86400,hooks:[sdkHook(questionHook(ask,runAbort.signal))]}]:[])]},
-      systemPrompt: {
+      systemPrompt: config.overlay ? fullContext() : {
         type: "preset",
         preset: "claude_code",
         append: fullContext(),
@@ -178,6 +179,7 @@ export async function runClaude(host: RunHost) {
       canUseTool: async (tool, args, options) => {
         if(config.readOnly) return ["Read","Glob","Grep"].includes(tool) ? {behavior:"allow",updatedInput:args} : {behavior:"deny",message:"읽기 전용 리뷰입니다."};
         if(tool.startsWith("mcp__t2e__")) return {behavior:"allow",updatedInput:args};
+        if(config.overlay) return {behavior:"deny",message:"Tii Overlay uses the desktop overlay tools."};
         if(config.botChat && !["Read","Glob","Grep","WebSearch","WebFetch","AskUserQuestion"].includes(tool)) return {behavior:"deny",message:"봇 대화에서는 파일을 바꾸거나 명령을 실행하지 않아요. bot_run으로 프로젝트에 맡기세요."};
         let approvalReason: string | undefined;
         if(tool!=="AskUserQuestion" && (config.permissionMode==="guarded"||config.botChat)){

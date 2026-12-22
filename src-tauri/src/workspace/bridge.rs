@@ -36,6 +36,7 @@ pub struct Agent {
     pub bot: bool,
     pub allow: Vec<String>,
     pub read_only: bool,
+    pub overlay: bool,
     pub task: String,
 }
 
@@ -382,6 +383,15 @@ fn given_help(
 }
 fn start(request: &Request, resume: Option<&str>, memory: Option<&str>, bot_task: bool) -> Value {
     let agent = request.agent;
+    let mut actions = super::tools::offered();
+    let mut tools: Vec<_> = super::tools::declared()
+        .unwrap_or_default()
+        .iter()
+        .collect();
+    if agent.overlay {
+        actions = super::tools::OVERLAY_ACTIONS.to_vec();
+        tools.retain(|tool| actions.contains(&tool.name.as_str()));
+    }
     let mut start = json!({
         "type":"start",
         "provider":name(request.runner),
@@ -391,8 +401,8 @@ fn start(request: &Request, resume: Option<&str>, memory: Option<&str>, bot_task
         "prompt":agent.message,
         "task":agent.task,
         "context":agent.preface,
-        "actions":super::tools::offered(),
-        "tools":super::tools::declared().unwrap_or_default(),
+        "actions":actions,
+        "tools":tools,
         "contextUpdate":memory,
         "conversationHistory":if resume.is_some() || agent.history.is_empty() { Value::Null } else { json!(agent.history) },
         "resume":resume,
@@ -402,7 +412,8 @@ fn start(request: &Request, resume: Option<&str>, memory: Option<&str>, bot_task
         "readOnly":agent.read_only,
         "botChat":agent.bot,
         "botTask":bot_task,
-        "strictMcp":bot_task,
+        "strictMcp":bot_task || agent.overlay,
+        "overlay":agent.overlay,
         "appTools":true,
         "allowActions":agent.allow,
         "attachments":request.attachments,

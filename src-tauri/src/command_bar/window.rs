@@ -25,7 +25,7 @@ extern "C" fn event(kind: i32) {
     let Some(app) = APP.get() else { return };
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || match kind {
-        0 => open_now(&handle),
+        0 => open_now(&handle, true),
         1 => {
             let input = handle
                 .state::<CommandBar>()
@@ -63,7 +63,7 @@ fn attach(app: &AppHandle, root: &ProfileRoot) -> Result<(), String> {
         WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html?bar=1".into()))
             .on_navigation(|url| crate::browser::shell_navigation(url, cfg!(debug_assertions)))
             .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-            .title("t2e Command Bar")
+            .title("Tii Overlay")
             .inner_size(640.0, 204.0)
             .visible(false)
             .focused(false)
@@ -76,42 +76,30 @@ fn attach(app: &AppHandle, root: &ProfileRoot) -> Result<(), String> {
     };
     let owner = host.ns_window().map_err(crate::err)?;
     if !unsafe { t2e_command_bar_attach(owner, event) } {
-        return Err("커맨드 바의 화면을 준비하지 못했어요.".into());
+        return Err("티이 오버레이의 화면을 준비하지 못했어요.".into());
     }
     Ok(())
 }
 
 #[cfg(target_os = "macos")]
-fn open_now(app: &AppHandle) {
+fn open_now(app: &AppHandle, toggle: bool) {
     let state = app.state::<CommandBar>();
     let Ok(mut bar) = state.0.lock() else { return };
-    if bar.mode != Mode::Hidden {
+    if toggle && bar.mode == Mode::Input {
         drop(bar);
         hide(app);
         return;
     }
     let root = app.state::<ProfileRoot>();
-    if !bar.submitting && bar.finished_at.is_some() {
-        bar.work = None;
-        bar.finished_at = None;
-    }
-    let working = bar.work.is_some() || bar.submitting;
-    let source =
-        if !working && settings(&root).is_ok_and(|settings| settings.attach_frontmost_window) {
-            capture()
-        } else {
-            None
-        };
+    let source = settings(&root)
+        .ok()
+        .filter(|settings| settings.attach_frontmost_window)
+        .and_then(|_| capture());
     bar.generation = bar.generation.wrapping_add(1);
     let generation = bar.generation;
     bar.source = source.clone();
-    bar.mode = if bar.error.is_some() {
-        Mode::Error
-    } else if working {
-        Mode::Hud
-    } else {
-        Mode::Input
-    };
+    bar.mode = Mode::Input;
+    bar.finished_at = None;
     let mode = bar.mode;
     drop(bar);
     if let Err(error) = attach(app, &root) {
@@ -142,7 +130,15 @@ pub(super) fn open(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     {
         let handle = app.clone();
-        let _ = app.run_on_main_thread(move || open_now(&handle));
+        let _ = app.run_on_main_thread(move || open_now(&handle, true));
+    }
+}
+
+pub(super) fn input(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || open_now(&handle, false));
     }
 }
 
@@ -194,7 +190,8 @@ pub(super) fn shortcut(app: &AppHandle, settings: &Settings) {
             let status = unsafe { t2e_command_bar_shortcut(code, event) };
             if let Ok(mut bar) = handle.state::<CommandBar>().0.lock() {
                 bar.shortcut_error = (status != 0).then(|| {
-                    "다른 앱이 단축키를 사용 중이에요. 커맨드 바에서 단축키를 바꿔 주세요.".into()
+                    "다른 앱이 단축키를 사용 중이에요. 티이 오버레이에서 단축키를 바꿔 주세요."
+                        .into()
                 });
             }
             notify(&handle);

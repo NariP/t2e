@@ -55,7 +55,7 @@ fn apply_running_identities(data: &mut Value, identities: &[Value]) -> Option<Va
     None
 }
 
-fn unique_bundle(identities: &[Value]) -> Option<&str> {
+pub(super) fn unique_bundle(identities: &[Value]) -> Option<&str> {
     let mut regular = identities
         .iter()
         .filter(|app| app["activation_policy"] == "regular");

@@ -3,7 +3,7 @@ use crate::workspace;
 use serde_json::json;
 
 #[test]
-fn command_bar_permits_exactly_its_ten_commands_on_the_shell_origin() {
+fn command_bar_permits_only_its_commands_on_the_shell_origin() {
     let local = url::Url::parse("tauri://localhost/index.html?bar=1").unwrap();
     let remote = url::Url::parse("https://example.test/index.html?bar=1").unwrap();
     let commands = [
@@ -12,7 +12,8 @@ fn command_bar_permits_exactly_its_ten_commands_on_the_shell_origin() {
         "command_bar_decide",
         "command_bar_stop",
         "command_bar_dismiss",
-        "command_bar_open_main",
+        "command_bar_input",
+        "command_bar_reset",
         "command_bar_set",
         "change_events_active",
         "speech_input_start",
@@ -27,6 +28,7 @@ fn command_bar_permits_exactly_its_ten_commands_on_the_shell_origin() {
         "workspace_run",
         "read_profile_section",
         "pet_open",
+        "command_bar_open_main",
     ] {
         assert!(!window_permits(LABEL, command, &local, false));
         assert!(window_permits("main", command, &local, false));
@@ -208,68 +210,90 @@ fn approval_card_includes_action_targets_and_details() {
 }
 
 #[test]
-fn private_mode_keeps_today_approval_available_but_blocks_hidden_targets() {
-    use crate::workspace::model::decisions::{self, Opening};
-
+fn overlay_turns_share_one_private_thread_until_reset() {
+    use crate::workspace::model::{self, decisions, Query};
     let (dir, mut db) = crate::test_support::profile_database();
     let root = ProfileRoot(dir.path().to_path_buf());
-    db.execute_batch(
-        "INSERT INTO spaces(id,kind,name,org) VALUES
-            ('hidden-project','project','Hidden project','hidden-org'),
-            ('hidden-bot','bot','Hidden bot','visible-org');",
-    )
-    .unwrap();
+    root.write("onboarding", &json!({"runner":"claude"}))
+        .unwrap();
     root.write(
         "preferences",
-        &json!({"privacy":{"enabled":true,"organizations":["hidden-org"],"bots":["hidden-bot"]}}),
+        &json!({"privacy":{"enabled":true,"organizations":["work"],"bots":["bot"]}}),
     )
     .unwrap();
-
-    let options = workspace::Options::builtin(crate::onboarding::RunnerId::Claude);
-    let options = serde_json::to_string(&options).unwrap();
-    let fixture = |db: &mut rusqlite::Connection, space: &str| {
-        let session_id = crate::test_support::conversation(db, space, space);
-        let id = format!("approval-{space}");
-        let request = format!("run-{space}");
-        workspace::transitions::immediate(db, |tx| {
-            decisions::open(
-                tx,
-                Opening::Card,
-                rusqlite::params![
-                    id,
-                    session_id,
-                    request,
-                    request,
-                    "approval",
-                    "Run the operation?",
-                    r#"["approve","deny"]"#,
-                    options,
-                ],
-            )
-        })
-        .unwrap();
-        (
-            Work {
-                session_id,
-                request,
-            },
-            id,
+    let today = crate::test_support::conversation(&mut db, "today", "Today");
+    assert!(conversation::visible(&db, &today).is_err());
+    let (first, options) = conversation::prepare(&root, None, "Open my app").unwrap();
+    let (next, _) = conversation::prepare(&root, Some(&first.id), "Continue").unwrap();
+    assert_eq!(first.id, next.id);
+    assert_ne!(first.request, next.request);
+    let space: (String, String) = db
+        .query_row(
+            "SELECT kind,name FROM spaces WHERE id='overlay'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
+        .unwrap();
+    assert_eq!(space, ("overlay".into(), "Tii Overlay".into()));
+    model::turn_with_options(&mut db, &first, &options, |ctx| {
+        let agent = ctx.agent.unwrap();
+        assert!(agent.overlay && agent.memory.is_empty());
+        assert_eq!(agent.task, "Tii Overlay");
+        assert!(agent.preface.starts_with("You are Tii Overlay,"));
+        assert!(agent.preface.contains("SAFETY PAUSE"));
+        assert_eq!(agent.permission, "allow");
+        assert_eq!(ctx.prompt, first.text);
+        Ok("```t2e-decision\n{\"kind\":\"approval\",\"prompt\":\"Send the message?\"}\n```".into())
+    })
+    .unwrap();
+    let work = Work {
+        session_id: first.id.clone(),
+        request: first.request,
     };
-    let (work, id) = fixture(&mut db, "today");
-    for space in ["hidden-project", "hidden-bot"] {
-        let (hidden, hidden_id) = fixture(&mut db, space);
-        assert!(conversation::visible(&root, &db, &hidden).is_err());
-        assert!(conversation::decide(&root, &hidden, &hidden_id, "approve".into()).is_err());
-        assert!(conversation::decide(&root, &work, &hidden_id, "approve".into()).is_err());
-        assert_eq!(
-            conversation::pending(&db, &hidden).unwrap().unwrap().id,
-            hidden_id
-        );
-    }
+    let card = conversation::pending(&db, &work).unwrap().unwrap();
+    let queued = conversation::queue(&root, next, options.clone()).unwrap();
+    assert!(workspace::model::followups::claim(&mut db, &first.id)
+        .unwrap()
+        .is_none());
+    assert_ne!(queued.request, work.request);
 
-    conversation::visible(&root, &db, &work).unwrap();
-    assert_eq!(conversation::pending(&db, &work).unwrap().unwrap().id, id);
-    conversation::decide(&root, &work, &id, "approve".into()).unwrap();
-    assert!(conversation::pending(&db, &work).unwrap().is_none());
+    assert!(decisions::pending(&db, None, None)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .is_empty());
+    let denied = workspace::tools::call(
+        &workspace::tools::Context {
+            db: &db,
+            root: &root.0,
+            thread: &first.id,
+            options: &options,
+            notify: &|_| {},
+            read_only: false,
+        },
+        "sessions",
+        &json!({}),
+    );
+    assert!(denied["error"].is_string());
+    let index = model::query(&db, Query::RendererIndex).unwrap();
+    assert!(!index.to_string().contains(&first.id));
+    assert!(
+        crate::desktop_pet::target(&root, &crate::desktop_pet::Pet::default(), &first.id).is_err()
+    );
+    assert!(conversation::decide(&root, &work, "another-card", "approve".into()).is_err());
+    conversation::decide(&root, &work, &card.id, "deny".into()).unwrap();
+    let claimed = workspace::model::followups::claim(&mut db, &first.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(claimed.request, queued.request);
+
+    conversation::archive(&root, &first.id).unwrap();
+    assert!(conversation::prepare(&root, Some(&first.id), "Old thread").is_err());
+    assert_ne!(
+        conversation::prepare(&root, None, "New session")
+            .unwrap()
+            .0
+            .id,
+        first.id
+    );
 }

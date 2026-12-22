@@ -9,7 +9,7 @@ export type ArtifactLibraryReply = Array<Item> | Item | Bundle | string;
 export type Ask = { ask: string, type: AskKind, choices?: Array<string>, };
 export type AskKind = "text" | "number" | "choice" | "file";
 export type Auth = "bearer" | "basic" | { header: string, };
-export type BarStatus = { mode: Mode, settings: Settings, shortcutError: string | null, context: FrontWindow | null, targets: Array<Target>, work: Work | null, status: string | null, detail: string | null, decision: Decision | null, canDecide: boolean, };
+export type BarStatus = { mode: Mode, settings: Settings, shortcutError: string | null, context: FrontWindow | null, sessionId: string | null, lastReply: string | null, answering: boolean, queued: boolean, work: Work | null, status: string | null, detail: string | null, decision: Decision | null, canDecide: boolean, };
 export type BatchPolicy = { safety: ToolSafetyClass | null, actions: Array<string>, operations: Array<string>, sends: Array<string>, without: Array<string>, };
 export type BillingConsole = { url: string, labels: Array<string>, unit: string, };
 export type Binding = { connector: string, revision: number, action: string, account: string | null, pointer: string, };
@@ -236,7 +236,7 @@ export type QueryResponse = LatestReview | null | Array<PendingDecision> | Array
 export type QueuedBuild = { attempt: JsonValue, id: string, project: string, region: string, status: string, approvalState: string, createdAt: string, trigger: string, repository: string, branch: string, tag: string, commit: string, url: string, decision: string, };
 export type Range = { min: number, max: number, };
 export type RankedCandidates = { candidates: Array<ScoredCandidate>, };
-export type RecentDecision = { id: string, thread: string, kind: string, state: string, answer: string, prompt: string, plan: boolean, after: number, presentation?: JsonValue, };
+export type RecentDecision = { id: string, thread: string, kind: string, state: string, answer: string, prompt: string, plan: boolean, after: number, presentation: JsonValue | null, };
 export type RegionChoice = { value: string, label: string, };
 export type Relation = { request: string, parent: string, child: string, parentSpace: string, childSpace: string, parentTitle: string, childTitle: string, state: string, };
 export type RelayDestination = { target: string, };
@@ -326,7 +326,6 @@ export type SwarmQuotaSummary = { maxOutbound: number, maxInFlightPerTarget: num
 export type SwarmTaskView = { id: string, boardId: string, title: string, detail: string, dependsOn: Array<string>, branch: string | null, status: TaskStatus, claimedBy: string | null, leaseUntil: number | null, summary: string | null, artifacts: Array<string>, updatedAt: number, };
 export type SyncState = "current" | "updated";
 export type SystemStatus = { memoryBytes: number | null, memoryUsed: number | null, diskAvailable: number | null, diskTotal: number | null, batteryPercent: number | null, };
-export type Target = { id: string, name: string, org: string, kind: string, };
 export type TaskProgress = { text?: string, detail?: string, at?: number, steps: number, said: string | null, error: string | null, };
 export type TaskStatus = "open" | "claimed" | "done";
 export type TelegramChoice = { peer: string, title: string, } & ({ [key in string]: number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null });
@@ -409,7 +408,8 @@ export type NativeCommandReplies = {
   collector_status: CollectorStatus;
   command_bar_decide: null;
   command_bar_dismiss: null;
-  command_bar_open_main: null;
+  command_bar_input: null;
+  command_bar_reset: null;
   command_bar_set: Settings;
   command_bar_state: BarStatus;
   command_bar_stop: null;

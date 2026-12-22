@@ -27,7 +27,8 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::default(app)?;
     let close_tab = MenuItem::with_id(app, CLOSE_TAB, "탭 닫기", true, Some("CmdOrCtrl+W"))?;
     #[cfg(target_os = "macos")]
-    let command_bar = MenuItem::with_id(app, COMMAND_BAR, "커맨드 바 열기", true, None::<&str>)?;
+    let command_bar =
+        MenuItem::with_id(app, COMMAND_BAR, "티이 오버레이 열기", true, None::<&str>)?;
     let mut placed = false;
     for item in menu.items()? {
         let MenuItemKind::Submenu(submenu) = item else {

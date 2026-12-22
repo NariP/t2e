@@ -185,6 +185,8 @@ pub fn is_available(name: &str) -> bool {
         .any(|t| t.name == name)
 }
 pub const IN_BRIDGE: [&str; 5] = ["help", "wait", "task_result", "ui_catalog", "approval_plan"];
+pub(crate) const OVERLAY_ACTIONS: &[&str] = &["desktop", "wait", "help"];
+
 pub fn offered() -> Vec<&'static str> {
     let mut names = available();
     names.extend(IN_BRIDGE);
@@ -311,6 +313,9 @@ dispatch! { ctx, scope, action, args;
 }
 pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
     let outcome = scope(ctx.db, ctx.thread).and_then(|scope| {
+        if scope.space == super::model::OVERLAY_SPACE && !OVERLAY_ACTIONS.contains(&action) {
+            return Err("이 도구는 티이 오버레이에서 사용할 수 없어요.".into());
+        }
         route(ctx, &scope, action, args).unwrap_or_else(|| {
             Err(format!(
                 "{action} is not connected in t2e yet. Actions that work now: {}.",
