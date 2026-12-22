@@ -138,9 +138,14 @@ impl Rpc<'_> {
                     continue;
                 }
                 let trigger = &s["trigger"];
+                let schedule = match trigger["kind"].as_str() {
+                    Some(kind @ ("interval" | "cron")) => kind,
+                    _ => "clock",
+                };
                 let next = r["nextAt"]
                     .as_i64()
                     .or_else(|| trigger["at"].as_i64())
+                    .or_else(|| trigger["anchor"].as_i64())
                     .and_then(|n| chrono::DateTime::from_timestamp(n, 0))
                     .map(|v| v.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
                     .unwrap_or_default();
@@ -148,6 +153,8 @@ impl Rpc<'_> {
                     "model":s["options"]["model"],"effort":s["options"]["effort"],"prompt":s["prompt"],"enabled":r["enabled"],
                     "location":"Mac","sessionId":s["sessionId"],"whenBusy":s["whenBusy"].as_str().unwrap_or("queue"),
                     "agentSettled":s["agentSettled"],"settledState":s["settledState"],"nextRun":next,"repeat":trigger["repeat"].as_str().unwrap_or("once"),
+                    "scheduleKind":schedule,"intervalMinutes":trigger["minutes"],"cron":trigger["expr"].as_str().unwrap_or_default(),
+                    "precheckCommand":s["precheck"]["command"].as_str().unwrap_or_default(),"precheckTimeoutSecs":s["precheck"]["timeoutSecs"].as_u64().unwrap_or(15),
                     "afterRoutine":trigger["parent"],"afterStatus":trigger["on"],"lastStatus":r["last"]["state"],"lastSession":r["last"]["sessionId"]}));
             }
         }

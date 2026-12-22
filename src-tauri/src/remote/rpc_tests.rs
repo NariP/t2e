@@ -1029,6 +1029,112 @@ async fn mobile_capture_preserves_private_entries_and_checks_existing_routines()
 }
 
 #[tokio::test]
+async fn a_phone_save_keeps_the_kind_of_schedule_a_routine_has() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = database(dir.path()).unwrap();
+    let router = http::router(dir.path().into(), ORIGIN.into());
+    let writer = phone(&mut db, true);
+    db.execute_batch(
+        "INSERT INTO spaces(id,name,kind,org) VALUES('p','P','project','shared');
+    INSERT INTO threads(id,space_id,title) VALUES ('t','p','T');",
+    )
+    .unwrap();
+    let create = |db: &mut rusqlite::Connection, trigger: Value| {
+        let spec = json!({"project":"p","thread":"t","name":"Plan","prompt":"Review","options":{"runner":"codex","model":""},"precheck":{"command":"true","timeoutSecs":20},"trigger":trigger});
+        crate::routines::model::save(
+            db,
+            "shared",
+            None,
+            serde_json::from_value(spec).unwrap(),
+            true,
+        )
+        .unwrap()
+    };
+    let stored = |db: &rusqlite::Connection, id: &str| -> Value {
+        let text: String = db
+            .query_row("SELECT definition FROM routines WHERE id=?", [id], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        serde_json::from_str(&text).unwrap()
+    };
+    let cron = create(
+        &mut db,
+        json!({"kind":"cron","expr":"0 9 * * 1-5","tz":"Asia/Seoul"}),
+    );
+    let shown = json!({"id":cron,"projectId":"p"});
+    let card = rpc(&router, &writer, "chat_routine", shown, 200).await;
+    assert_eq!(card["scheduleKind"], "cron");
+    assert_eq!(card["cron"], "0 9 * * 1-5");
+    assert_eq!(card["precheckCommand"], "true");
+    assert_eq!(card["precheckTimeoutSecs"], 20);
+    let mut edit = card.clone();
+    edit["prompt"] = json!("Revised");
+    rpc(&router, &writer, "save_routine", json!({"item":edit}), 200).await;
+    let after = stored(&db, &cron);
+    assert_eq!(after["prompt"], "Revised");
+    assert_eq!(
+        after["trigger"],
+        json!({"kind":"cron","expr":"0 9 * * 1-5","tz":"Asia/Seoul"}),
+        "editing the prompt on the phone leaves a weekday routine a weekday routine"
+    );
+    assert_eq!(after["precheck"]["command"], "true");
+    let mut old_page = card.clone();
+    for key in [
+        "scheduleKind",
+        "cron",
+        "intervalMinutes",
+        "precheckCommand",
+        "precheckTimeoutSecs",
+    ] {
+        old_page.as_object_mut().unwrap().remove(key);
+    }
+    old_page["prompt"] = json!("From an old page");
+    rpc(
+        &router,
+        &writer,
+        "save_routine",
+        json!({"item":old_page}),
+        200,
+    )
+    .await;
+    let after = stored(&db, &cron);
+    assert_eq!(after["prompt"], "From an old page");
+    assert_eq!(after["trigger"]["kind"], "cron");
+    assert_eq!(after["precheck"]["command"], "true");
+    let interval = create(
+        &mut db,
+        json!({"kind":"interval","minutes":30,"anchor":2000000000}),
+    );
+    let shown = json!({"id":interval,"projectId":"p"});
+    let mut card = rpc(&router, &writer, "chat_routine", shown, 200).await;
+    assert_eq!(card["scheduleKind"], "interval");
+    assert_eq!(card["intervalMinutes"], 30);
+    card["intervalMinutes"] = json!(45);
+    card["precheckCommand"] = json!("");
+    rpc(&router, &writer, "save_routine", json!({"item":card}), 200).await;
+    let after = stored(&db, &interval);
+    assert_eq!(after["trigger"]["kind"], "interval");
+    assert_eq!(after["trigger"]["minutes"], 45);
+    assert!(after["precheck"].is_null());
+    let mut daily = rpc(
+        &router,
+        &writer,
+        "chat_routine",
+        json!({"id":cron,"projectId":"p"}),
+        200,
+    )
+    .await;
+    daily["scheduleKind"] = json!("clock");
+    daily["repeat"] = json!("daily");
+    daily["nextRun"] = json!("2033-05-18T03:33:20.000Z");
+    rpc(&router, &writer, "save_routine", json!({"item":daily}), 200).await;
+    let after = stored(&db, &cron);
+    assert_eq!(after["trigger"]["kind"], "clock");
+    assert_eq!(after["trigger"]["repeat"], "daily");
+}
+
+#[tokio::test]
 async fn mobile_code_and_git_use_the_reviewed_project_session() {
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("repo");

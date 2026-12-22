@@ -7,6 +7,28 @@ use crate::{
 use serde_json::{json, Value};
 use tauri::Emitter;
 
+fn schedule(item: &Value, stored: &Value) -> Result<Value> {
+    let at = |fallback: Option<i64>| {
+        item["nextRun"]
+            .as_str()
+            .and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
+            .map(|time| time.timestamp())
+            .or(fallback)
+            .ok_or_else(|| "Invalid time".to_string())
+    };
+    let kept = matches!(stored["kind"].as_str(), Some("interval" | "cron"));
+    Ok(match item["scheduleKind"].as_str() {
+        Some("interval") => {
+            let minutes = item["intervalMinutes"].as_u64().unwrap_or(5).max(5);
+            json!({"kind":"interval","minutes":minutes,"anchor":at(Some(super::super::store::unix_now()))?})
+        }
+        Some("cron") => {
+            json!({"kind":"cron","expr":item["cron"].as_str().unwrap_or_default().trim()})
+        }
+        None if kept => stored.clone(),
+        _ => json!({"kind":"clock","at":at(None)?,"repeat":item["repeat"]}),
+    })
+}
 impl Rpc<'_> {
     fn project_org(&self, id: &str) -> Result<String> {
         let org = self.space(id)?;
@@ -246,10 +268,17 @@ impl Rpc<'_> {
                 }
                 json!({"kind":"after","parent":parent,"on":item["afterStatus"].as_str().unwrap_or("success")})
             } else {
-                let at = chrono::DateTime::parse_from_rfc3339(field(item, "nextRun")?)
-                    .map_err(|_| "Invalid time")?;
-                json!({"kind":"clock","at":at.timestamp(),"repeat":item["repeat"]})
+                schedule(item, &spec["trigger"])?
             };
+            if let Some(command) = item.get("precheckCommand") {
+                let command = command.as_str().unwrap_or_default().trim();
+                let seconds = item["precheckTimeoutSecs"].as_u64().unwrap_or(15);
+                spec["precheck"] = if command.is_empty() {
+                    Value::Null
+                } else {
+                    json!({"command":command,"timeoutSecs":seconds.clamp(1, 30)})
+                };
+            }
             routines::Action::Save {
                 id: Some(id.into()),
                 spec: Box::new(parse(spec)?),
