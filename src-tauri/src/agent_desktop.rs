@@ -137,6 +137,37 @@ fn execute(
             }
             value
         }
+        Request::Launch {
+            argv,
+            snapshot,
+            mut scope,
+        } => {
+            let raw = call(&argv);
+            let delivered = raw["ok"] == true;
+            let mut launched = observation::validate_app_response(raw);
+            launched["actionExecuted"] = json!(delivered);
+            if delivered {
+                state.clear();
+            }
+            if launched["ok"] == true && launched["data"]["window"].is_object() {
+                scope.window_id = launched["data"]["window"]["id"]
+                    .as_str()
+                    .filter(|id| request::valid_window(id))
+                    .map(str::to_owned);
+                let snapshot = if scope.window_id.is_some() {
+                    request::Snapshot::new(&scope, args, None)?
+                } else {
+                    snapshot
+                };
+                let (observed, actual_scope) =
+                    act::observation_result(call(&snapshot.argv()), &scope, &snapshot, None);
+                if let Some(actual_scope) = actual_scope {
+                    state.register(&observed["tree"], actual_scope);
+                }
+                launched["postObservation"] = observed;
+            }
+            launched
+        }
         Request::Change(change) => {
             let action = args["action"].as_str().expect("mutation has an action");
             let outcome = act::run_action(action, change, args, call)?;
@@ -171,6 +202,10 @@ pub fn run(
             std::mem::take(&mut state.pending_events),
         ));
         let mut result = execute(args, read_only, state, &|argv| {
+            if argv.first().is_some_and(|arg| arg == "launch") {
+                return invoke(binary, root, namespace, argv, deadline)
+                    .unwrap_or_else(|_| unknown_result());
+            }
             let mut transport = transport.borrow_mut();
             let (value, events) = daemon::Daemon::request(
                 &mut transport.0,

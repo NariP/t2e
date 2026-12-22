@@ -35,29 +35,33 @@ pub(crate) fn is_blocked_app(name: &str, bundle_id: &str) -> bool {
 }
 
 pub(super) fn blocked_identity(app: &Value) -> bool {
-    is_blocked_app(
-        app.as_str()
-            .or_else(|| app["name"].as_str())
-            .unwrap_or_default(),
-        app["bundle_id"].as_str().unwrap_or_default(),
-    )
+    is_blocked_app(app["bundle_stem"].as_str().unwrap_or_default(), "")
+        || is_blocked_app(
+            app.as_str()
+                .or_else(|| app["name"].as_str())
+                .unwrap_or_default(),
+            app["bundle_id"].as_str().unwrap_or_default(),
+        )
 }
 
-// The bundled CLI's snapshot reports its app as a display-name string.
-// Resolve exact aliases in AppKit without another CLI call or reading any UI.
 #[cfg(target_os = "macos")]
-pub(super) fn running_identities(name: &str) -> Vec<Value> {
+fn call_native_identities(name: &str, resolve: bool) -> Vec<Value> {
     use std::ffi::{c_char, CStr, CString};
     extern "C" {
         fn t2e_ax_app_identities(name: *const c_char) -> *mut c_char;
+        fn t2e_ax_resolve_app(name: *const c_char) -> *mut c_char;
         fn t2e_free_ax(ptr: *mut c_char);
     }
     let Ok(name) = CString::new(name) else {
         return Vec::new();
     };
-    // The native helper copies the input and transfers ownership of its response.
+    let query = if resolve {
+        t2e_ax_resolve_app
+    } else {
+        t2e_ax_app_identities
+    };
     unsafe {
-        let ptr = t2e_ax_app_identities(name.as_ptr());
+        let ptr = query(name.as_ptr());
         if ptr.is_null() {
             return Vec::new();
         }
@@ -68,8 +72,24 @@ pub(super) fn running_identities(name: &str) -> Vec<Value> {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(super) fn running_identities(_: &str) -> Vec<Value> {
+fn call_native_identities(_: &str, _: bool) -> Vec<Value> {
     Vec::new()
+}
+
+pub(super) fn running_identities(name: &str) -> Vec<Value> {
+    call_native_identities(name, false)
+}
+
+fn resolve_app_target(args: &Value) -> Result<String, String> {
+    let app = app_name(args)?;
+    let identities = call_native_identities(app, true);
+    if identities.iter().any(blocked_identity) {
+        return Err(BLOCKED.into());
+    }
+    Ok(super::observation::unique_bundle(&identities)
+        .filter(|id| valid_app(id))
+        .unwrap_or(app)
+        .to_owned())
 }
 
 fn valid_app(name: &str) -> bool {
@@ -81,7 +101,7 @@ fn valid_app(name: &str) -> bool {
 }
 
 fn app_name(args: &Value) -> Result<&str, String> {
-    let app = field(args, "app")?;
+    let app = field(args, "app")?.trim();
     if !valid_app(app) {
         return Err("앱 이름을 확인해 주세요.".into());
     }
@@ -123,7 +143,7 @@ pub(super) struct TargetScope {
     pub surface: String,
 }
 
-fn valid_window(id: &str) -> bool {
+pub(super) fn valid_window(id: &str) -> bool {
     id.strip_prefix("w-")
         .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
@@ -332,6 +352,11 @@ pub(super) enum Request<'a> {
     Snapshot(Snapshot, TargetScope),
     Get(Vec<String>, usize, usize),
     Change(Change<'a>),
+    Launch {
+        argv: Vec<String>,
+        snapshot: Snapshot,
+        scope: TargetScope,
+    },
 }
 
 fn snapshot_request(args: &Value, state: &NamespaceData) -> Result<Request<'static>, String> {
@@ -362,7 +387,7 @@ fn snapshot_request(args: &Value, state: &NamespaceData) -> Result<Request<'stat
         scope.clone()
     } else {
         TargetScope {
-            app: app.ok_or("app 값이 필요해요.")?.into(),
+            app: resolve_app_target(args)?,
             bundle_id: None,
             window_id: window_id.map(str::to_owned),
             surface: surface.into(),
@@ -503,6 +528,7 @@ pub(super) fn parse<'a>(
         "waitFor",
         "waitForGone",
         "waitTimeoutMs",
+        "activate",
     ];
     if args
         .as_object()
@@ -510,16 +536,45 @@ pub(super) fn parse<'a>(
     {
         return Err("지원하지 않는 앱 제어 옵션입니다.".into());
     }
-    match optional_string(args, "action")?.unwrap_or("status") {
+    let action = optional_string(args, "action")?.unwrap_or("status");
+    if !args["activate"].is_null() {
+        if action != "launch" {
+            return Err("activate는 launch에서만 사용할 수 있어요.".into());
+        }
+        if !args["activate"].is_boolean() {
+            return Err("activate는 불리언이어야 해요.".into());
+        }
+    }
+    match action {
         "status" => Ok(Request::Read(vec!["status".into()])),
         "list_apps" => Ok(Request::Read(vec!["list-apps".into()])),
         "list_windows" => Ok(Request::Read(vec![
             "list-windows".into(),
-            format!("--app={}", app_name(args)?),
+            format!("--app={}", resolve_app_target(args)?),
         ])),
         "snapshot" => snapshot_request(args, state),
         "get" => get_request(args, state),
         _ if readonly => Err("읽기 전용 대화에서는 Mac 앱을 조작할 수 없어요.".into()),
+        "launch" => {
+            let target = resolve_app_target(args)?;
+            let mut argv = vec!["launch".into(), "--timeout=15000".into()];
+            if args["activate"].as_bool().unwrap_or(true) {
+                argv.push("--activate".into());
+            }
+            argv.extend(["--".into(), target.clone()]);
+            let scope = TargetScope {
+                app: target,
+                bundle_id: None,
+                window_id: None,
+                surface: "window".into(),
+            };
+            let snapshot = Snapshot::new(&scope, args, None)?;
+            Ok(Request::Launch {
+                argv,
+                snapshot,
+                scope,
+            })
+        }
         action => mutation(action, args, state),
     }
 }

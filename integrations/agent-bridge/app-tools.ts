@@ -17,7 +17,9 @@ export const botChatActions=new Set<string>(bridgeOnlyBotChat);
 let declared=new Map<string,ToolDeclaration>();
 let offeredList: readonly string[]=[...builtIn,...bridgeOnly];
 let vocabulary: readonly string[]=offeredList;
-export function offer(list?: readonly string[],tools?: readonly ToolDeclaration[],botChat=false): void{
+let overlayRun=false;
+export function offer(list?: readonly string[],tools?: readonly ToolDeclaration[],botChat=false, overlay=false): void{
+ overlayRun=overlay;
  declared=new Map((tools??[]).map(t=>[t.name,t]));
  offeredList=list?[...new Set([...list,...builtIn])]:[...new Set([...declared.keys(),...builtIn,...bridgeOnly])];
  vocabulary=[...new Set([...offeredList,...declared.keys(),...builtIn,...bridgeOnly,...retiredBrowserTools])];
@@ -25,6 +27,7 @@ export function offer(list?: readonly string[],tools?: readonly ToolDeclaration[
  botChatActions.clear();
  for(const name of bridgeOnlyBotChat)botChatActions.add(name);
  for(const tool of declared.values())if(tool.botChat)botChatActions.add(tool.name);
+ if(overlay)offeredList=offeredList.filter(name=>['desktop','wait','help'].includes(name));
  if(botChat)offeredList=offeredList.filter(name=>botChatActions.has(name));
 }
 export const isAction=(action: unknown): action is string=>(offeredList as readonly unknown[]).includes(action);
@@ -65,7 +68,7 @@ workspace_isolation:{enabled:boolean} changes the CURRENT session to an isolated
 execution_policy:{} reads scheduling settings; {total:1..16,providers:{claude:6,codex:6},models:{"codex/model-id":2},stallMinutes:30} changes them. Default total=6. Stalled warnings do not cancel work.
 open_links:{urls:string[1..10],org?} opens pages for the USER to look at, as ordinary tabs in the Chrome profile registered for this project's organization (the one the user is logged in with). Use it whenever the user asks to open, show or pull up pages ("PR, 프리뷰, 피그마, 노션 열어줘"). These are the user's tabs, not task tabs: they stay open after the task ends. Do not drive Chrome from the shell (osascript, the open command, AppleScript, remote debugging) unless the user specifically asks for that route in this conversation: it lands in whatever Chrome window happens to be in front, often one that is not logged in. This holds for every browser task, not only opening pages. Use browser to inspect or operate pages in the isolated WebView. For pages with the existing Chrome login use browser_control.
 Never invent task completion, API balance, or generated output. If a connector is browser-only, explain that boundary.`;
-export const computerInstructions = `T2E provides BOTH browser automation and native Mac computer control to Claude and Codex. These are app tools, independent of IDE plugins and Anthropic computer-use skills. For native Mac apps: discover T2E desktop (Claude MCP mcp__t2e__desktop, or t2e action desktop), read help desktop, call desktop with {"action":"status"}, then list_windows/snapshot for the requested app before stating any limitation. After a mutation, check postObservation and reuse its fresh refs. When the mutation executed but observation failed, reread the screen with snapshot or list_windows and do not repeat the mutation. Do not conclude that native apps are unavailable because IDE/Claude-in-Chrome tools are absent. Report the actual permissions or AX limitation returned; never promise support for controls you have not inspected. The native adapter is agent-desktop, headless AX only; never replace it with physical keyboard/mouse, screenshots, or focus-stealing fallbacks. For web pages use browser in the isolated in-app WebView. For pages with the existing Chrome login use browser_control. For conversation tab group reviews, use chrome_profile with the paired extension. Never use desktop to approve a Chrome connection. Read matching help before use. If a tool truly is absent or returns an error, report that exact limitation without claiming a successful connection.`;
+export const computerInstructions = `T2E provides BOTH browser automation and native Mac computer control to Claude and Codex. These are app tools, independent of IDE plugins and Anthropic computer-use skills. For native Mac apps: discover T2E desktop (Claude MCP mcp__t2e__desktop, or t2e action desktop), read help desktop, call desktop with {"action":"status"}, when asked to open an app, call desktop {"action":"launch","app":"..."} with its display name, bundle name or ID (activate defaults to true), then list_windows/snapshot for the requested app before stating any limitation. After a mutation, check postObservation and reuse its fresh refs. When the mutation executed but observation failed, reread the screen with snapshot or list_windows and do not repeat the mutation. Do not conclude that native apps are unavailable because IDE/Claude-in-Chrome tools are absent. Report the actual permissions or AX limitation returned; never promise support for controls you have not inspected. The native adapter is agent-desktop, headless AX only; never replace it with physical keyboard/mouse, screenshots, or focus-stealing fallbacks. For web pages use browser in the isolated in-app WebView. For pages with the existing Chrome login use browser_control. For conversation tab group reviews, use chrome_profile with the paired extension. Never use desktop to approve a Chrome connection. Read matching help before use. If a tool truly is absent or returns an error, report that exact limitation without claiming a successful connection.`;
 const guides: Record<string,()=>string>={
  visuals:()=>`${uiInstructions}
 Only open the agents execution-status panel when the user explicitly asks to see it. In chat, present tasks as readable briefings with vertical sections and necessary actions, never multi-column kanban tables. Use t2e-journal or TodoBoard for live saved tasks (rendered as a brief), or compose Heading/Text/Link/RequestButton from ui_catalog for narrative summaries.
@@ -129,7 +132,9 @@ export function fixedRules(config: Pick<RunConfig,'botTask'|'botChat'|'provider'
  const web=isAction('browser') || isAction('chrome_profile');
  return [workRules,parallelRule,...(config.botChat?[botParallelRule]:[]),...(config.botTask&&!config.botChat?[botTaskReturnRule]:[]),waitRule,waitForRule,linkRule,...(isAction('skills')?[lookupRule]:[]),...(isAction('dev_servers')?[serverRule]:[]),...(isAction('github_connection')?[gitConnectionRule]:[]),...(web?[webRule]:[]),...(config.botChat&&isAction('chrome_profile')?[botChromeRule]:[]),...(config.botTask&&!config.botChat&&config.provider==='claude'?[taskSkillRule]:[])].map(onlyOffered).filter(Boolean).join('\n');
 }
-export const description=(): string=>onlyOffered(toolSummary);
+export const description=(): string=>overlayRun
+ ? 'Tii Overlay tools. Pass action and input (JSON string). desktop reads and controls the user-selected app. Use wait for short delays or help for tool arguments. Reobserve after uncertain delivery; never repeat the action automatically.'
+ : onlyOffered(toolSummary);
 export interface ToolHelp {actions?: readonly string[]; guides?: string[]; action?: string; instructions?: string; guide?: string}
 export function toolHelp(action?: string): ToolHelp {
  const help=actionHelp(action);
@@ -304,7 +309,7 @@ export function needsAppToolApproval(action: string, input: ToolInput): boolean 
 const dedicatedNames=['desktop'] as const;
 export const claudeToolNames=(): string[]=>['t2e',...dedicatedNames.filter(name=>offeredList.includes(name))];
 const dedicatedText: Record<(typeof dedicatedNames)[number],string>={
- desktop:'Native Mac app control through Accessibility, without taking focus. Read T2E help desktop first; start with {"action":"status"}, then list_windows or snapshot. T2E permissions and fresh-ref checks apply.',
+ desktop:'Native Mac app control through Accessibility. Use launch to open the requested localized app (activate defaults to true); other actions stay headless. Read T2E help desktop first; start with {"action":"status"}, then list_windows or snapshot. T2E permissions and fresh-ref checks apply.',
 };
 export const dedicatedDescriptions=(): Record<string,string>=>Object.fromEntries(dedicatedNames.filter(name=>offeredList.includes(name)).map(name=>[name,dedicatedText[name]]));
 export function claudeTools(call: AppToolCall){

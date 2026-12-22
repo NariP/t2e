@@ -30,6 +30,8 @@ const shouldTrackJank = isTauri() && !remoteWorkspace && !isAuxiliary;
 if (isCommandBar) {
   document.documentElement.style.background = "transparent";
   document.body.style.background = "transparent";
+  document.body.style.minWidth = "0";
+  document.body.style.overflow = "hidden";
 }
 
 if (shouldTrackJank) {

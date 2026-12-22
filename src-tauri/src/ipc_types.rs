@@ -75,7 +75,6 @@ fn rust_ipc_types_match_the_generated_typescript() {
                 missing(),
                 missing(),
                 missing(),
-                missing(),
             )
             .await
         }),
@@ -106,9 +105,15 @@ fn rust_ipc_types_match_the_generated_typescript() {
         }),
     );
     commands.insert(
-        "command_bar_open_main",
+        "command_bar_input",
         direct(&mut bindings, || {
-            crate::command_bar::command_bar_open_main(missing(), missing(), missing(), missing())
+            crate::command_bar::command_bar_input(missing(), missing(), missing(), missing())
+        }),
+    );
+    commands.insert(
+        "command_bar_reset",
+        direct(&mut bindings, || {
+            crate::command_bar::command_bar_reset(missing(), missing(), missing(), missing())
         }),
     );
     commands.insert(

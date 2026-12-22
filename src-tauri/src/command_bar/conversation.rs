@@ -1,8 +1,8 @@
-use super::{Decision, Target, Work};
+use super::{Decision, Work};
 use crate::{
-    profile::{hidden_ids, ProfileRoot},
+    profile::ProfileRoot,
     workspace::{
-        model::{self, Mutation, Query, Turn},
+        model::{self, Mutation, Query, Turn, OVERLAY_SPACE},
         Options,
     },
 };
@@ -10,129 +10,115 @@ use agent_kit_task_queue::State;
 use rusqlite::Connection;
 use serde_json::Value;
 
-const TODAY: &str = "today";
-
-pub(super) fn targets(root: &ProfileRoot, db: &Connection) -> Result<Vec<Target>, String> {
-    let preferences = root
-        .read("preferences")
-        .map_err(crate::err)?
-        .unwrap_or_default();
-    let orgs = hidden_ids(&preferences, "organizations");
-    let bots = hidden_ids(&preferences, "bots");
-    let projects = model::query(db, Query::Projects)?;
-    let roster = model::query(db, Query::Bots)?;
-    let mut targets = vec![Target {
-        id: TODAY.into(),
-        name: "오늘".into(),
-        org: String::new(),
-        kind: "today".into(),
-    }];
-    for (kind, rows) in [("project", projects), ("bot", roster)] {
-        for row in rows.as_array().into_iter().flatten() {
-            let (Some(id), Some(name), Some(org)) = (
-                row["id"].as_str(),
-                row["name"].as_str(),
-                row["org"].as_str(),
-            ) else {
-                continue;
-            };
-            if orgs.iter().any(|hidden| hidden == org)
-                || (org.is_empty() && (!orgs.is_empty() || !bots.is_empty()))
-                || (kind == "bot"
-                    && (row["paused"] == true || bots.iter().any(|hidden| hidden == id)))
-            {
-                continue;
-            }
-            targets.push(Target {
-                id: id.into(),
-                name: name.into(),
-                org: org.into(),
-                kind: kind.into(),
-            });
-        }
-    }
-    Ok(targets)
-}
-
 pub(super) fn prepare(
     root: &ProfileRoot,
-    target: &str,
+    session: Option<&str>,
     text: &str,
 ) -> Result<(Turn, Options), String> {
     let text = text.trim();
     if text.is_empty() || text.len() > 64000 {
         return Err("보낼 요청을 확인해 주세요.".into());
     }
+    let onboarding = root
+        .read("onboarding")
+        .map_err(crate::err)?
+        .unwrap_or_default();
+    let runner = serde_json::from_value(onboarding["runner"].clone())
+        .map_err(|_| "먼저 티투이에서 실행기를 연결해 주세요.")?;
     let mut db = model::database(&root.0)?;
-    let target = targets(root, &db)?
-        .into_iter()
-        .find(|row| row.id == target)
-        .ok_or("이 대상은 현재 대화 목록에 없어요.")?;
-    let options = if target.kind == "bot" {
-        crate::today::bots::autonomy::bot_options(&root.0, &db, &target.org, &target.id, "lead")?
+    let id = if let Some(session) = session {
+        visible(&db, session)?;
+        session.to_owned()
     } else {
-        let onboarding = root
-            .read("onboarding")
-            .map_err(crate::err)?
-            .unwrap_or_default();
-        let runner = serde_json::from_value(onboarding["runner"].clone())
-            .map_err(|_| "먼저 티투이에서 실행기를 연결해 주세요.")?;
-        Options::builtin(runner)
+        let title = text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(70)
+            .collect();
+        model::mutate(
+            &mut db,
+            Mutation::NewThread {
+                space: OVERLAY_SPACE.into(),
+                title,
+            },
+        )?["id"]
+            .as_str()
+            .ok_or("티이 오버레이 세션을 만들지 못했어요.")?
+            .to_owned()
     };
-    let request = uuid::Uuid::new_v4().to_string();
-    let title = text
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(70)
-        .collect();
-    let created = model::mutate(
-        &mut db,
-        Mutation::NewThread {
-            space: target.id,
-            title,
-        },
-    )?;
-    let id = created["id"]
-        .as_str()
-        .ok_or("대화를 만들지 못했어요.")?
-        .to_owned();
     Ok((
         Turn {
             id,
-            request,
+            request: uuid::Uuid::new_v4().to_string(),
             text: text.into(),
         },
-        options,
+        Options::builtin(runner),
     ))
 }
 
-pub(super) fn visible(root: &ProfileRoot, db: &Connection, work: &Work) -> Result<(), String> {
-    let thread = model::query(
-        db,
-        Query::Thread {
-            id: work.session_id.clone(),
-        },
-    )?;
-    let scope = thread["space"].as_str().ok_or("대화를 찾지 못했어요.")?;
-    if !targets(root, db)?.iter().any(|target| target.id == scope) {
-        return Err("이 대화는 현재 대화 목록에 없어요.".into());
-    }
-    if !model::query(
+pub(super) fn visible(db: &Connection, session: &str) -> Result<(), String> {
+    let threads = model::query(
         db,
         Query::Threads {
-            space: scope.into(),
+            space: OVERLAY_SPACE.into(),
             search: String::new(),
             archived: false,
         },
-    )?
-    .as_array()
-    .is_some_and(|rows| rows.iter().any(|row| row["id"] == work.session_id))
+    )?;
+    if threads
+        .as_array()
+        .is_some_and(|rows| rows.iter().any(|row| row["id"] == session))
     {
-        return Err("이 대화는 현재 대화 목록에 없어요.".into());
+        Ok(())
+    } else {
+        Err("티이 오버레이 세션을 찾지 못했어요.".into())
     }
+}
+
+pub(super) fn archive(root: &ProfileRoot, session: &str) -> Result<(), String> {
+    let mut db = model::database(&root.0)?;
+    visible(&db, session)?;
+    model::mutate(
+        &mut db,
+        Mutation::ArchiveThread {
+            id: session.into(),
+            archived: true,
+        },
+    )?;
     Ok(())
+}
+
+pub(super) fn queue(root: &ProfileRoot, turn: Turn, options: Options) -> Result<Work, String> {
+    let mut db = model::database(&root.0)?;
+    visible(&db, &turn.id)?;
+    let row = model::mutate(
+        &mut db,
+        Mutation::QueueMessage {
+            id: turn.id.clone(),
+            text: turn.text,
+            options,
+        },
+    )?;
+    let id = row["id"].as_i64().ok_or("후속 요청을 저장하지 못했어요.")?;
+    let queued = model::query(
+        &db,
+        Query::Followups {
+            id: turn.id.clone(),
+        },
+    )?;
+    let request = queued
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|row| row["id"].as_i64() == Some(id))
+        .and_then(|row| row["request"].as_str())
+        .ok_or("후속 요청을 찾지 못했어요.")?;
+    Ok(Work {
+        session_id: turn.id,
+        request: request.into(),
+    })
 }
 
 pub(super) fn decision_from(row: &Value) -> Option<Decision> {
@@ -192,7 +178,7 @@ pub(super) fn decide(
     answer: String,
 ) -> Result<(), String> {
     let mut db = model::database(&root.0)?;
-    visible(root, &db, work)?;
+    visible(&db, &work.session_id)?;
     let current = pending(&db, work)?
         .filter(|row| row.id == id)
         .ok_or("현재 표시 중인 결정이 아니에요.")?;

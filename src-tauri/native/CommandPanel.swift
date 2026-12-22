@@ -10,9 +10,9 @@ final class CommandPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 
     init(content: NSView) {
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 640, height: 190),
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 640, height: 204),
                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        title = "t2e Command Bar"
+        title = "Tii Overlay"
         isReleasedWhenClosed = false
         isFloatingPanel = true
         hidesOnDeactivate = false
@@ -23,12 +23,33 @@ final class CommandPanel: NSPanel {
         backgroundColor = .clear
         hasShadow = false
         contentView = content
+        syncContentSize()
         webView = Self.findWebView(content)
     }
 
     private static func findWebView(_ view: NSView) -> WKWebView? {
         if let webView = view as? WKWebView { return webView }
         return view.subviews.lazy.compactMap(findWebView).first
+    }
+
+    private static func syncWebViewHierarchy(_ view: NSView, size: NSSize) {
+        view.autoresizesSubviews = true
+        view.autoresizingMask = [.width, .height]
+        view.frame = NSRect(origin: .zero, size: size)
+        if let webView = view as? WKWebView {
+            webView.setValue(false, forKey: "drawsBackground")
+            if #available(macOS 12.0, *) { webView.underPageBackgroundColor = .clear }
+            webView.needsLayout = true
+            webView.layoutSubtreeIfNeeded()
+            return
+        }
+        for child in view.subviews { syncWebViewHierarchy(child, size: size) }
+    }
+
+    func syncContentSize() {
+        if let content = contentView {
+            Self.syncWebViewHierarchy(content, size: contentLayoutRect.size)
+        }
     }
 
     func present(input: Bool, size: NSSize) {
@@ -39,6 +60,7 @@ final class CommandPanel: NSPanel {
         let height = min(size.height, visible.height)
         let x = input ? visible.midX - width / 2 : visible.maxX - width
         setFrame(NSRect(x: x, y: visible.maxY - height, width: width, height: height), display: true)
+        syncContentSize()
         acceptsKeys = input
         if input {
             orderFrontRegardless()
@@ -62,6 +84,10 @@ private final class CommandPanelHost: NSObject, NSWindowDelegate {
     var callback: PanelCallback?
     var registration: EventHotKeyRef?
     var hotkeyHandler: EventHandlerRef?
+
+    func windowDidResize(_ notification: Notification) {
+        panel?.syncContentSize()
+    }
 
     func windowDidResignKey(_ notification: Notification) {
         if panel?.acceptsKeys == true { callback?(1) }
@@ -101,6 +127,7 @@ public func commandBarAttach(_ owner: UnsafeMutableRawPointer, _ callback: @esca
     let window = Unmanaged<NSWindow>.fromOpaque(owner).takeUnretainedValue()
     guard let content = window.contentView else { return false }
     window.contentView = nil
+    window.orderOut(nil)
     let panel = CommandPanel(content: content)
     panel.delegate = host
     host.panel = panel
@@ -114,10 +141,10 @@ public func commandBarPresent(_ mode: Int32) {
     case 0:
         panel.acceptsKeys = false
         panel.orderOut(nil)
-    case 1: panel.present(input: true, size: NSSize(width: 640, height: 204))
-    case 2: panel.present(input: false, size: NSSize(width: 300, height: 44))
-    case 3: panel.present(input: false, size: NSSize(width: 340, height: 176))
-    default: panel.present(input: false, size: NSSize(width: 360, height: 104))
+    case 1: panel.present(input: true, size: NSSize(width: 620, height: 228))
+    case 2: panel.present(input: false, size: NSSize(width: 420, height: 60))
+    case 3: panel.present(input: false, size: NSSize(width: 420, height: 196))
+    default: panel.present(input: false, size: NSSize(width: 420, height: 116))
     }
 }
 

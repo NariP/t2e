@@ -24,7 +24,8 @@ export function geminiArgs(config: RunConfig, prompt: string, {tools = false, co
   if (config.model) args.push('--model', effort && !/-(low|medium|high|xhigh|max)$/.test(config.model) ? `${config.model}-${effort}` : config.model);
   else if (effort) args.push('--effort', effort);
   if (config.readOnly) args.push('--mode', 'plan');
-  else if (config.permissionMode === 'bypass') args.push('--dangerously-skip-permissions');
+  else if (config.permissionMode === 'bypass' && !config.overlay) args.push('--dangerously-skip-permissions');
+  else if (config.overlay) args.push('--mode', 'auto');
   else if (config.permissionMode === 'guarded') args.push('--mode', 'auto');
   return args;
 }

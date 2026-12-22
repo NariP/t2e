@@ -466,3 +466,28 @@ test("a bot chat gets bot_log for its work history and bot_remember sends work h
   offer(["bots", "bot_remember", "sessions"], declared, true);
   assert.doesNotMatch(toolHelp("bot_remember").instructions, /bot_log/);
 });
+
+test("desktop reads skip guarded approval but launching and clicking require it", () => {
+  offerAsApp(["desktop"]);
+  for (const action of ["", "status", "list_apps", "list_windows", "snapshot", "get"])
+    assert.equal(needsAppToolApproval("desktop", action ? { action } : {}), false, action);
+  for (const action of ["launch", "click"])
+    assert.equal(needsAppToolApproval("desktop", { action }), true, action);
+});
+
+test("Tii Overlay offers only desktop, wait, and help and keeps its context compact", async () => {
+  const { composeFullContext } = await import("../../integrations/agent-bridge/context.ts");
+  offer(
+    declared.map(({ name }) => name),
+    declared,
+    false,
+    true,
+  );
+  const names = dynamicTool().inputSchema.properties.action.enum;
+  assert.deepEqual([...names].sort(), ["desktop", "help", "wait"]);
+  assert.deepEqual(toolHelp().actions.slice().sort(), names.slice().sort());
+  assert.match(description(), /^Tii Overlay tools\./u);
+  assert.doesNotMatch(description(), /project|org|Today/u);
+  const context = "Tii Overlay safety pause.";
+  assert.equal(composeFullContext({ appTools: true, overlay: true, context }), context);
+});

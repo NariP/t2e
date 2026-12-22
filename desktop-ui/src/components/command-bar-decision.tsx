@@ -8,21 +8,18 @@ export function CommandBarDecision({
   decision,
   enabled,
   busy,
-  onOpen,
+  onInput,
   onAnswer,
 }: {
   decision: Decision;
   enabled: boolean;
   busy: boolean;
-  onOpen: () => void;
+  onInput: () => void;
   onAnswer: (answer: string) => void;
 }) {
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const disabled = busy || !enabled;
-  const choices = decision.choices;
-  const oneClickApproval =
-    decision.kind === "approval" && (choices.length === 0 || choices.includes("approve"));
-  if (oneClickApproval) {
+  if (decision.kind === "approval") {
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-2">
         <p className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap text-sm">
@@ -54,8 +51,14 @@ export function CommandBarDecision({
         <p className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap text-sm">
           {decision.prompt}
         </p>
-        <Button size="sm" variant="outline" className="self-end" onClick={onOpen}>
-          대화에서 답변
+        <Button
+          size="sm"
+          variant="outline"
+          className="self-end"
+          disabled={disabled}
+          onClick={onInput}
+        >
+          직접 입력
         </Button>
       </div>
     );

@@ -157,7 +157,13 @@ fn claim_next(db: &mut Connection, thread: &str, wanted: Option<&str>) -> Result
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(error)?;
-    let next:Option<(i64,String,String,String)>=tx.query_row("UPDATE followups SET state='running' WHERE id=(SELECT f.id FROM followups f JOIN threads t ON t.id=f.thread_id WHERE f.thread_id=?1 AND f.state='ready' AND t.archived=0 AND NOT EXISTS(SELECT 1 FROM followups s WHERE s.thread_id=?1 AND s.state='sending') AND (?2 IS NULL OR f.request=?2) ORDER BY rank,f.id LIMIT 1) RETURNING id,request,text,options",params![thread,wanted],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(error)?;
+    let next:Option<(i64,String,String,String)>=tx.query_row("UPDATE followups SET state='running' WHERE id=(SELECT f.id FROM followups f JOIN threads t ON t.id=f.thread_id WHERE f.thread_id=?1 AND f.state='ready' AND t.archived=0 AND NOT EXISTS(SELECT 1 FROM followups s WHERE s.thread_id=?1 AND s.state='sending') AND (?2 IS NULL OR f.request=?2)
+        AND (t.space_id!='overlay' OR NOT EXISTS(
+            SELECT 1 FROM thread_decisions d WHERE d.thread_id=t.id AND d.state='pending'
+        ))
+        ORDER BY CASE WHEN t.space_id='overlay' AND EXISTS(
+            SELECT 1 FROM thread_decisions d WHERE d.thread_id=t.id AND d.resume=f.request AND d.state='answered'
+        ) THEN 0 ELSE 1 END,rank,f.id LIMIT 1) RETURNING id,request,text,options",params![thread,wanted],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(error)?;
     let value = match next {
         Some((id, request, text, raw)) => Some(Claim {
             id,
