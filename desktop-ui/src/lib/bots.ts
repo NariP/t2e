@@ -336,12 +336,6 @@ export function scopeProjects(bot: Pick<BotRow, "scope" | "projectId">, projects
   if (scope.kind === "orgs") return own.filter((p) => scope.orgs.includes(p.org));
   return own.filter((p) => scope.ids.includes(p.id));
 }
-export function scopeLabel(bot: Pick<BotRow, "scope" | "projectId">, projects: Project[]) {
-  const scope = bot.scope ?? { kind: "projects", ids: [bot.projectId] };
-  if (scope.kind === "all") return "전체 프로젝트";
-  if (scope.kind === "orgs") return scope.orgs.join(", ");
-  return [...new Set(scopeProjects(bot, projects).map((p) => p.org))].join(", ") || "프로젝트 없음";
-}
 export function taskSessions(bot: BotRow, sessions: Session[]) {
   const index = sessionIndex(sessions);
   return (bot.sessionIds || []).map((id) => index.get(id)).filter((s): s is Session => !!s);
