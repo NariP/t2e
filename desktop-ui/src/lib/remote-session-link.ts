@@ -23,15 +23,53 @@ export function linkedSession(workspace: Workspace, target: RemoteTarget) {
   return workspace.projects.some((p) => p.id === target.project) ? session : undefined;
 }
 
+export function conversationSearch(project: string, session: string) {
+  return `?${new URLSearchParams({ project, session })}`;
+}
+
+export function withoutConversation(href: string) {
+  const url = new URL(href);
+  if (!url.searchParams.has("project") && !url.searchParams.has("session")) return null;
+  url.searchParams.delete("project");
+  url.searchParams.delete("session");
+  return url.href;
+}
+
+export const AWAY_LIMIT_MS = 10 * 60 * 1000;
+
+export function wasAway(leftAt: number | null, now: number) {
+  return leftAt === null || now - leftAt > AWAY_LIMIT_MS;
+}
+
+export function buildSignature(html: string) {
+  const scripts = [...html.matchAll(/<script\b[^>]*>/g)]
+    .filter(([tag]) => /\btype="module"/.test(tag))
+    .flatMap(([tag]) => /\bsrc="([^"]+)"/.exec(tag)?.[1] ?? []);
+  return scripts.length ? scripts.join("\n") : null;
+}
+
 const latestFirst = (a: { updatedAt: string }, b: { updatedAt: string }) =>
   b.updatedAt.localeCompare(a.updatedAt);
+
+const openSessions = (workspace: Workspace) =>
+  workspace.sessions.filter((s) => !s.archived && s.kind !== "bot-chat");
+
+export function todayTarget(workspace: Workspace) {
+  const today = workspace.projects.find((p) => p.assistant && p.id === "today");
+  if (!today) return null;
+  const session = openSessions(workspace)
+    .filter((s) => s.projectId === today.id && !s.kind)
+    .sort(latestFirst)[0];
+  return { projectId: today.id, session };
+}
 
 export function startTarget(
   workspace: Workspace,
   requested: string | null,
   remembered: RemoteTarget | null,
+  recent = false,
 ) {
-  const open = workspace.sessions.filter((s) => !s.archived && s.kind !== "bot-chat");
+  const open = openSessions(workspace);
   if (requested) {
     const session = open.filter((s) => s.projectId === requested).sort(latestFirst)[0];
     const projectId = workspace.projects.find((p) => p.id === requested)?.id;
@@ -40,12 +78,11 @@ export function startTarget(
       session,
     };
   }
-  const today = workspace.projects.find((p) => p.assistant && p.id === "today");
-  if (today) {
-    const session = open.filter((s) => s.projectId === today.id && !s.kind).sort(latestFirst)[0];
-    return { projectId: today.id, session };
-  }
-  const last = remembered ? linkedSession(workspace, remembered) : undefined;
-  const session = last && !last.archived ? last : open.sort(latestFirst)[0];
+  const linked = remembered ? linkedSession(workspace, remembered) : undefined;
+  const last = linked?.archived ? undefined : linked;
+  if (recent && last) return { projectId: last.projectId, session: last };
+  const today = todayTarget(workspace);
+  if (today) return today;
+  const session = last ?? open.sort(latestFirst)[0];
   return { projectId: session?.projectId ?? workspace.projects[0]?.id ?? "", session };
 }

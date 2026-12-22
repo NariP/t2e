@@ -14,13 +14,12 @@ import {
   actionError,
   deviceIdentity,
   phoneError,
-  updateLocation,
   usePairingCode,
 } from "@/lib/remote-pairing";
 import { linkedSession, remoteTarget, startTarget } from "@/lib/remote-session-link";
 import { type PhoneCommand, matchPhoneCommands, phoneCommand } from "@/lib/remote-slash";
+import { forgetVisit, lastVisit, rememberVisit, returnTarget, useReturn } from "@/lib/remote-visit";
 import { signals } from "@/lib/signals";
-import { readStored, writeStored } from "@/lib/stored";
 import { useEngineCommands } from "@/lib/use-engine-commands";
 import { useDocumentEvent, useInterval, useWindowEvent } from "@/lib/use-event";
 import { useExternalSessionSync } from "@/lib/use-external-session-sync";
@@ -28,7 +27,6 @@ import { useStopControls } from "@/lib/use-stopping";
 import { useUiRequest } from "@/lib/use-ui-request";
 import {
   type PermissionMode,
-  type Project,
   RemoteRpcError,
   type Session,
   type Workspace,
@@ -104,6 +102,7 @@ export default function RemoteApp() {
   const attachment = useComposerAttachments(`remote:${projectId}:${sessionId}`);
   const initialized = useRef(false);
   const pendingLink = useRef(remoteTarget(location.search));
+  const requested = useRef(new URLSearchParams(location.search).get("project"));
   const [missingLink, setMissingLink] = useState(false);
   const workspaceSync = useRef(
     createWorkspaceSync((request) => call("workspace_sync", { request })),
@@ -141,7 +140,12 @@ export default function RemoteApp() {
     setTarget("");
     setHandoff("");
     setManage(false);
-    updateLocation(id);
+    rememberVisit(id);
+  }
+  function openConversation(to: { projectId: string; session?: Session }) {
+    setPage("work");
+    if (to.session) choose(to.session);
+    else changeProject(to.projectId);
   }
   const syncFailures = useRef(0);
   const [syncNotice, setSyncNotice] = useState("");
@@ -197,14 +201,12 @@ export default function RemoteApp() {
           (workspace.projects.length || workspace.sessions.length)
         ) {
           initialized.current = true;
-          const first = startTarget(
-            workspace,
-            new URLSearchParams(location.search).get("project"),
-            remoteTarget(readStored("t2e.remote.lastConversation") || ""),
-          );
+          const first = startTarget(workspace, requested.current, ...lastVisit());
           if (first.session) choose(first.session);
           else setProjectId(first.projectId);
         } else {
+          const back = returnTarget(workspace);
+          if (back) openConversation(back);
           setProjectId((id) =>
             workspace.projects.some((p) => p.id === id) ||
             workspace.sessions.some((s) => s.id === detailId.current && s.projectId === id)
@@ -222,7 +224,7 @@ export default function RemoteApp() {
             botChatId.current = "";
             setOutbox([]);
             changeProject("");
-            writeStored("t2e.remote.lastConversation", null);
+            forgetVisit();
           }
           setOrganizations([]);
           setIdentity(null);
@@ -294,7 +296,7 @@ export default function RemoteApp() {
   const settledReceipt = settledSession && receipt(settledSession);
   if (settledReceipt && !sessionId) setSessionId(settledReceipt.id);
   useEffect(() => {
-    if (sessionId) updateLocation(projectId, sessionId);
+    if (sessionId) rememberVisit(projectId, sessionId);
   }, [projectId, sessionId]);
   useUiRequest(projectId, sessionId, setPrompt);
   const editForm = useRef<HTMLFormElement>(null);
@@ -402,11 +404,9 @@ export default function RemoteApp() {
     setPage("work");
     choose(arrived);
   }
-  function openConversation(p: Project, s?: Session) {
-    setPage("work");
-    if (s) choose(s);
-    else changeProject(p.id);
-  }
+  const canMoveAway =
+    !prompt && !attachment.files.length && !attachment.loading && !inFlightOutgoing && !voiceActive;
+  useReturn(canMoveAway);
   async function transmit(item: Outgoing) {
     if (sending.current) return;
     sending.current = true;
@@ -450,7 +450,7 @@ export default function RemoteApp() {
             const id = council.sessionId || sessionId;
             update({ phase: "accepted", acceptedId: id });
             setSessionId(id);
-            updateLocation(projectId, id);
+            rememberVisit(projectId, id);
             return;
           }
         }
@@ -469,7 +469,7 @@ export default function RemoteApp() {
         });
         update({ phase: "accepted", acceptedId: id });
         setSessionId(id);
-        updateLocation(projectId, id);
+        rememberVisit(projectId, id);
       },
       (e) => {
         const rejected = e instanceof RemoteRpcError && e.status >= 400 && e.status < 500;
@@ -1158,7 +1158,7 @@ export default function RemoteApp() {
           name={identity.name}
           execute={identity.execute}
           busy={busy}
-          onConversation={openConversation}
+          onConversation={(p, s) => openConversation({ projectId: p.id, session: s })}
           onPage={(id) => {
             if (id === "create") {
               setPage("work");
@@ -1187,7 +1187,7 @@ export default function RemoteApp() {
               initialized.current = false;
               setOutbox([]);
               changeProject("");
-              writeStored("t2e.remote.lastConversation", null);
+              forgetVisit();
               setOrganizations([]);
               setIdentity(null);
             })

@@ -2,7 +2,6 @@ import { useLayoutEffect, useState } from "react";
 import { errorMessage } from "./error-text";
 import { normalizeRemoteOrganizations } from "./host-commands";
 import { organizationName } from "./orgs";
-import { writeStored } from "./stored";
 import { RemoteRpcError, remoteCall, remoteFetch } from "./workspace";
 
 export function usePairingCode() {
@@ -59,16 +58,6 @@ export async function deviceIdentity(): Promise<Identity> {
     expires: row.expires,
     organizations,
   };
-}
-
-export function updateLocation(project: string, session = "") {
-  const url = new URL(location.href);
-  if (project) url.searchParams.set("project", project);
-  else url.searchParams.delete("project");
-  if (session) url.searchParams.set("session", session);
-  else url.searchParams.delete("session");
-  window.history.replaceState(null, "", url);
-  if (session) writeStored("t2e.remote.lastConversation", url.search);
 }
 
 export function phoneError(error: unknown, fallback: string) {

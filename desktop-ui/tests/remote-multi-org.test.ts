@@ -577,18 +577,23 @@ test("a bot chat stays open across syncs when its space is not a listed project"
   const w = view.doc.defaultView;
   await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
   w.openBotPage("writer");
-  await view.find(() => w.location.search.includes("session=chat"), "bot chat");
+  const opened = () => w.localStorage.getItem("t2e.remote.lastConversation") || "";
+  await view.find(() => opened().includes("session=chat"), "bot chat");
   w.dispatchEvent(new w.Event("online"));
   await new Promise((resolve) => setTimeout(resolve, 200));
   assert.doesNotMatch(view.doc.body.textContent, /이 대화를 열 수 없어요/);
-  assert.match(w.location.search, /project=writer&session=chat/);
+  assert.match(opened(), /project=writer&session=chat/);
+  assert.equal(w.location.search, "", "the open conversation stays out of the address");
 });
 test("source links reset model and permission before sending", async (t) => {
   const view = await paired(t, true, true, true);
   const w = view.doc.defaultView;
   await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
   w.openCaptureSource({ sessionId: "source", messageId: "1" });
-  await view.find(() => w.location.search.includes("source"), "source conversation");
+  await view.find(
+    () => (w.localStorage.getItem("t2e.remote.lastConversation") || "").includes("source"),
+    "source conversation",
+  );
   const input = view.doc.querySelector(".remote-compose-dock textarea");
   Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype, "value")?.set?.call(
     input,
@@ -602,6 +607,26 @@ test("source links reset model and permission before sending", async (t) => {
     { sessionId, provider, permissionMode, model },
     { sessionId: "source", provider: "claude", permissionMode: "ask", model: "opus" },
   );
+});
+test("the phone keeps a conversation it just left and returns to Today after a long absence", async (t) => {
+  const view = await paired(t, true, true, true);
+  const w = view.doc.defaultView;
+  const opened = () => w.localStorage.getItem("t2e.remote.lastConversation") || "";
+  const comeBackAfter = (minutes: number) => {
+    w.localStorage.setItem("t2e.remote.leftAt", String(Date.now() - minutes * 60_000));
+    view.doc.dispatchEvent(new w.Event("visibilitychange"));
+    w.dispatchEvent(new w.Event("online"));
+  };
+  await view.find(() => opened().includes("project=today"), "today");
+  const today = opened();
+  w.openCaptureSource({ sessionId: "source", messageId: "1" });
+  await view.find(() => opened().includes("source"), "source conversation");
+  comeBackAfter(1);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.match(opened(), /source/);
+  comeBackAfter(11);
+  await view.find(() => opened() === today, "back in today");
+  assert.equal(w.location.search, "");
 });
 test("partial phone loads names before rendering and explains why Today is unavailable", async (t) => {
   const view = await paired(t, false, true);
