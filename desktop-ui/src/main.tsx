@@ -10,6 +10,7 @@ import { ScreenFallback } from "./components/ui/error-line";
 import { Toaster } from "./components/ui/toast";
 import { debugOn, setDebug, watchDebug } from "./lib/debug";
 import { startJankProbe } from "./lib/jank-probe";
+import { recoverPhone, reloadPhone } from "./lib/remote-visit";
 import { remoteWorkspace } from "./lib/workspace";
 import "./index.css";
 import "./dashboard.css";
@@ -70,9 +71,15 @@ function renderWindow() {
     );
   if (remoteWorkspace)
     return (
-      <Suspense fallback={null}>
-        <RemoteApp />
-      </Suspense>
+      <ScreenFallback
+        failed={{ ko: "화면을 그리지 못했어요.", en: "Couldn't draw this screen." }}
+        onError={recoverPhone}
+        onRetry={reloadPhone}
+      >
+        <Suspense fallback={null}>
+          <RemoteApp />
+        </Suspense>
+      </ScreenFallback>
     );
   return (
     <Timed id="app">

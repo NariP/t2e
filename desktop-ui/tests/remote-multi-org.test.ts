@@ -298,7 +298,9 @@ async function paired(
     subtree: true,
     characterData: true,
   });
+  const page = { html: "" };
   w.fetch = async (url: string, init: RequestInit) => {
+    if (url === "/remote") return { ok: !!page.html, text: async () => page.html };
     const { command, args } = JSON.parse(String(init.body));
     const ok = (value: unknown) => ({ ok: true, json: async () => value });
     if (url === "/api/command") return ok({ organizations, writable });
@@ -495,6 +497,7 @@ async function paired(
   w.phone();
   return {
     ...view,
+    page,
     calls,
     sent,
     frames,
@@ -631,6 +634,24 @@ test("the phone keeps a conversation it just left and returns to Today after a l
   comeBackAfter(11);
   await view.find(() => opened() === today, "back in today");
   assert.equal(w.location.search, "");
+});
+test("an open phone screen reloads itself when a part it needs is gone because the Mac app changed", async (t) => {
+  const view = await paired(t, true, true, true);
+  const w = view.doc.defaultView;
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  const loaded = view.doc.createElement("script");
+  loaded.setAttribute("type", "module");
+  loaded.setAttribute("src", "/assets/old.js");
+  view.doc.head.append(loaded);
+  const keptPlaceAt = () => Number(w.localStorage.getItem("t2e.remote.leftAt")) || 0;
+  view.page.html = '<script type="module" src="/assets/old.js"></script>';
+  w.dispatchEvent(new w.Event("vite:preloadError"));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(keptPlaceAt(), 0, "the same build is left alone");
+  view.page.html = '<script type="module" src="/assets/new.js"></script>';
+  const before = Date.now();
+  w.dispatchEvent(new w.Event("vite:preloadError"));
+  await view.find(() => keptPlaceAt() >= before, "reload that keeps the open conversation");
 });
 test("the phone says a screen is Mac-only instead of ignoring the request", async (t) => {
   const view = await paired(t, true, true, true);

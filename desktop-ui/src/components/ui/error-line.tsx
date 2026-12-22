@@ -51,12 +51,15 @@ export function ErrorLine({
 }
 
 export class ScreenFallback extends Component<
-  { failed: Copy; children: ReactNode },
+  { failed: Copy; children: ReactNode; onError?: () => void; onRetry?: () => void },
   { error: unknown; failed: boolean }
 > {
   state = { error: null as unknown, failed: false };
   static getDerivedStateFromError(error: unknown) {
     return { error, failed: true };
+  }
+  componentDidCatch() {
+    this.props.onError?.();
   }
   render() {
     if (!this.state.failed) return this.props.children;
@@ -65,7 +68,7 @@ export class ScreenFallback extends Component<
         className="error-screen"
         error={this.state.error ?? "render failed"}
         failed={this.props.failed}
-        onRetry={() => this.setState({ error: null, failed: false })}
+        onRetry={this.props.onRetry ?? (() => this.setState({ error: null, failed: false }))}
       />
     );
   }
