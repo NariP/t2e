@@ -220,3 +220,57 @@ fn s6_sending_one_message_keeps_the_connection_open_budget() {
         .unwrap();
     assert_eq!(count, 2);
 }
+
+#[tokio::test]
+async fn a_task_started_from_a_screen_runs_in_its_own_folder_unless_a_tier_was_chosen() {
+    let home = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    crate::organizations::project_git::tests::repository(source.path());
+    let db = database(home.path()).unwrap();
+    db.execute(
+        "INSERT INTO spaces(id,kind,name,org,path) VALUES('p','project','Project','one',?)",
+        [source.path().to_str().unwrap()],
+    )
+    .unwrap();
+    let parent = model::new_thread(&db, "today", "Today").unwrap();
+    let (entered, events) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    let app = mock_builder()
+        .manage(ProfileRoot(home.path().into()))
+        .manage(Runner {
+            entered,
+            resume: Mutex::new(resume),
+        })
+        .build(mock_context(noop_assets()))
+        .unwrap();
+    let limit = Duration::from_secs(5);
+    let trees = home.path().join("worktrees");
+    for (request, tier, isolated) in [("screen", None, true), ("tool", Some("review"), false)] {
+        let task = model::delegation::create(&db, &parent, "p", "Change", request).unwrap();
+        let child = task["id"].as_str().unwrap().to_owned();
+        let mut options = serde_json::json!({"runner":"codex","model":"fake"});
+        if let Some(tier) = tier {
+            options["tier"] = serde_json::json!(tier);
+        }
+        release.send(Ok(())).unwrap();
+        workspace_run(
+            app.handle().clone(),
+            app.state(),
+            Turn {
+                id: child.clone(),
+                request: request.into(),
+                text: "Change".into(),
+            },
+            serde_json::from_value(options).unwrap(),
+        )
+        .await
+        .unwrap();
+        let sent = events.recv_timeout(limit).unwrap();
+        assert_eq!(
+            sent.contains(&format!("bot/{}", &child[..8])),
+            isolated,
+            "{request}: {sent}"
+        );
+        assert_eq!(trees.join(&child).exists(), isolated, "{request}");
+    }
+}

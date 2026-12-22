@@ -813,6 +813,31 @@ pub(crate) fn thread_repo_dir(root: &Path, thread: &str) -> Result<PathBuf> {
     Ok(super::git_actions::run_location(root, thread)?.cwd)
 }
 
+pub(crate) fn brief_for_screen_task(
+    root: &Path,
+    db: &Connection,
+    thread: &str,
+    request: &str,
+    text: &str,
+) -> Result<String> {
+    if !model::delegation::starts_task(db, thread, request)? {
+        return Ok(text.to_owned());
+    }
+    let info = match isolate_for_task(root, db, thread) {
+        Ok(Some(info)) => info,
+        Ok(None) => return Ok(text.to_owned()),
+        Err(reason) => {
+            model::delegation::abandon(db, thread, request, &reason)?;
+            return Err(reason);
+        }
+    };
+    let merge_allowed = crate::today::bots::allowed_actions(db, thread)
+        .is_ok_and(|kinds| kinds.iter().any(|kind| kind == "merge"));
+    Ok(format!(
+        "{text}\n\n{}",
+        worktree_instruction_with_merge(&info, merge_allowed)
+    ))
+}
 pub fn worktree_instruction_with_merge(info: &WorktreeIsolation, merge_allowed: bool) -> String {
     let WorktreeIsolation {
         branch,

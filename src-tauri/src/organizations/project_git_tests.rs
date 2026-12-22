@@ -68,6 +68,42 @@ fn delegation_report_hands_off_only_successful_active_branches() {
     }
 }
 
+#[test]
+fn a_task_started_from_a_screen_gets_its_own_folder_on_its_first_message_only() {
+    let home = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    repository(source.path());
+    let db = model::database(home.path()).unwrap();
+    db.execute(
+        "INSERT INTO spaces(id,kind,name,org,path) VALUES('p','project','Project','one',?)",
+        [source.path().to_str().unwrap()],
+    )
+    .unwrap();
+    db.execute_batch(
+        "INSERT INTO threads(id,space_id,title) VALUES('parent','today','Parent');
+        INSERT INTO threads(id,space_id,title) VALUES('00000000000000000000000000000001','p','Plain');",
+    )
+    .unwrap();
+    let task = model::delegation::create(&db, "parent", "p", "Change", "first").unwrap();
+    let child = task["id"].as_str().unwrap();
+    let trees = home.path().join("worktrees");
+    let brief = brief_for_screen_task(home.path(), &db, child, "first", "Change").unwrap();
+    assert!(brief.starts_with("Change\n\n"), "{brief}");
+    assert!(brief.contains(&format!("bot/{}", &child[..8])), "{brief}");
+    assert!(trees.join(child).join("example").is_file());
+    assert_eq!(
+        brief_for_screen_task(home.path(), &db, child, "later", "More").unwrap(),
+        "More",
+        "only the message that starts the task carries the folder note"
+    );
+    let plain = "00000000000000000000000000000001";
+    assert_eq!(
+        brief_for_screen_task(home.path(), &db, plain, "first", "Hello").unwrap(),
+        "Hello"
+    );
+    assert!(!trees.join(plain).exists());
+}
+
 const THREAD: &str = "abcdef0123456789abcdef0123456789";
 
 fn project(home: &Path, source: &Path) -> Connection {

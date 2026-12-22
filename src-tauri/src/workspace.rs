@@ -728,7 +728,21 @@ pub async fn workspace_run<R: TurnRuntime>(
                 }
                 tx.commit().map_err(|e| e.to_string())?;
             }
-            run_reserved(&app, &root, &request, options, delegated, &mut ready)
+            if !delegated || options.tier.is_some() {
+                return run_reserved(&app, &root, &request, options, delegated, &mut ready);
+            }
+            let briefed = Turn {
+                id: request.id.clone(),
+                request: request.request.clone(),
+                text: crate::organizations::project_git::brief_for_screen_task(
+                    &root,
+                    &db,
+                    &request.id,
+                    &request.request,
+                    &request.text,
+                )?,
+            };
+            run_reserved(&app, &root, &briefed, options, delegated, &mut ready)
         })();
         if let Some(ready) = ready {
             let _ = ready.send(result);

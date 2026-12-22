@@ -467,6 +467,14 @@ pub fn is_task(db: &Connection, child: &str, key: &str) -> Result<bool> {
     )
     .map_err(error)
 }
+pub fn starts_task(db: &Connection, child: &str, key: &str) -> Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM tasks WHERE child_thread_id=?1 AND request=?2)",
+        params![child, key],
+        |r| r.get(0),
+    )
+    .map_err(error)
+}
 pub fn abandon(db: &Connection, child: &str, key: &str, reason: &str) -> Result<()> {
     immediate(db, |tx| abandon_in_tx(tx, child, key, reason))
 }
