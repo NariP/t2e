@@ -6,8 +6,15 @@ import WebKit
 final class CommandPanel: NSPanel {
     weak var webView: WKWebView?
     var acceptsKeys = false
+    var anchor: NSPoint?
+    var lastMouseDown: NSEvent?
     override var canBecomeKey: Bool { acceptsKeys }
     override var canBecomeMain: Bool { false }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown { lastMouseDown = event }
+        super.sendEvent(event)
+    }
 
     init(content: NSView) {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 640, height: 204),
@@ -52,15 +59,26 @@ final class CommandPanel: NSPanel {
         }
     }
 
-    func present(input: Bool, size: NSSize) {
-        let mouse = NSEvent.mouseLocation
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main else { return }
-        let visible = screen.visibleFrame.insetBy(dx: 16, dy: 12)
-        let width = min(size.width, visible.width)
-        let height = min(size.height, visible.height)
-        let x = input ? visible.midX - width / 2 : visible.maxX - width
-        setFrame(NSRect(x: x, y: visible.maxY - height, width: width, height: height), display: true)
+    private func place(width: CGFloat, height: CGFloat) {
+        let point = anchor ?? NSPoint(x: frame.midX, y: frame.maxY)
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main
+        guard let visible = screen?.visibleFrame else { return }
+        let w = min(width, visible.width)
+        let h = min(height, visible.height)
+        let x = min(max(point.x - w / 2, visible.minX), visible.maxX - w)
+        let top = min(max(point.y, visible.minY + h), visible.maxY)
+        setFrame(NSRect(x: x, y: top - h, width: w, height: h), display: true)
         syncContentSize()
+    }
+
+    func present(input: Bool, size: NSSize, reset: Bool) {
+        if reset || anchor == nil {
+            let mouse = NSEvent.mouseLocation
+            guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main else { return }
+            let visible = screen.visibleFrame
+            anchor = NSPoint(x: visible.midX, y: visible.maxY - 12)
+        }
+        place(width: size.width, height: size.height)
         acceptsKeys = input
         if input {
             orderFrontRegardless()
@@ -73,6 +91,17 @@ final class CommandPanel: NSPanel {
             if isKeyWindow { resignKey() }
             orderFrontRegardless()
         }
+    }
+
+    func fit(height: CGFloat) {
+        guard isVisible, abs(frame.height - height) > 0.5 else { return }
+        place(width: frame.width, height: height)
+    }
+
+    func drag() {
+        guard let event = lastMouseDown, NSEvent.pressedMouseButtons & 1 != 0 else { return }
+        performDrag(with: event)
+        anchor = NSPoint(x: frame.midX, y: frame.maxY)
     }
 }
 
@@ -141,15 +170,26 @@ public func commandBarAttach(_ owner: UnsafeMutableRawPointer, _ callback: @esca
 @_cdecl("t2e_command_bar_present")
 public func commandBarPresent(_ mode: Int32) {
     guard let panel = CommandPanelHost.shared.panel else { return }
+    let fresh = !panel.isVisible
     switch mode {
     case 0:
         panel.acceptsKeys = false
         panel.orderOut(nil)
-    case 1: panel.present(input: true, size: NSSize(width: 620, height: 228))
-    case 2: panel.present(input: false, size: NSSize(width: 420, height: 60))
-    case 3: panel.present(input: false, size: NSSize(width: 420, height: 196))
-    default: panel.present(input: false, size: NSSize(width: 420, height: 116))
+    case 1: panel.present(input: true, size: NSSize(width: 488, height: 60), reset: fresh)
+    case 2: panel.present(input: false, size: NSSize(width: 288, height: 44), reset: fresh)
+    case 3: panel.present(input: false, size: NSSize(width: 388, height: 180), reset: fresh)
+    default: panel.present(input: false, size: NSSize(width: 288, height: 44), reset: fresh)
     }
+}
+
+@_cdecl("t2e_command_bar_fit")
+public func commandBarFit(_ height: Double) {
+    CommandPanelHost.shared.panel?.fit(height: CGFloat(height))
+}
+
+@_cdecl("t2e_command_bar_drag")
+public func commandBarDrag() {
+    CommandPanelHost.shared.panel?.drag()
 }
 
 @_cdecl("t2e_command_bar_shortcut")

@@ -409,6 +409,8 @@ export type NativeCommandReplies = {
   collector_status: CollectorStatus;
   command_bar_decide: null;
   command_bar_dismiss: null;
+  command_bar_drag: null;
+  command_bar_fit: null;
   command_bar_input: null;
   command_bar_reset: null;
   command_bar_set: Settings;

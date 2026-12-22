@@ -105,6 +105,18 @@ fn rust_ipc_types_match_the_generated_typescript() {
         }),
     );
     commands.insert(
+        "command_bar_fit",
+        direct(&mut bindings, || {
+            crate::command_bar::command_bar_fit(missing(), missing(), missing())
+        }),
+    );
+    commands.insert(
+        "command_bar_drag",
+        direct(&mut bindings, || {
+            crate::command_bar::command_bar_drag(missing(), missing())
+        }),
+    );
+    commands.insert(
         "command_bar_input",
         direct(&mut bindings, || {
             crate::command_bar::command_bar_input(missing(), missing(), missing(), missing())

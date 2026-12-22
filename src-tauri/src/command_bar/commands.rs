@@ -322,6 +322,23 @@ pub fn command_bar_dismiss(
 }
 
 #[tauri::command(async)]
+pub fn command_bar_fit(view: Webview, app: AppHandle, height: f64) -> Result<(), String> {
+    owner(&view)?;
+    if !height.is_finite() {
+        return Err("티이 오버레이 크기를 확인해 주세요.".into());
+    }
+    window::fit(&app, height);
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn command_bar_drag(view: Webview, app: AppHandle) -> Result<(), String> {
+    owner(&view)?;
+    window::drag(&app);
+    Ok(())
+}
+
+#[tauri::command(async)]
 pub fn command_bar_input(
     view: Webview,
     app: AppHandle,

@@ -113,6 +113,8 @@ pub fn permits(command: &str) -> bool {
             | "change_events_active"
             | "command_bar_state"
             | "command_bar_dismiss"
+            | "command_bar_fit"
+            | "command_bar_drag"
             | "command_bar_input"
             | "command_bar_reset"
             | "command_bar_set"

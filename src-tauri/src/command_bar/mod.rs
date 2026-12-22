@@ -27,6 +27,8 @@ pub fn window_permits(label: &str, command: &str, url: &url::Url, development: b
                 | "command_bar_decide"
                 | "command_bar_stop"
                 | "command_bar_dismiss"
+                | "command_bar_fit"
+                | "command_bar_drag"
                 | "command_bar_input"
                 | "command_bar_reset"
                 | "command_bar_set"

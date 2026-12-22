@@ -10,7 +10,18 @@ test("command bar is a separate event-only webview with generated command respon
     "core:event:allow-unlisten",
   ]);
   const ipc = readFileSync("desktop-ui/src/lib/ipc.generated.ts", "utf8");
-  for (const name of ["state", "submit", "decide", "stop", "dismiss", "input", "reset", "set"]) {
+  for (const name of [
+    "state",
+    "submit",
+    "decide",
+    "stop",
+    "dismiss",
+    "input",
+    "reset",
+    "set",
+    "fit",
+    "drag",
+  ]) {
     assert.match(ipc, new RegExp(`command_bar_${name}:`));
   }
   assert.doesNotMatch(ipc, /command_bar_open_main:/u);
@@ -97,16 +108,14 @@ test("Tii Overlay submits, opens follow-up input, stops, and resets inside the o
     await app.click("요청 보내기");
   }
   try {
-    await app.find(
-      () => app.doc.querySelector("strong")?.textContent === "티이 오버레이",
-      "Tii Overlay header",
-    );
-    await app.click("단축키 설정");
+    await app.find(() => app.doc.querySelector('img[alt="티이 오버레이"]'), "Tii Overlay handle");
+    assert.ok(!app.doc.querySelector('[aria-label="티이 오버레이 단축키"]'));
+    await app.click("더 보기");
     await app.find(
       () => app.doc.querySelector('[aria-label="티이 오버레이 단축키"]'),
       "Tii Overlay shortcut setting",
     );
-    await app.click("단축키 설정");
+    await app.click("더 보기");
     assert.ok(!app.doc.querySelector('[aria-label="대화 대상"]'));
     await send("앱 열어 줘");
     await app.click("작업 중단");
@@ -115,6 +124,7 @@ test("Tii Overlay submits, opens follow-up input, stops, and resets inside the o
     await app.find(() => app.doc.body.textContent.includes("열었어요"), "last reply");
     await send("이어서 확인해 줘");
     await app.click("입력창 열기");
+    await app.click("더 보기");
     await app.click("새 세션");
     await app.find(() => !app.doc.body.textContent.includes("열었어요"), "reset session");
     assert.deepEqual(

@@ -18,6 +18,8 @@ static ATTACHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 extern "C" {
     fn t2e_command_bar_attach(owner: *mut c_void, callback: extern "C" fn(i32)) -> bool;
     fn t2e_command_bar_present(mode: i32);
+    fn t2e_command_bar_fit(height: f64);
+    fn t2e_command_bar_drag();
     fn t2e_command_bar_shortcut(shortcut: i32, callback: extern "C" fn(i32)) -> i32;
     fn t2e_command_bar_frontmost() -> *mut c_char;
     fn t2e_free_ax(value: *mut c_char);
@@ -179,6 +181,25 @@ pub(super) fn present(app: &AppHandle, mode: Mode) {
             }
         });
     }
+}
+
+pub(super) fn fit(app: &AppHandle, height: f64) {
+    #[cfg(target_os = "macos")]
+    {
+        let height = height.clamp(40.0, 420.0);
+        let _ = app.run_on_main_thread(move || unsafe { t2e_command_bar_fit(height) });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, height);
+}
+
+pub(super) fn drag(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app.run_on_main_thread(|| unsafe { t2e_command_bar_drag() });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
 }
 
 fn shortcut_code(enabled: bool, isolated: bool, explicit_profile: bool, shortcut: Shortcut) -> i32 {
