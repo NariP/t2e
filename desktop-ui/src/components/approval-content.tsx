@@ -100,15 +100,12 @@ function Preview({ data }: { data: Presentation }) {
   );
 }
 
-export function ApprovalContent({
-  approval,
-  phone = false,
-}: { approval: Approval; phone?: boolean }) {
+export function ApprovalContent({ approval }: { approval: Approval }) {
   const data = approval.presentation;
   const title = data?.title || approval.title;
   return (
     <>
-      {phone ? <h3>{title}</h3> : <strong>{title}</strong>}
+      <strong>{title}</strong>
       {approval.operation && <OperationBadge operation={approval.operation} />}
       {data && <Preview key={approval.id} data={data} />}
       {!data && approval.details && <pre>{approval.details}</pre>}

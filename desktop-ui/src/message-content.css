@@ -85,20 +85,15 @@
   font-size: 13px;
 }
 
-.remote-message {
-  min-width: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-.remote-message pre {
+.remote-transcript .work-message pre {
   max-width: 100%;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.remote-message pre code {
+.remote-transcript .work-message pre code {
   white-space: inherit;
 }
-.remote-message img {
+.remote-transcript .work-message img {
   max-width: 100%;
   height: auto;
 }

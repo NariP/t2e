@@ -42,7 +42,7 @@ export function RemoteOutgoingMessage({
 }) {
   return (
     <div className="remote-outgoing">
-      <article className="remote-message user" aria-label="내 메시지">
+      <article className="work-message user" data-submitted-message="" aria-label="내 메시지">
         <div className="markdown">
           {item.files.length > 0 && (
             <div className="composer-attachments sent-attachments">

@@ -1,10 +1,12 @@
 import type { Notice } from "@/lib/inbox-store";
 import { CaptureShortcuts } from "./capture-receipts";
 const emptyNotices: Notice[] = [];
+import { useSessionGit } from "@/lib/session-git";
 import type { Session } from "@/lib/workspace";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { DecisionRenderer, type RenderPendingDecision } from "./inline-decisions";
 import { LatestMessageButton } from "./latest-message-button";
+import { SessionGitLine } from "./session-git-line";
 import { NoticeGroups, useTodayNotices } from "./today-notices";
 import { VirtualMessages, useTranscriptFollow } from "./virtual-messages";
 
@@ -33,6 +35,11 @@ export function RemoteTranscript({
 }) {
   const allNotices = useTodayNotices();
   const notices = today ? allNotices : emptyNotices;
+  const hasRepo = !!session && !today && session.kind !== "bot-chat";
+  const git = useSessionGit(
+    hasRepo ? [session.id] : [],
+    hasRepo ? `${session.status}|${session.activities.length}` : "",
+  );
   const scroll = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const follow = useTranscriptFollow(scroll, stick, `${projectId}:${session?.id ?? ""}`, session);
@@ -52,6 +59,7 @@ export function RemoteTranscript({
       >
         <div className="remote-transcript-content">
           {top}
+          {session && <SessionGitLine git={git[session.id]} />}
           {today && <CaptureShortcuts readOnly={!canExecute} />}
           {session && (
             <DecisionRenderer value={renderDecision}>

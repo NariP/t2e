@@ -16,11 +16,10 @@ test("desktop and phone expose the same decisions, readable code, long preview a
  import {createRoot} from "react-dom/client";
  import {flushSync} from "react-dom";
  import {ApprovalCard} from "./components/approval-card";
- import {PhoneApprovalCard} from "./components/phone-approval-card";
  const root=createRoot(document.querySelector("#root"));
  window.draw=(approval)=>flushSync(()=>root.render(<>
  <ApprovalCard key={"d"+approval.id} approval={approval} onAnswer={async()=>{}}/>
- <PhoneApprovalCard key={"p"+approval.id} approval={approval} disabled answers={{}} answer={()=>{}} onChange={()=>{}}/>
+ <ApprovalCard key={"p"+approval.id} approval={approval} disabled onAnswer={async()=>{}}/>
  </>));`,
     },
     alias: { "@": src },
@@ -41,16 +40,14 @@ test("desktop and phone expose the same decisions, readable code, long preview a
       details: "legacy",
       presentation,
     });
-    const cards = [...doc.querySelectorAll(".approval-card,.tool-card")];
+    const cards = [...doc.querySelectorAll(".approval-card")];
     assert.equal(cards.length, 2);
     assert.equal(
       cards[0].querySelector(".approval-preview").textContent,
       cards[1].querySelector(".approval-preview").textContent,
     );
-    assert.ok(
-      [...cards[1].querySelectorAll(".inline-card-actions > button")].filter((b) => b.disabled)
-        .length === 2,
-    );
+    const phoneButtons = [...cards[1].querySelectorAll(".inline-card-actions > button")];
+    assert.ok(phoneButtons.length >= 2 && phoneButtons.every((b) => b.disabled));
     return cards;
   };
   for (const card of draw(presentApproval("terminal", { id: "local", text: "make demo" }))) {

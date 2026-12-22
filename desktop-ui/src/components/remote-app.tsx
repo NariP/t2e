@@ -17,7 +17,8 @@ import {
   updateLocation,
   usePairingCode,
 } from "@/lib/remote-pairing";
-import { linkedSession, remoteTarget } from "@/lib/remote-session-link";
+import { linkedSession, remoteTarget, startTarget } from "@/lib/remote-session-link";
+import { type PhoneCommand, matchPhoneCommands, phoneCommand } from "@/lib/remote-slash";
 import { signals } from "@/lib/signals";
 import { readStored, writeStored } from "@/lib/stored";
 import { useEngineCommands } from "@/lib/use-engine-commands";
@@ -36,9 +37,9 @@ import {
 import { createWorkspaceSync } from "@/lib/workspace-sync";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { AgentMark } from "./agent-mark";
+import { ApprovalCard } from "./approval-card";
 import { BotNextApproval } from "./bot-next-approval";
 import { BotsPanel } from "./bots-panel";
-import { LoginCodeCard } from "./chat-blocks/login-code";
 import { WorkflowList } from "./chat-blocks/workflow-list";
 import { ChatComposer } from "./chat-composer";
 import { setAttachmentDraft, useComposerAttachments } from "./composer-attachments";
@@ -47,7 +48,6 @@ import { FollowupComposerContext, useFollowupComposer } from "./followup-compose
 import { InlineMenu } from "./inline-menu";
 import { savedModelSelection } from "./model-settings";
 import { NotificationInbox } from "./notification-inbox";
-import { PhoneApprovalCard } from "./phone-approval-card";
 import { ProjectContextPanel } from "./project-context-panel";
 import { RemoteArtifacts } from "./remote-artifacts";
 import { RemoteCode } from "./remote-code";
@@ -63,8 +63,8 @@ import { Select } from "./ui/select";
 import { useChatViewport } from "./use-chat-viewport";
 import { useHomeScreenInstall } from "./use-home-screen-install";
 import { useRemoteTheme } from "./use-remote-theme";
+import { WorkActivities } from "./work-activities";
 import "./remote.css";
-import { withKeys } from "@/lib/keys";
 export default function RemoteApp() {
   const [voiceActive, setVoiceActive] = useState(false);
   const [identity, setIdentity] = useState<Identity | null>(null);
@@ -94,9 +94,6 @@ export default function RemoteApp() {
   const [manage, setManage] = useState(false);
   const [target, setTarget] = useState("");
   const [handoff, setHandoff] = useState("");
-  const [approvalAnswers, setApprovalAnswers] = useState<Record<string, Record<string, string>>>(
-    {},
-  );
   const [resumeOpen, setResumeOpen] = useState(false);
   const theme = useRemoteTheme();
   const home = useHomeScreenInstall();
@@ -200,23 +197,13 @@ export default function RemoteApp() {
           (workspace.projects.length || workspace.sessions.length)
         ) {
           initialized.current = true;
-          const requested = new URLSearchParams(location.search).get("project");
-          const remembered = remoteTarget(readStored("t2e.remote.lastConversation") || "");
-          const last = remembered && linkedSession(workspace, remembered);
-          const recent = workspace.sessions
-            .filter(
-              (s) =>
-                !s.archived && s.kind !== "bot-chat" && (!requested || s.projectId === requested),
-            )
-            .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
-          const first = !requested && last && !last.archived ? last : recent;
-          if (first) choose(first);
-          else
-            setProjectId(
-              workspace.projects.find((p) => p.id === requested)?.id ||
-                workspace.projects[0]?.id ||
-                "",
-            );
+          const first = startTarget(
+            workspace,
+            new URLSearchParams(location.search).get("project"),
+            remoteTarget(readStored("t2e.remote.lastConversation") || ""),
+          );
+          if (first.session) choose(first.session);
+          else setProjectId(first.projectId);
         } else {
           setProjectId((id) =>
             workspace.projects.some((p) => p.id === id) ||
@@ -234,7 +221,6 @@ export default function RemoteApp() {
             initialized.current = false;
             botChatId.current = "";
             setOutbox([]);
-            setApprovalAnswers({});
             changeProject("");
             writeStored("t2e.remote.lastConversation", null);
           }
@@ -502,10 +488,10 @@ export default function RemoteApp() {
       },
     );
   }
-  function send(delivery?: Outgoing["delivery"]) {
+  function send(delivery?: Outgoing["delivery"], request?: string) {
     if (voiceActive) return;
     if (sending.current || inFlightOutgoing) return;
-    if (/^[/\$]/.test(prompt.trimStart()) && !skillInvocation) {
+    if (!request && /^[/\$]/.test(prompt.trimStart()) && !skillInvocation) {
       setError(
         skillCatalog.loading
           ? "설치된 스킬을 확인 중이에요. 잠시 후 다시 보내 주세요."
@@ -513,7 +499,7 @@ export default function RemoteApp() {
       );
       return;
     }
-    const nextPrompt = skillInvocation?.text ?? prompt;
+    const nextPrompt = request ?? skillInvocation?.text ?? prompt;
     const nextFiles = JSON.stringify(attachment.files);
     const item: Outgoing = {
       delivery,
@@ -556,16 +542,8 @@ export default function RemoteApp() {
     setOutbox((items) => items.filter((x) => x.clientMessageId !== item.clientMessageId));
   }
   const text = prompt.trim();
-  const command = text.split(/\s+/)[0]?.toLowerCase();
-  const commands: [string, string][] = [
-    ["/create", "생성 현황"],
-    ["/workflow", "워크플로우"],
-    ["/resume", "대화 이어하기"],
-    ["/rename", "대화 이름 변경"],
-    ["/archive", "대화 보관"],
-    ["/handoff", "결과 전달"],
-  ];
-  const isCommand = commands.some(([id]) => command === id);
+  const typedCommand = phoneCommand(text);
+  const isCommand = !!typedCommand;
   const active = ["queued", "running", "waiting"].includes(session?.status || "");
   const stopControls = useStopControls(session, active, call);
   function editTitle() {
@@ -576,52 +554,78 @@ export default function RemoteApp() {
       input.current?.setSelectionRange(8, 8 + session.title.length);
     });
   }
-  function submit() {
-    if (busy || !identity?.execute || !projectId || attachment.loading || session?.archived) return;
-    if (command === "/workflow") {
-      setWorkflowOpen(true);
+  function manageSession(command: PhoneCommand) {
+    if (!session) {
+      setError("기존 대화를 연 뒤 사용할 수 있어요.");
+      return;
+    }
+    if (command.run === "handoff") {
+      setManage(true);
       setPrompt("");
       return;
     }
-    if (command === "/create" || /^지금\s*만드는\s*거\s*보여\s*줘[.!?]?$/u.test(text)) {
+    if (command.run === "archive") {
+      if (active) {
+        setError("작업이 끝나면 대화를 보관할 수 있어요.");
+        return;
+      }
+      void act(async () => {
+        await call("manage_session", { sessionId: session.id, archived: true });
+        changeProject(projectId);
+      });
+      return;
+    }
+    const title = text.slice(command.name.length + 1).trim();
+    if (!title) {
+      editTitle();
+      return;
+    }
+    void act(async () => {
+      await call("manage_session", { sessionId: session.id, title });
+      setPrompt("");
+    });
+  }
+  function runCommand(command: PhoneCommand) {
+    switch (command.run) {
+      case "rename":
+      case "archive":
+      case "handoff":
+        manageSession(command);
+        return;
+      case "prompt":
+        if (command.prompt)
+          send(active || session?.followUps?.length ? "queue" : undefined, command.prompt);
+        return;
+      case "create":
+        showGeneration(true);
+        break;
+      case "workflow":
+        setWorkflowOpen(true);
+        break;
+      case "resume":
+        setResumeOpen(true);
+        break;
+      case "code":
+        showInCodeView({ sessionId, tab: "changes", path: undefined });
+        break;
+      case "new":
+        changeProject(projectId);
+        break;
+      case "page":
+        if (command.page) setPage(command.page);
+        break;
+    }
+    setPrompt("");
+  }
+  function submit() {
+    if (busy || !identity?.execute || !projectId || attachment.loading || session?.archived) return;
+    if (/^지금\s*만드는\s*거\s*보여\s*줘[.!?]?$/u.test(text)) {
       showGeneration(true);
       setPrompt("");
       return;
     }
-    if (isCommand) {
-      if (command === "/resume") {
-        setResumeOpen(true);
-        setPrompt("");
-        return;
-      }
-      if (!session) {
-        setError("기존 대화를 연 뒤 사용할 수 있어요.");
-        return;
-      }
-      if (command === "/rename") {
-        const title = text.slice(7).trim();
-        if (!title) {
-          editTitle();
-          return;
-        }
-        void act(async () => {
-          await call("manage_session", { sessionId: session.id, title });
-          setPrompt("");
-        });
-      } else if (command === "/archive") {
-        if (active) {
-          setError("작업이 끝나면 대화를 보관할 수 있어요.");
-          return;
-        }
-        void act(async () => {
-          await call("manage_session", { sessionId: session.id, archived: true });
-          changeProject(projectId);
-        });
-      } else {
-        setManage(true);
-        setPrompt("");
-      }
-    } else if (text || attachment.files.length)
+    if (typedCommand) runCommand(typedCommand);
+    else if (text || attachment.files.length)
       send(active || session?.followUps?.length ? "queue" : undefined);
   }
   const botChat = session?.kind === "bot-chat";
@@ -740,30 +744,27 @@ export default function RemoteApp() {
 
   const renderSlashMenu = () => {
     if (queueEdit.editing || !identity.execute) return null;
-    const matches = commands.filter(([id]) => id.startsWith(text));
-    const shouldShowCommands =
-      session && text.startsWith("/") && !text.includes(" ") && matches.length > 0;
+    const matches = text.startsWith("/") && !text.includes(" ") ? matchPhoneCommands(text) : [];
+    const shouldShowCommands = matches.length > 0;
     if (shouldShowCommands)
       return (
         <InlineMenu
           touch
           label="대화 명령"
-          items={matches.map(([id, label]) => ({
-            key: id,
+          items={matches.map((c) => ({
+            key: c.name,
             group: "명령",
-            name: id,
-            kind: label,
-            description: label,
+            name: `/${c.name}`,
+            kind: c.label,
+            description: c.description,
           }))}
           onPick={(index) => {
-            const id = matches[index]?.[0];
-            if (id === "/create") showGeneration(true);
-            else if (id === "/workflow") setWorkflowOpen(true);
-            else if (id === "/resume") setResumeOpen(true);
-            if (id === "/rename") return editTitle();
-            const opensPanel = ["/create", "/workflow", "/resume"].includes(id ?? "");
-            setPrompt(opensPanel ? "" : (id ?? ""));
-            if (!opensPanel) input.current?.focus();
+            const picked = matches[index];
+            if (!picked) return;
+            const needsConfirm = picked.run === "archive" || picked.run === "handoff";
+            if (!needsConfirm) return runCommand(picked);
+            setPrompt(`/${picked.name}`);
+            input.current?.focus();
           }}
         />
       );
@@ -930,15 +931,8 @@ export default function RemoteApp() {
         <RemoteTranscript
           today={!!project?.assistant && !botChat}
           beforeReply={
-            <div className="transcript-meta work-activities">
-              {withKeys(session?.activities.slice(-4) ?? [], (a) => `${a.text}:${a.detail}`).map(
-                ({ key, item: a }) => (
-                  <details key={key}>
-                    <summary>{a.text}</summary>
-                    <pre>{a.detail}</pre>
-                  </details>
-                ),
-              )}
+            <div className="transcript-meta">
+              <WorkActivities activities={session?.activities ?? []} />
             </div>
           }
           renderDecision={(a, decisionSession) => {
@@ -960,22 +954,7 @@ export default function RemoteApp() {
                   <p>GitHub 연결은 Mac에서 진행해 주세요.</p>
                 </article>
               );
-            if (a.kind === "loginCode")
-              return (
-                <LoginCodeCard key={a.id} approval={a} disabled={disabled} onAnswer={answer} />
-              );
-            return (
-              <PhoneApprovalCard
-                key={a.id}
-                approval={a}
-                disabled={disabled}
-                answers={approvalAnswers[a.id] || {}}
-                answer={answer}
-                onChange={(key, value) =>
-                  setApprovalAnswers((v) => ({ ...v, [a.id]: { ...v[a.id], [key]: value } }))
-                }
-              />
-            );
+            return <ApprovalCard key={a.id} approval={a} disabled={disabled} onAnswer={answer} />;
           }}
           canExecute={identity.execute}
           key={`${projectId}:${sessionId}`}

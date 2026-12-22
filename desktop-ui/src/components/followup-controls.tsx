@@ -148,10 +148,7 @@ function FollowupMessage({
           </div>
         )}
       </div>
-      <article
-        className={`${variant === "remote" ? "remote-message" : "work-message"} user`}
-        aria-label="대기 메시지"
-      >
+      <article className="work-message user" aria-label="대기 메시지">
         <MessageAttachments files={q.message.attachments} projectId={session.projectId} />
         <div className="markdown">
           <p className="followup-text">{q.message.internal ? "데일리 브리프 생성 요청" : text}</p>

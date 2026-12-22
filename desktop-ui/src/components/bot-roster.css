@@ -146,7 +146,7 @@
   display: none;
 }
 .bot-roster-row.draggable {
-  touch-action: none;
+  touch-action: pan-y;
   will-change: transform;
 }
 .bot-roster .is-dragging .bot-roster-row {

@@ -55,7 +55,7 @@
 }
 .remote-login input,
 .remote-session-tools input,
-.remote-message input {
+.remote-transcript .work-message input {
   width: 100%;
   padding: 12px;
   border: 1px solid var(--border);
@@ -378,25 +378,10 @@ body:has(.remote-app[data-page="work"]) {
   display: grid;
   gap: 16px;
 }
-.remote-transcript .virtual-message {
-  padding-bottom: 16px;
-}
-.remote-transcript .remote-message {
-  margin-bottom: 0;
-  min-width: 0;
-}
-.remote-transcript .remote-message.user {
-  width: fit-content;
-  max-width: 86%;
-  margin-inline-start: auto;
-  padding: 10px 14px;
-  border-radius: 16px;
-  background: var(--secondary);
-}
-.remote-message .markdown > :first-child {
+.remote-transcript .work-message .markdown > :first-child {
   margin-block-start: 0;
 }
-.remote-message .markdown > :last-child {
+.remote-transcript .work-message .markdown > :last-child {
   margin-block-end: 0;
 }
 .remote-transcript .markdown {

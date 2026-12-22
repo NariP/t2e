@@ -119,7 +119,7 @@ const MessageRow = memo(
     const author = botId ? bot?.name || "봇" : name;
     return (
       <article
-        className={`${variant === "remote" ? "remote-message" : "work-message"} ${message.role}${botId ? " bot-authored" : ""}`}
+        className={`work-message ${message.role}${botId ? " bot-authored" : ""}`}
         aria-label={message.role === "user" ? "내 메시지" : `${author} 답변`}
       >
         {botId ? (
@@ -128,7 +128,6 @@ const MessageRow = memo(
             {author}
           </strong>
         ) : (
-          variant === "desktop" &&
           message.role !== "user" && (
             <strong>
               <img

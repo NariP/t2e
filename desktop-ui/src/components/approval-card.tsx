@@ -35,8 +35,10 @@ function QuestionText({ text }: { text: string }) {
 export function ApprovalCard({
   approval: a,
   onAnswer,
+  disabled = false,
 }: {
   approval: Approval;
+  disabled?: boolean;
   onAnswer: (allow: boolean, answers: Record<string, string>) => Promise<void>;
 }) {
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -45,8 +47,10 @@ export function ApprovalCard({
     return <ProjectCreationCard key={a.id} decision={a.id} title={a.title} onAnswer={onAnswer} />;
   if (a.kind === "gitConnection")
     return <GitConnectionCard key={a.id} approval={a} onAnswer={onAnswer} />;
-  if (a.kind === "loginCode") return <LoginCodeCard key={a.id} approval={a} onAnswer={onAnswer} />;
+  if (a.kind === "loginCode")
+    return <LoginCodeCard key={a.id} approval={a} disabled={disabled} onAnswer={onAnswer} />;
   const runGrant = a.kind === "question" ? undefined : a.presentation?.runGrant;
+  const locked = pending || disabled;
   const respond = async (allow: boolean, grant?: string) => {
     setPending(true);
     await attempt(
@@ -95,12 +99,12 @@ export function ApprovalCard({
         );
       })}
       <div className="approval-actions inline-card-actions">
-        <Button variant="outline" disabled={pending} onClick={() => void respond(false)}>
+        <Button variant="outline" disabled={locked} onClick={() => void respond(false)}>
           거절
         </Button>
         <Button
           disabled={
-            pending ||
+            locked ||
             (a.kind === "question" &&
               a.questions?.some((q) => !answers[q.id || q.question]?.trim()))
           }
@@ -112,7 +116,7 @@ export function ApprovalCard({
         {runGrant && (
           <Button
             variant="outline"
-            disabled={pending}
+            disabled={locked}
             title={runGrant}
             onClick={() => void respond(true, "approve_run")}
           >

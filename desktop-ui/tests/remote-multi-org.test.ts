@@ -569,7 +569,7 @@ test("a bot link opens next approvals and answers delegated tasks on the right t
   view.doc.querySelector(".bot-next-approval button").click();
   await view.find(() => view.decisions.includes("gate"), "gate decision");
   await view.find(() => view.doc.body.textContent.includes("Nested task?"), "nested approval");
-  await view.click("승인·답변");
+  await view.click("이번만 허용");
   await view.find(() => view.decisions.includes("nested"), "nested decision");
 });
 test("a bot chat stays open across syncs when its space is not a listed project", async (t) => {
@@ -642,14 +642,14 @@ test("read-only phone opens one global Today and streams the desktop reply", asy
   await view.find(() => view.doc.body.textContent.includes("From desktop"), "desktop history");
   assert.ok(view.doc.querySelector("textarea").disabled);
   assert.ok(view.calls.has("reply_snapshot"));
-  assert.ok(view.doc.querySelector(".tool-card button").disabled);
+  assert.ok(view.doc.querySelector(".approval-card button").disabled);
   checkPhoneCommands(view.calls);
 });
 
 test("phone sends consecutive messages to the same desktop Today using numeric message receipts", async (t) => {
   const view = await paired(t, true, true);
   await view.find(() => view.doc.body.textContent.includes("From desktop"), "desktop conversation");
-  await view.click("승인·답변");
+  await view.click("이번만 허용");
   await view.find(() => !view.doc.body.textContent.includes("Approve?"), "desktop approval");
   assert.ok(view.calls.has("answer_work"));
   const w = view.doc.defaultView;
@@ -922,7 +922,7 @@ test("Cloud Build on a phone sends a ticket only after explicit confirmation", a
 test("phone shares the composer submission contract with modified Enter", async (t) => {
   const view = await paired(t, true, true);
   await view.find(() => view.doc.body.textContent.includes("From desktop"), "paired");
-  await view.click("승인·답변");
+  await view.click("이번만 허용");
   await view.find(() => !view.doc.body.textContent.includes("Approve?"), "approval");
   const box = view.doc.querySelector(".remote-compose-dock textarea");
   await composerScenario(view, box, () => view.sent.map((entry) => entry.prompt), true);
@@ -1013,7 +1013,7 @@ test("phone keeps browser history and does not handle the desktop navigation sho
 test("a failed phone send keeps the composer unlocked and offers restore and dismiss on network failure", async (t) => {
   const view = await paired(t, true, true);
   await view.find(() => view.doc.body.textContent.includes("From desktop"), "desktop conversation");
-  await view.click("승인·답변");
+  await view.click("이번만 허용");
   await view.find(() => !view.doc.body.textContent.includes("Approve?"), "approval cleared");
   const w = view.doc.defaultView;
   const set = Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype, "value")?.set;
