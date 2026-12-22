@@ -1,7 +1,7 @@
 import { codeView } from "@/lib/code-view";
 import type { MediaItem } from "@/lib/creative-media";
 import { errorMessage } from "@/lib/error-text.ts";
-import { canShareFiles, mediaActions } from "@/lib/media-actions";
+import { canShareFiles, mediaActions, sharePayload } from "@/lib/media-actions";
 import { call, remoteWorkspace } from "@/lib/workspace";
 import { Download, FolderOpen, Share } from "lucide-react";
 import { Button } from "./ui/button";
@@ -24,16 +24,21 @@ async function macDownload(item: MediaItem) {
   });
   return "다운로드 폴더에 저장했어요.";
 }
-async function share(item: MediaItem, src: string) {
-  const blob = await (await fetch(src)).blob();
-  await navigator.share({ files: [new File([blob], item.name, { type: blob.type })] });
+async function share(item: MediaItem, src: string, blob?: Blob) {
+  await navigator.share(sharePayload(item.name, src, blob));
   return "";
 }
 export function MediaLightboxActions({
   item,
   src,
+  blob,
   onNote,
-}: { item: MediaItem; src: string | undefined; onNote: (note: string) => void }) {
+}: {
+  item: MediaItem;
+  src: string | undefined;
+  blob?: Blob | undefined;
+  onNote: (note: string) => void;
+}) {
   const actions = mediaActions(item, { remote: remoteWorkspace, canShare: shareable });
   const run = (work: () => Promise<string>, failed: string) => {
     onNote("");
@@ -79,7 +84,7 @@ export function MediaLightboxActions({
           aria-label="공유"
           title="공유"
           disabled={!src}
-          onClick={() => src && run(() => share(item, src), "공유하지 못했어요.")}
+          onClick={() => src && run(() => share(item, src, blob), "공유하지 못했어요.")}
         >
           <Share />
         </Button>

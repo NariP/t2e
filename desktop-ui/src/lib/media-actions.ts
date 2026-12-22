@@ -27,3 +27,12 @@ export function canShareFiles() {
     return false;
   }
 }
+export function dataBlob(data: string) {
+  const [head = "", body = ""] = data.split(",", 2);
+  const type = head.slice("data:".length).split(";")[0] ?? "";
+  return new Blob([Uint8Array.from(atob(body), (c) => c.charCodeAt(0))], { type });
+}
+export function sharePayload(name: string, src: string, held?: Blob): ShareData {
+  const body = held ?? (src.startsWith("data:") ? dataBlob(src) : null);
+  return body ? { files: [new File([body], name, { type: body.type })] } : { url: src };
+}

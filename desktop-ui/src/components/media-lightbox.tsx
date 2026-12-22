@@ -22,7 +22,7 @@ export function MediaLightbox({
     items.findIndex((i) => i.id === selected),
   );
   const current = items[index];
-  const { src, loading, error, setError } = useMediaSource(current);
+  const { src, blob, loading, error, setError } = useMediaSource(current);
   const zoomer = useRef<ZoomHandle>(null);
   const go = (delta: number) => {
     const next = items[index + delta];
@@ -57,7 +57,12 @@ export function MediaLightbox({
                 `${kindName[current.kind]} 크게 보기`}
             </DialogDescription>
           </div>
-          <MediaLightboxActions item={current} src={error ? undefined : src} onNote={setNote} />
+          <MediaLightboxActions
+            item={current}
+            src={error ? undefined : src}
+            blob={blob}
+            onNote={setNote}
+          />
           <DialogClose asChild>
             <Button variant="ghost" size="icon-sm" aria-label="닫기">
               <X />
