@@ -47,9 +47,11 @@ import { NoticePlatformGroup as NoticePlatformGroupView } from "./today-notices"
 import "./virtual-messages.css";
 import "./bots.css";
 import { type BotRow, earlierChatIds, useBots, useSessionsById } from "@/lib/bots";
+import { isFirstLoad } from "@/lib/chat-loading";
 import { type DecisionEntry, placeDecisions } from "@/lib/decision-timeline";
 import type { Session } from "@/lib/workspace";
 import { BotAvatar, normalizeAvatar } from "./bot-avatar";
+import { ChatLoading } from "./chat-loading";
 
 const CaptureReceipts = memo(CaptureReceiptsView);
 const FollowupList = memo(FollowupListView);
@@ -496,6 +498,7 @@ export const VirtualMessages = memo(function VirtualMessages(
   const bots = useBots();
   const earlier = props.session.kind === "bot-chat" ? earlierChatIds(bots, props.session.id) : [];
   useWorkspaceDetails(props.variant === "remote" || !visible ? [] : [props.session.id, ...earlier]);
+  const firstLoad = isFirstLoad(props.session);
   return (
     <>
       <SessionServers
@@ -503,12 +506,13 @@ export const VirtualMessages = memo(function VirtualMessages(
         active={visible || props.variant === "remote"}
         canExecute={props.canExecute !== false}
       />
-      {props.session.summaryOnly && (
+      <ChatLoading loading={firstLoad} bot={bots.find((b) => b.id === props.session.botId)} />
+      {props.session.summaryOnly && !firstLoad && (
         <output data-block="div" className="muted">
-          {props.session.messages.length ? "이전 대화 불러오는 중…" : "대화 불러오는 중…"}
+          이전 대화 불러오는 중…
         </output>
       )}
-      <LoadedVirtualMessages {...props} />
+      {!firstLoad && <LoadedVirtualMessages {...props} />}
     </>
   );
 });
