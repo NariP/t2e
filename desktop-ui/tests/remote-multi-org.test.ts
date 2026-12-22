@@ -421,7 +421,8 @@ async function paired(
       ]);
     if (command === "code_view") {
       if (args.what === "file") return result({ after: { text: "Phone example" } });
-      return result({ files: [{ path: "notes.txt" }] });
+      if (args.what === "page") return result({ url: `/api/page/tok/${args.input.path}` });
+      return result({ files: [{ path: "notes.txt" }, { path: "page.html" }] });
     }
     if (command === "project_diff")
       return result({ status: "M notes.txt", diff: "+ Example diff" });
@@ -860,6 +861,28 @@ test("the phone opens a project's code from Today, which has no folder of its ow
   await view.find(() => view.doc.querySelector('[aria-label="코드를 볼 곳"]'), "place picker");
   await view.click("notes.txt");
   await view.find(() => view.doc.body.textContent.includes("Phone example"), "file text");
+  checkPhoneCommands(view.calls);
+});
+
+test("the phone shows an HTML file as a live page framed from its own address", async (t) => {
+  const view = await paired(t, false, false);
+  await view.click("메뉴 열기");
+  await view.click("코드 보기");
+  await view.click("page.html");
+  const tab = await view.find(
+    () => [...view.doc.querySelectorAll('[role="tab"]')].find((el) => el.textContent === "화면"),
+    "page tab",
+  );
+  tab.dispatchEvent(new view.doc.defaultView.MouseEvent("mousedown", { bubbles: true, button: 0 }));
+  const frame = await view.find(
+    () => view.doc.querySelector('iframe[src="/api/page/tok/page.html"]'),
+    "page frame",
+  );
+  assert.equal(
+    frame.getAttribute("sandbox"),
+    "allow-scripts allow-forms allow-modals",
+    "the page shares the phone app's address, so it gets no origin and cannot move the app",
+  );
   checkPhoneCommands(view.calls);
 });
 

@@ -6,13 +6,17 @@ import {
   type DiffMode,
   type FileList,
   type FilePair,
+  type HtmlMode,
   codeView,
   readDiffMode,
+  readHtmlMode,
   saveDiffMode,
+  saveHtmlMode,
   useCodeTarget,
 } from "@/lib/code-view";
 import { createViewCache } from "@/lib/code-view-cache";
 import { errorMessage } from "@/lib/error-text";
+import { isHtmlPath } from "@/lib/html-preview";
 import { RefreshCw } from "lucide-react";
 import {
   type ReactNode,
@@ -32,6 +36,7 @@ import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 import "./code-view.css";
 import { ChangeList } from "./change-list";
 import { BinaryFile, PlainFolderNote, TruncatedList, TruncatedText } from "./file-notes";
+import { HtmlView } from "./html-view";
 const loadEditor = () => import("./editor");
 const CodeEditor = lazy(loadEditor);
 type Tab = "changes" | "files";
@@ -106,6 +111,7 @@ function CodeBrowser({
   const [kept] = useState(() => keptViews.read(place));
   const [chosenTab, setTab] = useState<Tab>("changes");
   const [mode, setMode] = useState<DiffMode>(readDiffMode);
+  const [htmlMode, setHtmlMode] = useState<HtmlMode>(readHtmlMode);
   const [whole, setWhole] = useState(false);
   const [changes, setChanges] = useState<Changes | null>(kept?.changes ?? null);
   const [listing, setFiles] = useState<FileList | null>(null);
@@ -235,8 +241,11 @@ function CodeBrowser({
     setLine(undefined);
     setWhole(false);
   };
+  const isPage = isHtmlPath(path);
+  const showsPage = isPage && htmlMode === "page";
   function renderEditor() {
     if (!path) return null;
+    if (showsPage) return <HtmlView sessionId={sessionId} projectId={projectId} path={path} />;
     if (!pair) return error ? null : <output>불러오는 중…</output>;
     const after = pair.after;
     const before = "before" in pair ? pair.before : undefined;
@@ -325,7 +334,22 @@ function CodeBrowser({
       <section className="code-view-main">
         <header className="code-view-head">
           <strong title={path}>{path || "파일을 골라 주세요"}</strong>
-          {tab === "changes" && changed && (
+          {isPage && (
+            <Tabs
+              value={htmlMode}
+              onValueChange={(v) => {
+                const next = v as HtmlMode;
+                setHtmlMode(next);
+                saveHtmlMode(next);
+              }}
+            >
+              <TabsList aria-label="HTML 보기">
+                <TabsTrigger value="code">코드</TabsTrigger>
+                <TabsTrigger value="page">화면</TabsTrigger>
+              </TabsList>
+            </Tabs>
+          )}
+          {tab === "changes" && changed && !showsPage && (
             <>
               {!whole && (
                 <Tabs

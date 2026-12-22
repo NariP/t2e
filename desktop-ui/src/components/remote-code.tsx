@@ -1,13 +1,23 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { useWorkspaceSelect } from "@/lib/bots";
 import { codePlaces, samePlaces } from "@/lib/code-places";
-import { type CodeTarget, codeView, useCodeTarget } from "@/lib/code-view";
+import {
+  type CodeTarget,
+  type HtmlMode,
+  codeView,
+  readHtmlMode,
+  saveHtmlMode,
+  useCodeTarget,
+} from "@/lib/code-view";
 import { errorMessage } from "@/lib/error-text";
+import { isHtmlPath } from "@/lib/html-preview";
 import { call } from "@/lib/workspace";
 import { useEffect, useState } from "react";
+import { HtmlView } from "./code-view/html-view";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Select } from "./ui/select";
+import { Tabs, TabsList, TabsTrigger } from "./ui/tabs";
 
 type Content = { files?: string[]; text?: string; error?: string };
 type Props = { projectId: string; target: CodeTarget };
@@ -29,6 +39,9 @@ function CodeBody({ projectId, target }: Props) {
   const [current, setCurrent] = useState(target);
   const [content, setContent] = useState<Content>();
   const [diff, setDiff] = useState(false);
+  const [htmlMode, setHtmlMode] = useState<HtmlMode>(readHtmlMode);
+  const isPage = !!current.path && isHtmlPath(current.path);
+  const showsPage = isPage && htmlMode === "page";
   useEffect(() => {
     let live = true;
     const load = async () => {
@@ -79,7 +92,25 @@ function CodeBody({ projectId, target }: Props) {
           </Button>
         ))}
         {current.path && <strong>{current.path}</strong>}
-        {content?.text && <pre>{content.text}</pre>}
+        {isPage && (
+          <Tabs
+            value={htmlMode}
+            onValueChange={(v) => {
+              const next = v as HtmlMode;
+              setHtmlMode(next);
+              saveHtmlMode(next);
+            }}
+          >
+            <TabsList aria-label="HTML 보기">
+              <TabsTrigger value="code">코드</TabsTrigger>
+              <TabsTrigger value="page">화면</TabsTrigger>
+            </TabsList>
+          </Tabs>
+        )}
+        {showsPage && current.path && (
+          <HtmlView sessionId={current.sessionId} projectId={projectId} path={current.path} />
+        )}
+        {content?.text && !showsPage && <pre>{content.text}</pre>}
       </div>
     </>
   );

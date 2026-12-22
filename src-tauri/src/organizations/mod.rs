@@ -7,6 +7,7 @@ pub mod gh_accounts;
 pub mod gh_login;
 pub mod git_routing;
 pub mod github_cli;
+pub mod pages;
 pub mod project_git;
 pub mod renderer_git;
 pub mod run_records;

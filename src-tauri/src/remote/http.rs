@@ -39,6 +39,7 @@ async fn protect(State(c): State<Context>, req: Request, next: Next) -> Response
         .get(header::ORIGIN)
         .and_then(|v| v.to_str().ok());
     let is_preview = req.uri().path().starts_with("/api/preview/");
+    let is_page = req.uri().path().starts_with("/api/page/");
     let mut response = if host.is_none()
         || host != expected
         || (req.method() != Method::GET && origin != Some(c.origin.as_str()))
@@ -64,6 +65,18 @@ async fn protect(State(c): State<Context>, req: Request, next: Next) -> Response
             if h.get(header::CONTENT_TYPE).is_some_and(|v|v=="application/pdf") {
                 HeaderValue::from_static("default-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
             }else{HeaderValue::from_static("sandbox; default-src 'none'; frame-ancestors 'none'")},
+        );
+    }
+    if is_page {
+        h.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(
+                "sandbox allow-scripts allow-forms allow-modals; frame-ancestors 'self'",
+            ),
+        );
+        h.insert(
+            header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            HeaderValue::from_static("*"),
         );
     }
     response
@@ -308,6 +321,37 @@ async fn rpc(
         ),
     }
 }
+async fn page(
+    axum::extract::Path((token, path)): axum::extract::Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    use crate::organizations::pages::SITES;
+    let range = headers
+        .get(header::RANGE)
+        .and_then(|range| range.to_str().ok())
+        .map(str::to_owned);
+    let Ok(reply) =
+        tokio::task::spawn_blocking(move || SITES.serve(&token, &path, range.as_deref())).await
+    else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let mut response = (
+        StatusCode::from_u16(reply.status).unwrap_or(StatusCode::NOT_FOUND),
+        [
+            (header::CONTENT_TYPE, reply.mime),
+            (header::ACCEPT_RANGES, "bytes"),
+        ],
+        reply.body,
+    )
+        .into_response();
+    if let Some(range) = reply
+        .range
+        .and_then(|range| HeaderValue::from_str(&range).ok())
+    {
+        response.headers_mut().insert(header::CONTENT_RANGE, range);
+    }
+    response
+}
 async fn asset(State(c): State<Context>, uri: axum::http::Uri) -> Response {
     let Some(loader) = c.assets else {
         return StatusCode::NOT_FOUND.into_response();
@@ -508,6 +552,7 @@ fn legacy() -> Router<Context> {
 fn routes(router: Router<Context>, ctx: Context) -> Router {
     router
         .route("/api/preview/{id}", get(preview))
+        .route("/api/page/{token}/{*path}", get(page))
         .route("/api/logout", post(logout))
         .route(
             "/api/rpc",

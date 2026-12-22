@@ -1,5 +1,5 @@
 use super::{
-    code_folder,
+    code_folder, pages,
     project_git::{command, line, run_directory},
 };
 use crate::{
@@ -245,12 +245,19 @@ pub struct FileDiff {
 }
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PageLink {
+    url: String,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(serde::Deserialize, serde::Serialize)]
 #[serde(untagged)]
 pub enum CodeViewReply {
     Listing(CodeListing),
     Changes(GitChanges),
     File(FileView),
     Diff(FileDiff),
+    Page(PageLink),
     Revealed,
 }
 
@@ -263,9 +270,21 @@ pub fn code_view(
     input: Option<Value>,
 ) -> Result<CodeViewReply, String> {
     let input = input.unwrap_or(Value::Null);
-    if what == "reveal" {
-        reveal(&root, session_id.as_deref(), project_id.as_deref(), &input)?;
+    if what == "reveal" || what == "open" {
+        show(
+            &root,
+            session_id.as_deref(),
+            project_id.as_deref(),
+            &input,
+            what == "open",
+        )?;
         return Ok(CodeViewReply::Revealed);
+    }
+    if what == "page" {
+        let (token, path) = page_for(&root, session_id.as_deref(), project_id.as_deref(), &input)?;
+        return Ok(CodeViewReply::Page(PageLink {
+            url: pages::address(&token, &path),
+        }));
     }
     let reply = view_for(
         &root,
@@ -276,30 +295,71 @@ pub fn code_view(
     )?;
     serde_json::from_value(reply).map_err(crate::err)
 }
-fn reveal(
+pub(crate) fn is_page(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm"))
+}
+fn show(
     root: &ProfileRoot,
     session: Option<&str>,
     project: Option<&str>,
     input: &Value,
+    in_browser: bool,
 ) -> Result<Value, String> {
+    let path = input["path"].as_str().ok_or("파일을 선택해 주세요.")?;
+    if in_browser && !is_page(Path::new(path)) {
+        return Err("HTML 파일만 브라우저에서 열 수 있어요.".into());
+    }
     if cfg!(test) || crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
         return Err("격리된 프로필에서는 Finder를 열지 않아요.".into());
     }
-    let path = input["path"].as_str().ok_or("파일을 선택해 주세요.")?;
     let location = code_folder::locate(path, &place(root, session, project)?.folders)?;
     if !location.is_file() {
         return Err("파일이 지워졌어요.".into());
     }
-    let shown = Command::new("/usr/bin/open")
-        .arg("-R")
+    let mut open = Command::new("/usr/bin/open");
+    if !in_browser {
+        open.arg("-R");
+    }
+    let shown = open
         .arg(&location)
         .status()
         .map_err(|e| e.to_string())?
         .success();
     if !shown {
-        return Err("Finder에서 열지 못했어요.".into());
+        return Err(if in_browser {
+            "브라우저에서 열지 못했어요."
+        } else {
+            "Finder에서 열지 못했어요."
+        }
+        .into());
     }
     Ok(Value::Null)
+}
+pub(crate) fn page_for(
+    root: &ProfileRoot,
+    session: Option<&str>,
+    project: Option<&str>,
+    input: &Value,
+) -> Result<(String, String), String> {
+    let path = input["path"].as_str().ok_or("파일을 선택해 주세요.")?;
+    if !is_page(Path::new(path)) {
+        return Err("HTML 파일만 화면으로 볼 수 있어요.".into());
+    }
+    let folders = place(root, session, project)?.folders;
+    let file = code_folder::locate(path, &folders)?;
+    if !file.is_file() {
+        return Err("파일이 지워졌어요.".into());
+    }
+    let home = file.parent().ok_or("파일을 선택해 주세요.")?;
+    let base = folders
+        .iter()
+        .map(PathBuf::as_path)
+        .find(|folder| file.starts_with(folder))
+        .unwrap_or(home);
+    let inside = file.strip_prefix(base).map_err(crate::err)?;
+    Ok((pages::SITES.open(base, home), pages::path_of(inside)))
 }
 pub(crate) fn remote_view_for(
     root: &ProfileRoot,
@@ -308,6 +368,10 @@ pub(crate) fn remote_view_for(
     what: &str,
     input: &Value,
 ) -> Result<Value, String> {
+    if what == "page" {
+        let (token, path) = page_for(root, session, project, input)?;
+        return Ok(json!({"url": format!("/api/page/{token}/{path}")}));
+    }
     view_for(root, session, project, what, input)
 }
 pub(crate) fn view_for(

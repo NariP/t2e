@@ -378,3 +378,53 @@ fn phones_read_any_file_like_the_desktop() {
         json!({"text":"secret"})
     );
 }
+
+#[test]
+fn an_html_file_gets_a_page_address_on_the_desktop_and_the_phone() {
+    use crate::organizations::pages::SITES;
+    let (_dir, root, _project, bot, _today) = plain_profile();
+    let input = json!({"path":"reference/index_v2_6.html"});
+    let (token, path) = page_for(&root, Some(&bot), None, &input).unwrap();
+    assert_eq!(path, "reference/index_v2_6.html");
+    assert_eq!(
+        SITES.serve(&token, &format!("/{path}"), None).body,
+        b"<h1>v2</h1>"
+    );
+    assert_eq!(
+        remote_view_for(&root, Some(&bot), None, "page", &input).unwrap(),
+        json!({"url": format!("/api/page/{token}/{path}")})
+    );
+    let outside = root.0.join("private/page.html");
+    std::fs::write(&outside, "far").unwrap();
+    let (far, name) = page_for(
+        &root,
+        Some(&bot),
+        None,
+        &json!({"path": outside.to_str().unwrap()}),
+    )
+    .unwrap();
+    assert_eq!(name, "page.html");
+    assert_eq!(SITES.serve(&far, "/page.html", None).body, b"far");
+    for path in ["moved/a.txt", "reference/gone.html"] {
+        assert!(
+            page_for(&root, Some(&bot), None, &json!({ "path": path })).is_err(),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn only_html_files_open_in_the_browser() {
+    for path in ["page.html", "docs/INDEX.HTM", "/abs/a.b.html"] {
+        assert!(is_page(Path::new(path)), "{path}");
+    }
+    for path in [
+        "run.command",
+        "tool.app",
+        "notes.html.md",
+        "html",
+        "script.sh",
+    ] {
+        assert!(!is_page(Path::new(path)), "{path}");
+    }
+}

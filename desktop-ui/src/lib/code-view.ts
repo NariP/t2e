@@ -31,7 +31,7 @@ export const revealCodeView = () => set({});
 export function useCodeTarget() {
   return useTarget();
 }
-export function codeView<W extends "changes" | "files" | "file" | "reveal">(
+export function codeView<W extends "changes" | "files" | "file" | "reveal" | "open" | "page">(
   t: { sessionId?: string; projectId?: string },
   what: W,
   input: Record<string, unknown> = {},
@@ -51,4 +51,12 @@ export function readDiffMode(): DiffMode {
 }
 export function saveDiffMode(mode: DiffMode) {
   writeStored(MODE, mode);
+}
+const HTML_MODE = "t2e.code-view.html-mode";
+export type HtmlMode = "code" | "page";
+export function readHtmlMode(): HtmlMode {
+  return readStored(HTML_MODE) === "page" ? "page" : "code";
+}
+export function saveHtmlMode(mode: HtmlMode) {
+  writeStored(HTML_MODE, mode);
 }

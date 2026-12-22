@@ -81,6 +81,28 @@ fn only_local_app_document_can_navigate_or_invoke_from_the_shell() {
 }
 
 #[test]
+fn a_page_address_may_load_in_a_frame_but_never_use_app_commands() {
+    let page =
+        url::Url::parse("t2e-page://0123456789abcdef0123456789abcdef/docs/index.html").unwrap();
+    assert!(window_navigation(&page, false));
+    assert!(!shell_navigation(&page, false));
+    assert!(!crate::command_bar::window_permits(
+        "main",
+        "code_view",
+        &page,
+        false
+    ));
+    assert!(window_navigation(
+        &url::Url::parse("tauri://localhost/index.html").unwrap(),
+        false
+    ));
+    assert!(!window_navigation(
+        &url::Url::parse("https://example.test/").unwrap(),
+        false
+    ));
+}
+
+#[test]
 fn p78_builtin_actions_exclude_upload_and_publication() {
     for input in [
         json!({"kind":"chooseFile", "started":1}),

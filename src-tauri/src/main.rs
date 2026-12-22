@@ -112,6 +112,15 @@ fn main() {
         .manage(t2e::desktop_pet::Pet::default())
         .manage(t2e::command_bar::CommandBar::default())
         .manage(remote::Remote::shared().clone())
+        .register_asynchronous_uri_scheme_protocol(
+            organizations::pages::SCHEME,
+            |host, request, responder| {
+                let webview = host.webview_label().to_owned();
+                tauri::async_runtime::spawn_blocking(move || {
+                    responder.respond(organizations::pages::answer(&webview, &request))
+                });
+            },
+        )
         .menu(t2e::app_menu::build)
         .on_menu_event(|app, event| t2e::app_menu::handle(app, &event))
         .setup(|app| {
@@ -209,7 +218,7 @@ fn main() {
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                     .disable_drag_drop_handler()
                     .on_navigation(|url| {
-                        t2e::browser::shell_navigation(url, cfg!(debug_assertions))
+                        t2e::browser::window_navigation(url, cfg!(debug_assertions))
                     })
                     .title(app.config().product_name.as_deref().unwrap_or("t2e"))
                     .inner_size(1380.0, 920.0)

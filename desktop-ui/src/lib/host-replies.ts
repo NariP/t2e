@@ -34,6 +34,7 @@ import type {
   MemoryView,
   NativeCommandReplies,
   OpenBotChat,
+  PageLink,
   PairingCode,
   PetStatus,
   SavedSuggestion,
@@ -157,6 +158,8 @@ type CodeReplies = {
   files: CodeListing;
   file: FileView | FileDiff;
   reveal: null;
+  open: null;
+  page: PageLink;
 };
 
 type ActionReply<A, Map, Field extends PropertyKey = "operation"> = A extends Record<Field, infer K>

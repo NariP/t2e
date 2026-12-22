@@ -888,6 +888,71 @@ async fn snapshot_http_route_uses_pairing_and_never_serves_active_html() {
     );
 }
 
+#[tokio::test]
+async fn a_page_address_serves_live_html_in_an_originless_sandbox_by_its_address_alone() {
+    use axum::{
+        body::Body,
+        http::{header, Request, StatusCode},
+    };
+    use tower::ServiceExt;
+    let root = tempdir().unwrap();
+    let files = tempdir().unwrap();
+    std::fs::create_dir_all(files.path().join("docs")).unwrap();
+    std::fs::write(
+        files.path().join("docs/index.html"),
+        "<script src=app.js></script>",
+    )
+    .unwrap();
+    std::fs::write(files.path().join("docs/app.js"), "window.ran = 1").unwrap();
+    let token = crate::organizations::pages::SITES.open(files.path(), &files.path().join("docs"));
+    let app = super::http::router(root.path().into(), "https://fixture.ts.net".into());
+    let get = |path: String, range: Option<&str>| {
+        let mut request = Request::builder()
+            .method("GET")
+            .uri(path)
+            .header(header::HOST, "fixture.ts.net");
+        if let Some(range) = range {
+            request = request.header(header::RANGE, range);
+        }
+        request.body(Body::empty()).unwrap()
+    };
+    let page = app
+        .clone()
+        .oneshot(get(format!("/api/page/{token}/docs/index.html"), None))
+        .await
+        .unwrap();
+    assert_eq!(page.status(), StatusCode::OK);
+    assert_eq!(
+        page.headers()[header::CONTENT_TYPE],
+        "text/html; charset=utf-8"
+    );
+    assert_eq!(
+        page.headers()[header::CONTENT_SECURITY_POLICY],
+        "sandbox allow-scripts allow-forms allow-modals; frame-ancestors 'self'",
+        "the page runs, but as no origin, so it cannot act as the phone app"
+    );
+    assert_eq!(page.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+    let part = app
+        .clone()
+        .oneshot(get(
+            format!("/api/page/{token}/docs/app.js"),
+            Some("bytes=0-5"),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        part.headers()[header::CONTENT_TYPE],
+        "text/javascript; charset=utf-8"
+    );
+    assert_eq!(part.headers()[header::CONTENT_RANGE], "bytes 0-5/14");
+    let unknown = format!("/api/page/{}/docs/index.html", "0".repeat(32));
+    assert_eq!(
+        app.oneshot(get(unknown, None)).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
 #[test]
 fn remote_autostart_needs_an_existing_explicit_connection_and_is_never_restored_in_isolation() {
     let root = tempdir().unwrap();
