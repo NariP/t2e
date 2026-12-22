@@ -3,6 +3,7 @@ import {pathToFileURL} from 'node:url';
 
 import {toolContent} from './tool-content.ts';
 import {executionApproval} from './execution-approval.ts';
+import {answerElicitation} from './codex-elicitation.ts';
 import {runApprovals} from './run-grants.ts';
 import {rateLimited, RATE_WAIT_MS} from './limit-detect.ts';
 import {runners} from './runners.ts';
@@ -168,6 +169,9 @@ export async function runCodex(host: RunHost) {
             ]),
           );
           send({ id: m.id, result: { answers } });
+        } else if (m.method === "mcpServer/elicitation/request") {
+          emit({ type: "activity", text: "커넥터 확인 요청", detail: JSON.stringify(p).slice(0, 4000) });
+          send({ id: m.id, result: await answerElicitation(ask, p) });
         } else {
           send({
             id: m.id,
