@@ -15,7 +15,8 @@
   font-size: 15px;
   line-height: 1.6;
 }
-.work-compose > :is(div, [data-block="div"]):not(.slash-menu):not(.compact-composebar) {
+.work-compose
+  > :is(div, [data-block="div"]):not(.slash-menu):not(.compact-composebar):not(.tag-highlights) {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -40,7 +41,8 @@
   margin-left: auto;
 }
 @media (max-width: 1000px) {
-  .work-compose > :is(div, [data-block="div"]):not(.slash-menu):not(.compact-composebar) {
+  .work-compose
+    > :is(div, [data-block="div"]):not(.slash-menu):not(.compact-composebar):not(.tag-highlights) {
     flex-wrap: wrap;
   }
 }
