@@ -257,7 +257,7 @@ dispatch! { ctx, scope, action, args;
     "ask_lead" => ask_lead::call(ctx, scope, args),
     "flows" | "flow_propose" | "flow_cancel" => flow_calls::call(ctx, action, args),
     "bot_stop" => bots::stop(ctx, args),
-    "routines" => routines::list(ctx, scope),
+    "routines" => routines::list(ctx, scope, args),
     "routine_save" => routines::save(ctx, scope, args),
     "routine_set_timezone" => routines::set_timezone(ctx, scope, args),
     "routine_manage" => routines::manage(ctx, scope, args),

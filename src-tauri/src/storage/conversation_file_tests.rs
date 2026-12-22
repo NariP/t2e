@@ -79,3 +79,18 @@ fn media_opens_from_any_absolute_path_and_relative_paths_from_the_conversation_f
         "파일이 지워졌어요."
     );
 }
+
+#[test]
+fn a_download_keeps_its_name_and_numbers_a_copy_that_already_exists() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = super::renderer_files::save_download(dir.path(), "shot.png", b"one").unwrap();
+    let second = super::renderer_files::save_download(dir.path(), "shot.png", b"two").unwrap();
+    let nested =
+        super::renderer_files::save_download(dir.path(), "../../escape.png", b"three").unwrap();
+
+    assert_eq!(first, dir.path().join("shot.png"));
+    assert_eq!(second, dir.path().join("shot (1).png"));
+    assert_eq!(nested, dir.path().join("escape.png"));
+    assert_eq!(fs::read(&first).unwrap(), b"one");
+    assert_eq!(fs::read(&second).unwrap(), b"two");
+}

@@ -369,6 +369,7 @@ fn main() {
                 storage::renderer_files::artifact_preview,
                 storage::renderer_files::attachment_image,
                 storage::renderer_files::attachment_media,
+                storage::renderer_files::media_download,
                 storage::media_host::media_begin,
                 storage::media_host::media_append,
                 storage::media_host::media_finish,

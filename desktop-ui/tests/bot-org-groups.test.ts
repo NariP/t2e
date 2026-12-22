@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { botOrg, groupByOrg } from "../src/lib/bot-org.ts";
+import { botOrg, botScopeLabel, groupByOrg } from "../src/lib/bot-org.ts";
 import { setOrganizations } from "../src/lib/orgs.ts";
 setOrganizations(["hobby", "globex", "acme"].map((id) => ({ id, name: id })));
 const projects = [
@@ -36,4 +36,33 @@ test("every bot is shown, grouped in fixed org order, keeping order inside a gro
     ["b", "d"],
   );
   assert.equal(groups.flatMap((g) => g.rows).length, rows.length);
+});
+test("a bot's scope badge shows organization names, never their ids", () => {
+  const orgs = [
+    { id: "00000000-0000-4000-8000-000000000001", name: "globex" },
+    { id: "acme", name: "Acme" },
+  ];
+  const own = [
+    { id: "p1", org: "00000000-0000-4000-8000-000000000001" },
+    { id: "p2", org: "acme" },
+    { id: "p3", org: "acme" },
+  ];
+  assert.equal(
+    botScopeLabel(
+      { scope: { kind: "orgs", orgs: [orgs[0].id, "acme"] }, projectId: "" },
+      own,
+      orgs,
+    ),
+    "globex, Acme",
+  );
+  assert.equal(
+    botScopeLabel({ scope: { kind: "projects", ids: ["p2", "p3"] }, projectId: "p2" }, own, orgs),
+    "Acme",
+  );
+  assert.equal(botScopeLabel({ projectId: "p1" }, own, orgs), "globex");
+  assert.equal(
+    botScopeLabel({ scope: { kind: "all" }, projectId: "" }, own, orgs),
+    "전체 프로젝트",
+  );
+  assert.equal(botScopeLabel({ projectId: "gone" }, own, orgs), "프로젝트 없음");
 });

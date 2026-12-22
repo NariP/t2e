@@ -56,7 +56,7 @@
     "name": "routines",
     "batch": {"safety": "read_only"},
     "mutating": false,
-    "description": "routines:{} lists this project's saved routines (reminders and tasks) with their ids, schedules, repeat and last status. Use routine_save to add or change one.",
+    "description": "routines:{org?} lists this project's saved routines (reminders and tasks) with their ids, schedules, repeat and last status. In Today it lists the organization's routines; in the all-accounts Today pass org, once per account tag. A paused routine is listed with enabled:false; turn it back on with routine_manage resume. Use routine_save to add or change one.",
     "botChat": true
   },
   {

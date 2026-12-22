@@ -1412,6 +1412,41 @@ fn organization_scope_today_journal_empty_org_script_and_project_routines_are_en
 }
 
 #[test]
+fn the_all_today_chat_lists_and_resumes_a_routine_by_organization() {
+    let mut f = fixture();
+    let saved = call(
+        &f.db,
+        &f.thread,
+        "routine_save",
+        &json!({"id":"","name":"Morning brief","provider":"claude","prompt":"Run","nextRun":"2030-01-02T08:00:00+09:00","repeat":"daily","enabled":false}),
+    );
+    let id = saved["id"].as_str().unwrap().to_owned();
+    let today = text(
+        &act(
+            &mut f.db,
+            json!({"kind":"newThread","space":"today","title":"Unified Today"}),
+        )["id"],
+    );
+
+    assert!(call(&f.db, &today, "routines", &json!({}))["error"].is_string());
+    let listed = call(&f.db, &today, "routines", &json!({"org":"personal"}));
+    assert_eq!(listed["routines"][0]["id"], json!(id), "{listed}");
+    assert_eq!(listed["routines"][0]["enabled"], false);
+
+    let resumed = call(
+        &f.db,
+        &today,
+        "routine_manage",
+        &json!({"id": id, "action": "resume", "org": "personal"}),
+    );
+    assert_eq!(resumed["ok"], true, "{resumed}");
+    assert_eq!(
+        call(&f.db, &today, "routines", &json!({"org":"personal"}))["routines"][0]["enabled"],
+        true
+    );
+}
+
+#[test]
 fn adding_a_tool_means_declaring_it_and_giving_it_one_dispatch_arm() {
     let declared: std::collections::BTreeSet<&str> = super::available().into_iter().collect();
     let routed: std::collections::BTreeSet<&str> = super::ROUTED.iter().copied().collect();

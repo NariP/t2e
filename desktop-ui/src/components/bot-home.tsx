@@ -1,5 +1,6 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
+import { botScopeLabel } from "@/lib/bot-org";
 import {
   type BotRow,
   botAlerts,
@@ -7,7 +8,6 @@ import {
   botStatusLabel,
   markBotSeen,
   recordHandoff,
-  scopeLabel,
   sessionIndex,
   useBotView,
   useSuggestions,
@@ -16,6 +16,7 @@ import {
 } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
 import { type Notice, refreshInbox, useInbox } from "@/lib/inbox-store";
+import { useOrganizations } from "@/lib/orgs";
 import { readStoredJson, writeStoredJson } from "@/lib/stored";
 import { useDocumentEvent, useWindowEvent } from "@/lib/use-event";
 import { type Session, call, remoteWorkspace } from "@/lib/workspace";
@@ -92,6 +93,7 @@ export function BotHome({
   const data = useBotView(id);
   const bot = data.bot;
   const projects = useSyncedProjects();
+  const orgs = useOrganizations();
   const suggestions = useSuggestions();
   const state = useMemo(
     () => (bot ? botState(bot, data.sessions) : undefined),
@@ -240,7 +242,7 @@ export function BotHome({
                 className="bot-pane-badge is-scope"
                 style={{ "--scope-hue": scopeHue(bot) } as CSSProperties}
               >
-                {scopeLabel(bot, projects)}
+                {botScopeLabel(bot, projects, orgs)}
               </span>
               <div className="bot-pane-actions">
                 <CopyIdButton id={bot.id} label="봇 ID" />

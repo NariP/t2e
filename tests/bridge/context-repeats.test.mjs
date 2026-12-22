@@ -15,9 +15,23 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { helpReader, offer, toolHelp } from "../../integrations/agent-bridge/app-tools.ts";
+import {
+  adaptiveWorkInstructions,
+  recoveryAdvice,
+} from "../../integrations/agent-bridge/adaptive-work.ts";
+import {
+  fixedRules,
+  helpReader,
+  offer,
+  toolHelp,
+} from "../../integrations/agent-bridge/app-tools.ts";
 import { codexStorage } from "../../integrations/agent-bridge/codex-storage.ts";
-import { contextPrompt, toolNoticeNeeded } from "../../integrations/agent-bridge/context.ts";
+import {
+  contextPrompt,
+  rulesUpdate,
+  toolNoticeNeeded,
+} from "../../integrations/agent-bridge/context.ts";
+import { rulesSent } from "../../integrations/agent-bridge/rules-sent.ts";
 import { isolatedEnv } from "../support/isolated-env.mjs";
 import { killGroup } from "../support/processes.mjs";
 
@@ -191,4 +205,38 @@ test("the tool notice decision follows the stored digests and compaction", () =>
     contextPrompt({ ...config, provider: "claude" }, { toolNotice: true }),
     /현재 티투이 도구 안내/,
   );
+});
+
+test("a continued conversation gets changed working rules once", (t) => {
+  offer(names, declared);
+  const config = { resume: "c1", appTools: true, botChat: true, provider: "gemini" };
+  const first = rulesUpdate(config, undefined);
+  assert.ok(first.text.includes(fixedRules(config)));
+  assert.match(first.text, /replace the earlier working rules/);
+  assert.equal(rulesUpdate(config, first.digest), null);
+  assert.ok(rulesUpdate(config, "an older digest"));
+  assert.equal(rulesUpdate({ ...config, resume: undefined }, undefined), null);
+  assert.equal(rulesUpdate({ ...config, readOnly: true }, undefined), null);
+  assert.equal(rulesUpdate({ ...config, prompt: "/clear" }, undefined), null);
+
+  const dir = mkdtempSync(join(tmpdir(), "t2e-rules-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const store = rulesSent(dir);
+  assert.equal(store.get("c1"), undefined);
+  store.set("c1", first.digest);
+  assert.equal(rulesSent(dir).get("c1"), first.digest);
+});
+
+test("a blocked route leads to the next route, not to the user", () => {
+  assert.doesNotMatch(adaptiveWorkInstructions, /bypass/i);
+  assert.match(adaptiveWorkInstructions, /next route/);
+  const advised = recoveryAdvice(
+    "browser_control",
+    { action: "open" },
+    { error: "permission denied" },
+  );
+  assert.equal(advised.recoveryAdvice.kind, "access");
+  assert.doesNotMatch(advised.recoveryAdvice.next, /bypass|Do not use another tool/i);
+  assert.match(advised.recoveryAdvice.next, /another route/);
+  assert.doesNotMatch(toolHelp("web").instructions, /bypass|remote debugging/i);
 });

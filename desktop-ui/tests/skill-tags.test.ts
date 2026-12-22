@@ -85,3 +85,16 @@ test("the shared composer draws tag highlights from the launcher", () => {
   assert.match(css, /pointer-events: none/u);
   assert.match(css, /white-space: pre-wrap/u);
 });
+test("the composer's row layout for its child blocks leaves the highlight layer alone", () => {
+  const css = readFileSync(
+    resolve(import.meta.dirname, "../src/components/chat-composer.css"),
+    "utf8",
+  );
+  const rows = [
+    ...css.matchAll(/\.work-compose\s*>\s*:is\(div, \[data-block="div"\]\)([^{,]*)\{/gu),
+  ]
+    .map((m) => m[1] ?? "")
+    .filter((rest) => !rest.includes(">"));
+  assert.ok(rows.length > 0);
+  for (const rest of rows) assert.match(rest, /:not\(\.tag-highlights\)/u);
+});

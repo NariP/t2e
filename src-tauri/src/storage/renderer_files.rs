@@ -255,12 +255,12 @@ pub fn artifact_preview(
     conversation_media(&root.0, &project_id, session_id.as_deref(), &path)
         .map(|(bytes, _)| tauri::ipc::Response::new(bytes))
 }
-pub(crate) fn attachment(
+fn attachment_bytes(
     root: &ProfileRoot,
     project_id: &str,
     digest: &str,
     image_only: bool,
-) -> Result<String> {
+) -> Result<(Vec<u8>, &'static str)> {
     let db = database(&root.0)?;
     let (thread,name,size):(String,String,i64)=db.query_row("SELECT l.thread_id,l.name,o.size FROM media_links l JOIN media_store.media_objects o ON o.digest=l.digest JOIN threads t ON t.id=l.thread_id WHERE t.space_id=? AND l.digest=? ORDER BY l.rowid LIMIT 1",params![project_id,digest],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|_|"프로젝트에서 첨부 파일을 찾을 수 없어요.")?;
     let mime = media::mime(&name).ok_or("지원하지 않는 미디어 형식입니다.")?;
@@ -271,7 +271,70 @@ pub(crate) fn attachment(
     for i in 0..(size as usize).div_ceil(media::CHUNK) {
         bytes.extend(media::read_chunk(&db, &thread, digest, i as i64)?);
     }
+    Ok((bytes, mime))
+}
+pub(crate) fn attachment(
+    root: &ProfileRoot,
+    project_id: &str,
+    digest: &str,
+    image_only: bool,
+) -> Result<String> {
+    let (bytes, mime) = attachment_bytes(root, project_id, digest, image_only)?;
     Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+}
+pub(super) fn save_download(folder: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf> {
+    let name = Path::new(name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.chars().any(char::is_control))
+        .ok_or("파일 이름을 확인해 주세요.")?;
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => (stem, format!(".{ext}")),
+        _ => (name, String::new()),
+    };
+    fs::create_dir_all(folder).map_err(err)?;
+    for n in 0..1000 {
+        let candidate = match n {
+            0 => folder.join(name),
+            n => folder.join(format!("{stem} ({n}){ext}")),
+        };
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(mut file) => {
+                std::io::Write::write_all(&mut file, bytes).map_err(err)?;
+                return Ok(candidate);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(err(e)),
+        }
+    }
+    Err("같은 이름의 파일이 너무 많아요.".into())
+}
+#[tauri::command(async)]
+pub fn media_download(
+    root: State<ProfileRoot>,
+    project_id: String,
+    session_id: Option<String>,
+    path: Option<String>,
+    attachment_id: Option<String>,
+    name: String,
+) -> Result<String> {
+    if crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
+        return Err("격리된 프로필에서는 다운로드 폴더에 저장하지 않아요.".into());
+    }
+    let (bytes, _) = match (attachment_id, path) {
+        (Some(id), _) => attachment_bytes(&root, &project_id, &id, false)?,
+        (None, Some(path)) => {
+            conversation_media(&root.0, &project_id, session_id.as_deref(), &path)?
+        }
+        (None, None) => return Err("저장할 파일을 찾지 못했어요.".into()),
+    };
+    let home = std::env::var_os("HOME").ok_or("다운로드 폴더를 찾지 못했어요.")?;
+    let saved = save_download(&PathBuf::from(home).join("Downloads"), &name, &bytes)?;
+    Ok(saved.to_string_lossy().into_owned())
 }
 #[tauri::command(async)]
 pub fn attachment_image(

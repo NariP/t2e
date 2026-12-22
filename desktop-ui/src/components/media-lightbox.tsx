@@ -3,6 +3,7 @@ import { useMediaSource } from "@/lib/use-media-source";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { MediaContent, kindName } from "./media-content";
+import { MediaLightboxActions } from "./media-lightbox-actions";
 import { Button } from "./ui/button";
 import { Dialog, DialogClose, DialogDescription, DialogDrawer, DialogTitle } from "./ui/dialog";
 import { Slider } from "./ui/slider";
@@ -15,6 +16,7 @@ export function MediaLightbox({
 }: { items: MediaItem[]; start: string; onClose: () => void }) {
   const [selected, setSelected] = useState(start);
   const [zoom, setZoom] = useState(1);
+  const [note, setNote] = useState("");
   const index = Math.max(
     0,
     items.findIndex((i) => i.id === selected),
@@ -27,6 +29,7 @@ export function MediaLightbox({
     if (next) {
       setSelected(next.id);
       setZoom(1);
+      setNote("");
     }
   };
   if (!current) return null;
@@ -54,6 +57,7 @@ export function MediaLightbox({
                 `${kindName[current.kind]} 크게 보기`}
             </DialogDescription>
           </div>
+          <MediaLightboxActions item={current} src={error ? undefined : src} onNote={setNote} />
           <DialogClose asChild>
             <Button variant="ghost" size="icon-sm" aria-label="닫기">
               <X />
@@ -100,6 +104,7 @@ export function MediaLightbox({
           )}
         </div>
         <footer>
+          {note && <output>{note}</output>}
           {items.length > 1 && (
             <span>
               {index + 1} / {items.length}

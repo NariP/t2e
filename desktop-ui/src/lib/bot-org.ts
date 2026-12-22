@@ -30,3 +30,17 @@ export function groupByOrg<T>(rows: T[], orgOf: (row: T) => string, orgs = ORGS)
   }));
   return [...known, ...others].filter((g) => g.rows.length);
 }
+export function botScopeLabel(
+  bot: { scope?: BotScope; projectId: string },
+  projects: ProjectOrg[],
+  orgs: { id: string; name: string }[] = ORGS,
+) {
+  const scope = bot.scope ?? { kind: "projects", ids: [bot.projectId] };
+  if (scope.kind === "all") return "전체 프로젝트";
+  const ids =
+    scope.kind === "orgs"
+      ? scope.orgs
+      : projects.filter((p) => scope.ids.includes(p.id)).map((p) => p.org);
+  const names = [...new Set(ids)].map((id) => organizationName(id, orgs));
+  return names.join(", ") || "프로젝트 없음";
+}

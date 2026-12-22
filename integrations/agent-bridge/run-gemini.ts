@@ -6,7 +6,8 @@ import {createInterface} from 'node:readline';
 import {commandDenied, deniedTool, geminiArgs, geminiEvents, geminiInfo, softDenied} from './gemini.ts';
 import type {GeminiState} from './gemini.ts';
 import {ensureGeminiProxy, startGeminiTools} from './gemini-tools.ts';
-import {contextPrompt,skillNote} from './context.ts';
+import {contextPrompt,rulesDigest,rulesUpdate,skillNote} from './context.ts';
+import {rulesSent} from './rules-sent.ts';
 import {attachmentText} from './attachments.ts';
 import type {Inbound, RunHost} from './run-host.ts';
 
@@ -18,7 +19,10 @@ export async function runGemini(host: RunHost) {
   const profileDir = config.runnerProfileDirs?.gemini ?? config.runnerProfileDir;
   const offersTools = config.appTools && !config.readOnly && ensureGeminiProxy({profileDir});
   const context = fullContext();
-  const prompt = attachmentText((config.resume || !context ? '' : context + '\n\n') + contextPrompt(config), config.attachments);
+  const sent = profileDir ? rulesSent(profileDir) : null;
+  const update = sent && config.resume ? rulesUpdate(config, sent.get(config.resume)) : null;
+  const delivered = config.resume ? update?.digest : rulesDigest(config);
+  const prompt = attachmentText((config.resume || !context ? '' : context + '\n\n') + (update?.text ?? '') + contextPrompt(config), config.attachments);
   const {agyPath} = config;
   if (!agyPath) throw new Error('Gemini 실행기(agy)를 찾지 못했어요. 터미널에서 agy를 설치하고 한 번 실행해 로그인해 주세요.');
   if (prompt.trim().startsWith('/')) throw new Error('Gemini의 /명령은 여기서 지원하지 않습니다.');
@@ -56,6 +60,7 @@ export async function runGemini(host: RunHost) {
       for (const event of geminiEvents(line, state)) {
         if (event.type === 'session' && typeof event.id === 'string') {
           conversation = event.id;
+          if (!ready && delivered) sent?.set(event.id, delivered);
           if (!ready) for (const message of accepted) host.steerAck(message.id, 'received');
           ready = true;
         }
