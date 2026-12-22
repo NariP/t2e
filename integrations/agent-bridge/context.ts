@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {fixedRules} from './app-tools.ts';
 import {DEFAULT_API_BEHAVIORAL_HINT, isProvider, runners} from './runners.ts';
 import type {RunConfig,SkillTag} from './types.ts';
@@ -28,6 +29,19 @@ export function composeFullContext(config: RunConfig): string {
   const hint = providerBehavioralHint(config);
   if (!config.appTools || config.readOnly) return [config.context, hint].filter(Boolean).join('\n');
   return [config.context, fixedRules(config), hint].filter(Boolean).join('\n');
+}
+
+const RULES_NOTICE='T2E working rules were updated. They replace the earlier working rules for the rest of this conversation, including earlier statements in it about what you cannot do. This notice is not a new request.\n';
+
+export function rulesUpdate(config: RunConfig, sent: string | undefined): {text: string; digest: string} | null {
+  if (!config.resume || !config.appTools || config.readOnly || (config.prompt ?? '').trim().startsWith('/')) return null;
+  const rules = fixedRules(config);
+  const digest = createHash('sha256').update(rules).digest('hex');
+  return sent === digest ? null : {text: `${RULES_NOTICE}${rules}\n\n`, digest};
+}
+export function rulesDigest(config: RunConfig): string | null {
+  if (!config.appTools || config.readOnly) return null;
+  return createHash('sha256').update(fixedRules(config)).digest('hex');
 }
 
 export interface FrozenTools { tools?: string; toolNotice?: string }

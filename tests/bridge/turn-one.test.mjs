@@ -158,7 +158,9 @@ test("the rules a run cannot defer stay in the fixed prefix", () => {
   offer(names, declared);
   const rules = fixedRules({});
   assert.match(rules, /~하자/);
-  assert.match(rules, /Never bypass a denied permission/);
+  assert.match(rules, /take the next route that reaches the same goal/);
+  assert.doesNotMatch(rules, /bypass/i);
+  assert.match(rules, /Never replay an uncertain publish, upload or payment/);
   assert.match(rules, /wait_for/);
   assert.match(rules, /task_result/);
   assert.match(description(), /never request credentials in chat/i);
