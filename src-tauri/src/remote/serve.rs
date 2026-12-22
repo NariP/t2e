@@ -92,6 +92,7 @@ fn run(binary: &OsStr, args: &[&str], limit: Duration) -> Result<Vec<u8>> {
     let mut child = ChildGuard::new(
         Command::new(binary)
             .args(args)
+            .env("TAILSCALE_BE_CLI", "1")
             .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -124,7 +125,7 @@ fn run(binary: &OsStr, args: &[&str], limit: Duration) -> Result<Vec<u8>> {
         }
     }
 }
-fn status(binary: &OsStr, args: &[&str]) -> Result<Value> {
+pub(super) fn status(binary: &OsStr, args: &[&str]) -> Result<Value> {
     let bytes = run(binary, args, Duration::from_secs(4))?;
     serde_json::from_slice(&bytes).map_err(|_| "Invalid Tailscale status".to_owned())
 }

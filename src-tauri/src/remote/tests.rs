@@ -1503,3 +1503,20 @@ fn numeric_pairing_migrates_old_codes_and_limits_guesses() {
     assert!(pending_code(&db, 12).unwrap().is_none());
     assert!(pair(&mut db, &code, "phone", 13).is_err());
 }
+
+#[test]
+fn the_tailscale_app_binary_is_asked_to_act_as_a_command() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let fake = dir.path().join("Tailscale");
+    std::fs::write(
+        &fake,
+        "#!/bin/sh\nif [ \"$TAILSCALE_BE_CLI\" = 1 ]; then echo '{\"BackendState\":\"Running\"}'; else echo 'The Tailscale GUI failed to start'; fi\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let state = super::serve::status(fake.as_os_str(), &["status", "--json"]).unwrap();
+
+    assert_eq!(state["BackendState"], "Running");
+}
