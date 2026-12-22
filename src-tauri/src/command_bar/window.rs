@@ -12,6 +12,9 @@ use std::{
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
 #[cfg(target_os = "macos")]
+static ATTACHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_os = "macos")]
 extern "C" {
     fn t2e_command_bar_attach(owner: *mut c_void, callback: extern "C" fn(i32)) -> bool;
     fn t2e_command_bar_present(mode: i32);
@@ -22,6 +25,14 @@ extern "C" {
 
 #[cfg(target_os = "macos")]
 extern "C" fn event(kind: i32) {
+    let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle_event(kind)));
+    if handled.is_err() {
+        eprintln!("command bar: the shortcut handler failed");
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn handle_event(kind: i32) {
     let Some(app) = APP.get() else { return };
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || match kind {
@@ -55,7 +66,11 @@ fn capture() -> Option<FrontWindow> {
 
 #[cfg(target_os = "macos")]
 fn attach(app: &AppHandle, root: &ProfileRoot) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
     APP.get_or_init(|| app.clone());
+    if ATTACHED.load(Ordering::Acquire) {
+        return Ok(());
+    }
     let host = if let Some(host) = app.get_webview_window(LABEL) {
         host
     } else {
@@ -78,6 +93,7 @@ fn attach(app: &AppHandle, root: &ProfileRoot) -> Result<(), String> {
     if !unsafe { t2e_command_bar_attach(owner, event) } {
         return Err("티이 오버레이의 화면을 준비하지 못했어요.".into());
     }
+    ATTACHED.store(true, Ordering::Release);
     Ok(())
 }
 

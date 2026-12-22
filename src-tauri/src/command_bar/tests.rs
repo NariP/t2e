@@ -189,6 +189,48 @@ fn hud_reads_completion_from_the_owned_job() {
 }
 
 #[test]
+fn hud_follows_a_runner_switch_to_the_continued_job() {
+    use crate::workspace::model::{self, Mutation, Turn};
+    let temp = tempfile::tempdir().unwrap();
+    let root = ProfileRoot::open(temp.path().to_path_buf()).unwrap();
+    let mut db = model::database(&root.0).unwrap();
+    let id = model::mutate(
+        &mut db,
+        Mutation::NewThread {
+            space: "today".into(),
+            title: "Switch fixture".into(),
+        },
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let turn = |request: &str| Turn {
+        id: id.clone(),
+        request: request.into(),
+        text: "fixture".into(),
+    };
+    let options = workspace::Options::builtin(crate::onboarding::RunnerId::Gemini);
+    crate::jobs::with_options(&root.0, &turn("limited"), &options, false, || {
+        Err("limit".into())
+    })
+    .unwrap_err();
+    db.execute(
+        "INSERT INTO runner_switches(source,target,thread_id,root) VALUES('limited','continued',?1,'limited')",
+        [&id],
+    )
+    .unwrap();
+    let work = Work {
+        session_id: id.clone(),
+        request: "limited".into(),
+    };
+    assert_eq!(conversation::run_state(&db, &work).unwrap().0, "running");
+    let next = workspace::Options::builtin(crate::onboarding::RunnerId::Claude);
+    crate::jobs::with_options(&root.0, &turn("continued"), &next, false, || Ok(())).unwrap();
+    assert_eq!(conversation::run_state(&db, &work).unwrap().0, "done");
+}
+
+#[test]
 fn approval_card_includes_action_targets_and_details() {
     let card = conversation::decision_from(&json!({
         "id": "permission",

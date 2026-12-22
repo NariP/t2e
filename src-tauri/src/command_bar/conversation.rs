@@ -197,9 +197,21 @@ pub(super) fn decide(
     Ok(())
 }
 
+fn continued_request(db: &Connection, work: &Work) -> Result<String, String> {
+    let mut request = work.request.clone();
+    for _ in 0..8 {
+        match model::fallback::target(db, &work.session_id, &request)? {
+            Some(next) => request = next,
+            None => break,
+        }
+    }
+    Ok(request)
+}
+
 pub(super) fn run_state(db: &Connection, work: &Work) -> Result<(String, Option<String>), String> {
+    let request = continued_request(db, work)?;
     let Some(job) =
-        crate::jobs::desktop_run(db, &work.request)?.filter(|job| job.scope == work.session_id)
+        crate::jobs::desktop_run(db, &request)?.filter(|job| job.scope == work.session_id)
     else {
         return Ok(("running".into(), None));
     };
@@ -250,7 +262,7 @@ pub(super) fn run_state(db: &Connection, work: &Work) -> Result<(String, Option<
             .flatten()
             .rev()
             .find_map(|row| {
-                if row["request"] == work.request {
+                if row["request"] == request {
                     row["text"].as_str().map(short_detail)
                 } else {
                     None

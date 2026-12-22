@@ -90,7 +90,11 @@ private final class CommandPanelHost: NSObject, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        if panel?.acceptsKeys == true { callback?(1) }
+        if panel?.acceptsKeys == true { CommandPanelHost.notify(1) }
+    }
+
+    static func notify(_ kind: Int32) {
+        DispatchQueue.main.async { CommandPanelHost.shared.callback?(kind) }
     }
 
     func register(_ shortcut: Int32) -> OSStatus {
@@ -107,7 +111,7 @@ private final class CommandPanelHost: NSObject, NSWindowDelegate {
                 guard status == noErr, identity.signature == 0x54324542, identity.id == 1 else {
                     return OSStatus(eventNotHandledErr)
                 }
-                CommandPanelHost.shared.callback?(0)
+                CommandPanelHost.notify(0)
                 return noErr
             }, 1, &spec, nil, &hotkeyHandler)
             guard status == noErr else { return status }
