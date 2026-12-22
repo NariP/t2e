@@ -58,6 +58,12 @@ fn media_opens_from_any_absolute_path_and_relative_paths_from_the_conversation_f
         open("b", Some(&mine), &files[0].join("notes.md")).unwrap_err(),
         "이 파일은 Finder에서 열어 주세요."
     );
+    std::os::unix::fs::symlink(&project, root.join("agent-home").join(&mine).join("shared"))
+        .unwrap();
+    for (path, body) in [("shared/card.png", "card"), ("cuts/link.png", "private")] {
+        let opened = open("b", Some(&mine), std::path::Path::new(path));
+        assert_eq!(opened.map(|v| v.0), Ok(body.as_bytes().to_vec()), "{path}");
+    }
     let made = std::path::Path::new("out/sheet.png");
     fs::create_dir(project.join("out")).unwrap();
     fs::write(project.join(made), "sheet").unwrap();

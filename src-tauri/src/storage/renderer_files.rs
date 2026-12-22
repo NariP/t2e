@@ -195,10 +195,7 @@ pub(crate) fn conversation_media(
 ) -> Result<(Vec<u8>, &'static str)> {
     let mut requested = PathBuf::from(path);
     if requested.is_absolute() {
-        let file = requested.canonicalize().map_err(|_| "파일이 지워졌어요.")?;
-        let folder = file.parent().ok_or("파일이 지워졌어요.")?.to_owned();
-        let name = PathBuf::from(file.file_name().ok_or("파일이 지워졌어요.")?);
-        return read_media(&folder, &name);
+        return read_resolved(&requested);
     }
     let folders = match thread {
         Some(thread) => conversation_folders(root, space, thread, &mut requested)?,
@@ -228,10 +225,16 @@ pub(crate) fn conversation_media(
     let inside = relative
         .components()
         .all(|c| matches!(c, Component::Normal(_)));
-    if inside && !folder.join(relative).exists() {
-        return Err("파일이 지워졌어요.".into());
+    if inside {
+        return read_resolved(&folder.join(relative));
     }
     read_media(folder, relative)
+}
+fn read_resolved(path: &Path) -> Result<(Vec<u8>, &'static str)> {
+    let file = path.canonicalize().map_err(|_| "파일이 지워졌어요.")?;
+    let folder = file.parent().ok_or("파일이 지워졌어요.")?;
+    let name = PathBuf::from(file.file_name().ok_or("파일이 지워졌어요.")?);
+    read_media(folder, &name)
 }
 fn read_media(folder: &Path, relative: &Path) -> Result<(Vec<u8>, &'static str)> {
     let item = outputs::describe(folder, relative)?;
