@@ -3,7 +3,6 @@ import { scopeProjects, useBotView, useBots, useSyncedProjects } from "@/lib/bot
 import { openCaptureSource } from "@/lib/capture-records";
 import { signals } from "@/lib/signals";
 import { useStored } from "@/lib/stored";
-import { remoteWorkspace } from "@/lib/workspace";
 import { Check } from "lucide-react";
 import { useId, useState } from "react";
 import { type Option, readChoice, sendChoices, useSending } from "./next-actions";
@@ -25,10 +24,6 @@ const panels: PanelId[] = [
   "review",
   "changes",
 ];
-
-function isRemotePanel(panel: string) {
-  return panel === "deployments" || panel === "memory" || panel === "artifacts";
-}
 
 function Tasks({ botId, ids }: { botId: string; ids: string[] }) {
   const work = useBotView(botId);
@@ -83,7 +78,6 @@ function Choices({
       if (o.type === "reply") return !!sessionId;
       if (o.type === "open") {
         const panel = o.panel || o.target || "";
-        if (remoteWorkspace) return isRemotePanel(panel);
         return panel === "routines" || panels.includes(panel as PanelId);
       }
       const bot = bots.find((b) => b.id === o.botId);
@@ -116,8 +110,7 @@ function Choices({
   function pick(o: Option, index: number) {
     if (o.type === "open") {
       const panel = o.panel || o.target || "";
-      if (remoteWorkspace && isRemotePanel(panel)) signals.openRemotePage.send(panel);
-      else if (panel === "routines") signals.openRoutine.send({});
+      if (panel === "routines") signals.openRoutine.send({});
       else open(panel as PanelId);
       return;
     }

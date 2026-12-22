@@ -30,7 +30,10 @@ const bundle = build({
       setOrganizations([{id:"personal",name:"Personal"},{id:"work",name:"Work"}]);
       window.hostCommand = hostCommand;
       window.qr = value => renderToStaticMarkup(<QRCodeSVG value={value} marginSize={4} />);
-      window.phone = () => createRoot(document.getElementById("root")).render(<RemoteApp />);
+      import {Toaster} from "./components/ui/toast";
+      import {signals} from "./lib/signals";
+      window.signals = signals;
+      window.phone = () => createRoot(document.getElementById("root")).render(<><RemoteApp /><Toaster /></>);
       window.mount = () => createRoot(document.getElementById("root")).render(<RemoteSettings />);
     `,
   },
@@ -627,6 +630,16 @@ test("the phone keeps a conversation it just left and returns to Today after a l
   comeBackAfter(11);
   await view.find(() => opened() === today, "back in today");
   assert.equal(w.location.search, "");
+});
+test("the phone says a screen is Mac-only instead of ignoring the request", async (t) => {
+  const view = await paired(t, true, true, true);
+  const w = view.doc.defaultView;
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  w.signals.openRoutine.send({});
+  await view.find(
+    () => view.doc.body.textContent.includes("루틴 · Mac 전용 기능이에요"),
+    "Mac-only notice",
+  );
 });
 test("partial phone loads names before rendering and explains why Today is unavailable", async (t) => {
   const view = await paired(t, false, true);

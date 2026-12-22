@@ -1,13 +1,13 @@
 import { ConversationStrip } from "@/features/creative/Progress";
-import { GenerationPanel } from "@/features/creative/Studio";
 import { attempt } from "@/lib/attempt";
 import { useBotRoute } from "@/lib/bot-route";
 import { earlierChatIds, publishRemoteWorkspace } from "@/lib/bots";
-import { captureSourceTarget } from "@/lib/capture-records";
-import { showInCodeView } from "@/lib/code-view";
+import { captureSourceTarget, openCapture } from "@/lib/capture-records";
+import { revealCodeView, showInCodeView } from "@/lib/code-view";
 import { filterEngineCommands, resolveEngineCommand } from "@/lib/engine-commands";
 import { errorMessage } from "@/lib/error-text";
 import { setOrganizations } from "@/lib/orgs";
+import { type PhoneRoute, openPhonePanel } from "@/lib/phone-panels";
 import { PROVIDERS, type Provider, providerName } from "@/lib/providers";
 import {
   type Identity,
@@ -38,30 +38,30 @@ import { AgentMark } from "./agent-mark";
 import { ApprovalCard } from "./approval-card";
 import { BotNextApproval } from "./bot-next-approval";
 import { BotsPanel } from "./bots-panel";
-import { WorkflowList } from "./chat-blocks/workflow-list";
 import { ChatComposer } from "./chat-composer";
 import { setAttachmentDraft, useComposerAttachments } from "./composer-attachments";
 import { DeploymentChatCard, DeploymentDashboard } from "./deployment-dashboard";
 import { FollowupComposerContext, useFollowupComposer } from "./followup-composer";
 import { InlineMenu } from "./inline-menu";
+import { notifyMacOnly } from "./mac-only";
 import { savedModelSelection } from "./model-settings";
 import { NotificationInbox } from "./notification-inbox";
 import { ProjectContextPanel } from "./project-context-panel";
 import { RemoteArtifacts } from "./remote-artifacts";
 import { RemoteCode } from "./remote-code";
+import { type PhoneDialog, RemoteDialogs } from "./remote-dialogs";
 import { RemoteNavigation } from "./remote-navigation";
 import { type Outgoing, RemoteOutgoingMessage } from "./remote-outgoing-message";
 import { RemoteTranscript } from "./remote-transcript";
-import { ResumeSessionPicker } from "./resume-session-picker";
 import { RemoteTodayDrawers } from "./today-briefing-popover";
 import { Button } from "./ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
 import { useChatViewport } from "./use-chat-viewport";
 import { useHomeScreenInstall } from "./use-home-screen-install";
 import { useRemoteTheme } from "./use-remote-theme";
 import { WorkActivities } from "./work-activities";
+import { PanelOpener } from "./workbench";
 import "./remote.css";
 export default function RemoteApp() {
   const [voiceActive, setVoiceActive] = useState(false);
@@ -75,8 +75,7 @@ export default function RemoteApp() {
   const [projectId, setProjectId] = useState(
     () => new URLSearchParams(location.search).get("project") || "",
   );
-  const [workflowOpen, setWorkflowOpen] = useState(false);
-  const [generationOpen, showGeneration] = useState(false);
+  const [dialog, setDialog] = useState<PhoneDialog | null>(null);
   const [sessionId, setSessionId] = useState("");
   const [provider, setProvider] = useState<Provider>("claude");
   const [settings, setSettings] = useState(() => ({
@@ -92,7 +91,6 @@ export default function RemoteApp() {
   const [manage, setManage] = useState(false);
   const [target, setTarget] = useState("");
   const [handoff, setHandoff] = useState("");
-  const [resumeOpen, setResumeOpen] = useState(false);
   const theme = useRemoteTheme();
   const home = useHomeScreenInstall();
   const input = useRef<HTMLTextAreaElement>(null);
@@ -396,7 +394,7 @@ export default function RemoteApp() {
       },
     );
   }
-  signals.openRemotePage.useOn(setPage);
+  signals.openRoutine.useOn(() => notifyMacOnly("루틴"));
   signals.openBot.useOn((id) => void openBotChat(id));
   const arrived = pendingBotChat ? data.sessions.find((x) => x.id === pendingBotChat) : undefined;
   if (arrived) {
@@ -554,6 +552,23 @@ export default function RemoteApp() {
       input.current?.setSelectionRange(8, 8 + session.title.length);
     });
   }
+  const phoneOpen: Record<PhoneRoute, (panelOrg?: string) => void> = {
+    create: () => setDialog("create"),
+    workflow: () => setDialog("workflow"),
+    resume: () => setDialog("resume"),
+    tasks: () => setDialog("tasks"),
+    rename: editTitle,
+    changes: revealCodeView,
+    todo: () => openCapture({ view: "todo", readOnly: !identity?.execute }),
+    memory: () => setPage("memory"),
+    artifacts: () => setPage("artifacts"),
+    deployments: (panelOrg) => {
+      if (panelOrg && identity?.organizations.includes(panelOrg)) setDeploymentOrg(panelOrg);
+      setPage("deployments");
+    },
+  };
+  const openPanel = (id: string, panelOrg?: string) =>
+    openPhonePanel(id, phoneOpen, notifyMacOnly, panelOrg);
   function manageSession(command: PhoneCommand) {
     if (!session) {
       setError("기존 대화를 연 뒤 사용할 수 있어요.");
@@ -596,14 +611,8 @@ export default function RemoteApp() {
         if (command.prompt)
           send(active || session?.followUps?.length ? "queue" : undefined, command.prompt);
         return;
-      case "create":
-        showGeneration(true);
-        break;
-      case "workflow":
-        setWorkflowOpen(true);
-        break;
-      case "resume":
-        setResumeOpen(true);
+      case "panel":
+        if (command.panel) openPanel(command.panel);
         break;
       case "code":
         showInCodeView({ sessionId, tab: "changes", path: undefined });
@@ -620,7 +629,7 @@ export default function RemoteApp() {
   function submit() {
     if (busy || !identity?.execute || !projectId || attachment.loading || session?.archived) return;
     if (/^지금\s*만드는\s*거\s*보여\s*줘[.!?]?$/u.test(text)) {
-      showGeneration(true);
+      setDialog("create");
       setPrompt("");
       return;
     }
@@ -820,7 +829,7 @@ export default function RemoteApp() {
             org={project.org}
             bot={botChat}
             writable={identity.execute}
-            onFull={() => showGeneration(true)}
+            onFull={() => setDialog("create")}
           />
         )}
         {session?.archived && identity.execute && (
@@ -1005,52 +1014,6 @@ export default function RemoteApp() {
             <p role="alert">{errorMessage(session.error, "작업을 마치지 못했어요.")}</p>
           )}
         </RemoteTranscript>
-        <Dialog open={workflowOpen} onOpenChange={setWorkflowOpen}>
-          <DialogContent className="max-h-[90dvh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle>워크플로우</DialogTitle>
-            </DialogHeader>
-            {workflowOpen && (
-              <WorkflowList
-                thread={sessionId}
-                org={org}
-                projectId={projectId}
-                canExecute={identity.execute}
-              />
-            )}
-          </DialogContent>
-        </Dialog>
-        <Dialog open={generationOpen} onOpenChange={showGeneration}>
-          <DialogContent className="max-h-[90dvh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle>생성 현황</DialogTitle>
-            </DialogHeader>
-            {generationOpen && (
-              <GenerationPanel
-                key={sessionId}
-                thread={sessionId}
-                writable={identity.execute}
-                close={() => showGeneration(false)}
-              />
-            )}
-          </DialogContent>
-        </Dialog>
-        <Dialog open={resumeOpen} onOpenChange={setResumeOpen}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>대화 이어하기</DialogTitle>
-            </DialogHeader>
-            <ResumeSessionPicker
-              sessions={data.sessions}
-              projects={data.projects}
-              onOpen={async (s) => {
-                await refresh();
-                choose(s);
-                setResumeOpen(false);
-              }}
-            />
-          </DialogContent>
-        </Dialog>
         {renderComposer()}
       </>
     );
@@ -1147,60 +1110,73 @@ export default function RemoteApp() {
   };
   return (
     <FollowupComposerContext.Provider value={queueEdit.context}>
-      <main ref={viewportRef} className="remote-app" data-page={page}>
-        {projectId && <RemoteCode key={projectId} projectId={projectId} />}
-        <RemoteNavigation
-          theme={theme}
-          data={data}
-          project={project}
-          session={session}
-          page={page}
-          name={identity.name}
-          execute={identity.execute}
-          busy={busy}
-          onConversation={(p, s) => openConversation({ projectId: p.id, session: s })}
-          onPage={(id) => {
-            if (id === "create") {
-              setPage("work");
-              showGeneration(true);
-              return;
+      <PanelOpener open={openPanel}>
+        <main ref={viewportRef} className="remote-app" data-page={page}>
+          {projectId && <RemoteCode key={projectId} projectId={projectId} />}
+          <RemoteDialogs
+            open={dialog}
+            onClose={() => setDialog(null)}
+            sessionId={sessionId}
+            projectId={projectId}
+            org={org}
+            canExecute={identity.execute}
+            sessions={data.sessions}
+            projects={data.projects}
+            onResume={async (s) => {
+              await refresh();
+              choose(s);
+              setDialog(null);
+            }}
+          />
+          <RemoteNavigation
+            theme={theme}
+            data={data}
+            project={project}
+            session={session}
+            page={page}
+            name={identity.name}
+            execute={identity.execute}
+            busy={busy}
+            onConversation={(p, s) => openConversation({ projectId: p.id, session: s })}
+            onPage={(id) => {
+              if (id === "create") return setDialog("create");
+              if (id === "code")
+                return showInCodeView({ sessionId, tab: "changes", path: undefined });
+              if (id === "bots") setBotId("");
+              setPage(id);
+            }}
+            onBot={(id) => {
+              if (id && !id.startsWith("edit:")) {
+                void openBotChat(id);
+                return;
+              }
+              setBotId(id);
+              setPage("bots");
+            }}
+            botId={botId}
+            home={home}
+            onLogout={() =>
+              void act(async () => {
+                const response = await fetch("/api/logout", { method: "POST" });
+                if (!response.ok) throw new Error("연결을 해제하지 못했어요.");
+                initialized.current = false;
+                setOutbox([]);
+                changeProject("");
+                forgetVisit();
+                setOrganizations([]);
+                setIdentity(null);
+              })
             }
-            if (id === "code")
-              return showInCodeView({ sessionId, tab: "changes", path: undefined });
-            if (id === "bots") setBotId("");
-            setPage(id);
-          }}
-          onBot={(id) => {
-            if (id && !id.startsWith("edit:")) {
-              void openBotChat(id);
-              return;
-            }
-            setBotId(id);
-            setPage("bots");
-          }}
-          botId={botId}
-          home={home}
-          onLogout={() =>
-            void act(async () => {
-              const response = await fetch("/api/logout", { method: "POST" });
-              if (!response.ok) throw new Error("연결을 해제하지 못했어요.");
-              initialized.current = false;
-              setOutbox([]);
-              changeProject("");
-              forgetVisit();
-              setOrganizations([]);
-              setIdentity(null);
-            })
-          }
-        />
-        {syncNotice && <output className="remote-sync-notice">{syncNotice}</output>}
-        {error && (
-          <p className="remote-error" role="alert">
-            {error}
-          </p>
-        )}
-        {renderPage()}
-      </main>
+          />
+          {syncNotice && <output className="remote-sync-notice">{syncNotice}</output>}
+          {error && (
+            <p className="remote-error" role="alert">
+              {error}
+            </p>
+          )}
+          {renderPage()}
+        </main>
+      </PanelOpener>
     </FollowupComposerContext.Provider>
   );
 }

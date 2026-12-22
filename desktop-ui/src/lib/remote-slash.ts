@@ -1,38 +1,27 @@
+import { phoneRoute } from "./phone-panels.ts";
 import { slashCommands } from "./slash-commands.ts";
 
-type Run =
-  | "create"
-  | "workflow"
-  | "resume"
-  | "rename"
-  | "archive"
-  | "handoff"
-  | "page"
-  | "code"
-  | "new"
-  | "prompt";
+type Run = "panel" | "rename" | "code" | "archive" | "handoff" | "page" | "new" | "prompt";
 export type PhoneCommand = {
   name: string;
   label: string;
   description: string;
   run: Run;
+  panel?: string;
   page?: string;
   prompt?: string;
 };
 
-const shared: Record<string, { run: Run; page?: string }> = {
-  create: { run: "create" },
-  workflow: { run: "workflow" },
-  resume: { run: "resume" },
-  rename: { run: "rename" },
-  new: { run: "new" },
-  artifacts: { run: "page", page: "artifacts" },
-  memory: { run: "page", page: "memory" },
-  inbox: { run: "page", page: "inbox" },
-  deployments: { run: "page", page: "deployments" },
-  changes: { run: "code" },
-  storage: { run: "prompt" },
-};
+const ownRun: Record<string, Run> = { rename: "rename", changes: "code" };
+const phonePages = ["inbox"];
+
+function phoneRun(c: (typeof slashCommands)[number]): Partial<PhoneCommand> | null {
+  if ("panel" in c)
+    return phoneRoute(c.panel) ? { run: ownRun[c.name] ?? "panel", panel: c.panel } : null;
+  if ("page" in c) return phonePages.includes(c.page) ? { run: "page", page: c.page } : null;
+  if ("prompt" in c) return c.name === "storage" ? { run: "prompt", prompt: c.prompt } : null;
+  return c.action === "new" ? { run: "new" } : null;
+}
 
 const phoneOnly: PhoneCommand[] = [
   {
@@ -46,10 +35,9 @@ const phoneOnly: PhoneCommand[] = [
 
 export const phoneCommands: PhoneCommand[] = [
   ...slashCommands.flatMap((c): PhoneCommand[] => {
-    const how = shared[c.name];
-    if (!how) return [];
-    const prompt = "prompt" in c ? c.prompt : undefined;
-    return [{ name: c.name, label: c.label, description: c.description, ...how, prompt }];
+    const how = phoneRun(c);
+    if (!how?.run) return [];
+    return [{ name: c.name, label: c.label, description: c.description, ...how, run: how.run }];
   }),
   ...phoneOnly,
 ];

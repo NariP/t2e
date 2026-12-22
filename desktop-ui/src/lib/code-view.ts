@@ -27,6 +27,7 @@ export function showInCodeView(next: {
 }) {
   set({ ...next, sessionId: next.sessionId ?? useTarget.getState().sessionId });
 }
+export const revealCodeView = () => set({});
 export function useCodeTarget() {
   return useTarget();
 }

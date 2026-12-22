@@ -5,6 +5,7 @@ import { KIND_NAMES, draftChanges, draftRows, flowSteps } from "@/lib/addon-draf
 import type { AddonDraftReply } from "@/lib/ipc.generated";
 import { call, remoteWorkspace } from "@/lib/workspace";
 import { useState } from "react";
+import { notifyMacOnly } from "../mac-only";
 import { requestSettingsTab } from "../settings-panel";
 import { Button } from "../ui/button";
 import { ErrorLine } from "../ui/error-line";
@@ -47,6 +48,7 @@ export function ChatAddonDraft({ id, canExecute }: { id: string; canExecute: boo
   };
   const exportIt = () => {
     if (!review || !canExecute) return;
+    if (remoteWorkspace) return notifyMacOnly("내보내기");
     return run("export", async () => {
       if (!review.artifactId) return;
       const folder = await library.export(review.artifactId, review.context);
@@ -132,8 +134,7 @@ export function ChatAddonDraft({ id, canExecute }: { id: string; canExecute: boo
             {review.base ? "원본에 반영했어요." : "원본으로 저장했어요."} 내보내야 배포본이
             바뀌어요.
           </output>
-          {canExecute && review.artifactId && remoteWorkspace && <p>Mac에서 열어 주세요.</p>}
-          {canExecute && review.artifactId && !remoteWorkspace && (
+          {canExecute && review.artifactId && (
             <div className="addon-draft-buttons">
               <Button size="sm" variant="outline" disabled={busy} onClick={() => void exportIt()}>
                 내보내기

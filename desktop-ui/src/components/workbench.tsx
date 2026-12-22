@@ -19,6 +19,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -87,6 +88,23 @@ const Context = createContext<{
   setScope: (scope: string) => void;
 }>({ scope: "", open: () => {}, active: null, tabs: [], setScope: () => {} });
 export const useWorkbench = () => useContext(Context);
+export function PanelOpener({
+  open,
+  children,
+}: { open: (id: PanelId, org?: string) => void; children: ReactNode }) {
+  const latest = useRef(open);
+  useLayoutEffect(() => {
+    latest.current = open;
+  });
+  const [value] = useState(() => ({
+    scope: "",
+    open: (id: PanelId, org?: string) => latest.current(id, org),
+    active: null,
+    tabs: [],
+    setScope: () => {},
+  }));
+  return <Context value={value}>{children}</Context>;
+}
 export function WorkbenchScope({ value }: { value: string | null }) {
   const { setScope } = useWorkbench();
   useEffect(() => {

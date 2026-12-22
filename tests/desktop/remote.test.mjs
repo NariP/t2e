@@ -177,9 +177,11 @@ test("continuing a git conflict reports conflict without success", async (t) => 
   assert.ok(!view.doc.querySelector("output"));
   assert.match(view.doc.querySelector("[role=alert]").textContent, /conflict/u);
 });
-test("Mac-only export and account setup use a phone handoff", () => {
-  for (const block of ["addon-draft", "connector-draft"]) {
-    const card = readFileSync(`desktop-ui/src/components/chat-blocks/${block}.tsx`, "utf8");
-    assert.ok(card.includes("remoteWorkspace") && card.includes("Mac에서 열어 주세요"));
-  }
+test("Mac-only export and account setup keep their buttons on the phone", () => {
+  const card = (block) =>
+    readFileSync(`desktop-ui/src/components/chat-blocks/${block}.tsx`, "utf8");
+  for (const block of ["addon-draft", "connector-draft"])
+    assert.ok(!card(block).includes("Mac에서 열어 주세요"), block);
+  assert.ok(card("addon-draft").includes("notifyMacOnly"));
+  assert.ok(!card("connector-draft").includes("remoteWorkspace"));
 });

@@ -15,20 +15,24 @@ const fixture = build({
     window.publishWorkspace = publishRemoteWorkspace;
     import { signals } from "./desktop-ui/src/lib/signals";
     window.signals = signals;
+    import { PanelOpener } from "./desktop-ui/src/components/workbench";
+    window.opened = [];
     const root = createRoot(document.getElementById("root"));
     window.cardLanguages = CHAT_CARDS.map((card) => card.language);
     window.renderReply = (text, assistant = true) =>
       flushSync(() =>
         root.render(
-          <ChatMarkdown
-            key={Math.random()}
-            text={text}
-            projectId="today"
-            sessionId="session-1"
-            messageId="message-1"
-            canExecute
-            assistant={assistant}
-          />,
+          <PanelOpener open={(id) => window.opened.push(id)}>
+            <ChatMarkdown
+              key={Math.random()}
+              text={text}
+              projectId="today"
+              sessionId="session-1"
+              messageId="message-1"
+              canExecute
+              assistant={assistant}
+            />
+          </PanelOpener>,
         ),
       );
   `,
@@ -261,15 +265,16 @@ test("F01-20 only exclusive questions send immediately and open leaves pending c
   assert.equal(opened, 1);
   assert.ok(ui.get("보내기"));
   assert.equal(ui.w.localStorage.getItem(nextKey), null);
-  const phone = await nextCard(t, [reply("go"), { type: "open", panel: "memory", label: "open" }]);
-  let page = "";
-  phone.w.signals.openRemotePage.on((name) => {
-    page = name;
-  });
+  const phone = await nextCard(t, [
+    reply("go"),
+    { type: "open", panel: "memory", label: "open" },
+    { type: "open", panel: "settings", label: "mac only" },
+  ]);
   await phone.click("go");
   await phone.click("보내기");
   await phone.click("open");
-  assert.equal(page, "memory");
+  await phone.click("mac only");
+  assert.deepEqual([...phone.w.opened], ["memory", "settings"]);
   assert.deepEqual(
     phone.calls.map(([, args]) => args.prompt),
     ["go"],

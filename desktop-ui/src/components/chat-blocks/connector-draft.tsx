@@ -1,6 +1,6 @@
 import { draftDetails, isOperation } from "@/lib/connector-actions";
 import { signals } from "@/lib/signals";
-import { call, remoteWorkspace } from "@/lib/workspace";
+import { call } from "@/lib/workspace";
 import { useState } from "react";
 import { OperationBadge } from "../operation-badge";
 import { Button } from "../ui/button";
@@ -86,8 +86,7 @@ export function ChatConnectorDraft({ id, canExecute }: { id: string; canExecute:
               ) : (
                 <>
                   <p className="connector-draft-line">이 조직에 연결할 계정이 없어요.</p>
-                  {canExecute && remoteWorkspace && <p>Mac에서 열어 주세요.</p>}
-                  {canExecute && !remoteWorkspace && (
+                  {canExecute && (
                     <Button
                       size="sm"
                       variant="outline"
