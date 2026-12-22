@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { DEV_ID, runningWork, signingIdentity } from "../../scripts/dev-app.mjs";
+import { DEV_ID, appRunning, runningWork, signingIdentity } from "../../scripts/dev-app.mjs";
 import { knownVersion } from "../../scripts/dev-profile.mjs";
 
 test("the dev app build uses its own bundle name and identifier", async () => {
@@ -58,4 +58,20 @@ test("a workspace written by a newer checkout is not touched", async (t) => {
   db.exec(`PRAGMA user_version=${knownVersion() + 1}`);
   db.close();
   assert.throws(() => runningWork(file), /newer version/);
+});
+
+test("helper processes that share the app binary do not count as the app still running", () => {
+  const bin = "/Applications/t2e.Dev.app/Contents/MacOS/t2e";
+  assert.equal(appRunning([`3440 ${bin}`]), true);
+  assert.equal(
+    appRunning([`96602 ${bin} --collect-notifications`, `3468 ${bin} chrome-extension://sample/`]),
+    false,
+  );
+  assert.equal(appRunning([`96602 ${bin} --collect-notifications`, `3440 ${bin}`]), true);
+  assert.equal(
+    appRunning([`7 ${bin} --some-new-flag`]),
+    true,
+    "unknown arguments stay on the safe side",
+  );
+  assert.equal(appRunning(["", "812 /usr/bin/other"]), false);
 });

@@ -65,8 +65,20 @@ function build() {
   return join(env.CARGO_TARGET_DIR || resolve("src-tauri/target"), "release/bundle/macos", NAME);
 }
 
+const BINARY = `${NAME}/Contents/MacOS/t2e`;
+const HELPER_ARGUMENTS = ["--collect-notifications", "chrome-extension://"];
+
+export function appRunning(processes) {
+  return processes.some((line) => {
+    const at = line.indexOf(BINARY);
+    if (at < 0) return false;
+    const args = line.slice(at + BINARY.length).trim();
+    return !HELPER_ARGUMENTS.some((helper) => args.startsWith(helper));
+  });
+}
+
 const isRunning = () =>
-  spawnSync("pgrep", ["-f", `${NAME}/Contents/MacOS/t2e`], { stdio: "ignore" }).status === 0;
+  appRunning(spawnSync("pgrep", ["-fl", BINARY], { encoding: "utf8" }).stdout.split("\n"));
 
 async function install(built, force) {
   const busy = runningWork(
