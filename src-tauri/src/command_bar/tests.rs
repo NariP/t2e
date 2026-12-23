@@ -13,6 +13,7 @@ fn command_bar_permits_only_its_commands_on_the_shell_origin() {
         "command_bar_stop",
         "command_bar_dismiss",
         "command_bar_clear",
+        "command_bar_pick",
         "command_bar_fit",
         "command_bar_drag",
         "command_bar_input",
@@ -78,6 +79,7 @@ fn capture() -> FrontWindow {
         bundle_id: "example.fixture".into(),
         window_title: "한".repeat(161),
         window_id: Some("w-999".into()),
+        windows: Vec::new(),
     }
 }
 
@@ -299,6 +301,61 @@ fn the_panel_stays_until_it_is_closed() {
         Mode::Hud.after(false, Some("running"), true, false),
         Mode::Approval
     );
+}
+
+fn shown(id: i64, app: &str, bundle: &str, title: &str) -> windows::Visible {
+    windows::Visible {
+        id,
+        pid: 1,
+        app_name: app.into(),
+        bundle_id: bundle.into(),
+        window_title: title.into(),
+        x: 0.0,
+        y: 0.0,
+        width: 400.0,
+        height: 300.0,
+    }
+}
+
+fn picked(app: &str, bundle: &str, title: &str) -> WindowRef {
+    WindowRef {
+        app_name: app.into(),
+        bundle_id: bundle.into(),
+        window_title: title.into(),
+    }
+}
+
+#[test]
+fn attached_windows_follow_the_remembered_choice() {
+    let visible = windows::allowed(vec![
+        shown(1, "Files", "example.files", "Downloads"),
+        shown(2, "Files", "example.files", "Documents"),
+        shown(3, "Notes", "example.notes", "Groceries\u{7}"),
+        shown(4, "Passwords", "com.apple.Passwords", "Vault"),
+        shown(5, "Browser", "example.browser", "A new tab title"),
+    ]);
+    assert_eq!(
+        visible.iter().map(|w| w.id).collect::<Vec<_>>(),
+        [1, 2, 3, 5]
+    );
+    assert_eq!(visible[2].window_title, "Groceries");
+    let titles = |picked: &[WindowRef]| -> Vec<String> {
+        windows::attached(&visible, picked)
+            .into_iter()
+            .map(|w| w.window_title)
+            .collect()
+    };
+    assert_eq!(titles(&[]).len(), 4);
+    let choice = [
+        picked("Files", "example.files", "Documents"),
+        picked("Browser", "example.browser", "An older tab title"),
+    ];
+    assert_eq!(titles(&choice), ["Documents", "A new tab title"]);
+    let closed = [picked("Files", "example.files", "Trash")];
+    assert_eq!(windows::chosen(&visible, &closed), Vec::<i64>::new());
+    assert_eq!(titles(&closed).len(), 4);
+    let stale: Settings = serde_json::from_value(json!({"enabled": true})).unwrap();
+    assert!(stale.windows.is_empty());
 }
 
 #[test]

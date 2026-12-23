@@ -131,6 +131,9 @@ fn open_now(app: &AppHandle, toggle: bool) {
         let app = app.clone();
         let root = root.0.clone();
         tauri::async_runtime::spawn_blocking(move || {
+            if let Ok(preferences) = settings(&ProfileRoot(root.clone())) {
+                super::windows::refresh(&app, &preferences);
+            }
             let id = crate::agent_desktop::front_window_id(&root, &source);
             if let Ok(mut bar) = app.state::<CommandBar>().0.lock() {
                 if bar.generation == generation && bar.mode == Mode::Input {

@@ -435,6 +435,7 @@ fn main() {
                 t2e::command_bar::command_bar_stop,
                 t2e::command_bar::command_bar_dismiss,
                 t2e::command_bar::command_bar_clear,
+                t2e::command_bar::command_bar_pick,
                 t2e::command_bar::command_bar_fit,
                 t2e::command_bar::command_bar_drag,
                 t2e::command_bar::command_bar_input,

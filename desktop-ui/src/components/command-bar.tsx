@@ -111,6 +111,7 @@ export default function CommandBar() {
   };
   const dismiss = () => void run(() => invoke("command_bar_dismiss"));
   const clear = () => void run(() => invoke("command_bar_clear"));
+  const pick = () => void run(() => invoke("command_bar_pick"));
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter" && !event.shiftKey) {
@@ -163,6 +164,7 @@ export default function CommandBar() {
       onReset={reset}
       onDismiss={dismiss}
       onClear={clear}
+      onPick={pick}
       onOpenInput={input}
       onStop={() => void run(() => invoke("command_bar_stop"))}
       onAnswer={(answer) => {

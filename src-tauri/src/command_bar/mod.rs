@@ -2,6 +2,8 @@ mod commands;
 mod conversation;
 pub use commands::*;
 mod window;
+mod windows;
+pub use windows::{command_bar_pick, WindowRef};
 
 use crate::profile::ProfileRoot;
 use serde::{Deserialize, Serialize};
@@ -27,6 +29,7 @@ pub fn window_permits(label: &str, command: &str, url: &url::Url, development: b
                 | "command_bar_stop"
                 | "command_bar_dismiss"
                 | "command_bar_clear"
+                | "command_bar_pick"
                 | "command_bar_fit"
                 | "command_bar_drag"
                 | "command_bar_input"
@@ -56,6 +59,8 @@ pub(crate) struct FrontWindow {
     pub window_title: String,
     #[serde(default)]
     pub window_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub windows: Vec<WindowRef>,
 }
 
 impl FrontWindow {
@@ -77,6 +82,7 @@ impl FrontWindow {
             .take(160)
             .collect();
         self.window_id = None;
+        self.windows.clear();
         Some(self)
     }
 }
@@ -134,6 +140,7 @@ pub struct Settings {
     shortcut: Shortcut,
     attach_frontmost_window: bool,
     hud_position: HudPosition,
+    windows: Vec<WindowRef>,
 }
 
 impl Default for Settings {
@@ -143,6 +150,7 @@ impl Default for Settings {
             shortcut: Shortcut::default(),
             attach_frontmost_window: true,
             hud_position: HudPosition::TopRight,
+            windows: Vec::new(),
         }
     }
 }

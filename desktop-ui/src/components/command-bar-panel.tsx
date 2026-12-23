@@ -6,10 +6,57 @@ import { Textarea } from "@/components/ui/input";
 import { VoiceInput } from "@/components/voice-input";
 import { startOverlayDrag, useOverlayFit } from "@/lib/command-bar-frame";
 import type { BarStatus, Settings } from "@/lib/ipc.generated";
-import { ArrowUp } from "lucide-react";
+import { ArrowUp, Crosshair } from "lucide-react";
 import { type KeyboardEvent, type RefObject, useEffect, useRef, useState } from "react";
 
 const MAX_FIELD_HEIGHT = 72;
+
+function targetHint(state: BarStatus) {
+  if (!state.settings.attachFrontmostWindow) return "창 정보를 붙이지 않아요 · 눌러서 창 고르기";
+  const names = (state.context?.windows ?? []).map((w) =>
+    w.windowTitle ? `${w.appName} · ${w.windowTitle}` : w.appName,
+  );
+  const scope = state.settings.windows.length ? "고른 창" : "보이는 창 전체";
+  return names.length ? `${scope}: ${names.join(", ")}` : `${scope} · 눌러서 창 고르기`;
+}
+
+function TargetButton({
+  state,
+  hidden,
+  disabled,
+  onPick,
+}: {
+  state: BarStatus;
+  hidden: boolean;
+  disabled: boolean;
+  onPick: () => void;
+}) {
+  const count = state.settings.windows.length;
+  const isOff = !state.settings.attachFrontmostWindow;
+  const tone = count ? "text-brand" : "";
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      hidden={hidden}
+      disabled={disabled}
+      aria-label="창 고르기"
+      title={targetHint(state)}
+      className="relative -mx-1"
+      onClick={onPick}
+    >
+      <span className={`flex ${tone} ${isOff ? "opacity-40" : ""}`}>
+        <Crosshair />
+      </span>
+      {count > 0 && (
+        <span className="absolute -top-0.5 -right-0.5 min-w-3.5 rounded-full bg-brand px-0.5 text-center text-[10px] leading-[14px] font-semibold text-brand-foreground">
+          {count}
+        </span>
+      )}
+    </Button>
+  );
+}
 
 export function CommandBarPanel({
   state,
@@ -29,6 +76,7 @@ export function CommandBarPanel({
   onReset,
   onDismiss,
   onClear,
+  onPick,
   onSettings,
   onFrameError,
   canDecide,
@@ -53,6 +101,7 @@ export function CommandBarPanel({
   onReset: () => void;
   onDismiss: () => void;
   onClear: () => void;
+  onPick: () => void;
   onSettings: (enabled: boolean, shortcut: Settings["shortcut"], attach: boolean) => void;
   onFrameError: (reason: unknown) => void;
   canDecide: boolean;
@@ -101,6 +150,7 @@ export function CommandBarPanel({
           onSettings={onSettings}
           onFrameError={onFrameError}
         />
+        <TargetButton state={state} hidden={recording} disabled={busy} onPick={onPick} />
         <Textarea
           bare
           ref={fieldRef}

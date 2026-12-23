@@ -409,5 +409,6 @@ pub fn command_bar_set(
     )
     .map_err(crate::err)?;
     window::shortcut(&app, &settings);
+    super::windows::refresh(&app, &settings);
     Ok(settings)
 }

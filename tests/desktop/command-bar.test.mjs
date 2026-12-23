@@ -17,6 +17,7 @@ test("command bar is a separate event-only webview with generated command respon
     "stop",
     "dismiss",
     "clear",
+    "pick",
     "input",
     "reset",
     "set",
@@ -54,6 +55,7 @@ test("Tii Overlay shows its work under the input, stops, reopens input, and rese
   let lastReply = null;
   let work = null;
   let cleared = 0;
+  let picks = [];
   let dismissed = 0;
   const submissions = [];
   const app = mountDesktop(
@@ -69,7 +71,12 @@ test("Tii Overlay shows its work under the input, stops, reopens input, and rese
             work,
             status: work ? "running" : null,
             progress: work ? { said: "막대가 떴는지 볼게요", text: "Read", steps: 1 } : null,
-            settings: { enabled: true, shortcut: "Alt+Space", attachFrontmostWindow: true },
+            settings: {
+              enabled: true,
+              shortcut: "Alt+Space",
+              attachFrontmostWindow: true,
+              windows: picks,
+            },
           };
         }
         if (command === "command_bar_submit") {
@@ -88,6 +95,10 @@ test("Tii Overlay shows its work under the input, stops, reopens input, and rese
           work = null;
           lastReply = "열었어요";
           mode = "hud";
+          return;
+        }
+        if (command === "command_bar_pick") {
+          picks = [{ appName: "Files", bundleId: "example.files", windowTitle: "Downloads" }];
           return;
         }
         if (command === "command_bar_clear") {
@@ -154,6 +165,11 @@ test("Tii Overlay shows its work under the input, stops, reopens input, and rese
     await app.click("메뉴");
     await app.click("새 세션");
     await app.find(() => !app.doc.body.textContent.includes("열었어요"), "reset session");
+    await app.click("창 고르기");
+    await app.find(
+      () => app.doc.querySelector('button[aria-label="창 고르기"]')?.textContent === "1",
+      "picked window count on the target",
+    );
     await app.click("메뉴");
     await app.click("오버레이 닫기");
     await app.find(() => dismissed === 1, "closed from the menu");
