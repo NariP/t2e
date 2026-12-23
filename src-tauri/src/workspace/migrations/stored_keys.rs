@@ -41,8 +41,6 @@ impl Column {
         } = self;
         let document = format!("CASE WHEN json_valid(d.{name}) THEN d.{name} ELSE '{{}}' END");
         let keys = if array {
-            // json_each returns raw SQL text for scalar strings. Only object
-            // elements can own one of the fields.
             format!(
                 "SELECT d.rowid,element.fullkey FROM {table} d
                  JOIN json_each({document},?1) element
@@ -88,8 +86,6 @@ impl Column {
                     "Conflicting keys in {table}.{name}: {old_path} and {new_path}"
                 ));
             }
-            // Keep JSON type and precision, including JSON null and integers
-            // too large for a JavaScript number.
             update
                 .execute(params![id, old_path, new_path])
                 .map_err(err)?;

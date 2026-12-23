@@ -1,2 +1,3 @@
 pnpm lint
 node scripts/toolchain.mjs cargo fmt --manifest-path src-tauri/Cargo.toml --check
+node scripts/toolchain.mjs cargo test --quiet --locked --manifest-path quality/rust-properties/Cargo.toml --test source_policy

@@ -168,7 +168,6 @@ pub struct WorkerLocation {
 pub struct RemoteWorkerLocation {
     id: String,
     name: String,
-    // This snapshot belongs to the installed worker version. Older workers can omit keys.
     capabilities: Value,
     connector_id: Option<String>,
     account_id: Option<String>,
@@ -215,7 +214,6 @@ pub enum JobReply {
     Hosts(WorkerHosts),
     Connected(WorkerConnected),
     Disconnected(WorkerDisconnected),
-    // The selected worker owns the shape of its add-on and tool result.
     WorkerResult(Value),
 }
 fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {

@@ -1,4 +1,3 @@
-//! One-shot scripts: the fast route for changes a command can make without touching a window.
 use serde_json::{json, Value};
 use std::time::Duration;
 

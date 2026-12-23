@@ -126,7 +126,6 @@ fn bootstrap_empty(db: &mut Connection, root: &Path) -> Result<bool> {
         return Ok(false);
     }
 
-    // Commit the empty attachment store first so a restart can attach it once the workspace is current.
     let media = crate::storage::media_database::initialize(root)?;
     let detached: bool = media
         .query_row("SELECT EXISTS(SELECT 1 FROM media_objects)", [], |row| {

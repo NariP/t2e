@@ -171,7 +171,6 @@ pub(super) fn prepare(db: &Connection, root: &Path, current_backup: Option<&Path
             .is_ok_and(|snapshot| version(&snapshot).is_ok_and(|found| found == VERSION - 1))
     });
     if current_backup.is_none() {
-        // A legacy table rebuild may have increased the DB size before the split.
         require_room(db, root)?;
     }
     backup::before_media_split(db, root, current_backup)?;

@@ -22,7 +22,6 @@ fn context() -> tauri::Context {
     tauri::generate_context!()
 }
 
-/// Runs this process as the helper that only shows the workspace upgrade notice.
 fn show_upgrade_notice(language: String, theme: String) {
     use std::sync::{Arc, Mutex};
     use t2e::upgrade_notice::{script, PAGE, SIZE};
@@ -58,7 +57,6 @@ fn show_upgrade_notice(language: String, theme: String) {
                     .build()?;
             let handle = app.handle().clone();
             std::thread::spawn(move || {
-                // The main process closes this pipe when the upgrade ends, or when it dies.
                 for line in std::io::stdin().lines().map_while(Result::ok) {
                     if let Ok(mut latest) = latest.lock() {
                         *latest = line;
@@ -132,7 +130,6 @@ fn main() {
             )?;
             let notice = t2e::upgrade_notice::watch(&path);
             let started = ProfileRoot::start(path.clone());
-            // The notice closes before the main window or the failure dialog appears.
             drop(notice);
             let root = match started {
                 Ok(root) => root,

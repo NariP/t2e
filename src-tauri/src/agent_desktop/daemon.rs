@@ -11,8 +11,6 @@ use std::{
     time::Instant,
 };
 
-/// How a caller waits for the worker's reply: `None` means the reply was lost.
-/// Tests pass a wait that ends on an event, so no outcome depends on the clock.
 type Wait<'a> = &'a dyn Fn(&Receiver<Reply>, Instant) -> Option<Reply>;
 
 fn until(receive: &Receiver<Reply>, deadline: Instant) -> Option<Reply> {
@@ -61,7 +59,6 @@ impl Daemon {
         let mut output = BufReader::new(child.stdout.take().expect("daemon stdout is piped"));
         let (send, requests) = mpsc::sync_channel::<Vec<u8>>(1);
         let (replies, receive) = mpsc::sync_channel(1);
-        // The caller keeps the process handle so blocked pipe I/O cannot delay a kill.
         std::thread::spawn(move || {
             while let Ok(request) = requests.recv() {
                 if input
@@ -164,8 +161,6 @@ impl Daemon {
         {
             return (reply.result, reply.events);
         }
-        // A written or partially written action may already have been delivered.
-        // Retire this worker. Only a subsequent caller may start another one.
         *slot = None;
         (unknown_result(), Vec::new())
     }
@@ -211,8 +206,6 @@ mod tests {
 
     #[test]
     fn a_lost_request_kills_the_worker_and_is_never_replayed_after_restart() {
-        // The stalled worker announces the click on a named pipe, so the test
-        // gives up on an event and never on elapsed time.
         let fixture = r#"#!/bin/sh
 marker="$AGENT_DESKTOP_HOME/requests"
 while IFS= read -r line; do

@@ -31,7 +31,6 @@ pub(super) fn conversation(tx: &Transaction) -> Result<()> {
     tx.execute_batch("DROP TRIGGER renderer_thread_created;")
         .map_err(err)?;
     tables(tx, include_str!("strict/conversation.sql"))?;
-    // The table rebuild reinstalls the three original FTS synchronization triggers.
     tx.execute_batch(
         "INSERT INTO memories_fts(memories_fts) VALUES('rebuild');
          CREATE TRIGGER renderer_thread_created AFTER INSERT ON threads BEGIN
@@ -55,7 +54,6 @@ pub(super) fn jobs(tx: &Transaction) -> Result<()> {
     ] {
         rename(tx, table, old, new)?;
     }
-    // The runner has foreign keys off during rebuilds, including this existing cascade.
     tx.execute_batch(
         "DELETE FROM project_folder_cards
          WHERE token IN (
@@ -94,8 +92,6 @@ pub(super) fn workspace(tx: &Transaction) -> Result<()> {
         rename(tx, table, "created", "created_at")?;
     }
     clear_missing_thread(tx, "swarm_members", "thread_id")?;
-    // The pre-STRICT lead column is NOT NULL. Convert dangling IDs and the
-    // empty sentinel in its SELECT mapping while copying to the nullable column.
     tables(tx, include_str!("strict/workspace.sql"))?;
     tx.execute_batch("CREATE INDEX swarm_members_thread ON swarm_members(thread_id);")
         .map_err(err)
@@ -139,8 +135,6 @@ fn tables(tx: &Transaction, definitions: &str) -> Result<()> {
     Ok(())
 }
 
-// Pre-array releases saved a single organization ID as plain text. Preserve its
-// scope as a one-item list, and leave malformed content to fail the JSON CHECK.
 const REMOTE_ORG: &str = "CASE WHEN length(org) BETWEEN 1 AND 120
     AND org NOT GLOB '*[^A-Za-z0-9_-]*' AND NOT json_valid(org)
     THEN json_array(org) ELSE org END";
@@ -170,7 +164,6 @@ fn copy_table(tx: &Transaction, table: &str, definition: &str) -> Result<()> {
             Some((column.as_str(), expr))
         })
         .collect();
-    // A rowid alias is already copied through its INTEGER PRIMARY KEY column.
     if !definition.ends_with("WITHOUT ROWID") {
         let own_rowid: bool = tx.query_row(
             "SELECT NOT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE pk=1 AND type='INTEGER')

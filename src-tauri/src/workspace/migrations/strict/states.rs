@@ -1,10 +1,8 @@
 use super::Result;
 use rusqlite::Transaction;
 
-/// Read the constraints in this version's fixed DDL so retries report how many existing rows
-/// would fail. A new application state must always ship with a new migration.
 pub(super) fn check_rows(tx: &Transaction, table: &str, definition: &str) -> Result<()> {
-    let states = SQL_STATE_DOMAINS
+    let states = FROZEN_STATE_DOMAINS
         .iter()
         .filter(|(owner, _, _)| *owner == table)
         .map(|(_, column, values)| (*column, Some(*values)))
@@ -54,9 +52,7 @@ fn other_states(table: &str) -> &'static [&'static str] {
     }
 }
 
-// These domains belong to the frozen STRICT migrations. The state changes are written
-// by SQLite transitions. Changing a domain in the application requires a later migration.
-macro_rules! states {
+macro_rules! frozen_migration_states {
     ($($name:ident ($table:ident.$column:ident) { $($variant:ident = $value:literal),+ })+) => {
         $(
             #[derive(Clone, Copy)]
@@ -68,13 +64,13 @@ macro_rules! states {
             }
         )+
 
-        const SQL_STATE_DOMAINS: &[(&str, &str, &[&str])] = &[
+        const FROZEN_STATE_DOMAINS: &[(&str, &str, &[&str])] = &[
             $((stringify!($table), stringify!($column), &[$($name::$variant.name()),+])),+
         ];
     };
 }
 
-states! {
+frozen_migration_states! {
     AddonDraftsState (addon_drafts.state) {
         Draft = "draft", Discarded = "discarded", Saved = "saved"
     }
@@ -191,7 +187,7 @@ fn s3c_state_enums_match_the_schema_checks() {
     let db = rusqlite::Connection::open_in_memory().unwrap();
     db.execute_batch(schema).unwrap();
 
-    let mut bindings = SQL_STATE_DOMAINS
+    let mut bindings = FROZEN_STATE_DOMAINS
         .iter()
         .map(|&(table, column, values)| {
             (

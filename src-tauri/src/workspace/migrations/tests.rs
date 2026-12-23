@@ -797,7 +797,6 @@ fn retry_keeps_the_original_when_an_older_app_clears_the_marker() {
     apply_fixture(&mut db, root.path(), &failing).unwrap_err();
     drop(db);
 
-    // S4 cleared the marker on a successful open at its own latest version.
     backup::settled(root.path());
     let mut older = Connection::open(file(&root)).unwrap();
     older
@@ -1531,6 +1530,20 @@ fn s7_media_child_process() {
     };
     model::database(Path::new(&root)).unwrap();
     panic!("migration did not stop at the requested step");
+}
+
+#[test]
+fn a_first_open_that_cannot_make_the_attachment_store_leaves_the_workspace_to_be_made_again() {
+    let root = tempdir().unwrap();
+    let blocked = root.path().join(crate::storage::media_database::FILE);
+    std::fs::create_dir(&blocked).unwrap();
+    assert!(model::database(root.path()).is_err());
+    let left = Connection::open(root.path().join("workspace.sqlite3")).unwrap();
+    assert_eq!(version(&left).unwrap(), 0);
+    drop(left);
+    std::fs::remove_dir(&blocked).unwrap();
+    let db = model::database(root.path()).unwrap();
+    assert_eq!(version(&db).unwrap(), LATEST);
 }
 
 #[test]

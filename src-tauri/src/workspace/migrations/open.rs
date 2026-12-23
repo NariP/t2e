@@ -299,10 +299,8 @@ fn restore_attachments(root: &Path, source: Option<&Connection>) -> Result<()> {
         }
     }
 
-    // The replaced bytes and WAL were saved before this runs. Stage a usable replacement
-    // on the same filesystem, so an interruption can never leave a partially written file.
-    let staged = tempfile::tempdir_in(root).map_err(err)?;
-    let mut current = media::initialize(staged.path())?;
+    let staged_on_same_disk = tempfile::tempdir_in(root).map_err(err)?;
+    let mut current = media::initialize(staged_on_same_disk.path())?;
     if let Some(source) = source {
         media_split::copy_objects(source, &mut current, false)?;
         media_split::verify_objects(source, &current)?;
@@ -314,7 +312,7 @@ fn restore_attachments(root: &Path, source: Option<&Connection>) -> Result<()> {
         return Err("The replacement attachment database is still busy.".into());
     }
     drop(current);
-    let replacement = staged.path().join(media::FILE);
+    let replacement = staged_on_same_disk.path().join(media::FILE);
     File::open(&replacement)
         .and_then(|file| file.sync_all())
         .map_err(err)?;

@@ -75,7 +75,6 @@ pub fn stop_work(session_id: String) -> Result<(), String> {
     crate::jobs::wake_waiting_runs();
     Ok(())
 }
-/// A stop the user asked for keeps their queued messages from sending by themselves.
 fn hold_queue(db: &rusqlite::Connection, thread: &str) -> Result<(), String> {
     db.execute(
         "UPDATE followups SET state='held' WHERE thread_id=? AND state='ready'

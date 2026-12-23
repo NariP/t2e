@@ -207,7 +207,6 @@ pub async fn command_bar_submit(
                 }
                 options.untrusted_context = source;
                 options.found_files = super::prefetch::found(&text);
-                // The running work holds this conversation's app-control session.
                 let beside = format!("{}-beside", turn.id);
                 let opened = midrun::open_beside(
                     &root,

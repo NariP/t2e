@@ -1,4 +1,3 @@
-//! Viewing and changing what the overlay keeps, from Settings and from a conversation.
 use super::{settings, shortcuts, Settings, Shortcut, WindowRef};
 use crate::profile::ProfileRoot;
 use rusqlite::Connection;
@@ -67,7 +66,6 @@ pub(crate) fn change(root: &ProfileRoot, change: Change) -> Result<(), String> {
     save(root, &settings)
 }
 
-/// Removes what was asked and says how many entries went away.
 pub(crate) fn forget(root: &ProfileRoot, db: &Connection, what: Forget) -> Result<usize, String> {
     match what {
         Forget::Request(request) => shortcuts::forget(db, Some(&request)),
@@ -88,7 +86,6 @@ pub(crate) fn forget(root: &ProfileRoot, db: &Connection, what: Forget) -> Resul
     }
 }
 
-/// Makes the running overlay follow a change that was saved.
 pub(crate) fn applied(root: &ProfileRoot) {
     if let Ok(settings) = settings(root) {
         crate::agent_desktop::permit(settings.allow_secret_apps, settings.allow_self);

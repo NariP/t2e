@@ -1,4 +1,3 @@
-//! Name matches looked up while a request is being typed.
 use serde_json::Value;
 use std::{sync::Mutex, time::Duration};
 use tauri::Webview;
@@ -21,7 +20,6 @@ impl Prefetch {
         }
     }
 
-    /// A newer text makes every earlier lookup stale.
     pub(super) fn begin(&mut self) -> u64 {
         self.latest = self.latest.wrapping_add(1);
         self.ready = None;
@@ -68,7 +66,6 @@ pub async fn command_bar_prefetch(view: Webview, text: String) -> Result<(), Str
     Ok(())
 }
 
-/// The matches for a request that is being sent: the ready ones, or a short lookup.
 pub(super) fn found(text: &str) -> Vec<Value> {
     let ready = FOUND.lock().ok().and_then(|mut found| found.take(text));
     ready.unwrap_or_else(|| crate::agent_desktop::suggested(text, SENDING_BUDGET))

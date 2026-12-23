@@ -172,7 +172,6 @@ fn open_threads_aggregates_journal_notices_and_routines_and_auto_gcs_on_completi
     assert_eq!(routine_item["routineId"], "rtn-rem");
     assert!(routine_item["dueAt"].as_str().is_some());
 
-    // A legacy schema may have reminders without any recorded runs.
     let before_runs = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)
         .unwrap();

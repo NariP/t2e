@@ -267,7 +267,6 @@ impl Options {
             ..Self::builtin(self.runner)
         }
     }
-    /// The same AI, model and effort with nothing of the request attached.
     pub(crate) fn fresh_with_model(&self) -> Self {
         Self {
             tier: self.tier.clone(),

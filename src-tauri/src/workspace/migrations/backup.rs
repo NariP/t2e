@@ -194,7 +194,6 @@ pub(super) fn before(
         return Ok(Some(write_retry(db, &dir, &original, format)?));
     }
     let name = match (first, first_destructive) {
-        // A previously restored v0 workspace can contain work newer than the permanent backup.
         (1, Some(version)) if dir.join(FIRST).exists() => format!("{PREFIX}{version}.sqlite3"),
         (1, _) => FIRST.to_owned(),
         _ => format!("{PREFIX}{first}.sqlite3"),

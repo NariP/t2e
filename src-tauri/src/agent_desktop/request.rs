@@ -8,8 +8,6 @@ const MAX_GET_CHARS: u64 = 8_000;
 pub(super) const BLOCKED: &str =
     "이 앱은 조작하지 않도록 막혀 있어요. 설정의 티이 오버레이 탭에서 풀 수 있어요.";
 
-/// Apps that show secrets. Reading them sends what they show to the AI,
-/// so they stay closed until the user opens them in Settings.
 const SECRET_APPS: &[&str] = &[
     "securityagent",
     "keychain access",
@@ -21,8 +19,6 @@ const SECRET_APPS: &[&str] = &[
     "com.apple.passwords",
 ];
 
-/// This app under each of its identifiers. Only the running build is closed to itself,
-/// so one build can still operate the other.
 const OWN_APPS: &[(&str, &[&str])] = &[
     ("app.t2e.desktop", &["t2e", "티투이"]),
     ("app.t2e.desktop.dev", &["t2e.dev"]),
@@ -31,7 +27,6 @@ const OWN_APPS: &[(&str, &[&str])] = &[
 static SECRETS_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static SELF_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Sets which of the closed apps the user has opened to control.
 pub(crate) fn permit(secrets: bool, itself: bool) {
     use std::sync::atomic::Ordering::Relaxed;
     SECRETS_OPEN.store(secrets, Relaxed);

@@ -297,8 +297,6 @@ impl ContextUpdate {
             super::model::relay::received(tx, request.thread, through)?;
         }
         if std::mem::take(&mut self.reset) {
-            // Some runners confirm the context only when they finish. Help given during this
-            // run already replaced the earlier session's, so it is kept.
             let earlier = if self.helped {
                 "DELETE FROM thread_context_sections WHERE thread_id=? AND section NOT LIKE 'help:%'"
             } else {

@@ -270,7 +270,6 @@ const STEPS: &[Step] = &[
     },
 ];
 
-// The workspace runner supplies the transaction and checks foreign keys before committing v2.
 pub(super) fn run(tx: &Transaction, root: &Path) -> Result<()> {
     for step in STEPS {
         run_step(&step.up, tx, root).map_err(|reason| format!("{}: {reason}", step.name))?;
@@ -278,7 +277,6 @@ pub(super) fn run(tx: &Transaction, root: &Path) -> Result<()> {
     Ok(())
 }
 
-// Keep the original fixture boundaries available only to unit tests.
 #[cfg(test)]
 pub(crate) fn fixture_steps() -> Vec<super::Migration> {
     let mut steps = vec![super::MIGRATIONS[0]];

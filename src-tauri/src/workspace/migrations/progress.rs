@@ -20,9 +20,7 @@ impl Stage {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
-    /// Another process holds the upgrade lock and this one is waiting for it.
     Waiting,
-    /// The stages this upgrade will go through, in order.
     Plan(Vec<Stage>),
     Begin(Stage),
 }
@@ -30,7 +28,6 @@ pub enum Event {
 type Observer = Box<dyn Fn(Event)>;
 
 thread_local! {
-    // The upgrade runs on the thread that opens the workspace, so only that thread's observer hears it.
     static OBSERVER: RefCell<Option<Observer>> = const { RefCell::new(None) };
 }
 
@@ -42,7 +39,6 @@ impl Drop for Watching {
     }
 }
 
-/// Hears about upgrades started on this thread until the returned guard is dropped.
 pub fn watch(observer: impl Fn(Event) + 'static) -> Watching {
     OBSERVER.with(|slot| *slot.borrow_mut() = Some(Box::new(observer)));
     Watching(())

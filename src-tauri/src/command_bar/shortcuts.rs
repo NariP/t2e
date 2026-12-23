@@ -1,4 +1,3 @@
-//! Requests that only opened one thing are remembered and replayed without a runner.
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -76,7 +75,6 @@ fn seen(args: &Value, result: &Result<Value, String>) -> Seen {
     }
 }
 
-/// What one call opened, when opening is all it did.
 pub(super) fn opened_by(args: &Value, result: &Result<Value, String>) -> Option<Opened> {
     match seen(args, result) {
         Seen::Opened(opened) => Some(opened),
@@ -110,7 +108,6 @@ impl Tracker {
         self.0.as_mut().filter(|trace| trace.session == session)
     }
 
-    /// A second request joined the run, so its actions can no longer be told apart.
     pub(super) fn spoil(&mut self, session: &str) {
         if let Some(trace) = self.current(session) {
             trace.other = true;
@@ -128,7 +125,6 @@ impl Tracker {
         }
     }
 
-    /// The text of a finished run, with what it opened when that was all it did.
     pub(super) fn finished(
         &mut self,
         session: &str,
@@ -164,7 +160,6 @@ pub(crate) fn observe(session: &str, args: &Value, result: &Result<Value, String
     }
 }
 
-/// Ends the trace of a finished run and keeps it when it was one clean opening.
 pub(super) fn settle(
     db: &Connection,
     session: &str,
@@ -189,7 +184,6 @@ pub(super) fn key(text: &str) -> String {
         .to_lowercase()
 }
 
-/// Spacing never decides whether two requests are the same one.
 fn spaceless(text: &str) -> String {
     text.split_whitespace().collect::<String>().to_lowercase()
 }
@@ -243,7 +237,6 @@ pub(super) fn used(db: &Connection, text: &str, now: i64) -> Result<(), String> 
     Ok(())
 }
 
-/// Forgets one request, or every request when none is named.
 pub(crate) fn forget(db: &Connection, text: Option<&str>) -> Result<usize, String> {
     match text {
         Some(text) => db.execute(

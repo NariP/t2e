@@ -257,7 +257,6 @@ fn serialized_len(value: &Value) -> usize {
         .len()
 }
 
-// Keep controls, actionable nodes, and unknown roles during the first pass.
 fn is_passive_leaf(node: &Value) -> bool {
     let role = node["role"].as_str().unwrap_or_default();
     let has_actions = node["actions"]
@@ -305,7 +304,6 @@ fn prune(node: &mut Value, depth: usize, passive_only: bool, excess: &mut usize)
         false
     });
     if dropped > 0 {
-        // Charge for the per-parent counter if no previous pass paid for it.
         if node["collapsed_children_count"].is_null() {
             *excess += 32;
         }
@@ -337,8 +335,6 @@ fn trim_to_budget(tree: &mut Value) -> Option<usize> {
             return Some(dropped);
         }
     }
-    // A single oversized root (for example, an array of metadata) can exceed the
-    // budget even with no children. Keep a minimal tree and issue no hidden refs.
     let role = tree["role"]
         .as_str()
         .filter(|role| role.len() <= 64)

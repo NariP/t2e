@@ -1,8 +1,3 @@
-//! The small window shown while an existing workspace is upgraded before the main window exists.
-//!
-//! The upgrade blocks the main thread, so the window lives in a helper process of the same binary.
-//! This process only tells it which step is running; the upgrade itself never depends on it.
-
 use crate::{
     profile::ProfileRoot,
     workspace::migrations::progress::{self, Event, Stage, Watching},
@@ -68,7 +63,6 @@ impl State {
     }
 }
 
-/// Shows the notice while it is alive. Dropping it closes the window.
 pub struct Notice {
     state: Arc<Mutex<State>>,
     _watching: Watching,
@@ -108,7 +102,6 @@ fn watch_with(pause: Pause, open: Open) -> Notice {
             let Ok(mut state) = shared.lock() else {
                 return;
             };
-            // An upgrade that ends within the delay never shows a window.
             if state.finished {
                 return;
             }
@@ -145,7 +138,6 @@ impl Drop for Helper {
         let Some(mut child) = self.0.take() else {
             return;
         };
-        // The helper leaves when its input closes; it is only killed if it does not.
         drop(child.stdin.take());
         let limit = Instant::now() + Duration::from_secs(2);
         while Instant::now() < limit {
@@ -191,7 +183,6 @@ fn helper(
     })
 }
 
-/// Watches upgrades started on this thread for the profile at `root`.
 pub fn watch(root: &Path) -> Notice {
     let program = std::env::current_exe().ok();
     watch_with(
@@ -200,7 +191,6 @@ pub fn watch(root: &Path) -> Notice {
     )
 }
 
-/// The language and theme this process was asked to show the notice in, when it is the helper.
 pub fn requested() -> Option<(String, String)> {
     let mut args = std::env::args().skip(1);
     if args.next().as_deref() != Some(FLAG) {
@@ -216,7 +206,6 @@ pub fn requested() -> Option<(String, String)> {
     ))
 }
 
-/// The script that draws one progress line from the main process in the notice page.
 pub fn script(language: &str, theme: &str, line: &str) -> String {
     let mut model = serde_json::from_str::<Value>(line)
         .ok()

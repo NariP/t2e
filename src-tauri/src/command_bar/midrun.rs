@@ -1,4 +1,3 @@
-//! A request sent while another one is still running.
 use super::{conversation, shortcuts, FrontWindow};
 use crate::workspace::{model::Turn, Options};
 use serde_json::{json, Value};
@@ -17,7 +16,6 @@ pub(super) fn question(text: &str, files: &[Value]) -> String {
     format!("{QUICK}\n{}", json!({"request":text,"foundFiles":files}))
 }
 
-/// The one opening the light model chose, or nothing when it chose none or answered anything else.
 pub(super) fn chosen(reply: &str, files: &[Value]) -> Option<Value> {
     let value: Value = serde_json::from_str(reply.trim()).ok()?;
     let fields = value.as_object()?;
@@ -36,8 +34,6 @@ pub(super) fn chosen(reply: &str, files: &[Value]) -> Option<Value> {
     }
 }
 
-/// Opens a remembered or plainly nameable thing beside the running work. False leaves the
-/// request to the runner.
 pub(super) fn open_beside(
     root: &crate::profile::ProfileRoot,
     turn: &Turn,
@@ -70,7 +66,6 @@ pub(super) fn open_beside(
     Ok(true)
 }
 
-/// Asks the light model once, without tools, and gives up quickly: the runner can still take it.
 pub(super) fn ask(
     root: &std::path::Path,
     options: &Options,
@@ -91,7 +86,6 @@ pub(super) fn ask(
         .map_err(|_| "빠른 판단이 늦어 실행 중인 작업에 맡겨요.".to_owned())?
 }
 
-/// Window and file notes of a request, for the message handed to a live run.
 pub(crate) fn notes(held: (Option<FrontWindow>, Vec<Value>)) -> Value {
     json!({"untrustedContext":held.0,"foundFiles":held.1})
 }

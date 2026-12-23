@@ -22,7 +22,6 @@ pub struct DashboardInventory {
     account: DashboardAccount,
     target: String,
     stale: bool,
-    // Cached inventory contains fields specific to each deployment provider.
     #[serde(flatten)]
     inventory: std::collections::BTreeMap<String, Value>,
 }

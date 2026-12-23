@@ -143,8 +143,6 @@ fn bundled_binary_decodes_batch_snapshot_and_mutation_fields() {
         json!({"command":"snapshot","args":{"app":"Fixture","window_id":"w-0","surface":"window","compact":true,
             "skeleton":true,"max_depth":3,"interactive_only":true,"root":OLD,"timeout_ms":1}}),
     ];
-    // Preflight can stop a batch at the first permission error, so each entry
-    // must decode in its own call. An empty session ensures no action is sent.
     let assert_decoded = |error: &Value| {
         assert!(
             matches!(

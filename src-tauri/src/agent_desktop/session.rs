@@ -137,7 +137,6 @@ fn lock_registry() -> std::sync::MutexGuard<'static, Option<Namespaces>> {
 }
 
 fn thread_prefix(thread: &str) -> String {
-    // A stable prefix lets a thread be cleaned up after restart, including all its org scopes.
     format!("t{}-", &crate::sha256_hex(thread.as_bytes())[..30])
 }
 
@@ -253,22 +252,20 @@ pub(super) fn with_namespace<T>(
         root: root.canonicalize().map_err(|_| "앱 제어 저장 경로 오류")?,
         id: namespace_id(org, thread),
     };
-    let lock = lock_registry()
+    let in_use = lock_registry()
         .get_or_insert_with(Namespaces::default)
         .acquire(&key, Instant::now())?;
-    let result = match lock.try_lock() {
+    let result = match in_use.try_lock() {
         Ok(mut guard) => f(&key.id, &mut guard),
         Err(_) => Err(BUSY.into()),
     };
     let now = Instant::now();
-    // Release the execution lock before touching the registry. Holding the Arc
-    // until this update keeps eviction from racing with a call finishing.
     let mut registry = lock_registry();
     let namespaces = registry.get_or_insert_with(Namespaces::default);
     if let Some(slot) = namespaces.0.get_mut(&key) {
         slot.last_used = now;
     }
-    drop(lock);
+    drop(in_use);
     namespaces.expire(now);
     result
 }

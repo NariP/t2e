@@ -13,7 +13,6 @@ use agent_kit_task_queue::State;
 use rusqlite::Connection;
 use serde_json::Value;
 
-/// Overlay requests are short, so they run on the row of the model table meant for light work.
 const TIER: &str = "light";
 
 fn chosen(root: &ProfileRoot) -> Options {
@@ -98,8 +97,6 @@ pub(super) fn archive(root: &ProfileRoot, session: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Saves a request to run next, and offers it to the run that is going on now. A run that
-/// cannot take it leaves it waiting.
 pub(super) fn queue(root: &ProfileRoot, turn: Turn, options: Options) -> Result<Work, String> {
     let mut db = model::database(&root.0)?;
     visible(&db, &turn.id)?;
@@ -132,7 +129,6 @@ pub(super) fn queue(root: &ProfileRoot, turn: Turn, options: Options) -> Result<
     })
 }
 
-/// Opens what this exact request opened before. A target that no longer opens is forgotten.
 pub(super) fn open_remembered(
     root: &ProfileRoot,
     turn: &Turn,
@@ -151,8 +147,6 @@ pub(super) fn open_remembered(
     Ok(Some(opened))
 }
 
-/// Puts an opening done without the runner into the conversation. The runner's own session
-/// did not see it, so the next run is given the recent messages again.
 pub(super) fn record(root: &ProfileRoot, turn: &Turn, opened: &Opened) -> Result<(), String> {
     let mut db = model::database(&root.0)?;
     model::mutate(
@@ -166,7 +160,6 @@ pub(super) fn record(root: &ProfileRoot, turn: &Turn, opened: &Opened) -> Result
     model::history::mark(&db, &turn.id)
 }
 
-/// Opens a remembered request without a runner. False means a runner must handle it.
 pub(super) fn replay(
     root: &ProfileRoot,
     turn: &Turn,
@@ -183,7 +176,6 @@ pub(super) fn replay(
     Ok(true)
 }
 
-/// Where a request sent during a run has got to.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Follow {
     Waiting,

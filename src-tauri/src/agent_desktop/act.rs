@@ -195,7 +195,6 @@ fn run_wait(
             .pointer_mut("/data/after_action")
             .map_or(Value::Null, Value::take);
         if !data.is_null() {
-            // The built-in selector wait supplies its own full snapshot.
             let snapshot = Snapshot::new(scope, &json!({"observe":"full"}), None)?;
             return Ok(executed(
                 action,
@@ -239,8 +238,6 @@ pub(super) fn run_action(
     if let Some(wait) = change.wait {
         return run_wait(action, &wait, &base, options, call);
     }
-    // Upstream takes its per-user interaction lease for the mutation. Reads
-    // use separate namespaces and do not hold that lease.
     let mut batch = call(&batch_args(scope, change.entry, &snapshot));
     if batch["ok"] != true {
         return Ok(failure(action, batch["error"].take(), false));

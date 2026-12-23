@@ -308,7 +308,6 @@ fn enqueue(
 pub const HAND_UP_PROMPT: &str = "가벼운 모델이 이 일을 넘겼어요. 지금부터는 더 큰 모델이 맡습니다. 이미 끝낸 작업은 반복하지 말고, 대화 기록을 확인해 사용자의 요청을 끝까지 해 주세요. 다시 넘기지 마세요.";
 const LIGHT: &str = "light";
 
-/// The reply a light run gives instead of an answer when the job is beyond it.
 fn hands_up(reply: &str) -> Option<String> {
     let data = reply
         .trim()
@@ -320,8 +319,6 @@ fn hands_up(reply: &str) -> Option<String> {
         .then(|| reason.chars().take(200).collect())
 }
 
-/// Moves a conversation from the light row to the model its runner uses for ordinary
-/// conversations. Only a run on the light row can hand up, so it happens once per request.
 pub(super) fn hand_up(
     path: &Path,
     turn: &Turn,

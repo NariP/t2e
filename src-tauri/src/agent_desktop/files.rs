@@ -154,7 +154,6 @@ fn flag(args: &Value, key: &str) -> Result<bool, String> {
 
 const SETTINGS_LINK: &str = "x-apple.systempreferences:";
 
-/// A link the system itself defines for jumping to one pane of System Settings.
 fn is_settings_link(raw: &str) -> bool {
     raw.strip_prefix(SETTINGS_LINK).is_some_and(|pane| {
         !pane.is_empty()
@@ -247,8 +246,6 @@ const TRANSPORT_STREAM: &[&str] = &["ts", "mts", "cts"];
 const STREAM_PACKET: usize = 188;
 const STREAM_SYNC: u8 = 0x47;
 
-/// The index files TypeScript sources as transport-stream video because they share extensions.
-/// A real stream starts every 188-byte packet with the same sync byte.
 fn mislabelled_movie(path: &Path) -> bool {
     use std::io::Read;
     let shares_extension = path
@@ -483,7 +480,6 @@ fn named(places: &Places, word: &str, search: &Search<'_>) -> Vec<PathBuf> {
     found.into_iter().map(|(_, _, path)| path).collect()
 }
 
-/// Files and apps whose names match the words of a request, best first.
 pub(super) fn suggest(places: &Places, text: &str, search: &SharedSearch<'_>) -> Vec<Value> {
     let words: Vec<&str> = text
         .split_whitespace()

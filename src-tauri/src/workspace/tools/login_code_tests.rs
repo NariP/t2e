@@ -611,7 +611,6 @@ fn opens_again(ctx: &Context, args: &Value) -> Value {
     })
     .unwrap_or_else(|e| json!({"error":e}))
 }
-/// Card ids are global while a card waits, so every test opens its own.
 fn again_id(root: &Path) -> String {
     format!(
         "login-code:again-{}",

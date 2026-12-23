@@ -442,10 +442,6 @@ fn execute_bound(
     CHANGED.1.notify_all();
     result
 }
-/// A run that stopped to ask something stays parked until the run that takes the answer ends.
-/// That run is found through the first request of the chain, so a parked run further along
-/// the chain (after another runner took over) was never closed. Close every parked run of the
-/// conversation that has no question left open and no continuation still queued.
 pub(super) fn release_answered(db: &Connection, thread: Option<&str>, state: State) -> Result<()> {
     let mut parked = db
         .prepare(
@@ -480,8 +476,6 @@ pub(super) fn release_answered(db: &Connection, thread: Option<&str>, state: Sta
     }
     Ok(())
 }
-/// The sweep runs only while something is due, so runs left parked by an earlier session are
-/// closed when the app starts.
 pub fn close_left_parked(db: &Connection) -> Result<()> {
     release_answered(db, None, State::Succeeded)
 }

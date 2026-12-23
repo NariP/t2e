@@ -144,7 +144,6 @@ fn try_deliver(
         }
         let branch = if status == "done" {
             let Some(branch) = branches.get(&child) else {
-                // Keep the whole batch queued until this child's branch has been checked.
                 return Ok(false);
             };
             branch.as_ref()

@@ -179,7 +179,6 @@ pub struct Bot {
     autonomous: bool,
     definition: Option<Definition>,
     revision: i64,
-    // Renderer settings and stored plans are passed through as persisted.
     meta: Value,
     paused: bool,
     daily_report: Option<BotDailyReport>,
@@ -437,7 +436,6 @@ pub(super) fn query(
             return Err("Conditional reads apply to workspace lists".into());
         }
     };
-    // Revision hashes are still computed from the original canonical JSON object.
     parse(model::conditional_query(db, request, summary, known)?)
 }
 
