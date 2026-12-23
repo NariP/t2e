@@ -37,17 +37,11 @@ fn profile(org: &str) -> (tempfile::TempDir, tempfile::TempDir, String) {
 }
 
 fn output(terminals: &Terminals, id: &str, needle: &str) -> String {
-    let mut shown = String::new();
-    for _ in 0..200 {
+    crate::test_support::until(&format!("terminal output with {needle}"), || {
         let read = terminals.read(id, 0).unwrap();
-        let bytes = read.bytes;
-        shown = String::from_utf8_lossy(&bytes).into_owned();
-        if shown.contains(needle) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    shown
+        let shown = String::from_utf8_lossy(&read.bytes).into_owned();
+        shown.contains(needle).then_some(shown)
+    })
 }
 
 #[test]
@@ -118,22 +112,16 @@ fn login_code_requires_owned_silent_unchanged_prompt_and_never_echoes() {
         .spawn(cmd, "p".into(), "shell".into(), None, Mask::new(vec![]))
         .unwrap();
     t.bind_thread(&id, "one").unwrap();
-    let target = (0..150)
-        .find_map(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            t.code_target(&id, "p", "one").ok()
-        })
-        .unwrap();
+    let target = crate::test_support::until("the terminal to ask for the code", || {
+        t.code_target(&id, "p", "one").ok()
+    });
     assert!(t.code_target(&id, "p", "two").is_err());
     assert!(t.code_target(&id, "other", "one").is_err());
     t.fill_code(&id, &target, "7Q4X19").unwrap();
     assert!(t.fill_code(&id, &target, "7Q4X19").is_err());
-    for _ in 0..150 {
-        if t.get(&id).unwrap().done.load(Ordering::Acquire) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    crate::test_support::until_true("the terminal to finish", || {
+        t.get(&id).unwrap().done.load(Ordering::Acquire)
+    });
     assert!(dir.path().join("accepted").exists());
     let data = t.read(&id, 0).unwrap();
     let bytes = data.bytes;

@@ -788,13 +788,10 @@ fn a_run_still_waiting_for_a_seat_can_be_stopped() {
     let stopper = {
         let waiting = waiting.clone();
         std::thread::spawn(move || {
-            for _ in 0..50 {
-                std::thread::sleep(Duration::from_millis(100));
-                if crate::workspace::cancel::stop_work(waiting.clone()).is_ok() {
-                    return true;
-                }
-            }
-            false
+            crate::test_support::until_true("the waiting run to be stoppable", || {
+                crate::workspace::cancel::stop_work(waiting.clone()).is_ok()
+            });
+            true
         })
     };
     let turn = Turn {

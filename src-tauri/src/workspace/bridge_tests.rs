@@ -34,6 +34,16 @@ fn fixture() -> Fixture {
             .unwrap(),
     }
 }
+fn pending_card(db: &Connection, thread: &str) -> Value {
+    crate::test_support::until("a card to answer", || {
+        let pending = model::query(
+            db,
+            serde_json::from_value(json!({"kind":"pendingDecisions","thread":thread})).unwrap(),
+        )
+        .unwrap();
+        pending.as_array().and_then(|rows| rows.first()).cloned()
+    })
+}
 fn agent(permission: &str) -> Agent {
     Agent {
         overlay: false,
@@ -362,24 +372,14 @@ printf '%s\n' '{"type":"resolved","id":"22222222-2222-4222-8222-222222222222"}' 
     let thread = fixture.thread.clone();
     let answering = std::thread::spawn(move || {
         let mut db = database(&root).unwrap();
-        for _ in 0..200 {
-            let pending = model::query(
-                &db,
-                serde_json::from_value(json!({"kind":"pendingDecisions","thread":thread})).unwrap(),
-            )
-            .unwrap();
-            if let Some(card) = pending.as_array().and_then(|rows| rows.first()) {
-                assert_eq!(card["choices"], json!(["approve", "approve_run", "deny"]));
-                return model::mutate(
-                    &mut db,
-                    serde_json::from_value(json!({"kind":"answerDecision","thread":thread,"id":card["id"],"answer":"approve_run"}))
-                        .unwrap(),
-                )
-                .unwrap();
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        panic!("The approval card did not appear");
+        let card = &pending_card(&db, &thread);
+        assert_eq!(card["choices"], json!(["approve", "approve_run", "deny"]));
+        return model::mutate(
+            &mut db,
+            serde_json::from_value(json!({"kind":"answerDecision","thread":thread,"id":card["id"],"answer":"approve_run"}))
+                .unwrap(),
+        )
+        .unwrap();
     });
     let agent = agent("ask");
     run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
@@ -407,27 +407,19 @@ printf '%s\n' '{"type":"resolved","id":"11111111-1111-4111-8111-111111111111"}' 
     let thread = fixture.thread.clone();
     let answering = std::thread::spawn(move || {
         let mut db = database(&root).unwrap();
-        for _ in 0..200 {
-            let pending = model::query(
-                &db,
-                serde_json::from_value(json!({"kind":"pendingDecisions","thread":thread})).unwrap(),
+        let card = &pending_card(&db, &thread);
+        assert_eq!(card["kind"], "approval");
+        assert_eq!(card["prompt"], "Bash\nrm -rf build");
+        assert_eq!(card["choices"], json!(["approve", "deny"]));
+        assert_eq!(card["options"]["operation"], "delete");
+        return model::mutate(
+            &mut db,
+            serde_json::from_value(
+                json!({"kind":"answerDecision","thread":thread,"id":card["id"],"answer":"approve"}),
             )
-            .unwrap();
-            if let Some(card) = pending.as_array().and_then(|rows| rows.first()) {
-                assert_eq!(card["kind"], "approval");
-                assert_eq!(card["prompt"], "Bash\nrm -rf build");
-                assert_eq!(card["choices"], json!(["approve", "deny"]));
-                assert_eq!(card["options"]["operation"], "delete");
-                return model::mutate(
-                    &mut db,
-                    serde_json::from_value(json!({"kind":"answerDecision","thread":thread,"id":card["id"],"answer":"approve"}))
-                        .unwrap(),
-                )
-                .unwrap();
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        panic!("The approval card did not appear");
+            .unwrap(),
+        )
+        .unwrap();
     });
     let agent = agent("ask");
     let finished = run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
@@ -478,29 +470,21 @@ printf '%s\n' '{"type":"done","status":"failed","error":"The runner stopped earl
     let thread = fixture.thread.clone();
     let answering = std::thread::spawn(move || {
         let mut db = database(&root).unwrap();
-        for _ in 0..200 {
-            let pending = model::query(
-                &db,
-                serde_json::from_value(json!({"kind":"pendingDecisions","thread":thread})).unwrap(),
+        let card = &pending_card(&db, &thread);
+        assert_eq!(card["prompt"], "Which branch?");
+        assert_eq!(card["choices"], json!(["main", "dev"]));
+        let reply = |db: &mut Connection, text: &str| {
+            model::mutate(
+                db,
+                serde_json::from_value(
+                    json!({"kind":"answerDecision","thread":thread,"id":card["id"],"answer":text}),
+                )
+                .unwrap(),
             )
-            .unwrap();
-            if let Some(card) = pending.as_array().and_then(|rows| rows.first()) {
-                assert_eq!(card["prompt"], "Which branch?");
-                assert_eq!(card["choices"], json!(["main", "dev"]));
-                let reply = |db: &mut Connection, text: &str| {
-                    model::mutate(
-                        db,
-                        serde_json::from_value(json!({"kind":"answerDecision","thread":thread,"id":card["id"],"answer":text}))
-                            .unwrap(),
-                    )
-                };
-                assert!(reply(&mut db, "other").is_err());
-                reply(&mut db, "dev").unwrap();
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        panic!("The question card did not appear");
+        };
+        assert!(reply(&mut db, "other").is_err());
+        reply(&mut db, "dev").unwrap();
+        return;
     });
     let agent = agent("risky");
     let error = run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {})
@@ -593,33 +577,24 @@ printf '%s\n' '{"type":"resolved","id":"55555555-5555-4555-8555-555555555555"}' 
     let thread = fixture.thread.clone();
     let answering = std::thread::spawn(move || {
         let mut db = database(&root).unwrap();
-        for _ in 0..200 {
-            let pending = model::query(
-                &db,
-                serde_json::from_value(json!({"kind":"pendingDecisions","thread":thread})).unwrap(),
+        let card = &pending_card(&db, &thread);
+        let questions = card["questions"].as_array().unwrap();
+        assert_eq!(questions.len(), 2);
+        assert_eq!(questions[0]["question"], "Target env?");
+        assert_eq!(questions[0]["options"][0]["label"], "staging");
+        assert_eq!(questions[0]["options"][0]["description"], "Pre-prod");
+        assert_eq!(questions[1]["question"], "Run migrations?");
+        assert_eq!(questions[1]["options"][0]["label"], "yes");
+        assert_eq!(questions[1]["options"][1]["label"], "no");
+        let answer = json!({"Target env?": "staging", "Run migrations?": "yes"}).to_string();
+        return model::mutate(
+            &mut db,
+            serde_json::from_value(
+                json!({"kind":"answerDecision","thread":thread,"id":card["id"],"answer":answer}),
             )
-            .unwrap();
-            if let Some(card) = pending.as_array().and_then(|rows| rows.first()) {
-                let questions = card["questions"].as_array().unwrap();
-                assert_eq!(questions.len(), 2);
-                assert_eq!(questions[0]["question"], "Target env?");
-                assert_eq!(questions[0]["options"][0]["label"], "staging");
-                assert_eq!(questions[0]["options"][0]["description"], "Pre-prod");
-                assert_eq!(questions[1]["question"], "Run migrations?");
-                assert_eq!(questions[1]["options"][0]["label"], "yes");
-                assert_eq!(questions[1]["options"][1]["label"], "no");
-                let answer =
-                    json!({"Target env?": "staging", "Run migrations?": "yes"}).to_string();
-                return model::mutate(
-                    &mut db,
-                    serde_json::from_value(json!({"kind":"answerDecision","thread":thread,"id":card["id"],"answer":answer}))
-                        .unwrap(),
-                )
-                .unwrap();
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        panic!("The multi-question card did not appear");
+            .unwrap(),
+        )
+        .unwrap();
     });
     let agent = agent("risky");
     let finished = run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
@@ -892,15 +867,9 @@ printf '%s\n' '{"type":"message","id":"a","text":"Updated"}' '{"type":"done","st
     let thread = fixture.thread.clone();
     let steering = std::thread::spawn(move || {
         let mut db = database(&root).unwrap();
-        let mut sent = false;
-        for _ in 0..200 {
-            if steer(&root, &db, &thread, first).unwrap() {
-                sent = true;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(sent, "the running agent never became reachable");
+        crate::test_support::until_true("the running agent to become reachable", || {
+            steer(&root, &db, &thread, first).unwrap()
+        });
         let during = db
             .query_row("SELECT state FROM followups WHERE id=?", [first], |r| {
                 r.get::<_, String>(0)
@@ -908,13 +877,10 @@ printf '%s\n' '{"type":"message","id":"a","text":"Updated"}' '{"type":"done","st
             .unwrap();
         let blocked = !steer(&root, &db, &thread, second).unwrap()
             && model::followups::claim(&mut db, &thread).unwrap().is_none();
-        for _ in 0..200 {
-            if steer(&root, &db, &thread, second).unwrap() {
-                return (during, blocked);
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        panic!("the second message was never sent");
+        crate::test_support::until_true("the second message to be sent", || {
+            steer(&root, &db, &thread, second).unwrap()
+        });
+        (during, blocked)
     });
     let agent = agent("ask");
     let finished = run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
@@ -954,13 +920,9 @@ printf '%s\n' '{"type":"done","status":"completed"}'
     let thread = fixture.thread.clone();
     let steering = std::thread::spawn(move || {
         let db = database(&root).unwrap();
-        for _ in 0..200 {
-            if steer(&root, &db, &thread, item).unwrap() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        panic!("the running agent never became reachable");
+        crate::test_support::until_true("the running agent to become reachable", || {
+            steer(&root, &db, &thread, item).unwrap()
+        });
     });
     let agent = agent("ask");
     run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
@@ -1021,13 +983,9 @@ printf '%s\n' '{"type":"message","id":"a","text":"Read"}' '{"type":"done","statu
     let thread = fixture.thread.clone();
     let steering = std::thread::spawn(move || {
         let db = database(&root).unwrap();
-        for _ in 0..200 {
-            if steer(&root, &db, &thread, item).unwrap() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        panic!("the running agent never became reachable");
+        crate::test_support::until_true("the running agent to become reachable", || {
+            steer(&root, &db, &thread, item).unwrap()
+        });
     });
     let agent = agent("ask");
     run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
@@ -1089,23 +1047,13 @@ done
     let thread_id = fixture.thread.clone();
     let stopper = std::thread::spawn(move || {
         started_rx.recv_timeout(Duration::from_secs(3)).unwrap();
-        let mut saw_message = false;
-        for _ in 0..100 {
-            if emitted_watch
+        crate::test_support::until_true("a message while the tool is blocked", || {
+            emitted_watch
                 .lock()
                 .unwrap()
                 .iter()
                 .any(|t| t == "Still responsive")
-            {
-                saw_message = true;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(
-            saw_message,
-            "message event did not arrive while tool blocked"
-        );
+        });
         crate::workspace::cancel::stop_work(thread_id).unwrap();
     });
 
@@ -1569,12 +1517,9 @@ fn login_code_fake_runner_receives_only_status_and_no_record_contains_the_value(
             "stty -echo; printf 'Login code: '; read -r reply; exit\n",
         )
         .unwrap();
-    for _ in 0..150 {
-        if terminals.code_target(&id, &project, &f.thread).is_ok() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    crate::test_support::until_true("the terminal to ask for the code", || {
+        terminals.code_target(&id, &project, &f.thread).is_ok()
+    });
     let tool = json!({"type":"app_tool","id":"challenge","action":"ask_secret","args":{"service":"Example","kind":"code","name":"문자","length":6,"ttlSeconds":6,"target":{"kind":"terminal","id":id}}});
     let cmd = fake(
         out.path(),
@@ -1592,23 +1537,20 @@ printf '%s\n' '{{"type":"message","id":"a","text":"Finished"}}' '{{"type":"done"
     let thread = f.thread.clone();
     let answering = std::thread::spawn(move || {
         let mut db = database(&root).unwrap();
-        for _ in 0..200 {
+        let card = crate::test_support::until("a login card", || {
             let cards = model::decisions::pending(&db, None, Some(&thread)).unwrap();
-            if let Some(card) = cards.as_array().unwrap().first() {
-                assert_eq!(card["kind"], "loginCode");
-                return model::mutate(
-                    &mut db,
-                    model::Mutation::AnswerDecision {
-                        thread,
-                        id: card["id"].as_str().unwrap().into(),
-                        answer: "7Q4X19".into(),
-                    },
-                )
-                .unwrap();
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        panic!("Missing login card");
+            cards.as_array().unwrap().first().cloned()
+        });
+        assert_eq!(card["kind"], "loginCode");
+        model::mutate(
+            &mut db,
+            model::Mutation::AnswerDecision {
+                thread,
+                id: card["id"].as_str().unwrap().into(),
+                answer: "7Q4X19".into(),
+            },
+        )
+        .unwrap()
     });
     let agent = agent("ask");
     let finished = run(cmd, &request(&f, &agent, RunnerId::Claude), |_, _| {});

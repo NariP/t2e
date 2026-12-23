@@ -137,11 +137,10 @@ async fn verify_command_queue(interrupted: bool) {
     release.send(Ok(())).unwrap();
     assert_eq!(events.recv_timeout(limit).unwrap(), "third");
     release.send(Ok(())).unwrap();
-    let until = Instant::now() + limit;
-    while unfinished(&db) > 0 {
-        assert!(Instant::now() < until);
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    crate::test_support::until_async("the queue to finish", || {
+        (unfinished(&db) == 0).then_some(())
+    })
+    .await;
     queue(&mut db, "fourth");
     tokio::time::timeout(limit, drain())
         .await
@@ -149,11 +148,10 @@ async fn verify_command_queue(interrupted: bool) {
         .unwrap();
     assert_eq!(events.recv_timeout(limit).unwrap(), "fourth");
     release.send(Ok(())).unwrap();
-    let until = Instant::now() + limit;
-    while unfinished(&db) > 0 {
-        assert!(Instant::now() < until);
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    crate::test_support::until_async("the queue to finish", || {
+        (unfinished(&db) == 0).then_some(())
+    })
+    .await;
     assert_eq!(
         db.query_row(
             "SELECT count(*) FROM deliveries WHERE state='done'",

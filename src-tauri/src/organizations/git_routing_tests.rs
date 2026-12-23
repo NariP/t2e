@@ -11,7 +11,6 @@ use std::{
     io::{BufRead, BufReader, Read},
     net::{TcpListener, TcpStream},
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
 };
 
 const TOKEN: &str = "synthetic-routing-token-7f3a91c2";
@@ -594,21 +593,16 @@ fn the_project_terminal_gets_the_same_identity_and_credential() {
             &[],
         )
         .unwrap();
-    let start = Instant::now();
-    let output = loop {
+    let output = crate::test_support::until("the push to be reported", || {
         let read = terminals.read(&id, 0).unwrap();
-        let bytes = read.bytes;
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-        if text.lines().any(|l| {
+        let text = String::from_utf8_lossy(&read.bytes).into_owned();
+        let pushed = text.lines().any(|l| {
             l.trim()
                 .strip_prefix("pushed=")
                 .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()))
-        }) {
-            break text;
-        }
-        assert!(start.elapsed() < Duration::from_secs(20), "{text}");
-        std::thread::sleep(Duration::from_millis(50));
-    };
+        });
+        pushed.then_some(text)
+    });
     assert!(
         output.contains("who=Work Author|work@example.invalid"),
         "{output}"

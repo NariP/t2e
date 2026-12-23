@@ -56,14 +56,10 @@ pub(crate) fn no_secret(dir: &Path, secret: &str) {
     }
 }
 fn wait_card(db: &Connection) -> Value {
-    for _ in 0..300 {
+    crate::test_support::until("an open card", || {
         let rows = decisions::pending(db, None, Some("one")).unwrap();
-        if rows[0]["state"] == "pending" {
-            return rows[0].clone();
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    panic!("login card missing")
+        (rows[0]["state"] == "pending").then(|| rows[0].clone())
+    })
 }
 #[test]
 fn login_code_waits_without_writes_and_answers_once_without_recording_values() {
@@ -625,14 +621,12 @@ fn field_is_gone(_: &Context, _: &Value) -> Value {
     json!({"error":"gone"})
 }
 fn wait_queued(db: &Connection) -> Vec<String> {
-    for _ in 0..300 {
-        let texts = queued(db);
-        if !texts.is_empty() {
-            return texts;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    panic!("nothing was handed to the conversation")
+    crate::test_support::until("a message for the conversation", || {
+        Some(queued(db)).filter(|texts| !texts.is_empty())
+    })
+}
+fn wait_closed(db: &Connection, id: &str) {
+    crate::test_support::until_true("the card to close", || state_of(db, id) == "cancelled");
 }
 fn state_of(db: &Connection, id: &str) -> String {
     db.query_row("SELECT state FROM thread_decisions WHERE id=?", [id], |r| {
@@ -716,12 +710,7 @@ fn the_last_closed_secret_card_of_a_conversation_offers_to_open_again_until_it_i
     let again = again_id(root.path());
     assert_eq!(wait_card(&db)["id"], again.as_str());
     decisions::answer(&db, "one", &again, "@cancel").unwrap();
-    for _ in 0..300 {
-        if state_of(&db, &again) == "cancelled" {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    wait_closed(&db, &again);
     assert_eq!(offered(&db), [again]);
 }
 #[test]
@@ -765,12 +754,7 @@ fn a_conversation_opens_the_last_card_of_a_task_it_handed_out_again_and_of_no_ot
     assert!(queued(&db).is_empty());
     decisions::answer(&db, "one", &again, "@cancel").unwrap();
     login_code::open_with(field_is_gone);
-    for _ in 0..300 {
-        if state_of(&db, &again) == "cancelled" {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    wait_closed(&db, &again);
     let reply = ask("chat", json!({"again":"one"}));
     assert_eq!(reply["status"], "handed", "{reply}");
     assert!(wait_queued(&db)[0].contains("ask_secret"));

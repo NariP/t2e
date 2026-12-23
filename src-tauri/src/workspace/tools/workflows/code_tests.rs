@@ -119,13 +119,7 @@ export default ({mark}) => new Promise(() => {
     let (id, owner) = (Uuid::new_v4(), job.run);
     start(id, job);
     let wait = |ready: &dyn Fn() -> bool| {
-        for _ in 0..200 {
-            if ready() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        panic!("the code did not reach the expected state");
+        crate::test_support::until_true("the code to reach the expected state", ready);
     };
     let pid = || {
         std::fs::read_to_string(&mark)

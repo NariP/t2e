@@ -314,15 +314,15 @@ mod tests {
             .write(&id, "PATH=; cargo() { read reply; echo finished; }\n")
             .unwrap();
         write(&db, root.path(), "owner", &id, "cargo test\n", "cargo test").unwrap();
-        thread::sleep(Duration::from_millis(200));
+        crate::test_support::until_true("the build to start", || {
+            let shown = super::super::page(&terminals.read(&id, 0).unwrap());
+            shown["text"].as_str().unwrap().contains("cargo test")
+        });
         assert_eq!(status(&db, root.path()).unwrap()["owner_thread"], "owner");
         terminals.write(&id, "continue\n").unwrap();
-        for _ in 0..100 {
-            if status(&db, root.path()).unwrap().is_null() {
-                break;
-            }
-            thread::sleep(Duration::from_millis(30));
-        }
+        crate::test_support::until_true("the build lock to be released", || {
+            status(&db, root.path()).unwrap().is_null()
+        });
         terminals.close(&id).unwrap();
         assert!(status(&db, root.path()).unwrap().is_null());
     }
@@ -346,12 +346,9 @@ mod tests {
         assert_eq!(receipt["lock"]["owner_thread"], "a");
         assert_eq!(receipt["lock"]["queued_waiters"], 1);
         drop(holder);
-        for _ in 0..100 {
-            if status(&db, root.path()).unwrap().is_null() {
-                break;
-            }
-            thread::sleep(Duration::from_millis(30));
-        }
+        crate::test_support::until_true("the build lock to be released", || {
+            status(&db, root.path()).unwrap().is_null()
+        });
         let result = super::super::page(&terminals.read(&id, 0).unwrap());
         terminals.close(&id).unwrap();
         assert!(result["text"].as_str().unwrap().contains("cargo test"));

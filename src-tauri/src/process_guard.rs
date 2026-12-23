@@ -78,7 +78,6 @@ pub(crate) mod tests {
         os::unix::process::CommandExt,
         path::Path,
         process::{Command, Stdio},
-        time::Instant,
     };
 
     pub(crate) fn alive(pid: i32) -> bool {
@@ -86,28 +85,17 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn read_pid(path: &Path) -> i32 {
-        let until = Instant::now() + Duration::from_secs(60);
-        loop {
-            if let Some(pid) = std::fs::read_to_string(path)
+        crate::test_support::until(&format!("the pid file {path:?}"), || {
+            std::fs::read_to_string(path)
                 .ok()
                 .filter(|text| text.ends_with('\n'))
                 .and_then(|text| text.trim().parse().ok())
-            {
-                return pid;
-            }
-            assert!(Instant::now() < until, "pid file {path:?} never appeared");
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        })
     }
 
     pub(crate) fn gone_soon(pid: i32) -> bool {
-        for _ in 0..100 {
-            if !alive(pid) {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        false
+        crate::test_support::until_true("the process to exit", || !alive(pid));
+        true
     }
 
     pub(crate) const FAMILY: &str = "/bin/sleep 30 & echo $! > \"$T2E_GUARD_DIR/grandchild.tmp\"; mv \"$T2E_GUARD_DIR/grandchild.tmp\" \"$T2E_GUARD_DIR/grandchild\"; echo $$ > \"$T2E_GUARD_DIR/child.tmp\"; mv \"$T2E_GUARD_DIR/child.tmp\" \"$T2E_GUARD_DIR/child\"; wait";

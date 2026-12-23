@@ -72,8 +72,8 @@
     "clock": 1
   },
   "src-tauri/src/heavy_gate_tests.rs": {
-    "waits": 1,
-    "clock": 5
+    "waits": 0,
+    "clock": 4
   },
   "src-tauri/src/inbox/tests.rs": {
     "waits": 0,
@@ -84,36 +84,20 @@
     "clock": 1
   },
   "src-tauri/src/jobs/tests.rs": {
-    "waits": 1,
+    "waits": 0,
     "clock": 1
   },
   "src-tauri/src/onboarding/login_tests.rs": {
-    "waits": 6,
-    "clock": 10
+    "waits": 1,
+    "clock": 0
   },
   "src-tauri/src/organizations/gh_login_tests.rs": {
     "waits": 0,
     "clock": 1
   },
-  "src-tauri/src/organizations/git_routing_tests.rs": {
-    "waits": 1,
-    "clock": 1
-  },
-  "src-tauri/src/p2_commands.rs": {
-    "waits": 1,
-    "clock": 1
-  },
-  "src-tauri/src/process_guard.rs": {
-    "waits": 2,
-    "clock": 2
-  },
   "src-tauri/src/remote/rpc/deployment.rs": {
     "waits": 0,
     "clock": 1
-  },
-  "src-tauri/src/remote/rpc_stage_tests.rs": {
-    "waits": 1,
-    "clock": 0
   },
   "src-tauri/src/remote/rpc_tests.rs": {
     "waits": 0,
@@ -126,10 +110,6 @@
   "src-tauri/src/renderer/deployment/tickets.rs": {
     "waits": 0,
     "clock": 1
-  },
-  "src-tauri/src/renderer/terminals_tests.rs": {
-    "waits": 3,
-    "clock": 0
   },
   "src-tauri/src/routines/tests.rs": {
     "waits": 0,
@@ -163,17 +143,9 @@
     "waits": 0,
     "clock": 8
   },
-  "src-tauri/src/workspace/async_tests.rs": {
-    "waits": 2,
-    "clock": 4
-  },
   "src-tauri/src/workspace/bridge_tests.rs": {
-    "waits": 11,
+    "waits": 0,
     "clock": 2
-  },
-  "src-tauri/src/workspace/build_lock.rs": {
-    "waits": 3,
-    "clock": 0
   },
   "src-tauri/src/workspace/migrations/tests.rs": {
     "waits": 4,
@@ -203,21 +175,13 @@
     "waits": 0,
     "clock": 1
   },
-  "src-tauri/src/workspace/tools/login_code_tests.rs": {
-    "waits": 4,
-    "clock": 0
-  },
   "src-tauri/src/workspace/tools/reads_tests.rs": {
     "waits": 0,
     "clock": 1
   },
   "src-tauri/src/workspace/tools/terminals_tests.rs": {
-    "waits": 2,
+    "waits": 0,
     "clock": 2
-  },
-  "src-tauri/src/workspace/tools/workflows/code_tests.rs": {
-    "waits": 1,
-    "clock": 0
   },
   "tests/backend/journal-memos.test.mjs": {
     "waits": 0,

@@ -40,29 +40,21 @@ fn states(events: &Events) -> Vec<LoginState> {
 }
 
 fn until(events: &Events, state: LoginState) -> LoginEvent {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        if let Some(event) = events.lock().unwrap().iter().find(|e| e.state == state) {
-            return event.clone();
-        }
-        assert!(
-            Instant::now() < deadline,
-            "missing {state:?}: {:?}",
-            states(events)
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    crate::test_support::until(&format!("the login to reach {state:?}"), || {
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|e| e.state == state)
+            .cloned()
+    })
 }
 
 fn gone(pid: i32) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline {
-        if rustix::process::test_kill_process(Pid::from_raw(pid).unwrap()).is_err() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    false
+    crate::test_support::until_true("the process to exit", || {
+        rustix::process::test_kill_process(Pid::from_raw(pid).unwrap()).is_err()
+    });
+    true
 }
 
 #[test]
@@ -223,11 +215,9 @@ fn n01_cancel_kills_the_whole_process_group_and_reports_cancelled() {
     assert_eq!(last.message.as_deref(), Some(CANCELLED));
     assert!(gone(child), "login process survived");
     assert!(gone(grandchild), "process group member survived");
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while logins.cancel(&id).is_ok() {
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    crate::test_support::until_true("the cancelled login to be forgotten", || {
+        logins.cancel(&id).is_err()
+    });
     assert_eq!(logins.cancel(&id), Err(NOT_RUNNING.into()));
 }
 
@@ -297,28 +287,20 @@ fn n01_only_one_login_per_runner_runs_at_a_time() {
         Err(IN_PROGRESS.into())
     );
     let spawns = dir.path().join("spawns");
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !spawns.exists() {
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    crate::test_support::until_true("the login to start", || spawns.exists());
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(fs::read_to_string(&spawns).unwrap().lines().count(), 1);
     assert_eq!(logins.cancel(&id), Ok(()));
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
+    let next = crate::test_support::until("the next login to be allowed", || {
         match logins.start(codex, &exe, publish.clone(), LOGIN_TIMEOUT) {
-            Ok(reply) => {
-                logins.cancel(&reply.id.unwrap()).unwrap();
-                break;
-            }
+            Ok(reply) => Some(reply),
             Err(e) => {
                 assert_eq!(e, IN_PROGRESS);
-                assert!(Instant::now() < deadline);
-                std::thread::sleep(Duration::from_millis(10));
+                None
             }
         }
-    }
+    });
+    logins.cancel(&next.id.unwrap()).unwrap();
 }
 
 #[test]

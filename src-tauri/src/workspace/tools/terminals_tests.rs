@@ -69,7 +69,7 @@ fn run(
 }
 
 fn read_until(f: &Fixture, id: &str, needle: &str, opened: &Cell<u32>) -> Value {
-    for _ in 0..100 {
+    crate::test_support::until(&format!("terminal output with {needle}"), || {
         let read = run(
             f,
             &f.thread,
@@ -78,12 +78,9 @@ fn read_until(f: &Fixture, id: &str, needle: &str, opened: &Cell<u32>) -> Value 
             opened,
         )
         .unwrap();
-        if read["text"].as_str().unwrap().contains(needle) {
-            return read;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    panic!("terminal output never showed {needle}");
+        let shown = read["text"].as_str().unwrap().contains(needle);
+        shown.then_some(read)
+    })
 }
 
 #[test]
@@ -294,8 +291,7 @@ fn run_returns_still_running_when_the_wait_ends_first_and_the_command_keeps_goin
     assert!(waiting["exitCode"].is_null());
     assert!(waiting["note"].as_str().unwrap().contains("still running"));
     let next = waiting["next"].as_u64().unwrap();
-    let mut text = String::new();
-    for _ in 0..200 {
+    let text = crate::test_support::until("the output that comes late", || {
         let read = run(
             &f,
             &f.thread,
@@ -304,12 +300,9 @@ fn run_returns_still_running_when_the_wait_ends_first_and_the_command_keeps_goin
             &opened,
         )
         .unwrap();
-        text.push_str(read["text"].as_str().unwrap());
-        if text.contains("finished-late") {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(30));
-    }
+        let shown = read["text"].as_str().unwrap().to_owned();
+        shown.contains("finished-late").then_some(shown)
+    });
     assert!(text.contains("finished-late"), "{text}");
     f.terminals.shutdown();
 }

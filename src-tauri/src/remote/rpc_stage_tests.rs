@@ -62,13 +62,10 @@ impl Phone {
             .unwrap()
     }
     async fn finished(&self, request: &str) {
-        for _ in 0..500 {
-            if self.status(request) == "done" {
-                return;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        panic!("{request} did not finish");
+        crate::test_support::until_async(&format!("{request} to finish"), || {
+            (self.status(request) == "done").then_some(())
+        })
+        .await;
     }
     async fn send(&self, cmd: &str, args: Value) -> Value {
         rpc(&self.router, &self.writer, cmd, args, 200).await

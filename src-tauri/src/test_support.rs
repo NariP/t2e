@@ -4,6 +4,44 @@ use serde_json::{json, Value};
 use std::path::Path;
 use tempfile::{tempdir, TempDir};
 
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
+const GLANCE: std::time::Duration = std::time::Duration::from_millis(5);
+
+/// Waits for something another thread or process is about to do and returns it.
+/// A test waits for what it needs through this, never for a fixed time.
+pub(crate) fn until<T>(what: &str, mut read: impl FnMut() -> Option<T>) -> T {
+    let limit = std::time::Instant::now() + PATIENCE;
+    loop {
+        if let Some(found) = read() {
+            return found;
+        }
+        assert!(
+            std::time::Instant::now() < limit,
+            "still waiting for {what}"
+        );
+        std::thread::sleep(GLANCE);
+    }
+}
+
+pub(crate) fn until_true(what: &str, mut ready: impl FnMut() -> bool) {
+    until(what, || ready().then_some(()))
+}
+
+/// The same wait for a test that runs on the async runtime.
+pub(crate) async fn until_async<T>(what: &str, mut read: impl FnMut() -> Option<T>) -> T {
+    let limit = std::time::Instant::now() + PATIENCE;
+    loop {
+        if let Some(found) = read() {
+            return found;
+        }
+        assert!(
+            std::time::Instant::now() < limit,
+            "still waiting for {what}"
+        );
+        tokio::time::sleep(GLANCE).await;
+    }
+}
+
 pub(crate) fn database_at(path: &Path) -> Connection {
     model::database(path).unwrap()
 }

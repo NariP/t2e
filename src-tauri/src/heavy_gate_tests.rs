@@ -131,11 +131,7 @@ fn acquire_reports_the_wait_once_and_leaves_a_marker_for_the_thread() {
         drop(slot);
         reports
     });
-    let started = std::time::Instant::now();
-    while !waiting(dir.path(), "thread-a") {
-        assert!(started.elapsed() < Duration::from_secs(5));
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    crate::test_support::until_true("thread-a to queue", || waiting(dir.path(), "thread-a"));
     assert!(!waiting(dir.path(), "thread-b"));
     drop(held);
     assert_eq!(waiter.join().unwrap(), [1]);

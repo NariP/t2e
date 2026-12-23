@@ -1154,10 +1154,7 @@ mod tests {
     #[test]
     fn live_terminal_lock_serializes_builds_but_allows_interactive_reads() {
         use crate::renderer::terminals::Terminals;
-        use std::{
-            path::Path,
-            time::{Duration, Instant},
-        };
+        use std::path::Path;
         let f = Fixture::new();
         let status = |thread: &str| f.ok("workspace_build_lock_status", json!({"thread":thread}));
         assert!(status("owner").is_null());
@@ -1193,11 +1190,7 @@ mod tests {
                 .to_owned()
         };
         let wait = |ready: &dyn Fn() -> bool| {
-            let start = Instant::now();
-            while !ready() {
-                assert!(start.elapsed() < Duration::from_secs(5), "{}", output());
-                std::thread::sleep(Duration::from_millis(20));
-            }
+            crate::test_support::until_true("the terminal output", ready);
         };
         wait(&|| output().contains("readdone"));
         assert!(!output().contains("seconddone"));
