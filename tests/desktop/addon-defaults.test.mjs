@@ -132,6 +132,6 @@ test("a new install opens the bundled simulator and notification settings, colle
   assert.ok(!panel.closest("[hidden]"));
   assert.equal(runs(), before, "player requests never reach the runner");
   const manager = await h.openSettingsTab("애드온");
-  assert.match(manager.textContent, /Device simulator 1\.0\.0/);
-  assert.match(manager.textContent, /YouTube player \(unofficial\) 1\.0\.0/);
+  assert.match(manager.textContent, /Device simulator\s*1\.0\.0/);
+  assert.match(manager.textContent, /YouTube player \(unofficial\)\s*1\.0\.0/);
 });

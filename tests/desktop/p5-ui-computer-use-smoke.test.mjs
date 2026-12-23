@@ -140,11 +140,11 @@ test("home, projects, bots, usage and settings stay usable through sidebar and k
     page,
     "연결 및 설정",
     "connections",
-    settings.getByRole("heading", { name: "설정", exact: true }),
+    settings.getByRole("heading", { name: "연결 및 설정", exact: true }),
   );
   await settings.getByRole("tab", { name: "AI · 프로필" }).click();
   await settings.getByRole("tab", { name: "AI · 프로필", selected: true }).waitFor();
-  await settings.getByRole("heading", { name: "AI · 프로필", exact: true }).waitFor();
+  await settings.getByRole("heading", { name: "AI 실행기 및 계정 프로필", exact: true }).waitFor();
   await checkLayout(page, settings, "AI profiles");
   await navigate(page, "오늘", "today", composer(page));
   await page.keyboard.press("Control+k");
@@ -163,7 +163,7 @@ test("the header omits empty overflow menu and retired run status shortcuts", as
 test("the collapsed rail and narrow menu open settings with a guide on every tab", async (t) => {
   const page = await openHome(t);
   const settings = page.locator("main .settings-panel");
-  const title = settings.getByRole("heading", { name: "설정", exact: true });
+  const title = settings.getByRole("heading", { name: "연결 및 설정", exact: true });
   const guide = settings.getByRole("button", { name: "티투이 연결 가이드" });
   const sidebar = page.locator("#main-navigation");
   assert.ok(await page.locator(".sidebar-collapsed #main-navigation").isVisible());

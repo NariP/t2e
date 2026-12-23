@@ -159,84 +159,16 @@
     "waits": 1,
     "clock": 0
   },
-  "tests/desktop/creative-viewer.test.mjs": {
-    "waits": 2,
-    "clock": 0
-  },
-  "tests/desktop/desktop-pet.test.mjs": {
+  "tests/desktop/inbox.test.mjs": {
     "waits": 0,
     "clock": 1
   },
-  "tests/desktop/dev-performance.test.mjs": {
-    "waits": 0,
-    "clock": 6
-  },
-  "tests/desktop/dev-servers.test.mjs": {
-    "waits": 1,
-    "clock": 0
-  },
-  "tests/desktop/diagram.test.mjs": {
-    "waits": 2,
-    "clock": 0
-  },
-  "tests/desktop/esc-stop.test.mjs": {
-    "waits": 1,
-    "clock": 0
-  },
-  "tests/desktop/first-run.test.mjs": {
-    "waits": 1,
-    "clock": 0
-  },
-  "tests/desktop/inbox.test.mjs": {
-    "waits": 1,
-    "clock": 3
-  },
-  "tests/desktop/inline-menu.test.mjs": {
-    "waits": 1,
-    "clock": 0
-  },
-  "tests/desktop/journal-memory.test.mjs": {
-    "waits": 1,
-    "clock": 2
-  },
-  "tests/desktop/onboarding-guide.test.mjs": {
-    "waits": 1,
-    "clock": 0
-  },
-  "tests/desktop/organization-scope-accounts.test.mjs": {
-    "waits": 1,
-    "clock": 0
-  },
-  "tests/desktop/restart-resume.test.mjs": {
-    "waits": 1,
-    "clock": 0
-  },
-  "tests/desktop/review-card-hook.test.mjs": {
-    "waits": 1,
-    "clock": 0
-  },
-  "tests/desktop/settings-chat.test.mjs": {
-    "waits": 1,
-    "clock": 0
-  },
-  "tests/desktop/storage.test.mjs": {
-    "waits": 1,
-    "clock": 0
-  },
-  "tests/desktop/today.test.mjs": {
-    "waits": 0,
-    "clock": 2
-  },
   "tests/desktop/usage.test.mjs": {
-    "waits": 1,
-    "clock": 3
-  },
-  "tests/desktop/voice-input.test.mjs": {
-    "waits": 2,
-    "clock": 0
+    "waits": 0,
+    "clock": 2
   },
   "tests/desktop/worker-locations.test.mjs": {
-    "waits": 1,
-    "clock": 3
+    "waits": 0,
+    "clock": 1
   }
 }
