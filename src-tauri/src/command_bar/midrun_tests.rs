@@ -1,0 +1,154 @@
+use super::*;
+use crate::command_bar::{conversation::Follow, shortcuts::Opened, Work};
+use crate::profile::ProfileRoot;
+use crate::workspace::model::{self, OVERLAY_SPACE};
+use std::cell::RefCell;
+
+const NOTES: &str = "/home/fixture/notes.txt";
+
+fn setup() -> (tempfile::TempDir, ProfileRoot, rusqlite::Connection, String) {
+    let temp = tempfile::tempdir().unwrap();
+    let root = ProfileRoot::open(temp.path().to_path_buf()).unwrap();
+    let mut db = model::database(&root.0).unwrap();
+    let id = crate::test_support::conversation(&mut db, OVERLAY_SPACE, "Midrun");
+    (temp, root, db, id)
+}
+
+#[test]
+fn only_one_plain_opening_is_accepted_from_the_light_model() {
+    let files = [json!({"name":"notes.txt","path":NOTES,"kind":"txt"})];
+    let pick = |reply: &str| chosen(reply, &files);
+    assert_eq!(
+        pick(r#" {"action":"launch","app":"Fixture"} "#),
+        Some(json!({"action":"launch","app":"Fixture","observe":"none"}))
+    );
+    assert_eq!(
+        pick(&json!({"action":"open","path":NOTES}).to_string()),
+        Some(json!({"action":"open","path":NOTES}))
+    );
+    assert_eq!(
+        pick(r#"{"action":"find","name":"plan"}"#),
+        Some(json!({"action":"find","name":"plan","open":true}))
+    );
+    for refused in [
+        r#"{"action":"none"}"#,
+        r#"{"action":"click","ref":"@e1"}"#,
+        r#"{"action":"run","script":"ls"}"#,
+        r#"{"action":"launch","app":" "}"#,
+        r#"{"action":"launch","app":"Fixture","activate":false}"#,
+        r#"{"action":"open","path":"/home/fixture/unlisted.txt"}"#,
+        r#"Sure: {"action":"launch","app":"Fixture"}"#,
+        "",
+    ] {
+        assert_eq!(pick(refused), None, "{refused}");
+    }
+}
+
+#[test]
+fn a_request_sent_during_a_run_opens_beside_it_or_is_left_to_the_runner() {
+    let (_temp, root, db, id) = setup();
+    let turn = |text: &str| Turn {
+        id: id.clone(),
+        request: "beside".into(),
+        text: text.into(),
+    };
+    let asked = RefCell::new(0);
+    let reply = RefCell::new(Ok(r#"{"action":"launch","app":"Fixture"}"#.to_owned()));
+    let decide = |prompt: String| {
+        assert!(prompt.contains("ONLY to open"));
+        *asked.borrow_mut() += 1;
+        reply.borrow().clone()
+    };
+    let works = RefCell::new(true);
+    let act = |_: &Value| Ok(json!({"ok":*works.borrow()}));
+    let go = |text: &str, remember: bool| {
+        open_beside(&root, &turn(text), &[], remember, 10, &decide, &act).unwrap()
+    };
+    let bodies = || -> Vec<String> {
+        db.prepare("SELECT role||': '||body FROM messages WHERE thread_id=? ORDER BY id")
+            .unwrap()
+            .query_map([&id], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+
+    assert!(go("open fixture", true));
+    assert_eq!(
+        bodies(),
+        ["user: open fixture", "assistant: 바로 열었어요: Fixture"]
+    );
+    assert_eq!(
+        shortcuts::recall(&db, "openfixture").unwrap(),
+        Some(Opened::App("Fixture".into()))
+    );
+    let told: bool = db
+        .query_row("SELECT handoff FROM threads WHERE id=?", [&id], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert!(told, "the next run is told what was opened without it");
+    assert!(go("open fixture", true));
+    assert_eq!(*asked.borrow(), 1, "a remembered request asks no model");
+
+    let said = bodies().len();
+    *works.borrow_mut() = false;
+    assert!(
+        !go("open another", true),
+        "a failed opening goes to the runner"
+    );
+    *works.borrow_mut() = true;
+    *reply.borrow_mut() = Ok(r#"{"action":"none"}"#.into());
+    assert!(!go("close fixture", true));
+    *reply.borrow_mut() = Err("late".into());
+    assert!(!go("open late", true));
+    assert_eq!(
+        bodies().len(),
+        said,
+        "nothing is recorded for the runner's work"
+    );
+
+    *reply.borrow_mut() = Ok(r#"{"action":"launch","app":"Fixture"}"#.into());
+    assert!(go("open quietly", false));
+    assert!(shortcuts::recall(&db, "open quietly").unwrap().is_none());
+}
+
+#[test]
+fn a_request_handed_to_a_live_run_is_followed_until_it_lands() {
+    let (_temp, root, db, id) = setup();
+    let turn = Turn {
+        id: id.clone(),
+        request: "unused".into(),
+        text: "and then this".into(),
+    };
+    let options = Options::builtin(crate::onboarding::RunnerId::Claude);
+    let next = conversation::queue(&root, turn, options.clone()).unwrap();
+    let follow = || conversation::follow(&db, &next).unwrap();
+    assert_eq!(follow(), Follow::Waiting, "without a live run it waits");
+    let set = |state: &str| {
+        db.execute(
+            "UPDATE followups SET state=? WHERE request=?",
+            [state, &next.request],
+        )
+        .unwrap();
+    };
+    set("sending");
+    assert_eq!(follow(), Follow::Waiting);
+    set("failed");
+    assert_eq!(follow(), Follow::Lost);
+    db.execute("DELETE FROM followups WHERE request=?", [&next.request])
+        .unwrap();
+    assert_eq!(follow(), Follow::Taken);
+    let ran = Turn {
+        id: id.clone(),
+        request: next.request.clone(),
+        text: "and then this".into(),
+    };
+    crate::jobs::with_options(&root.0, &ran, &options, false, || Ok(())).unwrap();
+    assert_eq!(
+        follow(),
+        Follow::Waiting,
+        "one that ran by itself is shown as its own run"
+    );
+    let _ = Work { ..next };
+}

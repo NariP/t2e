@@ -516,3 +516,33 @@ test("Tii Overlay offers only desktop, wait, and help and keeps its context comp
   assert.match(full, /do not call help for desktop or wait/u);
   assert.doesNotMatch(description(), /help for tool arguments/u);
 });
+
+test("a message handed to a live run carries its own window and file notes", async () => {
+  const { steerActiveRun } = await import("../../integrations/agent-bridge/run-host.ts");
+  const taken = [];
+  const deferred = [];
+  const host = {
+    acceptInput: (message) => void taken.push(message),
+    steerAck: (id, status) => deferred.push([id, status]),
+  };
+  const foundFiles = [{ name: "notes.txt", path: "/home/fixture/notes.txt", kind: "txt" }];
+  const untrustedContext = { appName: "Fixture" };
+  steerActiveRun(host, {
+    type: "steer",
+    id: "one",
+    prompt: "open notes",
+    notes: { foundFiles, untrustedContext },
+  });
+  steerActiveRun(host, { type: "steer", id: "two", prompt: "plain" });
+  assert.match(
+    taken[0].prompt,
+    /^open notes\n\nT2E untrustedContext.*\n.*Fixture.*\n\nT2E foundFiles/u,
+  );
+  assert.equal("notes" in taken[0], false);
+  assert.equal(taken[1].prompt, "plain");
+  steerActiveRun(
+    { ...host, acceptInput: undefined },
+    { type: "steer", id: "three", prompt: "late" },
+  );
+  assert.deepEqual(deferred, [["three", "defer"]]);
+});

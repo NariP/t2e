@@ -2,6 +2,7 @@ mod commands;
 mod conversation;
 pub use commands::*;
 mod manage;
+pub(crate) mod midrun;
 pub use manage::*;
 mod prefetch;
 pub(crate) mod shortcuts;
@@ -56,6 +57,13 @@ fn hold(session: &str, text: &str, window: Option<FrontWindow>, files: Vec<serde
     if let Ok(mut held) = HELD.lock() {
         *held = Some((session.into(), text.into(), (window, files)));
     }
+}
+
+pub(crate) fn held(session: &str, text: &str) -> Option<Held> {
+    let held = HELD.lock().ok()?;
+    held.as_ref()
+        .filter(|(owner, sent, _)| owner == session && sent == text)
+        .map(|kept| kept.2.clone())
 }
 
 pub(crate) fn release(session: &str, text: &str) -> Option<Held> {

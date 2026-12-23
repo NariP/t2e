@@ -1,4 +1,7 @@
-use super::{shortcuts, Decision, Work};
+use super::{
+    shortcuts::{self, Opened},
+    Decision, Work,
+};
 use crate::{
     profile::ProfileRoot,
     workspace::{
@@ -95,6 +98,8 @@ pub(super) fn archive(root: &ProfileRoot, session: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Saves a request to run next, and offers it to the run that is going on now. A run that
+/// cannot take it leaves it waiting.
 pub(super) fn queue(root: &ProfileRoot, turn: Turn, options: Options) -> Result<Work, String> {
     let mut db = model::database(&root.0)?;
     visible(&db, &turn.id)?;
@@ -120,13 +125,48 @@ pub(super) fn queue(root: &ProfileRoot, turn: Turn, options: Options) -> Result<
         .find(|row| row["id"].as_i64() == Some(id))
         .and_then(|row| row["request"].as_str())
         .ok_or("후속 요청을 찾지 못했어요.")?;
+    crate::workspace::bridge::steer(&root.0, &db, &turn.id, id)?;
     Ok(Work {
         session_id: turn.id,
         request: request.into(),
     })
 }
 
-/// Opens what this exact request opened before, without a runner. False means a runner must handle it.
+/// Opens what this exact request opened before. A target that no longer opens is forgotten.
+pub(super) fn open_remembered(
+    root: &ProfileRoot,
+    turn: &Turn,
+    now: i64,
+    act: &dyn Fn(&Value) -> Result<Value, String>,
+) -> Result<Option<Opened>, String> {
+    let db = model::database(&root.0)?;
+    let Some(opened) = shortcuts::recall(&db, &turn.text)? else {
+        return Ok(None);
+    };
+    if !act(&opened.call()).is_ok_and(|result| result["ok"] == true) {
+        shortcuts::forget(&db, Some(&turn.text))?;
+        return Ok(None);
+    }
+    shortcuts::used(&db, &turn.text, now)?;
+    Ok(Some(opened))
+}
+
+/// Puts an opening done without the runner into the conversation. The runner's own session
+/// did not see it, so the next run is given the recent messages again.
+pub(super) fn record(root: &ProfileRoot, turn: &Turn, opened: &Opened) -> Result<(), String> {
+    let mut db = model::database(&root.0)?;
+    model::mutate(
+        &mut db,
+        Mutation::LocalExchange {
+            id: turn.id.clone(),
+            text: turn.text.clone(),
+            answer: format!("바로 열었어요: {}", opened.label()),
+        },
+    )?;
+    model::history::mark(&db, &turn.id)
+}
+
+/// Opens a remembered request without a runner. False means a runner must handle it.
 pub(super) fn replay(
     root: &ProfileRoot,
     turn: &Turn,
@@ -134,30 +174,41 @@ pub(super) fn replay(
     now: i64,
     act: &dyn Fn(&Value) -> Result<Value, String>,
 ) -> Result<bool, String> {
-    let db = model::database(&root.0)?;
-    let Some(opened) = shortcuts::recall(&db, &turn.text)? else {
+    let Some(opened) = open_remembered(root, turn, now, act)? else {
         return Ok(false);
     };
-    if !act(&opened.call()).is_ok_and(|result| result["ok"] == true) {
-        shortcuts::forget(&db, Some(&turn.text))?;
-        return Ok(false);
-    }
-    shortcuts::used(&db, &turn.text, now)?;
-    drop(db);
-    let answer = format!("바로 열었어요: {}", opened.label());
     crate::jobs::with_options(&root.0, turn, options, false, || {
-        let mut db = model::database(&root.0)?;
-        model::mutate(
-            &mut db,
-            Mutation::LocalExchange {
-                id: turn.id.clone(),
-                text: turn.text.clone(),
-                answer,
-            },
-        )?;
-        Ok(())
+        record(root, turn, &opened)
     })?;
     Ok(true)
+}
+
+/// Where a request sent during a run has got to.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Follow {
+    Waiting,
+    Taken,
+    Lost,
+}
+
+pub(super) fn follow(db: &Connection, next: &Work) -> Result<Follow, String> {
+    use rusqlite::OptionalExtension;
+    if crate::jobs::desktop_run(db, &next.request)?.is_some() {
+        return Ok(Follow::Waiting);
+    }
+    let state: Option<String> = db
+        .query_row(
+            "SELECT state FROM followups WHERE thread_id=? AND request=?",
+            rusqlite::params![next.session_id, next.request],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(crate::err)?;
+    Ok(match state.as_deref() {
+        None => Follow::Taken,
+        Some("failed") => Follow::Lost,
+        Some(_) => Follow::Waiting,
+    })
 }
 
 pub(super) fn decision_from(row: &Value) -> Option<Decision> {

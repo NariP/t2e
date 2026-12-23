@@ -1,6 +1,6 @@
 use super::{
-    conversation, hide, notify, owner, settings, shortcuts, update_window, window, BarStatus,
-    CommandBar, Current, Mode, Settings, Shortcut, Work, LABEL,
+    conversation, hide, midrun, notify, owner, settings, shortcuts, update_window, window,
+    BarStatus, CommandBar, Current, Mode, Settings, Shortcut, Work, LABEL,
 };
 use crate::{profile::ProfileRoot, workspace};
 use std::time::Instant;
@@ -14,10 +14,19 @@ pub fn command_bar_state(
     replies: State<'_, crate::renderer::replies::Replies>,
 ) -> Result<BarStatus, String> {
     let preferences = settings(&root)?;
-    let (work, mode, generation) = {
+    let (work, next, mode, generation) = {
         let bar = state.0.lock().map_err(crate::err)?;
-        (bar.work.clone(), bar.mode, bar.generation)
+        (
+            bar.work.clone(),
+            bar.next_work.clone(),
+            bar.mode,
+            bar.generation,
+        )
     };
+    let follow = next
+        .as_ref()
+        .map(|next| conversation::follow(&workspace::model::database(&root.0)?, next))
+        .transpose()?;
     let mut status = None;
     let mut detail = None;
     let mut decision = None;
@@ -61,6 +70,19 @@ pub fn command_bar_state(
             bar.session_id = None;
             bar.last_reply = None;
             bar.error = None;
+        }
+        if bar.next_work == next {
+            match follow {
+                Some(conversation::Follow::Taken) => bar.next_work = None,
+                Some(conversation::Follow::Lost) => {
+                    bar.next_work = None;
+                    bar.error = Some(
+                        "방금 보낸 요청이 전달됐는지 확인하지 못했어요. 결과를 보고 다시 보내 주세요."
+                            .into(),
+                    );
+                }
+                Some(conversation::Follow::Waiting) | None => {}
+            }
         }
         if status.as_deref() == Some("done") {
             if let Some(reply) = detail.clone() {
@@ -185,6 +207,20 @@ pub async fn command_bar_submit(
                 }
                 options.untrusted_context = source;
                 options.found_files = super::prefetch::found(&text);
+                // The running work holds this conversation's app-control session.
+                let beside = format!("{}-beside", turn.id);
+                let opened = midrun::open_beside(
+                    &root,
+                    &turn,
+                    &options.found_files,
+                    remember,
+                    crate::clock::now(),
+                    &|prompt| midrun::ask(&root.0, &options, prompt),
+                    &|args| crate::agent_desktop::run(&root.0, "", &beside, false, args),
+                )?;
+                if opened {
+                    return Ok(Submission::Beside(previous));
+                }
                 shortcuts::spoil(&turn.id);
                 let (session, sent) = (turn.id.clone(), turn.text.clone());
                 super::hold(
@@ -232,6 +268,11 @@ pub async fn command_bar_submit(
             workspace::schedule_drain(&app, next.session_id.clone());
             notify(&app);
             Ok(next)
+        }
+        Ok(Submission::Beside(running)) => {
+            state.0.lock().map_err(crate::err)?.submitting = false;
+            notify(&app);
+            Ok(running)
         }
         Ok(Submission::Opened(turn)) => {
             let work = Work {
@@ -297,6 +338,7 @@ pub async fn command_bar_submit(
 enum Submission {
     Run(workspace::model::Turn, workspace::Options),
     Opened(workspace::model::Turn),
+    Beside(Work),
     Queued(Work),
 }
 

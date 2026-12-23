@@ -267,6 +267,15 @@ impl Options {
             ..Self::builtin(self.runner)
         }
     }
+    /// The same AI, model and effort with nothing of the request attached.
+    pub(crate) fn fresh_with_model(&self) -> Self {
+        Self {
+            tier: self.tier.clone(),
+            model: self.model.clone(),
+            effort: self.effort,
+            ..self.fresh()
+        }
+    }
     pub(crate) fn in_preset_of(mut self, root: &Path, bot: &str) -> Self {
         self.tier_preset = tiers::assigned(&Self::tier_preferences(root), bot);
         self

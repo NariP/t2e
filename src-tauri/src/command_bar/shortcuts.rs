@@ -76,6 +76,14 @@ fn seen(args: &Value, result: &Result<Value, String>) -> Seen {
     }
 }
 
+/// What one call opened, when opening is all it did.
+pub(super) fn opened_by(args: &Value, result: &Result<Value, String>) -> Option<Opened> {
+    match seen(args, result) {
+        Seen::Opened(opened) => Some(opened),
+        Seen::Nothing | Seen::Other => None,
+    }
+}
+
 struct Trace {
     session: String,
     request: String,

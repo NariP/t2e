@@ -1033,9 +1033,11 @@ pub fn steer(root: &Path, db: &Connection, thread: &str, id: i64) -> Result<bool
                 .join(format!("steer-{request}")),
         )?;
         let id = steer_id(&request).ok_or("Invalid queued message")?;
-        Ok::<_, String>(
-            json!({"type":"steer","id":id,"prompt":text,"attachments":attachments,"skills":options.skill_tags()}),
-        )
+        let mut packet = json!({"type":"steer","id":id,"prompt":text,"attachments":attachments,"skills":options.skill_tags()});
+        if let Some(held) = crate::command_bar::held(thread, &text) {
+            packet["notes"] = crate::command_bar::midrun::notes(held);
+        }
+        Ok::<_, String>(packet)
     })();
     match packet {
         Ok(packet) => {
