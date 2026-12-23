@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { openConversation, seedConversation } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
+import { waitFor } from "./dom-fixture.mjs";
 
 const NOTE = "앱을 다시 켜서 하던 일을 이어서 진행해요.";
 const feed = (app, id) =>
@@ -58,11 +59,14 @@ test("a resumed run that cannot start says why", async (t) => {
     failResume: "runner missing",
   });
   await app.restart();
-  let texts = [];
-  for (let i = 0; i < 100 && !texts.some((x) => x.startsWith("이어서 시작하지")); i++) {
-    texts = await feed(app, cut.id);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
+  const texts = await waitFor(
+    async () => {
+      const rows = await feed(app, cut.id);
+      return rows.some((x) => x.startsWith("이어서 시작하지")) ? rows : null;
+    },
+    "the reason the resumed run could not start",
+    { timeout: 5000, interval: 50 },
+  );
   assert.ok(texts.includes("이어서 시작하지 못했어요: runner missing"));
 });
 

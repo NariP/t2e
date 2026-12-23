@@ -7,7 +7,6 @@ import { openApp } from "./app.mjs";
 
 const runnerCalls = /^(workspace_run|today_dialogue|bot_flow|fixture_bot_turn)$/;
 const plain = (value) => JSON.parse(JSON.stringify(value));
-const pause = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 const guideDialog = (view) =>
   view.find(() => view.doc.querySelector('[role="dialog"].connection-guide'), "connection guide");
 
@@ -243,8 +242,6 @@ test("deferring Chrome and Git finishes the guide; the browser screen and the gu
     chatChoices.some((row) => row.startsWith("Personal")) &&
       chatChoices.some((row) => row.startsWith("Work")),
   );
-  await pause(20);
-  assert.ok(!app.backend.calls.some((call) => call.command === "chrome_pair_start"));
   assert.deepEqual(
     (await app.backend.invoke("read_profile_section", { section: "onboarding" })).chrome,
     {},
@@ -254,6 +251,7 @@ test("deferring Chrome and Git finishes the guide; the browser screen and the gu
       await app.backend.invoke("chrome_pair_status", { organizationId: "personal", profileId: id }),
       "disconnected",
     );
+  assert.ok(!app.backend.calls.some((call) => call.command === "chrome_pair_start"));
 });
 
 test("in-app sign-in shows profile status, waits for Continue when already signed in, supports waiting_browser cancel, and reveals code input only on needs_code", async (t) => {

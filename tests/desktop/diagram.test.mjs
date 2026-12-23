@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import { Script } from "node:vm";
 import { JSDOM } from "jsdom";
+import { waitFor } from "./dom-fixture.mjs";
 
 test("the packaged Mermaid engine renders a local flowchart, rejects invalid input and ignores a foreign frame", async (t) => {
   const dom = new JSDOM(await readFile("public/diagrams/index.html", "utf8"), {
@@ -32,24 +33,22 @@ test("the packaged Mermaid engine renders a local flowchart, rejects invalid inp
       new w.MessageEvent("message", { source: sender, data: { type: "t2e-diagram", source } }),
     );
   }
-  async function wait(read) {
-    for (let i = 0; i < 120; i++) {
-      if (read()) return;
-      await new Promise((ok) => setTimeout(ok, 15));
-    }
-    assert.fail(w.document.body.textContent);
-  }
+  const wait = (read, name) =>
+    waitFor(read, name, { timeout: 5000, interval: 15, doc: w.document });
   send("flowchart LR\nA[Queue] --> B[Done]", w.parent);
-  await wait(() => w.document.querySelector("#figure svg"));
+  await wait(() => w.document.querySelector("#figure svg"), "the rendered flowchart");
   const fig = w.document.querySelector("#figure");
   assert.match(fig.textContent, /Queue/);
   assert.match(fig.textContent, /Done/);
   assert.ok(!fig.querySelector("script,foreignObject,a"));
   const html = fig.innerHTML;
   send("broken diagram", null);
-  await new Promise((ok) => setTimeout(ok, 25));
+  await assert.rejects(w.mermaid.render("later-request", "broken diagram"));
   assert.equal(fig.innerHTML, html);
   send("broken diagram", w.parent);
-  await wait(() => w.document.querySelector("output").textContent.includes("Cannot render"));
+  await wait(
+    () => w.document.querySelector("output").textContent.includes("Cannot render"),
+    "the notice for a diagram that cannot be drawn",
+  );
   assert.equal(fig.childElementCount, 0);
 });

@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
-import { conversationApp, dom, projectWith, runs, until } from "./conversation-helpers.mjs";
+import { ask, conversationApp, dom, projectWith, runs, until } from "./conversation-helpers.mjs";
 
 test("Escape in the composer stops the run, keeps the draft and holds the queued message", async (t) => {
   const app = await conversationApp(t);
-  await projectWith(app);
+  const project = await projectWith(app);
   const ui = dom(await app.restart());
   await ui.openProjects();
   await ui.click("sample-app");
@@ -30,7 +29,18 @@ test("Escape in the composer stops the run, keeps the draft and holds the queued
     () => !ui.all("button").some((b) => ui.label(b) === "작업 중단"),
     "the run is no longer active",
   );
-  await delay(500);
+  const [thread] = await ask(app, {
+    kind: "threads",
+    space: project.id,
+    search: "",
+    archived: false,
+  });
+  const waiting = await ask(app, { kind: "followups", id: thread.id });
+  assert.deepEqual(
+    waiting.map((row) => [row.text, row.state]),
+    [["Queued next", "held"]],
+    "the queued message is stored as held, so nothing sends it later",
+  );
   assert.equal((await ui.composer()).value, "draft stays");
   assert.ok(queued(), "the held message is still listed");
   assert.ok(!(await runs(app)).some((run) => run.text === "Queued next"), "it was not sent");

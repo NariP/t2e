@@ -13,7 +13,16 @@ const organizations = {
   defaults: [],
 };
 const plain = (value) => JSON.parse(JSON.stringify(value));
-const pause = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
+const asked = (app, command, op) =>
+  app.backend.calls.some((c) => c.command === command && (!op || c.args.request?.op === op));
+async function addonsAndBalancesRead(app) {
+  await app.view.find(
+    () => asked(app, "artifact_library", "list") && asked(app, "usage_balances"),
+    "installed add-ons and balances asked for",
+  );
+  await app.backend.invoke("change_events_active");
+  await new Promise((resolve) => setImmediate(resolve));
+}
 
 async function usagePage(app) {
   const view = app.view;
@@ -388,7 +397,7 @@ test("billing console reading appears only with the billing add-on, names only t
     },
   });
   let page = await usagePage(app);
-  await pause(200);
+  await addonsAndBalancesRead(app);
   assert.ok(!page.textContent.includes("Chrome 선택 금액 요청"), "no reader without the add-on");
   for (const name of ["OpenAI", "Anthropic"]) assert.ok(!page.textContent.includes(name));
 
@@ -400,7 +409,7 @@ test("billing console reading appears only with the billing add-on, names only t
   await installDirect(app, addon, "local:/synthetic/billing-console");
   let view = await app.restart();
   page = await usagePage(app);
-  await pause(200);
+  await addonsAndBalancesRead(app);
   assert.ok(
     !page.textContent.includes("Chrome 선택 금액 요청"),
     "an altered add-on is not trusted",
@@ -535,7 +544,7 @@ test("the usage page lists per-profile breakdown alongside a separate terminal d
     sections: { organizations },
     commands: {
       get_usage: () => ({
-        collectedAt: new Date().toISOString(),
+        collectedAt: "2026-12-12T03:00:00.000Z",
         startDate: "2026-12-06",
         today: "2026-12-12",
         filesScanned: 3,

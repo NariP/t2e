@@ -68,12 +68,12 @@ test("first run offers no migration UI or commands and retains only user setting
   await send(view, "다크 모드로 바꿔줘");
   await view.find(() => view.doc.body.textContent.includes("이렇게 바꿀까요?"), "confirmation");
   await view.click("적용");
-  for (let i = 0; ; i++) {
-    const saved = await app.backend.invoke("read_profile_section", { section: "preferences" });
-    if (saved?.theme === "dark") break;
-    assert.ok(i < 100, "the confirmed preference is saved");
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
+  await view.find(
+    async () =>
+      (await app.backend.invoke("read_profile_section", { section: "preferences" }))?.theme ===
+      "dark",
+    "the confirmed preference is saved",
+  );
   view = await app.restart();
   await view.find(
     () => view.doc.body.textContent.includes("프로젝트를 연결해 주세요"),

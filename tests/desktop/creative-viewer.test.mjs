@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, realpath, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { uiClock } from "../support/ui-clock.mjs";
 import { installDirect, ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
 
@@ -66,6 +67,11 @@ async function workbenchList(t) {
   return { app, view, h, items, shown: items.map((b) => b.textContent.trim()) };
 }
 const gallery = (view) => view.doc.querySelector("dialog.asset-gallery[open]");
+const asked = (app, command) => app.backend.calls.some((c) => c.command === command);
+async function answeredSoFar(app) {
+  await app.backend.invoke("change_events_active");
+  await new Promise((resolve) => setImmediate(resolve));
+}
 const zoomText = (view) =>
   [...gallery(view).querySelectorAll("footer span")].map((s) => s.textContent).join("");
 
@@ -123,7 +129,11 @@ test("old studio links open the results panel on home without an installed packa
     "legacy link",
   );
   assert.equal(view.doc.defaultView.location.hash, "#today");
-  await new Promise((resolve) => setTimeout(resolve, 250));
+  await view.find(
+    () => asked(app, "creative_index") && asked(app, "creative_action"),
+    "results and progress read by the panel",
+  );
+  await answeredSoFar(app);
   assert.ok(view.doc.querySelector(".generation-panel"));
   assert.ok(!view.doc.body.textContent.includes("크리에이티브"));
   assert.ok(!view.doc.querySelector(".generation-panel textarea"));
@@ -187,8 +197,11 @@ test("the composer menu opens progress and a collapsed panel stops loading the g
   await view.find(() => reads() > 0, "visible gallery");
   await view.click("패널 접기");
   await view.find(() => !view.doc.querySelector(".generation-panel"), "closed panel");
+  const clock = uiClock({ minimum: 1 });
+  clock.attach(view.doc.defaultView);
   const before = reads();
   view.emit("t2e:jobs");
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  await answeredSoFar(app);
+  await clock.advance(1000);
   assert.equal(reads(), before);
 });

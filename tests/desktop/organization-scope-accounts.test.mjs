@@ -126,12 +126,10 @@ test("an account owned by Personal and scoped to Personal and Company A is chose
   });
   await view.click("수집 설정");
   await view.click("지금 수집");
-  let used = [];
-  for (let i = 0; i < 400 && !used.length; i++) {
-    used = await connectorCalls(app);
-    if (!used.length) await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  assert.ok(used.length, "Company A collection");
+  const used = await view.find(async () => {
+    const made = await connectorCalls(app);
+    return made.length ? made : null;
+  }, "Company A collection");
   assert.ok(used.every((c) => c.account === account && c.url.startsWith("https://slack.com/")));
   const before = (await connectorCalls(app)).length;
 

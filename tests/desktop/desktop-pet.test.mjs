@@ -31,25 +31,26 @@ async function petWindow(t, app) {
   return { view, calls };
 }
 
+const STARTED = Date.UTC(2026, 0, 5) / 1000;
+const LEASED_UNTIL = Date.UTC(2100, 0, 1) / 1000;
 function running(app, thread, on) {
   const db = new DatabaseSync(join(app.root, "workspace.sqlite3"), { timeout: 5000 });
   try {
     if (!on) return db.prepare("DELETE FROM run_jobs WHERE thread_id=?").run(thread);
-    const now = Math.floor(Date.now() / 1000);
     const id = `fixture-run-${thread}`;
     const job = {
       id,
       scope: thread,
       kind: "chat",
       state: "running",
-      nextAt: now,
-      leaseUntil: now + 3600,
+      nextAt: STARTED,
+      leaseUntil: LEASED_UNTIL,
     };
     db.prepare("INSERT INTO run_jobs(id,thread_id,record,started) VALUES(?,?,?,?)").run(
       id,
       thread,
       JSON.stringify(job),
-      now,
+      STARTED,
     );
   } finally {
     db.close();

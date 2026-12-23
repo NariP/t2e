@@ -510,22 +510,17 @@ test("AC-33 chat settings tool updates org name/color, shared account scope with
     "Monitor · Enabled toggled on",
   );
   setTextInput(view, "Monitor · Note", "ready");
-  let persistedFromUi = null;
-  for (let i = 0; i < 40; i++) {
+  const persistedFromUi = await view.find(async () => {
     const saved = await app.backend.invoke("read_profile_section", {
       section: "addon-settings",
     });
-    if (
+    const isSavedFromUi =
       saved?.monitor?.mode === "fast" &&
       saved?.monitor?.interval === 45 &&
       saved?.monitor?.enabled === true &&
-      saved?.monitor?.note === "ready"
-    ) {
-      persistedFromUi = saved;
-      break;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
+      saved?.monitor?.note === "ready";
+    return isSavedFromUi ? saved : null;
+  }, "add-on settings saved from the settings screen");
   assert.deepEqual(persistedFromUi, {
     monitor: { mode: "fast", interval: 45, enabled: true, note: "ready" },
   });

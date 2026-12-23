@@ -16,7 +16,20 @@ const alive = (pid) => {
 };
 
 test("a dev server the conversation started keeps running after the answer and a restart, shows its port only in that conversation, and stops and clears from the conversation", async (t) => {
-  const app = await conversationApp(t);
+  const listed = [];
+  const app = await conversationApp(
+    t,
+    {},
+    {
+      commands: {
+        dev_servers: async (args, forward) => {
+          const reply = await forward();
+          if (args.action === "list") listed.push({ thread: args.thread, servers: reply });
+          return reply;
+        },
+      },
+    },
+  );
   const path = await folder(app, "sample-app");
   const { id: project } = await act(app, { kind: "connectProject", org: "personal", path });
   const { id: thread } = await act(app, {
@@ -24,7 +37,7 @@ test("a dev server the conversation started keeps running after the answer and a
     space: project,
     title: "Preview site",
   });
-  await act(app, { kind: "newThread", space: project, title: "Other work" });
+  const { id: other } = await act(app, { kind: "newThread", space: project, title: "Other work" });
   await act(app, {
     kind: "localExchange",
     id: thread,
@@ -57,7 +70,11 @@ test("a dev server the conversation started keeps running after the answer and a
   await ui.openProjects();
   await ui.click("sample-app");
   await ui.openSession("Other work");
-  await new Promise((r) => setTimeout(r, 500));
+  const elsewhere = await until(
+    () => listed.find((row) => row.thread === other),
+    "servers read for the other conversation",
+  );
+  assert.deepEqual(elsewhere.servers, []);
   assert.ok(!view.doc.querySelector(".session-servers"));
   await ui.openSession("Preview site");
   await ui.shows("개발 서버 1개 실행 중");

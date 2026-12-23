@@ -11,6 +11,8 @@ const organizations = {
   defaults: [],
 };
 const sending = ["start_assistant", "today_dialogue", "workspace_run", "submit_followup"];
+const heard = (view) =>
+  view.doc.querySelector('fieldset[aria-label="음성 입력"] output')?.textContent;
 
 async function dictation(t, language = "ko", pageLanguage = "ko") {
   const speech = [];
@@ -53,20 +55,15 @@ test("pressing the mic asks the Mac to listen, the spoken words land in the comp
   assert.equal(args.language, "ko");
   assert.match(args.id, /^[0-9a-f-]{36}$/);
   view.emit("t2e:speech", { id: args.id, state: "listening", text: "check the sample" });
-  await view.find(
-    () =>
-      view.doc.querySelector('fieldset[aria-label="음성 입력"] output')?.textContent ===
-      "check the sample",
-    "live transcript",
-  );
+  await view.find(() => heard(view) === "check the sample", "live transcript");
   view.emit("t2e:speech", { id: crypto.randomUUID(), state: "done", text: "someone else" });
   await view.click("음성 입력 완료");
   await view.find(() => speech.length === 2, "speech stop");
   assert.deepEqual(speech[1], ["speech_input_stop", { id: args.id, cancel: false }]);
   view.emit("t2e:speech", { id: args.id, state: "done", text: "check the sample report" });
   await view.find(() => composer.value === "Draft line check the sample report", "dictated text");
-  await view.find(() => view.doc.querySelector('button[aria-label="마이크로 입력"]'), "mic again");
-  await new Promise((r) => setTimeout(r, 100));
+  await view.click("마이크로 입력");
+  await view.find(() => speech.length === 3, "mic again");
   assert.equal(sent().length, before, "dictation alone never sends");
   assert.equal(composer.value, "Draft line check the sample report");
 });
@@ -81,7 +78,10 @@ test("cancelling dictation stops the Mac listener and leaves the composer unchan
   await view.find(() => speech.length === 2, "speech cancel");
   assert.deepEqual(speech[1], ["speech_input_stop", { id, cancel: true }]);
   view.emit("t2e:speech", { id, state: "done", text: "discard this" });
-  await new Promise((r) => setTimeout(r, 100));
+  await view.click("마이크로 입력");
+  await view.find(() => speech.length === 3, "next speech start");
+  view.emit("t2e:speech", { id: speech[2][1].id, state: "listening", text: "next words" });
+  await view.find(() => heard(view) === "next words", "next live transcript");
   assert.equal(composer.value, "");
   assert.equal(sent().length, 0);
 });

@@ -92,7 +92,6 @@ function backend({ failLoad = false } = {}) {
 }
 const count = (host, command) => host.calls.filter((c) => c === command).length;
 const text = (ui, id) => ui.doc.getElementById(id)?.textContent ?? null;
-const settle = () => new Promise((ok) => setTimeout(ok, 20));
 
 test("review card hook sends one decision for a double click and allows the next one only after it settles", async (t) => {
   const host = backend();
@@ -102,7 +101,10 @@ test("review card hook sends one decision for a double click and allows the next
   const button = await ui.button("Decide");
   button.click();
   button.click();
-  await settle();
+  await ui.find(
+    () => text(ui, "busy") === "busy" && host.pending.length > 0,
+    "the decision under way",
+  );
   assert.equal(count(host, "probe_decide"), 1);
   assert.equal(text(ui, "busy"), "busy");
   host.setState("done");
@@ -110,13 +112,17 @@ test("review card hook sends one decision for a double click and allows the next
   await ui.find(() => text(ui, "state") === "done:9", "the decided review");
   assert.equal(text(ui, "busy"), "idle");
   (await ui.button("Decide")).click();
-  await settle();
+  await ui.find(() => host.pending.length === 2, "the next decision under way");
   assert.equal(count(host, "probe_decide"), 2);
   host.pending[1].fail("probe_decide failed: gone");
   await ui.find(() => text(ui, "action-error") === "decide failed", "the action error");
   assert.equal(text(ui, "load-error"), null);
   await ui.find(() => count(host, "probe_review") === 2, "the reread after a failed decision");
-  await settle();
+  await ui.find(
+    () => text(ui, "state") === "done:2" && text(ui, "busy") === "idle",
+    "the reread review on screen",
+  );
+  await ui.click("Hide");
   assert.equal(count(host, "probe_review"), 2);
 });
 
@@ -133,7 +139,7 @@ test("review card hook rereads on its signal only while the record is still open
   await ui.find(() => text(ui, "state") === "registered:3", "the closed review");
   w.dispatchEvent(new w.CustomEvent("t2e-vault-change"));
   w.dispatchEvent(new w.CustomEvent("t2e-workspace-change"));
-  await settle();
+  await ui.click("Hide");
   assert.equal(count(host, "probe_review"), 3);
 });
 
@@ -146,7 +152,7 @@ test("review card hook keeps a load failure apart from action failures and stops
   assert.equal(text(ui, "state"), "loading");
   const w = ui.doc.defaultView;
   w.dispatchEvent(new w.CustomEvent("t2e-vault-change"));
-  await settle();
+  await ui.click("Hide");
   assert.equal(count(host, "probe_review"), 1, "no signal reload before a record exists");
 
   const second = backend();
@@ -154,14 +160,14 @@ test("review card hook keeps a load failure apart from action failures and stops
   t.after(view.close);
   await view.find(() => text(view, "state") === "draft:1", "the loaded review");
   (await view.button("Decide")).click();
-  await settle();
+  await view.find(() => second.pending.length === 1, "the decision under way");
   const errors = [];
   const v = view.doc.defaultView;
   v.addEventListener("error", (event) => errors.push(event.message));
   await view.click("Hide");
   assert.ok(!view.doc.querySelector('[aria-label="probe"]'));
   second.pending[0].ok({ state: "done", reads: 5 });
-  await settle();
+  await view.find(() => v.afterDecideLive !== undefined, "the decision answered after unmount");
   assert.equal(v.afterDecideLive, false);
   assert.deepEqual(errors, []);
   assert.equal(count(second, "probe_review"), 1, "an unmounted card does not reread");

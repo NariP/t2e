@@ -197,7 +197,24 @@ test("an answer block holding anything but a ticket stays plain code and calls n
 });
 
 test("Today shows the storage notice once when idle cache and temp reach 2 GB, again only after dropping below and reaching it anew, and closing it deletes nothing", async (t) => {
-  const app = await openApp(t, { language: "ko", visible: true });
+  let opened = 0;
+  const answers = [];
+  const app = await openApp(t, {
+    language: "ko",
+    visible: true,
+    commands: {
+      storage_notice: async (_args, forward) => {
+        const run = opened;
+        const found = await forward();
+        answers.push({ run, found });
+        return found;
+      },
+    },
+  });
+  const reopen = () => {
+    opened++;
+    return app.restart();
+  };
   const file = (path) => join(app.root, "managed", path);
   const sized = async (path, bytes) => {
     await mkdir(join(file(path), ".."), { recursive: true });
@@ -208,15 +225,15 @@ test("Today shows the storage notice once when idle cache and temp reach 2 GB, a
   await sized("cache/blob.bin", 1_999_999_999);
   const notice = (view) => view.doc.querySelector('[aria-label="저장 공간 안내"]');
   const checked = async (view) => {
-    await view.find(() => calls(app, "storage_notice").length > 0, "notice checked");
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    const answer = await view.find(() => answers.find((a) => a.run === opened), "notice checked");
+    assert.equal(answer.found, null, "the check finds nothing to tell");
     return notice(view);
   };
-  let view = await app.restart();
+  let view = await reopen();
   assert.ok(!(await checked(view)), "1,999,999,999 bytes shows nothing");
 
   await sized("temp/one.tmp", 1);
-  view = await app.restart();
+  view = await reopen();
   const shown = await view.find(() => notice(view), "notice at 2 GB");
   assert.match(shown.textContent, /2\.0 GB/);
   button(shown, "대화로 정리하기").click();
@@ -227,15 +244,15 @@ test("Today shows the storage notice once when idle cache and temp reach 2 GB, a
   assert.ok(!notice(view));
   assert.equal(calls(app, "start_assistant").length, 0, "the notice only fills the composer");
 
-  view = await app.restart();
+  view = await reopen();
   assert.ok(!(await checked(view)), "the same state does not show it again");
 
   await rm(file("temp/one.tmp"));
-  view = await app.restart();
+  view = await reopen();
   assert.ok(!(await checked(view)));
 
   await sized("temp/one.tmp", 1);
-  view = await app.restart();
+  view = await reopen();
   const again = await view.find(() => notice(view), "notice after reaching 2 GB anew");
   button(again, "닫기").click();
   await view.find(() => !notice(view), "notice closed");

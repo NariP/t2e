@@ -6,6 +6,7 @@ import test from "node:test";
 import { openConversation, ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
 import { conversationApp } from "./conversation-helpers.mjs";
+import { waitFor } from "./dom-fixture.mjs";
 
 const organizations = {
   organizations: [
@@ -55,14 +56,7 @@ async function choose(view, h, label, option) {
   );
 }
 
-async function poll(read, name) {
-  for (let i = 0; i < 160; i++) {
-    const value = await read();
-    if (value) return value;
-    await new Promise((resolve) => setTimeout(resolve, 15));
-  }
-  throw new Error(`Missing ${name}`);
-}
+const poll = (read, name) => waitFor(read, name, { timeout: 5000, interval: 15 });
 
 async function openJournal(view, h) {
   h.key(await view.button("더 보기"), "Enter");
@@ -80,6 +74,18 @@ const column = (view, title) =>
     ?.textContent;
 const pad = (n) => String(n).padStart(2, "0");
 const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const TODAY = new Date(2026, 2, 10, 12).getTime();
+function freezeClock(window) {
+  const Real = window.Date;
+  window.Date = class extends Real {
+    constructor(...args) {
+      super(...(args.length ? args : [TODAY]));
+    }
+    static now() {
+      return TODAY;
+    }
+  };
+}
 
 async function pickDate(view, h, date) {
   const calendar = await view.find(() => {
@@ -127,7 +133,7 @@ async function write(view, h, kind, { title, tag, project, content }) {
 const messages = (view) => [...view.doc.querySelectorAll("article")].map((a) => a.textContent);
 
 test("the agent searches only its own project memory, asks before remembering, and saves memory and completed todos the screens then show", async (t) => {
-  const app = await conversationApp(t, { organizations });
+  const app = await conversationApp(t, { organizations }, { configureWindow: freezeClock });
   const briefs = await project(app, "Briefs");
   const accounts = await project(app, "Accounts");
   const remember = (space, text) =>
@@ -138,12 +144,7 @@ test("the agent searches only its own project memory, asks before remembering, a
   await remember(briefs, "Print fixture deadline");
   const act = (request) => app.backend.invoke("workspace_mutate", { request });
   const { id: thread } = await act({ kind: "newThread", space: briefs, title: "Project editor" });
-  const today = new Date();
-  const day = [
-    today.getFullYear(),
-    String(today.getMonth() + 1).padStart(2, "0"),
-    String(today.getDate()).padStart(2, "0"),
-  ].join("-");
+  const day = iso(new Date(TODAY));
   await writeFile(
     join(app.root, "fixture-runner-tools.json"),
     JSON.stringify({
@@ -249,7 +250,11 @@ test("the agent searches only its own project memory, asks before remembering, a
 });
 
 test("the journal keeps todos and notes by date, tag and project, moves a todo through its states to done with completion proof, and shows day, week and month ranges", async (t) => {
-  const app = await openApp(t, { language: "ko", sections: { organizations } });
+  const app = await openApp(t, {
+    language: "ko",
+    sections: { organizations },
+    configureWindow: freezeClock,
+  });
   await project(app, "Briefs");
   await project(app, "Mood", "studio");
   let view = await app.restart();
@@ -301,7 +306,7 @@ test("the journal keeps todos and notes by date, tag and project, moves a todo t
   );
   await choose(view, h, "계정 태그 필터", "모든 태그");
 
-  const now = new Date();
+  const now = new Date(TODAY);
   const monday = new Date(now.getFullYear(), now.getMonth() + 1, 8, 12);
   while (monday.getDay() !== 1) monday.setDate(monday.getDate() + 1);
   const shift = (days) => {

@@ -32,7 +32,7 @@ test("a slash in the middle of a draft offers skills and screens, and picking on
       .map((el) => el.textContent);
   let box = await ui.composer();
   ui.type(box, "see src/lib and https://example.test/");
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  await ui.button("이어서 실행");
   assert.deepEqual(names(), [], "paths and addresses do not open the list");
 
   ui.type(box, "check the build /");

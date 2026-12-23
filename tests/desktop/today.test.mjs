@@ -48,6 +48,8 @@ async function settle(view, read, name) {
     }
 }
 
+const STARTED = Date.UTC(2026, 0, 5) / 1000;
+const LEASED_UNTIL = Date.UTC(2100, 0, 1) / 1000;
 function seedRun(app, thread, finished = false) {
   const db = new DatabaseSync(join(app.root, "workspace.sqlite3"), { timeout: 5000 });
   try {
@@ -57,7 +59,6 @@ function seedRun(app, thread, finished = false) {
       return;
     }
     const id = `fixture-run-${thread}`;
-    const now = Math.floor(Date.now() / 1000);
     const job = {
       id,
       scope: thread,
@@ -67,8 +68,8 @@ function seedRun(app, thread, finished = false) {
       state: "running",
       dependencies: [],
       revision: 1,
-      nextAt: now,
-      leaseUntil: now + 3600,
+      nextAt: STARTED,
+      leaseUntil: LEASED_UNTIL,
       result: null,
       notificationId: `run:${id}`,
       notified: false,
@@ -77,7 +78,7 @@ function seedRun(app, thread, finished = false) {
       id,
       thread,
       JSON.stringify(job),
-      now,
+      STARTED,
     );
     db.prepare(
       "INSERT INTO deliveries(request,thread_id,text,state) VALUES(?,?,?,'submitted')",
@@ -456,7 +457,7 @@ test("Today completes a single merged task in the journal and open threads witho
   await app.view.button("오늘");
   const id = randomUUID();
   const title = "Check draft";
-  const date = new Intl.DateTimeFormat("en-CA").format(new Date());
+  const date = "2026-01-05";
   await app.backend.invoke("mutate_app_record", {
     key: "journal",
     id,

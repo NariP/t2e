@@ -7,11 +7,12 @@ import { join } from "node:path";
 import test from "node:test";
 import { ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
+import { waitFor } from "./dom-fixture.mjs";
 import { buildWorkerBinary, cleanup, workerEnv } from "./fixture-host.mjs";
 import { waitScale } from "./wait-scale.mjs";
 
 const org = "personal";
-const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+const LATER = Date.UTC(2100, 0, 1) / 1000;
 
 async function server(t) {
   const root = await mkdtemp(join(tmpdir(), "t2e-locations-"));
@@ -39,10 +40,10 @@ async function server(t) {
     return reply.value;
   };
   const rpc = (input) => run(["rpc"], JSON.stringify({ organization: org, ...input }));
-  for (let i = 0; !rpc({ kind: "describe" }).serviceRunning; i++) {
-    assert.ok(i < 100, "worker service starts");
-    await pause(100);
-  }
+  await waitFor(() => rpc({ kind: "describe" }).serviceRunning, "worker service starts", {
+    timeout: 10000,
+    interval: 100,
+  });
   return {
     root,
     binary,
@@ -53,14 +54,7 @@ async function server(t) {
   };
 }
 
-async function until(check, name) {
-  for (let i = 0; i < 150; i++) {
-    const value = await check();
-    if (value) return value;
-    await pause(100);
-  }
-  throw Error(`Timed out waiting for ${name}`);
-}
+const until = (check, name) => waitFor(check, name, { timeout: 15000, interval: 100 });
 
 function radio(view, group, name) {
   const root = [...view.doc.querySelectorAll('[role="radiogroup"]')].find(
@@ -213,7 +207,7 @@ test("on a fresh profile without a cloud server no location choice appears in th
   noLocationUi(view, "routines");
   await view.click("Mac events 켜기");
   await view.button("Mac events 끄기");
-  await routine(view, "Kept here", Math.ceil(Date.now() / 1000) + 3600);
+  await routine(view, "Kept here", LATER);
   await view.click("루틴 저장");
   await saved(view, "저장했어요");
   noLocationUi(view, "routines after saving");
@@ -311,7 +305,10 @@ test("a routine and an always-on add-on placed on the cloud server run while the
   noLocationUi(view, "agent routine with a cloud server", dialog);
   view.close();
   await app.backend.close();
-  assert.ok(Date.now() / 1000 < at, "the Mac app closed before the scheduled time");
+  assert.ok(
+    !worker.rpc({ kind: "state" }).results.some((r) => r.value === "Nightly report"),
+    "the Mac app closed before the routine ran",
+  );
   const event = {
     kind: "addon",
     request: { op: "event", addon: addon.id, id: "release-7", topic: "release", text: "draft 7" },

@@ -789,22 +789,17 @@ test("inbox notices display timestamp and original link when present, open saved
   assert.ok(originalLink.textContent.includes("원문 보기"));
   assert.equal(originalLink.getAttribute("href"), data["<@U1>"][0].permalink);
   originalLink.click();
-  const boundaryDeadline = Date.now() + 5000;
-  let openedUrlCall = null;
-  while (Date.now() < boundaryDeadline) {
+  const openedUrlCall = await view.find(async () => {
     const raw = await readFile(join(app.root, "fixture-boundary-calls.jsonl"), "utf8").catch(
       () => "",
     );
-    openedUrlCall = raw
+    return raw
       .trim()
       .split("\n")
       .filter(Boolean)
       .map((line) => JSON.parse(line))
       .find((row) => row.command === "chrome_open_url");
-    if (openedUrlCall) break;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  assert.ok(openedUrlCall, "inbox_open triggers chrome_open_url");
+  }, "inbox_open triggers chrome_open_url");
   assert.equal(openedUrlCall.args.organizationId, org);
   assert.equal(openedUrlCall.args.url, data["<@U1>"][0].permalink);
   assert.deepEqual(
