@@ -2,52 +2,75 @@ import { CommandBarDecision } from "@/components/command-bar-decision";
 import { Button } from "@/components/ui/button";
 import type { BarStatus } from "@/lib/ipc.generated";
 import { progressLine } from "@/lib/task-now";
-import { Check, Square, X } from "lucide-react";
+import {
+  Check,
+  CircleAlert,
+  Clock,
+  History,
+  LoaderCircle,
+  MessageCircleQuestion,
+  Square,
+  X,
+} from "lucide-react";
 
 const DONE = "작업 완료";
 const FAILED = "작업을 완료하지 못했어요";
-const RUNNING = "작업 중";
 
-const statusText: Record<string, string> = {
-  queued: "실행 대기 중",
-  running: "작업 중",
-  waiting: "응답 대기 중",
-  done: "작업 완료",
-  error: "작업을 완료하지 못했어요",
+type Tone = "queued" | "running" | "waiting" | "done" | "error" | "idle";
+type Activity = { tone: Tone; label: string; text: string };
+
+const RUNNING = { tone: "running", label: "작업 중" } as const;
+const live: Record<string, { tone: Tone; label: string }> = {
+  queued: { tone: "queued", label: "실행 대기 중" },
+  running: RUNNING,
+  waiting: { tone: "waiting", label: "응답 대기 중" },
 };
-
-type Activity = { tone: "running" | "done" | "error" | "idle"; text: string };
 
 export function overlayActivity(
   state: BarStatus,
   sending: boolean,
   error: string,
 ): Activity | null {
-  if (error) return { tone: "error", text: error };
+  if (error) return { tone: "error", label: FAILED, text: error };
   const status = state.status ?? (state.mode === "error" ? "error" : null);
   if (state.decision && state.mode === "approval")
-    return { tone: "running", text: "확인을 기다리고 있어요" };
-  if (status === "done") return { tone: "done", text: state.detail || DONE };
-  if (status === "error") {
-    const detail = state.detail ? ` · ${state.detail}` : "";
-    return { tone: "error", text: `${FAILED}${detail}` };
-  }
+    return { tone: "waiting", label: "응답 대기 중", text: "확인을 기다리고 있어요" };
+  if (status === "done") return { tone: "done", label: DONE, text: state.detail || DONE };
+  if (status === "error") return { tone: "error", label: FAILED, text: state.detail || FAILED };
   if (status || sending || state.work) {
-    const title = statusText[status ?? "queued"] ?? RUNNING;
-    const doing = progressLine(state.progress ?? undefined);
-    return { tone: "running", text: doing ? `${title} · ${doing}` : title };
+    const { tone, label } = live[status ?? "queued"] ?? RUNNING;
+    return { tone, label, text: progressLine(state.progress ?? undefined) || label };
   }
-  if (state.lastReply) return { tone: "idle", text: state.lastReply };
+  if (state.lastReply) return { tone: "idle", label: "이전 답변", text: state.lastReply };
   return null;
 }
 
-function Indicator({ tone, run }: { tone: Activity["tone"]; run: string }) {
-  if (tone === "done")
-    return <Check key={run} className="overlay-check size-4 shrink-0 text-status-success" />;
-  if (tone === "error") return <span className="size-2 shrink-0 rounded-full bg-destructive" />;
-  if (tone === "idle") return <span className="size-2 shrink-0 rounded-full bg-muted-foreground" />;
+const ICON = "size-4 shrink-0";
+
+function StatusIcon({ tone, run }: { tone: Tone; run: string }) {
+  switch (tone) {
+    case "done":
+      return <Check key={run} className={`overlay-check ${ICON} text-status-success`} />;
+    case "error":
+      return <CircleAlert className={`${ICON} text-destructive`} />;
+    case "idle":
+      return <History className={`${ICON} text-muted-foreground`} />;
+    case "queued":
+      return <Clock className={`${ICON} text-muted-foreground`} />;
+    case "waiting":
+      return <MessageCircleQuestion className={`${ICON} text-primary`} />;
+    default:
+      return (
+        <LoaderCircle className={`${ICON} animate-spin text-primary motion-reduce:animate-none`} />
+      );
+  }
+}
+
+function Indicator({ activity, run }: { activity: Activity; run: string }) {
   return (
-    <span className="size-2 shrink-0 animate-pulse rounded-full bg-primary motion-reduce:animate-none" />
+    <span role="img" aria-label={activity.label} title={activity.label} className="flex h-4">
+      <StatusIcon tone={activity.tone} run={run} />
+    </span>
   );
 }
 
@@ -70,13 +93,14 @@ export function CommandBarActivity({
   onAnswerInput: () => void;
   onAnswer: (answer: string) => void;
 }) {
-  const isRunning = activity.tone === "running" && Boolean(state.work);
-  const canClear = activity.tone !== "running";
+  const isSettled = ["done", "error", "idle"].includes(activity.tone);
+  const isRunning = !isSettled && Boolean(state.work);
+  const canClear = isSettled;
   const showsDecision = state.mode === "approval" && state.decision;
   return (
     <div className="overlay-row flex flex-col gap-1.5 border-t pt-1.5">
       <div className="flex min-h-7 items-center gap-2 px-1">
-        <Indicator tone={activity.tone} run={state.work?.request ?? ""} />
+        <Indicator activity={activity} run={state.work?.request ?? ""} />
         <span
           className={
             activity.tone === "idle"

@@ -132,9 +132,11 @@ test("Tii Overlay shows its work under the input, stops, reopens input, and rese
     await app.click("더 보기");
     await send("앱 열어 줘");
     await app.find(
-      () => app.doc.body.textContent.includes("작업 중 · 막대가 떴는지 볼게요"),
+      () => app.doc.body.textContent.includes("막대가 떴는지 볼게요"),
       "work line says what the runner just said",
     );
+    assert.ok(app.doc.querySelector('[role="img"][aria-label="작업 중"]'));
+    assert.ok(!app.doc.body.textContent.includes("작업 중"));
     await app.click("작업 중단");
     assert.equal(stopped, true);
     await app.find(() => app.doc.body.textContent.includes("열었어요"), "last reply");
