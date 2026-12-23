@@ -43,18 +43,6 @@
     "waits": 1,
     "clock": 0
   },
-  "src-tauri/src/agent_desktop/daemon.rs": {
-    "waits": 0,
-    "clock": 2
-  },
-  "src-tauri/src/agent_desktop/session.rs": {
-    "waits": 0,
-    "clock": 1
-  },
-  "src-tauri/src/agent_desktop/tests.rs": {
-    "waits": 0,
-    "clock": 1
-  },
   "src-tauri/src/artifacts/tests.rs": {
     "waits": 0,
     "clock": 4
@@ -62,18 +50,6 @@
   "src-tauri/src/chrome/engine.rs": {
     "waits": 0,
     "clock": 1
-  },
-  "src-tauri/src/command_bar/tests.rs": {
-    "waits": 0,
-    "clock": 1
-  },
-  "src-tauri/src/git_pool.rs": {
-    "waits": 0,
-    "clock": 1
-  },
-  "src-tauri/src/heavy_gate_tests.rs": {
-    "waits": 0,
-    "clock": 4
   },
   "src-tauri/src/inbox/tests.rs": {
     "waits": 0,
@@ -90,10 +66,6 @@
   "src-tauri/src/onboarding/login_tests.rs": {
     "waits": 1,
     "clock": 0
-  },
-  "src-tauri/src/organizations/gh_login_tests.rs": {
-    "waits": 0,
-    "clock": 1
   },
   "src-tauri/src/remote/rpc/deployment.rs": {
     "waits": 0,
@@ -114,10 +86,6 @@
   "src-tauri/src/routines/tests.rs": {
     "waits": 0,
     "clock": 1
-  },
-  "src-tauri/src/storage.rs": {
-    "waits": 0,
-    "clock": 17
   },
   "src-tauri/src/storage/creative/tests.rs": {
     "waits": 0,

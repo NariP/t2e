@@ -77,7 +77,7 @@ export function inspectScriptTime(file, code) {
 }
 
 const RUST_WAIT = /\b(?:thread::sleep|tokio::time::sleep)\s*\(/u;
-const RUST_CLOCK = /\b(?:Instant|SystemTime|Utc|Local)::now\s*\(/u;
+const RUST_CLOCK = /\b(?:SystemTime|Utc|Local)::now\s*\(|\.elapsed\s*\(\s*\)/u;
 const TEST_MODULE = /^\s*#\[cfg\(test\)\]\s*$/u;
 function rustTestStart(file, lines) {
   if (RUST_TEST_FILE.test(file)) return 0;
