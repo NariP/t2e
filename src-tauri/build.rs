@@ -33,6 +33,23 @@ fn main() {
             .status()
             .expect("Swift compiler is required for voice input");
         assert!(status.success(), "Speech input compilation failed");
+        let swift_version = std::process::Command::new("xcrun")
+            .args(["swiftc", "--version"])
+            .output()
+            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+            .unwrap_or_default();
+        let release = swift_version
+            .split("Swift version ")
+            .nth(1)
+            .and_then(|rest| rest.split_whitespace().next())
+            .unwrap_or_default();
+        let mut parts = release
+            .split('.')
+            .map(|part| part.parse::<u32>().unwrap_or(0));
+        let known = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+        if known < (6, 2) {
+            println!("cargo:warning=Voice input is built with the older speech recognizer only: Swift {release} does not know the newer on-device engine (needs Xcode 26 or later).");
+        }
         println!("cargo:rustc-link-search=native={out}");
         println!("cargo:rustc-link-lib=static=t2e_speech");
         let swift = std::process::Command::new("xcrun")

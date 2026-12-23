@@ -23,6 +23,7 @@ func speechFailureMessage(_ error: NSError) -> String {
     return "음성을 인식하지 못했어요. 마이크를 눌러 다시 시도해 주세요."
 }
 
+#if compiler(>=6.2) && !T2E_OLDER_SPEECH_ONLY
 @available(macOS 26.0, *)
 final class AnalyzerDictation: @unchecked Sendable {
     private let transcriber: SpeechTranscriber
@@ -103,6 +104,7 @@ final class AnalyzerDictation: @unchecked Sendable {
         Task { await analyzer.cancelAndFinishNow() }
     }
 }
+#endif
 
 private typealias Callback = @convention(c) (UnsafePointer<CChar>) -> Void
 
@@ -182,6 +184,7 @@ private final class SpeechInput: @unchecked Sendable {
     }
 
     func record(_ id: String) {
+        #if compiler(>=6.2) && !T2E_OLDER_SPEECH_ONLY
         guard #available(macOS 26.0, *) else { recordWithRecognizer(id); return }
         let locale = self.locale
         Task { @MainActor in
@@ -189,6 +192,9 @@ private final class SpeechInput: @unchecked Sendable {
             guard self.id == id, !self.stopping else { return }
             if let dictation { self.recordWithAnalyzer(id, dictation) } else { self.recordWithRecognizer(id) }
         }
+        #else
+        recordWithRecognizer(id)
+        #endif
     }
 
     func listen(_ id: String, _ engine: AVAudioEngine) -> Bool {
@@ -208,6 +214,7 @@ private final class SpeechInput: @unchecked Sendable {
         }
     }
 
+    #if compiler(>=6.2) && !T2E_OLDER_SPEECH_ONLY
     @available(macOS 26.0, *)
     func recordWithAnalyzer(_ id: String, _ dictation: AnalyzerDictation) {
         let engine = AVAudioEngine()
@@ -240,13 +247,22 @@ private final class SpeechInput: @unchecked Sendable {
                 speechLog.error("Transcription failed: domain=\(error.domain, privacy: .public) code=\(error.code) stopping=\(self.stopping)")
                 DispatchQueue.main.async {
                     guard self.id == id else { return }
-                    if self.stopping && !self.transcript.isEmpty { self.finish("done") }
-                    else { self.finish("error", speechFailureMessage(error)) }
+                    if self.stopping && !self.transcript.isEmpty { self.finish("done"); return }
+                    guard !self.stopping, self.transcript.isEmpty else {
+                        self.finish("error", speechFailureMessage(error))
+                        return
+                    }
+                    self.stopAudio()
+                    self.endInput = nil
+                    self.cancelInput = nil
+                    dictation.cancel()
+                    self.recordWithRecognizer(id)
                 }
             }
         }
         _ = listen(id, engine)
     }
+    #endif
 
     func recordWithRecognizer(_ id: String) {
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: locale)),
