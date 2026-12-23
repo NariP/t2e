@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { ChangedFile, CodeListing, FileDiff, FileView } from "./ipc.generated";
+import type { PageKind } from "./page-view";
 import { readStored, writeStored } from "./stored";
 import { call } from "./workspace";
 export type CodeTarget = {
@@ -52,11 +53,14 @@ export function readDiffMode(): DiffMode {
 export function saveDiffMode(mode: DiffMode) {
   writeStored(MODE, mode);
 }
-const HTML_MODE = "t2e.code-view.html-mode";
-export type HtmlMode = "code" | "page";
-export function readHtmlMode(): HtmlMode {
-  return readStored(HTML_MODE) === "page" ? "page" : "code";
+const PAGE_MODE = {
+  html: "t2e.code-view.html-mode",
+  markdown: "t2e.code-view.markdown-mode",
+} as const satisfies Record<PageKind, string>;
+export type PageMode = "code" | "page";
+export function readPageMode(kind: PageKind): PageMode {
+  return readStored(PAGE_MODE[kind]) === "page" ? "page" : "code";
 }
-export function saveHtmlMode(mode: HtmlMode) {
-  writeStored(HTML_MODE, mode);
+export function savePageMode(kind: PageKind, mode: PageMode) {
+  writeStored(PAGE_MODE[kind], mode);
 }

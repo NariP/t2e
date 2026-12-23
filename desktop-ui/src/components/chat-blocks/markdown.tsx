@@ -2,16 +2,18 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { attemptSync } from "@/lib/attempt";
 import { blockLanguage } from "@/lib/chat-blocks";
 import { fileReference, showInCodeView } from "@/lib/code-view";
-import { mediaReference, writtenMedia } from "@/lib/creative-media";
+import { fileMedia, mediaReference, writtenMedia } from "@/lib/creative-media";
 import { parseEarlyAnswer } from "@/lib/early-answer";
 import { linkedFile } from "@/lib/file-reference";
 import { isLiveId } from "@/lib/live-reply";
+import { besideFile } from "@/lib/page-view";
 import { Children, Component, type ReactNode, isValidElement, useCallback, useMemo } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ChatLink } from "../chat-link";
 import { MediaPreviewButton } from "../media-preview";
 import { MediaGallery, MediaThumb } from "../media-thumbs";
+import { CheckMark } from "../ui/checkbox";
 import { Pressable } from "../ui/rows";
 import { useWorkbench } from "../workbench";
 import { type BlockContext, type DrawCard, chatCard } from "./cards";
@@ -83,6 +85,8 @@ export function ChatMarkdown({
   messageId = "",
   canExecute,
   assistant,
+  filePath = "",
+  onFile,
 }: {
   text: string;
   projectId: string;
@@ -90,14 +94,30 @@ export function ChatMarkdown({
   messageId?: string;
   canExecute: boolean;
   assistant: boolean;
+  filePath?: string;
+  onFile?: (file: FileTarget) => void;
 }) {
   const { open } = useWorkbench();
   const openFile = useCallback(
-    (ref: { path: string; line?: number }) => {
+    (ref: FileTarget) => {
+      if (onFile) return onFile(ref);
       showInCodeView({ sessionId, ...ref, tab: "files" });
       open("changes");
     },
-    [sessionId, open],
+    [sessionId, open, onFile],
+  );
+  const target = useCallback(
+    (href: string | undefined, name: string, kind?: "image") => {
+      if (!href) return { item: null, file: null };
+      const beside = filePath ? besideFile(filePath, href) : null;
+      if (beside) {
+        const item = fileMedia(beside.path, projectId, sessionId);
+        return { item, file: item ? null : beside };
+      }
+      const item = mediaReference(href, projectId, name, kind, sessionId);
+      return { item, file: item ? null : linkedFile(href) };
+    },
+    [filePath, projectId, sessionId],
   );
   const components = useMemo(
     () => ({
@@ -110,16 +130,7 @@ export function ChatMarkdown({
           )
         )
           return <>{children}</>;
-        const item = href
-          ? mediaReference(
-              href,
-              projectId,
-              typeof children === "string" ? children : "",
-              undefined,
-              sessionId,
-            )
-          : null;
-        const file = !item && href ? linkedFile(href) : null;
+        const { item, file } = target(href, typeof children === "string" ? children : "");
         if (file)
           return (
             <FileLink file={file} open={openFile}>
@@ -135,10 +146,7 @@ export function ChatMarkdown({
         );
       },
       img: ({ src, alt }: { src?: string; alt?: string }) => {
-        const item = src
-          ? mediaReference(src, projectId, alt || "이미지", "image", sessionId)
-          : null;
-        const file = !item && src ? linkedFile(src) : null;
+        const { item, file } = target(src, alt || "이미지", "image");
         if (file)
           return (
             <FileLink file={file} open={openFile}>
@@ -153,6 +161,7 @@ export function ChatMarkdown({
           </MediaPreviewButton>
         );
       },
+      input: ({ checked }: { checked?: boolean }) => <CheckMark checked={!!checked} />,
       code: ({ children, className }: { children?: ReactNode; className?: string }) => {
         const written = !className && sessionId && typeof children === "string" ? children : "";
         const media = writtenMedia(written, projectId, sessionId);
@@ -178,10 +187,11 @@ export function ChatMarkdown({
       },
       pre: ({ children }: { children?: ReactNode }) => {
         const code = Children.toArray(children)[0];
-        if (assistant && isValidElement<{ className?: string; children?: ReactNode }>(code)) {
+        if (isValidElement<{ className?: string; children?: ReactNode }>(code)) {
           const language = blockLanguage(code.props.className?.replace(/^language-/, "") || "");
           const source = String(code.props.children || "").trimEnd();
-          const draw = readCard(language, source);
+          const drawable = assistant || (!!filePath && language === "mermaid");
+          const draw = drawable ? readCard(language, source) : null;
           if (draw)
             return (
               <BlockBoundary>
@@ -199,7 +209,7 @@ export function ChatMarkdown({
         return <pre>{children}</pre>;
       },
     }),
-    [assistant, projectId, sessionId, messageId, canExecute, openFile],
+    [assistant, projectId, sessionId, messageId, canExecute, filePath, openFile, target],
   );
   const early = assistant ? parseEarlyAnswer(text) : null;
   if (early) {

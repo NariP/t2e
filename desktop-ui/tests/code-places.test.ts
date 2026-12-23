@@ -94,6 +94,9 @@ async function panelBundle() {
           builder.onLoad({ filter: /code-view\/editor\.tsx$/ }, () => ({
             contents: "export default ({ after }) => after;",
           }));
+          builder.onLoad({ filter: /code-view\/markdown-view\.tsx$/ }, () => ({
+            contents: "export const MarkdownView = ({ text }) => text;",
+          }));
         },
       },
     ],

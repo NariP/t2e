@@ -35,3 +35,15 @@ export function Checkbox({
     </label>
   );
 }
+export function CheckMark({ checked }: { checked: boolean }) {
+  return (
+    <span
+      role="img"
+      aria-label={checked ? "완료" : "미완료"}
+      className="ui-checkbox-box ui-checkbox-mark"
+      data-state={checked ? "checked" : "unchecked"}
+    >
+      {checked && <Check size={13} strokeWidth={3} aria-hidden="true" />}
+    </span>
+  );
+}

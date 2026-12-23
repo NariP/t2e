@@ -4,19 +4,15 @@ import { type CodePlace, type CodeScope, codePlaces, samePlaces } from "@/lib/co
 import {
   type ChangedFile,
   type DiffMode,
-  type FileList,
   type FilePair,
-  type HtmlMode,
+  type FileList as Listing,
   codeView,
   readDiffMode,
-  readHtmlMode,
   saveDiffMode,
-  saveHtmlMode,
   useCodeTarget,
 } from "@/lib/code-view";
 import { createViewCache } from "@/lib/code-view-cache";
 import { errorMessage } from "@/lib/error-text";
-import { isHtmlPath } from "@/lib/html-preview";
 import { RefreshCw } from "lucide-react";
 import {
   type ReactNode,
@@ -29,14 +25,15 @@ import {
   useState,
 } from "react";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
-import { MenuButton } from "../ui/rows";
 import { Select } from "../ui/select";
 import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 import "./code-view.css";
 import { ChangeList } from "./change-list";
-import { BinaryFile, PlainFolderNote, TruncatedList, TruncatedText } from "./file-notes";
+import { FileList, PathText } from "./file-list";
+import { BinaryFile, PlainFolderNote, TruncatedText } from "./file-notes";
 import { HtmlView } from "./html-view";
+import { MarkdownView } from "./markdown-view";
+import { PageToggle, usePageView } from "./page-toggle";
 const loadEditor = () => import("./editor");
 const CodeEditor = lazy(loadEditor);
 type Tab = "changes" | "files";
@@ -111,16 +108,16 @@ function CodeBrowser({
   const [kept] = useState(() => keptViews.read(place));
   const [chosenTab, setTab] = useState<Tab>("changes");
   const [mode, setMode] = useState<DiffMode>(readDiffMode);
-  const [htmlMode, setHtmlMode] = useState<HtmlMode>(readHtmlMode);
   const [whole, setWhole] = useState(false);
   const [changes, setChanges] = useState<Changes | null>(kept?.changes ?? null);
-  const [listing, setFiles] = useState<FileList | null>(null);
+  const [listing, setFiles] = useState<Listing | null>(null);
   const files = listing?.files ?? null;
   const plain = changes?.git === false;
   const tab: Tab = plain ? "files" : chosenTab;
   const [query, setQuery] = useState("");
   const [path, setPath] = useState(kept?.path ?? "");
   const [line, setLine] = useState<number>();
+  const page = usePageView(path, line);
   const [pair, setPair] = useState<FilePair | null>(kept?.pair ?? null);
   const first = useRef<FilePair | null>(null);
   const from = useRef(kept?.changes.from);
@@ -231,21 +228,20 @@ function CodeBrowser({
     void loadChanges();
     void loadPair();
   }
-  const shown = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return (files || []).filter((f) => !q || f.toLowerCase().includes(q)).slice(0, 400);
-  }, [files, query]);
-  const pick = (p: string) => {
+  const pick = useCallback((p: string, at?: number) => {
     setError("");
     setPath(p);
-    setLine(undefined);
+    setLine(at);
     setWhole(false);
-  };
-  const isPage = isHtmlPath(path);
-  const showsPage = isPage && htmlMode === "page";
+  }, []);
+  const openFile = useCallback(
+    (file: { path: string; line?: number }) => pick(file.path, file.line),
+    [pick],
+  );
   function renderEditor() {
     if (!path) return null;
-    if (showsPage) return <HtmlView sessionId={sessionId} projectId={projectId} path={path} />;
+    if (page.drawn === "html")
+      return <HtmlView sessionId={sessionId} projectId={projectId} path={path} />;
     if (!pair) return error ? null : <output>불러오는 중…</output>;
     const after = pair.after;
     const before = "before" in pair ? pair.before : undefined;
@@ -256,12 +252,27 @@ function CodeBrowser({
       ("skipped" in after && after.skipped) || (before && "skipped" in before && before.skipped);
     if (skipped)
       return <p>{skipped === "binary" ? skippedText.binary : skippedText["too-large"]}</p>;
+    const text = "text" in after ? after.text : "";
+    const cut = "truncated" in after && after.truncated && <TruncatedText />;
+    if (page.drawn)
+      return (
+        <>
+          {cut}
+          <MarkdownView
+            sessionId={sessionId}
+            projectId={projectId}
+            path={path}
+            text={text}
+            onFile={openFile}
+          />
+        </>
+      );
     return (
       <Suspense fallback={<output>코드 화면 준비 중…</output>}>
-        {"truncated" in after && after.truncated && <TruncatedText />}
+        {cut}
         <CodeEditor
           path={path}
-          after={"text" in after ? after.text : ""}
+          after={text}
           before={asDiff ? beforeText : undefined}
           mode={mode}
           line={line}
@@ -271,7 +282,7 @@ function CodeBrowser({
   }
   return (
     <div className="code-view">
-      <aside className="code-view-side">
+      <aside className="code-view-side *:flex-none [&>p]:px-1.5">
         {picker}
         {plain ? (
           <PlainFolderNote />
@@ -296,60 +307,32 @@ function CodeBrowser({
             <ChangeList changes={changes} failed={!!error} path={path} pick={pick} />
           </>
         ) : (
-          <>
-            <Input
-              size="sm"
-              className="code-view-filter"
-              aria-label="파일 찾기"
-              placeholder="파일 찾기"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-            {!files && !error && <output>불러오는 중…</output>}
-            {files && (
-              <ul className="code-view-list">
-                {shown.map((f) => (
-                  <li key={f}>
-                    <MenuButton
-                      type="button"
-                      aria-current={f === path || undefined}
-                      title={f}
-                      onClick={() => pick(f)}
-                    >
-                      <span className="code-view-name">{f}</span>
-                    </MenuButton>
-                  </li>
-                ))}
-              </ul>
-            )}
-            {listing?.truncated && <TruncatedList shown={files?.length ?? 0} />}
-            {files && files.length > shown.length && !query && (
-              <p className="code-view-meta">
-                {files.length}개 중 {shown.length}개. 이름으로 찾아 주세요.
-              </p>
-            )}
-          </>
+          <FileList
+            listing={listing}
+            failed={!!error}
+            path={path}
+            query={query}
+            onQuery={setQuery}
+            pick={pick}
+          />
         )}
       </aside>
       <section className="code-view-main">
         <header className="code-view-head">
-          <strong title={path}>{path || "파일을 골라 주세요"}</strong>
-          {isPage && (
-            <Tabs
-              value={htmlMode}
-              onValueChange={(v) => {
-                const next = v as HtmlMode;
-                setHtmlMode(next);
-                saveHtmlMode(next);
+          <strong title={path}>
+            <PathText path={path || "파일을 골라 주세요"} />
+          </strong>
+          {page.kind && (
+            <PageToggle
+              kind={page.kind}
+              mode={page.mode}
+              onChange={(mode) => {
+                setLine(undefined);
+                page.choose(mode);
               }}
-            >
-              <TabsList aria-label="HTML 보기">
-                <TabsTrigger value="code">코드</TabsTrigger>
-                <TabsTrigger value="page">화면</TabsTrigger>
-              </TabsList>
-            </Tabs>
+            />
           )}
-          {tab === "changes" && changed && !showsPage && (
+          {tab === "changes" && changed && !page.drawn && (
             <>
               {!whole && (
                 <Tabs

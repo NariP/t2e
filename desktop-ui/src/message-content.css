@@ -70,6 +70,10 @@
   list-style: revert;
   margin: 10px 0;
 }
+.markdown .task-list-item {
+  margin-left: -22px;
+  list-style: none;
+}
 .markdown h1,
 .markdown h2,
 .markdown h3 {

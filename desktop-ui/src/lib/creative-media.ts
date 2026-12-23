@@ -93,6 +93,12 @@ function sharedMedia(text: string, projectId: string, sessionId?: string) {
   }
   return rows;
 }
+export function fileMedia(path: string, projectId: string, sessionId: string): MediaItem | null {
+  const kind = mediaKind(path);
+  if (!kind) return null;
+  const name = path.split("/").pop() ?? path;
+  return { id: `${projectId}:${path}`, projectId, sessionId, path, name, kind };
+}
 export function writtenMedia(raw: string, projectId: string, sessionId: string): MediaItem | null {
   const text = raw.trim();
   const absolute = /^(?:file:\/\/)?\/(?!\/)[^\n]+\.\w{2,5}$/iu.test(text);
@@ -101,10 +107,8 @@ export function writtenMedia(raw: string, projectId: string, sessionId: string):
     return item && { ...item, mentioned: true };
   }
   const path = fileReference(text)?.path;
-  const kind = path && mediaKind(path);
-  if (!kind) return null;
-  const name = path.split("/").pop() ?? path;
-  return { id: `${projectId}:${path}`, projectId, sessionId, path, name, kind, mentioned: true };
+  const item = path ? fileMedia(path, projectId, sessionId) : null;
+  return item && { ...item, mentioned: true };
 }
 function mentions(text: string, projectId: string, sessionId: string, linked: MediaItem[]) {
   const prose = text.replace(/```[\s\S]*?(?:```|$)/g, "");

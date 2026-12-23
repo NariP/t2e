@@ -474,9 +474,13 @@ async function paired(
         { id: "10", projectId: "project", title: "Memory", content: "Notes", kind: "note" },
       ]);
     if (command === "code_view") {
+      if (args.what === "file" && args.input.path === "docs/guide.md")
+        return result({ after: { text: "# Phone guide\n\n[notes](../notes.txt)" } });
       if (args.what === "file") return result({ after: { text: "Phone example" } });
       if (args.what === "page") return result({ url: `/api/page/tok/${args.input.path}` });
-      return result({ files: [{ path: "notes.txt" }, { path: "page.html" }] });
+      return result({
+        files: [{ path: "notes.txt" }, { path: "page.html" }, { path: "docs/guide.md" }],
+      });
     }
     if (command === "project_diff")
       return result({ status: "M notes.txt", diff: "+ Example diff" });
@@ -1017,6 +1021,25 @@ test("the phone shows an HTML file as a live page framed from its own address", 
     "allow-scripts allow-forms allow-modals",
     "the page shares the phone app's address, so it gets no origin and cannot move the app",
   );
+  checkPhoneCommands(view.calls);
+});
+
+test("the phone draws a Markdown file and opens the file it links to", async (t) => {
+  const view = await paired(t, false, false);
+  await view.click("메뉴 열기");
+  await view.click("코드 보기");
+  await view.click("docs/guide.md");
+  const tab = await view.find(
+    () => [...view.doc.querySelectorAll('[role="tab"]')].find((el) => el.textContent === "화면"),
+    "page tab",
+  );
+  tab.dispatchEvent(new view.doc.defaultView.MouseEvent("mousedown", { bubbles: true, button: 0 }));
+  await view.find(
+    () => view.doc.querySelector("article h1")?.textContent === "Phone guide",
+    "drawn document",
+  );
+  await view.click("notes");
+  await view.find(() => view.doc.body.textContent.includes("Phone example"), "linked file");
   checkPhoneCommands(view.calls);
 });
 
