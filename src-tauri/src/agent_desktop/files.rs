@@ -152,6 +152,18 @@ fn flag(args: &Value, key: &str) -> Result<bool, String> {
     }
 }
 
+const SETTINGS_LINK: &str = "x-apple.systempreferences:";
+
+/// A link the system itself defines for jumping to one pane of System Settings.
+fn is_settings_link(raw: &str) -> bool {
+    raw.strip_prefix(SETTINGS_LINK).is_some_and(|pane| {
+        !pane.is_empty()
+            && pane
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || "._?=&-".contains(ch))
+    })
+}
+
 fn located(places: &Places, raw: &str) -> Result<PathBuf, String> {
     let path = match raw.strip_prefix("~/") {
         Some(rest) => places.home.join(rest),
@@ -320,10 +332,12 @@ pub(super) fn execute(
         if read_only {
             return Err("읽기 전용 대화에서는 파일이나 앱을 열 수 없어요.".into());
         }
-        let path = located(
-            places,
-            text(args, "path", 1024)?.ok_or("path 값이 필요해요.")?,
-        )?;
+        let wanted = text(args, "path", 1024)?.ok_or("path 값이 필요해요.")?;
+        if is_settings_link(wanted) {
+            opener(Path::new(wanted), false)?;
+            return Ok(json!({"ok":true,"command":"open","opened":wanted,"revealed":false}));
+        }
+        let path = located(places, wanted)?;
         if !path.exists() {
             return Err("그 위치에 파일이 없어요. find로 다시 찾아 주세요.".into());
         }
@@ -687,6 +701,44 @@ mod tests {
         open(&temp.path().join("apps/Tool.app"), false, false).unwrap();
         assert_eq!(opened.borrow().len(), 3);
         assert_eq!(opened.borrow()[0], (script, true));
+    }
+
+    #[test]
+    fn open_follows_a_system_settings_link_and_no_other_scheme() {
+        let temp = tempfile::tempdir().unwrap();
+        let places = places(temp.path());
+        let opened = RefCell::new(Vec::new());
+        let opener = |path: &Path, reveal: bool| {
+            opened.borrow_mut().push((path.to_owned(), reveal));
+            Ok(())
+        };
+        let link = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
+        let result = execute(
+            &places,
+            false,
+            &json!({"action":"open","path":link}),
+            &|_, _| Ok(vec![]),
+            &opener,
+        )
+        .unwrap();
+        assert_eq!(result["opened"], link);
+        assert_eq!(*opened.borrow(), [(PathBuf::from(link), false)]);
+        for refused in [
+            "x-apple.systempreferences:",
+            "x-apple.systempreferences:pane with space",
+            "https://example.test/",
+            "file:///etc/hosts",
+            "other-scheme:anything",
+        ] {
+            let args = json!({"action":"open","path":refused});
+            assert!(
+                execute(&places, false, &args, &|_, _| Ok(vec![]), &opener).is_err(),
+                "{refused}"
+            );
+        }
+        let read_only = json!({"action":"open","path":link});
+        assert!(execute(&places, true, &read_only, &|_, _| Ok(vec![]), &opener).is_err());
+        assert_eq!(opened.borrow().len(), 1);
     }
 
     #[test]
