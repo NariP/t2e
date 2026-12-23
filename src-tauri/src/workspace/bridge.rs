@@ -230,7 +230,11 @@ fn visible_open(
 ) -> Result<Vec<crate::today::open_threads::OpenThreadItem>, String> {
     let org = &request.agent.org;
     let hidden = hidden_organizations(request.root);
-    if hidden.contains(org) || crate::today::bots::task_bot(db, request.thread)?.is_some() {
+    let outside_work = request.agent.overlay;
+    if outside_work
+        || hidden.contains(org)
+        || crate::today::bots::task_bot(db, request.thread)?.is_some()
+    {
         return Ok(vec![]);
     }
     let project: Option<String> = db

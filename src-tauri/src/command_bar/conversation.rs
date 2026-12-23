@@ -227,6 +227,17 @@ pub(super) fn run_state(db: &Connection, work: &Work) -> Result<(String, Option<
             .or_else(|| result["message"].as_str())
             .map(short_detail)
     });
+    let was_interrupted = job
+        .result
+        .as_ref()
+        .is_some_and(|result| result["reason"] == "execution_interrupted");
+    if detail.is_none() && status == "error" {
+        detail = Some(if was_interrupted {
+            crate::jobs::interruption::REASON.into()
+        } else {
+            "요청을 끝내지 못했어요. 다시 보내 주세요.".into()
+        });
+    }
     if detail.is_none() && status == "done" {
         let messages = model::query(
             db,

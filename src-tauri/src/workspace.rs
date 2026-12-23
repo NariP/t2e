@@ -954,7 +954,13 @@ pub async fn workspace_drain<R: TurnRuntime>(
                 model::followups::drain(
                     &mut db,
                     &id,
-                    |db, turn, options| {
+                    |db, turn, mut options| {
+                        if let Some((window, files)) =
+                            crate::command_bar::release(&turn.id, &turn.text)
+                        {
+                            options.untrusted_context = window;
+                            options.found_files = files;
+                        }
                         let request = model::decisions::root_request(db, &turn.id, &turn.request)?;
                         let delegated = model::delegation::is_task(db, &turn.id, &request)?;
                         run_locked(&app, &root, turn, options, delegated, &mut None)

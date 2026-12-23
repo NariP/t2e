@@ -182,6 +182,62 @@ fn prefetched_matches_serve_only_the_text_they_were_found_for() {
 }
 
 #[test]
+fn a_queued_request_gets_its_window_and_matches_back_when_it_starts() {
+    let window = capture().sanitized();
+    hold(
+        "session",
+        "next request",
+        window.clone(),
+        vec![json!({"name":"notes"})],
+    );
+    assert!(release("session", "another request").is_none());
+    assert!(release("other", "next request").is_none());
+    let (held, files) = release("session", "next request").unwrap();
+    assert_eq!(json!(held), json!(window));
+    assert_eq!(files, vec![json!({"name":"notes"})]);
+    assert!(release("session", "next request").is_none(), "used once");
+}
+
+#[test]
+fn hud_explains_an_interrupted_run() {
+    use crate::workspace::model::{self, Mutation, Turn};
+    let temp = tempfile::tempdir().unwrap();
+    let root = ProfileRoot::open(temp.path().to_path_buf()).unwrap();
+    let mut db = model::database(&root.0).unwrap();
+    let id = model::mutate(
+        &mut db,
+        Mutation::NewThread {
+            space: "today".into(),
+            title: "Interrupted fixture".into(),
+        },
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let turn = Turn {
+        id: id.clone(),
+        request: "cut-short".into(),
+        text: "fixture".into(),
+    };
+    let options = workspace::Options::builtin(crate::onboarding::RunnerId::Claude);
+    crate::jobs::with_options(&root.0, &turn, &options, false, || {
+        Err(crate::jobs::interruption::REASON.into())
+    })
+    .unwrap_err();
+    let work = Work {
+        session_id: id,
+        request: turn.request,
+    };
+    let (status, detail) = conversation::run_state(&db, &work).unwrap();
+    assert_eq!(status, "error");
+    assert!(
+        detail.is_some_and(|text| !text.is_empty()),
+        "an error always says why"
+    );
+}
+
+#[test]
 fn approval_card_preserves_structured_questions() {
     let questions =
         json!([{"question":"실행할까요?","options":[{"label":"예"},{"label":"아니요"}]}]);

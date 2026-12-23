@@ -711,3 +711,41 @@ fn given_help_is_remembered_per_runner_session_and_forgotten_on_compaction_or_sw
     let after = capture(&f, RunnerId::Codex, "after", "go", RECEIVED);
     assert_eq!(after["givenHelp"], Value::Null);
 }
+
+#[test]
+fn an_overlay_run_resumes_its_session_and_never_receives_other_work() {
+    let mut f = fixture();
+    let mut db = database(f.profile.path()).unwrap();
+    db.execute(
+        "INSERT INTO journal(kind,org,day,tag,title,body) VALUES('todo','personal','','','Renew the domain certificate','')",
+        [],
+    )
+    .unwrap();
+    f.thread = crate::test_support::conversation(&mut db, model::OVERLAY_SPACE, "Overlay");
+    let first = capture(&f, RunnerId::Claude, "first", "open notes", RECEIVED);
+    assert_eq!(first["overlay"], true);
+    assert_eq!(first["resume"], Value::Null);
+    let second = capture(&f, RunnerId::Claude, "second", "and close it", RECEIVED);
+    assert_eq!(
+        second["resume"], "remote",
+        "the next request continues the same runner session"
+    );
+    assert_eq!(second["conversationHistory"], Value::Null);
+    let compact = r#"{"type":"session","id":"remote"}
+{"type":"context_received"}
+{"type":"compaction"}
+{"type":"result","text":"answer"}
+{"type":"done","status":"completed"}"#;
+    let during = capture(&f, RunnerId::Claude, "third", "one more", compact);
+    assert_eq!(
+        during["resume"], "remote",
+        "a compacting run is not restarted"
+    );
+    let after = capture(&f, RunnerId::Claude, "fourth", "go on", RECEIVED);
+    assert_eq!(after["resume"], "remote");
+    for start in [&first, &second, &during, &after] {
+        let sent = format!("{}{}", start["contextUpdate"], start["conversationHistory"]);
+        assert!(!sent.contains("Renew the domain certificate"), "{sent}");
+        assert!(!sent.contains("## Open items"), "{sent}");
+    }
+}

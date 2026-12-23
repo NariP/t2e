@@ -169,7 +169,18 @@ pub async fn command_bar_submit(
                 if conversation::pending(&db, &previous)?.is_some() {
                     return Err("먼저 대기 중인 확인에 응답해 주세요.".into());
                 }
-                return conversation::queue(&root, turn, options).map(Submission::Queued);
+                let (session, sent) = (turn.id.clone(), turn.text.clone());
+                super::hold(
+                    &session,
+                    &sent,
+                    options.untrusted_context.clone(),
+                    options.found_files.clone(),
+                );
+                let queued = conversation::queue(&root, turn, options);
+                if queued.is_err() {
+                    super::release(&session, &sent);
+                }
+                return queued.map(Submission::Queued);
             }
         }
         Ok(Submission::Run(turn, options))

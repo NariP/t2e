@@ -44,6 +44,25 @@ pub fn window_permits(label: &str, command: &str, url: &url::Url, development: b
         )
 }
 
+type Held = (Option<FrontWindow>, Vec<serde_json::Value>);
+
+/// What a queued request saw when it was sent. Window titles stay in memory only.
+static HELD: Mutex<Option<(String, String, Held)>> = Mutex::new(None);
+
+fn hold(session: &str, text: &str, window: Option<FrontWindow>, files: Vec<serde_json::Value>) {
+    if let Ok(mut held) = HELD.lock() {
+        *held = Some((session.into(), text.into(), (window, files)));
+    }
+}
+
+pub(crate) fn release(session: &str, text: &str) -> Option<Held> {
+    let mut held = HELD.lock().ok()?;
+    let is_wanted = held
+        .as_ref()
+        .is_some_and(|(owner, sent, _)| owner == session && sent == text);
+    is_wanted.then(|| held.take()).flatten().map(|kept| kept.2)
+}
+
 fn owner(view: &Webview) -> Result<(), String> {
     if view.label() == LABEL {
         Ok(())
