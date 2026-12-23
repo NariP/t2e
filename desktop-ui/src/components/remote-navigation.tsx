@@ -13,7 +13,9 @@ import {
   LogOut,
   Menu,
   MessageSquare,
+  NotebookPen,
   Plus,
+  Repeat,
   Rocket,
   SquarePlus,
   X,
@@ -37,6 +39,8 @@ const tools = [
   { id: "bots", label: "봇", icon: Bot },
   { id: "inbox", label: "알림함", icon: Bell },
   { id: "deployments", label: "배포", icon: Rocket },
+  { id: "journal", label: "일지·할 일", icon: NotebookPen },
+  { id: "routines", label: "루틴", icon: Repeat },
 ];
 type Props = {
   theme: ReturnType<typeof useRemoteTheme>;

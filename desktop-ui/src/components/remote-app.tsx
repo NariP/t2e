@@ -46,12 +46,12 @@ import { InlineMenu } from "./inline-menu";
 import { notifyMacOnly } from "./mac-only";
 import { savedModelSelection } from "./model-settings";
 import { NotificationInbox } from "./notification-inbox";
-import { ProjectContextPanel } from "./project-context-panel";
 import { RemoteArtifacts } from "./remote-artifacts";
 import { RemoteCode } from "./remote-code";
 import { type PhoneDialog, RemoteDialogs } from "./remote-dialogs";
 import { RemoteNavigation } from "./remote-navigation";
 import { type Outgoing, RemoteOutgoingMessage } from "./remote-outgoing-message";
+import { REMOTE_SIDE_PAGES, RemoteSidePage } from "./remote-pages";
 import { RemoteTranscript } from "./remote-transcript";
 import { RemoteTodayDrawers } from "./today-briefing-popover";
 import { Button } from "./ui/button";
@@ -394,7 +394,7 @@ export default function RemoteApp() {
       },
     );
   }
-  signals.openRoutine.useOn(() => notifyMacOnly("루틴"));
+  signals.openRoutine.useOn(() => setPage("routines"));
   signals.openBot.useOn((id) => void openBotChat(id));
   const arrived = pendingBotChat ? data.sessions.find((x) => x.id === pendingBotChat) : undefined;
   if (arrived) {
@@ -561,6 +561,7 @@ export default function RemoteApp() {
     changes: revealCodeView,
     todo: () => openCapture({ view: "todo", readOnly: !identity?.execute }),
     memory: () => setPage("memory"),
+    journal: () => setPage("journal"),
     artifacts: () => setPage("artifacts"),
     deployments: (panelOrg) => {
       if (panelOrg && identity?.organizations.includes(panelOrg)) setDeploymentOrg(panelOrg);
@@ -1018,6 +1019,12 @@ export default function RemoteApp() {
       </>
     );
   };
+  const show = (id?: string) => {
+    const found = data.sessions.find((s) => s.id === id);
+    if (!found) return;
+    setPage("work");
+    choose(found);
+  };
   const renderPage = () => {
     switch (page) {
       case "deployments":
@@ -1062,13 +1069,7 @@ export default function RemoteApp() {
                 if (!id) botChatId.current = "";
               }}
               canExecute={identity.execute}
-              onProject={(seed) => {
-                const s = data.sessions.find((x) => x.id === seed.sessionId);
-                if (s) {
-                  setPage("work");
-                  choose(s);
-                }
-              }}
+              onProject={(seed) => show(seed.sessionId)}
               onChatSession={(sid) => {
                 if (botChatId.current !== sid) {
                   botChatId.current = sid;
@@ -1089,23 +1090,12 @@ export default function RemoteApp() {
             readOnly={!identity.execute}
           />
         );
-      case "memory":
-        return (
-          <section className="remote-memories">
-            {project && !project.assistant ? (
-              <ProjectContextPanel
-                key={projectId}
-                scope={`${project.org}:project:${projectId}`}
-                kind="memory"
-                canEdit={identity.execute}
-              />
-            ) : (
-              <p>프로젝트를 먼저 선택해 주세요.</p>
-            )}
-          </section>
-        );
-      default:
-        return renderWorkPage();
+      default: {
+        const side = REMOTE_SIDE_PAGES.find((id) => id === page);
+        if (!side) return renderWorkPage();
+        const canEdit = identity.execute;
+        return <RemoteSidePage page={side} project={project} canEdit={canEdit} onSession={show} />;
+      }
     }
   };
   return (

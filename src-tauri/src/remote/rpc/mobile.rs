@@ -209,27 +209,47 @@ impl Rpc<'_> {
         } else {
             args
         };
-        let card = self.routine_card(item)?;
-        let id = field(&card, "id")?;
+        let fresh = cmd == "save_routine" && item["id"].as_str().unwrap_or_default().is_empty();
+        let card = if fresh {
+            json!({"spaceId": field(item, "spaceId")?})
+        } else {
+            self.routine_card(item)?
+        };
+        let id = card["id"].as_str();
         let project = field(&card, "spaceId")?;
         let org = self.space(project)?;
         let enabled = parse(item["enabled"].clone())?;
+        let known = |rows: &Value| -> Vec<String> {
+            let rows = rows.as_array().into_iter().flatten();
+            rows.filter_map(|row| row["id"].as_str().map(str::to_owned))
+                .collect()
+        };
+        let earlier = known(&routines::control(
+            &self.root.0,
+            &org,
+            routines::Action::List,
+        )?);
         let action = if cmd == "chat_routine_toggle" {
             routines::Action::CompareToggle {
-                id: id.into(),
+                id: id.ok_or("Unknown routine")?.into(),
                 expected: parse(item["expected"].clone())?,
                 enabled,
             }
         } else {
-            let mut spec: Value = self
-                .db
-                .query_row(
-                    "SELECT definition FROM routines WHERE id=? AND org=?",
-                    [id, &org],
-                    |r| r.get::<_, String>(0),
-                )
-                .map_err(|_| "Unknown routine")
-                .and_then(|s| serde_json::from_str(&s).map_err(|_| "Invalid routine"))?;
+            let mut spec: Value = match id {
+                Some(id) => self
+                    .db
+                    .query_row(
+                        "SELECT definition FROM routines WHERE id=? AND org=?",
+                        [id, &org],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .map_err(|_| "Unknown routine")
+                    .and_then(|s| serde_json::from_str(&s).map_err(|_| "Invalid routine"))?,
+                None => {
+                    json!({"spaceId":project,"options":{},"whenBusy":"queue","artifactRef":null})
+                }
+            };
             if spec["spaceId"] != project {
                 return Err("Wrong project".into());
             }
@@ -280,16 +300,45 @@ impl Rpc<'_> {
                 };
             }
             routines::Action::Save {
-                id: Some(id.into()),
+                id: id.map(str::to_owned),
                 spec: Box::new(parse(spec)?),
                 enabled,
             }
         };
-        routines::control(&self.root.0, &org, action)?;
+        let saved = routines::control(&self.root.0, &org, action)?;
+        self.routines_changed();
+        let Some(id) = id else {
+            let made = known(&saved)
+                .into_iter()
+                .find(|id| !earlier.contains(id))
+                .ok_or("Unknown routine")?;
+            return self.routine_card(&json!({"id":made,"spaceId":project}));
+        };
+        self.routine_card(&json!({"id":id,"spaceId":project}))
+    }
+
+    pub(super) fn remove_routine(&self, args: &Value) -> Result<Value> {
+        let id = field(args, "id")?;
+        let listed = self.routines()?;
+        let rows = listed.as_array().into_iter().flatten();
+        let card = rows
+            .into_iter()
+            .find(|row| row["id"] == id)
+            .ok_or("Unknown routine")?;
+        let org = self.space(field(card, "spaceId")?)?;
+        routines::control(
+            &self.root.0,
+            &org,
+            routines::Action::Remove { id: id.into() },
+        )?;
+        self.routines_changed();
+        self.routines()
+    }
+
+    fn routines_changed(&self) {
         if let Some(app) = &self.host.app {
             routines::start(app, &self.root.0);
             let _ = app.emit("t2e:jobs", ());
         }
-        self.routine_card(item)
     }
 }

@@ -123,10 +123,14 @@ export function RoutinesPanel({
   org,
   onProject,
   seed,
+  canEdit = true,
+  confirmRemoval = false,
 }: {
   org: string;
   onProject: (seed: WorkSeed) => void;
   seed?: { prompt: string; title: string; nonce: number } | null;
+  canEdit?: boolean;
+  confirmRemoval?: boolean;
 }) {
   const projects = useWorkspaceProjects(org).allProjects;
   const sessions = useOrgSessionRows(
@@ -142,6 +146,7 @@ export function RoutinesPanel({
   );
   const [items, setItems] = useState<Routine[]>([]);
   const [draft, setDraft] = useState<Routine | null>(null);
+  const [removing, setRemoving] = useState("");
   const { busy, error, run: execute, setError } = useAction("");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
@@ -184,6 +189,13 @@ export function RoutinesPanel({
     const d = new Date(iso);
     return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
   };
+  function remove(id: string) {
+    if (confirmRemoval && removing !== id) return setRemoving(id);
+    setRemoving("");
+    void call("remove_routine", { id })
+      .then(refresh)
+      .catch((e) => setError(errorMessage(e, "루틴을 바꾸지 못했어요.")));
+  }
   async function save() {
     if (!draft) return;
     await execute(
@@ -200,7 +212,7 @@ export function RoutinesPanel({
       <div className="tool-controls">
         <h2>루틴</h2>
         <Button
-          disabled={!nativeWorkspace || !projects.length}
+          disabled={!canEdit || !nativeWorkspace || !projects.length}
           onClick={() => {
             if (!firstProjectId) return;
             const s = savedModelSelection("claude");
@@ -469,9 +481,11 @@ export function RoutinesPanel({
                   : sessions.find((s) => s.id === r.lastSession)?.status || r.lastStatus) ||
                   "실행 기록 없음"}
               </p>
-              <Button variant="outline" onClick={() => setDraft(r)}>
-                수정
-              </Button>
+              {canEdit && (
+                <Button variant="outline" onClick={() => setDraft(r)}>
+                  수정
+                </Button>
+              )}
               {r.lastSession && (
                 <Button
                   variant="ghost"
@@ -489,16 +503,11 @@ export function RoutinesPanel({
                   결과
                 </Button>
               )}
-              <Button
-                variant="ghost"
-                onClick={() =>
-                  void call("remove_routine", { id: r.id })
-                    .then(refresh)
-                    .catch((e) => setError(errorMessage(e, "루틴을 바꾸지 못했어요.")))
-                }
-              >
-                삭제
-              </Button>
+              {canEdit && (
+                <Button variant="ghost" onClick={() => remove(r.id)}>
+                  {removing === r.id ? "한 번 더 눌러 삭제" : "삭제"}
+                </Button>
+              )}
             </article>
           ))}
         {!items.some(

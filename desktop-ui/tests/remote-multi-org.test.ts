@@ -299,6 +299,31 @@ async function paired(
     characterData: true,
   });
   const page = { html: "" };
+  let routines = [
+    {
+      id: "routine",
+      name: "Morning check",
+      spaceId: "project",
+      provider: "claude",
+      model: "",
+      effort: null,
+      prompt: "Check the build",
+      enabled: true,
+      location: "Mac",
+      sessionId: null,
+      whenBusy: "queue",
+      nextRun: "2030-01-02T00:00:00.000Z",
+      repeat: "daily",
+      scheduleKind: "clock",
+      cron: "",
+      precheckCommand: "",
+      precheckTimeoutSecs: 15,
+      afterRoutine: null,
+      afterStatus: null,
+      lastStatus: null,
+      lastSession: null,
+    },
+  ];
   w.fetch = async (url: string, init: RequestInit) => {
     if (url === "/remote") return { ok: !!page.html, text: async () => page.html };
     const { command, args } = JSON.parse(String(init.body));
@@ -492,6 +517,11 @@ async function paired(
         ],
         sources: [],
       });
+    if (command === "list_routines") return result(routines);
+    if (command === "remove_routine") {
+      routines = routines.filter((routine) => routine.id !== args.id);
+      return result(routines);
+    }
     return result([]);
   };
   w.phone();
@@ -653,15 +683,59 @@ test("an open phone screen reloads itself when a part it needs is gone because t
   w.dispatchEvent(new w.Event("vite:preloadError"));
   await view.find(() => keptPlaceAt() >= before, "reload that keeps the open conversation");
 });
-test("the phone says a screen is Mac-only instead of ignoring the request", async (t) => {
+test("the phone opens routines from its menu and asks twice before removing one", async (t) => {
+  const view = await paired(t, true, true, true);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  await view.click("메뉴 열기");
+  const menu = view.doc.querySelector('nav[aria-label="티투이 메뉴"]')?.textContent ?? "";
+  const order = ["배포", "일지·할 일", "루틴"].map((label) => menu.indexOf(label));
+  assert.ok(order[0] >= 0 && order[0] < order[1] && order[1] < order[2], menu);
+  await view.click("루틴");
+  await view.find(
+    () => view.calls.has("list_routines") && view.doc.body.textContent.includes("Morning check"),
+    "routines page",
+  );
+  await view.click("삭제");
+  await view.find(
+    () => view.doc.body.textContent.includes("한 번 더 눌러 삭제"),
+    "asked to tap again",
+  );
+  assert.ok(!view.calls.has("remove_routine"));
+  await view.click("한 번 더 눌러 삭제");
+  await view.find(
+    () => view.calls.has("remove_routine") && !view.doc.body.textContent.includes("Morning check"),
+    "removed",
+  );
+  checkPhoneCommands(view.calls);
+});
+test("the phone opens the journal from its menu and a routine request opens the routines page", async (t) => {
   const view = await paired(t, true, true, true);
   const w = view.doc.defaultView;
   await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
-  w.signals.openRoutine.send({});
+  await view.click("메뉴 열기");
+  await view.click("일지·할 일");
   await view.find(
-    () => view.doc.body.textContent.includes("루틴 · Mac 전용 기능이에요"),
-    "Mac-only notice",
+    () => view.calls.has("read_app_data") && view.doc.body.textContent.includes("할 일 추가"),
+    "journal page",
   );
+  w.signals.openRoutine.send({});
+  await view.find(() => view.doc.body.textContent.includes("Morning check"), "routines page");
+  assert.ok(!view.doc.body.textContent.includes("Mac 전용 기능이에요"));
+  checkPhoneCommands(view.calls);
+});
+test("a read-only phone sees the journal and routines without the buttons that change them", async (t) => {
+  const view = await paired(t, true, false);
+  const buttons = () => [...view.doc.querySelectorAll("button")];
+  const named = (label: string) => buttons().filter((b) => b.textContent.trim() === label);
+  await view.click("메뉴 열기");
+  await view.click("루틴");
+  await view.find(() => view.doc.body.textContent.includes("Morning check"), "routines page");
+  assert.equal(named("수정").length + named("삭제").length, 0);
+  assert.ok(named("루틴 추가").every((b) => b.disabled));
+  await view.click("메뉴 열기");
+  await view.click("일지·할 일");
+  await view.find(() => view.calls.has("read_app_data"), "journal page");
+  assert.equal(named("할 일 추가").length + named("일지 작성").length, 0);
 });
 test("partial phone loads names before rendering and explains why Today is unavailable", async (t) => {
   const view = await paired(t, false, true);

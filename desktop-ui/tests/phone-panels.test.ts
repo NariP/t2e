@@ -17,6 +17,7 @@ test("every panel says how the phone opens it or that it is Mac-only", () => {
     "changes",
     "create",
     "deployments",
+    "journal",
     "memory",
     "rename",
     "resume",

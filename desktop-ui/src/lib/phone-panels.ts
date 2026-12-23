@@ -10,7 +10,8 @@ export type PhoneRoute =
   | "tasks"
   | "rename"
   | "changes"
-  | "todo";
+  | "todo"
+  | "journal";
 
 const MAC_ONLY = null;
 
@@ -25,6 +26,7 @@ export const phonePanels = {
   rename: "rename",
   changes: "changes",
   todo: "todo",
+  journal: "journal",
   simulator: MAC_ONLY,
   mcp: MAC_ONLY,
   terminal: MAC_ONLY,
@@ -38,7 +40,6 @@ export const phonePanels = {
   status: MAC_ONLY,
   compact: MAC_ONLY,
   "remote-control": MAC_ONLY,
-  journal: MAC_ONLY,
   browser: MAC_ONLY,
   usage: MAC_ONLY,
   polish: MAC_ONLY,

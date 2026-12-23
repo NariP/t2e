@@ -1135,6 +1135,60 @@ async fn a_phone_save_keeps_the_kind_of_schedule_a_routine_has() {
 }
 
 #[tokio::test]
+async fn a_phone_creates_and_removes_a_routine_within_its_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = database(dir.path()).unwrap();
+    let router = http::router(dir.path().into(), ORIGIN.into());
+    let writer = phone(&mut db, true);
+    let reader = phone(&mut db, false);
+    db.execute_batch(
+        "INSERT INTO spaces(id,name,kind,org) VALUES('p','P','project','shared'),('x','X','project','elsewhere');
+    INSERT INTO threads(id,space_id,title) VALUES ('t','p','T');",
+    )
+    .unwrap();
+    let draft = json!({"id":"","name":"Morning check","spaceId":"p","provider":"claude","model":"","effort":null,
+        "prompt":"Check the build","enabled":true,"sessionId":null,"whenBusy":"skip","scheduleKind":"interval",
+        "intervalMinutes":30,"nextRun":"2030-01-02T09:00:00.000Z","repeat":"once","precheckCommand":"true","precheckTimeoutSecs":10});
+    rpc(&router, &reader, "save_routine", json!({"item":draft}), 403).await;
+    let mut elsewhere = draft.clone();
+    elsewhere["spaceId"] = json!("x");
+    rpc(
+        &router,
+        &writer,
+        "save_routine",
+        json!({"item":elsewhere}),
+        403,
+    )
+    .await;
+    let made = rpc(&router, &writer, "save_routine", json!({"item":draft}), 200).await;
+    let id = made["id"]
+        .as_str()
+        .expect("the new routine's id")
+        .to_owned();
+    assert_eq!(made["name"], "Morning check");
+    assert_eq!(made["scheduleKind"], "interval");
+    assert_eq!(made["intervalMinutes"], 30);
+    assert_eq!(made["whenBusy"], "skip");
+    assert_eq!(made["precheckCommand"], "true");
+    assert_eq!(made["enabled"], true);
+    let listed = rpc(&router, &reader, "list_routines", json!({}), 200).await;
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+
+    rpc(&router, &reader, "remove_routine", json!({"id":id}), 403).await;
+    rpc(
+        &router,
+        &writer,
+        "remove_routine",
+        json!({"id":"missing"}),
+        400,
+    )
+    .await;
+    rpc(&router, &writer, "remove_routine", json!({"id":id}), 200).await;
+    let left = rpc(&router, &reader, "list_routines", json!({}), 200).await;
+    assert_eq!(left, json!([]));
+}
+
+#[tokio::test]
 async fn mobile_code_and_git_use_the_reviewed_project_session() {
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("repo");
