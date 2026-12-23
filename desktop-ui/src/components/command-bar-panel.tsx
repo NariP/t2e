@@ -113,32 +113,34 @@ export function CommandBarPanel({
             if (!isTyping) onOpenInput();
           }}
         />
-        <VoiceInput
-          scope="command-bar"
-          value={text}
-          onChange={onText}
-          onActiveChange={onRecording}
-          disabled={busy || sending}
-        />
-        <Button
-          type="submit"
-          size="icon"
-          className="rounded-full"
-          aria-label={answering ? "답변 보내기" : "요청 보내기"}
-          disabled={isDisabled || (answering && !canAnswer)}
-        >
-          <ArrowUp />
-        </Button>
-        <CommandBarMenu
-          state={state}
-          open={more}
-          onOpenChange={onMore}
-          onPlaced={setMenu}
-          canReset={Boolean(state.sessionId) && !busy && !sending}
-          onReset={onReset}
-          onDismiss={onDismiss}
-          onSettings={onSettings}
-        />
+        <div className="flex items-end gap-0.5">
+          <VoiceInput
+            scope="command-bar"
+            value={text}
+            onChange={onText}
+            onActiveChange={onRecording}
+            disabled={busy || sending}
+          />
+          <Button
+            type="submit"
+            size="icon"
+            className="rounded-full"
+            aria-label={answering ? "답변 보내기" : "요청 보내기"}
+            disabled={isDisabled || (answering && !canAnswer)}
+          >
+            <ArrowUp />
+          </Button>
+          <CommandBarMenu
+            state={state}
+            open={more}
+            onOpenChange={onMore}
+            onPlaced={setMenu}
+            canReset={Boolean(state.sessionId) && !busy && !sending}
+            onReset={onReset}
+            onDismiss={onDismiss}
+            onSettings={onSettings}
+          />
+        </div>
       </div>
       {prompt && (
         <p className="line-clamp-2 px-1 text-xs text-muted-foreground" title={prompt}>

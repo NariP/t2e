@@ -99,8 +99,10 @@ export function CommandBarActivity({
           </Button>
         )}
         {canClear && (
-          <Button size="icon" variant="ghost" aria-label="기록 지우기" onClick={onClear}>
-            <X />
+          <Button size="icon-xs" variant="ghost" aria-label="기록 지우기" onClick={onClear}>
+            <span className="flex size-4.5 items-center justify-center rounded-full bg-muted [--icon-art-size:10px] [--icon-stroke:2.5]">
+              <X />
+            </span>
           </Button>
         )}
       </div>

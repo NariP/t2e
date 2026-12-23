@@ -68,7 +68,10 @@ export function CommandBarMenu({
           <span className="min-w-0 flex-1">
             현재 창 정보 첨부
             {attached && (
-              <span className="block truncate text-xs text-muted-foreground" title={attached}>
+              <span
+                className="block truncate text-xs leading-4 text-muted-foreground"
+                title={attached}
+              >
                 {attached}
               </span>
             )}
