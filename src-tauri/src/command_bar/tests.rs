@@ -571,7 +571,7 @@ fn clearing_a_record_keeps_the_panel_and_the_session() {
 }
 
 #[test]
-fn a_session_starts_on_the_main_default_and_keeps_the_runner_that_took_over() {
+fn a_session_runs_on_the_light_row_and_keeps_the_runner_that_took_over() {
     use crate::onboarding::RunnerId::{Claude, Codex};
     let temp = tempfile::tempdir().unwrap();
     let root = ProfileRoot::open(temp.path().to_path_buf()).unwrap();
@@ -579,14 +579,29 @@ fn a_session_starts_on_the_main_default_and_keeps_the_runner_that_took_over() {
         .unwrap();
     root.write(
         "preferences",
-        &json!({"models":{"claude":"opus","gemini":"other"},"efforts":{"claude":"","gemini":"high"}}),
+        &json!({
+            "models":{"claude":"big"},
+            "tierRunners":{"light":"claude","lead":"gemini"},
+            "tiers":{"light":{"claude":{"model":"haiku","effort":"low"},"codex":{"model":"gpt-6-luna","effort":"low"}}},
+        }),
     )
     .unwrap();
     let (first, options) = conversation::prepare(&root, None, "열어 줘").unwrap();
+    let chosen = json!(options);
     assert_eq!(
-        json!(options),
-        json!({"runner":"claude","model":"opus","effort":null}),
-        "the AI picked at first setup does not decide the overlay"
+        (
+            &chosen["runner"],
+            &chosen["tier"],
+            &chosen["model"],
+            &chosen["effort"]
+        ),
+        (
+            &json!("claude"),
+            &json!("light"),
+            &json!("haiku"),
+            &json!("low")
+        ),
+        "neither the first-setup AI nor the big default model decides the overlay"
     );
     let db = workspace::model::database(&root.0).unwrap();
     db.execute(
@@ -595,20 +610,15 @@ fn a_session_starts_on_the_main_default_and_keeps_the_runner_that_took_over() {
         rusqlite::params![first.id, serde_json::to_string(&options).unwrap()],
     )
     .unwrap();
-    let runner = |session: Option<&str>| {
-        conversation::prepare(&root, session, "이어서")
-            .unwrap()
-            .1
-            .runner
-    };
-    assert_eq!(runner(Some(&first.id)), Codex);
-    assert_eq!(runner(None), Claude);
-    root.write("preferences", &json!({})).unwrap();
-    let (_, plain) = conversation::prepare(&root, None, "설정 없이").unwrap();
+    let next = |session: Option<&str>| conversation::prepare(&root, session, "이어서").unwrap().1;
+    let continued = next(Some(&first.id));
+    assert_eq!(continued.runner, Codex);
     assert_eq!(
-        json!(plain),
-        json!({"runner":"claude","model":"","effort":null})
+        json!(continued)["model"],
+        "gpt-6-luna",
+        "the runner that took over stays on the light row"
     );
+    assert_eq!(next(None).runner, Claude);
 }
 
 #[test]

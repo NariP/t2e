@@ -10,26 +10,15 @@ use agent_kit_task_queue::State;
 use rusqlite::Connection;
 use serde_json::Value;
 
-/// The AI a new conversation in the main window starts with, and the model saved for it.
-const DEFAULT_RUNNER: &str = "claude";
+/// Overlay requests are short, so they run on the row of the model table meant for light work.
+const TIER: &str = "light";
 
-fn chosen(root: &ProfileRoot) -> Result<Options, String> {
-    let saved = root
-        .read("preferences")
-        .map_err(crate::err)?
-        .unwrap_or_default();
-    let text = |group: &str| {
-        saved[group][DEFAULT_RUNNER]
-            .as_str()
-            .filter(|value| !value.is_empty())
-            .map(str::to_owned)
-    };
-    serde_json::from_value(serde_json::json!({
-        "runner": DEFAULT_RUNNER,
-        "model": text("models").unwrap_or_default(),
-        "effort": text("efforts"),
-    }))
-    .map_err(|_| "저장된 AI 모델 설정을 확인해 주세요.".into())
+fn chosen(root: &ProfileRoot) -> Options {
+    Options::builtin(crate::onboarding::RunnerId::Claude).with_tier(&root.0, TIER)
+}
+
+fn taken_over(root: &ProfileRoot, runner: crate::onboarding::RunnerId) -> Options {
+    Options::builtin(runner).apply_tier_for_current_runner(&root.0, TIER)
 }
 
 pub(super) fn prepare(
@@ -41,7 +30,6 @@ pub(super) fn prepare(
     if text.is_empty() || text.len() > 64000 {
         return Err("보낼 요청을 확인해 주세요.".into());
     }
-    let chosen = chosen(root)?;
     let mut db = model::database(&root.0)?;
     let id = if let Some(session) = session {
         visible(&db, session)?;
@@ -70,7 +58,8 @@ pub(super) fn prepare(
         request: uuid::Uuid::new_v4().to_string(),
         text: text.into(),
     };
-    let options = model::fallback::continuing(&db, &turn, chosen)?;
+    let options =
+        model::fallback::continuing(&db, &turn, chosen(root), &|runner| taken_over(root, runner))?;
     Ok((turn, options))
 }
 
