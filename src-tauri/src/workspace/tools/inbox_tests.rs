@@ -45,7 +45,7 @@ fn seed(profile: &std::path::Path, org: &str) -> (String, i64) {
         org,
         &source,
         &json!({"messages":[{"ts":format!("{org}-1"),"user":"Guest","text":format!("{org} question?"),"thread_ts":"thread"}]}),
-        chrono::Local::now().date_naive(),
+        crate::test_support::day(),
     )
     .unwrap();
     let notice = crate::inbox::model::notice_page(&db, org, "", false, true, 0).unwrap()[0]["id"]

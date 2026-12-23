@@ -124,9 +124,16 @@ pub fn get_usage(root: tauri::State<crate::profile::ProfileRoot>) -> Result<Repo
     report(&root.0, &home)
 }
 pub fn report(root: &Path, home: &Path) -> Result<Report, String> {
+    report_at(root, home, chrono::Utc::now())
+}
+pub(super) fn report_at(
+    root: &Path,
+    home: &Path,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<Report, String> {
     let mut db = super::open(root)?;
     let zone = crate::clock::user_zone(root);
-    let now = chrono::Utc::now().with_timezone(&zone);
+    let now = now.with_timezone(&zone);
     let first_day = now
         .date_naive()
         .checked_sub_days(Days::new(6))

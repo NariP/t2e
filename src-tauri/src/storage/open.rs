@@ -34,22 +34,11 @@ pub(crate) fn read_vault(path: impl AsRef<Path>) -> std::result::Result<Connecti
     Ok(db)
 }
 
-pub(crate) fn native_controls(root: &Path) -> std::result::Result<Connection, String> {
-    let db = open(root.join("native-controls.sqlite")).map_err(crate::err)?;
-    t2e_worker::storage::upgrade_to_v1(&db, |tx| {
-        tx.execute_batch(crate::workspace::legacy_baseline::other_files::NATIVE_CONTROLS)
-            .map_err(crate::err)
-    })?;
-    Ok(db)
-}
-
 #[cfg(test)]
 thread_local! {
     static TEST_OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Tests open SQLite in many ways and in any order, so the test program prepares it while it
-/// loads, before the first test starts.
 #[cfg(test)]
 #[used]
 #[cfg_attr(target_vendor = "apple", link_section = "__DATA,__mod_init_func")]
@@ -96,7 +85,7 @@ mod tests {
     }
 
     #[test]
-    fn s6_old_vault_and_native_controls_get_a_version_and_keep_their_rows() {
+    fn s6_an_old_vault_gets_a_version_and_keeps_its_rows() {
         let root = tempfile::tempdir().unwrap();
         let vault_path = root.path().join("vault.sqlite");
         let db = open(&vault_path).unwrap();
@@ -121,19 +110,6 @@ mod tests {
             b"fixture-data"
         );
         assert!(db.execute("INSERT INTO browser_logins(id,org,origin,label) VALUES('orphan','org','example.invalid','Synthetic')", []).is_err());
-
-        let native_path = root.path().join("native-controls.sqlite");
-        let db = open(&native_path).unwrap();
-        db.execute_batch(NATIVE_CONTROLS).unwrap();
-        db.execute("INSERT INTO reviews(id,bundle,snapshot,expires) VALUES('sample','dev.example.fixture','{}',99)", []).unwrap();
-        drop(db);
-        let db = native_controls(root.path()).unwrap();
-        assert_eq!(version(&db), 1);
-        assert_eq!(
-            db.query_row("SELECT expires FROM reviews", [], |r| r.get::<_, i64>(0))
-                .unwrap(),
-            99
-        );
     }
 
     #[test]

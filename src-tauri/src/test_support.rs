@@ -4,11 +4,20 @@ use serde_json::{json, Value};
 use std::path::Path;
 use tempfile::{tempdir, TempDir};
 
+pub(crate) const NOW: i64 = 1_781_492_400;
+pub(crate) const FAR: i64 = 4_102_444_800;
+
+pub(crate) fn moment() -> chrono::DateTime<chrono::Utc> {
+    chrono::DateTime::from_timestamp(NOW, 0).unwrap()
+}
+
+pub(crate) fn day() -> chrono::NaiveDate {
+    moment().date_naive()
+}
+
 const PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
 const GLANCE: std::time::Duration = std::time::Duration::from_millis(5);
 
-/// Waits for something another thread or process is about to do and returns it.
-/// A test waits for what it needs through this, never for a fixed time.
 pub(crate) fn until<T>(what: &str, mut read: impl FnMut() -> Option<T>) -> T {
     let limit = std::time::Instant::now() + PATIENCE;
     loop {
@@ -27,7 +36,6 @@ pub(crate) fn until_true(what: &str, mut ready: impl FnMut() -> bool) {
     until(what, || ready().then_some(()))
 }
 
-/// The same wait for a test that runs on the async runtime.
 pub(crate) async fn until_async<T>(what: &str, mut read: impl FnMut() -> Option<T>) -> T {
     let limit = std::time::Instant::now() + PATIENCE;
     loop {

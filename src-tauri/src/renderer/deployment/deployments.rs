@@ -591,7 +591,7 @@ mod tests {
     #[test]
     fn cache_age_does_not_become_fresh_after_failure() {
         let a = account("hobby");
-        let old = json!({"checkedAt":"2020-01-01T00:00:00Z","attemptedAt":chrono::Utc::now().to_rfc3339(),"error":"offline","rows":[{"name":"previous"}]});
+        let old = json!({"checkedAt":"2020-01-01T00:00:00Z","attemptedAt":"2100-01-01T00:00:00Z","error":"offline","rows":[{"name":"previous"}]});
         let d = decorate(&a, "", old);
         assert_eq!(d["stale"], true);
         assert_eq!(d["rows"][0]["name"], "previous");

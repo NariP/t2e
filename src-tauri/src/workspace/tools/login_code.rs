@@ -52,7 +52,6 @@ pub(super) struct Request {
     org: Option<String>,
     #[serde(default)]
     use_card: bool,
-    /// The arguments as they came in, kept with the card so it can be opened again.
     #[serde(skip)]
     again: Option<Value>,
 }
@@ -93,7 +92,6 @@ struct Pending {
     sender: mpsc::Sender<Option<Vec<Zeroizing<String>>>>,
 }
 static PENDING: LazyLock<Mutex<HashMap<String, Pending>>> = LazyLock::new(Mutex::default);
-/// A card someone can still answer, and whether the turn that opened it has ended.
 struct Waiter {
     place: String,
     thread: String,
@@ -127,12 +125,9 @@ fn open_cards(db: &rusqlite::Connection, thread: &str, left: bool) -> Vec<String
         })
         .collect()
 }
-/// The turn that opened these cards is over. They stay open for their own time,
-/// and filling one starts the conversation again.
 pub(crate) fn outlive(db: &rusqlite::Connection, thread: &str) -> Vec<String> {
     open_cards(db, thread, true)
 }
-/// Closes the cards of a conversation that is stopped or starts a new run.
 pub(crate) fn close(db: &rusqlite::Connection, thread: &str) -> bool {
     let ids = open_cards(db, thread, false);
     let Ok(mut pending) = PENDING.lock() else {
@@ -148,7 +143,6 @@ pub(crate) fn close(db: &rusqlite::Connection, thread: &str) -> bool {
 }
 type Opener = fn(&Context, &Value) -> Value;
 thread_local! {
-    /// Set on the thread that opens a card again: no turn is waiting for its result.
     static UNATTENDED: Cell<bool> = const { Cell::new(false) };
 }
 #[cfg(test)]
@@ -166,7 +160,6 @@ fn opener() -> Opener {
     }
     |ctx, args| super::call(ctx, "ask_secret", args)
 }
-/// What a card remembers about where it was opened. It holds no value.
 struct Again {
     root: PathBuf,
     thread: String,
@@ -184,8 +177,6 @@ fn remembered(db: &rusqlite::Connection, thread: &str, info: &Value) -> Option<A
         resume: serde_json::from_value(info["resume"].clone()).ok()?,
     })
 }
-/// Opens the card again on the field it was on, with no agent turn. When the field is gone
-/// the conversation is asked to find it, and the receiver hears about it.
 fn reopen(again: Again) -> mpsc::Receiver<()> {
     let open = opener();
     let (failed, heard) = mpsc::channel();
@@ -216,7 +207,6 @@ fn refresh(ctx: &Context) {
         let _ = app.emit("t2e:jobs", ());
     }
 }
-/// `{again: sessionId}`: the last card of this conversation, or of a task it handed out.
 fn again(ctx: &Context, args: &Value) -> Result<Value> {
     let owner = args["again"]
         .as_str()

@@ -359,7 +359,7 @@ fn notices_lists_this_organizations_notifications_with_search_and_limit() {
             org,
             source["id"].as_str().unwrap(),
             &json!({"messages":messages}),
-            chrono::Local::now().date_naive(),
+            crate::test_support::day(),
         )
         .unwrap();
     }

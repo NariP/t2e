@@ -166,7 +166,7 @@ mod tests {
                 } else {
                     assert_eq!(request["name"], "nested");
                 }
-                let expires = chrono::Utc::now().timestamp_millis() + 60000;
+                let expires = crate::test_support::FAR * 1000;
                 Ok(json!({"ticket":"provider-ticket","expiresAt":expires,"summary":"review"}))
             })
             .unwrap();

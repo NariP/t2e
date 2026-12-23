@@ -462,7 +462,7 @@ fn return_waits_for_last_window_and_never_overrides_manual_runner_after_restart(
     for manual in [false, true] {
         let home = tempdir().unwrap();
         let mut db = database(home.path()).unwrap();
-        let now = chrono::Utc::now().timestamp();
+        let now = crate::test_support::NOW;
         let turn = Turn {
             id: conversation(&mut db),
             request: "limited".into(),
@@ -593,7 +593,7 @@ fn bot_composer_preview_matches_the_next_run_without_changing_saved_returns() {
     let saved = serde_json::to_string(&Options::builtin(Gemini)).unwrap();
     db.execute(
         "INSERT INTO runner_returns(thread_id,origin,profile,settings,target,reset,since) VALUES('lead-chat','old',?,?,'codex',?,0)",
-        rusqlite::params![profiles::default_id(Gemini), saved, chrono::Utc::now().timestamp() + 600],
+        rusqlite::params![profiles::default_id(Gemini), saved, crate::test_support::FAR],
     )
     .unwrap();
     let before = db.total_changes();

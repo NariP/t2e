@@ -65,14 +65,9 @@ pub fn upgrade_to_v1(
         .map_err(super::error)
 }
 
-/// Turns off SQLite's memory counters before its first use in this process.
-///
-/// With the counters on, every allocation SQLite makes takes one process-wide lock. Threads
-/// that each open a workspace then wait on each other. Nothing reads the counters.
 pub fn prepare() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        // Refused once SQLite is in use, which leaves the counters on and changes nothing else.
         let off: std::ffi::c_int = 0;
         unsafe { rusqlite::ffi::sqlite3_config(rusqlite::ffi::SQLITE_CONFIG_MEMSTATUS, off) };
     });

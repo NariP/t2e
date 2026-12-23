@@ -48,7 +48,7 @@ fn seed_notice(profile: &std::path::Path, org: &str) -> i64 {
                 "thread_ts": "thread"
             }]
         }),
-        chrono::Local::now().date_naive(),
+        crate::test_support::day(),
     )
     .unwrap();
     crate::inbox::model::notice_page(&db, org, "", false, true, 0).unwrap()[0]["id"]

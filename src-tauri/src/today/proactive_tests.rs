@@ -60,7 +60,8 @@ fn reconciliation_closes_only_proven_sources_in_their_organization() {
 #[test]
 fn snooze_is_scoped_persistent_and_expires_before_the_list_limit() {
     let (_tmp, root, mut db) = fixture();
-    let snooze = json!({"kind":"snoozeOpenThread","id":"journal:1","snoozeUntil":chrono::Utc::now().timestamp()+600});
+    let snooze =
+        json!({"kind":"snoozeOpenThread","id":"journal:1","snoozeUntil":crate::test_support::FAR});
     assert!(act(&mut db, "b", snooze.clone()).is_err());
     act(&mut db, "a", snooze).unwrap();
     let summary = overview::summary(&root, Some("a")).unwrap();

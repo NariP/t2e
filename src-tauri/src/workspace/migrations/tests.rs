@@ -999,15 +999,12 @@ fn an_upgrade_waits_for_a_process_that_still_has_the_workspace_open() {
     assert!(saved(&root).is_empty());
     let again = Instant::now();
     assert!(model::database(root.path()).is_err());
-    assert!(
-        again.elapsed() < Duration::from_millis(300),
-        "waits only once"
-    );
+    assert!(again.elapsed() < open::WAIT, "waits only once");
     drop(other);
-    assert_eq!(
-        version(&model::database(root.path()).unwrap()).unwrap(),
-        LATEST
-    );
+    let db = crate::test_support::until("the upgrade after the other process left", || {
+        model::database(root.path()).ok()
+    });
+    assert_eq!(version(&db).unwrap(), LATEST);
 }
 
 #[test]

@@ -4,7 +4,10 @@ use t2e::workspace::{migrations, model};
 
 fn old_profile(root: &Path) -> String {
     let mut db = Connection::open(root.join("workspace.sqlite3")).unwrap();
-    let before = migrations::MIGRATIONS.partition_point(|step| step.version < migrations::LATEST);
+    let before = migrations::MIGRATIONS
+        .iter()
+        .position(|step| step.name == "split_attachments")
+        .unwrap();
     migrations::apply(&mut db, root, &migrations::MIGRATIONS[..before]).unwrap();
     db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('fixture','project','Fixture','personal');
         INSERT INTO threads(id,space_id,title) VALUES('first','fixture','First'),('second','fixture','Second');").unwrap();

@@ -506,7 +506,6 @@ pub struct SavedFlow {
     id: Uuid,
     rev: u32,
     state: String,
-    // Draft/step/runtime fields from older profiles are passed through as stored.
     #[serde(flatten)]
     saved: std::collections::BTreeMap<String, Value>,
 }

@@ -623,12 +623,10 @@ impl Drop for Registered<'_> {
     }
 }
 
-/// The run of this conversation is over. A private input card someone can still fill stays open.
 pub(crate) fn expire(db: &rusqlite::Transaction<'_>, thread: &str) -> Result<(), String> {
     let open = super::tools::login_code::outlive(db, thread);
     release(db, thread, &open)
 }
-/// A new run takes the page over, so it starts without the cards an earlier run left open.
 pub(crate) fn begin(db: &rusqlite::Transaction<'_>, thread: &str) -> Result<(), String> {
     super::tools::login_code::close(db, thread);
     release(db, thread, &[])

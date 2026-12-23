@@ -16,7 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const WAIT: Duration = if cfg!(test) {
+pub(super) const WAIT: Duration = if cfg!(test) {
     Duration::from_millis(400)
 } else {
     Duration::from_secs(10)
