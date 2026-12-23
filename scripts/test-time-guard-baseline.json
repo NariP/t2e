@@ -1,44 +1,4 @@
 {
-  "desktop-ui/tests/attempt.test.ts": {
-    "waits": 1,
-    "clock": 0
-  },
-  "desktop-ui/tests/draft-storage.test.ts": {
-    "waits": 1,
-    "clock": 0
-  },
-  "desktop-ui/tests/git-profile-settings.test.ts": {
-    "waits": 1,
-    "clock": 0
-  },
-  "desktop-ui/tests/held-submit.test.ts": {
-    "waits": 1,
-    "clock": 0
-  },
-  "desktop-ui/tests/inline-decisions.test.ts": {
-    "waits": 1,
-    "clock": 0
-  },
-  "desktop-ui/tests/login-code.test.ts": {
-    "waits": 0,
-    "clock": 7
-  },
-  "desktop-ui/tests/p1-provider-profiles.test.ts": {
-    "waits": 0,
-    "clock": 1
-  },
-  "desktop-ui/tests/poll-store.test.ts": {
-    "waits": 1,
-    "clock": 0
-  },
-  "desktop-ui/tests/remote-multi-org.test.ts": {
-    "waits": 5,
-    "clock": 6
-  },
-  "desktop-ui/tests/today-briefing-popover.test.ts": {
-    "waits": 0,
-    "clock": 2
-  },
   "integrations/chrome-host/tests/pairing.rs": {
     "waits": 1,
     "clock": 0
@@ -67,15 +27,7 @@
     "waits": 1,
     "clock": 0
   },
-  "src-tauri/src/remote/rpc/deployment.rs": {
-    "waits": 0,
-    "clock": 1
-  },
   "src-tauri/src/remote/rpc_tests.rs": {
-    "waits": 0,
-    "clock": 1
-  },
-  "src-tauri/src/renderer/deployment/deployments.rs": {
     "waits": 0,
     "clock": 1
   },
@@ -91,25 +43,13 @@
     "waits": 0,
     "clock": 1
   },
-  "src-tauri/src/today/bot_log_migration_tests.rs": {
-    "waits": 0,
-    "clock": 3
-  },
   "src-tauri/src/today/bot_review_tests.rs": {
-    "waits": 0,
-    "clock": 1
-  },
-  "src-tauri/src/today/proactive_tests.rs": {
     "waits": 0,
     "clock": 1
   },
   "src-tauri/src/upgrade_notice_tests.rs": {
     "waits": 1,
     "clock": 0
-  },
-  "src-tauri/src/usage/tests.rs": {
-    "waits": 0,
-    "clock": 8
   },
   "src-tauri/src/workspace/bridge_tests.rs": {
     "waits": 0,
@@ -119,10 +59,6 @@
     "waits": 4,
     "clock": 1
   },
-  "src-tauri/src/workspace/recovery_tests.rs": {
-    "waits": 0,
-    "clock": 2
-  },
   "src-tauri/src/workspace/runner_tests.rs": {
     "waits": 0,
     "clock": 1
@@ -131,19 +67,7 @@
     "waits": 1,
     "clock": 0
   },
-  "src-tauri/src/workspace/tools/inbox_manage_tests.rs": {
-    "waits": 0,
-    "clock": 1
-  },
-  "src-tauri/src/workspace/tools/inbox_tests.rs": {
-    "waits": 0,
-    "clock": 1
-  },
   "src-tauri/src/workspace/tools/journal.rs": {
-    "waits": 0,
-    "clock": 1
-  },
-  "src-tauri/src/workspace/tools/reads_tests.rs": {
     "waits": 0,
     "clock": 1
   },
@@ -151,44 +75,8 @@
     "waits": 0,
     "clock": 2
   },
-  "tests/backend/journal-memos.test.mjs": {
-    "waits": 0,
-    "clock": 1
-  },
-  "tests/bridge/fixtures/fake-runner.mjs": {
-    "waits": 3,
-    "clock": 0
-  },
-  "tests/bridge/fixtures/scripted-run.mjs": {
-    "waits": 1,
-    "clock": 2
-  },
-  "tests/bridge/run-api.test.mjs": {
-    "waits": 2,
-    "clock": 0
-  },
-  "tests/bridge/runner-contract.test.mjs": {
-    "waits": 3,
-    "clock": 2
-  },
-  "tests/browser-engine/action-validation.test.mjs": {
-    "waits": 2,
-    "clock": 0
-  },
-  "tests/browser-engine/fixture.mjs": {
-    "waits": 1,
-    "clock": 2
-  },
-  "tests/browser-engine/login-code.test.mjs": {
-    "waits": 0,
-    "clock": 1
-  },
-  "tests/browser-engine/worker.test.mjs": {
-    "waits": 1,
-    "clock": 1
-  },
   "tests/browser/remote-phone.mjs": {
-    "waits": 2,
+    "waits": 0,
     "clock": 2
   },
   "tests/desktop/addon-chat-lifecycle.test.mjs": {
@@ -350,25 +238,5 @@
   "tests/desktop/worker-locations.test.mjs": {
     "waits": 1,
     "clock": 3
-  },
-  "tests/kit/chrome-control.test.mjs": {
-    "waits": 2,
-    "clock": 2
-  },
-  "tests/kit/chrome-popup.test.mjs": {
-    "waits": 1,
-    "clock": 0
-  },
-  "tests/kit/chrome.test.mjs": {
-    "waits": 7,
-    "clock": 1
-  },
-  "tests/performance/quick-search.test.mjs": {
-    "waits": 1,
-    "clock": 0
-  },
-  "tests/support/ui.test.mjs": {
-    "waits": 1,
-    "clock": 2
   }
 }
