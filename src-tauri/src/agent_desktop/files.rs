@@ -213,12 +213,44 @@ pub(super) fn predicate(query: &Query) -> String {
     if let Some(kind) = query.kind {
         parts.push(format!("kMDItemContentTypeTree == \"{kind}\""));
     }
+    if query.kind == Some("public.movie") {
+        let sources: Vec<String> = TRANSPORT_STREAM
+            .iter()
+            .map(|ext| format!("kMDItemFSName != \"*.{ext}\"c"))
+            .collect();
+        parts.push(format!(
+            "(kMDItemDurationSeconds > 0 || ({}))",
+            sources.join(" && ")
+        ));
+    }
     if let Some(days) = query.days {
         parts.push(format!(
             "kMDItemFSContentChangeDate >= $time.today(-{days})"
         ));
     }
     parts.join(" && ")
+}
+
+const TRANSPORT_STREAM: &[&str] = &["ts", "mts", "cts"];
+const STREAM_PACKET: usize = 188;
+const STREAM_SYNC: u8 = 0x47;
+
+/// The index files TypeScript sources as transport-stream video because they share extensions.
+/// A real stream starts every 188-byte packet with the same sync byte.
+fn mislabelled_movie(path: &Path) -> bool {
+    use std::io::Read;
+    let shares_extension = path
+        .extension()
+        .map(|ext| ext.to_string_lossy().to_lowercase())
+        .is_some_and(|ext| TRANSPORT_STREAM.contains(&ext.as_str()));
+    if !shares_extension {
+        return false;
+    }
+    let mut start = [0u8; STREAM_PACKET + 1];
+    let is_stream = std::fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut start))
+        .is_ok_and(|()| start[0] == STREAM_SYNC && start[STREAM_PACKET] == STREAM_SYNC);
+    !is_stream
 }
 
 fn closeness(path: &Path, wanted: &str) -> u8 {
@@ -307,6 +339,7 @@ pub(super) fn execute(
     let mut found: Vec<(u8, u64, PathBuf)> = search(&query, &roots)?
         .into_iter()
         .filter(|path| places.allows(path))
+        .filter(|path| query.kind != Some("public.movie") || !mislabelled_movie(path))
         .take(SCAN)
         .map(|path| (closeness(&path, &wanted), modified(&path), path))
         .collect();
@@ -538,7 +571,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             predicate(&built),
-            "(kMDItemDisplayName == \"*final*\"cd || kMDItemFSName == \"*final*\"cd) && (kMDItemDisplayName == \"*\\\"cut\\*\\\"*\"cd || kMDItemFSName == \"*\\\"cut\\*\\\"*\"cd) && kMDItemContentTypeTree == \"public.movie\" && kMDItemFSContentChangeDate >= $time.today(-7)"
+            "(kMDItemDisplayName == \"*final*\"cd || kMDItemFSName == \"*final*\"cd) && (kMDItemDisplayName == \"*\\\"cut\\*\\\"*\"cd || kMDItemFSName == \"*\\\"cut\\*\\\"*\"cd) && kMDItemContentTypeTree == \"public.movie\" && (kMDItemDurationSeconds > 0 || (kMDItemFSName != \"*.ts\"c && kMDItemFSName != \"*.mts\"c && kMDItemFSName != \"*.cts\"c)) && kMDItemFSContentChangeDate >= $time.today(-7)"
         );
         for bad in [
             json!({}),
@@ -654,6 +687,48 @@ mod tests {
         open(&temp.path().join("apps/Tool.app"), false, false).unwrap();
         assert_eq!(opened.borrow().len(), 3);
         assert_eq!(opened.borrow()[0], (script, true));
+    }
+
+    #[test]
+    fn find_drops_source_files_the_index_calls_movies() {
+        let temp = tempfile::tempdir().unwrap();
+        let places = places(temp.path());
+        let home = temp.path().join("home");
+        let code = touch(&home.join("src/clip.ts"));
+        let module = touch(&home.join("src/clip.d.mts"));
+        let stream = home.join("Movies/clip.ts");
+        std::fs::create_dir_all(stream.parent().unwrap()).unwrap();
+        let mut packets = vec![0u8; STREAM_PACKET * 2];
+        packets[0] = STREAM_SYNC;
+        packets[STREAM_PACKET] = STREAM_SYNC;
+        std::fs::write(&stream, packets).unwrap();
+        let movie = touch(&home.join("Movies/clip.mov"));
+        let all = [code.clone(), module, stream.clone(), movie.clone()];
+        let listed = |args: Value| {
+            let found = execute(&places, false, &args, &|_, _| Ok(all.to_vec()), &|_, _| {
+                Ok(())
+            })
+            .unwrap();
+            let mut paths: Vec<_> = found["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item["path"].clone())
+                .collect();
+            paths.sort_by_key(|path| path.to_string());
+            paths
+        };
+        let mut movies = vec![json!(movie), json!(stream)];
+        movies.sort_by_key(|path| path.to_string());
+        assert_eq!(
+            listed(json!({"action":"find","name":"clip","kind":"movie"})),
+            movies
+        );
+        assert_eq!(
+            listed(json!({"action":"find","name":"clip"})).len(),
+            4,
+            "a search by name alone still lists source files"
+        );
     }
 
     #[test]
