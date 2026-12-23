@@ -20,6 +20,7 @@ test("command bar is a separate event-only webview with generated command respon
     "pick",
     "prefetch",
     "input",
+    "draft",
     "reset",
     "set",
     "fit",
@@ -76,6 +77,7 @@ test("Tii Overlay shows its work under the input, stops, reopens input, and rese
     {
       async invoke(command, args) {
         if (command === "change_events_active") return true;
+        if (command === "command_bar_draft") return;
         if (command === "command_bar_state") {
           return {
             mode,
@@ -206,6 +208,7 @@ test("text typed while a request is still being sent stays in the field", async 
     {
       async invoke(command, args) {
         if (command === "change_events_active") return true;
+        if (command === "command_bar_draft") return;
         if (command === "command_bar_prefetch") return;
         if (command === "command_bar_state") {
           return {
@@ -265,6 +268,81 @@ test("text typed while a request is still being sent stays in the field", async 
     fail(Error("could not send"));
     await app.find(() => app.doc.body.textContent.includes("처리하지 못했어요"), "send error");
     assert.equal((await field()).value, "third request", "a request that failed comes back");
+  } finally {
+    app.close();
+  }
+});
+
+test("a question that arrives while typing keeps the field and shows its card", async () => {
+  const { buildDesktop, mountDesktop } = await import("./dom-fixture.mjs");
+  let decision = null;
+  const drafts = [];
+  const sent = [];
+  const app = mountDesktop(
+    await buildDesktop(),
+    {
+      async invoke(command, args) {
+        if (command === "change_events_active") return true;
+        if (command === "command_bar_prefetch") return;
+        if (command === "command_bar_draft") {
+          drafts.push(args.active);
+          return;
+        }
+        if (command === "command_bar_submit") {
+          sent.push(args.text);
+          decision = null;
+          return { sessionId: "fixture", request: "run-1" };
+        }
+        if (command === "command_bar_state") {
+          return {
+            mode: "input",
+            sessionId: "fixture",
+            lastReply: null,
+            work: { sessionId: "fixture", request: "run-1" },
+            status: decision ? "waiting" : "running",
+            decision,
+            canDecide: Boolean(decision),
+            answering: false,
+            progress: null,
+            settings: {
+              enabled: true,
+              shortcut: "Alt+Space",
+              attachFrontmostWindow: false,
+              windows: [],
+            },
+          };
+        }
+        throw Error(`Unexpected Tii Overlay command: ${command}`);
+      },
+    },
+    { path: "/index.html?bar=1", events: true },
+  );
+  const find = () => app.doc.querySelector('textarea[aria-label="보낼 요청"]');
+  try {
+    const field = await app.find(find, "request field");
+    field.focus();
+    const win = app.doc.defaultView;
+    Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value").set.call(
+      field,
+      "next words",
+    );
+    field.dispatchEvent(new win.Event("input", { bubbles: true }));
+    await app.find(() => drafts.at(-1) === true, "draft reported");
+    decision = {
+      id: "card",
+      kind: "question",
+      prompt: "Which window?",
+      choices: ["First", "Second"],
+      questions: [],
+    };
+    await app.find(() => app.doc.body.textContent.includes("Which window?"), "question card");
+    assert.ok(find() === field, "the same field stays");
+    assert.equal(field.value, "next words");
+    assert.ok(app.doc.activeElement === field, "the field keeps focus");
+    await app.click("요청 보내기");
+    await app.find(() => sent.length === 1, "typed words sent");
+    assert.deepEqual(sent, ["next words"]);
+    await app.find(() => drafts.at(-1) === false, "empty field reported");
   } finally {
     app.close();
   }

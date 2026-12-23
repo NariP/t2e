@@ -18,6 +18,7 @@ fn command_bar_permits_only_its_commands_on_the_shell_origin() {
         "command_bar_fit",
         "command_bar_drag",
         "command_bar_input",
+        "command_bar_draft",
         "command_bar_reset",
         "command_bar_set",
         "change_events_active",
@@ -584,21 +585,52 @@ fn the_panel_stays_until_it_is_closed() {
     hidden.rest();
     assert_eq!(hidden.mode, Mode::Hidden);
     for mode in [Mode::Hud, Mode::Done] {
-        assert_eq!(mode.after(false, Some("done"), false, false), Mode::Done);
+        assert_eq!(mode.after(Some("done"), false, false), Mode::Done);
     }
+    assert_eq!(Mode::Input.after(Some("done"), false, false), Mode::Input);
+    assert_eq!(Mode::Hud.after(None, false, false), Mode::Hud);
+    assert_eq!(Mode::Hud.after(Some("error"), false, false), Mode::Error);
     assert_eq!(
-        Mode::Input.after(false, Some("done"), false, false),
-        Mode::Input
-    );
-    assert_eq!(Mode::Hud.after(false, None, false, false), Mode::Hud);
-    assert_eq!(
-        Mode::Hud.after(false, Some("error"), false, false),
-        Mode::Error
-    );
-    assert_eq!(
-        Mode::Hud.after(false, Some("running"), true, false),
+        Mode::Hud.after(Some("running"), true, false),
         Mode::Approval
     );
+}
+
+#[test]
+fn finishing_or_asking_never_takes_the_field_away_from_typing() {
+    for (status, deciding, failed) in [
+        (Some("done"), false, false),
+        (Some("error"), false, false),
+        (Some("waiting"), true, false),
+        (None, false, true),
+    ] {
+        assert_eq!(Mode::Input.after(status, deciding, failed), Mode::Input);
+    }
+    assert_eq!(Mode::Input.or_rest(Mode::Done), Mode::Input);
+    assert_eq!(Mode::Hud.or_rest(Mode::Done), Mode::Done);
+    assert_eq!(Mode::Hidden.or_rest(Mode::Done), Mode::Hidden);
+
+    let now = Instant::now();
+    let mut typing = Current {
+        mode: Mode::Input,
+        ..Default::default()
+    };
+    typing.shown_decision = Some(("card".into(), now));
+    assert!(typing.can_decide("card", now + COOLDOWN));
+}
+
+#[test]
+fn keys_come_back_only_when_an_app_action_took_them_from_a_draft() {
+    let bar = |mode, drafting| Current {
+        mode,
+        drafting,
+        ..Default::default()
+    };
+    assert!(bar(Mode::Input, true).keeps_keys(false, true));
+    assert!(!bar(Mode::Input, true).keeps_keys(true, true));
+    assert!(!bar(Mode::Input, true).keeps_keys(false, false));
+    assert!(!bar(Mode::Input, false).keeps_keys(false, true));
+    assert!(!bar(Mode::Hud, true).keeps_keys(false, true));
 }
 
 fn shown(id: i64, app: &str, bundle: &str, title: &str) -> windows::Visible {

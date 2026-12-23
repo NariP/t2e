@@ -413,6 +413,7 @@ export type NativeCommandReplies = {
   command_bar_clear: null;
   command_bar_decide: null;
   command_bar_dismiss: null;
+  command_bar_draft: null;
   command_bar_drag: null;
   command_bar_fit: null;
   command_bar_input: null;

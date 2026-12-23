@@ -34,6 +34,7 @@ export default function CommandBar() {
     (reason: unknown) => setError(errorMessage(reason, "미리 찾기를 하지 못했어요.")),
     [],
   );
+  const drafting = Boolean(text) || recording;
   const composition = usePrefetch(text, mode === "input" && !answering && !sending, prefetchError);
 
   const refresh = useCallback(async () => {
@@ -73,6 +74,9 @@ export default function CommandBar() {
     }
     if (mode === "input" && !showSettings) field.current?.focus();
   }, [mode, showSettings]);
+  useEffect(() => {
+    void attempt(() => invoke("command_bar_draft", { active: drafting }), frameError);
+  }, [drafting, frameError]);
   useEffect(() => {
     setReadyDecision("");
     if (!decisionId) return;

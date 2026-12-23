@@ -3,7 +3,7 @@ use std::{
     cell::RefCell,
     path::{Path, PathBuf},
     process::Command,
-    sync::OnceLock,
+    sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -21,6 +21,34 @@ use session::NamespaceData;
 const MAX_STDOUT_BYTES: u64 = 4_194_304;
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(35);
 static BINARY: OnceLock<PathBuf> = OnceLock::new();
+static ACTING: Mutex<(usize, Option<Instant>)> = Mutex::new((0, None));
+
+/// Counts a call as going on until it is dropped.
+struct Acting;
+
+impl Acting {
+    fn begin() -> Self {
+        if let Ok(mut acting) = ACTING.lock() {
+            acting.0 += 1;
+        }
+        Self
+    }
+}
+
+impl Drop for Acting {
+    fn drop(&mut self) {
+        if let Ok(mut acting) = ACTING.lock() {
+            *acting = (acting.0.saturating_sub(1), Some(Instant::now()));
+        }
+    }
+}
+
+/// Whether an app-control call is going on, or ended no longer than this ago.
+pub(crate) fn acted_within(limit: Duration) -> bool {
+    ACTING
+        .lock()
+        .is_ok_and(|acting| acting.0 > 0 || acting.1.is_some_and(|end| end.elapsed() <= limit))
+}
 
 type Call<'a> = dyn Fn(&[String]) -> Value + 'a;
 
@@ -210,6 +238,7 @@ pub fn run(
     read_only: bool,
     args: &Value,
 ) -> Result<Value, String> {
+    let _acting = Acting::begin();
     if files::handles(args) {
         return files::run(read_only, args);
     }

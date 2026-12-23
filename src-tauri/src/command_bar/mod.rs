@@ -40,6 +40,7 @@ pub fn window_permits(label: &str, command: &str, url: &url::Url, development: b
                 | "command_bar_fit"
                 | "command_bar_drag"
                 | "command_bar_input"
+                | "command_bar_draft"
                 | "command_bar_reset"
                 | "command_bar_set"
                 | "change_events_active"
@@ -134,16 +135,21 @@ enum Mode {
 }
 
 impl Mode {
-    fn after(self, answering: bool, status: Option<&str>, deciding: bool, failed: bool) -> Self {
-        match (self, answering, status, deciding) {
-            (Mode::Hidden, ..) => Mode::Hidden,
-            (Mode::Input, true, ..) => Mode::Input,
-            (_, _, _, true) => Mode::Approval,
-            (Mode::Input, ..) => Mode::Input,
+    fn after(self, status: Option<&str>, deciding: bool, failed: bool) -> Self {
+        self.or_rest(match status {
+            _ if deciding => Mode::Approval,
             _ if failed => Mode::Error,
-            (_, _, Some("done"), _) => Mode::Done,
-            (_, _, Some("error"), _) => Mode::Error,
+            Some("done") => Mode::Done,
+            Some("error") => Mode::Error,
             _ => Mode::Hud,
+        })
+    }
+
+    /// The panel's next mode. Only the person closes the panel or leaves the field.
+    fn or_rest(self, next: Mode) -> Self {
+        match self {
+            Mode::Hidden | Mode::Input => self,
+            _ => next,
         }
     }
 }
@@ -253,6 +259,8 @@ struct Current {
     session_id: Option<String>,
     last_reply: Option<String>,
     answering: bool,
+    /// The field holds words that are not sent yet, or is recording them.
+    drafting: bool,
     submitting: bool,
     shown_decision: Option<(String, Instant)>,
     error: Option<String>,
@@ -278,8 +286,13 @@ impl Current {
         }
     }
 
+    /// Whether the field takes the keyboard back after losing it.
+    fn keeps_keys(&self, by_person: bool, app_action: bool) -> bool {
+        self.mode == Mode::Input && self.drafting && !by_person && app_action
+    }
+
     fn can_decide(&self, id: &str, now: Instant) -> bool {
-        (self.mode == Mode::Approval || (self.mode == Mode::Input && self.answering))
+        matches!(self.mode, Mode::Approval | Mode::Input)
             && self.shown_decision.as_ref().is_some_and(|(shown, since)| {
                 shown == id && now.saturating_duration_since(*since) >= COOLDOWN
             })

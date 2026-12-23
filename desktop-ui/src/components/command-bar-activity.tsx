@@ -33,7 +33,7 @@ export function overlayActivity(
 ): Activity | null {
   if (error) return { tone: "error", label: FAILED, text: error };
   const status = state.status ?? (state.mode === "error" ? "error" : null);
-  if (state.decision && state.mode === "approval")
+  if (state.decision && !state.answering)
     return { tone: "waiting", label: "응답 대기 중", text: "확인을 기다리고 있어요" };
   if (status === "done") return { tone: "done", label: DONE, text: state.detail || DONE };
   if (status === "error") return { tone: "error", label: FAILED, text: state.detail || FAILED };
@@ -96,7 +96,7 @@ export function CommandBarActivity({
   const isSettled = ["done", "error", "idle"].includes(activity.tone);
   const isRunning = !isSettled && Boolean(state.work);
   const canClear = isSettled;
-  const showsDecision = state.mode === "approval" && state.decision;
+  const showsDecision = !state.answering;
   return (
     <div className="overlay-row flex flex-col gap-1.5 border-t pt-1.5">
       <div className="flex min-h-7 items-center gap-1 px-1">

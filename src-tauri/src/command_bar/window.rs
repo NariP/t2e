@@ -18,6 +18,10 @@ pub(super) fn app() -> Option<AppHandle> {
     None
 }
 
+/// An app opened by an action can come to the front a moment after the action returns.
+#[cfg(target_os = "macos")]
+const TAKES_KEYS: std::time::Duration = std::time::Duration::from_secs(3);
+
 #[cfg(target_os = "macos")]
 static ATTACHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -48,10 +52,15 @@ fn handle_event(kind: i32) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || match kind {
         0 => open_now(&handle, true),
-        1 => {
+        1 | 2 => {
             let state = handle.state::<CommandBar>();
             let Ok(mut bar) = state.0.lock() else { return };
             if bar.mode != Mode::Input {
+                return;
+            }
+            if bar.keeps_keys(kind == 1, crate::agent_desktop::acted_within(TAKES_KEYS)) {
+                drop(bar);
+                present(&handle, Mode::Input);
                 return;
             }
             bar.rest();

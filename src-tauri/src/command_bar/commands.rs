@@ -103,12 +103,7 @@ pub fn command_bar_state(
         if decision.is_none() {
             bar.answering = false;
         }
-        bar.mode = mode.after(
-            bar.answering,
-            status.as_deref(),
-            decision.is_some(),
-            bar.error.is_some(),
-        );
+        bar.mode = mode.after(status.as_deref(), decision.is_some(), bar.error.is_some());
         bar.observe_decision(decision.as_ref(), now);
     } else {
         decision = None;
@@ -116,6 +111,7 @@ pub fn command_bar_state(
         detail = None;
         progress = None;
     }
+    let status = status.or_else(|| bar.error.is_some().then(|| "error".to_owned()));
     let status_is_live = status.as_deref().is_some_and(|status| !terminal(status));
     let result = BarStatus {
         mode: bar.mode,
@@ -202,8 +198,12 @@ pub async fn command_bar_submit(
             let db = workspace::model::database(&root.0)?;
             let (status, _) = conversation::run_state(&db, &previous)?;
             if !terminal(&status) {
-                if conversation::pending(&db, &previous)?.is_some() {
-                    return Err("먼저 대기 중인 확인에 응답해 주세요.".into());
+                if let Some(card) = conversation::pending(&db, &previous)? {
+                    if card.kind != "question" {
+                        return Err("먼저 대기 중인 확인에 응답해 주세요.".into());
+                    }
+                    conversation::decide(&root, &previous, &card.id, turn.text)?;
+                    return Ok(Submission::Answered(previous));
                 }
                 options.untrusted_context = source;
                 options.found_files = super::prefetch::found(&text);
@@ -274,6 +274,15 @@ pub async fn command_bar_submit(
             notify(&app);
             Ok(running)
         }
+        Ok(Submission::Answered(running)) => {
+            let mut bar = state.0.lock().map_err(crate::err)?;
+            bar.submitting = false;
+            bar.shown_decision = None;
+            drop(bar);
+            workspace::schedule_drain(&app, running.session_id.clone());
+            notify(&app);
+            Ok(running)
+        }
         Ok(Submission::Opened(turn)) => {
             let work = Work {
                 session_id: turn.id.clone(),
@@ -284,9 +293,7 @@ pub async fn command_bar_submit(
             bar.work = Some(work.clone());
             bar.opened_at_once = Some(turn.text);
             bar.submitting = false;
-            if bar.mode != Mode::Hidden {
-                bar.mode = Mode::Done;
-            }
+            bar.mode = bar.mode.or_rest(Mode::Done);
             let mode = bar.mode;
             drop(bar);
             window::present(&app, mode);
@@ -310,9 +317,7 @@ pub async fn command_bar_submit(
             if let Err(error) = started {
                 bar.error = Some(error);
                 bar.work = None;
-                if bar.mode != Mode::Hidden {
-                    bar.mode = Mode::Error;
-                }
+                bar.mode = bar.mode.or_rest(Mode::Error);
             }
             let mode = bar.mode;
             drop(bar);
@@ -323,9 +328,6 @@ pub async fn command_bar_submit(
         Err(error) => {
             let mut bar = state.0.lock().map_err(crate::err)?;
             bar.submitting = false;
-            if bar.mode != Mode::Hidden {
-                bar.mode = Mode::Input;
-            }
             let mode = bar.mode;
             drop(bar);
             window::present(&app, mode);
@@ -339,6 +341,7 @@ enum Submission {
     Run(workspace::model::Turn, Box<workspace::Options>),
     Opened(workspace::model::Turn),
     Beside(Work),
+    Answered(Work),
     Queued(Work),
 }
 
@@ -361,10 +364,10 @@ pub fn command_bar_decide(
     workspace::schedule_drain(&app, work.session_id.clone());
     bar.answering = false;
     bar.shown_decision = None;
-    bar.mode = Mode::Hud;
+    bar.mode = bar.mode.or_rest(Mode::Hud);
+    let mode = bar.mode;
     drop(bar);
-    crate::speech_input::cancel_window(LABEL);
-    window::present(&app, Mode::Hud);
+    window::present(&app, mode);
     notify(&app);
     Ok(())
 }
@@ -474,6 +477,17 @@ pub fn command_bar_input(
         bar.answering = answer;
     }
     window::input(&app);
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn command_bar_draft(
+    view: Webview,
+    state: State<'_, CommandBar>,
+    active: bool,
+) -> Result<(), String> {
+    owner(&view)?;
+    state.0.lock().map_err(crate::err)?.drafting = active;
     Ok(())
 }
 

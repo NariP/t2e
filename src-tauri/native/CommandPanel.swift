@@ -111,6 +111,7 @@ final class CommandPanel: NSPanel {
         acceptsKeys = input
         if input {
             orderFrontRegardless()
+            if isKeyWindow { return }
             makeKey()
             if let webView = webView ?? contentView.flatMap(Self.findWebView) {
                 self.webView = webView
@@ -148,7 +149,16 @@ private final class CommandPanelHost: NSObject, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        if panel?.acceptsKeys == true { CommandPanelHost.notify(1) }
+        if panel?.acceptsKeys == true { CommandPanelHost.notify(Self.personMoved() ? 1 : 2) }
+    }
+
+    /// Whether a real click or an app-switching shortcut came just before now. Input made by
+    /// app control is not counted: it never reaches the hardware state.
+    private static func personMoved() -> Bool {
+        let hardware = CGEventSourceStateID.hidSystemState
+        if CGEventSource.flagsState(hardware).contains(.maskCommand) { return true }
+        let recent = [CGEventType.leftMouseDown, .leftMouseUp, .rightMouseDown, .flagsChanged]
+        return recent.contains { CGEventSource.secondsSinceLastEventType(hardware, eventType: $0) < 0.4 }
     }
 
     static func notify(_ kind: Int32) {

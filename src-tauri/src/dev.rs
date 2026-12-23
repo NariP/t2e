@@ -119,6 +119,7 @@ pub fn permits(command: &str) -> bool {
             | "command_bar_fit"
             | "command_bar_drag"
             | "command_bar_input"
+            | "command_bar_draft"
             | "command_bar_reset"
             | "command_bar_set"
             | "sleep_settings"
