@@ -167,10 +167,9 @@ try {
     const ui = join(root, "desktop.js");
     await writeFile(ui, await buildDesktop());
     const bins = Object.fromEntries(
-      ["workspace-fixture", "maintenance-fixture", "artifact_fixture"].map((name) => [
-        name,
-        buildFixtureBinary(name, root),
-      ]),
+      ["workspace-fixture", "maintenance-fixture", "artifact_fixture", "review-market"].map(
+        (name) => [name, buildFixtureBinary(name, root)],
+      ),
     );
     bins["t2e-worker"] = buildWorkerBinary(root);
     env.T2E_TEST_UI_BUNDLE = ui;

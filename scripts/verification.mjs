@@ -408,7 +408,7 @@ function phaseCommands(phase, shard) {
         [process.execPath, ["integrations/telegram/build.mjs"]],
         [
           process.execPath,
-          ["scripts/test.mjs", "--exclude-ui", ...shardArgs, "--suite-id", suiteId],
+          ["scripts/test.mjs", "--prepare", "--exclude-ui", ...shardArgs, "--suite-id", suiteId],
         ],
       ],
     };

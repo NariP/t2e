@@ -35,7 +35,7 @@ import { CaptureReceipts as CaptureReceiptsView } from "./capture-receipts";
 import { ChatMarkdown } from "./chat-blocks/markdown";
 import { ChatProgress } from "./chat-progress";
 import { MessageAttachments } from "./composer-attachments";
-import { CompactionNotice } from "./context-indicator";
+import { CompactionNotice as CompactionNoticeView } from "./context-indicator";
 import { FollowupList as FollowupListView } from "./followup-controls";
 import { DecisionSlot, useDecisionEntries } from "./inline-decisions";
 import { InquiryProgress as InquiryProgressView } from "./inquiry-progress";
@@ -54,6 +54,7 @@ import { BotAvatar, normalizeAvatar } from "./bot-avatar";
 import { ChatLoading } from "./chat-loading";
 
 const CaptureReceipts = memo(CaptureReceiptsView);
+const CompactionNotice = memo(CompactionNoticeView);
 const FollowupList = memo(FollowupListView);
 const InquiryProgress = memo(InquiryProgressView);
 const NoticePlatformGroup = memo(NoticePlatformGroupView);

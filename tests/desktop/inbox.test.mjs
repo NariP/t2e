@@ -6,6 +6,7 @@ import test from "node:test";
 import { serviceBundle } from "../../desktop-ui/src/features/artifacts/author.ts";
 import { ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
+import { problems } from "./conversation-helpers.mjs";
 
 const org = "personal";
 const directory = (accounts, connectorBindings) => ({
@@ -803,7 +804,7 @@ test("inbox notices display timestamp and original link when present, open saved
   assert.equal(openedUrlCall.args.organizationId, org);
   assert.equal(openedUrlCall.args.url, data["<@U1>"][0].permalink);
   assert.deepEqual(
-    app.errors.filter(([cmd]) => cmd.startsWith("inbox_") || cmd === "chrome_open_url"),
+    problems(app).filter(([cmd]) => cmd.startsWith("inbox_") || cmd === "chrome_open_url"),
     [],
   );
   assert.ok(!view.doc.querySelector('.notification-inbox [role="alert"]'));

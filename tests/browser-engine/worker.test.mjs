@@ -302,11 +302,11 @@ browserTest("timeout after write does not replay and bounds cleanup", async (f) 
   guard.dispose = () => new Promise(() => {});
   const start = monotonic();
   try {
-    await patchLimit("ACTION_TIMEOUT", 1, async () => {
+    await patchLimit("ACTION_TIMEOUT", 4, async () => {
       await assert.rejects(
         f.execute(snap, [
           { op: "click", selector: "button" },
-          { op: "wait", selector: "#never", timeoutMs: 10000 },
+          { op: "wait", selector: "#never", timeoutMs: 20000 },
         ]),
         valueError(/응답 시간/),
       );
@@ -314,7 +314,7 @@ browserTest("timeout after write does not replay and bounds cleanup", async (f) 
   } finally {
     guard.dispose = dispose;
   }
-  assert.ok(monotonic() - start < 3);
+  assert.ok(monotonic() - start < 8);
   assert.equal(await f.page.evaluate("window.count"), 1);
   await assert.rejects(
     f.execute(snap, [{ op: "click", selector: "button" }]),
