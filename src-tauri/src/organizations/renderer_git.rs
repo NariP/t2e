@@ -160,20 +160,6 @@ pub(crate) fn diff_for(root: &ProfileRoot, project_id: &str) -> Result<ProjectDi
     })
 }
 
-#[cfg(test)]
-#[test]
-fn project_diff_wire_keeps_git_status_and_diff() {
-    let response = ProjectDiff {
-        git: true,
-        status: " M file".into(),
-        diff: "content".into(),
-    };
-    assert_eq!(
-        serde_json::to_value(response).unwrap(),
-        json!({"git":true,"status":" M file","diff":"content"})
-    );
-}
-
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]

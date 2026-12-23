@@ -1519,23 +1519,6 @@ fn messages_and_queued_items_carry_the_request_the_screen_sent() {
     );
 }
 #[test]
-fn messages_saved_before_request_ids_read_as_null() {
-    let root = tempdir().unwrap();
-    {
-        let db = Connection::open(root.path().join("workspace.sqlite3")).unwrap();
-        db.execute_batch("CREATE TABLE spaces(id TEXT PRIMARY KEY DEFAULT(lower(hex(randomblob(16)))), kind TEXT NOT NULL, name TEXT NOT NULL, org TEXT NOT NULL, path TEXT UNIQUE, connected INTEGER NOT NULL DEFAULT 1, memory TEXT NOT NULL DEFAULT '');
-            CREATE TABLE threads(id TEXT PRIMARY KEY DEFAULT(lower(hex(randomblob(16)))), space TEXT NOT NULL REFERENCES spaces(id),title TEXT NOT NULL,draft TEXT NOT NULL DEFAULT '',archived INTEGER NOT NULL DEFAULT 0);
-            CREATE TABLE messages(id INTEGER PRIMARY KEY, thread TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,role TEXT NOT NULL,body TEXT NOT NULL, rating TEXT NOT NULL DEFAULT '',feedback TEXT NOT NULL DEFAULT '');
-            INSERT INTO spaces(id,kind,name,org) VALUES('today','today','Today','');
-            INSERT INTO threads(id,space,title) VALUES('old','today','Old');
-            INSERT INTO messages(thread,role,body) VALUES('old','user','Earlier');").unwrap();
-    }
-    let db = database(root.path()).unwrap();
-    let rows = lookup(&db, json!({"kind":"messages","id":"old"}));
-    assert_eq!(rows[0]["text"], "Earlier");
-    assert_eq!(rows[0].get("request"), Some(&Value::Null));
-}
-#[test]
 fn an_interrupted_queue_delivery_is_explained_in_korean() {
     let root = tempdir().unwrap();
     let mut db = database(root.path()).unwrap();

@@ -663,7 +663,6 @@ export async function allowedSql(root = process.cwd()) {
 const SEPARATE_DATABASES = {
   "vault.sqlite":
     /^(?:artifacts\/google\.rs|browser\/(?:forms|login)\/mod\.rs|organizations\/vault(?:_transfer)?\.rs)$/u,
-  "native-controls.sqlite": /^native_controls\/mod\.rs$/u,
   "Chrome Cookies": /^browser\/chrome_import\/mod\.rs$/u,
   "worker/worker.sqlite3": /^jobs\/worker\.rs$/u,
 };

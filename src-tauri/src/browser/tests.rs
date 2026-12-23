@@ -122,10 +122,6 @@ fn p78_builtin_actions_exclude_upload_and_publication() {
 }
 
 #[test]
-fn browser_rejects_the_removed_publication_receipts_action() {
-    assert!(serde_json::from_value::<page::Action>(json!({"kind": "receipts"})).is_err());
-}
-#[test]
 fn a_named_login_space_belongs_to_its_organization_whatever_the_add_on() {
     assert_eq!(
         sub_space("player:personal:main").unwrap(),

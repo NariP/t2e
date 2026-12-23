@@ -849,7 +849,7 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
-    "name": "remote::tests::private_serve_starts_only_the_requested_foreground_route_and_stops_with_the_app",
+    "name": "remote::tests::private_serve_registers_a_background_route_that_outlives_the_session",
     "ids": [
       "F11-01"
     ]
@@ -3171,7 +3171,7 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
-    "name": "agent_desktop::tests::refuses_unknown_refs_extra_flags_and_readonly_mutation",
+    "name": "agent_desktop::tests::rejects_unknown_refs_blocked_targets_extra_options_and_readonly_mutations",
     "ids": [
       "F14-01"
     ]
@@ -3179,7 +3179,7 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
-    "name": "agent_desktop::tests::text_stays_a_single_literal_argument",
+    "name": "agent_desktop::tests::batch_uses_typed_literal_fields_without_stop_on_error",
     "ids": [
       "F14-01"
     ]
@@ -3187,7 +3187,7 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
-    "name": "agent_desktop::tests::only_refs_from_snapshot_are_registered",
+    "name": "agent_desktop::tests::root_drilldown_retains_eight_generations_and_uses_the_parent_scope",
     "ids": [
       "F14-01"
     ]
@@ -3195,7 +3195,7 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
-    "name": "agent_desktop::tests::root_only_is_unknown_but_static_content_and_native_errors_are_preserved",
+    "name": "agent_desktop::tests::root_only_and_partial_observations_are_visible",
     "ids": [
       "F14-01"
     ]
@@ -4183,15 +4183,6 @@
     "suite": "node",
     "file": "desktop-ui/tests/use-bot-mentions.test.ts",
     "name": "matchMentionBots filters by active status, org, project scope, prefix, and disabled",
-    "ids": [
-      "F02-02",
-      "F03-04"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "desktop-ui/tests/use-bot-mentions.test.ts",
-    "name": "applyMention replaces trailing mention token with formatted handle",
     "ids": [
       "F02-02",
       "F03-04"

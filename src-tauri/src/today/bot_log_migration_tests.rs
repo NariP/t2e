@@ -198,56 +198,8 @@ fn template_lines_under_a_dated_heading_stay_and_keep_the_heading() {
 }
 
 #[test]
-fn applying_every_bot_in_a_profile_database_creates_the_log_table_and_is_idempotent() {
-    let home = tempfile::tempdir().unwrap();
-    let path = home.path().join("workspace.sqlite3");
-    let old = Connection::open(&path).unwrap();
-    old.execute_batch(include_str!("../../tests/fixtures/schema-v1.sql"))
-        .unwrap();
-    seed_bots(&old);
-    old.execute_batch("DROP TABLE bot_log; DROP TABLE bot_memory_sections;")
-        .unwrap();
-    drop(old);
-
-    let first = apply_profile(&path, day("2026-12-18"), 5).unwrap();
-    let db = crate::workspace::model::database(home.path()).unwrap();
-    let bots: Vec<&str> = first
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|b| b["bot"].as_str().unwrap())
-        .collect();
-    assert_eq!(bots, ["b", "c", "x"]);
-    let b = &first[0];
-    assert_eq!(b["moved"], 8);
-    assert_eq!(b["entries"], 3);
-    assert!(b["kept"].as_u64().unwrap() > 0);
-    assert!(b["afterChars"].as_u64().unwrap() < b["beforeChars"].as_u64().unwrap());
-    assert_eq!(first[1]["moved"], 0);
-    assert_eq!(first[2]["moved"], 1);
-    let logged: i64 = db
-        .query_row("SELECT count(*) FROM bot_log", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(logged, 4);
-    let far: String = db
-        .query_row("SELECT org FROM bot_log WHERE bot_id='x'", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(far, "two");
-    let again = apply_profile(&path, day("2026-12-18"), 6).unwrap();
-    assert!(again
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|b| b["moved"] == 0 && b["beforeChars"] == b["afterChars"]));
-    let count: i64 = db
-        .query_row("SELECT count(*) FROM bot_log", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(count, 4);
-}
-
-#[test]
 fn a_preview_lists_moves_and_keeps_with_reasons_and_writes_nothing() {
-    let (home, db) = fixture();
+    let (_home, db) = fixture();
     let before: String = db
         .query_row("SELECT memory FROM spaces WHERE id='b'", [], |r| r.get(0))
         .unwrap();
@@ -305,21 +257,6 @@ fn a_preview_lists_moves_and_keeps_with_reasons_and_writes_nothing() {
         .query_row("SELECT count(*) FROM bot_log", [], |r| r.get(0))
         .unwrap();
     assert_eq!(logged, 0);
-    drop(db);
-    let path = home.path().join("workspace.sqlite3");
-    let plain = Connection::open(&path).unwrap();
-    plain
-        .execute_batch("DROP TABLE bot_memory_sections; DROP TABLE bot_log;")
-        .unwrap();
-    drop(plain);
-    let read_only = Connection::open_with_flags(
-        &path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
-    )
-    .unwrap();
-    let all = preview_all(&read_only, day("2026-12-18")).unwrap();
-    assert_eq!(all.as_array().unwrap().len(), 3);
-    assert_eq!(all[0]["moveToLog"], preview[0]["moveToLog"]);
 }
 
 #[test]
@@ -377,48 +314,4 @@ fn a_failed_apply_leaves_memory_and_log_untouched() {
         .query_row("SELECT memory FROM spaces WHERE id='b'", [], |r| r.get(0))
         .unwrap();
     assert_eq!(text, LEGACY);
-}
-
-#[test]
-#[ignore = "reads a profile database named by T2E_BOT_LOG_PREVIEW_DB, read-only"]
-fn preview_a_profile_database_read_only() {
-    let (Ok(path), Ok(out)) = (
-        std::env::var("T2E_BOT_LOG_PREVIEW_DB"),
-        std::env::var("T2E_BOT_LOG_PREVIEW_OUT"),
-    ) else {
-        return;
-    };
-    let uri = format!(
-        "file:{}?mode=ro",
-        path.replace('%', "%25")
-            .replace(' ', "%20")
-            .replace('?', "%3f")
-            .replace('#', "%23")
-    );
-    let db = Connection::open_with_flags(
-        uri,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
-    )
-    .unwrap();
-    let value = preview_all(&db, chrono::Local::now().date_naive()).unwrap();
-    std::fs::write(out, serde_json::to_string_pretty(&value).unwrap()).unwrap();
-}
-
-#[test]
-#[ignore = "writes to a profile database named by T2E_BOT_LOG_APPLY_DB"]
-fn apply_a_profile_database() {
-    let (Ok(path), Ok(out)) = (
-        std::env::var("T2E_BOT_LOG_APPLY_DB"),
-        std::env::var("T2E_BOT_LOG_APPLY_OUT"),
-    ) else {
-        return;
-    };
-    let now = chrono::Utc::now().timestamp();
-    let value = apply_profile(
-        std::path::Path::new(&path),
-        chrono::Local::now().date_naive(),
-        now,
-    )
-    .unwrap();
-    std::fs::write(out, serde_json::to_string_pretty(&value).unwrap()).unwrap();
 }

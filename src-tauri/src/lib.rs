@@ -10,7 +10,6 @@ pub mod flows;
 mod git_pool;
 pub mod heavy_gate;
 pub mod jobs;
-pub mod native_controls;
 pub mod onboarding;
 pub mod organizations;
 pub mod p2_commands;

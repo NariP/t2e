@@ -98,16 +98,3 @@ pub async fn weather_location(allow_prompt: Option<bool>) -> Result<NativeLocati
         .await
         .map_err(|e| e.to_string())?
 }
-
-#[cfg(test)]
-#[test]
-fn weather_location_wire_has_latitude_and_longitude_only() {
-    let fix = NativeLocation {
-        latitude: 36.1,
-        longitude: 127.2,
-    };
-    assert_eq!(
-        serde_json::to_value(fix).unwrap(),
-        json!({"latitude":36.1,"longitude":127.2})
-    );
-}

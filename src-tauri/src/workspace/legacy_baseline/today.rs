@@ -123,7 +123,7 @@ pub(crate) fn report_batches(db: &Connection) -> Result<()> {
     tx.commit().map_err(err)
 }
 
-pub(crate) fn mark_internal_messages(db: &Connection) -> Result<()> {
+fn mark_internal_messages(db: &Connection) -> Result<()> {
     db.execute_batch("UPDATE messages AS m SET internal=1
       WHERE internal=0 AND role='user' AND body GLOB '[[]봇 보고[]]*'
       AND EXISTS(SELECT 1 FROM bot_auto a WHERE a.id=m.request AND a.parent=m.thread

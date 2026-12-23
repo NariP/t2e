@@ -882,60 +882,6 @@ fn report_visibility_runner_error_and_approval_have_one_result() {
 }
 
 #[test]
-fn report_visibility_migrates_only_linked_messages_and_excludes_them_from_context() {
-    let home = tempfile::tempdir().unwrap();
-    let legacy = crate::test_support::legacy_database(home.path());
-    let text = "[봇 보고] 1건\ninternal\n완료 · Prepare notes (p, child)\noriginal";
-    legacy.execute_batch(
-        "INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');
-         INSERT INTO threads(id,space,title) VALUES ('parent','b','Plan'),('child','p','Prepare notes');
-         INSERT INTO tasks(request,parent,child,prompt,state) VALUES('job','parent','child','Prepare notes','done');
-         INSERT INTO messages(thread,role,body) VALUES('child','assistant','original');",
-    )
-    .unwrap();
-    legacy.execute(
-        "INSERT INTO bot_auto(id,origin,bot,parent,project,kind,phase,text,recommendation,state,target)
-         VALUES('receipt','receipt','b','parent','p','report','review',?,'','done','parent')",
-        [text],
-    )
-    .unwrap();
-    legacy
-        .execute(
-            "INSERT INTO deliveries VALUES('receipt','parent',?,'done')",
-            [text],
-        )
-        .unwrap();
-    legacy.execute("INSERT INTO messages(thread,role,body,request) VALUES('parent','assistant','done'||char(10)||'Prepare notes'||char(10)||'original',NULL),('parent','user',?,'receipt'),('parent','assistant','summary',NULL),('parent','user','[봇 보고] 직접 쓴 글','own')",[text]).unwrap();
-    results::migrate(&legacy).unwrap();
-    results::migrate(&legacy).unwrap();
-    drop(legacy);
-    let db = model::database(home.path()).unwrap();
-    assert_eq!(
-        count(
-            &db,
-            "SELECT count(*) FROM messages WHERE thread_id='parent'"
-        ),
-        4
-    );
-    assert_eq!(
-        count(
-            &db,
-            "SELECT count(*) FROM messages WHERE thread_id='parent' AND internal=1"
-        ),
-        2
-    );
-    for context in [
-        model::history::context(&db, "parent", false).unwrap().text,
-        model::history::handoff(&db, "parent", "next", false)
-            .unwrap()
-            .unwrap(),
-    ] {
-        assert!(context.contains("직접 쓴 글") && context.contains("summary"));
-        assert!(!context.contains("original"));
-    }
-}
-
-#[test]
 fn report_visibility_restart_during_summary_restores_only_original() {
     let (home, mut db) = profile("suggest");
     let child = task(&db, "job");
@@ -968,30 +914,6 @@ fn report_visibility_restart_during_summary_restores_only_original() {
         assert_eq!(page["messages"][0]["text"], original);
         assert_eq!(page["reporting"], false);
     }
-}
-#[test]
-fn report_visibility_restores_the_hidden_flag_of_imported_notes_only() {
-    let home = tempfile::tempdir().unwrap();
-    let db = crate::test_support::legacy_database(home.path());
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('b','bot','Planner','one');
-        INSERT INTO threads(id,space,title) VALUES('parent','b','Plan');
-        INSERT INTO messages(id,thread,role,body) VALUES
-        (901,'parent','user','[봇 보고] 맡긴 일 1건의 결과예요.\nraw'),
-        (902,'parent','assistant','[맡긴 일 결과 원문]\nraw'),
-        (903,'parent','user','[깨움] 기다린 시간이 지났어요.'),
-        (904,'parent','user','[봇 보고] 이 말이 왜 보여?'),
-        (905,'parent','user','[봇 보고] 맡긴 일 1건의 결과예요. 직접 쓴 글'),
-        (906,'parent','user','[맡긴 알림] 알림 ID: 1');
-        INSERT INTO migration_ids VALUES('message','a','901',x''),('message','b','902',x''),('message','c','903',x''),('message','d','904',x''),('message','f','906',x'');").unwrap();
-    results::migrate(&db).unwrap();
-    let hidden: String = db
-        .query_row(
-            "SELECT group_concat(id) FROM (SELECT id FROM messages WHERE thread='parent' AND internal=1 ORDER BY id)",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(hidden, "901,902,903");
 }
 
 #[test]

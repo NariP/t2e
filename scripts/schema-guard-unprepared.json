@@ -60,26 +60,6 @@
     "database": "worker/worker.sqlite3"
   },
   {
-    "file": "native_controls/mod.rs",
-    "sql": "DELETE FROM reviews WHERE expires<unixepoch()",
-    "database": "native-controls.sqlite"
-  },
-  {
-    "file": "native_controls/mod.rs",
-    "sql": "INSERT INTO reviews(id,bundle,snapshot,expires) VALUES(?,?,?,unixepoch()+120)",
-    "database": "native-controls.sqlite"
-  },
-  {
-    "file": "native_controls/mod.rs",
-    "sql": "SELECT bundle,snapshot FROM reviews WHERE id=? AND expires>=unixepoch()",
-    "database": "native-controls.sqlite"
-  },
-  {
-    "file": "native_controls/mod.rs",
-    "sql": "DELETE FROM reviews WHERE id=? AND expires>=unixepoch()",
-    "database": "native-controls.sqlite"
-  },
-  {
     "file": "organizations/vault_transfer.rs",
     "sql": "SELECT ciphertext FROM secrets WHERE id=? AND length(ciphertext)<=1048576",
     "database": "vault.sqlite"

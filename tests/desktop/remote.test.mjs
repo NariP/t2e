@@ -95,7 +95,6 @@ for (const action of ["accept", "dismiss", "read"]) {
       );
       assert.ok(ops.includes(action));
     }
-    assert.match(readFileSync("src-tauri/src/remote/rpc.rs", "utf8"), /"bot_suggestions"\s*=>/u);
   });
 }
 

@@ -1,4 +1,3 @@
 pub(crate) const VAULT: &str = "CREATE TABLE IF NOT EXISTS vault_key(id INTEGER PRIMARY KEY CHECK(id=1),wrapped_key BLOB NOT NULL);CREATE TABLE IF NOT EXISTS secrets(id TEXT PRIMARY KEY,ciphertext BLOB NOT NULL);CREATE TABLE IF NOT EXISTS vault_state(id INTEGER PRIMARY KEY CHECK(id=1),locked INTEGER NOT NULL);";
 
 pub(crate) const BROWSER_LOGINS: &str = "CREATE TABLE IF NOT EXISTS browser_logins(id TEXT PRIMARY KEY REFERENCES secrets(id),org TEXT NOT NULL,origin TEXT NOT NULL,label TEXT NOT NULL,UNIQUE(org,origin,label))";
-pub(crate) const NATIVE_CONTROLS: &str = "CREATE TABLE IF NOT EXISTS reviews(id TEXT PRIMARY KEY,bundle TEXT NOT NULL,snapshot TEXT NOT NULL,expires INTEGER NOT NULL)";

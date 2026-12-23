@@ -70,17 +70,6 @@ export function host(binary, root, env = {}) {
     },
   };
 }
-export function cleanupProfile(t, directory) {
-  let active;
-  cleanup(t, async () => {
-    await active?.close();
-    await rm(directory, { recursive: true, force: true });
-  });
-  return (bridge) => {
-    active = bridge;
-    return bridge;
-  };
-}
 let copies;
 const copied = new Map();
 export function privateCopy(binary, folder) {

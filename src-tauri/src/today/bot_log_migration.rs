@@ -698,15 +698,6 @@ pub(crate) fn preview(
     Ok(Value::Array(reports))
 }
 
-#[cfg(test)]
-pub(crate) fn preview_all(db: &Connection, today: NaiveDate) -> Result<Value> {
-    let reports = bots(db, None)?
-        .iter()
-        .map(|(id, name)| report(db, id, name, today))
-        .collect::<Result<Vec<_>>>()?;
-    Ok(Value::Array(reports))
-}
-
 fn move_lines(db: &Connection, org: &str, bot: &str, today: NaiveDate, now: i64) -> Result<Value> {
     let known: Option<String> = db
         .query_row(
@@ -770,48 +761,6 @@ pub(crate) fn apply(
             Err(e)
         }
     }
-}
-
-#[cfg(test)]
-pub(crate) fn apply_profile(path: &std::path::Path, today: NaiveDate, now: i64) -> Result<Value> {
-    let root = path
-        .parent()
-        .filter(|_| {
-            path.file_name()
-                .is_some_and(|name| name == "workspace.sqlite3")
-        })
-        .ok_or("Choose a workspace.sqlite3 database in a profile directory.")?;
-    let db = crate::workspace::model::database(root)?;
-    let mut stmt = db
-        .prepare("SELECT id,org FROM spaces WHERE kind='bot' AND connected=1 ORDER BY org,id")
-        .map_err(err)?;
-    let chosen = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-        .map_err(err)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(err)?;
-    let mut done = vec![];
-    for (bot, org) in chosen {
-        db.execute_batch("BEGIN IMMEDIATE").map_err(err)?;
-        match apply(&db, &org, &bot, today, now) {
-            Ok(result) => {
-                db.execute_batch("COMMIT").map_err(err)?;
-                done.push(json!({
-                    "bot": bot,
-                    "moved": result["moved"],
-                    "kept": result["kept"],
-                    "beforeChars": result["beforeChars"],
-                    "afterChars": result["afterChars"],
-                    "entries": result["entries"],
-                }));
-            }
-            Err(e) => {
-                db.execute_batch("ROLLBACK").map_err(err)?;
-                return Err(format!("{bot}: {e}"));
-            }
-        }
-    }
-    Ok(Value::Array(done))
 }
 
 #[cfg(test)]
