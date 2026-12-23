@@ -12,6 +12,7 @@ mod daemon;
 mod files;
 mod observation;
 mod request;
+mod script;
 mod session;
 
 use request::Request;
@@ -211,6 +212,9 @@ pub fn run(
 ) -> Result<Value, String> {
     if files::handles(args) {
         return files::run(read_only, args);
+    }
+    if script::handles(args) {
+        return script::run(read_only, args);
     }
     let binary = binary()?;
     session::with_namespace(root, org, thread, |namespace, state| {

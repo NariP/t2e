@@ -488,8 +488,9 @@ test("desktop reads skip guarded approval but launching and clicking require it"
   offerAsApp(["desktop"]);
   for (const action of ["", "status", "list_apps", "list_windows", "snapshot", "get"])
     assert.equal(needsAppToolApproval("desktop", action ? { action } : {}), false, action);
-  for (const action of ["launch", "click"])
+  for (const action of ["launch", "click", "run"])
     assert.equal(needsAppToolApproval("desktop", { action }), true, action);
+  assert.match(toolHelp("desktop").instructions, /run \{script,language\?,timeoutSeconds\?\}/u);
 });
 
 test("Tii Overlay offers only desktop, wait, and help and keeps its context compact", async () => {
