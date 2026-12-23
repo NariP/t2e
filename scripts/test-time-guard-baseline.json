@@ -1,0 +1,450 @@
+{
+  "desktop-ui/tests/attempt.test.ts": {
+    "waits": 1,
+    "clock": 0
+  },
+  "desktop-ui/tests/draft-storage.test.ts": {
+    "waits": 1,
+    "clock": 0
+  },
+  "desktop-ui/tests/git-profile-settings.test.ts": {
+    "waits": 1,
+    "clock": 0
+  },
+  "desktop-ui/tests/held-submit.test.ts": {
+    "waits": 1,
+    "clock": 0
+  },
+  "desktop-ui/tests/inline-decisions.test.ts": {
+    "waits": 1,
+    "clock": 0
+  },
+  "desktop-ui/tests/login-code.test.ts": {
+    "waits": 0,
+    "clock": 7
+  },
+  "desktop-ui/tests/p1-provider-profiles.test.ts": {
+    "waits": 0,
+    "clock": 1
+  },
+  "desktop-ui/tests/poll-store.test.ts": {
+    "waits": 1,
+    "clock": 0
+  },
+  "desktop-ui/tests/remote-multi-org.test.ts": {
+    "waits": 5,
+    "clock": 6
+  },
+  "desktop-ui/tests/today-briefing-popover.test.ts": {
+    "waits": 0,
+    "clock": 2
+  },
+  "integrations/chrome-host/tests/pairing.rs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "src-tauri/src/agent_desktop/daemon.rs": {
+    "waits": 0,
+    "clock": 2
+  },
+  "src-tauri/src/agent_desktop/session.rs": {
+    "waits": 0,
+    "clock": 1
+  },
+  "src-tauri/src/agent_desktop/tests.rs": {
+    "waits": 0,
+    "clock": 1
+  },
+  "src-tauri/src/artifacts/tests.rs": {
+    "waits": 0,
+    "clock": 4
+  },
+  "src-tauri/src/chrome/engine.rs": {
+    "waits": 0,
+    "clock": 1
+  },
+  "src-tauri/src/command_bar/tests.rs": {
+    "waits": 0,
+    "clock": 1
+  },
+  "src-tauri/src/git_pool.rs": {
+    "waits": 0,
+    "clock": 1
+  },
+  "src-tauri/src/heavy_gate_tests.rs": {
+    "waits": 1,
+    "clock": 5
+  },
+  "src-tauri/src/inbox/tests.rs": {
+    "waits": 0,
+    "clock": 3
+  },
+  "src-tauri/src/jobs/contention_tests.rs": {
+    "waits": 1,
+    "clock": 1
+  },
+  "src-tauri/src/jobs/tests.rs": {
+    "waits": 1,
+    "clock": 1
+  },
+  "src-tauri/src/onboarding/login_tests.rs": {
+    "waits": 6,
+    "clock": 10
+  },
+  "src-tauri/src/organizations/gh_login_tests.rs": {
+    "waits": 0,
+    "clock": 1
+  },
+  "src-tauri/src/organizations/git_routing_tests.rs": {
+    "waits": 1,
+    "clock": 1
+  },
+  "src-tauri/src/p2_commands.rs": {
+    "waits": 1,
+    "clock": 1
+  },
+  "src-tauri/src/process_guard.rs": {
+    "waits": 2,
+    "clock": 2
+  },
+  "src-tauri/src/remote/rpc/deployment.rs": {
+    "waits": 0,
+    "clock": 1
+  },
+  "src-tauri/src/remote/rpc_stage_tests.rs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "src-tauri/src/remote/rpc_tests.rs": {
+    "waits": 0,
+    "clock": 1
+  },
+  "src-tauri/src/renderer/deployment/deployments.rs": {
+    "waits": 0,
+    "clock": 1
+  },
+  "src-tauri/src/renderer/deployment/tickets.rs": {
+    "waits": 0,
+    "clock": 1
+  },
+  "src-tauri/src/renderer/terminals_tests.rs": {
+    "waits": 3,
+    "clock": 0
+  },
+  "src-tauri/src/routines/tests.rs": {
+    "waits": 0,
+    "clock": 1
+  },
+  "src-tauri/src/storage.rs": {
+    "waits": 0,
+    "clock": 17
+  },
+  "src-tauri/src/storage/creative/tests.rs": {
+    "waits": 0,
+    "clock": 1
+  },
+  "src-tauri/src/today/bot_log_migration_tests.rs": {
+    "waits": 0,
+    "clock": 3
+  },
+  "src-tauri/src/today/bot_review_tests.rs": {
+    "waits": 0,
+    "clock": 1
+  },
+  "src-tauri/src/today/proactive_tests.rs": {
+    "waits": 0,
+    "clock": 1
+  },
+  "src-tauri/src/upgrade_notice_tests.rs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "src-tauri/src/usage/tests.rs": {
+    "waits": 0,
+    "clock": 8
+  },
+  "src-tauri/src/workspace/async_tests.rs": {
+    "waits": 2,
+    "clock": 4
+  },
+  "src-tauri/src/workspace/bridge_tests.rs": {
+    "waits": 11,
+    "clock": 2
+  },
+  "src-tauri/src/workspace/build_lock.rs": {
+    "waits": 3,
+    "clock": 0
+  },
+  "src-tauri/src/workspace/migrations/tests.rs": {
+    "waits": 4,
+    "clock": 1
+  },
+  "src-tauri/src/workspace/recovery_tests.rs": {
+    "waits": 0,
+    "clock": 2
+  },
+  "src-tauri/src/workspace/runner_tests.rs": {
+    "waits": 0,
+    "clock": 1
+  },
+  "src-tauri/src/workspace/tests.rs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "src-tauri/src/workspace/tools/inbox_manage_tests.rs": {
+    "waits": 0,
+    "clock": 1
+  },
+  "src-tauri/src/workspace/tools/inbox_tests.rs": {
+    "waits": 0,
+    "clock": 1
+  },
+  "src-tauri/src/workspace/tools/journal.rs": {
+    "waits": 0,
+    "clock": 1
+  },
+  "src-tauri/src/workspace/tools/login_code_tests.rs": {
+    "waits": 4,
+    "clock": 0
+  },
+  "src-tauri/src/workspace/tools/reads_tests.rs": {
+    "waits": 0,
+    "clock": 1
+  },
+  "src-tauri/src/workspace/tools/terminals_tests.rs": {
+    "waits": 2,
+    "clock": 2
+  },
+  "src-tauri/src/workspace/tools/workflows/code_tests.rs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/backend/journal-memos.test.mjs": {
+    "waits": 0,
+    "clock": 1
+  },
+  "tests/bridge/context-repeats.test.mjs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/bridge/fixtures/fake-runner.mjs": {
+    "waits": 3,
+    "clock": 0
+  },
+  "tests/bridge/fixtures/scripted-run.mjs": {
+    "waits": 1,
+    "clock": 2
+  },
+  "tests/bridge/run-api.test.mjs": {
+    "waits": 2,
+    "clock": 0
+  },
+  "tests/bridge/runner-contract.test.mjs": {
+    "waits": 4,
+    "clock": 2
+  },
+  "tests/bridge/turn-one.test.mjs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/browser-engine/action-validation.test.mjs": {
+    "waits": 2,
+    "clock": 0
+  },
+  "tests/browser-engine/fixture.mjs": {
+    "waits": 1,
+    "clock": 2
+  },
+  "tests/browser-engine/login-code.test.mjs": {
+    "waits": 0,
+    "clock": 1
+  },
+  "tests/browser-engine/worker.test.mjs": {
+    "waits": 1,
+    "clock": 1
+  },
+  "tests/browser/remote-phone.mjs": {
+    "waits": 2,
+    "clock": 2
+  },
+  "tests/desktop/addon-chat-lifecycle.test.mjs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/desktop/addon-draft-cards.test.mjs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/desktop/addon-helpers.mjs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/desktop/app-update.test.mjs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/desktop/bot-chat.test.mjs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/desktop/bot-composer-tier.test.mjs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/desktop/bot-helpers.mjs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/desktop/bot-report.test.mjs": {
+    "waits": 0,
+    "clock": 1
+  },
+  "tests/desktop/bot-roster.test.mjs": {
+    "waits": 3,
+    "clock": 0
+  },
+  "tests/desktop/bot-work.test.mjs": {
+    "waits": 0,
+    "clock": 1
+  },
+  "tests/desktop/composer-scenario.mjs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/desktop/connector-cards.test.mjs": {
+    "waits": 3,
+    "clock": 0
+  },
+  "tests/desktop/conversation-decisions.test.mjs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/desktop/conversation-helpers.mjs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/desktop/conversation-panes.test.mjs": {
+    "waits": 4,
+    "clock": 0
+  },
+  "tests/desktop/conversation-relay.test.mjs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/desktop/conversation-runs.test.mjs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/desktop/conversation-sent-bubble.test.mjs": {
+    "waits": 0,
+    "clock": 1
+  },
+  "tests/desktop/creative-generation.test.mjs": {
+    "waits": 0,
+    "clock": 1
+  },
+  "tests/desktop/creative-polish.test.mjs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/desktop/creative-viewer.test.mjs": {
+    "waits": 2,
+    "clock": 0
+  },
+  "tests/desktop/desktop-pet.test.mjs": {
+    "waits": 0,
+    "clock": 1
+  },
+  "tests/desktop/dev-performance.test.mjs": {
+    "waits": 0,
+    "clock": 6
+  },
+  "tests/desktop/dev-servers.test.mjs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/desktop/diagram.test.mjs": {
+    "waits": 2,
+    "clock": 0
+  },
+  "tests/desktop/esc-stop.test.mjs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/desktop/first-run.test.mjs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/desktop/inbox.test.mjs": {
+    "waits": 1,
+    "clock": 3
+  },
+  "tests/desktop/inline-menu.test.mjs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/desktop/journal-memory.test.mjs": {
+    "waits": 1,
+    "clock": 2
+  },
+  "tests/desktop/onboarding-guide.test.mjs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/desktop/organization-scope-accounts.test.mjs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/desktop/restart-resume.test.mjs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/desktop/review-card-hook.test.mjs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/desktop/settings-chat.test.mjs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/desktop/storage.test.mjs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/desktop/today.test.mjs": {
+    "waits": 0,
+    "clock": 2
+  },
+  "tests/desktop/usage.test.mjs": {
+    "waits": 1,
+    "clock": 3
+  },
+  "tests/desktop/voice-input.test.mjs": {
+    "waits": 2,
+    "clock": 0
+  },
+  "tests/desktop/worker-locations.test.mjs": {
+    "waits": 1,
+    "clock": 3
+  },
+  "tests/kit/chrome-control.test.mjs": {
+    "waits": 2,
+    "clock": 2
+  },
+  "tests/kit/chrome-popup.test.mjs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/kit/chrome.test.mjs": {
+    "waits": 7,
+    "clock": 1
+  },
+  "tests/performance/quick-search.test.mjs": {
+    "waits": 1,
+    "clock": 0
+  },
+  "tests/support/ui.test.mjs": {
+    "waits": 1,
+    "clock": 2
+  }
+}
