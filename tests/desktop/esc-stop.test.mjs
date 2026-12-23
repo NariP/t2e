@@ -46,6 +46,36 @@ test("Escape in the composer stops the run, keeps the draft and holds the queued
   assert.ok(!(await runs(app)).some((run) => run.text === "Queued next"), "it was not sent");
 });
 
+test("stopping a new conversation before its messages are read hands the request back", async (t) => {
+  const stops = [];
+  const held = Promise.withResolvers();
+  t.after(() => held.resolve());
+  const app = await conversationApp(
+    t,
+    {},
+    {
+      commands: {
+        stop_work: async (args) => void stops.push(args.sessionId),
+        workspace_query: async (args, forward) => {
+          if (args.request?.kind === "messageFeed") await held.promise;
+          return forward();
+        },
+      },
+    },
+  );
+  await projectWith(app);
+  const ui = dom(await app.restart());
+  await ui.openProjects();
+  await ui.click("sample-app");
+  await ui.send("Fixture long run: early stop");
+  await ui.button("작업 중단");
+  const box = await ui.composer();
+  assert.equal(box.value, "", "the request left the composer");
+  assert.equal(ui.key(box, "Escape"), false, "Escape is handled as a stop");
+  await until(() => box.value === "Fixture long run: early stop", "the request is back");
+  assert.equal(stops.length, 1);
+});
+
 test("Escape in Today stops the run once, says it is stopping and hands the unanswered request back", async (t) => {
   const stops = [];
   const stopped = Promise.withResolvers();

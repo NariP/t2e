@@ -537,7 +537,6 @@ export function ProjectWorkspace({
   }, [quote]);
   const active =
     session && ["running", "waiting", "queued"].includes(session.status) ? session : undefined;
-  const stopControls = useStopControls(active, !!active, call);
   const memories = useProjectMemories(project?.id, memoryRevision, tab === "memory");
   useEffect(() => {
     if (project) {
@@ -552,6 +551,7 @@ export function ProjectWorkspace({
   const runError = useRunError(session?.id);
   useFailureToast(`workspace-${useId()}`, error || runError.reason, "대화 작업을 마치지 못했어요.");
   const submission = useSubmittedDraft(draftKey, landing);
+  const stopControls = useStopControls(active, !!active, call, submission.pending.at(-1)?.text);
   if (awaiting !== submission.pending.length > 0) setAwaiting(submission.pending.length > 0);
   const follow = useTranscriptFollow(
     scroll,

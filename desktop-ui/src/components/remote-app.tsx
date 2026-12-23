@@ -543,7 +543,7 @@ export default function RemoteApp() {
   const typedCommand = phoneCommand(text);
   const isCommand = !!typedCommand;
   const active = ["queued", "running", "waiting"].includes(session?.status || "");
-  const stopControls = useStopControls(session, active, call);
+  const stopControls = useStopControls(session, active, call, inFlightOutgoing?.prompt);
   function editTitle() {
     if (!session) return;
     setPrompt(`/rename ${session.title}`);

@@ -379,7 +379,6 @@ export function TodayWorkspace({
   const editForm = useRef<HTMLFormElement>(null);
   const queueEdit = useFollowupComposer(assistant?.id, !busy, editForm);
   const active = !!assistant && ["running", "waiting", "queued"].includes(assistant.status);
-  const stopControls = useStopControls(assistant, active, call);
   const sessionProvider = assistant?.provider;
   const [seenProvider, setSeenProvider] = useState<{ id: string; provider?: Provider } | null>(
     null,
@@ -412,6 +411,7 @@ export function TodayWorkspace({
   const runError = useRunError(assistantId);
   useFailureToast(`today-${useId()}`, error || runError.reason, "오늘 작업을 마치지 못했어요.");
   const submission = useSubmittedDraft(`today:${historyId || "all"}`, data.assistantSessions);
+  const stopControls = useStopControls(assistant, active, call, submission.pending.at(-1)?.text);
   const conversation =
     !!assistant?.messages.length || !!submission.pending.length || !!submission.failedItems.length;
   const follow = useTranscriptFollow(

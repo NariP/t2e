@@ -53,4 +53,7 @@ test("only a request that has no answer yet is offered back to the composer", ()
     undefined,
   );
   assert.equal(unansweredRequest(undefined), undefined);
+  assert.equal(unansweredRequest({ status: "running", messages: [] }, "Just sent"), "Just sent");
+  assert.equal(unansweredRequest({ status: "running", messages: [user] }, "Next"), user.text);
+  assert.equal(unansweredRequest({ status: "done", messages: [] }, "Just sent"), undefined);
 });

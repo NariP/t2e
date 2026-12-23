@@ -30,10 +30,11 @@ type Conversation = {
   status: string;
   messages: readonly { role: string; text: string; internal?: boolean }[];
 };
-export function unansweredRequest(session?: Conversation) {
+export function unansweredRequest(session?: Conversation, sending?: string) {
   if (!session || !["running", "queued"].includes(session.status)) return undefined;
   const last = session.messages.at(-1);
-  return last?.role === "user" && !last.internal ? last.text : undefined;
+  if (!last) return sending;
+  return last.role === "user" && !last.internal ? last.text : undefined;
 }
 export async function requestStop<T>(id: string, stop: () => Promise<T>) {
   stopping.mark(id);

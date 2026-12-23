@@ -14,11 +14,12 @@ export function useStopControls(
   session: Stoppable | undefined,
   active: boolean,
   call: (command: "stop_work", args: { sessionId: string }) => Promise<unknown>,
+  sending: string | undefined,
 ) {
   const id = session?.id;
   return {
     stopping: useStopping(id, active),
-    lastSent: unansweredRequest(session),
+    lastSent: unansweredRequest(session, sending),
     stop: async () => {
       if (id) await requestStop(id, () => call("stop_work", { sessionId: id }));
     },
