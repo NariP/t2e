@@ -11,6 +11,7 @@ pub fn command_bar_state(
     app: AppHandle,
     root: State<'_, ProfileRoot>,
     state: State<'_, CommandBar>,
+    replies: State<'_, crate::renderer::replies::Replies>,
 ) -> Result<BarStatus, String> {
     let preferences = settings(&root)?;
     let (work, mode, generation) = {
@@ -20,6 +21,7 @@ pub fn command_bar_state(
     let mut status = None;
     let mut detail = None;
     let mut decision = None;
+    let mut progress = None;
     let mut invalidate = false;
     if mode != Mode::Hidden {
         if let Some(work) = &work {
@@ -28,6 +30,9 @@ pub fn command_bar_state(
                 let (run, message) = conversation::run_state(&db, work)?;
                 if !terminal(&run) {
                     decision = conversation::pending(&db, work)?;
+                    let session = std::slice::from_ref(&work.session_id);
+                    progress = crate::renderer::replies::progress(&db, &replies, session)?
+                        .remove(&work.session_id);
                 }
                 status = Some(run);
                 detail = message;
@@ -78,7 +83,9 @@ pub fn command_bar_state(
         decision = None;
         status = None;
         detail = None;
+        progress = None;
     }
+    let status_is_live = status.as_deref().is_some_and(|status| !terminal(status));
     let result = BarStatus {
         mode: bar.mode,
         settings: preferences,
@@ -95,6 +102,7 @@ pub fn command_bar_state(
             .as_ref()
             .is_some_and(|d| bar.can_decide(&d.id, Instant::now())),
         decision,
+        progress: progress.filter(|_| status_is_live),
     };
     let mode = bar.mode;
     drop(bar);
@@ -286,6 +294,33 @@ pub fn command_bar_dismiss(
         }
     }
     hide(&app);
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn command_bar_clear(
+    view: Webview,
+    app: AppHandle,
+    root: State<'_, ProfileRoot>,
+    state: State<'_, CommandBar>,
+) -> Result<(), String> {
+    owner(&view)?;
+    let mut bar = state.0.lock().map_err(crate::err)?;
+    let mut live = bar.submitting || bar.next_work.is_some();
+    if let Some(work) = bar.work.as_ref().filter(|_| !live) {
+        let db = workspace::model::database(&root.0)?;
+        live = conversation::visible(&db, &work.session_id).is_ok()
+            && !terminal(&conversation::run_state(&db, work)?.0);
+    }
+    if live {
+        return Err("진행 중인 작업은 중단한 뒤에 지울 수 있어요.".into());
+    }
+    let old = bar.mode;
+    bar.clear();
+    let mode = bar.mode;
+    drop(bar);
+    update_window(&app, old, mode);
+    notify(&app);
     Ok(())
 }
 

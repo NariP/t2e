@@ -26,6 +26,7 @@ pub fn window_permits(label: &str, command: &str, url: &url::Url, development: b
                 | "command_bar_decide"
                 | "command_bar_stop"
                 | "command_bar_dismiss"
+                | "command_bar_clear"
                 | "command_bar_fit"
                 | "command_bar_drag"
                 | "command_bar_input"
@@ -190,6 +191,7 @@ pub struct BarStatus {
     detail: Option<String>,
     decision: Option<Decision>,
     can_decide: bool,
+    progress: Option<crate::renderer::replies::TaskProgress>,
 }
 
 #[derive(Default)]
@@ -209,6 +211,15 @@ struct Current {
 }
 
 impl Current {
+    fn clear(&mut self) {
+        self.work = None;
+        self.last_reply = None;
+        self.error = None;
+        if matches!(self.mode, Mode::Done | Mode::Error) {
+            self.mode = Mode::Hud;
+        }
+    }
+
     fn rest(&mut self) {
         if self.mode == Mode::Input {
             self.mode = Mode::Hud;

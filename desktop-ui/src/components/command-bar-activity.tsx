@@ -1,6 +1,7 @@
 import { CommandBarDecision } from "@/components/command-bar-decision";
 import { Button } from "@/components/ui/button";
 import type { BarStatus } from "@/lib/ipc.generated";
+import { progressLine } from "@/lib/task-now";
 import { Check, Square, X } from "lucide-react";
 
 const DONE = "작업 완료";
@@ -33,7 +34,8 @@ export function overlayActivity(
   }
   if (status || sending || state.work) {
     const title = statusText[status ?? "queued"] ?? RUNNING;
-    return { tone: "running", text: state.detail ? `${title} · ${state.detail}` : title };
+    const doing = progressLine(state.progress ?? undefined);
+    return { tone: "running", text: doing ? `${title} · ${doing}` : title };
   }
   if (state.lastReply) return { tone: "idle", text: state.lastReply };
   return null;
@@ -55,7 +57,7 @@ export function CommandBarActivity({
   busy,
   canDecide,
   onStop,
-  onDismiss,
+  onClear,
   onAnswerInput,
   onAnswer,
 }: {
@@ -64,12 +66,12 @@ export function CommandBarActivity({
   busy: boolean;
   canDecide: boolean;
   onStop: () => void;
-  onDismiss: () => void;
+  onClear: () => void;
   onAnswerInput: () => void;
   onAnswer: (answer: string) => void;
 }) {
   const isRunning = activity.tone === "running" && Boolean(state.work);
-  const isFinished = activity.tone === "done" || activity.tone === "error";
+  const canClear = activity.tone !== "running";
   const showsDecision = state.mode === "approval" && state.decision;
   return (
     <div className="overlay-row flex flex-col gap-1.5 border-t pt-1.5">
@@ -96,8 +98,8 @@ export function CommandBarActivity({
             <Square />
           </Button>
         )}
-        {isFinished && state.mode !== "input" && (
-          <Button size="icon" variant="ghost" aria-label="닫기" onClick={onDismiss}>
+        {canClear && (
+          <Button size="icon" variant="ghost" aria-label="기록 지우기" onClick={onClear}>
             <X />
           </Button>
         )}

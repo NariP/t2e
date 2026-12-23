@@ -9,7 +9,7 @@ export type ArtifactLibraryReply = Array<Item> | Item | Bundle | string;
 export type Ask = { ask: string, type: AskKind, choices?: Array<string>, };
 export type AskKind = "text" | "number" | "choice" | "file";
 export type Auth = "bearer" | "basic" | { header: string, };
-export type BarStatus = { mode: Mode, settings: Settings, shortcutError: string | null, context: FrontWindow | null, sessionId: string | null, lastReply: string | null, answering: boolean, queued: boolean, work: Work | null, status: string | null, detail: string | null, decision: Decision | null, canDecide: boolean, };
+export type BarStatus = { mode: Mode, settings: Settings, shortcutError: string | null, context: FrontWindow | null, sessionId: string | null, lastReply: string | null, answering: boolean, queued: boolean, work: Work | null, status: string | null, detail: string | null, decision: Decision | null, canDecide: boolean, progress: TaskProgress | null, };
 export type BatchPolicy = { safety: ToolSafetyClass | null, actions: Array<string>, operations: Array<string>, sends: Array<string>, without: Array<string>, };
 export type BillingConsole = { url: string, labels: Array<string>, unit: string, };
 export type Binding = { connector: string, revision: number, action: string, account: string | null, pointer: string, };
@@ -407,6 +407,7 @@ export type NativeCommandReplies = {
   code_view: CodeViewReply;
   collector_set: CollectorStatus;
   collector_status: CollectorStatus;
+  command_bar_clear: null;
   command_bar_decide: null;
   command_bar_dismiss: null;
   command_bar_drag: null;

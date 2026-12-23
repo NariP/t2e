@@ -16,6 +16,7 @@ test("command bar is a separate event-only webview with generated command respon
     "decide",
     "stop",
     "dismiss",
+    "clear",
     "input",
     "reset",
     "set",
@@ -52,6 +53,8 @@ test("Tii Overlay shows its work under the input, stops, reopens input, and rese
   let stopped = false;
   let lastReply = null;
   let work = null;
+  let cleared = 0;
+  let dismissed = 0;
   const submissions = [];
   const app = mountDesktop(
     await buildDesktop(),
@@ -65,6 +68,7 @@ test("Tii Overlay shows its work under the input, stops, reopens input, and rese
             lastReply,
             work,
             status: work ? "running" : null,
+            progress: work ? { said: "막대가 떴는지 볼게요", text: "Read", steps: 1 } : null,
             settings: { enabled: true, shortcut: "Alt+Space", attachFrontmostWindow: true },
           };
         }
@@ -84,6 +88,15 @@ test("Tii Overlay shows its work under the input, stops, reopens input, and rese
           work = null;
           lastReply = "열었어요";
           mode = "hud";
+          return;
+        }
+        if (command === "command_bar_clear") {
+          cleared += 1;
+          lastReply = null;
+          return;
+        }
+        if (command === "command_bar_dismiss") {
+          dismissed += 1;
           return;
         }
         if (command === "command_bar_reset") {
@@ -118,10 +131,19 @@ test("Tii Overlay shows its work under the input, stops, reopens input, and rese
     );
     await app.click("더 보기");
     await send("앱 열어 줘");
-    await app.find(() => app.doc.body.textContent.includes("작업 중"), "work line under input");
+    await app.find(
+      () => app.doc.body.textContent.includes("작업 중 · 막대가 떴는지 볼게요"),
+      "work line says what the runner just said",
+    );
     await app.click("작업 중단");
     assert.equal(stopped, true);
     await app.find(() => app.doc.body.textContent.includes("열었어요"), "last reply");
+    assert.ok(!app.doc.querySelector('button[aria-label="닫기"]'));
+    await app.click("기록 지우기");
+    await app.find(() => !app.doc.body.textContent.includes("열었어요"), "cleared record");
+    assert.equal(cleared, 1);
+    assert.equal(dismissed, 0);
+    lastReply = "열었어요";
     const input = await field();
     input.dispatchEvent(new app.doc.defaultView.FocusEvent("focus"));
     input.dispatchEvent(new app.doc.defaultView.FocusEvent("focusin", { bubbles: true }));
@@ -130,6 +152,9 @@ test("Tii Overlay shows its work under the input, stops, reopens input, and rese
     await app.click("더 보기");
     await app.click("새 세션");
     await app.find(() => !app.doc.body.textContent.includes("열었어요"), "reset session");
+    await app.click("더 보기");
+    await app.click("오버레이 닫기");
+    await app.find(() => dismissed === 1, "closed from the menu");
     assert.deepEqual(
       submissions.map(({ text }) => text),
       ["앱 열어 줘", "이어서 확인해 줘"],

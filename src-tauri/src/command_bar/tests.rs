@@ -12,6 +12,7 @@ fn command_bar_permits_only_its_commands_on_the_shell_origin() {
         "command_bar_decide",
         "command_bar_stop",
         "command_bar_dismiss",
+        "command_bar_clear",
         "command_bar_fit",
         "command_bar_drag",
         "command_bar_input",
@@ -298,6 +299,34 @@ fn the_panel_stays_until_it_is_closed() {
         Mode::Hud.after(false, Some("running"), true, false),
         Mode::Approval
     );
+}
+
+#[test]
+fn clearing_a_record_keeps_the_panel_and_the_session() {
+    let work = Work {
+        session_id: "session".into(),
+        request: "run".into(),
+    };
+    let mut bar = Current {
+        mode: Mode::Done,
+        work: Some(work),
+        session_id: Some("session".into()),
+        last_reply: Some("열었어요".into()),
+        error: Some("실패".into()),
+        ..Default::default()
+    };
+    bar.clear();
+    assert_eq!(bar.mode, Mode::Hud);
+    assert!(bar.work.is_none() && bar.last_reply.is_none() && bar.error.is_none());
+    assert_eq!(bar.session_id.as_deref(), Some("session"));
+    let mut typing = Current {
+        mode: Mode::Input,
+        last_reply: Some("열었어요".into()),
+        ..Default::default()
+    };
+    typing.clear();
+    assert_eq!(typing.mode, Mode::Input);
+    assert!(typing.last_reply.is_none());
 }
 
 #[test]

@@ -9,7 +9,6 @@ import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "re
 export default function CommandBar() {
   const [state, setState] = useState<BarStatus | null>(null);
   const [text, setText] = useState("");
-  const [attach, setAttach] = useState(true);
   const [busy, setBusy] = useState(false);
   const [sending, setSending] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -63,7 +62,6 @@ export default function CommandBar() {
   }, [mode, refresh, isWatching]);
   useEffect(() => {
     if (mode === "hidden") {
-      setAttach(true);
       setShowSettings(false);
       setError("");
     }
@@ -99,7 +97,8 @@ export default function CommandBar() {
         if (answering) {
           await invoke("command_bar_decide", { id: decisionId, answer: text.trim() });
         } else {
-          await invoke("command_bar_submit", { text, attachContext: attach });
+          const attachContext = state?.settings.attachFrontmostWindow === true;
+          await invoke("command_bar_submit", { text, attachContext });
         }
         setText("");
       },
@@ -111,6 +110,7 @@ export default function CommandBar() {
     );
   };
   const dismiss = () => void run(() => invoke("command_bar_dismiss"));
+  const clear = () => void run(() => invoke("command_bar_clear"));
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter" && !event.shiftKey) {
@@ -141,7 +141,7 @@ export default function CommandBar() {
     void run(async () => {
       await invoke("command_bar_reset");
       setText("");
-      setAttach(true);
+      setShowSettings(false);
     });
   return (
     <CommandBarPanel
@@ -149,10 +149,8 @@ export default function CommandBar() {
       field={field}
       text={text}
       onText={setText}
-      attach={attach}
-      onDetach={() => setAttach(false)}
       more={showSettings}
-      onMore={() => setShowSettings(!showSettings)}
+      onMore={setShowSettings}
       busy={busy}
       sending={sending}
       recording={recording}
@@ -164,6 +162,7 @@ export default function CommandBar() {
       onKey={onKey}
       onReset={reset}
       onDismiss={dismiss}
+      onClear={clear}
       onOpenInput={input}
       onStop={() => void run(() => invoke("command_bar_stop"))}
       onAnswer={(answer) => {
