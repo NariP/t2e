@@ -57,6 +57,9 @@ pub(crate) struct Step {
     dependencies: Option<Vec<usize>>,
     state: String,
     child: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    folder: Option<String>,
     answer: Option<String>,
     #[serde(default)]
     result: Option<String>,
@@ -154,6 +157,7 @@ fn new_steps(db: &Connection, thread: &str, draft: &Draft) -> Result<Vec<Step>> 
         dependencies: None,
         state: "pending".into(),
         child: None,
+        folder: None,
         answer: None,
         result: None,
         error: None,
@@ -237,6 +241,34 @@ fn load(db: &Connection, thread: &str, id: Uuid) -> Result<Flow> {
         )
         .map_err(|_| "Flow unavailable in this conversation.")?;
     serde_json::from_str(&raw).map_err(err)
+}
+pub(crate) fn folder_threads(db: &Connection, thread: &str) -> Result<Vec<String>> {
+    let raw: Option<String> = db
+        .query_row(
+            "SELECT f.body FROM tasks t JOIN bot_flow_jobs j ON j.request=t.request JOIN bot_flows f ON f.id=j.flow_id WHERE t.child_thread_id=?1",
+            [thread],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(err)?;
+    let steps = match raw {
+        Some(raw) => serde_json::from_str::<Flow>(&raw).map_err(err)?.steps,
+        None => vec![],
+    };
+    let holder = steps
+        .iter()
+        .find(|step| step.child.as_deref() == Some(thread))
+        .and_then(|step| step.folder.clone());
+    let Some(holder) = holder else {
+        return Ok(vec![thread.to_owned()]);
+    };
+    let others = steps
+        .iter()
+        .filter(|step| step.folder.as_deref() == Some(holder.as_str()))
+        .filter_map(|step| step.child.clone())
+        .filter(|child| *child != holder)
+        .collect::<Vec<_>>();
+    Ok(std::iter::once(holder).chain(others).collect())
 }
 fn save(db: &Connection, f: &mut Flow) -> Result<()> {
     f.rev += 1;

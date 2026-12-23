@@ -123,12 +123,12 @@ fn completed_task_with_an_unsettled_delivery_defers_the_next_step() {
 fn fan_out_retries_in_place_joins_and_wakes_once() {
     let home = tempfile::tempdir().unwrap();
     let db = model::database(home.path()).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one');INSERT INTO threads(id,space_id,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot_id,autonomous)VALUES('b',0);").unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one'),('p','project','Release','one'),('q','project','Site','one');INSERT INTO threads(id,space_id,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot_id,autonomous)VALUES('b',0);").unwrap();
     let id = Uuid::new_v4();
     let draft = json!({"title":"Publish","steps":[
       {"id":"base","kind":"work","project":"p","title":"Base","after":[]},
       {"id":"left","kind":"work","project":"p","title":"Left","after":["base"]},
-      {"id":"right","kind":"work","project":"p","title":"Right","after":["base"]},
+      {"id":"right","kind":"work","project":"q","title":"Right","after":["base"]},
       {"id":"join","kind":"work","project":"p","title":"Join","after":["left","right"]}
     ]});
     let act = |v| serde_json::from_value(v).unwrap();
@@ -177,6 +177,119 @@ fn fan_out_retries_in_place_joins_and_wakes_once() {
     let queue = model::followups::list(&db, "parent").unwrap();
     assert_eq!(queue.as_array().unwrap().len(), 1);
     assert!(queue[0]["text"].as_str().unwrap().contains("Publish"));
+}
+
+#[test]
+fn the_steps_of_a_flow_share_one_folder_and_work_steps_take_turns_in_it() {
+    let home = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    crate::organizations::project_git::tests::repository(source.path());
+    let db = model::database(home.path()).unwrap();
+    db.execute(
+        "INSERT INTO spaces(id,kind,name,org,path) VALUES('p','project','Release','one',?)",
+        [source.path().to_str().unwrap()],
+    )
+    .unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one');INSERT INTO threads(id,space_id,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot_id,autonomous)VALUES('b',0);").unwrap();
+    let id = Uuid::new_v4();
+    let draft = json!({"title":"Ship","steps":[
+      {"id":"write","kind":"work","project":"p","title":"Write","after":[]},
+      {"id":"polish","kind":"work","project":"p","title":"Polish","after":[]},
+      {"id":"plan","kind":"design","project":"p","title":"Plan","after":["write","polish"]}
+    ]});
+    let act = |v| serde_json::from_value(v).unwrap();
+    handle(
+        home.path(),
+        "parent",
+        act(json!({"op":"propose","id":id,"draft":draft,"options":{"runner":"claude","model":""}})),
+        |_, _| panic!(),
+    )
+    .unwrap();
+    let place = |thread: &str| {
+        crate::organizations::project_git::run_directory(
+            &db,
+            thread,
+            Some(source.path().to_string_lossy().into_owned()),
+        )
+        .unwrap()
+        .unwrap()
+    };
+    let mut seen: Vec<(String, String, String)> = Vec::new();
+    handle(
+        home.path(),
+        "parent",
+        act(json!({"op":"approve","id":id,"rev":1})),
+        |turn, options| {
+            let label = turn.text.lines().next().unwrap().to_owned();
+            let folder = place(&turn.id);
+            let waiting: i64 = db
+                .query_row("SELECT count(*) FROM tasks WHERE state='ready'", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(waiting, 1, "{label} has the folder to itself");
+            assert!(turn.text.contains(&folder), "{label} is told where to work");
+            if label == "Polish" {
+                assert!(
+                    std::path::Path::new(&folder).join("Write.txt").is_file(),
+                    "the earlier step's files are already there"
+                );
+            }
+            std::fs::write(
+                std::path::Path::new(&folder).join(format!("{label}.txt")),
+                "made",
+            )
+            .unwrap();
+            seen.push((label, folder, options.tier.clone().unwrap_or_default()));
+            model::delegation::report(&db, &turn.id, &turn.request, "ok", "done")
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        seen.iter()
+            .map(|s| (s.0.as_str(), s.2.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("Write", "build"),
+            ("Polish", "build"),
+            ("Plan", "design"),
+            ("Review design", "review")
+        ]
+    );
+    assert!(seen.iter().all(|s| s.1 == seen[0].1), "{seen:?}");
+    assert!(seen[0].1.starts_with(
+        home.path()
+            .canonicalize()
+            .unwrap()
+            .join("worktrees")
+            .to_str()
+            .unwrap()
+    ));
+    assert!(
+        !source.path().join("Write.txt").exists(),
+        "the project folder is untouched"
+    );
+    assert_eq!(
+        body(&db, id)["state"],
+        "waiting",
+        "whether to go on after the design is the user's call"
+    );
+    use crate::organizations::project_git;
+    let steps = body(&db, id)["steps"].clone();
+    let child = |n: usize| steps[n]["child"].as_str().unwrap().to_owned();
+    let (write, polish) = (child(0), child(1));
+    let branch = project_git::active_branch(&db, &write).unwrap();
+    assert!(branch.is_some());
+    assert_eq!(project_git::active_branch(&db, &polish).unwrap(), branch);
+    let shown = project_git::handle(home.path(), &polish, "status", None).unwrap();
+    assert_eq!(shown["active"], true);
+    assert_eq!(shown["path"].as_str(), Some(seen[0].1.as_str()));
+    project_git::handle(home.path(), &polish, "source", None).unwrap();
+    assert_eq!(
+        place(&write),
+        source.path().to_string_lossy(),
+        "leaving the folder from one step moves every step back to the project"
+    );
 }
 
 #[test]

@@ -1379,8 +1379,7 @@ pub fn turn_with_options(
     }
     tx.execute(
         "UPDATE threads SET draft='' WHERE id=?1 AND (draft=?2 OR draft=(
-            SELECT t.prompt FROM tasks t JOIN project_worktrees w ON w.thread_id=t.child_thread_id
-            WHERE t.child_thread_id=?1 AND t.request=?3 AND w.state='active'
+            SELECT t.prompt FROM tasks t WHERE t.child_thread_id=?1 AND t.request=?3
         ))",
         params![request.id, request.text, request.request],
     )

@@ -152,6 +152,14 @@ fn registered(db: &Connection, thread: &str) -> Result<Option<String>> {
     .optional()
     .map_err(err)
 }
+fn sharing(db: &Connection, thread: &str) -> Result<Vec<String>> {
+    let threads = crate::flows::folder_threads(db, thread)?;
+    threads.iter().try_for_each(|id| usable_thread(id))?;
+    Ok(threads)
+}
+fn holder(db: &Connection, thread: &str) -> Result<String> {
+    Ok(sharing(db, thread)?.swap_remove(0))
+}
 fn mapped_folder(tree: &Path, source: &Path) -> Result<PathBuf> {
     let foreign = || "The conversation worktree no longer belongs to the connected project.";
     if tree.canonicalize().map_err(err)? != tree || is_repository(tree) {
@@ -210,13 +218,22 @@ pub(crate) fn resolve_directory(
     source: Option<String>,
     state: Option<&str>,
 ) -> Result<Option<String>> {
-    match state {
+    let home = match usable_thread(thread) {
+        Ok(()) => holder(db, thread)?,
+        Err(_) => thread.to_owned(),
+    };
+    let shared = if home == thread {
+        None
+    } else {
+        registered(db, &home)?
+    };
+    match shared.as_deref().or(state) {
         Some("active") => {
             usable_thread(thread)?;
             let db_path = Path::new(db.path().ok_or("Missing profile database path.")?);
             let parent = data_root(db_path.parent().ok_or("Missing profile root.")?)?;
             let cwd = mapped(
-                &parent.join(thread),
+                &parent.join(&home),
                 Path::new(source.as_deref().ok_or("Project unavailable.")?),
             )?;
             Ok(Some(cwd.to_string_lossy().into_owned()))
@@ -413,7 +430,8 @@ fn tree_lock(parent: &Path, thread: &str) -> Result<File> {
 }
 pub(super) fn lock_for_command(root: &Path, thread: &str) -> Result<File> {
     usable_thread(thread)?;
-    tree_lock(&data_root(root)?, thread)
+    let home = holder(&model::database(root)?, thread)?;
+    tree_lock(&data_root(root)?, &home)
 }
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct WorktreeIsolation {
@@ -565,6 +583,8 @@ fn isolate_folder(
         return Ok(None);
     }
     let parent = data_root(root)?;
+    let home = holder(db, thread)?;
+    let thread = home.as_str();
     let tree = parent.join(thread);
     let _guard = tree_lock(&parent, thread)?;
     if tree.try_exists().map_err(err)? {
@@ -624,6 +644,8 @@ pub fn isolate_for_task(
         return Ok(None);
     }
     let parent = data_root(root)?;
+    let home = holder(db, thread)?;
+    let thread = home.as_str();
     let tree = parent.join(thread);
     let _guard = tree_lock(&parent, thread)?;
     if !tree.try_exists().map_err(err)? {
@@ -650,7 +672,12 @@ pub fn isolate_for_task(
 }
 
 pub fn active_branch(db: &Connection, thread: &str) -> Result<Option<String>> {
-    if usable_thread(thread).is_err() || registered(db, thread)?.as_deref() != Some("active") {
+    if usable_thread(thread).is_err() {
+        return Ok(None);
+    }
+    let home = holder(db, thread)?;
+    let thread = home.as_str();
+    if registered(db, thread)?.as_deref() != Some("active") {
         return Ok(None);
     }
     let Some(root) = db
@@ -870,6 +897,8 @@ pub fn handle(root: &Path, thread: &str, action: &str, rel: Option<&str>) -> Res
     let raw:String=db.query_row("SELECT s.path FROM spaces s JOIN threads t ON t.space_id=s.id WHERE t.id=?1 AND s.kind='project' AND s.connected=1",[thread],|r|r.get(0)).map_err(|_|"Choose a connected project conversation.")?;
     let source = PathBuf::from(raw).canonicalize().map_err(err)?;
     let parent = data_root(root)?;
+    let sharers = sharing(&db, thread)?;
+    let thread = sharers[0].as_str();
     let tree = parent.join(thread);
     let _guard = tree_lock(&parent, thread)?;
     let state = registered(&db, thread)?;
@@ -912,20 +941,24 @@ pub fn handle(root: &Path, thread: &str, action: &str, rel: Option<&str>) -> Res
             let tx = db
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(err)?;
-            let busy: bool = tx
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM deliveries WHERE thread_id=?1 AND state='submitted')",
-                    [thread],
-                    |r| r.get(0),
-                )
-                .map_err(err)?;
-            if busy {
-                return Err("Finish the running conversation before removing its worktree.".into());
-            }
-            if super::background::busy_tree(&tx, thread, &tree)? {
-                return Err(
-                    "Wait for this worktree's background commands before removing it.".into(),
-                );
+            for member in &sharers {
+                let busy: bool = tx
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM deliveries WHERE thread_id=?1 AND state='submitted')",
+                        [member],
+                        |r| r.get(0),
+                    )
+                    .map_err(err)?;
+                if busy {
+                    return Err(
+                        "Finish the running conversation before removing its worktree.".into(),
+                    );
+                }
+                if super::background::busy_tree(&tx, member, &tree)? {
+                    return Err(
+                        "Wait for this worktree's background commands before removing it.".into(),
+                    );
+                }
             }
             worktree_state(&tx, thread, "removing")?;
             tx.commit().map_err(err)?;

@@ -126,6 +126,40 @@ fn start(db: &rusqlite::Transaction<'_>, thread: &str, f: &Flow, i: usize) -> Re
     Ok(Turn { id, request, text })
 }
 
+fn same_project(f: &Flow, i: usize, j: usize) -> bool {
+    i != j && f.steps[i].seed.project_id == f.steps[j].seed.project_id
+}
+fn folder_holder(f: &Flow, i: usize) -> Option<String> {
+    (0..f.steps.len())
+        .filter(|&j| same_project(f, i, j))
+        .find_map(|j| f.steps[j].folder.clone())
+}
+fn folder_taken(f: &Flow, i: usize) -> bool {
+    let writes = |step: &Step| !matches!(step.seed.kind, Kind::Design | Kind::Review);
+    writes(&f.steps[i])
+        && (0..f.steps.len())
+            .any(|j| same_project(f, i, j) && f.steps[j].state == "running" && writes(&f.steps[j]))
+}
+fn folder_note(profile: &Path, db: &Connection, child: &str, tier: &str) -> Result<String> {
+    use crate::organizations::project_git;
+    let Some(info) = project_git::isolate_for_task(profile, db, child)? else {
+        return Ok(String::new());
+    };
+    let shared = "Every step of this flow works in this same worktree, so the earlier steps' changes are already there. Continue from them.";
+    if tier != "build" {
+        return Ok(format!(
+            "\n\nThe flow's work is in the Git worktree {} on branch {}. Read it there and do not create other Git worktrees. {shared}",
+            info.path, info.branch
+        ));
+    }
+    let merge_allowed = crate::today::bots::allowed_actions(db, child)
+        .is_ok_and(|kinds| kinds.iter().any(|kind| kind == "merge"));
+    Ok(format!(
+        "\n\n{} {shared}",
+        project_git::worktree_instruction_with_merge(&info, merge_allowed)
+    ))
+}
+
 fn settle(db: &rusqlite::Transaction<'_>, s: &mut Step) -> Result<()> {
     let child = s.child.as_deref().ok_or("Missing flow child")?;
     if !agent_settled(db, child)? {
@@ -290,6 +324,9 @@ pub(super) fn advance(
             if !ready(&f, i) || matches!(f.steps[i].seed.kind, Kind::Decision | Kind::User) {
                 continue;
             }
+            if folder_taken(&f, i) {
+                continue;
+            }
             let turn = match start(&tx, thread, &f, i) {
                 Ok(t) => t,
                 Err(e) => {
@@ -298,8 +335,10 @@ pub(super) fn advance(
                     break;
                 }
             };
+            let holder = folder_holder(&f, i).unwrap_or_else(|| turn.id.clone());
             let s = &mut f.steps[i];
             s.child = Some(turn.id.clone());
+            s.folder.get_or_insert(holder);
             s.state = "running".into();
             s.error = None;
             s.attempts += 1;
@@ -325,15 +364,29 @@ pub(super) fn advance(
             .path()
             .and_then(|s| Path::new(s).parent())
             .ok_or("Missing flow profile")?;
-        for ((i, _), (_, opts)) in indices.iter().zip(batch.iter_mut()) {
+        let mut results = Vec::with_capacity(batch.len());
+        let mut placed = vec![];
+        for (slot, ((i, _), (mut turn, opts))) in indices.iter().zip(batch).enumerate() {
             let tier = match f.steps[*i].seed.kind {
                 Kind::Design => "design",
                 Kind::Review => "review",
                 _ => "build",
             };
-            *opts = opts.flow_step(profile, tier);
+            match folder_note(profile, db, &turn.id, tier) {
+                Ok(note) => {
+                    turn.text.push_str(&note);
+                    results.push(Ok(()));
+                    placed.push((slot, (turn, opts.flow_step(profile, tier))));
+                }
+                Err(reason) => results.push(Err(reason)),
+            }
         }
-        let results = run(batch);
+        let (slots, runnable): (Vec<usize>, Batch) = placed.into_iter().unzip();
+        if !runnable.is_empty() {
+            for (slot, result) in slots.into_iter().zip(run(runnable)) {
+                results[slot] = result;
+            }
+        }
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(err)?;
