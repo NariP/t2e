@@ -295,6 +295,111 @@ fn a_remembered_request_opens_at_once_and_stays_in_the_conversation() {
 }
 
 #[test]
+fn a_light_run_hands_the_job_to_the_conversation_model_once() {
+    use crate::workspace::model::{self, Query, Turn};
+    let temp = tempfile::tempdir().unwrap();
+    let root = ProfileRoot::open(temp.path().to_path_buf()).unwrap();
+    root.write(
+        "preferences",
+        &json!({
+            "models":{"claude":"opus"},
+            "efforts":{"claude":"high"},
+            "tierRunners":{"light":"claude"},
+            "tiers":{"light":{"claude":{"model":"haiku","effort":"low"}}},
+        }),
+    )
+    .unwrap();
+    let (first, light) = conversation::prepare(&root, None, "설정 바꿔 줘").unwrap();
+    assert_eq!(json!(light)["model"], "haiku");
+    let mut db = model::database(&root.0).unwrap();
+    let signal = "```t2e-escalate\n{\"reason\":\"여러 창을 오가야 해요\"}\n```";
+
+    let handed = model::turn_with_options(&mut db, &first, &light, |_| Ok(signal.into()));
+    assert_eq!(handed.unwrap_err(), workspace::USAGE_LIMIT);
+    let (next_request, next): (String, String) = db
+        .query_row(
+            "SELECT f.request,f.options FROM runner_switches s JOIN followups f ON f.request=s.target WHERE s.source=?",
+            [&first.request],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    let next: workspace::Options = serde_json::from_str(&next).unwrap();
+    let shown = json!(next);
+    assert_eq!(
+        (
+            &shown["runner"],
+            &shown["model"],
+            &shown["effort"],
+            shown.get("tier")
+        ),
+        (&json!("claude"), &json!("opus"), &json!("high"), None),
+        "the same runner continues on the model saved for conversations"
+    );
+    let said = |db: &rusqlite::Connection| {
+        model::query(
+            db,
+            Query::Messages {
+                id: first.id.clone(),
+                before: None,
+            },
+        )
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            format!(
+                "{}: {}",
+                row["role"].as_str().unwrap(),
+                row["text"].as_str().unwrap()
+            )
+        })
+        .collect::<Vec<_>>()
+    };
+    let after = said(&db);
+    assert!(
+        after.last().unwrap().starts_with(
+            "system: 더 큰 모델(Claude opus)로 넘겨 이어서 해요: 여러 창을 오가야 해요"
+        ),
+        "{after:?}"
+    );
+    assert!(
+        !after.iter().any(|line| line.contains("t2e-escalate")),
+        "the signal is not shown as an answer"
+    );
+
+    let continued = Turn {
+        id: first.id.clone(),
+        request: next_request,
+        text: workspace::model::fallback::HAND_UP_PROMPT.into(),
+    };
+    model::turn_with_options(&mut db, &continued, &next, |_| Ok(signal.into())).unwrap();
+    let switches: i64 = db
+        .query_row(
+            "SELECT count(*) FROM runner_switches WHERE thread_id=?",
+            [&first.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        switches, 1,
+        "the stronger model cannot hand the job on again"
+    );
+
+    let (plain, light) = conversation::prepare(&root, None, "그냥 답해 줘").unwrap();
+    model::turn_with_options(&mut db, &plain, &light, |_| Ok("열었어요.".into())).unwrap();
+    let malformed = [
+        "```t2e-escalate\n{}\n```",
+        "```t2e-escalate\n{\"reason\":\"x\",\"model\":\"big\"}\n```",
+        "먼저 말하고 ```t2e-escalate\n{\"reason\":\"x\"}\n```",
+    ];
+    for reply in malformed {
+        let (turn, light) = conversation::prepare(&root, None, "다시").unwrap();
+        model::turn_with_options(&mut db, &turn, &light, |_| Ok(reply.into())).unwrap();
+    }
+}
+
+#[test]
 fn hud_explains_an_interrupted_run() {
     use crate::workspace::model::{self, Mutation, Turn};
     let temp = tempfile::tempdir().unwrap();

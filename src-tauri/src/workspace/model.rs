@@ -1421,13 +1421,24 @@ pub fn turn_with_options(
             Ok(s)
         }
     });
+    let root = switched.unwrap_or(decisions::root_request(db, &request.id, &request.request)?);
+    let handed_up = result.as_ref().ok().filter(|_| overlay).and_then(|reply| {
+        let path = db.path().and_then(|file| Path::new(file).parent())?;
+        fallback::hand_up(path, request, &root, options, reply)
+    });
+    let result = if handed_up.is_some() {
+        Err(crate::workspace::USAGE_LIMIT.to_owned())
+    } else {
+        result
+    };
     let (role, body, status) = match &result {
         Ok(v) => ("assistant", v, "done"),
         Err(e) => ("error", e, "failed"),
     };
-    let root = switched.unwrap_or(decisions::root_request(db, &request.id, &request.request)?);
     let report = crate::today::bots::autonomy::results::is_report(db, &root)?;
-    let prepared = if !report
+    let prepared = if handed_up.is_some() {
+        handed_up
+    } else if !report
         && options.custom_provider_id.is_none()
         && result
             .as_ref()

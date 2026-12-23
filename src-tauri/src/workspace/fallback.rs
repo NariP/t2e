@@ -168,6 +168,7 @@ pub(super) struct Prepared {
     key: String,
     original: Options,
     next: Option<(Options, String)>,
+    prompt: &'static str,
 }
 impl Prepared {
     pub(super) fn record(
@@ -186,7 +187,7 @@ impl Prepared {
         if self.original.runner != next.runner {
             remember_switch(db, turn, &self.key, &self.original, next.runner)?;
         }
-        enqueue(db, turn, &self.key, next)?;
+        enqueue(db, turn, &self.key, next, self.prompt)?;
         Ok(Some(notice))
     }
 }
@@ -214,6 +215,7 @@ fn prepare_with_strategy(
         key: root_key.clone(),
         original: options.clone(),
         next: None,
+        prompt: CONTINUE_PROMPT,
     };
     let mut tried = db
         .prepare("SELECT runner FROM runner_switch_attempts WHERE root=?")
@@ -285,8 +287,9 @@ fn enqueue(
     turn: &Turn,
     root_key: &str,
     next: Options,
+    prompt: &str,
 ) -> Result<()> {
-    let row = followups::add(db, &turn.id, CONTINUE_PROMPT, next)?;
+    let row = followups::add(db, &turn.id, prompt, next)?;
     let id = row["id"].as_i64().ok_or("Missing fallback queue entry.")?;
     followups::control_in_tx(db, &turn.id, id, followups::Control::First, "", None)?;
     let new: String = db
@@ -300,6 +303,68 @@ fn enqueue(
     )
     .map_err(error)?;
     Ok(())
+}
+
+pub const HAND_UP_PROMPT: &str = "가벼운 모델이 이 일을 넘겼어요. 지금부터는 더 큰 모델이 맡습니다. 이미 끝낸 작업은 반복하지 말고, 대화 기록을 확인해 사용자의 요청을 끝까지 해 주세요. 다시 넘기지 마세요.";
+const LIGHT: &str = "light";
+
+/// The reply a light run gives instead of an answer when the job is beyond it.
+fn hands_up(reply: &str) -> Option<String> {
+    let data = reply
+        .trim()
+        .strip_prefix("```t2e-escalate\n")?
+        .strip_suffix("```")?;
+    let value: serde_json::Value = serde_json::from_str(data.trim()).ok()?;
+    let reason = value["reason"].as_str()?.trim();
+    (!reason.is_empty() && value.as_object().is_some_and(|fields| fields.len() == 1))
+        .then(|| reason.chars().take(200).collect())
+}
+
+/// Moves a conversation from the light row to the model its runner uses for ordinary
+/// conversations. Only a run on the light row can hand up, so it happens once per request.
+pub(super) fn hand_up(
+    path: &Path,
+    turn: &Turn,
+    original: &str,
+    options: &Options,
+    reply: &str,
+) -> Option<Prepared> {
+    if options.tier.as_deref() != Some(LIGHT) || options.custom_provider_id.is_some() {
+        return None;
+    }
+    let reason = hands_up(reply)?;
+    let saved = crate::profile::ProfileRoot(path.to_owned())
+        .read("preferences")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let text = |group: &str| {
+        saved[group][options.runner.name()]
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+    };
+    let next: Options = serde_json::from_value(serde_json::json!({
+        "runner": options.runner.name(),
+        "model": text("models").unwrap_or_default(),
+        "effort": text("efforts"),
+    }))
+    .ok()?;
+    let _ = turn;
+    let model = if next.model.is_empty() {
+        options.runner.adapter().label().to_owned()
+    } else {
+        format!("{} {}", options.runner.adapter().label(), next.model)
+    };
+    Some(Prepared {
+        key: original.to_owned(),
+        original: options.clone(),
+        next: Some((
+            next,
+            format!("더 큰 모델({model})로 넘겨 이어서 해요: {reason}"),
+        )),
+        prompt: HAND_UP_PROMPT,
+    })
 }
 
 pub(super) fn prepare(
