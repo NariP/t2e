@@ -1,5 +1,6 @@
 use super::{error, Context, Effect, Result, Scope};
 use crate::routines::{control, Action};
+use rusqlite::OptionalExtension;
 use serde_json::{json, Value};
 pub(super) fn list(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     let org = super::organization(ctx.root, scope, args)?;
@@ -88,15 +89,65 @@ fn schedule(args: &Value, kept: Option<&Value>) -> Result<Value> {
 fn given<'a>(args: &'a Value, kept: Option<&'a Value>, key: &str) -> Option<&'a Value> {
     args.get(key).or_else(|| kept.map(|spec| &spec[key]))
 }
-pub(super) fn save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
+fn home(ctx: &Context, scope: &Scope, args: &Value, stored: Option<&Value>) -> Result<Scope> {
+    let org = super::organization(ctx.root, scope, args)?;
+    let wanted = args["projectId"]
+        .as_str()
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    let saved = stored.and_then(|row| row["spec"]["spaceId"].as_str());
+    let space = match (scope.project, saved.or(wanted)) {
+        (true, _) => scope.space.clone(),
+        (false, Some(id)) => id.to_owned(),
+        (false, None) => {
+            let today = format!("today:{org}");
+            ctx.db
+                .execute(
+                    "INSERT OR IGNORE INTO spaces(id,kind,name,org) VALUES(?,'today','Today',?)",
+                    [&today, &org],
+                )
+                .map_err(error)?;
+            today
+        }
+    };
+    if [saved, wanted].into_iter().flatten().any(|id| id != space) {
+        return Err("Choose a routine belonging to this project.".into());
+    }
+    let found: Option<(String, bool)> = ctx
+        .db
+        .query_row(
+            "SELECT name,kind='project' FROM spaces WHERE id=? AND org=? AND kind IN ('project','today') AND connected=1",
+            [&space, &org],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(error)?;
+    let (name, project) = found.ok_or("Choose a project in this organization.")?;
+    Ok(Scope {
+        space,
+        name,
+        org,
+        project,
+    })
+}
+pub(super) fn save(ctx: &Context, here: &Scope, args: &Value) -> Result<Value> {
     if ctx.read_only {
         return Err("This conversation is read-only; it cannot save routines.".into());
     }
-    if !scope.project {
-        return Err("Routines are saved from a project conversation.".into());
+    let in_today: bool = ctx
+        .db
+        .query_row(
+            "SELECT kind='today' FROM spaces WHERE id=?",
+            [&here.space],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
+    if !here.project && !in_today {
+        return Err("Routines are saved from a project or Today conversation.".into());
     }
     let id = args["id"].as_str().filter(|id| !id.is_empty());
-    let before = control(ctx.root, &scope.org, Action::List)?;
+    let org = super::organization(ctx.root, here, args)?;
+    let before = control(ctx.root, &org, Action::List)?;
     let stored = id.and_then(|id| {
         before
             .as_array()
@@ -104,9 +155,7 @@ pub(super) fn save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
             .flatten()
             .find(|row| row["id"] == id)
     });
-    if stored.is_some_and(|row| row["spec"]["spaceId"] != scope.space) {
-        return Err("Choose a routine belonging to this project.".into());
-    }
+    let scope = &home(ctx, here, args, stored)?;
     let kept = stored.map(|row| &row["spec"]);
     let trigger = schedule(args, kept.map(|spec| &spec["trigger"]))?;
     let saved_options = kept.map(|spec| &spec["options"]);

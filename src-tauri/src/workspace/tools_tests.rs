@@ -1504,6 +1504,88 @@ fn the_all_today_chat_lists_and_resumes_a_routine_by_organization() {
 }
 
 #[test]
+fn a_today_chat_saves_a_routine_for_a_project_or_for_that_organizations_today() {
+    let mut f = fixture();
+    crate::profile::ProfileRoot(f.profile.path().to_path_buf())
+        .write(
+            "organizations",
+            &json!({
+                "organizations": [{"id": "personal", "name": "Personal", "color": "#487b69"}],
+                "accounts": [],
+                "defaults": []
+            }),
+        )
+        .unwrap();
+    let project: String =
+        f.db.query_row(
+            "SELECT space_id FROM threads WHERE id=?",
+            [&f.thread],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let today = text(
+        &act(
+            &mut f.db,
+            json!({"kind":"newThread","space":"today","title":"Unified Today"}),
+        )["id"],
+    );
+    let routine = |name: &str, extra: Value| {
+        let mut args = json!({"id":"","name":name,"provider":"claude","prompt":"Run","nextRun":"2030-01-02T08:00:00+09:00","repeat":"daily"});
+        for (key, value) in extra.as_object().unwrap() {
+            args[key] = value.clone();
+        }
+        args
+    };
+    let home = |id: &str| {
+        let listed = call(&f.db, &today, "routines", &json!({"org":"personal"}));
+        listed["routines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .map(|row| row["spec"].clone())
+            .unwrap()
+    };
+    let save = |args: Value| call(&f.db, &today, "routine_save", &args);
+
+    assert!(save(routine("No account", json!({})))["error"].is_string());
+    let placed = save(routine(
+        "Project check",
+        json!({"org":"personal","projectId":project}),
+    ));
+    let placed = placed["id"]
+        .as_str()
+        .expect("saved for the project")
+        .to_owned();
+    assert_eq!(home(&placed)["spaceId"], json!(project));
+    let general = save(routine("Morning brief", json!({"org":"personal"})));
+    let general = general["id"].as_str().expect("saved for Today").to_owned();
+    assert_eq!(home(&general)["spaceId"], "today:personal");
+
+    let renamed = save(json!({"id":placed,"org":"personal","name":"Renamed check"}));
+    assert_eq!(renamed["saved"], true, "{renamed}");
+    assert_eq!(home(&placed)["name"], "Renamed check");
+    assert_eq!(home(&placed)["spaceId"], json!(project));
+
+    for refused in [
+        routine(
+            "Unknown project",
+            json!({"org":"personal","projectId":"missing"}),
+        ),
+        routine("Unknown account", json!({"org":"nowhere"})),
+    ] {
+        assert!(save(refused)["error"].is_string());
+    }
+    let elsewhere = call(
+        &f.db,
+        &f.thread,
+        "routine_save",
+        &routine("Other project", json!({"projectId":f.other})),
+    );
+    assert!(elsewhere["error"].is_string(), "{elsewhere}");
+}
+
+#[test]
 fn adding_a_tool_means_declaring_it_and_giving_it_one_dispatch_arm() {
     let declared: std::collections::BTreeSet<&str> = super::available().into_iter().collect();
     let routed: std::collections::BTreeSet<&str> = super::ROUTED.iter().copied().collect();
