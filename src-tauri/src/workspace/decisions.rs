@@ -78,7 +78,7 @@ pub fn settle(tx: &Transaction<'_>, change: Settlement, args: impl Params) -> Re
         Settlement::ExpireLoginAfterRestart => "UPDATE thread_decisions SET state='expired',options=json_set(options,'$.code.expiresAt',0) WHERE kind='loginCode' AND state='pending' RETURNING thread_id,root,state",
         Settlement::CloseLoginThread => "UPDATE thread_decisions SET state='cancelled' WHERE thread_id=?1 AND kind='loginCode' AND state='pending' AND id NOT IN (SELECT value FROM json_each(?2)) RETURNING thread_id,root,state",
         Settlement::CloseExpiredLogin => "UPDATE thread_decisions SET state='cancelled' WHERE thread_id=? AND kind='loginCode' AND state='expired' RETURNING thread_id,root,state",
-        Settlement::DenyLogin => "UPDATE thread_decisions SET state='denied' WHERE id=? AND state IN ('expired','pending') RETURNING thread_id,root,state",
+        Settlement::DenyLogin => "UPDATE thread_decisions SET state='denied' WHERE id=? AND state IN ('expired','pending','cancelled') RETURNING thread_id,root,state",
         Settlement::FinishLogin => "UPDATE thread_decisions SET state=? WHERE id=? AND state='pending' RETURNING thread_id,root,state",
         Settlement::CancelThread => "UPDATE thread_decisions SET state='cancelled' WHERE thread_id=? AND state='pending' RETURNING thread_id,root,state",
         Settlement::CancelClosedTasks => "UPDATE thread_decisions SET state='cancelled' WHERE state='pending' AND EXISTS(
@@ -231,7 +231,7 @@ pub(super) fn record_card(
     Ok(Some(card.prompt))
 }
 pub fn pending(db: &Connection, org: Option<&str>, thread: Option<&str>) -> Result<Value> {
-    rows(db,"SELECT json_object('id',d.id,'thread',d.thread_id,'org',s.org,'kind',d.kind,'prompt',d.prompt,'choices',json(d.choices),'options',json(CASE WHEN d.kind='gitConnection' THEN json_object('repository',s.path) WHEN d.kind='loginCode' THEN json_remove(d.options,'$.resume') ELSE d.options END),'questions',coalesce(json(l.questions),json('[]')),'state',d.state,'answer',d.answer) FROM thread_decisions d JOIN threads t ON t.id=d.thread_id JOIN spaces s ON s.id=t.space_id LEFT JOIN live_decisions l ON l.decision_id=d.id WHERE (d.state='pending' OR (d.kind='loginCode' AND d.state='expired')) AND t.archived=0 AND s.connected=1 AND (?1 IS NULL OR s.org=?1) AND (?2 IS NOT NULL OR s.kind!='overlay') AND (?2 IS NULL OR t.id=?2) ORDER BY d.rowid",params![org,thread])
+    rows(db,"SELECT json_object('id',d.id,'thread',d.thread_id,'org',s.org,'kind',d.kind,'prompt',d.prompt,'choices',json(d.choices),'options',json(CASE WHEN d.kind='gitConnection' THEN json_object('repository',s.path) WHEN d.kind='loginCode' THEN json_remove(d.options,'$.resume','$.again') ELSE d.options END),'questions',coalesce(json(l.questions),json('[]')),'state',d.state,'answer',d.answer) FROM thread_decisions d JOIN threads t ON t.id=d.thread_id JOIN spaces s ON s.id=t.space_id LEFT JOIN live_decisions l ON l.decision_id=d.id WHERE (d.state='pending' OR (d.kind='loginCode' AND d.state='expired')) AND t.archived=0 AND s.connected=1 AND (?1 IS NULL OR s.org=?1) AND (?2 IS NOT NULL OR s.kind!='overlay') AND (?2 IS NULL OR t.id=?2) ORDER BY d.rowid",params![org,thread])
 }
 pub fn place_after_reply(db: &Connection, thread: &str, root: &str, reply: i64) -> Result<()> {
     db.execute("UPDATE thread_decisions SET placed=?1 WHERE thread_id=?2 AND root=?3 AND state='pending' AND placed<?1
@@ -239,8 +239,12 @@ pub fn place_after_reply(db: &Connection, thread: &str, root: &str, reply: i64) 
     Ok(())
 }
 pub fn recent(db: &Connection, thread: &str) -> Result<Value> {
-    rows(db,"SELECT json_object('id',d.id,'thread',d.thread_id,'kind',d.kind,'state',d.state,'answer',CASE WHEN d.kind IN ('loginCode','gitConnection') THEN '' ELSE substr(d.answer,1,300) END,'prompt',substr(d.prompt,1,600),'plan',json(CASE WHEN coalesce(json_array_length(d.options,'$.presentation.steps'),0)>0 THEN 'true' ELSE 'false' END),'after',coalesce(d.placed,0),'presentation',CASE WHEN d.state<>'pending' AND d.kind NOT IN ('loginCode','gitConnection') THEN json(json_extract(d.options,'$.presentation')) END)
-        FROM (SELECT d.rowid AS position,d.id,d.thread_id,d.kind,d.state,d.answer,d.prompt,d.options,d.placed FROM thread_decisions d JOIN threads t ON t.id=d.thread_id
+    rows(db,"SELECT json_object('id',d.id,'thread',d.thread_id,'kind',d.kind,'state',d.state,'answer',CASE WHEN d.kind IN ('loginCode','gitConnection') THEN '' ELSE substr(d.answer,1,300) END,'prompt',substr(d.prompt,1,600),'plan',json(CASE WHEN coalesce(json_array_length(d.options,'$.presentation.steps'),0)>0 THEN 'true' ELSE 'false' END),'after',coalesce(d.placed,0),'presentation',CASE WHEN d.state<>'pending' AND d.kind NOT IN ('loginCode','gitConnection') THEN json(json_extract(d.options,'$.presentation')) END,
+        'code',CASE WHEN d.again THEN json(json_set(json_extract(d.options,'$.code'),'$.expiresAt',0,'$.closed',json('true'))) END)
+        FROM (SELECT d.rowid AS position,d.id,d.thread_id,d.kind,d.state,d.answer,d.prompt,d.options,d.placed,
+            (d.kind='loginCode' AND d.state='cancelled' AND t.archived=0 AND json_extract(d.options,'$.code.kind')='secret' AND json_type(d.options,'$.again')='object'
+                AND NOT EXISTS(SELECT 1 FROM thread_decisions n WHERE n.thread_id=d.thread_id AND n.kind='loginCode' AND n.rowid>d.rowid)) AS again
+            FROM thread_decisions d JOIN threads t ON t.id=d.thread_id
             WHERE (d.thread_id=?1 OR (EXISTS(SELECT 1 FROM threads c JOIN spaces s ON s.id=c.space_id WHERE c.id=?1 AND s.kind='bot')
                 AND d.thread_id IN (SELECT child_thread_id FROM tasks WHERE parent_thread_id=?1 UNION SELECT g.child_thread_id FROM tasks g JOIN tasks p ON g.parent_thread_id=p.child_thread_id WHERE p.parent_thread_id=?1)))
             AND (d.state<>'pending' OR t.archived=0)

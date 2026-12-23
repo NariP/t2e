@@ -104,4 +104,16 @@ window.act=act;
       .click(),
   );
   assert.equal(w.sent[4][1].loginCode, "@retry");
+  await w.draw("six", 0, { kind: "secret", fields, closed: true });
+  assert.match(doc.body.textContent, /닫힘/);
+  assert.doesNotMatch(doc.body.textContent, /만료됨/);
+  assert.ok(!doc.querySelector(".login-code-card input"));
+  await w.act(async () =>
+    Array.from(doc.querySelectorAll("button"))
+      .find((e) => e.textContent.includes("다시 입력"))
+      .click(),
+  );
+  assert.equal(w.sent[5][1].loginCode, "@retry");
+  await w.act(async () => doc.querySelector('[aria-label="입력 취소"]').click());
+  assert.equal(w.sent[6][0], false);
 });

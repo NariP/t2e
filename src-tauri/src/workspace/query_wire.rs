@@ -43,6 +43,7 @@ pub struct RecentDecision {
     plan: bool,
     after: i64,
     presentation: Option<Value>,
+    code: Option<Value>,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]

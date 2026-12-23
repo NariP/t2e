@@ -584,3 +584,194 @@ fn a_stop_or_a_new_run_closes_the_card_a_turn_left_open() {
         );
     }
 }
+
+const REMEMBERED: &str = r##"{"service":"fixture.test","name":"Password","kind":"secret","ttlSeconds":900,"target":{"kind":"chrome","tabId":"tab","selector":"#password"}}"##;
+fn remembered_card() -> Value {
+    json!({"address":"https://fixture.test","kind":"secret","fields":[{"name":"Password","label":"Password","length":null}],"again":serde_json::from_str::<Value>(REMEMBERED).unwrap()})
+}
+fn card_in(path: &Path, id: &str, ttl: u64) -> Value {
+    let db = database(path).unwrap();
+    let opts = serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
+    let ctx = Context {
+        db: &db,
+        root: path,
+        thread: "one",
+        options: &opts,
+        notify: &|_| {},
+        read_only: false,
+    };
+    login_code::wait_fields(&ctx, id, "Password", remembered_card(), ttl, |values| {
+        values.is_some()
+    })
+    .unwrap()
+}
+fn opens_again(ctx: &Context, args: &Value) -> Value {
+    assert_eq!(args, &serde_json::from_str::<Value>(REMEMBERED).unwrap());
+    let mut card = remembered_card();
+    card["again"] = args.clone();
+    login_code::wait_fields(ctx, &again_id(ctx.root), "Password", card, 900, |values| {
+        values.is_some()
+    })
+    .unwrap_or_else(|e| json!({"error":e}))
+}
+/// Card ids are global while a card waits, so every test opens its own.
+fn again_id(root: &Path) -> String {
+    format!(
+        "login-code:again-{}",
+        root.file_name().unwrap().to_string_lossy()
+    )
+}
+fn field_is_gone(_: &Context, _: &Value) -> Value {
+    json!({"error":"gone"})
+}
+fn wait_queued(db: &Connection) -> Vec<String> {
+    for _ in 0..300 {
+        let texts = queued(db);
+        if !texts.is_empty() {
+            return texts;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("nothing was handed to the conversation")
+}
+fn state_of(db: &Connection, id: &str) -> String {
+    db.query_row("SELECT state FROM thread_decisions WHERE id=?", [id], |r| {
+        r.get(0)
+    })
+    .unwrap()
+}
+#[test]
+fn retrying_a_closed_secret_card_opens_it_again_on_the_same_field_without_the_agent() {
+    let root = setup();
+    let db = database(root.path()).unwrap();
+    assert_eq!(
+        card_in(root.path(), "login-code:retried", 0)["status"],
+        "expired"
+    );
+    let shown = &decisions::pending(&db, None, Some("one")).unwrap()[0];
+    assert!(shown["options"].get("again").is_none(), "{shown}");
+    login_code::open_with(opens_again);
+    decisions::answer(&db, "one", "login-code:retried", "@retry").unwrap();
+    let again = again_id(root.path());
+    assert_eq!(wait_card(&db)["id"], again.as_str());
+    assert_eq!(state_of(&db, "login-code:retried"), "denied");
+    assert!(queued(&db).is_empty());
+    decisions::answer(&db, "one", &again, r#"["pa ss!w0rd"]"#).unwrap();
+    let texts = wait_queued(&db);
+    assert_eq!(texts.len(), 1, "{texts:?}");
+    assert!(texts[0].contains("채워"), "{texts:?}");
+    no_secret(root.path(), "pa ss!w0rd");
+}
+#[test]
+fn a_retry_that_cannot_find_the_field_is_handed_to_the_conversation() {
+    let root = setup();
+    let db = database(root.path()).unwrap();
+    card_in(root.path(), "login-code:gone", 0);
+    login_code::open_with(field_is_gone);
+    decisions::answer(&db, "one", "login-code:gone", "@retry").unwrap();
+    let texts = wait_queued(&db);
+    assert_eq!(texts.len(), 1, "{texts:?}");
+    assert!(texts[0].contains("ask_secret"), "{texts:?}");
+    assert_eq!(
+        decisions::pending(&db, None, Some("one")).unwrap(),
+        json!([])
+    );
+}
+fn offered(db: &Connection) -> Vec<String> {
+    decisions::recent(db, "one")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|record| record["code"].is_object())
+        .map(|record| record["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+#[test]
+fn the_last_closed_secret_card_of_a_conversation_offers_to_open_again_until_it_is_dismissed() {
+    let root = setup();
+    let db = database(root.path()).unwrap();
+    std::thread::scope(|scope| {
+        let path = root.path();
+        for id in ["login-code:shut-first", "login-code:shut-second"] {
+            let task = scope.spawn(move || card_in(path, id, 900));
+            assert_eq!(wait_card(&db)["id"], id);
+            decisions::answer(&db, "one", id, "@cancel").unwrap();
+            assert_eq!(task.join().unwrap()["status"], "cancelled");
+        }
+    });
+    assert_eq!(offered(&db), ["login-code:shut-second"]);
+    let records = decisions::recent(&db, "one").unwrap();
+    let code = &records[1]["code"];
+    assert_eq!(code["address"], "https://fixture.test");
+    assert_eq!(code["closed"], true);
+    assert_eq!(code["expiresAt"], 0);
+    assert!(!records.to_string().contains("#password"), "{records}");
+    assert!(decisions::answer(&db, "one", "login-code:shut-second", r#"["pa ss!w0rd"]"#).is_err());
+    decisions::answer(&db, "one", "login-code:shut-second", "@cancel").unwrap();
+    assert_eq!(state_of(&db, "login-code:shut-second"), "denied");
+    assert!(offered(&db).is_empty());
+    login_code::open_with(opens_again);
+    decisions::answer(&db, "one", "login-code:shut-first", "@retry").unwrap();
+    let again = again_id(root.path());
+    assert_eq!(wait_card(&db)["id"], again.as_str());
+    decisions::answer(&db, "one", &again, "@cancel").unwrap();
+    for _ in 0..300 {
+        if state_of(&db, &again) == "cancelled" {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(offered(&db), [again]);
+}
+#[test]
+fn a_conversation_opens_the_last_card_of_a_task_it_handed_out_again_and_of_no_other() {
+    let root = setup();
+    let db = database(root.path()).unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,name,kind,org,path,connected) VALUES('b','Bot','bot','mint','bot',1);
+         INSERT INTO threads(id,space_id,title) VALUES('chat','b','Bot chat'),('other','b','Other chat');
+         INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt) VALUES('r1','chat','one','Check the preview');",
+    )
+    .unwrap();
+    let opts = serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
+    let ask = |thread: &str, args: Value| {
+        call(
+            &Context {
+                db: &db,
+                root: root.path(),
+                thread,
+                options: &opts,
+                notify: &|_| {},
+                read_only: false,
+            },
+            "ask_secret",
+            &args,
+        )
+    };
+    assert!(ask("chat", json!({"again":"one"}))["error"].is_string());
+    card_in(root.path(), "login-code:handed", 0);
+    login_code::open_with(opens_again);
+    let refused = ask("other", json!({"again":"one"}));
+    assert!(refused["error"].is_string(), "{refused}");
+    let mixed = ask("chat", json!({"again":"one","service":"x"}));
+    assert!(mixed["error"].is_string(), "{mixed}");
+    assert_eq!(state_of(&db, "login-code:handed"), "expired");
+    let reply = ask("chat", json!({"again":"one"}));
+    assert_eq!(reply["status"], "reopened", "{reply}");
+    let again = again_id(root.path());
+    assert_eq!(wait_card(&db)["id"], again.as_str());
+    assert_eq!(ask("chat", json!({"again":"one"}))["status"], "open");
+    assert!(queued(&db).is_empty());
+    decisions::answer(&db, "one", &again, "@cancel").unwrap();
+    login_code::open_with(field_is_gone);
+    for _ in 0..300 {
+        if state_of(&db, &again) == "cancelled" {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let reply = ask("chat", json!({"again":"one"}));
+    assert_eq!(reply["status"], "handed", "{reply}");
+    assert!(wait_queued(&db)[0].contains("ask_secret"));
+}

@@ -2053,8 +2053,8 @@ fn recent_decisions_stay_in_place_once_answered_and_reload_only_when_they_change
     assert_eq!(
         before,
         json!([
-            {"id":"first","thread":"chat","kind":"approval","state":"pending","answer":"","prompt":"Run build\ncargo build","plan":false,"after":ids[0],"presentation":null},
-            {"id":"task","thread":"child","kind":"approval","state":"pending","answer":"","prompt":"Publish plan\nsteps","plan":true,"after":ids[1],"presentation":null}
+            {"id":"first","thread":"chat","kind":"approval","state":"pending","answer":"","prompt":"Run build\ncargo build","plan":false,"after":ids[0],"presentation":null,"code":null},
+            {"id":"task","thread":"child","kind":"approval","state":"pending","answer":"","prompt":"Publish plan\nsteps","plan":true,"after":ids[1],"presentation":null,"code":null}
         ])
     );
     let (chat, child) = (key("chat"), key("child"));

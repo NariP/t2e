@@ -36,6 +36,7 @@ export type Approval = {
     frames?: string[];
     length?: number | null;
     expiresAt: number;
+    closed?: boolean;
     kind?: "secret" | "code";
     fields?: { name: string; label: string; length?: number | null }[];
   };

@@ -108,7 +108,7 @@ export function LoginCodeCard({
       )}
       {expired ? (
         <div>
-          만료됨 ·{" "}
+          {approval.code.closed ? "닫힘" : "만료됨"} ·{" "}
           <Button
             variant="outline"
             type="button"

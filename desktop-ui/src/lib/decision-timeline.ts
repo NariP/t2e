@@ -73,6 +73,17 @@ export function answeredApproval(record: DecisionRecord): Approval {
   };
 }
 
+function closedCard(record: DecisionRecord): Approval | undefined {
+  if (record.kind !== "loginCode" || !record.code) return undefined;
+  return {
+    id: record.id,
+    kind: record.kind,
+    title: decisionTitle(record),
+    details: "",
+    code: record.code as Approval["code"],
+  };
+}
+
 export function decisionEntries(
   records: DecisionRecord[] | undefined,
   pending: PendingDecision[],
@@ -82,7 +93,9 @@ export function decisionEntries(
   const entries: DecisionEntry[] = [];
   for (const record of records ?? []) {
     seen.add(record.id);
-    const approval = openStates.has(record.state) ? open.get(record.id)?.approval : undefined;
+    const approval = openStates.has(record.state)
+      ? open.get(record.id)?.approval
+      : closedCard(record);
     if (!approval && record.state === "pending") continue;
     entries.push({
       key: `decision:${record.id}`,

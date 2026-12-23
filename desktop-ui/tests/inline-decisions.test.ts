@@ -56,6 +56,33 @@ test("an answered card says what happened", () => {
   );
 });
 
+test("the last closed private input card of a conversation is a card that opens again", () => {
+  const closed = { kind: "loginCode", state: "cancelled", answer: "", prompt: "Site · Password" };
+  const code = {
+    address: "https://fixture.test",
+    kind: "secret",
+    expiresAt: 0,
+    closed: true,
+    fields: [{ name: "Password", label: "Password" }],
+  };
+  const entries = decisionEntries(
+    [
+      record({ ...closed, id: "login-code:earlier", code: null }),
+      record({ ...closed, id: "login-code:last", thread: "child", code }),
+      record({ id: "other", code }),
+    ],
+    [],
+  );
+  assert.deepEqual(
+    entries.map((e) => [e.id, e.sessionId, e.approval?.title, e.approval?.code?.closed]),
+    [
+      ["login-code:earlier", "s", undefined, undefined],
+      ["login-code:last", "child", "Site · Password", true],
+      ["other", "s", undefined, undefined],
+    ],
+  );
+});
+
 test("cards keep their place between messages and unplaced pending cards go last", () => {
   const entries = decisionEntries(
     [
