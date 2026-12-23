@@ -226,6 +226,13 @@ pub struct Work {
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Beside {
+    id: String,
+    name: String,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BarStatus {
@@ -245,6 +252,7 @@ pub struct BarStatus {
     progress: Option<crate::renderer::replies::TaskProgress>,
     glass: bool,
     remembered: bool,
+    beside: Option<Beside>,
 }
 
 #[derive(Default)]
@@ -263,6 +271,7 @@ struct Current {
     error: Option<String>,
     shortcut_error: Option<String>,
     opened_at_once: Option<String>,
+    beside: Option<Beside>,
 }
 
 impl Current {
@@ -270,6 +279,7 @@ impl Current {
         self.work = None;
         self.last_reply = None;
         self.error = None;
+        self.beside = None;
         if matches!(self.mode, Mode::Done | Mode::Error) {
             self.mode = Mode::Hud;
         }

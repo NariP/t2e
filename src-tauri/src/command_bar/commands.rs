@@ -1,6 +1,6 @@
 use super::{
     conversation, hide, midrun, notify, owner, settings, shortcuts, update_window, window,
-    BarStatus, CommandBar, Current, Mode, Settings, Shortcut, Work, LABEL,
+    BarStatus, Beside, CommandBar, Current, Mode, Settings, Shortcut, Work, LABEL,
 };
 use crate::{profile::ProfileRoot, workspace};
 use std::time::Instant;
@@ -132,6 +132,7 @@ pub fn command_bar_state(
         progress: progress.filter(|_| status_is_live),
         glass: window::glass(),
         remembered: bar.opened_at_once.is_some(),
+        beside: bar.beside.clone(),
     };
     let mode = bar.mode;
     drop(bar);
@@ -217,8 +218,9 @@ pub async fn command_bar_submit(
                     &|prompt| midrun::ask(&root.0, &options, prompt),
                     &|args| crate::agent_desktop::run(&root.0, "", &beside, false, args),
                 )?;
-                if opened {
-                    return Ok(Submission::Beside(previous));
+                if let Some(name) = opened {
+                    let id = turn.request;
+                    return Ok(Submission::Beside(previous, Beside { id, name }));
                 }
                 shortcuts::spoil(&turn.id);
                 let (session, sent) = (turn.id.clone(), turn.text.clone());
@@ -268,8 +270,11 @@ pub async fn command_bar_submit(
             notify(&app);
             Ok(next)
         }
-        Ok(Submission::Beside(running)) => {
-            state.0.lock().map_err(crate::err)?.submitting = false;
+        Ok(Submission::Beside(running, opened)) => {
+            let mut bar = state.0.lock().map_err(crate::err)?;
+            bar.submitting = false;
+            bar.beside = Some(opened);
+            drop(bar);
             notify(&app);
             Ok(running)
         }
@@ -339,7 +344,7 @@ pub async fn command_bar_submit(
 enum Submission {
     Run(workspace::model::Turn, Box<workspace::Options>),
     Opened(workspace::model::Turn),
-    Beside(Work),
+    Beside(Work, Beside),
     Answered(Work),
     Queued(Work),
 }

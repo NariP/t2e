@@ -73,7 +73,7 @@ fn a_request_sent_during_a_run_opens_beside_it_or_is_left_to_the_runner() {
             .unwrap()
     };
 
-    assert!(go("open fixture", true));
+    assert_eq!(go("open fixture", true).as_deref(), Some("Fixture"));
     assert_eq!(
         bodies(),
         ["user: open fixture", "assistant: 바로 열었어요: Fixture"]
@@ -88,20 +88,20 @@ fn a_request_sent_during_a_run_opens_beside_it_or_is_left_to_the_runner() {
         })
         .unwrap();
     assert!(told, "the next run is told what was opened without it");
-    assert!(go("open fixture", true));
+    assert_eq!(go("open fixture", true).as_deref(), Some("Fixture"));
     assert_eq!(*asked.borrow(), 1, "a remembered request asks no model");
 
     let said = bodies().len();
     *works.borrow_mut() = false;
     assert!(
-        !go("open another", true),
+        go("open another", true).is_none(),
         "a failed opening goes to the runner"
     );
     *works.borrow_mut() = true;
     *reply.borrow_mut() = Ok(r#"{"action":"none"}"#.into());
-    assert!(!go("close fixture", true));
+    assert!(go("close fixture", true).is_none());
     *reply.borrow_mut() = Err("late".into());
-    assert!(!go("open late", true));
+    assert!(go("open late", true).is_none());
     assert_eq!(
         bodies().len(),
         said,
@@ -109,7 +109,7 @@ fn a_request_sent_during_a_run_opens_beside_it_or_is_left_to_the_runner() {
     );
 
     *reply.borrow_mut() = Ok(r#"{"action":"launch","app":"Fixture"}"#.into());
-    assert!(go("open quietly", false));
+    assert!(go("open quietly", false).is_some());
     assert!(shortcuts::recall(&db, "open quietly").unwrap().is_none());
 }
 

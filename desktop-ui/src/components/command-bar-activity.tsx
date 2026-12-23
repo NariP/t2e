@@ -1,6 +1,6 @@
 import { CommandBarDecision } from "@/components/command-bar-decision";
 import { Button } from "@/components/ui/button";
-import type { BarStatus } from "@/lib/ipc.generated";
+import type { BarStatus, Beside } from "@/lib/ipc.generated";
 import { progressLine } from "@/lib/task-now";
 import {
   Check,
@@ -12,6 +12,7 @@ import {
   Square,
   X,
 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 const DONE = "작업 완료";
 const FAILED = "작업을 완료하지 못했어요";
@@ -74,6 +75,48 @@ function Indicator({ activity, run }: { activity: Activity; run: string }) {
   );
 }
 
+const OPENED_MS = 3400;
+const FOLDED = {
+  height: "0px",
+  marginBottom: "-6px",
+  opacity: 0,
+  transform: "translateY(-6px)",
+  easing: "cubic-bezier(0.2, 0.8, 0.2, 1)",
+};
+const SHOWN = { height: "28px", marginBottom: "0px", opacity: 1, transform: "none" };
+
+function openedFrames() {
+  const isStill = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+  if (isStill) return [SHOWN, SHOWN];
+  return [FOLDED, { ...SHOWN, offset: 0.076 }, { ...SHOWN, offset: 0.94 }, FOLDED];
+}
+
+function OpenedLine({ opened }: { opened: Beside }) {
+  const [gone, setGone] = useState(false);
+  const line = useRef<HTMLOutputElement>(null);
+  useEffect(() => {
+    const showing = line.current?.animate(openedFrames(), { duration: OPENED_MS });
+    if (!showing) return;
+    showing.onfinish = () => setGone(true);
+    return () => showing.cancel();
+  }, []);
+  if (gone) return null;
+  return (
+    <output
+      ref={line}
+      aria-label="바로 연 결과"
+      className="flex h-7 items-center gap-1 overflow-hidden px-1"
+    >
+      <span role="img" aria-label="바로 열었어요" title="바로 열었어요" className="flex h-4">
+        <StatusIcon tone="done" run={opened.id} />
+      </span>
+      <span className="min-w-0 flex-1 truncate text-xs leading-4 font-medium" title={opened.name}>
+        {opened.name} 열었어요
+      </span>
+    </output>
+  );
+}
+
 export function CommandBarActivity({
   state,
   activity,
@@ -99,6 +142,7 @@ export function CommandBarActivity({
   const showsDecision = !state.answering;
   return (
     <div className="overlay-row flex flex-col gap-1.5 border-t pt-1.5">
+      {state.beside && <OpenedLine key={state.beside.id} opened={state.beside} />}
       <div className="flex min-h-7 items-center gap-1 px-1">
         <Indicator activity={activity} run={state.work?.request ?? ""} />
         <span

@@ -42,28 +42,28 @@ pub(super) fn open_beside(
     now: i64,
     decide: &dyn Fn(String) -> Result<String, String>,
     act: &dyn Fn(&Value) -> Result<Value, String>,
-) -> Result<bool, String> {
+) -> Result<Option<String>, String> {
     if remember {
         if let Some(opened) = conversation::open_remembered(root, turn, now, act)? {
             conversation::record(root, turn, &opened)?;
-            return Ok(true);
+            return Ok(Some(opened.label()));
         }
     }
     let Some(call) = decide(question(&turn.text, files))
         .ok()
         .and_then(|reply| chosen(&reply, files))
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let Some(opened) = shortcuts::opened_by(&call, &act(&call)) else {
-        return Ok(false);
+        return Ok(None);
     };
     if remember {
         let db = crate::workspace::model::database(&root.0)?;
         shortcuts::remember(&db, &turn.text, &opened, now)?;
     }
     conversation::record(root, turn, &opened)?;
-    Ok(true)
+    Ok(Some(opened.label()))
 }
 
 pub(super) fn ask(

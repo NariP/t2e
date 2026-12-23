@@ -347,3 +347,61 @@ test("a question that arrives while typing keeps the field and shows its card", 
     app.close();
   }
 });
+
+test("what a request opened beside the work shows above it and leaves on its own", async () => {
+  const { buildDesktop, mountDesktop } = await import("./dom-fixture.mjs");
+  let beside = null;
+  const app = mountDesktop(
+    await buildDesktop(),
+    {
+      async invoke(command) {
+        if (command === "change_events_active") return true;
+        if (command === "command_bar_draft") return;
+        if (command === "command_bar_state") {
+          return {
+            mode: "input",
+            sessionId: "fixture",
+            lastReply: null,
+            work: { sessionId: "fixture", request: "run-1" },
+            status: "running",
+            progress: { said: "looking for the file", text: "find", steps: 1 },
+            beside,
+            settings: {
+              enabled: true,
+              shortcut: "Alt+Space",
+              attachFrontmostWindow: false,
+              windows: [],
+            },
+          };
+        }
+        throw Error(`Unexpected Tii Overlay command: ${command}`);
+      },
+    },
+    { path: "/index.html?bar=1", events: true },
+  );
+  const says = (text) => app.doc.body.textContent.includes(text);
+  const line = () => app.doc.querySelector('output[aria-label="바로 연 결과"]');
+  const shown = [];
+  app.doc.defaultView.HTMLElement.prototype.animate = (_frames, { duration }) => {
+    const animation = { duration, cancel() {} };
+    shown.push(animation);
+    return animation;
+  };
+  try {
+    await app.find(() => says("looking for the file"), "running work");
+    assert.ok(!line());
+    beside = { id: "one", name: "Fixture" };
+    await app.find(() => says("Fixture 열었어요"), "opened line");
+    assert.ok(says("looking for the file"));
+    assert.ok(app.doc.querySelector('button[aria-label="작업 중단"]'));
+    await app.find(() => shown[0]?.onfinish, "line animated");
+    assert.equal(shown[0].duration, 3400);
+    shown[0].onfinish();
+    await app.find(() => !line(), "line gone");
+    assert.ok(says("looking for the file"));
+    beside = { id: "two", name: "Notes" };
+    await app.find(() => says("Notes 열었어요"), "the next opening shows again");
+  } finally {
+    app.close();
+  }
+});
