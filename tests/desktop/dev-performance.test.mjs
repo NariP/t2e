@@ -7,6 +7,7 @@ import { ui as panels } from "./addon-helpers.mjs";
 import { conversationApp, dom, until } from "./conversation-helpers.mjs";
 import { buildDesktop } from "./dom-fixture.mjs";
 
+const STALL_METER = '[role="switch"][aria-label="막힘 측정 켜기"]';
 const saved = (app, key) =>
   JSON.parse(
     JSON.stringify(
@@ -19,29 +20,43 @@ const stored = (value) =>
   JSON.parse(JSON.stringify(value), (_, v) =>
     typeof v === "number" ? Number(v.toPrecision(12)) : v,
   );
+function probeClock() {
+  const clock = uiClock({ intervals: true, minimum: 10000 });
+  let frozenFor = 0;
+  const attach = (window) => {
+    clock.attach(window);
+    const elapsed = window.performance.now.bind(window.performance);
+    window.performance.now = () => elapsed() + frozenFor;
+  };
+  const freeze = (ms) => {
+    frozenFor += ms;
+  };
+  return { ...clock, attach, freeze };
+}
+const recorded = (app, clock, isComplete) =>
+  until(
+    async () => {
+      await clock.advance(10000);
+      return saved(app, "jank-probe").find(isComplete);
+    },
+    "stall record",
+    15000,
+  );
 
 test("turning on the stall meter in settings records a frozen screen and typing delay to the profile, keeps the choice after a restart and stops recording when turned off", async (t) => {
-  const clock = uiClock({ intervals: true, minimum: 10000 });
+  const clock = probeClock();
   const app = await conversationApp(t, {}, { configureWindow: clock.attach });
   let view = await app.restart();
   let ui = dom(view);
   const general = await panels(view).openSettingsTab("일반");
-  const toggle = () =>
-    until(
-      () =>
-        [...general.querySelectorAll("label.ui-checkbox")]
-          .find((el) => el.textContent.includes("막힘 측정 켜기"))
-          ?.querySelector('[role="checkbox"]'),
-      "stall meter",
-    );
+  const toggle = () => until(() => general.querySelector(STALL_METER), "stall meter");
   assert.equal((await toggle()).getAttribute("aria-checked"), "false");
   await clock.advance(10000);
   assert.deepEqual(saved(app, "jank-probe"), [], "nothing is recorded while off");
   (await toggle()).click();
   await until(() => saved(app, "debug").some((v) => v.on === true), "debug saved on");
   await until(() => clock.scheduled(10000), "probe registered");
-  const stalledUntil = Date.now() + 350;
-  while (Date.now() < stalledUntil);
+  clock.freeze(350);
   const input = view.doc.querySelector('input[type="text"], input:not([type]), textarea');
   ui.type(input, "a");
   await new Promise((resolve) =>
@@ -51,11 +66,10 @@ test("turning on the stall meter in settings records a frozen screen and typing 
       ),
     ),
   );
-  await clock.advance(10000);
-  const record = await until(
-    () => saved(app, "jank-probe").find((v) => v.blocks.length && v.keys.count),
-    "stall record",
-    15000,
+  const record = await recorded(
+    app,
+    clock,
+    (v) => v.blocks.some((b) => b.ms >= 250) && v.keys.count,
   );
   assert.ok(
     record.blocks.some((b) => b.ms >= 250),
@@ -72,17 +86,13 @@ test("turning on the stall meter in settings records a frozen screen and typing 
   ui = dom(view);
   const again = await panels(view).openSettingsTab("일반");
   const box = await until(
-    () =>
-      [...again.querySelectorAll("label.ui-checkbox")]
-        .find((el) => el.textContent.includes("막힘 측정 켜기"))
-        ?.querySelector('[role="checkbox"][aria-checked="true"]'),
+    () => again.querySelector(`${STALL_METER}[aria-checked="true"]`),
     "stall meter stays on",
   );
   box.click();
   await until(() => saved(app, "debug").at(-1)?.on === false, "debug saved off");
   const before = saved(app, "jank-probe").length;
-  const frozen = Date.now() + 350;
-  while (Date.now() < frozen);
+  clock.freeze(350);
   assert.equal(clock.scheduled(10000), false, "the probe timer was cancelled");
   await clock.advance(11000);
   assert.equal(saved(app, "jank-probe").length, before, "no record after turning off");
@@ -92,7 +102,7 @@ const renderMarks = (record) =>
   record.blocks.flatMap((b) => b.recent).filter((line) => /\brender:[\w:-]+ \d+ms$/.test(line));
 
 async function stalledAfterDrawing(t, env) {
-  const clock = uiClock({ intervals: true, minimum: 10000 });
+  const clock = probeClock();
   const replacements = renderProfile(env);
   const app = await conversationApp(
     t,
@@ -104,13 +114,7 @@ async function stalledAfterDrawing(t, env) {
   );
   const view = await app.restart();
   const general = await panels(view).openSettingsTab("일반");
-  const box = await until(
-    () =>
-      [...general.querySelectorAll("label.ui-checkbox")]
-        .find((el) => el.textContent.includes("막힘 측정 켜기"))
-        ?.querySelector('[role="checkbox"]'),
-    "stall meter",
-  );
+  const box = await until(() => general.querySelector(STALL_METER), "stall meter");
   box.click();
   await until(() => saved(app, "debug").some((v) => v.on === true), "debug saved on");
   await until(() => clock.scheduled(10000), "probe registered");
@@ -118,16 +122,10 @@ async function stalledAfterDrawing(t, env) {
   for (const page of ["오늘", "연결 및 설정", "오늘"]) {
     await view.click(page);
     await frame();
-    const stalledUntil = Date.now() + 350;
-    while (Date.now() < stalledUntil);
+    clock.freeze(350);
     await frame();
   }
-  await clock.advance(10000);
-  return until(
-    () => saved(app, "jank-probe").find((v) => v.blocks.some((b) => b.ms >= 250)),
-    "stall record",
-    15000,
-  );
+  return recorded(app, clock, (v) => v.blocks.filter((b) => b.ms >= 250).length >= 3);
 }
 
 test("a build made for render timing writes which part of the screen was drawn, and for how long, next to the stall it preceded", async (t) => {
