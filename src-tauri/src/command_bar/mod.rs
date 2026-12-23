@@ -2,10 +2,10 @@ mod commands;
 mod conversation;
 pub use commands::*;
 mod prefetch;
-pub use prefetch::command_bar_prefetch;
+pub use prefetch::*;
 mod window;
 mod windows;
-pub use windows::{command_bar_pick, WindowRef};
+pub use windows::*;
 
 use crate::profile::ProfileRoot;
 use serde::{Deserialize, Serialize};
