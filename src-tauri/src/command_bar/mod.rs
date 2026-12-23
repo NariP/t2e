@@ -228,6 +228,7 @@ pub struct BarStatus {
     can_decide: bool,
     progress: Option<crate::renderer::replies::TaskProgress>,
     glass: bool,
+    remembered: bool,
 }
 
 #[derive(Default)]
@@ -244,6 +245,8 @@ struct Current {
     shown_decision: Option<(String, Instant)>,
     error: Option<String>,
     shortcut_error: Option<String>,
+    /// The request the shown result opened from memory, so clearing that result forgets it.
+    opened_at_once: Option<String>,
 }
 
 impl Current {

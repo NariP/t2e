@@ -113,6 +113,7 @@ pub fn command_bar_state(
         decision,
         progress: progress.filter(|_| status_is_live),
         glass: window::glass(),
+        remembered: bar.opened_at_once.is_some(),
     };
     let mode = bar.mode;
     drop(bar);
@@ -155,6 +156,7 @@ pub async fn command_bar_submit(
         let reopened = bar.mode != Mode::Input;
         bar.mode = Mode::Input;
         bar.submitting = true;
+        bar.opened_at_once = None;
         bar.error = None;
         bar.generation = bar.generation.wrapping_add(1);
         let source = if attach_context {
@@ -239,6 +241,7 @@ pub async fn command_bar_submit(
             let mut bar = state.0.lock().map_err(crate::err)?;
             bar.session_id = Some(turn.id);
             bar.work = Some(work.clone());
+            bar.opened_at_once = Some(turn.text);
             bar.submitting = false;
             if bar.mode != Mode::Hidden {
                 bar.mode = Mode::Done;
@@ -377,6 +380,9 @@ pub fn command_bar_clear(
     }
     if live {
         return Err("진행 중인 작업은 중단한 뒤에 지울 수 있어요.".into());
+    }
+    if let Some(text) = bar.opened_at_once.take() {
+        shortcuts::forget(&workspace::model::database(&root.0)?, Some(&text))?;
     }
     let old = bar.mode;
     bar.clear();

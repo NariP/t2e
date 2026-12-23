@@ -123,7 +123,13 @@ export function CommandBarActivity({
           </Button>
         )}
         {canClear && (
-          <Button size="icon-xs" variant="ghost" aria-label="기록 지우기" onClick={onClear}>
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={state.remembered ? "기록과 기억 지우기" : "기록 지우기"}
+            title={state.remembered ? "잘못 열렸다면: 이 요청의 기억도 지워요" : "기록 지우기"}
+            onClick={onClear}
+          >
             <span className="flex size-4.5 items-center justify-center rounded-full bg-muted [--icon-art-size:10px] [--icon-stroke:2.5]">
               <X />
             </span>

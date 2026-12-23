@@ -96,19 +96,23 @@ export default function CommandBar() {
   const submit = async () => {
     if (!text.trim() || recording || busy || sending || state?.queued) return;
     if (answering && (!decisionId || !decisionReady)) return;
+    const sent = text;
     setSending(true);
     setError("");
+    setText("");
     await attempt(
       async () => {
         if (answering) {
-          await invoke("command_bar_decide", { id: decisionId, answer: text.trim() });
+          await invoke("command_bar_decide", { id: decisionId, answer: sent.trim() });
         } else {
           const attachContext = state?.settings.attachFrontmostWindow === true;
-          await invoke("command_bar_submit", { text, attachContext });
+          await invoke("command_bar_submit", { text: sent, attachContext });
         }
-        setText("");
       },
-      (reason) => setError(errorMessage(reason, "티이 오버레이 요청을 처리하지 못했어요.")),
+      (reason) => {
+        setText((typed) => typed || sent);
+        setError(errorMessage(reason, "티이 오버레이 요청을 처리하지 못했어요."));
+      },
       async () => {
         setSending(false);
         await refresh();

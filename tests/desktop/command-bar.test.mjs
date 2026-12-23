@@ -195,3 +195,77 @@ test("Tii Overlay shows its work under the input, stops, reopens input, and rese
     app.close();
   }
 });
+
+test("text typed while a request is still being sent stays in the field", async () => {
+  const { buildDesktop, mountDesktop } = await import("./dom-fixture.mjs");
+  let accept;
+  let fail;
+  const sent = [];
+  const app = mountDesktop(
+    await buildDesktop(),
+    {
+      async invoke(command, args) {
+        if (command === "change_events_active") return true;
+        if (command === "command_bar_prefetch") return;
+        if (command === "command_bar_state") {
+          return {
+            mode: "input",
+            sessionId: null,
+            lastReply: null,
+            work: null,
+            status: null,
+            progress: null,
+            remembered: false,
+            settings: {
+              enabled: true,
+              shortcut: "Alt+Space",
+              attachFrontmostWindow: false,
+              windows: [],
+              remember: true,
+            },
+          };
+        }
+        if (command === "command_bar_submit") {
+          sent.push(args.text);
+          return new Promise((resolve, reject) => {
+            accept = resolve;
+            fail = reject;
+          });
+        }
+        throw Error(`Unexpected Tii Overlay command: ${command}`);
+      },
+    },
+    { path: "/index.html?bar=1", events: true },
+  );
+  const field = () =>
+    app.find(() => app.doc.querySelector('textarea[aria-label="보낼 요청"]'), "request field");
+  const type = async (text) => {
+    const input = await field();
+    Object.getOwnPropertyDescriptor(
+      app.doc.defaultView.HTMLTextAreaElement.prototype,
+      "value",
+    ).set.call(input, text);
+    input.dispatchEvent(new app.doc.defaultView.Event("input", { bubbles: true }));
+  };
+  try {
+    await type("first request");
+    await app.click("요청 보내기");
+    await app.find(() => sent.length === 1, "first request sent");
+    assert.equal((await field()).value, "", "the field empties as soon as the request leaves");
+    await type("second, typed meanwhile");
+    accept({ sessionId: "fixture", request: "run-1" });
+    await app.find(() => accept && sent.length === 1, "first request accepted");
+    await new Promise((resolve) => app.doc.defaultView.requestAnimationFrame(resolve));
+    assert.equal((await field()).value, "second, typed meanwhile");
+
+    await type("");
+    await type("third request");
+    await app.click("요청 보내기");
+    await app.find(() => sent.length === 2, "third request sent");
+    fail(Error("could not send"));
+    await app.find(() => app.doc.body.textContent.includes("처리하지 못했어요"), "send error");
+    assert.equal((await field()).value, "third request", "a request that failed comes back");
+  } finally {
+    app.close();
+  }
+});
