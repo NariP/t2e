@@ -435,11 +435,50 @@ fn execute_bound(
         };
         let original =
             crate::workspace::model::decisions::root_request(&tx, &turn.id, &turn.request)?;
-        settle_watchers(&tx, &turn.id, &original, state, &summary)?;
+        settle_watchers(&tx, &turn.id, &original, state.clone(), &summary)?;
+        release_answered(&tx, Some(&turn.id), state)?;
     }
     tx.commit().map_err(err)?;
     CHANGED.1.notify_all();
     result
+}
+/// A run that stopped to ask something stays parked until the run that takes the answer ends.
+/// That run is found through the first request of the chain, so a parked run further along
+/// the chain (after another runner took over) was never closed. Close every parked run of the
+/// conversation that has no question left open and no continuation still queued.
+pub(super) fn release_answered(db: &Connection, thread: Option<&str>, state: State) -> Result<()> {
+    let mut parked = db
+        .prepare(
+            "SELECT j.id FROM run_jobs j
+             WHERE (?1 IS NULL OR j.thread_id=?1)
+               AND json_extract(j.record,'$.state')='waiting'
+               AND json_extract(j.record,'$.result.decision')=1
+               AND NOT EXISTS(SELECT 1 FROM thread_decisions d
+                   WHERE d.thread_id=j.thread_id AND d.source=j.id AND d.state='pending')
+               AND NOT EXISTS(SELECT 1 FROM thread_decisions d JOIN followups f
+                   ON f.thread_id=d.thread_id AND f.request=d.resume
+                   WHERE d.thread_id=j.thread_id AND d.source=j.id)",
+        )
+        .map_err(err)?;
+    let ids = parked
+        .query_map([thread], |row| row.get::<_, String>(0))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    for id in ids {
+        let store = Selected { db, id: &id };
+        if let Some(job) = store.list()?.pop() {
+            let complete = state == State::Succeeded;
+            kit::finish(
+                &store,
+                &job,
+                state.clone(),
+                json!({"completed":complete}),
+                0,
+            )?;
+        }
+    }
+    Ok(())
 }
 fn settle_watchers(
     db: &Connection,

@@ -88,6 +88,9 @@ pub(crate) fn sweep(root: &Path, db: &Connection) -> Result<Vec<String>> {
         .map_err(err)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(err)?;
+    if let Err(error) = super::release_answered(db, None, State::Succeeded) {
+        eprintln!("답을 받은 대기 실행 정리 실패: {error}");
+    }
     let mut recovered = vec![];
     for (thread, request) in rows {
         if live(&request) {

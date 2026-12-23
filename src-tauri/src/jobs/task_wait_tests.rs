@@ -426,3 +426,112 @@ fn an_unconfirmed_review_does_not_resume_a_waiting_bot_as_a_success() {
         0
     );
 }
+
+#[test]
+fn a_run_parked_on_a_question_after_a_runner_switch_closes_with_its_continuation() {
+    let desk = desk();
+    let turn = |request: &str| Turn {
+        id: "parent".into(),
+        request: request.into(),
+        text: "fixture".into(),
+    };
+    let state = |request: &str| {
+        desk.db
+            .query_row(
+                "SELECT json_extract(record,'$.state') FROM run_jobs WHERE id=?",
+                [request],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap()
+    };
+    let ask = |source: &str, root: &str| {
+        let source = source.to_owned();
+        let root = root.to_owned();
+        let path = desk.root.path().to_owned();
+        move || {
+            model::database(&path)
+                .unwrap()
+                .execute(
+                    "INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options)
+                     VALUES(?1,'parent',?2,?3,'question','Which one?','[]','{}')",
+                    params![format!("decision-{source}"), source, root],
+                )
+                .map_err(|e| e.to_string())?;
+            Ok(())
+        }
+    };
+    let answer = |source: &str, resume: &str| {
+        desk.db
+            .execute(
+                "UPDATE thread_decisions SET state='answered',answer='this',resume=?2 WHERE source=?1",
+                params![source, resume],
+            )
+            .unwrap();
+    };
+
+    core::with_options(desk.root.path(), &turn("first"), &options(), false, || {
+        Err(crate::workspace::USAGE_LIMIT.into())
+    })
+    .unwrap_err();
+    desk.db
+        .execute(
+            "INSERT INTO runner_switches(source,target,thread_id,root) VALUES('first','taken-over','parent','first')",
+            [],
+        )
+        .unwrap();
+    core::with_options(
+        desk.root.path(),
+        &turn("taken-over"),
+        &options(),
+        false,
+        ask("taken-over", "first"),
+    )
+    .unwrap();
+    assert_eq!(state("taken-over"), "waiting");
+
+    answer("taken-over", "continued");
+    core::with_options(
+        desk.root.path(),
+        &turn("continued"),
+        &options(),
+        false,
+        || Ok(()),
+    )
+    .unwrap();
+    assert_eq!(state("continued"), "succeeded");
+    assert_eq!(
+        state("taken-over"),
+        "succeeded",
+        "the parked run is not left waiting once its answer has been carried out"
+    );
+
+    core::with_options(
+        desk.root.path(),
+        &turn("asks"),
+        &options(),
+        false,
+        ask("asks", "asks"),
+    )
+    .unwrap();
+    core::with_options(
+        desk.root.path(),
+        &turn("unrelated"),
+        &options(),
+        false,
+        || Ok(()),
+    )
+    .unwrap();
+    assert_eq!(
+        state("asks"),
+        "waiting",
+        "an open question keeps its run parked"
+    );
+
+    answer("asks", "orphan");
+    super::interruption::sweep(desk.root.path(), &desk.db).unwrap();
+    assert_eq!(
+        state("asks"),
+        "succeeded",
+        "a start-up sweep closes one left behind earlier"
+    );
+}
