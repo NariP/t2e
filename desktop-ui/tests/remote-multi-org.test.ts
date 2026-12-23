@@ -815,7 +815,7 @@ test("read-only phone opens one global Today and streams the desktop reply", asy
   await view.find(() => view.doc.body.textContent.includes("From desktop"), "desktop history");
   assert.ok(view.doc.querySelector("textarea").disabled);
   assert.ok(view.calls.has("reply_snapshot"));
-  assert.ok(view.doc.querySelector(".approval-card button").disabled);
+  assert.ok(view.doc.querySelector(".remote-messages .approval-card button").disabled);
   checkPhoneCommands(view.calls);
 });
 
@@ -1319,4 +1319,122 @@ test("an archived conversation on a writable phone explains the state and restor
   );
   await view.click("전송");
   await view.find(() => view.sent.some((s) => s.prompt === "After restore"), "sent after restore");
+});
+
+type PhoneView = Awaited<ReturnType<typeof paired>>;
+const phoneBox = (view: PhoneView) => view.doc.querySelector(".remote-compose-dock textarea");
+function typeOnPhone(view: PhoneView, text: string) {
+  const w = view.doc.defaultView;
+  const box = phoneBox(view);
+  Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype, "value")?.set?.call(box, text);
+  box.dispatchEvent(new w.Event("input", { bubbles: true }));
+}
+function desktopSession(view: PhoneView, initial: Record<string, unknown>) {
+  const w = view.doc.defaultView;
+  const fetch = w.fetch;
+  const stops: unknown[] = [];
+  let state = initial;
+  const patch = (row: { id: string }) => (row.id === "desktop" ? { ...row, ...state } : row);
+  w.fetch = async (url: string, init: RequestInit) => {
+    const { command, args } = url === "/api/rpc" ? JSON.parse(String(init.body)) : {};
+    if (command === "stop_work") {
+      stops.push(args);
+      return { ok: true, json: async () => ({ result: {} }) };
+    }
+    if (command === "reply_snapshot") return { ok: true, json: async () => ({ result: null }) };
+    const response = await fetch(url, init);
+    if (command !== "workspace_sync") return response;
+    const { result } = await response.json();
+    const sessions = result.sessions.map(patch);
+    const details = result.details.map((row: { metadata: { id: string } }) => ({
+      ...row,
+      metadata: patch(row.metadata),
+    }));
+    return { ok: true, json: async () => ({ result: { ...result, sessions, details } }) };
+  };
+  const sync = (next: Record<string, unknown>) => {
+    state = next;
+    w.dispatchEvent(new w.Event("online"));
+  };
+  sync(initial);
+  return { stops, sync };
+}
+
+test("Escape on a phone stops the run once, says it is stopping and hands the unanswered request back", async (t) => {
+  const view = await paired(t, true, true);
+  const w = view.doc.defaultView;
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "phone conversation");
+  const desktop = desktopSession(view, { status: "running", approvals: [] });
+  await view.button("작업 중단");
+  const pressEscape = () =>
+    phoneBox(view).dispatchEvent(
+      new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+  const progress = () => view.doc.querySelector(".remote-messages .chat-progress")?.textContent;
+  assert.equal(progress(), "생각하는 중…");
+  assert.equal(pressEscape(), false);
+  await view.find(() => progress() === "중단하는 중…", "the stop shown before the run ends");
+  assert.equal(phoneBox(view).value, "From desktop");
+  await view.button("다음 차례에 보내기");
+  typeOnPhone(view, "");
+  const stop = await view.find(
+    () => view.doc.querySelector('button[aria-label="작업 중단"]'),
+    "stop button",
+  );
+  assert.ok(stop.disabled, "a stop already asked for cannot be asked for again");
+  pressEscape();
+  assert.deepEqual(desktop.stops, [{ sessionId: "desktop" }]);
+  desktop.sync({ status: "stopped", approvals: [] });
+  await view.find(() => !view.doc.querySelector('button[aria-label="작업 중단"]'), "stopped run");
+  assert.equal(progress(), undefined);
+  checkPhoneCommands(new Set([...view.calls, "stop_work"]));
+});
+
+test("a phone shows one compaction notice, inside the conversation", async (t) => {
+  const view = await paired(t, true, true);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "phone conversation");
+  desktopSession(view, {
+    status: "running",
+    activities: [{ text: "", detail: "t2e:compaction:start" }],
+  });
+  const notices = () => [...view.doc.querySelectorAll(".compaction-notice")];
+  await view.find(() => notices().length > 0, "compaction notice");
+  assert.equal(notices().length, 1);
+  assert.ok(notices()[0].closest(".remote-messages"));
+});
+
+test("a slash on a phone lists commands without keyboard hints, and a tap runs one", async (t) => {
+  const view = await paired(t, true, true);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "phone conversation");
+  typeOnPhone(view, "/ren");
+  const menu = await view.find(
+    () => view.doc.querySelector('[role="listbox"][aria-label="대화 명령"]'),
+    "phone command list",
+  );
+  const options = [...menu.querySelectorAll('[role="option"]')];
+  assert.deepEqual(
+    options.map((option) => option.querySelector("strong")?.textContent),
+    ["/rename"],
+  );
+  assert.ok(menu.closest("[data-touch]"), "rows are tall enough for a finger");
+  assert.doesNotMatch(view.doc.body.textContent, /Enter 선택/u);
+  options[0].click();
+  await view.find(() => phoneBox(view).value === "/rename Daily", "the title ready to edit");
+});
+
+test("a phone reader who scrolls up gets a button back to the latest message", async (t) => {
+  const view = await paired(t, true, true);
+  const w = view.doc.defaultView;
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "phone conversation");
+  const scroller = view.doc.querySelector(".remote-messages");
+  Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 5000 });
+  const latest = () => view.doc.querySelector('button[aria-label="최신 메시지로 이동"]');
+  assert.ok(!latest());
+  scroller.scrollTop = 0;
+  scroller.dispatchEvent(new w.Event("scroll"));
+  const button = await view.find(latest, "latest message button");
+  assert.ok(!button.closest(".remote-messages"), "the button does not scroll away");
+  button.click();
+  await view.find(() => !latest(), "the button leaves");
+  assert.equal(scroller.scrollTop, 5000);
 });

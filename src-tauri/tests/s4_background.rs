@@ -10,7 +10,7 @@ fn s4_project_job_process_commits_one_background_receipt() {
     fs::create_dir(&project).unwrap();
     fs::write(
         project.join("package.json"),
-        r#"{"scripts":{"build":"echo built-by-fixture"}}"#,
+        r#"{"scripts":{"build":"echo built-by-fixture; ulimit -Sn"}}"#,
     )
     .unwrap();
     let db = model::database(&root).unwrap();
@@ -26,7 +26,7 @@ fn s4_project_job_process_commits_one_background_receipt() {
     )
     .unwrap();
     let job = "f6d1d0b2-445b-4fda-8104-a83f266879a4";
-    db.execute("INSERT INTO background_commands(id,thread_id,recipe,script,cwd,state) VALUES(?,'thread','build','echo built-by-fixture',?,'starting')", params![job,path]).unwrap();
+    db.execute("INSERT INTO background_commands(id,thread_id,recipe,script,cwd,state) VALUES(?,'thread','build','echo built-by-fixture; ulimit -Sn',?,'starting')", params![job,path]).unwrap();
 
     assert_eq!(
         db.query_row(
@@ -38,7 +38,9 @@ fn s4_project_job_process_commits_one_background_receipt() {
         0
     );
     for _ in 0..2 {
-        let output = Command::new(env!("CARGO_BIN_EXE_t2e"))
+        let output = Command::new("/bin/sh")
+            .args(["-c", "ulimit -Sn 256 && exec \"$0\" \"$@\""])
+            .arg(env!("CARGO_BIN_EXE_t2e"))
             .arg("--t2e-project-job")
             .arg(&root)
             .arg(job)
@@ -51,7 +53,12 @@ fn s4_project_job_process_commits_one_background_receipt() {
         );
     }
     let receipt: String = db.query_row("SELECT summary FROM async_results WHERE thread_id='thread' AND kind='background' AND target=?", [job], |row| row.get(0)).unwrap();
-    assert_eq!(receipt, "build · complete, exit 0\nbuilt-by-fixture");
+    let (summary, open_files) = receipt.rsplit_once('\n').unwrap();
+    assert_eq!(summary, "build · complete, exit 0\nbuilt-by-fixture");
+    assert!(
+        open_files.parse::<u64>().unwrap() > 256,
+        "the app raises the open file limit it was started with: {open_files}"
+    );
     let (state, notices): (String, i64) = db.query_row(
         "SELECT state,(SELECT count(*) FROM messages WHERE thread_id='thread' AND body='build · complete') FROM background_commands WHERE id=?",
         [job], |row| Ok((row.get(0)?, row.get(1)?)),

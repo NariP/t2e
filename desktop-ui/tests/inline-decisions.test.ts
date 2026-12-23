@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import { type Page, chromium } from "playwright-core";
@@ -185,34 +185,6 @@ test("an answered card keeps what it showed, read-only, with the outcome in plac
   assert.match(old?.textContent ?? "", /Run build[\s\S]*cargo build[\s\S]*이번만 허용/u);
   assert.equal(view.doc.querySelector(".approval-card")?.textContent, "Run build @ child");
   assert.equal(view.doc.querySelector(`[data-decision="p"] p`)?.textContent, "Project · Task");
-});
-
-test("every surface passes its pending card into the transcript instead of a dock", () => {
-  assert.equal(existsSync(resolve(src, "components/pending-dock.tsx")), false);
-  assert.equal(existsSync(resolve(src, "components/bot-task-approvals.tsx")), false);
-  for (const file of ["project-workspace.tsx", "today-workspace.tsx", "remote-app.tsx"]) {
-    const code = component(file);
-    assert.doesNotMatch(code, /PendingDock|BotTaskApprovals|approvals\.map/u, file);
-    assert.match(code, /(?:<DecisionRenderer\s+value|renderDecision)=\{\(a, \w+\) =>/u, file);
-  }
-  assert.match(
-    component("remote-transcript.tsx"),
-    /<DecisionRenderer value=\{renderDecision\}>\s*<VirtualMessages/su,
-  );
-  const timeline = component("virtual-messages.tsx");
-  assert.match(timeline, /<DecisionSlot\s+entry=\{row\.decision\}/u);
-  assert.match(
-    component("project-workspace.tsx"),
-    /header=\{\s*(?:<>\s*\{)?follow\.away && \(\s*<LatestMessageButton\s+className="transcript-latest"/u,
-  );
-  assert.match(
-    component("today-workspace.tsx"),
-    /className="today-composer-dock">\s*\{conversation && follow\.away && \(\s*<LatestMessageButton className="transcript-latest"/u,
-  );
-  assert.match(
-    component("remote-transcript.tsx"),
-    /<LatestMessageButton className="remote-latest"/u,
-  );
 });
 
 let harness: Promise<string> | undefined;
@@ -404,4 +376,19 @@ test("a reader scrolled up keeps the same lines in place when a card is answered
   const { scrollHeight: _, ...kept } = before;
   const { scrollHeight: __, ...after } = await positions(page);
   assert.deepEqual(after, kept);
+});
+
+test("the waiting line breathes, and holds still for readers who reduce motion", async (t) => {
+  const page = await open(t);
+  await page.addStyleTag({ content: component("chat-progress.css") });
+  const motion = () =>
+    page.evaluate(() => {
+      const line = document.createElement("output");
+      line.className = "chat-progress";
+      document.body.replaceChildren(line);
+      return getComputedStyle(line).animationName;
+    });
+  assert.equal(await motion(), "none");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  assert.equal(await motion(), "t2e-breathe");
 });

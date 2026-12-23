@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
 import { buildUi as build } from "../support/ui.mjs";
@@ -19,6 +18,13 @@ import {ChatGit} from "./components/chat-blocks/git";
 window.artifacts=()=>createRoot(document.getElementById("root")).render(<RemoteArtifacts projectId="p" canEdit={false}/>);
 window.git=()=>createRoot(document.getElementById("root")).render(<ChatGit card={{op:"rebase",result:"conflict",state:{branch:"b",base:"main",conflicts:["old"]}}} sessionId="s" canExecute/>);
 import {ChatSuggestion} from "./components/suggestions-panel";
+import {ChatAddonDraft} from "./components/chat-blocks/addon-draft";
+import {ChatConnectorDraft} from "./components/chat-blocks/connector-draft";
+import {notifyMacOnly} from "./components/mac-only";
+import {Toaster} from "./components/ui/toast";
+import {PanelOpener} from "./components/workbench";
+import {openPhonePanel} from "./lib/phone-panels";
+window.drafts=()=>createRoot(document.getElementById("root")).render(<PanelOpener open={(id,org)=>openPhonePanel(id,{},notifyMacOnly,org)}><ChatAddonDraft id="addon" canExecute/><ChatConnectorDraft id="connector" canExecute/><Toaster/></PanelOpener>);
 window.openCard=(canExecute)=>createRoot(document.getElementById("root")).render(<ChatSuggestion id="proposal-1" canExecute={canExecute}/>);
 `,
   },
@@ -176,11 +182,32 @@ test("continuing a git conflict reports conflict without success", async (t) => 
   assert.ok(!view.doc.querySelector("output"));
   assert.match(view.doc.querySelector("[role=alert]").textContent, /conflict/u);
 });
-test("Mac-only export and account setup keep their buttons on the phone", () => {
-  const card = (block) =>
-    readFileSync(`desktop-ui/src/components/chat-blocks/${block}.tsx`, "utf8");
-  for (const block of ["addon-draft", "connector-draft"])
-    assert.ok(!card(block).includes("Mac에서 열어 주세요"), block);
-  assert.ok(card("addon-draft").includes("notifyMacOnly"));
-  assert.ok(!card("connector-draft").includes("remoteWorkspace"));
+test("export and account setup keep their buttons on the phone and say they need the Mac", async (t) => {
+  const context = { org: "personal", project: null };
+  const manifest = { name: "Sample", version: "1.0.0", panels: [], actions: [] };
+  const draft = (kind, rest) => ({
+    kind,
+    context,
+    bundle: { manifest: { ...manifest, kind }, files: {} },
+    ...rest,
+  });
+  const commands = [];
+  const { view, w } = await mountedPhone(t, ({ command }) => {
+    commands.push(command);
+    return command === "addon_draft_review"
+      ? draft("addon", { id: "addon", state: "saved", artifactId: "saved-addon" })
+      : draft("connector", { id: "connector", state: "draft", requiresAuth: true, accounts: [] });
+  });
+  w.drafts();
+  await view.click("내보내기");
+  await view.find(
+    () => view.doc.body.textContent.includes("내보내기 · Mac 전용 기능이에요"),
+    "export needs the Mac",
+  );
+  await view.click("키 등록 열기");
+  await view.find(
+    () => /키[^·]* · Mac 전용 기능이에요/u.test(view.doc.body.textContent),
+    "account setup needs the Mac",
+  );
+  assert.deepEqual(commands.sort(), ["addon_draft_review", "connector_draft_review"]);
 });

@@ -60,20 +60,6 @@ test("names that start with the query come first, then names that contain it, th
   );
 });
 
-test("slash commands and bot mentions share one list and one keyboard path", () => {
-  const launcher = read("components/slash-launcher.tsx");
-  assert.match(launcher, /<InlineMenu/u);
-  assert.match(launcher, /findTrigger\(/u);
-  assert.match(launcher, /matchMentionBots\(/u);
-  assert.match(read("components/remote-app.tsx"), /<InlineMenu/u);
-  for (const view of ["today-workspace.tsx", "project-workspace.tsx"])
-    assert.doesNotMatch(read(`components/${view}`), /BotMentionPopover|useBotMentions/u);
-  const menu = read("components/inline-menu.tsx");
-  assert.match(menu, /role="listbox"/u);
-  assert.match(menu, /role="option"/u);
-  assert.match(menu, /↑↓ 이동 · Enter 선택 · Esc 닫기/u);
-});
-
 test("a list row is one compact line, taller only for touch", async () => {
   const { JSDOM } = await import("jsdom");
   const css = read("components/inline-menu.css");

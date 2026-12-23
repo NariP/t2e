@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { applyStyles } from "../support/ui.mjs";
 import { botApp, helpers, noErrors, refreshed, screen, until } from "./bot-helpers.mjs";
 
 test("bot proposals called from Today show creation cards that create or hide the bot, the roster groups bots per organization and keeps a dragged order", async (t) => {
@@ -102,6 +103,12 @@ test("bot proposals called from Today show creation cards that create or hide th
   assert.ok(!s.text().includes("Spare Helper"));
   const before = names("Personal");
   const moving = [...group("Personal").querySelectorAll(".bot-roster-row")][1];
+  await applyStyles(s.doc(), "desktop-ui/src/components/bot-roster.css");
+  assert.equal(
+    s.w().getComputedStyle(moving).touchAction,
+    "pan-y",
+    "a finger on a row that can be dragged still scrolls the list",
+  );
   const Pointer = s.w().PointerEvent ?? s.w().MouseEvent;
   const fire = (type, y) =>
     moving.dispatchEvent(

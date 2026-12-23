@@ -1,24 +1,49 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import test from "node:test";
+import { uiClock } from "../../tests/support/ui-clock.mjs";
+import { renderComponent } from "../../tests/support/ui.mjs";
 import { isFirstLoad } from "../src/lib/chat-loading.ts";
-const src = resolve(import.meta.dirname, "../src/components");
+
 test("only a conversation with no messages yet shows the loading screen", () => {
   assert.equal(isFirstLoad({ summaryOnly: true, messages: [] }), true);
   assert.equal(isFirstLoad({ summaryOnly: true, messages: [{}] }), false);
   assert.equal(isFirstLoad({ summaryOnly: false, messages: [] }), false);
   assert.equal(isFirstLoad({ messages: [] }), false);
 });
-test("the transcript draws nothing else while the loading screen is up", () => {
-  const view = readFileSync(resolve(src, "virtual-messages.tsx"), "utf8");
-  assert.match(view, /<ChatLoading loading=\{firstLoad\}/u);
-  assert.match(view, /\{!firstLoad && <LoadedVirtualMessages/u);
-});
-test("the loading screen fades out and holds still for reduced motion", () => {
-  const view = readFileSync(resolve(src, "chat-loading.tsx"), "utf8");
-  assert.match(view, /transition-opacity/u);
-  assert.match(view, /data-\[leaving\]:opacity-0/u);
-  assert.match(view, /motion-reduce:transition-none/u);
-  assert.match(view, /motion-reduce:animate-none/u);
+
+test("a conversation draws only the loading screen until its messages arrive, then takes the screen away", async (t) => {
+  const view = await renderComponent(t, {
+    setup: `
+      import { useRef, useState } from "react";
+      import { VirtualMessages } from "./components/virtual-messages";
+      const session = { id: "s", projectId: "p", provider: "codex", title: "Thread", status: "idle",
+        settingsHistory: [], activities: [], updatedAt: "2026-01-01", messages: [], summaryOnly: true };
+      const messages = [{ id: "1", role: "user", text: "Hello" }, { id: "2", role: "assistant", text: "Hi" }];
+      function Host() {
+        const scroll = useRef(null);
+        const [loaded, setLoaded] = useState(false);
+        window.load = () => setLoaded(true);
+        const current = loaded ? { ...session, messages, summaryOnly: false } : session;
+        return (
+          <div ref={scroll}>
+            <VirtualMessages session={current} projectId="p" name="Codex" scrollRef={scroll} />
+          </div>
+        );
+      }
+    `,
+    component: "<Host />",
+    invoke: () => new Promise(() => {}),
+  });
+  const w = view.doc.defaultView;
+  const clock = uiClock({ minimum: 300 });
+  clock.attach(w);
+  const loading = () => view.screen.queryByText("대화 불러오는 중…");
+  const transcript = () => view.doc.querySelector(".virtual-messages");
+  assert.ok(loading());
+  assert.ok(!transcript(), "no transcript under the loading screen");
+  await w.flush(async () => w.load());
+  assert.equal(transcript()?.getAttribute("data-message-count"), "2");
+  assert.ok(loading()?.closest("[data-leaving]"), "the screen starts to leave");
+  await w.flush(() => clock.advance(300));
+  assert.ok(!loading(), "the screen is gone");
 });

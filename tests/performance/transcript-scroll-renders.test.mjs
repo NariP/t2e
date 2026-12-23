@@ -157,7 +157,9 @@ test("typing beside 500 messages redraws the composer but not the transcript or 
     activities: [{ detail: "t2e:compaction:start" }],
   });
   await view.settle();
-  assert.ok(view.doc.querySelector(".compaction-notice"), "the current session still updates");
+  const notices = [...view.doc.querySelectorAll(".compaction-notice")];
+  assert.equal(notices.length, 1, "the current session still updates");
+  assert.ok(notices[0].closest(".work-transcript"), "the notice stays out of the composer");
   t.diagnostic(
     `${initial.length} mounted rows retained, ${edits} composer renders, zero unrelated renders`,
   );

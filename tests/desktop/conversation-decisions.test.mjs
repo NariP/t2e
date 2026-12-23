@@ -22,7 +22,7 @@ test("a question and an approval raised by the runner show as cards in that conv
   await ui.openProjects();
   await ui.click("sample-app");
   await ui.send("Fixture multiple-choice question");
-  const card = () => view.doc.querySelector(".approval-card");
+  const card = () => view.doc.querySelector(".work-transcript .approval-card");
   await until(() => card()?.textContent.includes("Which day?"), "question card");
   const [thread] = await ask(app, { kind: "threads", space: project, search: "", archived: false });
   const pending = () => ask(app, { kind: "pendingDecisions", thread: thread.id });

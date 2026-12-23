@@ -9,7 +9,7 @@ test("Escape in the composer stops the run, keeps the draft and holds the queued
   await ui.openProjects();
   await ui.click("sample-app");
   await ui.send("Fixture long run: escape");
-  await ui.button("작업 중단");
+  assert.equal((await ui.button("작업 중단")).title, "중단 (Esc)");
   await ui.send("Queued next");
   const queued = () => ui.all(".followup-text").some((el) => el.textContent === "Queued next");
   await until(queued, "the next message waits");
@@ -44,4 +44,42 @@ test("Escape in the composer stops the run, keeps the draft and holds the queued
   assert.equal((await ui.composer()).value, "draft stays");
   assert.ok(queued(), "the held message is still listed");
   assert.ok(!(await runs(app)).some((run) => run.text === "Queued next"), "it was not sent");
+});
+
+test("Escape in Today stops the run once, says it is stopping and hands the unanswered request back", async (t) => {
+  const stops = [];
+  const stopped = Promise.withResolvers();
+  t.after(() => stopped.resolve());
+  const app = await conversationApp(
+    t,
+    {},
+    {
+      commands: {
+        stop_work: async (args) => {
+          stops.push(args.sessionId);
+          await stopped.promise;
+        },
+      },
+    },
+  );
+  const ui = dom(app.view);
+  const box = () => app.view.doc.querySelector(".today-composer textarea:enabled");
+  const progress = () => app.view.doc.querySelector(".today-conversation .chat-progress");
+  const request = "Fixture long run: today";
+  ui.type(await until(box, "Today composer"), request);
+  await ui.click("요청 보내기");
+  await until(
+    () => progress()?.textContent === "생각하는 중…",
+    "the saved request waits for a reply",
+  );
+  assert.equal(ui.key(box(), "Escape"), false, "Escape is handled as a stop");
+  await until(
+    () => progress()?.textContent === "중단하는 중…",
+    "the stop shown before the run ends",
+  );
+  await until(() => box()?.value === request, "the request is back in the composer");
+  ui.key(box(), "Escape");
+  const { sessions } = await ask(app, { kind: "rendererIndex" });
+  const today = sessions.find((session) => session.spaceKind === "today");
+  assert.deepEqual(stops, [today.id]);
 });

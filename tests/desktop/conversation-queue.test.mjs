@@ -251,3 +251,45 @@ test("Enter pressed while the last model is still being checked sends once the c
   );
   assert.deepEqual(await sent(), ["First request", "Second request"]);
 });
+
+test("a Today request that cannot be sent stays in the conversation to send again or drop", async (t) => {
+  let rejections = 2;
+  const app = await conversationApp(
+    t,
+    {},
+    {
+      commands: {
+        async workspace_run(_, forward) {
+          if (rejections-- > 0) throw Error("Synthetic run rejection");
+          return forward();
+        },
+      },
+    },
+  );
+  const ui = dom(app.view);
+  const say = async (text) => {
+    const box = await until(
+      () => app.view.doc.querySelector(".today-composer textarea:enabled"),
+      "Today composer",
+    );
+    ui.type(box, text);
+    await ui.click("요청 보내기");
+  };
+  const failed = (text) =>
+    ui
+      .all(".today-conversation [data-failed-message]")
+      .find((el) => el.querySelector(".markdown")?.textContent === text);
+  await say("drop me");
+  await until(() => failed("drop me"), "first failed request");
+  await say("send me again");
+  await until(() => failed("send me again"), "second failed request");
+  failed("drop me").querySelector('[aria-label="전송 취소"]').click();
+  await until(() => !failed("drop me"), "dropped request");
+  failed("send me again").querySelector('[aria-label="다시 보내기"]').click();
+  await ui.shows("Local runner response");
+  assert.equal(ui.all("[data-failed-message]").length, 0);
+  assert.deepEqual(
+    (await runs(app)).map((run) => run.text),
+    ["send me again"],
+  );
+});

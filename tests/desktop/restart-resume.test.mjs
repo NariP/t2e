@@ -106,6 +106,8 @@ test("an uncertain delivery offers one explicit continuation without replaying t
     () => view.doc.body.textContent.includes("실행이 중단됐어요"),
     "interruption notice",
   );
+  assert.equal(view.doc.body.textContent.match(/중단됐/gu).length, 1, "reported in one place");
+  assert.ok(!view.doc.querySelector(".session-banner"), "no banner above the conversation");
   const before = await feed(app, thread.id);
   assert.ok(!before.includes(NOTE));
   assert.ok(!before.includes("Resumed work finished"));

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
+import { computedStyles } from "../../tests/support/ui.mjs";
 import { tagRanges, tagSegments, taggedSkills } from "../src/lib/skill-tags.ts";
 
 const catalog = [
@@ -76,25 +76,20 @@ test("the highlight layer repeats the draft exactly, marking only the tags", () 
   assert.deepEqual(tagSegments("plain", []), [{ text: "plain" }]);
 });
 
-test("the shared composer draws tag highlights from the launcher", () => {
-  const src = resolve(import.meta.dirname, "../src/components");
-  const composer = readFileSync(resolve(src, "chat-composer.tsx"), "utf8");
-  assert.match(composer, /<TagHighlights\s+input=\{inputRef\}/u);
-  assert.match(readFileSync(resolve(src, "slash-launcher.tsx"), "utf8"), /tags: tagRanges\(/u);
-  const css = readFileSync(resolve(src, "tag-highlights.css"), "utf8");
-  assert.match(css, /pointer-events: none/u);
-  assert.match(css, /white-space: pre-wrap/u);
-});
-test("the composer's row layout for its child blocks leaves the highlight layer alone", () => {
-  const css = readFileSync(
-    resolve(import.meta.dirname, "../src/components/chat-composer.css"),
-    "utf8",
+test("the highlight layer lies over the draft without taking clicks or joining the composer's rows", async (t) => {
+  const components = resolve(import.meta.dirname, "../src/components");
+  const style = await computedStyles(
+    t,
+    `<form class="work-compose"><div class="tag-highlights"></div><div class="row"></div></form>`,
+    resolve(components, "chat-composer.css"),
+    resolve(components, "tag-highlights.css"),
   );
-  const rows = [
-    ...css.matchAll(/\.work-compose\s*>\s*:is\(div, \[data-block="div"\]\)([^{,]*)\{/gu),
-  ]
-    .map((m) => m[1] ?? "")
-    .filter((rest) => !rest.includes(">"));
-  assert.ok(rows.length > 0);
-  for (const rest of rows) assert.match(rest, /:not\(\.tag-highlights\)/u);
+  const layer = style(".tag-highlights");
+  assert.deepEqual(
+    [layer.position, layer.pointerEvents, layer.whiteSpace],
+    ["absolute", "none", "pre-wrap"],
+  );
+  const placed = (selector: string) => [style(selector).display, style(selector).marginTop];
+  assert.deepEqual(placed(".row"), ["flex", "10px"]);
+  assert.deepEqual(placed(".tag-highlights"), ["block", "0"]);
 });

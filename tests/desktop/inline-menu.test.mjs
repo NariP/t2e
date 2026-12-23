@@ -37,6 +37,7 @@ test("a slash in the middle of a draft offers skills and screens, and picking on
 
   ui.type(box, "check the build /");
   await until(() => names().includes("/terminal"), "screens listed mid-draft");
+  assert.match(ui.text(), /↑↓ 이동 · Enter 선택 · Esc 닫기/u);
   assert.ok(!names().includes("/clear"), "runner commands stay out of the middle of a draft");
   assert.ok(!names().includes("/storage"), "request commands stay out of the middle of a draft");
   assert.ok(ui.all(".inline-group").some((el) => el.textContent === "화면"));
@@ -88,5 +89,7 @@ test("a bot mention is picked from the same list with the keyboard", async (t) =
   assert.equal(key(box, "Enter"), false, "Enter picks the highlighted bot");
   await until(() => box.value === `ask ${second} `, "mention inserted");
   assert.deepEqual(options(), []);
+  const tag = view.doc.querySelector('.today-composer .tag-highlights mark[data-kind="bot"]');
+  assert.equal(tag?.textContent, second, "the mention is highlighted in the draft");
   assert.ok(["@Builder", "@{Review Lead}"].includes(second));
 });

@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import test from "node:test";
 import { phoneRoute } from "../src/lib/phone-panels.ts";
 import { phoneCommand, phoneCommands } from "../src/lib/remote-slash.ts";
@@ -52,13 +50,4 @@ test("a typed phone command resolves by its first word only", () => {
   assert.equal(phoneCommand("/terminal"), undefined);
   assert.equal(phoneCommand("rename"), undefined);
   assert.ok(phoneCommand("/storage")?.prompt);
-});
-
-test("a bot row scrolls with the list and only a long press reorders it", () => {
-  const css = readFileSync(
-    resolve(import.meta.dirname, "../src/components/bot-roster.css"),
-    "utf8",
-  );
-  const rule = css.match(/\.bot-roster-row\.draggable\s*\{[^}]*\}/)?.[0] ?? "";
-  assert.match(rule, /touch-action:\s*pan-y/);
 });

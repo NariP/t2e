@@ -116,17 +116,6 @@ test("failures are scoped and a retry or dismissal removes only the matching ent
   assert.ok(doc.querySelector("[data-submitted-message]"));
 });
 
-for (const name of ["today", "project"]) {
-  test(`${name} workspace routes failures through the timeline without FailedDraft`, async () => {
-    const code = await readFile(resolve(src, `components/${name}-workspace.tsx`), "utf8");
-    assert.equal(code.includes("FailedDraft"), false);
-    const timeline = code.slice(code.indexOf("<SubmittedMessage")).split("/>")[0];
-    assert.match(timeline, /failed=\{submission\.failedItems\}/u);
-    assert.match(timeline, /onRetry=/u);
-    assert.match(timeline, /onDismiss=/u);
-  });
-}
-
 test("a message being sent uses the same bubble rules as the saved one", async () => {
   const css = await readFile(resolve(src, "components/transcript.css"), "utf8");
   const { window } = new JSDOM(`<style>${css}</style>

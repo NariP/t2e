@@ -1,12 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import test from "node:test";
-import { JSDOM } from "jsdom";
 import { escapeAction, requestStop, stopping, unansweredRequest } from "../src/lib/stopping.ts";
-
-const src = resolve(import.meta.dirname, "../src");
-const read = (file: string) => readFileSync(resolve(src, file), "utf8");
 
 test("Escape does one thing at a time and stops a run only when nothing else claims it", () => {
   const idle = { composing: false, editing: false, menuOpen: false, running: false };
@@ -59,33 +53,4 @@ test("only a request that has no answer yet is offered back to the composer", ()
     undefined,
   );
   assert.equal(unansweredRequest(undefined), undefined);
-});
-
-test("the shared composer wires Escape and the stop button to the same guarded stop", () => {
-  const composer = read("components/chat-composer.tsx");
-  assert.match(composer, /escapeAction\(\{/u);
-  assert.match(composer, /title="중단 \(Esc\)"/u);
-  assert.match(composer, /disabled=\{actions\.stopDisabled \|\| actions\.stopping\}/u);
-  assert.match(composer, /onClick=\{onStop\}/u);
-  for (const view of ["today-workspace.tsx", "project-workspace.tsx", "remote-app.tsx"]) {
-    const text = read(`components/${view}`);
-    assert.match(text, /useStopControls\(/u, `${view} shows the stop immediately`);
-    assert.match(text, /\.\.\.stopControls,/u, `${view} can hand the request back`);
-  }
-});
-
-test("the reply slot says it is stopping, and waiting text breathes without dots", () => {
-  const timeline = read("components/virtual-messages.tsx");
-  assert.match(timeline, /isStopping \? "중단하는 중…"/u);
-  assert.match(read("components/task-results.tsx"), /"생각하는 중…"/u);
-  assert.doesNotMatch(read("components/chat-progress.tsx"), /chat-progress-dots/u);
-  const css = read("components/chat-progress.css");
-  const { window } = new JSDOM(`<style>${css}</style><output class="chat-progress">x</output>`);
-  const node = window.document.querySelector(".chat-progress");
-  assert.ok(node);
-  assert.match(window.getComputedStyle(node).animation, /t2e-breathe/u);
-  assert.match(
-    css,
-    /prefers-reduced-motion: reduce\)[\s\S]*\.chat-progress[\s\S]*animation: none/u,
-  );
 });

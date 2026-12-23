@@ -147,7 +147,7 @@ test("project_reconnect lists disconnected imported projects, requires approval 
     until(
       () =>
         ui
-          .all(".approval-card")
+          .all(".today-conversation .approval-card")
           .find((el) => el.textContent.includes("이관 프로젝트 다시 연결 · Garden notes")),
       "project_reconnect approval card",
     );
