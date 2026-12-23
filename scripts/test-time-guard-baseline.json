@@ -79,83 +79,11 @@
     "waits": 0,
     "clock": 2
   },
-  "tests/desktop/addon-chat-lifecycle.test.mjs": {
-    "waits": 1,
-    "clock": 0
-  },
-  "tests/desktop/addon-draft-cards.test.mjs": {
-    "waits": 1,
-    "clock": 0
-  },
   "tests/desktop/addon-helpers.mjs": {
     "waits": 1,
     "clock": 0
   },
-  "tests/desktop/app-update.test.mjs": {
-    "waits": 1,
-    "clock": 0
-  },
-  "tests/desktop/bot-chat.test.mjs": {
-    "waits": 1,
-    "clock": 0
-  },
-  "tests/desktop/bot-composer-tier.test.mjs": {
-    "waits": 1,
-    "clock": 0
-  },
-  "tests/desktop/bot-helpers.mjs": {
-    "waits": 1,
-    "clock": 0
-  },
-  "tests/desktop/bot-report.test.mjs": {
-    "waits": 0,
-    "clock": 1
-  },
-  "tests/desktop/bot-roster.test.mjs": {
-    "waits": 3,
-    "clock": 0
-  },
-  "tests/desktop/bot-work.test.mjs": {
-    "waits": 0,
-    "clock": 1
-  },
-  "tests/desktop/composer-scenario.mjs": {
-    "waits": 1,
-    "clock": 0
-  },
-  "tests/desktop/connector-cards.test.mjs": {
-    "waits": 3,
-    "clock": 0
-  },
-  "tests/desktop/conversation-decisions.test.mjs": {
-    "waits": 1,
-    "clock": 0
-  },
   "tests/desktop/conversation-helpers.mjs": {
-    "waits": 1,
-    "clock": 0
-  },
-  "tests/desktop/conversation-panes.test.mjs": {
-    "waits": 4,
-    "clock": 0
-  },
-  "tests/desktop/conversation-relay.test.mjs": {
-    "waits": 1,
-    "clock": 0
-  },
-  "tests/desktop/conversation-runs.test.mjs": {
-    "waits": 1,
-    "clock": 0
-  },
-  "tests/desktop/conversation-sent-bubble.test.mjs": {
-    "waits": 0,
-    "clock": 1
-  },
-  "tests/desktop/creative-generation.test.mjs": {
-    "waits": 0,
-    "clock": 1
-  },
-  "tests/desktop/creative-polish.test.mjs": {
     "waits": 1,
     "clock": 0
   },

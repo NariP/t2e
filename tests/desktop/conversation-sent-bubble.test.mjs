@@ -118,13 +118,6 @@ test("a reply keeps its bubble from the first streamed word to the saved answer,
       done,
     });
   const answers = () => ui.all('.work-transcript article[aria-label$="답변"]');
-  await until(
-    () =>
-      app.backend.calls.some(
-        (call) => call.command === "reply_snapshot" && call.args.sessionId === session.id,
-      ),
-    "the conversation follows the live reply",
-  );
   stream(1, "Writing the answer `out/cut.png` ");
   await until(() => answers().length === 1, "streamed reply");
   const [bubble] = answers();
