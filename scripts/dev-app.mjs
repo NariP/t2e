@@ -71,14 +71,15 @@ const HELPER_ARGUMENTS = ["--collect-notifications", "chrome-extension://"];
 export function appRunning(processes) {
   return processes.some((line) => {
     const at = line.indexOf(BINARY);
-    if (at < 0) return false;
+    const isTheProgram = at >= 0 && !/\s/u.test(line.slice(0, at).replace(/^\d+ /u, ""));
+    if (!isTheProgram) return false;
     const args = line.slice(at + BINARY.length).trim();
     return !HELPER_ARGUMENTS.some((helper) => args.startsWith(helper));
   });
 }
 
-const isRunning = () =>
-  appRunning(spawnSync("pgrep", ["-fl", BINARY], { encoding: "utf8" }).stdout.split("\n"));
+const matching = () => spawnSync("pgrep", ["-fl", BINARY], { encoding: "utf8" }).stdout.split("\n");
+const isRunning = () => appRunning(matching());
 
 async function install(built, force) {
   const busy = runningWork(
@@ -91,7 +92,9 @@ async function install(built, force) {
   run("codesign", ["--verify", "--deep", "--strict", built]);
   spawnSync("osascript", ["-e", `tell application id "${DEV_ID}" to quit`], { stdio: "ignore" });
   for (let n = 0; n < 30 && isRunning(); n++) await delay(1000);
-  if (isRunning()) throw Error("t2e.Dev did not quit. Close it and run this again.");
+  const left = matching().filter((line) => appRunning([line]));
+  if (left.length)
+    throw Error(`t2e.Dev did not quit. Close it and run this again.\n${left.join("\n")}`);
   const target = join("/Applications", NAME);
   const staged = `${target}.new`;
   await rm(staged, { recursive: true, force: true });

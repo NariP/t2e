@@ -534,4 +534,22 @@ fn a_run_parked_on_a_question_after_a_runner_switch_closes_with_its_continuation
         "succeeded",
         "a start-up sweep closes one left behind earlier"
     );
+
+    core::with_options(
+        desk.root.path(),
+        &turn("left"),
+        &options(),
+        false,
+        ask("left", "left"),
+    )
+    .unwrap();
+    model::recover_after_restart(desk.root.path()).unwrap();
+    assert_eq!(
+        state("left"),
+        "waiting",
+        "an open question survives a restart"
+    );
+    answer("left", "gone");
+    model::recover_after_restart(desk.root.path()).unwrap();
+    assert_eq!(state("left"), "succeeded", "starting the app closes it");
 }

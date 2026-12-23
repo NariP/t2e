@@ -1007,6 +1007,7 @@ pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
         decisions::settle(tx, decisions::Settlement::ExpireLoginAfterRestart, [])
     })?;
     crate::jobs::close_left_running(&db)?;
+    crate::jobs::close_left_parked(&db)?;
     let mut resumed = restart_unstarted(&mut db, chrono::Utc::now().timestamp())?;
     let reviews = table_exists(&db, "peer_reviews")?;
     let review = if reviews {

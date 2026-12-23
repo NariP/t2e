@@ -74,4 +74,9 @@ test("helper processes that share the app binary do not count as the app still r
     "unknown arguments stay on the safe side",
   );
   assert.equal(appRunning(["", "812 /usr/bin/other"]), false);
+  assert.equal(
+    appRunning([`90 /bin/zsh -c ls -la ${bin}`, `91 sample ${bin}`]),
+    false,
+    "a command that only mentions the app is not the app",
+  );
 });

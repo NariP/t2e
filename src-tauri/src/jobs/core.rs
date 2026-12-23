@@ -480,6 +480,11 @@ pub(super) fn release_answered(db: &Connection, thread: Option<&str>, state: Sta
     }
     Ok(())
 }
+/// The sweep runs only while something is due, so runs left parked by an earlier session are
+/// closed when the app starts.
+pub fn close_left_parked(db: &Connection) -> Result<()> {
+    release_answered(db, None, State::Succeeded)
+}
 fn settle_watchers(
     db: &Connection,
     thread: &str,
