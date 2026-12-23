@@ -1,0 +1,271 @@
+import { ErrorLine } from "@/components/ui/error-line";
+import { errorMessage } from "@/lib/error-text";
+import { formatDate } from "@/lib/format";
+import { useHostEvent } from "@/lib/host-events";
+import type { OverlaySettings as Overlay, Remembered, WindowRef } from "@/lib/ipc.generated";
+import { useAction } from "@/lib/use-action";
+import { call } from "@/lib/workspace";
+import { Trash2, X } from "lucide-react";
+import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
+import { Button } from "./ui/button";
+import { Select } from "./ui/select";
+import { Switch } from "./ui/switch";
+
+const SHOWN = 20;
+
+function windowLine(window: WindowRef) {
+  return window.windowTitle || "창 제목 없음 · 이 앱의 창이 하나일 때 붙입니다";
+}
+
+function ListHead({
+  title,
+  hint,
+  count,
+  onClear,
+  disabled,
+}: {
+  title: string;
+  hint: string;
+  count: number;
+  onClear: () => void;
+  disabled: boolean;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <span className="settings-label">
+        <span className="inline-flex items-center gap-2">
+          {title}
+          {count > 0 && <span className="settings-pill is-brand">{count}개</span>}
+        </span>
+        <small>{hint}</small>
+      </span>
+      {count > 0 && (
+        <Button variant="outline" size="sm" disabled={disabled} onClick={onClear}>
+          모두 지우기
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function ListRow({
+  title,
+  detail,
+  meta,
+  children,
+}: {
+  title: string;
+  detail: string;
+  meta?: string;
+  children: ReactNode;
+}) {
+  return (
+    <li className="flex min-h-11 items-center gap-2.5 rounded-lg border border-border bg-secondary/30 py-2 pr-2 pl-3">
+      <span className="flex min-w-0 flex-1 flex-col gap-px">
+        <span className="truncate text-[13.5px] font-semibold">{title}</span>
+        <span className="truncate text-xs text-muted-foreground">{detail}</span>
+      </span>
+      {meta && <span className="shrink-0 text-xs text-muted-foreground">{meta}</span>}
+      {children}
+    </li>
+  );
+}
+
+function RememberedRow({
+  item,
+  disabled,
+  onForget,
+}: {
+  item: Remembered;
+  disabled: boolean;
+  onForget: () => void;
+}) {
+  const detail = item.opensApp ? `${item.name} · 앱` : `${item.name} · ${item.target}`;
+  return (
+    <ListRow
+      title={`"${item.request}"`}
+      detail={detail}
+      meta={`${item.uses}번 · ${formatDate(item.usedAt * 1000, { month: "long", day: "numeric" })}`}
+    >
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        className="settings-icon-danger"
+        aria-label={`${item.request} 기억 지우기`}
+        disabled={disabled}
+        onClick={onForget}
+      >
+        <Trash2 />
+      </Button>
+    </ListRow>
+  );
+}
+
+export function OverlaySettings() {
+  const [overlay, setOverlay] = useState<Overlay | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  const { busy, error, run } = useAction("");
+  const act = (work: () => Promise<Overlay>, fallback: string) =>
+    void run(
+      async () => setOverlay(await work()),
+      (cause) => errorMessage(cause, fallback),
+    );
+  const load = useEffectEvent(() =>
+    act(() => call("overlay_settings"), "티이 오버레이 설정을 읽지 못했어요."),
+  );
+  useEffect(() => load(), []);
+  useHostEvent("t2e:overlay-settings", () => load());
+  const set = (change: {
+    enabled?: boolean;
+    shortcut?: Overlay["settings"]["shortcut"];
+    attachFrontmostWindow?: boolean;
+    remember?: boolean;
+  }) => act(() => call("overlay_settings_set", change), "설정을 바꾸지 못했어요.");
+  const forgetWindow = (window: WindowRef | null) =>
+    act(() => call("overlay_window_forget", { window }), "선택한 창을 지우지 못했어요.");
+  const forgetRequest = (request: string | null) =>
+    act(() => call("overlay_shortcut_forget", { request }), "실행 목록을 지우지 못했어요.");
+
+  const settings = overlay?.settings;
+  const remembered = overlay?.remembered ?? [];
+  const listed = showAll ? remembered : remembered.slice(0, SHOWN);
+  return (
+    <section className="settings-section">
+      <div className="settings-group-head">
+        <div className="settings-head-group">
+          <h3>티이 오버레이</h3>
+          <p className="settings-hint">
+            어느 화면에서든 띄워 맥을 대신 조작하게 하는 작은 창입니다. 여기서 바꾸는 내용은 오늘
+            대화에서 말로도 바꿀 수 있습니다.
+          </p>
+        </div>
+      </div>
+      <ErrorLine>{error}</ErrorLine>
+      {settings && (
+        <div className="settings-card">
+          <div className="settings-row">
+            <span className="settings-label">
+              티이 오버레이 사용
+              <small>끄면 단축키를 눌러도 열리지 않습니다.</small>
+            </span>
+            <Switch
+              label="티이 오버레이 사용"
+              checked={settings.enabled}
+              disabled={busy}
+              onChange={(enabled) => set({ enabled })}
+            />
+          </div>
+          <div className="settings-row">
+            <span className="settings-label">여는 단축키</span>
+            <Select
+              label="여는 단축키"
+              value={settings.shortcut}
+              disabled={busy}
+              onValueChange={(next) => {
+                if (next === "Alt+Space" || next === "Alt+Shift+Space") set({ shortcut: next });
+              }}
+              options={[
+                { value: "Alt+Space", label: "⌥ Space" },
+                { value: "Alt+Shift+Space", label: "⌥ ⇧ Space" },
+              ]}
+            />
+          </div>
+          <div className="settings-row">
+            <span className="settings-label">
+              창 정보 붙이기
+              <small>
+                요청을 보낼 때 앱 이름과 창 제목만 함께 보냅니다. 창 안의 내용은 보내지 않습니다.
+              </small>
+            </span>
+            <Switch
+              label="창 정보 붙이기"
+              checked={settings.attachFrontmostWindow}
+              disabled={busy}
+              onChange={(attachFrontmostWindow) => set({ attachFrontmostWindow })}
+            />
+          </div>
+          <div className="flex flex-col gap-2 border-t border-border px-4 py-3.5">
+            <ListHead
+              title="선택한 창"
+              hint="오버레이의 과녁 버튼으로 선택한 창입니다. 비어 있으면 보이는 창 전체를 붙입니다."
+              count={settings.windows.length}
+              disabled={busy}
+              onClear={() => forgetWindow(null)}
+            />
+            {settings.windows.length ? (
+              <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label="선택한 창">
+                {settings.windows.map((window) => (
+                  <ListRow
+                    key={`${window.bundleId}\n${window.windowTitle}`}
+                    title={window.appName}
+                    detail={windowLine(window)}
+                  >
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label={`${window.appName} 선택 지우기`}
+                      disabled={busy}
+                      onClick={() => forgetWindow(window)}
+                    >
+                      <X />
+                    </Button>
+                  </ListRow>
+                ))}
+              </ul>
+            ) : (
+              <p className="settings-hint">선택한 창이 없어요. 지금은 보이는 창 전체를 붙입니다.</p>
+            )}
+          </div>
+          <div className="settings-row border-t border-border">
+            <span className="settings-label">
+              기억해서 바로 열기
+              <small>
+                같은 요청을 다시 보내면 AI를 거치지 않고 지난번에 연 것을 바로 엽니다.
+                파일·폴더·앱을 여는 요청만 기억합니다.
+              </small>
+            </span>
+            <Switch
+              label="기억해서 바로 열기"
+              checked={settings.remember}
+              disabled={busy}
+              onChange={(remember) => set({ remember })}
+            />
+          </div>
+          <div className="flex flex-col gap-2 border-t border-border px-4 py-3.5">
+            <ListHead
+              title="실행 목록"
+              hint="줄을 지우면 그 요청은 다음에 다시 AI가 처리합니다."
+              count={remembered.length}
+              disabled={busy}
+              onClear={() => forgetRequest(null)}
+            />
+            {remembered.length ? (
+              <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label="실행 목록">
+                {listed.map((item) => (
+                  <RememberedRow
+                    key={item.request}
+                    item={item}
+                    disabled={busy}
+                    onForget={() => forgetRequest(item.request)}
+                  />
+                ))}
+              </ul>
+            ) : (
+              <p className="settings-hint">아직 기억한 요청이 없어요.</p>
+            )}
+            {remembered.length > SHOWN && !showAll && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="self-start"
+                onClick={() => setShowAll(true)}
+              >
+                {remembered.length - SHOWN}개 더 보기
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

@@ -1,6 +1,6 @@
 use super::{
-    conversation, hide, notify, owner, settings, update_window, window, BarStatus, CommandBar,
-    Current, Mode, Settings, Shortcut, Work, LABEL,
+    conversation, hide, notify, owner, settings, shortcuts, update_window, window, BarStatus,
+    CommandBar, Current, Mode, Settings, Shortcut, Work, LABEL,
 };
 use crate::{profile::ProfileRoot, workspace};
 use std::time::Instant;
@@ -33,6 +33,15 @@ pub fn command_bar_state(
                     let session = std::slice::from_ref(&work.session_id);
                     progress = crate::renderer::replies::progress(&db, &replies, session)?
                         .remove(&work.session_id);
+                }
+                if terminal(&run) {
+                    shortcuts::settle(
+                        &db,
+                        &work.session_id,
+                        &work.request,
+                        run == "done",
+                        crate::clock::now(),
+                    )?;
                 }
                 status = Some(run);
                 detail = message;
@@ -160,8 +169,7 @@ pub async fn command_bar_submit(
     let prepared = tauri::async_runtime::spawn_blocking(move || {
         let root = ProfileRoot(path);
         let (turn, mut options) = conversation::prepare(&root, session.as_deref(), &text)?;
-        options.untrusted_context = source;
-        options.found_files = super::prefetch::found(&text);
+        let remember = settings(&root)?.remember;
         if let Some(previous) = previous {
             let db = workspace::model::database(&root.0)?;
             let (status, _) = conversation::run_state(&db, &previous)?;
@@ -169,6 +177,9 @@ pub async fn command_bar_submit(
                 if conversation::pending(&db, &previous)?.is_some() {
                     return Err("먼저 대기 중인 확인에 응답해 주세요.".into());
                 }
+                options.untrusted_context = source;
+                options.found_files = super::prefetch::found(&text);
+                shortcuts::spoil(&turn.id);
                 let (session, sent) = (turn.id.clone(), turn.text.clone());
                 super::hold(
                     &session,
@@ -182,7 +193,25 @@ pub async fn command_bar_submit(
                 }
                 return queued.map(Submission::Queued);
             }
+            shortcuts::settle(
+                &db,
+                &previous.session_id,
+                &previous.request,
+                status == "done",
+                crate::clock::now(),
+            )?;
         }
+        if remember {
+            let open = |args: &serde_json::Value| {
+                crate::agent_desktop::run(&root.0, "", &turn.id, false, args)
+            };
+            if conversation::replay(&root, &turn, &options, crate::clock::now(), &open)? {
+                return Ok(Submission::Opened(turn));
+            }
+            shortcuts::begin(&turn.id, &turn.request, &turn.text);
+        }
+        options.untrusted_context = source;
+        options.found_files = super::prefetch::found(&text);
         Ok(Submission::Run(turn, options))
     })
     .await
@@ -197,6 +226,25 @@ pub async fn command_bar_submit(
             workspace::schedule_drain(&app, next.session_id.clone());
             notify(&app);
             Ok(next)
+        }
+        Ok(Submission::Opened(turn)) => {
+            let work = Work {
+                session_id: turn.id.clone(),
+                request: turn.request,
+            };
+            let mut bar = state.0.lock().map_err(crate::err)?;
+            bar.session_id = Some(turn.id);
+            bar.work = Some(work.clone());
+            bar.source = None;
+            bar.submitting = false;
+            if bar.mode != Mode::Hidden {
+                bar.mode = Mode::Done;
+            }
+            let mode = bar.mode;
+            drop(bar);
+            window::present(&app, mode);
+            notify(&app);
+            Ok(work)
         }
         Ok(Submission::Run(turn, options)) => {
             let work = Work {
@@ -243,6 +291,7 @@ pub async fn command_bar_submit(
 
 enum Submission {
     Run(workspace::model::Turn, workspace::Options),
+    Opened(workspace::model::Turn),
     Queued(Work),
 }
 
@@ -420,7 +469,7 @@ pub fn command_bar_set(
         &serde_json::to_value(&settings).map_err(crate::err)?,
     )
     .map_err(crate::err)?;
-    window::shortcut(&app, &settings);
-    super::windows::refresh(&app, &settings);
+    let _ = app;
+    super::manage::applied(&root);
     Ok(settings)
 }

@@ -123,6 +123,36 @@ fn rust_ipc_types_match_the_generated_typescript() {
         }),
     );
     commands.insert(
+        "overlay_settings",
+        direct(&mut bindings, || {
+            crate::command_bar::overlay_settings(missing())
+        }),
+    );
+    commands.insert(
+        "overlay_settings_set",
+        direct(&mut bindings, || {
+            crate::command_bar::overlay_settings_set(
+                missing(),
+                missing(),
+                missing(),
+                missing(),
+                missing(),
+            )
+        }),
+    );
+    commands.insert(
+        "overlay_window_forget",
+        direct(&mut bindings, || {
+            crate::command_bar::overlay_window_forget(missing(), missing())
+        }),
+    );
+    commands.insert(
+        "overlay_shortcut_forget",
+        direct(&mut bindings, || {
+            crate::command_bar::overlay_shortcut_forget(missing(), missing())
+        }),
+    );
+    commands.insert(
         "command_bar_fit",
         direct(&mut bindings, || {
             crate::command_bar::command_bar_fit(missing(), missing(), missing())

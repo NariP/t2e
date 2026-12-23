@@ -199,6 +199,93 @@ fn a_queued_request_gets_its_window_and_matches_back_when_it_starts() {
 }
 
 #[test]
+fn a_remembered_request_opens_at_once_and_stays_in_the_conversation() {
+    use crate::workspace::model::{self, Mutation, Query, Turn, OVERLAY_SPACE};
+    use shortcuts::Opened;
+    let temp = tempfile::tempdir().unwrap();
+    let root = ProfileRoot::open(temp.path().to_path_buf()).unwrap();
+    let mut db = model::database(&root.0).unwrap();
+    let id = model::mutate(
+        &mut db,
+        Mutation::NewThread {
+            space: OVERLAY_SPACE.into(),
+            title: "Shortcut fixture".into(),
+        },
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let turn = |request: &str, text: &str| Turn {
+        id: id.clone(),
+        request: request.into(),
+        text: text.into(),
+    };
+    let options = workspace::Options::builtin(crate::onboarding::RunnerId::Claude);
+    let calls = std::cell::RefCell::new(Vec::new());
+    let opens = |args: &serde_json::Value| {
+        calls.borrow_mut().push(args.clone());
+        Ok(json!({"ok":true,"opened":args["path"]}))
+    };
+    let fails = |_: &serde_json::Value| Err("gone".to_owned());
+
+    let unknown = turn("r0", "open notes");
+    assert!(!conversation::replay(&root, &unknown, &options, 10, &opens).unwrap());
+    assert!(
+        calls.borrow().is_empty(),
+        "nothing is opened for a request never seen"
+    );
+
+    let notes = Opened::Path("/home/fixture/notes.txt".into());
+    shortcuts::remember(&db, "open notes", &notes, 10).unwrap();
+    let again = turn("r1", " Open  NOTES ");
+    assert!(conversation::replay(&root, &again, &options, 20, &opens).unwrap());
+    assert_eq!(
+        *calls.borrow(),
+        [json!({"action":"open","path":"/home/fixture/notes.txt"})]
+    );
+    let work = Work {
+        session_id: id.clone(),
+        request: "r1".into(),
+    };
+    assert_eq!(
+        conversation::run_state(&db, &work).unwrap(),
+        ("done".into(), Some("바로 열었어요: notes.txt".into()))
+    );
+    let messages = model::query(
+        &db,
+        Query::Messages {
+            id: id.clone(),
+            before: None,
+        },
+    )
+    .unwrap();
+    let said: Vec<_> = messages
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| (row["role"].as_str().unwrap(), row["text"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("user", "Open  NOTES"),
+            ("assistant", "바로 열었어요: notes.txt")
+        ]
+    );
+    let listed = shortcuts::list(&db).unwrap();
+    assert_eq!(json!(listed)[0]["uses"], 1);
+    assert_eq!(json!(listed)[0]["usedAt"], 20);
+
+    let lost = turn("r2", "open notes");
+    assert!(!conversation::replay(&root, &lost, &options, 30, &fails).unwrap());
+    assert!(
+        shortcuts::list(&db).unwrap().is_empty(),
+        "a target that no longer opens is forgotten"
+    );
+}
+
+#[test]
 fn hud_explains_an_interrupted_run() {
     use crate::workspace::model::{self, Mutation, Turn};
     let temp = tempfile::tempdir().unwrap();

@@ -627,6 +627,13 @@
     ]
   },
   {
+    "name": "overlay_settings",
+    "batch": {"actions": ["", "list"]},
+    "mutating": true,
+    "readOnlyActions": ["", "list"],
+    "description": "overlay_settings:{action?:list|set|forget_window|forget_request,enabled?:boolean,shortcut?:\"Alt+Space\"|\"Alt+Shift+Space\",attachFrontmostWindow?:boolean,remember?:boolean,appName?,windowTitle?,request?,all?:boolean} reads or changes Tii Overlay, the floating Mac assistant: whether it is on, its shortcut, whether window names are attached, the selected windows, and the remembered requests that open a file or app at once. list returns all of it. set changes only the named fields. forget_window removes one selected window by appName (and windowTitle) and forget_request removes one remembered request by its text; all:true removes every entry. Changes ask the user for approval; read-only conversations only list."
+  },
+  {
     "name": "desktop_pet",
     "mutating": true,
     "description": "desktop_pet:{enabled?:boolean} reads or toggles the local screen companion preference."

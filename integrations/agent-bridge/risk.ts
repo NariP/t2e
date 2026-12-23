@@ -273,6 +273,10 @@ const approvalRules: Record<string, ApprovalRule> = {
   NotebookEdit: change,
   fileChange: change,
   settings: { title: "앱 설정 변경", targets: { "changes.key": "설정 항목" } },
+  overlay_settings: {
+    title: "티이 오버레이 설정 변경",
+    targets: { action: "바꿀 내용", appName: "선택한 창", request: "기억한 요청" },
+  },
   send_session: message,
   inbox_reply: { ...message, title: "알림에 답장" },
   connector: {

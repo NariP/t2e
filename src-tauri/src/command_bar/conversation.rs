@@ -1,4 +1,4 @@
-use super::{Decision, Work};
+use super::{shortcuts, Decision, Work};
 use crate::{
     profile::ProfileRoot,
     workspace::{
@@ -118,6 +118,40 @@ pub(super) fn queue(root: &ProfileRoot, turn: Turn, options: Options) -> Result<
         session_id: turn.id,
         request: request.into(),
     })
+}
+
+/// Opens what this exact request opened before, without a runner. False means a runner must handle it.
+pub(super) fn replay(
+    root: &ProfileRoot,
+    turn: &Turn,
+    options: &Options,
+    now: i64,
+    act: &dyn Fn(&Value) -> Result<Value, String>,
+) -> Result<bool, String> {
+    let db = model::database(&root.0)?;
+    let Some(opened) = shortcuts::recall(&db, &turn.text)? else {
+        return Ok(false);
+    };
+    if !act(&opened.call()).is_ok_and(|result| result["ok"] == true) {
+        shortcuts::forget(&db, Some(&turn.text))?;
+        return Ok(false);
+    }
+    shortcuts::used(&db, &turn.text, now)?;
+    drop(db);
+    let answer = format!("바로 열었어요: {}", opened.label());
+    crate::jobs::with_options(&root.0, turn, options, false, || {
+        let mut db = model::database(&root.0)?;
+        model::mutate(
+            &mut db,
+            Mutation::LocalExchange {
+                id: turn.id.clone(),
+                text: turn.text.clone(),
+                answer,
+            },
+        )?;
+        Ok(())
+    })?;
+    Ok(true)
 }
 
 pub(super) fn decision_from(row: &Value) -> Option<Decision> {

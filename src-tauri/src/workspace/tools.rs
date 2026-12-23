@@ -30,6 +30,7 @@ mod journal;
 pub(crate) mod login_code;
 pub(super) mod memory;
 mod mobile;
+mod overlay;
 mod panels;
 mod pet;
 mod polish;
@@ -306,10 +307,18 @@ dispatch! { ctx, scope, action, args;
     "polish_text" => polish::call(ctx, scope, args),
     "app_update" => releases::call(ctx, args),
     "desktop_pet" => pet::call(ctx, args),
+    "overlay_settings" => overlay::call(ctx, args),
     "start_project" => projects::call(ctx, scope, args),
     "external_sessions" => external::call(ctx, scope, args),
     "inbox_mark" | "inbox_todo" => inbox_manage::call(ctx, scope, action, args),
-    "desktop" => crate::agent_desktop::run(ctx.root, &scope.org, ctx.thread, ctx.read_only, args),
+    "desktop" => desktop(ctx, scope, args),
+}
+fn desktop(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
+    let result = crate::agent_desktop::run(ctx.root, &scope.org, ctx.thread, ctx.read_only, args);
+    if scope.space == super::model::OVERLAY_SPACE {
+        crate::command_bar::shortcuts::observe(ctx.thread, args, &result);
+    }
+    result
 }
 pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
     let outcome = scope(ctx.db, ctx.thread).and_then(|scope| {

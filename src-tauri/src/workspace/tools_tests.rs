@@ -1279,6 +1279,11 @@ fn read_only_blocks_all_mutating_and_side_effect_tools() {
     let f = fixture();
     let cases = [
         ("github_connection", json!({"action":"connect"})),
+        ("overlay_settings", json!({"action":"set","remember":false})),
+        (
+            "overlay_settings",
+            json!({"action":"forget_request","all":true}),
+        ),
         ("memory_save", json!({"title":"t","content":"c"})),
         (
             "journal_save",

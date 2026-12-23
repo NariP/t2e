@@ -8,6 +8,7 @@ import { useVisibleInterval } from "./use-event";
 export type HostEvents = {
   "t2e:jobs": null;
   "t2e:command-bar": null;
+  "t2e:overlay-settings": null;
   "t2e:run-error": { thread: string; request: string; reason: string };
   "t2e:routines": unknown;
   "t2e:routine-error": string;

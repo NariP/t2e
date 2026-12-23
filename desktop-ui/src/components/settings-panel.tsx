@@ -14,6 +14,7 @@ import { setBotMotionEnabled } from "./bot-avatar";
 import { HideSettings } from "./hide-settings-card";
 import { savedModelSelection } from "./model-settings";
 import { OrganizationManager } from "./organization-manager";
+import { OverlaySettings } from "./overlay-settings";
 import { RemoteSettings } from "./remote-settings";
 import { ScheduleTimeZoneSettings } from "./schedule-time-zone-settings";
 import { ServerSettings } from "./server-settings";
@@ -272,6 +273,11 @@ export function SettingsPanel({
         {!remoteWorkspace && (
           <AppTabPanel value="addons">
             <AddonsManager />
+          </AppTabPanel>
+        )}
+        {nativeWorkspace && !remoteWorkspace && (
+          <AppTabPanel value="overlay">
+            <OverlaySettings />
           </AppTabPanel>
         )}
       </SettingsTabs>

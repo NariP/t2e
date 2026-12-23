@@ -1,7 +1,10 @@
 mod commands;
 mod conversation;
 pub use commands::*;
+mod manage;
+pub use manage::*;
 mod prefetch;
+pub(crate) mod shortcuts;
 pub use prefetch::*;
 mod window;
 mod windows;
@@ -163,6 +166,7 @@ pub struct Settings {
     attach_frontmost_window: bool,
     hud_position: HudPosition,
     windows: Vec<WindowRef>,
+    remember: bool,
 }
 
 impl Default for Settings {
@@ -173,6 +177,7 @@ impl Default for Settings {
             attach_frontmost_window: true,
             hud_position: HudPosition::TopRight,
             windows: Vec::new(),
+            remember: true,
         }
     }
 }

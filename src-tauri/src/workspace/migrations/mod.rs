@@ -77,6 +77,13 @@ pub const MIGRATIONS: &[Migration] = &[
         rebuilds: false,
         up: Up::Sql(include_str!("link_alert_messages.sql")),
     },
+    Migration {
+        version: 5,
+        name: "overlay_shortcuts",
+        destructive: false,
+        rebuilds: false,
+        up: Up::Sql(include_str!("overlay_shortcuts.sql")),
+    },
 ];
 
 pub const LATEST: i64 = MIGRATIONS[MIGRATIONS.len() - 1].version;

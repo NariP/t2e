@@ -578,6 +578,14 @@ CREATE TABLE "open_threads" (
     snooze_until INTEGER,
     PRIMARY KEY(org,source_ref)
 ) STRICT;
+CREATE TABLE overlay_shortcuts (
+    request TEXT PRIMARY KEY,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL,
+    uses INTEGER NOT NULL DEFAULT 0,
+    used_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
 CREATE TABLE "peer_reviews" (
     request TEXT PRIMARY KEY,
     thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,

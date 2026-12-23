@@ -1,5 +1,5 @@
 import { signals } from "@/lib/signals";
-import { remoteWorkspace } from "@/lib/workspace";
+import { nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import type { ReactNode } from "react";
 import { ConnectionGuideLabel } from "./connection-guide";
 import { Button } from "./ui/button";
@@ -36,6 +36,9 @@ export function SettingsTabs({
           { id: "remote", label: "원격 연결" },
           ...(!remoteWorkspace ? [{ id: "servers", label: "클라우드 서버" }] : []),
           ...(!remoteWorkspace ? [{ id: "addons", label: "애드온" }] : []),
+          ...(nativeWorkspace && !remoteWorkspace
+            ? [{ id: "overlay", label: "티이 오버레이" }]
+            : []),
         ]}
       >
         {children}

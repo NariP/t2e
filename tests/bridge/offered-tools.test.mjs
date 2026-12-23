@@ -254,6 +254,23 @@ test("notification tools come from the app: reads run directly, rule and source 
   assert.doesNotMatch(description(), /telegram_send/);
 });
 
+test("overlay_settings lists directly and asks before every change", () => {
+  offerAsApp(["overlay_settings"]);
+  for (const input of [{}, { action: "list" }])
+    assert.equal(needsAppToolApproval("overlay_settings", input), false);
+  for (const input of [
+    { action: "set", remember: false },
+    { action: "forget_window", all: true },
+    { action: "forget_request", request: "open notes" },
+  ])
+    assert.equal(needsAppToolApproval("overlay_settings", input), true, input.action);
+  const help = toolHelp("overlay_settings").instructions;
+  assert.match(help, /^overlay_settings:\{action\?:list\|set\|forget_window\|forget_request/u);
+  assert.match(help, /read-only conversations only list/u);
+  const tool = declared.find(({ name }) => name === "overlay_settings");
+  assert.deepEqual(tool.batch.actions, ["", "list"]);
+});
+
 test("memory_delete and routine_manage are offered as mutating tools from core declarations", () => {
   offerAsApp(["memory_delete", "routine_manage"]);
   const offered = dynamicTool().inputSchema.properties.action.enum;

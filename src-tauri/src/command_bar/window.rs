@@ -11,6 +11,13 @@ use std::{
 #[cfg(target_os = "macos")]
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
+pub(super) fn app() -> Option<AppHandle> {
+    #[cfg(target_os = "macos")]
+    return APP.get().cloned();
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
 #[cfg(target_os = "macos")]
 static ATTACHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
