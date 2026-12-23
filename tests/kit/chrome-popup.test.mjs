@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { setImmediate } from "node:timers/promises";
 import { JSDOM } from "jsdom";
 
 const extension = new URL("../../integrations/chrome-extension/", import.meta.url);
 const html = await readFile(new URL("popup.html", extension), "utf8");
 const css = await readFile(new URL("popup.css", extension), "utf8");
+const settled = () => new Promise((resolve) => setImmediate(resolve));
 
 async function popup(t, initial) {
   const { window } = new JSDOM(html);
@@ -60,7 +60,7 @@ async function popup(t, initial) {
   const entry = new URL(doc.querySelector('script[type="module"]').getAttribute("src"), extension);
   entry.searchParams.set("test", t.name);
   await import(entry.href);
-  await setImmediate();
+  await settled();
   function checkState(label, paired, paused = false) {
     assert.equal(el("status").textContent, label);
     for (const [id, visible] of Object.entries({
@@ -77,7 +77,7 @@ async function popup(t, initial) {
   async function pair(code) {
     el("pair").elements.namedItem("code").value = code;
     el("pair").requestSubmit();
-    await setImmediate();
+    await settled();
   }
   return { doc, el, messages, checkState, pair, chrome, tab };
 }

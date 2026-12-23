@@ -2,9 +2,9 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import * as playwright from "playwright-core";
 import { Service } from "../../integrations/browser-engine/src/worker.mjs";
+import { waitFor } from "../desktop/dom-fixture.mjs";
 import { trustLocalPort } from "../fixtures/network-guard.mjs";
 
 function browserExecutable() {
@@ -18,17 +18,17 @@ export const skip = CHROME
   : "Chrome for Testing is not installed: run pnpm exec playwright-core install chromium";
 export const HTML = `<html><body><input aria-label="Name"><button onclick="document.querySelector('#result').innerText=document.querySelector('input').value;window.count=(window.count||0)+1">Apply</button><p id="result"></p><input type="file"></body></html>`;
 
-export async function debugEndpoint(dir) {
+export function debugEndpoint(dir) {
   const file = join(dir, "DevToolsActivePort");
-  const deadline = Date.now() + 5000;
-  do {
-    if (existsSync(file)) {
+  return waitFor(
+    () => {
+      if (!existsSync(file)) return null;
       const [port, path] = readFileSync(file, "utf8").trim().split(/\r?\n/);
-      if (Number(port) > 0 && path?.startsWith("/devtools/browser/")) return [port, path];
-    }
-    await delay(25);
-  } while (Date.now() < deadline);
-  throw new Error("Chrome for Testing did not write a debugging endpoint within five seconds");
+      return Number(port) > 0 && path?.startsWith("/devtools/browser/") ? [port, path] : null;
+    },
+    "Chrome for Testing to write a debugging endpoint",
+    { timeout: 5000 },
+  );
 }
 
 export const OFFLINE_BROWSER_ARGS = [

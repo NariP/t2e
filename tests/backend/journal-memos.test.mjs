@@ -4,9 +4,6 @@ import { join } from "node:path";
 import test from "node:test";
 import { makeWorkspaceHost } from "../desktop/fixture-host.mjs";
 
-const dateKey = (value = new Date()) =>
-  `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
-
 test("a saved memo keeps its original message link after an edit", async (t) => {
   const host = await makeWorkspaceHost(t);
   const org = "personal";
@@ -23,7 +20,7 @@ test("a saved memo keeps its original message link after an edit", async (t) => 
   const messages = () => query({ kind: "messages", id: thread });
   const original = (await messages()).find((m) => m.role === "user");
   assert.equal(original.text, "Use the morning draft");
-  const day = dateKey();
+  const day = "2026-03-14";
   const entries = () => query({ kind: "entries", org, project, tag: "", start: day, end: day });
   const entry = {
     id: null,

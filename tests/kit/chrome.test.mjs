@@ -288,6 +288,7 @@ test("an active paired extension opens only the requested ordinary tab and ackno
   );
 });
 
+const settled = () => new Promise((resolve) => setImmediate(resolve));
 const wakeNumber = "a1".repeat(16);
 const wakeUrl = (number) =>
   `data:text/html,%3Ctitle%3ET2E%20Browser%3C%2Ftitle%3E#t2e-wake-${number}`;
@@ -402,19 +403,19 @@ test("F07-06 a wake tab reconnects a dropped extension at once and the host's nu
     Reflect.deleteProperty(globalThis, "chrome");
   });
   await import("../../integrations/chrome-extension/background.mjs?wake");
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await settled();
   assert.equal(ports.length, 1);
   ports[0].drop();
   listeners.created({ id: 9, windowId: 1, url: "https://example.invalid/other" });
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await settled();
   assert.equal(ports.length, 1);
   listeners.created({ id: 2, windowId: 1, url: "", pendingUrl: wakeUrl(wakeNumber) });
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await settled();
   assert.equal(ports.length, 2);
   assert.equal(ports[1].sent[0].action, "listenOpen");
   assert.deepEqual(removed, []);
   ports[1].receive({ ok: true, listening: true, control: 1, wake: [wakeNumber] });
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await settled();
   assert.deepEqual(removed, [2]);
 });
 
@@ -477,24 +478,26 @@ test("desktop revocation lets go of every tab, closes the extension channel and 
   t.after(() => {
     Reflect.deleteProperty(globalThis, "chrome");
   });
+  const now = 1_700_000_000_000;
+  t.mock.timers.enable({ apis: ["Date"], now });
   await import("../../integrations/chrome-extension/background.mjs?revocation");
-  await new Promise((resolve) => setImmediate(resolve));
+  await settled();
   assert.equal(sent[0].control, 1);
   const command = { method: "AgentKit.attach", params: { targetId: "page" } };
-  const request = { type: "request", kind: "command", sid: "talk", deadlineMs: Date.now() + 9000 };
+  const request = { type: "request", kind: "command", sid: "talk", deadlineMs: now + 9000 };
   onMessage({ ...request, id: "one", command });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await settled();
   assert.deepEqual(sent.at(-1), { type: "result", id: "one", value: {} });
   assert.deepEqual([...held], [tab.id]);
   onMessage({ ok: false, code: "revoked" });
-  await new Promise((resolve) => setImmediate(resolve));
+  await settled();
   assert.equal(target.token, null);
   assert.equal(disconnected, 1);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await settled();
   assert.equal(held.size, 0);
   const answered = sent.length;
   onMessage({ ...request, id: "late", command });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await settled();
   assert.equal(sent.length, answered);
   assert.equal(held.size, 0);
   assert.deepEqual(alarms, []);

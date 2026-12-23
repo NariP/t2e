@@ -15,6 +15,7 @@ import { createInterface } from "node:readline";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { PROVIDERS } from "../../integrations/agent-bridge/runners.ts";
+import { waitFor } from "../desktop/dom-fixture.mjs";
 import { isolatedEnv } from "../support/isolated-env.mjs";
 
 const bridge = fileURLToPath(new URL("../../integrations/agent-bridge/agent.ts", import.meta.url));
@@ -67,13 +68,7 @@ function alive(pid) {
   }
 }
 
-async function until(check, what, ms = 15000) {
-  const end = Date.now() + ms;
-  while (!check()) {
-    if (Date.now() > end) throw Error(`timed out waiting for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-}
+const until = (check, what) => waitFor(check, what, { timeout: 15000, interval: 50 });
 
 function launch(
   kind,
@@ -299,6 +294,18 @@ const steer = (run, prompt) => {
   return id;
 };
 const acks = (run) => run.events.filter((event) => event.type === "steer_ack");
+const nudge = (run) =>
+  process.kill(run.records().find((entry) => entry.pid && entry.argv[0] !== "auth").pid, "SIGUSR2");
+const stillWorking = (run) => {
+  nudge(run);
+  return run.wait(
+    (event) =>
+      event.type === "done" ||
+      (event.type === "diagnostic" && event.text.includes("still working")),
+    "progress from the runner",
+  );
+};
+const interruptions = (run) => run.records().filter((entry) => entry.interrupted);
 
 test("gemini: a message sent during the run continues the same conversation as one run", async (t) => {
   const run = launch("gemini", { hold: true });
@@ -326,23 +333,21 @@ test("gemini: a message sent during the run continues the same conversation as o
 });
 
 test("gemini: messages wait for the running tool, then go together in order", async (t) => {
-  const file = join(mkdtempSync(join(tmpdir(), "t2e-bridge-tool-")), "finish");
-  roots.push(join(file, ".."));
-  const run = launch("gemini", { hold: true, env: { FAKE_TOOL_FILE: file } });
+  const run = launch("gemini", { hold: true, env: { FAKE_PAUSE: "tool" } });
   t.after(run.kill);
   await run.wait((event) => event.type === "activity", "tool");
   steer(run, "First");
   steer(run, "Second");
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  assert.ok(!run.records().some((entry) => entry.interrupted));
+  await stillWorking(run);
+  assert.deepEqual(interruptions(run), []);
   assert.deepEqual(acks(run), []);
-  writeFileSync(file, "");
+  nudge(run);
   const done = await run.wait((event) => event.type === "done", "done");
   assert.equal(done.status, "completed");
   const steps = run.records();
-  assert.ok(
-    steps.findIndex((entry) => entry.toolDone) < steps.findIndex((entry) => entry.interrupted),
-  );
+  const finished = steps.findIndex((entry) => entry.toolDone);
+  assert.ok(finished >= 0);
+  assert.ok(finished < steps.findIndex((entry) => entry.interrupted));
   assert.deepEqual(
     acks(run).map((event) => event.status),
     ["received", "received"],
@@ -366,17 +371,16 @@ test("gemini: a message goes back to waiting when the conversation cannot be con
 });
 
 test("gemini: a message sent before the reply starts never cuts off the first request", async (t) => {
-  const file = join(mkdtempSync(join(tmpdir(), "t2e-bridge-think-")), "think");
-  roots.push(join(file, ".."));
-  const run = launch("gemini", { hold: true, env: { FAKE_THINK_FILE: file } });
+  const run = launch("gemini", { hold: true, env: { FAKE_PAUSE: "think" } });
   t.after(run.kill);
   await run.wait((event) => event.type === "session", "session");
   steer(run, "Make it blue");
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  assert.ok(!run.records().some((entry) => entry.interrupted));
-  writeFileSync(file, "");
+  await stillWorking(run);
+  assert.deepEqual(interruptions(run), []);
+  nudge(run);
   const done = await run.wait((event) => event.type === "done", "done");
   assert.equal(done.status, "completed");
+  assert.deepEqual(interruptions(run), [{ interrupted: true, replied: true }]);
   assert.deepEqual(
     acks(run).map((event) => event.status),
     ["received"],

@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { uiClock } from "../support/ui-clock.mjs";
 import { bundleScreen, mountScreen } from "./render-harness.mjs";
 
 test("each quick-search keystroke reads every saved request once and re-reads none when the search is unchanged", async (t) => {
   const view = mountScreen(await bundleScreen({ SearchDialog: "@/app/dialogs" }));
   t.after(() => view.close());
+  const clock = uiClock({ minimum: 150 });
+  clock.attach(view.window);
   let reads = 0;
   const tasks = Array.from({ length: 300 }, (_, i) => ({
     id: String(i),
@@ -26,7 +29,10 @@ test("each quick-search keystroke reads every saved request once and re-reads no
   await view.render("SearchDialog", props);
   const input = view.doc.querySelector('input[aria-label="검색어"]');
   assert.ok(input);
-  const waitDebounce = () => new Promise((r) => setTimeout(r, 180));
+  const waitDebounce = async () => {
+    await clock.advance(150);
+    await view.settle();
+  };
   for (const value of ["z", "zq", "zqx"]) {
     reads = 0;
     await view.type(input, value);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { createServer } from "node:http";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
@@ -12,10 +12,12 @@ import { declared } from "./fixtures/scripted-run.mjs";
 
 async function serve(t, replies) {
   const requests = [];
+  const arrivals = new EventEmitter();
   const server = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
     requests.push({ url: request.url, headers: request.headers, body: JSON.parse(body) });
+    arrivals.emit("request");
     const reply = replies[requests.length - 1];
     if (reply === "hang") return;
     if (reply.redirect) return response.writeHead(307, { location: reply.redirect }).end();
@@ -28,7 +30,10 @@ async function serve(t, replies) {
     server.closeAllConnections();
     server.close();
   });
-  return { requests, url: `http://127.0.0.1:${server.address().port}` };
+  const received = async () => {
+    if (!requests.length) await once(arrivals, "request");
+  };
+  return { requests, received, url: `http://127.0.0.1:${server.address().port}` };
 }
 
 const tools = [{ name: "lookup", description: "Find a record", inputSchema: { type: "object" } }];
@@ -229,7 +234,7 @@ test("cancelling stops a waiting request and a running tool, and leaves a histor
   const stop = new AbortController();
   const api = (url) => ({ protocol: "anthropic-api", baseUrl: url, model: "m" });
   const waiting = loop(api(hanging.url), { signal: stop.signal });
-  while (!hanging.requests.length) await new Promise((resolve) => setTimeout(resolve, 5));
+  await hanging.received();
   stop.abort();
   assert.equal((await waiting.run).status, "stopped");
 
@@ -244,15 +249,19 @@ test("cancelling stops a waiting request and a running tool, and leaves a histor
     ),
   ]);
   const second = new AbortController();
+  const running = Promise.withResolvers();
   let started = 0;
   const { run } = loop(api(server.url), {
     signal: second.signal,
     callTool: () => {
       started += 1;
-      setTimeout(() => second.abort(), 5);
+      running.resolve();
       return new Promise(() => {});
     },
   });
+  await running.promise;
+  await new Promise((resolve) => setImmediate(resolve));
+  second.abort();
   const result = await run;
   assert.equal(result.status, "stopped");
   assert.equal(started, 1);

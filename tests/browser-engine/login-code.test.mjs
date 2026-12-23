@@ -36,6 +36,8 @@ browserTest(
     const bound = await run("code_prepare");
     assert.equal(bound.address, "https://fixture.test");
     const ui = await f.context.newPage();
+    const now = 1_700_000_000_000;
+    await ui.clock.setFixedTime(now);
     const { outputFiles } = await build({
       stdin: {
         resolveDir: resolve("desktop-ui/src"),
@@ -67,7 +69,7 @@ browserTest(
     await ui.evaluate((meta) => window.draw(meta), {
       address: bound.address,
       length: bound.length,
-      expiresAt: Date.now() + 300000,
+      expiresAt: now + 300000,
     });
     const input = ui.getByLabel("로그인 인증번호");
     await input.fill(secret);

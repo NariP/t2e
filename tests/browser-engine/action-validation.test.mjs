@@ -425,13 +425,26 @@ test("only the final click queues by profile and origin", async (t) => {
 
 test("fixture waits for both parts of the temporary debugging endpoint", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "temporary-endpoint-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const file = join(dir, "DevToolsActivePort");
-  const first = setTimeout(() => writeFileSync(file, "12345"), 5);
-  const second = setTimeout(() => writeFileSync(file, "12345\n/devtools/browser/test"), 45);
-  t.after(() => {
-    clearTimeout(first);
-    clearTimeout(second);
-    rmSync(dir, { recursive: true, force: true });
+  let found = null;
+  const endpoint = debugEndpoint(dir).then((value) => {
+    found = value;
   });
-  assert.deepEqual(await debugEndpoint(dir), ["12345", "/devtools/browser/test"]);
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+  const nextCheck = async () => {
+    await settled();
+    t.mock.timers.runAll();
+    await settled();
+  };
+  await nextCheck();
+  assert.equal(found, null);
+  writeFileSync(file, "12345");
+  await nextCheck();
+  assert.equal(found, null);
+  writeFileSync(file, "12345\n/devtools/browser/test");
+  await nextCheck();
+  assert.deepEqual(found, ["12345", "/devtools/browser/test"]);
+  await endpoint;
 });

@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { waitFor } from "../../desktop/dom-fixture.mjs";
 import { isolatedEnv } from "../../support/isolated-env.mjs";
 import { killGroup } from "../../support/processes.mjs";
 
@@ -32,13 +33,7 @@ export function alive(pid) {
   }
 }
 
-export async function until(check, what, ms = 10000) {
-  const end = Date.now() + ms;
-  while (!check()) {
-    if (Date.now() > end) throw Error(`timed out waiting for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
+export const until = (check, what, ms = 10000) => waitFor(check, what, { timeout: ms });
 
 export function launch(t, { steps = [], config = {}, env = {}, reply, onAppTool } = {}) {
   const root = mkdtempSync(join(tmpdir(), "t2e-scripted-"));
@@ -62,9 +57,11 @@ export function launch(t, { steps = [], config = {}, env = {}, reply, onAppTool 
   });
   const send = (value) => child.stdin.write(`${JSON.stringify(value)}\n`);
   const events = [];
+  const finished = Promise.withResolvers();
   createInterface({ input: child.stdout }).on("line", (line) => {
     const event = JSON.parse(line);
     events.push(event);
+    if (event.type === "done") finished.resolve(event);
     if (event.type === "approval") send({ type: "answer", id: event.id, allow: reply === "allow" });
     if (event.type === "app_tool")
       send({
@@ -96,9 +93,13 @@ export function launch(t, { steps = [], config = {}, env = {}, reply, onAppTool 
           .split("\n")
           .map((line) => JSON.parse(line))
       : [];
-  const done = async () => {
-    await until(() => events.some((event) => event.type === "done"), "done", 20000);
-    return events.find((event) => event.type === "done");
-  };
+  const done = () =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(Error("timed out waiting for done")), 20000);
+      finished.promise.then((event) => {
+        clearTimeout(timer);
+        resolve(event);
+      });
+    });
   return { child, events, send, records, done };
 }

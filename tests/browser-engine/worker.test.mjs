@@ -375,9 +375,13 @@ browserTest("live page updates do not block observed download", async (f) => {
   const snap = await f.snapshot();
   await f.page.evaluate(() => {
     document.querySelector("#other").textContent = "Ready";
-    window.timer = setInterval(() => {
-      document.querySelector("#timer").textContent = String(Date.now());
-    }, 10);
+    let frame = 0;
+    const update = () => {
+      frame += 1;
+      document.querySelector("#timer").textContent = String(frame);
+      window.timer = requestAnimationFrame(update);
+    };
+    window.timer = requestAnimationFrame(update);
   });
   await f.page.waitForFunction("document.querySelector('#timer').textContent !== '0'");
   const controlledPage = await f.service.pageFor(await f.service.connection(f.endpoint), f.target);
@@ -387,7 +391,7 @@ browserTest("live page updates do not block observed download", async (f) => {
   assert.equal(received.suggestedFilename(), "track.txt");
   assert.equal(readFileSync(await received.path(), "utf8"), "TRACK_VERIFIED");
   assert.equal(result.results[0].status, "executed");
-  await f.page.evaluate("clearInterval(window.timer)");
+  await f.page.evaluate("cancelAnimationFrame(window.timer)");
 });
 
 browserTest("changed target identity label destination or item is rejected", async (f, t) => {

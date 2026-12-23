@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -8,7 +8,8 @@ const hold = process.env.FAKE_MODE === "hold";
 const record = (entry) =>
   appendFileSync(join(process.env.FAKE_DIR, `${kind}.jsonl`), `${JSON.stringify(entry)}\n`);
 const write = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
-const keepAlive = () => setInterval(() => {}, 1 << 30);
+const lifeline = new MessageChannel().port1;
+const keepAlive = () => lifeline.ref();
 record({ pid: process.pid, argv, env: Object.keys(process.env) });
 if (process.env.FAKE_MODE === "refuse" && argv[0] !== "auth") {
   console.error("The selected model is not available");
@@ -230,16 +231,30 @@ async function gemini() {
     process.exitCode = 3;
     return;
   }
+  let replied = false;
   if (hold && !resumed)
     process.on("SIGINT", () => {
-      record({ interrupted: true });
+      record({ interrupted: true, replied });
       write({ event: "result", result: { status: "INTERRUPTED" } });
       process.exit(1);
     });
+  const pause = resumed ? undefined : process.env.FAKE_PAUSE;
+  let proceed = () => {};
+  if (pause) process.on("SIGUSR2", () => proceed());
+  const nudged = () =>
+    new Promise((resolve) => {
+      proceed = resolve;
+    });
+  const paused = async () => {
+    keepAlive();
+    await nudged();
+    process.stderr.write("still working\n");
+    await nudged();
+    lifeline.unref();
+  };
   write({ event: "init", conversation_id: "gemini-conversation", init: { model: "fake-model" } });
-  const think = process.env.FAKE_THINK_FILE;
-  while (think && !resumed && !existsSync(think))
-    await new Promise((resolve) => setTimeout(resolve, 20));
+  if (pause === "think") await paused();
+  replied = true;
   write({
     event: "step_update",
     step_update: {
@@ -283,14 +298,11 @@ async function gemini() {
     write({ event: "result", result: { status: "SUCCESS", response: "resumed reply", usage } });
     return;
   }
-  if (process.env.FAKE_TOOL_FILE) {
+  if (pause === "tool") {
     tool("ACTIVE");
-    const timer = setInterval(() => {
-      if (!existsSync(process.env.FAKE_TOOL_FILE)) return;
-      clearInterval(timer);
-      record({ toolDone: true });
-      tool("DONE");
-    }, 20);
+    await paused();
+    record({ toolDone: true });
+    tool("DONE");
   }
   if (hold) {
     keepAlive();

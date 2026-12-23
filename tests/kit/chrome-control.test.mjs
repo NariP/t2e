@@ -9,6 +9,7 @@ import { after, before, test } from "node:test";
 import { chromium } from "playwright-core";
 import { buildExtension } from "../../integrations/chrome-extension/build.mjs";
 import { CHROME, skip } from "../browser-engine/fixture.mjs";
+import { waitFor } from "../desktop/dom-fixture.mjs";
 
 const PAGE = `<!doctype html><title>Fixture form</title><main>
 <h1>Orders</h1><label>Name <input id="name"></label><input id="file" type="file" aria-label="Photo">
@@ -158,13 +159,7 @@ after(async () => {
 const control = (page, name) =>
   page.page.controls.find((item) => item.label?.includes(name) || item.name?.includes(name));
 const pageAt = (path) => world.context.pages().find((page) => page.url() === world.site + path);
-const until = async (check, what) => {
-  const end = Date.now() + 10000;
-  while (!(await check())) {
-    if (Date.now() > end) throw Error(`Timed out waiting for ${what}`);
-    await new Promise((done) => setTimeout(done, 50));
-  }
-};
+const until = (check, what) => waitFor(check, what, { timeout: 10000, interval: 50 });
 
 test(
   "F07-07 a conversation opens, reads, fills and verifies a background tab",
@@ -304,12 +299,12 @@ test(
     );
     assert.deepEqual(attached, []);
     await assert.rejects(world.call("a", { action: "snapshot" }), /paused/i);
-    await new Promise((done) => setTimeout(done, 500));
     assert.equal(await pageAt("/work").evaluate("window.saves"), 2);
     await world.popup.locator("#resume").click();
     await world.popup.locator("#status", { hasText: "연결됨" }).waitFor();
     const again = await world.call("a", { action: "snapshot" });
     assert.ok(again.revision);
+    assert.equal(await pageAt("/work").evaluate("window.saves"), 2);
   },
 );
 

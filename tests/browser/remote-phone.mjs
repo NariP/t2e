@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { request } from "node:http";
 import { createInterface } from "node:readline";
-import { setTimeout as pause } from "node:timers/promises";
 import { SourceTextModule } from "node:vm";
 import { CookieJar, JSDOM } from "jsdom";
 
@@ -23,8 +22,7 @@ function native(command, args = {}) {
   });
 }
 const timer = setTimeout(() => {
-  console.error("Timed out driving the isolated phone");
-  process.exit(1);
+  throw Error("Timed out driving the isolated phone");
 }, 45000);
 const issued = [];
 const remote = (action) => native("remote_control", { action });
@@ -109,13 +107,27 @@ try {
   await entry.link((specifier, module) => source(new URL(specifier, module.identifier).href));
   await entry.evaluate();
   const el = (id) => w.document.getElementById(id);
-  const wait = async (check, name) => {
-    for (let i = 0; i < 200; i++) {
-      if (check()) return;
-      await pause(10);
-    }
-    throw Error(`Phone did not show ${name}. Status: ${el("status").textContent}`);
-  };
+  const wait = (check, name) =>
+    new Promise((resolve, reject) => {
+      const shown = () => {
+        if (!check()) return;
+        observer.disconnect();
+        clearTimeout(late);
+        resolve();
+      };
+      const observer = new w.MutationObserver(shown);
+      const late = setTimeout(() => {
+        observer.disconnect();
+        reject(Error(`Phone did not show ${name}. Status: ${el("status").textContent}`));
+      }, 2000);
+      observer.observe(w.document, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributes: true,
+      });
+      shown();
+    });
   await wait(() => el("status").textContent === "Pair this phone", "initial pairing");
   const pair = (code) => {
     const form = el("pair");
