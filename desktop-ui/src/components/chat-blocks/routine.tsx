@@ -1,33 +1,20 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { type Text, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { formatDateTime } from "@/lib/format";
 import type { listRoutines } from "@/lib/host-routines";
+import { afterText, routineRun, scheduleText, whenBusyOf, whenBusyText } from "@/lib/routine-text";
 import { call } from "@/lib/workspace";
 import { Clock3, Pause, Play, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Button } from "../ui/button";
-import { StatusBadge, type StatusTone } from "../ui/status-badge";
+import { StatusBadge } from "../ui/status-badge";
 
 type RoutineCard = Awaited<ReturnType<typeof listRoutines>>[number] & {
   schedule?: string;
   lastSuccess?: string;
   pendingBatches?: number;
-};
-const labels: Record<string, string> = {
-  success: "완료",
-  succeeded: "완료",
-  completed: "완료",
-  failed: "실패",
-  failure: "실패",
-  running: "실행 중",
-  waiting: "승인 대기",
-  queued: "대기 중",
-  sleeping: "기다리는 중",
-  stopped: "중단",
-  cancelled: "취소",
-  uncertain: "확인 필요",
-  ready: "대기 중",
 };
 const date = (value: string) =>
   formatDateTime(value, {
@@ -36,35 +23,30 @@ const date = (value: string) =>
     hour: "2-digit",
     minute: "2-digit",
   });
-const busyLabels: Record<NonNullable<RoutineCard["whenBusy"]>, string> = {
-  skip: "바쁘면 건너뛰기",
-  reject: "바쁘면 거절",
-  queue: "바쁘면 대기열",
-};
-const statusTones: Record<string, StatusTone> = {
-  success: "success",
-  succeeded: "success",
-  completed: "success",
-  failed: "error",
-  failure: "error",
-};
-const repeat: Record<string, string> = {
-  once: "한 번",
-  daily: "매일",
-  weekdays: "평일",
-  weekly: "매주",
-};
-function getSchedule(item: RoutineCard) {
+function schedule(item: RoutineCard, t: Text) {
   if (item.schedule) return item.schedule;
-  if (item.afterRoutine) return "선행 루틴 완료 후";
-  return `${repeat[item.repeat || ""] || ""} · ${item.nextRun ? date(item.nextRun) : "-"}`;
+  if (item.afterRoutine) return afterText(undefined, item.afterStatus, t);
+  return scheduleText(item, date, t);
 }
 
 function RoutineResult({ status }: { status?: string | null }) {
-  if (!status) return "아직 실행하지 않았어요";
-  return (
-    <StatusBadge tone={statusTones[status] ?? "neutral"}>{labels[status] || status}</StatusBadge>
-  );
+  const t = useText();
+  if (!status) return t("Not run yet", "아직 실행하지 않았어요");
+  const run = routineRun(status, t);
+  return <StatusBadge tone={run.tone}>{run.label}</StatusBadge>;
+}
+
+function ConfirmText({ name, enabled }: { name: string; enabled: boolean }) {
+  const t = useText();
+  return enabled
+    ? t(
+        `Turn off “${name}”? Work that is already running keeps going.`,
+        `‘${name}’ 예약을 끌까요? 실행 중인 작업은 중단되지 않아요.`,
+      )
+    : t(
+        `Turn on “${name}”? It runs from the next scheduled time.`,
+        `‘${name}’ 예약을 켤까요? 다음 예약부터 실행돼요.`,
+      );
 }
 
 export function ChatRoutine({
@@ -72,13 +54,14 @@ export function ChatRoutine({
   projectId,
   canExecute,
 }: { id: string; projectId: string; canExecute: boolean }) {
+  const t = useText();
   const [item, setItem] = useState<RoutineCard>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const request = useRef(0);
   const lock = useRef(false);
-  const load = useCallback(async () => {
+  const load = async (target: { id: string; spaceId: string }) => {
     if (lock.current) return;
     const version = ++request.current;
     lock.current = true;
@@ -86,12 +69,14 @@ export function ChatRoutine({
     setError("");
     await attempt(
       async () => {
-        const data = await call("chat_routine", { id, spaceId: projectId });
+        const data = await call("chat_routine", target);
         if (version === request.current) setItem(data);
       },
       (e) => {
         if (version === request.current)
-          setError(errorMessage(e, "루틴 카드를 불러오지 못했어요."));
+          setError(
+            errorMessage(e, t("Could not load this routine.", "루틴 카드를 불러오지 못했어요.")),
+          );
       },
       () => {
         if (version === request.current) {
@@ -100,7 +85,8 @@ export function ChatRoutine({
         }
       },
     );
-  }, [id, projectId]);
+  };
+  const loadShown = useEffectEvent(load);
   const [shown, setShown] = useState({ id, projectId });
   if (shown.id !== id || shown.projectId !== projectId) {
     setShown({ id, projectId });
@@ -110,12 +96,12 @@ export function ChatRoutine({
   useEffect(() => {
     const counter = request;
     const gate = lock;
-    void load();
+    void loadShown({ id, spaceId: projectId });
     return () => {
       counter.current++;
       gate.current = false;
     };
-  }, [load]);
+  }, [id, projectId]);
   async function toggle() {
     if (!item || !canExecute || lock.current) return;
     const version = ++request.current;
@@ -136,7 +122,13 @@ export function ChatRoutine({
       (e) => {
         if (version === request.current) {
           setError(
-            errorMessage(e, "루틴을 바꾸지 못했어요. 변경을 다시 누르기 전에 새로고침해 주세요."),
+            errorMessage(
+              e,
+              t(
+                "Could not change this routine. Refresh before trying again.",
+                "루틴을 바꾸지 못했어요. 변경을 다시 누르기 전에 새로고침해 주세요.",
+              ),
+            ),
           );
           setItem(undefined);
         }
@@ -149,25 +141,21 @@ export function ChatRoutine({
       },
     );
   }
+  const flip = item?.enabled
+    ? t("Turn schedule off", "예약 끄기")
+    : t("Turn schedule on", "예약 켜기");
   return (
-    <section className="chat-block chat-routine" aria-label="루틴" aria-busy={busy}>
+    <section className="chat-block chat-routine" aria-label={t("Routine", "루틴")} aria-busy={busy}>
       <header>
         <div>
           <Clock3 size={18} />
-          <strong>{item?.name || "루틴"}</strong>
+          <strong>{item?.name || t("Routine", "루틴")}</strong>
         </div>
         {item && (
           <div>
-            {item.whenBusy && (
-              <StatusBadge tone="neutral">
-                {busyLabels[item.whenBusy] ?? busyLabels.queue}
-              </StatusBadge>
-            )}
-            {(item.agentSettled || item.settledState === "settled") && (
-              <StatusBadge tone="success">정리 완료</StatusBadge>
-            )}
+            <StatusBadge>{whenBusyText(whenBusyOf(item), "badge", t)}</StatusBadge>
             <StatusBadge tone={item.enabled ? "success" : "neutral"}>
-              {item.enabled ? "예약 켜짐" : "예약 꺼짐"}
+              {item.enabled ? t("Schedule on", "예약 켜짐") : t("Schedule off", "예약 꺼짐")}
             </StatusBadge>
           </div>
         )}
@@ -176,25 +164,40 @@ export function ChatRoutine({
         <>
           <dl>
             <div>
-              <dt>실행할 대화</dt>
-              <dd>{item.sessionId ? `기존 대화 · ${item.sessionId}` : "새 대화"}</dd>
+              <dt>{t("Chat", "실행할 대화")}</dt>
+              <dd>
+                {item.sessionId
+                  ? `${t("Existing chat", "기존 대화")} · ${item.sessionId}`
+                  : t("New chat", "새 대화")}
+              </dd>
             </div>
             <div>
-              <dt>예약</dt>
-              <dd>{getSchedule(item)}</dd>
+              <dt>{t("Schedule", "예약")}</dt>
+              <dd>{schedule(item, t)}</dd>
             </div>
             <div>
-              <dt>최근 결과</dt>
+              <dt>{t("Last result", "최근 결과")}</dt>
               <dd>
                 <RoutineResult status={item.lastStatus} />
-                {item.lastSuccess && <small>최근 성공 {date(item.lastSuccess)}</small>}
+                {item.lastSuccess && (
+                  <small>
+                    {t("Last success", "최근 성공")} {date(item.lastSuccess)}
+                  </small>
+                )}
               </dd>
             </div>
           </dl>
-          {!!item.pendingBatches && <p>알림함으로 가져올 결과 {item.pendingBatches}개</p>}
+          {!!item.pendingBatches && (
+            <p>
+              {t(
+                `${item.pendingBatches} results waiting for the inbox`,
+                `알림함으로 가져올 결과 ${item.pendingBatches}개`,
+              )}
+            </p>
+          )}
         </>
       )}
-      {!item && !error && <output>예약 확인 중…</output>}
+      {!item && !error && <output>{t("Checking the schedule…", "예약 확인 중…")}</output>}
       <ErrorLine>{error}</ErrorLine>
       <footer>
         <Button
@@ -203,34 +206,33 @@ export function ChatRoutine({
           disabled={busy}
           onClick={() => {
             setConfirm(false);
-            void load();
+            void load({ id, spaceId: projectId });
           }}
         >
           <RefreshCw size={16} />
-          새로고침
+          {t("Refresh", "새로고침")}
         </Button>
         {canExecute && item && (
           <Button variant="outline" size="sm" disabled={busy} onClick={() => setConfirm(true)}>
-            {item.enabled ? <Pause size={16} /> : <Play size={16} />}예약{" "}
-            {item.enabled ? "끄기" : "켜기"}
+            {item.enabled ? <Pause size={16} /> : <Play size={16} />}
+            {flip}
           </Button>
         )}
-        {!canExecute && <small>이 기기에서는 조회만 가능해요</small>}
+        {!canExecute && (
+          <small>{t("This device can only view", "이 기기에서는 조회만 가능해요")}</small>
+        )}
       </footer>
       {confirm && item && (
         <div className="chat-routine-confirm">
           <p>
-            ‘{item.name}’ 예약을{" "}
-            {item.enabled
-              ? "끌까요? 실행 중인 작업은 중단되지 않아요."
-              : "켤까요? 다음 예약부터 실행돼요."}
+            <ConfirmText name={item.name} enabled={item.enabled} />
           </p>
           <div>
             <Button variant="outline" size="sm" onClick={() => setConfirm(false)}>
-              취소
+              {t("Cancel", "취소")}
             </Button>
             <Button size="sm" onClick={() => void toggle()} disabled={busy}>
-              예약 {item.enabled ? "끄기" : "켜기"}
+              {flip}
             </Button>
           </div>
         </div>

@@ -88,9 +88,15 @@ let chosen: Language | undefined;
 export const displayLanguage = (): Language =>
   chosen ??
   (typeof document !== "undefined" && document.documentElement.lang.startsWith("en") ? "en" : "ko");
+const languageWatchers = new Set<() => void>();
+export function watchDisplayLanguage(changed: () => void) {
+  languageWatchers.add(changed);
+  return () => void languageWatchers.delete(changed);
+}
 export function setDisplayLanguage(next: Language) {
   chosen = next;
   if (typeof document !== "undefined") document.documentElement.dataset.displayLanguage = next;
+  for (const changed of languageWatchers) changed();
 }
 
 const copy = (value: Copy, lang: Language) => (typeof value === "string" ? value : value[lang]);

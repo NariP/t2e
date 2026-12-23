@@ -252,11 +252,11 @@ test("a routine's busy choice offers queue, skip and reject, is saved, and is st
   await projectWith(app);
   const view = await app.restart();
   const ui = dom(view);
-  const name = "대화 중일 때 (whenBusy)";
+  const name = "대화 중일 때";
   const labels = {
-    queue: "대기열에 넣기 (queue)",
-    skip: "이번 실행 건너뛰기 (skip)",
-    reject: "실행 거절 알리기 (reject)",
+    queue: "대기열에 넣기",
+    skip: "이번 실행 건너뛰기",
+    reject: "거절하고 기록 남기기",
   };
   const dialog = () => view.doc.querySelector(".routine-dialog");
   const saved = () =>
@@ -267,7 +267,7 @@ test("a routine's busy choice offers queue, skip and reject, is saved, and is st
   ui.w.location.hash = "routines";
   await ui.click("루틴 추가");
   const trigger = await until(() => selectNamed(ui, name, dialog() ?? undefined), "busy choice");
-  assert.match(trigger.textContent, /queue/);
+  assert.equal(trigger.textContent, labels.queue);
   assert.match(dialog().textContent, /끝난 뒤 순서대로 이어서 실행/);
   ui.type(dialog().querySelector('[aria-label="루틴 이름"]'), "Nightly check");
   ui.type(dialog().querySelector('[aria-label="루틴 지침"]'), "Summarize the synthetic notes");
@@ -283,6 +283,6 @@ test("a routine's busy choice offers queue, skip and reject, is saved, and is st
   await ui.shows("바쁘면 거절");
   await ui.click("수정");
   const reopened = await until(() => selectNamed(ui, name, dialog() ?? undefined), "saved choice");
-  assert.match(reopened.textContent, /reject/);
+  assert.equal(reopened.textContent, labels.reject);
   assert.deepEqual(problems(app), []);
 });

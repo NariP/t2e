@@ -608,7 +608,6 @@ export const LEGACY_TSX_LINE_BUDGET = {
   "components/project-workspace.tsx": 1421,
   "components/provider-panel.tsx": 800,
   "components/remote-app.tsx": 1173,
-  "components/routines-panel.tsx": 565,
   "components/runner-profiles-section.tsx": 464,
   "components/session-banners.tsx": 412,
   "components/settings-panel.tsx": 407,

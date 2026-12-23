@@ -42,12 +42,6 @@ async function loadPart1() {
           import React, { act } from "react";
           import { createRoot } from "react-dom/client";
           export {
-            AgentSettledChip,
-            WHEN_BUSY_OPTIONS,
-            resolveAgentSettledState,
-            resolveRoutineWhenBusy,
-          } from "./src/components/routines-panel.tsx";
-          export {
             SoulChangeNoticeBanner,
             normalizeSoulChangeNotice,
           } from "./src/components/bot-settings.tsx";
@@ -99,29 +93,6 @@ async function loadPart1() {
     rmSync(dir, { recursive: true, force: true });
   }
 }
-
-test("routine whenBusy options and agent_settled indicator resolve all states", async () => {
-  const { mod, dom, close } = await loadPart1();
-  try {
-    assert.deepEqual(
-      mod.WHEN_BUSY_OPTIONS.map((o: { value: string }) => o.value),
-      ["queue", "skip", "reject"],
-    );
-    assert.equal(mod.resolveRoutineWhenBusy({ whenBusy: "reject" }), "reject");
-    assert.equal(mod.resolveRoutineWhenBusy({ whenBusy: "skip" }), "skip");
-    assert.equal(mod.resolveRoutineWhenBusy({}), "queue");
-
-    assert.equal(mod.resolveAgentSettledState({ agentSettled: true }), "settled");
-    assert.equal(mod.resolveAgentSettledState({ lastStatus: "waiting" }), "pending_user");
-    assert.equal(mod.resolveAgentSettledState({ lastStatus: "running" }), "running");
-
-    const rootEl = dom.window.document.getElementById("root")!;
-    mod.renderInto(rootEl, mod.AgentSettledChip, { state: "settled" });
-    assert.match(rootEl.textContent ?? "", /agent_settled|정리 완료/);
-  } finally {
-    close();
-  }
-});
 
 test("SoulChangeNoticeBanner shows before_rev -> after_rev, diff_summary, and actions", async () => {
   const { mod, dom, close } = await loadPart1();

@@ -228,6 +228,7 @@ async function paired(
     { path: "/remote", visible: true, configureWindow: freezeClock },
   );
   t.after(() => view.close());
+  view.doc.documentElement.lang = "ko";
   const w = view.doc.defaultView;
   w.HTMLCanvasElement.prototype.getContext = () => null;
   const calls = new Set<string>();
@@ -321,6 +322,7 @@ async function paired(
     characterData: true,
   });
   const page = { html: "", checks: 0 };
+  const toggles: { id: string; expected: boolean; enabled: boolean }[] = [];
   let routines = [
     {
       id: "routine",
@@ -550,6 +552,12 @@ async function paired(
         sources: [],
       });
     if (command === "list_routines") return result(routines);
+    if (command === "chat_routine_toggle") {
+      const { id, expected, enabled } = args;
+      toggles.push({ id, expected, enabled });
+      routines = routines.map((routine) => (routine.id === id ? { ...routine, enabled } : routine));
+      return result(routines.find((routine) => routine.id === id));
+    }
     if (command === "remove_routine") {
       routines = routines.filter((routine) => routine.id !== args.id);
       return result(routines);
@@ -564,6 +572,7 @@ async function paired(
     sent,
     frames,
     decisions,
+    toggles,
     rejectSync(status: number) {
       syncError = status;
       w.dispatchEvent(new w.Event("online"));
@@ -761,6 +770,27 @@ test("the phone opens routines from its menu and asks twice before removing one"
   );
   checkPhoneCommands(view.calls);
 });
+test("the phone turns a routine off and on with its switch", async (t) => {
+  const view = await paired(t, true, true, true);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  view.doc.defaultView.signals.openRoutine.send({});
+  const toggle = await view.find(
+    () => view.doc.querySelector('[role="switch"][aria-label="Morning check 예약"]'),
+    "routine switch",
+  );
+  const shows = (on: boolean) => () =>
+    toggle.getAttribute("aria-checked") === String(on) && !toggle.disabled;
+  assert.ok(shows(true)());
+  toggle.click();
+  await view.find(shows(false), "off and saved");
+  toggle.click();
+  await view.find(shows(true), "on and saved");
+  assert.deepEqual(view.toggles, [
+    { id: "routine", expected: true, enabled: false },
+    { id: "routine", expected: false, enabled: true },
+  ]);
+  checkPhoneCommands(view.calls);
+});
 test("the phone opens the journal from its menu and a routine request opens the routines page", async (t) => {
   const view = await paired(t, true, true, true);
   const w = view.doc.defaultView;
@@ -785,6 +815,7 @@ test("a read-only phone sees the journal and routines without the buttons that c
   await view.find(() => view.doc.body.textContent.includes("Morning check"), "routines page");
   assert.equal(named("수정").length + named("삭제").length, 0);
   assert.ok(named("루틴 추가").every((b) => b.disabled));
+  assert.equal(view.doc.querySelector('[role="switch"]')?.disabled, true);
   await view.click("메뉴 열기");
   await view.click("일지·할 일");
   await view.find(() => view.calls.has("read_app_data"), "journal page");

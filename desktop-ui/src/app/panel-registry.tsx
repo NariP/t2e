@@ -31,8 +31,6 @@ import { JournalPanel } from "@/components/journal-panel";
 import type { WorkSeed } from "@/components/project-workspace";
 import { SettingsPanel } from "@/components/settings-panel";
 import { UsageOverview } from "@/components/usage-panel";
-import { OrganizationLanguage } from "@/features/organizations/language";
-import { displayLanguage } from "@/lib/error-text";
 import {
   type BuiltinPanelId,
   type PanelMeta,
@@ -85,13 +83,11 @@ const envImport =
   (id: "vault-import" | "vault-transfer"): PanelRender =>
   (p) => (
     <div className="tool-pane">
-      <OrganizationLanguage.Provider value={displayLanguage()}>
-        <EnvImport
-          key={`${id}:${p.org}`}
-          organization={p.org}
-          only={id === "vault-transfer" ? "transfer" : undefined}
-        />
-      </OrganizationLanguage.Provider>
+      <EnvImport
+        key={`${id}:${p.org}`}
+        organization={p.org}
+        only={id === "vault-transfer" ? "transfer" : undefined}
+      />
     </div>
   );
 const usagePane: PanelRender = (p) => (
