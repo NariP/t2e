@@ -337,6 +337,63 @@ fn a_routine_is_saved_for_this_project_and_listed_back() {
     }
 }
 #[test]
+fn editing_a_routine_keeps_every_saved_value_the_edit_leaves_out() {
+    let f = fixture();
+    let saved = call(
+        &f.db,
+        &f.thread,
+        "routine_save",
+        &json!({"id":"","name":"Morning check","provider":"claude","prompt":"Check the build","nextRun":"2030-01-02T09:00:00+09:00","repeat":"daily","enabled":true,"sessionId":f.sibling,"whenBusy":"skip","precheck":{"command":"true","timeoutSecs":5}}),
+    );
+    let id = saved["id"].as_str().unwrap().to_owned();
+    f.db.execute(
+        "UPDATE routines SET enabled=0,definition=json_set(definition,'$.options.model','sonnet','$.options.effort','high') WHERE id=?",
+        [&id],
+    )
+    .unwrap();
+    let before = call(&f.db, &f.thread, "routines", &json!({}))["routines"][0].clone();
+    let renamed = call(
+        &f.db,
+        &f.thread,
+        "routine_save",
+        &json!({"id":id,"name":"Evening check"}),
+    );
+    assert_eq!(renamed["id"], json!(id), "{renamed}");
+    let after = call(&f.db, &f.thread, "routines", &json!({}))["routines"][0].clone();
+    assert_eq!(after["spec"]["name"], "Evening check");
+    assert_eq!(after["enabled"], false, "a paused routine stays paused");
+    for kept in [
+        "prompt",
+        "options",
+        "trigger",
+        "sessionId",
+        "whenBusy",
+        "precheck",
+    ] {
+        assert_eq!(after["spec"][kept], before["spec"][kept], "{kept}");
+    }
+    assert_eq!(after["spec"]["options"]["model"], "sonnet");
+    assert_eq!(after["spec"]["options"]["effort"], "high");
+    call(
+        &f.db,
+        &f.thread,
+        "routine_save",
+        &json!({"id":id,"provider":"codex","sessionId":null,"precheck":null,"enabled":true}),
+    );
+    let moved = call(&f.db, &f.thread, "routines", &json!({}))["routines"][0].clone();
+    assert_eq!(moved["enabled"], true);
+    assert_eq!(moved["spec"]["options"]["runner"], "codex");
+    assert_eq!(
+        moved["spec"]["options"]["model"], "",
+        "a model belongs to its runner"
+    );
+    assert!(moved["spec"]["options"]["effort"].is_null());
+    assert!(moved["spec"]["sessionId"].is_null());
+    assert!(moved["spec"]["precheck"].is_null());
+    assert_eq!(moved["spec"]["name"], "Evening check");
+    assert_eq!(moved["spec"]["whenBusy"], "skip");
+}
+#[test]
 fn todos_are_saved_finished_and_removed_within_the_conversation_scope() {
     let f = fixture();
     let saved = call(

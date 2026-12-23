@@ -37,6 +37,57 @@ pub(super) fn set_timezone(ctx: &Context, scope: &Scope, args: &Value) -> Result
     Ok(changed)
 }
 
+fn schedule(args: &Value, kept: Option<&Value>) -> Result<Value> {
+    if let Some(parent) = args["afterRoutine"].as_str().filter(|id| !id.is_empty()) {
+        return Ok(json!({
+            "kind":"after",
+            "on":args["afterStatus"].as_str().unwrap_or("success"),
+            "parent":parent,
+        }));
+    }
+    if let Some(expr) = args["cron"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Ok(json!({
+            "kind":"cron",
+            "expr":expr,
+            "tz":args["tz"].as_str().filter(|s| !s.is_empty()),
+        }));
+    }
+    let next = args["nextRun"]
+        .as_str()
+        .and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
+        .map(|dt| dt.timestamp());
+    if let Some(minutes) = args["intervalMinutes"].as_u64() {
+        let anchor = next.unwrap_or_else(|| chrono::Utc::now().timestamp() + (minutes as i64) * 60);
+        return Ok(json!({"kind":"interval","minutes":minutes,"anchor":anchor}));
+    }
+    let clock = kept.filter(|trigger| trigger["kind"] == "clock");
+    let repeat = args["repeat"]
+        .as_str()
+        .or_else(|| clock.and_then(|trigger| trigger["repeat"].as_str()))
+        .unwrap_or("once");
+    if let Some(at) = next {
+        return Ok(json!({"at":at,"kind":"clock","repeat":repeat,"tz":args["tz"].as_str()}));
+    }
+    let unchanged = kept.filter(|_| args["nextRun"].is_null());
+    let Some(saved) = unchanged else {
+        return Err("nextRun must be an ISO 8601 time with an offset.".into());
+    };
+    let mut trigger = saved.clone();
+    if clock.is_some() {
+        trigger["repeat"] = json!(repeat);
+        if let Some(tz) = args["tz"].as_str().filter(|s| !s.is_empty()) {
+            trigger["tz"] = json!(tz);
+        }
+    }
+    Ok(trigger)
+}
+fn given<'a>(args: &'a Value, kept: Option<&'a Value>, key: &str) -> Option<&'a Value> {
+    args.get(key).or_else(|| kept.map(|spec| &spec[key]))
+}
 pub(super) fn save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     if ctx.read_only {
         return Err("This conversation is read-only; it cannot save routines.".into());
@@ -44,49 +95,34 @@ pub(super) fn save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
     if !scope.project {
         return Err("Routines are saved from a project conversation.".into());
     }
-    let trigger = match args["afterRoutine"].as_str().filter(|id| !id.is_empty()) {
-        Some(parent) => json!({
-            "kind":"after",
-            "on":args["afterStatus"].as_str().unwrap_or("success"),
-            "parent":parent,
-        }),
-        None => {
-            if let Some(expr) = args["cron"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                json!({
-                    "kind":"cron",
-                    "expr":expr,
-                    "tz":args["tz"].as_str().filter(|s| !s.is_empty()),
-                })
-            } else if let Some(minutes) = args["intervalMinutes"].as_u64() {
-                let anchor = args["nextRun"]
-                    .as_str()
-                    .and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
-                    .map(|dt| dt.timestamp())
-                    .unwrap_or_else(|| chrono::Utc::now().timestamp() + (minutes as i64) * 60);
-                json!({"kind":"interval","minutes":minutes,"anchor":anchor})
-            } else {
-                let at = args["nextRun"]
-                    .as_str()
-                    .and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
-                    .ok_or("nextRun must be an ISO 8601 time with an offset.")?
-                    .timestamp();
-                json!({"at":at,"kind":"clock","repeat":args["repeat"].as_str().unwrap_or("once"),"tz":args["tz"].as_str()})
-            }
-        }
-    };
-    let runner = match args["provider"].as_str() {
-        Some(name) => json!(name),
-        None => serde_json::to_value(ctx.options.runner).map_err(error)?,
-    };
     let id = args["id"].as_str().filter(|id| !id.is_empty());
-    let workflow = if args["workflowId"].is_null() {
-        Value::Null
-    } else {
-        super::workflows::routine_reference(ctx, scope, args)?
+    let before = control(ctx.root, &scope.org, Action::List)?;
+    let stored = id.and_then(|id| {
+        before
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["id"] == id)
+    });
+    if stored.is_some_and(|row| row["spec"]["spaceId"] != scope.space) {
+        return Err("Choose a routine belonging to this project.".into());
+    }
+    let kept = stored.map(|row| &row["spec"]);
+    let trigger = schedule(args, kept.map(|spec| &spec["trigger"]))?;
+    let saved_options = kept.map(|spec| &spec["options"]);
+    let runner = match (args["provider"].as_str(), saved_options) {
+        (Some(name), _) => json!(name),
+        (None, Some(options)) => options["runner"].clone(),
+        (None, None) => serde_json::to_value(ctx.options.runner).map_err(error)?,
+    };
+    let (model, effort) = match saved_options.filter(|options| options["runner"] == runner) {
+        Some(options) => (options["model"].clone(), options["effort"].clone()),
+        None => (json!(""), Value::Null),
+    };
+    let workflow = match (args.get("workflowId"), kept) {
+        (None, Some(spec)) => spec["artifactRef"].clone(),
+        (None | Some(Value::Null), _) => Value::Null,
+        (Some(_), _) => super::workflows::routine_reference(ctx, scope, args)?,
     };
     let current_session = args.get("sessionId");
     let legacy_session = args.get("targetSessionId");
@@ -95,38 +131,37 @@ pub(super) fn save(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
     }
     let session = current_session
         .or(legacy_session)
+        .or_else(|| kept.map(|spec| &spec["sessionId"]))
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty());
+    let text = |key: &str| {
+        given(args, kept, key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    };
+    let enabled = args["enabled"]
+        .as_bool()
+        .or_else(|| stored.and_then(|row| row["enabled"].as_bool()))
+        .unwrap_or(true);
     let action: Action = serde_json::from_value(json!({
-        "enabled":args["enabled"].as_bool().unwrap_or(true),
+        "enabled":enabled,
         "id":id,
         "kind":"save",
         "spec":{
             "artifactRef":workflow,
-            "name":args["name"].as_str().unwrap_or(""),
-            "options":{"effort":null,"model":"","runner":runner},
+            "name":text("name"),
+            "options":{"effort":effort,"model":model,"runner":runner},
             "spaceId":scope.space,
-            "prompt":args["prompt"].as_str().unwrap_or(""),
-            "purpose":args["purpose"].as_str().filter(|p| !p.is_empty()),
-            "precheck":args.get("precheck").cloned().unwrap_or(Value::Null),
+            "prompt":text("prompt"),
+            "purpose":given(args, kept, "purpose").and_then(Value::as_str).filter(|p| !p.is_empty()),
+            "precheck":given(args, kept, "precheck").cloned().unwrap_or(Value::Null),
             "sessionId":session,
             "trigger":trigger,
-            "whenBusy":args.get("whenBusy").cloned().unwrap_or(json!("queue")),
+            "whenBusy":given(args, kept, "whenBusy").filter(|busy| !busy.is_null()).cloned().unwrap_or(json!("queue")),
         },
     }))
     .map_err(|_| "The routine has a field t2e does not accept.".to_owned())?;
-    let before = control(ctx.root, &scope.org, Action::List)?;
-    if let Some(existing_id) = id {
-        if before
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|row| row["id"] == existing_id)
-            .is_some_and(|row| row["spec"]["spaceId"] != scope.space)
-        {
-            return Err("Choose a routine belonging to this project.".into());
-        }
-    }
     let after = control(ctx.root, &scope.org, action)?;
     (ctx.notify)(Effect::Routines);
     let known = |list: &Value| -> Vec<String> {
