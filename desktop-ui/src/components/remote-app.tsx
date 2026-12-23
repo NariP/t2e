@@ -39,6 +39,7 @@ import { ApprovalCard } from "./approval-card";
 import { BotNextApproval } from "./bot-next-approval";
 import { BotsPanel } from "./bots-panel";
 import { ChatComposer } from "./chat-composer";
+import { ChatLoading } from "./chat-loading";
 import { setAttachmentDraft, useComposerAttachments } from "./composer-attachments";
 import { DeploymentChatCard, DeploymentDashboard } from "./deployment-dashboard";
 import { FollowupComposerContext, useFollowupComposer } from "./followup-composer";
@@ -52,7 +53,7 @@ import { type PhoneDialog, RemoteDialogs } from "./remote-dialogs";
 import { RemoteNavigation } from "./remote-navigation";
 import { type Outgoing, RemoteOutgoingMessage } from "./remote-outgoing-message";
 import { REMOTE_SIDE_PAGES, RemoteSidePage } from "./remote-pages";
-import { RemoteTranscript } from "./remote-transcript";
+import { RemoteEmptyChat, RemoteTranscript } from "./remote-transcript";
 import { RemoteTodayDrawers } from "./today-briefing-popover";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -938,84 +939,79 @@ export default function RemoteApp() {
     return (
       <>
         {renderHandoff()}
-        <RemoteTranscript
-          today={!!project?.assistant && !botChat}
-          beforeReply={
-            <div className="transcript-meta">
-              <WorkActivities activities={session?.activities ?? []} />
-            </div>
-          }
-          renderDecision={(a, decisionSession) => {
-            const disabled = busy || !identity.execute;
-            const answer = (allow: boolean, answers: Record<string, string>) =>
-              act(() =>
-                call("answer_work", {
-                  sessionId: decisionSession,
-                  approvalId: a.id,
-                  allow,
-                  answers,
-                }),
-              );
-            if (a.kind === "gitConnection")
-              return (
-                <article className="tool-card" key={a.id}>
-                  <h3>{a.title}</h3>
-                  <p>{a.details}</p>
-                  <p>GitHub 연결은 Mac에서 진행해 주세요.</p>
-                </article>
-              );
-            return <ApprovalCard key={a.id} approval={a} disabled={disabled} onAnswer={answer} />;
-          }}
-          canExecute={identity.execute}
-          key={`${projectId}:${sessionId}`}
-          outgoingId={pendingOutbox.at(-1)?.clientMessageId}
-          session={session}
-          projectId={projectId}
-          name={getTranscriptName()}
-        >
-          {activeBot && <BotNextApproval bot={activeBot} canExecute={identity.execute} />}
-          {pendingOutbox
-            .filter((item) => !receipt(item))
-            .map((item) => (
-              <RemoteOutgoingMessage
-                key={item.clientMessageId}
-                item={item}
-                canRetry={identity.execute && !busy && !inFlightOutgoing}
-                canEdit={canEditOutgoing}
-                onRetry={() => void transmit(item)}
-                onEdit={() => editOutgoing(item)}
-                onDismiss={() => dismissOutgoing(item)}
-              />
-            ))}
-          {isEmptyBotChat && (
-            <p className="bot-board-empty">아직 나눈 대화가 없어요. 아래에 할 말을 적어 보세요.</p>
-          )}
-          {!session && !pendingOutbox.length && (
-            <div className="remote-empty">
-              <img src="/brand/t2e-face-128.webp" alt="티투이" width={64} height={64} />
-              <h2>{project ? "새 대화를 시작해요" : "공유된 프로젝트가 없어요"}</h2>
-              <p>
-                {project
-                  ? "오른쪽 위 메뉴에서 Mac에서 쓰던 대화를 열 수 있어요."
-                  : "Mac의 원격 연결 설정에서 이 기기에 공유한 조직을 확인해 주세요."}
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          <ChatLoading session={session} />
+          <RemoteTranscript
+            today={!!project?.assistant && !botChat}
+            beforeReply={
+              <div className="transcript-meta">
+                <WorkActivities activities={session?.activities ?? []} />
+              </div>
+            }
+            renderDecision={(a, decisionSession) => {
+              const disabled = busy || !identity.execute;
+              const answer = (allow: boolean, answers: Record<string, string>) =>
+                act(() =>
+                  call("answer_work", {
+                    sessionId: decisionSession,
+                    approvalId: a.id,
+                    allow,
+                    answers,
+                  }),
+                );
+              if (a.kind === "gitConnection")
+                return (
+                  <article className="tool-card" key={a.id}>
+                    <h3>{a.title}</h3>
+                    <p>{a.details}</p>
+                    <p>GitHub 연결은 Mac에서 진행해 주세요.</p>
+                  </article>
+                );
+              return <ApprovalCard key={a.id} approval={a} disabled={disabled} onAnswer={answer} />;
+            }}
+            canExecute={identity.execute}
+            key={`${projectId}:${sessionId}`}
+            outgoingId={pendingOutbox.at(-1)?.clientMessageId}
+            session={session}
+            projectId={projectId}
+            name={getTranscriptName()}
+          >
+            {activeBot && <BotNextApproval bot={activeBot} canExecute={identity.execute} />}
+            {pendingOutbox
+              .filter((item) => !receipt(item))
+              .map((item) => (
+                <RemoteOutgoingMessage
+                  key={item.clientMessageId}
+                  item={item}
+                  canRetry={identity.execute && !busy && !inFlightOutgoing}
+                  canEdit={canEditOutgoing}
+                  onRetry={() => void transmit(item)}
+                  onEdit={() => editOutgoing(item)}
+                  onDismiss={() => dismissOutgoing(item)}
+                />
+              ))}
+            {isEmptyBotChat && (
+              <p className="bot-board-empty">
+                아직 나눈 대화가 없어요. 아래에 할 말을 적어 보세요.
               </p>
-            </div>
-          )}
-          {session && identity.organizations?.includes(org) && (
-            <DeploymentChatCard
-              session={session}
-              canExecute={identity.execute}
-              onOpen={() => {
-                setDeploymentOrg(org);
-                setPage("deployments");
-              }}
-            />
-          )}
-          {session?.error && (
-            <p role="alert">{errorMessage(session.error, "작업을 마치지 못했어요.")}</p>
-          )}
-        </RemoteTranscript>
-        {renderComposer()}
+            )}
+            {!session && !pendingOutbox.length && <RemoteEmptyChat connected={!!project} />}
+            {session && identity.organizations?.includes(org) && (
+              <DeploymentChatCard
+                session={session}
+                canExecute={identity.execute}
+                onOpen={() => {
+                  setDeploymentOrg(org);
+                  setPage("deployments");
+                }}
+              />
+            )}
+            {session?.error && (
+              <p role="alert">{errorMessage(session.error, "작업을 마치지 못했어요.")}</p>
+            )}
+          </RemoteTranscript>
+          {renderComposer()}
+        </div>
       </>
     );
   };

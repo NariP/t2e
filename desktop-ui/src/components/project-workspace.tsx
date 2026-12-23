@@ -17,6 +17,7 @@ import { useAction } from "@/lib/use-action";
 import { useExternalSessionSync } from "@/lib/use-external-session-sync";
 import { useUiRequest } from "@/lib/use-ui-request";
 import { ChatComposer } from "./chat-composer";
+import { ChatLoading } from "./chat-loading";
 import { ConnectProjectDialog } from "./connect-project-dialog";
 import { deferred } from "./deferred";
 import { FollowupComposerContext, useFollowupComposer } from "./followup-composer";
@@ -928,7 +929,8 @@ export function ProjectWorkspace({
               </div>
             </details>
           </details>
-          <section className="work-main">
+          <section className="work-main relative">
+            {tab === "chat" && <ChatLoading session={session} />}
             {!project ? (
               <div className="work-empty">
                 <FolderPlus size={28} />

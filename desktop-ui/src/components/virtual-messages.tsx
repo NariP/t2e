@@ -51,7 +51,6 @@ import { isFirstLoad } from "@/lib/chat-loading";
 import { type DecisionEntry, placeDecisions } from "@/lib/decision-timeline";
 import type { Session } from "@/lib/workspace";
 import { BotAvatar, normalizeAvatar } from "./bot-avatar";
-import { ChatLoading } from "./chat-loading";
 
 const CaptureReceipts = memo(CaptureReceiptsView);
 const CompactionNotice = memo(CompactionNoticeView);
@@ -506,7 +505,6 @@ export const VirtualMessages = memo(function VirtualMessages(
         active={visible || props.variant === "remote"}
         canExecute={props.canExecute !== false}
       />
-      <ChatLoading loading={firstLoad} bot={bots.find((b) => b.id === props.session.botId)} />
       {props.session.summaryOnly && !firstLoad && (
         <output data-block="div" className="muted">
           이전 대화 불러오는 중…

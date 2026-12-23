@@ -85,3 +85,17 @@ export function RemoteTranscript({
     </div>
   );
 }
+
+export function RemoteEmptyChat({ connected }: { connected: boolean }) {
+  return (
+    <div className="remote-empty">
+      <img src="/brand/t2e-face-128.webp" alt="티투이" width={64} height={64} />
+      <h2>{connected ? "새 대화를 시작해요" : "공유된 프로젝트가 없어요"}</h2>
+      <p>
+        {connected
+          ? "오른쪽 위 메뉴에서 Mac에서 쓰던 대화를 열 수 있어요."
+          : "Mac의 원격 연결 설정에서 이 기기에 공유한 조직을 확인해 주세요."}
+      </p>
+    </div>
+  );
+}

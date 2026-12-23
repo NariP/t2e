@@ -298,6 +298,7 @@ async function paired(
     provider: "claude",
     model: "opus",
     permissionMode: "ask",
+    summaryOnly: true,
   };
   const sessions = full ? [session] : [];
   if (withBot) sessions.push(task, botChat, source);
@@ -682,6 +683,15 @@ test("source links reset model and permission before sending", async (t) => {
     { sessionId, provider, permissionMode, model },
     { sessionId: "source", provider: "claude", permissionMode: "ask", model: "opus" },
   );
+});
+test("the loading screen on the phone covers the composer and does not scroll with the messages", async (t) => {
+  const view = await paired(t, true, true, true);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  assert.ok(!view.doc.querySelector(".chat-loading"));
+  view.doc.defaultView.openCaptureSource({ sessionId: "source", messageId: "1" });
+  const cover = await view.find(() => view.doc.querySelector(".chat-loading"), "loading screen");
+  assert.ok(!cover.closest(".remote-messages"), "outside the scrolled list");
+  assert.ok(cover.parentElement.querySelector("textarea"), "over the composer too");
 });
 test("the phone keeps a conversation it just left and returns to Today after a long absence", async (t) => {
   const view = await paired(t, true, true, true);

@@ -17,6 +17,7 @@ import { sessionStatusLabel, shouldShowTodayStatus } from "@/lib/session-status"
 import { signals } from "@/lib/signals";
 import { useUiRequest } from "@/lib/use-ui-request";
 import { ChatComposer } from "./chat-composer";
+import { ChatLoading } from "./chat-loading";
 import { deferred } from "./deferred";
 import { FollowupComposerContext, useFollowupComposer } from "./followup-composer";
 import { LatestMessageButton } from "./latest-message-button";
@@ -595,6 +596,7 @@ export function TodayWorkspace({
   return (
     <FollowupComposerContext.Provider value={queueEdit.context}>
       <section className={`today-workspace ${conversation ? "is-conversation" : ""}`}>
+        <ChatLoading session={assistant} />
         <div className="today-scroll" ref={scroll} onScroll={follow.onScroll}>
           <div className="today-content">
             {!conversation && <TodayWelcome {...summary} />}
