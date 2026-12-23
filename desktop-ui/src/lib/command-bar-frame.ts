@@ -1,6 +1,6 @@
 import { attempt } from "@/lib/attempt";
 import { invoke } from "@tauri-apps/api/core";
-import { type PointerEvent, type RefObject, useEffect } from "react";
+import { type MouseEvent, type PointerEvent, type RefObject, useEffect, useRef } from "react";
 
 const INTERACTIVE = "button,a,input,textarea,select,[role=combobox],[role=menuitem],[role=option]";
 const PANEL_MARGIN = 28;
@@ -31,6 +31,29 @@ export function useOverlayFit(
       observer.disconnect();
     };
   }, [frame, onError, menu]);
+}
+
+const DRAG_START = 3;
+
+export function useFaceHandle(onError: (reason: unknown) => void) {
+  const press = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
+  return {
+    onPointerDown(event: PointerEvent<HTMLElement>) {
+      press.current =
+        event.button === 0 ? { x: event.clientX, y: event.clientY, dragged: false } : null;
+    },
+    onPointerMove(event: PointerEvent<HTMLElement>) {
+      const start = press.current;
+      if (!start || start.dragged || event.buttons !== 1) return;
+      if (Math.hypot(event.clientX - start.x, event.clientY - start.y) < DRAG_START) return;
+      start.dragged = true;
+      void attempt(() => invoke("command_bar_drag"), onError);
+    },
+    onClick(event: MouseEvent<HTMLElement>) {
+      if (press.current?.dragged) event.preventDefault();
+      press.current = null;
+    },
+  };
 }
 
 export function startOverlayDrag(

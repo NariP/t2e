@@ -1,10 +1,10 @@
-import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Pressable } from "@/components/ui/rows";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { useFaceHandle } from "@/lib/command-bar-frame";
 import type { BarStatus, Settings } from "@/lib/ipc.generated";
-import { Crosshair, Ellipsis, Keyboard, RotateCcw, X } from "lucide-react";
+import { Crosshair, Keyboard, RotateCcw, X } from "lucide-react";
 import type { ReactNode } from "react";
 
 const ROW = "flex items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm leading-5";
@@ -33,6 +33,7 @@ export function CommandBarMenu({
   onReset,
   onDismiss,
   onSettings,
+  onFrameError,
 }: {
   state: BarStatus;
   open: boolean;
@@ -42,20 +43,35 @@ export function CommandBarMenu({
   onReset: () => void;
   onDismiss: () => void;
   onSettings: (enabled: boolean, shortcut: Settings["shortcut"], attach: boolean) => void;
+  onFrameError: (reason: unknown) => void;
 }) {
   const { enabled, shortcut, attachFrontmostWindow: attach } = state.settings;
   const attached = attach ? contextLabel(state.context) : "";
+  const handle = useFaceHandle(onFrameError);
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>
-        <Button type="button" variant="ghost" size="icon" aria-label="더 보기">
-          <Ellipsis />
-        </Button>
+        <Pressable
+          type="button"
+          aria-label="메뉴"
+          title="메뉴 · 끌어서 옮기기"
+          className="mb-0.5 shrink-0 cursor-grab rounded-full active:cursor-grabbing"
+          {...handle}
+        >
+          <img
+            src="/brand/t2e-face-64.webp"
+            alt="티이 오버레이"
+            width={28}
+            height={28}
+            draggable={false}
+            className="size-7 rounded-full"
+          />
+        </Pressable>
       </PopoverTrigger>
       <PopoverContent
         ref={onPlaced}
         side="bottom"
-        align="end"
+        align="start"
         sideOffset={10}
         avoidCollisions={false}
         aria-label="티이 오버레이 메뉴"

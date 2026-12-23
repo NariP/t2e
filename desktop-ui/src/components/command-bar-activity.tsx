@@ -99,13 +99,13 @@ export function CommandBarActivity({
   const showsDecision = state.mode === "approval" && state.decision;
   return (
     <div className="overlay-row flex flex-col gap-1.5 border-t pt-1.5">
-      <div className="flex min-h-7 items-center gap-2 px-1">
+      <div className="flex min-h-7 items-center gap-1 px-1">
         <Indicator activity={activity} run={state.work?.request ?? ""} />
         <span
           className={
             activity.tone === "idle"
-              ? "min-w-0 flex-1 truncate text-xs text-muted-foreground"
-              : "min-w-0 flex-1 truncate text-xs font-medium"
+              ? "min-w-0 flex-1 truncate text-xs leading-4 text-muted-foreground"
+              : "min-w-0 flex-1 truncate text-xs leading-4 font-medium"
           }
           title={activity.text}
         >

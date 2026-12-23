@@ -82,7 +82,7 @@ export function CommandBarPanel({
   return (
     <form
       ref={frame}
-      className="absolute inset-x-3 top-2 flex flex-col gap-1 rounded-3xl border bg-card px-2 py-1.5 text-card-foreground shadow-lg cursor-grab active:cursor-grabbing"
+      className="overlay-form absolute inset-x-3 top-2 flex flex-col gap-1 rounded-3xl border bg-card px-2 py-1.5 text-card-foreground shadow-lg cursor-grab active:cursor-grabbing"
       onPointerDown={(event) => startOverlayDrag(event, onFrameError)}
       onSubmit={(event) => {
         event.preventDefault();
@@ -90,14 +90,16 @@ export function CommandBarPanel({
       }}
     >
       <div className="flex items-end gap-1.5">
-        <img
-          src="/brand/t2e-face-64.webp"
-          alt="티이 오버레이"
-          title="끌어서 옮기기"
-          width={28}
-          height={28}
-          draggable={false}
-          className="mb-0.5 size-7 shrink-0 cursor-grab rounded-full"
+        <CommandBarMenu
+          state={state}
+          open={more}
+          onOpenChange={onMore}
+          onPlaced={setMenu}
+          canReset={Boolean(state.sessionId) && !busy && !sending}
+          onReset={onReset}
+          onDismiss={onDismiss}
+          onSettings={onSettings}
+          onFrameError={onFrameError}
         />
         <Textarea
           bare
@@ -105,6 +107,7 @@ export function CommandBarPanel({
           rows={1}
           aria-label={answering ? "답변" : "보낼 요청"}
           placeholder={placeholder}
+          hidden={recording}
           className="min-h-8 flex-1 resize-none bg-transparent py-1.5 text-sm leading-5 outline-none"
           value={text}
           onChange={(event) => onText(event.target.value)}
@@ -113,7 +116,7 @@ export function CommandBarPanel({
             if (!isTyping) onOpenInput();
           }}
         />
-        <div className="flex items-end gap-0.5">
+        <div className={recording ? "flex min-w-0 flex-1 items-center" : "flex items-end gap-0.5"}>
           <VoiceInput
             scope="command-bar"
             value={text}
@@ -124,22 +127,13 @@ export function CommandBarPanel({
           <Button
             type="submit"
             size="icon"
+            hidden={recording}
             className="rounded-full"
             aria-label={answering ? "답변 보내기" : "요청 보내기"}
             disabled={isDisabled || (answering && !canAnswer)}
           >
             <ArrowUp />
           </Button>
-          <CommandBarMenu
-            state={state}
-            open={more}
-            onOpenChange={onMore}
-            onPlaced={setMenu}
-            canReset={Boolean(state.sessionId) && !busy && !sending}
-            onReset={onReset}
-            onDismiss={onDismiss}
-            onSettings={onSettings}
-          />
         </div>
       </div>
       {prompt && (

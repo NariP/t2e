@@ -124,12 +124,12 @@ test("Tii Overlay shows its work under the input, stops, reopens input, and rese
   try {
     await app.find(() => app.doc.querySelector('img[alt="티이 오버레이"]'), "Tii Overlay handle");
     assert.ok(!app.doc.querySelector('[aria-label="티이 오버레이 단축키"]'));
-    await app.click("더 보기");
+    await app.click("메뉴");
     await app.find(
       () => app.doc.querySelector('[aria-label="티이 오버레이 단축키"]'),
       "Tii Overlay shortcut setting",
     );
-    await app.click("더 보기");
+    await app.click("메뉴");
     await send("앱 열어 줘");
     await app.find(
       () => app.doc.body.textContent.includes("막대가 떴는지 볼게요"),
@@ -151,10 +151,10 @@ test("Tii Overlay shows its work under the input, stops, reopens input, and rese
     input.dispatchEvent(new app.doc.defaultView.FocusEvent("focusin", { bubbles: true }));
     await app.find(() => mode === "input", "input reopened from the field");
     await send("이어서 확인해 줘");
-    await app.click("더 보기");
+    await app.click("메뉴");
     await app.click("새 세션");
     await app.find(() => !app.doc.body.textContent.includes("열었어요"), "reset session");
-    await app.click("더 보기");
+    await app.click("메뉴");
     await app.click("오버레이 닫기");
     await app.find(() => dismissed === 1, "closed from the menu");
     assert.deepEqual(
