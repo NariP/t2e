@@ -229,7 +229,7 @@ fn decision_prompt(row: &Value) -> Option<String> {
     let card = &row["options"]["presentation"];
     for key in ["task", "description"] {
         if let Some(value) = card[key].as_str().filter(|value| !value.is_empty()) {
-            prompt.push_str("\n");
+            prompt.push('\n');
             prompt.push_str(value);
         }
     }

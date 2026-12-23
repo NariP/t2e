@@ -38,7 +38,8 @@ fn a_run_is_remembered_only_when_one_opening_was_all_it_did() {
 
     let launch = json!({"action":"launch","app":"Fixture Notes"});
     let launched = ok(json!({"ok":true}));
-    let cases: [(&str, Vec<(Value, Result<Value, String>)>); 5] = [
+    type Steps = Vec<(Value, Result<Value, String>)>;
+    let cases: [(&str, Steps); 5] = [
         (
             "clicked after opening",
             vec![

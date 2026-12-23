@@ -4,7 +4,7 @@ use rusqlite::Connection;
 
 struct Fixture {
     profile: tempfile::TempDir,
-    folder: tempfile::TempDir,
+    _folder: tempfile::TempDir,
     db: Connection,
     project: String,
     thread: String,
@@ -18,7 +18,7 @@ fn fixture() -> Fixture {
     let thread = conversation(&mut db, &project, "Panels");
     Fixture {
         profile,
-        folder,
+        _folder: folder,
         db,
         project,
         thread,

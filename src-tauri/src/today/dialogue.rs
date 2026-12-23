@@ -316,7 +316,7 @@ pub(crate) fn respond_started(
         )?;
     }
     if let Err(e) = &result {
-        crate::workspace::messages::append_error(&tx, &input.thread, &e).map_err(err)?;
+        crate::workspace::messages::append_error(&tx, &input.thread, e).map_err(err)?;
     }
     tx.execute(
         "UPDATE today_dialogues SET state=? WHERE request=? AND fingerprint=?",

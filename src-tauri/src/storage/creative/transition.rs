@@ -140,7 +140,7 @@ fn receipt(tx: &Transaction<'_>, id: &str, state: &str) -> Result<()> {
     .map_err(err)?;
     if state != "done" {
         crate::workspace::messages::append_system(
-            &tx,
+            tx,
             &thread,
             &format!("Generation {state}: {error}"),
         )

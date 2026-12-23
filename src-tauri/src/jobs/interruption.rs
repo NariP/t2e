@@ -41,7 +41,7 @@ pub(crate) fn finish(tx: &rusqlite::Transaction<'_>, thread: &str, request: &str
     }
     let original = model::decisions::root_request(tx, thread, request)?;
     if !crate::today::bots::autonomy::results::is_report(tx, &original)? {
-        crate::workspace::messages::append_system(&tx, &thread, &NOTICE).map_err(err)?;
+        crate::workspace::messages::append_system(tx, thread, NOTICE).map_err(err)?;
     }
     crate::today::bots::autonomy::settle(tx, &original, "failed", false)?;
     model::relay::report(tx, thread, &original, REASON, "failed")?;

@@ -184,7 +184,7 @@ fn try_deliver(
         return Ok(true);
     }
     if quiet {
-        crate::workspace::messages::append_system(&db, &parent, &results::fallback(&originals))
+        crate::workspace::messages::append_system(db, parent, &results::fallback(&originals))
             .map_err(err)?;
         return Ok(true);
     }

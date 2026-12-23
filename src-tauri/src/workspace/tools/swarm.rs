@@ -357,6 +357,7 @@ fn create_action(ctx: &Context, args: &Value) -> Result<Value> {
     }))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_member_worker(
     ctx: &Context,
     caller: &BoardCaller,
@@ -468,7 +469,7 @@ fn spawn_member_worker(
         thread: &child,
         request: request_id,
         text: &final_text,
-        options,
+        options: Box::new(options),
     });
 
     Ok(json!({
@@ -571,8 +572,8 @@ fn invite_bot_action(ctx: &Context, args: &Value) -> Result<Value> {
     let Some((bot_id, bot_name, bot_memory, bot_duty)) =
         candidates.into_iter().find(|(id, name, _, _)| {
             !hidden.iter().any(|h| h == id)
-                && wanted_id.map_or(true, |w| w == id)
-                && wanted_name.map_or(true, |w| name.eq_ignore_ascii_case(w))
+                && wanted_id.is_none_or(|w| w == id)
+                && wanted_name.is_none_or(|w| name.eq_ignore_ascii_case(w))
         })
     else {
         return Err("No matching active resident bot in this organization.".into());

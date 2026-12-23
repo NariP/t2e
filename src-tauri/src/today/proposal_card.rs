@@ -69,10 +69,10 @@ pub fn choose(
     if matches.next().is_some() {
         return Err("Choose the suggestion number printed in the briefing.".into());
     }
-    crate::workspace::messages::append_user(&tx, &thread, &format!("#{selector}")).map_err(err)?;
+    crate::workspace::messages::append_user(&tx, thread, &format!("#{selector}")).map_err(err)?;
     crate::workspace::messages::append_assistant(
         &tx,
-        &thread,
+        thread,
         &format!(
             "```t2e-suggestion\n{}\n```",
             json!({"id":format!("repeat-{}",chosen.id)})

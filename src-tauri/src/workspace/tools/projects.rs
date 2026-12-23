@@ -183,7 +183,7 @@ fn start(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
         thread: &thread_id,
         request: &request,
         text: prompt,
-        options,
+        options: Box::new(options),
     });
     Ok(json!({
         "projectId": project_id,

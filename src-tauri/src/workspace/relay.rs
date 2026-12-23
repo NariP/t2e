@@ -99,7 +99,7 @@ pub fn send(db: &Connection, letter: Letter) -> Result<Value> {
     };
     let ticket = uuid::Uuid::new_v4().to_string();
     if matches!(action, Action::Notify) {
-        crate::workspace::messages::append_user(&db, &target, &prompt).map_err(error)?;
+        crate::workspace::messages::append_user(db, &target, &prompt).map_err(error)?;
         db.execute(
             "INSERT INTO relay_notices(message_id,thread_id) VALUES(?,?)",
             params![db.last_insert_rowid(), target],
@@ -242,7 +242,7 @@ pub fn report(
                 } else {
                     "error"
                 },
-                &result,
+                result,
             )
             .map_err(error)?;
         }

@@ -816,7 +816,7 @@ pub(super) fn mutate_data(db: &mut Connection, m: Mutation) -> Result<super::Mut
         Mutation::LocalExchange { id, text, answer } => {
             crate::jobs::cancel_waits(&tx, &id)?;
             changed(tx.execute("INSERT INTO messages(thread_id,role,body) SELECT id,'user',? FROM threads WHERE id=? AND archived=0",params![required(&text,64000)?,id]).map_err(error)?)?;
-            crate::workspace::messages::append_assistant(&tx, &id, &required(&answer, 64000)?)
+            crate::workspace::messages::append_assistant(&tx, &id, required(&answer, 64000)?)
                 .map_err(error)?;
             tx.execute(
                 "UPDATE threads SET draft='' WHERE id=? AND draft=?",
@@ -912,7 +912,7 @@ pub fn take_resumable() -> Vec<String> {
 pub fn resume_failed(root: &Path, thread: &str, reason: &str) -> Result<()> {
     crate::workspace::messages::append_system(
         &database(root)?,
-        &thread,
+        thread,
         &format!("이어서 시작하지 못했어요: {reason}"),
     )
     .map_err(error)?;
@@ -1085,7 +1085,7 @@ pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
             )
             .map_err(error)?;
         }
-        crate::workspace::messages::append_system(&tx, &thread, &RESUME_NOTE).map_err(error)?;
+        crate::workspace::messages::append_system(&tx, &thread, RESUME_NOTE).map_err(error)?;
         tx.commit().map_err(error)?;
         resumed.push(thread);
     }
@@ -1115,7 +1115,7 @@ pub fn recover_interrupted(db: &mut Connection, thread: &str) -> Result<()> {
         )
         .map_err(error)?;
     if n > 0 {
-        crate::workspace::messages::append_system(&tx, &thread, &crate::jobs::interruption::NOTICE)
+        crate::workspace::messages::append_system(&tx, thread, crate::jobs::interruption::NOTICE)
             .map_err(error)?;
     }
     tx.commit().map_err(error)

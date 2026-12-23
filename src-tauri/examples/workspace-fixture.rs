@@ -113,7 +113,7 @@ fn runner_tools(
         .map_err(|e| e.to_string())?;
         results.push(result);
         for (turn, options) in started.borrow_mut().drain(..) {
-            conversation_fixture::delegated(root, turn, options)?;
+            conversation_fixture::delegated(root, turn, *options)?;
         }
     }
     Ok((results, shown))

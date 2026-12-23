@@ -374,12 +374,12 @@ printf '%s\n' '{"type":"resolved","id":"22222222-2222-4222-8222-222222222222"}' 
         let mut db = database(&root).unwrap();
         let card = &pending_card(&db, &thread);
         assert_eq!(card["choices"], json!(["approve", "approve_run", "deny"]));
-        return model::mutate(
+        model::mutate(
             &mut db,
             serde_json::from_value(json!({"kind":"answerDecision","thread":thread,"id":card["id"],"answer":"approve_run"}))
                 .unwrap(),
         )
-        .unwrap();
+        .unwrap()
     });
     let agent = agent("ask");
     run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
@@ -412,14 +412,14 @@ printf '%s\n' '{"type":"resolved","id":"11111111-1111-4111-8111-111111111111"}' 
         assert_eq!(card["prompt"], "Bash\nrm -rf build");
         assert_eq!(card["choices"], json!(["approve", "deny"]));
         assert_eq!(card["options"]["operation"], "delete");
-        return model::mutate(
+        model::mutate(
             &mut db,
             serde_json::from_value(
                 json!({"kind":"answerDecision","thread":thread,"id":card["id"],"answer":"approve"}),
             )
             .unwrap(),
         )
-        .unwrap();
+        .unwrap()
     });
     let agent = agent("ask");
     let finished = run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();
@@ -484,7 +484,6 @@ printf '%s\n' '{"type":"done","status":"failed","error":"The runner stopped earl
         };
         assert!(reply(&mut db, "other").is_err());
         reply(&mut db, "dev").unwrap();
-        return;
     });
     let agent = agent("risky");
     let error = run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {})
@@ -587,14 +586,14 @@ printf '%s\n' '{"type":"resolved","id":"55555555-5555-4555-8555-555555555555"}' 
         assert_eq!(questions[1]["options"][0]["label"], "yes");
         assert_eq!(questions[1]["options"][1]["label"], "no");
         let answer = json!({"Target env?": "staging", "Run migrations?": "yes"}).to_string();
-        return model::mutate(
+        model::mutate(
             &mut db,
             serde_json::from_value(
                 json!({"kind":"answerDecision","thread":thread,"id":card["id"],"answer":answer}),
             )
             .unwrap(),
         )
-        .unwrap();
+        .unwrap()
     });
     let agent = agent("risky");
     let finished = run(cmd, &request(&fixture, &agent, RunnerId::Claude), |_, _| {}).unwrap();

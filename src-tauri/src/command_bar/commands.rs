@@ -254,7 +254,7 @@ pub async fn command_bar_submit(
         }
         options.untrusted_context = source;
         options.found_files = super::prefetch::found(&text);
-        Ok(Submission::Run(turn, options))
+        Ok(Submission::Run(turn, Box::new(options)))
     })
     .await
     .map_err(crate::err)
@@ -304,7 +304,7 @@ pub async fn command_bar_submit(
                 bar.work = Some(work.clone());
             }
             notify(&app);
-            let started = workspace::workspace_run(app.clone(), root, turn, options).await;
+            let started = workspace::workspace_run(app.clone(), root, turn, *options).await;
             let mut bar = state.0.lock().map_err(crate::err)?;
             bar.submitting = false;
             if let Err(error) = started {
@@ -336,7 +336,7 @@ pub async fn command_bar_submit(
 }
 
 enum Submission {
-    Run(workspace::model::Turn, workspace::Options),
+    Run(workspace::model::Turn, Box<workspace::Options>),
     Opened(workspace::model::Turn),
     Beside(Work),
     Queued(Work),

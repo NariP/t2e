@@ -47,10 +47,6 @@
     "waits": 0,
     "clock": 1
   },
-  "src-tauri/src/upgrade_notice_tests.rs": {
-    "waits": 1,
-    "clock": 0
-  },
   "src-tauri/src/workspace/bridge_tests.rs": {
     "waits": 0,
     "clock": 2

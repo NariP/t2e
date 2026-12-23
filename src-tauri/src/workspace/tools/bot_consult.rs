@@ -60,8 +60,8 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
     }
     let matched = rows.into_iter().find(|(id, name, _, _, _)| {
         !hidden.iter().any(|h| h == id)
-            && wanted_id.map_or(true, |w| w == id)
-            && wanted_name.map_or(true, |w| name.eq_ignore_ascii_case(w))
+            && wanted_id.is_none_or(|w| w == id)
+            && wanted_name.is_none_or(|w| name.eq_ignore_ascii_case(w))
     });
     let Some((bot_id, bot_name, bot_org, bot_memory, bot_duty)) = matched else {
         return Err("bot_consult: no matching active bot in this organization.".into());

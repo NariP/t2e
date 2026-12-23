@@ -1118,7 +1118,7 @@ enum OwnedEffect {
         thread: String,
         request: String,
         text: String,
-        options: super::Options,
+        options: Box<super::Options>,
     },
     Routines,
     Workflows,

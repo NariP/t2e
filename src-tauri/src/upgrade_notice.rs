@@ -24,6 +24,7 @@ const RENDER: &str = include_str!("upgrade_notice.js");
 
 type Sink = Box<dyn Write + Send>;
 type Open = Box<dyn Fn() -> Option<Sink> + Send>;
+type Pause = Box<dyn FnOnce() + Send>;
 
 #[derive(Default)]
 struct State {
@@ -82,10 +83,10 @@ impl Drop for Notice {
     }
 }
 
-fn watch_with(delay: Duration, open: Open) -> Notice {
+fn watch_with(pause: Pause, open: Open) -> Notice {
     let state = Arc::new(Mutex::new(State::default()));
     let shared = state.clone();
-    let open = Arc::new(Mutex::new(Some(open)));
+    let opening = Arc::new(Mutex::new(Some((pause, open))));
     let watching = progress::watch(move |event| {
         let Ok(mut state) = shared.lock() else {
             return;
@@ -98,12 +99,12 @@ fn watch_with(delay: Duration, open: Open) -> Notice {
             return;
         }
         state.started = true;
-        let (shared, open) = (shared.clone(), open.clone());
+        let (shared, opening) = (shared.clone(), opening.clone());
         std::thread::spawn(move || {
-            std::thread::sleep(delay);
-            let Some(open) = open.lock().ok().and_then(|mut open| open.take()) else {
+            let Some((pause, open)) = opening.lock().ok().and_then(|mut parts| parts.take()) else {
                 return;
             };
+            pause();
             let Ok(mut state) = shared.lock() else {
                 return;
             };
@@ -193,7 +194,10 @@ fn helper(
 /// Watches upgrades started on this thread for the profile at `root`.
 pub fn watch(root: &Path) -> Notice {
     let program = std::env::current_exe().ok();
-    watch_with(DELAY, helper(program, language(root), theme(root)))
+    watch_with(
+        Box::new(|| std::thread::sleep(DELAY)),
+        helper(program, language(root), theme(root)),
+    )
 }
 
 /// The language and theme this process was asked to show the notice in, when it is the helper.

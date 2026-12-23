@@ -1021,10 +1021,7 @@ fn rust_ipc_types_match_the_generated_typescript() {
     for (_, definition) in bindings.types.values() {
         output.push_str("export ");
         output.push_str(definition);
-        output.push_str(
-            "
-",
-        );
+        output.push('\n');
     }
     output.push_str(
         "

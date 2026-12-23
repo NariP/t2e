@@ -201,7 +201,7 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
             thread: child,
             request,
             text: &text,
-            options: match chosen {
+            options: Box::new(match chosen {
                 Some(runner) => crate::workspace::Options::builtin(runner)
                     .in_bot_preset(ctx.db, ctx.root, ctx.thread)
                     .apply_tier_for_current_runner(ctx.root, tier),
@@ -210,7 +210,7 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
                     .fresh()
                     .in_bot_preset(ctx.db, ctx.root, ctx.thread)
                     .with_tier(ctx.root, tier),
-            },
+            }),
         });
     }
     let mut result = json!({

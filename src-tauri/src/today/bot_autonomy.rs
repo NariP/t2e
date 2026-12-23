@@ -573,7 +573,7 @@ pub fn conclude(db: &Connection, job: &Job, outcome: Result<()>) -> Result<()> {
         .err()
         .filter(|_| delivered.is_none() && !matches!(job.kind.as_str(), "report" | "review"))
     {
-        crate::workspace::messages::append_error(&db, &job.turn.id, &e).map_err(err)?;
+        crate::workspace::messages::append_error(db, &job.turn.id, &e).map_err(err)?;
         delegation::report_in_tx(db, &job.turn.id, &job.turn.request, &e, "failed", None)?;
     }
     tx.commit().map_err(err)

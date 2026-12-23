@@ -257,7 +257,7 @@ fn remember(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
         let diff = soul_diff(&old_soul, &profile.soul);
         crate::workspace::messages::append_system(
             &tx,
-            &thread,
+            thread,
             &format!("봇이 SOUL을 수정했어요 (v{before_rev} → v{after_rev}).\n{diff}"),
         )
         .map_err(error)?;

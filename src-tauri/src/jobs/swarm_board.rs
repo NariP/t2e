@@ -1284,7 +1284,7 @@ pub(crate) fn board_status(
 ) -> Result<SwarmBoardStatus> {
     let board = assert_board_scope(db, board_id, actor)?;
     reconcile_members_with_tasks(db, &board.id, now)?;
-    let (state, project_id, lead_thread, lead_bot, staging_branch, staging_path, max_concurrent, max_depth, summary): (
+    type BoardRow = (
         String,
         String,
         String,
@@ -1294,7 +1294,18 @@ pub(crate) fn board_status(
         i64,
         i64,
         Option<String>,
-    ) = db
+    );
+    let (
+        state,
+        project_id,
+        lead_thread,
+        lead_bot,
+        staging_branch,
+        staging_path,
+        max_concurrent,
+        max_depth,
+        summary,
+    ): BoardRow = db
         .query_row(
             "SELECT state, project_id, coalesce(lead_thread_id,''), lead_bot_id, staging_branch, staging_path, max_concurrent, max_depth, summary
              FROM swarm_boards WHERE id = ?1",

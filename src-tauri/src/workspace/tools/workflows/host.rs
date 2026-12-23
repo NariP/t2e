@@ -332,7 +332,7 @@ pub(crate) fn notify(app: &AppHandle, root: &Path, effect: Effect) {
             let app = app.clone();
             let root = root.to_owned();
             std::thread::spawn(move || {
-                if let Err(reason) = workspace::run_locally(&app, &root, &turn, options, true) {
+                if let Err(reason) = workspace::run_locally(&app, &root, &turn, *options, true) {
                     if let Ok(db) = database(&root) {
                         let _ = workspace::model::delegation::abandon(
                             &db,

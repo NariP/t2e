@@ -542,7 +542,8 @@ fn a_card_filled_while_its_turn_still_runs_only_answers_that_turn() {
 }
 #[test]
 fn a_stop_or_a_new_run_closes_the_card_a_turn_left_open() {
-    let closings: [(&str, fn(&Path, &Connection)); 2] = [
+    type Close = fn(&Path, &Connection);
+    let closings: [(&str, Close); 2] = [
         ("stop", |root, _| {
             crate::workspace::cancel::stop_in(root, "one".into()).unwrap();
         }),

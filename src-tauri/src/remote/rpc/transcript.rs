@@ -138,10 +138,10 @@ impl Rpc<'_> {
                     continue;
                 }
                 let trigger = &s["trigger"];
-                let schedule = match trigger["kind"].as_str() {
-                    Some(kind @ ("interval" | "cron")) => kind,
-                    _ => "clock",
-                };
+                let schedule = trigger["kind"]
+                    .as_str()
+                    .filter(|kind| ["interval", "cron"].contains(kind))
+                    .unwrap_or("clock");
                 let next = r["nextAt"]
                     .as_i64()
                     .or_else(|| trigger["at"].as_i64())

@@ -301,6 +301,7 @@ fn described(path: &Path) -> Value {
 }
 
 type Search<'a> = dyn Fn(&Query, &[PathBuf]) -> Result<Vec<PathBuf>, String> + 'a;
+type SharedSearch<'a> = dyn Fn(&Query, &[PathBuf]) -> Result<Vec<PathBuf>, String> + Sync + 'a;
 type Opener<'a> = dyn Fn(&Path, bool) -> Result<(), String> + 'a;
 
 fn show(places: &Places, path: &Path, reveal: bool, opener: &Opener<'_>) -> Result<(), String> {
@@ -483,11 +484,7 @@ fn named(places: &Places, word: &str, search: &Search<'_>) -> Vec<PathBuf> {
 }
 
 /// Files and apps whose names match the words of a request, best first.
-pub(super) fn suggest(
-    places: &Places,
-    text: &str,
-    search: &(dyn Fn(&Query, &[PathBuf]) -> Result<Vec<PathBuf>, String> + Sync),
-) -> Vec<Value> {
+pub(super) fn suggest(places: &Places, text: &str, search: &SharedSearch<'_>) -> Vec<Value> {
     let words: Vec<&str> = text
         .split_whitespace()
         .filter(|word| word.chars().count() >= 2 && !word.chars().any(char::is_control))

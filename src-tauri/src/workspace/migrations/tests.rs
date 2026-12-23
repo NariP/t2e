@@ -879,7 +879,7 @@ fn relations() -> Connection {
 #[test]
 fn rebuilding_a_table_keeps_children_indexes_triggers_and_views() {
     let root = tempdir().unwrap();
-    let mut db = relations();
+    let db = relations();
     let migration = Migration {
         rebuilds: true,
         ..add(
@@ -894,7 +894,7 @@ fn rebuilding_a_table_keeps_children_indexes_triggers_and_views() {
             }),
         )
     };
-    step(&mut db, &migration).unwrap();
+    step(&db, &migration).unwrap();
     assert!(saved(&root).is_empty());
     assert_eq!(version(&db).unwrap(), 2);
     db.execute_batch("INSERT INTO children VALUES(2,'a')")
@@ -917,7 +917,7 @@ fn rebuilding_a_table_keeps_children_indexes_triggers_and_views() {
 
 #[test]
 fn rebuilding_a_table_keeps_views_that_read_other_views() {
-    let mut db = relations();
+    let db = relations();
     db.execute_batch(
         "CREATE VIEW loud AS SELECT upper(note) AS text FROM notes;
          CREATE VIEW louder AS SELECT text||'!' AS text FROM loud;
@@ -951,10 +951,10 @@ fn rebuilding_a_table_keeps_views_that_read_other_views() {
             },
         )
     };
-    let reason = step(&mut db, &migration("title")).unwrap_err();
+    let reason = step(&db, &migration("title")).unwrap_err();
     assert!(reason.contains("notes"), "{reason}");
     assert_eq!(shape(&db), before);
-    step(&mut db, &migration("note")).unwrap();
+    step(&db, &migration("note")).unwrap();
     assert_eq!(strings(&db, "SELECT text FROM louder"), ["HELLO!"]);
     db.execute_batch("INSERT INTO louder VALUES('said')")
         .unwrap();
@@ -963,7 +963,7 @@ fn rebuilding_a_table_keeps_views_that_read_other_views() {
 
 #[test]
 fn a_rebuild_that_breaks_a_reference_is_undone_and_foreign_keys_come_back() {
-    let mut db = relations();
+    let db = relations();
     let before = shape(&db);
     let migration = Migration {
         rebuilds: true,
@@ -979,7 +979,7 @@ fn a_rebuild_that_breaks_a_reference_is_undone_and_foreign_keys_come_back() {
             }),
         )
     };
-    let reason = step(&mut db, &migration).unwrap_err();
+    let reason = step(&db, &migration).unwrap_err();
     assert!(reason.contains("1 row"), "{reason}");
     assert_eq!(version(&db).unwrap(), 1);
     assert_eq!(shape(&db), before);
@@ -1227,7 +1227,7 @@ fn a_rebuild_that_breaks_a_trigger_is_undone() {
         "AFTER UPDATE OF rowid ON children BEGIN INSERT INTO log SELECT old FROM parents; END",
         "AFTER UPDATE OF note, \"old\" ON parents BEGIN INSERT INTO log VALUES('x'); END",
     ] {
-        let mut db = relations();
+        let db = relations();
         db.execute_batch(&format!("CREATE TRIGGER reads_old {trigger}"))
             .unwrap();
         let before = shape(&db);
@@ -1245,7 +1245,7 @@ fn a_rebuild_that_breaks_a_trigger_is_undone() {
                 }),
             )
         };
-        let reason = step(&mut db, &migration).unwrap_err();
+        let reason = step(&db, &migration).unwrap_err();
         assert!(reason.contains("old"), "{trigger}: {reason}");
         assert_eq!(version(&db).unwrap(), 1);
         assert_eq!(shape(&db), before);

@@ -230,7 +230,7 @@ pub(crate) fn finish(
             },
         )? {
             crate::workspace::messages::append_assistant(
-                &tx,
+                tx,
                 &job.thread,
                 &format!("{} · {state}", job.recipe),
             )

@@ -494,7 +494,7 @@ fn abandon_in_tx(db: &Transaction<'_>, child: &str, key: &str, reason: &str) -> 
             [child],
         )
         .map_err(error)?;
-        crate::workspace::messages::append_error(&db, &child, &reason).map_err(error)?;
+        crate::workspace::messages::append_error(db, child, reason).map_err(error)?;
     }
     Ok(())
 }

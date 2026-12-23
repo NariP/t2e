@@ -1,10 +1,15 @@
 use super::*;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use crate::test_support::until_true;
+use std::sync::{
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+    mpsc,
+};
 
 #[derive(Clone, Default)]
 struct Window {
     opened: Arc<AtomicUsize>,
     closed: Arc<AtomicBool>,
+    given_up: Arc<AtomicBool>,
     text: Arc<Mutex<Vec<u8>>>,
 }
 
@@ -27,10 +32,19 @@ impl Drop for Pipe {
     }
 }
 
+struct Offer(Window);
+
+impl Drop for Offer {
+    fn drop(&mut self) {
+        self.0.given_up.store(true, Ordering::SeqCst);
+    }
+}
+
 impl Window {
     fn opener(&self) -> Open {
-        let window = self.clone();
+        let offer = Offer(self.clone());
         Box::new(move || {
+            let window = &offer.0;
             window.opened.fetch_add(1, Ordering::SeqCst);
             Some(Box::new(Pipe(window.clone())) as Sink)
         })
@@ -47,12 +61,27 @@ impl Window {
     fn opened(&self) -> usize {
         self.opened.load(Ordering::SeqCst)
     }
+
+    fn never_opens(&self) {
+        until_true("the notice to give the window up", || {
+            self.given_up.load(Ordering::SeqCst)
+        });
+        assert_eq!(self.opened(), 0);
+    }
+
+    fn shows(&self, lines: usize) {
+        until_true("the window to show the upgrade", || {
+            self.lines().len() >= lines
+        });
+    }
 }
 
-const SOON: Duration = Duration::from_millis(40);
-
-fn settle() {
-    std::thread::sleep(SOON * 4);
+fn delay() -> (mpsc::Sender<()>, Pause) {
+    let (pass, passed) = mpsc::channel();
+    let pause = move || {
+        let _ = passed.recv();
+    };
+    (pass, Box::new(pause))
 }
 
 fn all() -> Event {
@@ -62,30 +91,35 @@ fn all() -> Event {
 #[test]
 fn no_window_opens_when_nothing_is_upgraded() {
     let window = Window::default();
-    let notice = watch_with(SOON, window.opener());
-    settle();
+    let (pass, pause) = delay();
+    let notice = watch_with(pause, window.opener());
+    pass.send(()).unwrap();
     drop(notice);
-    assert_eq!(window.opened(), 0);
+    window.never_opens();
 }
 
 #[test]
 fn no_window_opens_when_the_upgrade_ends_within_the_delay() {
     let window = Window::default();
-    let notice = watch_with(SOON, window.opener());
+    let (pass, pause) = delay();
+    let notice = watch_with(pause, window.opener());
     progress::report(all());
     progress::report(Event::Begin(Stage::Backup));
     drop(notice);
-    settle();
-    assert_eq!(window.opened(), 0);
+    pass.send(()).unwrap();
+    window.never_opens();
 }
 
 #[test]
 fn a_slow_upgrade_opens_one_window_follows_each_step_and_closes_it() {
     let window = Window::default();
-    let notice = watch_with(SOON, window.opener());
+    let (pass, pause) = delay();
+    let notice = watch_with(pause, window.opener());
     progress::report(all());
     progress::report(Event::Begin(Stage::Backup));
-    settle();
+    assert_eq!(window.opened(), 0);
+    pass.send(()).unwrap();
+    window.shows(1);
     assert_eq!(window.opened(), 1);
     progress::report(Event::Begin(Stage::Workspace));
     progress::report(Event::Begin(Stage::Workspace));
@@ -107,10 +141,12 @@ fn a_slow_upgrade_opens_one_window_follows_each_step_and_closes_it() {
 #[test]
 fn waiting_for_another_process_opens_the_window_without_steps() {
     let window = Window::default();
-    let notice = watch_with(SOON, window.opener());
+    let (pass, pause) = delay();
+    let notice = watch_with(pause, window.opener());
     progress::report(Event::Waiting);
     progress::report(Event::Waiting);
-    settle();
+    pass.send(()).unwrap();
+    window.shows(1);
     assert_eq!(window.lines(), [r#"{"current":null,"steps":[]}"#]);
     progress::report(Event::Plan(vec![Stage::Attachments]));
     progress::report(Event::Begin(Stage::Attachments));
@@ -128,31 +164,45 @@ fn waiting_for_another_process_opens_the_window_without_steps() {
 fn an_upgrade_is_not_disturbed_when_the_window_cannot_open_or_goes_away() {
     let tried = Arc::new(AtomicUsize::new(0));
     let count = tried.clone();
+    let (pass, pause) = delay();
     let notice = watch_with(
-        SOON,
+        pause,
         Box::new(move || {
             count.fetch_add(1, Ordering::SeqCst);
             None
         }),
     );
     progress::report(all());
-    settle();
+    pass.send(()).unwrap();
+    until_true("the window to be tried", || {
+        tried.load(Ordering::SeqCst) == 1
+    });
     progress::report(Event::Begin(Stage::Workspace));
     drop(notice);
     assert_eq!(tried.load(Ordering::SeqCst), 1);
 
-    struct Gone;
+    struct Gone(Arc<AtomicUsize>);
     impl Write for Gone {
         fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            self.0.fetch_add(1, Ordering::SeqCst);
             Err(std::io::ErrorKind::BrokenPipe.into())
         }
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }
     }
-    let notice = watch_with(SOON, Box::new(|| Some(Box::new(Gone) as Sink)));
+    let written = Arc::new(AtomicUsize::new(0));
+    let count = written.clone();
+    let (pass, pause) = delay();
+    let notice = watch_with(
+        pause,
+        Box::new(move || Some(Box::new(Gone(count.clone())) as Sink)),
+    );
     progress::report(all());
-    settle();
+    pass.send(()).unwrap();
+    until_true("a write to the closed window", || {
+        written.load(Ordering::SeqCst) > 0
+    });
     progress::report(Event::Begin(Stage::Attachments));
     drop(notice);
 }
@@ -160,10 +210,11 @@ fn an_upgrade_is_not_disturbed_when_the_window_cannot_open_or_goes_away() {
 #[test]
 fn reports_after_the_notice_is_dropped_are_ignored() {
     let window = Window::default();
-    drop(watch_with(SOON, window.opener()));
+    let (pass, pause) = delay();
+    drop(watch_with(pause, window.opener()));
     progress::report(all());
-    settle();
-    assert_eq!(window.opened(), 0);
+    drop(pass);
+    window.never_opens();
 }
 
 #[test]

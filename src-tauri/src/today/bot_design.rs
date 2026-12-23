@@ -203,14 +203,14 @@ impl Gate {
         card["review"] = json!(self.review);
         crate::workspace::messages::append_with(
             db,
-            &parent,
+            parent,
             "assistant",
-            &format!(
+            format!(
                 "```t2e-review\n{}\n```",
                 card.to_string().replace('`', "\\u0060")
             ),
             crate::workspace::messages::Fields {
-                request: Some(&key),
+                request: Some(key),
                 ..Default::default()
             },
         )
