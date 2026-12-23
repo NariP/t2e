@@ -137,6 +137,8 @@ fn rust_ipc_types_match_the_generated_typescript() {
                 missing(),
                 missing(),
                 missing(),
+                missing(),
+                missing(),
             )
         }),
     );

@@ -1,5 +1,5 @@
 use super::{
-    desktop_command, observation, request::BLOCKED_APPS, unknown_result, MAX_STDOUT_BYTES,
+    desktop_command, observation, request::blocked_apps, unknown_result, MAX_STDOUT_BYTES,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -48,7 +48,7 @@ impl Daemon {
         let mut child = desktop_command(binary, root, namespace)?
             .arg("daemon")
             .args(
-                BLOCKED_APPS
+                blocked_apps()
                     .iter()
                     .map(|app| format!("--blocked-app={app}")),
             )

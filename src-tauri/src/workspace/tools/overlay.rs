@@ -49,12 +49,12 @@ pub(super) fn call(ctx: &Context, args: &Value) -> Result<Value> {
             fields.remove("confirmToken");
             if fields.is_empty() {
                 return Err(
-                    "Name at least one of enabled, shortcut, attachFrontmostWindow, remember."
+                    "Name at least one of enabled, shortcut, attachFrontmostWindow, remember, allowSecretApps, allowSelf."
                         .into(),
                 );
             }
             let change: Change = serde_json::from_value(Value::Object(fields)).map_err(|_| {
-                "set takes enabled, attachFrontmostWindow, remember (booleans) and shortcut (\"Alt+Space\" or \"Alt+Shift+Space\")."
+                "set takes enabled, attachFrontmostWindow, remember, allowSecretApps, allowSelf (booleans) and shortcut (\"Alt+Space\" or \"Alt+Shift+Space\")."
             })?;
             command_bar::change(&root, change)?;
             None

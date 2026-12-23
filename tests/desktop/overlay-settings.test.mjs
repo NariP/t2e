@@ -41,6 +41,8 @@ test("the Tii Overlay settings tab lists and removes selected windows and rememb
     hudPosition: "top-right",
     windows,
     remember: true,
+    allowSecretApps: false,
+    allowSelf: false,
   };
   let remembered = Array.from({ length: 23 }, (_, n) => ({
     request: `open file ${n}`,
@@ -92,6 +94,9 @@ test("the Tii Overlay settings tab lists and removes selected windows and rememb
     await view.find(() => rows("실행 목록") === 22, "one request removed");
     await view.click("기억해서 바로 열기");
     await view.find(() => settings.remember === false, "remembering turned off");
+    await view.click("티투이 자신 조작 허용");
+    await view.find(() => settings.allowSelf === true, "self control opened");
+    assert.equal(settings.allowSecretApps, false, "secret apps stay closed until asked");
 
     const clear = () =>
       [...view.doc.querySelectorAll("button")].filter((b) => b.textContent === "모두 지우기");
@@ -106,6 +111,7 @@ test("the Tii Overlay settings tab lists and removes selected windows and rememb
       ["overlay_window_forget", { window: windows[0] }],
       ["overlay_shortcut_forget", { request: "open notes" }],
       ["overlay_settings_set", { remember: false }],
+      ["overlay_settings_set", { allowSelf: true }],
       ["overlay_window_forget", { window: null }],
       ["overlay_shortcut_forget", { request: null }],
     ]);

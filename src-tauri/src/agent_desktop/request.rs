@@ -5,33 +5,67 @@ use serde_json::Value;
 const ACTION_TIMEOUT_MS: u64 = 5_000;
 const SNAPSHOT_TIMEOUT_MS: u64 = 8_000;
 const MAX_GET_CHARS: u64 = 8_000;
-pub(super) const BLOCKED: &str = "보안 설정과 비밀번호 승인은 직접 처리해 주세요.";
+pub(super) const BLOCKED: &str =
+    "이 앱은 조작하지 않도록 막혀 있어요. 설정의 티이 오버레이 탭에서 풀 수 있어요.";
 
-pub(super) const BLOCKED_APPS: &[&str] = &[
+/// Apps that show secrets. Reading them sends what they show to the AI,
+/// so they stay closed until the user opens them in Settings.
+const SECRET_APPS: &[&str] = &[
     "securityagent",
     "keychain access",
     "passwords",
-    "system settings",
-    "system preferences",
     "키체인 접근",
     "암호",
-    "시스템 설정",
-    "t2e",
-    "티투이",
-    "t2e.dev",
-    "app.t2e.desktop",
-    "app.t2e.desktop.dev",
     "com.apple.securityagent",
     "com.apple.keychainaccess",
     "com.apple.passwords",
-    "com.apple.systempreferences",
-    "com.apple.systemsettings",
 ];
 
+/// This app under each of its identifiers. Only the running build is closed to itself,
+/// so one build can still operate the other.
+const OWN_APPS: &[(&str, &[&str])] = &[
+    ("app.t2e.desktop", &["t2e", "티투이"]),
+    ("app.t2e.desktop.dev", &["t2e.dev"]),
+];
+
+static SECRETS_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SELF_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sets which of the closed apps the user has opened to control.
+pub(crate) fn permit(secrets: bool, itself: bool) {
+    use std::sync::atomic::Ordering::Relaxed;
+    SECRETS_OPEN.store(secrets, Relaxed);
+    SELF_OPEN.store(itself, Relaxed);
+}
+
+pub(super) fn blocked_for(own_id: &str, secrets: bool, itself: bool) -> Vec<&'static str> {
+    let mut blocked = Vec::new();
+    if !secrets {
+        blocked.extend(SECRET_APPS);
+    }
+    if !itself {
+        for (id, names) in OWN_APPS.iter().filter(|(id, _)| *id == own_id) {
+            blocked.push(*id);
+            blocked.extend(*names);
+        }
+    }
+    blocked
+}
+
+pub(super) fn blocked_apps() -> Vec<&'static str> {
+    use std::sync::atomic::Ordering::Relaxed;
+    blocked_for(
+        crate::dev::bundle_identifier(),
+        SECRETS_OPEN.load(Relaxed),
+        SELF_OPEN.load(Relaxed),
+    )
+}
+
 pub(crate) fn is_blocked_app(name: &str, bundle_id: &str) -> bool {
+    let blocked = blocked_apps();
     [name, bundle_id]
         .iter()
-        .any(|id| BLOCKED_APPS.contains(&id.to_lowercase().as_str()))
+        .any(|id| blocked.contains(&id.to_lowercase().as_str()))
 }
 
 pub(super) fn blocked_identity(app: &Value) -> bool {

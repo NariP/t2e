@@ -167,6 +167,8 @@ pub struct Settings {
     hud_position: HudPosition,
     windows: Vec<WindowRef>,
     remember: bool,
+    allow_secret_apps: bool,
+    allow_self: bool,
 }
 
 impl Default for Settings {
@@ -178,6 +180,8 @@ impl Default for Settings {
             hud_position: HudPosition::TopRight,
             windows: Vec::new(),
             remember: true,
+            allow_secret_apps: false,
+            allow_self: false,
         }
     }
 }
@@ -293,6 +297,7 @@ pub struct CommandBar(Mutex<Current>);
 
 pub fn restore(app: &AppHandle, root: &ProfileRoot) {
     if let Ok(settings) = settings(root) {
+        crate::agent_desktop::permit(settings.allow_secret_apps, settings.allow_self);
         window::shortcut(app, &settings);
         window::preload(app, &settings);
     }

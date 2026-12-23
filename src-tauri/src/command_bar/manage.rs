@@ -24,6 +24,10 @@ pub struct Change {
     pub attach_frontmost_window: Option<bool>,
     #[serde(default)]
     pub remember: Option<bool>,
+    #[serde(default)]
+    pub allow_secret_apps: Option<bool>,
+    #[serde(default)]
+    pub allow_self: Option<bool>,
 }
 
 pub enum Forget {
@@ -56,6 +60,10 @@ pub(crate) fn change(root: &ProfileRoot, change: Change) -> Result<(), String> {
         .attach_frontmost_window
         .unwrap_or(settings.attach_frontmost_window);
     settings.remember = change.remember.unwrap_or(settings.remember);
+    settings.allow_secret_apps = change
+        .allow_secret_apps
+        .unwrap_or(settings.allow_secret_apps);
+    settings.allow_self = change.allow_self.unwrap_or(settings.allow_self);
     save(root, &settings)
 }
 
@@ -82,6 +90,9 @@ pub(crate) fn forget(root: &ProfileRoot, db: &Connection, what: Forget) -> Resul
 
 /// Makes the running overlay follow a change that was saved.
 pub(crate) fn applied(root: &ProfileRoot) {
+    if let Ok(settings) = settings(root) {
+        crate::agent_desktop::permit(settings.allow_secret_apps, settings.allow_self);
+    }
     if let (Some(app), Ok(settings)) = (super::window::app(), settings(root)) {
         super::window::shortcut(&app, &settings);
         super::windows::refresh(&app, &settings);
@@ -106,6 +117,8 @@ pub fn overlay_settings_set(
     shortcut: Option<Shortcut>,
     attach_frontmost_window: Option<bool>,
     remember: Option<bool>,
+    allow_secret_apps: Option<bool>,
+    allow_self: Option<bool>,
 ) -> Result<OverlaySettings, String> {
     change(
         &root,
@@ -114,6 +127,8 @@ pub fn overlay_settings_set(
             shortcut,
             attach_frontmost_window,
             remember,
+            allow_secret_apps,
+            allow_self,
         },
     )?;
     shown(&root)

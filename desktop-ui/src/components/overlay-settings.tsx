@@ -120,6 +120,8 @@ export function OverlaySettings() {
     shortcut?: Overlay["settings"]["shortcut"];
     attachFrontmostWindow?: boolean;
     remember?: boolean;
+    allowSecretApps?: boolean;
+    allowSelf?: boolean;
   }) => act(() => call("overlay_settings_set", change), "설정을 바꾸지 못했어요.");
   const forgetWindow = (window: WindowRef | null) =>
     act(() => call("overlay_window_forget", { window }), "선택한 창을 지우지 못했어요.");
@@ -263,6 +265,36 @@ export function OverlaySettings() {
                 {remembered.length - SHOWN}개 더 보기
               </Button>
             )}
+          </div>
+          <div className="settings-row border-t border-border">
+            <span className="settings-label">
+              키체인·암호 앱 조작 허용
+              <small>
+                켜면 AI가 이 앱들의 화면을 읽을 수 있고, 읽은 비밀번호가 AI 서비스로 전달되고 대화에
+                남습니다. 꺼 두면 이 앱들만 조작하지 않습니다.
+              </small>
+            </span>
+            <Switch
+              label="키체인·암호 앱 조작 허용"
+              checked={settings.allowSecretApps}
+              disabled={busy}
+              onChange={(allowSecretApps) => set({ allowSecretApps })}
+            />
+          </div>
+          <div className="settings-row">
+            <span className="settings-label">
+              티투이 자신 조작 허용
+              <small>
+                티투이를 테스트할 때만 켜세요. 켜면 AI가 이 앱의 창과 확인 버튼도 누를 수 있습니다.
+                다른 빌드의 티투이는 꺼 둔 상태에서도 조작할 수 있습니다.
+              </small>
+            </span>
+            <Switch
+              label="티투이 자신 조작 허용"
+              checked={settings.allowSelf}
+              disabled={busy}
+              onChange={(allowSelf) => set({ allowSelf })}
+            />
           </div>
         </div>
       )}

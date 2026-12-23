@@ -250,7 +250,7 @@ pub fn run(
 }
 
 pub(crate) use files::suggested;
-pub(crate) use request::is_blocked_app;
+pub(crate) use request::{is_blocked_app, permit};
 
 pub(crate) fn front_window_id(
     root: &Path,

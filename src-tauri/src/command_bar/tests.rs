@@ -93,11 +93,20 @@ fn capture_rejects_blocked_apps_and_window_matching_requires_a_unique_pid_and_ti
     .sanitized()
     .is_none());
     assert!(FrontWindow {
-        app_name: "System Settings".into(),
+        app_name: "티투이".into(),
         ..capture()
     }
     .sanitized()
     .is_none());
+    assert!(
+        FrontWindow {
+            app_name: "System Settings".into(),
+            ..capture()
+        }
+        .sanitized()
+        .is_some(),
+        "settings the user asks to change are not closed to the overlay"
+    );
     let source = capture().sanitized().unwrap();
     assert_eq!(source.window_title.chars().count(), 160);
     assert_eq!(source.window_id, None);
@@ -673,7 +682,7 @@ fn overlay_turns_share_one_private_thread_until_reset() {
         assert!(agent.overlay && agent.memory.is_empty());
         assert_eq!(agent.task, "Tii Overlay");
         assert!(agent.preface.starts_with("You are Tii Overlay,"));
-        assert!(agent.preface.contains("SAFETY PAUSE"));
+        assert!(agent.preface.contains("THE USER'S REQUEST IS THE APPROVAL"));
         assert_eq!(agent.permission, "allow");
         assert_eq!(ctx.prompt, first.text);
         Ok("```t2e-decision\n{\"kind\":\"approval\",\"prompt\":\"Send the message?\"}\n```".into())
