@@ -32,6 +32,9 @@ test("a turn of the event loop, a given time and a fake clock are not reported",
     'const opened = new Date("2026-12-23T09:00:00Z");',
     "const at = clock.now();",
     "t.mock.timers.tick(10000);",
+    'const watchdog = setTimeout(() => reject(Error("the bridge did not finish")), 20000);',
+    'setTimeout(() => {\n  throw Error("stuck");\n}, 5000);',
+    'const guard = setTimeout(() => assert.fail("no reply"), 3000);',
     "await view.waitFor(() => doc.title, 'title');",
   ])
     assert.deepEqual(script(code), [], code);

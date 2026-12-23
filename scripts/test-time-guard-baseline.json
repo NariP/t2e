@@ -223,10 +223,6 @@
     "waits": 0,
     "clock": 1
   },
-  "tests/bridge/context-repeats.test.mjs": {
-    "waits": 1,
-    "clock": 0
-  },
   "tests/bridge/fixtures/fake-runner.mjs": {
     "waits": 3,
     "clock": 0
@@ -240,12 +236,8 @@
     "clock": 0
   },
   "tests/bridge/runner-contract.test.mjs": {
-    "waits": 4,
+    "waits": 3,
     "clock": 2
-  },
-  "tests/bridge/turn-one.test.mjs": {
-    "waits": 1,
-    "clock": 0
   },
   "tests/browser-engine/action-validation.test.mjs": {
     "waits": 2,

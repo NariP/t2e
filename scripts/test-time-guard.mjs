@@ -16,6 +16,7 @@ export const WAITERS = new Set([
   "tests/support/ui.mjs",
   "tests/support/ui-clock.mjs",
   "tests/support/processes.mjs",
+  "src-tauri/src/test_support.rs",
 ]);
 
 export const ADVICE = {
@@ -29,6 +30,20 @@ const TIMERS = new Set(["setTimeout", "setInterval"]);
 const calleeName = (node) => node.name ?? (node.computed ? null : node.property?.name) ?? null;
 const ownerName = (node) => node.object?.name ?? node.object?.property?.name ?? null;
 const isZero = (node) => node?.type === "NumericLiteral" && node.value === 0;
+const FAILS = new Set(["reject", "fail"]);
+function failsTheTest(callback) {
+  if (!callback?.isFunction()) return false;
+  let fails = false;
+  callback.traverse({
+    ThrowStatement() {
+      fails = true;
+    },
+    CallExpression({ node }) {
+      if (FAILS.has(calleeName(node.callee))) fails = true;
+    },
+  });
+  return fails;
+}
 export function inspectScriptTime(file, code) {
   const ast = parseSync(code, {
     filename: file,
@@ -42,11 +57,13 @@ export function inspectScriptTime(file, code) {
     ImportDeclaration({ node }) {
       if (/^(?:node:)?timers\/promises$/u.test(node.source.value)) add("waits", node);
     },
-    CallExpression({ node }) {
+    CallExpression(path) {
+      const { node } = path;
       const name = calleeName(node.callee);
       if (TIMERS.has(name)) {
         const delay = node.arguments[1];
-        if (name === "setInterval" || (delay && !isZero(delay))) add("waits", node);
+        const isWait = name === "setInterval" || (delay && !isZero(delay));
+        if (isWait && !failsTheTest(path.get("arguments.0"))) add("waits", node);
         return;
       }
       if (name !== "now" || node.callee.type !== "MemberExpression") return;
@@ -113,7 +130,8 @@ export async function inspectTestTime() {
         keep(file, inspectScriptTime(file, await readFile(file, "utf8")));
   for (const root of RUST_ROOTS)
     for (const file of await files(root))
-      if (file.endsWith(".rs")) keep(file, inspectRustTime(file, await readFile(file, "utf8")));
+      if (file.endsWith(".rs") && !WAITERS.has(file))
+        keep(file, inspectRustTime(file, await readFile(file, "utf8")));
   return seen;
 }
 export function judge(seen, allowed) {
