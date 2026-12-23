@@ -438,3 +438,149 @@ fn a_page_read_hands_over_arguments_that_open_the_card_as_they_are() {
     let empty = json!({"address":outer,"fields":[]});
     assert!(login_code::advise(&ctx, "mint", json!({}), &empty).is_none());
 }
+
+fn ask_password(path: &Path, id: &str, filled: std::sync::mpsc::Sender<bool>) -> Value {
+    let db = database(path).unwrap();
+    let opts = serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
+    let ctx = Context {
+        db: &db,
+        root: path,
+        thread: "one",
+        options: &opts,
+        notify: &|_| {},
+        read_only: false,
+    };
+    let card = json!({"address":"https://fixture.test","kind":"secret","fields":[{"name":"Password","label":"Password","length":null}]});
+    login_code::wait_fields(&ctx, id, "Password", card, 900, move |values| {
+        let _ = filled.send(values.is_some());
+        values.is_some()
+    })
+    .unwrap()
+}
+fn turn_ends(db: &Connection) {
+    crate::workspace::transitions::immediate(db, |tx| crate::workspace::bridge::expire(tx, "one"))
+        .unwrap();
+}
+fn queued(db: &Connection) -> Vec<String> {
+    let mut rows = db
+        .prepare("SELECT text FROM followups WHERE thread_id='one' ORDER BY id")
+        .unwrap();
+    let texts = rows
+        .query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    texts
+}
+fn parked(db: &Connection) -> i64 {
+    db.query_row(
+        "SELECT count(*) FROM run_jobs WHERE thread_id='one' AND state='waiting'",
+        [],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+#[test]
+fn a_card_stays_open_after_its_turn_ends_and_restarts_the_conversation_when_it_is_filled() {
+    let root = setup();
+    let db = database(root.path()).unwrap();
+    let secret = "pa ss!w0rd";
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let path = root.path();
+        let task = scope.spawn(move || ask_password(path, "login-code:left-open", tx));
+        let card = wait_card(&db);
+        let id = card["id"].as_str().unwrap();
+        let opts: crate::workspace::Options =
+            serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
+        crate::jobs::park_conversation_until(
+            path,
+            "one",
+            &crate::jobs::WaitFor::Timer {
+                at: crate::jobs::clock() + 900,
+            },
+            Some(15),
+            None,
+            &opts,
+            "Card",
+        )
+        .unwrap();
+        assert_eq!(parked(&db), 1);
+        turn_ends(&db);
+        assert_eq!(wait_card(&db)["id"], id);
+        assert!(queued(&db).is_empty());
+        decisions::answer(&db, "one", id, &json!([secret]).to_string()).unwrap();
+        assert!(rx.recv().unwrap());
+        assert_eq!(task.join().unwrap(), json!({"status":"filled"}));
+    });
+    let texts = queued(&db);
+    assert_eq!(texts.len(), 1, "{texts:?}");
+    assert!(texts[0].contains("채워"), "{texts:?}");
+    assert_eq!(parked(&db), 0);
+    assert_eq!(
+        decisions::pending(&db, None, Some("one")).unwrap(),
+        json!([])
+    );
+    no_secret(root.path(), secret);
+}
+#[test]
+fn a_card_filled_while_its_turn_still_runs_only_answers_that_turn() {
+    let root = setup();
+    let db = database(root.path()).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let path = root.path();
+        let task = scope.spawn(move || ask_password(path, "login-code:live", tx));
+        let card = wait_card(&db);
+        decisions::answer(
+            &db,
+            "one",
+            card["id"].as_str().unwrap(),
+            r#"["pa ss!w0rd"]"#,
+        )
+        .unwrap();
+        assert!(rx.recv().unwrap());
+        assert_eq!(task.join().unwrap(), json!({"status":"filled"}));
+    });
+    assert!(queued(&db).is_empty());
+}
+#[test]
+fn a_stop_or_a_new_run_closes_the_card_a_turn_left_open() {
+    let closings: [(&str, fn(&Path, &Connection)); 2] = [
+        ("stop", |root, _| {
+            crate::workspace::cancel::stop_in(root, "one".into()).unwrap();
+        }),
+        ("new run", |_, db| {
+            crate::workspace::transitions::immediate(db, |tx| {
+                crate::workspace::bridge::begin(tx, "one")
+            })
+            .unwrap();
+        }),
+    ];
+    for (name, close) in closings {
+        let root = setup();
+        let db = database(root.path()).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let path = root.path();
+            let task = scope.spawn(move || ask_password(path, "login-code:closed", tx));
+            let card = wait_card(&db);
+            turn_ends(&db);
+            close(path, &db);
+            assert!(!rx.recv().unwrap(), "{name}");
+            assert_eq!(
+                task.join().unwrap(),
+                json!({"status":"cancelled"}),
+                "{name}"
+            );
+            let id = card["id"].as_str().unwrap();
+            assert!(decisions::answer(&db, "one", id, r#"["pa ss!w0rd"]"#).is_err());
+        });
+        assert!(queued(&db).is_empty(), "{name}");
+        assert_eq!(
+            decisions::pending(&db, None, Some("one")).unwrap(),
+            json!([]),
+            "{name}"
+        );
+    }
+}

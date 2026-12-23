@@ -618,14 +618,28 @@ impl Drop for Registered<'_> {
     }
 }
 
+/// The run of this conversation is over. A private input card someone can still fill stays open.
 pub(crate) fn expire(db: &rusqlite::Transaction<'_>, thread: &str) -> Result<(), String> {
+    let open = super::tools::login_code::outlive(db, thread);
+    release(db, thread, &open)
+}
+/// A new run takes the page over, so it starts without the cards an earlier run left open.
+pub(crate) fn begin(db: &rusqlite::Transaction<'_>, thread: &str) -> Result<(), String> {
+    super::tools::login_code::close(db, thread);
+    release(db, thread, &[])
+}
+fn release(db: &rusqlite::Transaction<'_>, thread: &str, open: &[String]) -> Result<(), String> {
     db.execute(
         "UPDATE followups SET state='failed',error=? WHERE thread_id=? AND state='sending'",
         params![UNCONFIRMED, thread],
     )
     .map_err(|e| e.to_string())?;
     decisions::settle(db, Settlement::ExpireLiveThread, [thread])?;
-    decisions::settle(db, Settlement::CloseLoginThread, [thread])?;
+    decisions::settle(
+        db,
+        Settlement::CloseLoginThread,
+        params![thread, json!(open).to_string()],
+    )?;
     db.execute("DELETE FROM live_decisions WHERE decision_id IN (SELECT id FROM thread_decisions WHERE thread_id=?)", [thread])
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -1160,7 +1174,7 @@ pub(crate) fn run_with_tool(
     tool_call: ToolHandler,
 ) -> Result<Finished, String> {
     let db = super::database(request.root)?;
-    immediate(&db, |tx| expire(tx, request.thread))?;
+    immediate(&db, |tx| begin(tx, request.thread))?;
     let custom = request.options.custom_provider_id.is_some();
     let (profile_id, resume) = if custom {
         (String::new(), None)

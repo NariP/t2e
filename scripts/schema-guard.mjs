@@ -99,7 +99,7 @@ export const BUDGET = {
   selectStars: 0,
   bindingMismatches: 0,
   workspaceUnpreparedSql: 0,
-  unexecutedSql: 24,
+  unexecutedSql: 23,
 };
 
 function open(schema) {

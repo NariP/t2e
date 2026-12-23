@@ -10,7 +10,10 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
-    sync::{mpsc, LazyLock, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, LazyLock, Mutex,
+    },
     time::{Duration, Instant},
 };
 use uuid::Uuid;
@@ -18,6 +21,9 @@ use zeroize::Zeroizing;
 
 const UNAVAILABLE: &str = "입력 요청이 만료되었거나 입력칸이 바뀌었어요. 새로 요청해 주세요.";
 const INVALID: &str = "입력칸과 값의 길이를 확인해 주세요.";
+const FILLED: &str =
+    "비공개 입력 카드가 채워졌어요. 값은 읽지 말고 같은 화면에서 남은 일을 이어서 진행해 주세요.";
+const CHANGED: &str = "비공개 입력 카드에 값이 들어왔지만 입력칸이 바뀌어 채우지 못했어요. 화면을 다시 확인하고 필요하면 ask_secret으로 카드를 새로 열어 주세요.";
 const FOREIGN: &str = "봇 대화에서는 이 대화가 연 내장 브라우저 탭에만 입력 카드를 열 수 있어요. 다른 화면은 bot_run으로 프로젝트에 맡기세요.";
 
 #[derive(Deserialize)]
@@ -72,6 +78,72 @@ struct Pending {
     sender: mpsc::Sender<Option<Vec<Zeroizing<String>>>>,
 }
 static PENDING: LazyLock<Mutex<HashMap<String, Pending>>> = LazyLock::new(Mutex::default);
+/// A card someone can still answer, and whether the turn that opened it has ended.
+struct Waiter {
+    place: String,
+    thread: String,
+    left: Arc<AtomicBool>,
+}
+static WAITERS: LazyLock<Mutex<HashMap<String, Waiter>>> = LazyLock::new(Mutex::default);
+struct Waiting<'a>(&'a str);
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut waiters) = WAITERS.lock() {
+            waiters.remove(self.0);
+        }
+    }
+}
+fn place(db: &rusqlite::Connection) -> String {
+    db.path().unwrap_or_default().to_owned()
+}
+fn open_cards(db: &rusqlite::Connection, thread: &str, left: bool) -> Vec<String> {
+    let place = place(db);
+    let Ok(waiters) = WAITERS.lock() else {
+        return Vec::new();
+    };
+    waiters
+        .iter()
+        .filter(|(_, w)| w.place == place && w.thread == thread)
+        .map(|(id, w)| {
+            if left {
+                w.left.store(true, Ordering::Release);
+            }
+            id.clone()
+        })
+        .collect()
+}
+/// The turn that opened these cards is over. They stay open for their own time,
+/// and filling one starts the conversation again.
+pub(crate) fn outlive(db: &rusqlite::Connection, thread: &str) -> Vec<String> {
+    open_cards(db, thread, true)
+}
+/// Closes the cards of a conversation that is stopped or starts a new run.
+pub(crate) fn close(db: &rusqlite::Connection, thread: &str) -> bool {
+    let ids = open_cards(db, thread, false);
+    let Ok(mut pending) = PENDING.lock() else {
+        return false;
+    };
+    let mut closed = false;
+    for id in ids {
+        if let Some(card) = pending.remove(&id) {
+            closed |= card.sender.send(None).is_ok();
+        }
+    }
+    closed
+}
+fn restart(ctx: &Context, prompt: &str, options: crate::workspace::Options) {
+    let queued = immediate(ctx.db, |tx| {
+        crate::jobs::cancel_waits(tx, ctx.thread)?;
+        crate::workspace::model::followups::add(tx, ctx.thread, prompt, options)
+    });
+    if queued.is_err() {
+        return;
+    }
+    crate::jobs::notify_wakes(ctx.root);
+    if let Some(app) = crate::browser::app_handle() {
+        crate::workspace::schedule_drain(&app, ctx.thread.to_owned());
+    }
+}
 
 pub(crate) fn answer(
     db: &rusqlite::Transaction<'_>,
@@ -219,6 +291,16 @@ pub(crate) fn wait_fields(
             sender: tx,
         },
     );
+    let left = Arc::new(AtomicBool::new(false));
+    WAITERS.lock().map_err(|_| UNAVAILABLE)?.insert(
+        id.into(),
+        Waiter {
+            place: place(ctx.db),
+            thread: ctx.thread.into(),
+            left: Arc::clone(&left),
+        },
+    );
+    let _waiting = Waiting(id);
     let result = immediate(ctx.db, |tx| {
         decisions::open(
             tx,
@@ -283,6 +365,13 @@ pub(crate) fn wait_fields(
     })
     .map_err(|_| UNAVAILABLE)?;
     (ctx.notify)(Effect::Routines);
+    if left.load(Ordering::Acquire) {
+        match status {
+            "filled" => restart(ctx, FILLED, resume),
+            "changed" => restart(ctx, CHANGED, resume),
+            _ => {}
+        }
+    }
     Ok(json!({"status":status}))
 }
 

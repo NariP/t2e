@@ -56,8 +56,11 @@ pub(crate) fn stop_in(root: &std::path::Path, session_id: String) -> Result<(), 
     let cancelled = crate::jobs::cancel_waits(&tx, &session_id)?;
     hold_queue(&tx, &session_id)?;
     tx.commit().map_err(|e| e.to_string())?;
+    let closed = super::tools::login_code::close(&db, &session_id);
     if cancelled {
         crate::jobs::notify_wakes(root);
+    }
+    if cancelled || closed {
         Ok(())
     } else {
         running

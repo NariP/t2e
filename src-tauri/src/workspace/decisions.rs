@@ -76,7 +76,7 @@ pub fn settle(tx: &Transaction<'_>, change: Settlement, args: impl Params) -> Re
         Settlement::ExpireLiveCard => "UPDATE thread_decisions SET state='denied',answer='expired' WHERE id=? AND state='pending' AND id IN (SELECT decision_id AS decision FROM live_decisions) RETURNING thread_id,root,state",
         Settlement::ExpireTaskLiveCards => "UPDATE thread_decisions SET state='denied',answer='expired' WHERE state='pending' AND id IN (SELECT decision_id AS decision FROM live_decisions) AND thread_id IN (SELECT child_thread_id AS child FROM tasks) RETURNING thread_id,root,state",
         Settlement::ExpireLoginAfterRestart => "UPDATE thread_decisions SET state='expired',options=json_set(options,'$.code.expiresAt',0) WHERE kind='loginCode' AND state='pending' RETURNING thread_id,root,state",
-        Settlement::CloseLoginThread => "UPDATE thread_decisions SET state='cancelled' WHERE thread_id=? AND kind='loginCode' AND state='pending' RETURNING thread_id,root,state",
+        Settlement::CloseLoginThread => "UPDATE thread_decisions SET state='cancelled' WHERE thread_id=?1 AND kind='loginCode' AND state='pending' AND id NOT IN (SELECT value FROM json_each(?2)) RETURNING thread_id,root,state",
         Settlement::CloseExpiredLogin => "UPDATE thread_decisions SET state='cancelled' WHERE thread_id=? AND kind='loginCode' AND state='expired' RETURNING thread_id,root,state",
         Settlement::DenyLogin => "UPDATE thread_decisions SET state='denied' WHERE id=? AND state IN ('expired','pending') RETURNING thread_id,root,state",
         Settlement::FinishLogin => "UPDATE thread_decisions SET state=? WHERE id=? AND state='pending' RETURNING thread_id,root,state",

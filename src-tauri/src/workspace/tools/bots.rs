@@ -233,6 +233,7 @@ pub(super) fn stop(ctx: &Context, args: &Value) -> Result<Value> {
     }
     let dropped = delegation::stop(ctx.db, ctx.thread, child)?;
     let _ = crate::workspace::cancel::stop_work(child.to_owned());
+    super::login_code::close(ctx.db, child);
     Ok(json!({"droppedQueued":dropped,"sessionId":child,"stopped":true}))
 }
 
