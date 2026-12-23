@@ -23,9 +23,90 @@ func speechFailureMessage(_ error: NSError) -> String {
     return "음성을 인식하지 못했어요. 마이크를 눌러 다시 시도해 주세요."
 }
 
+@available(macOS 26.0, *)
+final class AnalyzerDictation: @unchecked Sendable {
+    private let transcriber: SpeechTranscriber
+    private let analyzer: SpeechAnalyzer
+    private let format: AVAudioFormat
+    private let inputs: AsyncStream<AnalyzerInput>
+    private let feed: AsyncStream<AnalyzerInput>.Continuation
+    private var converter: AVAudioConverter?
+
+    private init(_ transcriber: SpeechTranscriber, _ format: AVAudioFormat) {
+        self.transcriber = transcriber
+        self.format = format
+        analyzer = SpeechAnalyzer(modules: [transcriber])
+        (inputs, feed) = AsyncStream<AnalyzerInput>.makeStream()
+    }
+
+    static func prepare(_ identifier: String) async -> AnalyzerDictation? {
+        guard SpeechTranscriber.isAvailable,
+              let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: identifier)) else { return nil }
+        let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
+        if await AssetInventory.status(forModules: [transcriber]) != .installed {
+            do {
+                if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+                    Task.detached(priority: .utility) {
+                        do { try await request.downloadAndInstall() }
+                        catch { speechLog.error("Speech model install failed: \((error as NSError).domain, privacy: .public) \((error as NSError).code)") }
+                    }
+                    return nil
+                }
+            } catch {
+                speechLog.error("Speech model is unavailable: \((error as NSError).domain, privacy: .public) \((error as NSError).code)")
+                return nil
+            }
+            guard await AssetInventory.status(forModules: [transcriber]) == .installed else { return nil }
+        }
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else { return nil }
+        return AnalyzerDictation(transcriber, format)
+    }
+
+    func append(_ buffer: AVAudioPCMBuffer) {
+        if converter == nil {
+            converter = AVAudioConverter(from: buffer.format, to: format)
+            converter?.primeMethod = .none
+        }
+        guard let converter else { return }
+        let ratio = format.sampleRate / buffer.format.sampleRate
+        let capacity = AVAudioFrameCount((Double(buffer.frameLength) * ratio).rounded(.up)) + 64
+        guard let converted = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return }
+        var fed = false
+        var failure: NSError?
+        let status = converter.convert(to: converted, error: &failure) { _, state in
+            if fed { state.pointee = .noDataNow; return nil }
+            fed = true
+            state.pointee = .haveData
+            return buffer
+        }
+        if status != .error && converted.frameLength > 0 { feed.yield(AnalyzerInput(buffer: converted)) }
+    }
+
+    func run(_ update: @escaping (String) -> Void) async throws -> String {
+        try await analyzer.start(inputSequence: inputs)
+        var settled = ""
+        for try await result in transcriber.results {
+            let text = String(result.text.characters)
+            if result.isFinal { settled += text; update(settled) }
+            else { update(settled + text) }
+        }
+        return settled
+    }
+
+    func end() {
+        feed.finish()
+        Task { try? await analyzer.finalizeAndFinishThroughEndOfInput() }
+    }
+
+    func cancel() {
+        feed.finish()
+        Task { await analyzer.cancelAndFinishNow() }
+    }
+}
+
 private typealias Callback = @convention(c) (UnsafePointer<CChar>) -> Void
 
-private final class SpeechInput {
+private final class SpeechInput: @unchecked Sendable {
     static let shared = SpeechInput()
     var locale = "en-US"
     var id: String?
@@ -36,6 +117,8 @@ private final class SpeechInput {
     var recognizer: SFSpeechRecognizer?
     var transcript = ""
     var stopping = false
+    var endInput: (() -> Void)?
+    var cancelInput: (() -> Void)?
 
     func emit(_ state: String, _ message: String = "") {
         guard let id, let callback,
@@ -47,13 +130,17 @@ private final class SpeechInput {
     func finish(_ state: String, _ message: String = "") {
         stopAudio()
         let oldTask = task
+        let oldInput = cancelInput
         task = nil
         request = nil
         recognizer = nil
+        endInput = nil
+        cancelInput = nil
         emit(state, message)
         id = nil
         callback = nil
         oldTask?.cancel()
+        oldInput?()
     }
 
     func stopAudio() {
@@ -95,6 +182,73 @@ private final class SpeechInput {
     }
 
     func record(_ id: String) {
+        guard #available(macOS 26.0, *) else { recordWithRecognizer(id); return }
+        let locale = self.locale
+        Task { @MainActor in
+            let dictation = await AnalyzerDictation.prepare(locale)
+            guard self.id == id, !self.stopping else { return }
+            if let dictation { self.recordWithAnalyzer(id, dictation) } else { self.recordWithRecognizer(id) }
+        }
+    }
+
+    func listen(_ id: String, _ engine: AVAudioEngine) -> Bool {
+        do {
+            engine.prepare()
+            try engine.start()
+            emit("listening")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
+                if self.id == id { self.stop(id, false) }
+            }
+            return true
+        } catch {
+            let error = error as NSError
+            speechLog.error("Audio engine start failed: domain=\(error.domain, privacy: .public) code=\(error.code)")
+            finish("error", "마이크를 시작하지 못했어요. 다른 앱의 마이크 사용과 사운드 입력을 확인해 주세요.")
+            return false
+        }
+    }
+
+    @available(macOS 26.0, *)
+    func recordWithAnalyzer(_ id: String, _ dictation: AnalyzerDictation) {
+        let engine = AVAudioEngine()
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            finish("error", "사용할 마이크를 찾지 못했어요. 시스템 설정의 사운드 입력을 확인해 주세요.")
+            return
+        }
+        input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in dictation.append(buffer) }
+        self.engine = engine
+        endInput = { dictation.end() }
+        cancelInput = { dictation.cancel() }
+        Task { @MainActor in
+            do {
+                let text = try await dictation.run { text in
+                    DispatchQueue.main.async {
+                        guard self.id == id else { return }
+                        self.transcript = text
+                        self.emit(self.stopping ? "stopping" : "listening")
+                    }
+                }
+                DispatchQueue.main.async {
+                    guard self.id == id else { return }
+                    if !text.isEmpty { self.transcript = text }
+                    self.finish("done")
+                }
+            } catch {
+                let error = error as NSError
+                speechLog.error("Transcription failed: domain=\(error.domain, privacy: .public) code=\(error.code) stopping=\(self.stopping)")
+                DispatchQueue.main.async {
+                    guard self.id == id else { return }
+                    if self.stopping && !self.transcript.isEmpty { self.finish("done") }
+                    else { self.finish("error", speechFailureMessage(error)) }
+                }
+            }
+        }
+        _ = listen(id, engine)
+    }
+
+    func recordWithRecognizer(_ id: String) {
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: locale)),
               recognizer.isAvailable, recognizer.supportsOnDeviceRecognition else {
             finish("error", "On-device dictation is unavailable for this language. Enable dictation in System Settings, then try again.")
@@ -129,27 +283,17 @@ private final class SpeechInput {
                 }
             }
         }
-        do {
-            engine.prepare()
-            try engine.start()
-            emit("listening")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
-                if self.id == id { self.stop(id, false) }
-            }
-        } catch {
-            let error = error as NSError
-            speechLog.error("Audio engine start failed: domain=\(error.domain, privacy: .public) code=\(error.code)")
-            finish("error", "마이크를 시작하지 못했어요. 다른 앱의 마이크 사용과 사운드 입력을 확인해 주세요.")
-        }
+        _ = listen(id, engine)
     }
 
     func stop(_ id: String, _ cancel: Bool) {
         guard self.id == id else { return }
-        if cancel || request == nil { finish("cancelled"); return }
+        if cancel || (request == nil && endInput == nil) { finish("cancelled"); return }
         if stopping { return }
         stopping = true
         stopAudio()
         request?.endAudio()
+        endInput?()
         emit("stopping")
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
             if self.id == id { self.finish("done") }
