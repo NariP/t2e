@@ -97,27 +97,37 @@ test("HTML and JavaScript strings in a chat body and in add-on block text stay t
 test("a simulator block redraws its graph when its slider moves, and a request for another add-on's action does nothing", async (t) => {
   const app = await openApp(t, { language: "ko" });
   await installDirect(app, sampleAddon());
-  const answer = fence({
-    addon: "Sample board",
-    title: "Load simulator",
-    view: { type: "simulator", label: "Load", min: 1, max: 5, initial: 2, values: [1, 3, 2, 4] },
-  });
+  const answer = [
+    {
+      addon: "Sample board",
+      title: "Load simulator",
+      view: { type: "simulator", label: "Load", min: 1, max: 5, initial: 2, values: [1, 3, 2, 4] },
+    },
+    {
+      addon: "Sample board",
+      title: "Load data",
+      view: { type: "table", columns: ["Step"], rows: [["One"]] },
+    },
+  ]
+    .map(fence)
+    .join("\n\n");
   await seedConversation(app, { title: "Simulator review", text: "Simulate", answer });
   const view = await app.restart();
   await openConversation(view, "Simulator review");
-  const figure = await block(view, "Load simulator");
+  const w = view.doc.defaultView;
+  const simulator = await block(view, "Load simulator");
+  assert.ok(!simulator.querySelector("iframe"), "the slider and graph run no script in a frame");
+  const points = () => simulator.querySelector("polyline").getAttribute("points");
+  const before = points();
+  assert.ok(before.length > 0);
+  const thumb = simulator.querySelector('[role="slider"]');
+  assert.equal(thumb.getAttribute("aria-valuenow"), "2");
+  thumb.dispatchEvent(new w.KeyboardEvent("keydown", { key: "End", bubbles: true }));
+  await view.find(() => simulator.querySelector("output")?.textContent === "5", "level 5");
+  assert.notEqual(points(), before);
+  const figure = await block(view, "Load data");
   const frame = figure.querySelector("iframe");
   assert.equal(frame.getAttribute("sandbox"), "allow-scripts", "no same-origin access to the app");
-  const inner = runFrame(frame);
-  const line = inner.document.getElementById("line");
-  const before = line.getAttribute("points");
-  assert.ok(before.length > 0);
-  const slider = inner.document.getElementById("level");
-  slider.value = "5";
-  slider.dispatchEvent(new inner.Event("input", { bubbles: true }));
-  assert.equal(inner.document.getElementById("value").textContent, "5");
-  assert.notEqual(line.getAttribute("points"), before);
-  const w = view.doc.defaultView;
   const scripts = () => app.backend.calls.filter((c) => c.command === "artifact_script").length;
   const sent = scripts();
   w.dispatchEvent(

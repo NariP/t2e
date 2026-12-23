@@ -1,6 +1,7 @@
 import { useWindowEvent } from "@/lib/use-event";
 import { useMemo, useRef } from "react";
-import { type AddonView, addonDocument } from "./frame-document";
+import { AddonSimulator } from "./AddonSimulator";
+import { type AddonView, type StaticView, addonDocument } from "./frame-document";
 
 export type FrameRequest = { type: "run"; addon: string; script: string };
 const parse = (data: unknown): FrameRequest | null => {
@@ -10,15 +11,18 @@ const parse = (data: unknown): FrameRequest | null => {
     : null;
 };
 
-export function AddonFrame({
-  title,
-  view,
-  onRequest,
-}: {
+type FrameProps<View> = {
   title: string;
-  view: AddonView;
+  view: View;
   onRequest?: (request: FrameRequest) => void;
-}) {
+};
+
+export function AddonFrame({ title, view, onRequest }: FrameProps<AddonView>) {
+  if (view.type === "simulator") return <AddonSimulator view={view} />;
+  return <StaticFrame title={title} view={view} onRequest={onRequest} />;
+}
+
+function StaticFrame({ title, view, onRequest }: FrameProps<StaticView>) {
   const frame = useRef<HTMLIFrameElement>(null);
   const source = useMemo(
     () => addonDocument(view, title, crypto.randomUUID().replace(/-/g, "")),
