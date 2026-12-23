@@ -108,6 +108,11 @@ fn the_list_matches_the_same_words_keeps_the_newest_and_forgets_on_request() {
     remember(&db, "  Open   NOTES ", &notes, 100).unwrap();
     assert_eq!(recall(&db, "open notes").unwrap(), Some(notes.clone()));
     assert_eq!(
+        recall(&db, "opennotes").unwrap(),
+        Some(notes.clone()),
+        "spacing never decides whether a request is the same"
+    );
+    assert_eq!(
         recall(&db, "open note").unwrap(),
         None,
         "no guessing at similar text"

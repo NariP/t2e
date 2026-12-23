@@ -143,6 +143,9 @@ pub async fn command_bar_submit(
     if crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
         return Err("격리 프로필에서는 개인 AI를 실행할 수 없어요.".into());
     }
+    if attach_context {
+        super::windows::refresh(&app, &settings(&root)?);
+    }
     let (source, session, previous, reopened) = {
         let mut bar = state.0.lock().map_err(crate::err)?;
         if !can_submit(&bar) {
@@ -235,7 +238,6 @@ pub async fn command_bar_submit(
             let mut bar = state.0.lock().map_err(crate::err)?;
             bar.session_id = Some(turn.id);
             bar.work = Some(work.clone());
-            bar.source = None;
             bar.submitting = false;
             if bar.mode != Mode::Hidden {
                 bar.mode = Mode::Done;
@@ -255,7 +257,6 @@ pub async fn command_bar_submit(
                 let mut bar = state.0.lock().map_err(crate::err)?;
                 bar.session_id = Some(turn.id.clone());
                 bar.work = Some(work.clone());
-                bar.source = None;
             }
             notify(&app);
             let started = workspace::workspace_run(app.clone(), root, turn, options).await;

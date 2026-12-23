@@ -140,7 +140,7 @@ export function CommandBarPanel({
         onSubmit();
       }}
     >
-      <div className="flex items-end gap-1.5">
+      <div className="flex items-center gap-1.5">
         <CommandBarMenu
           state={state}
           open={more}
@@ -169,7 +169,9 @@ export function CommandBarPanel({
             if (!isTyping) onOpenInput();
           }}
         />
-        <div className={recording ? "flex min-w-0 flex-1 items-center" : "flex items-end gap-0.5"}>
+        <div
+          className={recording ? "flex min-w-0 flex-1 items-center" : "flex items-center gap-0.5"}
+        >
           <VoiceInput
             scope="command-bar"
             value={text}

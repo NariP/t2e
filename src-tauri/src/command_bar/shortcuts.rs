@@ -181,6 +181,11 @@ pub(super) fn key(text: &str) -> String {
         .to_lowercase()
 }
 
+/// Spacing never decides whether two requests are the same one.
+fn spaceless(text: &str) -> String {
+    text.split_whitespace().collect::<String>().to_lowercase()
+}
+
 pub(crate) fn remember(
     db: &Connection,
     text: &str,
@@ -188,12 +193,19 @@ pub(crate) fn remember(
     now: i64,
 ) -> Result<(), String> {
     let (action, target) = opened.stored();
-    db.execute(
-        "INSERT INTO overlay_shortcuts(request,action,target,uses,used_at,created_at) VALUES(?1,?2,?3,0,?4,?4)
-         ON CONFLICT(request) DO UPDATE SET action=excluded.action,target=excluded.target,used_at=excluded.used_at",
-        params![key(text), action, target, now],
-    )
-    .map_err(crate::err)?;
+    let renewed = db
+        .execute(
+            "UPDATE overlay_shortcuts SET action=?2,target=?3,used_at=?4 WHERE replace(request,' ','')=?1",
+            params![spaceless(text), action, target, now],
+        )
+        .map_err(crate::err)?;
+    if renewed == 0 {
+        db.execute(
+            "INSERT INTO overlay_shortcuts(request,action,target,uses,used_at,created_at) VALUES(?1,?2,?3,0,?4,?4)",
+            params![key(text), action, target, now],
+        )
+        .map_err(crate::err)?;
+    }
     db.execute(
         "DELETE FROM overlay_shortcuts WHERE request NOT IN (SELECT request FROM overlay_shortcuts ORDER BY used_at DESC,request LIMIT ?)",
         [KEPT],
@@ -205,8 +217,8 @@ pub(crate) fn remember(
 pub(super) fn recall(db: &Connection, text: &str) -> Result<Option<Opened>, String> {
     let row: Option<(String, String)> = db
         .query_row(
-            "SELECT action,target FROM overlay_shortcuts WHERE request=?",
-            [key(text)],
+            "SELECT action,target FROM overlay_shortcuts WHERE replace(request,' ','')=?",
+            [spaceless(text)],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
@@ -216,8 +228,8 @@ pub(super) fn recall(db: &Connection, text: &str) -> Result<Option<Opened>, Stri
 
 pub(super) fn used(db: &Connection, text: &str, now: i64) -> Result<(), String> {
     db.execute(
-        "UPDATE overlay_shortcuts SET uses=uses+1,used_at=? WHERE request=?",
-        params![now, key(text)],
+        "UPDATE overlay_shortcuts SET uses=uses+1,used_at=? WHERE replace(request,' ','')=?",
+        params![now, spaceless(text)],
     )
     .map_err(crate::err)?;
     Ok(())
@@ -226,7 +238,10 @@ pub(super) fn used(db: &Connection, text: &str, now: i64) -> Result<(), String> 
 /// Forgets one request, or every request when none is named.
 pub(crate) fn forget(db: &Connection, text: Option<&str>) -> Result<usize, String> {
     match text {
-        Some(text) => db.execute("DELETE FROM overlay_shortcuts WHERE request=?", [key(text)]),
+        Some(text) => db.execute(
+            "DELETE FROM overlay_shortcuts WHERE replace(request,' ','')=?",
+            [spaceless(text)],
+        ),
         None => db.execute("DELETE FROM overlay_shortcuts", []),
     }
     .map_err(crate::err)

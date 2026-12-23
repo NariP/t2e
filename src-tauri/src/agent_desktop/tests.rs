@@ -631,6 +631,38 @@ fn launch_reports_apps_that_started_when_the_requested_app_handed_off() {
 }
 
 #[test]
+fn launch_skips_reading_the_window_when_asked_only_to_open() {
+    let launched = json!({"ok":true,"data":{"app":"Fixture","pid":7,"window":{"id":"w-1","app_name":"Fixture","pid":7}}});
+    let asked = std::cell::RefCell::new(Vec::new());
+    let mut state = state();
+    let value = execute(
+        &json!({"action":"launch","app":"Fixture","observe":"none"}),
+        false,
+        &mut state,
+        &|argv| {
+            asked.borrow_mut().push(argv[0].clone());
+            launched.clone()
+        },
+    )
+    .unwrap();
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["actionExecuted"], true);
+    assert!(value.get("postObservation").is_none());
+    assert_eq!(
+        *asked.borrow(),
+        ["launch"],
+        "no snapshot follows the launch"
+    );
+    assert!(execute(
+        &json!({"action":"launch","app":"Fixture","observe":"everything"}),
+        false,
+        &mut state,
+        &|_| launched.clone(),
+    )
+    .is_err());
+}
+
+#[test]
 fn window_list_says_when_an_app_runs_without_ordinary_windows() {
     let apps = json!({"ok":true,"data":{"apps":[
         {"name":"Toolbar","bundle_id":"example.toolbar","presentation":"background","process_instance":"macos-proc-v1:100:2"},

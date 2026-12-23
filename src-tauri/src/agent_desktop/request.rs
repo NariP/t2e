@@ -354,7 +354,7 @@ pub(super) enum Request<'a> {
     Change(Change<'a>),
     Launch {
         argv: Vec<String>,
-        snapshot: Snapshot,
+        snapshot: Option<Snapshot>,
         scope: TargetScope,
     },
 }
@@ -568,7 +568,11 @@ pub(super) fn parse<'a>(
                 window_id: None,
                 surface: "window".into(),
             };
-            let snapshot = Snapshot::new(&scope, args, None)?;
+            let snapshot = if args["observe"] == "none" {
+                None
+            } else {
+                Some(Snapshot::new(&scope, args, None)?)
+            };
             Ok(Request::Launch {
                 argv,
                 snapshot,

@@ -167,7 +167,8 @@ fn execute(
             if delivered {
                 state.clear();
             }
-            if launched["ok"] == true && launched["data"]["window"].is_object() {
+            let opened = launched["ok"] == true && launched["data"]["window"].is_object();
+            if let Some(snapshot) = snapshot.filter(|_| opened) {
                 scope.window_id = launched["data"]["window"]["id"]
                     .as_str()
                     .filter(|id| request::valid_window(id))
