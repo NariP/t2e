@@ -24,6 +24,54 @@ pub(super) fn validate_app_response(mut value: Value) -> Value {
     value
 }
 
+pub(super) const STARTED_GUIDANCE: &str = "요청한 앱이 화면을 다른 앱에 넘겼을 수 있어요. 같은 launch를 다시 실행하지 말고 startedApps의 앱을 snapshot으로 읽어 확인하세요.";
+const WINDOWLESS_GUIDANCE: &str = "이 앱은 실행 중이지만 일반 창이 없어요. 떠 있는 막대나 패널은 창 목록에 나오지 않으니 snapshot으로 읽으세요.";
+
+fn started_at(app: &Value) -> Option<i64> {
+    app["process_instance"]
+        .as_str()?
+        .split(':')
+        .nth(1)?
+        .parse()
+        .ok()
+}
+
+pub(super) fn started_since(apps: &Value, since: i64) -> Vec<Value> {
+    apps["data"]["apps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|app| started_at(app).is_some_and(|at| at >= since))
+        .take(8)
+        .map(|app| json!({"name":app["name"],"bundle_id":app["bundle_id"],"presentation":app["presentation"]}))
+        .collect()
+}
+
+pub(super) fn lists_no_windows(argv: &[String], value: &Value) -> bool {
+    argv.first()
+        .is_some_and(|command| command == "list-windows")
+        && (value["error"]["code"] == "APP_NOT_FOUND"
+            || value["data"].as_array().is_some_and(Vec::is_empty))
+}
+
+pub(super) fn running_without_windows(argv: &[String], apps: &Value) -> Option<Value> {
+    let target = argv.iter().find_map(|arg| arg.strip_prefix("--app="))?;
+    let app = apps["data"]["apps"].as_array()?.iter().find(|app| {
+        ["bundle_id", "name"].iter().any(|key| {
+            app[*key]
+                .as_str()
+                .is_some_and(|v| v.eq_ignore_ascii_case(target))
+        })
+    })?;
+    Some(json!({
+        "ok": true,
+        "command": "list-windows",
+        "data": [],
+        "runningWithoutWindows": {"name":app["name"],"bundle_id":app["bundle_id"],"presentation":app["presentation"]},
+        "guidance": WINDOWLESS_GUIDANCE,
+    }))
+}
+
 pub(super) fn check_observed_app(data: &mut Value) -> Option<Value> {
     let app = &data["app"];
     let name = app

@@ -598,6 +598,89 @@ fn launch_activates_by_default_and_registers_post_launch_refs() {
 }
 
 #[test]
+fn launch_reports_apps_that_started_when_the_requested_app_handed_off() {
+    let soon = crate::clock::now() + 5;
+    let apps = json!({"ok":true,"data":{"apps":[
+        {"name":"Older","bundle_id":"example.older","presentation":"foreground","process_instance":"macos-proc-v1:100:1"},
+        {"name":"Toolbar","bundle_id":"example.toolbar","presentation":"background","process_instance":format!("macos-proc-v1:{soon}:2")},
+        {"name":"Passwords","bundle_id":"com.apple.Passwords","presentation":"foreground","process_instance":format!("macos-proc-v1:{soon}:3")},
+    ]}});
+    let failed = json!({"ok":false,"error":{"code":"ACTION_FAILED","message":"Launcher exited"}});
+    let mut state = state();
+    let value = execute(
+        &json!({"action":"launch","app":"Fixture"}),
+        false,
+        &mut state,
+        &|argv| {
+            if argv[0] == "launch" {
+                failed.clone()
+            } else {
+                assert_eq!(argv[0], "list-apps");
+                apps.clone()
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["actionExecuted"], false);
+    assert_eq!(
+        value["startedApps"],
+        json!([{"name":"Toolbar","bundle_id":"example.toolbar","presentation":"background"}])
+    );
+    assert!(value["guidance"].is_string());
+}
+
+#[test]
+fn window_list_says_when_an_app_runs_without_ordinary_windows() {
+    let apps = json!({"ok":true,"data":{"apps":[
+        {"name":"Toolbar","bundle_id":"example.toolbar","presentation":"background","process_instance":"macos-proc-v1:100:2"},
+    ]}});
+    for (app, listed) in [
+        (
+            "Toolbar",
+            json!({"ok":false,"error":{"code":"APP_NOT_FOUND","message":"None"}}),
+        ),
+        ("Toolbar", json!({"ok":true,"data":[]})),
+    ] {
+        let mut state = state();
+        let value = execute(
+            &json!({"action":"list_windows","app":app}),
+            true,
+            &mut state,
+            &|argv| {
+                if argv[0] == "list-windows" {
+                    listed.clone()
+                } else {
+                    apps.clone()
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(value["ok"], true);
+        assert_eq!(value["data"], json!([]));
+        assert_eq!(
+            value["runningWithoutWindows"]["bundle_id"],
+            "example.toolbar"
+        );
+    }
+    let mut state = state();
+    let missing = execute(
+        &json!({"action":"list_windows","app":"Absent"}),
+        true,
+        &mut state,
+        &|argv| {
+            if argv[0] == "list-windows" {
+                json!({"ok":false,"error":{"code":"APP_NOT_FOUND","message":"None"}})
+            } else {
+                apps.clone()
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(missing["error"]["code"], "APP_NOT_FOUND");
+}
+
+#[test]
 fn launch_keeps_delivery_when_its_observation_has_no_usable_refs() {
     let root = json!({"ok":true,"data":{"app":test_app(),"complete":true,"ref_count":0,"tree":{"role":"window"}}});
     let failure = json!({"ok":false,"error":{"code":"WINDOW_NOT_FOUND","message":"Closed"}});

@@ -124,7 +124,15 @@ fn execute(
     call: &Call<'_>,
 ) -> Result<Value, String> {
     let result = match request::parse(args, read_only, state)? {
-        Request::Read(argv) => observation::validate_app_response(call(&argv)),
+        Request::Read(argv) => {
+            let value = observation::validate_app_response(call(&argv));
+            if observation::lists_no_windows(&argv, &value) {
+                let apps = observation::validate_app_response(call(&["list-apps".to_owned()]));
+                observation::running_without_windows(&argv, &apps).unwrap_or(value)
+            } else {
+                value
+            }
+        }
         Request::Get(argv, offset, max_chars) => {
             let mut value = observation::validate_app_response(call(&argv));
             observation::paginate_get(&mut value, offset, max_chars);
@@ -142,10 +150,19 @@ fn execute(
             snapshot,
             mut scope,
         } => {
+            let since = crate::clock::now() - 1;
             let raw = call(&argv);
             let delivered = raw["ok"] == true;
             let mut launched = observation::validate_app_response(raw);
             launched["actionExecuted"] = json!(delivered);
+            if !launched["data"]["window"].is_object() {
+                let apps = observation::validate_app_response(call(&["list-apps".to_owned()]));
+                let started = observation::started_since(&apps, since);
+                if !started.is_empty() {
+                    launched["startedApps"] = json!(started);
+                    launched["guidance"] = json!(observation::STARTED_GUIDANCE);
+                }
+            }
             if delivered {
                 state.clear();
             }
