@@ -13,7 +13,7 @@ const MAX_FIELD_HEIGHT = 72;
 
 export function CommandBarPanel({
   state,
-  field,
+  field: fieldRef,
   text,
   onText,
   more,
@@ -70,15 +70,15 @@ export function CommandBarPanel({
   const isDisabled = !text.trim() || busy || recording || sending || state.queued;
   const placeholder = answering ? "답변을 입력하세요" : "무엇을 할까요?";
   useEffect(() => {
-    if (!isTyping) field.current?.blur();
-  }, [field, isTyping]);
+    if (!isTyping) fieldRef.current?.blur();
+  }, [fieldRef, isTyping]);
   useEffect(() => {
-    const element = field.current;
+    const element = fieldRef.current;
     if (!element) return;
     element.style.height = "auto";
     if (!text) return;
     element.style.height = `${Math.min(element.scrollHeight, MAX_FIELD_HEIGHT)}px`;
-  }, [field, text]);
+  }, [fieldRef, text]);
   return (
     <form
       ref={frame}
@@ -101,7 +101,7 @@ export function CommandBarPanel({
         />
         <Textarea
           bare
-          ref={field}
+          ref={fieldRef}
           rows={1}
           aria-label={answering ? "답변" : "보낼 요청"}
           placeholder={placeholder}
