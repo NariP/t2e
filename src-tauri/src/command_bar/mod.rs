@@ -144,7 +144,6 @@ impl Mode {
         })
     }
 
-    /// The panel's next mode. Only the person closes the panel or leaves the field.
     fn or_rest(self, next: Mode) -> Self {
         match self {
             Mode::Hidden | Mode::Input => self,
@@ -258,7 +257,6 @@ struct Current {
     session_id: Option<String>,
     last_reply: Option<String>,
     answering: bool,
-    /// The field holds words that are not sent yet, or is recording them.
     drafting: bool,
     submitting: bool,
     shown_decision: Option<(String, Instant)>,
@@ -284,7 +282,6 @@ impl Current {
         }
     }
 
-    /// Whether the field takes the keyboard back after losing it.
     fn keeps_keys(&self, by_person: bool, app_action: bool) -> bool {
         self.mode == Mode::Input && self.drafting && !by_person && app_action
     }

@@ -23,7 +23,6 @@ const PROCESS_TIMEOUT: Duration = Duration::from_secs(35);
 static BINARY: OnceLock<PathBuf> = OnceLock::new();
 static ACTING: Mutex<(usize, Option<Instant>)> = Mutex::new((0, None));
 
-/// Counts a call as going on until it is dropped.
 struct Acting;
 
 impl Acting {
@@ -43,7 +42,6 @@ impl Drop for Acting {
     }
 }
 
-/// Whether an app-control call is going on, or ended no longer than this ago.
 pub(crate) fn acted_within(limit: Duration) -> bool {
     ACTING
         .lock()
