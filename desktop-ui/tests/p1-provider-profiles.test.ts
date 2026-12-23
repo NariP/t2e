@@ -17,8 +17,12 @@ async function loadPart3() {
     },
   );
   if (!dom.window.requestAnimationFrame) {
+    let frameTime = 0;
     dom.window.requestAnimationFrame = (cb: FrameRequestCallback) =>
-      setTimeout(() => cb(Date.now()), 0) as unknown as number;
+      setTimeout(() => {
+        frameTime += 16;
+        cb(frameTime);
+      }, 0) as unknown as number;
   }
   if (!dom.window.cancelAnimationFrame) {
     dom.window.cancelAnimationFrame = (id: number) => clearTimeout(id);

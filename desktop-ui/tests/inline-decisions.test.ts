@@ -300,9 +300,31 @@ function bundle() {
 const settle = (page: Page) =>
   page.evaluate(
     () =>
-      new Promise((done) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 80))),
-      ),
+      new Promise<void>((done, fail) => {
+        const el = document.querySelector(".work-transcript") as HTMLElement;
+        const layout = () =>
+          JSON.stringify([
+            el.scrollTop,
+            el.scrollHeight,
+            Array.from(el.querySelectorAll(".virtual-message"), (row) => {
+              const { top, height } = row.getBoundingClientRect();
+              return [row.getAttribute("data-index"), top, height];
+            }),
+          ]);
+        let last = layout();
+        let still = 0;
+        let frames = 0;
+        const frame = () => {
+          const next = layout();
+          still = next === last ? still + 1 : 0;
+          last = next;
+          frames++;
+          if (still >= 7) done();
+          else if (frames > 600) fail(new Error("The transcript layout kept changing"));
+          else requestAnimationFrame(frame);
+        };
+        requestAnimationFrame(frame);
+      }),
   );
 
 async function open(t: TestContext) {

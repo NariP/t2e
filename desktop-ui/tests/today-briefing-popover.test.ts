@@ -5,6 +5,20 @@ import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
 import { buildUi as build } from "../../tests/support/ui.mjs";
 
 const src = resolve(import.meta.dirname, "../src");
+const NOW = new Date(2026, 5, 15, 12).getTime();
+const TODAY = "2026-06-15";
+
+function freezeClock(w: typeof globalThis) {
+  const RealDate = w.Date;
+  w.Date = class extends RealDate {
+    constructor(...args: unknown[]) {
+      super(...((args.length ? args : [NOW]) as [number]));
+    }
+    static now() {
+      return NOW;
+    }
+  };
+}
 
 async function bundle(contents: string) {
   const result = await build({
@@ -111,11 +125,10 @@ test("Today merges overdue, current and remaining work by source and keeps sugge
     flushSync(() => root.render(<TodayWorkspace org="all" onProject={seed => window.projects.push(seed)} />));
   `);
   let reads = 0;
-  const today = new Intl.DateTimeFormat("en-CA").format(new Date());
   const todo = { org: "shared", projectId: "", date: "2000-01-01", kind: "todo", content: "" };
   let journal = [
     { ...todo, id: "reply", title: "답장 초안 쓰기", done: false, status: "in-progress" },
-    { ...todo, id: "both", date: today, title: "겹치는 일", done: false },
+    { ...todo, id: "both", date: TODAY, title: "겹치는 일", done: false },
     { ...todo, id: "old", title: "끝난 일", done: true },
     { ...todo, id: "later", title: "나중 일", done: false, date: "2099-01-01" },
   ];
@@ -183,7 +196,7 @@ test("Today merges overdue, current and remaining work by source and keeps sugge
         return [];
       },
     },
-    { events: true },
+    { events: true, configureWindow: freezeClock },
   );
   const { doc } = view;
   const win = doc.defaultView;
@@ -288,7 +301,7 @@ test("a single click after 30 messages reveals every unread item and synchronize
     important: true,
     body: "Details",
     url: "https://local.test/item",
-    timestamp: new Date().toISOString(),
+    timestamp: new Date(NOW).toISOString(),
   };
   const items = [
     ...Array.from({ length: 7 }, (_, i) => ({ ...sample, id: String(i), title: `Arrival ${i}` })),
@@ -314,7 +327,7 @@ test("a single click after 30 messages reveals every unread item and synchronize
         return [];
       },
     },
-    { visible: true },
+    { visible: true, configureWindow: freezeClock },
   );
   const { doc } = view;
   const win = doc.defaultView;

@@ -7,6 +7,19 @@ import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
 import { buildUi as build, transformUi as transformSync } from "../../tests/support/ui.mjs";
 
 const src = resolve(import.meta.dirname, "../src");
+const NOW = Date.UTC(2026, 0, 1);
+
+function freezeClock(w: typeof globalThis) {
+  const RealDate = w.Date;
+  w.Date = class extends RealDate {
+    constructor(...args: unknown[]) {
+      super(...((args.length ? args : [NOW]) as [number]));
+    }
+    static now() {
+      return NOW;
+    }
+  };
+}
 const bundle = build({
   stdin: {
     resolveDir: src,
@@ -58,22 +71,26 @@ const bundle = build({
 
 async function setup(t: TestContext) {
   const issued: unknown[] = [];
-  const view = mountDesktop((await bundle).outputFiles[0].text, {
-    async invoke(command: string, args: { action: { kind: string } }) {
-      if (command === "workspace_query") return { projects: [], sessions: [], bots: [] };
-      assert.equal(command, "remote_control");
-      if (args.action.kind === "status")
-        return {
-          url: "https://phone.test",
-          devices: [
-            { id: "1", organizations: ["personal", "work"], organization: "personal" },
-            { id: "2", organization: "work" },
-          ],
-        };
-      issued.push(structuredClone(args));
-      return { id: "code", code: "12345678", expires: Date.now() / 1000 + 300 };
+  const view = mountDesktop(
+    (await bundle).outputFiles[0].text,
+    {
+      async invoke(command: string, args: { action: { kind: string } }) {
+        if (command === "workspace_query") return { projects: [], sessions: [], bots: [] };
+        assert.equal(command, "remote_control");
+        if (args.action.kind === "status")
+          return {
+            url: "https://phone.test",
+            devices: [
+              { id: "1", organizations: ["personal", "work"], organization: "personal" },
+              { id: "2", organization: "work" },
+            ],
+          };
+        issued.push(structuredClone(args));
+        return { id: "code", code: "12345678", expires: NOW / 1000 + 300 };
+      },
     },
-  });
+    { configureWindow: freezeClock },
+  );
   t.after(() => view.close());
   return { ...view, issued, host: view.doc.defaultView.hostCommand };
 }
@@ -190,6 +207,10 @@ test("RemoteApp fills leading zeros and scrubs pairing credentials without losin
   }
 });
 
+async function afterOtherAnswers() {
+  for (let pass = 0; pass < 2; pass++) await new Promise((resolve) => setImmediate(resolve));
+}
+
 const first = "aaaaaaaa-1111-4222-8333-444444444444";
 const second = "bbbbbbbb-1111-4222-8333-444444444444";
 async function paired(
@@ -204,7 +225,7 @@ async function paired(
   const view = mountDesktop(
     (await bundle).outputFiles[0].text,
     {},
-    { path: "/remote", visible: true },
+    { path: "/remote", visible: true, configureWindow: freezeClock },
   );
   t.after(() => view.close());
   const w = view.doc.defaultView;
@@ -245,7 +266,7 @@ async function paired(
               { name: "앞", label: "First" },
               { name: "뒤", label: "Second" },
             ],
-            expiresAt: Date.now() + 300000,
+            expiresAt: NOW + 300000,
           },
         },
       ],
@@ -298,7 +319,7 @@ async function paired(
     subtree: true,
     characterData: true,
   });
-  const page = { html: "" };
+  const page = { html: "", checks: 0 };
   let routines = [
     {
       id: "routine",
@@ -325,21 +346,27 @@ async function paired(
     },
   ];
   w.fetch = async (url: string, init: RequestInit) => {
-    if (url === "/remote") return { ok: !!page.html, text: async () => page.html };
+    if (url === "/remote")
+      return {
+        ok: !!page.html,
+        text: async () => {
+          page.checks++;
+          return page.html;
+        },
+      };
     const { command, args } = JSON.parse(String(init.body));
     const ok = (value: unknown) => ({ ok: true, json: async () => value });
     if (url === "/api/command") return ok({ organizations, writable });
     calls.add(command);
     const result = (value: unknown) => ok({ result: value });
     if (command === "organizations") {
-      await new Promise((resolve) => setTimeout(resolve, 30));
-      return result(
-        [
-          { id: first, name },
-          { id: "personal", name: "Personal" },
-          { id: second, name: second },
-        ].filter((row) => organizations.includes(row.id)),
-      );
+      const rows = [
+        { id: first, name },
+        { id: "personal", name: "Personal" },
+        { id: second, name: second },
+      ].filter((row) => organizations.includes(row.id));
+      await afterOtherAnswers();
+      return result(rows);
     }
     if (command === "bot_control") {
       if (args.operation === "decideNext") decisions.push(args.input.gateId);
@@ -509,7 +536,7 @@ async function paired(
             org: first,
             title: "Phone notice",
             body: "Details",
-            timestamp: new Date().toISOString(),
+            timestamp: new Date(NOW).toISOString(),
             service: "fixture",
             important: true,
             read: false,
@@ -616,9 +643,16 @@ test("a bot chat stays open across syncs when its space is not a listed project"
   w.openBotPage("writer");
   const opened = () => w.localStorage.getItem("t2e.remote.lastConversation") || "";
   await view.find(() => opened().includes("session=chat"), "bot chat");
-  w.dispatchEvent(new w.Event("online"));
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  await view.click("메뉴 열기");
+  view.rename();
+  await view.find(
+    () => /Renamed Team|이 대화를 열 수 없어요/.test(view.doc.body.textContent),
+    "a sync applied while the bot chat is open",
+  );
   assert.doesNotMatch(view.doc.body.textContent, /이 대화를 열 수 없어요/);
+  await view.click("메뉴 닫기");
+  await view.find(() => !view.doc.querySelector(".remote-drawer"), "closed menu");
+  assert.equal(view.doc.querySelector(".remote-heading h1")?.textContent, "Writer");
   assert.match(opened(), /project=writer&session=chat/);
   assert.equal(w.location.search, "", "the open conversation stays out of the address");
 });
@@ -650,7 +684,7 @@ test("the phone keeps a conversation it just left and returns to Today after a l
   const w = view.doc.defaultView;
   const opened = () => w.localStorage.getItem("t2e.remote.lastConversation") || "";
   const comeBackAfter = (minutes: number) => {
-    w.localStorage.setItem("t2e.remote.leftAt", String(Date.now() - minutes * 60_000));
+    w.localStorage.setItem("t2e.remote.leftAt", String(NOW - minutes * 60_000));
     view.doc.dispatchEvent(new w.Event("visibilitychange"));
     w.dispatchEvent(new w.Event("online"));
   };
@@ -659,7 +693,13 @@ test("the phone keeps a conversation it just left and returns to Today after a l
   w.openCaptureSource({ sessionId: "source", messageId: "1" });
   await view.find(() => opened().includes("source"), "source conversation");
   comeBackAfter(1);
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  view.rename();
+  await view.find(
+    () =>
+      view.doc.querySelector(".remote-heading small")?.textContent === "Renamed Team / Notes" ||
+      !opened().includes("source"),
+    "a sync applied after coming back",
+  );
   assert.match(opened(), /source/);
   comeBackAfter(11);
   await view.find(() => opened() === today, "back in today");
@@ -676,12 +716,11 @@ test("an open phone screen reloads itself when a part it needs is gone because t
   const keptPlaceAt = () => Number(w.localStorage.getItem("t2e.remote.leftAt")) || 0;
   view.page.html = '<script type="module" src="/assets/old.js"></script>';
   w.dispatchEvent(new w.Event("vite:preloadError"));
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  await view.find(() => view.page.checks === 1, "build check");
   assert.equal(keptPlaceAt(), 0, "the same build is left alone");
   view.page.html = '<script type="module" src="/assets/new.js"></script>';
-  const before = Date.now();
   w.dispatchEvent(new w.Event("vite:preloadError"));
-  await view.find(() => keptPlaceAt() >= before, "reload that keeps the open conversation");
+  await view.find(() => keptPlaceAt() === NOW, "reload that keeps the open conversation");
 });
 test("the phone opens routines from its menu and asks twice before removing one", async (t) => {
   const view = await paired(t, true, true, true);
@@ -998,7 +1037,7 @@ test("Cloud Build on a phone sends a ticket only after explicit confirmation", a
     const view = mountDesktop(
       (await bundle).outputFiles[0].text,
       {},
-      { path: "/remote", visible: true },
+      { path: "/remote", visible: true, configureWindow: freezeClock },
     );
     t.after(() => view.close());
     const w = view.doc.defaultView;
@@ -1034,7 +1073,7 @@ test("Cloud Build on a phone sends a ticket only after explicit confirmation", a
         return result({
           org: "work",
           ticket: "one-use",
-          expiresAt: Date.now() + 60000,
+          expiresAt: NOW + 60000,
           account,
           build,
           decision: "APPROVED",
@@ -1235,6 +1274,7 @@ test("an archived conversation on a writable phone explains the state and restor
   const w = view.doc.defaultView;
   const baseFetch = w.fetch;
   let sourceArchived = true;
+  let archivedSyncs = 0;
   const managed: unknown[] = [];
   w.fetch = async (url: string, init: RequestInit) => {
     if (url === "/api/rpc") {
@@ -1252,13 +1292,14 @@ test("an archived conversation on a writable phone explains the state and restor
         const sessions = payload.result.sessions.map((s: { id: string; archived: boolean }) =>
           s.id === "source" ? { ...s, archived: sourceArchived } : s,
         );
+        if (sourceArchived) archivedSyncs++;
         return { ok: true, json: async () => ({ result: { ...payload.result, sessions } }) };
       }
     }
     return baseFetch(url, init);
   };
   w.dispatchEvent(new w.Event("online"));
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await view.find(() => archivedSyncs > 0, "a sync that reports the archived conversation");
   w.openCaptureSource({ sessionId: "source", messageId: "1" });
   const input = await view.find(() => {
     const box = view.doc.querySelector(".remote-compose-dock textarea");

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createPollStore } from "../src/lib/poll-store.ts";
-test("six panes share one request; unchanged snapshots retain identity; last unsubscribe stops polling", async () => {
+test("six panes share one request; unchanged snapshots retain identity; last unsubscribe stops polling", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   let reads = 0;
   let resolve!: (value: number) => void;
   const store = createPollStore(
@@ -24,9 +25,14 @@ test("six panes share one request; unchanged snapshots retain identity; last uns
   resolve(1);
   await same;
   assert.equal(store.getSnapshot(), snapshot);
-  for (const stop of stops) stop();
-  await new Promise((r) => setTimeout(r, 30));
   assert.equal(reads, 2);
+  t.mock.timers.tick(10);
+  assert.equal(reads, 3);
+  resolve(1);
+  await store.refresh();
+  for (const stop of stops) stop();
+  t.mock.timers.tick(30);
+  assert.equal(reads, 3);
 });
 test("failed read keeps previous state and reports error, then recovers", async () => {
   let fail = true;

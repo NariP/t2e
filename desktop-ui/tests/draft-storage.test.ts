@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { clearDraft, flushDrafts, readDraft, saveDraft } from "../src/lib/draft-storage.ts";
-test("coalesces typing and never restores an already sent draft", async () => {
+test("coalesces typing and never restores an already sent draft", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const values = new Map<string, string>();
   let writes = 0;
   Object.defineProperty(globalThis, "localStorage", {
@@ -27,7 +28,9 @@ test("coalesces typing and never restores an already sent draft", async () => {
   clearDraft("session-a");
   saveDraft("session-b", "other session");
   flushDrafts();
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  const written = writes;
+  t.mock.timers.tick(300);
+  assert.equal(writes, written);
   assert.equal(readDraft("session-a"), null);
   assert.equal(readDraft("session-b"), "other session");
 });

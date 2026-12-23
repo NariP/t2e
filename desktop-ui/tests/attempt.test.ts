@@ -5,7 +5,7 @@ import { attempt, attemptSync } from "../src/lib/attempt.ts";
 test("attempt awaits asynchronous cleanup before returning a result or a handled error", async () => {
   const events: string[] = [];
   const after = async () => {
-    await new Promise((resolve) => setTimeout(resolve, 1));
+    await new Promise((resolve) => setImmediate(resolve));
     events.push("cleanup");
   };
   assert.equal(await attempt(() => 42, undefined, after), 42);

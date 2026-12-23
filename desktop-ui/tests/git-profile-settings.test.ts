@@ -158,8 +158,19 @@ test("cancelling the matching gh session ignores a late success", async (t) => {
   view.emit("t2e:gh-login", { id: "login", state: "cancelled" });
   await view.button("GitHub로 로그인 (gh)");
   view.emit("t2e:gh-login", success);
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await view.click("작성자 추가");
+  await view.field("작성자 이름", "First");
+  await view.field("이메일", "first@example.test");
+  await view.click("저장");
+  await view.find(
+    () => view.dir().git?.profiles.some((profile) => profile.name === "First"),
+    "an author saved after the late success",
+  );
   assert.equal(view.dir().accounts.length, 0);
+  assert.deepEqual(
+    view.dir().git?.profiles.map((profile) => profile.name),
+    ["First"],
+  );
 });
 
 test("manual author edit, GitHub login preserving default, project override, reset and delete", async (t) => {

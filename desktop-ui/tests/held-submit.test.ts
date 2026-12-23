@@ -37,23 +37,25 @@ test("Enter pressed while another action finishes is sent once, unless the text 
   const w = view.doc.defaultView;
   const sent = () => Array.from(w.sent);
   const enter = () => view.doc.querySelector("form").requestSubmit();
-  const settle = () => new Promise((done) => setTimeout(done, 20));
+  const sentLast = (value: string) =>
+    view.find(() => sent().at(-1) === value, `${value} to be sent`);
 
   w.show({ busy: true, value: "next" });
   enter();
   enter();
-  await settle();
   assert.deepEqual(sent(), []);
   w.show({ busy: false, value: "next" });
-  await settle();
+  await sentLast("next");
   assert.deepEqual(sent(), ["next"]);
   w.show({ busy: true, value: "draft" });
   enter();
   w.show({ busy: true, value: "draft, still typing" });
   w.show({ busy: false, value: "draft, still typing" });
-  await settle();
   w.show({ busy: true, value: "quiet" });
   w.show({ busy: false, value: "quiet" });
-  await settle();
-  assert.deepEqual(sent(), ["next"]);
+  w.show({ busy: true, value: "last" });
+  enter();
+  w.show({ busy: false, value: "last" });
+  await sentLast("last");
+  assert.deepEqual(sent(), ["next", "last"]);
 });

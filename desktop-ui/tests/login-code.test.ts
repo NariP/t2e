@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
 import { buildUi as build } from "../../tests/support/ui.mjs";
 const src = resolve(import.meta.dirname, "../src");
+const NOW = Date.UTC(2026, 0, 1);
 test("login card handles enter, paste, focus, expiry, resend and cancel", async (t) => {
   const { outputFiles } = await build({
     stdin: {
@@ -34,19 +35,25 @@ window.act=act;
         return { language: "ko" };
       },
     },
-    { events: true },
+    {
+      events: true,
+      configureWindow(w: Window & typeof globalThis) {
+        w.Date.now = () => NOW;
+      },
+    },
   );
   t.after(() => view.close());
   const doc = view.doc;
   const w = doc.defaultView;
-  await w.draw("one", Date.now() + 300000);
+  await w.draw("one", NOW + 300000);
   assert.match(doc.body.textContent, /Example \(문자\) 인증번호/);
   assert.match(doc.body.textContent, /https:\/\/fixture.test/);
-  await w.draw("framed", Date.now() + 300000, { frames: ["https://card.fixture.test"] });
+  await w.draw("framed", NOW + 300000, { frames: ["https://card.fixture.test"] });
   assert.match(doc.body.textContent, /https:\/\/fixture.test.*https:\/\/card.fixture.test/s);
-  await w.draw("one", Date.now() + 300000);
+  await w.draw("one", NOW + 300000);
   const input = doc.querySelector('input[autocomplete="one-time-code"]');
   assert.ok(input);
+  assert.equal(doc.querySelector(".login-code-card time").textContent, "5:00");
   assert.ok(doc.activeElement === input);
   await w.act(async () => {
     const paste = new w.Event("paste", { bubbles: true, cancelable: true });
@@ -62,11 +69,11 @@ window.act=act;
   assert.doesNotMatch(doc.body.innerHTML, /7Q4X19/);
   const composer = doc.body.appendChild(doc.createElement("textarea"));
   composer.focus();
-  await w.draw("two", Date.now() + 300000);
+  await w.draw("two", NOW + 300000);
   assert.ok(doc.activeElement === composer);
   await w.act(async () => doc.querySelector('[aria-label="인증 취소"]').click());
   assert.equal(w.sent[1][0], false);
-  await w.draw("three", Date.now() - 1);
+  await w.draw("three", NOW - 1);
   assert.match(doc.body.textContent, /만료됨/);
   assert.ok(!doc.querySelector('input[autocomplete="one-time-code"]'));
   await w.act(async () =>
@@ -79,13 +86,14 @@ window.act=act;
     { name: "앞자리", label: "본인확인 앞" },
     { name: "뒷자리", label: "본인확인 뒤" },
   ];
-  await w.draw("four", Date.now() + 30000, { kind: "secret", fields });
+  await w.draw("four", NOW + 30000, { kind: "secret", fields });
   for (const { name, label } of fields) {
     assert.ok(doc.body.textContent.includes(name));
     assert.ok(doc.body.textContent.includes(label));
   }
   const inputs = Array.from(doc.querySelectorAll(".login-code-card input"));
   assert.equal(inputs.length, 2);
+  assert.equal(doc.querySelector(".login-code-card time").textContent, "0:30");
   assert.ok(inputs.every((e) => e.type === "password" && e.autocomplete === "off"));
   const values = ["  $&! - 한 ", "@cancel"];
   inputs.forEach((e, i) => {
@@ -96,7 +104,7 @@ window.act=act;
   );
   assert.equal(w.sent[3][1].loginCode, JSON.stringify(values));
   assert.ok(inputs.every((e) => !e.value));
-  await w.draw("five", Date.now() - 1, { kind: "secret", fields });
+  await w.draw("five", NOW - 1, { kind: "secret", fields });
   assert.doesNotMatch(doc.body.textContent, /새 인증번호 요청/);
   await w.act(async () =>
     Array.from(doc.querySelectorAll("button"))
