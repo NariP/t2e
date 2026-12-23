@@ -489,5 +489,12 @@ test("Tii Overlay offers only desktop, wait, and help and keeps its context comp
   assert.match(description(), /^Tii Overlay tools\./u);
   assert.doesNotMatch(description(), /project|org|Today/u);
   const context = "Tii Overlay safety pause.";
-  assert.equal(composeFullContext({ appTools: true, overlay: true, context }), context);
+  const full = composeFullContext({ appTools: true, overlay: true, context });
+  assert.ok(full.startsWith(`${context}\n`));
+  for (const action of ["desktop", "wait"]) {
+    assert.ok(full.includes(toolHelp(action).instructions), `${action} help is given up front`);
+  }
+  assert.match(toolHelp("desktop").instructions, /find\|open/u);
+  assert.match(full, /do not call help for desktop or wait/u);
+  assert.doesNotMatch(description(), /help for tool arguments/u);
 });

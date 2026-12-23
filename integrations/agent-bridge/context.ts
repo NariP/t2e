@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {fixedRules} from './app-tools.ts';
+import {fixedRules, toolHelp} from './app-tools.ts';
 import {DEFAULT_API_BEHAVIORAL_HINT, isProvider, runners} from './runners.ts';
 import type {RunConfig,SkillTag} from './types.ts';
 
@@ -26,7 +26,10 @@ export function providerBehavioralHint(config: RunConfig): string {
 }
 
 export function composeFullContext(config: RunConfig): string {
-  if (config.overlay) return config.context ?? "";
+  if (config.overlay) {
+    const help = ['desktop', 'wait'].map(action => toolHelp(action).instructions).filter(Boolean);
+    return [config.context ?? '', 'Tool arguments, given here in full; do not call help for desktop or wait:', ...help].join('\n');
+  }
   const hint = providerBehavioralHint(config);
   if (!config.appTools || config.readOnly) return [config.context, hint].filter(Boolean).join('\n');
   return [config.context, fixedRules(config), hint].filter(Boolean).join('\n');
