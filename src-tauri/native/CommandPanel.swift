@@ -198,7 +198,7 @@ public func commandBarAttach(_ owner: UnsafeMutableRawPointer, _ callback: @esca
 public func commandBarPresent(_ mode: Int32) {
     guard let panel = CommandPanelHost.shared.panel else { return }
     let fresh = !panel.isVisible
-    let size = NSSize(width: 464, height: panel.isVisible ? panel.frame.height : 80)
+    let size = NSSize(width: 488, height: panel.isVisible ? panel.frame.height : 80)
     switch mode {
     case 0:
         panel.acceptsKeys = false

@@ -136,7 +136,7 @@ export function CommandBarPanel({
   return (
     <form
       ref={frame}
-      className={`overlay-form absolute inset-x-3 top-2 flex cursor-grab flex-col gap-1 rounded-3xl border px-2 py-1.5 text-card-foreground active:cursor-grabbing ${state.glass ? GLASS : SOLID}`}
+      className={`overlay-form absolute inset-x-6 top-2 flex cursor-grab flex-col gap-1 rounded-3xl border px-2 py-1.5 text-card-foreground active:cursor-grabbing ${state.glass ? GLASS : SOLID}`}
       onPointerDown={(event) => startOverlayDrag(event, onFrameError)}
       onSubmit={(event) => {
         event.preventDefault();
