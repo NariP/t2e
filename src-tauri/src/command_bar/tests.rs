@@ -571,38 +571,44 @@ fn clearing_a_record_keeps_the_panel_and_the_session() {
 }
 
 #[test]
-fn a_session_keeps_the_runner_that_took_over_at_the_usage_limit() {
-    use crate::onboarding::RunnerId::{Claude, Codex, Gemini};
+fn a_session_starts_on_the_main_default_and_keeps_the_runner_that_took_over() {
+    use crate::onboarding::RunnerId::{Claude, Codex};
     let temp = tempfile::tempdir().unwrap();
     let root = ProfileRoot::open(temp.path().to_path_buf()).unwrap();
     root.write("onboarding", &json!({"runner": "gemini"}))
         .unwrap();
+    root.write(
+        "preferences",
+        &json!({"models":{"claude":"opus","gemini":"other"},"efforts":{"claude":"","gemini":"high"}}),
+    )
+    .unwrap();
     let (first, options) = conversation::prepare(&root, None, "열어 줘").unwrap();
-    assert_eq!(options.runner, Gemini);
+    assert_eq!(
+        json!(options),
+        json!({"runner":"claude","model":"opus","effort":null}),
+        "the AI picked at first setup does not decide the overlay"
+    );
     let db = workspace::model::database(&root.0).unwrap();
     db.execute(
         "INSERT INTO runner_returns(thread_id,origin,profile,settings,target,reset,since)
-         SELECT ?1,'limited',id,?2,'claude',NULL,unixepoch() FROM runner_profiles WHERE runner='gemini' AND is_active=1",
+         SELECT ?1,'limited',id,?2,'codex',NULL,unixepoch() FROM runner_profiles WHERE runner='claude' AND is_active=1",
         rusqlite::params![first.id, serde_json::to_string(&options).unwrap()],
     )
     .unwrap();
-    let next = |root: &ProfileRoot| {
-        conversation::prepare(root, Some(&first.id), "이어서")
+    let runner = |session: Option<&str>| {
+        conversation::prepare(&root, session, "이어서")
             .unwrap()
             .1
             .runner
     };
-    assert_eq!(next(&root), Claude);
+    assert_eq!(runner(Some(&first.id)), Codex);
+    assert_eq!(runner(None), Claude);
+    root.write("preferences", &json!({})).unwrap();
+    let (_, plain) = conversation::prepare(&root, None, "설정 없이").unwrap();
     assert_eq!(
-        conversation::prepare(&root, None, "새 세션")
-            .unwrap()
-            .1
-            .runner,
-        Gemini
+        json!(plain),
+        json!({"runner":"claude","model":"","effort":null})
     );
-    root.write("onboarding", &json!({"runner": "codex"}))
-        .unwrap();
-    assert_eq!(next(&root), Codex);
 }
 
 #[test]
