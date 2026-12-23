@@ -23,7 +23,7 @@ export function runningWork(file) {
     return db
       .prepare(
         `SELECT t.title FROM run_jobs j JOIN threads t ON t.id=j.${threadColumn}
-         WHERE json_extract(j.record,'$.state') IN ('running','queued','waiting')
+         WHERE json_extract(j.record,'$.state') IN ('running','queued')
          UNION ALL
          SELECT t.title FROM deliveries d JOIN threads t ON t.id=d.${threadColumn} WHERE d.state='submitted'`,
       )
@@ -81,15 +81,38 @@ export function appRunning(processes) {
 const matching = () => spawnSync("pgrep", ["-fl", BINARY], { encoding: "utf8" }).stdout.split("\n");
 const isRunning = () => appRunning(matching());
 
-async function install(built, force) {
-  const busy = runningWork(
-    join(homedir(), "Library/Application Support", DEV_ID, "workspace.sqlite3"),
-  );
-  if (busy.length && !force)
-    throw Error(
-      `${busy.length} conversation(s) are still working: ${[...new Set(busy)].join(", ")}. Wait, or pass --force to interrupt them.`,
-    );
+export async function untilIdle(
+  working,
+  { force = false, wait = false, pause = () => delay(5000), tries = 1080 } = {},
+) {
+  if (force) return;
+  for (let n = 0; ; n++) {
+    const busy = [...new Set(working())];
+    if (!busy.length) return;
+    if (!wait || n >= tries)
+      throw Error(
+        `${busy.length} conversation(s) are still working: ${busy.join(", ")}. Pass --wait to install when they finish, or --force to interrupt them.`,
+      );
+    if (n === 0) console.log(`Waiting for ${busy.length} conversation(s): ${busy.join(", ")}`);
+    await pause();
+  }
+}
+
+async function start(target) {
+  for (const last of [false, true]) {
+    run("open", [target]);
+    for (let n = 0; n < 15; n++) {
+      await delay(1000);
+      if (isRunning()) return;
+    }
+    if (last) throw Error(`Installed ${target}, but it did not start.`);
+  }
+}
+
+async function install(built, options) {
+  const file = join(homedir(), "Library/Application Support", DEV_ID, "workspace.sqlite3");
   run("codesign", ["--verify", "--deep", "--strict", built]);
+  await untilIdle(() => runningWork(file), options);
   spawnSync("osascript", ["-e", `tell application id "${DEV_ID}" to quit`], { stdio: "ignore" });
   for (let n = 0; n < 30 && isRunning(); n++) await delay(1000);
   const left = matching().filter((line) => appRunning([line]));
@@ -101,7 +124,7 @@ async function install(built, force) {
   run("ditto", [built, staged]);
   await rm(target, { recursive: true, force: true });
   await rename(staged, target);
-  run("open", [target]);
+  await start(target);
   console.log(`Installed ${target}`);
 }
 
@@ -109,5 +132,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const flags = new Set(process.argv.slice(2));
   const built = build();
   console.log(`Dev app: ${built}`);
-  if (flags.has("--install")) await install(built, flags.has("--force"));
+  if (flags.has("--install")) {
+    await install(built, { force: flags.has("--force"), wait: flags.has("--wait") });
+  }
 }

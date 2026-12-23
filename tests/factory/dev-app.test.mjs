@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { DEV_ID, appRunning, runningWork, signingIdentity } from "../../scripts/dev-app.mjs";
+import {
+  DEV_ID,
+  appRunning,
+  runningWork,
+  signingIdentity,
+  untilIdle,
+} from "../../scripts/dev-app.mjs";
 import { knownVersion } from "../../scripts/dev-profile.mjs";
 
 test("the dev app build uses its own bundle name and identifier", async () => {
@@ -43,7 +49,7 @@ for (const [version, threadColumn] of [
       CREATE TABLE deliveries(request TEXT,${threadColumn} TEXT,text TEXT,state TEXT);
       INSERT INTO threads VALUES('a','Build bot'),('b','Done chat'),('c','Sending');
       INSERT INTO run_jobs VALUES('1','a','{"state":"running"}'),('2','b','{"state":"succeeded"}'),
-        ('3','b','{"state":"uncertain"}');
+        ('3','b','{"state":"uncertain"}'),('6','b','{"state":"waiting"}');
       INSERT INTO deliveries VALUES('4','c','hi','submitted'),('5','b','hi','done');`);
     db.close();
     assert.deepEqual(runningWork(file).sort(), ["Build bot", "Sending"]);
@@ -79,4 +85,21 @@ test("helper processes that share the app binary do not count as the app still r
     false,
     "a command that only mentions the app is not the app",
   );
+});
+
+test("an install waits for working conversations only when asked, and force never waits", async () => {
+  const answers = [["Build bot", "Build bot"], ["Build bot"], []];
+  let asked = 0;
+  let paused = 0;
+  const working = () => answers[Math.min(asked++, answers.length - 1)];
+  await untilIdle(working, { wait: true, pause: async () => paused++ });
+  assert.equal(paused, 2);
+  asked = 0;
+  await assert.rejects(untilIdle(working), /1 conversation\(s\) are still working: Build bot\./);
+  await untilIdle(() => assert.fail("force does not look"), { force: true });
+  await assert.rejects(
+    untilIdle(() => ["Stuck"], { wait: true, tries: 3, pause: async () => paused++ }),
+    /still working: Stuck/,
+  );
+  assert.equal(paused, 5);
 });
