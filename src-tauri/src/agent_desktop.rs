@@ -9,6 +9,7 @@ use std::{
 
 mod act;
 mod daemon;
+mod files;
 mod observation;
 mod request;
 mod session;
@@ -207,6 +208,9 @@ pub fn run(
     read_only: bool,
     args: &Value,
 ) -> Result<Value, String> {
+    if files::handles(args) {
+        return files::run(read_only, args);
+    }
     let binary = binary()?;
     session::with_namespace(root, org, thread, |namespace, state| {
         let deadline = Instant::now() + PROCESS_TIMEOUT;
