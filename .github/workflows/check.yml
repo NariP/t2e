@@ -62,6 +62,8 @@ jobs:
       - run: |
           pnpm exec playwright-core install --with-deps chromium
           node --input-type=module -e 'import { chromium } from "playwright-core"; console.log("T2E_BROWSER_EXECUTABLE=" + chromium.executablePath())' >> "$GITHUB_ENV"
+      - name: Let Chrome use its sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: pnpm test:explore
         env:
           CHROME: ${{ env.T2E_BROWSER_EXECUTABLE }}
