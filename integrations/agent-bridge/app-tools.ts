@@ -136,8 +136,15 @@ export const description=(): string=>overlayRun
  ? 'Tii Overlay tools. Pass action and input (JSON string). desktop reads and controls the user-selected app. To find or open a file, folder or app, do not drive Finder or Spotlight on screen: call desktop {"action":"find","name":"words","kind":"movie","open":true} (kind, folder, modifiedWithinDays and limit are optional; it opens only a clear match and otherwise returns candidates) and desktop {"action":"open","path":"..."} (reveal:true shows it in Finder). Use wait for short delays. The arguments of desktop and wait are in your instructions. Reobserve after uncertain delivery; never repeat the action automatically.'
  : onlyOffered(toolSummary);
 export interface ToolHelp {actions?: readonly string[]; guides?: string[]; action?: string; instructions?: string; guide?: string}
+export const OVERLAY_HELP_EDITS: ReadonlyArray<readonly [string,string]>=[
+ ['Start with status. ',''],
+ ['never manipulate OS security settings, Keychain, passwords, MFA, or CAPTCHA dialogs.','never enter a password, MFA code or CAPTCHA answer yourself.'],
+ ['General web automation should use the in-app browser tool. ',''],
+];
+const forOverlay=(text: string): string=>OVERLAY_HELP_EDITS.reduce((kept,[from,to])=>kept.replace(from,to),text);
 export function toolHelp(action?: string): ToolHelp {
- const help=actionHelp(action);
+ const found=actionHelp(action);
+ const help=overlayRun&&found.instructions?{...found,instructions:forOverlay(found.instructions)}:found;
  const guide=help.action?guideFor[help.action]:undefined;
  return guide?{...help,guide}:help;
 }

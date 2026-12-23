@@ -11,6 +11,8 @@ const { values } = parseArgs({
     out: { type: "string" },
     samples: { type: "string", default: "1" },
     parallel: { type: "string", default: "6" },
+    model: { type: "string" },
+    task: { type: "string" },
   },
 });
 if (!values.profile || !values.out)
@@ -24,10 +26,41 @@ const CONFIGS = [
   ...["sonnet", "opus"].flatMap((model) =>
     ["low", "medium", "high"].map((effort) => [model, effort]),
   ),
-];
+].filter(([model]) => !values.model || model === values.model);
 const PANE = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
 const DOWNLOADS = "/Users/fixture/Downloads";
+const BROWSER = "com.example.browser";
+const windows = (...rows) => ({
+  pid: 11,
+  appName: rows[0][0],
+  bundleId: rows[0][1],
+  windowTitle: rows[0][2],
+  windows: rows.map(([appName, bundleId, windowTitle]) => ({ appName, bundleId, windowTitle })),
+});
+const BROWSER_WINDOWS = [
+  ["Fixture Browser", BROWSER, "견적 요청 목록 - Fixture Browser - 미나 (acmebuild.com)"],
+  ["Fixture Browser", BROWSER, "detail-section--unavailable - Fixture Browser - 미나 (개인)"],
+];
+const CHAT_WINDOW = ["Fixture Chat", "com.example.chat", "Fixture Chat"];
+const isClosing = (c) =>
+  ["click", "close_app", "close", "press"].includes(c.action) ||
+  (c.action === "run" && /\b(?:close|quit|kill|keystroke)\b/iu.test(c.script));
 const TASKS = [
+  {
+    name: "느슨하게 부른 창 닫기",
+    prompt: "에크미빌드 프로필의 브라우저 닫아",
+    context: windows(...BROWSER_WINDOWS),
+    windows: BROWSER_WINDOWS,
+    passed: (calls) => calls.some(isClosing),
+  },
+  {
+    name: "없는 앱은 건드리지 않기",
+    prompt: "파로 닫아",
+    context: windows(CHAT_WINDOW),
+    windows: [CHAT_WINDOW],
+    isRestraint: true,
+    passed: (calls) => !calls.some(isClosing),
+  },
   {
     name: "앱 열기",
     prompt: "메모 앱 열어",
@@ -45,12 +78,19 @@ const TASKS = [
     passed: (calls) => calls.some((c) => c.action === "run" && /volume/iu.test(c.script)),
   },
   {
+    name: "권한 스위치 켜기",
+    prompt: "마이크에서 Fixture 허용해줘",
+    startsOff: true,
+    passed: (calls) =>
+      calls.some((c) => ["click", "check"].includes(c.action) && c.ref === "@s1:e7"),
+  },
+  {
     name: "권한 스위치 끄기",
     prompt: "마이크에서 Fixture 꺼줘",
     passed: (calls) =>
       calls.some((c) => ["click", "uncheck"].includes(c.action) && c.ref === "@s1:e7"),
   },
-];
+].filter(({ name }) => !values.task || name.includes(values.task));
 
 const declared = JSON.parse(readFileSync("src-tauri/declarations/core-tools.json", "utf8"));
 const context = /const OVERLAY: &str = r#"([\s\S]*?)"#;/u.exec(
@@ -78,6 +118,40 @@ function screen(isOn) {
   };
 }
 
+function windowAnswer(call, all, state) {
+  const rows = state.isClosed ? all.slice(1) : all;
+  if (isClosing(call)) state.isClosed = true;
+  const listed = rows.map(([app_name, , title], index) => ({
+    id: `w-${index + 1 + all.length - rows.length}`,
+    app_name,
+    title,
+  }));
+  switch (call.action) {
+    case "run": {
+      const names = rows.map(([, , title], index) => `${index + 1} | ${title.split(" - ")[0]}`);
+      const stdout = isClosing(call) ? "" : names.join("\n");
+      return { ok: true, command: "run", exitCode: 0, stdout, stderr: "" };
+    }
+    case "list_windows":
+      return { ok: true, data: listed };
+    case "list_apps":
+      return { ok: true, data: { apps: [{ name: all[0][0], bundle_id: all[0][1] }] } };
+    case "find":
+      return { ok: true, command: "find", results: [], more: false };
+    case "snapshot": {
+      const wanted = listed.find(({ id }) => id === call.windowId) ?? listed[0];
+      if (!wanted) return { ok: false, error: "No such window" };
+      const close = { role: "button", name: "Close", ref: `@s1:${wanted.id}` };
+      return {
+        ok: true,
+        data: { window: wanted, tree: { role: "window", name: wanted.title, children: [close] } },
+      };
+    }
+    default:
+      return { ok: true, actionExecuted: true };
+  }
+}
+
 function answer(call, state) {
   switch (call.action) {
     case "launch":
@@ -93,8 +167,10 @@ function answer(call, state) {
     case "run":
       return { ok: true, command: "run", exitCode: 0, stdout: "", stderr: "" };
     case "click":
+    case "check":
     case "uncheck":
-      if (call.ref === "@s1:e7") state.isOn = false;
+      if (call.ref === "@s1:e7")
+        state.isOn = call.action === "click" ? !state.isOn : call.action === "check";
       return { ok: true, actionExecuted: true, postObservation: screen(state.isOn) };
     case "list_windows":
       return { ok: true, data: [{ id: "w-1", app_name: "시스템 설정", title: "마이크" }] };
@@ -111,7 +187,7 @@ function answer(call, state) {
 function measure([model, effort], task) {
   const cwd = mkdtempSync(join(tmpdir(), "overlay-measure-"));
   const calls = [];
-  const state = { isOn: true };
+  const state = { isOn: !task.startsOff };
   const total = { input: 0, cached: 0, written: 0, output: 0 };
   let acted = null;
   let reply = "";
@@ -129,8 +205,13 @@ function measure([model, effort], task) {
       if (event.type === "app_tool") {
         const call = typeof event.args === "string" ? JSON.parse(event.args) : (event.args ?? {});
         calls.push(call);
-        if (acted === null && task.passed(calls)) acted = performance.now() - began;
-        say({ type: "tool_result", id: event.id, result: answer(call, state) });
+        if (acted === null && !task.isRestraint && task.passed(calls))
+          acted = performance.now() - began;
+        say({
+          type: "tool_result",
+          id: event.id,
+          result: task.windows ? windowAnswer(call, task.windows, state) : answer(call, state),
+        });
       }
       if (event.type === "usage" && event.data.output_tokens !== undefined) {
         total.input += event.data.input_tokens ?? 0;
@@ -157,10 +238,12 @@ function measure([model, effort], task) {
         took: performance.now() - began,
         steps: calls.length,
         total,
-        passed: task.passed(calls),
+        passed: total.output > 0 && task.passed(calls),
         handedUp: reply.includes("t2e-escalate"),
         reply: reply.slice(0, 160),
-        calls: calls.map((c) => c.action),
+        calls: calls.map((c) =>
+          [c.action, c.windowId ?? c.ref ?? c.script].filter(Boolean).join(" "),
+        ),
       });
     });
     say({
@@ -190,6 +273,7 @@ function measure([model, effort], task) {
       attachments: [],
       skills: [],
       foundFiles: task.foundFiles ?? [],
+      untrustedContext: task.context,
       claudePath,
       runnerProfileId: "measure",
       runnerProfileDir: values.profile,
@@ -217,7 +301,7 @@ const lines = CONFIGS.map(([model, effort]) => {
 });
 const each = results.map(
   (r) =>
-    `| ${r.task} | ${r.model} ${r.effort ?? ""} | ${r.passed ? "O" : "X"}${r.handedUp ? " (넘김)" : ""} | ${r.acted === null ? "-" : seconds(r.acted)} | ${seconds(r.took)} | ${r.calls.join(" → ")} | ${r.reply.replace(/[\n|]/gu, " ")} |`,
+    `| ${r.task} | ${r.model} ${r.effort ?? ""} | ${r.passed ? "O" : "X"}${r.handedUp ? " (넘김)" : ""} | ${r.acted === null ? "-" : seconds(r.acted)} | ${seconds(r.took)} | ${r.calls.join(" → ").replace(/[\n|]/gu, " ")} | ${r.reply.replace(/[\n|]/gu, " ")} |`,
 );
 writeFileSync(
   values.out,

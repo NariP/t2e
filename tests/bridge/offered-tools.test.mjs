@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
+  OVERLAY_HELP_EDITS,
   botChatActions,
   browserEnvironmentError,
   claudeToolNames,
@@ -514,6 +515,15 @@ test("Tii Overlay offers only desktop, wait, and help and keeps its context comp
   }
   assert.match(toolHelp("desktop").instructions, /find\|open/u);
   assert.match(full, /do not call help for desktop or wait/u);
+  const desktop = declared.filter(({ name }) => name === "desktop");
+  const shared = desktop[0].description;
+  offer(["desktop", "wait", "help"], desktop, false, true);
+  const sent = composeFullContext({ appTools: true, overlay: true, context });
+  for (const [from, to] of OVERLAY_HELP_EDITS) {
+    assert.ok(shared.includes(from), `shared help still says: ${from}`);
+    assert.ok(!sent.includes(from), `overlay help drops: ${from}`);
+    assert.ok(sent.includes(to));
+  }
   assert.doesNotMatch(description(), /help for tool arguments/u);
 });
 
