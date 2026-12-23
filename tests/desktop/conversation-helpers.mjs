@@ -5,7 +5,7 @@ import { openApp } from "./app.mjs";
 import { waitFor } from "./dom-fixture.mjs";
 import { cleanup } from "./fixture-host.mjs";
 
-export const pause = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
+const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
 export const organizations = {
   organizations: [
     { id: "personal", name: "Personal", color: "#487b69" },
@@ -39,6 +39,14 @@ export async function refreshed(app, view) {
   await until(() => refreshes() >= seen + 2, "a workspace refresh that started after this point");
   await settledRender(view, ask(app, { kind: "rendererIndex" }));
 }
+export const draftSaved = (view, text) =>
+  until(
+    () =>
+      Object.entries(view.doc.defaultView.localStorage).some(
+        ([key, value]) => key.startsWith("t2e.draft:") && value === text,
+      ),
+    `draft "${text}" saved`,
+  );
 
 export async function conversationApp(t, sections = {}, options = {}) {
   const root = await mkdtemp(join(tmpdir(), "t2e-conversations-"));
@@ -166,7 +174,7 @@ export function dom(view) {
     );
   const click = async (name) => {
     (await button(name)).click();
-    await pause(0);
+    await nextTask();
   };
   async function permission(label) {
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -194,9 +202,9 @@ export function dom(view) {
   async function send(text, init = {}) {
     const box = await composer();
     type(box, text);
-    await pause(0);
+    await nextTask();
     key(box, "Enter", init);
-    await pause(0);
+    await nextTask();
     return box;
   }
   const text = () => view.doc.body.textContent;
@@ -211,7 +219,7 @@ export function dom(view) {
       `${title} row`,
     );
     row.click();
-    await pause(0);
+    await nextTask();
   }
   return {
     w,

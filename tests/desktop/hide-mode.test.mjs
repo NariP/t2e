@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import test from "node:test";
-import { openConversation, pause, seedConversation, ui } from "./addon-helpers.mjs";
+import { openConversation, seedConversation, ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
+import { ask, draftSaved, refreshed, settledRender } from "./conversation-helpers.mjs";
 
 const organizations = {
   organizations: [
@@ -54,7 +55,7 @@ test("hiding chosen organizations from Settings > General removes their projects
   await view.find(() => settings.textContent.includes("화면 표시"), "hide on");
   await view.click("프로젝트");
   await view.find(() => view.doc.body.textContent.includes("Garden plan"), "personal shown");
-  await pause(100);
+  await settledRender(view, ask(app, { kind: "rendererIndex" }));
   const shown = view.doc.body.textContent;
   for (const word of ["Studio launch", "studio", "Atelier"])
     assert.ok(!shown.includes(word), `hidden: ${word}`);
@@ -63,7 +64,7 @@ test("hiding chosen organizations from Settings > General removes their projects
   await app.backend.invoke("workspace_mutate", {
     request: { kind: "localExchange", id: studio.id, text: "Pick a font", answer: "Serif it is" },
   });
-  await pause(200);
+  await refreshed(app, view);
   assert.ok(!view.doc.body.textContent.includes("Studio launch"));
   w.dispatchEvent(new w.KeyboardEvent("keydown", { key: "H", metaKey: true, shiftKey: true }));
   await view.find(() => view.doc.body.textContent.includes("Studio launch"), "atelier back");
@@ -110,7 +111,7 @@ test("a bot chosen in Settings > General disappears from the bots screen while h
   await view.find(() => settings.textContent.includes("화면 표시"), "hide on");
   await view.click("봇");
   await view.find(() => view.doc.body.textContent.includes("Memo Keeper"), "other bot shown");
-  await pause(100);
+  await settledRender(view, ask(app, { kind: "rendererIndex" }));
   assert.ok(!view.doc.body.textContent.includes("Errand Runner"));
   const w = view.doc.defaultView;
   w.dispatchEvent(new w.KeyboardEvent("keydown", { key: "H", metaKey: true, shiftKey: true }));
@@ -144,7 +145,7 @@ test("toggling hide mode on and off preserves hidden organization tabs and unsen
     "studio composer",
   );
   h.type(composer, "Atelier unsent draft");
-  await pause(300);
+  await draftSaved(view, "Atelier unsent draft");
 
   const settings = await h.openSettingsTab("일반");
   view.doc.addEventListener("click", (event) => {
@@ -161,7 +162,7 @@ test("toggling hide mode on and off preserves hidden organization tabs and unsen
 
   await view.click("프로젝트");
   await view.find(() => view.doc.body.textContent.includes("Garden plan"), "personal shown");
-  await pause(100);
+  await settledRender(view, ask(app, { kind: "rendererIndex" }));
   for (const word of ["Atelier unsent draft", "Studio launch", "studio", "Atelier"]) {
     assert.ok(!view.doc.body.textContent.includes(word), `hidden while hide on: ${word}`);
   }

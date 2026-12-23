@@ -4,12 +4,12 @@ import test from "node:test";
 import {
   installDirect,
   installFromFolder,
-  pause,
   sampleAddon,
   ui,
   writePackage,
 } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
+import { settledRender } from "./conversation-helpers.mjs";
 
 const frameIn = (body) => body?.querySelector("iframe.addon-frame");
 
@@ -70,7 +70,7 @@ test("an add-on tab sits beside built-in tabs and stays visible while the user t
   await view.find(() => h.tabs().includes("Sample board"), "add-on tab");
   assert.deepEqual(h.tabs(), ["상호 리뷰", "Sample board"]);
   h.type(composer, "Draft while the board stays open");
-  await pause(30);
+  await settledRender(view);
   assert.equal(composer.value, "Draft while the board stays open");
   assert.equal(h.activeBody().getAttribute("aria-label"), "Sample board");
   assert.ok(frameIn(h.activeBody()));

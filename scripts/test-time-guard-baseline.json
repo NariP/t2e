@@ -79,14 +79,6 @@
     "waits": 0,
     "clock": 2
   },
-  "tests/desktop/addon-helpers.mjs": {
-    "waits": 1,
-    "clock": 0
-  },
-  "tests/desktop/conversation-helpers.mjs": {
-    "waits": 1,
-    "clock": 0
-  },
   "tests/desktop/inbox.test.mjs": {
     "waits": 0,
     "clock": 1

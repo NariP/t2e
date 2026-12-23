@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { openConversation, pause } from "./addon-helpers.mjs";
+import { openConversation } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
 
 const org = "personal";
@@ -144,8 +144,7 @@ test("a routine card shows the latest run result after refresh and refuses a tog
   const alert = await view.find(() => card.querySelector('[role="alert"]'), "stale toggle error");
   assert.ok(alert.textContent.length > 0);
   assert.doesNotMatch(alert.textContent, /compare|expected|Error:/i);
-  await pause(20);
-  cardButton(card, "새로고침").click();
+  (await view.find(() => cardButton(card, "새로고침"), "refresh button")).click();
   await view.find(
     () => card.querySelector("header")?.textContent.includes("예약 꺼짐"),
     "fresh state",

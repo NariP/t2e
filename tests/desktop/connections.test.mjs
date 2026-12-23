@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { serviceBundle } from "../../desktop-ui/src/features/artifacts/author.ts";
-import { pause, ui } from "./addon-helpers.mjs";
+import { ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
 
 const orgs = [
@@ -33,7 +33,7 @@ async function connectionsApp(t, sections = {}) {
 async function page(view, h, name) {
   h.key(await view.button("더 보기"), "Enter");
   (await view.find(() => h.byText('[role="menuitem"]', name), `${name} menu item`)).click();
-  await pause();
+  await view.find(() => !h.byText('[role="menuitem"]', name), `${name} menu closed`);
 }
 const connectorRows = (view) =>
   [...view.doc.querySelectorAll(".connector-rows article strong")].map((el) =>
@@ -46,12 +46,11 @@ async function send(view, text) {
   box.dispatchEvent(new view.doc.defaultView.Event("input", { bubbles: true }));
   await view.click("요청 보내기");
 }
-async function pick(view, input, name, text) {
+function pick(view, input, name, text) {
   const w = view.doc.defaultView;
   const file = new w.File([text], name, { type: "application/json" });
   Object.defineProperty(input, "files", { configurable: true, value: [file] });
   input.dispatchEvent(new w.Event("change", { bubbles: true }));
-  await pause(30);
 }
 
 test("F08-07 a web tool added on the connectors page is saved by the host and stays in the list after restart", async (t) => {
@@ -85,7 +84,7 @@ test("F08-08 a connector JSON file is validated before registration, an invalid 
   await view.click("정의 가져오기");
   const dialog = await view.find(() => view.doc.querySelector('[role="dialog"]'), "import dialog");
   const input = dialog.querySelector('input[type="file"][aria-label="커넥터 정의 파일"]');
-  await pick(
+  pick(
     view,
     input,
     "bad.json",
@@ -110,7 +109,7 @@ test("F08-08 a connector JSON file is validated before registration, an invalid 
       },
     ],
   });
-  await pick(view, input, "wiki.json", definition);
+  pick(view, input, "wiki.json", definition);
   await view.find(() => dialog.textContent.includes("Synthetic Wiki"), "preview");
   assert.ok(dialog.textContent.includes("https://wiki.example.invalid/"));
   assert.equal(calls(app, "import_connectors").length, 0);
@@ -457,7 +456,7 @@ test("F08-14 project skills are listed, created, edited and disabled only in the
     );
     h.key(trigger, "Enter");
     (await view.find(() => h.byText('[role="option"]', option), `${option} option`)).click();
-    await pause();
+    await view.find(() => trigger.textContent.includes(option), `${option} chosen`);
   };
   const fill = async (label, value) => {
     const field = await view.find(

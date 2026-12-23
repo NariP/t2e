@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { pause, ui } from "./addon-helpers.mjs";
+import { ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
+import { ask, settledRender } from "./conversation-helpers.mjs";
 
 const orgs = [
   { id: "personal", name: "Personal", color: "#487b69" },
@@ -86,7 +87,7 @@ test("each screen keeps its own organization filter and a work panel opened from
   await view.find(() => panelAccount()?.includes("Home writer"), "personal writer in panel");
   await choose(view, h, "계정 태그", "Atelier");
   await view.find(() => panelAccount()?.includes("Studio writer"), "atelier writer in panel");
-  await pause(50);
+  await settledRender(view, ask(app, { kind: "rendererIndex" }));
   assert.ok(!panelAccount().includes("Home writer"));
 });
 
@@ -154,8 +155,9 @@ test("API service usage card shows all visible organizations with badges, multi-
       .find((el) => el.textContent.trim() === name)
       ?.querySelector('button[role="checkbox"]');
     assert.ok(box, `${name} checkbox`);
+    const before = box.getAttribute("aria-checked");
     box.click();
-    await pause(0);
+    await view.find(() => box.getAttribute("aria-checked") !== before, `${name} toggled`);
   };
   await toggleOrg("Atelier");
   await view.find(

@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-export const pause = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
+const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 export async function writePackage(folder, manifest, files) {
   await mkdir(folder, { recursive: true });
@@ -70,7 +70,7 @@ export function ui(view) {
     key(await view.button("화면 도구 더 보기"), "Enter");
     const entry = await view.find(() => byText('[role="menuitem"]', item), `${item} menu item`);
     entry.click();
-    await pause(0);
+    await nextTask();
   }
   return { mouse, key, type, byText, panel, tabs, activeBody, openSettingsTab, headerMenu };
 }

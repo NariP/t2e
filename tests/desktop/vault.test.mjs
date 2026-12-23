@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { cp, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { ui as h, pause, ui } from "./addon-helpers.mjs";
+import { ui as h, ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
 import { conversationApp, dom, projectWith, until } from "./conversation-helpers.mjs";
 import { makeWorkspaceHost } from "./fixture-host.mjs";
@@ -135,7 +135,10 @@ test("F08-01 a key saved in one organization is stored once in the vault, listed
   await view.find(() => !rows(again).includes("Company A key"), "archived away from the list");
   assert.equal((await profile(app)).accounts.find((a) => a.id === saved.id).archived, true);
   h.key(view.doc.activeElement ?? view.doc.body, "Escape");
-  await pause();
+  await view.find(
+    () => !view.doc.querySelector(".account-management-dialog"),
+    "account dialog closed",
+  );
   const toggle = await view.find(
     () => [...again.querySelectorAll("button")].find((b) => b.textContent === "보관한 항목"),
     "archived toggle",
@@ -252,7 +255,10 @@ async function tick(view, name, scope = '[role="dialog"]') {
     `${name} choice`,
   );
   label.querySelector("button, input").click();
-  await pause();
+  await view.find(
+    () => label.querySelector('[role="checkbox"][data-state="checked"]'),
+    `${name} chosen`,
+  );
 }
 
 test("F08-04 a .env preview shows only key names, and only the chosen key is stored and listed in the current organization", async (t) => {

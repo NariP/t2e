@@ -5,13 +5,13 @@ import test from "node:test";
 import {
   installFromFolder,
   openConversation,
-  pause,
   sampleAddon,
   seedConversation,
   ui,
   writePackage,
 } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
+import { ask, settledRender } from "./conversation-helpers.mjs";
 
 const connectorBundle = (requiresAuth) => ({
   manifest: {
@@ -85,7 +85,12 @@ test("a job started in an add-on tab keeps running after the tab closes and the 
       app.backend.calls.some((c) => c.command === "artifact_script" && c.args.request.op === "run"),
     "run continues without the tab",
   );
-  await pause(100);
+  await settledRender(view, ask(app, { kind: "rendererIndex" }));
+  assert.equal(
+    (await connectorCalls(app.root)).length,
+    1,
+    "the run reached the connector while the tab was closed",
+  );
   await view.click("Board");
   const output = await view.find(
     () =>

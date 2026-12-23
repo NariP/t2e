@@ -1,4 +1,4 @@
-import { pause, ui } from "./addon-helpers.mjs";
+import { ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
 
 const orgs = [
@@ -50,7 +50,7 @@ export async function openBrowser(view, name) {
     `${name} browser`,
   );
 }
-export async function go(view, section, url) {
+export function go(view, section, url) {
   const input = section.querySelector('input[aria-label="웹 주소"]');
   const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value").set;
   setter.call(input, url);
@@ -58,7 +58,6 @@ export async function go(view, section, url) {
   input
     .closest("form")
     .dispatchEvent(new view.doc.defaultView.Event("submit", { bubbles: true, cancelable: true }));
-  await pause();
 }
 export async function chooseTag(view, h, option) {
   const trigger = await view.find(

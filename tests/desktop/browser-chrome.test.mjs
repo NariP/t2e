@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { openConversation, pause, seedConversation, ui } from "./addon-helpers.mjs";
+import { openConversation, seedConversation, ui } from "./addon-helpers.mjs";
 import { browserApp, browserCalls, chooseTag, go, openBrowser, plain } from "./browser-helpers.mjs";
 
 const importCalls = (app) =>
@@ -13,7 +13,7 @@ test("F07-01 each organization opens its own built-in browser tabs, and back, fo
   await openBrowser(view, "Personal");
   await chooseTag(view, h, "Company A");
   const a = await openBrowser(view, "Company A");
-  await go(view, a, "https://work.example.invalid/start");
+  go(view, a, "https://work.example.invalid/start");
   await view.find(
     () => browserCalls(app).some((r) => r.kind === "show" && r.org === "company-a"),
     "Company A tab shown",
@@ -34,7 +34,7 @@ test("F07-01 each organization opens its own built-in browser tabs, and back, fo
   await chooseTag(view, h, "Company B");
   const b = await openBrowser(view, "Company B");
   assert.equal(b.querySelector('input[aria-label="웹 주소"]').value, "");
-  await go(view, b, "https://shop.example.invalid/");
+  go(view, b, "https://shop.example.invalid/");
   await view.find(
     () => browserCalls(app).some((r) => r.kind === "show" && r.org === "company-b"),
     "Company B tab shown",
@@ -216,7 +216,7 @@ test("F07-06 the browser screen pairs a Chrome profile to the chosen organizatio
   assert.equal((await app.backend.invoke("fixture_extension_pair", { code })).ok, true);
   const status = (org) =>
     app.backend.invoke("chrome_pair_status", { organizationId: org, profileId: "Profile 1" });
-  for (let i = 0; i < 500 && (await status("company-b")) !== "paired"; i++) await pause();
+  await view.find(async () => (await status("company-b")) === "paired", "extension paired");
   (await inside("연결 확인")).click();
   (await inside("연결 해제")).click();
   await view.find(() => dialog.textContent.includes("연결된 Chrome 프로필이 없어요."), "unpaired");

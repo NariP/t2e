@@ -89,7 +89,7 @@ async function site(t, org, name, url, setup) {
   const { app, view, h } = await browserApp(t, org, double.commands);
   double.bind(app);
   const section = await openBrowser(view, name);
-  await go(view, section, url);
+  go(view, section, url);
   const tab = await shownTab(app, view, org, url);
   const moved = (next) =>
     view.find(
@@ -196,7 +196,7 @@ test("F07-03 closing the saved-login dialog sends no fill, a single account is p
   );
 
   const section = await openBrowser(s.view, "Company B");
-  await go(s.view, section, "https://empty.example.invalid/login");
+  go(s.view, section, "https://empty.example.invalid/login");
   await s.moved("https://empty.example.invalid/login");
   await s.view.click("금고에서 로그인 입력");
   await s.view.find(
@@ -239,7 +239,7 @@ test("F07-03 a saved login that cannot be read or filled shows a plain message i
   await s.view.find(() => !s.dialog(), "dialog closed");
 
   const section = await openBrowser(s.view, "Company B");
-  await go(s.view, section, "http://plain.example.invalid/login");
+  go(s.view, section, "http://plain.example.invalid/login");
   await s.moved("http://plain.example.invalid/login");
   await s.view.click("금고에서 로그인 입력");
   await s.view.find(() => s.alert(), "review error");
@@ -369,7 +369,7 @@ test("F07-04 a saved profile opens straight into the review, closing it fills no
   await s.view.find(() => !s.dialog(), "dialog closed");
 
   const section = await openBrowser(s.view, "Company B");
-  await go(s.view, section, "http://plain.example.invalid/form");
+  go(s.view, section, "http://plain.example.invalid/form");
   await s.moved("http://plain.example.invalid/form");
   const before = s.double.sent.length;
   await s.view.click("내 정보로 폼 채우기");

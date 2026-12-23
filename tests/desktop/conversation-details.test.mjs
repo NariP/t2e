@@ -5,7 +5,7 @@ import {
   ask,
   conversationApp,
   dom,
-  pause,
+  draftSaved,
   problems,
   projectWith,
   runs,
@@ -217,7 +217,9 @@ test("text typed but not sent stays in each conversation when the user leaves th
   await until(async () => (await ui.composer()).value === "", "new conversation starts empty");
   ui.type(await ui.composer(), "Unsent new idea");
   await ui.click("오늘");
-  await pause(300);
+  await until(() => ui.w.location.hash === "#today", "Today screen");
+  await draftSaved(view, "Unsent follow-up");
+  await draftSaved(view, "Unsent new idea");
   await ui.openProjects();
   await ui.openSession("First request");
   await until(

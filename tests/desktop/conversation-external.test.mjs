@@ -7,8 +7,8 @@ import {
   conversationApp,
   dom,
   folder,
-  pause,
   problems,
+  refreshed,
   until,
 } from "./conversation-helpers.mjs";
 
@@ -88,10 +88,9 @@ test("F01-11 external conversation log attaches from the Resume panel, syncs app
       message: { content: "Written after stop sync" },
     })}\n`,
   );
-  await pause(100);
   assert.equal(await app.backend.invoke("fixture_external_tick", {}), false);
   view.emit("external-log-changed");
-  await pause(100);
+  await refreshed(app, view);
   assert.ok(
     !view.doc.querySelector(".desk-pane.focused")?.textContent.includes("Written after stop sync"),
   );

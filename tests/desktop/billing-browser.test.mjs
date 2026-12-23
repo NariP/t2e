@@ -26,7 +26,7 @@ test("F10-04 the usage page reads the selected amount from this organization's o
   const view = await app.restart();
   layout(view);
   const url = "https://billing.example.invalid/overview";
-  await go(view, await openBrowser(view, "Personal"), url);
+  go(view, await openBrowser(view, "Personal"), url);
   const tab = await shownTab(app, view, "personal", url);
 
   await view.click("사용량");

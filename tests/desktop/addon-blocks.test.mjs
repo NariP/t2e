@@ -4,11 +4,11 @@ import { JSDOM } from "jsdom";
 import {
   installDirect,
   openConversation,
-  pause,
   sampleAddon,
   seedConversation,
 } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
+import { settledRender } from "./conversation-helpers.mjs";
 
 const fence = (value) => `\`\`\`t2e-addon\n${JSON.stringify(value)}\n\`\`\``;
 const block = (view, title) =>
@@ -73,7 +73,7 @@ test("HTML and JavaScript strings in a chat body and in add-on block text stay t
   const view = await app.restart();
   await openConversation(view, "Unsafe review");
   const figure = await block(view, "Unsafe values");
-  await pause(50);
+  await settledRender(view);
   const w = view.doc.defaultView;
   assert.equal(w.__ranHost, undefined);
   const main = view.doc.querySelector("main");
@@ -84,7 +84,7 @@ test("HTML and JavaScript strings in a chat body and in add-on block text stay t
   assert.ok(srcdoc.includes("&lt;script&gt;window.__ranFrame=1&lt;/script&gt;"));
   assert.match(srcdoc, /script-src 'nonce-[0-9a-f]+'/);
   const inner = runFrame(figure.querySelector("iframe"));
-  await pause(20);
+  await view.find(() => inner.document.readyState === "complete", "block document loaded");
   assert.equal(inner.__ranFrame, undefined);
   assert.equal(inner.document.querySelectorAll("img").length, 0);
   assert.equal(inner.document.querySelectorAll("script").length, 0);
@@ -132,6 +132,14 @@ test("a simulator block redraws its graph when its slider moves, and a request f
   const sent = scripts();
   w.dispatchEvent(
     new w.MessageEvent("message", {
+      data: { type: "run", script: "scripts/send.json" },
+      source: w,
+    }),
+  );
+  await settledRender(view);
+  assert.ok(!figure.querySelector("output"), "a message from outside the block is ignored");
+  w.dispatchEvent(
+    new w.MessageEvent("message", {
       data: { type: "run", addon: "another-addon", script: "scripts/send.json" },
       source: frame.contentWindow,
     }),
@@ -140,12 +148,6 @@ test("a simulator block redraws its graph when its slider moves, and a request f
     () => figure.querySelector("output")?.textContent.includes("실행하지 않아요"),
     "refusal",
   );
-  w.dispatchEvent(
-    new w.MessageEvent("message", {
-      data: { type: "run", script: "scripts/send.json" },
-      source: w,
-    }),
-  );
-  await pause(50);
+  await settledRender(view);
   assert.equal(scripts(), sent, "no add-on action ran");
 });

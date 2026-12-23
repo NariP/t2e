@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { act, conversationApp, dom, folder, pause, until } from "./conversation-helpers.mjs";
+import {
+  act,
+  ask,
+  conversationApp,
+  dom,
+  folder,
+  settledRender,
+  until,
+} from "./conversation-helpers.mjs";
 
 test("desktop history restores bot and project drafts, reading position and split focus", async (t) => {
   const app = await conversationApp(t);
@@ -62,7 +70,7 @@ test("desktop history restores bot and project drafts, reading position and spli
   forward.click();
   await until(() => panes()[1]?.classList.contains("focused"), "right pane", 3000);
   assert.deepEqual(geometry(), original);
-  await pause();
+  await settledRender(view, ask(app, { kind: "rendererIndex" }));
   const restarted = await app.restart();
   const fresh = await until(() => restarted.doc.querySelector(".topbar"), "fresh header");
   assert.ok(fresh.querySelector('[aria-label="뒤로 가기"]').disabled);
@@ -181,7 +189,7 @@ test("an incoming link to today's open conversation keeps its draft without dupl
   ui.w.dispatchEvent(
     new ui.w.CustomEvent("t2e-assistant-resume", { detail: { sessionId: thread.id } }),
   );
-  await pause();
+  await settledRender(app.view, ask(app, { kind: "rendererIndex" }));
   assert.equal(composer()?.value, "unfinished");
   const back = app.view.doc.querySelector('.topbar [aria-label="뒤로 가기"]');
   assert.ok(back.disabled);
