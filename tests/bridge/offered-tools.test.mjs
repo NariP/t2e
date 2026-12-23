@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  OVERLAY_HELP_EDITS,
   botChatActions,
   browserEnvironmentError,
   claudeToolNames,
@@ -514,16 +513,16 @@ test("Tii Overlay offers only desktop, wait, and help and keeps its context comp
     assert.ok(full.includes(toolHelp(action).instructions), `${action} help is given up front`);
   }
   assert.match(toolHelp("desktop").instructions, /find\|open/u);
-  assert.match(full, /do not call help for desktop or wait/u);
+  assert.match(full, /Tool arguments, given here in full/u);
   const desktop = declared.filter(({ name }) => name === "desktop");
   const shared = desktop[0].description;
   offer(["desktop", "wait", "help"], desktop, false, true);
   const sent = composeFullContext({ appTools: true, overlay: true, context });
-  for (const [from, to] of OVERLAY_HELP_EDITS) {
-    assert.ok(shared.includes(from), `shared help still says: ${from}`);
-    assert.ok(!sent.includes(from), `overlay help drops: ${from}`);
-    assert.ok(sent.includes(to));
-  }
+  const spec = shared.slice(0, shared.indexOf("}") + 1);
+  assert.match(spec, /^desktop:\{action:status\|.*timeoutSeconds\?\}$/u);
+  assert.ok(sent.includes(spec), "the overlay gets every desktop argument");
+  assert.doesNotMatch(sent, /\b(?:never|do not repeat|must not)\b/iu);
+  assert.doesNotMatch(sent, /wait_for|browser tool/u);
   assert.doesNotMatch(description(), /help for tool arguments/u);
 });
 

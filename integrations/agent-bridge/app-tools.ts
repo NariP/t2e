@@ -133,18 +133,20 @@ export function fixedRules(config: Pick<RunConfig,'botTask'|'botChat'|'provider'
  return [workRules,parallelRule,...(config.botChat?[botParallelRule]:[]),...(config.botTask&&!config.botChat?[botTaskReturnRule]:[]),waitRule,waitForRule,linkRule,...(isAction('skills')?[lookupRule]:[]),...(isAction('dev_servers')?[serverRule]:[]),...(isAction('github_connection')?[gitConnectionRule]:[]),...(web?[webRule]:[]),...(config.botChat&&isAction('chrome_profile')?[botChromeRule]:[]),...(config.botTask&&!config.botChat&&config.provider==='claude'?[taskSkillRule]:[])].map(onlyOffered).filter(Boolean).join('\n');
 }
 export const description=(): string=>overlayRun
- ? 'Tii Overlay tools. Pass action and input (JSON string). desktop reads and controls the user-selected app. To find or open a file, folder or app, do not drive Finder or Spotlight on screen: call desktop {"action":"find","name":"words","kind":"movie","open":true} (kind, folder, modifiedWithinDays and limit are optional; it opens only a clear match and otherwise returns candidates) and desktop {"action":"open","path":"..."} (reveal:true shows it in Finder). Use wait for short delays. The arguments of desktop and wait are in your instructions. Reobserve after uncertain delivery; never repeat the action automatically.'
+ ? 'Tii Overlay tools. Pass action and input (JSON string). desktop finds and opens files, folders and apps, runs scripts, and reads and controls app windows; wait pauses for a few seconds. Their arguments are in your instructions.'
  : onlyOffered(toolSummary);
 export interface ToolHelp {actions?: readonly string[]; guides?: string[]; action?: string; instructions?: string; guide?: string}
-export const OVERLAY_HELP_EDITS: ReadonlyArray<readonly [string,string]>=[
- ['Start with status. ',''],
- ['never manipulate OS security settings, Keychain, passwords, MFA, or CAPTCHA dialogs.','never enter a password, MFA code or CAPTCHA answer yourself.'],
- ['General web automation should use the in-app browser tool. ',''],
-];
-const forOverlay=(text: string): string=>OVERLAY_HELP_EDITS.reduce((kept,[from,to])=>kept.replace(from,to),text);
+const argumentsOnly=(text: string): string=>/^[a-z_]+:\{[^{}]*\}/u.exec(text)?.[0]??text;
+const OVERLAY_DESKTOP=`find searches the Mac file index by name, folder, age and kind (app|folder|image|movie|audio|pdf|text|presentation|spreadsheet|archive); open:true opens a clear match and otherwise returns candidates.
+open takes a path, or a System Settings link (x-apple.systempreferences:<pane>?<anchor>) that jumps to one pane; reveal:true shows the file in Finder.
+run returns exitCode, stdout and stderr of one unattended script. Switches under Privacy & Security are set in their pane.
+launch takes a display name, bundle name or bundle ID.
+snapshot shows a compact skeleton of one window (app, or windowId from list_windows); root with a ref expands a part, interactiveOnly lists the controls, get reads long text in pages with offset and maxChars.
+Results carry guidance when a screen was read only in part or an outcome is unknown; follow it.`;
+const overlayHelp=({action,instructions=''}: ToolHelp): string=>[argumentsOnly(instructions),...(action==='desktop'?[OVERLAY_DESKTOP]:[])].join('\n');
 export function toolHelp(action?: string): ToolHelp {
  const found=actionHelp(action);
- const help=overlayRun&&found.instructions?{...found,instructions:forOverlay(found.instructions)}:found;
+ const help=overlayRun&&found.instructions?{...found,instructions:overlayHelp(found)}:found;
  const guide=help.action?guideFor[help.action]:undefined;
  return guide?{...help,guide}:help;
 }

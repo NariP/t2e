@@ -819,7 +819,7 @@ fn overlay_turns_share_one_private_thread_until_reset() {
         assert!(agent.overlay && agent.memory.is_empty());
         assert_eq!(agent.task, "Tii Overlay");
         assert!(agent.preface.starts_with("You are Tii Overlay,"));
-        assert!(agent.preface.contains("THE USER'S REQUEST IS THE APPROVAL"));
+        assert!(agent.preface.contains("THE REQUEST IS THE APPROVAL"));
         assert_eq!(agent.permission, "allow");
         assert_eq!(ctx.prompt, first.text);
         Ok("```t2e-decision\n{\"kind\":\"approval\",\"prompt\":\"Send the message?\"}\n```".into())

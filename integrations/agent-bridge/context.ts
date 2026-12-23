@@ -28,7 +28,7 @@ export function providerBehavioralHint(config: RunConfig): string {
 export function composeFullContext(config: RunConfig): string {
   if (config.overlay) {
     const help = ['desktop', 'wait'].map(action => toolHelp(action).instructions).filter(Boolean);
-    return [config.context ?? '', 'Tool arguments, given here in full; do not call help for desktop or wait:', ...help].join('\n');
+    return [config.context ?? '', 'Tool arguments, given here in full:', ...help].join('\n');
   }
   const hint = providerBehavioralHint(config);
   if (!config.appTools || config.readOnly) return [config.context, hint].filter(Boolean).join('\n');
