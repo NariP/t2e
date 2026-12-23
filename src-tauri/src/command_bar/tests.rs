@@ -233,6 +233,109 @@ fn hud_follows_a_runner_switch_to_the_continued_job() {
 }
 
 #[test]
+fn a_follow_up_can_be_sent_after_the_panel_lost_focus() {
+    use super::commands::can_submit;
+    for mode in [Mode::Input, Mode::Hud, Mode::Done, Mode::Error] {
+        let bar = Current {
+            mode,
+            ..Default::default()
+        };
+        assert!(can_submit(&bar), "{mode:?}");
+    }
+    for mode in [Mode::Hidden, Mode::Approval] {
+        let bar = Current {
+            mode,
+            ..Default::default()
+        };
+        assert!(!can_submit(&bar), "{mode:?}");
+    }
+    let busy = Current {
+        mode: Mode::Hud,
+        submitting: true,
+        ..Default::default()
+    };
+    assert!(!can_submit(&busy));
+    let answering = Current {
+        mode: Mode::Input,
+        answering: true,
+        ..Default::default()
+    };
+    assert!(!can_submit(&answering));
+}
+
+#[test]
+fn the_panel_stays_until_it_is_closed() {
+    let mut idle = Current {
+        mode: Mode::Input,
+        ..Default::default()
+    };
+    idle.rest();
+    assert_eq!(idle.mode, Mode::Hud);
+    let mut answering = Current {
+        mode: Mode::Input,
+        answering: true,
+        ..Default::default()
+    };
+    answering.rest();
+    assert_eq!(answering.mode, Mode::Hud);
+    assert!(!answering.answering);
+    let mut hidden = Current::default();
+    hidden.rest();
+    assert_eq!(hidden.mode, Mode::Hidden);
+    for mode in [Mode::Hud, Mode::Done] {
+        assert_eq!(mode.after(false, Some("done"), false, false), Mode::Done);
+    }
+    assert_eq!(
+        Mode::Input.after(false, Some("done"), false, false),
+        Mode::Input
+    );
+    assert_eq!(Mode::Hud.after(false, None, false, false), Mode::Hud);
+    assert_eq!(
+        Mode::Hud.after(false, Some("error"), false, false),
+        Mode::Error
+    );
+    assert_eq!(
+        Mode::Hud.after(false, Some("running"), true, false),
+        Mode::Approval
+    );
+}
+
+#[test]
+fn a_session_keeps_the_runner_that_took_over_at_the_usage_limit() {
+    use crate::onboarding::RunnerId::{Claude, Codex, Gemini};
+    let temp = tempfile::tempdir().unwrap();
+    let root = ProfileRoot::open(temp.path().to_path_buf()).unwrap();
+    root.write("onboarding", &json!({"runner": "gemini"}))
+        .unwrap();
+    let (first, options) = conversation::prepare(&root, None, "열어 줘").unwrap();
+    assert_eq!(options.runner, Gemini);
+    let db = workspace::model::database(&root.0).unwrap();
+    db.execute(
+        "INSERT INTO runner_returns(thread_id,origin,profile,settings,target,reset,since)
+         SELECT ?1,'limited',id,?2,'claude',NULL,unixepoch() FROM runner_profiles WHERE runner='gemini' AND is_active=1",
+        rusqlite::params![first.id, serde_json::to_string(&options).unwrap()],
+    )
+    .unwrap();
+    let next = |root: &ProfileRoot| {
+        conversation::prepare(root, Some(&first.id), "이어서")
+            .unwrap()
+            .1
+            .runner
+    };
+    assert_eq!(next(&root), Claude);
+    assert_eq!(
+        conversation::prepare(&root, None, "새 세션")
+            .unwrap()
+            .1
+            .runner,
+        Gemini
+    );
+    root.write("onboarding", &json!({"runner": "codex"}))
+        .unwrap();
+    assert_eq!(next(&root), Codex);
+}
+
+#[test]
 fn approval_card_includes_action_targets_and_details() {
     let card = conversation::decision_from(&json!({
         "id": "permission",

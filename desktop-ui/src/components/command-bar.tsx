@@ -27,6 +27,8 @@ export default function CommandBar() {
   const decisionId = state?.decision?.id;
   const answering = state?.answering === true;
   const hasWork = Boolean(state?.work);
+  const isSettled = state?.status === "done" || state?.status === "error";
+  const isWatching = sending || (hasWork && !isSettled);
   const decisionReady = state?.canDecide && readyDecision === decisionId;
 
   const refresh = useCallback(async () => {
@@ -55,10 +57,10 @@ export default function CommandBar() {
     return onChangeEventsReady(() => void refresh());
   }, [refresh]);
   useEffect(() => {
-    if (!mode || mode === "hidden" || (mode === "input" && !sending && !hasWork)) return;
+    if (!mode || mode === "hidden" || !isWatching) return;
     const interval = window.setInterval(() => void refresh(), 400);
     return () => window.clearInterval(interval);
-  }, [mode, refresh, sending, hasWork]);
+  }, [mode, refresh, isWatching]);
   useEffect(() => {
     if (mode === "hidden") {
       setAttach(true);

@@ -560,6 +560,21 @@ pub(super) fn lead_route(
     )
 }
 
+pub(crate) fn continuing(db: &Connection, turn: &Turn, default: RunnerId) -> Result<Options> {
+    let switched: Option<String> = db
+        .query_row(
+            "SELECT target FROM runner_returns WHERE thread_id=? AND json_extract(settings,'$.runner')=?",
+            params![turn.id, default.name()],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(error)?;
+    match switched {
+        Some(target) => next_options(db, turn, Options::builtin(target.parse()?), false),
+        None => Ok(Options::builtin(default)),
+    }
+}
+
 pub(crate) fn next_options(
     db: &Connection,
     turn: &Turn,

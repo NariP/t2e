@@ -1,10 +1,10 @@
 use super::{
     conversation, hide, notify, owner, settings, update_window, window, BarStatus, CommandBar,
-    Current, Mode, Settings, Shortcut, Work, FINISH_DISPLAY, LABEL,
+    Current, Mode, Settings, Shortcut, Work, LABEL,
 };
 use crate::{profile::ProfileRoot, workspace};
 use std::time::Instant;
-use tauri::{AppHandle, Manager, State, Webview};
+use tauri::{AppHandle, State, Webview};
 
 #[tauri::command(async)]
 pub fn command_bar_state(
@@ -13,7 +13,7 @@ pub fn command_bar_state(
     state: State<'_, CommandBar>,
 ) -> Result<BarStatus, String> {
     let preferences = settings(&root)?;
-    let (work, mut mode, generation) = {
+    let (work, mode, generation) = {
         let bar = state.0.lock().map_err(crate::err)?;
         (bar.work.clone(), bar.mode, bar.generation)
     };
@@ -33,7 +33,6 @@ pub fn command_bar_state(
                 detail = message;
             } else {
                 invalidate = true;
-                mode = Mode::Hidden;
             }
         }
     }
@@ -68,28 +67,12 @@ pub fn command_bar_state(
         if decision.is_none() {
             bar.answering = false;
         }
-        if mode != Mode::Hidden {
-            mode = match (mode, bar.answering, status.as_deref(), decision.is_some()) {
-                (Mode::Input, true, _, _) => Mode::Input,
-                (_, _, _, true) => Mode::Approval,
-                (Mode::Input, _, _, _) => Mode::Input,
-                (_, _, _, _) if bar.error.is_some() => Mode::Error,
-                (_, _, Some("done"), _) => Mode::Done,
-                (_, _, Some("error"), _) => Mode::Error,
-                _ => Mode::Hud,
-            };
-        }
-        if mode == Mode::Done {
-            let since = *bar.finished_at.get_or_insert(now);
-            if since.elapsed() >= FINISH_DISPLAY {
-                mode = Mode::Hidden;
-                bar.work = None;
-                bar.finished_at = None;
-            }
-        } else if mode != Mode::Hidden {
-            bar.finished_at = None;
-        }
-        bar.mode = mode;
+        bar.mode = mode.after(
+            bar.answering,
+            status.as_deref(),
+            decision.is_some(),
+            bar.error.is_some(),
+        );
         bar.observe_decision(decision.as_ref(), now);
     } else {
         decision = None;
@@ -114,14 +97,8 @@ pub fn command_bar_state(
         decision,
     };
     let mode = bar.mode;
-    let finished_at = bar.finished_at;
     drop(bar);
     update_window(&app, old, mode);
-    if old != Mode::Done && mode == Mode::Done {
-        if let Some(finished_at) = finished_at {
-            hide_when_done(&app, finished_at);
-        }
-    }
     Ok(result)
 }
 
@@ -129,22 +106,11 @@ fn terminal(status: &str) -> bool {
     matches!(status, "done" | "error")
 }
 
-fn hide_when_done(app: &AppHandle, finished_at: Instant) {
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(FINISH_DISPLAY.saturating_sub(finished_at.elapsed())).await;
-        let state = app.state::<CommandBar>();
-        let Ok(mut bar) = state.0.lock() else { return };
-        if bar.mode != Mode::Done || bar.finished_at != Some(finished_at) {
-            return;
-        }
-        bar.mode = Mode::Hidden;
-        bar.work = None;
-        bar.finished_at = None;
-        drop(bar);
-        window::present(&app, Mode::Hidden);
-        notify(&app);
-    });
+pub(super) fn can_submit(bar: &Current) -> bool {
+    matches!(bar.mode, Mode::Input | Mode::Hud | Mode::Done | Mode::Error)
+        && !bar.submitting
+        && bar.next_work.is_none()
+        && !bar.answering
 }
 
 #[tauri::command]
@@ -160,11 +126,13 @@ pub async fn command_bar_submit(
     if crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
         return Err("격리 프로필에서는 개인 AI를 실행할 수 없어요.".into());
     }
-    let (source, session, previous) = {
+    let (source, session, previous, reopened) = {
         let mut bar = state.0.lock().map_err(crate::err)?;
-        if bar.mode != Mode::Input || bar.submitting || bar.next_work.is_some() || bar.answering {
+        if !can_submit(&bar) {
             return Err("티이 오버레이에 보낼 요청을 확인해 주세요.".into());
         }
+        let reopened = bar.mode != Mode::Input;
+        bar.mode = Mode::Input;
         bar.submitting = true;
         bar.error = None;
         bar.generation = bar.generation.wrapping_add(1);
@@ -173,9 +141,12 @@ pub async fn command_bar_submit(
         } else {
             None
         };
-        (source, bar.session_id.clone(), bar.work.clone())
+        (source, bar.session_id.clone(), bar.work.clone(), reopened)
     };
     crate::speech_input::cancel_window(LABEL);
+    if reopened {
+        window::present(&app, Mode::Input);
+    }
     notify(&app);
     let path = root.0.clone();
     let prepared = tauri::async_runtime::spawn_blocking(move || {
@@ -312,7 +283,6 @@ pub fn command_bar_dismiss(
         if matches!(bar.mode, Mode::Done | Mode::Error) {
             bar.work = None;
             bar.error = None;
-            bar.finished_at = None;
         }
     }
     hide(&app);

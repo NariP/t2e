@@ -110,6 +110,9 @@ export function CommandBarPanel({
   const isDisabled = !text.trim() || busy || recording || sending || state.queued;
   const placeholder = answering ? "답변을 입력하세요" : "무엇을 할까요?";
   useEffect(() => {
+    if (!isTyping) field.current?.blur();
+  }, [field, isTyping]);
+  useEffect(() => {
     const element = field.current;
     if (!element) return;
     element.style.height = "auto";

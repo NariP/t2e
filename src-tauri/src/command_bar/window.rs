@@ -45,16 +45,10 @@ fn handle_event(kind: i32) {
             if bar.mode != Mode::Input {
                 return;
             }
-            if bar.work.is_some() || bar.submitting || bar.next_work.is_some() {
-                bar.mode = Mode::Hud;
-                bar.answering = false;
-                drop(bar);
-                present(&handle, Mode::Hud);
-                notify(&handle);
-            } else {
-                drop(bar);
-                hide(&handle);
-            }
+            bar.rest();
+            drop(bar);
+            present(&handle, Mode::Hud);
+            notify(&handle);
         }
         _ => {}
     });
@@ -124,7 +118,6 @@ fn open_now(app: &AppHandle, toggle: bool) {
     let generation = bar.generation;
     bar.source = source.clone();
     bar.mode = Mode::Input;
-    bar.finished_at = None;
     let mode = bar.mode;
     drop(bar);
     if let Err(error) = attach(app, &root) {

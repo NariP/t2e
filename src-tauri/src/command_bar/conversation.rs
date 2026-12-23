@@ -48,14 +48,13 @@ pub(super) fn prepare(
             .ok_or("티이 오버레이 세션을 만들지 못했어요.")?
             .to_owned()
     };
-    Ok((
-        Turn {
-            id,
-            request: uuid::Uuid::new_v4().to_string(),
-            text: text.into(),
-        },
-        Options::builtin(runner),
-    ))
+    let turn = Turn {
+        id,
+        request: uuid::Uuid::new_v4().to_string(),
+        text: text.into(),
+    };
+    let options = model::fallback::continuing(&db, &turn, runner)?;
+    Ok((turn, options))
 }
 
 pub(super) fn visible(db: &Connection, session: &str) -> Result<(), String> {

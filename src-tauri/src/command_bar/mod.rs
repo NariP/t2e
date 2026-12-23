@@ -13,7 +13,6 @@ use tauri::{AppHandle, Emitter, Manager, Webview};
 
 const LABEL: &str = "command-bar";
 const COOLDOWN: Duration = Duration::from_millis(500);
-const FINISH_DISPLAY: Duration = Duration::from_secs(6);
 
 pub fn window_permits(label: &str, command: &str, url: &url::Url, development: bool) -> bool {
     if label != LABEL {
@@ -92,6 +91,21 @@ enum Mode {
     Approval,
     Done,
     Error,
+}
+
+impl Mode {
+    fn after(self, answering: bool, status: Option<&str>, deciding: bool, failed: bool) -> Self {
+        match (self, answering, status, deciding) {
+            (Mode::Hidden, ..) => Mode::Hidden,
+            (Mode::Input, true, ..) => Mode::Input,
+            (_, _, _, true) => Mode::Approval,
+            (Mode::Input, ..) => Mode::Input,
+            _ if failed => Mode::Error,
+            (_, _, Some("done"), _) => Mode::Done,
+            (_, _, Some("error"), _) => Mode::Error,
+            _ => Mode::Hud,
+        }
+    }
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -190,12 +204,18 @@ struct Current {
     answering: bool,
     submitting: bool,
     shown_decision: Option<(String, Instant)>,
-    finished_at: Option<Instant>,
     error: Option<String>,
     shortcut_error: Option<String>,
 }
 
 impl Current {
+    fn rest(&mut self) {
+        if self.mode == Mode::Input {
+            self.mode = Mode::Hud;
+            self.answering = false;
+        }
+    }
+
     fn can_decide(&self, id: &str, now: Instant) -> bool {
         (self.mode == Mode::Approval || (self.mode == Mode::Input && self.answering))
             && self.shown_decision.as_ref().is_some_and(|(shown, since)| {
