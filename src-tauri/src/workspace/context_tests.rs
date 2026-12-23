@@ -710,6 +710,18 @@ fn given_help_is_remembered_per_runner_session_and_forgotten_on_compaction_or_sw
     capture(&f, RunnerId::Codex, "compress", "/compact", compact);
     let after = capture(&f, RunnerId::Codex, "after", "go", RECEIVED);
     assert_eq!(after["givenHelp"], Value::Null);
+    let confirmed_last = r#"{"type":"session","id":"late"}
+{"type":"help_given","action":"visuals","digest":"visuals-digest"}
+{"type":"context_received"}
+{"type":"result","text":"answer"}
+{"type":"done","status":"completed"}"#;
+    capture(&f, RunnerId::Gemini, "late", "hello", confirmed_last);
+    let resumed = capture(&f, RunnerId::Gemini, "resumed", "again", RECEIVED);
+    assert_eq!(
+        resumed["givenHelp"],
+        json!({"visuals":"visuals-digest"}),
+        "a runner that confirms at the end keeps the help of that same run"
+    );
 }
 
 #[test]

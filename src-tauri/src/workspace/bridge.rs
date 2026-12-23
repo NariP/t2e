@@ -266,6 +266,7 @@ struct ContextUpdate {
     text: Option<String>,
     digests: Vec<(&'static str, String)>,
     reset: bool,
+    helped: bool,
     notice: Option<i64>,
 }
 
@@ -296,11 +297,15 @@ impl ContextUpdate {
             super::model::relay::received(tx, request.thread, through)?;
         }
         if std::mem::take(&mut self.reset) {
-            tx.execute(
-                "DELETE FROM thread_context_sections WHERE thread_id=?",
-                [request.thread],
-            )
-            .map_err(|e| e.to_string())?;
+            // Some runners confirm the context only when they finish. Help given during this
+            // run already replaced the earlier session's, so it is kept.
+            let earlier = if self.helped {
+                "DELETE FROM thread_context_sections WHERE thread_id=? AND section NOT LIKE 'help:%'"
+            } else {
+                "DELETE FROM thread_context_sections WHERE thread_id=?"
+            };
+            tx.execute(earlier, [request.thread])
+                .map_err(|e| e.to_string())?;
         }
         for (section, digest) in self.digests.drain(..) {
             tx.execute("INSERT INTO thread_context_sections(thread_id,runner,section,digest) VALUES(?,?,?,?) ON CONFLICT(thread_id,runner,section) DO UPDATE SET digest=excluded.digest",
@@ -1409,6 +1414,13 @@ pub(crate) fn run_with_tool(
                 if let (Some(action), Some(digest)) =
                     (event["action"].as_str(), event["digest"].as_str())
                 {
+                    if update.reset && !std::mem::replace(&mut update.helped, true) {
+                        db.execute(
+                            "DELETE FROM thread_context_sections WHERE thread_id=? AND section LIKE 'help:%'",
+                            [request.thread],
+                        )
+                        .map_err(|e| e.to_string())?;
+                    }
                     db.execute("INSERT INTO thread_context_sections(thread_id,runner,section,digest) VALUES(?,?,?,?) ON CONFLICT(thread_id,runner,section) DO UPDATE SET digest=excluded.digest",
                     params![request.thread,name(request.runner),format!("help:{action}"),digest]).map_err(|e|e.to_string())?;
                 }
