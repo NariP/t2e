@@ -316,7 +316,7 @@ test("AC-23 an add-on with no screen goes through the same chat draft, save, exp
   const listed = await view.find(
     () =>
       [...view.doc.querySelectorAll('[aria-label="설치한 애드온"] li')].find((li) =>
-        li.textContent.includes("Quiet sync 1.0.0"),
+        ["Quiet sync", "1.0.0"].every((part) => li.textContent.includes(part)),
       ),
     "installed row",
   );

@@ -246,7 +246,7 @@ export function AddonsManager() {
               ))}
             </ul>
           )}
-          <div className="settings-row">
+          <section className="settings-row" aria-label="직접 설치">
             <div className="settings-label">
               <span>Git 주소 · 로컬 폴더로 직접 설치</span>
               <small>사전 권한 검토 카드에서 변경 범위를 확인한 뒤 설치합니다.</small>
@@ -286,7 +286,7 @@ export function AddonsManager() {
                 폴더 열기
               </Button>
             </div>
-          </div>
+          </section>
         </div>
       </section>
       {preview && (
