@@ -8,6 +8,9 @@ final class CommandPanel: NSPanel {
     var acceptsKeys = false
     var anchor: NSPoint?
     var lastMouseDown: NSEvent?
+    private var host: NSView?
+    private var glass: [NSView] = []
+    private var surfaces: [CGRect] = []
     override var canBecomeKey: Bool { acceptsKeys }
     override var canBecomeMain: Bool { false }
 
@@ -30,7 +33,20 @@ final class CommandPanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false
-        contentView = content
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 640, height: 204))
+        root.autoresizesSubviews = false
+        if #available(macOS 26.0, *) {
+            for radius in [CGFloat(24), CGFloat(12)] {
+                let view = NSGlassEffectView()
+                view.cornerRadius = radius
+                view.isHidden = true
+                root.addSubview(view)
+                glass.append(view)
+            }
+        }
+        root.addSubview(content)
+        host = content
+        contentView = root
         syncContentSize()
         webView = Self.findWebView(content)
     }
@@ -55,9 +71,19 @@ final class CommandPanel: NSPanel {
     }
 
     func syncContentSize() {
-        if let content = contentView {
-            Self.syncWebViewHierarchy(content, size: contentLayoutRect.size)
+        let size = contentLayoutRect.size
+        contentView?.frame = NSRect(origin: .zero, size: size)
+        if let host { Self.syncWebViewHierarchy(host, size: size) }
+        for (view, rect) in zip(glass, surfaces) {
+            view.isHidden = rect.width < 1 || rect.height < 1
+            view.frame = NSRect(x: rect.minX, y: size.height - rect.maxY, width: rect.width, height: rect.height)
         }
+    }
+
+    /// Glass backings for the capsule and its menu, in the web view's top-left coordinates.
+    func back(_ rects: [CGRect]) {
+        surfaces = rects
+        syncContentSize()
     }
 
     private func place(width: CGFloat, height: CGFloat) {
@@ -185,6 +211,18 @@ public func commandBarPresent(_ mode: Int32) {
 @_cdecl("t2e_command_bar_fit")
 public func commandBarFit(_ height: Double) {
     CommandPanelHost.shared.panel?.fit(height: CGFloat(height))
+}
+
+@_cdecl("t2e_command_bar_glass")
+public func commandBarGlass() -> Bool {
+    if #available(macOS 26.0, *) { return true }
+    return false
+}
+
+@_cdecl("t2e_command_bar_back")
+public func commandBarBack(_ card: UnsafePointer<Double>, _ menu: UnsafePointer<Double>) {
+    let rect = { (p: UnsafePointer<Double>) in CGRect(x: p[0], y: p[1], width: p[2], height: p[3]) }
+    CommandPanelHost.shared.panel?.back([rect(card), rect(menu)])
 }
 
 @_cdecl("t2e_command_bar_drag")

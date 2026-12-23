@@ -14,13 +14,19 @@ export function useOverlayFit(
   useEffect(() => {
     const element = frame.current;
     if (!element || typeof ResizeObserver === "undefined") return;
-    let sent = 0;
+    let sent = "";
+    const box = (target: HTMLElement) => {
+      const { x, y, width, height } = target.getBoundingClientRect();
+      return [x, y, width, height].map(Math.round);
+    };
     const fit = () => {
       const below = menu ? menu.getBoundingClientRect().bottom + MENU_MARGIN : 0;
       const height = Math.ceil(Math.max(element.offsetHeight + PANEL_MARGIN, below));
-      if (height === sent) return;
-      sent = height;
-      void attempt(() => invoke("command_bar_fit", { height }), onError);
+      const size = { height, card: box(element), menu: menu ? box(menu) : null };
+      const key = JSON.stringify(size);
+      if (key === sent) return;
+      sent = key;
+      void attempt(() => invoke("command_bar_fit", size), onError);
     };
     const observer = new ResizeObserver(fit);
     observer.observe(element);

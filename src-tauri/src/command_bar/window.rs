@@ -27,6 +27,8 @@ extern "C" {
     fn t2e_command_bar_present(mode: i32);
     fn t2e_command_bar_fit(height: f64);
     fn t2e_command_bar_drag();
+    fn t2e_command_bar_glass() -> bool;
+    fn t2e_command_bar_back(card: *const f64, menu: *const f64);
     fn t2e_command_bar_shortcut(shortcut: i32, callback: extern "C" fn(i32)) -> i32;
     fn t2e_command_bar_frontmost() -> *mut c_char;
     fn t2e_free_ax(value: *mut c_char);
@@ -193,14 +195,34 @@ pub(super) fn present(app: &AppHandle, mode: Mode) {
     }
 }
 
-pub(super) fn fit(app: &AppHandle, height: f64) {
+pub(super) type Surface = [f64; 4];
+
+pub(super) fn surface(rect: Option<Surface>) -> Surface {
+    rect.filter(|rect| rect.iter().all(|side| side.is_finite()))
+        .map(|rect| rect.map(|side| side.clamp(0.0, 640.0)))
+        .unwrap_or_default()
+}
+
+pub(super) fn glass() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe { t2e_command_bar_glass() }
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+pub(super) fn fit(app: &AppHandle, height: f64, card: Surface, menu: Surface) {
     #[cfg(target_os = "macos")]
     {
         let height = height.clamp(40.0, 420.0);
-        let _ = app.run_on_main_thread(move || unsafe { t2e_command_bar_fit(height) });
+        let _ = app.run_on_main_thread(move || unsafe {
+            t2e_command_bar_fit(height);
+            t2e_command_bar_back(card.as_ptr(), menu.as_ptr());
+        });
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = (app, height);
+    let _ = (app, height, card, menu);
 }
 
 pub(super) fn drag(app: &AppHandle) {
@@ -273,6 +295,16 @@ pub(super) fn shortcut(app: &AppHandle, settings: &Settings) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn glass_backing_ignores_rects_that_are_missing_or_not_numbers() {
+        assert_eq!(surface(None), [0.0; 4]);
+        assert_eq!(surface(Some([12.0, 8.0, f64::NAN, 40.0])), [0.0; 4]);
+        assert_eq!(
+            surface(Some([12.0, 8.0, 440.0, 9000.0])),
+            [12.0, 8.0, 440.0, 640.0]
+        );
+    }
 
     #[test]
     fn global_shortcut_is_registered_only_for_normal_enabled_profiles() {

@@ -112,6 +112,7 @@ pub fn command_bar_state(
             .is_some_and(|d| bar.can_decide(&d.id, Instant::now())),
         decision,
         progress: progress.filter(|_| status_is_live),
+        glass: window::glass(),
     };
     let mode = bar.mode;
     drop(bar);
@@ -387,12 +388,18 @@ pub fn command_bar_clear(
 }
 
 #[tauri::command(async)]
-pub fn command_bar_fit(view: Webview, app: AppHandle, height: f64) -> Result<(), String> {
+pub fn command_bar_fit(
+    view: Webview,
+    app: AppHandle,
+    height: f64,
+    card: Option<window::Surface>,
+    menu: Option<window::Surface>,
+) -> Result<(), String> {
     owner(&view)?;
     if !height.is_finite() {
         return Err("티이 오버레이 크기를 확인해 주세요.".into());
     }
-    window::fit(&app, height);
+    window::fit(&app, height, window::surface(card), window::surface(menu));
     Ok(())
 }
 

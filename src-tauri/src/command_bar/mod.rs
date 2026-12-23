@@ -227,6 +227,7 @@ pub struct BarStatus {
     decision: Option<Decision>,
     can_decide: bool,
     progress: Option<crate::renderer::replies::TaskProgress>,
+    glass: bool,
 }
 
 #[derive(Default)]

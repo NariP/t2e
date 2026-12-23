@@ -155,7 +155,13 @@ fn rust_ipc_types_match_the_generated_typescript() {
     commands.insert(
         "command_bar_fit",
         direct(&mut bindings, || {
-            crate::command_bar::command_bar_fit(missing(), missing(), missing())
+            crate::command_bar::command_bar_fit(
+                missing(),
+                missing(),
+                missing(),
+                missing(),
+                missing(),
+            )
         }),
     );
     commands.insert(

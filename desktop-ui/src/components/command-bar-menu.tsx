@@ -75,7 +75,7 @@ export function CommandBarMenu({
         sideOffset={10}
         avoidCollisions={false}
         aria-label="티이 오버레이 메뉴"
-        className="z-50 flex w-64 flex-col rounded-xl border bg-popover p-1 text-popover-foreground shadow-lg"
+        className={`z-50 flex w-64 flex-col rounded-xl border p-1 text-popover-foreground ${state.glass ? "border-transparent" : "bg-popover shadow-lg"}`}
       >
         <div className={ROW}>
           <Lead>

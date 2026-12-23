@@ -11,6 +11,8 @@ import { type KeyboardEvent, type RefObject, useEffect, useRef, useState } from 
 
 const MAX_FIELD_HEIGHT = 72;
 
+const GLASS = "border-transparent";
+
 function targetHint(state: BarStatus) {
   if (!state.settings.attachFrontmostWindow) return "창 정보를 붙이지 않아요 · 눌러서 창 고르기";
   const names = (state.context?.windows ?? []).map((w) =>
@@ -133,7 +135,7 @@ export function CommandBarPanel({
   return (
     <form
       ref={frame}
-      className="overlay-form absolute inset-x-3 top-2 flex flex-col gap-1 rounded-3xl border bg-card px-2 py-1.5 text-card-foreground shadow-lg cursor-grab active:cursor-grabbing"
+      className={`overlay-form absolute inset-x-3 top-2 flex cursor-grab flex-col gap-1 rounded-3xl border px-2 py-1.5 text-card-foreground active:cursor-grabbing ${state.glass ? GLASS : "bg-card shadow-lg"}`}
       onPointerDown={(event) => startOverlayDrag(event, onFrameError)}
       onSubmit={(event) => {
         event.preventDefault();
