@@ -8,6 +8,7 @@ import { type PermissionMode, type Session, call, nativeWorkspace } from "./work
 
 type Answer = { runner: Provider; model: string; effort: string | null };
 export type BotRoute = {
+  botId: string;
   provider: Provider;
   pinned: boolean;
   label: string;
@@ -29,7 +30,7 @@ function leadLabel(provider: Provider, answer?: Answer, writing?: string | null)
 
 export function useBotRoute(
   session:
-    | Pick<Session, "id" | "provider" | "status" | "kind" | "permissionMode" | "runModel">
+    | Pick<Session, "id" | "provider" | "status" | "kind" | "permissionMode" | "runModel" | "botId">
     | undefined,
 ): BotRoute | undefined {
   const id = session?.kind === "bot-chat" ? session.id : "";
@@ -62,6 +63,7 @@ export function useBotRoute(
   const answer = state?.key === key ? state.answer : undefined;
   const provider = choice ?? answer?.runner ?? last;
   return {
+    botId: session?.botId ?? "",
     provider,
     pinned: manual,
     label: leadLabel(provider, answer, session?.status === "running" ? session.runModel : null),

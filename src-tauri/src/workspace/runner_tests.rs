@@ -328,6 +328,77 @@ fn fallback_design_prefers_gemini_but_respects_explicit_models_and_custom_provid
 }
 
 #[test]
+fn a_bot_fills_models_from_the_preset_it_picked_and_everything_else_keeps_the_default_table() {
+    let home = tempdir().unwrap();
+    let profile = ProfileRoot(home.path().to_owned());
+    let preset = serde_json::json!({
+        "id":"thrifty","name":"Thrifty","tierRunners":{"build":"codex"},
+        "tiers":{"build":{"codex":{"model":"codex-small","effort":"low"}}}
+    });
+    let saved = |assigned: serde_json::Value| {
+        serde_json::json!({
+            "tierRunners":{"build":"claude"},
+            "tiers":{"build":{"claude":{"model":"sonnet","effort":"medium"}}},
+            "tierPresets":[preset.clone()],
+            "botTierPresets":assigned
+        })
+    };
+    profile
+        .write(
+            "preferences",
+            &saved(serde_json::json!({"writer":"thrifty","ghost":"removed"})),
+        )
+        .unwrap();
+    let db = model::database(home.path()).unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('writer','bot','Writer','one'),('other','bot','Other','one'),('ghost','bot','Ghost','one'),('p','project','P','one');
+        INSERT INTO threads(id,space_id,title) VALUES('chat','writer','Chat'),('plain','other','Chat'),('lost','ghost','Chat'),('work','p','Work');",
+    )
+    .unwrap();
+    let task = model::delegation::create(&db, "chat", "p", "Do", "first").unwrap();
+    let task = task["id"].as_str().unwrap().to_owned();
+    let pick = |thread: &str| {
+        Options::builtin(RunnerId::Claude)
+            .in_bot_preset(&db, home.path(), thread)
+            .with_tier(home.path(), "build")
+    };
+    for thread in ["chat", task.as_str()] {
+        let chosen = pick(thread);
+        assert_eq!(chosen.runner, RunnerId::Codex, "{thread}");
+        assert_eq!(chosen.model(), "codex-small", "{thread}");
+        assert_eq!(chosen.effort_name(), Some("low"), "{thread}");
+    }
+    for thread in ["plain", "lost", "work"] {
+        let chosen = pick(thread);
+        assert_eq!(chosen.runner, RunnerId::Claude, "{thread}");
+        assert_eq!(chosen.model(), "sonnet", "{thread}");
+    }
+    let carried = pick("chat");
+    assert_eq!(
+        serde_json::to_value(&carried).unwrap()["tierPreset"],
+        "thrifty"
+    );
+    assert_eq!(
+        carried.fresh().with_tier(home.path(), "build").model(),
+        "codex-small",
+        "work handed on from this run keeps the preset"
+    );
+    assert!(serde_json::to_value(pick("work")).unwrap()["tierPreset"].is_null());
+    profile
+        .write("preferences", &saved(serde_json::json!({})))
+        .unwrap();
+    let back = carried
+        .fresh()
+        .in_bot_preset(&db, home.path(), "chat")
+        .with_tier(home.path(), "build");
+    assert_eq!(
+        back.model(),
+        "sonnet",
+        "a bot moved back uses the default table"
+    );
+}
+
+#[test]
 fn fallback_design_checks_readiness_in_order_and_keeps_bot_when_none_are_ready() {
     use RunnerId::{Claude, Codex, Gemini};
     struct Ready(&'static [RunnerId]);

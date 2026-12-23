@@ -9,6 +9,8 @@ const EFFORTS: [&str; 9] = [
     "", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
 ];
 const SCREEN: &str = "앱 화면에 바로 반영";
+#[path = "settings_presets.rs"]
+mod presets;
 
 struct Item {
     key: String,
@@ -94,6 +96,7 @@ fn catalog(
     orgs_doc: &Value,
     addon_fields: &[AddonField],
     hidden_orgs: &BTreeSet<String>,
+    bots: &[(String, String)],
 ) -> Vec<Item> {
     let mut items = vec![
         item("ui.theme", "테마", "light | dark"),
@@ -145,6 +148,14 @@ fn catalog(
                 choices: "default | none | minimal | low | medium | high | xhigh | max | ultra",
             });
         }
+    }
+    items.push(item("tier-preset", "등급표 프리셋", presets::HOW));
+    for (id, name) in bots {
+        items.push(Item {
+            key: format!("bot.{id}.tier-preset"),
+            label: format!("{name} 봇 등급표 프리셋"),
+            choices: "프리셋 이름 | default",
+        });
     }
     items.extend([
         item("debug.stalls", "디버그 (막힘 측정)", "on | off"),
@@ -259,7 +270,8 @@ fn alias(key: &str) -> String {
         "t2e.bot-motion" => "bot.motion".into(),
         "t2e.debug" => "debug.stalls".into(),
         _ => {
-            if key.starts_with("org.") || key.starts_with("account.") || key.starts_with("addon.") {
+            let keeps_case = ["org.", "account.", "addon.", "tier-preset."];
+            if keeps_case.iter().any(|prefix| key.starts_with(prefix)) {
                 key.into()
             } else {
                 match key.strip_prefix("my-agent.") {
@@ -382,6 +394,31 @@ fn load_organizations(profile: &ProfileRoot) -> Result<Value> {
     Ok(doc)
 }
 
+fn visible_bots(
+    db: &rusqlite::Connection,
+    hidden_orgs: &BTreeSet<String>,
+) -> Result<Vec<(String, String)>> {
+    let mut query = db
+        .prepare("SELECT id,name,org FROM spaces WHERE kind='bot' AND connected=1 ORDER BY name,id")
+        .map_err(error)?;
+    let rows = query
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(error)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(error)?;
+    Ok(rows
+        .into_iter()
+        .filter(|(_, _, org)| !hidden_orgs.contains(org))
+        .map(|(id, name, _)| (id, name))
+        .collect())
+}
+
 fn org_key(key: &str) -> Option<(&str, &str)> {
     let rest = key.strip_prefix("org.")?;
     let (id, field) = rest.rsplit_once('.')?;
@@ -417,6 +454,7 @@ where
     addon_fields: Vec<AddonField>,
     runner_profiles: Vec<crate::onboarding::profiles::RunnerProfile>,
     hidden_orgs: BTreeSet<String>,
+    bots: Vec<(String, String)>,
     profile_selections: std::collections::BTreeMap<String, String>,
     pet: bool,
     sleep: (bool, Option<(u16, u16)>),
@@ -470,6 +508,7 @@ where
             addon_settings,
             addon_fields,
             runner_profiles,
+            bots: visible_bots(ctx.db, &hidden_orgs)?,
             hidden_orgs,
             profile_selections: Default::default(),
             pet,
@@ -486,6 +525,9 @@ where
         self.remote_live.unwrap_or_else(|| (self.remote_status)())
     }
     fn get(&self, key: &str) -> Result<String> {
+        if let Some(preset) = presets::parse(key) {
+            return Ok(presets::get(&self.preferences, &preset, &self.bots));
+        }
         if let Some((org_id, field)) = org_key(key) {
             let org = self.organizations["organizations"]
                 .as_array()
@@ -615,6 +657,15 @@ where
     }
     fn set(&mut self, key: &str, raw: &str) -> Result<&'static str> {
         let raw = raw.trim();
+        if let Some(preset) = presets::parse(key) {
+            if let presets::Key::Bot(id) = &preset {
+                if !self.bots.iter().any(|(bot, _)| bot == id) {
+                    return Err("봇을 찾을 수 없어요.".into());
+                }
+            }
+            self.dirty.insert("preferences");
+            return presets::set(&mut self.preferences, &preset, raw, &EFFORTS);
+        }
         if let Some((org_id, field)) = org_key(key) {
             if field == "name" {
                 if raw.is_empty() || raw.chars().count() > 120 || raw.chars().any(char::is_control)
@@ -1084,17 +1135,18 @@ pub(super) fn call_with_remote(
     } else {
         BTreeSet::new()
     };
+    let bots = store.bots.clone();
     let items = catalog(
         installed,
         &store.organizations,
         &store.addon_fields,
         &hidden_orgs,
+        &bots,
     );
     let label = |key: &str| {
-        items
-            .iter()
-            .find(|i| i.key == key)
-            .map(|i| i.label.clone())
+        let listed = items.iter().find(|i| i.key == key).map(|i| i.label.clone());
+        listed
+            .or_else(|| presets::parse(key).map(|preset| presets::label(&preset, &bots)))
             .ok_or_else(|| {
                 format!("Unknown setting: {key}. Call settings with {{}} to list every key.")
             })

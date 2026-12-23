@@ -376,6 +376,7 @@ pub(super) fn advance(
                 Ok(note) => {
                     turn.text.push_str(&note);
                     results.push(Ok(()));
+                    let opts = opts.in_bot_preset(db, profile, thread);
                     placed.push((slot, (turn, opts.flow_step(profile, tier))));
                 }
                 Err(reason) => results.push(Err(reason)),

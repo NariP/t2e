@@ -8,7 +8,7 @@ import { nativeInbox } from "./host-inbox";
 import { mobileCommand } from "./host-mobile";
 import { listRoutines, routineCommand } from "./host-routines";
 import { serviceCommand } from "./host-services";
-import { rendererSettings, rendererTiers } from "./host-settings";
+import { rendererSettings, rendererTierPresets, rendererTiers } from "./host-settings";
 import { skillCommand } from "./host-skills";
 import { connectorResources, engineCapabilities, sessionServers } from "./host-tools";
 import { botOwner, readWorkspace, visibleOrganizations, workspaceSnapshot } from "./host-workspace";
@@ -396,7 +396,9 @@ export async function hostCommand(command: string, args: Record<string, unknown>
         },
       });
     case "model_tiers":
-      return rendererTiers(args.operation, args.input);
+      return rendererTiers(args.operation, args.input, args);
+    case "tier_presets":
+      return rendererTierPresets(args);
     case "update_preferences":
       return rendererSettings(args.items);
     case "read_app_data":

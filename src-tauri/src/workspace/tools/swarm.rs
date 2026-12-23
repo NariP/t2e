@@ -253,14 +253,19 @@ fn runner_options(
             .parse()
             .map_err(|_| "runner must be claude, codex or gemini.".to_owned())?;
         return Ok(crate::workspace::Options::builtin(parsed)
+            .in_bot_preset(ctx.db, ctx.root, ctx.thread)
             .apply_tier_for_current_runner(ctx.root, tier));
     }
     if let Some(r) = fallback {
-        return Ok(
-            crate::workspace::Options::builtin(r).apply_tier_for_current_runner(ctx.root, tier)
-        );
+        return Ok(crate::workspace::Options::builtin(r)
+            .in_bot_preset(ctx.db, ctx.root, ctx.thread)
+            .apply_tier_for_current_runner(ctx.root, tier));
     }
-    Ok(ctx.options.fresh().with_tier(ctx.root, tier))
+    Ok(ctx
+        .options
+        .fresh()
+        .in_bot_preset(ctx.db, ctx.root, ctx.thread)
+        .with_tier(ctx.root, tier))
 }
 
 fn create_action(ctx: &Context, args: &Value) -> Result<Value> {

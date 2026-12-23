@@ -54,6 +54,7 @@ export const commandSignals: Readonly<Record<string, readonly Publish[]>> = {
     },
   ],
   model_tiers: [{ topic: "modelTiersChange", when: (args) => args.operation !== "get" }],
+  tier_presets: [{ topic: "modelTiersChange", when: (args) => args.operation !== "list" }],
   chrome_pair_revoke: on("profileSync"),
   ticket_commit: on("workspaceChange"),
   delete_archived_sessions: [

@@ -525,7 +525,7 @@ pub(crate) fn bot_options(
         })
         .ok_or("Connect an AI before starting the next bot task.")?;
     serde_json::from_value::<Options>(json!({"runner":runner,"model":"","effort":null}))
-        .map(|options| options.with_tier(root, tier))
+        .map(|options| options.in_preset_of(root, bot).with_tier(root, tier))
         .map_err(err)
 }
 

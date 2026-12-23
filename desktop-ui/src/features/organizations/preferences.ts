@@ -1,5 +1,6 @@
 import type { RunnerId } from "../onboarding/model.ts";
 import type { Directory } from "./policy.ts";
+import type { Grades, TierPreset } from "./tier-presets.ts";
 
 export const effortChoices = [
   "",
@@ -29,6 +30,8 @@ export interface TierChoice {
 export interface Preferences {
   tierRunners?: Partial<Record<Tier, RunnerId>>;
   tiers: Partial<Record<Tier, Partial<Record<RunnerId, TierChoice>>>>;
+  tierPresets?: TierPreset[];
+  botTierPresets?: Record<string, string>;
   theme: Theme;
   botMotion: boolean;
   runHistoryDays: number;
@@ -60,6 +63,30 @@ function hiddenIds(v: unknown) {
   if (typeof v === "string") return [v];
   return Array.isArray(v) ? v.filter((x) => typeof x === "string") : v;
 }
+function validGrades(runners: unknown, tiers: unknown, keys: string[]) {
+  return (
+    record(runners) &&
+    !Array.isArray(runners) &&
+    Object.entries(runners).every(
+      ([tier, runner]) =>
+        tierNames.some((t) => t === tier) && typeof runner === "string" && keys.includes(runner),
+    ) &&
+    record(tiers) &&
+    Object.entries(tiers).every(
+      ([name, row]) =>
+        tierNames.some((t) => t === name) &&
+        record(row) &&
+        Object.entries(row).every(
+          ([id, cell]) =>
+            keys.includes(id) &&
+            record(cell) &&
+            typeof cell.model === "string" &&
+            typeof cell.effort === "string" &&
+            (cell.fallback === undefined || typeof cell.fallback === "string"),
+        ),
+    )
+  );
+}
 export function readPreferences(input: unknown): Preferences {
   const initial = defaults();
   if (input === null) return initial;
@@ -73,29 +100,22 @@ export function readPreferences(input: unknown): Preferences {
       bots: hiddenIds(defined.privacy.bots) as string[],
     };
   const p = defined.privacy;
-  if (
-    !record(defined.tierRunners) ||
-    Array.isArray(defined.tierRunners) ||
-    !Object.entries(defined.tierRunners).every(
-      ([tier, runner]) =>
-        tierNames.some((t) => t === tier) && typeof runner === "string" && keys.includes(runner),
-    ) ||
-    !record(defined.tiers) ||
-    !Object.entries(defined.tiers).every(
-      ([name, row]) =>
-        tierNames.some((t) => t === name) &&
-        record(row) &&
-        Object.entries(row).every(
-          ([id, cell]) =>
-            keys.includes(id) &&
-            record(cell) &&
-            typeof cell.model === "string" &&
-            typeof cell.effort === "string" &&
-            (cell.fallback === undefined || typeof cell.fallback === "string"),
-        ),
-    )
-  )
-    throw Error("Invalid preference model grades.");
+  const presets: unknown = defined.tierPresets ?? [];
+  const assigned: unknown = defined.botTierPresets ?? {};
+  const hasGrades =
+    validGrades(defined.tierRunners, defined.tiers, keys) &&
+    Array.isArray(presets) &&
+    presets.every(
+      (preset) =>
+        record(preset) &&
+        typeof preset.id === "string" &&
+        typeof preset.name === "string" &&
+        validGrades(preset.tierRunners ?? {}, preset.tiers, keys),
+    ) &&
+    record(assigned) &&
+    !Array.isArray(assigned) &&
+    Object.values(assigned).every((id) => typeof id === "string");
+  if (!hasGrades) throw Error("Invalid preference model grades.");
   if (
     !["system", "light", "dark"].includes(defined.theme) ||
     typeof defined.sidebarCollapsed !== "boolean" ||
@@ -177,19 +197,19 @@ export function visibleDirectory(s: Directory, p: Privacy): Directory {
   };
 }
 
-export function setTierRunner(s: Preferences, tier: Tier, runner: RunnerId | ""): Preferences {
+export function setTierRunner<T extends Grades>(s: T, tier: Tier, runner: RunnerId | ""): T {
   const tierRunners = { ...s.tierRunners };
   if (runner === "") delete tierRunners[tier];
   else tierRunners[tier] = runner;
   return { ...s, tierRunners };
 }
 
-export function setTier(
-  s: Preferences,
+export function setTier<T extends Grades>(
+  s: T,
   tier: Tier,
   runner: RunnerId,
   choice: TierChoice,
-): Preferences {
+): T {
   return {
     ...s,
     tiers: {

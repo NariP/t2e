@@ -85,3 +85,21 @@ pub(super) fn catalog(runner: RunnerId) -> Vec<(String, String)> {
     }
     list
 }
+pub(crate) fn table(preferences: &serde_json::Value, preset: Option<&str>) -> serde_json::Value {
+    let presets = preferences["tierPresets"].as_array();
+    let named = preset.and_then(|id| presets?.iter().find(|saved| saved["id"] == id));
+    match named {
+        Some(saved) => {
+            serde_json::json!({"tiers":saved["tiers"],"tierRunners":saved["tierRunners"]})
+        }
+        None => preferences.clone(),
+    }
+}
+pub(crate) fn assigned(preferences: &serde_json::Value, bot: &str) -> Option<String> {
+    let id = preferences["botTierPresets"][bot].as_str()?;
+    let presets = preferences["tierPresets"].as_array()?;
+    presets
+        .iter()
+        .any(|saved| saved["id"] == id)
+        .then(|| id.to_owned())
+}

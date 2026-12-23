@@ -1,4 +1,5 @@
 import type { RemoteStatus } from "../components/remote-settings-policy";
+import type { TierPresetList } from "../features/organizations/tier-presets";
 import type { DevServer } from "./dev-server-reply";
 import type { council, review } from "./host-collaboration";
 import type { listRoutines } from "./host-routines";
@@ -114,6 +115,7 @@ type RustCommandsThroughHost = {
   login_figma: Record<string, string>;
   mobile_frame: ArrayBuffer;
   model_tiers: TierTable;
+  tier_presets: TierPresetList;
   mutual_review: Awaited<ReturnType<typeof review>>;
   polish_text: { text: string; model: string; usage: { totalTokenCount: number | null } };
   project_memories: Memory[];

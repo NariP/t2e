@@ -203,8 +203,13 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
             text: &text,
             options: match chosen {
                 Some(runner) => crate::workspace::Options::builtin(runner)
+                    .in_bot_preset(ctx.db, ctx.root, ctx.thread)
                     .apply_tier_for_current_runner(ctx.root, tier),
-                None => ctx.options.fresh().with_tier(ctx.root, tier),
+                None => ctx
+                    .options
+                    .fresh()
+                    .in_bot_preset(ctx.db, ctx.root, ctx.thread)
+                    .with_tier(ctx.root, tier),
             },
         });
     }

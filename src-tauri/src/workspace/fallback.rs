@@ -356,7 +356,7 @@ pub fn continue_if_needed(
 fn alternate(path: &Path, options: &Options) -> Option<Options> {
     use crate::workspace::tiers;
     let tier = options.tier.as_deref()?;
-    let preferences = Options::tier_preferences(path);
+    let preferences = options.tier_table(path);
     let defaults: serde_json::Value = serde_json::from_str(include_str!(
         "../../../desktop-ui/src/lib/tier-defaults.json"
     ))
@@ -532,7 +532,7 @@ pub(super) fn lead_route(
     let readiness = TestDefaultReadiness;
     #[cfg(not(test))]
     let readiness = LocalRunnerReadiness;
-    let options = Options::builtin(runner);
+    let options = Options::builtin(runner).in_bot_preset(db, root, thread);
     let (options, source) = if manual {
         (
             options.apply_tier_for_current_runner(root, "lead"),
@@ -584,6 +584,7 @@ pub(crate) fn next_options(
     let Some(root) = db.path().and_then(|s| Path::new(s).parent()) else {
         return Ok(options);
     };
+    let options = options.in_bot_preset(db, root, &turn.id);
     #[cfg(test)]
     let readiness = TestDefaultReadiness;
     #[cfg(not(test))]

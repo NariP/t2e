@@ -182,7 +182,8 @@ impl Rpc<'_> {
             "organizations" => self.organizations(),
             "today_overview" => self.today_drawer(),
             "bots" => Ok(self.snapshot(false, &Value::Null)?["bots"].take()),
-            "model_tiers" if args["operation"] == "get" => self.tiers(),
+            "model_tiers" if args["operation"] == "get" => self.tiers(args),
+            "tier_presets" if args["operation"] == "list" => self.tier_presets(),
             "model_catalog" => self.models(args),
             "session_servers" | "message_feedback" | "inquiry_progress" => {
                 self.transcript(cmd, args)

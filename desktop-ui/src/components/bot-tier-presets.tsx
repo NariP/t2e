@@ -1,0 +1,69 @@
+import { DEFAULT_TIER_PRESET, type TierPresetList } from "@/features/organizations/tier-presets";
+import { useBots } from "@/lib/bots";
+import { Select } from "./ui/select";
+
+const MIXED = "";
+
+export function BotTierPresets({
+  list,
+  busy,
+  onAssign,
+}: {
+  list: TierPresetList;
+  busy: boolean;
+  onAssign: (bots: string[], preset: string) => void;
+}) {
+  const bots = useBots();
+  if (!bots.length) return null;
+  const options = list.presets.map((item) => ({ value: item.id, label: item.name }));
+  const chosen = (bot: string) => list.bots[bot] ?? DEFAULT_TIER_PRESET;
+  const first = chosen(bots[0]?.id ?? "");
+  const shared = bots.every((bot) => chosen(bot.id) === first) ? first : MIXED;
+  return (
+    <section className="settings-section" aria-label="봇별 프리셋">
+      <div className="settings-group-head">
+        <div className="settings-head-group">
+          <h3>봇별 프리셋</h3>
+          <p className="settings-hint">
+            봇마다 쓸 프리셋을 골라요. 고르면 그 봇의 다음 답과 새로 맡기는 일부터 적용돼요.
+          </p>
+        </div>
+      </div>
+      <div className="settings-card">
+        <div className="settings-row">
+          <div className="settings-label">
+            <span>모든 봇</span>
+            <small>봇 {bots.length}개를 한꺼번에 같은 프리셋으로 바꿔요.</small>
+          </div>
+          <Select
+            label="모든 봇의 프리셋"
+            value={shared}
+            disabled={busy}
+            onValueChange={(preset) => {
+              if (preset !== MIXED)
+                onAssign(
+                  bots.map((bot) => bot.id),
+                  preset,
+                );
+            }}
+            options={[{ value: MIXED, label: "봇마다 다름", disabled: true }, ...options]}
+          />
+        </div>
+        {bots.map((bot) => (
+          <div key={bot.id} className="settings-row">
+            <div className="settings-label">
+              <span>{bot.name}</span>
+            </div>
+            <Select
+              label={`${bot.name} 프리셋`}
+              value={chosen(bot.id)}
+              disabled={busy}
+              onValueChange={(preset) => onAssign([bot.id], preset)}
+              options={options}
+            />
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}

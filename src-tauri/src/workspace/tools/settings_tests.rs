@@ -560,3 +560,67 @@ fn reaction_score_thresholds_default_to_forty_and_eighty_and_stay_ordered() {
     assert_eq!(value(dir.path(), "learning.low-score"), "30");
     assert_eq!(value(dir.path(), "learning.high-score"), "90");
 }
+
+#[test]
+fn chat_makes_a_preset_by_changing_its_cell_moves_a_bot_to_it_and_removes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = database(dir.path()).unwrap();
+    db.execute(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('writer','bot','Writer','personal')",
+        [],
+    )
+    .unwrap();
+    drop(db);
+    let listed = run(dir.path(), json!({}));
+    let keys: Vec<&str> = listed["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["key"].as_str())
+        .collect();
+    assert!(keys.contains(&"tier-preset") && keys.contains(&"bot.writer.tier-preset"));
+    assert_eq!(value(dir.path(), "bot.writer.tier-preset"), "기본");
+
+    let changed = run(
+        dir.path(),
+        json!({"changes":[
+            {"key":"tier.build.claude.model","value":"sonnet"},
+            {"key":"tier-preset.Lean.build.claude.model","value":"haiku"},
+            {"key":"tier-preset.lean.build.claude.effort","value":"low"},
+            {"key":"bot.writer.tier-preset","value":"lean"}
+        ]}),
+    );
+    assert!(changed["error"].is_null(), "{changed}");
+    assert_eq!(value(dir.path(), "tier-preset"), "기본, Lean");
+    assert_eq!(value(dir.path(), "bot.writer.tier-preset"), "Lean");
+    let saved = crate::profile::ProfileRoot(dir.path().into())
+        .read("preferences")
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved["tiers"]["build"]["claude"]["model"], "sonnet");
+    assert_eq!(saved["tierPresets"].as_array().unwrap().len(), 1);
+    let cell = &saved["tierPresets"][0]["tiers"]["build"]["claude"];
+    assert_eq!(cell, &json!({"model":"haiku","effort":"low"}));
+    assert_eq!(
+        saved["botTierPresets"]["writer"],
+        saved["tierPresets"][0]["id"]
+    );
+
+    for refused in [
+        json!({"key":"bot.writer.tier-preset","value":"missing"}),
+        json!({"key":"bot.nobody.tier-preset","value":"lean"}),
+        json!({"key":"tier-preset.Lean.build.claude.effort","value":"loud"}),
+        json!({"key":"tier-preset.Lean","value":"rename"}),
+        json!({"key":"tier-preset.기본.build.claude.model","value":"haiku"}),
+    ] {
+        let result = run(dir.path(), json!({"changes":[refused]}));
+        assert!(result["error"].is_string(), "{result}");
+    }
+    let removed = run(
+        dir.path(),
+        json!({"changes":[{"key":"tier-preset.Lean","value":"delete"}]}),
+    );
+    assert!(removed["error"].is_null(), "{removed}");
+    assert_eq!(value(dir.path(), "tier-preset"), "기본");
+    assert_eq!(value(dir.path(), "bot.writer.tier-preset"), "기본");
+}

@@ -1189,6 +1189,108 @@ async fn a_phone_creates_and_removes_a_routine_within_its_scope() {
 }
 
 #[tokio::test]
+async fn a_phone_shows_the_preset_a_bot_uses_and_moves_a_visible_bot_to_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = database(dir.path()).unwrap();
+    let router = http::router(dir.path().into(), ORIGIN.into());
+    let writer = phone(&mut db, true);
+    let reader = phone(&mut db, false);
+    db.execute_batch(
+        "INSERT INTO spaces(id,name,kind,org) VALUES('writer','Writer','bot','shared'),('far','Far','bot','elsewhere'),('p','P','project','shared');",
+    )
+    .unwrap();
+    crate::profile::ProfileRoot(dir.path().to_owned())
+        .write(
+            "preferences",
+            &json!({
+                "tiers":{"build":{"codex":{"model":"plain","effort":"medium"}}},
+                "tierPresets":[{"id":"lean","name":"Lean","tierRunners":{"build":"codex"},"tiers":{"build":{"codex":{"model":"small","effort":"low"}}}}],
+                "botTierPresets":{"far":"lean"}
+            }),
+        )
+        .unwrap();
+    let listed = rpc(
+        &router,
+        &reader,
+        "tier_presets",
+        json!({"operation":"list"}),
+        200,
+    )
+    .await;
+    assert_eq!(
+        listed["presets"],
+        json!([{"id":"default","name":"기본"},{"id":"lean","name":"Lean"}])
+    );
+    assert_eq!(
+        listed["bots"],
+        json!({}),
+        "a bot outside the device's scope is not shown"
+    );
+    let table = |bot: &str| json!({"operation":"get","bot":bot});
+    let before = rpc(&router, &reader, "model_tiers", table("writer"), 200).await;
+    assert_eq!(before["build"]["codex"]["model"], "plain");
+
+    let assign =
+        |bot: &str, preset: &str| json!({"operation":"assign","bots":[bot],"preset":preset});
+    rpc(
+        &router,
+        &reader,
+        "tier_presets",
+        assign("writer", "lean"),
+        403,
+    )
+    .await;
+    rpc(&router, &writer, "tier_presets", assign("far", "lean"), 403).await;
+    rpc(&router, &writer, "tier_presets", assign("p", "lean"), 403).await;
+    rpc(
+        &router,
+        &writer,
+        "tier_presets",
+        assign("writer", "missing"),
+        400,
+    )
+    .await;
+    rpc(
+        &router,
+        &writer,
+        "tier_presets",
+        json!({"operation":"remove","id":"lean"}),
+        403,
+    )
+    .await;
+    let moved = rpc(
+        &router,
+        &writer,
+        "tier_presets",
+        assign("writer", "lean"),
+        200,
+    )
+    .await;
+    assert_eq!(moved["bots"], json!({"writer":"lean"}));
+    let after = rpc(&router, &reader, "model_tiers", table("writer"), 200).await;
+    assert_eq!(after["build"]["codex"]["model"], "small");
+    assert_eq!(after["build"]["preferred"], "codex");
+    let named = rpc(
+        &router,
+        &reader,
+        "model_tiers",
+        json!({"operation":"get","preset":"lean"}),
+        200,
+    )
+    .await;
+    assert_eq!(named["build"]["codex"]["model"], "small");
+    let back = rpc(
+        &router,
+        &writer,
+        "tier_presets",
+        assign("writer", "default"),
+        200,
+    )
+    .await;
+    assert_eq!(back["bots"], json!({}));
+}
+
+#[tokio::test]
 async fn mobile_code_and_git_use_the_reviewed_project_session() {
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("repo");

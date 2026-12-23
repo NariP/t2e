@@ -6,6 +6,19 @@ import {
 } from "../features/organizations/preferences";
 import { loadPreferences, updatePreferences } from "../features/organizations/preferences-store";
 import { preferenceValue, setPreferenceValue } from "../features/organizations/settings-catalog";
+import {
+  DEFAULT_TIER_PRESET,
+  type Grades,
+  type TierPresetList,
+  addTierPreset,
+  assignTierPreset,
+  gradesOf,
+  listTierPresets,
+  presetOfBot,
+  removeTierPreset,
+  renameTierPreset,
+  withGrades,
+} from "../features/organizations/tier-presets";
 import type { TierTable } from "./model-tiers";
 import { PROVIDERS } from "./providers";
 import tierDefaults from "./tier-defaults.json";
@@ -82,38 +95,65 @@ export async function rendererSettings(items?: unknown) {
     ),
   );
 }
-export async function rendererTiers(operation: unknown, input: unknown) {
-  let state: Preferences;
-  if (operation === "get") state = await loadPreferences();
-  else if (operation === "reset")
-    state = await updatePreferences((previous) => ({ ...previous, tiers: {}, tierRunners: {} }));
-  else if (operation === "save")
-    state = await updatePreferences((previous) => {
-      const cells = input as TierTable;
-      let next = previous;
-      for (const tier of tierNames) {
-        next = setTierRunner(next, tier, cells?.[tier]?.preferred ?? "");
-        for (const runner of PROVIDERS) {
-          const cell = cells?.[tier]?.[runner];
-          if (!cell) throw Error("모델 등급표를 확인해 주세요.");
-          next = setTier(next, tier, runner, cell);
-        }
-      }
-      return next;
-    });
-  else throw Error("지원하지 않는 등급표 작업입니다.");
+type TierScope = { preset?: unknown; bot?: unknown };
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+function tierTable(state: Preferences, preset: string) {
+  const grades = gradesOf(state, preset);
   return Object.fromEntries(
     tierNames.map((tier) => [
       tier,
       {
-        preferred: state.tierRunners?.[tier] ?? "",
+        preferred: grades.tierRunners?.[tier] ?? "",
         ...Object.fromEntries(
           PROVIDERS.map((runner) => [
             runner,
-            state.tiers[tier]?.[runner] ?? tierDefaults[tier][runner],
+            grades.tiers[tier]?.[runner] ?? tierDefaults[tier][runner],
           ]),
         ),
       },
     ]),
   );
+}
+function savedGrades(grades: Grades, cells: TierTable) {
+  let next = grades;
+  for (const tier of tierNames) {
+    next = setTierRunner(next, tier, cells?.[tier]?.preferred ?? "");
+    for (const runner of PROVIDERS) {
+      const cell = cells?.[tier]?.[runner];
+      if (!cell) throw Error("모델 등급표를 확인해 주세요.");
+      next = setTier(next, tier, runner, cell);
+    }
+  }
+  return next;
+}
+export async function rendererTiers(operation: unknown, input: unknown, scope: TierScope = {}) {
+  const chosen = text(scope.preset) || DEFAULT_TIER_PRESET;
+  const empty = (): Grades => ({ tiers: {}, tierRunners: {} });
+  let state: Preferences;
+  if (operation === "get") state = await loadPreferences();
+  else if (operation === "reset")
+    state = await updatePreferences((previous) => withGrades(previous, chosen, empty));
+  else if (operation === "save")
+    state = await updatePreferences((previous) =>
+      withGrades(previous, chosen, (grades) => savedGrades(grades, input as TierTable)),
+    );
+  else throw Error("지원하지 않는 등급표 작업입니다.");
+  const bot = text(scope.bot);
+  return tierTable(state, bot ? presetOfBot(state, bot) : chosen);
+}
+export async function rendererTierPresets(args: Record<string, unknown>): Promise<TierPresetList> {
+  const id = text(args.id);
+  const name = text(args.name);
+  const bots = Array.isArray(args.bots) ? args.bots.filter((b) => typeof b === "string") : [];
+  const changes: Record<string, (p: Preferences) => Preferences> = {
+    create: (p) => addTierPreset(p, id, name, text(args.from) || undefined),
+    rename: (p) => renameTierPreset(p, id, name),
+    remove: (p) => removeTierPreset(p, id),
+    assign: (p) => assignTierPreset(p, bots, text(args.preset) || DEFAULT_TIER_PRESET),
+  };
+  const operation = text(args.operation);
+  if (operation === "list") return listTierPresets(await loadPreferences());
+  const change = changes[operation];
+  if (!change) throw Error("지원하지 않는 프리셋 작업입니다.");
+  return listTierPresets(await updatePreferences(change));
 }

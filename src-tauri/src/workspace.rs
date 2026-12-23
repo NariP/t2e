@@ -27,7 +27,7 @@ pub mod review;
 pub(crate) mod scratch;
 mod startup;
 pub(crate) mod stream;
-mod tiers;
+pub(crate) mod tiers;
 pub mod tools;
 pub(crate) mod transitions;
 use model::{database, Mutation, Query, RunContext, Turn};
@@ -202,6 +202,9 @@ pub struct Options {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     enable_code_mode: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    tier_preset: Option<String>,
 }
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize, Clone, Copy)]
@@ -251,10 +254,32 @@ impl Options {
             custom_provider_id: None,
             custom_profile_id: None,
             enable_code_mode: None,
+            tier_preset: None,
         }
     }
     pub(crate) fn fresh(&self) -> Self {
-        Self::builtin(self.runner)
+        Self {
+            tier_preset: self.tier_preset.clone(),
+            ..Self::builtin(self.runner)
+        }
+    }
+    pub(crate) fn in_preset_of(mut self, root: &Path, bot: &str) -> Self {
+        self.tier_preset = tiers::assigned(&Self::tier_preferences(root), bot);
+        self
+    }
+    pub(crate) fn in_bot_preset(
+        self,
+        db: &rusqlite::Connection,
+        root: &Path,
+        thread: &str,
+    ) -> Self {
+        match crate::today::bots::calls::remembering_bot(db, thread) {
+            Ok(Some((bot, _))) => self.in_preset_of(root, &bot),
+            _ => self,
+        }
+    }
+    fn tier_table(&self, root: &Path) -> serde_json::Value {
+        tiers::table(&Self::tier_preferences(root), self.tier_preset.as_deref())
     }
     fn pin_for_run(mut self, db: &rusqlite::Connection, thread: &str) -> Result<Self, String> {
         use rusqlite::OptionalExtension;
@@ -314,7 +339,7 @@ impl Options {
         if self.custom_provider_id.is_some() || !self.model.is_empty() {
             return self;
         }
-        let preferences = Self::tier_preferences(root);
+        let preferences = self.tier_table(root);
         if let Some(preferred) = preferences["tierRunners"][tier]
             .as_str()
             .and_then(|id| id.parse::<RunnerId>().ok())
@@ -329,7 +354,8 @@ impl Options {
     }
     pub(crate) fn apply_tier_for_current_runner(mut self, root: &Path, tier: &str) -> Self {
         self.tier = Some(tier.to_owned());
-        self.apply_cell(&Self::tier_preferences(root), tier)
+        let preferences = self.tier_table(root);
+        self.apply_cell(&preferences, tier)
     }
     fn apply_cell(mut self, preferences: &serde_json::Value, tier: &str) -> Self {
         let runner = self.runner.name();
@@ -836,6 +862,7 @@ fn run_locked<R: TurnRuntime>(
         },
     )?;
     model::recover_interrupted(&mut db, &request.id)?;
+    let options = options.in_bot_preset(&db, root, &request.id);
     let options = if options.tier.is_none()
         && crate::today::bots::calls::this_bot(&db, &request.id)?.is_some()
     {
