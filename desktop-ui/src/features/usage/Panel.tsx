@@ -12,10 +12,11 @@ import { attempt } from "@/lib/attempt";
 import { hidesOrg, useHide } from "@/lib/hide-mode";
 import { invoke } from "@tauri-apps/api/core";
 import { Filter } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Artifact } from "../artifacts/author";
 import { library } from "../artifacts/client";
 import type { Language } from "../onboarding/model";
+import type { Organization } from "../organizations/policy";
 import { useDirectory } from "../organizations/store";
 
 type Source = {
@@ -34,6 +35,19 @@ type BalanceEntry = {
 };
 type LinkTarget = { orgId: string; service: string };
 
+function listEntries(
+  orgs: Organization[],
+  previous: BalanceEntry[],
+  changed: Map<string, Balance[]>,
+): BalanceEntry[] {
+  return orgs.flatMap((o) => {
+    const rows =
+      changed.get(o.id) ??
+      previous.filter((entry) => entry.orgId === o.id).map((entry) => entry.row);
+    return rows.map((row) => ({ orgId: o.id, orgName: o.name, orgColor: o.color, row }));
+  });
+}
+
 const call = (organization: string, action: Record<string, unknown>) =>
   invoke<Balance[]>("usage_balances", { organization, action });
 
@@ -47,6 +61,7 @@ export function Balances({ org = "all", language }: { org?: string; language: La
     [directory, hide],
   );
   const [entries, setEntries] = useState<BalanceEntry[]>([]);
+  const savedDuringLoad = useRef(new Set<string>());
   const [filter, setFilter] = useState<string[] | null>(null);
   const [adding, setAdding] = useState(false);
   const [addOrg, setAddOrg] = useState("");
@@ -70,26 +85,15 @@ export function Balances({ org = "all", language }: { org?: string; language: La
       return;
     }
     let active = true;
+    const saved = new Set<string>();
+    savedDuringLoad.current = saved;
     void Promise.all(
-      visibleOrgs.map(async (o) => ({
-        orgId: o.id,
-        orgName: o.name,
-        orgColor: o.color,
-        rows: await call(o.id, { kind: "list" }),
-      })),
+      visibleOrgs.map(async (o) => [o.id, await call(o.id, { kind: "list" })] as const),
     )
-      .then((groups) => {
+      .then((lists) => {
         if (!active) return;
-        setEntries(
-          groups.flatMap((g) =>
-            g.rows.map((row) => ({
-              orgId: g.orgId,
-              orgName: g.orgName,
-              orgColor: g.orgColor,
-              row,
-            })),
-          ),
-        );
+        const loaded = new Map(lists.filter(([orgId]) => !saved.has(orgId)));
+        setEntries((previous) => listEntries(visibleOrgs, previous, loaded));
         clearFailure("usage-balances-load");
       })
       .catch((cause) => {
@@ -130,24 +134,9 @@ export function Balances({ org = "all", language }: { org?: string; language: La
     clearFailure("usage-balances-action");
     await attempt(
       async () => {
-        const nextRows = await call(orgId, data);
-        setEntries((prev) => {
-          const byOrg = new Map<string, Balance[]>();
-          for (const entry of prev) {
-            const list = byOrg.get(entry.orgId) ?? [];
-            list.push(entry.row);
-            byOrg.set(entry.orgId, list);
-          }
-          byOrg.set(orgId, nextRows);
-          return visibleOrgs.flatMap((o) =>
-            (byOrg.get(o.id) ?? []).map((row) => ({
-              orgId: o.id,
-              orgName: o.name,
-              orgColor: o.color,
-              row,
-            })),
-          );
-        });
+        const rows = await call(orgId, data);
+        savedDuringLoad.current.add(orgId);
+        setEntries((previous) => listEntries(visibleOrgs, previous, new Map([[orgId, rows]])));
         setLink(null);
         if (data.kind === "record") {
           setService("");
