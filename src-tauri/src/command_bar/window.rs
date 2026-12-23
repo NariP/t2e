@@ -40,12 +40,19 @@ fn handle_event(kind: i32) {
     let _ = app.run_on_main_thread(move || match kind {
         0 => open_now(&handle, true),
         1 => {
-            let input = handle
-                .state::<CommandBar>()
-                .0
-                .lock()
-                .is_ok_and(|bar| bar.mode == Mode::Input);
-            if input {
+            let state = handle.state::<CommandBar>();
+            let Ok(mut bar) = state.0.lock() else { return };
+            if bar.mode != Mode::Input {
+                return;
+            }
+            if bar.work.is_some() || bar.submitting || bar.next_work.is_some() {
+                bar.mode = Mode::Hud;
+                bar.answering = false;
+                drop(bar);
+                present(&handle, Mode::Hud);
+                notify(&handle);
+            } else {
+                drop(bar);
                 hide(&handle);
             }
         }
@@ -200,6 +207,30 @@ pub(super) fn drag(app: &AppHandle) {
     }
     #[cfg(not(target_os = "macos"))]
     let _ = app;
+}
+
+pub(super) fn preload(app: &AppHandle, settings: &Settings) {
+    #[cfg(target_os = "macos")]
+    {
+        let code = shortcut_code(
+            settings.enabled,
+            crate::dev::isolated(),
+            std::env::var_os("T2E_PROFILE_ROOT").is_some(),
+            settings.shortcut,
+        );
+        if code == 0 {
+            return;
+        }
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let root = handle.state::<ProfileRoot>();
+            if let Err(error) = attach(&handle, &root) {
+                eprintln!("command bar: {error}");
+            }
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, settings);
 }
 
 fn shortcut_code(enabled: bool, isolated: bool, explicit_profile: bool, shortcut: Shortcut) -> i32 {

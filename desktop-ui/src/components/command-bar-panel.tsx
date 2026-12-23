@@ -1,3 +1,5 @@
+import "@/components/command-bar.css";
+import { CommandBarActivity, overlayActivity } from "@/components/command-bar-activity";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/input";
@@ -48,7 +50,7 @@ function CommandSettings({
   );
 }
 
-export function CommandBarInput({
+export function CommandBarPanel({
   state,
   field,
   text,
@@ -69,6 +71,10 @@ export function CommandBarInput({
   onDismiss,
   onSettings,
   onFrameError,
+  canDecide,
+  onOpenInput,
+  onStop,
+  onAnswer,
 }: {
   state: BarStatus;
   field: RefObject<HTMLTextAreaElement | null>;
@@ -90,11 +96,17 @@ export function CommandBarInput({
   onDismiss: () => void;
   onSettings: (enabled: boolean, shortcut: Settings["shortcut"], attach: boolean) => void;
   onFrameError: (reason: unknown) => void;
+  canDecide: boolean;
+  onOpenInput: (answer?: boolean) => void;
+  onStop: () => void;
+  onAnswer: (answer: string) => void;
 }) {
   const frame = useRef<HTMLFormElement>(null);
   useOverlayFit(frame, onFrameError);
   const answering = state.answering === true;
-  const summary = answering ? state.decision?.prompt : state.lastReply;
+  const isTyping = state.mode === "input";
+  const prompt = answering ? state.decision?.prompt : null;
+  const activity = prompt ? null : overlayActivity(state, sending, error);
   const isDisabled = !text.trim() || busy || recording || sending || state.queued;
   const placeholder = answering ? "답변을 입력하세요" : "무엇을 할까요?";
   useEffect(() => {
@@ -107,7 +119,7 @@ export function CommandBarInput({
   return (
     <form
       ref={frame}
-      className="absolute inset-x-1 top-1 flex flex-col gap-1 rounded-3xl border bg-card px-2 py-1.5 text-card-foreground shadow-lg"
+      className="absolute inset-x-3 top-2 flex flex-col gap-1 rounded-3xl border bg-card px-2 py-1.5 text-card-foreground shadow-lg"
       onPointerDown={(event) => startOverlayDrag(event, onFrameError)}
       onSubmit={(event) => {
         event.preventDefault();
@@ -134,6 +146,9 @@ export function CommandBarInput({
           value={text}
           onChange={(event) => onText(event.target.value)}
           onKeyDown={onKey}
+          onFocus={() => {
+            if (!isTyping) onOpenInput();
+          }}
         />
         <VoiceInput
           scope="command-bar"
@@ -162,10 +177,22 @@ export function CommandBarInput({
           <Ellipsis />
         </Button>
       </div>
-      {summary && (
-        <p className="line-clamp-2 px-1 text-xs text-muted-foreground" title={summary}>
-          {summary}
+      {prompt && (
+        <p className="line-clamp-2 px-1 text-xs text-muted-foreground" title={prompt}>
+          {prompt}
         </p>
+      )}
+      {activity && (
+        <CommandBarActivity
+          state={state}
+          activity={activity}
+          busy={busy}
+          canDecide={canDecide}
+          onStop={onStop}
+          onDismiss={onDismiss}
+          onAnswerInput={() => onOpenInput(true)}
+          onAnswer={onAnswer}
+        />
       )}
       {more && (
         <div className="flex flex-col gap-1.5 border-t pt-1.5">
@@ -206,10 +233,8 @@ export function CommandBarInput({
           <CommandSettings settings={state.settings} onChange={onSettings} />
         </div>
       )}
-      {(error || state.shortcutError) && (
-        <output className="truncate px-1 text-xs text-destructive">
-          {error || state.shortcutError}
-        </output>
+      {state.shortcutError && (
+        <output className="truncate px-1 text-xs text-destructive">{state.shortcutError}</output>
       )}
     </form>
   );

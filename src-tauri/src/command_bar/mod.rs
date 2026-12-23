@@ -224,6 +224,7 @@ pub struct CommandBar(Mutex<Current>);
 pub fn restore(app: &AppHandle, root: &ProfileRoot) {
     if let Ok(settings) = settings(root) {
         window::shortcut(app, &settings);
+        window::preload(app, &settings);
     }
 }
 

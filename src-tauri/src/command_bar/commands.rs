@@ -167,7 +167,6 @@ pub async fn command_bar_submit(
         }
         bar.submitting = true;
         bar.error = None;
-        bar.mode = Mode::Hud;
         bar.generation = bar.generation.wrapping_add(1);
         let source = if attach_context {
             bar.source.clone()
@@ -177,7 +176,6 @@ pub async fn command_bar_submit(
         (source, bar.session_id.clone(), bar.work.clone())
     };
     crate::speech_input::cancel_window(LABEL);
-    window::present(&app, Mode::Hud);
     notify(&app);
     let path = root.0.clone();
     let prepared = tauri::async_runtime::spawn_blocking(move || {

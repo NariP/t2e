@@ -171,14 +171,13 @@ public func commandBarAttach(_ owner: UnsafeMutableRawPointer, _ callback: @esca
 public func commandBarPresent(_ mode: Int32) {
     guard let panel = CommandPanelHost.shared.panel else { return }
     let fresh = !panel.isVisible
+    let size = NSSize(width: 512, height: panel.isVisible ? panel.frame.height : 80)
     switch mode {
     case 0:
         panel.acceptsKeys = false
         panel.orderOut(nil)
-    case 1: panel.present(input: true, size: NSSize(width: 488, height: 60), reset: fresh)
-    case 2: panel.present(input: false, size: NSSize(width: 288, height: 44), reset: fresh)
-    case 3: panel.present(input: false, size: NSSize(width: 388, height: 180), reset: fresh)
-    default: panel.present(input: false, size: NSSize(width: 288, height: 44), reset: fresh)
+    case 1: panel.present(input: true, size: size, reset: fresh)
+    default: panel.present(input: false, size: size, reset: fresh)
     }
 }
 

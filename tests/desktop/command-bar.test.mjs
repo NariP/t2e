@@ -45,14 +45,14 @@ test("frontmost window text is JSON metadata separate from the original request"
   assert.equal(contextPrompt({ prompt }), prompt);
 });
 
-test("Tii Overlay submits, opens follow-up input, stops, and resets inside the overlay", async () => {
+test("Tii Overlay shows its work under the input, stops, reopens input, and resets", async () => {
   const { buildDesktop, mountDesktop } = await import("./dom-fixture.mjs");
   let mode = "input";
   let sessionId = null;
   let stopped = false;
   let lastReply = null;
+  let work = null;
   const submissions = [];
-  const work = { sessionId: "fixture", request: "fixture-run" };
   const app = mountDesktop(
     await buildDesktop(),
     {
@@ -63,16 +63,15 @@ test("Tii Overlay submits, opens follow-up input, stops, and resets inside the o
             mode,
             sessionId,
             lastReply,
-            work: mode === "hud" ? work : null,
-            status: mode === "hud" ? "running" : null,
+            work,
+            status: work ? "running" : null,
             settings: { enabled: true, shortcut: "Alt+Space", attachFrontmostWindow: true },
           };
         }
         if (command === "command_bar_submit") {
           submissions.push(args);
-          sessionId = work.sessionId;
-          mode = "hud";
-          lastReply = "열었어요";
+          sessionId = "fixture";
+          work = { sessionId, request: `run-${submissions.length}` };
           return work;
         }
         if (command === "command_bar_input") {
@@ -82,6 +81,9 @@ test("Tii Overlay submits, opens follow-up input, stops, and resets inside the o
         }
         if (command === "command_bar_stop") {
           stopped = true;
+          work = null;
+          lastReply = "열었어요";
+          mode = "hud";
           return;
         }
         if (command === "command_bar_reset") {
@@ -94,11 +96,10 @@ test("Tii Overlay submits, opens follow-up input, stops, and resets inside the o
     },
     { path: "/index.html?bar=1", events: true },
   );
+  const field = () =>
+    app.find(() => app.doc.querySelector('textarea[aria-label="보낼 요청"]'), "Tii Overlay prompt");
   async function send(text) {
-    const input = await app.find(
-      () => app.doc.querySelector('textarea[aria-label="보낼 요청"]'),
-      "Tii Overlay prompt",
-    );
+    const input = await field();
     const win = app.doc.defaultView;
     Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value").set.call(
       input,
@@ -116,14 +117,16 @@ test("Tii Overlay submits, opens follow-up input, stops, and resets inside the o
       "Tii Overlay shortcut setting",
     );
     await app.click("더 보기");
-    assert.ok(!app.doc.querySelector('[aria-label="대화 대상"]'));
     await send("앱 열어 줘");
+    await app.find(() => app.doc.body.textContent.includes("작업 중"), "work line under input");
     await app.click("작업 중단");
     assert.equal(stopped, true);
-    await app.click("입력창 열기");
     await app.find(() => app.doc.body.textContent.includes("열었어요"), "last reply");
+    const input = await field();
+    input.dispatchEvent(new app.doc.defaultView.FocusEvent("focus"));
+    input.dispatchEvent(new app.doc.defaultView.FocusEvent("focusin", { bubbles: true }));
+    await app.find(() => mode === "input", "input reopened from the field");
     await send("이어서 확인해 줘");
-    await app.click("입력창 열기");
     await app.click("더 보기");
     await app.click("새 세션");
     await app.find(() => !app.doc.body.textContent.includes("열었어요"), "reset session");

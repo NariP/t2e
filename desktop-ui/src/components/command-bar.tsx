@@ -1,29 +1,10 @@
-import { CommandBarDecision } from "@/components/command-bar-decision";
-import { CommandBarInput } from "@/components/command-bar-input";
-import { Button } from "@/components/ui/button";
+import { CommandBarPanel } from "@/components/command-bar-panel";
 import { attempt } from "@/lib/attempt";
-import { startOverlayDrag, useOverlayFit } from "@/lib/command-bar-frame";
 import { errorMessage } from "@/lib/error-text";
 import { onChangeEventsReady, useHostEvent } from "@/lib/host-events";
 import type { BarStatus } from "@/lib/ipc.generated";
 import { invoke } from "@tauri-apps/api/core";
-import { Check, MessageSquarePlus, Square, X } from "lucide-react";
-import {
-  type KeyboardEvent,
-  type RefObject,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
-
-const statusText: Record<string, string> = {
-  queued: "실행 대기 중",
-  running: "작업 중",
-  waiting: "응답 대기 중",
-  done: "작업 완료",
-  error: "작업을 완료하지 못했어요",
-};
+import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 
 export default function CommandBar() {
   const [state, setState] = useState<BarStatus | null>(null);
@@ -36,7 +17,6 @@ export default function CommandBar() {
   const [showSettings, setShowSettings] = useState(false);
   const [readyDecision, setReadyDecision] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
-  const frame = useRef<HTMLDivElement>(null);
   const frameError = useCallback(
     (reason: unknown) => setError(errorMessage(reason, "티이 오버레이 창을 조정하지 못했어요.")),
     [],
@@ -161,139 +141,36 @@ export default function CommandBar() {
       setText("");
       setAttach(true);
     });
-  if (state.mode === "input") {
-    return (
-      <CommandBarInput
-        state={state}
-        field={field}
-        text={text}
-        onText={setText}
-        attach={attach}
-        onDetach={() => setAttach(false)}
-        more={showSettings}
-        onMore={() => setShowSettings(!showSettings)}
-        busy={busy}
-        sending={sending}
-        recording={recording}
-        onRecording={setRecording}
-        canAnswer={Boolean(decisionReady)}
-        error={error}
-        onSubmit={() => void submit()}
-        onKey={onKey}
-        onReset={reset}
-        onDismiss={dismiss}
-        onSettings={(enabled, shortcut, attachFrontmostWindow) =>
-          void run(() => invoke("command_bar_set", { enabled, shortcut, attachFrontmostWindow }))
-        }
-        onFrameError={frameError}
-      />
-    );
-  }
   return (
-    <CommandBarStatus
+    <CommandBarPanel
       state={state}
-      frameRef={frame}
+      field={field}
+      text={text}
+      onText={setText}
+      attach={attach}
+      onDetach={() => setAttach(false)}
+      more={showSettings}
+      onMore={() => setShowSettings(!showSettings)}
       busy={busy}
-      error={error}
+      sending={sending}
+      recording={recording}
+      onRecording={setRecording}
+      canAnswer={Boolean(decisionReady)}
       canDecide={Boolean(decisionReady)}
-      onStop={() => void run(() => invoke("command_bar_stop"))}
-      onInput={input}
+      error={error}
+      onSubmit={() => void submit()}
+      onKey={onKey}
+      onReset={reset}
       onDismiss={dismiss}
+      onOpenInput={input}
+      onStop={() => void run(() => invoke("command_bar_stop"))}
       onAnswer={(answer) => {
         if (decisionId) void run(() => invoke("command_bar_decide", { id: decisionId, answer }));
       }}
+      onSettings={(enabled, shortcut, attachFrontmostWindow) =>
+        void run(() => invoke("command_bar_set", { enabled, shortcut, attachFrontmostWindow }))
+      }
       onFrameError={frameError}
     />
-  );
-}
-
-function CommandBarStatus({
-  state,
-  frameRef,
-  busy,
-  error,
-  canDecide,
-  onStop,
-  onInput,
-  onDismiss,
-  onAnswer,
-  onFrameError,
-}: {
-  state: BarStatus;
-  frameRef: RefObject<HTMLDivElement | null>;
-  busy: boolean;
-  error: string;
-  canDecide: boolean;
-  onStop: () => void;
-  onInput: (answer?: boolean) => void;
-  onDismiss: () => void;
-  onAnswer: (answer: string) => void;
-  onFrameError: (reason: unknown) => void;
-}) {
-  useOverlayFit(frameRef, onFrameError);
-  const isApproval = state.mode === "approval" && Boolean(state.decision);
-  const isRunning = state.mode === "hud" || state.mode === "approval";
-  const isFinished = state.mode === "done" || state.mode === "error";
-  const title = isApproval
-    ? "확인을 기다리고 있어요"
-    : (statusText[state.status ?? state.mode] ?? statusText.running);
-  const line = error || (state.detail ? `${title} · ${state.detail}` : title);
-  return (
-    <div
-      ref={frameRef}
-      onPointerDown={(event) => startOverlayDrag(event, onFrameError)}
-      className={
-        isApproval
-          ? "absolute inset-x-1 top-1 flex flex-col gap-2 rounded-2xl border bg-card px-3 py-2 text-card-foreground shadow-lg"
-          : "absolute inset-x-1 top-1 flex h-9 items-center gap-1.5 rounded-full border bg-card pr-1 pl-3 text-card-foreground shadow-lg"
-      }
-    >
-      <div className="flex w-full min-w-0 items-center gap-1.5">
-        {state.mode === "done" ? (
-          <Check className="size-4 shrink-0 text-status-success" />
-        ) : (
-          <span className="size-2 shrink-0 animate-pulse rounded-full bg-primary motion-reduce:animate-none" />
-        )}
-        <span className="min-w-0 flex-1 truncate text-xs font-medium" title={line}>
-          {line}
-        </span>
-        {isRunning && (
-          <Button
-            size="icon"
-            variant="ghost"
-            aria-label="작업 중단"
-            disabled={busy || !state.work}
-            onClick={onStop}
-          >
-            <Square />
-          </Button>
-        )}
-        {!isApproval && (
-          <Button
-            size="icon"
-            variant="ghost"
-            aria-label={
-              isFinished && state.mode === "error" ? "다시 시도 / 입력 열기" : "입력창 열기"
-            }
-            onClick={() => onInput()}
-          >
-            <MessageSquarePlus />
-          </Button>
-        )}
-        <Button size="icon" variant="ghost" aria-label="닫기" onClick={onDismiss}>
-          <X />
-        </Button>
-      </div>
-      {isApproval && state.decision && (
-        <CommandBarDecision
-          key={state.decision.id}
-          decision={state.decision}
-          enabled={canDecide}
-          busy={busy}
-          onInput={() => onInput(true)}
-          onAnswer={onAnswer}
-        />
-      )}
-    </div>
   );
 }

@@ -1,0 +1,42 @@
+.overlay-row {
+  overflow: hidden;
+  animation: overlay-row-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.overlay-check {
+  animation: overlay-check-pop 380ms cubic-bezier(0.2, 0.9, 0.3, 1.4) both;
+}
+.overlay-check path {
+  stroke-dasharray: 24;
+  animation: overlay-check-draw 300ms 140ms ease-out both;
+}
+@keyframes overlay-row-in {
+  from {
+    max-height: 0;
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    max-height: 240px;
+  }
+}
+@keyframes overlay-check-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+  60% {
+    transform: scale(1.18);
+  }
+}
+@keyframes overlay-check-draw {
+  from {
+    stroke-dashoffset: 24;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .overlay-row,
+  .overlay-check,
+  .overlay-check path {
+    animation: none;
+  }
+}

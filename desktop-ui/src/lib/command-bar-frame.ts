@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { type PointerEvent, type RefObject, useEffect } from "react";
 
 const INTERACTIVE = "button,a,input,textarea,select,[role=combobox],[role=menuitem],[role=option]";
-const PANEL_MARGIN = 8;
+const PANEL_MARGIN = 28;
 
 export function useOverlayFit(
   frame: RefObject<HTMLElement | null>,
