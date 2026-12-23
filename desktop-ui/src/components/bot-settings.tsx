@@ -27,6 +27,7 @@ import {
 } from "./bot-avatar";
 import { BotMemoryFields, useBotMemory } from "./bot-memory-editor";
 import { BotPermissionsFields, normalizeBotScope } from "./bot-permissions-fields";
+import { BotTierField } from "./bot-tier-field";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import { Input, Textarea } from "./ui/input";
@@ -532,6 +533,7 @@ export function BotSettings({
           </fieldset>
         </>
       )}
+      <BotTierField bot={bot} disabled={!canExecute} />
       <fieldset>
         <legend>일일 보고</legend>
         <div className="bot-settings-row">

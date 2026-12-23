@@ -3,6 +3,8 @@ import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
 import { buildUi as build } from "../../tests/support/ui.mjs";
+import * as prefs from "../src/features/organizations/preferences.ts";
+import * as presets from "../src/features/organizations/tier-presets.ts";
 import type { BotAutonomy, BotScope } from "../src/lib/bots.ts";
 
 const src = resolve(import.meta.dirname, "../src");
@@ -32,8 +34,15 @@ const bundle = build({
       name: "bot-settings-host",
       setup(builder) {
         builder.onLoad({ filter: /\/host-commands\.ts$/ }, () => ({
-          contents:
-            "export const hostCommand = (name,args) => window.__TAURI_INTERNALS__.invoke(name,args);",
+          resolveDir: resolve(src, "lib"),
+          contents: `
+            import { rendererTierPresets, rendererTiers } from "./host-settings";
+            export const hostCommand = async (name, args) => {
+              if (name === "tier_presets") return rendererTierPresets(args);
+              if (name === "model_tiers") return rendererTiers(args.operation, args.input, args);
+              return window.__TAURI_INTERNALS__.invoke(name, args);
+            };
+          `,
         }));
       },
     },
@@ -59,6 +68,7 @@ async function settings(
     canExecute?: boolean;
     autonomous?: boolean;
     autonomy?: BotAutonomy;
+    preferences?: prefs.Preferences;
   } = {},
 ) {
   const projects = [
@@ -80,6 +90,7 @@ async function settings(
     meta: { autonomy: options.autonomy },
   };
   const patches: Record<string, unknown>[] = [];
+  const saved = { preferences: options.preferences ?? prefs.defaults() };
   const view = mountDesktop(
     await bundle,
     {
@@ -88,8 +99,14 @@ async function settings(
         args: {
           operation: string;
           input: { id: string; revision: number; patch: Record<string, unknown> };
+          value: prefs.Preferences;
         },
       ) {
+        if (name === "read_profile_section") return saved.preferences;
+        if (name === "write_profile_section") {
+          saved.preferences = structuredClone(args.value);
+          return;
+        }
         if (name === "workspace_query")
           return { revision: "1", rows: { projects, bots: [bot], sessions: [] } };
         if (name === "bot_control") {
@@ -132,7 +149,18 @@ async function settings(
     await view.click("저장");
     return find(() => patches[0], "bot_control save");
   };
-  return { scopeField, askField, save, form, find, loaded: win.loaded };
+  return {
+    scopeField,
+    askField,
+    field,
+    save,
+    form,
+    find,
+    view,
+    patches,
+    saved,
+    loaded: win.loaded,
+  };
 }
 
 test("legacy all only offers the bot organization and its projects", async (t) => {
@@ -246,3 +274,48 @@ for (const [autonomous, autonomy, expected] of [
     assert.equal((await save()).autonomy, expected);
   });
 }
+
+const lean = () => {
+  const cell = (model: string) => ({ model, effort: "low" });
+  const state = presets.addTierPreset(
+    prefs.setTier(prefs.defaults(), "lead", "claude", cell("claude-opus-5-5")),
+    "lean",
+    "Lean",
+  );
+  return presets.withGrades(state, "lean", (grades) =>
+    prefs.setTier(grades, "lead", "claude", cell("claude-haiku-5-5")),
+  );
+};
+const leadRow = (field: (legend: string) => Element | undefined) =>
+  field("모델 등급표")?.querySelector("li")?.textContent ?? "";
+
+test("bot settings show the model table and picking a preset applies it without saving the form", async (t) => {
+  const { field, find, view, patches, saved } = await settings(
+    t,
+    { kind: "all" },
+    { preferences: lean() },
+  );
+  const w = view.doc.defaultView;
+  await find(() => /지휘.*Opus/.test(leadRow(field)), "the default table");
+  assert.equal(field("모델 등급표")?.querySelectorAll("li").length, 5);
+  const picker = () => view.doc.querySelector('[aria-label="이 봇의 프리셋"]');
+  assert.equal(picker().textContent, "기본");
+  picker().click();
+  const option = await find(
+    () => [...view.doc.querySelectorAll('[role="option"]')].find((el) => el.textContent === "Lean"),
+    "Lean",
+  );
+  option.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await find(() => /지휘.*Haiku/.test(leadRow(field)), "the table of the picked preset");
+  assert.equal(picker().textContent, "Lean");
+  assert.deepEqual(saved.preferences.botTierPresets, { planner: "lean" });
+  assert.equal(patches.length, 0, "the form was not saved");
+});
+
+test("bot settings keep the preset picker with a single preset and lock it for read-only users", async (t) => {
+  const { field, find, view } = await settings(t, { kind: "all" }, { canExecute: false });
+  await find(() => leadRow(field), "the default table");
+  const picker = view.doc.querySelector('[aria-label="이 봇의 프리셋"]');
+  assert.equal(picker?.textContent, "기본");
+  assert.equal(picker.disabled, true);
+});

@@ -89,7 +89,7 @@ export function BotMemoryReset({
           백지 초기화 미리보기
         </Button>
       </div>
-      <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
+      <div className="bot-choice text-xs text-muted-foreground">
         <Checkbox checked={reground} disabled={isBusy} onChange={setReground}>
           프로젝트 AGENTS·CLAUDE 규칙 다시 읽기
         </Checkbox>
