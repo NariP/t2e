@@ -11,6 +11,16 @@ use std::{
     time::Instant,
 };
 
+/// How a caller waits for the worker's reply: `None` means the reply was lost.
+/// Tests pass a wait that ends on an event, so no outcome depends on the clock.
+type Wait<'a> = &'a dyn Fn(&Receiver<Reply>, Instant) -> Option<Reply>;
+
+fn until(receive: &Receiver<Reply>, deadline: Instant) -> Option<Reply> {
+    receive
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .ok()
+}
+
 #[derive(Serialize)]
 struct Request<'a> {
     id: u64,
@@ -82,6 +92,7 @@ impl Daemon {
         argv: &[String],
         watch_app: Option<&str>,
         deadline: Instant,
+        wait: Wait,
     ) -> Option<Reply> {
         let timeout_ms = deadline.checked_duration_since(Instant::now())?.as_millis() as u64;
         if timeout_ms == 0 {
@@ -98,10 +109,7 @@ impl Daemon {
         .ok()?;
         bytes.push(b'\n');
         self.send.try_send(bytes).ok()?;
-        let reply = self
-            .receive
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .ok()?;
+        let reply = wait(&self.receive, deadline)?;
         (reply.id == id && reply.result["ok"].is_boolean()).then_some(reply)
     }
 
@@ -113,6 +121,22 @@ impl Daemon {
         argv: &[String],
         watch_app: Option<&str>,
         deadline: Instant,
+    ) -> (Value, Vec<Value>) {
+        Self::request_waiting(
+            slot, binary, root, namespace, argv, watch_app, deadline, &until,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn request_waiting(
+        slot: &mut Option<Self>,
+        binary: &Path,
+        root: &Path,
+        namespace: &str,
+        argv: &[String],
+        watch_app: Option<&str>,
+        deadline: Instant,
+        wait: Wait,
     ) -> (Value, Vec<Value>) {
         if Instant::now() >= deadline {
             return (unknown_result(), Vec::new());
@@ -136,7 +160,7 @@ impl Daemon {
         }
         if let Some(reply) = slot
             .as_mut()
-            .and_then(|worker| worker.call(argv, watch_app, deadline))
+            .and_then(|worker| worker.call(argv, watch_app, deadline, wait))
         {
             return (reply.result, reply.events);
         }
@@ -183,10 +207,12 @@ fn read_reply(reader: &mut impl BufRead) -> io::Result<Reply> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
+    use std::{fs, os::unix::fs::PermissionsExt, process::Command, time::Duration};
 
     #[test]
     fn a_lost_request_kills_the_worker_and_is_never_replayed_after_restart() {
+        // The stalled worker announces the click on a named pipe, so the test
+        // gives up on an event and never on elapsed time.
         let fixture = r#"#!/bin/sh
 marker="$AGENT_DESKTOP_HOME/requests"
 while IFS= read -r line; do
@@ -194,7 +220,7 @@ while IFS= read -r line; do
         *'"argv":["click"'*)
             printf 'click\n' >> "$marker"
             case "$AGENT_DESKTOP_HOME" in
-                *timeout*) IFS= read -r discarded ;;
+                *stalled*) printf 'got\n' > "$AGENT_DESKTOP_HOME/got"; IFS= read -r discarded ;;
                 *bad-id*) printf '{"id":999,"result":{"ok":true},"events":[]}\n' ;;
             esac
             exit 0 ;;
@@ -208,36 +234,71 @@ done
         let binary = profile.path().join("agent-desktop-fixture");
         fs::write(&binary, fixture).unwrap();
         fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
-        for mode in ["eof", "timeout", "bad-id"] {
+        for mode in ["eof", "stalled", "bad-id"] {
             let root = profile.path().join(mode);
-            fs::create_dir(&root).unwrap();
+            let home = root.join("agent-desktop");
+            fs::create_dir_all(&home).unwrap();
+            let announced = home.join("got");
+            assert!(Command::new("mkfifo")
+                .arg(&announced)
+                .status()
+                .unwrap()
+                .success());
+            let answered = |replies: &Receiver<Reply>, _: Instant| replies.recv().ok();
+            let stalled = |_: &Receiver<Reply>, _: Instant| {
+                assert_eq!(fs::read_to_string(&announced).unwrap(), "got\n");
+                None
+            };
+            let lost: Wait = if mode == "stalled" {
+                &stalled
+            } else {
+                &answered
+            };
             let mut slot = None;
-            let mut call = |action: &str, timeout: Duration| {
-                Daemon::request(
+            let mut call = |action: &str, wait: Wait| {
+                Daemon::request_waiting(
                     &mut slot,
                     &binary,
                     &root,
                     "fixture",
                     &[action.into()],
                     None,
-                    Instant::now() + timeout,
+                    Instant::now() + Duration::from_secs(3600),
+                    wait,
                 )
                 .0
             };
-            let failed = call("click", Duration::from_millis(500));
+            let failed = call("click", lost);
             assert_eq!(
                 failed["error"]["code"], "UNKNOWN_RESULT",
                 "{mode}: {failed}"
             );
             assert_eq!(failed["error"]["disposition"]["retry"], "unsafe");
-            let first = call("status", Duration::from_secs(2));
-            let second = call("status", Duration::from_secs(2));
+            let first = call("status", &answered);
+            let second = call("status", &answered);
             assert_eq!(first["ok"], true, "{mode}: {first}");
             assert_eq!(second["pid"], first["pid"], "the replacement stays alive");
             assert_eq!(
-                fs::read_to_string(root.join("agent-desktop/requests")).unwrap(),
+                fs::read_to_string(home.join("requests")).unwrap(),
                 "click\n"
             );
         }
+    }
+
+    #[test]
+    fn a_request_past_its_deadline_is_never_sent() {
+        let profile = tempfile::tempdir().unwrap();
+        let mut slot = None;
+        let (result, _) = Daemon::request(
+            &mut slot,
+            &profile.path().join("missing"),
+            profile.path(),
+            "fixture",
+            &["click".into()],
+            None,
+            Instant::now(),
+        );
+        assert_eq!(result["error"]["code"], "UNKNOWN_RESULT");
+        assert!(slot.is_none());
     }
 }
