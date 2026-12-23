@@ -64,6 +64,11 @@ tauri-build = { version = "2.7.4", features = [] }
 [profile.dev]
 debug = 0
 
+# SQLite is C code built from source. Unoptimized, it makes every test that opens a workspace
+# several times slower.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
+
 [profile.release]
 strip = true
 lto = "thin"

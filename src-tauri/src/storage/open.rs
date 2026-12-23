@@ -8,6 +8,7 @@ pub(crate) fn open(path: impl AsRef<Path>) -> Result<Connection> {
 pub(crate) fn open_with_flags(path: impl AsRef<Path>, flags: OpenFlags) -> Result<Connection> {
     #[cfg(test)]
     TEST_OPENS.with(|count| count.set(count.get() + 1));
+    t2e_worker::storage::prepare();
     Connection::open_with_flags(path, flags).map(configure)
 }
 
@@ -45,6 +46,37 @@ pub(crate) fn native_controls(root: &Path) -> std::result::Result<Connection, St
 #[cfg(test)]
 thread_local! {
     static TEST_OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Tests open SQLite in many ways and in any order, so the test program prepares it while it
+/// loads, before the first test starts.
+#[cfg(test)]
+#[used]
+#[cfg_attr(target_vendor = "apple", link_section = "__DATA,__mod_init_func")]
+#[cfg_attr(not(target_vendor = "apple"), link_section = ".init_array")]
+static PREPARE_BEFORE_TESTS: extern "C" fn() = {
+    extern "C" fn prepare() {
+        t2e_worker::storage::prepare();
+    }
+    prepare
+};
+
+#[cfg(test)]
+#[test]
+fn sqlite_keeps_no_memory_counters_so_threads_do_not_queue_on_one_lock() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE kept(body); INSERT INTO kept VALUES(zeroblob(200000));")
+        .unwrap();
+    let (mut used, mut peak) = (0, 0);
+    let code = unsafe {
+        rusqlite::ffi::sqlite3_status(
+            rusqlite::ffi::SQLITE_STATUS_MEMORY_USED,
+            &mut used,
+            &mut peak,
+            0,
+        )
+    };
+    assert_eq!((code, used, peak), (rusqlite::ffi::SQLITE_OK, 0, 0));
 }
 
 #[cfg(test)]
