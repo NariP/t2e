@@ -82,7 +82,7 @@ export function CommandBarPanel({
   return (
     <form
       ref={frame}
-      className="absolute inset-x-3 top-2 flex flex-col gap-1 rounded-3xl border bg-card px-2 py-1.5 text-card-foreground shadow-lg"
+      className="absolute inset-x-3 top-2 flex flex-col gap-1 rounded-3xl border bg-card px-2 py-1.5 text-card-foreground shadow-lg cursor-grab active:cursor-grabbing"
       onPointerDown={(event) => startOverlayDrag(event, onFrameError)}
       onSubmit={(event) => {
         event.preventDefault();
