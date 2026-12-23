@@ -71,7 +71,7 @@ export const slashCommands = [
   {
     name: "board",
     label: "협업 보드",
-    description: "프로젝트 태스크 점유·완료와 인계 멘션 확인",
+    description: "프로젝트 태스크 점유·완료와 인계 멘션 확인. 봇 대화에서는 봇의 작업 보드",
     panel: "swarm",
   },
   {

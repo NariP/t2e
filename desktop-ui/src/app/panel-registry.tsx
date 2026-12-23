@@ -1,5 +1,6 @@
 import type { Page } from "@/app/navigation";
 import {
+  BoardPanel,
   BotSidePanel,
   BrowserWorkspace,
   ChromePanel,
@@ -20,7 +21,6 @@ import {
   SimulatorPanel,
   SkillManager,
   SubscriptionLimits,
-  SwarmBoardPanel,
   TaskPanel,
   TerminalPanel,
   WeatherPanel,
@@ -126,7 +126,7 @@ const panelRenderers: Record<RenderedPanelId, PanelRender> = {
       />
     );
   },
-  swarm: (p) => <SwarmBoardPanel scope={p.scope} />,
+  swarm: (p) => <BoardPanel scope={p.scope} />,
   tasks: () => <TaskPanel />,
   changes: (p) => <CodeViewPanel projectId={p.scope.split(":")[2] || ""} />,
   memory: projectContext("memory"),
