@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { helpers, screen } from "./bot-helpers.mjs";
 import {
+  answersHandled,
   ask,
   conversationApp,
   dom,
@@ -205,7 +206,7 @@ test("AC-51 a connector's four actions show their classification, a bot's send i
   assert.deepEqual(await sends(app), [], "nothing is sent before the approval");
   button(held, "거절").click();
   await until(() => !pane().querySelector(".approval-card"), "denied approval closes");
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(await answersHandled(app, 1), 1, "the denial is answered once");
   assert.deepEqual(await sends(app), [], "a denied send sends nothing");
 
   await s.say(await s.openBot("Order Helper"), "주문 알림 보내 줘");
@@ -213,7 +214,7 @@ test("AC-51 a connector's four actions show their classification, a bot's send i
   button(allowed, "이번만 허용").click();
   await until(async () => (await sends(app)).length === 1, "one send after the approval");
   await until(() => !pane().querySelector(".approval-card"), "allowed approval closes");
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(await answersHandled(app, 2), 2, "the approval is answered once");
   assert.equal((await sends(app)).length, 1, "the approved send goes once");
 
   await ui.openProjects();
@@ -232,7 +233,7 @@ test("AC-51 a connector's four actions show their classification, a bot's send i
   assert.equal((await sends(app)).length, 1, "the project send waits for its approval");
   button(mine, "이번만 허용").click();
   await until(async () => (await sends(app)).length === 2, "the project send after allowing");
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(await answersHandled(app, 3), 3, "the project approval is answered once");
   assert.equal((await sends(app)).length, 2);
   for (const sent of await sends(app)) assert.match(sent, new RegExp(`^started ${saved.id}\\n`));
   assert.equal(api.seen.connections, 0, "nothing reached the stand-in address by another route");

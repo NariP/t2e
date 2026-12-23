@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { botApp, helpers, noErrors, screen, until } from "./bot-helpers.mjs";
+import { botApp, helpers, noErrors, screen, settledRender, until } from "./bot-helpers.mjs";
 
 test("a bot composer follows the model table, keeps sign-in in place and lets one chat differ until it is reset", async (t) => {
   const app = await botApp(t);
@@ -105,10 +105,11 @@ test("an asynchronous run failure appears only in the affected chat", async (t) 
   const fail = (id, reason) =>
     app.view.emit("t2e:run-error", { thread: id, request: crypto.randomUUID(), reason });
   fail(other, "unrelated failure");
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await settledRender(app.view);
   assert.ok(!s.text().includes("unrelated failure"));
   fail(thread, "saving the result failed");
   await until(() => s.text().includes("saving the result failed"), "run failure", 2500);
+  assert.ok(!s.text().includes("unrelated failure"), "the other chat's failure stays out");
   await s.openBot("Reviewer");
   await until(() => s.text().includes("unrelated failure"), "other failure", 2500);
   await until(

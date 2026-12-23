@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { botApp, helpers, noErrors, options, screen, until } from "./bot-helpers.mjs";
+import {
+  botApp,
+  helpers,
+  noErrors,
+  options,
+  screen,
+  taskFinishedAt,
+  until,
+} from "./bot-helpers.mjs";
 
 test("a bot plans steps, hands at most three at once to a project, reports a finished task first in its chat, frees stopped slots and archives finished work after 30 minutes", async (t) => {
   const app = await botApp(t);
@@ -106,9 +114,10 @@ test("a bot plans steps, hands at most three at once to a project, reports a fin
   );
   await s.say(box, "하나 더 맡겨 줘");
   await until(async () => (await tasks()).length === 5, "slot freed by the stop");
-  const now = Math.floor(Date.now() / 1000);
-  assert.equal(await app.backend.invoke("fixture_archive_tick", { at: now + 1700 }), 0);
-  assert.equal(await app.backend.invoke("fixture_archive_tick", { at: now + 1900 }), 1);
+  const finished = taskFinishedAt(app, first.id);
+  assert.equal(typeof finished, "number", "the first task has a finish time");
+  assert.equal(await app.backend.invoke("fixture_archive_tick", { at: finished + 1700 }), 0);
+  assert.equal(await app.backend.invoke("fixture_archive_tick", { at: finished + 1900 }), 1);
   assert.equal((await tasks()).find((x) => x.id === first.id).detail, "archived");
   app.view.emit("t2e:jobs");
   await until(

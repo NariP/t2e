@@ -24,6 +24,21 @@ export const models = {
 const ready = { installed: true, subscription: true };
 
 export const until = (read, name, timeout) => waitFor(read, name, { timeout });
+const frame = (view) =>
+  new Promise((resolve) => view.doc.defaultView.requestAnimationFrame(resolve));
+export async function settledRender(view, request) {
+  await request;
+  await frame(view);
+  await frame(view);
+}
+const isRefresh = ({ command, args }) =>
+  command === "workspace_query" && args.summary === true && args.request?.kind === "rendererIndex";
+export async function refreshed(app, view) {
+  const refreshes = () => app.backend.calls.filter(isRefresh).length;
+  const seen = refreshes();
+  await until(() => refreshes() >= seen + 2, "a workspace refresh that started after this point");
+  await settledRender(view, ask(app, { kind: "rendererIndex" }));
+}
 
 export async function conversationApp(t, sections = {}, options = {}) {
   const root = await mkdtemp(join(tmpdir(), "t2e-conversations-"));
@@ -66,6 +81,20 @@ export async function ledger(app, name) {
     .map((line) => JSON.parse(line));
 }
 export const runs = (app) => ledger(app, "fixture-run-calls.jsonl");
+const isAnswer = (call) =>
+  call.command === "workspace_mutate" && call.args.request?.kind === "answerDecision";
+export async function answersHandled(app, count) {
+  const { calls } = app.backend;
+  await until(() => {
+    const sent = calls.flatMap((call, at) => (isAnswer(call) ? [at] : []));
+    return (
+      sent.length >= count &&
+      calls.slice(sent[count - 1]).some((call) => call.command === "workspace_drain")
+    );
+  }, `answer ${count} and the drain after it sent to the host`);
+  await ask(app, { kind: "rendererIndex" });
+  return calls.filter(isAnswer).length;
+}
 
 export function dom(view) {
   const w = view.doc.defaultView;

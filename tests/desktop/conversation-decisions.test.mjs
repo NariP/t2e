@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import {
   act,
+  answersHandled,
   ask,
   conversationApp,
   dom,
@@ -42,11 +43,12 @@ test("a question and an approval raised by the runner show as cards in that conv
   await until(() => card()?.textContent.includes("Proceed with the review?"), "approval card");
   await ui.click("거절");
   await until(async () => (await pending()).length === 0, "approval denied");
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  assert.ok(
-    !(await runs(app)).some((row) => row.text.startsWith("Proceed with the review?")),
-    "a denied approval does not continue the run",
-  );
+  assert.equal(await answersHandled(app, 2), 2, "the denial is answered once");
+  const continued = async () =>
+    (await runs(app))
+      .map((row) => row.text)
+      .filter((text) => text.startsWith("Proceed with the review?"));
+  assert.deepEqual(await continued(), [], "a denied approval does not continue the run");
   await ui.send("Fixture approval request");
   await until(
     () => card()?.textContent.includes("Proceed with the review?"),
@@ -58,6 +60,11 @@ test("a question and an approval raised by the runner show as cards in that conv
     "approval returned to the conversation",
   );
   assert.equal(approved.thread, thread.id);
+  assert.deepEqual(
+    await continued(),
+    ["Proceed with the review?\napprove"],
+    "only the allowed approval continued the run",
+  );
   assert.deepEqual(problems(app), []);
 });
 

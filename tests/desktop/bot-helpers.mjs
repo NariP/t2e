@@ -1,7 +1,10 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { openApp } from "./app.mjs";
 import { waitFor } from "./dom-fixture.mjs";
+
+export { refreshed, settledRender } from "./conversation-helpers.mjs";
 
 export const organizations = {
   organizations: [
@@ -27,8 +30,20 @@ export async function botApp(t, extra = {}) {
   });
 }
 
-export const pause = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
+const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
 export const until = (read, name, timeout) => waitFor(read, name, { timeout });
+
+export function taskFinishedAt(app, id) {
+  const db = new DatabaseSync(join(app.root, "workspace.sqlite3"), {
+    readOnly: true,
+    timeout: 5000,
+  });
+  try {
+    return db.prepare("SELECT finished FROM tasks WHERE child_thread_id=?").get(id)?.finished;
+  } finally {
+    db.close();
+  }
+}
 
 export function helpers(app) {
   const act = (request) => app.backend.invoke("workspace_mutate", { request });
@@ -73,7 +88,7 @@ export function screen(app) {
     );
   const click = async (name, root) => {
     (await button(name, root)).click();
-    await pause(0);
+    await nextTask();
   };
   const shows = (value) => until(() => text().includes(value), `"${value}" on screen`);
   async function openBot(name) {
@@ -101,7 +116,7 @@ export function screen(app) {
       "send button",
     );
     send.click();
-    await pause(0);
+    await nextTask();
   }
   async function today(value) {
     const box = await until(

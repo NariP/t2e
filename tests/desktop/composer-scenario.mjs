@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { setTimeout as delay } from "node:timers/promises";
+import { waitFor } from "./dom-fixture.mjs";
 
 export async function composerScenario(view, box, submissions, shortcut = false) {
   const w = view.doc.defaultView;
@@ -15,7 +15,7 @@ export async function composerScenario(view, box, submissions, shortcut = false)
   const text = "한글 입력";
   type.call(box, text);
   box.dispatchEvent(new w.Event("input", { bubbles: true }));
-  await delay(0);
+  await new Promise((resolve) => setTimeout(resolve, 0));
   const keys = shortcut ? { ctrlKey: true } : {};
   assert.ok(enter({ ...keys, isComposing: true }));
   assert.ok(enter({ ...keys, keyCode: 229 }));
@@ -24,7 +24,10 @@ export async function composerScenario(view, box, submissions, shortcut = false)
   assert.equal(box.value, text);
   assert.deepEqual(await submissions(), []);
   assert.equal(enter(keys), false);
-  for (let n = 0; n < 200 && !(await submissions()).length; n++) await delay(25);
+  await waitFor(async () => (await submissions()).length, "the composer submission", {
+    timeout: 15000,
+    doc: view.doc,
+  });
   assert.deepEqual(await submissions(), [text]);
   assert.equal(form.dataset.slot, "chat-composer");
 }

@@ -10,6 +10,7 @@ import {
   ledger,
   problems,
   projectWith,
+  settledRender,
   until,
 } from "./conversation-helpers.mjs";
 
@@ -243,7 +244,7 @@ test("AC-23 an add-on draft whose panel entry path has no file is refused by the
     results.map((row) => [row.action, row.result]),
     [["addon_draft", { error: "Missing package entry: panels/lists.json" }]],
   );
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  await settledRender(view);
   assert.equal(view.doc.querySelectorAll('[aria-label$=" 초안"]').length, 0, "no draft card");
   assert.deepEqual(
     await library(app, { op: "list", context: { organization: "personal", project } }),

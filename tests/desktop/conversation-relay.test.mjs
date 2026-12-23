@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { uiClock } from "../support/ui-clock.mjs";
 import {
   act,
   ask,
@@ -10,6 +11,7 @@ import {
   problems,
   projectWith,
   runs,
+  settledRender,
   until,
 } from "./conversation-helpers.mjs";
 
@@ -80,7 +82,8 @@ test("asked in chat, the agent passes this conversation's answer to another conv
 });
 
 test("asked in chat, the agent uses session_inquiry to ask another conversation with live progress and return its answer, and to leave a notice without starting a run", async (t) => {
-  const app = await conversationApp(t);
+  const clock = uiClock({ minimum: 4000 });
+  const app = await conversationApp(t, {}, { configureWindow: clock.attach });
   const { id: project } = await projectWith(app);
   const source = (await act(app, { kind: "newThread", space: project, title: "Asking topic" })).id;
   const target = (await act(app, { kind: "newThread", space: project, title: "Design topic" })).id;
@@ -125,11 +128,23 @@ test("asked in chat, the agent uses session_inquiry to ask another conversation 
   pane("Asking topic").dispatchEvent(new ui.w.MouseEvent("click", { bubbles: true }));
   await until(() => pane("Asking topic").classList.contains("focused"), "asking focused");
   const progress = () => pane("Asking topic").querySelector(".inquiry-progress")?.textContent;
+  const afterProgressRead = (read, name) =>
+    until(async () => {
+      await clock.advance(4000);
+      return read();
+    }, name);
+  const progressReads = () =>
+    app.backend.calls.filter(
+      ({ command, args }) =>
+        command === "workspace_query" &&
+        args.request.kind === "relayReceipts" &&
+        args.request.id === source,
+    ).length;
 
   const box = pane("Asking topic").querySelector('textarea[aria-label="프로젝트 작업 요청"]');
   ui.type(box, "Ask Design topic about palette");
   ui.key(box, "Enter");
-  await until(
+  await afterProgressRead(
     () => progress() === '"Design topic"에 물어볼 차례를 기다리는 중',
     "progress line appears in the asking conversation",
   );
@@ -139,7 +154,7 @@ test("asked in chat, the agent uses session_inquiry to ask another conversation 
     "target conversation runs the inquiry",
   );
   assert.equal(asked.text, "Which palette did we pick?");
-  await until(
+  await afterProgressRead(
     () =>
       pane("Asking topic").querySelectorAll('article[aria-label$="답변"]').length === 3 &&
       !progress(),
@@ -172,11 +187,25 @@ test("asked in chat, the agent uses session_inquiry to ask another conversation 
     "notice posted in the target conversation",
   );
   await app.backend.invoke("workspace_drain", { id: target });
-  await new Promise((resolve) => setTimeout(resolve, 300));
   assert.equal(
     (await runs(app)).filter((row) => row.thread === target).length,
     1,
     "a notice does not start a target run",
+  );
+  const readBefore = progressReads();
+  await afterProgressRead(
+    () => progressReads() > readBefore,
+    "the asking pane reads its questions again",
+  );
+  const receipts = ask(app, { kind: "relayReceipts", id: source });
+  await settledRender(view, receipts);
+  assert.deepEqual(
+    (await receipts).map((r) => [r.action, r.state]).sort(),
+    [
+      ["ask", "done"],
+      ["notify", "done"],
+    ],
+    "the notice is recorded as delivered",
   );
   assert.ok(!progress(), "a notice leaves no progress indicator");
   assert.deepEqual(problems(app), []);

@@ -9,6 +9,7 @@ import {
   dom,
   problems,
   projectWith,
+  settledRender,
   until,
 } from "./conversation-helpers.mjs";
 
@@ -330,8 +331,15 @@ test("AC-48 a personal workflow is shared with a company project only after 공�
   await ui.click("research");
   await ui.send("Report에 열 추가 단계를 넣어 줘");
   await ui.shows("Local runner response");
-  await new Promise((r) => setTimeout(r, 300));
-  assert.equal(cards(view, "워크플로 초안").length, 0, "no draft card outside the shared scope");
+  await ui.shows(
+    "addon_draft: That package is not an original you can change in this conversation.",
+  );
+  await settledRender(view);
+  assert.equal(
+    view.doc.querySelectorAll('[aria-label$=" 초안"]').length,
+    0,
+    "no draft card outside the shared scope",
+  );
   const same = await library(app, { op: "get", id: made.id, context: owner });
   assert.deepEqual(
     [same.revision, same.bundle.manifest.steps],

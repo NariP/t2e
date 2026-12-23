@@ -7,6 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { buildTauriFeed } from "../../scripts/create-tauri-update.mjs";
 import { openApp } from "./app.mjs";
+import { settledRender } from "./conversation-helpers.mjs";
 import { buildFixtureBinary, cleanup, host } from "./fixture-host.mjs";
 
 const app = "UpdateFixture.app";
@@ -132,7 +133,7 @@ test(
       "release check",
     );
     assert.equal(await opened.backend.invoke("release_status"), null);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await settledRender(view);
     assert.equal(updateButtons(view).length, 0);
   },
 );

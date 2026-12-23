@@ -7,6 +7,7 @@ import {
   options,
   organizations,
   screen,
+  taskFinishedAt,
   until,
 } from "./bot-helpers.mjs";
 
@@ -41,8 +42,9 @@ test("a bot's daily report is off by default and, once turned on in its settings
     request: { id: task.id, request: "tidy", text: "Tidy the synthetic notes" },
     options,
   });
-  const now = Math.floor(Date.now() / 1000);
-  const due = Math.ceil((now + 120) / 60) * 60;
+  const finished = taskFinishedAt(app, task.id);
+  assert.equal(typeof finished, "number", "the task has a finish time");
+  const due = Math.ceil((finished + 120) / 60) * 60;
   const reports = async () => (await h.index()).sessions.filter((x) => x.title === "봇 일일 보고");
   assert.equal(await app.backend.invoke("fixture_report_tick", { at: due + 3600 }), null);
   assert.deepEqual(await reports(), []);

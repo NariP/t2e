@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { act, conversationApp, dom, pause, projectWith, until } from "./conversation-helpers.mjs";
+import { act, conversationApp, dom, projectWith, until } from "./conversation-helpers.mjs";
 
 const slide = await readFile("tests/creative/fixtures/slide.png");
 const pixel = Buffer.from(
@@ -189,16 +189,18 @@ async function studio(t) {
 }
 
 async function tick(s, until) {
+  const waiting = await s.app.backend.invoke("creative_action", {
+    request: { op: "status", org: "personal" },
+  });
+  assert.ok(waiting.length > 0, "a generation is waiting");
+  const queued = Math.max(...waiting.map((job) => job.created));
   for (let i = 0; i < 20; i++) {
-    await s.app.backend.invoke("fixture_creative_tick", {
-      now: Math.floor(Date.now() / 1000) + 60 * i,
-    });
+    await s.app.backend.invoke("fixture_creative_tick", { now: queued + 60 * i });
     const media = await s.app.backend.invoke("media_list", { thread: s.thread });
     if (until(media)) {
       s.view.emit("t2e:jobs");
       return media;
     }
-    await pause(20);
   }
   throw Error("Generation did not finish");
 }

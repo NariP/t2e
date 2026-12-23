@@ -43,8 +43,7 @@ test("a bot opened from the Bots rail shows a message box and a sent message is 
     "send button",
   );
   send.click();
-  let stored;
-  for (let i = 0; i < 200 && !stored; i++) {
+  const stored = await view.find(async () => {
     const index = await app.backend.invoke("workspace_query", {
       request: { kind: "rendererIndex" },
     });
@@ -56,10 +55,10 @@ test("a bot opened from the Bots rail shows a message box and a sent message is 
       if (
         feed.messages.some((m) => m.role === "user" && m.text === "Summarize the synthetic notes")
       )
-        stored = chat;
+        return chat;
     }
-    if (!stored) await new Promise((resolve) => setTimeout(resolve, 20));
-  }
+    return null;
+  }, "the message stored in the bot conversation");
   assert.ok(stored, "the message is stored in the bot conversation");
   assert.ok(!view.doc.body.textContent.includes("프로젝트 폴더를 연결하세요"));
   const index = await app.backend.invoke("workspace_query", { request: { kind: "rendererIndex" } });

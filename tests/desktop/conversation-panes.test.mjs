@@ -7,6 +7,7 @@ import {
   problems,
   projectWith,
   runs,
+  settledRender,
   until,
 } from "./conversation-helpers.mjs";
 
@@ -137,8 +138,9 @@ test("with the pointer, dragging a pane title onto another pane moves it there, 
   pointer(heading("Left topic"), "pointerdown", 100);
   pointer(w, "pointermove", 103);
   pointer(w, "pointerup", 103);
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  await settledRender(view);
   assert.equal(titles().join("|"), "Left topic|Middle topic|Right topic", "a press is not a drag");
+  assert.equal(ui.all("[data-dragging], [data-drop-side]").length, 0, "a press leaves no marks");
 
   pointer(heading("Left topic"), "pointerdown", 100);
   pointer(w, "pointermove", 750);
@@ -161,14 +163,17 @@ test("with the pointer, dragging a pane title onto another pane moves it there, 
   await until(() => panes()[0].getAttribute("data-drop-side") === "before", "drop before shown");
   ui.key(w, "Escape");
   pointer(w, "pointerup", 100);
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  await until(
+    () => !ui.all("[data-dragging], [data-drop-side]").length,
+    "drag marks cleared after Escape",
+  );
   assert.equal(titles().join("|"), "Middle topic|Right topic|Left topic", "Escape cancels a drag");
 
   const divider = () => view.doc.querySelector('[role="separator"][aria-label="패널 1 너비 조절"]');
   const width = () => divider().getAttribute("aria-valuenow");
   assert.equal(width(), "50");
   pointer(divider(), "pointermove", 390);
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await settledRender(view);
   assert.equal(width(), "50", "moving without pressing does not resize");
   pointer(divider(), "pointerdown", 300);
   pointer(divider(), "pointermove", 390);
@@ -179,7 +184,7 @@ test("with the pointer, dragging a pane title onto another pane moves it there, 
   await until(() => width() === "25", "width stops at 25%");
   pointer(divider(), "pointerup", 10);
   pointer(divider(), "pointermove", 300);
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await settledRender(view);
   assert.equal(width(), "25", "releasing ends the resize");
   assert.deepEqual(problems(app), []);
 });

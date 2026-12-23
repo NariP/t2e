@@ -126,12 +126,10 @@ test("the polish panel sends the original with the chosen Gemini account and the
     "humanizer off",
   );
   await view.click("Flash로 윤문");
-  let nextCalls = [];
-  for (let i = 0; i < 100 && nextCalls.length < 2; i++) {
-    nextCalls = await ledger(app).catch(() => nextCalls);
-    if (nextCalls.length >= 2) break;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
+  const nextCalls = await view.find(async () => {
+    const recorded = await ledger(app).catch(() => []);
+    return recorded.length >= 2 ? recorded : null;
+  }, "second polish ledger call");
   const plain = nextCalls[1];
   assert.ok(plain, "second polish ledger call recorded");
   assert.doesNotMatch(plain.body.systemInstruction.parts[0].text, /명사형/);
