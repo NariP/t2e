@@ -1,6 +1,8 @@
 mod commands;
 mod conversation;
 pub use commands::*;
+mod prefetch;
+pub use prefetch::command_bar_prefetch;
 mod window;
 mod windows;
 pub use windows::{command_bar_pick, WindowRef};
@@ -30,6 +32,7 @@ pub fn window_permits(label: &str, command: &str, url: &url::Url, development: b
                 | "command_bar_dismiss"
                 | "command_bar_clear"
                 | "command_bar_pick"
+                | "command_bar_prefetch"
                 | "command_bar_fit"
                 | "command_bar_drag"
                 | "command_bar_input"

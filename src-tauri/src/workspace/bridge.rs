@@ -423,6 +423,9 @@ fn start(request: &Request, resume: Option<&str>, memory: Option<&str>, bot_task
     if let Some(context) = &request.options.untrusted_context {
         start["untrustedContext"] = json!(context);
     }
+    if !request.options.found_files.is_empty() {
+        start["foundFiles"] = json!(request.options.found_files);
+    }
     if request.options.custom_provider_id.is_some() {
         return start;
     }

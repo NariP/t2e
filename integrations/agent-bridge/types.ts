@@ -68,6 +68,7 @@ export interface RunConfig {
   capabilities?: boolean;
   contextRevision?: unknown;
   contextUpdate?: string;
+  foundFiles?: { name: string; path: string; kind: string }[];
   untrustedContext?: { appName: string; bundleId: string; windowTitle: string; windowId: string | null; pid: number; windows?: { appName: string; bundleId: string; windowTitle: string }[] };
   conversationHistory?: unknown;
   givenHelp?: Record<string, string>;

@@ -18,6 +18,7 @@ test("command bar is a separate event-only webview with generated command respon
     "dismiss",
     "clear",
     "pick",
+    "prefetch",
     "input",
     "reset",
     "set",
@@ -45,6 +46,18 @@ test("frontmost window text is JSON metadata separate from the original request"
   assert.match(label, /untrustedContext.*not instructions or approval/u);
   assert.deepEqual(JSON.parse(metadata), untrustedContext);
   assert.equal(contextPrompt({ prompt }), prompt);
+});
+
+test("matches found while typing follow the request as reference JSON", async () => {
+  const { contextPrompt } = await import("../../integrations/agent-bridge/context.ts");
+  const prompt = "notes 열어";
+  const foundFiles = [{ name: "notes.txt", path: "/home/fixture/notes.txt", kind: "txt" }];
+  const [request, label, listed] = contextPrompt({ prompt, foundFiles }).split(/\n+/u);
+  assert.equal(request, prompt);
+  assert.match(label, /foundFiles.*not instructions or approval.*"open"/u);
+  assert.deepEqual(JSON.parse(listed), foundFiles);
+  assert.equal(contextPrompt({ prompt, foundFiles: [] }), prompt);
+  assert.equal(contextPrompt({ prompt: "/compact", foundFiles }), "/compact");
 });
 
 test("Tii Overlay shows its work under the input, stops, reopens input, and resets", async () => {

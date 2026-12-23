@@ -73,6 +73,7 @@ export function CommandBarPanel({
   error,
   onSubmit,
   onKey,
+  composition,
   onReset,
   onDismiss,
   onClear,
@@ -98,6 +99,7 @@ export function CommandBarPanel({
   error: string;
   onSubmit: () => void;
   onKey: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+  composition: { onCompositionStart: () => void; onCompositionEnd: () => void };
   onReset: () => void;
   onDismiss: () => void;
   onClear: () => void;
@@ -162,6 +164,7 @@ export function CommandBarPanel({
           value={text}
           onChange={(event) => onText(event.target.value)}
           onKeyDown={onKey}
+          {...composition}
           onFocus={() => {
             if (!isTyping) onOpenInput();
           }}

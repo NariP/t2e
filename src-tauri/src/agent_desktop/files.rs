@@ -339,6 +339,14 @@ pub(super) fn execute(
 }
 
 fn spotlight(query: &Query, roots: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    spotlight_within(query, roots, Duration::from_secs(3))
+}
+
+fn spotlight_within(
+    query: &Query,
+    roots: &[PathBuf],
+    budget: Duration,
+) -> Result<Vec<PathBuf>, String> {
     use std::io::{BufRead, BufReader};
     let mut command = std::process::Command::new("/usr/bin/mdfind");
     for root in roots {
@@ -360,7 +368,7 @@ fn spotlight(query: &Query, roots: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
             }
         }
     });
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let deadline = std::time::Instant::now() + budget;
     let mut paths = Vec::new();
     while paths.len() < SCAN {
         let left = deadline.saturating_duration_since(std::time::Instant::now());
@@ -389,6 +397,103 @@ fn launch(path: &Path, reveal: bool) -> Result<(), String> {
     } else {
         Err("파일을 열지 못했어요.".into())
     }
+}
+
+const SUGGESTED_PER_WORD: usize = 3;
+const SUGGESTED: usize = 12;
+const TRIMS: usize = 2;
+
+fn rank(path: &Path, wanted: &str) -> u8 {
+    let is_app = path.extension().is_some_and(|ext| ext == "app");
+    match (closeness(path, wanted), is_app) {
+        (0, _) => 0,
+        (_, true) => 1,
+        (1, false) => 2,
+        _ => 3,
+    }
+}
+
+fn named(places: &Places, word: &str, search: &Search<'_>) -> Vec<PathBuf> {
+    let query = Query {
+        words: vec![word.to_owned()],
+        kind: None,
+        folder: None,
+        days: None,
+        limit: SUGGESTED_PER_WORD,
+    };
+    let wanted = word.to_lowercase();
+    let mut found: Vec<(u8, u64, PathBuf)> = search(&query, &places.roots)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|path| places.allows(path))
+        .take(SCAN)
+        .map(|path| (rank(&path, &wanted), modified(&path), path))
+        .collect();
+    found.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
+    found.dedup_by(|a, b| a.2 == b.2);
+    found.truncate(SUGGESTED_PER_WORD);
+    found.into_iter().map(|(_, _, path)| path).collect()
+}
+
+/// Files and apps whose names match the words of a request, best first.
+pub(super) fn suggest(
+    places: &Places,
+    text: &str,
+    search: &(dyn Fn(&Query, &[PathBuf]) -> Result<Vec<PathBuf>, String> + Sync),
+) -> Vec<Value> {
+    let words: Vec<&str> = text
+        .split_whitespace()
+        .filter(|word| word.chars().count() >= 2 && !word.chars().any(char::is_control))
+        .take(WORDS)
+        .collect();
+    let per_word: Vec<Vec<PathBuf>> = std::thread::scope(|scope| {
+        let workers: Vec<_> = words
+            .iter()
+            .map(|word| {
+                scope.spawn(move || {
+                    let letters: Vec<char> = word.chars().collect();
+                    (0..=TRIMS)
+                        .filter(|cut| letters.len() - cut >= 2)
+                        .map(|cut| letters[..letters.len() - cut].iter().collect::<String>())
+                        .map(|tried| named(places, &tried, search))
+                        .find(|found| !found.is_empty())
+                        .unwrap_or_default()
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .map(|worker| worker.join().unwrap_or_default())
+            .collect()
+    });
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for path in per_word.into_iter().flatten() {
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    paths.truncate(SUGGESTED);
+    paths
+        .iter()
+        .map(|path| {
+            let mut item = described(path);
+            item.as_object_mut()
+                .map(|fields| fields.remove("modifiedAt"));
+            item
+        })
+        .collect()
+}
+
+pub(crate) fn suggested(text: &str, budget: Duration) -> Vec<Value> {
+    let Some(home) = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|_| !cfg!(test))
+    else {
+        return Vec::new();
+    };
+    suggest(&Places::mac(home), text, &|query, roots| {
+        spotlight_within(query, roots, budget)
+    })
 }
 
 pub(super) fn handles(args: &Value) -> bool {
@@ -549,5 +654,63 @@ mod tests {
         open(&temp.path().join("apps/Tool.app"), false, false).unwrap();
         assert_eq!(opened.borrow().len(), 3);
         assert_eq!(opened.borrow()[0], (script, true));
+    }
+
+    #[test]
+    fn suggest_finds_each_word_trims_endings_and_ranks_apps_early() {
+        let temp = tempfile::tempdir().unwrap();
+        let places = places(temp.path());
+        let home = temp.path().join("home");
+        let app = temp.path().join("apps/Fixture Notes.app");
+        std::fs::create_dir_all(&app).unwrap();
+        let exact = touch(&home.join("Docs/notes.txt"));
+        let prefix = touch(&home.join("Docs/notes draft.txt"));
+        let loose = touch(&home.join("Docs/old notes.txt"));
+        let hidden = touch(&home.join(".cache/notes.txt"));
+        let plan = touch(&home.join("Docs/plan.pdf"));
+        let asked = std::sync::Mutex::new(Vec::new());
+        let search = |query: &Query, _: &[PathBuf]| {
+            let word = query.words[0].clone();
+            asked.lock().unwrap().push(word.clone());
+            Ok(match word.as_str() {
+                "notes" => vec![
+                    loose.clone(),
+                    hidden.clone(),
+                    prefix.clone(),
+                    app.clone(),
+                    exact.clone(),
+                ],
+                "plan" => vec![plan.clone(), exact.clone()],
+                _ => vec![],
+            })
+        };
+        let found = suggest(&places, "a notes planxy 여섯글자넘는말 notes", &search);
+        assert!(suggest(&places, "  ", &search).is_empty());
+        let paths: Vec<_> = found.iter().map(|item| item["path"].clone()).collect();
+        assert_eq!(
+            paths,
+            [json!(exact), json!(app), json!(prefix), json!(plan)],
+            "three per word, exact name then app then prefix; repeats dropped"
+        );
+        assert_eq!(
+            found[0],
+            json!({"name":"notes.txt","path":exact,"kind":"txt"})
+        );
+        let mut asked = asked.into_inner().unwrap();
+        asked.sort();
+        assert_eq!(
+            asked,
+            [
+                "notes",
+                "notes",
+                "plan",
+                "planx",
+                "planxy",
+                "여섯글자넘",
+                "여섯글자넘는",
+                "여섯글자넘는말"
+            ],
+            "one-letter words are skipped and an unmatched word loses up to two endings"
+        );
     }
 }

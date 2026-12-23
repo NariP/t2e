@@ -14,6 +14,7 @@ fn command_bar_permits_only_its_commands_on_the_shell_origin() {
         "command_bar_dismiss",
         "command_bar_clear",
         "command_bar_pick",
+        "command_bar_prefetch",
         "command_bar_fit",
         "command_bar_drag",
         "command_bar_input",
@@ -138,6 +139,46 @@ fn captured_context_is_not_persisted_in_runner_options() {
     options.untrusted_context = capture().sanitized();
     let saved = serde_json::to_value(options).unwrap();
     assert!(saved.get("untrustedContext").is_none());
+}
+
+#[test]
+fn prefetched_matches_serve_only_the_text_they_were_found_for() {
+    let mut found = prefetch::Prefetch::new();
+    let slow = found.begin();
+    let fresh = found.begin();
+    found.finish(slow, "old".into(), vec![json!({"name":"old"})]);
+    assert_eq!(found.take("old"), None, "a superseded lookup is dropped");
+    let fresh_again = found.begin();
+    assert_ne!(fresh, fresh_again);
+    found.finish(
+        fresh_again,
+        "open notes".into(),
+        vec![json!({"name":"notes"})],
+    );
+    assert_eq!(found.take("other text"), None);
+    found.finish(
+        fresh_again,
+        "open notes".into(),
+        vec![json!({"name":"notes"})],
+    );
+    assert_eq!(
+        found.take(" open notes "),
+        None,
+        "sending ends the lookup it raced"
+    );
+    let last = found.begin();
+    found.finish(last, "open notes".into(), vec![json!({"name":"notes"})]);
+    assert_eq!(
+        found.take(" open notes "),
+        Some(vec![json!({"name":"notes"})])
+    );
+    assert_eq!(found.take("open notes"), None, "matches are used once");
+    let mut options = workspace::Options::builtin(crate::onboarding::RunnerId::Claude);
+    options.found_files = vec![json!({"name":"notes"})];
+    assert!(serde_json::to_value(options)
+        .unwrap()
+        .get("foundFiles")
+        .is_none());
 }
 
 #[test]

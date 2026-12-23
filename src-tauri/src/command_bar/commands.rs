@@ -161,6 +161,7 @@ pub async fn command_bar_submit(
         let root = ProfileRoot(path);
         let (turn, mut options) = conversation::prepare(&root, session.as_deref(), &text)?;
         options.untrusted_context = source;
+        options.found_files = super::prefetch::found(&text);
         if let Some(previous) = previous {
             let db = workspace::model::database(&root.0)?;
             let (status, _) = conversation::run_state(&db, &previous)?;

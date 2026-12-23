@@ -185,6 +185,9 @@ pub struct Options {
     #[serde(skip)]
     #[cfg_attr(test, ts(skip))]
     pub(crate) untrusted_context: Option<crate::command_bar::FrontWindow>,
+    #[serde(skip)]
+    #[cfg_attr(test, ts(skip))]
+    pub(crate) found_files: Vec<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) skills: Vec<SkillTag>,
     pub(crate) runner: RunnerId,
@@ -246,6 +249,7 @@ impl Options {
         Self {
             attachments: vec![],
             untrusted_context: None,
+            found_files: Vec::new(),
             skills: vec![],
             runner,
             tier: None,

@@ -117,6 +117,12 @@ fn rust_ipc_types_match_the_generated_typescript() {
         }),
     );
     commands.insert(
+        "command_bar_prefetch",
+        suspended(&mut bindings, async {
+            crate::command_bar::command_bar_prefetch(missing(), missing()).await
+        }),
+    );
+    commands.insert(
         "command_bar_fit",
         direct(&mut bindings, || {
             crate::command_bar::command_bar_fit(missing(), missing(), missing())

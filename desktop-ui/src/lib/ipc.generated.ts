@@ -415,6 +415,7 @@ export type NativeCommandReplies = {
   command_bar_fit: null;
   command_bar_input: null;
   command_bar_pick: null;
+  command_bar_prefetch: null;
   command_bar_reset: null;
   command_bar_set: Settings;
   command_bar_state: BarStatus;

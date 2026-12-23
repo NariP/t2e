@@ -1,5 +1,6 @@
 import { CommandBarPanel } from "@/components/command-bar-panel";
 import { attempt } from "@/lib/attempt";
+import { usePrefetch } from "@/lib/command-bar-prefetch";
 import { errorMessage } from "@/lib/error-text";
 import { onChangeEventsReady, useHostEvent } from "@/lib/host-events";
 import type { BarStatus } from "@/lib/ipc.generated";
@@ -29,6 +30,11 @@ export default function CommandBar() {
   const isSettled = state?.status === "done" || state?.status === "error";
   const isWatching = sending || (hasWork && !isSettled);
   const decisionReady = state?.canDecide && readyDecision === decisionId;
+  const prefetchError = useCallback(
+    (reason: unknown) => setError(errorMessage(reason, "미리 찾기를 하지 못했어요.")),
+    [],
+  );
+  const composition = usePrefetch(text, mode === "input" && !answering && !sending, prefetchError);
 
   const refresh = useCallback(async () => {
     if (refreshing.current) {
@@ -161,6 +167,7 @@ export default function CommandBar() {
       error={error}
       onSubmit={() => void submit()}
       onKey={onKey}
+      composition={composition}
       onReset={reset}
       onDismiss={dismiss}
       onClear={clear}
