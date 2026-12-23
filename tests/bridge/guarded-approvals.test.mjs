@@ -133,15 +133,17 @@ test("guarded only replays a backend confirmation after consent", async (t) => {
   }
 });
 
-test("ask still gates terminal and browser opens", async (t) => {
-  for (const [action, args] of [
-    ["terminal", openTerminal],
-    ["browser", openBrowser],
+test("ask gates a terminal open and a non-web address, and opens a web page right away", async (t) => {
+  for (const [action, args, expected] of [
+    ["terminal", openTerminal, ["approval", "app_tool"]],
+    ["browser", { action: "navigate", url: "file:///tmp/report.html" }, ["approval", "app_tool"]],
+    ["browser", openBrowser, ["app_tool"]],
   ]) {
     const { events } = await invoke(t, action, args, { permissionMode: "ask" });
     assert.deepEqual(
       events.map((e) => e.type),
-      ["approval", "app_tool"],
+      expected,
+      `${action} ${args.url ?? ""}`,
     );
   }
 });

@@ -26,7 +26,10 @@ const tabs = {
   org: "work",
   value: {
     selectedTabId: "t1",
-    tabs: [{ targetId: "t1", url: "https://shop.test/cart", title: "Cart" }],
+    tabs: [
+      { targetId: "t1", url: "https://shop.test/cart", title: "Cart" },
+      { targetId: "t2", url: "https://other.test/", title: "Other" },
+    ],
   },
 };
 
@@ -74,7 +77,7 @@ async function run(t, sequence, answer, config = {}) {
     if (event.type === "activity" && /자동 허용|계획대로/.test(event.text ?? ""))
       events.push(event);
     if (event.type === "app_tool") {
-      if (["navigate", "evaluate"].includes(event.args.action)) events.push(event);
+      if (["navigate", "evaluate", "execute"].includes(event.args.action)) events.push(event);
       send({
         type: "tool_result",
         id: event.id,
@@ -95,16 +98,17 @@ async function run(t, sequence, answer, config = {}) {
   assert.fail("bridge closed before the run finished");
 }
 
-test("a run-wide allow on a browser step stops asking for the same site and tab only", async (t) => {
+test("a run-wide allow on a browser step stops asking for the same kind on the same site only", async (t) => {
   const step = (action, extra = {}) =>
     toolCall("browser_control", { action, org: "work", tabId: "t1", ...extra });
   const { events } = await run(
     t,
     [
-      step("navigate", { url: "https://shop.test/a" }),
-      step("navigate", { url: "https://shop.test/b" }),
       step("evaluate", { script: "1" }),
-      step("navigate", { url: "https://other.test/" }),
+      step("evaluate", { script: "2" }),
+      step("execute", { steps: [{ op: "click", ref: "@e1" }] }),
+      step("evaluate", { script: "3", tabId: "t2" }),
+      step("navigate", { url: "https://shop.test/b" }),
     ],
     () => ({ allow: true, scope: "run" }),
   );
@@ -112,19 +116,22 @@ test("a run-wide allow on a browser step stops asking for the same site and tab 
     events.map((e) => (e.type === "app_tool" ? `${e.type}:${e.args.action}` : e.type)),
     [
       "approval",
-      "app_tool:navigate",
+      "app_tool:evaluate",
       "activity",
-      "app_tool:navigate",
-      "approval",
       "app_tool:evaluate",
       "approval",
+      "app_tool:execute",
+      "approval",
+      "app_tool:evaluate",
       "app_tool:navigate",
     ],
   );
   const first = events[0].presentation;
   assert.equal(first.task, "Check the cart totals");
   assert.match(first.runGrant, /shop\.test/);
-  assert.match(events[2].detail, /shop\.test\/b/);
+  assert.match(events[2].detail, /shop\.test/);
+  assert.equal(events[4].presentation.runGrant, undefined);
+  assert.match(events[6].presentation.runGrant, /other\.test/);
 });
 
 test("this-time-only answers keep asking for every step", async (t) => {
@@ -174,6 +181,12 @@ test("a planned batch is approved on one card and only its own steps skip asking
         target: "https://shop.test/cart",
         summary: "Open the cart",
       },
+      {
+        tool: "browser_control",
+        action: "evaluate",
+        target: "https://shop.test/cart",
+        summary: "Read the totals",
+      },
       { tool: "send_session", target: "thread-2", summary: "Report to the review thread" },
     ],
   });
@@ -188,26 +201,28 @@ test("a planned batch is approved on one card and only its own steps skip asking
         tabId: "t1",
         url: "https://shop.test/b",
       }),
+      toolCall("browser_control", { action: "evaluate", org: "work", tabId: "t1", script: "1" }),
       command("pnpm build", "c2"),
     ],
     () => ({ allow: true }),
   );
   assert.deepEqual(
     events.map((e) => (e.type === "app_tool" ? `${e.type}:${e.args.action}` : e.type)),
-    ["approval", "activity", "activity", "app_tool:navigate", "approval"],
+    ["approval", "activity", "app_tool:navigate", "activity", "app_tool:evaluate", "approval"],
   );
   const card = events[0].presentation;
   assert.equal(card.title, "작업 계획 승인");
   assert.equal(card.description, "Check the cart and report");
   assert.deepEqual(
     card.steps.map((s) => Boolean(s.caution)),
-    [false, false, true],
+    [false, false, true, true],
   );
   assert.match(events[1].text, /계획대로 실행/);
+  assert.match(events[3].text, /계획대로 실행/);
   assert.equal(results[0].success, true);
   assert.deepEqual(
     results.slice(1).map((r) => r.decision ?? r.success),
-    ["accept", true, "accept"],
+    ["accept", true, true, "accept"],
   );
 });
 
