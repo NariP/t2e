@@ -35,6 +35,7 @@ final class CommandPanel: NSPanel {
         hasShadow = false
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 640, height: 204))
         root.autoresizesSubviews = false
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             for radius in [CGFloat(24), CGFloat(12)] {
                 let view = NSGlassEffectView()
@@ -44,6 +45,7 @@ final class CommandPanel: NSPanel {
                 glass.append(view)
             }
         }
+        #endif
         root.addSubview(content)
         host = content
         contentView = root
@@ -215,7 +217,9 @@ public func commandBarFit(_ height: Double) {
 
 @_cdecl("t2e_command_bar_glass")
 public func commandBarGlass() -> Bool {
+    #if compiler(>=6.2)
     if #available(macOS 26.0, *) { return true }
+    #endif
     return false
 }
 

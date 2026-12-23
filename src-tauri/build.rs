@@ -50,7 +50,7 @@ fn main() {
             .map(|part| part.parse::<u32>().unwrap_or(0));
         let known = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
         if known < (6, 2) {
-            println!("cargo:warning=Voice input is built with the older speech recognizer only: Swift {release} does not know the newer on-device engine (needs Xcode 26 or later).");
+            println!("cargo:warning=Swift {release} does not know macOS 26: voice input uses the older recognizer only and the overlay has no system glass (needs Xcode 26 or later).");
         }
         println!("cargo:rustc-link-search=native={out}");
         println!("cargo:rustc-link-lib=static=t2e_speech");
