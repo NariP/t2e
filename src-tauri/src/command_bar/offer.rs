@@ -1,5 +1,8 @@
-use super::{conversation, notify, owner};
-use crate::{agent_desktop::Unsent, profile::ProfileRoot, workspace::model};
+use super::{
+    conversation::{self, Done},
+    notify, owner,
+};
+use crate::{agent_desktop::Unsent, profile::ProfileRoot};
 use serde::Serialize;
 use serde_json::Value;
 use std::{
@@ -207,9 +210,11 @@ pub fn command_bar_offer(
             .map_err(crate::err)?
             .answer(&id, run, &crate::agent_desktop::run_offered);
     notify(&app);
-    let (session, done) = match answered? {
-        Answered::Closed => return Ok(()),
-        Answered::Opened { session, name } => (session, format!("Opened: {name}")),
+    match answered? {
+        Answered::Closed => Ok(()),
+        Answered::Opened { session, name } => {
+            conversation::note_done(&root, &session, &Done::Opened(&name))
+        }
         Answered::Send(message) => {
             let sent = crate::agent_desktop::send_held(
                 &root.0,
@@ -223,13 +228,10 @@ pub fn command_bar_offer(
                 .sent(&message.id, sent.is_ok());
             notify(&app);
             sent.map_err(|unsent| not_sent(&unsent, crate::upgrade_notice::language(&root.0)))?;
-            (
-                message.session,
-                format!("Sent to {}: {}", message.to, message.body),
-            )
+            let (to, body) = (&message.to, &message.body);
+            conversation::note_done(&root, &message.session, &Done::Sent { to, body })
         }
-    };
-    conversation::note_done(&model::database(&root.0)?, &session, &done)
+    }
 }
 
 fn not_sent(unsent: &Unsent, language: &str) -> String {

@@ -259,6 +259,7 @@ fn a_remembered_request_opens_at_once_and_stays_in_the_conversation() {
     use model::Query;
     use shortcuts::Opened;
     let (_temp, root, db, id) = profile();
+    root.write("onboarding", &json!({"language":"ko"})).unwrap();
     let turn = |request: &str, text: &str| Turn {
         id: id.clone(),
         request: request.into(),

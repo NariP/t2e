@@ -156,27 +156,49 @@ pub(crate) fn latest_requests(db: &Connection, session: &str) -> Result<Vec<Stri
     .map_err(crate::err)
 }
 
-pub(super) fn note_done(db: &Connection, session: &str, done: &str) -> Result<(), String> {
-    crate::workspace::messages::append_assistant(db, session, done).map_err(crate::err)?;
+pub(super) enum Done<'a> {
+    Opened(&'a str),
+    Waiting(&'a str),
+    Sent { to: &'a str, body: &'a str },
+}
+
+impl Done<'_> {
+    pub(super) fn said(&self, language: &str) -> String {
+        let is_korean = language == "ko";
+        match self {
+            Self::Opened(name) if is_korean => format!("바로 열었어요: {name}"),
+            Self::Opened(name) => format!("Opened: {name}"),
+            Self::Waiting(name) if is_korean => format!("실행 버튼을 기다리고 있어요: {name}"),
+            Self::Waiting(name) => format!("Waiting for the run button: {name}"),
+            Self::Sent { to, body } if is_korean => format!("{to}에게 보냈어요: {body}"),
+            Self::Sent { to, body } => format!("Sent to {to}: {body}"),
+        }
+    }
+}
+
+pub(super) fn note_done(root: &ProfileRoot, session: &str, done: &Done) -> Result<(), String> {
+    let db = &model::database(&root.0)?;
+    let said = done.said(crate::upgrade_notice::language(&root.0));
+    crate::workspace::messages::append_assistant(db, session, &said).map_err(crate::err)?;
     model::history::mark(db, session)
 }
 
 pub(super) fn record_waiting(root: &ProfileRoot, turn: &Turn, name: &str) -> Result<(), String> {
-    exchange(root, turn, format!("Waiting for the run button: {name}"))
+    exchange(root, turn, &Done::Waiting(name))
 }
 
 pub(super) fn record(root: &ProfileRoot, turn: &Turn, opened: &Opened) -> Result<(), String> {
-    exchange(root, turn, format!("바로 열었어요: {}", opened.label()))
+    exchange(root, turn, &Done::Opened(&opened.label()))
 }
 
-fn exchange(root: &ProfileRoot, turn: &Turn, answer: String) -> Result<(), String> {
+fn exchange(root: &ProfileRoot, turn: &Turn, done: &Done) -> Result<(), String> {
     let mut db = model::database(&root.0)?;
     model::mutate(
         &mut db,
         Mutation::LocalExchange {
             id: turn.id.clone(),
             text: turn.text.clone(),
-            answer,
+            answer: done.said(crate::upgrade_notice::language(&root.0)),
         },
     )?;
     model::history::mark(&db, &turn.id)

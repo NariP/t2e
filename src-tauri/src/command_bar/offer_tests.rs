@@ -61,7 +61,7 @@ fn a_declined_or_changed_file_is_not_run() {
 
 #[test]
 fn the_newest_words_of_the_person_decide_and_the_next_run_learns_what_ran() {
-    let (_temp, _root, db, id) = crate::command_bar::tests::profile();
+    let (_temp, root, db, id) = crate::command_bar::tests::profile();
     assert!(conversation::latest_requests(&db, &id).unwrap().is_empty());
     for text in ["zeroth", "first", "second", "open setup.command"] {
         db.execute(
@@ -70,7 +70,7 @@ fn the_newest_words_of_the_person_decide_and_the_next_run_learns_what_ran() {
         )
         .unwrap();
     }
-    conversation::note_done(&db, &id, "Opened: setup.command").unwrap();
+    conversation::note_done(&root, &id, &Done::Opened("setup.command")).unwrap();
     assert_eq!(
         conversation::latest_requests(&db, &id).unwrap(),
         ["open setup.command", "second", "first"]
@@ -120,5 +120,32 @@ fn a_message_that_was_not_sent_is_explained_in_the_display_language() {
     for unsent in [Unsent::Changed, Unsent::Failed(String::new())] {
         assert!(korean(&not_sent(&unsent, "ko")));
         assert!(!korean(&not_sent(&unsent, "en")));
+    }
+}
+
+#[test]
+fn what_is_kept_in_the_conversation_follows_the_display_language() {
+    for (done, ko, en) in [
+        (
+            Done::Opened("notes.txt"),
+            "바로 열었어요: notes.txt",
+            "Opened: notes.txt",
+        ),
+        (
+            Done::Waiting("setup.command"),
+            "실행 버튼을 기다리고 있어요: setup.command",
+            "Waiting for the run button: setup.command",
+        ),
+        (
+            Done::Sent {
+                to: "Sam",
+                body: "See you at 7",
+            },
+            "Sam에게 보냈어요: See you at 7",
+            "Sent to Sam: See you at 7",
+        ),
+    ] {
+        assert_eq!(done.said("ko"), ko);
+        assert_eq!(done.said("en"), en);
     }
 }

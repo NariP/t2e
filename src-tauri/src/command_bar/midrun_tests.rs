@@ -71,7 +71,7 @@ fn a_request_sent_during_a_run_opens_beside_it_or_is_left_to_the_runner() {
     assert_eq!(go("open fixture", true).as_deref(), Some("Fixture"));
     assert_eq!(
         bodies(),
-        ["user: open fixture", "assistant: 바로 열었어요: Fixture"]
+        ["user: open fixture", "assistant: Opened: Fixture"]
     );
     assert_eq!(
         shortcuts::recall(&db, "openfixture").unwrap(),
