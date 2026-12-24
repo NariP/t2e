@@ -22,6 +22,10 @@ impl Recording {
         Ok(self.0.replace(session))
     }
 
+    fn release(&mut self, label: &str) -> Option<Session> {
+        self.0.take_if(|session| session.label == label)
+    }
+
     fn route(&mut self, id: Uuid, terminal: bool) -> Option<&'static str> {
         let session = self.0.filter(|session| session.id == id)?;
         if terminal {
@@ -83,6 +87,22 @@ fn native_stop(session: Session, cancel: bool) {
     }
 }
 
+fn cancelled(session: Session) -> serde_json::Value {
+    serde_json::json!({"id":session.id.to_string(),"state":"cancelled","text":"","message":""})
+}
+
+#[cfg(target_os = "macos")]
+fn cancel(session: Session) {
+    native_stop(session, true);
+    if let Some(app) = APP.get() {
+        let _ = app.emit_to(
+            tauri::EventTarget::webview(session.label),
+            "t2e:speech",
+            cancelled(session),
+        );
+    }
+}
+
 #[tauri::command]
 pub fn speech_input_start(
     view: tauri::Webview,
@@ -100,13 +120,11 @@ pub fn speech_input_start(
             "en" => c"en-US",
             _ => return Err("Unsupported speech language.".into()),
         };
-        let app = APP.get_or_init(|| view.app_handle().clone());
+        APP.get_or_init(|| view.app_handle().clone());
         let id = std::ffi::CString::new(session.id.to_string()).map_err(crate::err)?;
         let mut active = ACTIVE_SESSION.lock().map_err(crate::err)?;
         if let Some(old) = active.start(session)? {
-            native_stop(old, true);
-            let _ = app.emit_to(tauri::EventTarget::webview(old.label), "t2e:speech",
-                serde_json::json!({"id":old.id.to_string(),"state":"cancelled","text":"","message":""}));
+            cancel(old);
         }
         unsafe { t2e_speech_start(id.as_ptr(), locale.as_ptr(), receive) };
         Ok(())
@@ -128,13 +146,14 @@ pub fn speech_input_stop(view: tauri::Webview, id: String, cancel: bool) -> Resu
     Ok(())
 }
 
-pub(crate) fn cancel_window(label: &str) {
+pub fn cancel_window(label: &str) {
     #[cfg(target_os = "macos")]
-    if let Ok(mut active) = ACTIVE_SESSION.lock() {
-        if let Some(session) = active.0.filter(|session| session.label == label) {
-            active.0 = None;
-            native_stop(session, true);
-        }
+    if let Some(session) = ACTIVE_SESSION
+        .lock()
+        .ok()
+        .and_then(|mut active| active.release(label))
+    {
+        cancel(session);
     }
 }
 
@@ -161,5 +180,18 @@ mod tests {
         assert_eq!(active.route(bar.id, false), Some(bar.label));
         assert_eq!(active.route(bar.id, true), Some(bar.label));
         assert_eq!(active.route(bar.id, false), None);
+    }
+
+    #[test]
+    fn closing_a_window_ends_only_its_own_recording_and_tells_that_window() {
+        let main = validate("main", &Uuid::new_v4().to_string()).unwrap();
+        let mut active = Recording::default();
+        active.start(main).unwrap();
+        assert_eq!(active.release("command-bar"), None);
+        assert_eq!(active.release("main"), Some(main));
+        assert_eq!(active.release("main"), None);
+        let notice = cancelled(main);
+        assert_eq!(notice["id"], main.id.to_string());
+        assert_eq!(notice["state"], "cancelled");
     }
 }

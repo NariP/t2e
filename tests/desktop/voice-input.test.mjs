@@ -14,6 +14,12 @@ const sending = ["start_assistant", "today_dialogue", "workspace_run", "submit_f
 const heard = (view) =>
   view.doc.querySelector('fieldset[aria-label="음성 입력"] output')?.textContent;
 
+function showWindow(view, shown) {
+  const w = view.doc.defaultView;
+  Object.defineProperty(view.doc, "hidden", { configurable: true, value: !shown });
+  view.doc.dispatchEvent(new w.Event("visibilitychange"));
+}
+
 async function dictation(t, language = "ko", pageLanguage = "ko") {
   const speech = [];
   const app = await openApp(t, {
@@ -84,6 +90,38 @@ test("cancelling dictation stops the Mac listener and leaves the composer unchan
   await view.find(() => heard(view) === "next words", "next live transcript");
   assert.equal(composer.value, "");
   assert.equal(sent().length, 0);
+});
+
+test("the Mac keeps listening while its window is covered and the words still land in the composer", async (t) => {
+  const { view, composer, speech, sent } = await dictation(t);
+  await view.click("마이크로 입력");
+  await view.find(() => speech.length === 1, "speech start");
+  const { id } = speech[0][1];
+  view.emit("t2e:speech", { id, state: "listening", text: "before the browser" });
+  await view.find(() => heard(view) === "before the browser", "live transcript");
+  showWindow(view, false);
+  view.emit("t2e:speech", { id, state: "listening", text: "before the browser covered it" });
+  await view.find(() => heard(view) === "before the browser covered it", "covered transcript");
+  view.emit("t2e:speech", { id, state: "done", text: "before the browser covered it and after" });
+  await view.find(
+    () => composer.value === "before the browser covered it and after",
+    "dictated text",
+  );
+  showWindow(view, true);
+  assert.equal(speech.length, 1, "covering the window never stops the Mac");
+  assert.equal(sent().length, 0);
+});
+
+test("when the Mac cancels a recording the composer goes back to the mic with nothing added", async (t) => {
+  const { view, composer, speech } = await dictation(t);
+  await view.click("마이크로 입력");
+  await view.find(() => speech.length === 1, "speech start");
+  const { id } = speech[0][1];
+  view.emit("t2e:speech", { id, state: "listening", text: "discard this" });
+  await view.find(() => heard(view) === "discard this", "live transcript");
+  view.emit("t2e:speech", { id, state: "cancelled", text: "", message: "" });
+  await view.button("마이크로 입력");
+  assert.equal(composer.value, "");
 });
 
 for (const [language, pageLanguage] of [

@@ -477,6 +477,14 @@ fn main() {
         .build(context())
         .expect("Could not start t2e")
         .run(|_, event| {
+            if let tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::Destroyed,
+                ..
+            } = &event
+            {
+                t2e::speech_input::cancel_window(label);
+            }
             if matches!(event, tauri::RunEvent::Exit) {
                 t2e::renderer::terminals::Terminals::shared().shutdown();
                 onboarding::login::Logins::shared().shutdown();

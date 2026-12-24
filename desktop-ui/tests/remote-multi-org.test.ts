@@ -702,6 +702,43 @@ test("the loading screen on the phone covers the composer and does not scroll wi
   assert.ok(!cover.closest(".remote-messages"), "outside the scrolled list");
   assert.ok(cover.parentElement.querySelector("textarea"), "over the composer too");
 });
+test("leaving the phone screen while dictating stops the mic and keeps the words in the composer", async (t) => {
+  const view = await paired(t, true, true, true);
+  const w = view.doc.defaultView;
+  const mic = { stopped: 0, hear: (_text: string) => {} };
+  w.isTauri = false;
+  w.isSecureContext = true;
+  w.SpeechRecognition = class {
+    onstart?: () => void;
+    onresult?: (event: { results: { transcript: string }[][] }) => void;
+    start() {
+      mic.hear = (transcript) => this.onresult?.({ results: [[{ transcript }]] });
+      this.onstart?.();
+    }
+    stop() {
+      mic.stopped++;
+    }
+    abort() {
+      mic.stopped++;
+    }
+  };
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  const composer = await view.find(() => view.doc.querySelector("textarea"), "composer");
+  await view.click("마이크로 입력");
+  await view.button("음성 입력 완료");
+  mic.hear("said before leaving");
+  await view.find(
+    () => view.doc.querySelector(".voice-input output")?.textContent === "said before leaving",
+    "live transcript",
+  );
+  Object.defineProperty(view.doc, "hidden", { configurable: true, value: true });
+  view.doc.dispatchEvent(new w.Event("visibilitychange"));
+  await view.find(() => composer.value === "said before leaving", "kept words");
+  assert.ok(mic.stopped > 0);
+  mic.hear("said after leaving");
+  await view.button("마이크로 입력");
+  assert.equal(composer.value, "said before leaving");
+});
 test("the phone keeps a conversation it just left and returns to Today after a long absence", async (t) => {
   const view = await paired(t, true, true, true);
   const w = view.doc.defaultView;

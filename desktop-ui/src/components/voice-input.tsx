@@ -15,7 +15,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "re
 import { Button } from "./ui/button";
 import "./voice-input.css";
 import { slotKeys } from "@/lib/keys";
-import { useDocumentEvent } from "@/lib/use-event";
+import { useDocumentEvent, useWindowEvent } from "@/lib/use-event";
 
 type Props = {
   scope: string;
@@ -71,9 +71,15 @@ export function VoiceInput({
     current.current.onActiveChange(false);
   };
   const cancelNow = useEffectEvent(cancel);
+  const stopAndKeepWords = () => {
+    if (!run.current) return;
+    cancel();
+    if (preview.trim()) onChange(appendDictation(value, preview));
+  };
   useDocumentEvent("visibilitychange", () => {
-    if (document.hidden) cancel();
+    if (document.hidden && !isTauri()) stopAndKeepWords();
   });
+  useWindowEvent("pagehide", stopAndKeepWords);
   const prevScope = useRef(scope);
   useEffect(() => {
     if (prevScope.current === scope) return;
