@@ -17,6 +17,7 @@ export type SpeechDriver = {
     signal?: AbortSignal,
   ) => Promise<SpeechSession>;
 };
+const listeningLimit = 5 * 60_000;
 type Recognition = {
   lang: string;
   continuous: boolean;
@@ -187,7 +188,7 @@ export const speechDriver: SpeechDriver = {
       }
     };
     signal?.addEventListener("abort", cancel, { once: true });
-    const timer = setTimeout(stop, 60000);
+    const timer = setTimeout(stop, listeningLimit);
     const startTimer = setTimeout(
       () => finish("error", `음성 인식 서비스가 응답하지 않아요. ${speechFallback}`),
       15000,

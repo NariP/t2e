@@ -4,6 +4,7 @@ import Foundation
 import OSLog
 
 private let speechLog = Logger(subsystem: "app.t2e.desktop", category: "speech-input")
+private let listeningLimit: TimeInterval = 5 * 60
 
 func speechFailureMessage(_ error: NSError) -> String {
     var current: NSError? = error
@@ -202,7 +203,7 @@ private final class SpeechInput: @unchecked Sendable {
             engine.prepare()
             try engine.start()
             emit("listening")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + listeningLimit) {
                 if self.id == id { self.stop(id, false) }
             }
             return true
