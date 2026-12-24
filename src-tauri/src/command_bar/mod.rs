@@ -4,7 +4,7 @@ pub use commands::*;
 mod manage;
 pub(crate) mod midrun;
 pub(crate) mod offer;
-pub(crate) use conversation::latest_request;
+pub(crate) use conversation::latest_requests;
 pub use manage::*;
 pub use offer::*;
 mod prefetch;

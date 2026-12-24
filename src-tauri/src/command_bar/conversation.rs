@@ -148,21 +148,16 @@ pub(super) fn open_remembered(
     Ok(Some(opened))
 }
 
-pub(crate) fn latest_request(db: &Connection, session: &str) -> Result<String, String> {
-    use rusqlite::OptionalExtension;
-    db.query_row(
-        "SELECT body FROM messages WHERE thread_id=? AND role='user' AND internal=0 ORDER BY id DESC LIMIT 1",
-        [session],
-        |row| row.get(0),
+pub(crate) fn latest_requests(db: &Connection, session: &str) -> Result<Vec<String>, String> {
+    db.prepare(
+        "SELECT body FROM messages WHERE thread_id=? AND role='user' AND internal=0 ORDER BY id DESC LIMIT 3",
     )
-    .optional()
-    .map(Option::unwrap_or_default)
+    .and_then(|mut query| query.query_map([session], |row| row.get(0))?.collect())
     .map_err(crate::err)
 }
 
-pub(super) fn note_opened(db: &Connection, session: &str, name: &str) -> Result<(), String> {
-    crate::workspace::messages::append_assistant(db, session, &format!("Opened: {name}"))
-        .map_err(crate::err)?;
+pub(super) fn note_done(db: &Connection, session: &str, done: &str) -> Result<(), String> {
+    crate::workspace::messages::append_assistant(db, session, done).map_err(crate::err)?;
     model::history::mark(db, session)
 }
 

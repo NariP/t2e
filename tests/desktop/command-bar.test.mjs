@@ -409,7 +409,12 @@ test("what a request opened beside the work shows above it and leaves on its own
 
 test("a file that runs code asks on one line with icons and turns into its result", async () => {
   const { buildDesktop, mountDesktop } = await import("./dom-fixture.mjs");
-  const offered = (id) => ({ id, name: "setup.v2.command", path: "/fixture/setup.v2.command" });
+  const offered = (id) => ({
+    id,
+    name: "setup.v2.command",
+    path: "/fixture/setup.v2.command",
+    body: null,
+  });
   let offer = { ...offered("one"), ran: false };
   let status = "done";
   let language = "en";
@@ -480,6 +485,20 @@ test("a file that runs code asks on one line with icons and turns into its resul
     await app.find(() => !line(), "declined");
     assert.deepEqual({ ...answers.at(-1) }, { id: "two", run: false });
     assert.ok(app.doc.body.textContent.includes("still looking"));
+
+    language = "en";
+    status = "done";
+    const body = "First line\nSee you at 7 by the station";
+    offer = { id: "three", name: "Sam", path: "example.chat", body, ran: false };
+    app.emit("t2e:command-bar");
+    await app.find(() => button("Send") && !button("Send").disabled, "message waits");
+    assert.equal(line().querySelector("[data-message-body]").textContent, body);
+    assert.ok(line().textContent.startsWith("Sam"));
+    assert.ok(!/[가-힣]/u.test(line().outerHTML));
+    button("Send").click();
+    await app.find(() => line()?.querySelector('[aria-label="Sent"]'), "message sent");
+    assert.deepEqual({ ...answers.at(-1) }, { id: "three", run: true });
+    assert.equal(line().textContent, "Sam");
   } finally {
     app.close();
   }

@@ -17,20 +17,23 @@ fn an_offered_file_runs_once_and_only_from_its_own_line() {
         Ok(())
     };
     let mut offers = Offers::default();
-    offers.observe("one", &Ok(json!({"ok":true,"opened":file})));
+    offers.observe("", "one", &Ok(json!({"ok":true,"opened":file})));
     assert!(offers.shown(Some("one")).is_none());
-    offers.observe("one", &waiting(&file));
+    offers.observe("", "one", &waiting(&file));
     let line = offers.shown(Some("one")).unwrap();
     assert_eq!((line.name.as_str(), line.ran), ("setup.command", false));
     assert!(offers.shown(Some("two")).is_none() && offers.shown(None).is_none());
-    offers.observe("one", &waiting(&file));
+    offers.observe("", "one", &waiting(&file));
     assert_eq!(offers.shown(Some("one")).unwrap().id, line.id);
 
     assert!(offers.answer("other", true, &launch).is_err());
     assert!(launched.borrow().is_empty());
     assert_eq!(
         offers.answer(&line.id, true, &launch).unwrap(),
-        Some(("one".into(), "setup.command".into()))
+        Answered::Opened {
+            session: "one".into(),
+            name: "setup.command".into()
+        }
     );
     assert!(offers.shown(Some("one")).unwrap().ran);
     assert!(offers.answer(&line.id, true, &launch).is_err());
@@ -44,12 +47,12 @@ fn a_declined_or_changed_file_is_not_run() {
     std::fs::write(&file, "fixture").unwrap();
     let never = |_: &Path| -> Result<(), String> { panic!("must not run") };
     let mut offers = Offers::default();
-    offers.observe("one", &waiting(&file));
+    offers.observe("", "one", &waiting(&file));
     let id = offers.shown(Some("one")).unwrap().id;
-    assert_eq!(offers.answer(&id, false, &never).unwrap(), None);
+    assert_eq!(offers.answer(&id, false, &never).unwrap(), Answered::Closed);
     assert!(offers.shown(Some("one")).is_none());
 
-    offers.observe("one", &waiting(&file));
+    offers.observe("", "one", &waiting(&file));
     let id = offers.shown(Some("one")).unwrap().id;
     std::fs::write(&file, "something else").unwrap();
     assert!(offers.answer(&id, true, &never).is_err());
@@ -62,18 +65,18 @@ fn the_newest_words_of_the_person_decide_and_the_next_run_learns_what_ran() {
     let root = ProfileRoot::open(temp.path().to_path_buf()).unwrap();
     let mut db = model::database(&root.0).unwrap();
     let id = crate::test_support::conversation(&mut db, model::OVERLAY_SPACE, "Offer");
-    assert_eq!(conversation::latest_request(&db, &id).unwrap(), "");
-    for text in ["first", "open setup.command"] {
+    assert!(conversation::latest_requests(&db, &id).unwrap().is_empty());
+    for text in ["zeroth", "first", "second", "open setup.command"] {
         db.execute(
             "INSERT INTO messages(thread_id,role,body) VALUES(?,'user',?)",
             [&id, text],
         )
         .unwrap();
     }
-    conversation::note_opened(&db, &id, "setup.command").unwrap();
+    conversation::note_done(&db, &id, "Opened: setup.command").unwrap();
     assert_eq!(
-        conversation::latest_request(&db, &id).unwrap(),
-        "open setup.command"
+        conversation::latest_requests(&db, &id).unwrap(),
+        ["open setup.command", "second", "first"]
     );
     let (told, last): (bool, String) = db
         .query_row(
@@ -84,4 +87,41 @@ fn the_newest_words_of_the_person_decide_and_the_next_run_learns_what_ran() {
         .unwrap();
     assert!(told);
     assert_eq!(last, "Opened: setup.command");
+}
+
+#[test]
+fn a_message_is_handed_over_once_and_leaves_the_line_when_it_was_not_sent() {
+    let never = |_: &Path| -> Result<(), String> { panic!("a message opens nothing") };
+    let waiting = || {
+        Ok(
+            json!({"ok":true,"waitingMessage":{"to":"Sam","app":"example.chat","body":"See you at 7"}}),
+        )
+    };
+    let mut offers = Offers::default();
+    offers.observe("org", "one", &waiting());
+    let line = offers.shown(Some("one")).unwrap();
+    assert_eq!(line.body.as_deref(), Some("See you at 7"));
+    let Answered::Send(message) = offers.answer(&line.id, true, &never).unwrap() else {
+        panic!("a message is sent");
+    };
+    assert_eq!((message.org.as_str(), message.to.as_str()), ("org", "Sam"));
+    assert!(offers.answer(&line.id, true, &never).is_err());
+    offers.sent(&line.id, true);
+    assert!(offers.shown(Some("one")).unwrap().ran);
+
+    offers.observe("org", "one", &waiting());
+    let next = offers.shown(Some("one")).unwrap().id;
+    offers.sent(&line.id, false);
+    assert!(offers.shown(Some("one")).is_some());
+    offers.sent(&next, false);
+    assert!(offers.shown(Some("one")).is_none());
+}
+
+#[test]
+fn a_message_that_was_not_sent_is_explained_in_the_display_language() {
+    let korean = |text: &str| text.chars().any(|c| ('가'..='힣').contains(&c));
+    for unsent in [Unsent::Changed, Unsent::Failed(String::new())] {
+        assert!(korean(&not_sent(&unsent, "ko")));
+        assert!(!korean(&not_sent(&unsent, "en")));
+    }
 }

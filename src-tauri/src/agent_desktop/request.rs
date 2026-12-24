@@ -170,6 +170,7 @@ pub(super) struct TargetScope {
     pub app: String,
     pub bundle_id: Option<String>,
     pub window_id: Option<String>,
+    pub title: Option<String>,
     pub surface: String,
 }
 
@@ -201,6 +202,10 @@ impl TargetScope {
                 .filter(|s| valid_window(s))
                 .map(str::to_owned)
                 .or_else(|| self.window_id.clone()),
+            title: data["window"]["title"]
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| self.title.clone()),
             surface: self.surface.clone(),
         }
     }
@@ -444,6 +449,7 @@ fn snapshot_request(args: &Value, state: &NamespaceData) -> Result<Request<'stat
             app: resolve_app_target(args)?,
             bundle_id: None,
             window_id: window_id.map(str::to_owned),
+            title: None,
             surface: surface.into(),
         }
     };
@@ -471,6 +477,34 @@ fn get_request(args: &Value, state: &NamespaceData) -> Result<Request<'static>, 
         offset,
         max_chars,
     ))
+}
+
+pub(super) fn is_send_key(keys: &str) -> bool {
+    const MOVES: &[&str] = &[
+        "escape",
+        "esc",
+        "tab",
+        "up",
+        "down",
+        "left",
+        "right",
+        "home",
+        "end",
+        "pageup",
+        "pagedown",
+        "delete",
+        "backspace",
+        "forwarddelete",
+        "a",
+        "c",
+        "f",
+        "v",
+        "w",
+        "x",
+        "z",
+    ];
+    let keys = keys.to_lowercase();
+    !MOVES.contains(&keys.rsplit('+').next().unwrap_or(&keys))
 }
 
 fn key_combo(args: &Value) -> Result<&str, String> {
@@ -594,6 +628,7 @@ pub(super) fn parse<'a>(
         "ref",
         "text",
         "keys",
+        "draft",
         "property",
         "direction",
         "amount",
@@ -646,6 +681,7 @@ pub(super) fn parse<'a>(
                 app: target,
                 bundle_id: None,
                 window_id: None,
+                title: None,
                 surface: "window".into(),
             };
             let snapshot = if args["observe"] == "none" {

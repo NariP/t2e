@@ -220,14 +220,19 @@ pub async fn command_bar_submit(
                     crate::clock::now(),
                     &|prompt| midrun::ask(&root.0, &options, prompt),
                     &|args| {
-                        let said = Some(turn.text.as_str());
                         let mut args = args.clone();
                         if args["action"] != "launch" {
                             args["pickedBy"] = "purpose".into();
                         }
-                        let result =
-                            crate::agent_desktop::run_for(&root.0, "", &beside, false, &args, said);
-                        offer::observe(&turn.id, &result);
+                        let result = crate::agent_desktop::run_for(
+                            &root.0,
+                            "",
+                            &beside,
+                            false,
+                            &args,
+                            Some(std::slice::from_ref(&turn.text)),
+                        );
+                        offer::observe("", &turn.id, &result);
                         result
                     },
                 )?;

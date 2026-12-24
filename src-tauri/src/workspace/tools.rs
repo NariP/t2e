@@ -315,16 +315,16 @@ dispatch! { ctx, scope, action, args;
 }
 fn desktop(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     if scope.space == super::model::OVERLAY_SPACE {
-        let request = crate::command_bar::latest_request(ctx.db, ctx.thread)?;
+        let said = crate::command_bar::latest_requests(ctx.db, ctx.thread)?;
         let result = crate::agent_desktop::run_for(
             ctx.root,
             &scope.org,
             ctx.thread,
             ctx.read_only,
             args,
-            Some(&request),
+            Some(&said),
         );
-        crate::command_bar::offer::observe(ctx.thread, &result);
+        crate::command_bar::offer::observe(&scope.org, ctx.thread, &result);
         crate::command_bar::shortcuts::observe(ctx.thread, args, &result);
         return result;
     }

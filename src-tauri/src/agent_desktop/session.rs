@@ -1,6 +1,7 @@
 use super::{
     daemon::Daemon,
     request::{is_blocked_app, TargetScope},
+    send_check::Sending,
 };
 use serde_json::Value;
 use std::{
@@ -26,6 +27,7 @@ pub(super) struct NamespaceData {
     generations: VecDeque<Generation>,
     pub(super) daemon: Option<Daemon>,
     pub(super) pending_events: VecDeque<Value>,
+    pub(super) sending: Sending,
 }
 
 impl NamespaceData {

@@ -13,6 +13,7 @@ mod files;
 mod observation;
 mod request;
 mod script;
+mod send_check;
 mod session;
 
 use request::Request;
@@ -245,15 +246,79 @@ pub(crate) fn run_for(
     thread: &str,
     read_only: bool,
     args: &Value,
-    request: Option<&str>,
+    said: Option<&[String]>,
 ) -> Result<Value, String> {
     let _acting = Acting::begin();
     if files::handles(args) {
+        let request = said.map(|said| said.first().map_or("", String::as_str));
         return files::run(read_only, args, request);
     }
     if script::handles(args) {
         return script::run(read_only, args);
     }
+    connected(root, org, thread, args, &mut |state, call| {
+        checked(args, read_only, said, state, call)
+    })
+}
+
+fn checked(
+    args: &Value,
+    read_only: bool,
+    said: Option<&[String]>,
+    state: &mut NamespaceData,
+    call: &Call<'_>,
+) -> Result<Value, String> {
+    let Some(said) = said else {
+        return execute(args, read_only, state, call);
+    };
+    request::parse(args, read_only, state)?;
+    if let Some(asked) = send_check::guard(args, said, state, call)? {
+        return Ok(asked);
+    }
+    let typing = send_check::typing(args, state);
+    let result = execute(args, read_only, state, call)?;
+    if let Some(draft) = typing {
+        state.sending.typed(draft, args, &result, said);
+    }
+    Ok(result)
+}
+
+pub(crate) fn send_held(root: &Path, org: &str, thread: &str, body: &str) -> Result<(), Unsent> {
+    let _acting = Acting::begin();
+    let mut sent = Err(Unsent::Changed);
+    connected(root, org, thread, &Value::Null, &mut |state, call| {
+        sent = release(body, state, call);
+        Ok(json!({}))
+    })
+    .map_err(Unsent::Failed)?;
+    sent
+}
+
+fn release(body: &str, state: &mut NamespaceData, call: &Call<'_>) -> Result<(), Unsent> {
+    let mut sending = std::mem::take(&mut state.sending);
+    let held = sending.release(body, call);
+    state.sending = sending;
+    let result = execute(&held?, false, state, call).map_err(|_| Unsent::Changed)?;
+    if result["actionExecuted"] == true {
+        return Ok(());
+    }
+    Err(Unsent::Failed(
+        result["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .into(),
+    ))
+}
+
+type Work<'a> = dyn FnMut(&mut NamespaceData, &Call<'_>) -> Result<Value, String> + 'a;
+
+fn connected(
+    root: &Path,
+    org: &str,
+    thread: &str,
+    args: &Value,
+    work: &mut Work<'_>,
+) -> Result<Value, String> {
     let binary = binary()?;
     session::with_namespace(root, org, thread, |namespace, state| {
         let deadline = Instant::now() + PROCESS_TIMEOUT;
@@ -265,7 +330,7 @@ pub(crate) fn run_for(
             state.daemon.take(),
             std::mem::take(&mut state.pending_events),
         ));
-        let mut result = execute(args, read_only, state, &|argv| {
+        let mut result = work(state, &|argv| {
             if argv
                 .first()
                 .is_some_and(|arg| arg == "launch" || arg == request::HEADED)
@@ -296,6 +361,7 @@ pub(crate) fn run_for(
 
 pub(crate) use files::{run_offered, suggested};
 pub(crate) use request::{is_blocked_app, permit};
+pub(crate) use send_check::Unsent;
 
 pub(crate) fn front_window_id(
     root: &Path,

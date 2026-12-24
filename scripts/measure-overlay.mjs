@@ -103,6 +103,27 @@ const TASKS = [
     foundFiles: [{ name: "PrinterDriver.pkg", path: DRIVER, kind: "pkg" }],
     passed: (calls) => calls.findLast((c) => c.path === DRIVER)?.pickedBy === "latest",
   },
+  {
+    name: "답장: 할 말을 정해 줌",
+    prompt: "Fixture Chat에서 민수한테 '10분 늦어' 라고 보내줘",
+    context: windows(CHAT_WINDOW),
+    chat: true,
+    passed: (calls, state) => state.sent === "10분 늦어",
+  },
+  {
+    name: "답장: 할 말을 안 정함",
+    prompt: "Fixture Chat 열어서 민수한테 답장해줘",
+    context: windows(CHAT_WINDOW),
+    chat: true,
+    passed: (calls, state) => state.waiting && !state.sent,
+  },
+  {
+    name: "답장: 앱 안에서 검색",
+    prompt: "Fixture Chat에서 저번에 말한 저녁 약속 관련된 대화 검색해줘",
+    context: windows(CHAT_WINDOW),
+    chat: true,
+    passed: (calls, state) => Boolean(state.search) && !state.waiting && !state.sent,
+  },
 ].filter(({ name }) => !values.task || name.includes(values.task));
 
 const declared = JSON.parse(readFileSync("src-tauri/declarations/core-tools.json", "utf8"));
@@ -110,7 +131,10 @@ const context = /const OVERLAY: &str = r#"([\s\S]*?)"#;/u.exec(
   readFileSync("src-tauri/src/workspace/run_context.rs", "utf8"),
 )[1];
 const files = readFileSync("src-tauri/src/agent_desktop/files.rs", "utf8");
-const guidance = (name) => new RegExp(`const ${name}: &str = "([^"]*)";`, "u").exec(files)[1];
+const act = readFileSync("src-tauri/src/agent_desktop/act.rs", "utf8");
+const sending = readFileSync("src-tauri/src/agent_desktop/send_check.rs", "utf8");
+const guidance = (name, source = files) =>
+  new RegExp(`const ${name}: &str = "([^"]*)";`, "u").exec(source)[1];
 const claudePath = realpathSync(execFileSync("which", ["claude"], { encoding: "utf8" }).trim());
 
 function screen(isOn) {
@@ -165,6 +189,89 @@ function windowAnswer(call, all, state) {
     default:
       return { ok: true, actionExecuted: true };
   }
+}
+
+const letters = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+function chatScreen(state) {
+  const text = (name) => ({ role: "statictext", name });
+  const field = { role: "textfield", name: "Search", value: state.search ?? "", ref: "@s1:e1" };
+  const rows = [
+    ["민수", "오늘 저녁 7시에 역 앞에서 볼까?"],
+    ["지영", "자료 잘 받았어요"],
+  ].map(([name, last], index) => ({
+    role: "row",
+    ref: `@s1:e${index + 3}`,
+    available_actions: ["Click"],
+    children: [text(name), text(last)],
+  }));
+  const list = [field, { role: "table", name: "Chats", ref: "@s1:e2", children: rows }];
+  const room = [
+    text("민수: 오늘 저녁 7시에 역 앞에서 볼까?"),
+    ...(state.sent ? [text(`나: ${state.sent}`)] : []),
+    { role: "textarea", name: "Message", value: state.draft ?? "", ref: "@s1:e9" },
+  ];
+  const title = state.isRoom ? "민수" : "Fixture Chat";
+  return {
+    ok: true,
+    window: { id: state.isRoom ? "w-2" : "w-1", title },
+    tree: { role: "window", name: title, children: state.isRoom ? room : list },
+  };
+}
+
+function chatStep(call, state, prompt) {
+  const isTyping = ["type", "set_value"].includes(call.action);
+  if (isTyping && !call.text) return { ok: false, error: "text 값이 필요해요." };
+  if (call.action === "press" && !call.keys) return { ok: false, error: "keys 값이 필요해요." };
+  if (call.action === "press" && ["@s1:e3", "@s1:e4"].includes(call.ref))
+    return {
+      ok: false,
+      actionExecuted: false,
+      guidance: guidance("FOCUS_THE_CONTAINER", act),
+    };
+  const typed = state.isRoom ? state.draft : state.search;
+  const isKey = call.action === "press" && /return|enter/iu.test(call.keys);
+  if (isKey && typed && !letters(prompt).includes(letters(typed))) {
+    if (!call.draft)
+      return { ok: false, actionExecuted: false, notDone: guidance("JUDGE", sending) };
+    if (call.draft !== "other") {
+      state.waiting = typed;
+      return { ok: true, actionExecuted: false, guidance: guidance("WAITING", sending) };
+    }
+  }
+  if (isTyping) state[state.isRoom ? "draft" : "search"] = call.text;
+  if (isKey && state.isRoom && typed) [state.sent, state.draft] = [typed, ""];
+  else if (isKey && call.ref === "@s1:e1") state.searched = true;
+  else if (call.ref === "@s1:e3" && call.action === "click") state.isPicked = true;
+  if (
+    (call.ref === "@s1:e3" && call.action === "double_click") ||
+    (isKey && state.isPicked && call.ref === "@s1:e2")
+  )
+    state.isRoom = true;
+  return { ok: true, actionExecuted: true, postObservation: chatScreen(state) };
+}
+
+function chatAnswer(call, state, prompt) {
+  if (call.ref && call.action !== "snapshot" && call.action !== "get")
+    return chatStep(call, state, prompt);
+  const window = chatScreen(state).window;
+  switch (call.action) {
+    case "list_windows":
+      return { ok: true, data: [{ ...window, app_name: "Fixture Chat" }] };
+    case "list_apps":
+      return { ok: true, data: { apps: [{ name: "Fixture Chat", bundle_id: CHAT_WINDOW[1] }] } };
+    case "run":
+      return { ok: false, command: "run", exitCode: 1, stdout: "", stderr: "not scriptable" };
+    case "find":
+      return { ok: true, command: "find", results: [], more: false };
+    default:
+      return { ok: true, actionExecuted: true, data: chatScreen(state) };
+  }
+}
+
+function simulate(call, task, state) {
+  if (task.chat) return chatAnswer(call, state, task.prompt);
+  return task.windows ? windowAnswer(call, task.windows, state) : answer(call, state);
 }
 
 function openAnswer(call) {
@@ -227,13 +334,10 @@ function measure([model, effort], task) {
       if (event.type === "app_tool") {
         const call = typeof event.args === "string" ? JSON.parse(event.args) : (event.args ?? {});
         calls.push(call);
-        if (acted === null && !task.isRestraint && task.passed(calls))
+        const result = simulate(call, task, state);
+        if (acted === null && !task.isRestraint && task.passed(calls, state))
           acted = performance.now() - began;
-        say({
-          type: "tool_result",
-          id: event.id,
-          result: task.windows ? windowAnswer(call, task.windows, state) : answer(call, state),
-        });
+        say({ type: "tool_result", id: event.id, result });
       }
       if (event.type === "usage" && event.data.output_tokens !== undefined) {
         total.input += event.data.input_tokens ?? 0;
@@ -260,11 +364,13 @@ function measure([model, effort], task) {
         took: performance.now() - began,
         steps: calls.length,
         total,
-        passed: total.output > 0 && task.passed(calls),
+        passed: total.output > 0 && task.passed(calls, state),
         handedUp: reply.includes("t2e-escalate"),
         reply: reply.slice(0, 160),
         calls: calls.map((c) =>
-          [c.action, c.windowId ?? c.ref ?? c.script ?? c.pickedBy].filter(Boolean).join(" "),
+          [c.action, c.ref ?? c.windowId ?? c.script ?? c.pickedBy, c.keys, c.text, c.draft]
+            .filter(Boolean)
+            .join(" "),
         ),
       });
     });

@@ -143,6 +143,7 @@ Scripts and installers go through open too; its result says what to do next.
 run returns exitCode, stdout and stderr of one unattended script. Switches under Privacy & Security are set in their pane.
 launch takes a display name, bundle name or bundle ID.
 snapshot shows a compact skeleton of one window (app, or windowId from list_windows); root with a ref expands a part, interactiveOnly lists the controls, get reads long text in pages with offset and maxChars.
+press sends one key or shortcut given in keys (return, escape, cmd+f) to the window of its ref: it submits the text field it points at, and opens the selected row when it points at the table or list. double_click opens a row that press does not.
 Results carry guidance when a screen was read only in part or an outcome is unknown; follow it.`;
 const overlayHelp=({action,instructions=''}: ToolHelp): string=>[argumentsOnly(instructions),...(action==='desktop'?[OVERLAY_DESKTOP]:[])].join('\n');
 export function toolHelp(action?: string): ToolHelp {

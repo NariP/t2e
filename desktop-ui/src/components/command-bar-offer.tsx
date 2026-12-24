@@ -19,6 +19,25 @@ function FileName({ offer }: { offer: RunOffer }) {
   );
 }
 
+function Message({ to, app, body }: { to: string; app: string; body: string }) {
+  return (
+    <div className="flex min-w-0 flex-1 flex-col gap-0.5 py-1.5 text-xs leading-4 font-medium">
+      <span className="truncate text-muted-foreground" title={`${to} · ${app}`}>
+        {to}
+      </span>
+      <span className="max-h-16 overflow-y-auto break-words whitespace-pre-wrap" data-message-body>
+        {body}
+      </span>
+    </div>
+  );
+}
+
+function stateName(offer: RunOffer, text: ReturnType<typeof useText>) {
+  if (offer.body === null)
+    return offer.ran ? text("Opened", "열었어요") : text("Run this file?", "이 파일을 실행할까요?");
+  return offer.ran ? text("Sent", "보냈어요") : text("Send this?", "이대로 보낼까요?");
+}
+
 function LineButton({
   label,
   disabled,
@@ -61,20 +80,31 @@ export function CommandBarOffer({
     return () => window.clearTimeout(timer);
   }, [leaves]);
   if (gone && !settled) return null;
-  const state = offer.ran
-    ? text("Opened", "열었어요")
-    : text("Run this file?", "이 파일을 실행할까요?");
+  const state = stateName(offer, text);
+  const isMessage = offer.body !== null && !offer.ran;
   return (
-    <div className="flex min-h-7 items-center gap-1 px-1" data-run-offer={offer.id}>
-      <span role="img" aria-label={state} title={state} className="flex h-4">
+    <div
+      className={`flex min-h-7 gap-1 px-1 ${isMessage ? "overlay-row items-start" : "items-center"}`}
+      data-run-offer={offer.id}
+    >
+      <span
+        role="img"
+        aria-label={state}
+        title={state}
+        className={isMessage ? "mt-1.5 flex h-4" : "flex h-4"}
+      >
         {offer.ran ? (
           <Check className={`overlay-check ${ICON} text-status-success`} />
         ) : (
           <MessageCircleQuestion className={`${ICON} text-primary`} />
         )}
       </span>
-      <FileName offer={offer} />
-      <div className="flex items-center">
+      {isMessage ? (
+        <Message to={offer.name} app={offer.path} body={offer.body ?? ""} />
+      ) : (
+        <FileName offer={offer} />
+      )}
+      <div className={isMessage ? "mt-0.5 flex items-center" : "flex items-center"}>
         {(settled || !offer.ran) && (
           <LineButton
             label={text("Dismiss", "닫기")}
@@ -86,7 +116,7 @@ export function CommandBarOffer({
         )}
         {!offer.ran && (
           <LineButton
-            label={text("Run", "실행")}
+            label={offer.body === null ? text("Run", "실행") : text("Send", "보내기")}
             disabled={busy || !ready}
             onClick={() => onAnswer(true)}
           >
