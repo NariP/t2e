@@ -441,6 +441,45 @@ fn hud_explains_an_interrupted_run() {
 }
 
 #[test]
+fn a_failed_request_shows_its_own_reason() {
+    use crate::workspace::model::{self, Turn};
+    let temp = tempfile::tempdir().unwrap();
+    let root = ProfileRoot::open(temp.path().to_path_buf()).unwrap();
+    let mut db = model::database(&root.0).unwrap();
+    let id = crate::test_support::conversation(&mut db, model::OVERLAY_SPACE, "Failed");
+    let options = workspace::Options::builtin(crate::onboarding::RunnerId::Claude);
+    let fail = |request: &str, reason: &str| {
+        let turn = Turn {
+            id: id.clone(),
+            request: request.into(),
+            text: "fixture".into(),
+        };
+        crate::jobs::with_options(&root.0, &turn, &options, false, || {
+            let mut db = model::database(&root.0)?;
+            model::turn_with_options(&mut db, &turn, &options, |_| Err(reason.into()))
+        })
+        .unwrap_err();
+    };
+    fail("first", "offline: no connection");
+    fail("second", "another reason");
+    let shown = |request: &str| {
+        let work = Work {
+            session_id: id.clone(),
+            request: request.into(),
+        };
+        conversation::run_state(&db, &work).unwrap()
+    };
+    assert_eq!(
+        shown("first"),
+        ("error".into(), Some("offline: no connection".into()))
+    );
+    assert_eq!(
+        shown("second"),
+        ("error".into(), Some("another reason".into()))
+    );
+}
+
+#[test]
 fn approval_card_preserves_structured_questions() {
     let questions =
         json!([{"question":"실행할까요?","options":[{"label":"예"},{"label":"아니요"}]}]);

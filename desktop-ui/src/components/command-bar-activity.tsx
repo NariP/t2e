@@ -18,6 +18,30 @@ import { useEffect, useRef, useState } from "react";
 const DONE = "작업 완료";
 const FAILED = "작업을 완료하지 못했어요";
 
+const OFFLINE = {
+  en: "Offline. Waiting for the internet",
+  ko: "인터넷 연결을 기다리는 중",
+};
+const OFFLINE_STOPPED = {
+  en: "Stopped: no internet for 30 seconds. Send it again when you are back online",
+  ko: "30초 동안 인터넷에 연결되지 않아 멈췄어요. 연결되면 다시 보내 주세요",
+};
+
+const inLanguage = (state: BarStatus, text: { en: string; ko: string }) =>
+  state.language === "ko" ? text.ko : text.en;
+
+function workingLine(state: BarStatus, label: string) {
+  const detail = state.progress?.detail;
+  if (detail === "t2e:network:offline") return inLanguage(state, OFFLINE);
+  if (detail === "t2e:network:online") return state.progress?.said || label;
+  return progressLine(state.progress ?? undefined) || label;
+}
+
+const failedLine = (state: BarStatus) =>
+  state.detail?.startsWith("offline: ")
+    ? inLanguage(state, OFFLINE_STOPPED)
+    : state.detail || FAILED;
+
 type Tone = "queued" | "running" | "waiting" | "done" | "error" | "idle";
 type Activity = { tone: Tone; label: string; text: string };
 
@@ -38,10 +62,10 @@ export function overlayActivity(
   if (state.decision && !state.answering)
     return { tone: "waiting", label: "응답 대기 중", text: "확인을 기다리고 있어요" };
   if (status === "done") return { tone: "done", label: DONE, text: state.detail || DONE };
-  if (status === "error") return { tone: "error", label: FAILED, text: state.detail || FAILED };
+  if (status === "error") return { tone: "error", label: FAILED, text: failedLine(state) };
   if (status || sending || state.work) {
     const { tone, label } = live[status ?? "queued"] ?? RUNNING;
-    return { tone, label, text: progressLine(state.progress ?? undefined) || label };
+    return { tone, label, text: workingLine(state, label) };
   }
   if (state.lastReply) return { tone: "idle", label: "이전 답변", text: state.lastReply };
   return null;

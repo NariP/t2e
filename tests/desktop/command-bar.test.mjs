@@ -503,3 +503,55 @@ test("a file that runs code asks on one line with icons and turns into its resul
     app.close();
   }
 });
+
+test("a lost connection is named while waiting and after the run stops", async () => {
+  const { buildDesktop, mountDesktop } = await import("./dom-fixture.mjs");
+  const offline = { said: "earlier words", text: "x", detail: "t2e:network:offline", steps: 1 };
+  let work = { status: "running", detail: null, progress: offline };
+  let language = "en";
+  const app = mountDesktop(
+    await buildDesktop(),
+    {
+      async invoke(command) {
+        if (command === "change_events_active") return true;
+        if (command === "command_bar_draft") return;
+        if (command === "command_bar_state")
+          return {
+            mode: "input",
+            sessionId: "fixture",
+            lastReply: null,
+            work: { sessionId: "fixture", request: "run-1" },
+            ...work,
+            language,
+            settings: {
+              enabled: true,
+              shortcut: "Alt+Space",
+              attachFrontmostWindow: false,
+              windows: [],
+            },
+          };
+        throw Error(`Unexpected Tii Overlay command: ${command}`);
+      },
+    },
+    { path: "/index.html?bar=1", events: true },
+  );
+  const shows = (text) => app.find(() => app.doc.body.textContent.includes(text), text);
+  try {
+    await shows("Waiting for the internet");
+    assert.ok(!app.doc.body.textContent.includes("earlier words"));
+    language = "ko";
+    app.emit("t2e:command-bar");
+    await shows("인터넷 연결을 기다리는 중");
+    work = { ...work, progress: { ...offline, detail: "t2e:network:online" } };
+    app.emit("t2e:command-bar");
+    await shows("earlier words");
+    work = { status: "error", detail: "offline: no internet connection", progress: null };
+    app.emit("t2e:command-bar");
+    await shows("30초 동안 인터넷에 연결되지 않아 멈췄어요");
+    language = "en";
+    app.emit("t2e:command-bar");
+    await shows("Stopped: no internet for 30 seconds");
+  } finally {
+    app.close();
+  }
+});

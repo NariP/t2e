@@ -28,6 +28,8 @@ import {runCodex} from './run-codex.ts';
 import {runGemini} from './run-gemini.ts';
 import {runApi} from './run-api.ts';
 import {answerLight} from './light.ts';
+import {OFFLINE_FAILURE,endpoint,reachable,watchNetwork} from './network-watch.ts';
+import type {NetworkWatch} from './network-watch.ts';
 import {externalSessions} from './external-sessions.ts';
 import {composeFullContext} from './context.ts';
 import {botChatActions, isMutatingAppTool, needsAppToolApproval, quietSelfEdits, memoryActivity, browserEnvironmentError, isAction, helpReader, HELP_ALREADY_GIVEN, sharedTodoAction, offer} from './app-tools.ts';
@@ -36,7 +38,15 @@ import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 let helpOnce=helpReader();
 const verifier = createOutcomeVerifier();
-const emit = (event: BridgeEvent) => { if(event.type==="compaction")helpOnce.reset(); verifier.observeEvent(event); process.stdout.write(JSON.stringify(event) + "\n"); };
+const emit = (event: BridgeEvent) => { if(event.type==="compaction")helpOnce.reset(); verifier.observeEvent(event); if(event.type!=="diagnostic")network?.heard(); write(event); };
+const write = (event: BridgeEvent) => process.stdout.write(JSON.stringify(event) + "\n");
+let network: NetworkWatch | undefined;
+let toolsRunning=0;
+function startNetworkWatch(){
+ if(!config.overlay||config.api||!isProvider(config.provider))return;
+ const target=endpoint(runners[config.provider].host,process.env);
+ network=watchNetwork({isUp:()=>reachable(target),isWorking:()=>toolsRunning>0||pending.size>0,emit:write,giveUp:()=>{void finish("failed",OFFLINE_FAILURE);stopAgent();}});
+}
 const pending = new Map<string, (reply: AskReply) => void>();
 const appRequests = new Map<string, {resolve: (result: ToolResult) => void; timer: NodeJS.Timeout}>();
 const runAbort = new AbortController();
@@ -47,7 +57,8 @@ const browserLearning = new BrowserLearningBatch();
 const outputGuard = new OutputGuard();
 const BOT_CHAT_REFUSAL='봇 대화에서는 이 도구를 쓰지 않아요. 폴더나 외부 작업이 필요하면 bot_run으로 범위 안 프로젝트에 맡기세요.';
 async function appTool(args: {action: string; input: string}): Promise<ToolResult>{
- return outputGuard.limit(await runAppTool(args));
+ toolsRunning+=1;
+ try{return outputGuard.limit(await runAppTool(args));}finally{toolsRunning-=1;network?.heard();}
 }
 async function runAppTool(args: {action: string; input: string}): Promise<ToolResult>{
  if(config.appTools && config.botChat && !isAction(args.action) && config.actions?.includes(args.action))return {error:BOT_CHAT_REFUSAL};
@@ -118,6 +129,7 @@ const input = createInterface({ input: process.stdin });
 const finish: Finish = async (status, error, reason) => {
   if (finished) return;
   finished = true;
+  network?.stop();
   runAbort.abort();
   const code = reason ?? (status === "failed" && isUsageLimit(error) ? "usage_limit" : undefined);
   if (code !== "execution_interrupted") {
@@ -159,6 +171,7 @@ input.on("line", async (line) => {
       config.catalog = message.type === "catalog";
       config.capabilities = message.type === "capabilities";
       config.limits = message.type === "limits";
+      if(message.type==="start")startNetworkWatch();
       await (message.type === "start" ? adapter() : adapters[config.provider as Provider]).start(host);
     } else if (message.type === "steer") {
       if(!config||finished||stopped)steerAck(message.id,"defer");

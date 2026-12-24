@@ -340,7 +340,8 @@ pub(super) fn run_state(db: &Connection, work: &Work) -> Result<(String, Option<
         detail = Some(if was_interrupted {
             crate::jobs::interruption::REASON.into()
         } else {
-            "요청을 끝내지 못했어요. 다시 보내 주세요.".into()
+            failure_reason(db, &work.session_id, &request)?
+                .unwrap_or_else(|| "요청을 끝내지 못했어요. 다시 보내 주세요.".into())
         });
     }
     if detail.is_none() && status == "done" {
@@ -385,6 +386,18 @@ pub(super) fn run_state(db: &Connection, work: &Work) -> Result<(String, Option<
             });
     }
     Ok((status.into(), detail))
+}
+
+fn failure_reason(db: &Connection, session: &str, request: &str) -> Result<Option<String>, String> {
+    use rusqlite::OptionalExtension;
+    db.query_row(
+        "SELECT body FROM messages WHERE thread_id=? AND run=? AND role='error' ORDER BY id DESC LIMIT 1",
+        [session, request],
+        |row| row.get::<_, String>(0),
+    )
+    .optional()
+    .map(|body| body.filter(|body| !body.trim().is_empty()).map(|body| short_detail(&body)))
+    .map_err(crate::err)
 }
 
 fn short_detail(text: &str) -> String {
