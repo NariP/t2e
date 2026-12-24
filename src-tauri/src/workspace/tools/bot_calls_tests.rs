@@ -1324,11 +1324,55 @@ fn a_task_card_checks_out_what_its_option_says_the_task_changes() {
     assert!(!tree.join("docs").exists());
 
     let unnamed = press_task_card(&mut f.db, &project, 104, None).unwrap();
-    let tree = trees.join(unnamed["id"].as_str().unwrap());
+    let child = unnamed["id"].as_str().unwrap().to_owned();
+    let tree = trees.join(&child);
     assert!(
         !tree.exists(),
         "nothing is decided when the card is pressed"
     );
-    assert!(first_message(&f.db, &unnamed).contains(": app, docs."));
+    assert!(first_message(&f.db, &unnamed).contains("task_changes"));
+    assert!(
+        std::fs::read_dir(&tree).unwrap().next().is_none(),
+        "the task starts in an empty workspace"
+    );
+    let unknown = refused(&call(
+        &f.db,
+        &child,
+        "task_changes",
+        json!({"changes":["api"]}),
+    ));
+    assert!(unknown.contains("app, docs"), "{unknown}");
+    let nothing = call(&f.db, &child, "task_changes", json!({"changes":[]}));
+    assert_eq!(nothing["changes"], json!([]), "{nothing}");
+    let checked = call(&f.db, &child, "task_changes", json!({"changes":["docs"]}));
+    assert_eq!(
+        checked["worktree"]["repositories"],
+        json!(["docs"]),
+        "{checked}"
+    );
+    assert!(checked["instruction"].as_str().unwrap().contains(": docs."));
     assert!(tree.join("docs/example").is_file());
+    assert!(!tree.join("app").exists());
+
+    assert!(refused(&call(
+        &f.db,
+        "chat",
+        "task_changes",
+        json!({"changes":["docs"]})
+    ))
+    .contains("project conversation"));
+    assert!(refused(&call(
+        &f.db,
+        "work",
+        "task_changes",
+        json!({"changes":["docs"]})
+    ))
+    .contains("project folder itself"));
+    assert!(refused(&read_only_call(
+        &f.db,
+        &child,
+        "task_changes",
+        json!({"changes":["app"]})
+    ))
+    .contains("read-only"));
 }

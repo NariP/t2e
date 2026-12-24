@@ -46,6 +46,7 @@ mod settings;
 mod skills;
 mod storage;
 mod swarm;
+mod task_changes;
 mod terminals;
 #[cfg(test)]
 #[path = "tools_tests.rs"]
@@ -252,6 +253,7 @@ dispatch! { ctx, scope, action, args;
     "bot_consult" => bot_consult::call(ctx, scope, args),
     "bot_handoff" => bot_handoff::handoff(ctx, scope, args),
     "bot_run" => bot_calls::run_step(ctx, args),
+    "task_changes" => task_changes::call(ctx, scope, args),
     "bot_log" => bot_calls::log(ctx, args),
     "bot_propose" | "bot_remember" | "bot_memory_reset" | "bot_suggest_change" | "bot_allow" | "bot_plan" | "bot_next" => bot_calls::call(ctx, action, args),
     "swarm_board" => swarm::call(ctx, scope, args),

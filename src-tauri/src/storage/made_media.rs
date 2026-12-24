@@ -21,10 +21,11 @@ pub(super) fn output_folder(
         if !connected {
             return Err("Project disconnected.".into());
         }
-        let working = crate::organizations::project_git::run_directory(db, thread, Some(source))?
-            .ok_or("Project unavailable.")?;
+        let working =
+            crate::organizations::project_git::run_directory(db, thread, Some(source.clone()))?
+                .ok_or("Project unavailable.")?;
         let base = Path::new(&working);
-        if base.ancestors().any(|dir| dir.join(".git").exists()) {
+        if working != source || base.ancestors().any(|dir| dir.join(".git").exists()) {
             return conversation_folder(root, thread);
         }
         let media = base.join("media");

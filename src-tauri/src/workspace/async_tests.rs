@@ -264,11 +264,7 @@ async fn a_task_started_from_a_screen_runs_in_its_own_folder_unless_a_tier_was_c
         .await
         .unwrap();
         let sent = events.recv_timeout(limit).unwrap();
-        assert_eq!(
-            sent.contains(&format!("bot/{}", &child[..8])),
-            isolated,
-            "{request}: {sent}"
-        );
+        assert_eq!(sent.contains("task_changes"), isolated, "{request}: {sent}");
         assert_eq!(trees.join(&child).exists(), isolated, "{request}");
     }
 }

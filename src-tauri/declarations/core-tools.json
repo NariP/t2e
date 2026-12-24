@@ -121,6 +121,11 @@
     "botChat": true
   },
   {
+    "name": "task_changes",
+    "mutating": false,
+    "description": "task_changes:{changes:string[]} checks out the repository folders this conversation is about to change into its workspace, each as a worktree on its own branch, and returns the worktree path, branch and how to hand the work over. Use it when the workspace was given empty: name the repository folder (\".\" when the project is one repository) before editing it, and name more later if another one has to change. Reading needs no call; [] records that nothing changes. Unknown names are refused with the names the project has."
+  },
+  {
     "name": "bot_stop",
     "batch": {"safety": "write"},
     "mutating": false,

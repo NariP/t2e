@@ -88,9 +88,53 @@ fn a_task_started_from_a_screen_gets_its_own_folder_on_its_first_message_only() 
     let child = task["id"].as_str().unwrap();
     let trees = home.path().join("worktrees");
     let brief = brief_for_screen_task(home.path(), &db, child, "first", "Change").unwrap();
+    let workspace = home
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("worktrees")
+        .join(child);
     assert!(brief.starts_with("Change\n\n"), "{brief}");
-    assert!(brief.contains(&format!("bot/{}", &child[..8])), "{brief}");
-    assert!(trees.join(child).join("example").is_file());
+    assert!(brief.contains(workspace.to_str().unwrap()), "{brief}");
+    assert!(brief.contains("task_changes"), "{brief}");
+    assert!(
+        fs::read_dir(&workspace).unwrap().next().is_none(),
+        "nothing is checked out until the task says what it changes"
+    );
+    let place = || {
+        run_directory(
+            &db,
+            child,
+            Some(source.path().to_string_lossy().into_owned()),
+        )
+        .unwrap()
+        .unwrap()
+    };
+    assert_eq!(place(), workspace.to_string_lossy());
+    fs::write(workspace.join("notes"), "written before the checkout").unwrap();
+    fs::write(workspace.join("example"), "the task's own version").unwrap();
+    assert!(check_changes(&db, "p", &["elsewhere".to_owned()])
+        .unwrap_err()
+        .contains("one repository"));
+    let info = isolate_changes(home.path(), &db, child, &[".".to_owned()])
+        .unwrap()
+        .unwrap();
+    assert_eq!(info.branch, format!("bot/{}", &child[..8]));
+    assert_eq!(place(), workspace.to_string_lossy(), "the run folder stays");
+    assert_eq!(
+        fs::read_to_string(workspace.join("notes")).unwrap(),
+        "written before the checkout"
+    );
+    assert_eq!(
+        fs::read_to_string(workspace.join("example")).unwrap(),
+        "the task's own version",
+        "a file the task wrote under a tracked name is kept and shows as a change"
+    );
+    assert_eq!(
+        handle(home.path(), child, "changes", None).unwrap(),
+        json!([{"path":"example","status":" M"},{"path":"notes","status":"??"}])
+    );
+    assert!(!workspace.with_file_name(format!("{child}.kept")).exists());
     assert_eq!(
         brief_for_screen_task(home.path(), &db, child, "later", "More").unwrap(),
         "More",
@@ -831,4 +875,57 @@ fn choosing_the_project_folder_forgets_the_put_away_worktree() {
     revive_for_run(&db, THREAD).unwrap();
     assert!(!tree.exists());
     assert!(has_branch(source.path(), "bot/abcdef01"));
+}
+
+#[test]
+fn an_empty_workspace_is_given_up_and_brought_back_empty() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = folder_of(&["alpha", "beta"]);
+    let db = project(home.path(), folder.path());
+    let opened = open_workspace(home.path(), &db, THREAD).unwrap().unwrap();
+    let tree = thread_tree(home.path());
+    assert_eq!(Path::new(&opened.path), tree);
+    assert!(opened.repositories.is_empty());
+    assert!(opened.waiting_for.is_some());
+    assert!(worktree_instruction(&opened).contains("task_changes"));
+    let source = folder.path().to_string_lossy().into_owned();
+    assert_eq!(
+        view_directory(&db, THREAD, Some(source.clone())).unwrap(),
+        Some(source.clone()),
+        "the code view shows the project while nothing is checked out"
+    );
+    set_archived(&db, true);
+    assert_eq!(park_archived(home.path()).unwrap(), 1);
+    assert!(!tree.exists());
+    for name in ["alpha", "beta"] {
+        assert!(!has_branch(&folder.path().join(name), "bot/abcdef01"));
+    }
+
+    set_archived(&db, false);
+    revive_for_run(&db, THREAD).unwrap();
+    assert!(fs::read_dir(&tree).unwrap().next().is_none());
+    assert_eq!(registered(&db, THREAD).unwrap().as_deref(), Some("active"));
+    let info = isolate_changes(home.path(), &db, THREAD, &["beta".to_owned()])
+        .unwrap()
+        .unwrap();
+    assert_eq!(info.repositories, ["beta"]);
+    assert_eq!(info.waiting_for, None);
+    assert_eq!(
+        view_directory(&db, THREAD, Some(source)).unwrap(),
+        Some(tree.to_string_lossy().into_owned())
+    );
+}
+
+#[test]
+fn a_project_in_a_subfolder_of_its_repository_is_still_checked_out_at_once() {
+    let home = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    repository(source.path());
+    fs::create_dir(source.path().join("app")).unwrap();
+    fs::write(source.path().join("app/page"), "original").unwrap();
+    commit_all(source.path(), "App");
+    let db = project(home.path(), &source.path().join("app"));
+    let opened = open_workspace(home.path(), &db, THREAD).unwrap().unwrap();
+    assert_eq!(opened.waiting_for, None);
+    assert!(thread_tree(home.path()).join("app/page").is_file());
 }

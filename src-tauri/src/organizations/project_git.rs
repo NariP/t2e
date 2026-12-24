@@ -57,7 +57,16 @@ pub(super) fn command_as(
     }
     if matches!(
         args.first(),
-        Some(&"worktree" | &"checkout" | &"diff" | &"status" | &"rebase" | &"reset" | &"commit")
+        Some(
+            &"worktree"
+                | &"checkout"
+                | &"checkout-index"
+                | &"diff"
+                | &"status"
+                | &"rebase"
+                | &"reset"
+                | &"commit"
+        )
     ) {
         let names = git_process(cwd)
             .args([
@@ -179,6 +188,66 @@ fn mapped_folder(tree: &Path, source: &Path) -> Result<PathBuf> {
     }
     Ok(tree.to_path_buf())
 }
+fn nothing_checked_out(tree: &Path) -> bool {
+    tree.is_dir() && tree.join(".git").symlink_metadata().is_err()
+}
+fn check_out_in_place(source: &Path, tree: &Path, thread: &str) -> Result<String> {
+    let name = tree
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("Worktree path must be UTF-8.")?;
+    let staging = tree.with_file_name(format!("{name}.checkout"));
+    let staged = staging.to_str().ok_or("Worktree path must be UTF-8.")?;
+    let place = tree.to_str().ok_or("Worktree path must be UTF-8.")?;
+    if staging.symlink_metadata().is_ok() {
+        let _ = command(
+            source,
+            &["worktree", "remove", "--force", "--", staged],
+            16384,
+        );
+        let _ = fs::remove_dir_all(&staging);
+    }
+    let branch = pick_branch(source, thread);
+    command(
+        source,
+        &[
+            "worktree",
+            "add",
+            "--no-checkout",
+            "-b",
+            &branch,
+            "--",
+            staged,
+            "HEAD",
+        ],
+        16384,
+    )?;
+    let filled = fs::rename(staging.join(".git"), tree.join(".git"))
+        .map_err(err)
+        .and_then(|()| {
+            let _ = fs::remove_dir(&staging);
+            command(source, &["worktree", "repair", "--", place], 16384)
+        })
+        .and_then(|_| command(tree, &["reset", "--quiet"], 16384))
+        .and_then(|_| {
+            let _ = command(tree, &["checkout-index", "--all", "--quiet"], 16384);
+            command(tree, &["ls-files", "--deleted"], 4 * 1024 * 1024)
+        })
+        .and_then(|missing| {
+            if missing.is_empty() {
+                Ok(())
+            } else {
+                Err("Git could not check out every file of the repository.".to_owned())
+            }
+        });
+    if let Err(reason) = filled {
+        let _ = fs::remove_file(tree.join(".git"));
+        let _ = fs::remove_dir_all(&staging);
+        let _ = command(source, &["worktree", "prune"], 16384);
+        return Err(reason);
+    }
+    Ok(branch)
+}
 fn mapped(tree: &Path, source: &Path) -> Result<PathBuf> {
     let source = source.canonicalize().map_err(err)?;
     if !is_repository(&source) {
@@ -188,6 +257,9 @@ fn mapped(tree: &Path, source: &Path) -> Result<PathBuf> {
         .canonicalize()
         .map_err(err)?;
     let suffix = source.strip_prefix(&top).map_err(err)?;
+    if tree.canonicalize().map_err(err)? == tree && nothing_checked_out(tree) {
+        return Ok(tree.to_path_buf());
+    }
     if tree.canonicalize().map_err(err)? != tree
         || common(tree)? != common(&source)?
         || PathBuf::from(line(tree, &["rev-parse", "--show-toplevel"])?)
@@ -444,6 +516,8 @@ pub struct WorktreeIsolation {
     pub folder: Option<String>,
     #[serde(skip)]
     pub repositories: Vec<String>,
+    #[serde(skip)]
+    pub waiting_for: Option<String>,
 }
 
 const FOLDER_REPOSITORIES: usize = 16;
@@ -615,7 +689,12 @@ pub fn check_changes(db: &Connection, project: &str, changes: &[String]) -> Resu
         return Ok(());
     };
     if is_repository(&source) {
-        return Ok(());
+        let own = source.file_name().and_then(|name| name.to_str());
+        let named_itself = |name: &String| name == "." || Some(name.as_str()) == own;
+        if changes.iter().all(named_itself) {
+            return Ok(());
+        }
+        return Err("This project is one repository. Use changes:[\".\"].".into());
     }
     named_members(&source, Some(changes)).map(|_| ())
 }
@@ -658,6 +737,7 @@ fn isolate_folder(
             .into_iter()
             .map(|(name, _)| name)
             .collect(),
+        waiting_for: None,
     }))
 }
 
@@ -739,16 +819,22 @@ pub fn existing_isolation(
     if registered(db, &home)?.as_deref() != Some("active") || !tree.try_exists().map_err(err)? {
         return Ok(None);
     }
-    let cwd = mapped(&tree, &source)?;
-    if is_repository(&tree) {
+    describe(&tree, &source)
+}
+
+fn describe(tree: &Path, source: &Path) -> Result<Option<WorktreeIsolation>> {
+    let cwd = mapped(tree, source)?;
+    let whole = is_repository(source);
+    if whole && !nothing_checked_out(tree) {
         return Ok(Some(WorktreeIsolation {
-            branch: line(&tree, &["branch", "--show-current"])?,
+            branch: line(tree, &["branch", "--show-current"])?,
             path: cwd.to_string_lossy().into_owned(),
             folder: None,
             repositories: vec![],
+            waiting_for: None,
         }));
     }
-    let members = tree_members(&tree)?;
+    let members = if whole { vec![] } else { tree_members(tree)? };
     let mut branch = String::new();
     for (_, dir) in &members {
         branch = line(dir, &["branch", "--show-current"])?;
@@ -756,15 +842,85 @@ pub fn existing_isolation(
             break;
         }
     }
-    if members.is_empty() {
-        return Ok(None);
-    }
+    let project = source.to_string_lossy().into_owned();
     Ok(Some(WorktreeIsolation {
         branch,
         path: tree.to_string_lossy().into_owned(),
-        folder: Some(source.to_string_lossy().into_owned()),
+        folder: (!whole).then(|| project.clone()),
+        waiting_for: members.is_empty().then_some(project),
         repositories: members.into_iter().map(|(name, _)| name).collect(),
     }))
+}
+
+pub fn open_workspace(
+    root: &Path,
+    db: &Connection,
+    thread: &str,
+) -> Result<Option<WorktreeIsolation>> {
+    usable_thread(thread)?;
+    let raw = db.query_row(
+        "SELECT s.path FROM spaces s JOIN threads t ON t.space_id=s.id WHERE t.id=?1 AND s.kind='project' AND s.connected=1",
+        [thread], |r| r.get::<_,Option<String>>(0),
+    ).optional().map_err(err)?.flatten();
+    let Some(source) = raw.and_then(|path| PathBuf::from(path).canonicalize().ok()) else {
+        return Ok(None);
+    };
+    if is_repository(&source) {
+        let top = line(&source, &["rev-parse", "--show-toplevel"])
+            .ok()
+            .and_then(|top| PathBuf::from(top).canonicalize().ok());
+        if top.as_deref() != Some(source.as_path()) {
+            return isolate_for_task(root, db, thread);
+        }
+        if line(&source, &["rev-parse", "--verify", "HEAD"]).is_err() {
+            return Ok(None);
+        }
+    } else {
+        let repositories = members(&source).len();
+        if repositories == 0 || repositories > FOLDER_REPOSITORIES {
+            return Ok(None);
+        }
+    }
+    let parent = data_root(root)?;
+    if is_repository(&parent) {
+        return isolate_for_task(root, db, thread);
+    }
+    let home = holder(db, thread)?;
+    let tree = parent.join(&home);
+    let _guard = tree_lock(&parent, &home)?;
+    parked::revive(db, &home, &source, &tree)?;
+    let made = !tree.try_exists().map_err(err)?;
+    fs::create_dir_all(&tree).map_err(err)?;
+    let described = match describe(&tree, &source) {
+        Ok(described) => described,
+        Err(reason) => {
+            if made {
+                let _ = fs::remove_dir(&tree);
+            }
+            return Err(reason);
+        }
+    };
+    worktree_state(db, &home, "active")?;
+    Ok(described)
+}
+
+pub fn has_workspace(db: &Connection, thread: &str) -> Result<bool> {
+    if usable_thread(thread).is_err() {
+        return Ok(false);
+    }
+    Ok(registered(db, &holder(db, thread)?)?.as_deref() == Some("active"))
+}
+
+pub fn view_directory(
+    db: &Connection,
+    thread: &str,
+    source: Option<String>,
+) -> Result<Option<String>> {
+    let running = run_directory(db, thread, source.clone())?;
+    let empty = running.as_deref().is_some_and(|dir| {
+        running != source && fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none())
+    });
+    Ok(if empty { source } else { running })
 }
 
 pub fn apply_changes(
@@ -831,6 +987,9 @@ fn isolate(
     let tree = parent.join(thread);
     let _guard = tree_lock(&parent, thread)?;
     parked::revive(db, thread, &source, &tree)?;
+    if tree.try_exists().map_err(err)? && nothing_checked_out(&tree) {
+        check_out_in_place(&source, &tree, thread)?;
+    }
     if !tree.try_exists().map_err(err)? {
         let branch = pick_branch(&source, thread);
         let name = tree.to_str().ok_or("Worktree path must be UTF-8.")?;
@@ -853,6 +1012,7 @@ fn isolate(
         path: cwd.to_string_lossy().into_owned(),
         folder: None,
         repositories: vec![],
+        waiting_for: None,
     }))
 }
 
@@ -1038,7 +1198,7 @@ pub(crate) fn brief_for_screen_task(
     let placed = if scope_decided(db, thread)? {
         existing_isolation(root, db, thread)
     } else {
-        isolate_for_task(root, db, thread)
+        open_workspace(root, db, thread)
     };
     let info = match placed {
         Ok(Some(info)) => info,
@@ -1061,7 +1221,17 @@ pub fn worktree_instruction_with_merge(info: &WorktreeIsolation, merge_allowed: 
         path,
         folder,
         repositories,
+        waiting_for,
     } = info;
+    if let Some(project) = waiting_for {
+        let ask = match folder {
+            Some(_) => "call T2E task_changes {\"changes\":[\"<repository folder>\"]} first; its worktree then appears in the workspace under that name",
+            None => "call T2E task_changes {\"changes\":[\".\"]} first; the repository is then checked out into the workspace",
+        };
+        return format!(
+            "Your workspace is {path} and it starts empty. The project is in {project}: read it there. To change a repository, {ask}, on its own branch, and you edit and commit there. A task that changes no repository needs no call. Do not create other Git worktrees."
+        );
+    }
     let place = match folder {
         Some(folder) => format!(
             "These repositories of the project folder {folder} each have an isolated worktree under {path}, named after the repository folder, on branch {branch}: {}. \
@@ -1107,6 +1277,8 @@ pub fn handle(root: &Path, thread: &str, action: &str, rel: Option<&str>) -> Res
                     return Err("This project folder has no Git repository to isolate.".into());
                 }
                 add_members(&source, &tree, &repos, None)?;
+            } else if tree.try_exists().map_err(err)? && nothing_checked_out(&tree) {
+                check_out_in_place(&source, &tree, thread)?;
             } else if !tree.try_exists().map_err(err)? {
                 let name = tree.to_str().ok_or("Worktree path must be UTF-8.")?;
                 command(

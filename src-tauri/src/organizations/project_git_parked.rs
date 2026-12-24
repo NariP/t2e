@@ -239,6 +239,9 @@ pub(super) fn revive(db: &Connection, thread: &str, source: &Path, tree: &Path) 
             }
         };
     }
+    if branches.as_ref().is_some_and(BTreeMap::is_empty) {
+        fs::create_dir_all(tree).map_err(err)?;
+    }
     let restored = tree.try_exists().map_err(err)?;
     if restored {
         mapped(tree, source)?;

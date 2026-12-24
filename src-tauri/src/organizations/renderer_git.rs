@@ -1,6 +1,6 @@
 use super::{
     code_folder, pages,
-    project_git::{command, line, run_directory},
+    project_git::{command, line},
 };
 use crate::{
     profile::ProfileRoot, storage::project_host::project_folder, workspace::model::database,
@@ -44,7 +44,7 @@ fn place(
         return Err("대화의 프로젝트가 변경됐어요.".into());
     }
     let dir: PathBuf = if kind == "project" {
-        run_directory(&db, id, path)?
+        super::project_git::view_directory(&db, id, path)?
             .map(Into::into)
             .ok_or("프로젝트 폴더가 없어요.")?
     } else {
