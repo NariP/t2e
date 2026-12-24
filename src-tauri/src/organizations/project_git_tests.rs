@@ -360,3 +360,475 @@ fn project_git_task_never_adopts_an_unrelated_checkout_inside_a_folder_isolation
     assert!(isolate_for_task(home.path(), &db, THREAD).is_err());
     assert_eq!(registered(&db, THREAD).unwrap(), None);
 }
+
+pub(crate) fn commit_all(dir: &Path, message: &str) {
+    line(dir, &["add", "-A"]).unwrap();
+    line(
+        dir,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-m",
+            message,
+        ],
+    )
+    .unwrap();
+}
+
+fn set_archived(db: &Connection, archived: bool) {
+    db.execute(
+        "UPDATE threads SET archived=?2 WHERE id=?1",
+        params![THREAD, archived],
+    )
+    .unwrap();
+}
+
+fn thread_tree(home: &Path) -> PathBuf {
+    home.canonicalize().unwrap().join("worktrees").join(THREAD)
+}
+
+fn kept_files(home: &Path) -> PathBuf {
+    thread_tree(home).with_file_name(format!("{THREAD}.kept"))
+}
+
+fn has_branch(repo: &Path, branch: &str) -> bool {
+    line(
+        repo,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}"),
+        ],
+    )
+    .is_ok()
+}
+
+fn folder_of(names: &[&str]) -> tempfile::TempDir {
+    let folder = tempfile::tempdir().unwrap();
+    for name in names {
+        fs::create_dir(folder.path().join(name)).unwrap();
+        repository(&folder.path().join(name));
+    }
+    folder
+}
+
+#[test]
+fn a_task_gets_worktrees_only_for_the_repositories_it_changes() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = folder_of(&["alpha", "beta", "gamma"]);
+    let source = folder.path();
+    let db = project(home.path(), source);
+    let tree = thread_tree(home.path());
+    let only = |names: &[&str]| {
+        let names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
+        isolate_changes(home.path(), &db, THREAD, &names)
+    };
+
+    assert_eq!(only(&[]).unwrap(), None);
+    assert_eq!(check_changes(&db, "p", &["beta".into()]), Ok(()));
+    for refusal in [
+        check_changes(&db, "p", &["delta".into()]).unwrap_err(),
+        only(&["delta"]).unwrap_err(),
+    ] {
+        assert!(refusal.contains("delta"), "{refusal}");
+        assert!(refusal.contains("alpha, beta, gamma"), "{refusal}");
+    }
+    assert_eq!(registered(&db, THREAD).unwrap(), None);
+    assert!(!tree.exists());
+
+    let info = only(&["beta"]).unwrap().unwrap();
+    assert_eq!(info.repositories, ["beta"]);
+    assert_eq!(
+        fs::read_to_string(tree.join("beta/example")).unwrap(),
+        "original"
+    );
+    assert!(!tree.join("alpha").exists());
+    for untouched in ["alpha", "gamma"] {
+        assert!(!has_branch(&source.join(untouched), "bot/abcdef01"));
+    }
+    let instruction = worktree_instruction(&info);
+    assert!(instruction.contains(": beta."), "{instruction}");
+    assert!(!instruction.contains("alpha"), "{instruction}");
+
+    let more = only(&["alpha"]).unwrap().unwrap();
+    assert_eq!(more.repositories, ["alpha", "beta"]);
+    assert_eq!(more.branch, "bot/abcdef01");
+    assert!(tree.join("alpha/example").is_file());
+    assert!(!has_branch(&source.join("gamma"), "bot/abcdef01"));
+}
+
+#[test]
+fn an_archived_conversation_gives_up_its_clean_worktree_and_gets_the_branch_back_when_it_runs() {
+    let home = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    repository(source.path());
+    let mut db = project(home.path(), source.path());
+    isolate_for_task(home.path(), &db, THREAD).unwrap().unwrap();
+    let tree = thread_tree(home.path());
+    fs::write(tree.join(".gitignore"), "scratch/\n").unwrap();
+    fs::write(tree.join("example"), "work").unwrap();
+    commit_all(&tree, "Work");
+    fs::create_dir(tree.join("scratch")).unwrap();
+    fs::write(tree.join("scratch/log"), "noise").unwrap();
+
+    assert_eq!(park_archived(home.path()).unwrap(), 0);
+    assert!(tree.exists(), "an open conversation keeps its folder");
+
+    model::mutate(
+        &mut db,
+        model::Mutation::ArchiveThread {
+            id: THREAD.into(),
+            archived: true,
+        },
+    )
+    .unwrap();
+    assert!(!tree.exists(), "archiving gives the folder up");
+    assert_eq!(
+        fs::read_to_string(kept_files(home.path()).join("scratch/log")).unwrap(),
+        "noise",
+        "files Git ignores are set aside, not deleted"
+    );
+    assert_eq!(registered(&db, THREAD).unwrap().as_deref(), Some("source"));
+    assert!(has_branch(source.path(), "bot/abcdef01"));
+    let original = source.path().to_string_lossy().into_owned();
+    assert_eq!(
+        run_directory(&db, THREAD, Some(original.clone())).unwrap(),
+        Some(original)
+    );
+    assert_eq!(active_branch(&db, THREAD).unwrap(), None);
+
+    model::mutate(
+        &mut db,
+        model::Mutation::ArchiveThread {
+            id: THREAD.into(),
+            archived: false,
+        },
+    )
+    .unwrap();
+    let turn = model::Turn {
+        id: THREAD.into(),
+        request: "again".into(),
+        text: "Continue".into(),
+    };
+    model::turn(&mut db, &turn, |run| {
+        assert_eq!(run.cwd.as_deref(), tree.to_str());
+        Ok("Done".into())
+    })
+    .unwrap();
+    assert_eq!(fs::read_to_string(tree.join("example")).unwrap(), "work");
+    assert_eq!(
+        line(&tree, &["branch", "--show-current"]).unwrap(),
+        "bot/abcdef01"
+    );
+    assert_eq!(
+        fs::read_to_string(tree.join("scratch/log")).unwrap(),
+        "noise"
+    );
+    assert!(!kept_files(home.path()).exists());
+    assert_eq!(registered(&db, THREAD).unwrap().as_deref(), Some("active"));
+}
+
+type LeaveBehind = fn(&Path);
+
+#[test]
+fn an_archived_worktree_holding_unsaved_work_stays() {
+    let unsaved: [(&str, LeaveBehind); 3] = [
+        ("a new file", |tree| {
+            fs::write(tree.join("note"), "kept").unwrap()
+        }),
+        ("an edit", |tree| {
+            fs::write(tree.join("example"), "edited").unwrap()
+        }),
+        ("a commit on no branch", |tree| {
+            line(tree, &["checkout", "--detach"]).unwrap();
+            fs::write(tree.join("example"), "loose").unwrap();
+            commit_all(tree, "Loose");
+        }),
+    ];
+    for (what, leave) in unsaved {
+        let home = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        repository(source.path());
+        let db = project(home.path(), source.path());
+        isolate_for_task(home.path(), &db, THREAD).unwrap().unwrap();
+        let tree = thread_tree(home.path());
+        leave(&tree);
+        set_archived(&db, true);
+        assert_eq!(park_archived(home.path()).unwrap(), 0, "{what}");
+        assert!(tree.join("example").is_file(), "{what}");
+        assert_eq!(
+            registered(&db, THREAD).unwrap().as_deref(),
+            Some("active"),
+            "{what}"
+        );
+    }
+}
+
+#[test]
+fn a_task_branch_with_nothing_of_its_own_goes_away_with_the_worktree() {
+    let home = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    repository(source.path());
+    let db = project(home.path(), source.path());
+    isolate_for_task(home.path(), &db, THREAD).unwrap().unwrap();
+    let tree = thread_tree(home.path());
+    line(&tree, &["checkout", "-b", "feature/named-by-the-worker"]).unwrap();
+    set_archived(&db, true);
+    assert_eq!(park_archived(home.path()).unwrap(), 1);
+    assert!(!has_branch(source.path(), "bot/abcdef01"));
+    assert!(has_branch(source.path(), "feature/named-by-the-worker"));
+
+    set_archived(&db, false);
+    revive_for_run(&db, THREAD).unwrap();
+    assert_eq!(
+        line(&tree, &["branch", "--show-current"]).unwrap(),
+        "feature/named-by-the-worker"
+    );
+
+    set_archived(&db, true);
+    assert_eq!(park_archived(home.path()).unwrap(), 1);
+    line(
+        source.path(),
+        &["branch", "-D", "feature/named-by-the-worker"],
+    )
+    .unwrap();
+    set_archived(&db, false);
+    revive_for_run(&db, THREAD).unwrap();
+    assert_eq!(
+        line(&tree, &["branch", "--show-current"]).unwrap(),
+        "bot/abcdef01",
+        "a branch that is gone is replaced by a fresh one"
+    );
+}
+
+#[test]
+fn a_project_folder_is_given_up_and_brought_back_repository_by_repository() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = folder_of(&["alpha", "beta", "gamma"]);
+    let source = folder.path();
+    let db = project(home.path(), source);
+    let both = ["alpha".to_owned(), "beta".to_owned()];
+    isolate_changes(home.path(), &db, THREAD, &both)
+        .unwrap()
+        .unwrap();
+    let tree = thread_tree(home.path());
+    fs::write(tree.join("alpha/example"), "work").unwrap();
+    commit_all(&tree.join("alpha"), "Work");
+    set_archived(&db, true);
+    assert_eq!(park_archived(home.path()).unwrap(), 1);
+    assert!(!tree.exists());
+    assert!(has_branch(&source.join("alpha"), "bot/abcdef01"));
+    assert!(!has_branch(&source.join("beta"), "bot/abcdef01"));
+
+    set_archived(&db, false);
+    let info = isolate_changes(home.path(), &db, THREAD, &["alpha".to_owned()])
+        .unwrap()
+        .unwrap();
+    assert_eq!(info.repositories, ["alpha", "beta"]);
+    assert_eq!(
+        fs::read_to_string(tree.join("alpha/example")).unwrap(),
+        "work"
+    );
+    assert_eq!(
+        fs::read_to_string(tree.join("beta/example")).unwrap(),
+        "original"
+    );
+    assert!(!tree.join("gamma").exists());
+}
+
+#[test]
+fn a_worktree_a_development_server_runs_from_waits_until_the_server_is_gone() {
+    let home = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    repository(source.path());
+    let db = project(home.path(), source.path());
+    isolate_for_task(home.path(), &db, THREAD).unwrap().unwrap();
+    let tree = thread_tree(home.path());
+    let servers = home.path().join("dev-servers");
+    fs::create_dir(&servers).unwrap();
+    fs::write(
+        servers.join("one.json"),
+        json!({"cwd":tree.join("app"),"pid":std::process::id()}).to_string(),
+    )
+    .unwrap();
+    set_archived(&db, true);
+    assert_eq!(park_archived(home.path()).unwrap(), 0);
+    assert!(tree.exists());
+    fs::remove_file(servers.join("one.json")).unwrap();
+    assert_eq!(park_archived(home.path()).unwrap(), 1);
+    assert!(!tree.exists());
+}
+
+#[test]
+fn a_worktree_folder_that_is_already_gone_keeps_only_a_record_of_its_branch() {
+    let home = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    repository(source.path());
+    let db = project(home.path(), source.path());
+    isolate_for_task(home.path(), &db, THREAD).unwrap().unwrap();
+    let tree = thread_tree(home.path());
+    fs::write(tree.join("example"), "work").unwrap();
+    commit_all(&tree, "Work");
+    fs::remove_dir_all(&tree).unwrap();
+    line(source.path(), &["worktree", "prune"]).unwrap();
+    set_archived(&db, true);
+    assert_eq!(park_archived(home.path()).unwrap(), 1);
+    assert_eq!(registered(&db, THREAD).unwrap().as_deref(), Some("source"));
+    assert!(has_branch(source.path(), "bot/abcdef01"));
+    handle(home.path(), THREAD, "status", None).unwrap();
+
+    set_archived(&db, false);
+    revive_for_run(&db, THREAD).unwrap();
+    assert_eq!(fs::read_to_string(tree.join("example")).unwrap(), "work");
+}
+
+#[test]
+fn removing_a_worktree_by_hand_is_not_blocked_by_files_git_ignores() {
+    let home = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    repository(source.path());
+    let _db = project(home.path(), source.path());
+    handle(home.path(), THREAD, "isolate", None).unwrap();
+    let tree = thread_tree(home.path());
+    line(&tree, &["checkout", "-b", "work"]).unwrap();
+    fs::write(tree.join(".gitignore"), "node_modules/\n").unwrap();
+    commit_all(&tree, "Ignore packages");
+    fs::create_dir(tree.join("node_modules")).unwrap();
+    fs::write(tree.join("node_modules/package"), "installed").unwrap();
+    handle(home.path(), THREAD, "remove", None).unwrap();
+    assert!(!tree.exists());
+    assert_eq!(
+        fs::read_to_string(kept_files(home.path()).join("node_modules/package")).unwrap(),
+        "installed"
+    );
+    handle(home.path(), THREAD, "isolate", None).unwrap();
+    assert_eq!(
+        fs::read_to_string(tree.join("node_modules/package")).unwrap(),
+        "installed",
+        "they come back with the next worktree of the conversation"
+    );
+    assert!(!kept_files(home.path()).exists());
+}
+
+#[test]
+fn a_project_in_a_subfolder_of_its_repository_gets_its_worktree_back() {
+    let home = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    repository(source.path());
+    fs::create_dir(source.path().join("app")).unwrap();
+    fs::write(source.path().join("app/page"), "original").unwrap();
+    commit_all(source.path(), "App");
+    let app = source.path().join("app");
+    let db = project(home.path(), &app);
+    isolate_for_task(home.path(), &db, THREAD).unwrap().unwrap();
+    let tree = thread_tree(home.path());
+    fs::write(tree.join("app/page"), "work").unwrap();
+    commit_all(&tree, "Work");
+    set_archived(&db, true);
+    assert_eq!(park_archived(home.path()).unwrap(), 1);
+    assert!(!tree.exists());
+
+    set_archived(&db, false);
+    revive_for_run(&db, THREAD).unwrap();
+    assert_eq!(fs::read_to_string(tree.join("app/page")).unwrap(), "work");
+    assert_eq!(
+        run_directory(&db, THREAD, Some(app.to_string_lossy().into_owned())).unwrap(),
+        Some(tree.join("app").to_string_lossy().into_owned())
+    );
+}
+
+#[test]
+fn a_kept_branch_open_in_another_folder_stops_the_run_and_says_where() {
+    let home = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    repository(source.path());
+    let db = project(home.path(), source.path());
+    isolate_for_task(home.path(), &db, THREAD).unwrap().unwrap();
+    let tree = thread_tree(home.path());
+    fs::write(tree.join("example"), "work").unwrap();
+    commit_all(&tree, "Work");
+    set_archived(&db, true);
+    assert_eq!(park_archived(home.path()).unwrap(), 1);
+    line(source.path(), &["checkout", "bot/abcdef01"]).unwrap();
+
+    set_archived(&db, false);
+    let refusal = revive_for_run(&db, THREAD).unwrap_err();
+    assert!(refusal.contains("bot/abcdef01"), "{refusal}");
+    assert!(refusal.contains("is open in"), "{refusal}");
+    assert!(!tree.exists());
+    assert_eq!(registered(&db, THREAD).unwrap().as_deref(), Some("source"));
+
+    line(source.path(), &["checkout", "trunk"]).unwrap();
+    revive_for_run(&db, THREAD).unwrap();
+    assert_eq!(fs::read_to_string(tree.join("example")).unwrap(), "work");
+}
+
+#[test]
+fn a_removal_cut_short_is_finished_or_undone_from_what_was_recorded_first() {
+    let home = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    repository(source.path());
+    let db = project(home.path(), source.path());
+    isolate_for_task(home.path(), &db, THREAD).unwrap().unwrap();
+    let tree = thread_tree(home.path());
+    fs::write(tree.join("example"), "work").unwrap();
+    commit_all(&tree, "Work");
+    let cut_short = |folder_gone: bool| {
+        db.execute(
+            "UPDATE project_worktrees SET state='removing',kept_branches=?2 WHERE thread_id=?1",
+            params![THREAD, json!({".":"bot/abcdef01"}).to_string()],
+        )
+        .unwrap();
+        if folder_gone {
+            line(
+                source.path(),
+                &["worktree", "remove", "--", tree.to_str().unwrap()],
+            )
+            .unwrap();
+        }
+    };
+
+    cut_short(true);
+    revive_for_run(&db, THREAD).unwrap();
+    assert_eq!(fs::read_to_string(tree.join("example")).unwrap(), "work");
+    assert_eq!(registered(&db, THREAD).unwrap().as_deref(), Some("active"));
+
+    cut_short(false);
+    revive_for_run(&db, THREAD).unwrap();
+    assert_eq!(registered(&db, THREAD).unwrap().as_deref(), Some("active"));
+    assert!(tree.join("example").is_file());
+
+    cut_short(true);
+    set_archived(&db, true);
+    assert_eq!(park_archived(home.path()).unwrap(), 1);
+    assert_eq!(registered(&db, THREAD).unwrap().as_deref(), Some("source"));
+    set_archived(&db, false);
+    revive_for_run(&db, THREAD).unwrap();
+    assert_eq!(
+        line(&tree, &["branch", "--show-current"]).unwrap(),
+        "bot/abcdef01"
+    );
+}
+
+#[test]
+fn choosing_the_project_folder_forgets_the_put_away_worktree() {
+    let home = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    repository(source.path());
+    let db = project(home.path(), source.path());
+    isolate_for_task(home.path(), &db, THREAD).unwrap().unwrap();
+    let tree = thread_tree(home.path());
+    fs::write(tree.join("example"), "work").unwrap();
+    commit_all(&tree, "Work");
+    set_archived(&db, true);
+    assert_eq!(park_archived(home.path()).unwrap(), 1);
+    set_archived(&db, false);
+    handle(home.path(), THREAD, "source", None).unwrap();
+    revive_for_run(&db, THREAD).unwrap();
+    assert!(!tree.exists());
+    assert!(has_branch(source.path(), "bot/abcdef01"));
+}

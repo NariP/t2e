@@ -120,6 +120,35 @@ fn resolve_task_grants(
     }
 }
 
+fn changes_of(args: &Value) -> Result<Option<Vec<String>>> {
+    let raw = &args["changes"];
+    if raw.is_null() {
+        return Ok(None);
+    }
+    let wrong = || {
+        "changes is a list of the repository folders this task edits, or [] when it edits none."
+            .to_owned()
+    };
+    let items = raw.as_array().ok_or_else(wrong)?;
+    if items.len() > 16 {
+        return Err("changes takes up to 16 repository folders.".into());
+    }
+    let mut names: Vec<String> = Vec::new();
+    for item in items {
+        let name = item
+            .as_str()
+            .map(str::trim)
+            .filter(|name| !name.is_empty() && name.chars().count() <= 120)
+            .ok_or_else(wrong)?;
+        if !names.iter().any(|known| known == name) {
+            names.push(name.to_owned());
+        }
+    }
+    Ok(Some(names))
+}
+
+const NAME_THE_CHANGES: &str = "Every repository of this project folder got a worktree because changes was not given. Next time pass changes with only the repository folders the task edits, or [] when it edits none.";
+
 pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
     if ctx.read_only {
         return Err("This conversation is read-only; it cannot start bot tasks.".into());
@@ -134,6 +163,10 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
         return Err("tier must be design, review or build.".into());
     }
     let chosen = chosen_runner(ctx, args)?;
+    let changes = changes_of(args)?;
+    if let Some(names) = &changes {
+        project_git::check_changes(ctx.db, project, names)?;
+    }
     let (effective_grants, merge_allowed) =
         resolve_task_grants(ctx.db, ctx.thread, brief.grants.as_deref())?;
     if let Some(session) = args.get("sessionId") {
@@ -144,6 +177,23 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
         let (bot, _) = crate::today::bots::calls::this_bot(&tx, ctx.thread)?
             .ok_or("Only the assigning bot can resume a task.")?;
         let mut result = delegation::resume_in_tx(&tx, &bot, project, child, prompt, request)?;
+        let named = changes.as_deref().filter(|names| !names.is_empty());
+        if let (Some(names), Some(followup)) = (named, result["followupId"].as_i64()) {
+            if let Some(info) = project_git::isolate_changes(ctx.root, &tx, child, names)? {
+                tx.execute(
+                    "UPDATE followups SET text=text||?2 WHERE id=?1",
+                    rusqlite::params![
+                        followup,
+                        format!(
+                            "\n\n{}",
+                            project_git::worktree_instruction_with_merge(&info, merge_allowed)
+                        )
+                    ],
+                )
+                .map_err(error)?;
+                result["worktree"] = json!({"active":true,"branch":info.branch,"path":info.path});
+            }
+        }
         if brief.grants.is_some() || !brief.refs.is_empty() {
             delegation::save_envelope(&tx, child, &effective_grants, &brief.refs)?;
         }
@@ -166,7 +216,11 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
     let created = delegation::create(ctx.db, ctx.thread, project, prompt, request)?;
     let child = created["id"].as_str().ok_or("The task was not created.")?;
     let isolation = if tier == "build" {
-        match project_git::isolate_for_task(ctx.root, ctx.db, child) {
+        let made = match &changes {
+            Some(names) => project_git::isolate_changes(ctx.root, ctx.db, child, names),
+            None => project_git::isolate_for_task(ctx.root, ctx.db, child),
+        };
+        match made {
             Ok(info) => info,
             Err(reason) => {
                 if !known {
@@ -220,6 +274,9 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
     });
     if let Some(info) = isolation {
         result["worktree"] = json!({"active":true,"branch":info.branch,"path":info.path});
+        if changes.is_none() && info.repositories.len() > 1 {
+            result["note"] = json!(NAME_THE_CHANGES);
+        }
     }
     Ok(result)
 }

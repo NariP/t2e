@@ -84,6 +84,13 @@ pub const MIGRATIONS: &[Migration] = &[
         rebuilds: false,
         up: Up::Sql(include_str!("overlay_shortcuts.sql")),
     },
+    Migration {
+        version: 6,
+        name: "keep_worktree_branches",
+        destructive: false,
+        rebuilds: false,
+        up: Up::Sql(include_str!("keep_worktree_branches.sql")),
+    },
 ];
 
 pub const LATEST: i64 = MIGRATIONS[MIGRATIONS.len() - 1].version;

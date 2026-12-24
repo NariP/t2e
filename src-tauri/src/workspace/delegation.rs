@@ -503,6 +503,7 @@ pub fn put_away(db: &Connection, parent: &str, child: &str) -> Result<bool> {
     for id in outcome.archived {
         crate::agent_desktop::clear_thread(db.path(), &id);
     }
+    crate::organizations::project_git::park_after_archive(db);
     Ok(outcome.changed > 0)
 }
 pub fn stop(db: &Connection, parent: &str, child: &str) -> Result<i64> {
@@ -803,6 +804,7 @@ pub fn archive_due(db: &Connection, at: i64) -> Result<usize> {
     for id in outcome.archived {
         crate::agent_desktop::clear_thread(db.path(), &id);
     }
+    crate::organizations::project_git::park_after_archive(db);
     Ok(outcome.changed)
 }
 pub fn next_archive_at(db: &Connection) -> Result<Option<i64>> {

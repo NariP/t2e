@@ -626,7 +626,7 @@ CREATE TABLE "project_transfers" (
 CREATE TABLE "project_worktrees" (
     thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
     state TEXT NOT NULL CHECK(state IN ('active','source','removing'))
-) STRICT;
+, kept_branches TEXT CHECK(kept_branches IS NULL OR json_valid(kept_branches))) STRICT;
 CREATE TABLE "prompt_observations" (
     message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
     org TEXT NOT NULL,

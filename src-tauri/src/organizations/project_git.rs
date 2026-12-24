@@ -272,16 +272,13 @@ fn diff_place(cwd: &Path, rel: &str) -> Result<(PathBuf, String)> {
         .ok_or("Select a file inside one of the project's repositories.")?;
     Ok((dir, rest.to_owned()))
 }
+const FINDER_NOTES: &str = ".DS_Store";
+
 fn removable(tree: &Path) -> Result<bool> {
     let clean = |dir: &Path| -> Result<bool> {
         Ok(command(
             dir,
-            &[
-                "status",
-                "--porcelain",
-                "--ignored",
-                "--untracked-files=all",
-            ],
+            &["status", "--porcelain", "--untracked-files=normal"],
             4 * 1024 * 1024,
         )?
         .is_empty()
@@ -301,7 +298,12 @@ fn removable(tree: &Path) -> Result<bool> {
         return clean(tree);
     }
     let members = tree_members(tree)?;
-    if fs::read_dir(tree).map_err(err)?.count() != members.len() {
+    let entries = fs::read_dir(tree)
+        .map_err(err)?
+        .flatten()
+        .filter(|entry| entry.file_name() != FINDER_NOTES)
+        .count();
+    if entries != members.len() {
         return Ok(false);
     }
     for (_, dir) in &members {
@@ -337,6 +339,7 @@ fn remove_tree(source: &Path, tree: &Path) -> Result<()> {
             16384,
         )?;
     }
+    let _ = fs::remove_file(tree.join(FINDER_NOTES));
     fs::remove_dir(tree).map_err(err)
 }
 fn changed(cwd: &Path) -> Result<Vec<Value>> {
@@ -439,6 +442,8 @@ pub struct WorktreeIsolation {
     pub path: String,
     #[serde(skip)]
     pub folder: Option<String>,
+    #[serde(skip)]
+    pub repositories: Vec<String>,
 }
 
 const FOLDER_REPOSITORIES: usize = 16;
@@ -572,26 +577,73 @@ fn folder_branch(tree: &Path, repos: &[(String, PathBuf)], thread: &str) -> Resu
     })
 }
 
+fn named_members(source: &Path, changes: Option<&[String]>) -> Result<Vec<(String, PathBuf)>> {
+    let all = members(source);
+    let Some(names) = changes else {
+        return Ok(all);
+    };
+    if all.is_empty() || all.len() > FOLDER_REPOSITORIES {
+        return Ok(all);
+    }
+    if let Some(unknown) = names
+        .iter()
+        .find(|name| !all.iter().any(|(repo, _)| repo == *name))
+    {
+        let known: Vec<&str> = all.iter().map(|(repo, _)| repo.as_str()).collect();
+        return Err(format!(
+            "Unknown repository {unknown}. This project folder has: {}.",
+            known.join(", ")
+        ));
+    }
+    Ok(all
+        .into_iter()
+        .filter(|(repo, _)| names.contains(repo))
+        .collect())
+}
+
+pub fn check_changes(db: &Connection, project: &str, changes: &[String]) -> Result<()> {
+    let raw = db
+        .query_row(
+            "SELECT path FROM spaces WHERE id=?1 AND kind='project' AND connected=1",
+            [project],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .optional()
+        .map_err(err)?
+        .flatten();
+    let Some(source) = raw.and_then(|path| PathBuf::from(path).canonicalize().ok()) else {
+        return Ok(());
+    };
+    if is_repository(&source) {
+        return Ok(());
+    }
+    named_members(&source, Some(changes)).map(|_| ())
+}
+
 fn isolate_folder(
     root: &Path,
     db: &Connection,
     thread: &str,
     source: &Path,
+    changes: Option<&[String]>,
 ) -> Result<Option<WorktreeIsolation>> {
-    let repos = members(source);
-    if repos.is_empty() || repos.len() > FOLDER_REPOSITORIES {
+    let all = members(source).len();
+    if all == 0 || all > FOLDER_REPOSITORIES {
         return Ok(None);
     }
+    let repos = named_members(source, changes)?;
     let parent = data_root(root)?;
     let home = holder(db, thread)?;
     let thread = home.as_str();
     let tree = parent.join(thread);
     let _guard = tree_lock(&parent, thread)?;
+    parked::revive(db, thread, source, &tree)?;
     if tree.try_exists().map_err(err)? {
         mapped(&tree, source)?;
     }
     let branch = folder_branch(&tree, &repos, thread)?;
     add_members(source, &tree, &repos, Some(&branch))?;
+    parked::put_back(&tree)?;
     for (_, dir) in tree_members(&tree)? {
         if line(&dir, &["branch", "--show-current"])?.is_empty() {
             command(&dir, &["checkout", "-b", &branch], 16384)?;
@@ -602,6 +654,10 @@ fn isolate_folder(
         branch,
         path: tree.to_string_lossy().into_owned(),
         folder: Some(source.to_string_lossy().into_owned()),
+        repositories: tree_members(&tree)?
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect(),
     }))
 }
 
@@ -624,6 +680,27 @@ pub fn isolate_for_task(
     db: &Connection,
     thread: &str,
 ) -> Result<Option<WorktreeIsolation>> {
+    isolate(root, db, thread, None)
+}
+
+pub fn isolate_changes(
+    root: &Path,
+    db: &Connection,
+    thread: &str,
+    changes: &[String],
+) -> Result<Option<WorktreeIsolation>> {
+    if changes.is_empty() {
+        return Ok(None);
+    }
+    isolate(root, db, thread, Some(changes))
+}
+
+fn isolate(
+    root: &Path,
+    db: &Connection,
+    thread: &str,
+    changes: Option<&[String]>,
+) -> Result<Option<WorktreeIsolation>> {
     usable_thread(thread)?;
     let raw = db.query_row(
         "SELECT s.path FROM spaces s JOIN threads t ON t.space_id=s.id WHERE t.id=?1 AND s.kind='project' AND s.connected=1",
@@ -638,7 +715,7 @@ pub fn isolate_for_task(
     }
     let source = source.canonicalize().map_err(err)?;
     if !is_repository(&source) {
-        return isolate_folder(root, db, thread, &source);
+        return isolate_folder(root, db, thread, &source, changes);
     }
     if line(&source, &["rev-parse", "--verify", "HEAD"]).is_err() {
         return Ok(None);
@@ -648,6 +725,7 @@ pub fn isolate_for_task(
     let thread = home.as_str();
     let tree = parent.join(thread);
     let _guard = tree_lock(&parent, thread)?;
+    parked::revive(db, thread, &source, &tree)?;
     if !tree.try_exists().map_err(err)? {
         let branch = pick_branch(&source, thread);
         let name = tree.to_str().ok_or("Worktree path must be UTF-8.")?;
@@ -658,6 +736,7 @@ pub fn isolate_for_task(
         )?;
     }
     let cwd = mapped(&tree, &source)?;
+    parked::put_back(&tree)?;
     let mut branch = line(&tree, &["branch", "--show-current"])?;
     if branch.is_empty() {
         branch = pick_branch(&source, thread);
@@ -668,6 +747,7 @@ pub fn isolate_for_task(
         branch,
         path: cwd.to_string_lossy().into_owned(),
         folder: None,
+        repositories: vec![],
     }))
 }
 
@@ -870,11 +950,13 @@ pub fn worktree_instruction_with_merge(info: &WorktreeIsolation, merge_allowed: 
         branch,
         path,
         folder,
+        repositories,
     } = info;
     let place = match folder {
         Some(folder) => format!(
-            "Each Git repository of the project folder {folder} has its own isolated worktree under {path}, named after the repository folder, on branch {branch}. \
-             Work only in those worktrees. Read files outside the repositories from {folder} without changing them."
+            "These repositories of the project folder {folder} each have an isolated worktree under {path}, named after the repository folder, on branch {branch}: {}. \
+             Change files only in those worktrees. Read everything else from {folder} without changing it, and name in your report any other repository that has to change.",
+            repositories.join(", ")
         ),
         None => format!("Work only in the isolated Git worktree {path} on branch {branch}."),
     };
@@ -888,7 +970,7 @@ pub fn worktree_instruction_with_merge(info: &WorktreeIsolation, merge_allowed: 
              Include the branch in your completion report for review and user approval before merging."
         )
     };
-    format!("{place} Do not create other Git worktrees. {merge}")
+    format!("{place} Do not create other Git worktrees. {merge} This worktree is put away when the conversation is archived, so hand results over as commits on {branch}.")
 }
 
 pub fn handle(root: &Path, thread: &str, action: &str, rel: Option<&str>) -> Result<Value> {
@@ -908,6 +990,7 @@ pub fn handle(root: &Path, thread: &str, action: &str, rel: Option<&str>) -> Res
     match action {
         "status" => directory_state(&db, thread, &tree, &source),
         "isolate" => {
+            parked::revive(&db, thread, &source, &tree)?;
             if !is_repository(&source) {
                 let repos = members(&source);
                 if repos.is_empty() || repos.len() > FOLDER_REPOSITORIES {
@@ -923,11 +1006,13 @@ pub fn handle(root: &Path, thread: &str, action: &str, rel: Option<&str>) -> Res
                 )?;
             }
             mapped(&tree, &source)?;
+            parked::put_back(&tree)?;
             worktree_state(&db, thread, "active")?;
             directory_state(&db, thread, &tree, &source)
         }
         "source" => {
             worktree_state(&db, thread, "source")?;
+            parked::forget_branches(&db, thread)?;
             directory_state(&db, thread, &tree, &source)
         }
         "remove" => {
@@ -962,7 +1047,7 @@ pub fn handle(root: &Path, thread: &str, action: &str, rel: Option<&str>) -> Res
             }
             worktree_state(&tx, thread, "removing")?;
             tx.commit().map_err(err)?;
-            let result = remove_tree(&source, &tree);
+            let result = parked::clear_out(&source, &tree);
             worktree_state(
                 &db,
                 thread,
@@ -1057,6 +1142,10 @@ pub async fn project_git(
     .map_err(err)??;
     serde_json::from_value(value).map_err(err)
 }
+
+#[path = "project_git_parked.rs"]
+mod parked;
+pub use parked::{park_after_archive, park_archived, park_archived_in_background, revive_for_run};
 
 #[cfg(test)]
 #[path = "project_git_tests.rs"]

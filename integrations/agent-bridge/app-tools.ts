@@ -94,7 +94,7 @@ bots {}.
 sessions {"query":""}.
 conversation_history {"latest":true}.
 bot_remember {"id":"BOT","add":["line"]}.
-bot_run {"requestId":"UUID","projectId":"ID","brief":{"title":"","question":"","goal":"","steps":[""]},"tier":"build"}.
+bot_run {"requestId":"UUID","projectId":"ID","brief":{"title":"","question":"","goal":"","steps":[""]},"tier":"build","changes":["REPO"]}.
 wait_for {"kind":"session","target":"ID"}.
 task_result {"status":"completed","summary":"","evidence":[""],"evidenceKind":"direct","basis":"","remaining":[]}.
 approval_plan {"summary":"","steps":[{"tool":"","action":"","target":"","summary":""}]}.

@@ -846,6 +846,7 @@ pub(super) fn mutate_data(db: &mut Connection, m: Mutation) -> Result<super::Mut
     tx.commit().map_err(error)?;
     if let Some(thread) = close_desktop {
         crate::agent_desktop::clear_thread(db.path(), &thread);
+        crate::organizations::project_git::park_after_archive(db);
     }
     Ok(result)
 }
@@ -1157,6 +1158,7 @@ pub fn turn_with_options(
     if delivered(db, request, text)? {
         return Ok(());
     }
+    crate::organizations::project_git::revive_for_run(db, &request.id)?;
     let location = |conn: &Connection| {
         conn.query_row(
             "SELECT s.path,w.state,s.id,s.org,s.kind FROM threads t JOIN spaces s ON t.space_id=s.id

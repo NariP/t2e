@@ -1153,3 +1153,107 @@ fn resuming_a_task_reports_followup_id_and_pending_ahead_and_merge_waiver_allows
         "{denied}"
     );
 }
+
+#[test]
+fn bot_run_checks_out_only_what_the_task_says_it_changes() {
+    let f = fixture();
+    core::direct(&f.db);
+    let folder = f._folders[0].path();
+    for name in ["app", "docs"] {
+        std::fs::create_dir(folder.join(name)).unwrap();
+        crate::organizations::project_git::tests::repository(&folder.join(name));
+    }
+    let starts = std::cell::RefCell::new(Vec::new());
+    let options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    let ctx = Context {
+        db: &f.db,
+        root: f._profile.path(),
+        thread: "chat",
+        options: &options,
+        read_only: false,
+        notify: &|effect| {
+            if let super::super::Effect::Start { text, .. } = effect {
+                starts.borrow_mut().push(text.to_owned());
+            }
+        },
+    };
+    let run = |request: &str, extra: Value| {
+        let mut args = json!({"requestId":request,"projectId":f.project,"prompt":"Check the build","tier":"build"});
+        for (key, value) in extra.as_object().unwrap() {
+            args[key] = value.clone();
+        }
+        tool(&ctx, "bot_run", &args)
+    };
+    let trees = f._profile.path().canonicalize().unwrap().join("worktrees");
+
+    let looked = run("look", json!({"changes":[]}));
+    assert_eq!(looked["started"], true, "{looked}");
+    assert!(looked.get("worktree").is_none(), "{looked}");
+    assert_eq!(starts.borrow().last().unwrap(), "Check the build");
+    assert_eq!(count(&f.db, "SELECT count(*) FROM project_worktrees"), 0);
+
+    for wrong in [json!({"changes":"app"}), json!({"changes":[1]})] {
+        assert!(refused(&run("wrong", wrong)).contains("changes is a list"));
+    }
+    let unknown = refused(&run("unknown", json!({"changes":["api"]})));
+    assert!(unknown.contains("app, docs"), "{unknown}");
+    assert_eq!(
+        count(
+            &f.db,
+            "SELECT count(*) FROM tasks WHERE request IN ('wrong','unknown')"
+        ),
+        0,
+        "a refused list starts nothing, so the same request can be sent again"
+    );
+
+    let edited = run("edit", json!({"changes":["app"]}));
+    let child = edited["sessionId"].as_str().unwrap();
+    assert!(trees.join(child).join("app/example").is_file(), "{edited}");
+    assert!(!trees.join(child).join("docs").exists());
+    assert!(edited.get("note").is_none(), "{edited}");
+    assert!(starts.borrow().last().unwrap().contains(": app."));
+
+    let unnamed = run("unnamed", json!({}));
+    let child = unnamed["sessionId"].as_str().unwrap();
+    assert!(
+        trees.join(child).join("docs/example").is_file(),
+        "{unnamed}"
+    );
+    assert!(
+        unnamed["note"].as_str().unwrap().contains("changes"),
+        "{unnamed}"
+    );
+
+    let widened = tool(
+        &ctx,
+        "bot_run",
+        &json!({"requestId":"widen","projectId":f.project,"sessionId":looked["sessionId"],"prompt":"Now fix it","changes":["docs"]}),
+    );
+    let child = looked["sessionId"].as_str().unwrap();
+    assert!(
+        trees.join(child).join("docs/example").is_file(),
+        "{widened}"
+    );
+    assert!(widened["worktree"]["path"].is_string(), "{widened}");
+    let followup: String =
+        f.db.query_row(
+            "SELECT text FROM followups WHERE thread_id=? ORDER BY id DESC LIMIT 1",
+            [child],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(followup.starts_with("Now fix it\n\n"), "{followup}");
+    assert!(followup.contains(": docs."), "{followup}");
+
+    let reused = tool(
+        &ctx,
+        "bot_run",
+        &json!({"requestId":"widen","projectId":f.project,"sessionId":child,"prompt":"Something else","changes":["app"]}),
+    );
+    assert!(reused["error"].is_string(), "{reused}");
+    assert!(
+        !trees.join(child).join("app").exists(),
+        "a continuation that is refused checks nothing out"
+    );
+}

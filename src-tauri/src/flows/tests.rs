@@ -290,6 +290,23 @@ fn the_steps_of_a_flow_share_one_folder_and_work_steps_take_turns_in_it() {
         source.path().to_string_lossy(),
         "leaving the folder from one step moves every step back to the project"
     );
+    project_git::handle(home.path(), &polish, "isolate", None).unwrap();
+    project_git::tests::commit_all(std::path::Path::new(&seen[0].1), "Steps");
+    let archive = |which: &str| {
+        db.execute(
+            &format!("UPDATE threads SET archived=1 WHERE id IN ({which})"),
+            [],
+        )
+        .unwrap();
+        project_git::park_archived(home.path()).unwrap()
+    };
+    assert_eq!(archive(&format!("'{write}'")), 0);
+    assert!(
+        std::path::Path::new(&seen[0].1).exists(),
+        "the folder stays while another step of the flow is still open"
+    );
+    assert_eq!(archive("SELECT child_thread_id FROM tasks"), 1);
+    assert!(!std::path::Path::new(&seen[0].1).exists());
 }
 
 #[test]

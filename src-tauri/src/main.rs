@@ -183,6 +183,9 @@ fn main() {
             }
             storage::creative::start(app.handle(), &root.0);
             t2e::jobs::start_wakes(app.handle(), &root.0);
+            if !dev::isolated() {
+                t2e::organizations::project_git::park_archived_in_background(&root.0);
+            }
             t2e::routines::start(app.handle(), &root.0);
             t2e::workspace::tools::workflows::start(app.handle(), &root.0);
             t2e::changes::start(app.handle(), &root.0);
