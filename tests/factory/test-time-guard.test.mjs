@@ -53,6 +53,7 @@ test("Rust test code is a test file or the test module of a source file", () => 
     rust("src/a_tests.rs", "let base = Instant::now();\nassert!(base.elapsed() < limit);\n"),
     ["clock:2"],
   );
+  assert.deepEqual(rust("src/a_tests.rs", "let soon = crate::clock::now() + 5;\n"), ["clock:1"]);
 });
 
 test("a file may hold what it held before, never more, and a cleanup lowers its count", () => {

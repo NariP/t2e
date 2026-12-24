@@ -150,6 +150,7 @@ fn execute(
     args: &Value,
     read_only: bool,
     state: &mut NamespaceData,
+    now: i64,
     call: &Call<'_>,
 ) -> Result<Value, String> {
     let result = match request::parse(args, read_only, state)? {
@@ -179,7 +180,7 @@ fn execute(
             snapshot,
             mut scope,
         } => {
-            let since = crate::clock::now() - 1;
+            let since = now - 1;
             let raw = call(&argv);
             let delivered = raw["ok"] == true;
             let mut launched = observation::validate_app_response(raw);
@@ -256,8 +257,9 @@ pub(crate) fn run_for(
     if script::handles(args) {
         return script::run(read_only, args);
     }
+    let now = crate::clock::now();
     connected(root, org, thread, args, &mut |state, call| {
-        checked(args, read_only, said, state, call)
+        checked(args, read_only, said, state, now, call)
     })
 }
 
@@ -266,17 +268,18 @@ fn checked(
     read_only: bool,
     said: Option<&[String]>,
     state: &mut NamespaceData,
+    now: i64,
     call: &Call<'_>,
 ) -> Result<Value, String> {
     let Some(said) = said else {
-        return execute(args, read_only, state, call);
+        return execute(args, read_only, state, now, call);
     };
     request::parse(args, read_only, state)?;
     if let Some(asked) = send_check::guard(args, said, state, call)? {
         return Ok(asked);
     }
     let typing = send_check::typing(args, state);
-    let result = execute(args, read_only, state, call)?;
+    let result = execute(args, read_only, state, now, call)?;
     if let Some(draft) = typing {
         state.sending.typed(draft, args, &result, said);
     }
@@ -285,20 +288,21 @@ fn checked(
 
 pub(crate) fn send_held(root: &Path, org: &str, thread: &str, body: &str) -> Result<(), Unsent> {
     let _acting = Acting::begin();
+    let now = crate::clock::now();
     let mut sent = Err(Unsent::Changed);
     connected(root, org, thread, &Value::Null, &mut |state, call| {
-        sent = release(body, state, call);
+        sent = release(body, state, now, call);
         Ok(json!({}))
     })
     .map_err(Unsent::Failed)?;
     sent
 }
 
-fn release(body: &str, state: &mut NamespaceData, call: &Call<'_>) -> Result<(), Unsent> {
+fn release(body: &str, state: &mut NamespaceData, now: i64, call: &Call<'_>) -> Result<(), Unsent> {
     let mut sending = std::mem::take(&mut state.sending);
     let held = sending.release(body, call);
     state.sending = sending;
-    let result = execute(&held?, false, state, call).map_err(|_| Unsent::Changed)?;
+    let result = execute(&held?, false, state, now, call).map_err(|_| Unsent::Changed)?;
     if result["actionExecuted"] == true {
         return Ok(());
     }

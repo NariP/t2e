@@ -61,10 +61,7 @@ fn a_declined_or_changed_file_is_not_run() {
 
 #[test]
 fn the_newest_words_of_the_person_decide_and_the_next_run_learns_what_ran() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = ProfileRoot::open(temp.path().to_path_buf()).unwrap();
-    let mut db = model::database(&root.0).unwrap();
-    let id = crate::test_support::conversation(&mut db, model::OVERLAY_SPACE, "Offer");
+    let (_temp, _root, db, id) = crate::command_bar::tests::profile();
     assert!(conversation::latest_requests(&db, &id).unwrap().is_empty());
     for text in ["zeroth", "first", "second", "open setup.command"] {
         db.execute(

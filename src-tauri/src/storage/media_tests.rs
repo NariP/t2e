@@ -108,7 +108,7 @@ fn s7_cleanup_protects_pending_writes_and_keeps_orphans_for_a_day() {
     let upload = store(&mut db, "a", "shared.png", Cursor::new(&bytes)).unwrap();
     store(&mut db, "b", "shared.png", Cursor::new(&bytes)).unwrap();
     let media = super::media_database::writer(profile.path()).unwrap();
-    let now = crate::clock::now();
+    let now = crate::test_support::NOW;
     media
         .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
         .unwrap();
@@ -206,7 +206,7 @@ fn s7_a_failed_link_leaves_a_reclaimable_orphan() {
         )
         .unwrap();
     assert_eq!(body, bytes);
-    let now = crate::clock::now();
+    let now = crate::test_support::NOW;
     let day = super::media_database::DAY;
     assert_eq!(
         super::media_database::collect(profile.path(), &db, now).unwrap(),

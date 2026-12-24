@@ -1,18 +1,8 @@
 use super::*;
-use crate::command_bar::{conversation::Follow, shortcuts::Opened, Work};
-use crate::profile::ProfileRoot;
-use crate::workspace::model::{self, OVERLAY_SPACE};
+use crate::command_bar::{conversation::Follow, shortcuts::Opened, tests::profile};
 use std::cell::RefCell;
 
 const NOTES: &str = "/home/fixture/notes.txt";
-
-fn setup() -> (tempfile::TempDir, ProfileRoot, rusqlite::Connection, String) {
-    let temp = tempfile::tempdir().unwrap();
-    let root = ProfileRoot::open(temp.path().to_path_buf()).unwrap();
-    let mut db = model::database(&root.0).unwrap();
-    let id = crate::test_support::conversation(&mut db, OVERLAY_SPACE, "Midrun");
-    (temp, root, db, id)
-}
 
 #[test]
 fn only_one_plain_opening_is_accepted_from_the_light_model() {
@@ -46,7 +36,7 @@ fn only_one_plain_opening_is_accepted_from_the_light_model() {
 
 #[test]
 fn a_request_sent_during_a_run_opens_beside_it_or_is_left_to_the_runner() {
-    let (_temp, root, db, id) = setup();
+    let (_temp, root, db, id) = profile();
     let turn = |text: &str| Turn {
         id: id.clone(),
         request: "beside".into(),
@@ -120,7 +110,7 @@ fn a_request_sent_during_a_run_opens_beside_it_or_is_left_to_the_runner() {
 
 #[test]
 fn a_file_that_runs_code_waits_beside_the_run_and_is_never_remembered() {
-    let (_temp, root, db, id) = setup();
+    let (_temp, root, db, id) = profile();
     let turn = |text: &str| Turn {
         id: id.clone(),
         request: "beside".into(),
@@ -158,7 +148,7 @@ fn a_file_that_runs_code_waits_beside_the_run_and_is_never_remembered() {
 
 #[test]
 fn a_request_handed_to_a_live_run_is_followed_until_it_lands() {
-    let (_temp, root, db, id) = setup();
+    let (_temp, root, db, id) = profile();
     let turn = Turn {
         id: id.clone(),
         request: "unused".into(),
@@ -183,7 +173,7 @@ fn a_request_handed_to_a_live_run_is_followed_until_it_lands() {
         .unwrap();
     assert_eq!(follow(), Follow::Taken);
     let ran = Turn {
-        id: id.clone(),
+        id,
         request: next.request.clone(),
         text: "and then this".into(),
     };
@@ -193,5 +183,4 @@ fn a_request_handed_to_a_live_run_is_followed_until_it_lands() {
         Follow::Waiting,
         "one that ran by itself is shown as its own run"
     );
-    let _ = Work { ..next };
 }

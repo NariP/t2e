@@ -1,6 +1,51 @@
 use super::*;
 use crate::workspace;
+use crate::workspace::model::{self, Turn};
 use serde_json::json;
+
+pub(super) type Profile = (tempfile::TempDir, ProfileRoot, rusqlite::Connection, String);
+
+pub(super) fn profile() -> Profile {
+    let (temp, mut db) = crate::test_support::profile_database();
+    let root = ProfileRoot(temp.path().to_path_buf());
+    let id = crate::test_support::conversation(&mut db, model::OVERLAY_SPACE, "Overlay fixture");
+    (temp, root, db, id)
+}
+
+struct Runs {
+    profile: Profile,
+    options: workspace::Options,
+}
+
+impl Runs {
+    fn new() -> Self {
+        Self {
+            profile: profile(),
+            options: workspace::Options::builtin(crate::onboarding::RunnerId::Claude),
+        }
+    }
+
+    fn end(&self, request: &str, outcome: Result<(), &str>) {
+        let turn = Turn {
+            id: self.profile.3.clone(),
+            request: request.into(),
+            text: "fixture".into(),
+        };
+        let ended =
+            crate::jobs::with_options(&self.profile.1 .0, &turn, &self.options, false, || {
+                outcome.map_err(str::to_owned)
+            });
+        assert_eq!(ended.is_ok(), outcome.is_ok());
+    }
+
+    fn shown(&self, session: &str, request: &str) -> (String, Option<String>) {
+        let work = Work {
+            session_id: session.into(),
+            request: request.into(),
+        };
+        conversation::run_state(&self.profile.2, &work).unwrap()
+    }
+}
 
 #[test]
 fn command_bar_permits_only_its_commands_on_the_shell_origin() {
@@ -211,22 +256,9 @@ fn a_queued_request_gets_its_window_and_matches_back_when_it_starts() {
 
 #[test]
 fn a_remembered_request_opens_at_once_and_stays_in_the_conversation() {
-    use crate::workspace::model::{self, Mutation, Query, Turn, OVERLAY_SPACE};
+    use model::Query;
     use shortcuts::Opened;
-    let temp = tempfile::tempdir().unwrap();
-    let root = ProfileRoot::open(temp.path().to_path_buf()).unwrap();
-    let mut db = model::database(&root.0).unwrap();
-    let id = model::mutate(
-        &mut db,
-        Mutation::NewThread {
-            space: OVERLAY_SPACE.into(),
-            title: "Shortcut fixture".into(),
-        },
-    )
-    .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let (_temp, root, db, id) = profile();
     let turn = |request: &str, text: &str| Turn {
         id: id.clone(),
         request: request.into(),
@@ -298,7 +330,7 @@ fn a_remembered_request_opens_at_once_and_stays_in_the_conversation() {
 
 #[test]
 fn a_light_run_hands_the_job_to_the_conversation_model_once() {
-    use crate::workspace::model::{self, Query, Turn};
+    use model::Query;
     let temp = tempfile::tempdir().unwrap();
     let root = ProfileRoot::open(temp.path().to_path_buf()).unwrap();
     root.write(
@@ -403,36 +435,9 @@ fn a_light_run_hands_the_job_to_the_conversation_model_once() {
 
 #[test]
 fn hud_explains_an_interrupted_run() {
-    use crate::workspace::model::{self, Mutation, Turn};
-    let temp = tempfile::tempdir().unwrap();
-    let root = ProfileRoot::open(temp.path().to_path_buf()).unwrap();
-    let mut db = model::database(&root.0).unwrap();
-    let id = model::mutate(
-        &mut db,
-        Mutation::NewThread {
-            space: "today".into(),
-            title: "Interrupted fixture".into(),
-        },
-    )
-    .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let turn = Turn {
-        id: id.clone(),
-        request: "cut-short".into(),
-        text: "fixture".into(),
-    };
-    let options = workspace::Options::builtin(crate::onboarding::RunnerId::Claude);
-    crate::jobs::with_options(&root.0, &turn, &options, false, || {
-        Err(crate::jobs::interruption::REASON.into())
-    })
-    .unwrap_err();
-    let work = Work {
-        session_id: id,
-        request: turn.request,
-    };
-    let (status, detail) = conversation::run_state(&db, &work).unwrap();
+    let runs = Runs::new();
+    runs.end("cut-short", Err(crate::jobs::interruption::REASON));
+    let (status, detail) = runs.shown(&runs.profile.3, "cut-short");
     assert_eq!(status, "error");
     assert!(
         detail.is_some_and(|text| !text.is_empty()),
@@ -442,39 +447,25 @@ fn hud_explains_an_interrupted_run() {
 
 #[test]
 fn a_failed_request_shows_its_own_reason() {
-    use crate::workspace::model::{self, Turn};
-    let temp = tempfile::tempdir().unwrap();
-    let root = ProfileRoot::open(temp.path().to_path_buf()).unwrap();
-    let mut db = model::database(&root.0).unwrap();
-    let id = crate::test_support::conversation(&mut db, model::OVERLAY_SPACE, "Failed");
-    let options = workspace::Options::builtin(crate::onboarding::RunnerId::Claude);
-    let fail = |request: &str, reason: &str| {
+    let runs = Runs::new();
+    let (_, root, _, id) = &runs.profile;
+    let long = "an explanation that needs several lines ".repeat(12);
+    for (request, reason) in [("first", "offline: no connection"), ("second", &long)] {
         let turn = Turn {
             id: id.clone(),
             request: request.into(),
             text: "fixture".into(),
         };
-        crate::jobs::with_options(&root.0, &turn, &options, false, || {
+        crate::jobs::with_options(&root.0, &turn, &runs.options, false, || {
             let mut db = model::database(&root.0)?;
-            model::turn_with_options(&mut db, &turn, &options, |_| Err(reason.into()))
+            model::turn_with_options(&mut db, &turn, &runs.options, |_| Err(reason.into()))
         })
         .unwrap_err();
-    };
-    fail("first", "offline: no connection");
-    let long = "an explanation that needs several lines ".repeat(12);
-    fail("second", &long);
-    let shown = |request: &str| {
-        let work = Work {
-            session_id: id.clone(),
-            request: request.into(),
-        };
-        conversation::run_state(&db, &work).unwrap()
-    };
-    assert_eq!(
-        shown("first"),
-        ("error".into(), Some("offline: no connection".into()))
-    );
-    assert_eq!(shown("second"), ("error".into(), Some(long)));
+        assert_eq!(
+            runs.shown(id, request),
+            ("error".into(), Some(reason.into()))
+        );
+    }
 }
 
 #[test]
@@ -495,81 +486,25 @@ fn approval_card_preserves_structured_questions() {
 
 #[test]
 fn hud_reads_completion_from_the_owned_job() {
-    use crate::workspace::model::{self, Mutation, Turn};
-    let temp = tempfile::tempdir().unwrap();
-    let root = ProfileRoot::open(temp.path().to_path_buf()).unwrap();
-    let mut db = model::database(&root.0).unwrap();
-    let thread = model::mutate(
-        &mut db,
-        Mutation::NewThread {
-            space: "today".into(),
-            title: "HUD fixture".into(),
-        },
-    )
-    .unwrap();
-    let id = thread["id"].as_str().unwrap().to_owned();
-    let turn = Turn {
-        id: id.clone(),
-        request: "hud-run".into(),
-        text: "fixture".into(),
-    };
-    let options = workspace::Options::builtin(crate::onboarding::RunnerId::Claude);
-    crate::jobs::with_options(&root.0, &turn, &options, false, || Ok(())).unwrap();
-    let work = Work {
-        session_id: id,
-        request: turn.request,
-    };
-    assert_eq!(conversation::run_state(&db, &work).unwrap().0, "done");
-    let unrelated = Work {
-        session_id: "other-thread".into(),
-        ..work
-    };
-    assert_eq!(
-        conversation::run_state(&db, &unrelated).unwrap().0,
-        "running"
-    );
+    let runs = Runs::new();
+    runs.end("hud-run", Ok(()));
+    assert_eq!(runs.shown(&runs.profile.3, "hud-run").0, "done");
+    assert_eq!(runs.shown("other-thread", "hud-run").0, "running");
 }
 
 #[test]
 fn hud_follows_a_runner_switch_to_the_continued_job() {
-    use crate::workspace::model::{self, Mutation, Turn};
-    let temp = tempfile::tempdir().unwrap();
-    let root = ProfileRoot::open(temp.path().to_path_buf()).unwrap();
-    let mut db = model::database(&root.0).unwrap();
-    let id = model::mutate(
-        &mut db,
-        Mutation::NewThread {
-            space: "today".into(),
-            title: "Switch fixture".into(),
-        },
-    )
-    .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let turn = |request: &str| Turn {
-        id: id.clone(),
-        request: request.into(),
-        text: "fixture".into(),
-    };
-    let options = workspace::Options::builtin(crate::onboarding::RunnerId::Gemini);
-    crate::jobs::with_options(&root.0, &turn("limited"), &options, false, || {
-        Err("limit".into())
-    })
-    .unwrap_err();
+    let runs = Runs::new();
+    let (_, _, db, id) = &runs.profile;
+    runs.end("limited", Err("limit"));
     db.execute(
         "INSERT INTO runner_switches(source,target,thread_id,root) VALUES('limited','continued',?1,'limited')",
-        [&id],
+        [id],
     )
     .unwrap();
-    let work = Work {
-        session_id: id.clone(),
-        request: "limited".into(),
-    };
-    assert_eq!(conversation::run_state(&db, &work).unwrap().0, "running");
-    let next = workspace::Options::builtin(crate::onboarding::RunnerId::Claude);
-    crate::jobs::with_options(&root.0, &turn("continued"), &next, false, || Ok(())).unwrap();
-    assert_eq!(conversation::run_state(&db, &work).unwrap().0, "done");
+    assert_eq!(runs.shown(id, "limited").0, "running");
+    runs.end("continued", Ok(()));
+    assert_eq!(runs.shown(id, "limited").0, "done");
 }
 
 #[test]
@@ -828,7 +763,7 @@ fn approval_card_includes_action_targets_and_details() {
 
 #[test]
 fn overlay_turns_share_one_private_thread_until_reset() {
-    use crate::workspace::model::{self, decisions, Query};
+    use model::{decisions, Query};
     let (dir, mut db) = crate::test_support::profile_database();
     let root = ProfileRoot(dir.path().to_path_buf());
     root.write("onboarding", &json!({"runner":"claude"}))

@@ -1,8 +1,23 @@
 use super::*;
+use crate::test_support::NOW;
 use std::cell::{Cell, RefCell};
+
+#[path = "launch_tests.rs"]
+mod launch;
+#[path = "send_tests.rs"]
+mod send;
 
 const OLD: &str = "@s8f3k2p9:e4";
 const NEW: &str = "@s9a1b2c3:e1";
+
+fn execute(
+    args: &Value,
+    read_only: bool,
+    state: &mut NamespaceData,
+    call: &Call<'_>,
+) -> Result<Value, String> {
+    super::execute(args, read_only, state, NOW, call)
+}
 
 fn test_app() -> Value {
     json!({"name":"Fixture","bundle_id":"example.fixture"})
@@ -197,6 +212,7 @@ fn bundled_binary_decodes_batch_snapshot_and_mutation_fields() {
 #[cfg(target_os = "macos")]
 fn bundled_daemon_keeps_serving_after_a_rejected_request() {
     use std::io::{BufRead, BufReader, Write};
+    use std::sync::mpsc::{channel, RecvTimeoutError};
     let binary = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.out/agent-desktop/agent-desktop");
     let profile = tempfile::tempdir().unwrap();
     let mut process = Command::new(binary)
@@ -208,7 +224,23 @@ fn bundled_daemon_keeps_serving_after_a_rejected_request() {
         .spawn()
         .unwrap();
     let mut input = process.stdin.take().unwrap();
-    let mut output = BufReader::new(process.stdout.take().unwrap());
+    let output = BufReader::new(process.stdout.take().unwrap());
+    let (send, replies) = channel();
+    std::thread::spawn(move || {
+        for line in output.lines() {
+            if send.send(line.unwrap()).is_err() {
+                return;
+            }
+        }
+    });
+    let mut next = || {
+        let reply = replies.recv_timeout(PROCESS_TIMEOUT);
+        if reply == Err(RecvTimeoutError::Timeout) {
+            process.kill().unwrap();
+            panic!("the daemon stopped answering");
+        }
+        reply.ok()
+    };
     for (id, argv, ok) in [
         (1, vec!["status"], true),
         (2, vec!["--headed", "status"], false),
@@ -216,14 +248,13 @@ fn bundled_daemon_keeps_serving_after_a_rejected_request() {
     ] {
         writeln!(input, "{}", json!({"id":id,"argv":argv,"timeout_ms":5000})).unwrap();
         input.flush().unwrap();
-        let mut line = String::new();
-        output.read_line(&mut line).unwrap();
-        let reply: Value = serde_json::from_str(&line).unwrap();
+        let reply: Value = serde_json::from_str(&next().unwrap()).unwrap();
         assert_eq!(reply["id"], id, "{reply}");
         assert_eq!(reply["result"]["ok"], ok, "{reply}");
         assert_eq!(reply["events"], json!([]));
     }
     drop(input);
+    assert_eq!(next(), None, "it ends when its input closes");
     assert!(process.wait().unwrap().success());
 }
 
@@ -321,99 +352,81 @@ fn picks_highest_active_surface_and_falls_back_only_to_the_same_app() {
 }
 
 #[test]
-fn post_batch_uses_window_snapshot_when_the_source_surface_closes() {
+fn what_is_read_after_an_action_survives_a_closed_surface_and_a_failed_reading() {
+    let delivered = || entry(1, json!({"delivery":"delivered"}));
+    let window = || entry(3, snapshot(NEW)["data"].take());
+    let mut cases = vec![
+        (
+            "window",
+            vec![delivered(), failure(2, "TIMEOUT", true), window()],
+            "w-7",
+        ),
+        (
+            "window",
+            vec![
+                delivered(),
+                failure(2, "TIMEOUT", true),
+                failure(3, "WINDOW_NOT_FOUND", true),
+            ],
+            "w-8",
+        ),
+    ];
     for source in ["sheet", "popover", "alert", "menu"] {
-        for surfaces_after in [json!([]), json!([{"type":"menubar"}])] {
-            let mut state = NamespaceData::default();
-            execute(
-                &json!({"action":"snapshot","app":"Fixture","surface":source}),
-                false,
-                &mut state,
-                &|_| snapshot(OLD),
-            )
-            .unwrap();
-            assert_eq!(state.scope(OLD).unwrap().surface, source);
-            let result = execute(
-                &json!({"action":"click","ref":OLD}),
-                false,
-                &mut state,
-                &|argv| {
-                    assert_eq!(argv[0], "batch", "must reuse the window snapshot: {argv:?}");
-                    batch(json!([
-                        entry(0, json!({"surfaces":[{"type":source}]})),
-                        entry(1, json!({"delivery":"delivered"})),
-                        entry(2, json!({"surfaces":surfaces_after})),
-                        entry(3, snapshot(NEW)["data"].take())
-                    ]))
-                },
-            )
-            .unwrap();
-            assert_eq!(result["actionExecuted"], true);
-            assert_eq!(result["postObservation"]["ok"], true);
-            assert_eq!(result["postObservation"]["surface"], "window");
-            assert_eq!(state.scope(NEW).unwrap().surface, "window");
-            assert!(!require_ref(&state, OLD));
+        for left in [json!([]), json!([{"type":"menubar"}])] {
+            let results = vec![
+                entry(0, json!({"surfaces":[{"type":source}]})),
+                delivered(),
+                entry(2, json!({"surfaces":left})),
+                window(),
+            ];
+            cases.push((source, results, "w-7"));
         }
     }
-}
-
-#[test]
-fn post_batch_keeps_window_snapshot_when_surface_inventory_fails() {
-    let mut state = state();
-    let result = execute(
-        &json!({"action":"click","ref":OLD}),
-        false,
-        &mut state,
-        &|argv| {
-            assert_eq!(argv[0], "batch", "must reuse the window snapshot: {argv:?}");
-            batch(json!([
-                entry(1, json!({"delivery":"delivered"})),
-                failure(2, "TIMEOUT", true),
-                entry(3, snapshot(NEW)["data"].take())
-            ]))
-        },
-    )
-    .unwrap();
-    assert_eq!(result["postObservation"]["ok"], true, "{result}");
-    assert_eq!(result["postObservation"]["surface"], "window");
-    assert!(require_ref(&state, NEW));
-    assert!(!require_ref(&state, OLD));
-}
-
-#[test]
-fn post_batch_uses_app_fallback_when_window_and_surface_inventory_both_fail() {
-    let mut state = state();
-    let calls = Cell::new(0);
-    let result = execute(
-        &json!({"action":"click","ref":OLD}),
-        false,
-        &mut state,
-        &|argv| {
-            calls.set(calls.get() + 1);
-            if calls.get() == 1 {
-                assert_eq!(argv[0], "batch");
-                return batch(json!([
-                    entry(1, json!({"delivery":"delivered"})),
-                    failure(2, "TIMEOUT", true),
-                    failure(3, "WINDOW_NOT_FOUND", true)
-                ]));
-            }
-            assert_eq!(calls.get(), 2, "only one app fallback is allowed");
-            assert_eq!(argv[0], "snapshot");
-            assert!(argv.iter().any(|arg| arg == "--app=example.fixture"));
-            assert!(argv.iter().any(|arg| arg == "--surface=window"));
-            assert!(!argv.iter().any(|arg| arg.starts_with("--window-id")));
-            let mut next = snapshot(NEW);
-            next["data"]["window"]["id"] = json!("w-8");
-            next
-        },
-    )
-    .unwrap();
-    assert_eq!(calls.get(), 2);
-    assert_eq!(result["postObservation"]["ok"], true, "{result}");
-    assert_eq!(result["postObservation"]["surface"], "window");
-    assert_eq!(state.scope(NEW).unwrap().window_id.as_deref(), Some("w-8"));
-    assert!(!require_ref(&state, OLD));
+    for (source, results, read) in cases {
+        let mut state = NamespaceData::default();
+        execute(
+            &json!({"action":"snapshot","app":"Fixture","surface":source}),
+            false,
+            &mut state,
+            &|_| snapshot(OLD),
+        )
+        .unwrap();
+        assert_eq!(state.scope(OLD).unwrap().surface, source);
+        let asked = RefCell::new(Vec::new());
+        let result = execute(
+            &json!({"action":"click","ref":OLD}),
+            false,
+            &mut state,
+            &|argv| {
+                asked.borrow_mut().push(argv.to_vec());
+                if argv[0] == "batch" {
+                    return batch(json!(results));
+                }
+                let mut other = snapshot(NEW);
+                other["data"]["window"]["id"] = json!("w-8");
+                other
+            },
+        )
+        .unwrap();
+        let asked = asked.into_inner();
+        assert_eq!(asked[0][0], "batch");
+        if read == "w-7" {
+            assert_eq!(asked.len(), 1, "the window already read is used: {asked:?}");
+        } else {
+            assert_eq!(asked.len(), 2, "the app is read once more: {asked:?}");
+            assert_eq!(asked[1][0], "snapshot");
+            assert!(asked[1].contains(&"--app=example.fixture".into()));
+            assert!(asked[1].contains(&"--surface=window".into()));
+            assert!(!asked[1].iter().any(|arg| arg.starts_with("--window-id")));
+        }
+        assert_eq!(result["actionExecuted"], true);
+        assert_eq!(result["postObservation"]["ok"], true, "{result}");
+        assert_eq!(result["postObservation"]["surface"], "window");
+        let scope = state.scope(NEW).unwrap();
+        assert_eq!(scope.surface, "window");
+        assert_eq!(scope.window_id.as_deref(), Some(read));
+        assert!(!require_ref(&state, OLD));
+    }
 }
 
 #[test]
@@ -595,111 +608,6 @@ fn an_app_is_the_same_under_any_of_its_names() {
 }
 
 #[test]
-fn launch_activates_by_default_and_registers_post_launch_refs() {
-    for activate in [None, Some(false)] {
-        let mut state = state();
-        let mut args = json!({"action":"launch","app":"Fixture"});
-        if let Some(activate) = activate {
-            args["activate"] = json!(activate);
-        }
-        let calls = Cell::new(0);
-        let value = execute(&args, false, &mut state, &|argv| {
-            calls.set(calls.get() + 1);
-            if argv[0] == "launch" {
-                assert_eq!(
-                    argv.iter().any(|arg| arg == "--activate"),
-                    activate != Some(false)
-                );
-                assert!(argv.ends_with(&["--".into(), "Fixture".into()]));
-                return json!({"ok":true,"data":{"app":test_app(),"window":{"id":"w-7"}}});
-            }
-            assert_eq!(argv[0], "snapshot");
-            assert!(argv.iter().any(|arg| arg.contains("w-7")));
-            snapshot(NEW)
-        })
-        .unwrap();
-        assert_eq!(calls.get(), 2);
-        assert_eq!(value["actionExecuted"], true);
-        let post = &value["postObservation"];
-        assert_eq!(post["ok"], true);
-        assert_eq!(post["snapshotId"], NEW);
-        assert_eq!(post["refCount"], 1);
-        assert_eq!(post["surface"], "window");
-        assert_eq!(post["mode"], "skeleton");
-        assert!(post.get("snapshot_id").is_none());
-        assert!(post.get("ref_count").is_none());
-        assert!(post["tree"].is_object());
-        assert!(!require_ref(&state, OLD));
-        assert!(require_ref(&state, NEW));
-    }
-}
-
-#[test]
-fn launch_reports_apps_that_started_when_the_requested_app_handed_off() {
-    let soon = crate::clock::now() + 5;
-    let apps = json!({"ok":true,"data":{"apps":[
-        {"name":"Older","bundle_id":"example.older","presentation":"foreground","process_instance":"macos-proc-v1:100:1"},
-        {"name":"Toolbar","bundle_id":"example.toolbar","presentation":"background","process_instance":format!("macos-proc-v1:{soon}:2")},
-        {"name":"Passwords","bundle_id":"com.apple.Passwords","presentation":"foreground","process_instance":format!("macos-proc-v1:{soon}:3")},
-    ]}});
-    let failed = json!({"ok":false,"error":{"code":"ACTION_FAILED","message":"Launcher exited"}});
-    let mut state = state();
-    let value = execute(
-        &json!({"action":"launch","app":"Fixture"}),
-        false,
-        &mut state,
-        &|argv| {
-            if argv[0] == "launch" {
-                failed.clone()
-            } else {
-                assert_eq!(argv[0], "list-apps");
-                apps.clone()
-            }
-        },
-    )
-    .unwrap();
-    assert_eq!(value["ok"], false);
-    assert_eq!(value["actionExecuted"], false);
-    assert_eq!(
-        value["startedApps"],
-        json!([{"name":"Toolbar","bundle_id":"example.toolbar","presentation":"background"}])
-    );
-    assert!(value["guidance"].is_string());
-}
-
-#[test]
-fn launch_skips_reading_the_window_when_asked_only_to_open() {
-    let launched = json!({"ok":true,"data":{"app":"Fixture","pid":7,"window":{"id":"w-1","app_name":"Fixture","pid":7}}});
-    let asked = std::cell::RefCell::new(Vec::new());
-    let mut state = state();
-    let value = execute(
-        &json!({"action":"launch","app":"Fixture","observe":"none"}),
-        false,
-        &mut state,
-        &|argv| {
-            asked.borrow_mut().push(argv[0].clone());
-            launched.clone()
-        },
-    )
-    .unwrap();
-    assert_eq!(value["ok"], true);
-    assert_eq!(value["actionExecuted"], true);
-    assert!(value.get("postObservation").is_none());
-    assert_eq!(
-        *asked.borrow(),
-        ["launch"],
-        "no snapshot follows the launch"
-    );
-    assert!(execute(
-        &json!({"action":"launch","app":"Fixture","observe":"everything"}),
-        false,
-        &mut state,
-        &|_| launched.clone(),
-    )
-    .is_err());
-}
-
-#[test]
 fn window_list_says_when_an_app_runs_without_ordinary_windows() {
     let apps = json!({"ok":true,"data":{"apps":[
         {"name":"Toolbar","bundle_id":"example.toolbar","presentation":"background","process_instance":"macos-proc-v1:100:2"},
@@ -747,62 +655,6 @@ fn window_list_says_when_an_app_runs_without_ordinary_windows() {
     )
     .unwrap();
     assert_eq!(missing["error"]["code"], "APP_NOT_FOUND");
-}
-
-#[test]
-fn launch_keeps_delivery_when_its_observation_has_no_usable_refs() {
-    let root = json!({"ok":true,"data":{"app":test_app(),"complete":true,"ref_count":0,"tree":{"role":"window"}}});
-    let failure = json!({"ok":false,"error":{"code":"WINDOW_NOT_FOUND","message":"Closed"}});
-    for (snapshot, code) in [(root, "ROOT_ONLY"), (failure, "WINDOW_NOT_FOUND")] {
-        let mut state = state();
-        let calls = Cell::new(0);
-        let value = execute(
-            &json!({"action":"launch","app":"Fixture"}),
-            false,
-            &mut state,
-            &|argv| {
-                calls.set(calls.get() + 1);
-                if argv[0] == "launch" {
-                    return json!({"ok":true,"data":{"app":test_app(),"window":{"id":"w-7"}}});
-                }
-                snapshot.clone()
-            },
-        )
-        .unwrap();
-        let post = &value["postObservation"];
-        assert_eq!(calls.get(), 2);
-        assert_eq!(value["ok"], true);
-        assert_eq!(value["actionExecuted"], true);
-        assert_eq!(post["ok"], false);
-        assert_eq!(post["error"]["code"], code);
-        assert_eq!(post["retryAction"], "forbidden");
-        assert!(post["guidance"].is_string());
-        assert!(!require_ref(&state, OLD));
-    }
-}
-
-#[test]
-fn launch_rejects_read_only_blocked_targets_and_invalid_activation() {
-    for (args, readonly) in [
-        (json!({"action":"launch","app":"Fixture"}), true),
-        (
-            json!({"action":"launch","app":"com.apple.Passwords"}),
-            false,
-        ),
-        (
-            json!({"action":"launch","app":"Fixture","activate":"false"}),
-            false,
-        ),
-        (
-            json!({"action":"list_windows","app":"Fixture","activate":true}),
-            false,
-        ),
-    ] {
-        assert!(execute(&args, readonly, &mut state(), &|_| panic!(
-            "invalid request invoked CLI"
-        ))
-        .is_err());
-    }
 }
 
 #[test]
@@ -923,196 +775,5 @@ fn only_a_double_click_may_take_the_pointer() {
             .unwrap();
             state = self::state();
         }
-    }
-}
-
-struct Chat {
-    text: RefCell<String>,
-    title: RefCell<String>,
-    pressed: Cell<usize>,
-}
-
-impl Chat {
-    fn new() -> Self {
-        Self {
-            text: RefCell::default(),
-            title: RefCell::new("Sam".into()),
-            pressed: Cell::new(0),
-        }
-    }
-
-    fn answer(&self, argv: &[String]) -> Value {
-        match argv[0].as_str() {
-            "get" => json!({"ok":true,"data":{"value":*self.text.borrow()}}),
-            "list-windows" => {
-                json!({"ok":true,"data":[{"id":"w-7","title":*self.title.borrow()}]})
-            }
-            "focus" => json!({"ok":true,"data":{}}),
-            "snapshot" => self.screen(),
-            _ => {
-                let payload: Value = serde_json::from_str(&argv[1]).unwrap();
-                match payload[1]["command"].as_str().unwrap() {
-                    "press" | "click" => {
-                        self.pressed.set(self.pressed.get() + 1);
-                        self.text.borrow_mut().clear();
-                    }
-                    "set-value" => {
-                        *self.text.borrow_mut() =
-                            payload[1]["args"]["value"].as_str().unwrap().into();
-                    }
-                    _ => self
-                        .text
-                        .borrow_mut()
-                        .push_str(payload[1]["args"]["text"].as_str().unwrap()),
-                }
-                let mut screen = self.screen();
-                screen["index"] = json!(3);
-                screen["execution"] = json!("completed");
-                batch(json!([
-                    entry(0, json!({"surfaces":[]})),
-                    entry(1, json!({"delivery":"delivered"})),
-                    entry(2, json!({"surfaces":[]})),
-                    screen
-                ]))
-            }
-        }
-    }
-
-    fn screen(&self) -> Value {
-        let mut screen = snapshot(OLD);
-        screen["data"]["window"]["title"] = json!(*self.title.borrow());
-        screen
-    }
-
-    fn state(&self) -> NamespaceData {
-        let mut state = NamespaceData::default();
-        self.act(
-            &mut state,
-            &json!({"action":"snapshot","app":"Fixture"}),
-            "",
-        );
-        state
-    }
-
-    fn act(&self, state: &mut NamespaceData, args: &Value, said: &str) -> Value {
-        checked(args, false, Some(&[said.into()]), state, &|argv| {
-            self.answer(argv)
-        })
-        .unwrap()
-    }
-
-    fn write(&self, state: &mut NamespaceData, text: &str, said: &str) {
-        self.act(
-            state,
-            &json!({"action":"set_value","ref":OLD,"text":text}),
-            said,
-        );
-    }
-}
-
-fn enter(draft: Option<&str>) -> Value {
-    json!({"action":"press","ref":OLD,"keys":"return","draft":draft})
-}
-
-#[test]
-fn words_the_person_gave_are_sent_at_once() {
-    let chat = Chat::new();
-    let mut state = chat.state();
-    let said = "Tell Sam \"I will be 10 minutes late!\"";
-    chat.write(&mut state, "I will be 10 minutes late", said);
-    assert_eq!(
-        chat.act(&mut state, &enter(None), said)["actionExecuted"],
-        true
-    );
-    assert_eq!(chat.pressed.get(), 1);
-}
-
-#[test]
-fn words_tii_wrote_wait_for_the_person_and_go_out_unchanged() {
-    let chat = Chat::new();
-    let mut state = chat.state();
-    let said = "reply to Sam";
-    chat.write(&mut state, "Sounds good, ", said);
-    chat.act(
-        &mut state,
-        &json!({"action":"type","ref":OLD,"text":"see you at 7"}),
-        said,
-    );
-    let asked = chat.act(&mut state, &enter(None), said);
-    assert_eq!(asked["ok"], false);
-    assert!(asked["notDone"].as_str().unwrap().contains("draft"));
-    let waiting = chat.act(&mut state, &enter(Some("message")), said);
-    assert_eq!(
-        waiting["waitingMessage"],
-        json!({"to":"Sam","app":"example.fixture","body":"Sounds good, see you at 7"})
-    );
-    assert_eq!(chat.pressed.get(), 0);
-    let call = |argv: &[String]| chat.answer(argv);
-    assert_eq!(
-        release("something else", &mut state, &call),
-        Err(Unsent::Changed)
-    );
-    release("Sounds good, see you at 7", &mut state, &call).unwrap();
-    assert_eq!(chat.pressed.get(), 1);
-    assert_eq!(
-        release("Sounds good, see you at 7", &mut state, &call),
-        Err(Unsent::Changed)
-    );
-}
-
-#[test]
-fn a_waiting_message_is_not_sent_after_its_text_or_window_changed() {
-    for is_text in [true, false] {
-        let chat = Chat::new();
-        let mut state = chat.state();
-        chat.write(&mut state, "See you", "reply");
-        chat.act(&mut state, &enter(Some("message")), "reply");
-        let changed = if is_text { &chat.text } else { &chat.title };
-        *changed.borrow_mut() = "Someone else".into();
-        assert_eq!(
-            release("See you", &mut state, &|argv| chat.answer(argv)),
-            Err(Unsent::Changed)
-        );
-        assert_eq!(chat.pressed.get(), 0);
-    }
-}
-
-#[test]
-fn approval_counts_only_for_text_that_was_shown_before_a_newer_request() {
-    let chat = Chat::new();
-    let mut state = chat.state();
-    chat.write(&mut state, "See you", "reply");
-    let first = chat.act(&mut state, &enter(Some("approved")), "reply");
-    assert!(first["waitingMessage"].is_object());
-    chat.write(&mut state, "See you", "send it");
-    let second = chat.act(&mut state, &enter(Some("approved")), "send it");
-    assert_eq!(second["actionExecuted"], true);
-    chat.write(&mut state, "See you soon", "send it");
-    let other = chat.act(&mut state, &enter(Some("approved")), "send it");
-    assert!(other["waitingMessage"].is_object());
-}
-
-#[test]
-fn searching_moving_and_other_chats_are_not_held_up() {
-    let chat = Chat::new();
-    let mut state = chat.state();
-    chat.write(&mut state, "quarterly numbers", "find the report");
-    let moved = chat.act(
-        &mut state,
-        &json!({"action":"press","ref":OLD,"keys":"down"}),
-        "find the report",
-    );
-    assert_eq!(moved["actionExecuted"], true);
-    chat.write(&mut state, "quarterly numbers", "find the report");
-    let searched = chat.act(&mut state, &enter(Some("other")), "find the report");
-    assert_eq!(searched["actionExecuted"], true);
-
-    let mut state = chat.state();
-    for args in [
-        json!({"action":"set_value","ref":OLD,"text":"See you"}),
-        enter(None),
-    ] {
-        let result = checked(&args, false, None, &mut state, &|argv| chat.answer(argv)).unwrap();
-        assert_eq!(result["actionExecuted"], true);
     }
 }

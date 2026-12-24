@@ -135,7 +135,7 @@ mod tests {
     fn s6_integrity_check_runs_idle_once_and_protects_previous_backup() {
         let root = tempfile::tempdir().unwrap();
         let db = model::database(root.path()).unwrap();
-        let now = clock::now();
+        let now = crate::test_support::NOW;
         let file = root.path().join("backup.sqlite3");
         let work = super::super::maintenance::execution(root.path(), "synthetic").unwrap();
         fn bad(_: &Connection) -> Result<Vec<String>, String> {
