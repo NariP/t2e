@@ -57,6 +57,9 @@ fn seen(args: &Value, result: &Result<Value, String>) -> Seen {
         return Seen::Nothing;
     }
     let done = result.as_ref().ok().filter(|value| value["ok"] == true);
+    if done.is_some_and(|value| value["runsCode"] == true || value["waiting"].is_string()) {
+        return Seen::Other;
+    }
     match (action, done) {
         ("find", done) => done
             .and_then(|value| value["opened"].as_str())

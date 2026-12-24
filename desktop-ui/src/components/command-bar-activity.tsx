@@ -1,4 +1,5 @@
 import { CommandBarDecision } from "@/components/command-bar-decision";
+import { CommandBarOffer } from "@/components/command-bar-offer";
 import { Button } from "@/components/ui/button";
 import type { BarStatus, Beside } from "@/lib/ipc.generated";
 import { progressLine } from "@/lib/task-now";
@@ -126,6 +127,7 @@ export function CommandBarActivity({
   onClear,
   onAnswerInput,
   onAnswer,
+  onOffer,
 }: {
   state: BarStatus;
   activity: Activity;
@@ -135,51 +137,66 @@ export function CommandBarActivity({
   onClear: () => void;
   onAnswerInput: () => void;
   onAnswer: (answer: string) => void;
+  onOffer: (id: string, run: boolean) => void;
 }) {
   const isSettled = ["done", "error", "idle"].includes(activity.tone);
   const isRunning = !isSettled && Boolean(state.work);
   const canClear = isSettled;
   const showsDecision = !state.answering;
+  const { offer } = state;
+  const offerStandsAlone = Boolean(offer) && isSettled && activity.tone !== "error";
   return (
     <div className="overlay-row flex flex-col gap-1.5 border-t pt-1.5">
       {state.beside && <OpenedLine key={state.beside.id} opened={state.beside} />}
-      <div className="flex min-h-7 items-center gap-1 px-1">
-        <Indicator activity={activity} run={state.work?.request ?? ""} />
-        <span
-          className={
-            activity.tone === "idle"
-              ? "min-w-0 flex-1 truncate text-xs leading-4 text-muted-foreground"
-              : "min-w-0 flex-1 truncate text-xs leading-4 font-medium"
-          }
-          title={activity.text}
-        >
-          {activity.text}
-        </span>
-        {isRunning && (
-          <Button
-            size="icon"
-            variant="ghost"
-            aria-label="작업 중단"
-            disabled={busy}
-            onClick={onStop}
+      {offer && (
+        <CommandBarOffer
+          key={offer.id}
+          offer={offer}
+          settled={offerStandsAlone}
+          busy={busy}
+          onAnswer={(run) => onOffer(offer.id, run)}
+          onClear={onClear}
+        />
+      )}
+      {!offerStandsAlone && (
+        <div className="flex min-h-7 items-center gap-1 px-1">
+          <Indicator activity={activity} run={state.work?.request ?? ""} />
+          <span
+            className={
+              activity.tone === "idle"
+                ? "min-w-0 flex-1 truncate text-xs leading-4 text-muted-foreground"
+                : "min-w-0 flex-1 truncate text-xs leading-4 font-medium"
+            }
+            title={activity.text}
           >
-            <Square />
-          </Button>
-        )}
-        {canClear && (
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={state.remembered ? "기록과 기억 지우기" : "기록 지우기"}
-            title={state.remembered ? "잘못 열렸다면: 이 요청의 기억도 지워요" : "기록 지우기"}
-            onClick={onClear}
-          >
-            <span className="flex size-4.5 items-center justify-center rounded-full bg-muted [--icon-art-size:10px] [--icon-stroke:2.5]">
-              <X />
-            </span>
-          </Button>
-        )}
-      </div>
+            {activity.text}
+          </span>
+          {isRunning && (
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label="작업 중단"
+              disabled={busy}
+              onClick={onStop}
+            >
+              <Square />
+            </Button>
+          )}
+          {canClear && (
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={state.remembered ? "기록과 기억 지우기" : "기록 지우기"}
+              title={state.remembered ? "잘못 열렸다면: 이 요청의 기억도 지워요" : "기록 지우기"}
+              onClick={onClear}
+            >
+              <span className="flex size-4.5 items-center justify-center rounded-full bg-muted [--icon-art-size:10px] [--icon-stroke:2.5]">
+                <X />
+              </span>
+            </Button>
+          )}
+        </div>
+      )}
       {showsDecision && state.decision && (
         <CommandBarDecision
           key={state.decision.id}

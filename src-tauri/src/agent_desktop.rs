@@ -236,9 +236,20 @@ pub fn run(
     read_only: bool,
     args: &Value,
 ) -> Result<Value, String> {
+    run_for(root, org, thread, read_only, args, None)
+}
+
+pub(crate) fn run_for(
+    root: &Path,
+    org: &str,
+    thread: &str,
+    read_only: bool,
+    args: &Value,
+    request: Option<&str>,
+) -> Result<Value, String> {
     let _acting = Acting::begin();
     if files::handles(args) {
-        return files::run(read_only, args);
+        return files::run(read_only, args, request);
     }
     if script::handles(args) {
         return script::run(read_only, args);
@@ -280,7 +291,7 @@ pub fn run(
     })
 }
 
-pub(crate) use files::suggested;
+pub(crate) use files::{run_offered, suggested};
 pub(crate) use request::{is_blocked_app, permit};
 
 pub(crate) fn front_window_id(

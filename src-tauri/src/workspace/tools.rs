@@ -314,11 +314,21 @@ dispatch! { ctx, scope, action, args;
     "desktop" => desktop(ctx, scope, args),
 }
 fn desktop(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
-    let result = crate::agent_desktop::run(ctx.root, &scope.org, ctx.thread, ctx.read_only, args);
     if scope.space == super::model::OVERLAY_SPACE {
+        let request = crate::command_bar::latest_request(ctx.db, ctx.thread)?;
+        let result = crate::agent_desktop::run_for(
+            ctx.root,
+            &scope.org,
+            ctx.thread,
+            ctx.read_only,
+            args,
+            Some(&request),
+        );
+        crate::command_bar::offer::observe(ctx.thread, &result);
         crate::command_bar::shortcuts::observe(ctx.thread, args, &result);
+        return result;
     }
-    result
+    crate::agent_desktop::run(ctx.root, &scope.org, ctx.thread, ctx.read_only, args)
 }
 pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
     let outcome = scope(ctx.db, ctx.thread).and_then(|scope| {

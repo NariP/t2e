@@ -1,5 +1,5 @@
 use super::{
-    conversation, hide, midrun, notify, owner, settings, shortcuts, update_window, window,
+    conversation, hide, midrun, notify, offer, owner, settings, shortcuts, update_window, window,
     BarStatus, Beside, CommandBar, Current, Mode, Settings, Shortcut, Work, LABEL,
 };
 use crate::{profile::ProfileRoot, workspace};
@@ -133,6 +133,8 @@ pub fn command_bar_state(
         glass: window::glass(),
         remembered: bar.opened_at_once.is_some(),
         beside: bar.beside.clone(),
+        offer: offer::shown(bar.session_id.as_deref()),
+        language: crate::upgrade_notice::language(&root.0),
     };
     let mode = bar.mode;
     drop(bar);
@@ -176,6 +178,7 @@ pub async fn command_bar_submit(
         bar.mode = Mode::Input;
         bar.submitting = true;
         bar.opened_at_once = None;
+        offer::clear();
         bar.error = None;
         bar.generation = bar.generation.wrapping_add(1);
         let source = if attach_context {
@@ -216,11 +219,25 @@ pub async fn command_bar_submit(
                     remember,
                     crate::clock::now(),
                     &|prompt| midrun::ask(&root.0, &options, prompt),
-                    &|args| crate::agent_desktop::run(&root.0, "", &beside, false, args),
+                    &|args| {
+                        let said = Some(turn.text.as_str());
+                        let mut args = args.clone();
+                        if args["action"] != "launch" {
+                            args["pickedBy"] = "purpose".into();
+                        }
+                        let result =
+                            crate::agent_desktop::run_for(&root.0, "", &beside, false, &args, said);
+                        offer::observe(&turn.id, &result);
+                        result
+                    },
                 )?;
-                if let Some(name) = opened {
+                if let Some(aside) = opened {
                     let id = turn.request;
-                    return Ok(Submission::Beside(previous, Beside { id, name }));
+                    let opened = match aside {
+                        midrun::Aside::Opened(name) => Some(Beside { id, name }),
+                        midrun::Aside::Waiting => None,
+                    };
+                    return Ok(Submission::Beside(previous, opened));
                 }
                 shortcuts::spoil(&turn.id);
                 let (session, sent) = (turn.id.clone(), turn.text.clone());
@@ -273,7 +290,9 @@ pub async fn command_bar_submit(
         Ok(Submission::Beside(running, opened)) => {
             let mut bar = state.0.lock().map_err(crate::err)?;
             bar.submitting = false;
-            bar.beside = Some(opened);
+            if opened.is_some() {
+                bar.beside = opened;
+            }
             drop(bar);
             notify(&app);
             Ok(running)
@@ -344,7 +363,7 @@ pub async fn command_bar_submit(
 enum Submission {
     Run(workspace::model::Turn, Box<workspace::Options>),
     Opened(workspace::model::Turn),
-    Beside(Work, Beside),
+    Beside(Work, Option<Beside>),
     Answered(Work),
     Queued(Work),
 }
@@ -434,6 +453,7 @@ pub fn command_bar_clear(
         shortcuts::forget(&workspace::model::database(&root.0)?, Some(&text))?;
     }
     let old = bar.mode;
+    offer::clear();
     bar.clear();
     let mode = bar.mode;
     drop(bar);
@@ -511,6 +531,7 @@ pub fn command_bar_reset(
         let _ = crate::workspace::cancel::stop_in(&root.0, session.clone());
         conversation::archive(&root, session)?;
     }
+    offer::clear();
     *bar = Current {
         mode: Mode::Input,
         source: bar.source.take(),

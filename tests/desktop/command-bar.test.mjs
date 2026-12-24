@@ -14,6 +14,7 @@ test("command bar is a separate event-only webview with generated command respon
     "state",
     "submit",
     "decide",
+    "offer",
     "stop",
     "dismiss",
     "clear",
@@ -401,6 +402,84 @@ test("what a request opened beside the work shows above it and leaves on its own
     assert.ok(says("looking for the file"));
     beside = { id: "two", name: "Notes" };
     await app.find(() => says("Notes 열었어요"), "the next opening shows again");
+  } finally {
+    app.close();
+  }
+});
+
+test("a file that runs code asks on one line with icons and turns into its result", async () => {
+  const { buildDesktop, mountDesktop } = await import("./dom-fixture.mjs");
+  const offered = (id) => ({ id, name: "setup.v2.command", path: "/fixture/setup.v2.command" });
+  let offer = { ...offered("one"), ran: false };
+  let status = "done";
+  let language = "en";
+  const answers = [];
+  const app = mountDesktop(
+    await buildDesktop(),
+    {
+      async invoke(command, args) {
+        if (command === "change_events_active") return true;
+        if (command === "command_bar_draft") return;
+        if (command === "command_bar_clear") {
+          offer = null;
+          return;
+        }
+        if (command === "command_bar_offer") {
+          answers.push(args);
+          offer = args.run ? { ...offer, ran: true } : null;
+          return;
+        }
+        if (command === "command_bar_state") {
+          return {
+            mode: "input",
+            sessionId: "fixture",
+            lastReply: null,
+            work: { sessionId: "fixture", request: "run-1" },
+            status,
+            detail: status === "done" ? "It installs the driver" : null,
+            progress: status === "running" ? { said: "still looking", text: "", steps: 1 } : null,
+            offer,
+            language,
+            settings: {
+              enabled: true,
+              shortcut: "Alt+Space",
+              attachFrontmostWindow: false,
+              windows: [],
+            },
+          };
+        }
+        throw Error(`Unexpected Tii Overlay command: ${command}`);
+      },
+    },
+    { path: "/index.html?bar=1", events: true },
+  );
+  const line = () => app.doc.querySelector("[data-run-offer]");
+  const button = (label) => line()?.querySelector(`button[aria-label="${label}"]`);
+  try {
+    await app.find(() => button("Run") && !button("Run").disabled, "run button ready");
+    assert.equal(line().textContent, "setup.v2.command");
+    assert.ok(!/[가-힣]/u.test(line().outerHTML));
+    button("Run").click();
+    await app.find(() => line()?.querySelector('[aria-label="Opened"]'), "line became result");
+    assert.deepEqual({ ...answers[0] }, { id: "one", run: true });
+    assert.equal(answers.length, 1);
+    assert.ok(!button("Run"));
+    button("Dismiss").click();
+    await app.find(() => !line(), "line cleared");
+
+    status = "running";
+    offer = { ...offered("two"), ran: false };
+    app.emit("t2e:command-bar");
+    await app.find(() => button("Dismiss") && !button("Dismiss").disabled, "asked beside work");
+    assert.ok(app.doc.body.textContent.includes("still looking"));
+    language = "ko";
+    app.emit("t2e:command-bar");
+    await app.find(() => button("실행") && button("닫기"), "names follow the display language");
+    assert.equal(line().textContent, "setup.v2.command");
+    button("닫기").click();
+    await app.find(() => !line(), "declined");
+    assert.deepEqual({ ...answers.at(-1) }, { id: "two", run: false });
+    assert.ok(app.doc.body.textContent.includes("still looking"));
   } finally {
     app.close();
   }

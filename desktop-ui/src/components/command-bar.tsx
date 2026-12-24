@@ -1,7 +1,7 @@
 import { CommandBarPanel } from "@/components/command-bar-panel";
 import { attempt } from "@/lib/attempt";
 import { usePrefetch } from "@/lib/command-bar-prefetch";
-import { errorMessage } from "@/lib/error-text";
+import { errorMessage, setDisplayLanguage } from "@/lib/error-text";
 import { onChangeEventsReady, useHostEvent } from "@/lib/host-events";
 import type { BarStatus } from "@/lib/ipc.generated";
 import { invoke } from "@tauri-apps/api/core";
@@ -36,6 +36,11 @@ export default function CommandBar() {
   );
   const drafting = Boolean(text) || recording;
   const composition = usePrefetch(text, mode === "input" && !answering && !sending, prefetchError);
+
+  const language = state?.language;
+  useEffect(() => {
+    if (language) setDisplayLanguage(language === "ko" ? "ko" : "en");
+  }, [language]);
 
   const refresh = useCallback(async () => {
     if (refreshing.current) {
@@ -185,6 +190,7 @@ export default function CommandBar() {
       onAnswer={(answer) => {
         if (decisionId) void run(() => invoke("command_bar_decide", { id: decisionId, answer }));
       }}
+      onOffer={(id, isRun) => void run(() => invoke("command_bar_offer", { id, run: isRun }))}
       onSettings={(enabled, shortcut, attachFrontmostWindow) =>
         void run(() => invoke("command_bar_set", { enabled, shortcut, attachFrontmostWindow }))
       }

@@ -139,7 +139,8 @@ pub(super) fn open_remembered(
     let Some(opened) = shortcuts::recall(&db, &turn.text)? else {
         return Ok(None);
     };
-    if !act(&opened.call()).is_ok_and(|result| result["ok"] == true) {
+    let is_open = act(&opened.call()).is_ok_and(|r| r["ok"] == true && r["waiting"].is_null());
+    if !is_open {
         shortcuts::forget(&db, Some(&turn.text))?;
         return Ok(None);
     }
@@ -147,14 +148,40 @@ pub(super) fn open_remembered(
     Ok(Some(opened))
 }
 
+pub(crate) fn latest_request(db: &Connection, session: &str) -> Result<String, String> {
+    use rusqlite::OptionalExtension;
+    db.query_row(
+        "SELECT body FROM messages WHERE thread_id=? AND role='user' AND internal=0 ORDER BY id DESC LIMIT 1",
+        [session],
+        |row| row.get(0),
+    )
+    .optional()
+    .map(Option::unwrap_or_default)
+    .map_err(crate::err)
+}
+
+pub(super) fn note_opened(db: &Connection, session: &str, name: &str) -> Result<(), String> {
+    crate::workspace::messages::append_assistant(db, session, &format!("Opened: {name}"))
+        .map_err(crate::err)?;
+    model::history::mark(db, session)
+}
+
+pub(super) fn record_waiting(root: &ProfileRoot, turn: &Turn, name: &str) -> Result<(), String> {
+    exchange(root, turn, format!("Waiting for the run button: {name}"))
+}
+
 pub(super) fn record(root: &ProfileRoot, turn: &Turn, opened: &Opened) -> Result<(), String> {
+    exchange(root, turn, format!("바로 열었어요: {}", opened.label()))
+}
+
+fn exchange(root: &ProfileRoot, turn: &Turn, answer: String) -> Result<(), String> {
     let mut db = model::database(&root.0)?;
     model::mutate(
         &mut db,
         Mutation::LocalExchange {
             id: turn.id.clone(),
             text: turn.text.clone(),
-            answer: format!("바로 열었어요: {}", opened.label()),
+            answer,
         },
     )?;
     model::history::mark(&db, &turn.id)

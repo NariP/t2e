@@ -11,6 +11,7 @@ fn command_bar_permits_only_its_commands_on_the_shell_origin() {
         "command_bar_submit",
         "command_bar_decide",
         "command_bar_stop",
+        "command_bar_offer",
         "command_bar_dismiss",
         "command_bar_clear",
         "command_bar_pick",

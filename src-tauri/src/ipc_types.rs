@@ -179,6 +179,18 @@ fn rust_ipc_types_match_the_generated_typescript() {
         }),
     );
     commands.insert(
+        "command_bar_offer",
+        direct(&mut bindings, || {
+            crate::command_bar::command_bar_offer(
+                missing(),
+                missing(),
+                missing(),
+                missing(),
+                missing(),
+            )
+        }),
+    );
+    commands.insert(
         "command_bar_draft",
         direct(&mut bindings, || {
             crate::command_bar::command_bar_draft(missing(), missing(), missing())

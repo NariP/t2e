@@ -34,6 +34,12 @@ pub(super) fn chosen(reply: &str, files: &[Value]) -> Option<Value> {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Aside {
+    Opened(String),
+    Waiting,
+}
+
 pub(super) fn open_beside(
     root: &crate::profile::ProfileRoot,
     turn: &Turn,
@@ -42,11 +48,11 @@ pub(super) fn open_beside(
     now: i64,
     decide: &dyn Fn(String) -> Result<String, String>,
     act: &dyn Fn(&Value) -> Result<Value, String>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<Aside>, String> {
     if remember {
         if let Some(opened) = conversation::open_remembered(root, turn, now, act)? {
             conversation::record(root, turn, &opened)?;
-            return Ok(Some(opened.label()));
+            return Ok(Some(Aside::Opened(opened.label())));
         }
     }
     let Some(call) = decide(question(&turn.text, files))
@@ -55,15 +61,27 @@ pub(super) fn open_beside(
     else {
         return Ok(None);
     };
-    let Some(opened) = shortcuts::opened_by(&call, &act(&call)) else {
+    let result = act(&call);
+    if let Some(path) = result.as_ref().ok().and_then(|r| r["waiting"].as_str()) {
+        let name = shortcuts::Opened::Path(path.into()).label();
+        conversation::record_waiting(root, turn, &name)?;
+        return Ok(Some(Aside::Waiting));
+    }
+    let done = shortcuts::opened_by(&call, &result);
+    let ran = result.as_ref().is_ok_and(|r| r["runsCode"] == true);
+    let opened = match result.as_ref().ok().and_then(|r| r["opened"].as_str()) {
+        Some(path) if ran => Some(shortcuts::Opened::Path(path.into())),
+        _ => done,
+    };
+    let Some(opened) = opened else {
         return Ok(None);
     };
-    if remember {
+    if remember && !ran {
         let db = crate::workspace::model::database(&root.0)?;
         shortcuts::remember(&db, &turn.text, &opened, now)?;
     }
     conversation::record(root, turn, &opened)?;
-    Ok(Some(opened.label()))
+    Ok(Some(Aside::Opened(opened.label())))
 }
 
 pub(super) fn ask(

@@ -9,7 +9,7 @@ export type ArtifactLibraryReply = Array<Item> | Item | Bundle | string;
 export type Ask = { ask: string, type: AskKind, choices?: Array<string>, };
 export type AskKind = "text" | "number" | "choice" | "file";
 export type Auth = "bearer" | "basic" | { header: string, };
-export type BarStatus = { mode: Mode, settings: Settings, shortcutError: string | null, context: FrontWindow | null, sessionId: string | null, lastReply: string | null, answering: boolean, queued: boolean, work: Work | null, status: string | null, detail: string | null, decision: Decision | null, canDecide: boolean, progress: TaskProgress | null, glass: boolean, remembered: boolean, beside: Beside | null, };
+export type BarStatus = { mode: Mode, settings: Settings, shortcutError: string | null, context: FrontWindow | null, sessionId: string | null, lastReply: string | null, answering: boolean, queued: boolean, work: Work | null, status: string | null, detail: string | null, decision: Decision | null, canDecide: boolean, progress: TaskProgress | null, glass: boolean, remembered: boolean, beside: Beside | null, offer: RunOffer | null, language: string, };
 export type BatchPolicy = { safety: ToolSafetyClass | null, actions: Array<string>, operations: Array<string>, sends: Array<string>, without: Array<string>, };
 export type Beside = { id: string, name: string, };
 export type BillingConsole = { url: string, labels: Array<string>, unit: string, };
@@ -274,6 +274,7 @@ export type RoutinesResponse = Array<RoutineRow> | Array<WeeklyMemoryCandidate> 
 export type Rule = { at: string, is: Shape, };
 export type RunJob = { queuedAt: number | null, id: string, thread: string, title: string, org: string, spaceId: string, kind: string, lane: string | null, runner: string | null, state: string, started: number, stalled: boolean, result: JsonValue, };
 export type RunJobs = { jobs: Array<RunJob>, stallMinutes: number, };
+export type RunOffer = { id: string, name: string, path: string, ran: boolean, };
 export type RunnerCommand = { name: string, description: string, insert: string, kind: string, enabled: boolean, scope: string, builtin: boolean, };
 export type RunnerId = "claude" | "codex" | "gemini";
 export type RunnerModel = { id: string, name: string, description: string, efforts: Array<JsonValue>, };
@@ -418,6 +419,7 @@ export type NativeCommandReplies = {
   command_bar_drag: null;
   command_bar_fit: null;
   command_bar_input: null;
+  command_bar_offer: null;
   command_bar_pick: null;
   command_bar_prefetch: null;
   command_bar_reset: null;

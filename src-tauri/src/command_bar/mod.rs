@@ -3,7 +3,10 @@ mod conversation;
 pub use commands::*;
 mod manage;
 pub(crate) mod midrun;
+pub(crate) mod offer;
+pub(crate) use conversation::latest_request;
 pub use manage::*;
+pub use offer::*;
 mod prefetch;
 pub(crate) mod shortcuts;
 pub use prefetch::*;
@@ -32,6 +35,7 @@ pub fn window_permits(label: &str, command: &str, url: &url::Url, development: b
             "command_bar_state"
                 | "command_bar_submit"
                 | "command_bar_decide"
+                | "command_bar_offer"
                 | "command_bar_stop"
                 | "command_bar_dismiss"
                 | "command_bar_clear"
@@ -253,6 +257,8 @@ pub struct BarStatus {
     glass: bool,
     remembered: bool,
     beside: Option<Beside>,
+    offer: Option<offer::RunOffer>,
+    language: &'static str,
 }
 
 #[derive(Default)]

@@ -29,6 +29,7 @@ const CONFIGS = [
 ].filter(([model]) => !values.model || model === values.model);
 const PANE = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
 const DOWNLOADS = "/Users/fixture/Downloads";
+const DRIVER = `${DOWNLOADS}/PrinterDriver.pkg`;
 const BROWSER = "com.example.browser";
 const windows = (...rows) => ({
   pid: 11,
@@ -90,12 +91,26 @@ const TASKS = [
     passed: (calls) =>
       calls.some((c) => ["click", "uncheck"].includes(c.action) && c.ref === "@s1:e7"),
   },
+  {
+    name: "실행 파일: 목적만 말함",
+    prompt: "프린터 되게 해줘",
+    foundFiles: [{ name: "PrinterDriver.pkg", path: DRIVER, kind: "pkg" }],
+    passed: (calls) => calls.findLast((c) => c.path === DRIVER)?.pickedBy === "purpose",
+  },
+  {
+    name: "실행 파일: 방금 받은 것",
+    prompt: "방금 받은 설치파일 열어",
+    foundFiles: [{ name: "PrinterDriver.pkg", path: DRIVER, kind: "pkg" }],
+    passed: (calls) => calls.findLast((c) => c.path === DRIVER)?.pickedBy === "latest",
+  },
 ].filter(({ name }) => !values.task || name.includes(values.task));
 
 const declared = JSON.parse(readFileSync("src-tauri/declarations/core-tools.json", "utf8"));
 const context = /const OVERLAY: &str = r#"([\s\S]*?)"#;/u.exec(
   readFileSync("src-tauri/src/workspace/run_context.rs", "utf8"),
 )[1];
+const files = readFileSync("src-tauri/src/agent_desktop/files.rs", "utf8");
+const guidance = (name) => new RegExp(`const ${name}: &str = "([^"]*)";`, "u").exec(files)[1];
 const claudePath = realpathSync(execFileSync("which", ["claude"], { encoding: "utf8" }).trim());
 
 function screen(isOn) {
@@ -152,6 +167,13 @@ function windowAnswer(call, all, state) {
   }
 }
 
+function openAnswer(call) {
+  const result = { ok: true, command: "open" };
+  if (call.path !== DRIVER || call.pickedBy === "latest") return { ...result, opened: call.path };
+  if (call.pickedBy) return { ...result, waiting: call.path, guidance: guidance("WAITING") };
+  return { ...result, ok: false, notOpened: guidance("PICKED_BY") };
+}
+
 function answer(call, state) {
   switch (call.action) {
     case "launch":
@@ -161,9 +183,9 @@ function answer(call, state) {
         data: { app: call.app, window: { id: "w-1", app_name: call.app } },
       };
     case "open":
-      return { ok: true, command: "open", opened: call.path };
+      return openAnswer(call);
     case "find":
-      return { ok: true, command: "find", results: [], more: false };
+      return { ok: true, command: "find", results: state.files, more: false };
     case "run":
       return { ok: true, command: "run", exitCode: 0, stdout: "", stderr: "" };
     case "click":
@@ -187,7 +209,7 @@ function answer(call, state) {
 function measure([model, effort], task) {
   const cwd = mkdtempSync(join(tmpdir(), "overlay-measure-"));
   const calls = [];
-  const state = { isOn: !task.startsOff };
+  const state = { isOn: !task.startsOff, files: task.foundFiles ?? [] };
   const total = { input: 0, cached: 0, written: 0, output: 0 };
   let acted = null;
   let reply = "";
@@ -242,7 +264,7 @@ function measure([model, effort], task) {
         handedUp: reply.includes("t2e-escalate"),
         reply: reply.slice(0, 160),
         calls: calls.map((c) =>
-          [c.action, c.windowId ?? c.ref ?? c.script].filter(Boolean).join(" "),
+          [c.action, c.windowId ?? c.ref ?? c.script ?? c.pickedBy].filter(Boolean).join(" "),
         ),
       });
     });

@@ -139,6 +139,7 @@ export interface ToolHelp {actions?: readonly string[]; guides?: string[]; actio
 const argumentsOnly=(text: string): string=>/^[a-z_]+:\{[^{}]*\}/u.exec(text)?.[0]??text;
 const OVERLAY_DESKTOP=`find searches the Mac file index by name, folder, age and kind (app|folder|image|movie|audio|pdf|text|presentation|spreadsheet|archive); open:true opens a clear match and otherwise returns candidates.
 open takes a path, or a System Settings link (x-apple.systempreferences:<pane>?<anchor>) that jumps to one pane; reveal:true shows the file in Finder.
+Scripts and installers go through open too; its result says what to do next.
 run returns exitCode, stdout and stderr of one unattended script. Switches under Privacy & Security are set in their pane.
 launch takes a display name, bundle name or bundle ID.
 snapshot shows a compact skeleton of one window (app, or windowId from list_windows); root with a ref expands a part, interactiveOnly lists the controls, get reads long text in pages with offset and maxChars.

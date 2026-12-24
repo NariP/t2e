@@ -18,6 +18,7 @@ const OPTIONS: &[&str] = &[
     "open",
     "reveal",
     "path",
+    "pickedBy",
 ];
 const KINDS: &[(&str, &str)] = &[
     ("app", "com.apple.application-bundle"),
@@ -301,20 +302,113 @@ type Search<'a> = dyn Fn(&Query, &[PathBuf]) -> Result<Vec<PathBuf>, String> + '
 type SharedSearch<'a> = dyn Fn(&Query, &[PathBuf]) -> Result<Vec<PathBuf>, String> + Sync + 'a;
 type Opener<'a> = dyn Fn(&Path, bool) -> Result<(), String> + 'a;
 
-fn show(places: &Places, path: &Path, reveal: bool, opener: &Opener<'_>) -> Result<(), String> {
-    if !reveal && places.runs_code(path) {
-        return Err(
-            "열면 실행되는 파일이에요. reveal을 true로 해서 Finder에서 보여 주기만 할 수 있어요."
-                .into(),
-        );
+const WAITING: &str = "NOT opened yet. The overlay shows this file with a run button, and pressing it opens the file directly. Your part is done: answer in one line with what the file is for and that it waits for the button.";
+const PICKED_BY: &str = "Not opened yet: this file runs code. Call open again with this path and pickedBy, judged from the person's words alone. name: they said this file's name. latest: they pointed at the thing they just downloaded or received. purpose: they said a goal, effect or problem and you found the file for it.";
+const PICKS: &[&str] = &["name", "latest", "purpose"];
+
+#[derive(Debug, PartialEq, Eq)]
+enum Shown {
+    Opened { runs_code: bool },
+    Waiting,
+    Unclear,
+}
+
+impl Shown {
+    fn note(&self, result: &mut Value, path: &Path) {
+        match self {
+            Self::Opened { runs_code } => {
+                result["opened"] = json!(path);
+                if *runs_code {
+                    result["runsCode"] = json!(true);
+                }
+            }
+            Self::Waiting => {
+                result["waiting"] = json!(path);
+                result["guidance"] = json!(WAITING);
+            }
+            Self::Unclear => {
+                result["ok"] = json!(result["command"] == "find");
+                result["notOpened"] = json!(PICKED_BY);
+            }
+        }
     }
-    opener(path, reveal)
+}
+
+fn spaceless(text: &str) -> String {
+    text.split_whitespace().collect::<String>().to_lowercase()
+}
+
+fn added(path: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path)
+        .and_then(|meta| meta.created().or_else(|_| meta.modified()))
+        .ok()
+}
+
+fn is_latest_download(places: &Places, path: &Path) -> bool {
+    let downloads = places.home.join("Downloads");
+    if path.parent() != Some(downloads.as_path()) {
+        return false;
+    }
+    let latest = std::fs::read_dir(&downloads)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|entry| places.allows(entry))
+        .max_by_key(|entry| added(entry));
+    latest.as_deref() == Some(path)
+}
+
+fn consent(places: &Places, path: &Path, request: &str, picked_by: Option<&str>) -> Shown {
+    let request = spaceless(request);
+    let full_name = path
+        .file_name()
+        .map(|name| spaceless(&name.to_string_lossy()))
+        .unwrap_or_default();
+    let opened = Shown::Opened { runs_code: true };
+    if path.extension().is_some() && request.contains(&full_name) {
+        return opened;
+    }
+    let is_named = request.contains(&spaceless(&stem(path)));
+    let is_latest = is_latest_download(places, path);
+    match picked_by {
+        Some("name") if is_named => opened,
+        Some("latest") if is_latest => opened,
+        None if is_named || is_latest => Shown::Unclear,
+        _ => Shown::Waiting,
+    }
+}
+
+fn show(
+    places: &Places,
+    path: &Path,
+    reveal: bool,
+    picked_by: Option<&str>,
+    request: Option<&str>,
+    opener: &Opener<'_>,
+) -> Result<Shown, String> {
+    let runs_code = !reveal && places.runs_code(path);
+    if runs_code {
+        let Some(request) = request else {
+            return Err(
+                "열면 실행되는 파일이에요. reveal을 true로 해서 Finder에서 보여 주기만 할 수 있어요."
+                    .into(),
+            );
+        };
+        let shown = consent(places, path, request, picked_by);
+        if !matches!(shown, Shown::Opened { .. }) {
+            return Ok(shown);
+        }
+    }
+    opener(path, reveal)?;
+    Ok(Shown::Opened { runs_code })
 }
 
 pub(super) fn execute(
     places: &Places,
     read_only: bool,
     args: &Value,
+    request: Option<&str>,
     search: &Search<'_>,
     opener: &Opener<'_>,
 ) -> Result<Value, String> {
@@ -326,6 +420,10 @@ pub(super) fn execute(
     }
     let reveal = flag(args, "reveal")?;
     let wants_open = flag(args, "open")? || reveal;
+    let picked_by = text(args, "pickedBy", 20)?;
+    if picked_by.is_some_and(|picked| !PICKS.contains(&picked)) {
+        return Err("pickedBy는 name, latest, purpose 중 하나여야 해요.".into());
+    }
     if args["action"] == "open" {
         if read_only {
             return Err("읽기 전용 대화에서는 파일이나 앱을 열 수 없어요.".into());
@@ -339,8 +437,9 @@ pub(super) fn execute(
         if !path.exists() {
             return Err("그 위치에 파일이 없어요. find로 다시 찾아 주세요.".into());
         }
-        show(places, &path, reveal, opener)?;
-        return Ok(json!({"ok":true,"command":"open","opened":path,"revealed":reveal}));
+        let mut result = json!({"ok":true,"command":"open","revealed":reveal});
+        show(places, &path, reveal, picked_by, request, opener)?.note(&mut result, &path);
+        return Ok(result);
     }
     let query = query(places, args)?;
     let roots = query
@@ -369,8 +468,8 @@ pub(super) fn execute(
     });
     if wants_open && !read_only {
         match found.first().filter(|_| is_clear) {
-            Some((_, _, path)) => match show(places, path, reveal, opener) {
-                Ok(()) => result["opened"] = json!(path),
+            Some((_, _, path)) => match show(places, path, reveal, picked_by, request, opener) {
+                Ok(shown) => shown.note(&mut result, path),
                 Err(reason) => result["notOpened"] = json!(reason),
             },
             None if found.is_empty() => {}
@@ -540,12 +639,24 @@ pub(super) fn handles(args: &Value) -> bool {
     matches!(args["action"].as_str(), Some("find" | "open"))
 }
 
-pub(super) fn run(read_only: bool, args: &Value) -> Result<Value, String> {
+pub(super) fn run(read_only: bool, args: &Value, request: Option<&str>) -> Result<Value, String> {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .filter(|_| !cfg!(test))
         .ok_or("홈 폴더를 찾지 못했어요.")?;
-    execute(&Places::mac(home), read_only, args, &spotlight, &launch)
+    execute(
+        &Places::mac(home),
+        read_only,
+        args,
+        request,
+        &spotlight,
+        &launch,
+    )
+}
+
+pub(crate) fn run_offered(path: &Path) -> Result<(), String> {
+    let _acting = super::Acting::begin();
+    launch(path, false)
 }
 
 #[cfg(test)]
@@ -589,7 +700,12 @@ mod tests {
         ] {
             let mut args = bad;
             args["action"] = json!("find");
-            assert!(execute(&places, false, &args, &|_, _| Ok(vec![]), &|_, _| Ok(())).is_err());
+            assert!(
+                execute(&places, false, &args, None, &|_, _| Ok(vec![]), &|_, _| Ok(
+                    ()
+                ))
+                .is_err()
+            );
         }
     }
 
@@ -621,6 +737,7 @@ mod tests {
             &places,
             false,
             &json!({"action":"find","name":"report","open":true}),
+            None,
             &|_, roots| {
                 assert_eq!(roots, places.roots);
                 Ok(all.clone())
@@ -644,6 +761,7 @@ mod tests {
             &places,
             false,
             &json!({"action":"find","name":"report","open":true}),
+            None,
             &|_, _| Ok(both.clone()),
             &opener,
         )
@@ -653,6 +771,7 @@ mod tests {
             &places,
             true,
             &json!({"action":"find","name":"report","open":true}),
+            None,
             &|_, _| Ok(vec![exact.clone()]),
             &opener,
         )
@@ -680,6 +799,7 @@ mod tests {
                 &places,
                 read_only,
                 &json!({"action":"open","path":path,"reveal":reveal}),
+                None,
                 &|_, _| Ok(vec![]),
                 &opener,
             )
@@ -697,6 +817,75 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_runs_code_opens_at_once_only_when_the_person_singled_it_out() {
+        let temp = tempfile::tempdir().unwrap();
+        let places = places(temp.path());
+        let downloads = temp.path().join("home/Downloads");
+        let older = touch(&downloads.join("Printer Driver.pkg"));
+        let latest = touch(&downloads.join("setup.command"));
+        std::fs::File::options()
+            .write(true)
+            .open(&older)
+            .unwrap()
+            .set_modified(UNIX_EPOCH + Duration::from_secs(100))
+            .unwrap();
+        let opened = RefCell::new(Vec::new());
+        let opener = |path: &Path, _: bool| {
+            opened.borrow_mut().push(path.to_owned());
+            Ok(())
+        };
+        let open = |path: &Path, request: &str, picked_by: Option<&str>| {
+            opened.borrow_mut().clear();
+            let result = execute(
+                &places,
+                false,
+                &json!({"action":"open","path":path,"pickedBy":picked_by}),
+                Some(request),
+                &|_, _| Ok(vec![]),
+                &opener,
+            )
+            .unwrap();
+            let is_open = *opened.borrow() == [path.to_owned()];
+            assert_eq!(result["opened"] == json!(path), is_open);
+            assert_eq!(result["runsCode"] == true, is_open);
+            if is_open {
+                "opened"
+            } else if result["waiting"] == json!(path) {
+                assert_eq!(result["ok"], true);
+                "waiting"
+            } else {
+                assert_eq!(result["ok"], false);
+                assert!(result["notOpened"].as_str().unwrap().contains("pickedBy"));
+                "unclear"
+            }
+        };
+        assert_eq!(open(&older, "printer driver.pkg 열어", None), "opened");
+        assert_eq!(open(&older, "open printer driver", None), "unclear");
+        assert_eq!(open(&older, "open printer driver", Some("name")), "opened");
+        assert_eq!(open(&latest, "방금 받은 거 열어", None), "unclear");
+        assert_eq!(open(&latest, "방금 받은 거 열어", Some("latest")), "opened");
+        assert_eq!(open(&older, "방금 받은 거 열어", Some("latest")), "waiting");
+        assert_eq!(open(&older, "make it print", None), "waiting");
+        assert_eq!(open(&older, "make it print", Some("name")), "waiting");
+        assert_eq!(
+            open(&latest, "setup my printer", Some("purpose")),
+            "waiting"
+        );
+
+        let found = execute(
+            &places,
+            false,
+            &json!({"action":"find","name":"driver","open":true}),
+            Some("make the printer work"),
+            &|_, _| Ok(vec![older.clone()]),
+            &opener,
+        )
+        .unwrap();
+        assert_eq!(found["waiting"], json!(older));
+        assert!(found["opened"].is_null());
+    }
+
+    #[test]
     fn open_follows_a_system_settings_link_and_no_other_scheme() {
         let temp = tempfile::tempdir().unwrap();
         let places = places(temp.path());
@@ -710,6 +899,7 @@ mod tests {
             &places,
             false,
             &json!({"action":"open","path":link}),
+            None,
             &|_, _| Ok(vec![]),
             &opener,
         )
@@ -725,12 +915,12 @@ mod tests {
         ] {
             let args = json!({"action":"open","path":refused});
             assert!(
-                execute(&places, false, &args, &|_, _| Ok(vec![]), &opener).is_err(),
+                execute(&places, false, &args, None, &|_, _| Ok(vec![]), &opener).is_err(),
                 "{refused}"
             );
         }
         let read_only = json!({"action":"open","path":link});
-        assert!(execute(&places, true, &read_only, &|_, _| Ok(vec![]), &opener).is_err());
+        assert!(execute(&places, true, &read_only, None, &|_, _| Ok(vec![]), &opener).is_err());
         assert_eq!(opened.borrow().len(), 1);
     }
 
@@ -750,9 +940,14 @@ mod tests {
         let movie = touch(&home.join("Movies/clip.mov"));
         let all = [code.clone(), module, stream.clone(), movie.clone()];
         let listed = |args: Value| {
-            let found = execute(&places, false, &args, &|_, _| Ok(all.to_vec()), &|_, _| {
-                Ok(())
-            })
+            let found = execute(
+                &places,
+                false,
+                &args,
+                None,
+                &|_, _| Ok(all.to_vec()),
+                &|_, _| Ok(()),
+            )
             .unwrap();
             let mut paths: Vec<_> = found["results"]
                 .as_array()

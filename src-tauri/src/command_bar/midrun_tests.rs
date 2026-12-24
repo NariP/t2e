@@ -62,7 +62,12 @@ fn a_request_sent_during_a_run_opens_beside_it_or_is_left_to_the_runner() {
     let works = RefCell::new(true);
     let act = |_: &Value| Ok(json!({"ok":*works.borrow()}));
     let go = |text: &str, remember: bool| {
-        open_beside(&root, &turn(text), &[], remember, 10, &decide, &act).unwrap()
+        open_beside(&root, &turn(text), &[], remember, 10, &decide, &act)
+            .unwrap()
+            .map(|aside| match aside {
+                Aside::Opened(name) => name,
+                Aside::Waiting => "waiting".into(),
+            })
     };
     let bodies = || -> Vec<String> {
         db.prepare("SELECT role||': '||body FROM messages WHERE thread_id=? ORDER BY id")
@@ -111,6 +116,44 @@ fn a_request_sent_during_a_run_opens_beside_it_or_is_left_to_the_runner() {
     *reply.borrow_mut() = Ok(r#"{"action":"launch","app":"Fixture"}"#.into());
     assert!(go("open quietly", false).is_some());
     assert!(shortcuts::recall(&db, "open quietly").unwrap().is_none());
+}
+
+#[test]
+fn a_file_that_runs_code_waits_beside_the_run_and_is_never_remembered() {
+    let (_temp, root, db, id) = setup();
+    let turn = |text: &str| Turn {
+        id: id.clone(),
+        request: "beside".into(),
+        text: text.into(),
+    };
+    let decide = |_: String| Ok(r#"{"action":"find","name":"setup"}"#.to_owned());
+    let path = "/home/fixture/setup.command";
+    let go = |text: &str, result: Value| {
+        let act = |_: &Value| Ok(result.clone());
+        open_beside(&root, &turn(text), &[], true, 10, &decide, &act).unwrap()
+    };
+    assert_eq!(
+        go("set it up", json!({"ok":true,"waiting":path})),
+        Some(Aside::Waiting)
+    );
+    assert_eq!(
+        go(
+            "setup.command",
+            json!({"ok":true,"opened":path,"runsCode":true})
+        ),
+        Some(Aside::Opened("setup.command".into()))
+    );
+    for text in ["set it up", "setup.command"] {
+        assert!(shortcuts::recall(&db, text).unwrap().is_none());
+    }
+    let said: String = db
+        .query_row(
+            "SELECT group_concat(body,'|') FROM messages WHERE role='assistant' AND thread_id=?",
+            [&id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(said.starts_with("Waiting for the run button: setup.command|"));
 }
 
 #[test]

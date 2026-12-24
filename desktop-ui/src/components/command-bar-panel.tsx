@@ -87,6 +87,7 @@ export function CommandBarPanel({
   onOpenInput,
   onStop,
   onAnswer,
+  onOffer,
 }: {
   state: BarStatus;
   field: RefObject<HTMLTextAreaElement | null>;
@@ -113,6 +114,7 @@ export function CommandBarPanel({
   onOpenInput: (answer?: boolean) => void;
   onStop: () => void;
   onAnswer: (answer: string) => void;
+  onOffer: (id: string, run: boolean) => void;
 }) {
   const frame = useRef<HTMLFormElement>(null);
   const [menu, setMenu] = useState<HTMLElement | null>(null);
@@ -209,6 +211,7 @@ export function CommandBarPanel({
           onClear={onClear}
           onAnswerInput={() => onOpenInput(true)}
           onAnswer={onAnswer}
+          onOffer={onOffer}
         />
       )}
       {state.shortcutError && (
