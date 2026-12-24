@@ -1,0 +1,247 @@
+diff --git a/crates/macos/src/tree/query/mod.rs b/crates/macos/src/tree/query/mod.rs
+index 4fae0bf..d2fe9bf 100644
+--- a/crates/macos/src/tree/query/mod.rs
++++ b/crates/macos/src/tree/query/mod.rs
+@@ -13,6 +13,7 @@ pub(crate) mod node_read;
+ pub(crate) mod node_read_context;
+ pub(crate) mod read_error;
+ mod traversal;
++pub(crate) mod visible_rows;
+ 
+ use crate::tree::AXElement;
+ use agent_desktop_core::{
+diff --git a/crates/macos/src/tree/query/traversal.rs b/crates/macos/src/tree/query/traversal.rs
+index daf4810..98c7d8b 100644
+--- a/crates/macos/src/tree/query/traversal.rs
++++ b/crates/macos/src/tree/query/traversal.rs
+@@ -151,10 +151,22 @@ impl LocatorTraversal {
+                 read.attrs.role.as_deref().unwrap_or(""),
+                 read.attrs.bounds,
+             );
+-            let result = self.visit_children(read.child_read, (child_logical_depth, raw_depth));
++            let total_children = read.child_read.total_count;
++            let skipped = super::visible_rows::scrolled_away(
++                &element,
++                read.attrs.role.as_deref(),
++                &read.child_read.elements,
++                self.deadline,
++            );
++            let result =
++                self.visit_children(read.child_read, &skipped, (child_logical_depth, raw_depth));
+             self.context.window_bounds = original_viewport;
+             let (children, complete) = result?;
+-            (children, None, complete)
++            let children_count = skipped
++                .contains(&true)
++                .then(|| u32::try_from(total_children).ok())
++                .flatten();
++            (children, children_count, complete)
+         };
+         self.arena.ancestors.remove(&pointer);
+         self.arena.drop_handles(1);
+@@ -170,9 +182,10 @@ impl LocatorTraversal {
+     fn visit_children(
+         &mut self,
+         read: ChildRead,
++        skipped: &[bool],
+         depths: (u8, u8),
+     ) -> Result<(Vec<ObservedSubtree>, bool), AdapterError> {
+-        let mut complete = read.complete && !read.truncated();
++        let mut complete = read.complete && !read.truncated() && !skipped.contains(&true);
+         if !complete {
+             self.arena.mark_incomplete();
+         }
+@@ -192,6 +205,10 @@ impl LocatorTraversal {
+                 complete = false;
+                 break;
+             }
++            if skipped.get(child_index) == Some(&true) {
++                self.arena.drop_handles(1);
++                continue;
++            }
+             match self.visit(child, depths.0, depths.1.saturating_add(1))? {
+                 Some(subtree) => {
+                     complete &= subtree.is_complete();
+@@ -281,7 +298,7 @@ mod tests {
+         read.elements.push(AXElement(std::ptr::null_mut()));
+         read.total_count = 1;
+ 
+-        let (children, complete) = traversal.visit_children(read, (1, 0)).unwrap();
++        let (children, complete) = traversal.visit_children(read, &[], (1, 0)).unwrap();
+ 
+         assert!(children.is_empty());
+         assert!(!complete);
+diff --git a/crates/macos/src/tree/query/visible_rows.rs b/crates/macos/src/tree/query/visible_rows.rs
+new file mode 100644
+index 0000000..a22105f
+--- /dev/null
++++ b/crates/macos/src/tree/query/visible_rows.rs
+@@ -0,0 +1,85 @@
++use super::child_read::{ChildRead, read_attribute_children};
++use crate::tree::AXElement;
++use core_foundation::base::{CFEqual, CFHash, CFTypeRef};
++use std::collections::HashSet;
++use std::hash::{Hash, Hasher};
++use std::time::Instant;
++
++const LONG_LIST: usize = 40;
++
++struct SameElement<'a>(&'a AXElement);
++
++impl PartialEq for SameElement<'_> {
++    fn eq(&self, other: &Self) -> bool {
++        let (left, right) = (self.0.0 as CFTypeRef, other.0.0 as CFTypeRef);
++        left == right
++            || (!left.is_null() && !right.is_null() && unsafe { CFEqual(left, right) } != 0)
++    }
++}
++
++impl Eq for SameElement<'_> {}
++
++impl Hash for SameElement<'_> {
++    fn hash<H: Hasher>(&self, state: &mut H) {
++        if !self.0.0.is_null() {
++            unsafe { CFHash(self.0.0 as CFTypeRef) }.hash(state);
++        }
++    }
++}
++
++pub(crate) fn without_scrolled_away(
++    element: &AXElement,
++    role: Option<&str>,
++    children: Vec<AXElement>,
++    deadline: Instant,
++) -> Vec<AXElement> {
++    let skipped = scrolled_away(element, role, &children, deadline);
++    children
++        .into_iter()
++        .enumerate()
++        .filter(|(index, _)| skipped.get(*index) != Some(&true))
++        .map(|(_, child)| child)
++        .collect()
++}
++
++pub(super) fn scrolled_away(
++    element: &AXElement,
++    role: Option<&str>,
++    children: &[AXElement],
++    deadline: Instant,
++) -> Vec<bool> {
++    rows_scrolled_away(role, children, |attribute| {
++        read_attribute_children(element, attribute, children.len(), deadline)
++    })
++}
++
++fn rows_scrolled_away(
++    role: Option<&str>,
++    children: &[AXElement],
++    mut read: impl FnMut(&str) -> ChildRead,
++) -> Vec<bool> {
++    if !matches!(role, Some("AXTable" | "AXOutline")) || children.len() < LONG_LIST {
++        return Vec::new();
++    }
++    let visible = read("AXVisibleRows");
++    if !visible.complete || visible.elements.is_empty() {
++        return Vec::new();
++    }
++    let rows = read("AXRows");
++    if !rows.complete {
++        return Vec::new();
++    }
++    let shown: HashSet<_> = visible.elements.iter().map(SameElement).collect();
++    let rows: HashSet<_> = rows.elements.iter().map(SameElement).collect();
++    children
++        .iter()
++        .map(|child| {
++            let child = SameElement(child);
++            rows.contains(&child) && !shown.contains(&child)
++        })
++        .collect()
++}
++
++#[cfg(test)]
++#[path = "visible_rows_tests.rs"]
++mod tests;
+diff --git a/crates/macos/src/tree/query/visible_rows_tests.rs b/crates/macos/src/tree/query/visible_rows_tests.rs
+new file mode 100644
+index 0000000..881b0f8
+--- /dev/null
++++ b/crates/macos/src/tree/query/visible_rows_tests.rs
+@@ -0,0 +1,56 @@
++use super::*;
++use crate::tree::properties::element::element_for_pid;
++
++fn read(elements: Vec<AXElement>) -> ChildRead {
++    let mut read = ChildRead::empty(true);
++    read.total_count = elements.len();
++    read.elements = elements;
++    read
++}
++
++fn elements(pids: std::ops::Range<i32>) -> Vec<AXElement> {
++    pids.map(element_for_pid).collect()
++}
++
++#[test]
++fn only_rows_outside_the_view_are_skipped_and_other_children_stay() {
++    let children = elements(1..61);
++    let skipped = rows_scrolled_away(Some("AXTable"), &children, |attribute| match attribute {
++        "AXVisibleRows" => read(elements(10..13)),
++        _ => read(elements(1..60)),
++    });
++    let kept: Vec<_> = (1..61).filter(|pid| !skipped[*pid as usize - 1]).collect();
++    assert_eq!(kept, [10, 11, 12, 60]);
++}
++
++#[test]
++fn short_lists_and_other_roles_are_read_whole_without_asking() {
++    let long = elements(1..61);
++    for (role, children) in [
++        (Some("AXTable"), &long[..LONG_LIST - 1]),
++        (Some("AXGroup"), &long[..]),
++        (None, &long[..]),
++    ] {
++        assert!(rows_scrolled_away(role, children, |_| panic!("unexpected read")).is_empty());
++    }
++}
++
++#[test]
++fn a_list_that_cannot_say_what_is_visible_is_read_whole() {
++    let children = elements(1..61);
++    for (visible_complete, visible, rows_complete) in
++        [(false, 1..5, true), (true, 0..0, true), (true, 1..5, false)]
++    {
++        let skipped = rows_scrolled_away(Some("AXOutline"), &children, |attribute| {
++            let is_visible = attribute == "AXVisibleRows";
++            let mut read = read(elements(if is_visible { visible.clone() } else { 1..61 }));
++            read.complete = if is_visible {
++                visible_complete
++            } else {
++                rows_complete
++            };
++            read
++        });
++        assert!(skipped.is_empty());
++    }
++}
+diff --git a/crates/macos/src/tree/surfaces.rs b/crates/macos/src/tree/surfaces.rs
+index be25e8e..65ea8a4 100644
+--- a/crates/macos/src/tree/surfaces.rs
++++ b/crates/macos/src/tree/surfaces.rs
+@@ -94,9 +94,15 @@ fn find_menu_descendant(
+         {
+             return Ok((true, Vec::new()));
+         }
++        let children = surface_read::elements(element, "AXChildren", deadline)?;
+         Ok((
+             false,
+-            surface_read::elements(element, "AXChildren", deadline)?,
++            super::query::visible_rows::without_scrolled_away(
++                element,
++                role.as_deref(),
++                children,
++                deadline,
++            ),
+         ))
+     })
+ }

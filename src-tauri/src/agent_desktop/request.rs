@@ -184,6 +184,13 @@ impl TargetScope {
         self.bundle_id.as_deref().unwrap_or(&self.app)
     }
 
+    pub(super) fn is_app(&self, name: &str, resolve: impl FnOnce() -> Option<String>) -> bool {
+        let matches = |name: &str| {
+            name.eq_ignore_ascii_case(&self.app) || name.eq_ignore_ascii_case(self.app_target())
+        };
+        matches(name) || resolve().is_some_and(|resolved| matches(&resolved))
+    }
+
     pub(super) fn observed(&self, data: &Value) -> Self {
         let identity = &data["app"];
         let name = identity.as_str().or_else(|| identity["name"].as_str());
@@ -436,9 +443,7 @@ fn snapshot_request(args: &Value, state: &NamespaceData) -> Result<Request<'stat
     let root = optional_string(args, "root")?;
     let scope = if let Some(root) = root {
         let scope = state.scope(root)?;
-        let wrong_app = app.is_some_and(|app| {
-            !app.eq_ignore_ascii_case(&scope.app) && !app.eq_ignore_ascii_case(scope.app_target())
-        });
+        let wrong_app = app.is_some_and(|app| !scope.is_app(app, || resolve_app_target(args).ok()));
         let wrong_window = window_id.is_some_and(|id| Some(id) != scope.window_id.as_deref());
         if surface != "window" || scope.surface != "window" || wrong_app || wrong_window {
             return Err("root는 같은 앱 창에서 반환된 ref와 함께 사용하세요.".into());

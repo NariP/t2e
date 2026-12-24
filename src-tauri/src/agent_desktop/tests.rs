@@ -557,6 +557,44 @@ fn root_only_and_partial_observations_are_visible() {
 }
 
 #[test]
+fn a_list_with_rows_out_of_view_points_to_the_search_of_the_app() {
+    let guidance = |list: Value| {
+        let value = json!({"ok":true,"data":{"app":test_app(),"complete":false,"ref_count":1,
+            "tree":{"role":"window","children":[list]}}});
+        observation::prepare_snapshot(value)["data"]["observation"]["guidance"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let row = json!({"role":"row","ref_id":OLD});
+    let long = guidance(json!({"role":"table","children_count":515,"children":[row]}));
+    assert!(long.contains("search field"));
+    for whole in [
+        json!({"role":"table","children":[row]}),
+        json!({"role":"table","children_count":515}),
+    ] {
+        assert!(!guidance(whole).contains("search field"));
+    }
+}
+
+#[test]
+fn an_app_is_the_same_under_any_of_its_names() {
+    let scope = request::TargetScope {
+        app: "Localized name".into(),
+        bundle_id: Some("example.fixture".into()),
+        window_id: None,
+        title: None,
+        surface: "window".into(),
+    };
+    let known = || panic!("a known name needs no lookup");
+    assert!(scope.is_app("localized NAME", known));
+    assert!(scope.is_app("example.fixture", known));
+    assert!(scope.is_app("Fixture", || Some("example.fixture".into())));
+    assert!(!scope.is_app("Other", || Some("example.other".into())));
+    assert!(!scope.is_app("Other", || None));
+}
+
+#[test]
 fn launch_activates_by_default_and_registers_post_launch_refs() {
     for activate in [None, Some(false)] {
         let mut state = state();

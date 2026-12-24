@@ -120,7 +120,7 @@ async function main() {
   copyFileSync(join(source, "LICENSE"), join(out, "LICENSE"));
   writeFileSync(
     join(out, "THIRD_PARTY_NOTICES"),
-    `agent-desktop ${manifest.version} — Vercel Labs\nhttps://github.com/vercel-labs/agent-desktop\nApache License 2.0. See LICENSE.\nT2E modifications: generic bounded AX array read fallback, in-process headless daemon, and AXObserver settle and notifications.\nUpstream commit: ${manifest.commit}\n${patches.map(({ name, sha256 }) => `Patch SHA-256 (${name}): ${sha256}\n`).join("")}`,
+    `agent-desktop ${manifest.version} — Vercel Labs\nhttps://github.com/vercel-labs/agent-desktop\nApache License 2.0. See LICENSE.\nT2E modifications: generic bounded AX array read fallback, in-process headless daemon, AXObserver settle and notifications, and visible-row reads for long lists.\nUpstream commit: ${manifest.commit}\n${patches.map(({ name, sha256 }) => `Patch SHA-256 (${name}): ${sha256}\n`).join("")}`,
   );
 }
 

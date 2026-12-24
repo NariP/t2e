@@ -343,6 +343,14 @@ fn trim_to_budget(tree: &mut Value) -> Option<usize> {
     Some(dropped)
 }
 
+const LONG_LIST: &str = "A long list returned only the rows on screen; children_count is its full length. When the row you want is not among them, type its name into the app's search field, opening search with a button or cmd+f when no field is shown, and scroll only when the app has no search.";
+
+fn has_rows_out_of_view(node: &Value) -> bool {
+    let children = node["children"].as_array().map_or(&[][..], Vec::as_slice);
+    (!children.is_empty() && node["children_count"].as_u64() > Some(children.len() as u64))
+        || children.iter().any(has_rows_out_of_view)
+}
+
 pub(super) fn prepare_snapshot(value: Value) -> Value {
     let mut value = validate_app_response(value);
     if value["ok"] != true {
@@ -370,6 +378,8 @@ pub(super) fn prepare_snapshot(value: Value) -> Value {
     } else if root_only {
         data["complete"] = json!(false);
         data["observation"] = json!({"status":"root_only","guidance":"창 제목만 읽혔어요. 앱에 버튼이 없거나 조작할 수 없다는 뜻은 아니에요. list_windows로 대상 창을 확인하고, 실제로 열린 sheet·popover·menu가 있으면 그 surface를 읽으세요. 같은 창을 반복 조회하거나 depth만 늘리지 마세요. 읽기 실패가 계속되면 확인한 제한을 설명하고 가능한 다른 작업 경로를 사용하세요. 포커스를 빼앗는 입력으로 자동 전환하지 마세요."});
+    } else if data["complete"] == false && has_rows_out_of_view(&data["tree"]) {
+        data["observation"] = json!({"status":"partial","guidance":LONG_LIST});
     } else if data["complete"] == false {
         data["observation"] = json!({"status":"partial","guidance":"화면 일부만 읽었어요. 반환되지 않은 대상이 없다고 단정하지 말고 필요한 창이나 surface를 좁혀 확인하세요."});
     }

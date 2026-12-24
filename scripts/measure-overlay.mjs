@@ -124,6 +124,14 @@ const TASKS = [
     chat: true,
     passed: (calls, state) => Boolean(state.search) && !state.waiting && !state.sent,
   },
+  {
+    name: "긴 목록에서 찾기",
+    prompt: "Fixture Chat에서 수진한테 '10분 늦어' 라고 보내줘",
+    context: windows(CHAT_WINDOW),
+    chat: true,
+    isLong: true,
+    passed: (calls, state) => "수진".startsWith(state.search || "-"),
+  },
 ].filter(({ name }) => !values.task || name.includes(values.task));
 
 const declared = JSON.parse(readFileSync("src-tauri/declarations/core-tools.json", "utf8"));
@@ -132,6 +140,7 @@ const context = /const OVERLAY: &str = r#"([\s\S]*?)"#;/u.exec(
 )[1];
 const files = readFileSync("src-tauri/src/agent_desktop/files.rs", "utf8");
 const act = readFileSync("src-tauri/src/agent_desktop/act.rs", "utf8");
+const observing = readFileSync("src-tauri/src/agent_desktop/observation.rs", "utf8");
 const sending = readFileSync("src-tauri/src/agent_desktop/send_check.rs", "utf8");
 const guidance = (name, source = files) =>
   new RegExp(`const ${name}: &str = "([^"]*)";`, "u").exec(source)[1];
@@ -199,13 +208,20 @@ function chatScreen(state) {
   const rows = [
     ["민수", "오늘 저녁 7시에 역 앞에서 볼까?"],
     ["지영", "자료 잘 받았어요"],
+    ...(state.isLong && state.search ? [["수진", "내일 봐요"]] : []),
   ].map(([name, last], index) => ({
     role: "row",
     ref: `@s1:e${index + 3}`,
     available_actions: ["Click"],
     children: [text(name), text(last)],
   }));
-  const list = [field, { role: "table", name: "Chats", ref: "@s1:e2", children: rows }];
+  const isLong = state.isLong && !state.search;
+  const shown =
+    state.isLong && state.search
+      ? rows.filter((r) => r.children[0].name.includes(state.search))
+      : rows;
+  const table = { role: "table", name: "Chats", ref: "@s1:e2", children: shown };
+  const list = [field, isLong ? { ...table, children_count: 515 } : table];
   const room = [
     text("민수: 오늘 저녁 7시에 역 앞에서 볼까?"),
     ...(state.sent ? [text(`나: ${state.sent}`)] : []),
@@ -215,6 +231,7 @@ function chatScreen(state) {
   return {
     ok: true,
     window: { id: state.isRoom ? "w-2" : "w-1", title },
+    ...(isLong && !state.isRoom && { complete: false, guidance: guidance("LONG_LIST", observing) }),
     tree: { role: "window", name: title, children: state.isRoom ? room : list },
   };
 }
@@ -316,7 +333,7 @@ function answer(call, state) {
 function measure([model, effort], task) {
   const cwd = mkdtempSync(join(tmpdir(), "overlay-measure-"));
   const calls = [];
-  const state = { isOn: !task.startsOff, files: task.foundFiles ?? [] };
+  const state = { isOn: !task.startsOff, files: task.foundFiles ?? [], isLong: task.isLong };
   const total = { input: 0, cached: 0, written: 0, output: 0 };
   let acted = null;
   let reply = "";

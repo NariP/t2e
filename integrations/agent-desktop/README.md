@@ -7,14 +7,18 @@ T2E bundles Vercel Labs [agent-desktop](https://github.com/vercel-labs/agent-des
 `pnpm build:agent-desktop` builds the bundle directly and also runs as part of `pnpm build`:
 
 1. Downloads the source archive pinned in `upstream.json` (commit and SHA-256) and refuses any other bytes.
-2. Applies the generic AX array read fallback and the in-process daemon with AXObserver.
+2. Applies the generic AX array read fallback, the in-process daemon with AXObserver, and visible-row reads for long lists.
 3. Builds the CLI and its macOS helper with the upstream lockfile into `.out/agent-desktop/`, with the license and a notice.
 
-The source and Cargo cache live under `src-tauri/target/agent-desktop`. Re-extraction only happens when the pin or either patch changes. The generated `THIRD_PARTY_NOTICES` records the upstream commit and each patch digest.
+The source and Cargo cache live under `src-tauri/target/agent-desktop`. Re-extraction only happens when the pin or a patch changes. The generated `THIRD_PARTY_NOTICES` records the upstream commit and each patch digest.
 
 ## Use
 
 Start with `status`, then use `list_windows` and `snapshot` for the requested app. Mutations return a `postObservation` with fresh refs. A conversation’s headless daemon waits for AX notifications before taking the post-action snapshot. Up to 16 notification summaries from recently controlled apps are returned on the next tool call as `eventsSinceLastCall`.
+
+## Long lists
+
+A table or outline with 40 or more children is read through `AXVisibleRows`: rows scrolled out of view are skipped, the others keep their native index, and `children_count` reports the full length. The search for an open menu after an action skips the same rows. A list that cannot say what is visible is read whole.
 
 ## Boundaries
 
