@@ -183,42 +183,44 @@ export function CommandBarActivity({
         />
       )}
       {!offerStandsAlone && (
-        <div className="flex min-h-7 items-center gap-1 px-1">
-          <Indicator activity={activity} run={state.work?.request ?? ""} />
-          <span
-            className={
-              activity.tone === "idle"
-                ? "min-w-0 flex-1 truncate text-xs leading-4 text-muted-foreground"
-                : "min-w-0 flex-1 truncate text-xs leading-4 font-medium"
-            }
-            title={activity.text}
+        <div className="flex min-h-7 items-start gap-1 px-1">
+          <div className="flex h-7 items-center">
+            <Indicator activity={activity} run={state.work?.request ?? ""} />
+          </div>
+          <p
+            data-activity-text
+            className={`max-h-46 min-w-0 flex-1 overflow-y-auto py-1.5 text-xs leading-4 whitespace-pre-line break-keep wrap-anywhere ${
+              activity.tone === "idle" ? "text-muted-foreground" : "font-medium"
+            }`}
           >
             {activity.text}
-          </span>
-          {isRunning && (
-            <Button
-              size="icon"
-              variant="ghost"
-              aria-label="작업 중단"
-              disabled={busy}
-              onClick={onStop}
-            >
-              <Square />
-            </Button>
-          )}
-          {canClear && (
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label={state.remembered ? "기록과 기억 지우기" : "기록 지우기"}
-              title={state.remembered ? "잘못 열렸다면: 이 요청의 기억도 지워요" : "기록 지우기"}
-              onClick={onClear}
-            >
-              <span className="flex size-4.5 items-center justify-center rounded-full bg-muted [--icon-art-size:10px] [--icon-stroke:2.5]">
-                <X />
-              </span>
-            </Button>
-          )}
+          </p>
+          <div className="flex h-7 items-center">
+            {isRunning && (
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label="작업 중단"
+                disabled={busy}
+                onClick={onStop}
+              >
+                <Square />
+              </Button>
+            )}
+            {canClear && (
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={state.remembered ? "기록과 기억 지우기" : "기록 지우기"}
+                title={state.remembered ? "잘못 열렸다면: 이 요청의 기억도 지워요" : "기록 지우기"}
+                onClick={onClear}
+              >
+                <span className="flex size-4.5 items-center justify-center rounded-full bg-muted [--icon-art-size:10px] [--icon-stroke:2.5]">
+                  <X />
+                </span>
+              </Button>
+            )}
+          </div>
         </div>
       )}
       {showsDecision && state.decision && (

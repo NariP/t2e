@@ -555,3 +555,42 @@ test("a lost connection is named while waiting and after the run stops", async (
     app.close();
   }
 });
+
+test("a long result is shown whole over several lines", async () => {
+  const { buildDesktop, mountDesktop } = await import("./dom-fixture.mjs");
+  const detail = `${"결과를 설명하는 긴 문장이에요. ".repeat(20)}\n끝까지 보여요`;
+  const app = mountDesktop(
+    await buildDesktop(),
+    {
+      async invoke(command) {
+        if (command === "change_events_active") return true;
+        if (command === "command_bar_draft") return;
+        if (command === "command_bar_state")
+          return {
+            mode: "input",
+            sessionId: "fixture",
+            lastReply: null,
+            work: { sessionId: "fixture", request: "run-1" },
+            status: "done",
+            detail,
+            progress: null,
+            settings: {
+              enabled: true,
+              shortcut: "Alt+Space",
+              attachFrontmostWindow: false,
+              windows: [],
+            },
+          };
+        throw Error(`Unexpected Tii Overlay command: ${command}`);
+      },
+    },
+    { path: "/index.html?bar=1", events: true },
+  );
+  try {
+    const line = await app.find(() => app.doc.querySelector("[data-activity-text]"), "result");
+    assert.equal(line.textContent, detail);
+    assert.ok(!/truncate|line-clamp|nowrap/u.test(line.className));
+  } finally {
+    app.close();
+  }
+});

@@ -461,7 +461,8 @@ fn a_failed_request_shows_its_own_reason() {
         .unwrap_err();
     };
     fail("first", "offline: no connection");
-    fail("second", "another reason");
+    let long = "an explanation that needs several lines ".repeat(12);
+    fail("second", &long);
     let shown = |request: &str| {
         let work = Work {
             session_id: id.clone(),
@@ -473,10 +474,7 @@ fn a_failed_request_shows_its_own_reason() {
         shown("first"),
         ("error".into(), Some("offline: no connection".into()))
     );
-    assert_eq!(
-        shown("second"),
-        ("error".into(), Some("another reason".into()))
-    );
+    assert_eq!(shown("second"), ("error".into(), Some(long)));
 }
 
 #[test]

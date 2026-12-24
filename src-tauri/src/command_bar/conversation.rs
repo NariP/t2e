@@ -330,7 +330,7 @@ pub(super) fn run_state(db: &Connection, work: &Work) -> Result<(String, Option<
         result["summary"]
             .as_str()
             .or_else(|| result["message"].as_str())
-            .map(short_detail)
+            .map(shown_detail)
     });
     let was_interrupted = job
         .result
@@ -359,7 +359,7 @@ pub(super) fn run_state(db: &Connection, work: &Work) -> Result<(String, Option<
             .rev()
             .find_map(|row| {
                 if row["role"] == "assistant" && row["internal"] != true {
-                    row["text"].as_str().map(short_detail)
+                    row["text"].as_str().map(shown_detail)
                 } else {
                     None
                 }
@@ -379,7 +379,7 @@ pub(super) fn run_state(db: &Connection, work: &Work) -> Result<(String, Option<
             .rev()
             .find_map(|row| {
                 if row["request"] == request {
-                    row["text"].as_str().map(short_detail)
+                    row["text"].as_str().map(shown_detail)
                 } else {
                     None
                 }
@@ -396,10 +396,12 @@ fn failure_reason(db: &Connection, session: &str, request: &str) -> Result<Optio
         |row| row.get::<_, String>(0),
     )
     .optional()
-    .map(|body| body.filter(|body| !body.trim().is_empty()).map(|body| short_detail(&body)))
+    .map(|body| body.filter(|body| !body.trim().is_empty()).map(|body| shown_detail(&body)))
     .map_err(crate::err)
 }
 
-fn short_detail(text: &str) -> String {
-    text.chars().take(250).collect()
+const SHOWN_CHARS: usize = 2000;
+
+fn shown_detail(text: &str) -> String {
+    text.chars().take(SHOWN_CHARS).collect()
 }
