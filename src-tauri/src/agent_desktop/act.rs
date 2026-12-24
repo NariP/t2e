@@ -1,10 +1,11 @@
 use super::{
     observation::{check_observed_app, error, prepare_snapshot},
-    request::{BatchEntry, Change, Snapshot, TargetScope},
+    request::{BatchEntry, Change, Snapshot, TargetScope, HEADED},
     Call,
 };
 use serde_json::{json, Value};
 
+const FOCUS_THE_CONTAINER: &str = "The key was not sent because this ref cannot take focus. For a row or cell, click it to select it, then press with the ref of the table or list that holds it.";
 const BATCH_TIMEOUT_MS: u64 = 25_000;
 
 pub(super) struct ActionOutcome {
@@ -102,17 +103,20 @@ fn batch_args(scope: &TargetScope, entry: BatchEntry<'_>, snapshot: &Snapshot) -
     let surfaces = || BatchEntry::ListSurfaces {
         app: scope.app_target(),
     };
+    let headed = entry.takes_the_pointer().then(|| HEADED.to_owned());
     let batch = [
         surfaces(),
         entry,
         surfaces(),
         BatchEntry::Snapshot(snapshot),
     ];
-    vec![
+    let mut args: Vec<String> = headed.into_iter().collect();
+    args.extend([
         "batch".into(),
         serde_json::to_string(&batch).expect("typed batch arguments serialize"),
         format!("--timeout-ms={BATCH_TIMEOUT_MS}"),
-    ]
+    ]);
+    args
 }
 
 fn post_batch(
@@ -235,6 +239,14 @@ pub(super) fn run_action(
     let mut base = scope.clone();
     base.surface = "window".into();
     let snapshot = Snapshot::new(&base, options, None)?;
+    if let Some(reference) = change.focus {
+        let mut focused = call(&["focus".into(), "--".into(), reference.into()]);
+        if focused["ok"] != true {
+            let mut refused = failure(action, focused["error"].take(), true);
+            refused.response["guidance"] = json!(FOCUS_THE_CONTAINER);
+            return Ok(refused);
+        }
+    }
     if let Some(wait) = change.wait {
         return run_wait(action, &wait, &base, options, call);
     }

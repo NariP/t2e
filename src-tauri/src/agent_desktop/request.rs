@@ -2,6 +2,7 @@ use super::session::NamespaceData;
 use serde::Serialize;
 use serde_json::Value;
 
+pub(super) const HEADED: &str = "--headed";
 const ACTION_TIMEOUT_MS: u64 = 5_000;
 const SNAPSHOT_TIMEOUT_MS: u64 = 8_000;
 const MAX_GET_CHARS: u64 = 8_000;
@@ -299,6 +300,13 @@ pub(super) enum BatchEntry<'a> {
         app: &'a str,
     },
     Click(RefArgs<'a>),
+    DoubleClick(RefArgs<'a>),
+    Press {
+        combo: &'a str,
+        app: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        window_id: Option<&'a str>,
+    },
     Check(RefArgs<'a>),
     Uncheck(RefArgs<'a>),
     Expand(RefArgs<'a>),
@@ -336,12 +344,29 @@ pub(super) struct RefArgs<'a> {
 pub(super) struct Change<'a> {
     pub scope: &'a TargetScope,
     pub entry: BatchEntry<'a>,
+    pub focus: Option<&'a str>,
     pub wait: Option<Vec<String>>,
 }
 
 impl BatchEntry<'_> {
+    pub(super) fn takes_the_pointer(&self) -> bool {
+        matches!(self, Self::DoubleClick(_))
+    }
+
     fn action_argv(&self) -> Vec<String> {
+        if let Self::Press {
+            combo,
+            app,
+            window_id,
+        } = self
+        {
+            let mut args = vec!["press".into(), format!("--app={app}")];
+            args.extend(window_id.map(|id| format!("--window-id={id}")));
+            args.extend(["--".into(), (*combo).into()]);
+            return args;
+        }
         let (name, target) = match self {
+            Self::DoubleClick(target) => ("double-click", target),
             Self::Click(target) => ("click", target),
             Self::Check(target) => ("check", target),
             Self::Uncheck(target) => ("uncheck", target),
@@ -448,6 +473,15 @@ fn get_request(args: &Value, state: &NamespaceData) -> Result<Request<'static>, 
     ))
 }
 
+fn key_combo(args: &Value) -> Result<&str, String> {
+    let keys = field(args, "keys")?;
+    let is_combo =
+        keys.len() <= 40 && !keys.starts_with('-') && keys.bytes().all(|b| b.is_ascii_graphic());
+    is_combo
+        .then_some(keys)
+        .ok_or_else(|| "keys는 return, escape, cmd+f 같은 키 하나나 단축키여야 해요.".into())
+}
+
 fn mutation<'a>(
     action: &str,
     args: &'a Value,
@@ -455,6 +489,8 @@ fn mutation<'a>(
 ) -> Result<Request<'a>, String> {
     if ![
         "click",
+        "double_click",
+        "press",
         "check",
         "uncheck",
         "expand",
@@ -476,6 +512,12 @@ fn mutation<'a>(
     };
     let entry = match action {
         "click" => BatchEntry::Click(target),
+        "double_click" => BatchEntry::DoubleClick(target),
+        "press" => BatchEntry::Press {
+            combo: key_combo(args)?,
+            app: scope.app_target(),
+            window_id: scope.window_id.as_deref(),
+        },
         "check" => BatchEntry::Check(target),
         "uncheck" => BatchEntry::Uncheck(target),
         "expand" => BatchEntry::Expand(target),
@@ -525,11 +567,19 @@ fn mutation<'a>(
                 format!("{flag}={selector}"),
                 format!("--wait-timeout={timeout}"),
             ];
+            if entry.takes_the_pointer() {
+                argv.insert(0, HEADED.into());
+            }
             argv.extend(entry.action_argv());
             Some(argv)
         }
     };
-    Ok(Request::Change(Change { scope, entry, wait }))
+    Ok(Request::Change(Change {
+        scope,
+        entry,
+        focus: (action == "press").then_some(ref_id),
+        wait,
+    }))
 }
 
 pub(super) fn parse<'a>(
@@ -543,6 +593,7 @@ pub(super) fn parse<'a>(
         "windowId",
         "ref",
         "text",
+        "keys",
         "property",
         "direction",
         "amount",

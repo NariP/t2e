@@ -140,6 +140,7 @@ fn bundled_binary_decodes_batch_snapshot_and_mutation_fields() {
         json!({"command":"set-value","args":{"ref_id":OLD,"value":"value","timeout_ms":0}}),
         json!({"command":"select","args":{"ref_id":OLD,"value":"value","timeout_ms":0}}),
         json!({"command":"type","args":{"ref_id":OLD,"text":"text","timeout_ms":0}}),
+        json!({"command":"double-click","args":{"ref_id":OLD,"timeout_ms":0}}),
         json!({"command":"snapshot","args":{"app":"Fixture","window_id":"w-0","surface":"window","compact":true,
             "skeleton":true,"max_depth":3,"interactive_only":true,"root":OLD,"timeout_ms":1}}),
     ];
@@ -799,4 +800,90 @@ fn only_secret_apps_and_the_running_build_are_closed_until_the_user_opens_them()
         "opening the app to itself leaves only the secret apps closed"
     );
     assert!(blocked_for("app.t2e.desktop", true, true).is_empty());
+}
+
+#[test]
+fn a_key_goes_only_to_the_window_of_its_ref_after_that_ref_has_focus() {
+    let mut state = state();
+    let calls = RefCell::new(Vec::new());
+    execute(
+        &json!({"action":"press","ref":OLD,"keys":"return"}),
+        false,
+        &mut state,
+        &|argv| {
+            calls.borrow_mut().push(argv.to_vec());
+            json!({"ok":argv[0] == "focus","error":{"disposition":{"delivery":"not_delivered"}}})
+        },
+    )
+    .unwrap();
+    let calls = calls.into_inner();
+    assert_eq!(calls[0], ["focus", "--", OLD]);
+    assert_eq!(calls[1][0], "batch");
+    let payload: Value = serde_json::from_str(&calls[1][1]).unwrap();
+    assert_eq!(
+        payload[1],
+        json!({"command":"press","args":{"combo":"return","app":"example.fixture","window_id":"w-7"}})
+    );
+}
+
+#[test]
+fn a_key_is_not_sent_when_its_ref_cannot_take_focus() {
+    let mut state = state();
+    let reply = execute(
+        &json!({"action":"press","ref":OLD,"keys":"return"}),
+        false,
+        &mut state,
+        &|argv| {
+            assert_eq!(argv[0], "focus");
+            json!({"ok":false,"error":{"code":"ACTION_NOT_SUPPORTED"}})
+        },
+    )
+    .unwrap();
+    assert_eq!(reply["actionExecuted"], false);
+    assert_eq!(reply["error"]["code"], "ACTION_NOT_SUPPORTED");
+    assert!(reply["guidance"]
+        .as_str()
+        .unwrap()
+        .contains("table or list"));
+    assert!(require_ref(&state, OLD));
+    let no_call = |_: &[String]| panic!("invalid keys must not invoke the CLI");
+    for args in [
+        json!({"action":"press","ref":OLD}),
+        json!({"action":"press","app":"Fixture","keys":"return"}),
+        json!({"action":"press","ref":OLD,"keys":"--force"}),
+        json!({"action":"press","ref":OLD,"keys":"hello there"}),
+    ] {
+        assert!(
+            execute(&args, false, &mut state, &no_call).is_err(),
+            "{args}"
+        );
+    }
+    assert!(execute(
+        &json!({"action":"press","ref":OLD,"keys":"return"}),
+        true,
+        &mut state,
+        &no_call
+    )
+    .is_err());
+}
+
+#[test]
+fn only_a_double_click_may_take_the_pointer() {
+    let mut state = state();
+    for (action, headed) in [("double_click", true), ("click", false)] {
+        for wait in [Value::Null, json!("role:text")] {
+            execute(
+                &json!({"action":action,"ref":OLD,"waitFor":wait}),
+                false,
+                &mut state,
+                &|argv| {
+                    assert_eq!(argv[0] == "--headed", headed, "{argv:?}");
+                    assert_eq!(argv.iter().any(|arg| arg == "--headed"), headed);
+                    json!({"ok":false,"error":{"disposition":{"delivery":"not_delivered"}}})
+                },
+            )
+            .unwrap();
+            state = self::state();
+        }
+    }
 }

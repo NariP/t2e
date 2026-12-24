@@ -18,7 +18,7 @@ Start with `status`, then use `list_windows` and `snapshot` for the requested ap
 
 ## Boundaries
 
-- Headless only: no focus stealing, physical keys, clipboard, screenshots or switching to visible input.
+- Headless by default: no clipboard or screenshots, and a failed action never switches to visible input. `press` sends a key only to the window of its ref, without bringing it forward. `double_click` is the one action that brings a window forward and moves the pointer.
 - Refs stay inside the conversation and organization that received them. A delivered action invalidates the old refs.
 - Read-only runs, such as peer reviews, can only look.
 - The app name and bundle ID checks also apply to observed apps. The CLI checks Accessibility permission.

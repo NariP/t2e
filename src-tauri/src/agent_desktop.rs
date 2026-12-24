@@ -266,7 +266,10 @@ pub(crate) fn run_for(
             std::mem::take(&mut state.pending_events),
         ));
         let mut result = execute(args, read_only, state, &|argv| {
-            if argv.first().is_some_and(|arg| arg == "launch") {
+            if argv
+                .first()
+                .is_some_and(|arg| arg == "launch" || arg == request::HEADED)
+            {
                 return invoke(binary, root, namespace, argv, deadline)
                     .unwrap_or_else(|_| unknown_result());
             }
