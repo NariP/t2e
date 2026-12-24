@@ -683,6 +683,111 @@ pub fn isolate_for_task(
     isolate(root, db, thread, None)
 }
 
+pub fn named_changes(raw: &Value) -> Result<Option<Vec<String>>> {
+    if raw.is_null() {
+        return Ok(None);
+    }
+    let wrong = || {
+        "changes is a list of the repository folders this task edits, or [] when it edits none."
+            .to_owned()
+    };
+    let items = raw.as_array().ok_or_else(wrong)?;
+    if items.len() > FOLDER_REPOSITORIES {
+        return Err(format!(
+            "changes takes up to {FOLDER_REPOSITORIES} repository folders."
+        ));
+    }
+    let mut names: Vec<String> = Vec::new();
+    for item in items {
+        let name = item
+            .as_str()
+            .map(str::trim)
+            .filter(|name| !name.is_empty() && name.chars().count() <= 120)
+            .ok_or_else(wrong)?;
+        if !names.iter().any(|known| known == name) {
+            names.push(name.to_owned());
+        }
+    }
+    Ok(Some(names))
+}
+
+pub fn scope_decided(db: &Connection, thread: &str) -> Result<bool> {
+    if usable_thread(thread).is_err() {
+        return Ok(false);
+    }
+    Ok(registered(db, &holder(db, thread)?)?.is_some())
+}
+
+pub fn existing_isolation(
+    root: &Path,
+    db: &Connection,
+    thread: &str,
+) -> Result<Option<WorktreeIsolation>> {
+    usable_thread(thread)?;
+    let raw = db.query_row(
+        "SELECT s.path FROM spaces s JOIN threads t ON t.space_id=s.id WHERE t.id=?1 AND s.kind='project' AND s.connected=1",
+        [thread], |r| r.get::<_,Option<String>>(0),
+    ).optional().map_err(err)?.flatten();
+    let Some(source) = raw.and_then(|path| PathBuf::from(path).canonicalize().ok()) else {
+        return Ok(None);
+    };
+    let parent = data_root(root)?;
+    let home = holder(db, thread)?;
+    let tree = parent.join(&home);
+    let _guard = tree_lock(&parent, &home)?;
+    parked::revive(db, &home, &source, &tree)?;
+    if registered(db, &home)?.as_deref() != Some("active") || !tree.try_exists().map_err(err)? {
+        return Ok(None);
+    }
+    let cwd = mapped(&tree, &source)?;
+    if is_repository(&tree) {
+        return Ok(Some(WorktreeIsolation {
+            branch: line(&tree, &["branch", "--show-current"])?,
+            path: cwd.to_string_lossy().into_owned(),
+            folder: None,
+            repositories: vec![],
+        }));
+    }
+    let members = tree_members(&tree)?;
+    let mut branch = String::new();
+    for (_, dir) in &members {
+        branch = line(dir, &["branch", "--show-current"])?;
+        if !branch.is_empty() {
+            break;
+        }
+    }
+    if members.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(WorktreeIsolation {
+        branch,
+        path: tree.to_string_lossy().into_owned(),
+        folder: Some(source.to_string_lossy().into_owned()),
+        repositories: members.into_iter().map(|(name, _)| name).collect(),
+    }))
+}
+
+pub fn apply_changes(
+    root: &Path,
+    db: &Connection,
+    thread: &str,
+    changes: Option<&[String]>,
+) -> Result<Option<WorktreeIsolation>> {
+    match changes {
+        None => isolate_for_task(root, db, thread),
+        Some([]) => {
+            usable_thread(thread)?;
+            db.execute(
+                "INSERT OR IGNORE INTO project_worktrees(thread_id,state) VALUES(?1,'source')",
+                [holder(db, thread)?],
+            )
+            .map_err(err)?;
+            existing_isolation(root, db, thread)
+        }
+        Some(names) => isolate_changes(root, db, thread, names),
+    }
+}
+
 pub fn isolate_changes(
     root: &Path,
     db: &Connection,
@@ -930,7 +1035,12 @@ pub(crate) fn brief_for_screen_task(
     if !model::delegation::starts_task(db, thread, request)? {
         return Ok(text.to_owned());
     }
-    let info = match isolate_for_task(root, db, thread) {
+    let placed = if scope_decided(db, thread)? {
+        existing_isolation(root, db, thread)
+    } else {
+        isolate_for_task(root, db, thread)
+    };
+    let info = match placed {
         Ok(Some(info)) => info,
         Ok(None) => return Ok(text.to_owned()),
         Err(reason) => {

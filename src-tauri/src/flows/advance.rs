@@ -140,9 +140,15 @@ fn folder_taken(f: &Flow, i: usize) -> bool {
         && (0..f.steps.len())
             .any(|j| same_project(f, i, j) && f.steps[j].state == "running" && writes(&f.steps[j]))
 }
-fn folder_note(profile: &Path, db: &Connection, child: &str, tier: &str) -> Result<String> {
+fn folder_note(
+    profile: &Path,
+    db: &Connection,
+    child: &str,
+    tier: &str,
+    changes: Option<&[String]>,
+) -> Result<String> {
     use crate::organizations::project_git;
-    let Some(info) = project_git::isolate_for_task(profile, db, child)? else {
+    let Some(info) = project_git::apply_changes(profile, db, child, changes)? else {
         return Ok(String::new());
     };
     let shared = "Every step of this flow works in this same worktree, so the earlier steps' changes are already there. Continue from them.";
@@ -372,7 +378,13 @@ pub(super) fn advance(
                 Kind::Review => "review",
                 _ => "build",
             };
-            match folder_note(profile, db, &turn.id, tier) {
+            match folder_note(
+                profile,
+                db,
+                &turn.id,
+                tier,
+                f.steps[*i].seed.changes.as_deref(),
+            ) {
                 Ok(note) => {
                     turn.text.push_str(&note);
                     results.push(Ok(()));

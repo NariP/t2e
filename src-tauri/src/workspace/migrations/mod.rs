@@ -91,6 +91,13 @@ pub const MIGRATIONS: &[Migration] = &[
         rebuilds: false,
         up: Up::Sql(include_str!("keep_worktree_branches.sql")),
     },
+    Migration {
+        version: 7,
+        name: "task_changes",
+        destructive: false,
+        rebuilds: false,
+        up: Up::Sql(include_str!("task_changes.sql")),
+    },
 ];
 
 pub const LATEST: i64 = MIGRATIONS[MIGRATIONS.len() - 1].version;

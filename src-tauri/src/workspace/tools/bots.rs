@@ -120,33 +120,6 @@ fn resolve_task_grants(
     }
 }
 
-fn changes_of(args: &Value) -> Result<Option<Vec<String>>> {
-    let raw = &args["changes"];
-    if raw.is_null() {
-        return Ok(None);
-    }
-    let wrong = || {
-        "changes is a list of the repository folders this task edits, or [] when it edits none."
-            .to_owned()
-    };
-    let items = raw.as_array().ok_or_else(wrong)?;
-    if items.len() > 16 {
-        return Err("changes takes up to 16 repository folders.".into());
-    }
-    let mut names: Vec<String> = Vec::new();
-    for item in items {
-        let name = item
-            .as_str()
-            .map(str::trim)
-            .filter(|name| !name.is_empty() && name.chars().count() <= 120)
-            .ok_or_else(wrong)?;
-        if !names.iter().any(|known| known == name) {
-            names.push(name.to_owned());
-        }
-    }
-    Ok(Some(names))
-}
-
 const NAME_THE_CHANGES: &str = "Every repository of this project folder got a worktree because changes was not given. Next time pass changes with only the repository folders the task edits, or [] when it edits none.";
 
 pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
@@ -163,7 +136,7 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
         return Err("tier must be design, review or build.".into());
     }
     let chosen = chosen_runner(ctx, args)?;
-    let changes = changes_of(args)?;
+    let changes = project_git::named_changes(&args["changes"])?;
     if let Some(names) = &changes {
         project_git::check_changes(ctx.db, project, names)?;
     }

@@ -351,3 +351,63 @@ fn p78_a12_disabled_bot_can_reject_but_not_accept() {
     decide(&db, "one", "b", "a", false).unwrap();
     assert_eq!(gates(&db, "one", "b").unwrap(), json!([]));
 }
+
+#[test]
+fn a_bot_working_on_its_own_checks_out_only_what_its_next_task_names() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    for name in ["alpha", "beta"] {
+        std::fs::create_dir(folder.path().join(name)).unwrap();
+        crate::organizations::project_git::tests::repository(&folder.path().join(name));
+    }
+    let mut db = model::database(home.path()).unwrap();
+    db.execute(
+        "INSERT INTO spaces(id,kind,name,org,path) VALUES('p','project','Project','one',?)",
+        [folder.path().to_str().unwrap()],
+    )
+    .unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('b','bot','Planner','one');
+    INSERT INTO threads(id,space_id,title) VALUES('parent','b','Plan');
+    INSERT INTO bot_config(bot_id,autonomous) VALUES('b',1);",
+    )
+    .unwrap();
+    ProfileRoot(home.path().to_owned())
+        .write("onboarding", &json!({"runner":"codex"}))
+        .unwrap();
+    let cases: [(&str, Option<&str>, &[&str]); 3] = [
+        ("look", Some("[]"), &[]),
+        ("edit", Some("[\"beta\"]"), &["beta"]),
+        ("unnamed", None, &["alpha", "beta"]),
+    ];
+    for (key, named, expected) in cases {
+        db.execute("INSERT INTO bot_auto(id,origin,bot_id,parent_thread_id,project_id,kind,phase,text,recommendation,state) VALUES(?1,?1,'b','parent','p','work','build','Task','','ready')",[key]).unwrap();
+        if let Some(named) = named {
+            db.execute(
+                "INSERT INTO bot_auto_risk(job_id,category,design,changes) VALUES(?1,'read',0,?2)",
+                params![key, named],
+            )
+            .unwrap();
+        }
+        let start = begin(home.path(), &mut db, false).unwrap().unwrap();
+        start.options.unwrap();
+        let turn = start.job.turn;
+        let tree = home
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("worktrees")
+            .join(&turn.id);
+        let mut found: Vec<String> = std::fs::read_dir(&tree)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        found.sort();
+        assert_eq!(found, expected, "{key}");
+        assert_eq!(turn.text == "Task", expected.is_empty(), "{key}");
+    }
+}

@@ -529,3 +529,73 @@ fn flow_step_handoff_emits_typed_packet_with_run_outcome_even_when_worker_chat_i
     );
     assert_eq!(parsed["text"], "Build verified.");
 }
+
+#[test]
+fn a_flow_step_adds_only_the_repositories_it_says_it_changes() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    for name in ["alpha", "beta"] {
+        std::fs::create_dir(folder.path().join(name)).unwrap();
+        crate::organizations::project_git::tests::repository(&folder.path().join(name));
+    }
+    let db = model::database(home.path()).unwrap();
+    db.execute(
+        "INSERT INTO spaces(id,kind,name,org,path) VALUES('p','project','Release','one',?)",
+        [folder.path().to_str().unwrap()],
+    )
+    .unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES ('b','bot','Planner','one');INSERT INTO threads(id,space_id,title)VALUES('parent','b','Plan');INSERT INTO bot_config(bot_id,autonomous)VALUES('b',0);").unwrap();
+    let act = |v| serde_json::from_value(v).unwrap();
+    let propose = |id: Uuid, steps: serde_json::Value| {
+        handle(
+            home.path(),
+            "parent",
+            act(
+                json!({"op":"propose","id":id,"draft":{"title":"Ship","steps":steps},"options":{"runner":"claude","model":""}}),
+            ),
+            |_, _| panic!(),
+        )
+    };
+    let Err(unknown) = propose(
+        Uuid::new_v4(),
+        json!([{"id":"x","kind":"work","project":"p","title":"X","after":[],"changes":["gamma"]}]),
+    ) else {
+        panic!("a repository the project does not have is refused")
+    };
+    assert!(unknown.contains("alpha, beta"), "{unknown}");
+
+    let id = Uuid::new_v4();
+    propose(
+        id,
+        json!([
+            {"id":"look","kind":"work","project":"p","title":"Look","after":[],"changes":[]},
+            {"id":"write","kind":"work","project":"p","title":"Write","after":["look"],"changes":["beta"]}
+        ]),
+    )
+    .unwrap();
+    let project = folder.path().to_string_lossy().into_owned();
+    let mut seen: Vec<(String, String)> = Vec::new();
+    handle(
+        home.path(),
+        "parent",
+        act(json!({"op":"approve","id":id,"rev":1})),
+        |turn, _| {
+            let label = turn.text.lines().next().unwrap().to_owned();
+            let place = crate::organizations::project_git::run_directory(
+                &db,
+                &turn.id,
+                Some(project.clone()),
+            )
+            .unwrap()
+            .unwrap();
+            seen.push((label, place));
+            model::delegation::report(&db, &turn.id, &turn.request, "ok", "done")
+        },
+    )
+    .unwrap();
+    assert_eq!(seen[0], ("Look".to_owned(), project.clone()));
+    assert_eq!(seen[1].0, "Write");
+    let shared = std::path::Path::new(&seen[1].1);
+    assert!(shared.join("beta/example").is_file());
+    assert!(!shared.join("alpha").exists());
+}

@@ -210,6 +210,14 @@ pub fn provide(
     if !project_ok || !covers(db, &bot, &org, project)? {
         return Err("The proposed project is outside this bot's scope.".into());
     }
+    let changes = project_git::named_changes(&next["changes"])?;
+    if let Some(names) = &changes {
+        project_git::check_changes(db, project, names)?;
+    }
+    let changes = changes
+        .map(|names| serde_json::to_string(&names))
+        .transpose()
+        .map_err(err)?;
     let is_auto: bool = db
         .query_row(
             "SELECT coalesce(json_extract(x.meta,'$.autonomy'),CASE WHEN c.autonomous=1 THEN 'auto' ELSE 'suggest' END)='auto'
@@ -241,10 +249,11 @@ pub fn provide(
             ],
         )?;
         tx.execute(
-            "INSERT OR IGNORE INTO bot_auto_risk(job_id,category,design) SELECT id,?,? FROM bot_auto WHERE origin=?",
+            "INSERT OR IGNORE INTO bot_auto_risk(job_id,category,design,changes) SELECT id,?,?,? FROM bot_auto WHERE origin=?",
             params![
                 risk,
                 prior_phase == "design" && phase == "build",
+                changes,
                 format!("review:{request}")
             ],
         )
@@ -490,7 +499,22 @@ fn begin_at(root: &Path, db: &mut Connection, first: bool, now: i64) -> Result<O
             "build"
         };
         if job.kind == "work" && tier == "build" {
-            if let Some(info) = project_git::isolate_for_task(root, db, &job.turn.id)? {
+            let named: Option<String> = db
+                .query_row(
+                    "SELECT changes FROM bot_auto_risk WHERE job_id=?1",
+                    [&job.turn.request],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(err)?
+                .flatten();
+            let named: Option<Vec<String>> = named
+                .map(|raw| serde_json::from_str(&raw))
+                .transpose()
+                .map_err(err)?;
+            if let Some(info) =
+                project_git::apply_changes(root, db, &job.turn.id, named.as_deref())?
+            {
                 let merge_allowed = allowed_actions(db, &job.turn.id)
                     .map(|actions| actions.iter().any(|kind| kind == "merge"))
                     .unwrap_or(false);

@@ -61,6 +61,10 @@ pub fn prepare(db: &rusqlite::Transaction<'_>, choice: Choice) -> Result<Value> 
         .path()
         .and_then(|p| Path::new(p).parent())
         .ok_or("Missing local profile.")?;
+    let changes = crate::organizations::project_git::named_changes(&action["changes"])?;
+    if let Some(names) = &changes {
+        crate::organizations::project_git::check_changes(db, project, names)?;
+    }
     let hidden = crate::today::dialogue::privacy(profile, &org)?;
     let target:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM spaces WHERE kind='project' AND connected=1 AND org=? AND id=?)",params![org,project],|r|r.get(0)).map_err(error)?;
     if !target
@@ -103,5 +107,8 @@ pub fn prepare(db: &rusqlite::Transaction<'_>, choice: Choice) -> Result<Value> 
         .map_err(error)?
     };
     let child = delegation::create_in_tx(db, &parent, project, prompt, &key)?;
+    if let (Some(names), Some(id)) = (&changes, child["id"].as_str()) {
+        crate::organizations::project_git::apply_changes(profile, db, id, Some(names))?;
+    }
     Ok(json!({"id":child["id"],"request":key,"prompt":prompt,"state":"ready"}))
 }

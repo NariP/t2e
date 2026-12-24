@@ -411,7 +411,7 @@ fn bot_next_records_a_recommendation_only_inside_an_opted_in_review_turn() {
     let mut f = fixture();
     f.db.execute("UPDATE bot_config SET autonomous=1 WHERE bot_id='b'", [])
         .unwrap();
-    let next = json!({"phase":"build","text":"Draft the release note","recommendation":"Use the agreed wording","risk":"publish"});
+    let next = json!({"phase":"build","text":"Draft the release note","recommendation":"Use the agreed wording","risk":"publish","changes":[]});
     refused(&call(&f.db, "chat", "bot_next", next.clone()));
     let first = delegation::create(&f.db, "chat", &f.project, "Design the summary", "initial")
         .unwrap()["id"]
@@ -436,6 +436,10 @@ fn bot_next_records_a_recommendation_only_inside_an_opted_in_review_turn() {
     assert_eq!(gate["text"], "Draft the release note");
     assert_eq!(gate["recommendation"], "Use the agreed wording");
     assert_eq!(gate["design"], true);
+    let named: Option<String> =
+        f.db.query_row("SELECT changes FROM bot_auto_risk", [], |r| r.get(0))
+            .unwrap();
+    assert_eq!(named.as_deref(), Some("[]"));
 }
 
 #[test]
@@ -1256,4 +1260,75 @@ fn bot_run_checks_out_only_what_the_task_says_it_changes() {
         !trees.join(child).join("app").exists(),
         "a continuation that is refused checks nothing out"
     );
+}
+
+fn press_task_card(
+    db: &mut Connection,
+    project: &str,
+    message: i64,
+    changes: Option<Value>,
+) -> Result<Value, String> {
+    let mut option = json!({"label":"Go","type":"bot_run","botId":"b","projectId":project,"tier":"build","prompt":format!("Check {message}")});
+    if let Some(changes) = changes {
+        option["changes"] = changes;
+    }
+    let source = json!({"options":[option]}).to_string();
+    db.execute(
+        "INSERT INTO messages(id,thread_id,role,body) VALUES(?,'chat','assistant',?)",
+        params![message, format!("Next\n```t2e-next\n{source}\n```")],
+    )
+    .unwrap();
+    let choice = serde_json::from_value(
+        json!({"thread":"chat","message":message,"source":source,"option":0}),
+    )
+    .unwrap();
+    model::mutate(db, model::Mutation::CardTask(choice))
+}
+
+#[test]
+fn a_task_card_checks_out_what_its_option_says_the_task_changes() {
+    use crate::organizations::project_git;
+    let mut f = fixture();
+    core::direct(&f.db);
+    let folder = f._folders[0].path().to_path_buf();
+    for name in ["app", "docs"] {
+        std::fs::create_dir(folder.join(name)).unwrap();
+        project_git::tests::repository(&folder.join(name));
+    }
+    let root = f._profile.path().to_path_buf();
+    let trees = root.canonicalize().unwrap().join("worktrees");
+    let project = f.project.clone();
+    let first_message = |db: &Connection, card: &Value| {
+        project_git::brief_for_screen_task(
+            &root,
+            db,
+            card["id"].as_str().unwrap(),
+            card["request"].as_str().unwrap(),
+            "Go",
+        )
+        .unwrap()
+    };
+
+    let unknown = press_task_card(&mut f.db, &project, 101, Some(json!(["api"]))).unwrap_err();
+    assert!(unknown.contains("app, docs"), "{unknown}");
+    assert_eq!(count(&f.db, "SELECT count(*) FROM tasks"), 0);
+
+    let looking = press_task_card(&mut f.db, &project, 102, Some(json!([]))).unwrap();
+    assert_eq!(first_message(&f.db, &looking), "Go");
+    assert!(!trees.join(looking["id"].as_str().unwrap()).exists());
+
+    let editing = press_task_card(&mut f.db, &project, 103, Some(json!(["app"]))).unwrap();
+    let tree = trees.join(editing["id"].as_str().unwrap());
+    assert!(tree.join("app/example").is_file());
+    assert!(first_message(&f.db, &editing).contains(": app."));
+    assert!(!tree.join("docs").exists());
+
+    let unnamed = press_task_card(&mut f.db, &project, 104, None).unwrap();
+    let tree = trees.join(unnamed["id"].as_str().unwrap());
+    assert!(
+        !tree.exists(),
+        "nothing is decided when the card is pressed"
+    );
+    assert!(first_message(&f.db, &unnamed).contains(": app, docs."));
+    assert!(tree.join("docs/example").is_file());
 }

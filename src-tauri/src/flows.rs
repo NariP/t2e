@@ -39,6 +39,9 @@ struct Seed {
     base: Option<String>,
     #[serde(default)]
     choices: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    changes: Option<Vec<String>>,
 }
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -202,6 +205,14 @@ fn new_steps(db: &Connection, thread: &str, draft: &Draft) -> Result<Vec<Step>> 
                     .ok_or("Choose a project for each agent step.")?,
             )?;
         }
+        if let Some(names) = &seed.changes {
+            if names.len() > 16 || names.iter().any(|name| !label(name, 120)) {
+                return Err("Invalid flow step or choice.".into());
+            }
+            if let Some(project) = &seed.project_id {
+                crate::organizations::project_git::check_changes(db, project, names)?;
+            }
+        }
         if seed.kind == Kind::Decision && seed.choices.len() < 2 {
             return Err("A decision needs at least two choices.".into());
         }
@@ -216,6 +227,7 @@ fn new_steps(db: &Connection, thread: &str, draft: &Draft) -> Result<Vec<Step>> 
                 branch: None,
                 base: None,
                 choices: vec![],
+                changes: None,
             }));
             result.push(step(Seed {
                 id: None,
@@ -226,6 +238,7 @@ fn new_steps(db: &Connection, thread: &str, draft: &Draft) -> Result<Vec<Step>> 
                 branch: None,
                 base: None,
                 choices: vec!["Continue to implementation".into(), "Stop here".into()],
+                changes: None,
             }));
         }
         ids.insert(key, result.len() - 1);

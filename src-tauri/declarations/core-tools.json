@@ -206,7 +206,7 @@
     "name": "bot_next",
     "batch": {"safety": "write"},
     "mutating": false,
-    "description": "bot_next:{phase:\"design\"|\"review\"|\"build\",text:string,recommendation:string,risk:\"read\"|\"publish\"|\"merge\"|\"send\"|\"delete-outside\",project?:string} (bot chat only, only when T2E asks this bot to choose its next task on its own) records the next task to hand off. text is the task prompt, recommendation the choice you would make. T2E continues on its own when risk is read; it asks the user first for the other risks and when design moves to build. If no further work is needed, do not call it; report completion in plain text.",
+    "description": "bot_next:{phase:\"design\"|\"review\"|\"build\",text:string,recommendation:string,risk:\"read\"|\"publish\"|\"merge\"|\"send\"|\"delete-outside\",project?:string,changes?:string[]} (bot chat only, only when T2E asks this bot to choose its next task on its own) records the next task to hand off. text is the task prompt, recommendation the choice you would make. changes names the repository folders the task edits, as in bot_run ([] when it edits none). T2E continues on its own when risk is read; it asks the user first for the other risks and when design moves to build. If no further work is needed, do not call it; report completion in plain text.",
     "botChat": true
   },
   {
@@ -219,7 +219,7 @@
   {
     "name": "flow_propose",
     "mutating": false,
-    "description": "flow_propose:{title:string,steps:[{kind:\"work\"|\"design\"|\"user\"|\"decision\",title:string,projectId?:string,branch?:string,base?:string,choices?:string[]}]} or {templateId:string} (bot chat only) saves a flow DRAFT: steps run in order once the user approves the card. work and design need a project inside this bot's scope; design automatically gets a review and a continue/stop decision after it; user is the person's own step (sign in, connect a device); decision needs 2-10 choices. branch/base describe a branch stack. Every step of one flow works in one isolated worktree per project, so a later step starts from the earlier steps' files; work steps of the same project run one at a time. 1-30 steps. Use it when work has an order or needs the user mid-way; otherwise bot_run. Put the returned show block in your answer; never claim the flow was approved or started. Never write your own t2e-flow JSON.",
+    "description": "flow_propose:{title:string,steps:[{kind:\"work\"|\"design\"|\"user\"|\"decision\",title:string,projectId?:string,branch?:string,base?:string,choices?:string[],changes?:string[]}]} or {templateId:string} (bot chat only) saves a flow DRAFT: steps run in order once the user approves the card. work and design need a project inside this bot's scope; design automatically gets a review and a continue/stop decision after it; user is the person's own step (sign in, connect a device); decision needs 2-10 choices. branch/base describe a branch stack. Every step of one flow works in one isolated worktree per project, so a later step starts from the earlier steps' files; work steps of the same project run one at a time. changes on a step names the repository folders that step edits, as in bot_run: only those are added to the flow's worktree, and [] adds none. 1-30 steps. Use it when work has an order or needs the user mid-way; otherwise bot_run. Put the returned show block in your answer; never claim the flow was approved or started. Never write your own t2e-flow JSON.",
     "botChat": true
   },
   {

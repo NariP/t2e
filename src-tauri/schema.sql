@@ -72,7 +72,7 @@ CREATE TABLE "bot_auto_risk" (
     job_id TEXT PRIMARY KEY REFERENCES bot_auto(id) ON DELETE CASCADE,
     category TEXT NOT NULL,
     design INTEGER NOT NULL
-) STRICT;
+, changes TEXT CHECK(changes IS NULL OR json_valid(changes))) STRICT;
 CREATE TABLE "bot_config" (
     bot_id TEXT PRIMARY KEY REFERENCES spaces(id) ON DELETE CASCADE,
     definition TEXT,

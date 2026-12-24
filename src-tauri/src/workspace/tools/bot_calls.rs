@@ -368,6 +368,8 @@ struct Next {
     recommendation: String,
     risk: String,
     project: Option<String>,
+    #[serde(default)]
+    changes: Option<Vec<String>>,
 }
 fn next(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
     let input: Next = parse(args)?;
@@ -382,6 +384,9 @@ fn next(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
     let mut choice = json!({"phase":input.phase,"text":input.text,"recommendation":input.recommendation,"risk":input.risk});
     if let Some(project) = input.project {
         choice["project"] = json!(project);
+    }
+    if let Some(changes) = input.changes {
+        choice["changes"] = json!(changes);
     }
     calls::next(db, thread, &request, &choice)
 }
