@@ -217,6 +217,22 @@ fn reads_need_the_deployment_dashboard_and_never_reach_a_service_without_it() {
     )
     .unwrap_err();
     assert!(err.contains("Deployment dashboard"), "{err}");
+    assert!(
+        err.contains("CLI in the terminal"),
+        "a tool that cannot run names the next route: {err}"
+    );
+    let writing = Context {
+        read_only: false,
+        ..ctx
+    };
+    let asked = call(
+        &writing,
+        &scope,
+        "github_actions",
+        &json!({"accountId":"repo-bot","repo":"owner/name","request":{"repo":"owner/name","action":"dispatch","workflowId":"deploy.yml","reference":"main"}}),
+    )
+    .unwrap_err();
+    assert!(asked.contains("CLI in the terminal"), "{asked}");
 }
 
 #[test]

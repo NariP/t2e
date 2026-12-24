@@ -240,3 +240,13 @@ test("a blocked route leads to the next route, not to the user", () => {
   assert.match(advised.recoveryAdvice.next, /another route/);
   assert.doesNotMatch(toolHelp("web").instructions, /bypass|remote debugging/i);
 });
+
+test("a tool that needs an add-on names the next route instead of forbidding it", () => {
+  for (const tool of declared) {
+    assert.doesNotMatch(tool.description ?? "", /\bbypass\b|through other tools/i, tool.name);
+  }
+  for (const name of ["github_actions", "cloud_builds", "cloud_releases"]) {
+    const { description } = declared.find((tool) => tool.name === name);
+    assert.match(description, /not installed.*CLI in the terminal/, name);
+  }
+});

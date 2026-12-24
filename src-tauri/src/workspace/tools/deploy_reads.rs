@@ -3,7 +3,12 @@ use crate::profile::ProfileRoot;
 use crate::renderer::deployment::commands::{chat_read, ChatRead, Probe};
 use serde_json::{json, Value};
 
+const WITHOUT_THE_ADD_ON: &str = "The Deployment dashboard add-on is not installed, so this tool cannot run. Reach the same goal with the service's own CLI in the terminal, which asks the user with its own approval. The user can install the add-on from the deployments panel to use this tool.";
+
 pub(super) fn call(ctx: &Context, scope: &Scope, action: &str, args: &Value) -> Result<Value> {
+    if !crate::renderer::deployment::has_add_on(&ProfileRoot(ctx.root.to_path_buf())) {
+        return Err(WITHOUT_THE_ADD_ON.into());
+    }
     if args.get("request").is_some() {
         if crate::today::bots::calls::this_bot(ctx.db, ctx.thread)?.is_some() {
             return Err(

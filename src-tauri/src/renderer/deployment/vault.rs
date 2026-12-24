@@ -43,10 +43,7 @@ pub struct Vault {
     organization: String,
 }
 impl Vault {
-    pub fn deployments(root: &ProfileRoot, org: &str) -> Result<Self, String> {
-        if !live_allowed(crate::dev::isolated()) {
-            return Err("Live deployment access is disabled in isolated profiles.".into());
-        }
+    fn require_add_on(root: &ProfileRoot) -> Result<(), String> {
         let manifest: Value = serde_json::from_str(include_str!(
             "../../../../addons/deployment-dashboard/artifact.json"
         ))
@@ -59,7 +56,16 @@ impl Vault {
             &root.0,
             &json!({"manifest":manifest,"files":{"panels/deployments.json":panel}}),
             "Deployment dashboard",
-        )?;
+        )
+    }
+    pub(super) fn has_add_on(root: &ProfileRoot) -> bool {
+        Self::require_add_on(root).is_ok()
+    }
+    pub fn deployments(root: &ProfileRoot, org: &str) -> Result<Self, String> {
+        if !live_allowed(crate::dev::isolated()) {
+            return Err("Live deployment access is disabled in isolated profiles.".into());
+        }
+        Self::require_add_on(root)?;
         Ok(Self {
             root: root.0.clone(),
             organization: org.into(),
