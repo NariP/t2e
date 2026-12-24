@@ -343,7 +343,8 @@ fn trim_to_budget(tree: &mut Value) -> Option<usize> {
     Some(dropped)
 }
 
-const LONG_LIST: &str = "A long list returned only the rows on screen; children_count is its full length. When the row you want is not among them, type its name into the app's search field, opening search with a button or cmd+f when no field is shown, and scroll only when the app has no search.";
+const LONG_LIST: &str =
+    "A long list returned only the rows on screen; children_count is its full length.";
 
 fn has_rows_out_of_view(node: &Value) -> bool {
     let children = node["children"].as_array().map_or(&[][..], Vec::as_slice);

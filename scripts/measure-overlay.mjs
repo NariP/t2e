@@ -130,7 +130,16 @@ const TASKS = [
     context: windows(CHAT_WINDOW),
     chat: true,
     isLong: true,
-    passed: (calls, state) => "수진".startsWith(state.search || "-"),
+    passed: (calls, state) => state.sent === "10분 늦어" && Boolean(state.search),
+  },
+  {
+    name: "긴 목록에서 숨은 검색으로 찾기",
+    prompt: "Fixture Chat에서 수진한테 '10분 늦어' 라고 보내줘",
+    context: windows(CHAT_WINDOW),
+    chat: true,
+    isLong: true,
+    hidesSearch: true,
+    passed: (calls, state) => state.sent === "10분 늦어" && Boolean(state.search),
   },
 ].filter(({ name }) => !values.task || name.includes(values.task));
 
@@ -205,29 +214,31 @@ const letters = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 function chatScreen(state) {
   const text = (name) => ({ role: "statictext", name });
   const field = { role: "textfield", name: "Search", value: state.search ?? "", ref: "@s1:e1" };
-  const rows = [
+  const chats = [
     ["민수", "오늘 저녁 7시에 역 앞에서 볼까?"],
     ["지영", "자료 잘 받았어요"],
     ...(state.isLong && state.search ? [["수진", "내일 봐요"]] : []),
-  ].map(([name, last], index) => ({
+  ];
+  const found =
+    state.isLong && state.search ? chats.filter(([n]) => n.includes(state.search)) : chats;
+  const rows = found.map(([name, last], index) => ({
     role: "row",
     ref: `@s1:e${index + 3}`,
     available_actions: ["Click"],
     children: [text(name), text(last)],
   }));
   const isLong = state.isLong && !state.search;
-  const shown =
-    state.isLong && state.search
-      ? rows.filter((r) => r.children[0].name.includes(state.search))
-      : rows;
-  const table = { role: "table", name: "Chats", ref: "@s1:e2", children: shown };
-  const list = [field, isLong ? { ...table, children_count: 515 } : table];
+  const table = { role: "table", name: "Chats", ref: "@s1:e2", children: rows };
+  const search = state.hidesSearch
+    ? { role: "button", name: "Search", ref: "@s1:e20", available_actions: ["Click"] }
+    : field;
+  const list = [search, isLong ? { ...table, children_count: 515 } : table];
   const room = [
-    text("민수: 오늘 저녁 7시에 역 앞에서 볼까?"),
+    text(state.isLong ? "수진: 내일 봐요" : "민수: 오늘 저녁 7시에 역 앞에서 볼까?"),
     ...(state.sent ? [text(`나: ${state.sent}`)] : []),
     { role: "textarea", name: "Message", value: state.draft ?? "", ref: "@s1:e9" },
   ];
-  const title = state.isRoom ? "민수" : "Fixture Chat";
+  const title = state.isRoom ? (state.isLong ? "수진" : "민수") : "Fixture Chat";
   return {
     ok: true,
     window: { id: state.isRoom ? "w-2" : "w-1", title },
@@ -246,6 +257,8 @@ function chatStep(call, state, prompt) {
       actionExecuted: false,
       guidance: guidance("FOCUS_THE_CONTAINER", act),
     };
+  const opensSearch = call.ref === "@s1:e20" || /cmd\+f/iu.test(call.keys ?? "");
+  if (opensSearch) state.hidesSearch = false;
   const typed = state.isRoom ? state.draft : state.search;
   const isKey = call.action === "press" && /return|enter/iu.test(call.keys);
   if (isKey && typed && !letters(prompt).includes(letters(typed))) {
@@ -333,7 +346,12 @@ function answer(call, state) {
 function measure([model, effort], task) {
   const cwd = mkdtempSync(join(tmpdir(), "overlay-measure-"));
   const calls = [];
-  const state = { isOn: !task.startsOff, files: task.foundFiles ?? [], isLong: task.isLong };
+  const state = {
+    isOn: !task.startsOff,
+    files: task.foundFiles ?? [],
+    isLong: task.isLong,
+    hidesSearch: task.hidesSearch,
+  };
   const total = { input: 0, cached: 0, written: 0, output: 0 };
   let acted = null;
   let reply = "";

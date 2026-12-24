@@ -557,7 +557,7 @@ fn root_only_and_partial_observations_are_visible() {
 }
 
 #[test]
-fn a_list_with_rows_out_of_view_points_to_the_search_of_the_app() {
+fn a_list_with_rows_out_of_view_says_so() {
     let guidance = |list: Value| {
         let value = json!({"ok":true,"data":{"app":test_app(),"complete":false,"ref_count":1,
             "tree":{"role":"window","children":[list]}}});
@@ -568,12 +568,12 @@ fn a_list_with_rows_out_of_view_points_to_the_search_of_the_app() {
     };
     let row = json!({"role":"row","ref_id":OLD});
     let long = guidance(json!({"role":"table","children_count":515,"children":[row]}));
-    assert!(long.contains("search field"));
+    assert!(long.contains("children_count is its full length"));
     for whole in [
         json!({"role":"table","children":[row]}),
         json!({"role":"table","children_count":515}),
     ] {
-        assert!(!guidance(whole).contains("search field"));
+        assert!(!guidance(whole).contains("children_count"));
     }
 }
 
