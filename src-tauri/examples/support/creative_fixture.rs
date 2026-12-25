@@ -119,7 +119,7 @@ pub fn run_artifact_action(
                 .unwrap_or("");
             std::fs::write(
                 root.0.join("polish-request.json"),
-                json!({"method":http.method,"humanize":rules.contains("명사형"),"text":text})
+                json!({"method":http.method,"humanize":rules.contains("noun-heavy phrases"),"text":text})
                     .to_string(),
             )
             .map_err(|e| e.to_string())?;

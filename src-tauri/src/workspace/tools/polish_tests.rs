@@ -198,7 +198,7 @@ fn blocks_read_only_executes_gemini_polish_and_enforces_org_scoping() {
     assert_eq!(res["goal"], "clarity");
     assert_eq!(res["org"], "personal");
     assert_eq!(seen_prompts.borrow().len(), 1);
-    assert!(seen_prompts.borrow()[0].contains("명사형"));
+    assert!(seen_prompts.borrow()[0].contains("noun-heavy phrases"));
     assert_eq!(std::fs::read_dir(f.folders[0].path()).unwrap().count(), 0);
 
     let via_today = run_tool(

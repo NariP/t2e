@@ -118,7 +118,7 @@ test("the polish panel sends the original with the chosen Gemini account and the
     calls[0].body.contents[0].parts[0].text,
     "수요일 오후에 글에 대한 검토를 진행합니다.",
   );
-  assert.match(calls[0].body.systemInstruction.parts[0].text, /명사형 표현을 동사로 풀고/);
+  assert.match(calls[0].body.systemInstruction.parts[0].text, /Turn noun-heavy phrases into verbs/);
   h.type(source, "두 번째 원문입니다.");
   box.querySelector('[role="checkbox"]').click();
   await view.find(
@@ -132,7 +132,7 @@ test("the polish panel sends the original with the chosen Gemini account and the
   }, "second polish ledger call");
   const plain = nextCalls[1];
   assert.ok(plain, "second polish ledger call recorded");
-  assert.doesNotMatch(plain.body.systemInstruction.parts[0].text, /명사형/);
+  assert.doesNotMatch(plain.body.systemInstruction.parts[0].text, /noun-heavy/);
   assert.deepEqual(
     app.errors.filter(([command]) => ["artifact_library", "run_artifact_action"].includes(command)),
     [],

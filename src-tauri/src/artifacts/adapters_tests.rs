@@ -461,6 +461,25 @@ fn generation_cases() -> Vec<Value> {
 }
 
 #[test]
+fn the_text_editor_is_told_to_keep_the_language_the_text_is_written_in() {
+    let rules = |case: &Value| -> String {
+        let body: Value = serde_json::from_str(case["sent"][0]["body"].as_str().unwrap()).unwrap();
+        body["systemInstruction"]["parts"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let cases = polish_cases();
+    let (plain, natural) = (rules(&cases[0]), rules(&cases[1]));
+    for text in [&plain, &natural] {
+        assert!(text.is_ascii(), "{text}");
+        assert!(text.contains("Edit the text in the language it is written in."));
+        assert!(text.contains("Reply with the edited text only."));
+    }
+    assert!(!plain.contains("read naturally") && natural.contains("read naturally"));
+}
+
+#[test]
 fn text_and_generation_adapters_send_and_parse_exactly_the_recorded_bytes() {
     let actual = json!({"polish": polish_cases(), "generation": generation_cases()});
     let golden: Value = serde_json::from_str(include_str!("adapters_golden.json")).unwrap();

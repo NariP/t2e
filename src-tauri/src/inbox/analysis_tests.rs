@@ -391,6 +391,10 @@ fn p71_hundred_subscribed_notices_use_only_light_then_reply_with_context() {
             let alerts = packet["alerts"].as_array().unwrap();
             assert!((1..=3).contains(&alerts.len()));
             assert!(ctx.prompt.contains("Inbox triage") && ctx.prompt.contains("요약"));
+            let instructions = ctx.prompt.split_once("\ncontextUpdate\n").unwrap().0;
+            assert!(instructions.is_ascii(), "{instructions}");
+            assert!(instructions.contains("the language named by language"));
+            assert_eq!(packet["language"], "en");
             assert!(!ctx.prompt.contains("DO_NOT_COPY") && !ctx.prompt.contains("Old private"));
             assert_eq!(packet["mode"], "auto");
             items += alerts.len();
@@ -599,4 +603,37 @@ fn p78_a11_fenced_classification_is_not_discarded() {
     })
     .unwrap();
     assert_eq!(notices(&mut db, "org")[0]["summary"]["status"], "ready");
+}
+
+#[test]
+fn the_classification_job_is_instructed_in_english_and_told_the_display_language() {
+    for (saved, expected) in [(None, "en"), (Some("ko"), "ko")] {
+        let (dir, mut db) = profile();
+        let root = configured(&dir);
+        if let Some(language) = saved {
+            root.write("onboarding", &json!({"runner":"codex","language":language}))
+                .unwrap();
+        }
+        let id = source(&mut db, "org");
+        ingest(
+            &mut db,
+            "org",
+            &id,
+            &json!({"messages":[{"ts":"1","text":"Can you confirm by Friday?"}]}),
+        )
+        .unwrap();
+        let mut seen = 0;
+        analysis::process(&root, &mut db, 100, |ctx, options| {
+            let packet = answer(&ctx, &options);
+            let instructions = ctx.prompt.split_once("\ncontextUpdate\n").unwrap().0;
+            assert!(instructions.is_ascii(), "{instructions}");
+            assert!(instructions.contains("the language named by language"));
+            assert!(instructions.lines().count() >= 8);
+            assert_eq!(packet["language"], expected);
+            seen += 1;
+            Ok(reply(&packet))
+        })
+        .unwrap();
+        assert_eq!(seen, 1);
+    }
 }

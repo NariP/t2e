@@ -385,6 +385,10 @@ fn light_tier_judges_today_evidence_and_names_the_proposal() {
         assert!(ctx.agent.is_none());
         assert!(!ctx.prompt.contains("contact@example.invalid"));
         assert_eq!(ctx.prompt.matches("compile report totals").count(),3);
+        let (instructions, data) = ctx.prompt.rsplit_once("\n\n").unwrap();
+        assert!(instructions.is_ascii(), "{instructions}");
+        assert!(instructions.contains("the language named by language"));
+        assert_eq!(serde_json::from_str::<Value>(data).unwrap()["language"], "en");
         Ok(json!({"same":true,"reason":"같은 집계","title":"월별 합계","summary":"자료를 모아 합산합니다.","procedure":"목록의 총액을 집계하세요."}).to_string())
     })).unwrap();
     let proposals = pending(&db, "personal", &[]).unwrap();
