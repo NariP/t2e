@@ -59,7 +59,7 @@ export async function conversationApp(t, sections = {}, options = {}) {
   const app = await openApp(t, {
     ...options,
     root,
-    language: "ko",
+    language: options.language ?? "ko",
     visible: true,
     sections: { organizations, ...sections },
   });

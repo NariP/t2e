@@ -82,12 +82,12 @@ test("Compose recipes linked on the cloud server with link-compose are listed on
   const ui = dom(view);
   ui.w.location.hash = "deployments";
   await ui.shows("배포 상황판");
-  await ui.click("Compose servers");
-  await ui.choose("Server recipe", "jobs-stack");
+  await ui.click("Compose 클라우드 서버");
+  await ui.choose("클라우드 서버 레시피", "jobs-stack");
   const options = () => {
     const trigger = ui
       .all('[role="combobox"]')
-      .find((el) => el.getAttribute("aria-label")?.startsWith("Server recipe"));
+      .find((el) => el.getAttribute("aria-label")?.startsWith("클라우드 서버 레시피"));
     return trigger;
   };
   assert.ok(options());
@@ -182,10 +182,10 @@ if (args.includes("config")) {
   const ui = dom(view);
   ui.w.location.hash = "deployments";
   await ui.shows("배포 상황판");
-  await ui.click("Compose servers");
-  await ui.button("Preview Compose deployment");
-  await ui.click("Preview Compose deployment");
-  await ui.button("Confirm Compose deployment");
+  await ui.click("Compose 클라우드 서버");
+  await ui.button("Compose 배포 미리보기");
+  await ui.click("Compose 배포 미리보기");
+  await ui.button("Compose 배포 승인");
   await until(
     () =>
       view.doc.querySelector("fieldset output")?.textContent?.trim() === "preview" &&
@@ -196,17 +196,17 @@ if (args.includes("config")) {
   assert.equal(afterPreview.filter((c) => c.args.includes("up")).length, 0);
   assert.ok(afterPreview.some((c) => c.args.includes("config") && c.args.includes("--format")));
 
-  await ui.click("Cancel Compose deployment");
+  await ui.click("Compose 배포 취소");
   await until(
-    () => !view.doc.body.textContent.includes("Confirm Compose deployment"),
+    () => !view.doc.body.textContent.includes("Compose 배포 승인"),
     "cancelled preview clears confirmation buttons",
   );
   assert.equal((await dockerCalls()).filter((c) => c.args.includes("up")).length, 0);
 
-  await ui.click("Preview Compose deployment");
-  await ui.button("Confirm Compose deployment");
-  await ui.click("Confirm Compose deployment");
-  const refresh = await ui.button("Refresh Compose receipt");
+  await ui.click("Compose 배포 미리보기");
+  await ui.button("Compose 배포 승인");
+  await ui.click("Compose 배포 승인");
+  const refresh = await ui.button("Compose 배포 결과 새로고침");
   await until(async () => {
     refresh.click();
     const calls = (await dockerCalls()).filter((c) => c.args.includes("up"));

@@ -23,7 +23,7 @@ test("the pull request stack shows each PR as a card, restacks the branch onto t
       },
     ],
   };
-  const app = await conversationApp(t, { organizations: directory });
+  const app = await conversationApp(t, { organizations: directory }, { language: "ko" });
   await app.backend.invoke("store_key", { id: ACCOUNT, value: TOKEN });
   await app.backend.invoke("store_key", { id: API, value: "synthetic-api-token" });
   await writeFile(join(app.root, "fixture-git-header.txt"), header(TOKEN));
@@ -75,11 +75,11 @@ test("the pull request stack shows each PR as a card, restacks the branch onto t
   await ui.click("Git 작업");
   await ui.click("PR 스택");
   await ui.click("GitHub PR 커넥터 등록");
-  await ui.click("Connector credentials");
-  await ui.choose("Allow service credentials for this origin", "github");
-  await ui.choose("Account for this connector", `GitHub API · ${API.slice(0, 8)}`);
-  await ui.click("Save credential binding");
-  await ui.button("Connector credentials");
+  await ui.click("커넥터 자격 설정");
+  await ui.choose("이 주소에 사용할 서비스", "github");
+  await ui.choose("커넥터 전용 계정", `GitHub API · ${API.slice(0, 8)}`);
+  await ui.click("자격 연결 저장");
+  await ui.button("커넥터 자격 설정");
   await ui.click("PR 불러오기");
   await ui.shows("#1 Foundation");
   await ui.shows("#2 Next feature");

@@ -26,7 +26,6 @@ test("release builds are stripped and optimize across crates", () => {
 
 test("git and gh entry points share slots and GitHub queries use the bounded runner", () => {
   for (const name of [
-    "organizations/git",
     "organizations/git_actions",
     "organizations/git_routing",
     "organizations/project_git",

@@ -21,6 +21,7 @@ test("a dev server the conversation started keeps running after the answer and a
     t,
     {},
     {
+      language: "ko",
       commands: {
         dev_servers: async (args, forward) => {
           const reply = await forward();

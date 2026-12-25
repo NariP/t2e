@@ -1,5 +1,5 @@
 import {spawn,execFileSync} from 'node:child_process';
-import {mkdirSync,readFileSync,writeFileSync,readdirSync,renameSync,openSync,closeSync,rmSync} from 'node:fs';
+import {mkdirSync,readFileSync,writeFileSync,readdirSync,renameSync,openSync,closeSync,rmSync,realpathSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {randomUUID,createHash} from 'node:crypto';
@@ -28,6 +28,7 @@ interface ServerRequest {
 }
 
 const self=fileURLToPath(import.meta.url);
+const startedAsHelper=(entry: string | undefined)=>{if(!entry)return false;try{return realpathSync(entry)===realpathSync(self);}catch{return false;}};
 const sleep=(ms: number)=>new Promise<void>(r=>setTimeout(r,ms));
 const quote=(s: string)=>"'"+s.replaceAll("'","'\\''")+"'";
 export function serverCommand(command: unknown,cwd: string,seen=new Set<string>()): {label: string; cwd: string} | null{
@@ -114,4 +115,4 @@ async function serve(a: ServerRequest){
   process.exit(code??1);
  });
 }
-if(process.argv[2]&&process.argv[1]&&resolve(process.argv[1])===self){try{const a=JSON.parse(Buffer.from(process.argv[2]||'','base64').toString());if(a.callerCwd)a.cwd=process.cwd();if(a.action==='serve')await serve(a);else process.stdout.write(JSON.stringify(await manageServers(a))+'\n');}catch(e){process.stderr.write((e instanceof Error?e.message:String(e))+'\n');process.exitCode=1;}}
+if(process.argv[2]&&startedAsHelper(process.argv[1])){try{const a=JSON.parse(Buffer.from(process.argv[2]||'','base64').toString());if(a.callerCwd)a.cwd=process.cwd();if(a.action==='serve')await serve(a);else process.stdout.write(JSON.stringify(await manageServers(a))+'\n');}catch(e){process.stderr.write((e instanceof Error?e.message:String(e))+'\n');process.exitCode=1;}}

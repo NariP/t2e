@@ -7,6 +7,13 @@ import test from "node:test";
 import { openApp } from "./app.mjs";
 import { cleanup } from "./fixture-host.mjs";
 
+const installedEngines = () => ({
+  nodeFound: true,
+  claude: { installed: true, subscription: false },
+  codex: { installed: true, subscription: false },
+  gemini: { installed: true, subscription: false },
+});
+
 async function existingMac(t) {
   const home = await mkdtemp(join(tmpdir(), "t2e-home-"));
   cleanup(t, () => rm(home, { recursive: true, force: true }));
@@ -50,7 +57,10 @@ async function send(view, text) {
 
 test("first run offers no migration UI or commands and retains only user settings after reopening", async (t) => {
   const home = await existingMac(t);
-  const app = await openApp(t, { env: { HOME: home } });
+  const app = await openApp(t, {
+    env: { HOME: home },
+    commands: { engines_status: installedEngines },
+  });
   let view = app.view;
   const guide = await view.find(() => view.doc.querySelector(".connection-guide"), "guide");
   await view.click("Codex");
