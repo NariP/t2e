@@ -1,3 +1,4 @@
+use super::task::Task;
 use super::*;
 use crate::workspace;
 use crate::workspace::model::{self, Turn};
@@ -116,8 +117,12 @@ fn approval_cooldown_is_bound_to_the_visible_decision() {
     assert!(!bar.can_decide("first", now + COOLDOWN * 2));
     assert!(!bar.can_decide("second", now + COOLDOWN));
     assert!(bar.can_decide("second", now + COOLDOWN * 2));
+    bar.answer(true);
+    assert!(bar.is_answering());
     bar.mode = Mode::Hidden;
     assert!(!bar.can_decide("second", now + COOLDOWN * 3));
+    bar.observe_decision(None, now);
+    assert!(!bar.is_answering());
 }
 
 fn capture() -> FrontWindow {
@@ -516,6 +521,14 @@ fn hud_follows_a_runner_switch_to_the_continued_job() {
     assert_eq!(runs.shown(id, "limited").0, "done");
 }
 
+fn answered_card() -> Card {
+    Card {
+        id: "card".into(),
+        since: Instant::now(),
+        is_answering: true,
+    }
+}
+
 #[test]
 fn a_follow_up_can_be_sent_after_the_panel_lost_focus() {
     use super::commands::can_submit;
@@ -535,13 +548,13 @@ fn a_follow_up_can_be_sent_after_the_panel_lost_focus() {
     }
     let busy = Current {
         mode: Mode::Hud,
-        submitting: true,
+        task: Task::Sending { shown: None },
         ..Default::default()
     };
     assert!(!can_submit(&busy));
     let answering = Current {
         mode: Mode::Input,
-        answering: true,
+        card: Some(answered_card()),
         ..Default::default()
     };
     assert!(!can_submit(&answering));
@@ -557,12 +570,12 @@ fn the_panel_stays_until_it_is_closed() {
     assert_eq!(idle.mode, Mode::Hud);
     let mut answering = Current {
         mode: Mode::Input,
-        answering: true,
+        card: Some(answered_card()),
         ..Default::default()
     };
     answering.rest();
     assert_eq!(answering.mode, Mode::Hud);
-    assert!(!answering.answering);
+    assert!(!answering.is_answering());
     let mut hidden = Current::default();
     hidden.rest();
     assert_eq!(hidden.mode, Mode::Hidden);
@@ -597,7 +610,10 @@ fn finishing_or_asking_never_takes_the_field_away_from_typing() {
         mode: Mode::Input,
         ..Default::default()
     };
-    typing.shown_decision = Some(("card".into(), now));
+    typing.card = Some(Card {
+        since: now,
+        ..answered_card()
+    });
     assert!(typing.can_decide("card", now + COOLDOWN));
 }
 
@@ -678,15 +694,17 @@ fn clearing_a_record_keeps_the_panel_and_the_session() {
     };
     let mut bar = Current {
         mode: Mode::Done,
-        work: Some(work),
+        task: Task::Failed {
+            work: Some(work),
+            reason: "실패".into(),
+        },
         session_id: Some("session".into()),
         last_reply: Some("열었어요".into()),
-        error: Some("실패".into()),
         ..Default::default()
     };
     bar.clear();
     assert_eq!(bar.mode, Mode::Hud);
-    assert!(bar.work.is_none() && bar.last_reply.is_none() && bar.error.is_none());
+    assert!(bar.task == Task::Idle && bar.last_reply.is_none());
     assert_eq!(bar.session_id.as_deref(), Some("session"));
     let mut typing = Current {
         mode: Mode::Input,

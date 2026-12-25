@@ -10,6 +10,7 @@ pub use offer::*;
 mod prefetch;
 pub(crate) mod shortcuts;
 pub use prefetch::*;
+mod task;
 mod window;
 mod windows;
 pub use windows::*;
@@ -273,30 +274,30 @@ pub struct BarStatus {
     language: &'static str,
 }
 
+struct Card {
+    id: String,
+    since: Instant,
+    is_answering: bool,
+}
+
 #[derive(Default)]
 struct Current {
     mode: Mode,
     generation: u64,
     source: Option<FrontWindow>,
-    work: Option<Work>,
-    next_work: Option<Work>,
+    task: task::Task,
     session_id: Option<String>,
     last_reply: Option<String>,
-    answering: bool,
     drafting: bool,
-    submitting: bool,
-    shown_decision: Option<(String, Instant)>,
-    error: Option<String>,
+    card: Option<Card>,
     shortcut_error: Option<String>,
-    opened_at_once: Option<String>,
     beside: Option<Beside>,
 }
 
 impl Current {
     fn clear(&mut self) {
-        self.work = None;
+        self.task = task::Task::Idle;
         self.last_reply = None;
-        self.error = None;
         self.beside = None;
         if matches!(self.mode, Mode::Done | Mode::Error) {
             self.mode = Mode::Hud;
@@ -306,7 +307,17 @@ impl Current {
     fn rest(&mut self) {
         if self.mode == Mode::Input {
             self.mode = Mode::Hud;
-            self.answering = false;
+            self.answer(false);
+        }
+    }
+
+    fn is_answering(&self) -> bool {
+        self.card.as_ref().is_some_and(|card| card.is_answering)
+    }
+
+    fn answer(&mut self, is_answering: bool) {
+        if let Some(card) = &mut self.card {
+            card.is_answering = is_answering;
         }
     }
 
@@ -316,22 +327,22 @@ impl Current {
 
     fn can_decide(&self, id: &str, now: Instant) -> bool {
         matches!(self.mode, Mode::Approval | Mode::Input)
-            && self.shown_decision.as_ref().is_some_and(|(shown, since)| {
-                shown == id && now.saturating_duration_since(*since) >= COOLDOWN
+            && self.card.as_ref().is_some_and(|card| {
+                card.id == id && now.saturating_duration_since(card.since) >= COOLDOWN
             })
     }
 
     fn observe_decision(&mut self, decision: Option<&Decision>, now: Instant) {
-        if let Some(decision) = decision {
-            if self
-                .shown_decision
-                .as_ref()
-                .is_none_or(|(id, _)| *id != decision.id)
-            {
-                self.shown_decision = Some((decision.id.clone(), now));
-            }
-        } else {
-            self.shown_decision = None;
+        let Some(decision) = decision else {
+            self.card = None;
+            return;
+        };
+        if self.card.as_ref().is_none_or(|card| card.id != decision.id) {
+            self.card = Some(Card {
+                id: decision.id.clone(),
+                since: now,
+                is_answering: self.is_answering(),
+            });
         }
     }
 }
@@ -384,8 +395,7 @@ fn hide(app: &AppHandle) {
         bar.mode = Mode::Hidden;
         bar.generation = bar.generation.wrapping_add(1);
         bar.source = None;
-        bar.shown_decision = None;
-        bar.answering = false;
+        bar.card = None;
     });
 }
 

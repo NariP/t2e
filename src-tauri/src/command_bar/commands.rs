@@ -18,8 +18,8 @@ pub fn command_bar_state(
     let (work, next, mode, generation) = {
         let bar = state.0.lock().map_err(crate::err)?;
         (
-            bar.work.clone(),
-            bar.next_work.clone(),
+            bar.task.work().cloned(),
+            bar.task.next().cloned(),
             bar.mode,
             bar.generation,
         )
@@ -62,21 +62,18 @@ pub fn command_bar_state(
     }
 
     Ok(apply_bar(&app, |bar| {
-        if bar.work == work && bar.generation == generation {
+        if bar.task.work() == work.as_ref() && bar.generation == generation {
             let now = Instant::now();
             if invalidate {
-                bar.work = None;
-                bar.next_work = None;
+                bar.task.forget();
                 bar.session_id = None;
                 bar.last_reply = None;
-                bar.error = None;
             }
-            if bar.next_work == next {
+            if bar.task.next() == next.as_ref() {
                 match follow {
-                    Some(conversation::Follow::Taken) => bar.next_work = None,
+                    Some(conversation::Follow::Taken) => bar.task.drop_next(),
                     Some(conversation::Follow::Lost) => {
-                        bar.next_work = None;
-                        bar.error = Some(in_language(&root, "방금 보낸 요청이 전달됐는지 확인하지 못했어요. 결과를 보고 다시 보내 주세요.", "Could not confirm that your last request arrived. Check the result and send it again."));
+                        bar.task.lost_next(in_language(&root, "방금 보낸 요청이 전달됐는지 확인하지 못했어요. 결과를 보고 다시 보내 주세요.", "Could not confirm that your last request arrived. Check the result and send it again."));
                     }
                     Some(conversation::Follow::Waiting) | None => {}
                 }
@@ -86,21 +83,16 @@ pub fn command_bar_state(
                     bar.last_reply = Some(reply);
                 }
             }
-            if status.as_deref().is_some_and(terminal) {
-                if let Some(next) = bar.next_work.take() {
-                    bar.work = Some(next);
-                    status = Some("queued".into());
-                    detail = None;
-                }
-            }
-            if bar.submitting && status.as_deref().is_some_and(terminal) {
+            let has_ended = status.as_deref().is_some_and(terminal);
+            if has_ended && (bar.task.go_on_to_next() || bar.task.is_sending()) {
                 status = Some("queued".into());
                 detail = None;
             }
-            if decision.is_none() {
-                bar.answering = false;
-            }
-            bar.mode = mode.after(status.as_deref(), decision.is_some(), bar.error.is_some());
+            bar.mode = mode.after(
+                status.as_deref(),
+                decision.is_some(),
+                bar.task.failure().is_some(),
+            );
             bar.observe_decision(decision.as_ref(), now);
         } else {
             decision = None;
@@ -108,7 +100,7 @@ pub fn command_bar_state(
             detail = None;
             progress = None;
         }
-        let status = status.or_else(|| bar.error.is_some().then(|| "error".to_owned()));
+        let status = status.or_else(|| bar.task.failure().is_some().then(|| "error".to_owned()));
         let status_is_live = status.as_deref().is_some_and(|status| !terminal(status));
         BarStatus {
             mode: bar.mode,
@@ -117,18 +109,18 @@ pub fn command_bar_state(
             context: bar.source.clone(),
             session_id: bar.session_id.clone(),
             last_reply: bar.last_reply.clone(),
-            answering: bar.answering,
-            queued: bar.next_work.is_some(),
-            work: bar.work.clone(),
+            answering: bar.is_answering(),
+            queued: bar.task.next().is_some(),
+            work: bar.task.work().cloned(),
             status,
-            detail: bar.error.clone().or(detail),
+            detail: bar.task.failure().map(str::to_owned).or(detail),
             can_decide: decision
                 .as_ref()
                 .is_some_and(|d| bar.can_decide(&d.id, Instant::now())),
             decision,
             progress: progress.filter(|_| status_is_live),
             glass: window::glass(),
-            remembered: bar.opened_at_once.is_some(),
+            remembered: bar.task.opened_at_once().is_some(),
             beside: bar.beside.clone(),
             offer: offer::shown(bar.session_id.as_deref()),
             language: crate::upgrade_notice::language(&root.0),
@@ -142,9 +134,8 @@ fn terminal(status: &str) -> bool {
 
 pub(super) fn can_submit(bar: &Current) -> bool {
     matches!(bar.mode, Mode::Input | Mode::Hud | Mode::Done | Mode::Error)
-        && !bar.submitting
-        && bar.next_work.is_none()
-        && !bar.answering
+        && bar.task.takes_a_request()
+        && !bar.is_answering()
 }
 
 #[tauri::command]
@@ -171,13 +162,11 @@ pub async fn command_bar_submit(
             ));
         }
         bar.mode = Mode::Input;
-        bar.submitting = true;
-        bar.opened_at_once = None;
+        let previous = bar.task.send();
         offer::clear();
-        bar.error = None;
         bar.generation = bar.generation.wrapping_add(1);
         let source = bar.source.clone().filter(|_| attach_context);
-        Ok((source, bar.session_id.clone(), bar.work.clone()))
+        Ok((source, bar.session_id.clone(), previous))
     })?;
     crate::speech_input::cancel_window(LABEL);
     let path = root.0.clone();
@@ -275,16 +264,13 @@ pub async fn command_bar_submit(
     .and_then(|result| result);
     match prepared {
         Ok(Submission::Queued(next)) => {
-            change_bar(&app, |bar| {
-                bar.next_work = Some(next.clone());
-                bar.submitting = false;
-            });
+            change_bar(&app, |bar| bar.task.queued(next.clone()));
             workspace::schedule_drain(&app, next.session_id.clone());
             Ok(next)
         }
         Ok(Submission::Beside(running, opened)) => {
             change_bar(&app, |bar| {
-                bar.submitting = false;
+                bar.task.sent();
                 if opened.is_some() {
                     bar.beside = opened;
                 }
@@ -293,8 +279,8 @@ pub async fn command_bar_submit(
         }
         Ok(Submission::Answered(running)) => {
             change_bar(&app, |bar| {
-                bar.submitting = false;
-                bar.shown_decision = None;
+                bar.task.sent();
+                bar.card = None;
             });
             workspace::schedule_drain(&app, running.session_id.clone());
             Ok(running)
@@ -303,9 +289,7 @@ pub async fn command_bar_submit(
             let work = Work::of(&turn);
             change_bar(&app, |bar| {
                 bar.session_id = Some(turn.id);
-                bar.work = Some(work.clone());
-                bar.opened_at_once = Some(turn.text);
-                bar.submitting = false;
+                bar.task.opened(work.clone(), turn.text);
                 bar.mode = bar.mode.or_rest(Mode::Done);
             });
             Ok(work)
@@ -314,21 +298,20 @@ pub async fn command_bar_submit(
             let work = Work::of(&turn);
             change_bar(&app, |bar| {
                 bar.session_id = Some(turn.id.clone());
-                bar.work = Some(work.clone());
+                bar.task.show(work.clone());
             });
             let started = workspace::workspace_run(app.clone(), root, turn, *options).await;
-            change_bar(&app, |bar| {
-                bar.submitting = false;
-                if let Err(error) = started {
-                    bar.error = Some(error);
-                    bar.work = None;
+            change_bar(&app, |bar| match started {
+                Ok(_) => bar.task.sent(),
+                Err(error) => {
+                    bar.task.not_started(error);
                     bar.mode = bar.mode.or_rest(Mode::Error);
                 }
             });
             Ok(work)
         }
         Err(error) => {
-            change_bar(&app, |bar| bar.submitting = false);
+            change_bar(&app, |bar| bar.task.sent());
             Err(error)
         }
     }
@@ -368,11 +351,10 @@ pub fn command_bar_decide(
                 "This question has changed. Look at it again.",
             ));
         }
-        let work = bar.work.as_ref().ok_or("실행 중인 대화가 없어요.")?;
+        let work = bar.task.work().ok_or("실행 중인 대화가 없어요.")?;
         conversation::decide(&root, work, &id, answer)?;
         workspace::schedule_drain(&app, work.session_id.clone());
-        bar.answering = false;
-        bar.shown_decision = None;
+        bar.card = None;
         bar.mode = bar.mode.or_rest(Mode::Hud);
         Ok(())
     })
@@ -387,12 +369,12 @@ pub fn command_bar_stop(
     owner(&view)?;
     let mut bar = state.0.lock().map_err(crate::err)?;
     let work = bar
-        .work
-        .as_ref()
+        .task
+        .work()
         .ok_or_else(|| in_language(&root, "중단할 작업이 없어요.", "Nothing is running."))?;
     conversation::visible(&workspace::model::database(&root.0)?, &work.session_id)?;
     workspace::stop_work(root, work.session_id.clone())?;
-    bar.next_work = None;
+    bar.task.drop_next();
     Ok(())
 }
 
@@ -401,8 +383,7 @@ pub fn command_bar_dismiss(view: Webview, app: AppHandle) -> Result<(), String> 
     owner(&view)?;
     apply_bar(&app, |bar| {
         if matches!(bar.mode, Mode::Done | Mode::Error) {
-            bar.work = None;
-            bar.error = None;
+            bar.task.forget();
         }
     });
     hide(&app);
@@ -417,8 +398,8 @@ pub fn command_bar_clear(
 ) -> Result<(), String> {
     owner(&view)?;
     change_bar(&app, |bar| {
-        let mut live = bar.submitting || bar.next_work.is_some();
-        if let Some(work) = bar.work.as_ref().filter(|_| !live) {
+        let mut live = !bar.task.takes_a_request();
+        if let Some(work) = bar.task.work().filter(|_| !live) {
             let db = workspace::model::database(&root.0)?;
             live = conversation::visible(&db, &work.session_id).is_ok()
                 && !terminal(&conversation::run_state(&db, work)?.0);
@@ -430,8 +411,8 @@ pub fn command_bar_clear(
                 "Stop the running work before clearing it.",
             ));
         }
-        if let Some(text) = bar.opened_at_once.take() {
-            shortcuts::forget(&workspace::model::database(&root.0)?, Some(&text))?;
+        if let Some(text) = bar.task.opened_at_once() {
+            shortcuts::forget(&workspace::model::database(&root.0)?, Some(text))?;
         }
         offer::clear();
         bar.clear();
@@ -466,10 +447,10 @@ pub fn command_bar_drag(view: Webview, app: AppHandle) -> Result<(), String> {
 pub fn command_bar_input(view: Webview, app: AppHandle, answer: bool) -> Result<(), String> {
     owner(&view)?;
     apply_bar(&app, |bar| {
-        if answer && bar.shown_decision.is_none() {
+        if answer && bar.card.is_none() {
             return Err("응답할 카드가 없어요.");
         }
-        bar.answering = answer;
+        bar.answer(answer);
         Ok(())
     })?;
     window::input(&app);
@@ -495,7 +476,7 @@ pub fn command_bar_reset(
 ) -> Result<(), String> {
     owner(&view)?;
     change_bar(&app, |bar| {
-        if bar.submitting {
+        if bar.task.is_sending() {
             return Err(in_language(
                 &root,
                 "요청 준비가 끝나면 새 세션을 열 수 있어요.",
