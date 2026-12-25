@@ -31,6 +31,7 @@ import { JournalPanel } from "@/components/journal-panel";
 import type { WorkSeed } from "@/components/project-workspace";
 import { SettingsPanel } from "@/components/settings-panel";
 import { UsageOverview } from "@/components/usage-panel";
+import { useText } from "@/features/organizations/language";
 import {
   type BuiltinPanelId,
   type PanelMeta,
@@ -90,9 +91,24 @@ const envImport =
       />
     </div>
   );
+export function MissingAddonTab() {
+  const t = useText();
+  return (
+    <p className="tool-pane muted">
+      {t(
+        "This tab was not found in your installed add-ons.",
+        "설치한 애드온에서 이 탭을 찾을 수 없어요.",
+      )}
+    </p>
+  );
+}
+function UsageHeading() {
+  const t = useText();
+  return <h2>{t("Usage", "사용량")}</h2>;
+}
 const usagePane: PanelRender = (p) => (
   <div className="tool-pane">
-    <h2>사용량</h2>
+    <UsageHeading />
     <SubscriptionLimits />
     <ProviderBalances
       key={p.org}

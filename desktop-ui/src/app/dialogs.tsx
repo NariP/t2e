@@ -1,4 +1,4 @@
-import { type Page, type Task, integrations, nav } from "@/app/navigation";
+import { type Page, type Task, navItems } from "@/app/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -8,6 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useText } from "@/features/organizations/language";
 import { ArrowRight, Check, Circle, MessageSquare, Search } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Input } from "../components/ui/input";
@@ -26,9 +27,11 @@ function SearchResults({
   onTask: (task: Task) => void;
   onClose: () => void;
 }) {
+  const t = useText();
+  const nav = navItems(t);
   const pages = query ? nav.filter((n) => n.label.includes(query)) : nav;
   const needle = query.toLowerCase();
-  const found = query ? tasks.filter((t) => t.text.toLowerCase().includes(needle)) : [];
+  const found = query ? tasks.filter((task) => task.text.toLowerCase().includes(needle)) : [];
   return (
     <div className="search-results">
       {pages.map((n) => (
@@ -45,22 +48,24 @@ function SearchResults({
           <ArrowRight size={14} />
         </Item>
       ))}
-      {found.slice(0, 5).map((t) => (
+      {found.slice(0, 5).map((task) => (
         <Item
           size="sm"
-          key={t.id}
+          key={task.id}
           onClick={() => {
-            onTask(t);
+            onTask(task);
             onClose();
           }}
         >
           <MessageSquare size={17} />
-          <span>{t.text}</span>
-          <Badge variant="outline">{t.org}</Badge>
+          <span>{task.text}</span>
+          <Badge variant="outline">{task.org}</Badge>
         </Item>
       ))}
       {query && !pages.length && !found.length && (
-        <p className="search-empty">일치하는 화면이나 요청이 없어요.</p>
+        <p className="search-empty">
+          {t("No matching screens or requests.", "일치하는 화면이나 요청이 없어요.")}
+        </p>
       )}
     </div>
   );
@@ -79,6 +84,7 @@ export function SearchDialog({
   onNavigate: (page: Page) => void;
   onTask: (task: Task) => void;
 }) {
+  const t = useText();
   const [search, setSearch] = useState("");
   const [debounced, setDebounced] = useState("");
   useEffect(() => {
@@ -90,8 +96,10 @@ export function SearchDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="search-dialog">
         <DialogHeader>
-          <DialogTitle>빠르게 찾기</DialogTitle>
-          <DialogDescription>화면이나 저장된 요청을 검색하세요.</DialogDescription>
+          <DialogTitle>{t("Quick find", "빠르게 찾기")}</DialogTitle>
+          <DialogDescription>
+            {t("Search screens or saved requests.", "화면이나 저장된 요청을 검색하세요.")}
+          </DialogDescription>
         </DialogHeader>
         <div className="search-input">
           <Search size={18} />
@@ -104,8 +112,8 @@ export function SearchDialog({
               setSearch(next);
               if (!next) setDebounced("");
             }}
-            placeholder="화면, 요청 검색…"
-            aria-label="검색어"
+            placeholder={t("Search screens, requests…", "화면, 요청 검색…")}
+            aria-label={t("Search", "검색어")}
           />
         </div>
         <SearchResults
@@ -133,11 +141,12 @@ export function TaskDialog({
   onToggle: (task: Task) => void;
   onDelete: (task: Task) => void;
 }) {
+  const t = useText();
   return (
     <Dialog open={!!task} onOpenChange={(open) => !open && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>저장된 요청</DialogTitle>
+          <DialogTitle>{t("Saved request", "저장된 요청")}</DialogTitle>
           <DialogDescription>
             {task?.org} · {task?.agent}
           </DialogDescription>
@@ -145,14 +154,17 @@ export function TaskDialog({
         <p className="task-detail-text">{task?.text}</p>
         <div className="dialog-note">
           <Circle size={14} />
-          보관한 요청입니다. 프로젝트를 선택해 실행할 수 있습니다.
+          {t(
+            "This is a saved request. Choose a project to run it.",
+            "보관한 요청입니다. 프로젝트를 선택해 실행할 수 있습니다.",
+          )}
         </div>
         <Button
           onClick={() => {
             if (task) onRun(task);
           }}
         >
-          프로젝트에서 실행
+          {t("Run in project", "프로젝트에서 실행")}
         </Button>
         <Button
           variant="outline"
@@ -161,7 +173,9 @@ export function TaskDialog({
           }}
         >
           <Check size={15} />
-          {task?.state === "done" ? "다시 할 일로 표시" : "완료로 표시"}
+          {task?.state === "done"
+            ? t("Mark as to-do again", "다시 할 일로 표시")
+            : t("Mark as done", "완료로 표시")}
         </Button>
         <Button
           variant="ghost"
@@ -169,77 +183,8 @@ export function TaskDialog({
             if (task) onDelete(task);
           }}
         >
-          요청 삭제
+          {t("Delete request", "요청 삭제")}
         </Button>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-const connectionGuides: Record<string, string> = {
-  MiniMax:
-    "금고에 저장한 조직별 키를 각각 AI 연결로 등록하세요. 요청마다 선택한 연결의 키를 사용합니다.",
-  Tailscale:
-    "왼쪽 메뉴에서 ‘연결 및 설정 → 원격 연결’을 여세요. 원격 연결을 켜고 연결 버튼을 누른 뒤 ‘새 연결 만들기’에서 공유할 조직과 권한을 선택하세요.",
-  이메일:
-    "메일 계정을 연결하면 오늘 온 메일 중 확인할 요청만 추려 보여줍니다. 알림함에서 계정별 수집원을 설정할 수 있습니다.",
-  ComfyUI:
-    "대화에서 워크플로를 등록하고 생성을 요청하세요. 생성 현황 패널에서 결과를 볼 수 있어요.",
-  Mureka:
-    "Mureka 키를 금고에 보관하고 AI 연결을 등록하면 음악 생성과 잔액 조회를 사용할 수 있습니다.",
-};
-const defaultGuide =
-  "커넥터에서 제공하는 연결 방식과 계정을 확인하세요. 브라우저 로그인과 API 실행은 별도입니다.";
-export function IntegrationDialog({
-  name,
-  onClose,
-  onNavigate,
-}: { name: string | null; onClose: () => void; onNavigate: (page: Page) => void }) {
-  return (
-    <Dialog open={!!name} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{name} 연결</DialogTitle>
-          <DialogDescription>{integrations.find((i) => i.name === name)?.detail}</DialogDescription>
-        </DialogHeader>
-        <div className="connection-detail">
-          {name === "Claude Code" || name === "Codex" ? (
-            <>
-              <span className="detail-check">
-                <Check size={17} />
-                프로젝트 실행 · 메모리 · 사용량
-              </span>
-              <p>
-                프로젝트를 연결하면 기존 구독 로그인으로 작업하고 대화를 이어갈 수 있습니다. 실제
-                인증 상태는 프로젝트 화면에서 확인합니다. /status에서 실행기가 제공하는 사용 한도와
-                토큰을 확인할 수 있습니다.
-              </p>
-              <Button
-                onClick={() => {
-                  onNavigate("usage");
-                  onClose();
-                }}
-              >
-                사용량 보기
-                <ArrowRight size={15} />
-              </Button>
-              <Button
-                variant="outline"
-                onClick={() => {
-                  onClose();
-                  onNavigate("projects");
-                }}
-              >
-                프로젝트 열기
-              </Button>
-            </>
-          ) : (
-            <>
-              <Badge variant="secondary">계정별 연결</Badge>
-              <p>{connectionGuides[name ?? ""] ?? defaultGuide}</p>
-            </>
-          )}
-        </div>
       </DialogContent>
     </Dialog>
   );

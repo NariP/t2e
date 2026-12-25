@@ -3,6 +3,7 @@ import { guide } from "@/features/onboarding/bridge";
 import { type Language, runnerChoices } from "@/features/onboarding/model";
 import { attempt } from "@/lib/attempt";
 import { ignoreOptional, setDisplayLanguage } from "@/lib/error-text";
+import { systemLanguage } from "@/lib/system-language";
 import { isTauri } from "@tauri-apps/api/core";
 import {
   type ReactNode,
@@ -23,7 +24,7 @@ import "./connection-guide.css";
 
 const Guide = lazy(() => import("../../onboarding.mjs"));
 function defaultLanguage(): Language {
-  return navigator.language?.toLowerCase().startsWith("ko") ? "ko" : "en";
+  return systemLanguage(navigator.language);
 }
 
 async function finishIfConnected(language: Language) {

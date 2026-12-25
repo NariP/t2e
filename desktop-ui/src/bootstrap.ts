@@ -1,7 +1,10 @@
-import { errorMessage } from "@/lib/error-text";
+import { errorMessage, setDisplayLanguage } from "@/lib/error-text";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { PERSONAL, setOrganizations } from "./lib/orgs";
+import { startInSystemLanguage } from "./lib/system-language";
 import { applyWindowChrome, isMacDesktopOverlay } from "./lib/window-chrome";
+
+startInSystemLanguage();
 
 async function mount() {
   const tauri = isTauri();
@@ -11,7 +14,7 @@ async function mount() {
   const platform = navigator.platform || navigator.userAgent;
   applyWindowChrome(document, isMacDesktopOverlay({ tauri, remote, pet: auxiliary, platform }));
   if (tauri && !remote && !auxiliary) {
-    const [directory, preferences] = await Promise.all([
+    const [directory, preferences, onboarding] = await Promise.all([
       invoke<{ organizations: { id: string; name: string }[]; current: string | null } | null>(
         "read_profile_section",
         { section: "organizations" },
@@ -20,7 +23,10 @@ async function mount() {
         "read_profile_section",
         { section: "preferences" },
       ),
+      invoke<{ language?: string } | null>("read_profile_section", { section: "onboarding" }),
     ]);
+    if (onboarding?.language === "en" || onboarding?.language === "ko")
+      setDisplayLanguage(onboarding.language);
     const hidden = preferences?.privacy?.enabled ? preferences.privacy : undefined;
     const rows = directory?.organizations ?? [{ id: PERSONAL, name: "Personal" }];
     setOrganizations(
@@ -51,5 +57,8 @@ async function mount() {
 void mount().catch((error) => {
   const root = document.getElementById("root");
   if (root)
-    root.textContent = errorMessage(error, "티투이를 열 수 없어요. 앱을 다시 실행해 주세요.");
+    root.textContent = errorMessage(error, {
+      en: "T2E could not open. Restart the app.",
+      ko: "티투이를 열 수 없어요. 앱을 다시 실행해 주세요.",
+    });
 });

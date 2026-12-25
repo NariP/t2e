@@ -77,8 +77,8 @@ async function reported(view, heading, count, after = null) {
     }
 }
 
-async function settingsScreen(view) {
-  await view.click("연결 및 설정");
+async function settingsScreen(view, label = "연결 및 설정") {
+  await view.click(label);
   return view.find(() => view.doc.querySelector(".settings-panel"), "settings screen");
 }
 const trigger = (view, label) =>
@@ -163,39 +163,44 @@ test("chat reports every user setting, changes each one, and the settings screen
   await view.find(() => view.doc.documentElement.classList.contains("dark"), "dark theme applied");
 
   const check = async (v) => {
-    await settingsScreen(v);
+    await v.find(
+      () => v.doc.documentElement.dataset.displayLanguage === "en",
+      "the language changed in chat is applied",
+    );
+    await settingsScreen(v, "Connections & Settings");
     await v.find(
       () =>
-        [...v.doc.querySelectorAll('[aria-label="테마"] button')]
+        [...v.doc.querySelectorAll('[aria-label="Theme"] button')]
           .find((el) => el.getAttribute("aria-pressed") === "true")
-          ?.textContent.trim() === "다크",
+          ?.textContent.trim() === "Dark",
       "dark theme pressed",
     );
-    assert.equal(await trigger(v, "사이드바"), "접기");
+    assert.equal(await trigger(v, "Sidebar"), "Collapse");
     await v.find(
       () =>
-        v.doc.querySelector('button[aria-label="봇 애니메이션"]')?.dataset.state === "unchecked",
+        v.doc.querySelector('button[aria-label="Bot animation"]')?.dataset.state === "unchecked",
       "bot animation switch off",
     );
-    assert.equal(await trigger(v, "실행 기록 보관 기간"), "90일");
+    assert.equal(await trigger(v, "Run record retention"), "90 days");
     await v.find(
       () => v.doc.querySelector('button[aria-label="기본 보기로"]')?.dataset.state === "checked",
       "hide switch on",
     );
     await v.find(
-      () => v.doc.querySelector('button[aria-label="막힘 측정 켜기"]')?.dataset.state === "checked",
+      () =>
+        v.doc.querySelector('button[aria-label="Measure stutter"]')?.dataset.state === "checked",
       "debug switch on",
     );
     await v.find(
       () =>
-        v.doc.querySelector('.settings-panel button[aria-label="바탕화면에서 보기"]')?.dataset
+        v.doc.querySelector('.settings-panel button[aria-label="Show on desktop"]')?.dataset
           .state === "checked",
       "pet window shown as on",
     );
     const tab = await v.find(
       () =>
         [...v.doc.querySelectorAll('[role="tab"]')].find(
-          (b) => b.textContent.trim() === "AI · 프로필",
+          (b) => b.textContent.trim() === "AI · Profiles",
         ),
       "AI defaults tab",
     );
@@ -223,7 +228,7 @@ test("chat reports every user setting, changes each one, and the settings screen
         ),
       "every tier model on the AI defaults tab",
     );
-    await v.click("오늘");
+    await v.click("Today");
   };
   await check(view);
 

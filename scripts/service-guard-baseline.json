@@ -1,7 +1,6 @@
 {
   "kinds": 13,
   "files": {
-    "desktop-ui/src/app/navigation.ts": 1,
     "desktop-ui/src/app/panel-registry.tsx": 5,
     "desktop-ui/src/app/panels.tsx": 3,
     "desktop-ui/src/components/bot-settings.tsx": 2,

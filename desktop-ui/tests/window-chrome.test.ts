@@ -143,7 +143,7 @@ test("the icon rail is 44px wide and everything in it fits", () => {
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
   assert.match(app, /<SidebarIcon icon=\{Search\}/u);
   assert.match(app, /<SidebarIcon icon=\{Globe\}/u);
-  assert.match(app, /className="nav-item"\s+aria-label="빠르게 찾기"/u);
+  assert.match(app, /className="nav-item"\s+aria-label=\{t\("Quick find", "빠르게 찾기"\)\}/u);
 });
 
 test("menu items outside a group keep the same gap at every window width", () => {

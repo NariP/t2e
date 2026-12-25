@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { botOrg, groupByOrg } from "@/lib/bot-org";
 import {
   type BotRow,
@@ -22,6 +23,7 @@ import { call, nativeWorkspace } from "@/lib/workspace";
 import { Plus, Settings2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { BotAvatar, normalizeAvatar } from "./bot-avatar";
+import { moreBotsLabels, railBotLabel } from "./rail-bot-label";
 import { SideNavigator } from "./side-navigator";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/rows";
@@ -34,15 +36,6 @@ type Row = {
   state: BotState;
   suggestions: number;
   suggestionAt?: string;
-};
-const moodText: Record<string, string> = {
-  wait: "결정 대기",
-  fail: "실패",
-  work: "작업 중",
-  done: "방금 끝냄",
-  think: "생각 중",
-  paused: "멈춤",
-  idle: "쉬는 중",
 };
 const byOrder = (a: BotRow, b: BotRow) =>
   (a.order ?? 1e9) - (b.order ?? 1e9) ||
@@ -124,12 +117,6 @@ function getRosterLine(
   if (first) return `새 알림 ${alerts.length} · ${first.title}`;
   const shouldShowSuggestion = waiting && !state.waiting && suggestions;
   return shouldShowSuggestion ? `제안 ${suggestions}개가 있어요` : state.line;
-}
-function getRailLabel({ bot, state }: Row, alerts: number) {
-  if (alerts) return `${bot.name} · 새 알림 ${alerts}`;
-  const mood = bot.status === "paused" ? "일시정지" : moodText[state.mood];
-  const time = state.at ? ` · ${relativeTime(state.at)}` : "";
-  return `${bot.name} · ${mood}${time}`;
 }
 
 function RosterRow({
@@ -276,6 +263,7 @@ export function RailBots({
   selected,
   onOpen,
 }: { selected?: string; onOpen: (id: string) => void }) {
+  const t = useText();
   const { rows } = useRosterRows();
   const waiting = useWaitingRows(rows);
   const seen = useBotSeen();
@@ -286,12 +274,16 @@ export function RailBots({
   const shown = groups.flatMap((g) => g.rows.slice(0, 1));
   const rest = groups.flatMap((g) => g.rows.slice(1));
   const restNeeds = rest.some((r) => waiting.includes(r) || alertsOf(r.bot) > 0);
+  const more = moreBotsLabels(
+    t,
+    rest.map((r) => r.bot.name),
+  );
   return (
-    <fieldset data-block="div" className="rail-bots" aria-label="봇">
+    <fieldset data-block="div" className="rail-bots" aria-label={t("Bots", "봇")}>
       {shown.map((row) => {
         const { bot, state } = row;
         const alerts = alertsOf(bot);
-        const label = getRailLabel(row, alerts);
+        const label = railBotLabel(t, bot, state, alerts);
         return (
           <SidebarTooltip key={bot.id} label={label}>
             <Pressable
@@ -313,11 +305,11 @@ export function RailBots({
         );
       })}
       {rest.length > 0 && (
-        <SidebarTooltip label={`봇 ${rest.length}개 더: ${rest.map((r) => r.bot.name).join(", ")}`}>
+        <SidebarTooltip label={more.tooltip}>
           <Pressable
             type="button"
             className="rail-bot rail-bot-more"
-            aria-label={`봇 ${rest.length}개 더 보기`}
+            aria-label={more.button}
             onClick={() => onOpen("")}
           >
             <span className="rail-bot-more-chip">+{rest.length}</span>

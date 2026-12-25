@@ -11,6 +11,7 @@ import { Toaster } from "./components/ui/toast";
 import { debugOn, setDebug, watchDebug } from "./lib/debug";
 import { startJankProbe } from "./lib/jank-probe";
 import { recoverPhone, reloadPhone } from "./lib/remote-visit";
+import { startInSystemLanguage } from "./lib/system-language";
 import { remoteWorkspace } from "./lib/workspace";
 import "./index.css";
 import "./dashboard.css";
@@ -23,6 +24,7 @@ const DesktopPet = lazy(() =>
 const CommandBar = lazy(() => import("./components/command-bar"));
 const RemoteApp = lazy(() => import("./components/remote-app"));
 
+startInSystemLanguage();
 const query = new URLSearchParams(location.search);
 const isPetWindow = query.has("pet");
 const isCommandBar = isTauri() && query.get("bar") === "1";

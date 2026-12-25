@@ -40,7 +40,7 @@ async function dictation(t, language = "ko", pageLanguage = "ko") {
   Object.defineProperty(view.doc.defaultView, "crypto", { configurable: true, value: webcrypto });
   view.doc.documentElement.lang = pageLanguage;
   const h = ui(view);
-  await view.click("오늘");
+  await view.click({ ko: "오늘", en: "Today" }[language]);
   const composer = await view.find(
     () => view.doc.querySelector('textarea[aria-label="T2E에게 요청"]'),
     "composer",

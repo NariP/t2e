@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { formatDateTime } from "@/lib/format";
@@ -28,15 +29,24 @@ const services: Record<string, string> = {
   "google-calendar": "캘린더",
 };
 export function ImportantNoticeBadge() {
+  const t = useText();
   const { error } = useInbox("all");
   const count = useUnreadTodayNotices().length;
+  const title = t("{count} unread notifications today", "읽지 않은 오늘 알림 {count}개", { count });
+  const label = error
+    ? t(
+        "{count} unread notifications today · Refresh needs attention",
+        "읽지 않은 오늘 알림 {count}개 · 갱신 확인 필요",
+        { count },
+      )
+    : title;
   return (
     <CountBadge
       count={count}
       tone="warning"
       className="important-notice-badge"
-      aria-label={`읽지 않은 오늘 알림 ${count}개${error ? " · 갱신 확인 필요" : ""}`}
-      title={`읽지 않은 오늘 알림 ${count}개`}
+      aria-label={label}
+      title={title}
     />
   );
 }
