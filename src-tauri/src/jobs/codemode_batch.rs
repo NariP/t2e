@@ -371,6 +371,11 @@ mod tests {
                     tool: tool.into(),
                     args: json!({ "x": 1 }),
                 },
+                BatchStep {
+                    id: "s3".into(),
+                    tool: "git_push".into(),
+                    args: json!({}),
+                },
             ];
             let mut called = Vec::new();
             let decision = run_read_only_batch(
@@ -395,7 +400,12 @@ mod tests {
                     assert_eq!(blocked_step_id, "s2");
                     assert_eq!(tool_name, tool);
                     assert_eq!(safety_class, expected_class);
-                    assert!(!reason.is_empty());
+                    assert_eq!(
+                        reason,
+                        format!(
+                            "Tool '{tool}' requires explicit approval outside read-only batch execution."
+                        )
+                    );
                 }
                 BatchDecision::Executed(_) => panic!("expected NeedsApproval for {tool}"),
             }
@@ -587,6 +597,440 @@ mod tests {
                     ReadOnly
                 );
             }
+        }
+    }
+
+    fn step(id: &str, tool: &str, args: Value) -> BatchStep {
+        BatchStep {
+            id: id.into(),
+            tool: tool.into(),
+            args,
+        }
+    }
+
+    fn limits(max_steps: usize, max_output_bytes: usize) -> BatchLimits {
+        BatchLimits {
+            max_steps,
+            max_output_bytes,
+        }
+    }
+
+    fn run_recorded(
+        steps: &[BatchStep],
+        limits: BatchLimits,
+        answer: impl Fn(&str, &Value) -> Result<Value>,
+    ) -> (Result<BatchDecision>, Vec<(String, Value)>) {
+        let mut calls = Vec::new();
+        let decision = run_read_only_batch(steps, limits, classify_tool_safety, |tool, args| {
+            calls.push((tool.to_string(), args.clone()));
+            answer(tool, args)
+        });
+        (decision, calls)
+    }
+
+    fn executed(decision: Result<BatchDecision>) -> BatchReceipt {
+        match decision.unwrap() {
+            BatchDecision::Executed(receipt) => receipt,
+            other => panic!("expected Executed, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn every_tool_name_gets_its_declared_or_built_in_class_and_anything_else_needs_approval() {
+        use ToolSafetyClass::*;
+        let declared: Vec<Value> =
+            serde_json::from_str(include_str!("../../declarations/core-tools.json")).unwrap();
+        let mut expected: Vec<(String, ToolSafetyClass)> = [
+            ("memory_get", ReadOnly),
+            ("memory_search", ReadOnly),
+            ("today_overview", ReadOnly),
+            ("file_read", ReadOnly),
+            ("list_files", ReadOnly),
+            ("search_files", ReadOnly),
+            ("git_status", ReadOnly),
+            ("git_diff", ReadOnly),
+            ("git_log", ReadOnly),
+            ("routines_list", ReadOnly),
+            ("inbox_list", ReadOnly),
+            ("calendar_today", ReadOnly),
+            ("open_threads", ReadOnly),
+            ("wait", Wait),
+            ("short_wait", Wait),
+            ("park_conversation", Wait),
+            ("email_send", ExternalSend),
+            ("telegram_send", ExternalSend),
+            ("git_push", ExternalSend),
+            ("deploy_promote", ExternalSend),
+            ("file_write", Write),
+            ("file_edit", Write),
+            ("file_delete", Write),
+            ("terminal_run", Write),
+            ("git_commit", Write),
+        ]
+        .into_iter()
+        .map(|(name, class)| (name.to_string(), class))
+        .collect();
+        for tool in &declared {
+            let name = tool["name"].as_str().unwrap();
+            let mutating = tool["mutating"].as_bool().unwrap_or(false);
+            let baseline = match tool["batch"]["safety"].as_str() {
+                Some(safety) => serde_json::from_value(json!(safety)).unwrap(),
+                None if mutating => Write,
+                None => ApprovalRequired,
+            };
+            if mutating || name == "codemode_batch" {
+                assert_ne!(baseline, ReadOnly, "{name}");
+            }
+            expected.push((name.to_string(), baseline));
+        }
+        assert!(declared
+            .iter()
+            .any(|tool| tool["name"] == "codemode_batch" && tool["mutating"] != true));
+        let names: HashSet<&str> = expected.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names.len(), expected.len());
+        let actual: Vec<(String, ToolSafetyClass)> = expected
+            .iter()
+            .map(|(name, _)| (name.clone(), classify_tool_safety(name)))
+            .collect();
+        assert_eq!(actual, expected);
+        for name in [
+            "bot_propose",
+            "",
+            "Memory_list",
+            " memory_list",
+            "constructor",
+            "__proto__",
+        ] {
+            assert_eq!(classify_tool_safety(name), ApprovalRequired, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn references_pass_whole_outputs_nested_fields_and_array_items_but_leave_embedded_text_alone() {
+        let first_output = json!({
+            "id": "mem_42",
+            "owner": { "name": "\u{d55c}\u{ae00}" },
+            "rows": [1, 2]
+        });
+        let answer_first = first_output.clone();
+        let steps = [
+            step("first", "memory_list", json!({ "query": "deploy" })),
+            step(
+                "second",
+                "file_read",
+                json!({
+                    "target": "$prev.first.id",
+                    "nested": [{ "name": "$prev.first.owner.name" }, "$prev.first.rows"],
+                    "item": "$prev.first.rows.1",
+                    "all": "$prev.first",
+                    "plain": "cost is $prev.first.id",
+                    "limit": 3
+                }),
+            ),
+        ];
+        let (decision, calls) = run_recorded(&steps, BatchLimits::default(), |tool, _| {
+            Ok(if tool == "memory_list" {
+                answer_first.clone()
+            } else {
+                json!({ "ok": true })
+            })
+        });
+        assert_eq!(
+            calls,
+            vec![
+                ("memory_list".to_string(), json!({ "query": "deploy" })),
+                (
+                    "file_read".to_string(),
+                    json!({
+                        "target": "mem_42",
+                        "nested": [{ "name": "\u{d55c}\u{ae00}" }, [1, 2]],
+                        "item": 2,
+                        "all": first_output,
+                        "plain": "cost is $prev.first.id",
+                        "limit": 3
+                    })
+                ),
+            ]
+        );
+        let first_bytes = serde_json::to_vec(&first_output).unwrap().len();
+        assert_eq!(
+            executed(decision),
+            BatchReceipt {
+                completed: vec![
+                    StepOutcome {
+                        step_id: "first".into(),
+                        tool: "memory_list".into(),
+                        output: Some(first_output),
+                        bytes: first_bytes,
+                        error: None,
+                    },
+                    StepOutcome {
+                        step_id: "second".into(),
+                        tool: "file_read".into(),
+                        output: Some(json!({ "ok": true })),
+                        bytes: 11,
+                        error: None,
+                    },
+                ],
+                failed_step_id: None,
+                skipped_step_ids: vec![],
+                total_bytes: first_bytes + 11,
+            }
+        );
+    }
+
+    #[test]
+    fn the_caller_classifier_can_only_make_a_step_stricter() {
+        let steps = [
+            step("a", "memory_list", json!({})),
+            step("b", "memory_save", json!({})),
+        ];
+        let mut calls = 0;
+        let decision = run_read_only_batch(
+            &steps,
+            BatchLimits::default(),
+            |_| ToolSafetyClass::ReadOnly,
+            |_, _| {
+                calls += 1;
+                Ok(json!({}))
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            decision,
+            BatchDecision::NeedsApproval { ref blocked_step_id, safety_class: ToolSafetyClass::Write, .. }
+                if blocked_step_id == "b"
+        ));
+        let unsure = run_read_only_batch(
+            &steps[..1],
+            BatchLimits::default(),
+            |_| ToolSafetyClass::ApprovalRequired,
+            |_, _| {
+                calls += 1;
+                Ok(json!({}))
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            unsure,
+            BatchDecision::NeedsApproval {
+                safety_class: ToolSafetyClass::ApprovalRequired,
+                ..
+            }
+        ));
+        assert_eq!(calls, 0);
+    }
+
+    #[test]
+    fn step_count_and_ids_are_checked_before_any_tool_runs() {
+        let many: Vec<BatchStep> = (0..13)
+            .map(|i| step(&format!("s{i}"), "memory_list", json!({})))
+            .collect();
+        let ok = |_: &str, _: &Value| Ok(json!({ "ok": true }));
+        for (steps, limit, reason) in [
+            (
+                many.clone(),
+                BatchLimits::default(),
+                "max_steps limit (13 > 12)",
+            ),
+            (
+                many[..2].to_vec(),
+                limits(1, 32_768),
+                "max_steps limit (2 > 1)",
+            ),
+            (
+                vec![step("  ", "memory_list", json!({}))],
+                BatchLimits::default(),
+                "id must not be empty",
+            ),
+            (
+                vec![
+                    step("a", "memory_list", json!({})),
+                    step(" a ", "memory_list", json!({})),
+                ],
+                BatchLimits::default(),
+                "Duplicate batch step id: a",
+            ),
+        ] {
+            let (decision, calls) = run_recorded(&steps, limit, ok);
+            let error = decision.unwrap_err();
+            assert!(error.contains(reason), "{error}");
+            assert!(calls.is_empty(), "{reason}");
+        }
+        let (decision, calls) = run_recorded(&many[1..], BatchLimits::default(), ok);
+        assert_eq!(executed(decision).completed.len(), 12);
+        assert_eq!(calls.len(), 12);
+        let (decision, _) = run_recorded(&[], BatchLimits::default(), ok);
+        assert_eq!(executed(decision).completed, vec![]);
+    }
+
+    #[test]
+    fn output_past_the_byte_budget_stops_the_batch_counted_in_utf8_bytes() {
+        let steps = [
+            step("a", "memory_list", json!({})),
+            step("b", "memory_list", json!({})),
+            step("c", "memory_list", json!({})),
+        ];
+        let three_syllables = |_: &str, _: &Value| Ok(json!("\u{ac00}\u{b098}\u{b2e4}"));
+        let (decision, calls) = run_recorded(&steps, limits(12, 21), three_syllables);
+        assert_eq!(
+            decision.unwrap_err(),
+            "Batch output exceeds max_output_bytes budget (22 > 21)."
+        );
+        assert_eq!(calls.len(), 2);
+        let (decision, _) = run_recorded(&steps, limits(12, 33), three_syllables);
+        assert_eq!(executed(decision).total_bytes, 33);
+        let (decision, _) = run_recorded(&steps, BatchLimits::default(), |_, _| {
+            Ok(json!("x".repeat(40_000)))
+        });
+        assert!(decision.unwrap_err().contains("> 32768"));
+    }
+
+    #[test]
+    fn a_reference_to_a_missing_step_or_field_fails_without_running_that_step() {
+        for (reference, reason) in [
+            ("$prev.", "Invalid $prev reference: $prev."),
+            (
+                "$prev.later.id",
+                "Referenced prior step output 'later' not found.",
+            ),
+            (
+                "$prev.a.missing",
+                "Field 'missing' not found in output of step 'a'.",
+            ),
+            (
+                "$prev.a.rows.1",
+                "Field '1' not found in output of step 'a'.",
+            ),
+            (
+                "$prev.a.rows.length",
+                "Field 'length' not found in output of step 'a'.",
+            ),
+            (
+                "$prev.a.rows.00",
+                "Field '00' not found in output of step 'a'.",
+            ),
+            (
+                "$prev.a.constructor",
+                "Field 'constructor' not found in output of step 'a'.",
+            ),
+        ] {
+            let steps = [
+                step("a", "memory_list", json!({})),
+                step("b", "file_read", json!({ "x": reference })),
+                step("later", "memory_list", json!({})),
+            ];
+            let (decision, calls) = run_recorded(&steps, BatchLimits::default(), |_, _| {
+                Ok(json!({ "rows": [1] }))
+            });
+            assert_eq!(decision.unwrap_err(), reason, "{reference}");
+            assert_eq!(calls.len(), 1, "{reference}");
+        }
+    }
+
+    #[test]
+    fn text_returned_by_a_tool_is_never_read_as_a_reference() {
+        let steps = [
+            step("a", "memory_list", json!({})),
+            step(
+                "b",
+                "file_read",
+                json!({ "text": "$prev.a.note", "copy": "$prev.a" }),
+            ),
+        ];
+        let (decision, calls) = run_recorded(&steps, BatchLimits::default(), |_, _| {
+            Ok(json!({ "note": "$prev.a.secret", "secret": "s" }))
+        });
+        assert_eq!(calls[1].1["text"], "$prev.a.secret");
+        assert_eq!(calls[1].1["copy"]["note"], "$prev.a.secret");
+        assert_eq!(
+            executed(decision).completed[0].output.as_ref().unwrap()["note"],
+            "$prev.a.secret"
+        );
+    }
+
+    #[test]
+    fn live_tools_chain_session_results_and_run_only_literal_read_selectors() {
+        let steps = [
+            step("s", "sessions", json!({})),
+            step(
+                "h",
+                "conversation_history",
+                json!({ "sessionId": "$prev.s.sessions.0.id" }),
+            ),
+            step("t", "terminal", json!({ "action": "list" })),
+            step("g", "git", json!({ "operation": "diff" })),
+            step("r", "notice_rules", json!({})),
+            step("b", "briefing", json!({})),
+        ];
+        let (decision, calls) = run_recorded(&steps, BatchLimits::default(), |tool, _| {
+            Ok(if tool == "sessions" {
+                json!({ "sessions": [{ "id": "fixture" }] })
+            } else {
+                json!({ "ok": true })
+            })
+        });
+        assert_eq!(executed(decision).completed.len(), 6);
+        assert_eq!(calls.len(), 6);
+        assert_eq!(
+            calls[1],
+            (
+                "conversation_history".to_string(),
+                json!({ "sessionId": "fixture" })
+            )
+        );
+    }
+
+    #[test]
+    fn mixed_tools_indirect_writes_approval_actions_and_recursion_never_run_a_prefix() {
+        for (tool, args) in [
+            ("codemode_batch", json!({ "steps": [] })),
+            ("bot_run", json!({})),
+            ("flow_cancel", json!({})),
+            ("generate", json!({})),
+            ("session_manage", json!({})),
+            ("session_inquiry", json!({ "operation": "notify" })),
+            ("terminal", json!({ "action": "write" })),
+            ("git", json!({ "operation": "push" })),
+            ("skills", json!({ "action": "$prev.s.value" })),
+            ("skills", json!("$prev.s")),
+            (
+                "connector",
+                json!({ "connectorId": "fixture", "action": "send" }),
+            ),
+            ("storage", json!({ "action": "preview" })),
+            ("github_actions", json!({ "request": {} })),
+            ("cloud_builds", json!({ "request": null })),
+            ("cloud_releases", json!({ "request": "$prev.s" })),
+            ("preview_share", json!({ "action": "share" })),
+            ("project_outputs", json!({ "action": "trash" })),
+            ("browser", json!({ "action": "login_fill" })),
+            ("app_update", json!({ "action": "install" })),
+            ("external_sessions", json!({ "action": "import" })),
+            ("mutual_review", json!({ "action": "start" })),
+            (
+                "usage",
+                json!({ "action": "limits", "refresh": "$prev.s.value" }),
+            ),
+            ("start_project", json!({ "action": "connect" })),
+            ("journal_save", json!({})),
+            ("send_session", json!({})),
+            ("wait", json!({})),
+            ("memory_list", json!({ "confirmToken": "fixture" })),
+        ] {
+            let steps = [
+                step("s", "memory_list", json!({})),
+                step("blocked", tool, args.clone()),
+            ];
+            let (decision, calls) =
+                run_recorded(&steps, BatchLimits::default(), |_, _| Ok(json!({})));
+            match decision.unwrap() {
+                BatchDecision::NeedsApproval {
+                    blocked_step_id, ..
+                } => assert_eq!(blocked_step_id, "blocked", "{tool} {args}"),
+                BatchDecision::Executed(_) => panic!("{tool} {args} ran"),
+            }
+            assert!(calls.is_empty(), "{tool} {args}");
         }
     }
 }

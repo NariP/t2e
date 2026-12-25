@@ -1,5 +1,4 @@
 {
-  "integrations/agent-bridge/codemode-batch.ts": "A second copy of the Rust batch runner that the bridge never loads. Delete it once its test cases cover the Rust runner.",
   "integrations/chrome-extension/diagnose.mjs": "A person runs it by hand to diagnose the Chrome connection.",
   "src-tauri/src/artifacts/market.rs::review_file": "Called by the review-market example. Whether the market stays is an open product decision.",
   "src-tauri/src/organizations/clone.rs::bound_header_with": "The desktop test app checks the header a push would carry, reading the secret with its test vault key.",
