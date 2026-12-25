@@ -185,7 +185,7 @@ fn read_reply(reader: &mut impl BufRead) -> io::Result<Reply> {
         }
         let newline = chunk.iter().position(|&byte| byte == b'\n');
         let count = newline.map_or(chunk.len(), |index| index + 1);
-        if line.len() + count > MAX_STDOUT_BYTES as usize + 1 {
+        if line.len() + count > MAX_STDOUT_BYTES + 1 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "daemon response exceeds the byte limit",

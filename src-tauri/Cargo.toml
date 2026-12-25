@@ -32,7 +32,7 @@ iana-time-zone = "0.1"
 plist = "1"
 rfd = { version = "0.16", default-features = false }
 rusqlite = { version = "0.38", features = ["backup", "bundled"] }
-rustix = { version = "1", features = ["fs", "process"] }
+rustix = { version = "1", features = ["event", "fs", "process"] }
 portable-pty = "0.9"
 nix = { version = "0.28", features = ["term"] }
 semver = "1"

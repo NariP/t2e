@@ -7,6 +7,7 @@ use std::{
 
 const LIMIT: usize = 20;
 const SCAN: usize = 400;
+const PATH_BYTES: usize = 256;
 const WORDS: usize = 6;
 const OPTIONS: &[&str] = &[
     "action",
@@ -494,39 +495,26 @@ fn spotlight_within(
     roots: &[PathBuf],
     budget: Duration,
 ) -> Result<Vec<PathBuf>, String> {
-    use std::io::{BufRead, BufReader};
     let mut command = std::process::Command::new("/usr/bin/mdfind");
     for root in roots {
         command.arg("-onlyin").arg(root);
     }
-    let mut child = command
-        .arg(predicate(query))
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|_| "파일 색인을 읽지 못했어요.")?;
-    let stdout = child.stdout.take().ok_or("파일 색인을 읽지 못했어요.")?;
-    let (send, receive) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if send.send(PathBuf::from(line)).is_err() {
-                break;
-            }
-        }
-    });
     let deadline = std::time::Instant::now() + budget;
-    let mut paths = Vec::new();
-    while paths.len() < SCAN {
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
-        match receive.recv_timeout(left) {
-            Ok(path) => paths.push(path),
-            Err(_) => break,
-        }
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-    Ok(paths)
+    let ran =
+        crate::process_guard::run_until(command.arg(predicate(query)), SCAN * PATH_BYTES, &|| {
+            std::time::Instant::now() >= deadline
+        })
+        .map_err(|_| "파일 색인을 읽지 못했어요.")?;
+    Ok(listed(&ran.stdout))
+}
+
+fn listed(output: &[u8]) -> Vec<PathBuf> {
+    String::from_utf8_lossy(output)
+        .split_inclusive('\n')
+        .filter_map(|line| line.strip_suffix('\n'))
+        .take(SCAN)
+        .map(PathBuf::from)
+        .collect()
 }
 
 fn launch(path: &Path, reveal: bool) -> Result<(), String> {
@@ -679,6 +667,13 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, "fixture").unwrap();
         path.to_owned()
+    }
+
+    #[test]
+    fn a_path_cut_off_by_the_time_limit_is_left_out() {
+        let expected = ["/a/one.txt", "/a/둘.txt"].map(PathBuf::from);
+        assert_eq!(listed("/a/one.txt\n/a/둘.txt\n/a/thr".as_bytes()), expected);
+        assert_eq!(listed(&b"/a\n".repeat(SCAN + 3)).len(), SCAN);
     }
 
     #[test]

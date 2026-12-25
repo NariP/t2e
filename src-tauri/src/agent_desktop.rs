@@ -20,7 +20,7 @@ mod words;
 use request::Request;
 use session::NamespaceData;
 
-const MAX_STDOUT_BYTES: u64 = 4_194_304;
+const MAX_STDOUT_BYTES: usize = 4_194_304;
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(35);
 static BINARY: OnceLock<PathBuf> = OnceLock::new();
 static ACTING: Mutex<(usize, Option<Instant>)> = Mutex::new((0, None));
@@ -97,43 +97,18 @@ fn invoke(
     args: &[String],
     deadline: Instant,
 ) -> Result<Value, String> {
-    use std::{io::Read, process::Stdio, sync::mpsc};
     if Instant::now() >= deadline {
         return Ok(unknown_result());
     }
-    let mut child = desktop_command(binary, root, namespace)?
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "Mac 앱 제어 도구를 실행하지 못했어요.")?;
-    let stdout = child.stdout.take().unwrap();
-    let (send, receive) = mpsc::sync_channel(1);
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let read = stdout.take(MAX_STDOUT_BYTES + 1).read_to_end(&mut bytes);
-        let _ = send.send(read.map(|_| bytes));
-    });
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Ok(unknown_result());
-            }
-        }
-    }
-    let Ok(Ok(bytes)) = receive.recv_timeout(deadline.saturating_duration_since(Instant::now()))
-    else {
-        return Ok(unknown_result());
-    };
-    if bytes.len() as u64 > MAX_STDOUT_BYTES {
+    let mut command = desktop_command(binary, root, namespace)?;
+    let ran = crate::process_guard::run_until(command.args(args), MAX_STDOUT_BYTES + 1, &|| {
+        Instant::now() >= deadline
+    })
+    .map_err(|_| "Mac 앱 제어 도구를 실행하지 못했어요.")?;
+    if ran.status.is_none() || ran.stdout.len() > MAX_STDOUT_BYTES {
         return Ok(unknown_result());
     }
-    Ok(serde_json::from_slice::<Value>(&bytes)
+    Ok(serde_json::from_slice::<Value>(&ran.stdout)
         .ok()
         .filter(|value| value["ok"].is_boolean())
         .unwrap_or_else(unknown_result))

@@ -94,8 +94,7 @@ fn execute(read_only: bool, args: &Value, run: &Runner<'_>) -> Result<Value, Str
 }
 
 fn spawn(script: &Script<'_>) -> Result<Finished, String> {
-    use std::io::Read;
-    use std::process::{Command, Stdio};
+    use std::process::Command;
     let mut command = match script.language {
         Language::Shell => {
             let mut command = Command::new("/bin/zsh");
@@ -116,53 +115,16 @@ fn spawn(script: &Script<'_>) -> Result<Finished, String> {
     if let Some(home) = std::env::var_os("HOME") {
         command.current_dir(home);
     }
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|_| "스크립트를 시작하지 못했어요.")?;
-    let read = |pipe: Option<Box<dyn Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut text = Vec::new();
-            if let Some(pipe) = pipe {
-                let _ = pipe.take(4 * MAX_OUTPUT as u64).read_to_end(&mut text);
-            }
-            String::from_utf8_lossy(&text).into_owned()
-        })
-    };
-    let stdout = read(
-        child
-            .stdout
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-    );
-    let stderr = read(
-        child
-            .stderr
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-    );
     let deadline = std::time::Instant::now() + script.wait;
-    let (code, timed_out) = loop {
-        match child
-            .try_wait()
-            .map_err(|_| "스크립트 상태를 읽지 못했어요.")?
-        {
-            Some(status) => break (status.code(), false),
-            None if std::time::Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break (None, true);
-            }
-            None => std::thread::sleep(Duration::from_millis(20)),
-        }
-    };
+    let ran = crate::process_guard::run_until(&mut command, 4 * MAX_OUTPUT, &|| {
+        std::time::Instant::now() >= deadline
+    })
+    .map_err(|_| "스크립트를 실행하지 못했어요.")?;
     Ok(Finished {
-        code,
-        stdout: stdout.join().unwrap_or_default(),
-        stderr: stderr.join().unwrap_or_default(),
-        timed_out,
+        code: ran.status.and_then(|status| status.code()),
+        stdout: String::from_utf8_lossy(&ran.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&ran.stderr).into_owned(),
+        timed_out: ran.status.is_none(),
     })
 }
 
