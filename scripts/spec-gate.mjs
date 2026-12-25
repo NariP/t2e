@@ -1,13 +1,16 @@
 import { existsSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import { dirname, relative, resolve } from "node:path";
+import { RUST_TEST_FILE, inTests } from "./rust-test-code.mjs";
 
 const PRIVATE_DOC_RE =
   /^(?:plans\/|\.agents\/|docs\/spec\/|(?:AGENTS|GOAL|SPEC|CLAUDE|GEMINI)\.md$)/iu;
 const PRODUCT_SRC_RE =
   /^(?:src-tauri\/src|desktop-ui\/src|integrations\/[^/]+\/src|addons\/[^/]+\/src)\//u;
 const TEST_FILE_RE =
-  /(?:^tests\/|^quality\/rust-properties\/tests\/|^src-tauri\/tests\/|^integrations\/[^/]+\/tests\/|\.(?:test|spec)\.[cm]?[jt]sx?$)/u;
+  /(?:^tests\/|^quality\/rust-properties\/tests\/|^src-tauri\/tests\/|^(?:integrations\/[^/]+|desktop-ui)\/tests\/|\.(?:test|spec)\.[cm]?[jt]sx?$)/u;
+const isTestFile = (file) => TEST_FILE_RE.test(file) || RUST_TEST_FILE.test(file);
+const NO_TEST_RE = /^No-Test:[ \t]*(.*)$/imu;
 
 function stripCodeFromMarkdown(text) {
   return text.replace(/```[\s\S]*?```/gu, "").replace(/`[^`\n]*`/gu, "");
@@ -282,7 +285,43 @@ export async function inspectSpecIntegrity(root = process.cwd()) {
   return { errors, scopeIds, hasSpec, isSplit: !hasMonolith && hasSpec };
 }
 
-export function inspectCommitGovernance({ stagedFiles, message, scopeIds, hasSpec }) {
+export function changedLines(diff) {
+  const changed = new Map();
+  let file = null;
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("diff --git ")) file = null;
+    const named = /^\+\+\+ b\/(.+)$/u.exec(line);
+    if (named) {
+      file = named[1];
+      changed.set(file, []);
+    }
+    const hunk = file && /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/u.exec(line);
+    if (!hunk) continue;
+    const start = Number(hunk[1]);
+    const size = hunk[2] === undefined ? 1 : Number(hunk[2]);
+    for (let i = 0; i < (size || 2); i++) changed.get(file).push(start + i);
+  }
+  return changed;
+}
+
+function stagedInlineTests(stagedFiles, git) {
+  const files = stagedFiles.filter(
+    (file) => file.endsWith(".rs") && PRODUCT_SRC_RE.test(file) && !isTestFile(file),
+  );
+  if (!files.length) return [];
+  const diff = git(["diff", "--cached", "-U0", "--no-color", "--diff-filter=AM", "--", ...files]);
+  return [...changedLines(diff)]
+    .filter(([file, lines]) => inTests(file, git(["show", `:${file}`]), lines))
+    .map(([file]) => file);
+}
+
+export function inspectCommitGovernance({
+  stagedFiles,
+  message,
+  scopeIds,
+  hasSpec,
+  inlineTests = [],
+}) {
   const errors = [];
   const refs = extractSpecRefs(message);
   for (const ref of refs) {
@@ -296,7 +335,7 @@ export function inspectCommitGovernance({ stagedFiles, message, scopeIds, hasSpe
   const isFeat = /^Feat(?:\([^)]+\))?:/iu.test(firstLine);
   const isFix = /^Fix(?:\([^)]+\))?:/iu.test(firstLine);
   const touchesProductSrc = stagedFiles.some(
-    (file) => PRODUCT_SRC_RE.test(file) && !TEST_FILE_RE.test(file),
+    (file) => PRODUCT_SRC_RE.test(file) && !isTestFile(file),
   );
 
   if (!touchesProductSrc || (!isFeat && !isFix)) {
@@ -307,28 +346,21 @@ export function inspectCommitGovernance({ stagedFiles, message, scopeIds, hasSpe
   const hasStagedSpec = stagedFiles.some(
     (file) => file === "SPEC.md" || file.startsWith("docs/spec/"),
   );
-  const hasStagedTest = stagedFiles.some((file) => TEST_FILE_RE.test(file));
+  const hasStagedTest = stagedFiles.some(isTestFile) || inlineTests.length > 0;
+  const untested = NO_TEST_RE.exec(message)?.[1].trim();
 
-  if (isFeat) {
-    if (hasSpec) {
-      if (!hasStagedSpec && !hasValidRef) {
-        errors.push(
-          "Feat commits modifying product source must stage SPEC.md or include a valid `Spec-Ref: <ID>` trailer",
-        );
-      }
-    } else if (!hasStagedTest && !hasValidRef) {
-      errors.push(
-        "Feat commits modifying product source must include a staged test or valid `Spec-Ref: <ID>` trailer",
-      );
-    }
+  if (isFeat && hasSpec && !hasStagedSpec && !hasValidRef) {
+    errors.push(
+      "Feat commits modifying product source must stage SPEC.md or include a valid `Spec-Ref: <ID>` trailer",
+    );
   }
 
-  if (isFix && !hasStagedTest && !hasStagedSpec && !hasValidRef) {
+  if (!hasStagedTest && !untested) {
     errors.push(
-      hasSpec
-        ? "Fix commits modifying product source must include a staged regression test, staged SPEC.md update, or valid `Spec-Ref: <ID>` trailer"
-        : "Fix commits modifying product source must include a staged regression test or valid `Spec-Ref: <ID>` trailer",
+      `${isFeat ? "Feat" : "Fix"} commits modifying product source must change a test. If nothing can be tested, say why in a \`No-Test: <reason>\` trailer`,
     );
+  } else if (!hasStagedTest && untested.length < 20) {
+    errors.push("No-Test needs the reason nothing can be tested, as a sentence");
   }
 
   return { errors };
@@ -346,9 +378,8 @@ async function runCli() {
       errors.push("--commit-msg requires a commit message file path");
     } else {
       const { execFileSync } = await import("node:child_process");
-      const stagedFiles = execFileSync("git", ["diff", "--cached", "--name-only", "-z"], {
-        encoding: "utf8",
-      })
+      const git = (args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 1 << 26 });
+      const stagedFiles = git(["diff", "--cached", "--name-only", "-z"])
         .split("\0")
         .filter(Boolean);
       const message = await readFile(resolve(root, msgFile), "utf8");
@@ -357,6 +388,7 @@ async function runCli() {
         message,
         scopeIds: integrity.scopeIds,
         hasSpec: integrity.hasSpec,
+        inlineTests: stagedInlineTests(stagedFiles, git),
       });
       errors.push(...gov.errors);
     }

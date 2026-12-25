@@ -5,7 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { inspectCommitGovernance, inspectSpecIntegrity } from "../../scripts/spec-gate.mjs";
+import {
+  changedLines,
+  inspectCommitGovernance,
+  inspectSpecIntegrity,
+} from "../../scripts/spec-gate.mjs";
 
 async function seedFixture(root, { includeSpec = true, docsLink = "../SPEC.md" } = {}) {
   await mkdir(join(root, "quality"), { recursive: true });
@@ -71,75 +75,142 @@ test("inspectSpecIntegrity skips private links when SPEC.md is absent and flags 
   assert.ok(drift.errors.some((e) => e.includes('"F01-01" is missing from SPEC.md')));
 });
 
-test("inspectCommitGovernance enforces Spec-Ref, SPEC.md, or tests while supporting open-source mode", () => {
-  const scopeIds = new Set(["N-01", "F01-01", "AC-01", "static-checks"]);
+const scopeIds = new Set(["N-01", "F01-01", "AC-01", "static-checks"]);
+const commit = (stagedFiles, message, more = {}) =>
+  inspectCommitGovernance({ stagedFiles, message, scopeIds, hasSpec: true, ...more }).errors;
+const product = "desktop-ui/src/app.tsx";
+const tested = "desktop-ui/tests/app.test.tsx";
 
+test("a feature or fix that changes product code must come with a test, and a spec ID does not replace one", () => {
+  for (const type of ["Feat", "Fix"]) {
+    const linked = `${type}: Change\n\nSpec-Ref: F01-01\n`;
+    assert.deepEqual(commit([product, tested], linked), []);
+    assert.match(commit([product], linked)[0], /must change a test/u);
+    assert.match(commit([product, "SPEC.md"], linked)[0], /must change a test/u);
+    assert.equal(commit([product], linked).length, 1);
+  }
+  assert.deepEqual(commit([product], "Refactor: Rename\n"), []);
   assert.deepEqual(
-    inspectCommitGovernance({
-      stagedFiles: ["desktop-ui/src/app.tsx", "SPEC.md"],
-      message: "Feat: Add feature\n",
-      scopeIds,
-      hasSpec: true,
-    }).errors,
-    [],
-  );
-
-  assert.deepEqual(
-    inspectCommitGovernance({
-      stagedFiles: ["desktop-ui/src/app.tsx"],
-      message: "Feat: Add feature\n\nSpec-Ref: F01-01\n",
-      scopeIds,
-      hasSpec: true,
-    }).errors,
-    [],
-  );
-
-  const missingFeat = inspectCommitGovernance({
-    stagedFiles: ["desktop-ui/src/app.tsx"],
-    message: "Feat: Add feature without spec\n",
-    scopeIds,
-    hasSpec: true,
-  });
-  assert.equal(missingFeat.errors.length, 1);
-
-  const unknownRef = inspectCommitGovernance({
-    stagedFiles: ["desktop-ui/src/app.tsx"],
-    message: "Fix: Bug\n\nSpec-Ref: NOPE-99\n",
-    scopeIds,
-    hasSpec: true,
-  });
-  assert.match(unknownRef.errors[0], /Unknown Spec-Ref ID "NOPE-99"/);
-
-  const missingFix = inspectCommitGovernance({
-    stagedFiles: ["src-tauri/src/lib.rs"],
-    message: "Fix: Handle empty input\n",
-    scopeIds,
-    hasSpec: true,
-  });
-  assert.equal(missingFix.errors.length, 1);
-
-  assert.deepEqual(
-    inspectCommitGovernance({
-      stagedFiles: ["src-tauri/src/lib.rs", "tests/bridge/sample.test.mjs"],
-      message: "Fix: Handle empty input\n",
-      scopeIds,
-      hasSpec: false,
-    }).errors,
-    [],
-  );
-
-  assert.deepEqual(
-    inspectCommitGovernance({
-      stagedFiles: ["scripts/spec-gate.mjs", "tests/factory/spec-gate.test.mjs"],
-      message: "Chore: Tighten static gate\n",
-      scopeIds,
-      hasSpec: true,
-    }).errors,
+    commit(
+      ["scripts/spec-gate.mjs", "tests/factory/spec-gate.test.mjs"],
+      "Chore: Tighten static gate\n",
+    ),
     [],
   );
 });
 
+test("Rust tests count wherever they live: test files beside the code and test code inside a changed file", () => {
+  const fix = "Fix: Handle empty input\n";
+  for (const file of [
+    "src-tauri/src/remote/tests.rs",
+    "src-tauri/src/organizations/project_git_tests.rs",
+    "src-tauri/src/workspace/tools/tests/bots.rs",
+    "src-tauri/tests/integration/remote.rs",
+    "tests/bridge/sample.test.mjs",
+  ])
+    assert.deepEqual(commit(["src-tauri/src/lib.rs", file], fix), [], file);
+  assert.deepEqual(commit(["src-tauri/src/remote/tests.rs"], "Fix: Steady a test\n"), []);
+  assert.deepEqual(
+    commit(["src-tauri/src/lib.rs"], fix, { inlineTests: ["src-tauri/src/lib.rs"] }),
+    [],
+  );
+  assert.match(commit(["src-tauri/src/lib.rs"], fix)[0], /must change a test/u);
+});
+
+test("a change nothing can test says why in a No-Test trailer", () => {
+  const fix = (trailer) => commit([product], `Fix: Widen the shadow margin\n\n${trailer}\n`);
+  assert.deepEqual(
+    fix("No-Test: Only the drawn margin changes; nothing observable to assert."),
+    [],
+  );
+  assert.match(fix("No-Test: later")[0], /No-Test needs the reason/u);
+  assert.match(fix("No-Test:")[0], /must change a test/u);
+});
+
+test("a feature still names its spec, and an unknown spec ID is refused", () => {
+  assert.match(
+    commit([product, tested], "Feat: Add feature\n")[0],
+    /SPEC\.md or include a valid `Spec-Ref/u,
+  );
+  assert.deepEqual(commit([product, tested, "SPEC.md"], "Feat: Add feature\n"), []);
+  assert.deepEqual(commit([product, tested], "Feat: Add feature\n", { hasSpec: false }), []);
+  assert.deepEqual(commit([product, tested], "Fix: Bug\n"), []);
+  assert.match(
+    commit([product, tested], "Fix: Bug\n\nSpec-Ref: NOPE-99\n")[0],
+    /Unknown Spec-Ref ID "NOPE-99"/u,
+  );
+});
+
+test("the lines a staged diff changes are read per file, with a removal counted where it happened", () => {
+  const diff = [
+    "diff --git a/src-tauri/src/a.rs b/src-tauri/src/a.rs",
+    "--- a/src-tauri/src/a.rs",
+    "+++ b/src-tauri/src/a.rs",
+    "@@ -3 +3,2 @@ fn a() {",
+    "+one",
+    "+two",
+    "@@ -10,2 +10,0 @@",
+    "-gone",
+    "-gone",
+    "diff --git a/src-tauri/src/b.rs b/src-tauri/src/b.rs",
+    "--- a/src-tauri/src/b.rs",
+    "+++ b/src-tauri/src/b.rs",
+    "@@ -1 +1 @@",
+    "+b",
+  ].join("\n");
+  assert.deepEqual(
+    [...changedLines(diff)],
+    [
+      ["src-tauri/src/a.rs", [3, 4, 10, 11]],
+      ["src-tauri/src/b.rs", [1]],
+    ],
+  );
+});
+
 const gate = fileURLToPath(new URL("../../scripts/spec-gate.mjs", import.meta.url));
+
+test("the commit hook reads test changes inside a staged Rust file from the index", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "t2e-spec-commit-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await seedFixture(root, { includeSpec: false, docsLink: "spec/README.md" });
+  await mkdir(join(root, "src-tauri/src"), { recursive: true });
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
+  );
+  const git = (...args) => {
+    const done = spawnSync(
+      "git",
+      ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
+      {
+        cwd: root,
+        env,
+        encoding: "utf8",
+      },
+    );
+    assert.equal(done.status, 0, done.stderr);
+  };
+  const file = join(root, "src-tauri/src/sum.rs");
+  const code = (sum, expected) =>
+    `pub fn sum(a: u8, b: u8) -> u8 {\n    ${sum}\n}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn adds() {\n        assert_eq!(super::sum(1, 2), ${expected});\n    }\n}\n`;
+  await writeFile(file, code("a + b", 3));
+  await writeFile(join(root, "message"), "Fix: Stop the sum from overflowing\n");
+  git("init", "-q");
+  git("add", "-A");
+  git("commit", "-q", "-m", "Chore: Start");
+  const hook = () =>
+    spawnSync(process.execPath, [gate, "--commit-msg", "message"], {
+      cwd: root,
+      env,
+      encoding: "utf8",
+    });
+  await writeFile(file, code("a.saturating_add(b)", 3));
+  git("add", "-A");
+  assert.equal(hook().status, 1);
+  assert.match(hook().stderr, /must change a test/u);
+  await writeFile(file, code("a.saturating_add(b)", "3 "));
+  git("add", "-A");
+  assert.equal(hook().status, 0, hook().stderr);
+});
 
 const shards = {
   "README.md": "# Spec\n\n- [One](01-one.md): N-01\n- [Two](./02-two.md#rows)\n",
@@ -272,7 +343,11 @@ test("a staged spec shard satisfies the commit rule like SPEC.md does", () => {
   for (const type of ["Feat", "Fix"])
     assert.deepEqual(
       inspectCommitGovernance({
-        stagedFiles: ["desktop-ui/src/app.tsx", "docs/spec/01-one.md"],
+        stagedFiles: [
+          "desktop-ui/src/app.tsx",
+          "desktop-ui/tests/app.test.tsx",
+          "docs/spec/01-one.md",
+        ],
         message: `${type}: Change\n`,
         scopeIds: new Set(["N-01"]),
         hasSpec: true,
