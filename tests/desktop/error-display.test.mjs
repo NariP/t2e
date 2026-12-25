@@ -184,7 +184,10 @@ test("a failed connector credential change is told next to the form in plain wor
       return null;
     },
   };
-  const ui = mountDesktop(await fixture, profile, { configureWindow: clock.attach });
+  const ui = mountDesktop(await fixture, profile, {
+    configureWindow: clock.attach,
+    language: "en",
+  });
   t.after(ui.close);
   await ui.click("Connector credentials");
   await ui.click("Disconnect credentials");
@@ -213,7 +216,7 @@ test("a failed connector credential change is told next to the form in plain wor
 
 test("a screen that cannot be drawn says what failed in place and draws again on retry", async (t) => {
   const code = await fixture;
-  const ui = mountDesktop(code, { invoke: async () => null }, { path: "/#screen" });
+  const ui = mountDesktop(code, { invoke: async () => null }, { path: "/#screen", language: "en" });
   t.after(ui.close);
   ui.doc.defaultView.broken = true;
   ui.doc.defaultView.console.error = () => {};

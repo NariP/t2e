@@ -25,7 +25,7 @@ export function fakeCommands(responses, fallback) {
   };
 }
 
-export async function renderComponent(t, { component, invoke, setup = "" }) {
+export async function renderComponent(t, { component, invoke, setup = "", language }) {
   const bundle = await buildUi({
     stdin: {
       resolveDir: src,
@@ -52,7 +52,7 @@ export async function renderComponent(t, { component, invoke, setup = "" }) {
       "import.meta.env.MODE": '"test"',
     },
   });
-  const view = mountDesktop(bundle.outputFiles[0].text, { invoke });
+  const view = mountDesktop(bundle.outputFiles[0].text, { invoke }, { language });
   t.after(() => view.close());
   await view.doc.defaultView.ready;
   let user;

@@ -47,10 +47,17 @@ export async function waitFor(read, description, { timeout = 30000, interval = 2
 export function mountDesktop(
   code,
   profile,
-  { events = false, path = "/", visible = false, storage = {}, configureWindow } = {},
+  {
+    events = false,
+    path = "/",
+    visible = false,
+    storage = {},
+    configureWindow,
+    language = "ko",
+  } = {},
 ) {
   const dom = new JSDOM(
-    '<!doctype html><html lang="en"><body><div id="root"></div></body></html>',
+    `<!doctype html><html lang="${language}"><body><div id="root"></div></body></html>`,
     {
       url: new URL(path, "https://fixture.invalid").href,
       runScripts: "outside-only",

@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { renderComponent } from "../support/ui.mjs";
 
-async function render(t, component, invoke, setup = "") {
-  const view = await renderComponent(t, { component, invoke, setup });
+async function render(t, component, invoke, setup = "", language = undefined) {
+  const view = await renderComponent(t, { component, invoke, setup, language });
   return view.doc.defaultView;
 }
 
@@ -125,6 +125,7 @@ test("a failed deployment closes once, refreshes and never reports into a differ
  import {commitDeployment} from "./components/deployment-confirmation";
  window.submit=commitDeployment;
  `,
+    "en",
   );
   const events = [];
   const options = {

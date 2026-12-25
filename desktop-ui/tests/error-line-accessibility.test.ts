@@ -38,12 +38,16 @@ const bundle = build({
 
 test("an error about the missing Accessibility permission offers to open that setting, and no other error does", async (t) => {
   const called: string[] = [];
-  const view = mountDesktop(await bundle, {
-    invoke: async (command: string) => {
-      called.push(command);
-      return null;
+  const view = mountDesktop(
+    await bundle,
+    {
+      invoke: async (command: string) => {
+        called.push(command);
+        return null;
+      },
     },
-  });
+    { language: "en" },
+  );
   t.after(() => view.close());
   const w = view.doc.defaultView;
   const offer = () =>
