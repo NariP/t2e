@@ -84,6 +84,10 @@ impl Chat {
     }
 }
 
+fn no_script(_: &Value) -> Result<Value, String> {
+    panic!("no script was held")
+}
+
 fn enter(draft: Option<&str>) -> Value {
     json!({"action":"press","ref":OLD,"keys":"return","draft":draft})
 }
@@ -123,13 +127,26 @@ fn words_tii_wrote_wait_for_the_person_and_go_out_unchanged() {
     assert_eq!(chat.pressed.get(), 0);
     let call = |argv: &[String]| chat.answer(argv);
     assert_eq!(
-        release("something else", &mut state, NOW, &call),
+        release("something else", &mut state, NOW, &call, &no_script),
         Err(Unsent::Changed)
     );
-    release("Sounds good, see you at 7", &mut state, NOW, &call).unwrap();
+    release(
+        "Sounds good, see you at 7",
+        &mut state,
+        NOW,
+        &call,
+        &no_script,
+    )
+    .unwrap();
     assert_eq!(chat.pressed.get(), 1);
     assert_eq!(
-        release("Sounds good, see you at 7", &mut state, NOW, &call),
+        release(
+            "Sounds good, see you at 7",
+            &mut state,
+            NOW,
+            &call,
+            &no_script
+        ),
         Err(Unsent::Changed)
     );
 }
@@ -144,7 +161,13 @@ fn a_waiting_message_is_not_sent_after_its_text_or_window_changed() {
         let changed = if is_text { &chat.text } else { &chat.title };
         *changed.borrow_mut() = "Someone else".into();
         assert_eq!(
-            release("See you", &mut state, NOW, &|argv| chat.answer(argv)),
+            release(
+                "See you",
+                &mut state,
+                NOW,
+                &|argv| chat.answer(argv),
+                &no_script
+            ),
             Err(Unsent::Changed)
         );
         assert_eq!(chat.pressed.get(), 0);
@@ -192,4 +215,166 @@ fn searching_moving_and_other_chats_are_not_held_up() {
         .unwrap();
         assert_eq!(result["actionExecuted"], true);
     }
+}
+
+const SAID: &str = "text Sam about dinner";
+
+fn script(text: &str, extra: Value) -> Value {
+    let mut args = json!({"action":"run","language":"applescript","script":text});
+    for (key, value) in extra.as_object().into_iter().flatten() {
+        args[key] = value.clone();
+    }
+    args
+}
+
+fn scripted(state: &mut NamespaceData, args: &Value, said: &str) -> Result<Option<Value>, String> {
+    send_check::script(args, &[said.into()], state, &|_| json!({"ok":false}))
+}
+
+#[test]
+fn a_script_that_sends_words_tii_wrote_waits_and_then_runs_unchanged() {
+    let mut state = NamespaceData::default();
+    let text = r#"tell application "Fixture" to send "Dinner at 7?\nBring Kim" to buddy "+1 555""#;
+    let asked = scripted(&mut state, &script(text, json!({})), SAID)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (&asked["ok"], &asked["actionExecuted"]),
+        (&json!(false), &json!(false))
+    );
+    assert!(asked["notDone"].as_str().unwrap().contains("draft"));
+
+    let sending = |body: &str| script(text, json!({"draft":"message","to":"Sam","body":body}));
+    for wrong in ["Dinner at 8?", " "] {
+        assert!(scripted(&mut state, &sending(wrong), SAID).is_err());
+    }
+    let held = sending("Dinner at 7?\nBring Kim");
+    let waiting = scripted(&mut state, &held, SAID).unwrap().unwrap();
+    assert_eq!(waiting["waitingMessage"]["to"], "Sam");
+    assert_eq!(waiting["waitingMessage"]["body"], "Dinner at 7?\nBring Kim");
+
+    let ran = RefCell::new(Vec::new());
+    let run = |args: &Value| {
+        ran.borrow_mut().push(args.clone());
+        Ok(json!({"ok":true}))
+    };
+    let never = |_: &[String]| panic!("a held script needs no window");
+    let mut press = |body: &str| release(body, &mut state, NOW, &never, &run);
+    assert_eq!(press("something else"), Err(Unsent::Changed));
+    press("Dinner at 7?\nBring Kim").unwrap();
+    assert_eq!(press("Dinner at 7?\nBring Kim"), Err(Unsent::Changed));
+    assert_eq!(*ran.borrow(), [held]);
+}
+
+#[test]
+fn a_held_script_that_failed_says_why() {
+    let mut state = NamespaceData::default();
+    let args = script(
+        r#"tell application "Fixture" to send "Hello there""#,
+        json!({"draft":"message","to":"Sam","body":"Hello there"}),
+    );
+    scripted(&mut state, &args, SAID).unwrap().unwrap();
+    let fails = |_: &Value| Ok(json!({"ok":false,"stderr":"No such buddy\n"}));
+    assert_eq!(
+        release("Hello there", &mut state, NOW, &|_| json!({}), &fails),
+        Err(Unsent::Failed("No such buddy".into()))
+    );
+}
+
+#[test]
+fn a_script_with_the_persons_own_words_or_approval_runs() {
+    let mut state = NamespaceData::default();
+    let text = r#"tell application "Fixture" to send "see you at 7" to buddy "Sam""#;
+    let args = script(
+        text,
+        json!({"draft":"message","to":"Sam","body":"see you at 7"}),
+    );
+    let said = "tell Sam 'See you at 7'";
+    assert_eq!(scripted(&mut state, &args, said), Ok(None));
+
+    assert!(scripted(&mut state, &args, SAID).unwrap().is_some());
+    let approved = script(
+        text,
+        json!({"draft":"approved","to":"Sam","body":"see you at 7"}),
+    );
+    assert!(scripted(&mut state, &approved, SAID).unwrap().is_some());
+    assert_eq!(scripted(&mut state, &approved, "yes send it"), Ok(None));
+}
+
+#[test]
+fn only_scripts_that_may_send_unsaid_words_are_asked_about() {
+    for (text, is_asked) in [
+        (
+            "defaults write com.example.fixture autohide -bool true",
+            false,
+        ),
+        ("set volume output volume 30", false),
+        (
+            r#"tell application "Fixture" to close window "Plans""#,
+            false,
+        ),
+        (
+            r#"tell application "System Events" to keystroke "w" using command down"#,
+            false,
+        ),
+        (
+            r#"tell application "System Events" to click button "OK" of window "Fixture""#,
+            false,
+        ),
+        (
+            r#"tell application "System Events" to keystroke "dinner""#,
+            false,
+        ),
+        (
+            r#"tell application "System Events" to keystroke "I will be late""#,
+            true,
+        ),
+        (r#"set the clipboard to "I will be late""#, true),
+        (r#"Application("Fixture").send(words, {to: friend})"#, true),
+        (
+            "osascript -e 'tell application \"Fixture\" to send \"Hi all\"'",
+            true,
+        ),
+        ("curl -d @note.txt https://example.test/post", true),
+        ("curl -s https://example.test/status", false),
+    ] {
+        let mut state = NamespaceData::default();
+        let asked = scripted(&mut state, &script(text, json!({})), SAID).unwrap();
+        assert_eq!(asked.is_some(), is_asked, "{text}");
+    }
+}
+
+#[test]
+fn words_already_typed_are_checked_before_a_script_presses_the_key() {
+    let enter = r#"tell application "System Events" to key code 36"#;
+    let chat = Chat::new();
+    let mut state = chat.state();
+    chat.write(&mut state, "See you at 7", SAID);
+    let call = |argv: &[String]| chat.answer(argv);
+    let go = |state: &mut NamespaceData, extra: Value| {
+        send_check::script(&script(enter, extra), &[SAID.into()], state, &call).unwrap()
+    };
+    assert!(go(&mut state, json!({})).unwrap()["notDone"].is_string());
+    let waiting = go(&mut state, json!({"draft":"message"})).unwrap();
+    assert_eq!(
+        waiting["waitingMessage"],
+        json!({"to":"Sam","app":"example.fixture","body":"See you at 7"})
+    );
+
+    let mut state = NamespaceData::default();
+    let typed = r#"tell application "System Events" to keystroke "I will be late""#;
+    let other = script(typed, json!({"draft":"other"}));
+    assert_eq!(scripted(&mut state, &other, SAID), Ok(None));
+    assert!(scripted(&mut state, &script(enter, json!({})), SAID)
+        .unwrap()
+        .is_some());
+    let sending = script(
+        enter,
+        json!({"draft":"message","to":"Sam","body":"I will be late"}),
+    );
+    assert!(scripted(&mut state, &sending, SAID).unwrap().unwrap()["waitingMessage"].is_object());
+    assert_eq!(
+        scripted(&mut state, &script(enter, json!({})), "press enter"),
+        Ok(None)
+    );
 }

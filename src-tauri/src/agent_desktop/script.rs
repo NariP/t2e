@@ -1,7 +1,15 @@
 use serde_json::{json, Value};
 use std::time::Duration;
 
-const OPTIONS: &[&str] = &["action", "script", "language", "timeoutSeconds"];
+const OPTIONS: &[&str] = &[
+    "action",
+    "script",
+    "language",
+    "timeoutSeconds",
+    "draft",
+    "to",
+    "body",
+];
 const MAX_SCRIPT: usize = 8000;
 const MAX_OUTPUT: usize = 8000;
 const DEFAULT_SECONDS: u64 = 20;
@@ -36,7 +44,7 @@ fn clipped(text: &str) -> (String, bool) {
     (kept, cut)
 }
 
-pub(super) fn execute(read_only: bool, args: &Value, run: &Runner<'_>) -> Result<Value, String> {
+pub(super) fn parse(read_only: bool, args: &Value) -> Result<Script<'_>, String> {
     if args
         .as_object()
         .is_none_or(|o| o.keys().any(|key| !OPTIONS.contains(&key.as_str())))
@@ -63,11 +71,15 @@ pub(super) fn execute(read_only: bool, args: &Value, run: &Runner<'_>) -> Result
             .filter(|n| (1..=MAX_SECONDS).contains(n))
             .ok_or("timeoutSeconds는 1에서 60 사이여야 해요.")?,
     };
-    let done = run(&Script {
+    Ok(Script {
         language,
         text,
         wait: Duration::from_secs(seconds),
-    })?;
+    })
+}
+
+fn execute(read_only: bool, args: &Value, run: &Runner<'_>) -> Result<Value, String> {
+    let done = run(&parse(read_only, args)?)?;
     let (stdout, stdout_cut) = clipped(&done.stdout);
     let (stderr, stderr_cut) = clipped(&done.stderr);
     Ok(json!({

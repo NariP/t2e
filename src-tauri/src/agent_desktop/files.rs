@@ -335,7 +335,10 @@ impl Shown {
 }
 
 fn spaceless(text: &str) -> String {
-    text.split_whitespace().collect::<String>().to_lowercase()
+    super::words::composed(text)
+        .split_whitespace()
+        .collect::<String>()
+        .to_lowercase()
 }
 
 fn added(path: &Path) -> Option<std::time::SystemTime> {

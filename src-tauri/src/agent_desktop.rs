@@ -15,6 +15,7 @@ mod request;
 mod script;
 mod send_check;
 mod session;
+mod words;
 
 use request::Request;
 use session::NamespaceData;
@@ -255,6 +256,15 @@ pub(crate) fn run_for(
         return files::run(read_only, args, request);
     }
     if script::handles(args) {
+        let script = script::parse(read_only, args)?;
+        if let Some(said) = said.filter(|_| words::reach(script.text).is_some()) {
+            let asked = connected(root, org, thread, &Value::Null, &mut |state, call| {
+                Ok(send_check::script(args, said, state, call)?.unwrap_or_else(|| json!({})))
+            })?;
+            if asked["command"].is_string() {
+                return Ok(asked);
+            }
+        }
         return script::run(read_only, args);
     }
     let now = crate::clock::now();
@@ -291,18 +301,35 @@ pub(crate) fn send_held(root: &Path, org: &str, thread: &str, body: &str) -> Res
     let now = crate::clock::now();
     let mut sent = Err(Unsent::Changed);
     connected(root, org, thread, &Value::Null, &mut |state, call| {
-        sent = release(body, state, now, call);
+        sent = release(body, state, now, call, &|args| script::run(false, args));
         Ok(json!({}))
     })
     .map_err(Unsent::Failed)?;
     sent
 }
 
-fn release(body: &str, state: &mut NamespaceData, now: i64, call: &Call<'_>) -> Result<(), Unsent> {
+type RunScript<'a> = dyn Fn(&Value) -> Result<Value, String> + 'a;
+
+fn release(
+    body: &str,
+    state: &mut NamespaceData,
+    now: i64,
+    call: &Call<'_>,
+    run_script: &RunScript<'_>,
+) -> Result<(), Unsent> {
     let mut sending = std::mem::take(&mut state.sending);
     let held = sending.release(body, call);
     state.sending = sending;
-    let result = execute(&held?, false, state, now, call).map_err(|_| Unsent::Changed)?;
+    let held = held?;
+    if script::handles(&held) {
+        let done = run_script(&held).map_err(Unsent::Failed)?;
+        if done["ok"] == true {
+            return Ok(());
+        }
+        let reason = done["stderr"].as_str().unwrap_or_default().trim();
+        return Err(Unsent::Failed(reason.into()));
+    }
+    let result = execute(&held, false, state, now, call).map_err(|_| Unsent::Changed)?;
     if result["actionExecuted"] == true {
         return Ok(());
     }
@@ -366,6 +393,7 @@ fn connected(
 pub(crate) use files::{run_offered, suggested};
 pub(crate) use request::{is_blocked_app, permit};
 pub(crate) use send_check::Unsent;
+pub(crate) use words::letters;
 
 pub(crate) fn front_window_id(
     root: &Path,

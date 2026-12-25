@@ -1,7 +1,11 @@
+use crate::agent_desktop::letters;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::sync::Mutex;
+use std::{
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 
 const KEPT: i64 = 200;
 const READS: &[&str] = &["", "status", "list_apps", "list_windows", "snapshot", "get"];
@@ -37,12 +41,38 @@ impl Opened {
 
     pub(super) fn label(&self) -> String {
         match self {
-            Self::Path(path) => std::path::Path::new(path)
+            Self::Path(path) => Path::new(path)
                 .file_name()
                 .map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned()),
             Self::App(app) => app.clone(),
         }
     }
+}
+
+impl Opened {
+    fn lasts(&self, request: &str, home: &Path) -> bool {
+        let Self::Path(target) = self else {
+            return true;
+        };
+        let path = Path::new(target);
+        let is_app = path.extension().is_some_and(|ext| ext == "app");
+        let is_home_folder = path.parent() == Some(home) && path.extension().is_none();
+        if !path.is_absolute() || is_app || is_home_folder {
+            return true;
+        }
+        let request = letters(request);
+        [path.file_stem(), path.file_name()]
+            .into_iter()
+            .flatten()
+            .map(|name| letters(&name.to_string_lossy()))
+            .any(|name| name.chars().count() > 1 && request.contains(&name))
+    }
+}
+
+fn home() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default()
 }
 
 enum Seen {
@@ -197,6 +227,9 @@ pub(crate) fn remember(
     opened: &Opened,
     now: i64,
 ) -> Result<(), String> {
+    if !opened.lasts(text, &home()) {
+        return forget(db, Some(text)).map(|_| ());
+    }
     let (action, target) = opened.stored();
     let renewed = db
         .execute(
@@ -228,7 +261,15 @@ pub(super) fn recall(db: &Connection, text: &str) -> Result<Option<Opened>, Stri
         )
         .optional()
         .map_err(crate::err)?;
-    Ok(row.and_then(|(action, target)| Opened::restored(&action, target)))
+    let opened = row.and_then(|(action, target)| Opened::restored(&action, target));
+    if opened
+        .as_ref()
+        .is_some_and(|opened| !opened.lasts(text, &home()))
+    {
+        forget(db, Some(text))?;
+        return Ok(None);
+    }
+    Ok(opened)
 }
 
 pub(super) fn used(db: &Connection, text: &str, now: i64) -> Result<(), String> {
