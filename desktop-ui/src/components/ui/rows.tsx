@@ -34,21 +34,6 @@ export function Item({
     />
   );
 }
-export const ItemMedia = ({ className, ...props }: ComponentProps<"span">) => (
-  <span className={cls("ui-item-media", className)} {...props} />
-);
-export const ItemContent = ({ className, ...props }: ComponentProps<"span">) => (
-  <span className={cls("ui-item-content", className)} {...props} />
-);
-export const ItemTitle = ({ className, ...props }: ComponentProps<"strong">) => (
-  <strong className={cls("ui-item-title", className)} {...props} />
-);
-export const ItemDescription = ({ className, ...props }: ComponentProps<"span">) => (
-  <span className={cls("ui-item-description", className)} {...props} />
-);
-export const ItemActions = ({ className, ...props }: ComponentProps<"span">) => (
-  <span className={cls("ui-item-actions", className)} {...props} />
-);
 export function Pressable({ className, ...props }: ComponentProps<"button">) {
   return <button data-slot="pressable" className={cls("ui-pressable", className)} {...props} />;
 }

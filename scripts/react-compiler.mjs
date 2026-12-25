@@ -28,15 +28,3 @@ export async function compileReact(file, input) {
   });
   return { compiled, skipped, code: result.code, map: result.map };
 }
-
-export function reactCompiler() {
-  return {
-    name: "t2e-react-compiler",
-    enforce: "pre",
-    async transform(code, id) {
-      if (!id.includes("/src/") || id.includes("/node_modules/") || !/\.tsx?$/u.test(id)) return;
-      const result = await compileReact(id, code);
-      return result.compiled ? { code: result.code, map: result.map } : undefined;
-    },
-  };
-}

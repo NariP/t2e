@@ -40,7 +40,6 @@ function nowPlaying({ players, last }: Players, preferredOrg: string) {
   const preferred = players[preferredOrg];
   return preferred?.player.ready ? preferred : all.find((s) => s.player.ready) || preferred;
 }
-export const useYoutubePlayer = (org: string) => usePlayers((state) => state.players[org]);
 export const useNowPlayingYoutubePlayer = (org: string) =>
   usePlayers((state) => nowPlaying(state, org));
 export function publishYoutubePlayer(org: string, value: PlayerSnapshot) {

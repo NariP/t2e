@@ -76,52 +76,6 @@ export function useDefaultProjectFolder(org: string) {
   return { path, shortPath: path ? shortFolderPath(path) : "", busy, error, change };
 }
 
-export function DefaultProjectFolder({ org }: { org: string }) {
-  const [path, setPath] = useState("");
-  const [open, setOpen] = useState(false);
-  const { busy, error, run: execute } = useAction("");
-  function update(change: boolean) {
-    void execute(async () => {
-      const parent = change ? await pickFolder() : undefined;
-      if (parent === null) return;
-      const info = await projectFolder<{ path: string }>({ org, parent });
-      setPath(info.path);
-    }, folderError);
-  }
-  if (!localFolders) return null;
-  return (
-    <div className="min-w-0">
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        aria-expanded={open}
-        onClick={() => {
-          setOpen(!open);
-          if (!open) update(false);
-        }}
-      >
-        기본 폴더
-      </Button>
-      {open && (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="break-all">{path}</span>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            onClick={() => update(true)}
-          >
-            폴더 변경
-          </Button>
-          <ErrorLine>{error}</ErrorLine>
-        </div>
-      )}
-    </div>
-  );
-}
-
 type Preview = {
   bot: boolean;
   stamp: string;

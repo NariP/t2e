@@ -102,7 +102,4 @@ export async function gitOp(
     throw Error("Git 작업을 취소했어요.");
   return call("git_op", { ...args, token: review.token });
 }
-export function onBase(g: SessionGit) {
-  return !!g.base && g.base.replace(/^origin\//, "") === g.branch;
-}
 export const shortSha = (sha?: string | null) => (sha ? sha.slice(0, 7) : "");

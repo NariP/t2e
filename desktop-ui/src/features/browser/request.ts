@@ -10,7 +10,6 @@ export const browserSteps = {
   chooseFile: ["Choose an attachment", "첨부 파일 선택"],
   publish: ["Review publication", "게시 검토"],
 } as const;
-export type BrowserStep = keyof typeof browserSteps;
 const url = z
   .string()
   .max(2048)

@@ -230,14 +230,3 @@ export function modelForTier(s: Preferences, tier: Tier, runner: RunnerId): Tier
   const cell = s.tiers[tier]?.[runner];
   return { model: cell?.model || s.models[runner], effort: cell?.effort || s.efforts[runner] };
 }
-
-export function changeHidden(
-  p: Privacy,
-  field: "organizations" | "bots",
-  id: string,
-  selected: boolean,
-) {
-  const values = p[field].filter((value) => value !== id);
-  if (selected) values.push(id);
-  return { ...p, [field]: values };
-}

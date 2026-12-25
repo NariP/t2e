@@ -106,10 +106,6 @@ export function useInstalledAddons() {
   watch();
   return useInstalled();
 }
-export function useBuiltinInstalled(panel: BuiltinPanel) {
-  watch();
-  return useInstalled((state) => state.items.some((item) => builtinOf(item) === panel));
-}
 
 export function addonTabs(items: Artifact[]): AddonTab[] {
   return items

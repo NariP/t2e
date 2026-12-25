@@ -19,11 +19,6 @@
   padding: 20px 0;
   border-block: 1px solid var(--border);
 }
-.remote-permission {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-}
 .pair-code {
   margin-top: 20px;
 }
@@ -226,17 +221,6 @@
 .remote-settings .remote-pair h3 {
   margin-bottom: 8px;
 }
-.remote-scope {
-  border: 0;
-  padding: 0;
-  margin: 0;
-  min-width: 0;
-}
-.remote-scope legend {
-  font-size: 14px;
-  font-weight: 600;
-  margin-bottom: 12px;
-}
 .remote-organizations {
   display: flex;
   flex-wrap: wrap;
@@ -260,17 +244,12 @@
   color: var(--sidebar-accent-foreground);
   font-weight: 600;
 }
-.remote-organizations input,
-.remote-permission input {
+.remote-organizations input {
   width: 16px;
   height: 16px;
   margin: 0;
   flex-shrink: 0;
   accent-color: var(--primary);
-}
-.remote-settings .remote-permission {
-  gap: var(--icon-label-gap, 8px);
-  font-weight: 500;
 }
 .remote-pair-actions {
   display: flex;

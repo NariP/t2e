@@ -47,5 +47,3 @@ export type BuiltinPanelId = keyof typeof panelCatalog;
 export const builtinPanelIds = Object.keys(panelCatalog) as BuiltinPanelId[];
 
 export const isBuiltinPanel = (id: string): id is BuiltinPanelId => Object.hasOwn(panelCatalog, id);
-
-export const panelMeta = (id: BuiltinPanelId): PanelMeta => panelCatalog[id];

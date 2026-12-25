@@ -13,10 +13,6 @@ export const preferencesStore = liveStore(repo, "t2e.preferences-changes");
 export const usePreferences = preferencesStore.useValue;
 export const updatePreferences = preferencesStore.update;
 export const loadPreferences = repo.read;
-const initial = defaults().privacy;
-export function usePrivacy() {
-  return usePreferences().value?.privacy ?? initial;
-}
 export async function handlePreferenceChat(message: string) {
   if (!applyPreferenceCommand(defaults(), message)) return null;
   let answer: string | null = null;

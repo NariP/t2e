@@ -30,5 +30,4 @@ pub async fn store_key(
     .map_err(|e| e.to_string())?
 }
 
-pub mod git;
 pub mod git_actions;

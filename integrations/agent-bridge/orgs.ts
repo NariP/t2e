@@ -33,4 +33,3 @@ export const PERSONAL: OrgId = ORGS.find(o => o.personal)?.id ?? '';
 export const isTag = (id: unknown): id is string => typeof id === 'string' && TAGS.includes(id);
 export const org = (id: string) => ORGS.find(o => o.id === id);
 export const orgName = (id: string) => org(id)?.name ?? id;
-export const orgByName = (text: string) => ORGS.find(o => [o.id, o.name, ...o.aliases].some(n => n.toLowerCase() === text.toLowerCase()));

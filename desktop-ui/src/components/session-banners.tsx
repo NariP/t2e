@@ -2,13 +2,9 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { errorMessage } from "@/lib/error-text";
 import { tagLabel } from "@/lib/orgs";
 import { type BuildLock, p2, p2Available } from "@/lib/p2-commands";
-import type { Provider } from "@/lib/providers";
 import { useVisibleInterval } from "@/lib/use-event";
-import type { Project } from "@/lib/workspace";
-import { ArrowRight } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "./ui/button";
-import { Select } from "./ui/select";
 import { StatusBadge, type StatusTone } from "./ui/status-badge";
 import "./session-banners.css";
 export type SkillPromotionSuggestion = {
@@ -141,54 +137,4 @@ export function buildContinueInProjectPrompt(
     extraNote.trim() ? `- 추가 메모: ${extraNote.trim()}` : "",
   ].filter(Boolean);
   return lines.join("\n");
-}
-
-export function ContinueInProjectAction({
-  projects,
-  defaultProjectId = "",
-  session,
-  provider = "claude",
-  onContinue,
-  compact = false,
-}: {
-  projects: Project[];
-  defaultProjectId?: string;
-  session: { title?: string; messages?: { role: string; text: string }[]; provider?: Provider };
-  provider?: Provider;
-  onContinue: (seed: { prompt: string; projectId: string; provider: Provider }) => void;
-  compact?: boolean;
-}) {
-  const own = projects.filter((p) => !p.assistant);
-  const [targetId, setTargetId] = useState(() => defaultProjectId || own[0]?.id || "");
-  const effectiveId = own.some((p) => p.id === targetId) ? targetId : (own[0]?.id ?? "");
-
-  if (!own.length) return null;
-  return (
-    <div className={`continue-in-project${compact ? " is-compact" : ""}`}>
-      {own.length > 1 && !compact && (
-        <Select
-          label="이어갈 프로젝트"
-          value={effectiveId}
-          onValueChange={setTargetId}
-          options={own.map((p) => ({ value: p.id, label: `${p.name} · ${tagLabel(p.org)}` }))}
-        />
-      )}
-      <Button
-        type="button"
-        variant="outline"
-        size="xs"
-        disabled={!effectiveId}
-        onClick={() =>
-          onContinue({
-            projectId: effectiveId,
-            provider: session.provider ?? provider,
-            prompt: buildContinueInProjectPrompt(session),
-          })
-        }
-      >
-        프로젝트에서 이어가기
-        <ArrowRight size={13} />
-      </Button>
-    </div>
-  );
 }

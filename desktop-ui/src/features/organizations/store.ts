@@ -1,7 +1,7 @@
 import { signals } from "@/lib/signals";
 import { createContext, useContext, useMemo } from "react";
 import { readProfileSection, writeProfileSection } from "../bridge/profile";
-import { type Directory, setCurrent } from "./policy";
+import type { Directory } from "./policy";
 import { makeRepository } from "./repository";
 
 import { liveStore } from "./live-store";
@@ -40,10 +40,6 @@ export function useDirectory() {
     };
   }, [raw.value, prefs.value, scope]);
   return { directory, error: raw.error ?? prefs.error };
-}
-
-export function selectOrganization(org: string | null) {
-  return updateDirectory((s) => setCurrent(s, org));
 }
 
 export async function handleOrganizationChat(message: string) {

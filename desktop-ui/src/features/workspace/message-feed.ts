@@ -1,8 +1,6 @@
-import type { Cursor, MessageFeed, StoredMessage } from "@/lib/ipc.generated";
+import type { StoredMessage } from "@/lib/ipc.generated";
 
 export type Message = StoredMessage;
-export type MessageCursor = Cursor;
-export type MessagePage = MessageFeed;
 
 export function reconcileMessages(previous: Message[], incoming: Message[]): Message[] {
   if (!incoming.length) return previous;

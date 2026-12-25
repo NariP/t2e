@@ -9,14 +9,6 @@ export async function readRecords<T>(key: string, fallback: T): Promise<T> {
   }
   return readStoredJson<T | null>(`t2e.${key}`, null) ?? fallback;
 }
-export async function saveRecords(key: string, value: unknown) {
-  if (nativeWorkspace) {
-    await call("save_app_data", { key, value });
-    return;
-  }
-  writeStoredJson(`t2e.${key}`, value);
-  changed(key);
-}
 export async function mutateRecord<T extends { id: string }>(
   key: string,
   id: string,

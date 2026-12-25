@@ -442,7 +442,6 @@ export function botState(bot: BotRow, sessions: Session[], now = Date.now()): Bo
     return { mood: "paused", waitingMinutes: 0, idleMinutes: 0, line: "일시정지됨", at };
   return { mood: "idle", waitingMinutes: 0, idleMinutes: latest ? minutes(at, now) : 0, line, at };
 }
-export const botMood = (bot: BotRow, sessions: Session[]) => botState(bot, sessions).mood;
 export const waitingMinutes = (bot: BotRow, sessions: Session[]) =>
   botState(bot, sessions).waitingMinutes;
 export const idleMinutes = (bot: BotRow, sessions: Session[]) =>
@@ -509,7 +508,6 @@ export const botStatusLabel: Record<BotRow["status"], string> = {
   paused: "일시정지",
   dismissed: "숨김",
 };
-export const isBotChat = (s: Pick<Session, "kind">) => s.kind === "bot-chat";
 export const mentionOf = (name: string) => (/\s/.test(name) ? `@{${name}}` : `@${name}`);
 export function useSyncedProjects() {
   return useView((data) => data.projects);

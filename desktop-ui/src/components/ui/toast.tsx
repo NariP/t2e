@@ -57,10 +57,6 @@ export const appToast = {
   error: (message: string, options?: { id?: string; detail?: string }) =>
     notify(message, { ...options, kind: "error" }),
 };
-export function dismissNotice(id: string) {
-  toast.dismiss(id);
-}
-
 const raised = new Map<string, string>();
 export function notifyFailure(id: string, error: unknown, failed: Copy) {
   const lead = typeof failed === "string" ? failed : failed[displayLanguage()];

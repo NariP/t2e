@@ -187,23 +187,3 @@ pub fn connector_secret(
     let bytes = super::vault::read_secret(&root.0, &super::vault::Keychain, &id)?;
     Ok(Some((id, bytes)))
 }
-
-pub fn connector_bearer(
-    root: &ProfileRoot,
-    org: &str,
-    connector_id: &str,
-    url: &Url,
-    selected: Option<&str>,
-    requires_auth: bool,
-) -> Result<Option<Zeroizing<String>>, String> {
-    let Some((_, bytes)) = connector_secret(root, org, connector_id, url, selected, requires_auth)?
-    else {
-        return Ok(None);
-    };
-    let token = std::str::from_utf8(&bytes)
-        .map_err(|_| "The selected account is not a bearer credential.")?;
-    if token.is_empty() || !token.bytes().all(|c| c.is_ascii_graphic()) {
-        return Err("The selected account is not a bearer credential.".into());
-    }
-    Ok(Some(Zeroizing::new(token.to_owned())))
-}

@@ -6,11 +6,6 @@
 .utility-page > .page-header {
   margin-bottom: 24px;
 }
-.utility-page .utility-note {
-  font-size: 14px;
-  color: var(--muted-foreground);
-  padding: 16px 0;
-}
 .utility-page .utility-empty {
   padding: 28px 0;
   border-bottom: 0;
@@ -280,10 +275,6 @@
   font-size: 12px;
   color: var(--muted-foreground);
 }
-.model-tier-actions {
-  display: flex;
-  justify-content: flex-end;
-}
 @media (max-width: 640px) {
   .model-tier-head {
     display: none;
@@ -304,13 +295,4 @@
   margin: 0;
   padding: 0;
   list-style: none;
-}
-.server-form {
-  display: grid;
-  gap: 10px;
-}
-.server-form label {
-  display: grid;
-  gap: 4px;
-  font-size: 13px;
 }
