@@ -25,7 +25,13 @@ function TierRow({
     <li>
       <span>{name}</span>
       <AgentMark provider={runner} />
-      <span>{model ? modelLabel(model, t) : `${providerName(runner)} 기본 모델`}</span>
+      <span>
+        {model
+          ? modelLabel(model, t)
+          : t("{provider} default model", "{provider} 기본 모델", {
+              provider: providerName(runner),
+            })}
+      </span>
       <small>{effort}</small>
     </li>
   );
@@ -67,14 +73,22 @@ export function BotTierPicker({
       setTable(rows);
       setError("");
     } catch (e) {
-      if (turn === latest.current) setError(errorMessage(e, "등급표를 불러오지 못했어요."));
+      if (turn === latest.current)
+        setError(
+          errorMessage(e, {
+            en: "Could not load the tier table.",
+            ko: "등급표를 불러오지 못했어요.",
+          }),
+        );
     }
   }, [botId]);
   useEffect(() => void load(), [load]);
   signals.modelTiersChange.useOn(() => void load());
   const pick = (next: string) =>
     void call("tier_presets", { operation: "assign", bots: [botId], preset: next }).catch((e) =>
-      setError(errorMessage(e, "프리셋을 바꾸지 못했어요.")),
+      setError(
+        errorMessage(e, { en: "Could not change the preset.", ko: "프리셋을 바꾸지 못했어요." }),
+      ),
     );
   const presets = list?.presets ?? [];
   const canPick = !!botId && presets.length > (alwaysPick ? 0 : 1);
@@ -83,10 +97,10 @@ export function BotTierPicker({
       <ErrorLine>{error}</ErrorLine>
       {canPick && (
         <div className="model-tier-cell mb-2 justify-between">
-          <span className="text-xs text-muted-foreground">프리셋</span>
+          <span className="text-xs text-muted-foreground">{t("Preset", "프리셋")}</span>
           <Select
             compact
-            label="이 봇의 프리셋"
+            label={t("This bot's preset", "이 봇의 프리셋")}
             value={presetOf(list, botId)}
             disabled={disabled}
             onValueChange={pick}

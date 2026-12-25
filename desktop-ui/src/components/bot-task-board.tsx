@@ -88,11 +88,14 @@ export function SubagentBadge({ count }: { count: number }) {
 }
 
 export function WorktreeLockChip({ lock }: { lock: WorktreeBuildLockInfo }) {
+  const t = useText();
   if (lock.state === "none") return null;
   return (
     <StatusBadge tone={lock.state === "holding" ? "review" : "warning"}>
       {lock.label ||
-        (lock.state === "holding" ? "Worktree Build Lock 보유" : "Worktree Build Lock 대기")}
+        (lock.state === "holding"
+          ? t("Worktree Build Lock held", "Worktree Build Lock 보유")
+          : t("Worktree Build Lock waiting", "Worktree Build Lock 대기"))}
     </StatusBadge>
   );
 }
@@ -111,8 +114,14 @@ function tone(status: string): StatusTone {
   return typeof result === "string" ? result : "neutral";
 }
 
+function doneCount(t: Text, count: number) {
+  return count === 1
+    ? t("Show 1 finished item", "완료된 일 1개 보기")
+    : t("Show {count} finished items", "완료된 일 {count}개 보기", { count });
+}
+
 function statusView(t: Text, session: Session): { tone: StatusTone; label: string } {
-  if (session.archived) return { tone: tone(session.status), label: "보관됨" };
+  if (session.archived) return { tone: tone(session.status), label: t("Archived", "보관됨") };
   if (isInterrupted(session)) return { tone: "warning", label: interruptedLabel(t) };
   return {
     tone: tone(session.status),
@@ -127,7 +136,7 @@ export function BotTaskBoard({
   limit = 20,
   onOpen,
   only,
-  empty = "아직 task가 없어요.",
+  empty,
 }: {
   bot: BotRow;
   sessions: Session[];
@@ -160,7 +169,7 @@ export function BotTaskBoard({
       aria-expanded={showDone}
       onClick={() => setShowDone((v) => !v)}
     >
-      {showDone ? "완료된 일 숨기기" : `완료된 일 ${done}개 보기`}
+      {showDone ? t("Hide finished work", "완료된 일 숨기기") : doneCount(t, done)}
     </Button>
   );
   const git = useSessionGit(
@@ -170,7 +179,14 @@ export function BotTaskBoard({
   if (!tasks.length)
     return (
       <>
-        <p className="bot-board-empty">{done ? "지금 진행 중이거나 확인할 일이 없어요." : empty}</p>
+        <p className="bot-board-empty">
+          {done
+            ? t(
+                "Nothing in progress or to review right now.",
+                "지금 진행 중이거나 확인할 일이 없어요.",
+              )
+            : (empty ?? t("No tasks yet.", "아직 task가 없어요."))}
+        </p>
         {doneToggle}
       </>
     );
@@ -179,8 +195,15 @@ export function BotTaskBoard({
   ).length;
   return (
     <>
-      {running > 1 && <output className="bot-board-running">진행 중 {running}개</output>}
-      <ul className="bot-board" aria-label={`${bot.name} 작업 보드`}>
+      {running > 1 && (
+        <output className="bot-board-running">
+          {t("{count} in progress", "진행 중 {count}개", { count: running })}
+        </output>
+      )}
+      <ul
+        className="bot-board"
+        aria-label={t("{name} task board", "{name} 작업 보드", { name: bot.name })}
+      >
         {tasks.map(({ session: s, info, project, elapsed }) => {
           const runtime = s as SessionRuntimeMeta;
           const subagents = resolveSubagentCount(runtime, bot, sessions);
@@ -199,7 +222,11 @@ export function BotTaskBoard({
                     className="bot-board-project"
                     title={project ? `${project.name} · ${project.path}` : undefined}
                   >
-                    {project?.org ? <OrganizationName id={project.org} /> : "프로젝트"}
+                    {project?.org ? (
+                      <OrganizationName id={project.org} />
+                    ) : (
+                      t("Project", "프로젝트")
+                    )}
                   </span>
                   <strong>{s.title}</strong>
                 </span>
@@ -217,7 +244,10 @@ export function BotTaskBoard({
                   <span className="bot-board-line">
                     {approvalTitle ||
                       (s.status === "failed" && s.error
-                        ? errorMessage(s.error, "맡긴 일을 마치지 못했어요.")
+                        ? errorMessage(s.error, {
+                            en: "Could not finish the assigned task.",
+                            ko: "맡긴 일을 마치지 못했어요.",
+                          })
                         : lastActivity)}
                   </span>
                 )}
@@ -248,7 +278,12 @@ export function BotTaskBoard({
                           refreshBots();
                         },
                         (e) => {
-                          setError(errorMessage(e, "맡긴 일을 바꾸지 못했어요."));
+                          setError(
+                            errorMessage(e, {
+                              en: "Could not change the assigned task.",
+                              ko: "맡긴 일을 바꾸지 못했어요.",
+                            }),
+                          );
                         },
                       );
                     }}
@@ -287,26 +322,38 @@ export function TaskModelChip({
       className="bot-task-model"
       title={
         m.substituted && m.wanted
-          ? `${modelLabel(m.wanted, t)}를 쓸 수 없어 대신 돌았어요`
+          ? t(
+              "{model} wasn't available, so this ran instead",
+              "{model}를 쓸 수 없어 대신 돌았어요",
+              {
+                model: modelLabel(m.wanted, t),
+              },
+            )
           : undefined
       }
     >
       {text}
-      {m.substituted && m.wanted ? ` (${modelLabel(m.wanted, t)} 대신)` : ""}
+      {m.substituted && m.wanted
+        ? t(" (instead of {model})", " ({model} 대신)", { model: modelLabel(m.wanted, t) })
+        : ""}
     </span>
   );
 }
 
 function TaskContext({ session }: { session: Session }) {
+  const t = useText();
   const u = contextUsage(session.usage);
   const percent = u.percent;
   if (percent === null || percent < 40) return null;
   return (
     <span
       className={`bot-task-context ${percent >= 80 ? "is-heavy" : ""}`}
-      title="이 작업이 매 요청마다 다시 읽는 대화 분량이에요. 절반을 넘으면 실행기가 압축해요."
+      title={t(
+        "How much chat this task rereads on every request. Past half, the runner compacts it.",
+        "이 작업이 매 요청마다 다시 읽는 대화 분량이에요. 절반을 넘으면 실행기가 압축해요.",
+      )}
     >
-      맥락 {percent}%
+      {t("Context {percent}%", "맥락 {percent}%", { percent })}
     </span>
   );
 }

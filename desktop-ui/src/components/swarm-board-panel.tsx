@@ -1,4 +1,4 @@
-import { errorText } from "@/lib/error-text";
+import { useText } from "@/features/organizations/language";
 import { formatDateTime } from "@/lib/format";
 import { useKept } from "@/lib/kept-state";
 import {
@@ -9,57 +9,28 @@ import {
   p2,
   requireP2,
 } from "@/lib/p2-commands";
-import { useAction } from "@/lib/use-action";
 import { useNow } from "@/lib/use-now";
 import { useOrgSessionRows, useWorkspaceProjects } from "@/lib/use-workspace";
-import { CheckCheck, ClipboardList, MessagesSquare, Plus, RefreshCw, Users } from "lucide-react";
+import { CheckCheck, ClipboardList, Plus, Users } from "lucide-react";
 import { useId, useState } from "react";
+import {
+  ArtifactPaths,
+  Mentions,
+  type Peer,
+  accessDenied,
+  paths,
+  useOperation,
+} from "./swarm-board-mentions";
 import { SwarmBoardTeam } from "./swarm-board-team";
 import { Button } from "./ui/button";
-import { Checkbox } from "./ui/checkbox";
 import { ErrorLine } from "./ui/error-line";
 import { Input, Textarea } from "./ui/input";
 import { StatusBadge } from "./ui/status-badge";
 import "./swarm-board-panel.css";
 
 type BoardView = Pick<Board, "id" | "title" | "repoRoot"> & { tasks: Task[] };
-type Peer = { id: string; title: string };
 type ProjectScope = { org: string; path: string; thread: string; peers: Peer[] };
 const validId = (value: string) => /^[a-zA-Z0-9_-]{1,64}$/.test(value);
-const paths = (value: string) =>
-  value
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
-const accessDenied = "Swarm board access denied outside its organization or repository.";
-
-function useOperation() {
-  const { busy, error, run } = useAction<unknown>(null);
-  return {
-    busy,
-    error,
-    run: (work: () => Promise<void>) =>
-      run(work, (reason) => {
-        const { text, detail } = errorText(reason);
-        if ((detail ?? text) === accessDenied)
-          return { text: "현재 조직과 저장소에 속한 보드만 열 수 있어요." };
-        return reason;
-      }),
-  };
-}
-
-function ArtifactPaths({ items }: { items: string[] }) {
-  return items.length ? (
-    <ul className="swarm-paths">
-      {[...new Set(items)].map((path) => (
-        <li key={path}>
-          <code>{path}</code>
-        </li>
-      ))}
-    </ul>
-  ) : null;
-}
-
 function TaskRow({
   task,
   thread,
@@ -71,6 +42,7 @@ function TaskRow({
   claim: (id: string) => void;
   complete: (id: string, summary: string, artifacts: string[]) => void;
 }) {
+  const t = useText();
   const [summary, setSummary] = useState("");
   const [files, setFiles] = useState("");
   const id = useId();
@@ -83,18 +55,23 @@ function TaskRow({
     <li className="swarm-task">
       <div className="swarm-row">
         <strong>{task.title}</strong>
-        {done && <StatusBadge tone="success">완료</StatusBadge>}
-        {live && <StatusBadge tone="info">점유 중</StatusBadge>}
+        {done && <StatusBadge tone="success">{t("Done", "완료")}</StatusBadge>}
+        {live && <StatusBadge tone="info">{t("Claimed", "점유 중")}</StatusBadge>}
         {!done && !live && (
-          <StatusBadge>{task.status === "claimed" ? "점유 만료" : "대기"}</StatusBadge>
+          <StatusBadge>
+            {task.status === "claimed" ? t("Claim expired", "점유 만료") : t("Waiting", "대기")}
+          </StatusBadge>
         )}
       </div>
       <small>
-        태스크 ID <code>{task.id}</code>
+        {t("Task ID", "태스크 ID")} <code>{task.id}</code>
       </small>
       {live && task.leaseUntil && (
         <small>
-          @{task.claimedBy} · {formatDateTime(task.leaseUntil * 1000)}까지
+          {t("@{handle} · Until {time}", "@{handle} · {time}까지", {
+            handle: task.claimedBy ?? "",
+            time: formatDateTime(task.leaseUntil * 1000),
+          })}
         </small>
       )}
       {done && (
@@ -105,7 +82,7 @@ function TaskRow({
       )}
       {!done && (!live || mine) && (
         <Button type="button" size="sm" variant="outline" onClick={() => claim(task.id)}>
-          {mine ? "점유 갱신" : "작업 점유"}
+          {mine ? t("Renew claim", "점유 갱신") : t("Claim task", "작업 점유")}
         </Button>
       )}
       {mine && (
@@ -115,7 +92,7 @@ function TaskRow({
             complete(task.id, summary.trim(), paths(files));
           }}
         >
-          <label htmlFor={id}>완료 요약</label>
+          <label htmlFor={id}>{t("Completion summary", "완료 요약")}</label>
           <Textarea
             id={id}
             size="sm"
@@ -123,19 +100,22 @@ function TaskRow({
             maxLength={2000}
             value={summary}
             onChange={(event) => setSummary(event.target.value)}
-            placeholder="완료한 일과 다음 단계를 적어 주세요."
+            placeholder={t(
+              "Write what you finished and the next steps.",
+              "완료한 일과 다음 단계를 적어 주세요.",
+            )}
           />
-          <label htmlFor={`${id}-files`}>완료 결과물 경로</label>
+          <label htmlFor={`${id}-files`}>{t("Output paths", "완료 결과물 경로")}</label>
           <Textarea
             id={`${id}-files`}
             size="sm"
             value={files}
             onChange={(event) => setFiles(event.target.value)}
-            placeholder="선택 사항 · 한 줄에 한 경로"
+            placeholder={t("Optional · One path per line", "선택 사항 · 한 줄에 한 경로")}
           />
           <Button type="submit" size="sm" disabled={!summary.trim()}>
             <CheckCheck />
-            완료 보고
+            {t("Report done", "완료 보고")}
           </Button>
         </form>
       )}
@@ -148,6 +128,7 @@ function Tasks({
   tasks,
   save,
 }: { board: BoardRef; tasks: Task[]; save: (task: Task) => void }) {
+  const t = useText();
   const [title, setTitle] = useState("");
   const [lease, setLease] = useState("900");
   const [sharedId, setSharedId] = useState("");
@@ -157,7 +138,13 @@ function Tasks({
   const validLease = Number.isSafeInteger(leaseSeconds) && leaseSeconds > 0;
   function claim(taskId: string) {
     run(async () => {
-      if (!validLease) throw new Error("점유 시간은 1초 이상의 정수로 입력해 주세요.");
+      if (!validLease)
+        throw new Error(
+          t(
+            "Enter the claim time as a whole number of 1 second or more.",
+            "점유 시간은 1초 이상의 정수로 입력해 주세요.",
+          ),
+        );
       save(requireP2(await p2.swarmBoardClaimTask({ ...board, taskId, leaseSeconds })));
       setSharedId("");
     });
@@ -168,14 +155,17 @@ function Tasks({
     );
   }
   return (
-    <section className="swarm-card" aria-label="태스크">
+    <section className="swarm-card" aria-label={t("Tasks", "태스크")}>
       <div className="swarm-row">
         <h3>
           <ClipboardList />
-          태스크
+          {t("Tasks", "태스크")}
         </h3>
         <StatusBadge>
-          {tasks.filter((t) => t.status === "done").length} / {tasks.length} 완료
+          {t("{done} / {total} done", "{done} / {total} 완료", {
+            done: tasks.filter((task) => task.status === "done").length,
+            total: tasks.length,
+          })}
         </StatusBadge>
       </div>
       <fieldset disabled={busy}>
@@ -196,7 +186,7 @@ function Tasks({
             });
           }}
         >
-          <label htmlFor={id}>태스크 제목</label>
+          <label htmlFor={id}>{t("Task title", "태스크 제목")}</label>
           <div className="swarm-inline">
             <Input
               id={id}
@@ -204,17 +194,17 @@ function Tasks({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               maxLength={160}
-              placeholder="함께 할 작업"
+              placeholder={t("Work to do together", "함께 할 작업")}
               required
             />
             <Button type="submit" size="sm" disabled={!title.trim()}>
               <Plus />
-              태스크 추가
+              {t("Add task", "태스크 추가")}
             </Button>
           </div>
         </form>
         <div className="swarm-inline">
-          <label htmlFor={`${id}-lease`}>점유 시간(초)</label>
+          <label htmlFor={`${id}-lease`}>{t("Claim time (seconds)", "점유 시간(초)")}</label>
           <Input
             id={`${id}-lease`}
             size="sm"
@@ -232,22 +222,30 @@ function Tasks({
             claim(sharedId.trim());
           }}
         >
-          <label htmlFor={`${id}-shared`}>공유 태스크 ID</label>
+          <label htmlFor={`${id}-shared`}>{t("Shared task ID", "공유 태스크 ID")}</label>
           <div className="swarm-inline">
             <Input
               id={`${id}-shared`}
               size="sm"
-              placeholder="다른 대화에서 받은 ID"
+              placeholder={t("ID received from another chat", "다른 대화에서 받은 ID")}
               value={sharedId}
               onChange={(e) => setSharedId(e.target.value)}
             />
             <Button type="submit" variant="outline" size="sm" disabled={!validId(sharedId.trim())}>
-              ID로 점유
+              {t("Claim by ID", "ID로 점유")}
             </Button>
           </div>
         </form>
-        <ErrorLine error={error} failed="태스크를 처리하지 못했어요." />
-        <small>이 패널에서 추가하거나 점유한 태스크의 마지막 상태를 표시합니다.</small>
+        <ErrorLine
+          error={error}
+          failed={{ en: "Could not handle the task.", ko: "태스크를 처리하지 못했어요." }}
+        />
+        <small>
+          {t(
+            "Shows the latest state of tasks added or claimed in this panel.",
+            "이 패널에서 추가하거나 점유한 태스크의 마지막 상태를 표시합니다.",
+          )}
+        </small>
         <ul className="swarm-list">
           {tasks.map((task) => (
             <TaskRow
@@ -264,174 +262,8 @@ function Tasks({
   );
 }
 
-function Mentions({
-  board,
-  initial,
-  peers,
-}: { board: BoardRef; initial: BoardMessage[]; peers: Peer[] }) {
-  const [unread, setUnread] = useState(initial);
-  const [checked, setChecked] = useState<string[]>([]);
-  const [body, setBody] = useState("");
-  const [files, setFiles] = useState("");
-  const [sent, setSent] = useState<BoardMessage | null>(null);
-  const { run, busy, error } = useOperation();
-  const id = useId();
-  const handles = Array.from(body.matchAll(/(?:^|\s)@[\w-]+/gu), (match) =>
-    match[0].trim().slice(1).toLowerCase(),
-  );
-  const mentions = [...new Set(handles)];
-  async function refresh() {
-    const messages = requireP2(await p2.swarmBoardUnreadMentions(board));
-    setUnread(messages);
-    setChecked([]);
-  }
-  function acknowledge() {
-    run(async () => {
-      requireP2(
-        await p2.swarmBoardAckMentions({
-          ...board,
-          mentionHandle: board.thread,
-          messageIds: checked,
-        }),
-      );
-      setUnread(unread.filter((message) => !checked.includes(message.id)));
-      setChecked([]);
-    });
-  }
-  return (
-    <section className="swarm-card" aria-label="멘션">
-      <div className="swarm-row">
-        <h3>
-          <MessagesSquare />
-          미확인 멘션 <StatusBadge tone="info">{unread.length}</StatusBadge>
-        </h3>
-        <Button
-          type="button"
-          size="xs"
-          variant="ghost"
-          disabled={busy}
-          onClick={() => run(refresh)}
-        >
-          <RefreshCw />
-          새로고침
-        </Button>
-      </div>
-      <ErrorLine error={error} failed="멘션을 처리하지 못했어요." />
-      <fieldset disabled={busy}>
-        {unread.length ? (
-          <>
-            <ul className="swarm-list">
-              {unread.map((message) => (
-                <li key={message.id} className="swarm-message">
-                  <Checkbox
-                    checked={checked.includes(message.id)}
-                    onChange={(value) =>
-                      setChecked(
-                        value ? [...checked, message.id] : checked.filter((v) => v !== message.id),
-                      )
-                    }
-                  >
-                    <strong>@{message.author}</strong>
-                    <span className="swarm-body">{message.body}</span>
-                  </Checkbox>
-                  <ArtifactPaths items={message.artifactPaths} />
-                </li>
-              ))}
-            </ul>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={acknowledge}
-              disabled={!checked.length}
-            >
-              <CheckCheck />
-              선택한 멘션 확인
-            </Button>
-          </>
-        ) : (
-          <p>확인할 멘션이 없어요.</p>
-        )}
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            run(async () => {
-              const message = requireP2(
-                await p2.swarmBoardPostMessage({
-                  ...board,
-                  messageId: crypto.randomUUID(),
-                  body: body.trim(),
-                  mentions,
-                  artifactPaths: paths(files),
-                }),
-              );
-              setSent(message);
-              setBody("");
-              setFiles("");
-              if (message.mentions.includes(board.thread.toLowerCase())) await refresh();
-            });
-          }}
-        >
-          <label htmlFor={id}>인계 내용</label>
-          {peers.length > 0 && (
-            <details className="swarm-peers">
-              <summary>멘션할 대화 선택</summary>
-              {peers.map((peer) => (
-                <Button
-                  key={peer.id}
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  disabled={
-                    mentions.includes(peer.id.toLowerCase()) ||
-                    body.trimEnd().length + peer.id.length + 3 > 4000
-                  }
-                  onClick={(event) => {
-                    setBody(`${[body.trimEnd(), `@${peer.id}`].filter(Boolean).join(" ")} `);
-                    event.currentTarget.closest("details")?.removeAttribute("open");
-                    document.getElementById(id)?.focus();
-                  }}
-                >
-                  <span>{peer.title}</span>
-                  <code>@{peer.id}</code>
-                </Button>
-              ))}
-            </details>
-          )}
-          <Textarea
-            id={id}
-            size="sm"
-            required
-            value={body}
-            maxLength={4000}
-            placeholder="@대화ID 다음 작업을 확인해 주세요."
-            onChange={(e) => setBody(e.target.value)}
-          />
-          <label htmlFor={`${id}-files`}>인계 결과물 경로</label>
-          <Textarea
-            size="sm"
-            id={`${id}-files`}
-            value={files}
-            onChange={(e) => setFiles(e.target.value)}
-            placeholder="선택 사항 · 한 줄에 한 경로"
-          />
-          <Button type="submit" size="sm" disabled={!mentions.length}>
-            메시지 보내기
-          </Button>
-        </form>
-        {sent && (
-          <div className="swarm-message" aria-live="polite">
-            <small>보낸 메시지</small>
-            <p>{sent.body}</p>
-            <ArtifactPaths items={sent.artifactPaths} />
-          </div>
-        )}
-      </fieldset>
-    </section>
-  );
-}
-
 function ProjectBoards({ org, path, thread, peers }: ProjectScope) {
+  const t = useText();
   const [boards, setBoards] = useKept<BoardView[]>(`boards:${path}`, []);
   const [current, setCurrent] = useState("");
   const [initial, setInitial] = useState<BoardMessage[]>([]);
@@ -473,7 +305,7 @@ function ProjectBoards({ org, path, thread, peers }: ProjectScope) {
     setBoards((list) =>
       list.map((b) =>
         b.id === task.boardId
-          ? { ...b, tasks: [task, ...b.tasks.filter((t) => t.id !== task.id)] }
+          ? { ...b, tasks: [task, ...b.tasks.filter((other) => other.id !== task.id)] }
           : b,
       ),
     );
@@ -485,13 +317,13 @@ function ProjectBoards({ org, path, thread, peers }: ProjectScope) {
         <div className="swarm-row">
           <h2>
             <Users />
-            협업 보드
+            {t("Collaboration board", "협업 보드")}
           </h2>
           <StatusBadge tone="info">{org}</StatusBadge>
         </div>
         <code className="swarm-repo">{active?.repoRoot ?? path}</code>
         <small>
-          내 대화 <code>@{thread}</code>
+          {t("My chat", "내 대화")} <code>@{thread}</code>
         </small>
       </header>
       {active ? (
@@ -500,7 +332,7 @@ function ProjectBoards({ org, path, thread, peers }: ProjectScope) {
             <div>
               {active.title !== current && <strong>{active.title}</strong>}
               <small>
-                보드 ID <code>{current}</code>
+                {t("Board ID", "보드 ID")} <code>{current}</code>
               </small>
             </div>
             <Button
@@ -512,7 +344,7 @@ function ProjectBoards({ org, path, thread, peers }: ProjectScope) {
                 setBoardId("");
               }}
             >
-              보드 전환
+              {t("Switch board", "보드 전환")}
             </Button>
           </div>
           <SwarmBoardTeam thread={thread} boardId={current} />
@@ -520,8 +352,8 @@ function ProjectBoards({ org, path, thread, peers }: ProjectScope) {
           <Mentions board={board} initial={initial} peers={peers} />
         </>
       ) : (
-        <section className="swarm-card" aria-label="보드 선택">
-          <h3>보드 선택</h3>
+        <section className="swarm-card" aria-label={t("Choose a board", "보드 선택")}>
+          <h3>{t("Choose a board", "보드 선택")}</h3>
           <fieldset disabled={busy}>
             {boards.map((b) => (
               <Button
@@ -534,14 +366,14 @@ function ProjectBoards({ org, path, thread, peers }: ProjectScope) {
                 {b.title}
               </Button>
             ))}
-            <label htmlFor={id}>보드 ID</label>
+            <label htmlFor={id}>{t("Board ID", "보드 ID")}</label>
             <div className="swarm-inline">
               <Input
                 id={id}
                 size="sm"
                 value={boardId}
                 maxLength={64}
-                placeholder="공유받은 ID 입력"
+                placeholder={t("Enter a shared ID", "공유받은 ID 입력")}
                 onChange={(e) => setBoardId(e.target.value)}
               />
               <Button
@@ -551,12 +383,14 @@ function ProjectBoards({ org, path, thread, peers }: ProjectScope) {
                 disabled={!validId(boardId.trim())}
                 onClick={() => open(boardId.trim())}
               >
-                보드 열기
+                {t("Open board", "보드 열기")}
               </Button>
             </div>
             <small>
-              새 보드는 ID를 비워 두면 자동으로 생성해요. 직접 정할 땐 영문, 숫자, 밑줄과 하이픈만
-              사용하세요.
+              {t(
+                "Leave the ID empty to create a new board automatically. To set one yourself, use only letters, numbers, underscores and hyphens.",
+                "새 보드는 ID를 비워 두면 자동으로 생성해요. 직접 정할 땐 영문, 숫자, 밑줄과 하이픈만 사용하세요.",
+              )}
             </small>
             <form
               onSubmit={(event) => {
@@ -564,7 +398,7 @@ function ProjectBoards({ org, path, thread, peers }: ProjectScope) {
                 create();
               }}
             >
-              <label htmlFor={`${id}-title`}>보드 이름</label>
+              <label htmlFor={`${id}-title`}>{t("Board name", "보드 이름")}</label>
               <Input
                 id={`${id}-title`}
                 size="sm"
@@ -572,7 +406,7 @@ function ProjectBoards({ org, path, thread, peers }: ProjectScope) {
                 maxLength={120}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="예시 · 배포 준비"
+                placeholder={t("Example · Release prep", "예시 · 배포 준비")}
               />
               <Button
                 type="submit"
@@ -580,10 +414,16 @@ function ProjectBoards({ org, path, thread, peers }: ProjectScope) {
                 disabled={!title.trim() || (!!boardId.trim() && !validId(boardId.trim()))}
               >
                 <Plus />
-                보드 만들기
+                {t("Create board", "보드 만들기")}
               </Button>
             </form>
-            <ErrorLine error={error} failed="협업 보드를 열지 못했어요." />
+            <ErrorLine
+              error={error}
+              failed={{
+                en: "Could not open the collaboration board.",
+                ko: "협업 보드를 열지 못했어요.",
+              }}
+            />
           </fieldset>
         </section>
       )}
@@ -592,6 +432,7 @@ function ProjectBoards({ org, path, thread, peers }: ProjectScope) {
 }
 
 export function SwarmBoardPanel({ scope }: { scope: string }) {
+  const t = useText();
   const [org = "", kind, projectId, thread = ""] = scope.split(":");
   const { projects } = useWorkspaceProjects(org);
   const project = projects.find((item) => item.id === projectId && item.org === org);
@@ -608,8 +449,13 @@ export function SwarmBoardPanel({ scope }: { scope: string }) {
   ) {
     return (
       <div className="tool-pane swarm-panel">
-        <h2>협업 보드</h2>
-        <p>활성 프로젝트 대화에서 협업 보드를 열어 주세요.</p>
+        <h2>{t("Collaboration board", "협업 보드")}</h2>
+        <p>
+          {t(
+            "Open the collaboration board from an active project chat.",
+            "활성 프로젝트 대화에서 협업 보드를 열어 주세요.",
+          )}
+        </p>
       </div>
     );
   }

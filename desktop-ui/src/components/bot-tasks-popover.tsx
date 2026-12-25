@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { useBotViewOfChat } from "@/lib/bots";
 import { BotFlowsLive, useBotTaskRows } from "./bot-flows-live";
 import { ComposerStrip, type StripItem } from "./composer-strip";
@@ -6,6 +7,7 @@ export function BotTasksPopover({
   sessionId,
   production,
 }: { sessionId: string; production?: StripItem }) {
+  const t = useText();
   const data = useBotViewOfChat(sessionId);
   const {
     counts: { warn, failed, running, waiting },
@@ -14,19 +16,20 @@ export function BotTasksPopover({
   const items: StripItem[] = [];
   if (data.bot) {
     const counts = [
-      { label: "진행", count: running },
-      { label: "대기", count: waiting },
-      { label: "확인 필요", count: warn },
-      { label: "실패", count: failed },
+      { label: t("Running", "진행"), count: running },
+      { label: t("Waiting", "대기"), count: waiting },
+      { label: t("Needs attention", "확인 필요"), count: warn },
+      { label: t("Failed", "실패"), count: failed },
     ].filter((row) => row.count);
     const summary =
-      counts.map((row) => `${row.label} ${row.count}`).join(", ") || "진행 중인 task 없음";
+      counts.map((row) => `${row.label} ${row.count}`).join(", ") ||
+      t("No tasks in progress", "진행 중인 task 없음");
     items.push({
-      name: "task",
+      name: t("Tasks", "task"),
       counts,
       badge: { count, warning: warn + failed > 0 },
-      triggerLabel: `task, ${summary}`,
-      panelLabel: `${data.bot.name} · task`,
+      triggerLabel: t("Tasks, {summary}", "task, {summary}", { summary }),
+      panelLabel: t("{name} · Tasks", "{name} · task", { name: data.bot.name }),
       panelClass: "bot-tasks-popover",
       content: (close) => <BotFlowsLive sessionId={sessionId} embedded onOpenFull={close} />,
     });

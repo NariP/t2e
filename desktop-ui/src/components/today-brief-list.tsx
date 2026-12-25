@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { type Text, useText } from "@/features/organizations/language";
 import { openCapture, useCaptureRecords } from "@/lib/capture-records";
 import { hidesOrg, useHide } from "@/lib/hide-mode";
 import { noticeLink } from "@/lib/inbox-notice-map";
@@ -14,26 +15,28 @@ import { Pressable } from "./ui/rows";
 import { useThreadActions } from "./use-thread-actions";
 import "./today-brief-list.css";
 
-const sources: Record<string, string> = {
-  journal: "일지",
-  notice: "알림 답장",
-  routine: "리마인더",
-  job: "위임 작업",
-};
+const sourceLabels = (t: Text): Record<string, string> => ({
+  journal: t("Journal", "일지"),
+  notice: t("Notification reply", "알림 답장"),
+  routine: t("Reminder", "리마인더"),
+  job: t("Delegated task", "위임 작업"),
+});
 
-function deadline(raw: string | null | undefined, now: number) {
+function deadline(t: Text, raw: string | null | undefined, now: number) {
   const value = raw?.trim() || "";
   const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value);
   const time = Date.parse(dateOnly ? `${value}T23:59:59.999` : value);
-  if (!Number.isFinite(time)) return { time: Number.POSITIVE_INFINITY, label: "기한 없음" };
+  if (!Number.isFinite(time))
+    return { time: Number.POSITIVE_INFINITY, label: t("No deadline", "기한 없음") };
   const day = dateKey(new Date(time));
   const short = day.slice(5).replace("-", "/");
-  if (time < now) return { time, label: `${short} 지남` };
-  if (day === dateKey(new Date(now))) return { time, label: "오늘" };
+  if (time < now) return { time, label: t("{date} overdue", "{date} 지남", { date: short }) };
+  if (day === dateKey(new Date(now))) return { time, label: t("Today", "오늘") };
   return { time, label: short };
 }
 
 export function useTodayTasks(openThreads: OpenThreadItem[]) {
+  const t = useText();
   const { entries, error } = useCaptureRecords();
   const hide = useHide();
   const now = useNow(60000);
@@ -63,10 +66,11 @@ export function useTodayTasks(openThreads: OpenThreadItem[]) {
         dueAt: thread?.dueAt ?? entry.date,
       });
     }
-    return Array.from(merged.values(), (item) => ({ item, due: deadline(item.dueAt, now) })).sort(
-      (a, b) => a.due.time - b.due.time,
-    );
-  }, [openThreads, entries, hide, now]);
+    return Array.from(merged.values(), (item) => ({
+      item,
+      due: deadline(t, item.dueAt, now),
+    })).sort((a, b) => a.due.time - b.due.time);
+  }, [openThreads, entries, hide, now, t]);
   return { tasks, error };
 }
 
@@ -110,6 +114,8 @@ export function TodayBriefList({
   refresh,
   close,
 }: TaskListProps) {
+  const t = useText();
+  const sources = sourceLabels(t);
   const { threadBusy, threadError, openSource, updateThread } = useThreadActions(
     refresh,
     close,
@@ -118,9 +124,9 @@ export function TodayBriefList({
   const message = threadError || error;
   return (
     <div className="brief-list">
-      <section className="brief-section" aria-label="할 일">
+      <section className="brief-section" aria-label={t("To-do", "할 일")}>
         <header>
-          <h3>할 일</h3>
+          <h3>{t("To-do", "할 일")}</h3>
           <CountBadge count={tasks.length} />
           {!readOnly && (
             <Button
@@ -133,12 +139,16 @@ export function TodayBriefList({
               }}
             >
               <Plus size={13} aria-hidden="true" />
-              추가
+              {t("Add", "추가")}
             </Button>
           )}
         </header>
         <ErrorLine>{message}</ErrorLine>
-        {!tasks.length && !message && <p className="muted">지금 챙길 일이 없어요.</p>}
+        {!tasks.length && !message && (
+          <p className="muted">
+            {t("Nothing to take care of right now.", "지금 챙길 일이 없어요.")}
+          </p>
+        )}
         <ul>
           {tasks.map(({ item, due }) => {
             const canUpdate =
@@ -159,10 +169,10 @@ export function TodayBriefList({
                         size="xs"
                         className="brief-extra"
                         disabled={!!threadBusy}
-                        aria-label={`${item.title} 보관`}
+                        aria-label={t("Archive {title}", "{title} 보관", { title: item.title })}
                         onClick={() => void updateThread(item, "archive")}
                       >
-                        보관
+                        {t("Archive", "보관")}
                       </Button>
                     )}
                     <Button
@@ -170,10 +180,10 @@ export function TodayBriefList({
                       variant="ghost"
                       size="xs"
                       disabled={!!threadBusy}
-                      aria-label={`${item.title} 완료`}
+                      aria-label={t("Mark {title} done", "{title} 완료", { title: item.title })}
                       onClick={() => void updateThread(item, "complete")}
                     >
-                      완료
+                      {t("Done", "완료")}
                     </Button>
                   </span>
                 )}
@@ -183,9 +193,9 @@ export function TodayBriefList({
         </ul>
       </section>
       {suggestions.length > 0 && (
-        <section className="brief-section" aria-label="제안">
+        <section className="brief-section" aria-label={t("Suggestions", "제안")}>
           <header>
-            <h3>제안</h3>
+            <h3>{t("Suggestions", "제안")}</h3>
             <CountBadge count={suggestions.length} />
           </header>
           {suggestions.map((line) => (

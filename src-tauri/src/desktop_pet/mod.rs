@@ -55,7 +55,9 @@ pub fn snapshot(root: &ProfileRoot) -> Result<Value> {
     };
     let mut stmt=db.prepare(&format!("SELECT t.id,s.id,s.org,t.title FROM threads t JOIN spaces s ON s.id=t.space_id WHERE {VISIBLE} AND EXISTS(SELECT 1 FROM thread_decisions d WHERE d.thread_id=t.id AND d.state='pending') ORDER BY t.id")).map_err(err)?;
     let waiting=stmt.query_map(params![privacy],|r|Ok(json!({"id":r.get::<_,String>(0)?,"space":r.get::<_,String>(1)?,"org":r.get::<_,String>(2)?,"title":r.get::<_,String>(3)?}))).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
-    Ok(json!({"working":working,"waiting":waiting}))
+    Ok(
+        json!({"working":working,"waiting":waiting,"language":crate::language::Language::read(&root.0).code()}),
+    )
 }
 pub fn target(root: &ProfileRoot, id: &str) -> Result<Value> {
     snapshot(root)?["waiting"]
@@ -143,11 +145,6 @@ pub fn pet_status(
     let mut value = snapshot(&root)?;
     value["motion"] = json!(state.0.lock().map_err(err)?.clone());
     value["enabled"] = json!(app.get_webview_window(LABEL).is_some());
-    value["language"] = root
-        .read("onboarding")
-        .map_err(err)?
-        .and_then(|s| s["language"].as_str().map(|v| json!(v)))
-        .unwrap_or(json!("en"));
     serde_json::from_value(value).map_err(err)
 }
 #[tauri::command]

@@ -65,7 +65,11 @@ function LessonList({
 }) {
   const t = useText();
   if (!lessons.length)
-    return <p className="text-sm text-muted-foreground">아직 배운 점이 없어요.</p>;
+    return (
+      <p className="text-sm text-muted-foreground">
+        {t("No lessons yet.", "아직 배운 점이 없어요.")}
+      </p>
+    );
   return (
     <ul className="flex flex-col gap-1.5 text-sm">
       {lessons.map((lesson) => (
@@ -78,7 +82,7 @@ function LessonList({
             type="button"
             variant="ghost"
             size="icon-xs"
-            aria-label={`배운 점 지우기: ${lesson.text}`}
+            aria-label={t("Remove lesson: {text}", "배운 점 지우기: {text}", { text: lesson.text })}
             disabled={disabled}
             onClick={() => onRemove(lesson.key)}
           >
@@ -92,9 +96,14 @@ function LessonList({
 
 function OpenThreadList({ items }: { items: BotOpenThread[] }) {
   const t = useText();
-  if (!items.length) return <p className="text-sm text-muted-foreground">남은 일이 없어요.</p>;
+  if (!items.length)
+    return (
+      <p className="text-sm text-muted-foreground">
+        {t("Nothing left to do.", "남은 일이 없어요.")}
+      </p>
+    );
   return (
-    <ul className="flex flex-col gap-1.5 text-sm" aria-label="남아 있는 일">
+    <ul className="flex flex-col gap-1.5 text-sm" aria-label={t("Remaining work", "남아 있는 일")}>
       {items.map((item) => (
         <li key={`${item.kind}-${item.id}`} className="flex flex-col">
           <span>{item.title}</span>
@@ -119,6 +128,7 @@ type PanelProps = {
 };
 
 function MemoryPanel({ botId, tab, label, view, draft, disabled, onDraft }: PanelProps) {
+  const t = useText();
   if (tab === "openThreads") return <OpenThreadList items={view.openThreads} />;
   if (tab === "workLog") return <BotWorkLog botId={botId} />;
   if (tab === "lessons") {
@@ -136,7 +146,7 @@ function MemoryPanel({ botId, tab, label, view, draft, disabled, onDraft }: Pane
   const slot: BotMemoryTextSlot = tab;
   return (
     <Textarea
-      aria-label={`${label} 기억`}
+      aria-label={t("{label} memory", "{label} 기억", { label })}
       maxLength={view.limits.lineChars}
       value={draft[slot]}
       disabled={disabled}
@@ -159,12 +169,22 @@ type BodyProps = {
 
 function MemoryTabs({ botId, failure, view, draft, tab, disabled, onTab, onDraft }: BodyProps) {
   const t = useText();
-  if (failure) return <ErrorLine error={failure} failed="기억을 불러오지 못했어요." />;
+  if (failure)
+    return (
+      <ErrorLine
+        error={failure}
+        failed={{ en: "Could not load the memory.", ko: "기억을 불러오지 못했어요." }}
+      />
+    );
   if (!view || !draft)
-    return <p className="text-sm text-muted-foreground">기억을 불러오는 중이에요.</p>;
+    return (
+      <p className="text-sm text-muted-foreground">
+        {t("Loading the memory…", "기억을 불러오는 중이에요.")}
+      </p>
+    );
   return (
     <Tabs value={tab} onValueChange={(value) => onTab(value as BotMemoryTab)}>
-      <TabsList aria-label="봇 기억 칸">
+      <TabsList aria-label={t("Bot memory sections", "봇 기억 칸")}>
         {memoryTabs(t).map((section) => (
           <TabsTrigger key={section.key} value={section.key}>
             {section.label}
@@ -190,14 +210,18 @@ function MemoryTabs({ botId, failure, view, draft, tab, disabled, onTab, onDraft
 }
 
 export function BotMemoryFields(props: BodyProps & { children?: ReactNode }) {
+  const t = useText();
   const used = props.draft ? lineChars(props.draft) : 0;
   const limit = props.view?.limits.lineChars ?? 8000;
   return (
     <fieldset className="bot-memory-fieldset">
       <legend>
-        기억
+        {t("Memory", "기억")}
         <small className={used > limit ? "is-over" : ""}>
-          {formatNumber(used)} / {formatNumber(limit)}자
+          {t("{used} / {limit} characters", "{used} / {limit}자", {
+            used: formatNumber(used),
+            limit: formatNumber(limit),
+          })}
         </small>
       </legend>
       {props.children}

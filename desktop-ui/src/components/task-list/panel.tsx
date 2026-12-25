@@ -1,4 +1,4 @@
-import { useText } from "@/features/organizations/language";
+import { type Text, useText } from "@/features/organizations/language";
 import { type BotRow, useBotView, useSyncedProjects } from "@/lib/bots";
 import type { Plan } from "@/lib/plan-view";
 import {
@@ -16,9 +16,11 @@ import { FailedTasks } from "../failed-tasks";
 import { Input } from "../ui/input";
 import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 type Filter = "open" | "done" | "all";
-function getEmptyMessage(query: string, filter: Filter) {
-  if (query) return "찾는 task가 없어요.";
-  return filter === "open" ? "진행 중인 task가 없어요." : "task가 없어요.";
+function getEmptyMessage(t: Text, query: string, filter: Filter) {
+  if (query) return t("No matching tasks.", "찾는 task가 없어요.");
+  return filter === "open"
+    ? t("No tasks in progress.", "진행 중인 task가 없어요.")
+    : t("No tasks.", "task가 없어요.");
 }
 
 function groupByDay(shownDone: TaskRow[]) {
@@ -48,7 +50,10 @@ export function TaskPanel() {
   if (!bot)
     return (
       <p className="task-panel-empty">
-        봇 대화의 task 목록에서 "크게 보기"를 누르면 여기에 나와요.
+        {t(
+          'Press "Full view" on the task list in a bot chat to see it here.',
+          '봇 대화의 task 목록에서 "크게 보기"를 누르면 여기에 나와요.',
+        )}
       </p>
     );
   const all = [...open, ...failed, ...done];
@@ -75,20 +80,20 @@ export function TaskPanel() {
   return (
     <div className="task-panel">
       <p className="task-panel-title">
-        <strong>{bot.name}</strong> · task
+        <strong>{bot.name}</strong> · {t("Tasks", "task")}
       </p>
       <Tabs value={filter} onValueChange={(v) => setFilter(v as Filter)}>
-        <TabsList aria-label="task 거르기">
+        <TabsList aria-label={t("Filter tasks", "task 거르기")}>
           <TabsTrigger value="open">
-            <span>진행 중</span>
+            <span>{t("In progress", "진행 중")}</span>
             <span className="bot-tasklist-count">{open.length}</span>
           </TabsTrigger>
           <TabsTrigger value="done">
-            <span>완료</span>
+            <span>{t("Done", "완료")}</span>
             <span className="bot-tasklist-count">{done.length}</span>
           </TabsTrigger>
           <TabsTrigger value="all">
-            <span>전체</span>
+            <span>{t("All", "전체")}</span>
             <span className="bot-tasklist-count">{all.length}</span>
           </TabsTrigger>
         </TabsList>
@@ -96,16 +101,18 @@ export function TaskPanel() {
       <Input
         className="task-panel-search"
         type="search"
-        placeholder="task 찾기 (제목·단계·프로젝트)"
+        placeholder={t("Find tasks (title, stage, project)", "task 찾기 (제목·단계·프로젝트)")}
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        aria-label="task 찾기"
+        aria-label={t("Find tasks", "task 찾기")}
       />
       <div className="task-panel-body">
         <FailedTasks rows={shownFailed} bot={bot} />
         {shownOpen.length > 0 && (
           <>
-            {filter === "all" && <p className="bot-tasklist-section">진행 중</p>}
+            {filter === "all" && (
+              <p className="bot-tasklist-section">{t("In progress", "진행 중")}</p>
+            )}
             {shownOpen.map((r) => line(r))}
           </>
         )}
@@ -116,7 +123,7 @@ export function TaskPanel() {
           </div>
         ))}
         {!shownOpen.length && !shownFailed.length && !days.length && (
-          <p className="task-panel-empty">{getEmptyMessage(q, filter)}</p>
+          <p className="task-panel-empty">{getEmptyMessage(t, q, filter)}</p>
         )}
       </div>
     </div>

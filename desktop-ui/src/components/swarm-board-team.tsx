@@ -59,10 +59,14 @@ export function SwarmBoardTeam({
   }, [thread, boardId, projectId]);
 
   return (
-    <section className="swarm-card" aria-label="팀 구성 및 통합 브랜치">
+    <section
+      className="swarm-card"
+      aria-label={t("Team and integration branch", "팀 구성 및 통합 브랜치")}
+    >
       <div className="swarm-row">
         <h3>
-          <Users />팀 구성
+          <Users />
+          {t("Team", "팀 구성")}
         </h3>
         <div className="swarm-row">
           {status && (
@@ -73,7 +77,7 @@ export function SwarmBoardTeam({
             size="icon-xs"
             variant="ghost"
             disabled={busy}
-            aria-label="팀 상태 새로고침"
+            aria-label={t("Refresh team status", "팀 상태 새로고침")}
             onClick={() => load(thread, boardId, projectId)}
           >
             <RefreshCw />
@@ -84,11 +88,20 @@ export function SwarmBoardTeam({
         <>
           <div className="swarm-row">
             <small>
-              <GitBranch /> 통합 브랜치 <code>{status.stagingBranch || `team/${boardId}`}</code>
+              <GitBranch /> {t("Integration branch", "통합 브랜치")}{" "}
+              <code>{status.stagingBranch || `team/${boardId}`}</code>
             </small>
             <small>
-              발신 쿼터 {status.quotas.myOutbound}/{status.quotas.maxOutbound} · 최대 동시{" "}
-              {status.maxConcurrent} · 깊이 {status.maxDepth}
+              {t(
+                "Outbound quota {used}/{max} · Max concurrent {concurrent} · Depth {depth}",
+                "발신 쿼터 {used}/{max} · 최대 동시 {concurrent} · 깊이 {depth}",
+                {
+                  used: status.quotas.myOutbound,
+                  max: status.quotas.maxOutbound,
+                  concurrent: status.maxConcurrent,
+                  depth: status.maxDepth,
+                },
+              )}
             </small>
           </div>
           {status.summary && <p>{status.summary}</p>}
@@ -104,7 +117,8 @@ export function SwarmBoardTeam({
                   </div>
                   {m.worktreeBranch && (
                     <small>
-                      브랜치 <code>{m.worktreeBranch}</code> · 깊이 {m.depth}
+                      {t("Branch", "브랜치")} <code>{m.worktreeBranch}</code> ·{" "}
+                      {t("Depth {depth}", "깊이 {depth}", { depth: m.depth })}
                     </small>
                   )}
                 </li>
@@ -113,7 +127,13 @@ export function SwarmBoardTeam({
           )}
         </>
       )}
-      <ErrorLine error={error} failed="팀 보드 상태를 불러오지 못했어요." />
+      <ErrorLine
+        error={error}
+        failed={{
+          en: "Could not load the team board status.",
+          ko: "팀 보드 상태를 불러오지 못했어요.",
+        }}
+      />
     </section>
   );
 }

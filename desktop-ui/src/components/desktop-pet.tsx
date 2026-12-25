@@ -1,6 +1,7 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { type Text, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
-import { errorMessage } from "@/lib/error-text";
+import { errorMessage, setDisplayLanguage } from "@/lib/error-text";
 import { useHide } from "@/lib/hide-mode";
 import { useLiveInterval } from "@/lib/host-events";
 import { readStored, watchStored } from "@/lib/stored";
@@ -9,6 +10,18 @@ import { call } from "@/lib/workspace";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Pressable } from "./ui/rows";
 import "./desktop-pet.css";
+
+const petMoveFailed = {
+  en: "Could not move the desktop pet.",
+  ko: "데스크톱 펫을 움직이지 못했어요.",
+};
+
+function workingCaption(t: Text, working: number) {
+  if (!working) return t("Tii", "티이");
+  return working === 1
+    ? t("1 task running", "1개 작업 중")
+    : t("{count} tasks running", "{count}개 작업 중", { count: working });
+}
 
 type Waiting = { sessionId: string; title: string; botId?: string | null; org?: string | null };
 
@@ -30,6 +43,7 @@ function readReducedMotion(): boolean {
 }
 
 export function DesktopPet() {
+  const t = useText();
   const [motion, setMotion] = useState("idle");
   const [working, setWorking] = useState(0);
   const [waiting, setWaiting] = useState<Waiting[]>([]);
@@ -70,6 +84,7 @@ export function DesktopPet() {
     void attempt(
       async () => {
         const state = await call("desktop_pet_state");
+        if (state.language === "en" || state.language === "ko") setDisplayLanguage(state.language);
         setMotion(state.motion ?? "idle");
         setWorking(state.working);
         setWaiting(state.waiting ?? []);
@@ -153,21 +168,19 @@ export function DesktopPet() {
 
   const open = (sessionId?: string) =>
     void call("desktop_pet_open", { sessionId: sessionId ?? null }).catch((e) =>
-      setError(errorMessage(e, "데스크톱 펫을 움직이지 못했어요.")),
+      setError(errorMessage(e, petMoveFailed)),
     );
 
   return (
     <div className="desktop-pet">
       <div className="pet-toolbar">
-        <Pressable aria-label="T2E 열기" onClick={() => open()}>
+        <Pressable aria-label={t("Open T2E", "T2E 열기")} onClick={() => open()}>
           ↗
         </Pressable>
         <Pressable
-          aria-label="데스크톱 펫 닫기"
+          aria-label={t("Close the desktop pet", "데스크톱 펫 닫기")}
           onClick={() =>
-            void call("desktop_pet_close").catch((e) =>
-              setError(errorMessage(e, "데스크톱 펫을 움직이지 못했어요.")),
-            )
+            void call("desktop_pet_close").catch((e) => setError(errorMessage(e, petMoveFailed)))
           }
         >
           ×
@@ -176,10 +189,10 @@ export function DesktopPet() {
       {first ? (
         <Pressable className="pet-bubble" aria-live="polite" onClick={() => open(first.sessionId)}>
           {asks.length > 1 ? (
-            `확인 대기 ${asks.length}건`
+            t("{count} waiting for review", "확인 대기 {count}건", { count: asks.length })
           ) : (
             <>
-              <b>확인이 필요해요</b>
+              <b>{t("Needs your review", "확인이 필요해요")}</b>
               <span>{first.title}</span>
             </>
           )}
@@ -189,7 +202,7 @@ export function DesktopPet() {
       )}
       <div
         className="pet-drag"
-        aria-label="티이를 드래그해서 이동"
+        aria-label={t("Drag Tii to move", "티이를 드래그해서 이동")}
         onPointerEnter={() => {
           lookRef.current.hovered = true;
         }}
@@ -210,7 +223,7 @@ export function DesktopPet() {
           if (e.button === 0) {
             hopAtRef.current = performance.now();
             void call("desktop_pet_drag").catch((err) =>
-              setError(errorMessage(err, "데스크톱 펫을 움직이지 못했어요.")),
+              setError(errorMessage(err, petMoveFailed)),
             );
           }
         }}
@@ -222,11 +235,11 @@ export function DesktopPet() {
           height={144}
           data-mood={mood}
           role="img"
-          aria-label="티이"
+          aria-label={t("Tii", "티이")}
         />
       </div>
       <Pressable className="pet-caption" onClick={() => open()}>
-        {working ? `${working}개 작업 중` : "티이"}
+        {workingCaption(t, working)}
       </Pressable>
       <ErrorLine>{error}</ErrorLine>
     </div>

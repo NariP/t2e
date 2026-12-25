@@ -1052,7 +1052,6 @@ fn main() -> Result<(), String> {
                     t2e::desktop_pet::require(&root)?;
                     let mut data = t2e::desktop_pet::snapshot(&root)?;
                     data["enabled"] = json!(pet_open);
-                    data["language"] = json!("en");
                     Ok(data)
                 }
                 "pet_open" => {

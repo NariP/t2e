@@ -137,7 +137,7 @@ test("a finished guide stays open and changes language immediately and after reo
   );
   t.after(ui.close);
   const w = ui.doc.defaultView;
-  await ui.button("봇 만들기");
+  await ui.button("Create bot");
   const open = () => w.dispatchEvent(new w.Event("t2e:open-guide"));
   open();
   await ui.button("Close");
@@ -202,7 +202,7 @@ test("an open guide reloads the language saved in a second settings tab", async 
   );
   t.after(ui.close);
   const w = ui.doc.defaultView;
-  await ui.button("봇 만들기");
+  await ui.button("Create bot");
   w.dispatchEvent(new w.Event("t2e:open-guide"));
   await ui.button("Close");
   language = "ko";

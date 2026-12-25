@@ -16,15 +16,23 @@ import { Timed } from "./render-probe";
 import { Button } from "./ui/button";
 import "./bots.css";
 export function BotHowTo() {
+  const t = useText();
   return (
     <div className="bot-howto">
-      <h3>봇 만들기</h3>
+      <h3>{t("Create bot", "봇 만들기")}</h3>
       <ol>
         <li>
-          오늘이나 프로젝트 대화에서 “이 일을 맡을 봇 만들어 줘”라고 말해 보세요. 티투이가 봇 제안
-          카드를 보여 줘요.
+          {t(
+            "In Today or a project chat, say “Create a bot to take on this work.” T2E shows a bot proposal card.",
+            "오늘이나 프로젝트 대화에서 “이 일을 맡을 봇 만들어 줘”라고 말해 보세요. 티투이가 봇 제안 카드를 보여 줘요.",
+          )}
         </li>
-        <li>제안 카드에서 이름, 담당 업무, 사용 범위를 확인하고 “봇 만들기”를 눌러 주세요.</li>
+        <li>
+          {t(
+            "On the proposal card, check the name, responsibility and scope, then press “Create bot”.",
+            "제안 카드에서 이름, 담당 업무, 사용 범위를 확인하고 “봇 만들기”를 눌러 주세요.",
+          )}
+        </li>
       </ol>
     </div>
   );
@@ -62,7 +70,13 @@ export function BotsPanel({
         if (live) setDismissed(rows.filter((b) => b.status === "dismissed"));
       })
       .catch((e) => {
-        if (live) setError(errorMessage(e, "봇 목록을 불러오지 못했어요."));
+        if (live)
+          setError(
+            errorMessage(e, {
+              en: "Could not load the bot list.",
+              ko: "봇 목록을 불러오지 못했어요.",
+            }),
+          );
       });
     return () => {
       live = false;
@@ -86,21 +100,25 @@ export function BotsPanel({
   const overview = (
     <div className="bots-manage-overview">
       <div className="tool-controls">
-        <h2>봇 관리</h2>
+        <h2>{t("Manage bots", "봇 관리")}</h2>
         {!remoteWorkspace && (
           <Button variant="outline" onClick={() => setHidden(!hidden)}>
-            {hidden ? "숨긴 제안 감추기" : "숨긴 제안 보기"}
+            {hidden
+              ? t("Hide hidden proposals", "숨긴 제안 감추기")
+              : t("Show hidden proposals", "숨긴 제안 보기")}
           </Button>
         )}
       </div>
       <ErrorLine>{error}</ErrorLine>
       <p className="bot-meta">
-        왼쪽에서 봇을 누르면 그 봇과의 대화가 열려요. 대화 위의 설정 버튼이나 목록의 관리 버튼을
-        누르면 이름, 담당 업무, 기억, 범위, 캐릭터를 바꿀 수 있어요.
+        {t(
+          "Click a bot on the left to open its chat. Use the settings button above the chat or the manage button in the list to change its name, responsibility, memory, scope and character.",
+          "왼쪽에서 봇을 누르면 그 봇과의 대화가 열려요. 대화 위의 설정 버튼이나 목록의 관리 버튼을 누르면 이름, 담당 업무, 기억, 범위, 캐릭터를 바꿀 수 있어요.",
+        )}
       </p>
       {!!(proposed.length || (hidden && dismissed.length)) && (
         <section className="bots-manage-proposed">
-          <h3>제안된 봇</h3>
+          <h3>{t("Proposed bots", "제안된 봇")}</h3>
           <div className="bots-grid">
             {[...proposed, ...(hidden ? dismissed : [])].map((b) => (
               <ChatBot key={b.id} id={b.id} projectId={b.projectId} canExecute={canExecute} />
@@ -121,11 +139,11 @@ export function BotsPanel({
         />
         <div>
           <h3>{current.name}</h3>
-          <p>task {current.sessionIds?.length || 0}개</p>
+          <p>{t("Tasks: {count}", "task {count}개", { count: current.sessionIds?.length || 0 })}</p>
         </div>
         <Button variant="outline" onClick={() => onBot(current.id)}>
           <MessageSquare size={15} />
-          대화 열기
+          {t("Open chat", "대화 열기")}
         </Button>
       </header>
       <BotSettings
@@ -156,7 +174,7 @@ export function BotsPanel({
           <>
             {
               <Button variant="ghost" onClick={() => onBot("")}>
-                봇 목록
+                {t("Bot list", "봇 목록")}
               </Button>
             }
             {detail}
@@ -164,16 +182,16 @@ export function BotsPanel({
         ) : (
           <>
             <div className="tool-controls">
-              <h2>봇</h2>
+              <h2>{t("Bots", "봇")}</h2>
             </div>
             {bots.some((b) => b.status === "active" || b.status === "paused") ? (
               <BotRoster onOpen={(id) => id && onBot(id)} create={false} />
             ) : (
-              <p>아직 일하는 봇이 없어요.</p>
+              <p>{t("No bots at work yet.", "아직 일하는 봇이 없어요.")}</p>
             )}
             {!!proposed.length && (
               <section className="bots-manage-proposed">
-                <h3>제안된 봇</h3>
+                <h3>{t("Proposed bots", "제안된 봇")}</h3>
                 {proposed.map((b) => (
                   <ChatBot key={b.id} id={b.id} projectId={b.projectId} canExecute={canExecute} />
                 ))}

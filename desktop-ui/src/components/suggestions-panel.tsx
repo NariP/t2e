@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import {
   type Suggestion as WorkspaceSuggestion,
@@ -15,110 +16,23 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { ChatBot } from "./chat-blocks/bot";
 import { resolveOrgScopeBadge } from "./session-banners";
+import {
+  closedSuggestionMessage,
+  suggestionFieldLabels,
+  suggestionKindLabels,
+} from "./suggestions-policy";
 import { Button } from "./ui/button";
 import { Input, Textarea } from "./ui/input";
 import { StatusBadge } from "./ui/status-badge";
 import "./bots.css";
 
-export type VerificationMetrics = {
-  successRate: number;
-  correctionRate: number;
-  sampleCount?: number;
-};
-
-export type PatchVerificationData = {
-  id: string;
-  title: string;
-  before: VerificationMetrics;
-  after: VerificationMetrics;
-  diffPreview?: string;
-  orgScope?: string;
-};
-
-export function isVerificationRegressed(data: PatchVerificationData): boolean {
-  return (
-    data.after.successRate < data.before.successRate ||
-    data.after.correctionRate > data.before.correctionRate
-  );
-}
-
-export function BeforeAfterVerificationCard({
-  data,
-  busy = false,
-  onApprove,
-  onDismiss,
-}: {
-  data: PatchVerificationData;
-  busy?: boolean;
-  onApprove?: (data: PatchVerificationData) => void;
-  onDismiss?: (data: PatchVerificationData) => void;
-}) {
-  const regressed = isVerificationRegressed(data);
-  const scopeBadge = data.orgScope ? resolveOrgScopeBadge(data.orgScope) : null;
-  const successDelta = data.after.successRate - data.before.successRate;
-  const correctionDelta = data.after.correctionRate - data.before.correctionRate;
-  return (
-    <section
-      className={`before-after-card${regressed ? " is-regressed" : ""}`}
-      aria-label={`패치 검증: ${data.title}`}
-    >
-      <header className="before-after-head">
-        <strong>{data.title}</strong>
-        {scopeBadge && <StatusBadge tone={scopeBadge.tone}>{scopeBadge.label}</StatusBadge>}
-        {regressed ? (
-          <StatusBadge tone="warning">롤백 권장 · 성능 하락</StatusBadge>
-        ) : (
-          <StatusBadge tone="success">검증 통과</StatusBadge>
-        )}
-      </header>
-      <div className="before-after-metrics">
-        <div className="before-after-metric">
-          <span>성공률</span>
-          <strong>
-            {data.before.successRate}% → {data.after.successRate}%
-          </strong>
-          <small>{successDelta >= 0 ? `+${successDelta}%p` : `${successDelta}%p`}</small>
-        </div>
-        <div className="before-after-metric">
-          <span>수정률</span>
-          <strong>
-            {data.before.correctionRate}% → {data.after.correctionRate}%
-          </strong>
-          <small>{correctionDelta >= 0 ? `+${correctionDelta}%p` : `${correctionDelta}%p`}</small>
-        </div>
-        {(data.before.sampleCount !== undefined || data.after.sampleCount !== undefined) && (
-          <div className="before-after-metric">
-            <span>표본 수</span>
-            <strong>
-              {data.before.sampleCount ?? 0} → {data.after.sampleCount ?? 0}건
-            </strong>
-          </div>
-        )}
-      </div>
-      {data.diffPreview && <pre className="before-after-diff">{data.diffPreview}</pre>}
-      {(onApprove || onDismiss) && (
-        <div className="before-after-actions">
-          {onApprove && (
-            <Button type="button" size="xs" disabled={busy} onClick={() => onApprove(data)}>
-              {regressed ? "강제 적용" : "승인 · 적용"}
-            </Button>
-          )}
-          {onDismiss && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              disabled={busy}
-              onClick={() => onDismiss(data)}
-            >
-              무시
-            </Button>
-          )}
-        </div>
-      )}
-    </section>
-  );
-}
+import { BeforeAfterVerificationCard, type PatchVerificationData } from "./before-after-card";
+export {
+  BeforeAfterVerificationCard,
+  isVerificationRegressed,
+  type PatchVerificationData,
+  type VerificationMetrics,
+} from "./before-after-card";
 type Suggestion = WorkspaceSuggestion | BotSuggestion;
 const alternateResult = z.looseObject({
   open: z.string().optional(),
@@ -132,22 +46,7 @@ type Draft =
   | { kind: "script"; script: unknown }
   | { kind: "bot"; name: string; responsibility: string }
   | { kind: string };
-const kindLabel: Record<string, string> = {
-  skill: "스킬",
-  script: "스크립트",
-  routine: "예약",
-  bot: "봇",
-  assign: "봇에게 맡기기",
-  "bot-change": "봇 바꾸기",
-  flow: "플로우 저장",
-};
 const editable = (k: string) => k === "skill" || k === "script" || k === "bot";
-const fieldLabel: Record<string, string> = {
-  responsibility: "담당 업무",
-  skills: "연결 스킬",
-  scope: "범위",
-  provider: "실행기",
-};
 const shown = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
 function useRemoteSuggestions(enabled: boolean) {
   const revision = useWorkspacePart((d) => d.botsRevision);
@@ -188,14 +87,18 @@ function SuggestionCard({
   onDone,
   onBot,
 }: { item: Suggestion; canExecute: boolean; onDone: () => void; onBot: (id: string) => void }) {
+  const t = useText();
   const { busy, error, run: execute } = useAction("");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [script, setScript] = useState("");
   const [notice, setNotice] = useState("");
-  const actionLabel = item.kind === "bot-change" ? "이렇게 바꾸기" : "만들기";
+  const actionLabel =
+    item.kind === "bot-change" ? t("Change it like this", "이렇게 바꾸기") : t("Create", "만들기");
   const run = async (fn: () => Promise<void>) => {
     if (!canExecute || busy) return;
-    await execute(fn, (e) => errorMessage(e, "제안을 처리하지 못했어요."));
+    await execute(fn, (e) =>
+      errorMessage(e, { en: "Could not handle the suggestion.", ko: "제안을 처리하지 못했어요." }),
+    );
   };
   const getDraft = () => call("bot_suggestions", { operation: "draft", id: item.id });
   function patchOf(d: Draft | null): object {
@@ -213,19 +116,26 @@ function SuggestionCard({
     const patch: object = await attempt(
       () => patchOf(d),
       () => {
-        throw new Error("스크립트 JSON 형식을 확인해 주세요.");
+        throw new Error(t("Check the script JSON format.", "스크립트 JSON 형식을 확인해 주세요."));
       },
     );
     const r = await call("bot_suggestions", { operation: "accept", id: item.id, patch });
     const result = r.result || {};
     const other = alternateResult.safeParse(result).data;
     if (other?.open === "routines") {
-      if (remoteWorkspace) setNotice("예약은 Mac의 루틴 화면에서 마무리해 주세요.");
+      if (remoteWorkspace)
+        setNotice(
+          t(
+            "Finish the schedule on the Mac's Routines screen.",
+            "예약은 Mac의 루틴 화면에서 마무리해 주세요.",
+          ),
+        );
       else signals.openRoutine.send({ prompt: other.prompt, title: other.title });
     }
     if (result.bot?.id) onBot(result.bot.id);
-    if (other?.skill) setNotice(`스킬 ${other.skill}을 저장했어요.`);
-    else if (other?.sessionId) setNotice("봇 대화에 넣었어요.");
+    if (other?.skill)
+      setNotice(t("Saved skill {skill}.", "스킬 {skill}을 저장했어요.", { skill: other.skill }));
+    else if (other?.sessionId) setNotice(t("Added to the bot chat.", "봇 대화에 넣었어요."));
     refreshBots();
     onDone();
   }
@@ -255,7 +165,7 @@ function SuggestionCard({
   return (
     <article className="suggestion-card" aria-busy={busy}>
       <header>
-        <span className="suggestion-kind">{kindLabel[item.kind] || item.kind}</span>
+        <span className="suggestion-kind">{suggestionKindLabels(t)[item.kind] || item.kind}</span>
         {scopeBadge && <StatusBadge tone={scopeBadge.tone}>{scopeBadge.label}</StatusBadge>}
         <strong>{item.title}</strong>
       </header>
@@ -270,11 +180,19 @@ function SuggestionCard({
       )}
       {item.kind === "bot-change" && item.field && (
         <div className="suggestion-change">
-          <span>{fieldLabel[item.field] || item.field}을(를) 이렇게 바꿔요</span>
+          <span>
+            {t("Changes {field} to this", "{field}을(를) 이렇게 바꿔요", {
+              field: suggestionFieldLabels(t)[item.field] || item.field,
+            })}
+          </span>
           <pre>{shown(item.value)}</pre>
         </div>
       )}
-      {item.kind !== "bot-change" && <small>근거 {item.evidence?.length || 0}건</small>}
+      {item.kind !== "bot-change" && (
+        <small>
+          {t("Evidence: {count}", "근거 {count}건", { count: item.evidence?.length || 0 })}
+        </small>
+      )}
       {draft && (
         <form
           className="suggestion-draft"
@@ -286,17 +204,17 @@ function SuggestionCard({
           {draft.kind === "skill" && "content" in draft && (
             <>
               <label>
-                스킬 이름
+                {t("Skill name", "스킬 이름")}
                 <Input
                   value={draft.name}
                   maxLength={60}
                   pattern="[A-Za-z0-9-]+"
-                  title="영문·숫자·하이픈"
+                  title={t("Letters, numbers and hyphens", "영문·숫자·하이픈")}
                   onChange={(e) => setDraft({ ...draft, name: e.target.value })}
                 />
               </label>
               <label>
-                내용
+                {t("Content", "내용")}
                 <Textarea
                   value={draft.content}
                   onChange={(e) => setDraft({ ...draft, content: e.target.value })}
@@ -306,7 +224,7 @@ function SuggestionCard({
           )}
           {draft.kind === "script" && (
             <label>
-              스크립트(JSON)
+              {t("Script (JSON)", "스크립트(JSON)")}
               <Textarea
                 className="suggestion-json"
                 spellCheck={false}
@@ -318,7 +236,7 @@ function SuggestionCard({
           {draft.kind === "bot" && "responsibility" in draft && (
             <>
               <label>
-                이름
+                {t("Name", "이름")}
                 <Input
                   value={draft.name}
                   maxLength={80}
@@ -326,7 +244,7 @@ function SuggestionCard({
                 />
               </label>
               <label>
-                담당 업무
+                {t("Responsibility", "담당 업무")}
                 <Textarea
                   value={draft.responsibility}
                   onChange={(e) => setDraft({ ...draft, responsibility: e.target.value })}
@@ -335,9 +253,9 @@ function SuggestionCard({
             </>
           )}
           <div className="bot-actions">
-            <Button disabled={!canExecute || busy}>이대로 만들기</Button>
+            <Button disabled={!canExecute || busy}>{t("Create as is", "이대로 만들기")}</Button>
             <Button type="button" variant="outline" onClick={() => setDraft(null)}>
-              취소
+              {t("Cancel", "취소")}
             </Button>
           </div>
         </form>
@@ -347,7 +265,7 @@ function SuggestionCard({
       {!draft && (
         <div className="bot-actions">
           <Button size="sm" disabled={!canExecute || busy} onClick={() => void make()}>
-            {busy ? "준비 중…" : actionLabel}
+            {busy ? t("Preparing…", "준비 중…") : actionLabel}
           </Button>
           {editable(item.kind) && (
             <Button
@@ -356,7 +274,7 @@ function SuggestionCard({
               disabled={!canExecute || busy}
               onClick={() => void edit()}
             >
-              고쳐서 만들기
+              {t("Edit and create", "고쳐서 만들기")}
             </Button>
           )}
           <Button
@@ -365,18 +283,15 @@ function SuggestionCard({
             disabled={!canExecute || busy}
             onClick={() => void dismiss()}
           >
-            숨기기
+            {t("Hide", "숨기기")}
           </Button>
         </div>
       )}
     </article>
   );
 }
-function closedSuggestionMessage(item?: Suggestion) {
-  if (!item) return "이미 처리했거나 찾을 수 없는 제안이에요.";
-  return item.status === "accepted" ? "승인한 제안이에요." : "숨긴 제안이에요.";
-}
 export function ChatSuggestion({ id, canExecute }: { id: string; canExecute: boolean }) {
+  const t = useText();
   const synced = useSuggestions();
   const remote = useRemoteSuggestions(true);
   const item = [...remote.rows, ...synced].find((s) => s.id === id);
@@ -386,7 +301,7 @@ export function ChatSuggestion({ id, canExecute }: { id: string; canExecute: boo
   if (!item || item.status !== "new")
     return (
       <div className="chat-block">
-        <output className="bot-meta">{done || closedSuggestionMessage(item)}</output>
+        <output className="bot-meta">{done || closedSuggestionMessage(t, item)}</output>
       </div>
     );
   return (
@@ -395,7 +310,7 @@ export function ChatSuggestion({ id, canExecute }: { id: string; canExecute: boo
         item={item}
         canExecute={canExecute}
         onDone={() => {
-          setDone("처리했어요.");
+          setDone(t("Done.", "처리했어요."));
           remote.reload();
         }}
         onBot={setCreated}

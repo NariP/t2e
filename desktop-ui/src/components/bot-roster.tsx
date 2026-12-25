@@ -23,6 +23,7 @@ import { call, nativeWorkspace } from "@/lib/workspace";
 import { Plus, Settings2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { BotAvatar, normalizeAvatar } from "./bot-avatar";
+import { proposedBotsLabel, rosterLine } from "./bot-roster-policy";
 import { moreBotsLabels, railBotLabel } from "./rail-bot-label";
 import { SideNavigator } from "./side-navigator";
 import { Button } from "./ui/button";
@@ -109,18 +110,6 @@ export function BotLiveAvatar({ bot, size, label }: { bot: BotRow; size: number;
     />
   );
 }
-function getRosterLine(
-  alerts: ReturnType<typeof botAlerts>,
-  state: BotState,
-  suggestions: number,
-  waiting?: boolean,
-) {
-  const first = alerts[0];
-  if (first) return `새 알림 ${alerts.length} · ${first.title}`;
-  const shouldShowSuggestion = waiting && !state.waiting && suggestions;
-  return shouldShowSuggestion ? `제안 ${suggestions}개가 있어요` : state.line;
-}
-
 function RosterRow({
   row: { bot, state, suggestions },
   waiting,
@@ -137,7 +126,13 @@ function RosterRow({
   const t = useText();
   const { state: inbox } = useInbox("all");
   const alerts = botAlerts(bot, inbox.items);
-  const line = getRosterLine(alerts, state, suggestions, waiting);
+  const line = rosterLine(t, {
+    alerts: alerts.length,
+    firstTitle: alerts[0]?.title,
+    suggestions,
+    showSuggestion: !!(waiting && !state.waiting && suggestions),
+    line: state.line,
+  });
   const rowClass = `bot-roster-row ${selected ? "selected" : ""} ${waiting ? "is-waiting" : ""} ${bot.status === "paused" ? "paused" : ""} ${drag ? "draggable" : ""}`;
   return (
     <MenuButton
@@ -191,11 +186,14 @@ export function BotRoster({
   };
   return (
     <div className="bot-roster">
-      <section aria-label="봇">
+      <section className="bot-roster-section" aria-label={t("Bots", "봇")}>
         <h3>
-          봇
+          {t("Bots", "봇")}
           {!!waiting.length && (
-            <span className="bot-roster-waiting-count" title="나를 기다리는 봇">
+            <span
+              className="bot-roster-waiting-count"
+              title={t("Bots waiting for you", "나를 기다리는 봇")}
+            >
               {waiting.length}
             </span>
           )}
@@ -215,7 +213,7 @@ export function BotRoster({
         {create && (
           <Button variant="ghost" size="xs" type="button" onClick={() => onOpen("")}>
             <Plus size={14} />
-            <span>봇 만들기</span>
+            <span>{t("Create bot", "봇 만들기")}</span>
           </Button>
         )}
       </section>
@@ -339,10 +337,11 @@ export function BotNavigator({
   onManage: () => void;
   onCreate?: () => void;
 }) {
+  const t = useText();
   return (
     <SideNavigator
-      title="봇"
-      label="봇 목록"
+      title={t("Bots", "봇")}
+      label={t("Bot list", "봇 목록")}
       storageKey="t2e.bot-nav.collapsed"
       className="bot-navigator"
       actions={
@@ -352,8 +351,8 @@ export function BotNavigator({
               variant="ghost"
               size="icon-sm"
               type="button"
-              aria-label="봇 만들기"
-              title="오늘 대화에서 봇 만들기"
+              aria-label={t("Create bot", "봇 만들기")}
+              title={t("Create a bot from the Today chat", "오늘 대화에서 봇 만들기")}
               onClick={onCreate}
             >
               <Plus />
@@ -363,8 +362,8 @@ export function BotNavigator({
             variant="ghost"
             size="icon-sm"
             type="button"
-            aria-label="봇 관리"
-            title="봇 관리"
+            aria-label={t("Manage bots", "봇 관리")}
+            title={t("Manage bots", "봇 관리")}
             aria-pressed={managing}
             onClick={onManage}
           >
@@ -387,7 +386,7 @@ export function BotNavigator({
             className="bot-navigator-proposed"
             onClick={onManage}
           >
-            제안된 봇 {proposed}개
+            {proposedBotsLabel(t, proposed)}
           </Button>
         )}
       </div>

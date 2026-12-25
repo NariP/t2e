@@ -15,6 +15,7 @@ import {
 } from "@/lib/task-list";
 import { progressLine } from "@/lib/task-now";
 import { showTaskPanel } from "@/lib/task-panel";
+import { currentText } from "@/lib/translation";
 import { useNow } from "@/lib/use-now";
 import { useTaskProgress } from "@/lib/use-task-progress";
 import type { Session } from "@/lib/workspace";
@@ -59,23 +60,26 @@ export function useBotTaskRows({ bot, sessions }: BotView) {
   return { ...rows, counts };
 }
 
-export function botTaskParts({ warn, failed = 0, running, waiting, done, today }: BotTaskCounts) {
+export function botTaskParts(
+  { warn, failed = 0, running, waiting, done, today }: BotTaskCounts,
+  t: Text = currentText(),
+) {
   const parts = [];
-  if (warn > 0) parts.push({ label: "확인 필요", count: warn });
-  if (failed > 0) parts.push({ label: "실패", count: failed });
-  if (running > 0) parts.push({ label: "진행 중", count: running });
-  if (waiting > 0) parts.push({ label: "대기", count: waiting });
+  if (warn > 0) parts.push({ label: t("Needs attention", "확인 필요"), count: warn });
+  if (failed > 0) parts.push({ label: t("Failed", "실패"), count: failed });
+  if (running > 0) parts.push({ label: t("In progress", "진행 중"), count: running });
+  if (waiting > 0) parts.push({ label: t("Waiting", "대기"), count: waiting });
   if (parts.length) return parts;
-  if (today > 0) return [{ label: "오늘 완료", count: today }];
-  if (done > 0) return [{ label: "완료", count: done }];
+  if (today > 0) return [{ label: t("Done today", "오늘 완료"), count: today }];
+  if (done > 0) return [{ label: t("Done", "완료"), count: done }];
   return [];
 }
 
-export function botTaskSummary(counts: BotTaskCounts) {
+export function botTaskSummary(counts: BotTaskCounts, t: Text = currentText()) {
   return (
-    botTaskParts(counts)
+    botTaskParts(counts, t)
       .map(({ label, count }) => `${label} ${count}`)
-      .join(" · ") || "열린 task 없음"
+      .join(" · ") || t("No open tasks", "열린 task 없음")
   );
 }
 
@@ -84,6 +88,7 @@ export function BotFlowsLive({
   embedded = false,
   onOpenFull,
 }: { sessionId: string; embedded?: boolean; onOpenFull?: () => void }) {
+  const t = useText();
   const data = useBotViewOfChat(sessionId);
   const bot = data.bot;
   const workbench = useWorkbench();
@@ -110,11 +115,11 @@ export function BotFlowsLive({
       onToggle={() => setPicked((p) => (p === r.id ? "" : r.id))}
     />
   );
-  const parts = botTaskParts(counts);
+  const parts = botTaskParts(counts, t);
   return (
-    <section className="bot-tasklist" aria-label="task">
+    <section className="bot-tasklist" aria-label={t("Tasks", "task")}>
       <div className="bot-tasklist-head">
-        <strong>task</strong>
+        <strong>{t("Tasks", "task")}</strong>
         {parts.length ? (
           <span className="bot-tasklist-stats">
             {parts.map(({ label, count }) => (
@@ -125,18 +130,18 @@ export function BotFlowsLive({
             ))}
           </span>
         ) : (
-          <span>열린 task 없음</span>
+          <span>{t("No open tasks", "열린 task 없음")}</span>
         )}
         <span className="bot-tasklist-space" />
         <Button size="sm" variant="ghost" onClick={openFull}>
-          크게 보기
+          {t("Full view", "크게 보기")}
         </Button>
         {!embedded && (
           <Button
             size="icon-sm"
             variant="ghost"
-            aria-label={hidden ? "펼치기" : "접기"}
-            title={hidden ? "펼치기" : "접기"}
+            aria-label={hidden ? t("Expand", "펼치기") : t("Collapse", "접기")}
+            title={hidden ? t("Expand", "펼치기") : t("Collapse", "접기")}
             aria-expanded={!hidden}
             onClick={toggleHidden}
           >
@@ -147,7 +152,7 @@ export function BotFlowsLive({
       {!hidden && (
         <>
           {!open.length && !failed.length && !done.length && (
-            <p className="bot-tasklist-empty">열린 task가 없어요.</p>
+            <p className="bot-tasklist-empty">{t("No open tasks.", "열린 task가 없어요.")}</p>
           )}
           <FailedTasks rows={failed} bot={bot} onReply={onOpenFull} />
           {warn.map((r) => row(r, true))}
@@ -159,12 +164,12 @@ export function BotFlowsLive({
               onOpenChange={setShowDone}
               title={
                 <span className="bot-tasklist-fold-title">
-                  <span>완료</span>
+                  <span>{t("Done", "완료")}</span>
                   <span className="bot-tasklist-count">{done.length}</span>
                   {counts.today ? (
                     <>
                       <span aria-hidden>·</span>
-                      <span>오늘</span>
+                      <span>{t("Today", "오늘")}</span>
                       <span className="bot-tasklist-count">{counts.today}</span>
                     </>
                   ) : null}
@@ -174,7 +179,9 @@ export function BotFlowsLive({
               {done.slice(0, 5).map((r) => row(r, true))}
               {done.length > 5 && (
                 <Button variant="ghost" size="xs" onClick={openFull}>
-                  나머지 {done.length - 5}개는 크게 보기에서
+                  {t("{count} more in Full view", "나머지 {count}개는 크게 보기에서", {
+                    count: done.length - 5,
+                  })}
                 </Button>
               )}
             </Fold>
@@ -231,7 +238,9 @@ export function TaskLine({
           <span className="task-line-meta">
             {session ? <TaskModelChip session={session} modelOnly /> : <small>{row.stage}</small>}
             {running && !!progress?.steps && (
-              <span className="task-step-chip">{progress.steps}단계째</span>
+              <span className="task-step-chip">
+                {t("Step {count}", "{count}단계째", { count: progress.steps })}
+              </span>
             )}
           </span>
           {running && session && doing && (
@@ -246,7 +255,7 @@ export function TaskLine({
         <div className="task-line-detail">
           {flow && <p className="task-line-flow">{flow}</p>}
           <p>
-            <b>지금:</b> {doing}
+            <b>{t("Now:", "지금:")}</b> {doing}
           </p>
           {session && (
             <div className="task-line-actions">
@@ -256,7 +265,9 @@ export function TaskLine({
                 variant="outline"
                 onClick={() => openCaptureSource({ sessionId: session.id, messageId: "" })}
               >
-                {row.state === "warn" ? "확인하러 가기" : "task 대화 열기"}
+                {row.state === "warn"
+                  ? t("Go check", "확인하러 가기")
+                  : t("Open task chat", "task 대화 열기")}
               </Button>
             </div>
           )}

@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { noticeLink } from "@/lib/inbox-notice-map";
 import type { Notice } from "@/lib/inbox-store";
 import {
@@ -46,22 +47,26 @@ export function NoticeActions({
   onOpen: (event: React.MouseEvent<HTMLAnchorElement>) => void;
   onMark: (change: { read?: boolean; archived?: boolean }) => void;
 }) {
+  const t = useText();
   const original = noticeLink(n.service, n.url);
-  const readLabel = n.read ? "읽지 않음으로 표시" : "읽음으로 표시";
+  const readLabel = n.read
+    ? t("Mark as unread", "읽지 않음으로 표시")
+    : t("Mark as read", "읽음으로 표시");
+  const originalLabel = t("View original", "원문 보기");
   return (
     <TooltipProvider delayDuration={250}>
       <div className="notice-card-actions">
         {original && (
-          <Hint label="원문 보기">
+          <Hint label={originalLabel}>
             <Button
               asChild
               variant="outline"
               size={showOriginalLabel ? "default" : "icon-xs"}
-              aria-label="원문 보기"
+              aria-label={originalLabel}
             >
               <a href={original} target="_blank" rel="noopener noreferrer" onClick={onOpen}>
                 <ExternalLink />
-                {showOriginalLabel && "원문 보기"}
+                {showOriginalLabel && originalLabel}
               </a>
             </Button>
           </Hint>
@@ -83,14 +88,21 @@ export function NoticeActions({
             </Hint>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="icon-xs" aria-label="알림 더보기" disabled={busy}>
+                <Button
+                  variant="outline"
+                  size="icon-xs"
+                  aria-label={t("More notification actions", "알림 더보기")}
+                  disabled={busy}
+                >
                   <MoreHorizontal />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent className="notice-action-menu" align="end" sideOffset={6}>
                 <DropdownMenuItem onSelect={() => onMark({ archived: !n.archived })}>
                   {n.archived ? <ArchiveRestore size={16} /> : <Archive size={16} />}{" "}
-                  {n.archived ? "보관 해제" : "보관함으로 이동"}
+                  {n.archived
+                    ? t("Unarchive", "보관 해제")
+                    : t("Move to archive", "보관함으로 이동")}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>

@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { refreshBots } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
 import { formatNumber } from "@/lib/format";
@@ -29,6 +30,7 @@ export function BotMemoryReset({
   disabled: boolean;
   onReset: () => void;
 }) {
+  const t = useText();
   const [preview, setPreview] = useState<BotMemoryResetPreview | null>(null);
   const [reground, setReground] = useState(false);
   const [keepSoulOnHard, setKeepSoulOnHard] = useState(true);
@@ -61,11 +63,17 @@ export function BotMemoryReset({
         refreshBots();
         onReset();
       },
-      (reason: unknown) => errorMessage(reason, "봇 기억을 세척하지 못했어요."),
+      (reason: unknown) =>
+        errorMessage(reason, {
+          en: "Could not clean up the bot memory.",
+          ko: "봇 기억을 세척하지 못했어요.",
+        }),
     );
   }
 
   const isBusy = disabled || busy;
+  const smartPreview = t("Preview smart cleanup", "스마트 세척 미리보기");
+  const hardPreview = t("Preview blank reset", "백지 초기화 미리보기");
 
   return (
     <div className="flex flex-col gap-2 py-2">
@@ -77,7 +85,7 @@ export function BotMemoryReset({
           disabled={isBusy}
           onClick={() => void runReset("smart_clean", true)}
         >
-          스마트 세척 미리보기
+          {smartPreview}
         </Button>
         <Button
           type="button"
@@ -86,28 +94,41 @@ export function BotMemoryReset({
           disabled={isBusy}
           onClick={() => void runReset("hard_reset", true)}
         >
-          백지 초기화 미리보기
+          {hardPreview}
         </Button>
       </div>
       <div className="bot-choice text-xs text-muted-foreground">
         <Checkbox checked={reground} disabled={isBusy} onChange={setReground}>
-          프로젝트 AGENTS·CLAUDE 규칙 다시 읽기
+          {t(
+            "Reread the project's AGENTS and CLAUDE rules",
+            "프로젝트 AGENTS·CLAUDE 규칙 다시 읽기",
+          )}
         </Checkbox>
         <Checkbox checked={keepSoulOnHard} disabled={isBusy} onChange={setKeepSoulOnHard}>
-          백지 초기화 때도 SOUL 유지
+          {t("Keep SOUL on a blank reset too", "백지 초기화 때도 SOUL 유지")}
         </Checkbox>
       </div>
-      {error && <ErrorLine error={error} failed="기억 세척에 실패했어요." />}
+      {error && (
+        <ErrorLine
+          error={error}
+          failed={{ en: "Memory cleanup failed.", ko: "기억 세척에 실패했어요." }}
+        />
+      )}
       {preview && (
         <div className="flex flex-col gap-2 rounded-lg border border-border p-3 text-xs">
           <div className="flex items-center justify-between gap-2">
-            <strong>
-              {preview.mode === "hard_reset" ? "백지 초기화 미리보기" : "스마트 세척 미리보기"}
-            </strong>
+            <strong>{preview.mode === "hard_reset" ? hardPreview : smartPreview}</strong>
             <span>
-              {formatNumber(preview.beforeChars)}자 → {formatNumber(preview.afterChars)}자 · 비울{" "}
-              {formatNumber(preview.removedCount)}줄 · 실행 기억{" "}
-              {formatNumber(preview.projectRunsToDelete ?? 0)}건 정리
+              {t(
+                "{before} → {after} characters · Lines to clear: {removed} · Run memories to clean up: {runs}",
+                "{before}자 → {after}자 · 비울 {removed}줄 · 실행 기억 {runs}건 정리",
+                {
+                  before: formatNumber(preview.beforeChars),
+                  after: formatNumber(preview.afterChars),
+                  removed: formatNumber(preview.removedCount),
+                  runs: formatNumber(preview.projectRunsToDelete ?? 0),
+                },
+              )}
             </span>
           </div>
           {preview.removedLines && preview.removedLines.length > 0 && (
@@ -119,7 +140,7 @@ export function BotMemoryReset({
           )}
           <div className="flex justify-end gap-2">
             <Button type="button" size="sm" variant="ghost" onClick={() => setPreview(null)}>
-              닫기
+              {t("Close", "닫기")}
             </Button>
             <Button
               type="button"
@@ -129,16 +150,23 @@ export function BotMemoryReset({
                 void runReset(preview.mode === "hard_reset" ? "hard_reset" : "smart_clean", false)
               }
             >
-              백업 후 적용
+              {t("Back up and apply", "백업 후 적용")}
             </Button>
           </div>
         </div>
       )}
       {lastResult && (
         <p className="text-xs text-muted-foreground">
-          기억 세척을 마쳤어요 ({formatNumber(lastResult.beforeChars)}자 →{" "}
-          {formatNumber(lastResult.afterChars)}자, 백업 {lastResult.backupKeys?.length ?? 0}건, 실행
-          기억 {formatNumber(lastResult.projectRunsDeleted ?? 0)}건 정리).
+          {t(
+            "Memory cleanup done ({before} → {after} characters, backups: {backups}, run memories cleaned up: {runs}).",
+            "기억 세척을 마쳤어요 ({before}자 → {after}자, 백업 {backups}건, 실행 기억 {runs}건 정리).",
+            {
+              before: formatNumber(lastResult.beforeChars),
+              after: formatNumber(lastResult.afterChars),
+              backups: lastResult.backupKeys?.length ?? 0,
+              runs: formatNumber(lastResult.projectRunsDeleted ?? 0),
+            },
+          )}
         </p>
       )}
     </div>

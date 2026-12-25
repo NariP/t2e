@@ -40,7 +40,7 @@ function useBotLog(botId: string, query: string, load: BotLogLoader): LogState {
 function LogList({ entries }: { entries: BotLogEntry[] }) {
   const t = useText();
   return (
-    <ul className="flex flex-col gap-1.5 text-sm" aria-label="작업 일지">
+    <ul className="flex flex-col gap-1.5 text-sm" aria-label={t("Work journal", "작업 일지")}>
       {entries.map((entry) => (
         <li key={entry.key} className="flex flex-col">
           <span>{entry.title}</span>
@@ -54,22 +54,35 @@ function LogList({ entries }: { entries: BotLogEntry[] }) {
 }
 
 function LogBody({ state, searching }: { state: LogState; searching: boolean }) {
+  const t = useText();
   switch (state.kind) {
     case "loading":
-      return <p className="text-sm text-muted-foreground">작업 일지를 불러오는 중이에요.</p>;
+      return (
+        <p className="text-sm text-muted-foreground">
+          {t("Loading the work journal…", "작업 일지를 불러오는 중이에요.")}
+        </p>
+      );
     case "failed":
-      return <ErrorLine error={state.error} failed="작업 일지를 불러오지 못했어요." />;
+      return (
+        <ErrorLine
+          error={state.error}
+          failed={{ en: "Could not load the work journal.", ko: "작업 일지를 불러오지 못했어요." }}
+        />
+      );
     case "ready":
       if (state.entries.length) return <LogList entries={state.entries} />;
       return (
         <p className="text-sm text-muted-foreground">
-          {searching ? "찾는 기록이 없어요." : "아직 작업 일지가 없어요."}
+          {searching
+            ? t("No matching records.", "찾는 기록이 없어요.")
+            : t("No work journal yet.", "아직 작업 일지가 없어요.")}
         </p>
       );
   }
 }
 
 export function BotWorkLog({ botId, load = loadBotLog }: { botId: string; load?: BotLogLoader }) {
+  const t = useText();
   const [query, setQuery] = useState("");
   const state = useBotLog(botId, query, load);
   return (
@@ -77,8 +90,8 @@ export function BotWorkLog({ botId, load = loadBotLog }: { botId: string; load?:
       <Input
         type="search"
         size="sm"
-        aria-label="작업 일지 검색"
-        placeholder="제목·내용으로 찾기"
+        aria-label={t("Search the work journal", "작업 일지 검색")}
+        placeholder={t("Find by title or content", "제목·내용으로 찾기")}
         value={query}
         onChange={(e) => setQuery(e.target.value)}
       />

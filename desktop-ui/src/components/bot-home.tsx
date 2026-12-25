@@ -1,6 +1,4 @@
-import { ErrorLine } from "@/components/ui/error-line";
 import { useText } from "@/features/organizations/language";
-import { attempt } from "@/lib/attempt";
 import { botScopeLabel } from "@/lib/bot-org";
 import {
   type BotRow,
@@ -8,7 +6,6 @@ import {
   botState,
   botStatusLabel,
   markBotSeen,
-  recordHandoff,
   sessionIndex,
   useBotView,
   useSuggestions,
@@ -16,12 +13,12 @@ import {
   useWorkspacePart,
 } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
-import { type Notice, refreshInbox, useInbox } from "@/lib/inbox-store";
+import { useInbox } from "@/lib/inbox-store";
 import { useOrganizations } from "@/lib/orgs";
 import { readStoredJson, writeStoredJson } from "@/lib/stored";
 import { useDocumentEvent, useWindowEvent } from "@/lib/use-event";
 import { type Session, call, remoteWorkspace } from "@/lib/workspace";
-import { ArrowLeft, Bot, Settings2 } from "lucide-react";
+import { ArrowLeft, Settings2 } from "lucide-react";
 import {
   type CSSProperties,
   Suspense,
@@ -33,19 +30,18 @@ import {
   useRef,
   useState,
 } from "react";
+import { botSaveFailed, missingBotText, moodLabels } from "./bot-home-policy";
 import { BotNextApproval } from "./bot-next-approval";
 import { BotLiveAvatar } from "./bot-roster";
 import { SoulChangeNoticeBanner, normalizeSoulChangeNotice } from "./bot-settings";
-import { BotTaskBoard } from "./bot-task-board";
 import { ChatBot } from "./chat-blocks/bot";
-import { BotFlows } from "./chat-blocks/flow";
 import { CopyIdButton } from "./copy-id-button";
 import { Timed } from "./render-probe";
-import { NoticeChatCard } from "./today-notices";
 import { Button } from "./ui/button";
 import { useFailureToast } from "./ui/toast";
 import { useWorkbench } from "./workbench";
 import "./bots.css";
+export { BotSidePanel } from "./bot-side-panel";
 const ProjectWorkspace = lazy(() =>
   import("./project-workspace").then((m) => ({ default: m.ProjectWorkspace })),
 );
@@ -65,15 +61,6 @@ function scopeHue(bot: BotRow) {
   for (const c of key) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return SCOPE_HUES[h % SCOPE_HUES.length];
 }
-const moodLabel: Record<string, string> = {
-  wait: "결정 대기",
-  fail: "실패",
-  work: "작업 중",
-  done: "방금 끝냄",
-  think: "생각 중",
-  paused: "멈춤",
-  idle: "쉬는 중",
-};
 export function BotHome({
   id,
   canExecute,
@@ -102,7 +89,7 @@ export function BotHome({
     [bot, data.sessions, t],
   );
   const [error, setError] = useState("");
-  useFailureToast(`bot-${useId()}`, error, "봇 설정을 저장하지 못했어요.");
+  useFailureToast(`bot-${useId()}`, error, botSaveFailed);
   const [chatId, setChatId] = useState("");
   const panel = useWorkbench();
   const panelScope = panel.scope;
@@ -151,7 +138,7 @@ export function BotHome({
         setChatId(r.sessionId);
         onChatSession?.(r.sessionId);
       })
-      .catch((e) => setError(errorMessage(e, "봇 설정을 저장하지 못했어요.")));
+      .catch((e) => setError(errorMessage(e, botSaveFailed)));
   });
   const [seenId, setSeenId] = useState(id);
   const [ackedSoulNotices, setAckedSoulNotices] = useState<string[]>(() =>
@@ -198,14 +185,11 @@ export function BotHome({
         <div className="bot-home-content">
           {onBack && (
             <Button variant="ghost" onClick={onBack}>
-              <ArrowLeft size={15} />봇 목록
+              <ArrowLeft size={15} />
+              {t("Bot list", "봇 목록")}
             </Button>
           )}
-          <output>
-            {data.loaded
-              ? "이 봇을 찾지 못했어요. 숨겼거나 이 기기에서 볼 수 없는 봇이에요."
-              : "봇 정보를 불러오는 중…"}
-          </output>
+          <output>{missingBotText(t, data.loaded)}</output>
         </div>
       </section>
     );
@@ -215,7 +199,8 @@ export function BotHome({
         <div className="bot-home-content">
           {onBack && (
             <Button variant="ghost" onClick={onBack}>
-              <ArrowLeft size={15} />봇 목록
+              <ArrowLeft size={15} />
+              {t("Bot list", "봇 목록")}
             </Button>
           )}
           <ChatBot id={bot.id} projectId={bot.projectId} canExecute={canExecute} />
@@ -228,7 +213,11 @@ export function BotHome({
         <div className="project-panes">
           <div className="desk-pane focused bot-chat-pane">
             <div className="session-pane-heading bot-pane-heading">
-              <BotLiveAvatar bot={bot} size={20} label={`${bot.name} 캐릭터`} />
+              <BotLiveAvatar
+                bot={bot}
+                size={20}
+                label={t("{name} character", "{name} 캐릭터", { name: bot.name })}
+              />
               <span className="bot-pane-name">{bot.name}</span>
               <span
                 className="bot-pane-badge"
@@ -240,7 +229,7 @@ export function BotHome({
               >
                 {bot.status === "paused"
                   ? botStatusLabel(t, "paused")
-                  : state && moodLabel[state.mood]}
+                  : state && moodLabels(t)[state.mood]}
               </span>
               <span
                 className="bot-pane-badge is-scope"
@@ -249,13 +238,13 @@ export function BotHome({
                 {botScopeLabel(bot, projects, t, orgs)}
               </span>
               <div className="bot-pane-actions">
-                <CopyIdButton id={bot.id} label="봇 ID" />
+                <CopyIdButton id={bot.id} label={t("Bot ID", "봇 ID")} />
                 <Button
                   variant="ghost"
                   size="icon"
                   type="button"
-                  aria-label="봇 설정"
-                  title="봇 설정"
+                  aria-label={t("Bot settings", "봇 설정")}
+                  title={t("Bot settings", "봇 설정")}
                   onClick={() => onEdit?.()}
                 >
                   <Settings2 />
@@ -278,7 +267,11 @@ export function BotHome({
             <BotNextApproval bot={bot} canExecute={canExecute} />
             {sessionId && (chat || remoteWorkspace) ? (
               <Suspense
-                fallback={<p className="bot-board-empty bot-home-loading">대화를 여는 중…</p>}
+                fallback={
+                  <p className="bot-board-empty bot-home-loading">
+                    {t("Opening the chat…", "대화를 여는 중…")}
+                  </p>
+                }
               >
                 <Timed id="bot-chat">
                   <ProjectWorkspace
@@ -294,98 +287,14 @@ export function BotHome({
               </Suspense>
             ) : (
               <p className="bot-board-empty bot-home-loading">
-                {canExecute ? "대화를 준비하는 중…" : "아직 나눈 대화가 없어요."}
+                {canExecute
+                  ? t("Preparing the chat…", "대화를 준비하는 중…")
+                  : t("No chats yet.", "아직 나눈 대화가 없어요.")}
               </p>
             )}
           </div>
         </div>
       </div>
-    </div>
-  );
-}
-
-export function BotSidePanel({
-  id,
-  canExecute,
-  onOpenTask,
-}: { id: string; canExecute: boolean; onOpenTask: (s: Session) => void }) {
-  const data = useBotView(id);
-  const bot = data.bot;
-  const projects = useSyncedProjects();
-  const { state } = useInbox("all");
-  const [busy, setBusy] = useState("");
-  const [error, setError] = useState("");
-  if (!bot)
-    return (
-      <div className="tool-pane">
-        <p className="bot-board-empty">봇 페이지에서 봇을 고르면 그 봇의 일이 여기 보여요.</p>
-      </div>
-    );
-  const alerts = botAlerts(bot, state.items);
-  async function hand(n: Notice) {
-    if (!bot || busy) return;
-    setBusy(n.id);
-    setError("");
-    await attempt(
-      async () => {
-        const r = await call("bot_control", {
-          projectId: "",
-          operation: "watchAlert",
-          input: { id: bot.id, notice: Number(n.id) },
-        });
-        recordHandoff(n.id, {
-          botId: bot.id,
-          sessionId: r.sessionId,
-          at: new Date().toISOString(),
-        });
-        await call("inbox_mark", { org: n.org, id: n.id, read: true, archived: null });
-        await refreshInbox();
-      },
-      (e) => {
-        setError(errorMessage(e, "알림을 봇에게 맡기지 못했어요."));
-      },
-      () => {
-        setBusy("");
-      },
-    );
-  }
-  return (
-    <div className="tool-pane bot-side-panel">
-      <h2>{bot.name}</h2>
-      <ErrorLine>{error}</ErrorLine>
-      {alerts.length > 0 && (
-        <section className="bot-side-alerts" aria-label="새 알림">
-          <h3>새 알림 {alerts.length}</h3>
-          {alerts.slice(0, 20).map((n) => (
-            <div key={n.id} className="bot-side-alert">
-              <NoticeChatCard notice={n} />
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={!canExecute || !!busy}
-                onClick={() => void hand(n)}
-                title="이 알림을 봇 대화로 보내 처리하게 해요. 답장은 초안만 만들고 확인받아요."
-              >
-                <Bot aria-hidden />
-                {busy === n.id ? "봇에게 보내는 중…" : "봇에게 처리 맡기기"}
-              </Button>
-            </div>
-          ))}
-        </section>
-      )}
-      <BotNextApproval bot={bot} canExecute={canExecute} />
-      <BotFlows bot={bot} projects={projects} canExecute={canExecute} />
-      <section aria-label="task">
-        <h3>task {bot.sessionIds?.length || 0}</h3>
-        <BotTaskBoard
-          bot={bot}
-          sessions={data.sessions}
-          projects={projects}
-          onOpen={onOpenTask}
-          empty="아직 task가 없어요. 대화에서 일을 말하면 봇이 프로젝트에 맡겨요."
-        />
-      </section>
     </div>
   );
 }

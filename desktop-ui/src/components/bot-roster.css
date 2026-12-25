@@ -142,7 +142,7 @@
   right: 2px;
   border: 1px solid var(--background);
 }
-.bot-navigator .bot-roster section[aria-label="봇"] > h3 {
+.bot-navigator .bot-roster .bot-roster-section > h3 {
   display: none;
 }
 .bot-roster-row.draggable {

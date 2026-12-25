@@ -45,18 +45,18 @@ export function BotPermissionsFields({
   return (
     <>
       <fieldset>
-        <legend>범위</legend>
+        <legend>{t("Scope", "범위")}</legend>
         <RadioGroup
           className="bot-choice"
-          label="범위"
+          label={t("Scope", "범위")}
           value={scope.kind}
           disabled={disabled}
           onValueChange={chooseScope}
         >
           <Radio value="orgs" disabled={!org}>
-            이 조직 전체
+            {t("This whole organization", "이 조직 전체")}
           </Radio>
-          <Radio value="projects">프로젝트 선택</Radio>
+          <Radio value="projects">{t("Choose projects", "프로젝트 선택")}</Radio>
         </RadioGroup>
         {scope.kind === "projects" && (
           <div className="bot-project-picks">
@@ -75,15 +75,21 @@ export function BotPermissionsFields({
                 {project.name}
               </Checkbox>
             ))}
-            {!projects.length && <small>연결한 프로젝트가 없어요.</small>}
+            {!projects.length && (
+              <small>{t("No linked projects.", "연결한 프로젝트가 없어요.")}</small>
+            )}
             {projects.length > 0 && !scope.ids.length && (
-              <small>프로젝트를 하나 이상 선택해 주세요.</small>
+              <small>
+                {t("Choose at least one project.", "프로젝트를 하나 이상 선택해 주세요.")}
+              </small>
             )}
           </div>
         )}
       </fieldset>
       <fieldset>
-        <legend>확인 없이 진행할 수 있는 작업</legend>
+        <legend>
+          {t("Tasks that can go ahead without asking", "확인 없이 진행할 수 있는 작업")}
+        </legend>
         <div className="bot-autonomy">
           {botAskOptions(t).map(({ id, label, hint }) => (
             <Checkbox

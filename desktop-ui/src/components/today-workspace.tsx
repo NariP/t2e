@@ -1,6 +1,6 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { useOnboardingRunner } from "@/features/onboarding/bridge";
-import { useText } from "@/features/organizations/language";
+import { type Text, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { answerWithRefresh } from "@/lib/decision-format";
 import { hasDeploymentActivity } from "@/lib/deployment-activity";
@@ -112,10 +112,12 @@ export function OpenThreadsCard({
 }) {
   const t = useText();
   return (
-    <section className="open-threads-card" aria-label="미결 과제">
+    <section className="open-threads-card" aria-label={t("Open threads", "미결 과제")}>
       <div className="open-threads-head">
         <h2>Active Open Threads</h2>
-        <StatusBadge tone={items.length ? "info" : "neutral"}>{items.length}개</StatusBadge>
+        <StatusBadge tone={items.length ? "info" : "neutral"}>
+          {t("{count}", "{count}개", { count: items.length })}
+        </StatusBadge>
       </div>
       <ErrorLine>{error}</ErrorLine>
       {items.length ? (
@@ -132,7 +134,7 @@ export function OpenThreadsCard({
                   </StatusBadge>
                   <StatusBadge tone="neutral">{tagLabel(item.org)}</StatusBadge>
                   {dueMeta && <StatusBadge tone={dueMeta.tone}>{dueMeta.label}</StatusBadge>}
-                  {item.routineId && <StatusBadge tone="info">루틴</StatusBadge>}
+                  {item.routineId && <StatusBadge tone="info">{t("Routine", "루틴")}</StatusBadge>}
                   {item.dueAt && <time>{item.dueAt.slice(0, 10)}</time>}
                   <span className="open-threads-ref">{item.sourceRef}</span>
                 </div>
@@ -145,7 +147,9 @@ export function OpenThreadsCard({
                     disabled={busy}
                     onClick={() => onOpenSource?.(item)}
                   >
-                    {item.routineId ? "루틴 열기" : "출처 열기"}
+                    {item.routineId
+                      ? t("Open routine", "루틴 열기")
+                      : t("Open source", "출처 열기")}
                   </Button>
                   <Button
                     type="button"
@@ -154,7 +158,7 @@ export function OpenThreadsCard({
                     disabled={busy}
                     onClick={() => onComplete?.(item)}
                   >
-                    완료
+                    {t("Done", "완료")}
                   </Button>
                   <Button
                     type="button"
@@ -163,7 +167,7 @@ export function OpenThreadsCard({
                     disabled={busy}
                     onClick={() => onArchive?.(item)}
                   >
-                    보관
+                    {t("Archive", "보관")}
                   </Button>
                 </div>
               </li>
@@ -171,7 +175,9 @@ export function OpenThreadsCard({
           })}
         </ul>
       ) : (
-        <p className="open-threads-empty">지금 챙겨야 할 미결 과제가 없어요.</p>
+        <p className="open-threads-empty">
+          {t("No open threads to take care of right now.", "지금 챙겨야 할 미결 과제가 없어요.")}
+        </p>
       )}
     </section>
   );
@@ -180,7 +186,10 @@ export function OpenThreadsCard({
 const activityKey = perWorkspace((data) =>
   data.sessions.map((s) => `${s.id}:${s.status}:${s.updatedAt}:${s.archived}`).join("|"),
 );
-const stateLabels: Record<string, string> = { waiting: "확인 필요", running: "실행 중" };
+const stateLabels = (t: Text): Record<string, string> => ({
+  waiting: t("Needs attention", "확인 필요"),
+  running: t("Running", "실행 중"),
+});
 const useBriefing = () => {
   const t = useText();
   const local = useWorkspaceSelect(
@@ -205,6 +214,7 @@ const useBriefing = () => {
       overviewError,
     };
   const state = new Map(overview.cards.map((c) => [c.thread, c.state]));
+  const labels = stateLabels(t);
   const rank = (id: string) => ["waiting", "running"].indexOf(state.get(id) ?? "") + 1 || 3;
   return {
     projects: overview.projects,
@@ -217,28 +227,38 @@ const useBriefing = () => {
     cards: local.cards
       .map((c) => {
         const known = state.get(c.id) ?? "";
-        return stateLabels[known]
-          ? { ...c, status: known as typeof c.status, label: stateLabels[known] }
+        return labels[known]
+          ? { ...c, status: known as typeof c.status, label: labels[known] }
           : { ...c, label: sessionStatusText(t, c.statusKind) };
       })
       .sort((x, y) => rank(x.id) - rank(y.id))
       .slice(0, 5),
   };
 };
-function welcomeTitle(waiting: number, running: number) {
-  if (waiting) return "확인이 필요한 일이 있어요.";
-  if (running) return "맡겨 둔 작업을 진행하고 있어요.";
-  return "오늘 할 일을 같이 정리해요.";
+function welcomeTitle(t: Text, waiting: number, running: number) {
+  if (waiting) return t("Something needs your attention.", "확인이 필요한 일이 있어요.");
+  if (running) return t("Working on the tasks you assigned.", "맡겨 둔 작업을 진행하고 있어요.");
+  return t("Let's sort out today's to-dos together.", "오늘 할 일을 같이 정리해요.");
+}
+function projectCount(t: Text, count: number) {
+  return count === 1
+    ? t("1 project", "1개 프로젝트")
+    : t("{count} projects", "{count}개 프로젝트", { count });
 }
 function TodayWelcome({ projects, waiting, running }: Briefing) {
+  const t = useText();
   return (
     <>
       <div className="today-welcome">
         <div>
-          <p>안녕하세요!</p>
-          <h1>{welcomeTitle(waiting, running)}</h1>
+          <p>{t("Hello!", "안녕하세요!")}</p>
+          <h1>{welcomeTitle(t, waiting, running)}</h1>
           <p>
-            {projects}개 프로젝트 · 확인 필요 {waiting} · 실행 중 {running}
+            {t(
+              "{projects} · Needs attention {waiting} · Running {running}",
+              "{projects} · 확인 필요 {waiting} · 실행 중 {running}",
+              { projects: projectCount(t, projects), waiting, running },
+            )}
           </p>
         </div>
       </div>
@@ -251,12 +271,18 @@ function TodayWelcome({ projects, waiting, running }: Briefing) {
             height={28}
             alt=""
           />
-          티이
+          {t("Tii", "티이")}
         </strong>
         <p>
           {nativeWorkspace
-            ? "오늘의 업무를 물어보거나 할 일을 맡겨 주세요. 개발 작업은 연결된 프로젝트에서 진행해요."
-            : "화면 미리보기예요. 프로젝트와 실제 실행 상태는 Mac 앱에서 연결됩니다."}
+            ? t(
+                "Ask about today's work or hand over a to-do. Development work runs in linked projects.",
+                "오늘의 업무를 물어보거나 할 일을 맡겨 주세요. 개발 작업은 연결된 프로젝트에서 진행해요.",
+              )
+            : t(
+                "This is a screen preview. Projects and real run status connect in the Mac app.",
+                "화면 미리보기예요. 프로젝트와 실제 실행 상태는 Mac 앱에서 연결됩니다.",
+              )}
         </p>
       </div>
     </>
@@ -269,6 +295,7 @@ function TodayBriefing({
   summary: ReturnType<typeof useBriefing>;
   onOpen: Launch;
 }) {
+  const t = useText();
   const { projects, cards, openThreads, refresh } = summary;
   const { threadBusy, threadError, openSource, updateThread } = useThreadActions(refresh);
   return (
@@ -281,9 +308,17 @@ function TodayBriefing({
               <span>{s.label}</span>
             </div>
             <h3>{s.title}</h3>
-            <p>{s.last || "대화와 작업 기록을 확인할 수 있어요."}</p>
+            <p>
+              {s.last ||
+                t(
+                  "You can check the chat and task history.",
+                  "대화와 작업 기록을 확인할 수 있어요.",
+                )}
+            </p>
             <Button variant="outline" onClick={() => onOpen("", s.projectId, s.id, s.provider)}>
-              {s.status === "waiting" ? "요청 확인하기" : "대화 이어가기"}
+              {s.status === "waiting"
+                ? t("Review request", "요청 확인하기")
+                : t("Continue chat", "대화 이어가기")}
               <ArrowRight size={14} />
             </Button>
           </article>
@@ -291,10 +326,19 @@ function TodayBriefing({
         {!cards.length && (
           <article>
             <FolderOpen size={22} />
-            <h3>{projects ? "새 작업을 시작해 보세요" : "프로젝트를 연결해 주세요"}</h3>
-            <p>Claude Code와 Codex가 같은 프로젝트 기억을 읽고 작업해요.</p>
+            <h3>
+              {projects
+                ? t("Start a new task", "새 작업을 시작해 보세요")
+                : t("Connect a project", "프로젝트를 연결해 주세요")}
+            </h3>
+            <p>
+              {t(
+                "Claude Code and Codex read the same project memory as they work.",
+                "Claude Code와 Codex가 같은 프로젝트 기억을 읽고 작업해요.",
+              )}
+            </p>
             <Button variant="outline" onClick={() => onOpen("")}>
-              프로젝트 열기
+              {t("Open project", "프로젝트 열기")}
             </Button>
           </article>
         )}
@@ -433,7 +477,8 @@ export function TodayWorkspace({
   const activeBots = bots.filter((b) => b.status === "active");
   useAppToolEvents(assistant, true, open);
   const runError = useRunError(assistantId);
-  useFailureToast(`today-${useId()}`, error || runError.reason, "오늘 작업을 마치지 못했어요.");
+  const todayFailed = { en: "Could not finish today's task.", ko: "오늘 작업을 마치지 못했어요." };
+  useFailureToast(`today-${useId()}`, error || runError.reason, todayFailed);
   const submission = useSubmittedDraft(`today:${historyId || "all"}`, data.assistantSessions);
   const stopControls = useStopControls(assistant, active, call, submission.pending.at(-1)?.text);
   const conversation =
@@ -450,7 +495,12 @@ export function TodayWorkspace({
   const newAssistant = () =>
     history
       ? setHistoryId("")
-      : setError("오늘은 한 대화로 이어져요. 새 세션은 프로젝트에서 열 수 있어요.");
+      : setError(
+          t(
+            "Today continues as one chat. You can open a new session in a project.",
+            "오늘은 한 대화로 이어져요. 새 세션은 프로젝트에서 열 수 있어요.",
+          ),
+        );
   async function sendDraft(input: string | FailedEntry, immediate = false) {
     if (voiceActive || (!active && route.pending) || route.error) return;
     if (!submission.claim()) return;
@@ -579,7 +629,13 @@ export function TodayWorkspace({
     }
     if ((text.trim() || attachment.files.length) && !projectId && !sessionId) {
       if (nativeWorkspace && !remoteWorkspace) void sendDraft(text);
-      else setError("이 화면은 미리보기예요. 대화를 보내려면 Mac의 T2E 앱을 열어 주세요.");
+      else
+        setError(
+          t(
+            "This screen is a preview. Open the T2E app on the Mac to send a chat.",
+            "이 화면은 미리보기예요. 대화를 보내려면 Mac의 T2E 앱을 열어 주세요.",
+          ),
+        );
       return;
     }
     openProject(text, projectId, sessionId, p, attachment.files);
@@ -660,7 +716,7 @@ export function TodayWorkspace({
                               () => workspaceStore.refresh(),
                             ),
                           (e) => {
-                            setError(errorMessage(e, "오늘 작업을 마치지 못했어요."));
+                            setError(errorMessage(e, todayFailed));
                           },
                         );
                       }}
@@ -671,7 +727,7 @@ export function TodayWorkspace({
                     key={assistant.id}
                     session={assistant}
                     projectId={assistant.projectId}
-                    name="티이"
+                    name={t("Tii", "티이")}
                     scrollRef={scroll}
                     beforeReply={transcriptMeta}
                     notices={notices}
@@ -692,14 +748,12 @@ export function TodayWorkspace({
               />
               {history && (
                 <Button type="button" variant="outline" onClick={() => setHistoryId("")}>
-                  전체 오늘로 돌아가기
+                  {t("Back to all of Today", "전체 오늘로 돌아가기")}
                 </Button>
               )}
               {hasDeploymentActivity(assistant) && <DeploymentChatCard session={assistant} />}
               {assistant?.error && !submission.isPreviousFailure(assistant) && (
-                <ErrorLine>
-                  {errorMessage(assistant.error, "오늘 작업을 마치지 못했어요.")}
-                </ErrorLine>
+                <ErrorLine>{errorMessage(assistant.error, todayFailed)}</ErrorLine>
               )}
             </div>
             {!conversation && <TodayBriefing summary={summary} onOpen={launch} />}
@@ -717,8 +771,8 @@ export function TodayWorkspace({
             attachment={attachment}
             className={`today-composer ${inputGroup}`}
             toolbarClass="today-composebar"
-            label="T2E에게 요청"
-            placeholder="T2E에게 할 일을 알려주세요"
+            label={t("Ask T2E", "T2E에게 요청")}
+            placeholder={t("Tell T2E what to do", "T2E에게 할 일을 알려주세요")}
             value={prompt}
             onChange={setPrompt}
             voiceActive={voiceActive}
@@ -764,12 +818,10 @@ export function TodayWorkspace({
               running: active,
               busy,
               sendDisabled: route.pending || !!route.error,
-              sendLabel: "요청 보내기",
+              sendLabel: t("Send request", "요청 보내기"),
               ...stopControls,
               onStop: () => {
-                void stopControls
-                  .stop()
-                  .catch((e) => setError(errorMessage(e, "오늘 작업을 마치지 못했어요.")));
+                void stopControls.stop().catch((e) => setError(errorMessage(e, todayFailed)));
               },
             }}
           />

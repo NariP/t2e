@@ -1,11 +1,12 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { type Text, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { perWorkspace, useWorkspaceSelect } from "@/lib/bots";
-import { errorMessage } from "@/lib/error-text";
+import { displayLanguage, errorMessage, watchDisplayLanguage } from "@/lib/error-text";
 import { formatDateTime } from "@/lib/format";
 import { type Notice, useInbox } from "@/lib/inbox-store";
 import { OrganizationName } from "@/lib/orgs";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Collector } from "../features/inbox/Collector";
 import { Sources } from "../features/inbox/InboxPanel";
 import { useDirectory } from "../features/organizations/store";
@@ -22,14 +23,16 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
 import "./notifications.css";
-const names: Record<string, string> = {
+const serviceNames = (t: Text): Record<string, string> => ({
   slack: "Slack",
   gmail: "Gmail",
   notion: "Notion",
   figma: "Figma",
   telegram: "Telegram",
-  "google-calendar": "캘린더",
-};
+  "google-calendar": t("Calendar", "캘린더"),
+});
+const noticeCount = (t: Text, count: number) =>
+  count === 1 ? t("1 notification", "1개") : t("{count} notifications", "{count}개", { count });
 function resolveSettingsOrg(org: string, picked: string, organizations: { id: string }[]): string {
   if (org !== "all") return org;
   if (organizations.some((item) => item.id === picked)) return picked;
@@ -87,6 +90,9 @@ export function NotificationInbox({
   remote?: boolean;
   readOnly?: boolean;
 }) {
+  const t = useText();
+  const language = useSyncExternalStore(watchDisplayLanguage, displayLanguage, displayLanguage);
+  const names = serviceNames(t);
   const cards = useWorkspaceSelect(secretCards, sameCards).filter(
     (card) => org === "all" || card.org === org,
   );
@@ -118,7 +124,12 @@ export function NotificationInbox({
         await refresh();
       },
       (e) => {
-        setMessage(errorMessage(e, "알림 작업을 마치지 못했어요."));
+        setMessage(
+          errorMessage(e, {
+            en: "Could not finish the notification action.",
+            ko: "알림 작업을 마치지 못했어요.",
+          }),
+        );
       },
       () => {
         setBusy(false);
@@ -143,14 +154,19 @@ export function NotificationInbox({
       ))}
       <div className="inbox-heading">
         <div>
-          <h2>알림함</h2>
-          <p>멘션, 메일, 댓글을 플랫폼별로 모았어요.</p>
+          <h2>{t("Inbox", "알림함")}</h2>
+          <p>
+            {t(
+              "Mentions, mail and comments, gathered by platform.",
+              "멘션, 메일, 댓글을 플랫폼별로 모았어요.",
+            )}
+          </p>
         </div>
         <div className="tool-controls">
           {!remote && (
             <Button variant="outline" onClick={() => setSettings(!settings)}>
               <Settings2 size={16} />
-              수집 설정
+              {t("Collection settings", "수집 설정")}
             </Button>
           )}
           {!remote && (
@@ -164,54 +180,61 @@ export function NotificationInbox({
               }
             >
               <RefreshCw size={16} />
-              {busy ? "수집 중" : "지금 수집"}
+              {busy ? t("Collecting…", "수집 중") : t("Collect now", "지금 수집")}
             </Button>
           )}
         </div>
       </div>
       <div className="tool-controls">
         <Select
-          label="알림 서비스"
+          label={t("Notification service", "알림 서비스")}
           value={service}
           onValueChange={setService}
           options={[
-            { value: "all", label: "모든 서비스" },
+            { value: "all", label: t("All services", "모든 서비스") },
             ...Object.entries(names).map(([value, label]) => ({ value, label })),
           ]}
         />
         <Select
-          label="알림 보기"
+          label={t("Notification view", "알림 보기")}
           value={filter}
           onValueChange={setFilter}
           options={[
-            { value: "unread", label: "읽지 않음" },
-            { value: "important", label: "중요" },
-            { value: "noise", label: "광고·스팸" },
-            { value: "all", label: "전체 알림" },
-            { value: "archived", label: "보관함" },
+            { value: "unread", label: t("Unread", "읽지 않음") },
+            { value: "important", label: t("Important", "중요") },
+            { value: "noise", label: t("Ads & spam", "광고·스팸") },
+            { value: "all", label: t("All notifications", "전체 알림") },
+            { value: "archived", label: t("Archive", "보관함") },
           ]}
         />
         <Input
-          aria-label="알림 검색"
-          placeholder="알림 검색"
+          aria-label={t("Search notifications", "알림 검색")}
+          placeholder={t("Search notifications", "알림 검색")}
           value={search}
           onChange={(e) => setSearch(e.currentTarget.value)}
         />
-        <span>{rows.length}개</span>
+        <span>{noticeCount(t, rows.length)}</span>
       </div>
       {(error || message) && <ErrorLine>{message || error}</ErrorLine>}
       {!remote && settings && (
         <div className="inbox-settings">
-          <h3>수집 계정</h3>
+          <h3>{t("Collection accounts", "수집 계정")}</h3>
           {showPicker && (
             <Select
-              label="설정할 조직"
+              label={t("Organization to set up", "설정할 조직")}
               value={activeSettingsOrg}
               onValueChange={setSettingsOrg}
               options={organizations.map(({ id, name }) => ({ value: id, label: name }))}
             />
           )}
-          {!activeSettingsOrg && <p>연결할 조직이 없어요. 먼저 조직을 추가해 주세요.</p>}
+          {!activeSettingsOrg && (
+            <p>
+              {t(
+                "No organization to connect. Add an organization first.",
+                "연결할 조직이 없어요. 먼저 조직을 추가해 주세요.",
+              )}
+            </p>
+          )}
           {activeSettingsOrg && (
             <div className="flex flex-wrap items-start gap-2">
               <GoogleConnect org={activeSettingsOrg} onConnected={handleConnected} />
@@ -227,20 +250,30 @@ export function NotificationInbox({
             <Collector
               key={`collector-${activeSettingsOrg}`}
               org={activeSettingsOrg}
-              language="ko"
+              language={language}
             />
           )}
           {state.collector && (
             <output>
-              백그라운드 수집기 확인: {formatDateTime(state.collector.checkedAt)} · 활성 계정{" "}
-              {state.collector.enabledSources}개
-              {state.collector.errors > 0 ? ` · 연결 확인 필요 ${state.collector.errors}개` : ""}
+              {t(
+                "Background collector checked: {time} · Active accounts: {count}",
+                "백그라운드 수집기 확인: {time} · 활성 계정 {count}개",
+                {
+                  time: formatDateTime(state.collector.checkedAt),
+                  count: state.collector.enabledSources,
+                },
+              )}
+              {state.collector.errors > 0 &&
+                t(" · Connections to check: {count}", " · 연결 확인 필요 {count}개", {
+                  count: state.collector.errors,
+                })}
             </output>
           )}
           <p>
-            Mac에 로그인되어 있으면 앱을 완전히 종료해도 3분 간격으로 수집해요. Mac 전원이 꺼져
-            있거나 잠자기 중이면 수집을 쉬어요. 같은 서비스의 계정도 여러 개 추가할 수 있어요.
-            읽음·보관은 T2E 안에서만 적용됩니다.
+            {t(
+              "While you're signed in to the Mac, it collects every 3 minutes even when the app is fully closed. It pauses while the Mac is off or asleep. You can add several accounts for the same service. Read and archive apply only inside T2E.",
+              "Mac에 로그인되어 있으면 앱을 완전히 종료해도 3분 간격으로 수집해요. Mac 전원이 꺼져 있거나 잠자기 중이면 수집을 쉬어요. 같은 서비스의 계정도 여러 개 추가할 수 있어요. 읽음·보관은 T2E 안에서만 적용됩니다.",
+            )}
           </p>
           <p>
             서울 시간 기준 오늘의 Slack 멘션·DM은 종류별 최신 100건, Gmail은 광고·소셜을 제외한 최신
@@ -259,11 +292,18 @@ export function NotificationInbox({
               </span>
               <p>
                 {s.lastChecked
-                  ? `마지막 확인 ${formatDateTime(s.lastChecked)}`
-                  : "아직 수집하지 않았어요"}
+                  ? t("Last checked {time}", "마지막 확인 {time}", {
+                      time: formatDateTime(s.lastChecked),
+                    })
+                  : t("Not collected yet", "아직 수집하지 않았어요")}
               </p>
               {s.error && (
-                <ErrorLine>{errorMessage(s.error, "알림을 가져오지 못했어요.")}</ErrorLine>
+                <ErrorLine>
+                  {errorMessage(s.error, {
+                    en: "Could not fetch notifications.",
+                    ko: "알림을 가져오지 못했어요.",
+                  })}
+                </ErrorLine>
               )}
               <Button
                 variant="outline"
@@ -272,7 +312,9 @@ export function NotificationInbox({
                   void act(() => call("inbox_save", { source: { ...s, enabled: !s.enabled } }))
                 }
               >
-                {s.enabled ? "수집 끄기" : "수집 켜기"}
+                {s.enabled
+                  ? t("Turn off collection", "수집 끄기")
+                  : t("Turn on collection", "수집 켜기")}
               </Button>{" "}
               <Button
                 variant="ghost"
@@ -280,13 +322,16 @@ export function NotificationInbox({
                 onClick={() => {
                   if (
                     confirm(
-                      "이 수집 설정과 T2E에 저장된 알림을 제거할까요? 원본 서비스는 변경하지 않습니다.",
+                      t(
+                        "Remove this collection setting and the notifications saved in T2E? The original service isn't changed.",
+                        "이 수집 설정과 T2E에 저장된 알림을 제거할까요? 원본 서비스는 변경하지 않습니다.",
+                      ),
                     )
                   )
                     void act(() => call("inbox_remove", { org: s.org, id: s.id }));
                 }}
               >
-                설정 제거
+                {t("Remove setting", "설정 제거")}
               </Button>
             </article>
           ))}
@@ -294,7 +339,7 @@ export function NotificationInbox({
             <Sources
               key={activeSettingsOrg}
               org={activeSettingsOrg}
-              language="ko"
+              language={language}
               accounts={directory.accounts}
               refreshKey={connectorsVersion}
               onVault={onVault}
@@ -302,18 +347,25 @@ export function NotificationInbox({
             />
           )}
           <details>
-            <summary>계정 연결에 필요한 권한</summary>
+            <summary>
+              {t("Permissions needed to connect accounts", "계정 연결에 필요한 권한")}
+            </summary>
             <p>
               계정·금고에서 API 키 방식으로 저장해 주세요. Slack: search:read 사용자 토큰. Figma:
               file_comments:read 권한의 개인 토큰. Notion: 댓글 읽기 권한과 해당 페이지 연결. Gmail:
               gmail.readonly OAuth 액세스 토큰 또는 client_id, client_secret, refresh_token을 가진
               JSON을 저장하면 자동 갱신합니다.
             </p>
-            <p>브라우저 로그인만으로 API 수집 권한이 생기지는 않아요.</p>
+            <p>
+              {t(
+                "Signing in through the browser alone doesn't grant API collection access.",
+                "브라우저 로그인만으로 API 수집 권한이 생기지는 않아요.",
+              )}
+            </p>
           </details>
           {onVault && (
             <Button variant="outline" onClick={onVault}>
-              계정·금고 열기
+              {t("Open Accounts & Vault", "계정·금고 열기")}
             </Button>
           )}
         </div>
@@ -322,12 +374,20 @@ export function NotificationInbox({
         <div className="inbox-empty">
           <Bell size={28} />
           <h3>
-            {state.sources.length ? "선택한 조건의 알림이 없어요" : "아직 수집 계정이 없어요"}
+            {state.sources.length
+              ? t("No notifications match these filters", "선택한 조건의 알림이 없어요")
+              : t("No collection accounts yet", "아직 수집 계정이 없어요")}
           </h3>
           <p>
             {state.sources.length
-              ? "수집 상태와 보기 조건을 확인해 주세요."
-              : "수집 설정에서 계정을 연결해 주세요."}
+              ? t(
+                  "Check the collection status and view filters.",
+                  "수집 상태와 보기 조건을 확인해 주세요.",
+                )
+              : t(
+                  "Connect an account in collection settings.",
+                  "수집 설정에서 계정을 연결해 주세요.",
+                )}
           </p>
         </div>
       )}
