@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -5,6 +6,7 @@ import { pathToFileURL } from "node:url";
 const CODE = /\.(?:[cm]?[jt]sx?)$/u;
 const IMPORTS =
   /(?:from\s*|import\s*\(\s*|import\s+|require\(\s*|new URL\(\s*)["'`]([^"'`$]+)["'`]/gu;
+const TEST = /(?:^|\/)(?:tests|fixtures|examples)\/|\.(?:test|spec)\.[cm]?[jt]sx?$|_tests?\.rs$/u;
 const SUFFIXES = ["", ".ts", ".tsx", ".mjs", ".js", "/index.ts", "/index.tsx"];
 
 async function files(folder) {
@@ -40,9 +42,21 @@ export function registeredCommands(main) {
   return [...list.matchAll(/(\w+)\s*(?:,|$)/gu)].map(([, name]) => name);
 }
 
-export function unusedSurface({ sources, entries, aliases, screens, commands, callers, kept }) {
+function keptWithoutCaller(name, caller, read) {
+  if (typeof caller !== "string" || read(caller) === undefined)
+    return `${name} needs the file that calls it`;
+  if (TEST.test(caller)) return `${name}: a test does not keep product code`;
+  const word = name
+    .split("/")
+    .at(-1)
+    .replace(/\.[^.]+$/u, "");
+  if (!new RegExp(`(?<![A-Za-z0-9_])${word}(?![A-Za-z0-9_])`, "u").test(read(caller)))
+    return `${name}: ${caller} does not mention it`;
+}
+
+export function unusedSurface({ sources, entries, aliases, screens, commands, kept, read }) {
   const live = reachable(sources, entries, aliases);
-  const text = [...live].map((file) => sources.get(file)).concat(callers);
+  const text = [...live].map((file) => sources.get(file));
   const unused = [
     ...screens.filter((file) => !live.has(file.path)).map((file) => file.name),
     ...commands.filter((name) => {
@@ -51,10 +65,11 @@ export function unusedSurface({ sources, entries, aliases, screens, commands, ca
     }),
   ];
   const problems = unused.filter((name) => !kept[name]).map((name) => `${name} has no caller`);
-  for (const [name, reason] of Object.entries(kept)) {
+  for (const [name, caller] of Object.entries(kept)) {
     if (!unused.includes(name))
       problems.push(`${name} is used again or gone: remove it from the list`);
-    if (typeof reason !== "string" || reason.length < 10) problems.push(`${name} needs a reason`);
+    const problem = keptWithoutCaller(name, caller, read);
+    if (problem) problems.push(problem);
   }
   return problems;
 }
@@ -89,8 +104,14 @@ async function main() {
     aliases: { "@/": ui },
     screens,
     commands: registeredCommands(await readFile(join(root, "src-tauri/src/main.rs"), "utf8")),
-    callers: [],
     kept,
+    read: (path) => {
+      try {
+        return readFileSync(join(root, path), "utf8");
+      } catch {
+        return undefined;
+      }
+    },
   });
   for (const problem of problems) console.error(problem);
   console.log(`Unused surface: ${problems.length} problem(s), ${Object.keys(kept).length} kept.`);
