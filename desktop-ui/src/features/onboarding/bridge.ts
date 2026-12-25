@@ -65,7 +65,7 @@ export function revealChromeExtension() {
 export function useOnboardingRunner(): RunnerId | null {
   const [runner, setRunner] = useState<RunnerId | null>(null);
   useEffect(() => {
-    const live = true;
+    let live = true;
     const read = () => {
       ignoreOptional(
         guide.load().then((state) => {
@@ -74,7 +74,11 @@ export function useOnboardingRunner(): RunnerId | null {
       );
     };
     read();
-    return signals.guideChange.on(read);
+    const off = signals.guideChange.on(read);
+    return () => {
+      live = false;
+      off();
+    };
   }, []);
   return runner;
 }

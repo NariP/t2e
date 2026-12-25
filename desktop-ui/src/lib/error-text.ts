@@ -170,6 +170,13 @@ function readable(line: string, lang: Language) {
   return !hangul && /^[A-Z]/u.test(line) && /[.!?]$/u.test(line);
 }
 
+const ACCESSIBILITY =
+  /PERM_DENIED|Privacy_Accessibility|Accessibility.*permission|System Settings.*Accessibility/iu;
+export function needsAccessibility(error: unknown) {
+  if (typeof error === "string") return ACCESSIBILITY.test(error);
+  if (error instanceof Error) return ACCESSIBILITY.test(error.message);
+  return typeof error === "object" && error !== null && ACCESSIBILITY.test(JSON.stringify(error));
+}
 const HINTS: [RegExp, Copy][] = [
   [
     /Enable conversation tab groups in the T2E Chrome extension popup/iu,
@@ -274,7 +281,7 @@ const HINTS: [RegExp, Copy][] = [
     },
   ],
   [
-    /PERM_DENIED|Privacy_Accessibility|Accessibility.*permission|System Settings.*Accessibility/iu,
+    ACCESSIBILITY,
     {
       ko: "Mac 앱 제어를 쓰려면 시스템 설정 → 개인정보 보호 및 보안 → 손쉬운 사용에서 티투이를 켜 주세요.",
       en: "Enable T2E in System Settings → Privacy & Security → Accessibility to control Mac apps.",

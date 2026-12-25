@@ -1,23 +1,16 @@
 import { useText } from "@/features/organizations/language";
-import { type Copy, displayLanguage, errorText, ignoreOptional } from "@/lib/error-text";
+import {
+  type Copy,
+  displayLanguage,
+  errorText,
+  ignoreOptional,
+  needsAccessibility,
+} from "@/lib/error-text";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { cn } from "cn";
 import { Component, type ReactNode } from "react";
 import { Button } from "./button";
 import "./error-line.css";
-
-const ACCESSIBILITY_PATTERN =
-  /PERM_DENIED|Privacy_Accessibility|Accessibility.*permission|System Settings.*Accessibility/iu;
-
-function isAccessibilityError(error: unknown) {
-  if (typeof error === "string") return ACCESSIBILITY_PATTERN.test(error);
-  if (error instanceof Error) return ACCESSIBILITY_PATTERN.test(error.message);
-  if (typeof error === "object" && error !== null) {
-    const raw = JSON.stringify(error);
-    return ACCESSIBILITY_PATTERN.test(raw);
-  }
-  return false;
-}
 
 function AccessibilityButton() {
   const t = useText();
@@ -69,7 +62,7 @@ export function ErrorLine({
     );
   if (error == null || error === "" || error === false) return null;
   const { text, detail } = errorText(error, failed);
-  const showAccessibility = isAccessibilityError(error) || isAccessibilityError(text);
+  const showAccessibility = needsAccessibility(error) || needsAccessibility(text);
   return (
     <div className={cn("error-line", className)}>
       <p role="alert">{text}</p>
