@@ -3,6 +3,7 @@ import { CommandBarOffer } from "@/components/command-bar-offer";
 import { RoundButton } from "@/components/command-bar-parts";
 import { Button } from "@/components/ui/button";
 import { type Text, useText } from "@/features/organizations/language";
+import { displayLanguage } from "@/lib/error-text";
 import type { BarStatus, Beside } from "@/lib/ipc.generated";
 import { progressLine } from "@/lib/task-now";
 import {
@@ -24,8 +25,9 @@ function workingLine(state: BarStatus, label: string, text: Text) {
   if (progress?.detail === "t2e:network:offline")
     return text("Offline. Waiting for the internet", "인터넷 연결을 기다리는 중");
   if (progress?.detail === "t2e:network:online") return progress.said || label;
-  const isWordless = !progress?.said;
-  return (isWordless && text(label, "")) || progressLine(progress) || label;
+  const isEnglishWithoutWords = !progress?.said && displayLanguage() === "en";
+  if (isEnglishWithoutWords && label) return label;
+  return progressLine(progress) || label;
 }
 
 function failedLine(state: BarStatus, failed: string, text: Text) {
@@ -137,7 +139,7 @@ function OpenedLine({ opened }: { opened: Beside }) {
         <StatusIcon tone="done" run={opened.id} />
       </span>
       <span className="min-w-0 flex-1 truncate text-xs leading-4 font-medium" title={opened.name}>
-        {text(`Opened ${opened.name}`, `${opened.name} 열었어요`)}
+        {text("Opened {name}", "{name} 열었어요", { name: opened.name })}
       </span>
     </output>
   );

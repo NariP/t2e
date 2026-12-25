@@ -94,7 +94,9 @@ function GoogleAccountForm({ item, organization, onConnected }: GoogleAccountPro
     });
     if (mounted.current) {
       setPending(rest);
-      setNotice(t(`Connected ${receipt.label}.`, `${receipt.label} 계정을 연결했어요.`));
+      setNotice(
+        t("Connected {account}.", "{account} 계정을 연결했어요.", { account: receipt.label }),
+      );
       onConnected?.();
     }
   }
@@ -172,7 +174,7 @@ function GoogleAccountForm({ item, organization, onConnected }: GoogleAccountPro
       )}
       {pending.map((receipt) => (
         <Button key={receipt.id} onClick={() => void finish(receipt).catch((e) => setError(e))}>
-          {t(`Finish connecting ${receipt.label}`, `${receipt.label} 연결 마무리`)}
+          {t("Finish connecting {account}", "{account} 연결 마무리", { account: receipt.label })}
         </Button>
       ))}
       {notice && <output className="text-[13px] text-muted-foreground">{notice}</output>}

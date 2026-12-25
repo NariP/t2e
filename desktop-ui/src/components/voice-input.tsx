@@ -1,14 +1,13 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { type Text, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
-import { errorMessage } from "@/lib/error-text";
+import { displayLanguage, errorMessage } from "@/lib/error-text";
 import {
   type SpeechDriver,
   type SpeechEvent,
   type SpeechSession,
   appendDictation,
   speechDriver,
-  speechFallback,
 } from "@/lib/speech-input";
 import { isTauri } from "@tauri-apps/api/core";
 import { Mic, Square, X } from "lucide-react";
@@ -41,6 +40,9 @@ const FAILED = {
     ko: "음성 입력을 완료하지 못했어요. 다시 시도해 주세요.",
   },
 };
+
+const finishFailure = (message: string | undefined) =>
+  displayLanguage() === "en" ? errorMessage(message, FAILED.finish) : message || FAILED.finish.ko;
 
 function microphoneHint(available: boolean, text: Text) {
   if (!available) return text("How to use dictation", "음성 입력 방법 보기");
@@ -119,7 +121,7 @@ export function VoiceInput({
             )
           : text(
               "You can also use the microphone on your phone's keyboard. On an iPhone, open this in Safari and check the Siri or Dictation settings.",
-              speechFallback,
+              "휴대폰 키보드의 마이크로도 입력할 수 있어요. iPhone에서는 Safari로 열고 Siri 또는 받아쓰기 설정을 확인해 주세요.",
             ),
       );
       return;
@@ -157,13 +159,7 @@ export function VoiceInput({
                     ),
                   );
                 root.current?.closest("form")?.querySelector("textarea")?.focus();
-              } else if (event.state === "error")
-                setError(
-                  text(
-                    errorMessage(event.message, FAILED.finish),
-                    event.message || FAILED.finish.ko,
-                  ),
-                );
+              } else if (event.state === "error") setError(finishFailure(event.message));
             }
           },
           pending.abort.signal,

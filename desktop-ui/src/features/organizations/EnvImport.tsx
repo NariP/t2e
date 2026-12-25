@@ -119,7 +119,9 @@ export function EnvImport({
                 );
                 await publishOnSuccess(command, {}, imported);
                 setPreview(null);
-                setNotice(t(`Imported ${chosen.length}.`, `${chosen.length}개를 가져왔어요.`));
+                setNotice(
+                  t("Imported {count}.", "{count}개를 가져왔어요.", { count: chosen.length }),
+                );
               })
             }
           >

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import type { Text } from "../src/features/organizations/language.ts";
 import { afterText, routineRun, scheduleText, whenBusyOptions } from "../src/lib/routine-text.ts";
+import { textFor } from "../src/lib/translation.ts";
 
-const en: Text = (text) => text;
-const ko: Text = (_en, text) => text;
+const en = textFor("en");
+const ko = textFor("ko");
 const internal = /[a-z]_[a-z]|succeeded|submitted|whenBusy/;
 const schema = await readFile(new URL("../../src-tauri/schema.sql", import.meta.url), "utf8");
 function savedStates(table: string) {

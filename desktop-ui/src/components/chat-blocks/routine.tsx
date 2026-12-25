@@ -40,12 +40,14 @@ function ConfirmText({ name, enabled }: { name: string; enabled: boolean }) {
   const t = useText();
   return enabled
     ? t(
-        `Turn off “${name}”? Work that is already running keeps going.`,
-        `‘${name}’ 예약을 끌까요? 실행 중인 작업은 중단되지 않아요.`,
+        "Turn off “{name}”? Work that is already running keeps going.",
+        "‘{name}’ 예약을 끌까요? 실행 중인 작업은 중단되지 않아요.",
+        { name },
       )
     : t(
-        `Turn on “${name}”? It runs from the next scheduled time.`,
-        `‘${name}’ 예약을 켤까요? 다음 예약부터 실행돼요.`,
+        "Turn on “{name}”? It runs from the next scheduled time.",
+        "‘{name}’ 예약을 켤까요? 다음 예약부터 실행돼요.",
+        { name },
       );
 }
 
@@ -189,10 +191,9 @@ export function ChatRoutine({
           </dl>
           {!!item.pendingBatches && (
             <p>
-              {t(
-                `${item.pendingBatches} results waiting for the inbox`,
-                `알림함으로 가져올 결과 ${item.pendingBatches}개`,
-              )}
+              {t("{count} results waiting for the inbox", "알림함으로 가져올 결과 {count}개", {
+                count: item.pendingBatches,
+              })}
             </p>
           )}
         </>

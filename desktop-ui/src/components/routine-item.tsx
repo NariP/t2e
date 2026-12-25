@@ -80,7 +80,7 @@ function RoutineSwitch({
     <Switch
       checked={wanted ?? routine.enabled}
       disabled={disabled || busy}
-      label={t(`Schedule for ${routine.name}`, `${routine.name} 예약`)}
+      label={t("Schedule for {name}", "{name} 예약", { name: routine.name })}
       onChange={(next) => void toggle(next)}
     />
   );

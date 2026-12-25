@@ -73,7 +73,7 @@ export function CommandBarDecision({
             <span>{question}</span>
             <Select
               compact
-              label={text(`Choose answer ${index + 1}`, `답변 ${index + 1} 선택`)}
+              label={text("Choose answer {number}", "답변 {number} 선택", { number: index + 1 })}
               value={answers[question] ?? ""}
               options={(options ?? []).map(({ label }) => ({ value: label, label }))}
               onValueChange={(answer) => setAnswers({ ...answers, [question]: answer })}
