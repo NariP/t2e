@@ -151,6 +151,7 @@ impl Rules {
         programs
     }
 
+    #[cfg(test)]
     pub fn is_heavy(&self, program: &str, args: &[impl AsRef<OsStr>]) -> bool {
         let programs = self.programs();
         let Some(patterns) = programs.get(program) else {

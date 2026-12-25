@@ -179,6 +179,7 @@ pub fn root_request(db: &Connection, thread: &str, request: &str) -> Result<Stri
     }
     Ok(current)
 }
+#[cfg(test)]
 pub fn from_reply(
     db: &Connection,
     thread: &str,

@@ -1049,10 +1049,6 @@ pub fn active_branch(db: &Connection, thread: &str) -> Result<Option<String>> {
     Ok((!branch.is_empty()).then_some(branch))
 }
 
-pub fn worktree_instruction(info: &WorktreeIsolation) -> String {
-    worktree_instruction_with_merge(info, false)
-}
-
 pub(crate) fn read_repo(
     dir: &Path,
     operation: &str,

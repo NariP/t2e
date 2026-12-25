@@ -334,7 +334,7 @@ fn project_git_task_isolates_each_repository_of_a_plain_project_folder_under_one
         info.folder.as_deref(),
         Some(source.canonicalize().unwrap().to_str().unwrap())
     );
-    let instruction = worktree_instruction(&info);
+    let instruction = worktree_instruction_with_merge(&info, false);
     assert!(instruction.contains(&info.path));
     assert!(instruction.contains(info.folder.as_deref().unwrap()));
     for name in ["alpha", "beta"] {
@@ -494,7 +494,7 @@ fn a_task_gets_worktrees_only_for_the_repositories_it_changes() {
     for untouched in ["alpha", "gamma"] {
         assert!(!has_branch(&source.join(untouched), "bot/abcdef01"));
     }
-    let instruction = worktree_instruction(&info);
+    let instruction = worktree_instruction_with_merge(&info, false);
     assert!(instruction.contains(": beta."), "{instruction}");
     assert!(!instruction.contains("alpha"), "{instruction}");
 
@@ -887,7 +887,7 @@ fn an_empty_workspace_is_given_up_and_brought_back_empty() {
     assert_eq!(Path::new(&opened.path), tree);
     assert!(opened.repositories.is_empty());
     assert!(opened.waiting_for.is_some());
-    assert!(worktree_instruction(&opened).contains("task_changes"));
+    assert!(worktree_instruction_with_merge(&opened, false).contains("task_changes"));
     let source = folder.path().to_string_lossy().into_owned();
     assert_eq!(
         view_directory(&db, THREAD, Some(source.clone())).unwrap(),
