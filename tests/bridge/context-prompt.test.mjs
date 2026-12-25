@@ -29,3 +29,13 @@ test("a request with nothing to add and a command stay as they were", () => {
   assert.equal(contextPrompt({ prompt, foundFiles: [] }), prompt);
   assert.equal(contextPrompt({ prompt: "/compact", foundFiles }), "/compact");
 });
+
+test("the all-organizations Today note follows the run setting, not the wording of the context", () => {
+  const note = /all-organizations Today.*connectors.*input\.org/u;
+  const context = "T2E personal assistant in the all-organizations Today.";
+  const sent = contextPrompt({ prompt, allOrganizations: true });
+  assert.ok(sent.endsWith(prompt));
+  assert.match(sent.slice(0, -prompt.length), note);
+  assert.doesNotMatch(sent.slice(0, -prompt.length), /[\uac00-\ud7a3]/u);
+  assert.equal(contextPrompt({ prompt, context }), prompt);
+});

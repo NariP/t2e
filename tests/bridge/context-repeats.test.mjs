@@ -164,7 +164,7 @@ test("the bridge reports given help and skips the web guide already in the sessi
 
 test("a resumed Codex turn gets the tool notice only when its frozen tool list differs, once", async (t) => {
   const space = workspace(t);
-  const notice = /현재 티투이 도구 안내/;
+  const notice = /Current T2E tool notice/;
   const start = await turn(t, space);
   assert.ok(start.thread);
   assert.doesNotMatch(start.text, notice);
@@ -200,11 +200,19 @@ test("the tool notice decision follows the stored digests and compaction", () =>
   );
   assert.equal(toolNoticeNeeded(null, "x"), false);
   const config = { appTools: true, provider: "codex", resume: "t", prompt: "go" };
-  assert.doesNotMatch(contextPrompt(config), /현재 티투이 도구 안내/);
-  assert.match(contextPrompt(config, { toolNotice: true }), /현재 티투이 도구 안내/);
+  assert.doesNotMatch(contextPrompt(config), /Current T2E tool notice/);
+  assert.match(contextPrompt(config, { toolNotice: true }), /Current T2E tool notice/);
+  const added = contextPrompt(config, { toolNotice: true }).slice(0, -config.prompt.length);
+  assert.doesNotMatch(added, /[\uac00-\ud7a3]/u);
+  for (const kept of [
+    /session_inquiry operation=notify/u,
+    /open_panel \{panel:"vault-add"\}/u,
+    /envSecrets/u,
+  ])
+    assert.match(added, kept);
   assert.doesNotMatch(
     contextPrompt({ ...config, provider: "claude" }, { toolNotice: true }),
-    /현재 티투이 도구 안내/,
+    /Current T2E tool notice/,
   );
 });
 

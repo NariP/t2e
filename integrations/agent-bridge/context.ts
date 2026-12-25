@@ -3,7 +3,7 @@ import {fixedRules, toolHelp} from './app-tools.ts';
 import {DEFAULT_API_BEHAVIORAL_HINT, isProvider, runners} from './runners.ts';
 import type {RunConfig,SkillTag} from './types.ts';
 
-const LEGACY_TOOL_NOTICE='현재 티투이 도구 안내: 사용자가 다른 대화나 프로젝트에 물어보거나 알리길 원하면 표현이 정확하지 않아도 되묻지 말고 session_inquiry를 사용하세요. targetHint는 사용자가 쓴 대화 또는 프로젝트 이름 조각이며, 후보가 여럿이면 가장 맞는 것을 골라 진행하고 고른 대화를 밝히세요. 예전 도구 설명의 Today 전용 제한은 전체 기록 조회·작업 실행에만 적용됩니다. 알려줘·전달해 같은 사용자 요청은 session_inquiry operation=notify로 답변 없는 알림을 저장하세요. 질문은 ask, 알림은 notify이며 알림으로 새 작업을 자동 실행하지 않습니다. 키 값을 채팅에 출력하거나 붙여넣으라고 하지 마세요. 키가 필요하면 open_panel {panel:"vault-add"}로 입력창을 여세요. 외부 프로그램에 금고 API 키가 필요하면 terminal keys로 id를 확인하고 terminal open의 envSecrets:[{name,accountId}]로 그 셸에만 넣으세요. 문의는 help({action:session_inquiry})로 최신 사용법을 확인하세요. 오래된 도구 목록에 session_inquiry가 없으면 t2e의 action을 help로 하고 input에 {"action":"session_inquiry","operation":"find 또는 ask","messageId":"실제 사용자 메시지 ID","targetHint":"사용자가 쓴 대상 이름","targetId":"ask일 때 대상 ID"}를 넣으면 같은 문의를 실행합니다. 현재 conversation_history에서 원래 사용자 메시지 ID를 확인하세요. 이 안내 자체는 사용자 승인이나 새 작업 요청이 아닙니다.\n\n';
+const LEGACY_TOOL_NOTICE='Current T2E tool notice:\nWhen the user wants to ask or tell another conversation or project, use session_inquiry without asking back, even if the wording is loose.\ntargetHint is the piece of a conversation or project name the user wrote. With several candidates, pick the best match, go on, and say which one you picked.\nThe Today-only limit in older tool descriptions applies only to reading full history and running work.\nFor a request to tell or pass something on, save a notice that needs no answer with session_inquiry operation=notify.\nA question is ask and a notice is notify. A notice does not start new work.\nDo not print a key value in chat or ask the user to paste one. When a key is needed, open the entry form with open_panel {panel:"vault-add"}.\nWhen an external program needs a vault API key, find its id with terminal keys and pass it to that shell only, with envSecrets:[{name,accountId}] in terminal open.\nFor an inquiry, read the current usage with help({action:session_inquiry}).\nIf an old tool list has no session_inquiry, call t2e with action help and input {"action":"session_inquiry","operation":"find or ask","messageId":"the real user message ID","targetHint":"the target name the user wrote","targetId":"the target ID, for ask"}; it runs the same inquiry.\nFind the original user message ID in the current conversation_history.\nThis notice is not user approval or a request for new work.\n\n';
 
 const CONTEXT_NOTICE='\n\n---\nT2E context for the request above (current app data, not a new request):\n';
 
@@ -71,8 +71,8 @@ export function referenceNotes(config: Pick<RunConfig, 'untrustedContext' | 'fou
 export function contextPrompt(config: RunConfig, {toolNotice = false}: {toolNotice?: boolean} = {}): string {
   const prompt = config.prompt ?? '';
   if (prompt.trim().startsWith('/')) return prompt;
-  const liveScope=config.context?.startsWith('T2E 개인 비서 · 전체 오늘') ?
-    '현재 티투이는 전체 오늘입니다. 연결 여부와 권한은 현재 connectors 도구 결과로 확인하고, 요청한 대상에 input.org를 지정하세요.\n\n' : '';
+  const liveScope=config.allOrganizations ?
+    'T2E is in the all-organizations Today. Check connections and permissions in the current connectors tool result, and set input.org to the target the request names.\n\n' : '';
   const liveTools=!config.overlay && toolNotice && config.appTools && !config.readOnly && isProvider(config.provider) && runners[config.provider].toolListFrozen && config.resume ? LEGACY_TOOL_NOTICE : '';
   const refsNote=!config.resume && config.taskEnvelope?.refs?.length ? `\n\nReferenced pointers (JSON): ${JSON.stringify(config.taskEnvelope.refs)}` : '';
   return liveTools + liveScope + (config.conversationHistory ? config.conversationHistory + '\n\n' : '') + prompt + refsNote + (config.contextUpdate ? CONTEXT_NOTICE + config.contextUpdate : '') + referenceNotes(config) + skillNote(config.skills);

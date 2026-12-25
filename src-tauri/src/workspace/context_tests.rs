@@ -62,8 +62,13 @@ fn parity_scope_and_rules_reach_every_start() {
                     && rules.contains("todo_update")
                     && rules.contains("evidence")
             );
-            assert!(rules.contains("독자") && rules.contains("승인"));
-            assert_eq!(rules.contains("전체 오늘"), f.thread == "all-day");
+            assert!(rules.contains("Reply in the language the user writes in."));
+            assert!(rules.is_ascii());
+            assert_eq!(
+                rules.contains("all-organizations Today"),
+                f.thread == "all-day"
+            );
+            assert_eq!(start["allOrganizations"], f.thread == "all-day");
             assert!(!rules.contains("테스트 조직"));
             let dynamic = start["contextUpdate"].as_str().unwrap();
             assert!(dynamic.contains("테스트 조직"));
@@ -105,7 +110,13 @@ fn parity_feedback_is_bounded_and_scoped() {
     let first = capture(&f, RunnerId::Claude, "first", "request", RECEIVED);
     let data = first["contextUpdate"].as_str().unwrap();
     assert_eq!(data.matches("vote-").count(), 12);
-    assert!(!data.contains("vote-00") && !data.contains("from-") && data.contains("딱 맞아"));
+    assert!(!data.contains("vote-00") && !data.contains("from-"));
+    assert!(data.contains("Apply the user's ratings of earlier answers"));
+    let rated = data.lines().find(|line| line.contains("vote-12")).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(rated).unwrap(),
+        json!({"rating":["sharp"],"comment":"vote-12","ratedAnswer":"example"})
+    );
     f.thread = "assigned".into();
     let next = capture(&f, RunnerId::Claude, "next", "request", RECEIVED);
     let data = next["contextUpdate"].as_str().unwrap();

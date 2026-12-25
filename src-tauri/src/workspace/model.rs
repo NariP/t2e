@@ -1284,6 +1284,7 @@ pub fn turn_with_options(
             allow: Vec::new(),
             read_only: false,
             overlay: true,
+            all_organizations: false,
         })
     } else {
         let (permission, org, kind, task): (String, String, String, String) = tx
@@ -1317,6 +1318,7 @@ pub fn turn_with_options(
             org,
             bot: kind == "bot",
             overlay: false,
+            all_organizations: all,
             task,
             allow: crate::today::bots::allowed_actions(&tx, &request.id)?,
             read_only: {

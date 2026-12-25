@@ -47,6 +47,7 @@ fn pending_card(db: &Connection, thread: &str) -> Value {
 fn agent(permission: &str) -> Agent {
     Agent {
         overlay: false,
+        all_organizations: false,
         message: "Fix the failing check".into(),
         preface: "Follow the workspace rules.".into(),
         memory: vec![

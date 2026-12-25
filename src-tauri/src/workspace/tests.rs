@@ -1011,7 +1011,7 @@ fn an_agent_run_is_not_told_to_use_blocks_that_tools_replace() {
         assert!(!preface.contains("t2e-memory"));
         assert!(preface.contains("t2e-browser-request"));
         assert!(preface.contains("t2e-chrome-import"));
-        assert!(preface.contains("프로젝트 폴더 안에 git worktree를 만들지 마세요"));
+        assert!(preface.contains("Do not create a git worktree inside the project folder."));
         assert!(ctx.prompt.contains("t2e-decision"));
         Ok("Planned.".into())
     })

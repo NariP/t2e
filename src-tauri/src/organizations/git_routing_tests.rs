@@ -358,6 +358,7 @@ fn run_in(f: &Fixture, cwd: &Path, script: &str) -> Outcome {
         serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
     let agent = Agent {
         overlay: false,
+        all_organizations: false,
         message: "Commit and push".into(),
         preface: String::new(),
         memory: vec![],

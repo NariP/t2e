@@ -37,6 +37,7 @@ pub struct Agent {
     pub allow: Vec<String>,
     pub read_only: bool,
     pub overlay: bool,
+    pub all_organizations: bool,
     pub task: String,
 }
 
@@ -404,6 +405,7 @@ fn start(request: &Request, resume: Option<&str>, memory: Option<&str>, bot_task
         "provider":name(request.runner),
         "sessionId":request.thread,
         "org":agent.org,
+        "allOrganizations":agent.all_organizations,
         "cwd":request.cwd,
         "prompt":agent.message,
         "task":agent.task,
