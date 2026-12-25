@@ -1,4 +1,4 @@
-use crate::agent_desktop::letters;
+use crate::agent_desktop::{composed, letters, spaceless, DesktopAction, Held};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -8,7 +8,6 @@ use std::{
 };
 
 const KEPT: i64 = 200;
-const READS: &[&str] = &["", "status", "list_apps", "list_windows", "snapshot", "get"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Opened {
@@ -82,28 +81,28 @@ enum Seen {
 }
 
 fn seen(args: &Value, result: &Result<Value, String>) -> Seen {
-    let action = args["action"].as_str().unwrap_or("");
-    if READS.contains(&action) {
+    let action = DesktopAction::of(args);
+    if action.is_some_and(DesktopAction::only_reads) {
         return Seen::Nothing;
     }
     let done = result.as_ref().ok().filter(|value| value["ok"] == true);
-    if done.is_some_and(|value| value["runsCode"] == true || value["waiting"].is_string()) {
+    if done.is_some_and(|value| value["runsCode"] == true) || Held::by(result).is_some() {
         return Seen::Other;
     }
     match (action, done) {
-        ("find", done) => done
+        (Some(DesktopAction::Find), done) => done
             .and_then(|value| value["opened"].as_str())
             .filter(|_| args["reveal"] != true)
             .map_or(Seen::Nothing, |path| {
                 Seen::Opened(Opened::Path(path.into()))
             }),
-        ("open", Some(value)) if value["revealed"] != true => value["opened"]
+        (Some(DesktopAction::Open), Some(value)) if value["revealed"] != true => value["opened"]
             .as_str()
             .map_or(Seen::Other, |path| Seen::Opened(Opened::Path(path.into()))),
-        ("launch", Some(_)) => args["app"]
+        (Some(DesktopAction::Launch), Some(_)) => args["app"]
             .as_str()
             .map_or(Seen::Other, |app| Seen::Opened(Opened::App(app.into()))),
-        ("open" | "launch", None) => Seen::Nothing,
+        (Some(DesktopAction::Open | DesktopAction::Launch), None) => Seen::Nothing,
         _ => Seen::Other,
     }
 }
@@ -211,14 +210,11 @@ pub(super) fn settle(
 }
 
 pub(super) fn key(text: &str) -> String {
-    text.split_whitespace()
+    composed(text)
+        .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase()
-}
-
-fn spaceless(text: &str) -> String {
-    text.split_whitespace().collect::<String>().to_lowercase()
 }
 
 pub(crate) fn remember(

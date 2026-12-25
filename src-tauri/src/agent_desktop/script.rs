@@ -128,10 +128,6 @@ fn spawn(script: &Script<'_>) -> Result<Finished, String> {
     })
 }
 
-pub(super) fn handles(args: &Value) -> bool {
-    args["action"] == "run"
-}
-
 pub(super) fn run(read_only: bool, args: &Value) -> Result<Value, String> {
     if cfg!(test) {
         return Err("스크립트는 테스트에서 실행하지 않아요.".into());

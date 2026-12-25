@@ -3,6 +3,7 @@ use super::{
     Decision, Work,
 };
 use crate::{
+    agent_desktop::Held,
     profile::ProfileRoot,
     workspace::{
         model::{self, Mutation, Query, Turn, OVERLAY_SPACE},
@@ -139,8 +140,9 @@ pub(super) fn open_remembered(
     let Some(opened) = shortcuts::recall(&db, &turn.text)? else {
         return Ok(None);
     };
-    let is_open = act(&opened.call()).is_ok_and(|r| r["ok"] == true && r["waiting"].is_null());
-    if !is_open {
+    let result = act(&opened.call());
+    let is_held = Held::by(&result).is_some();
+    if is_held || !result.is_ok_and(|done| done["ok"] == true) {
         shortcuts::forget(&db, Some(&turn.text))?;
         return Ok(None);
     }
@@ -164,15 +166,18 @@ pub(super) enum Done<'a> {
 
 impl Done<'_> {
     pub(super) fn said(&self, language: &str) -> String {
-        let is_korean = language == "ko";
-        match self {
-            Self::Opened(name) if is_korean => format!("바로 열었어요: {name}"),
-            Self::Opened(name) => format!("Opened: {name}"),
-            Self::Waiting(name) if is_korean => format!("실행 버튼을 기다리고 있어요: {name}"),
-            Self::Waiting(name) => format!("Waiting for the run button: {name}"),
-            Self::Sent { to, body } if is_korean => format!("{to}에게 보냈어요: {body}"),
-            Self::Sent { to, body } => format!("Sent to {to}: {body}"),
-        }
+        let (ko, en) = match self {
+            Self::Opened(name) => (format!("바로 열었어요: {name}"), format!("Opened: {name}")),
+            Self::Waiting(name) => (
+                format!("실행 버튼을 기다리고 있어요: {name}"),
+                format!("Waiting for the run button: {name}"),
+            ),
+            Self::Sent { to, body } => (
+                format!("{to}에게 보냈어요: {body}"),
+                format!("Sent to {to}: {body}"),
+            ),
+        };
+        super::said_in(language, ko, en)
     }
 }
 

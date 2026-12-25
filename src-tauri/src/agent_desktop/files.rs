@@ -1,3 +1,4 @@
+use super::words::spaceless;
 use serde_json::{json, Value};
 use std::{
     os::unix::fs::PermissionsExt,
@@ -335,13 +336,6 @@ impl Shown {
     }
 }
 
-fn spaceless(text: &str) -> String {
-    super::words::composed(text)
-        .split_whitespace()
-        .collect::<String>()
-        .to_lowercase()
-}
-
 fn added(path: &Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(path)
         .and_then(|meta| meta.created().or_else(|_| meta.modified()))
@@ -626,10 +620,6 @@ pub(crate) fn suggested(text: &str, budget: Duration) -> Vec<Value> {
     })
 }
 
-pub(super) fn handles(args: &Value) -> bool {
-    matches!(args["action"].as_str(), Some("find" | "open"))
-}
-
 pub(super) fn run(read_only: bool, args: &Value, request: Option<&str>) -> Result<Value, String> {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -645,7 +635,7 @@ pub(super) fn run(read_only: bool, args: &Value, request: Option<&str>) -> Resul
     )
 }
 
-pub(crate) fn run_offered(path: &Path) -> Result<(), String> {
+pub(super) fn run_offered(path: &Path) -> Result<(), String> {
     let _acting = super::Acting::begin();
     launch(path, false)
 }

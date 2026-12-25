@@ -8,8 +8,10 @@ use std::{
 };
 
 mod act;
+mod action;
 mod daemon;
 mod files;
+mod held;
 mod observation;
 mod request;
 mod script;
@@ -17,6 +19,7 @@ mod send_check;
 mod session;
 mod words;
 
+use action::Action;
 use request::Request;
 use session::NamespaceData;
 
@@ -226,11 +229,12 @@ pub(crate) fn run_for(
     said: Option<&[String]>,
 ) -> Result<Value, String> {
     let _acting = Acting::begin();
-    if files::handles(args) {
+    let action = Action::of(args);
+    if matches!(action, Some(Action::Find | Action::Open)) {
         let request = said.map(|said| said.first().map_or("", String::as_str));
         return files::run(read_only, args, request);
     }
-    if script::handles(args) {
+    if action == Some(Action::Run) {
         let script = script::parse(read_only, args)?;
         if let Some(said) = said.filter(|_| words::reach(script.text).is_some()) {
             let asked = connected(root, org, thread, &Value::Null, &mut |state, call| {
@@ -271,15 +275,15 @@ fn checked(
     Ok(result)
 }
 
-pub(crate) fn send_held(root: &Path, org: &str, thread: &str, body: &str) -> Result<(), Unsent> {
+fn send_held(root: &Path, org: &str, thread: &str, body: &str) -> Result<(), NotRun> {
     let _acting = Acting::begin();
     let now = crate::clock::now();
-    let mut sent = Err(Unsent::Changed);
+    let mut sent = Err(NotRun::Changed);
     connected(root, org, thread, &Value::Null, &mut |state, call| {
         sent = release(body, state, now, call, &|args| script::run(false, args));
         Ok(json!({}))
     })
-    .map_err(Unsent::Failed)?;
+    .map_err(NotRun::Failed)?;
     sent
 }
 
@@ -291,24 +295,24 @@ fn release(
     now: i64,
     call: &Call<'_>,
     run_script: &RunScript<'_>,
-) -> Result<(), Unsent> {
+) -> Result<(), NotRun> {
     let mut sending = std::mem::take(&mut state.sending);
     let held = sending.release(body, call);
     state.sending = sending;
     let held = held?;
-    if script::handles(&held) {
-        let done = run_script(&held).map_err(Unsent::Failed)?;
+    if Action::of(&held) == Some(Action::Run) {
+        let done = run_script(&held).map_err(NotRun::Failed)?;
         if done["ok"] == true {
             return Ok(());
         }
         let reason = done["stderr"].as_str().unwrap_or_default().trim();
-        return Err(Unsent::Failed(reason.into()));
+        return Err(NotRun::Failed(reason.into()));
     }
-    let result = execute(&held, false, state, now, call).map_err(|_| Unsent::Changed)?;
+    let result = execute(&held, false, state, now, call).map_err(|_| NotRun::Changed)?;
     if result["actionExecuted"] == true {
         return Ok(());
     }
-    Err(Unsent::Failed(
+    Err(NotRun::Failed(
         result["error"]["message"]
             .as_str()
             .unwrap_or_default()
@@ -365,10 +369,11 @@ fn connected(
     })
 }
 
-pub(crate) use files::{run_offered, suggested};
+pub(crate) use action::Action as DesktopAction;
+pub(crate) use files::suggested;
+pub(crate) use held::{Held, NotRun};
 pub(crate) use request::{is_blocked_app, permit};
-pub(crate) use send_check::Unsent;
-pub(crate) use words::letters;
+pub(crate) use words::{composed, letters, spaceless};
 
 pub(crate) fn front_window_id(
     root: &Path,

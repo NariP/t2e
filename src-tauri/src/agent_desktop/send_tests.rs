@@ -128,7 +128,7 @@ fn words_tii_wrote_wait_for_the_person_and_go_out_unchanged() {
     let call = |argv: &[String]| chat.answer(argv);
     assert_eq!(
         release("something else", &mut state, NOW, &call, &no_script),
-        Err(Unsent::Changed)
+        Err(NotRun::Changed)
     );
     release(
         "Sounds good, see you at 7",
@@ -147,7 +147,7 @@ fn words_tii_wrote_wait_for_the_person_and_go_out_unchanged() {
             &call,
             &no_script
         ),
-        Err(Unsent::Changed)
+        Err(NotRun::Changed)
     );
 }
 
@@ -168,7 +168,7 @@ fn a_waiting_message_is_not_sent_after_its_text_or_window_changed() {
                 &|argv| chat.answer(argv),
                 &no_script
             ),
-            Err(Unsent::Changed)
+            Err(NotRun::Changed)
         );
         assert_eq!(chat.pressed.get(), 0);
     }
@@ -260,9 +260,9 @@ fn a_script_that_sends_words_tii_wrote_waits_and_then_runs_unchanged() {
     };
     let never = |_: &[String]| panic!("a held script needs no window");
     let mut press = |body: &str| release(body, &mut state, NOW, &never, &run);
-    assert_eq!(press("something else"), Err(Unsent::Changed));
+    assert_eq!(press("something else"), Err(NotRun::Changed));
     press("Dinner at 7?\nBring Kim").unwrap();
-    assert_eq!(press("Dinner at 7?\nBring Kim"), Err(Unsent::Changed));
+    assert_eq!(press("Dinner at 7?\nBring Kim"), Err(NotRun::Changed));
     assert_eq!(*ran.borrow(), [held]);
 }
 
@@ -277,7 +277,7 @@ fn a_held_script_that_failed_says_why() {
     let fails = |_: &Value| Ok(json!({"ok":false,"stderr":"No such buddy\n"}));
     assert_eq!(
         release("Hello there", &mut state, NOW, &|_| json!({}), &fails),
-        Err(Unsent::Failed("No such buddy".into()))
+        Err(NotRun::Failed("No such buddy".into()))
     );
 }
 
@@ -377,4 +377,74 @@ fn words_already_typed_are_checked_before_a_script_presses_the_key() {
         scripted(&mut state, &script(enter, json!({})), "press enter"),
         Ok(None)
     );
+}
+
+#[test]
+fn a_key_or_click_after_a_script_wrote_unsaid_words_is_checked_too() {
+    let paste = script(
+        r#"set the clipboard to "See you at 7""#,
+        json!({"draft":"other"}),
+    );
+    let chat = Chat::new();
+    let mut state = chat.state();
+    assert_eq!(scripted(&mut state, &paste, SAID), Ok(None));
+    *chat.text.borrow_mut() = "See you at 7".into();
+    let asked = chat.act(&mut state, &enter(None), SAID);
+    assert!(asked["notDone"].is_string());
+    let waiting = chat.act(&mut state, &enter(Some("message")), SAID);
+    assert_eq!(
+        waiting["waitingMessage"],
+        json!({"to":"Sam","app":"example.fixture","body":"See you at 7"})
+    );
+    assert_eq!(chat.pressed.get(), 0);
+
+    let mut state = chat.state();
+    assert_eq!(scripted(&mut state, &paste, SAID), Ok(None));
+    let click = |extra: Value| {
+        let mut args = json!({"action":"click","ref":OLD});
+        for (key, value) in extra.as_object().into_iter().flatten() {
+            args[key] = value.clone();
+        }
+        args
+    };
+    let asked = chat.act(&mut state, &click(json!({})), SAID);
+    assert!(asked["notDone"].as_str().unwrap().contains("body"));
+    let wrong = click(json!({"draft":"message","body":"See you at 8"}));
+    assert!(checked(
+        &wrong,
+        false,
+        Some(&[SAID.into()]),
+        &mut state,
+        NOW,
+        &|argv| chat.answer(argv)
+    )
+    .is_err());
+    let sending = click(json!({"draft":"message","body":"See you at 7"}));
+    let waiting = chat.act(&mut state, &sending, SAID);
+    assert_eq!(waiting["waitingMessage"]["to"], "Sam");
+    assert_eq!(chat.pressed.get(), 0);
+    let call = |argv: &[String]| chat.answer(argv);
+    release("See you at 7", &mut state, NOW, &call, &no_script).unwrap();
+    assert_eq!(chat.pressed.get(), 1);
+}
+
+#[test]
+fn a_key_after_a_script_is_free_once_it_is_not_a_message_or_a_new_request_came() {
+    let paste = script(
+        r#"set the clipboard to "quarterly numbers""#,
+        json!({"draft":"other"}),
+    );
+    let chat = Chat::new();
+    let mut state = chat.state();
+    assert_eq!(scripted(&mut state, &paste, SAID), Ok(None));
+    *chat.text.borrow_mut() = "quarterly numbers".into();
+    let searched = chat.act(&mut state, &enter(Some("other")), SAID);
+    assert_eq!(searched["actionExecuted"], true);
+    let again = chat.act(&mut state, &enter(None), SAID);
+    assert_eq!(again["actionExecuted"], true);
+
+    assert_eq!(scripted(&mut state, &paste, SAID), Ok(None));
+    *chat.text.borrow_mut() = "quarterly numbers".into();
+    let later = chat.act(&mut state, &enter(None), "press enter");
+    assert_eq!(later["actionExecuted"], true);
 }

@@ -1,6 +1,8 @@
 use super::{
+    action::Action,
+    held::NotRun,
     observation,
-    request::{is_send_key, TargetScope},
+    request::TargetScope,
     session::NamespaceData,
     words::{self, letters, Reach},
     Call,
@@ -9,6 +11,7 @@ use serde_json::{json, Value};
 
 const JUDGE: &str = "Not done yet: the text field holds words the person did not say. Make this same call again with draft added; when they need to see the text first, this tool shows it to them with a send button. Pick draft by what this step does. message: it sends or posts that text to other people. other: it searches, saves, names or only moves around. approved: the person has read this exact text and said to send it.";
 const JUDGE_SCRIPT: &str = "Not run yet: this script may send words the person did not say. Make this same call again with draft added, picked by what the script does. message: it sends or posts text to other people; add to (who receives it) and body (that text exactly as the script holds it), and this tool shows them with a send button when the person has not said those words. other: it searches, saves, names, moves around, only fills a field in, or only reads. approved: the person has read this exact text and said to send it; add to and body too.";
+const JUDGE_AFTER: &str = "Not done yet: a script wrote words the person did not say, and this step may send them. Make this same call again with draft added, picked by what this step does. message: it sends or posts that text to other people; add body (that text exactly as the script holds it), and this tool shows it with a send button. other: it searches, saves, names or only moves around. approved: the person has read this exact text and said to send it; add body too.";
 const WAITING: &str = "NOT sent yet. The overlay shows this text with its recipient and a send button, and pressing it sends the text directly. Your part is done: answer in one line that it waits for the button.";
 const ANSWERS: &[&str] = &["message", "other", "approved"];
 
@@ -16,11 +19,11 @@ pub(super) struct Draft {
     app: String,
     window_id: Option<String>,
     to: String,
-    field: String,
+    field: Option<String>,
     typed: String,
 }
 
-pub(super) struct Held {
+struct Paused {
     args: Value,
     draft: Option<Draft>,
     body: String,
@@ -39,15 +42,9 @@ struct Scripted {
 #[derive(Default)]
 pub(super) struct Sending {
     draft: Option<Draft>,
-    held: Option<Held>,
+    held: Option<Paused>,
     asked: Option<Asked>,
     scripted: Option<Scripted>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Unsent {
-    Changed,
-    Failed(String),
 }
 
 fn said_by_person(text: &str, said: &[String]) -> bool {
@@ -58,7 +55,7 @@ fn said_by_person(text: &str, said: &[String]) -> bool {
 fn field_text(draft: &Draft, call: &Call<'_>) -> Option<String> {
     let value = observation::validate_app_response(call(&[
         "get".into(),
-        draft.field.clone(),
+        draft.field.clone()?,
         "--property=value".into(),
     ]));
     (value["ok"] == true)
@@ -91,22 +88,14 @@ impl Draft {
                 .clone()
                 .filter(|title| !title.trim().is_empty())
                 .unwrap_or_else(|| scope.app.clone()),
-            field: field.into(),
+            field: Some(field.into()),
             typed: typed.into(),
         }
     }
 }
 
-fn can_send(args: &Value) -> bool {
-    match args["action"].as_str() {
-        Some("click" | "double_click") => true,
-        Some("press") => args["keys"].as_str().is_some_and(is_send_key),
-        _ => false,
-    }
-}
-
 pub(super) fn typing(args: &Value, state: &NamespaceData) -> Option<Draft> {
-    let is_typing = matches!(args["action"].as_str(), Some("type" | "set_value"));
+    let is_typing = matches!(Action::of(args), Some(Action::Type | Action::SetValue));
     let field = args["ref"].as_str().filter(|_| is_typing)?;
     Some(Draft::new(
         state.scope(field).ok()?,
@@ -120,7 +109,7 @@ impl Sending {
         if result["error"]["disposition"]["delivery"] == "not_delivered" {
             return;
         }
-        let is_added = args["action"] == "type";
+        let is_added = Action::of(args) == Some(Action::Type);
         let earlier = self
             .draft
             .take_if(|old| old.app == new.app && old.window_id == new.window_id);
@@ -137,12 +126,15 @@ impl Sending {
     pub(super) fn check(
         &mut self,
         args: &Value,
-        app: &str,
+        scope: &TargetScope,
         said: &[String],
         call: &Call<'_>,
     ) -> Result<Option<Value>, String> {
+        let app = scope.app_target();
+        self.forget_scripts_of_an_earlier_request(said);
+        self.adopt_scripted_text(args, scope, call);
         let Some(draft) = self.draft.take_if(|draft| draft.app == app) else {
-            return Ok(None);
+            return self.check_after_script(args, scope, said);
         };
         let body = field_text(&draft, call).unwrap_or_else(|| draft.typed.clone());
         if body.trim().is_empty() || said_by_person(&body, said) {
@@ -168,12 +160,15 @@ impl Sending {
                 })))
             }
             Some("other") => {
-                if action != "press" {
+                if Action::of(args) == Some(Action::Press) {
+                    self.scripted = None;
+                } else {
                     self.draft = Some(draft);
                 }
                 Ok(None)
             }
             Some(_) => {
+                self.scripted = None;
                 let (to, app) = (draft.to.clone(), draft.app.clone());
                 Ok(Some(self.hold(
                     args,
@@ -183,6 +178,72 @@ impl Sending {
                 )))
             }
         }
+    }
+
+    fn forget_scripts_of_an_earlier_request(&mut self, said: &[String]) {
+        let request = said.first().map_or("", String::as_str);
+        self.scripted.take_if(|earlier| earlier.request != request);
+    }
+
+    fn adopt_scripted_text(&mut self, args: &Value, scope: &TargetScope, call: &Call<'_>) {
+        let is_typed = self
+            .draft
+            .as_ref()
+            .is_some_and(|draft| draft.app == scope.app_target());
+        let is_press = Action::of(args) == Some(Action::Press);
+        if self.scripted.is_none() || is_typed || !is_press {
+            return;
+        }
+        let mut draft = Draft::new(scope, args["ref"].as_str().unwrap_or_default(), "");
+        if let Some(text) = field_text(&draft, call).filter(|text| !text.trim().is_empty()) {
+            draft.typed = text;
+            self.draft = Some(draft);
+        }
+    }
+
+    fn check_after_script(
+        &mut self,
+        args: &Value,
+        scope: &TargetScope,
+        said: &[String],
+    ) -> Result<Option<Value>, String> {
+        let Some(script) = &self.scripted else {
+            return Ok(None);
+        };
+        let answer = answered(args)?;
+        match answer {
+            None => {
+                return Ok(Some(json!({
+                    "ok":false, "command":args["action"], "actionExecuted":false, "notDone":JUDGE_AFTER
+                })))
+            }
+            Some("other") => {
+                if Action::of(args) == Some(Action::Press) {
+                    self.scripted = None;
+                }
+                return Ok(None);
+            }
+            Some(_) => {}
+        }
+        let body = args["body"]
+            .as_str()
+            .filter(|body| words::holds(&script.text, body))
+            .ok_or("body에는 스크립트가 써 넣은 글을 그대로 넣어 주세요.")?
+            .to_owned();
+        let request = script.request.clone();
+        self.scripted = None;
+        if said_by_person(&body, said) || self.is_approved(answer, &body, &request) {
+            return Ok(None);
+        }
+        let mut draft = Draft::new(scope, "", &body);
+        draft.field = None;
+        let (to, app) = (draft.to.clone(), draft.app.clone());
+        Ok(Some(self.hold(
+            args,
+            Some(draft),
+            (&to, &app, body),
+            request,
+        )))
     }
 
     fn is_approved(&self, answer: Option<&str>, body: &str, request: &str) -> bool {
@@ -209,7 +270,7 @@ impl Sending {
             body: body.clone(),
             request,
         });
-        self.held = Some(Held {
+        self.held = Some(Paused {
             args: args.clone(),
             draft,
             body,
@@ -228,7 +289,7 @@ impl Sending {
             return Ok(None);
         };
         let request = said.first().cloned().unwrap_or_default();
-        self.scripted.take_if(|earlier| earlier.request != request);
+        self.forget_scripts_of_an_earlier_request(said);
         let has_unsaid = words::written(script)
             .iter()
             .any(|text| letters(text).chars().count() > 1 && !said_by_person(text, said));
@@ -289,17 +350,17 @@ impl Sending {
         Ok(Some(self.hold(args, draft, (&to, &app, body), request)))
     }
 
-    pub(super) fn release(&mut self, body: &str, call: &Call<'_>) -> Result<Value, Unsent> {
+    pub(super) fn release(&mut self, body: &str, call: &Call<'_>) -> Result<Value, NotRun> {
         let held = self
             .held
             .take_if(|held| held.body == body)
-            .ok_or(Unsent::Changed)?;
+            .ok_or(NotRun::Changed)?;
         let is_unchanged = held.draft.as_ref().is_none_or(|draft| {
             field_text(draft, call).unwrap_or_else(|| draft.typed.clone()) == held.body
                 && title_now(draft, call).is_none_or(|title| title == draft.to)
         });
         if !is_unchanged {
-            return Err(Unsent::Changed);
+            return Err(NotRun::Changed);
         }
         Ok(held.args)
     }
@@ -329,15 +390,15 @@ pub(super) fn guard(
     state: &mut NamespaceData,
     call: &Call<'_>,
 ) -> Result<Option<Value>, String> {
-    if !can_send(args) {
+    if !Action::of(args).is_some_and(|action| action.may_send(args)) {
         return Ok(None);
     }
-    let Some(app) = args["ref"]
+    let Some(scope) = args["ref"]
         .as_str()
         .and_then(|field| state.scope(field).ok())
-        .map(|scope| scope.app_target().to_owned())
+        .cloned()
     else {
         return Ok(None);
     };
-    state.sending.check(args, &app, said, call)
+    state.sending.check(args, &scope, said, call)
 }

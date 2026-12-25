@@ -1,5 +1,8 @@
 use super::{conversation, shortcuts, FrontWindow};
-use crate::workspace::{model::Turn, Options};
+use crate::{
+    agent_desktop::Held,
+    workspace::{model::Turn, Options},
+};
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -62,9 +65,8 @@ pub(super) fn open_beside(
         return Ok(None);
     };
     let result = act(&call);
-    if let Some(path) = result.as_ref().ok().and_then(|r| r["waiting"].as_str()) {
-        let name = shortcuts::Opened::Path(path.into()).label();
-        conversation::record_waiting(root, turn, &name)?;
+    if let Some(held) = Held::by(&result) {
+        conversation::record_waiting(root, turn, &held.name())?;
         return Ok(Some(Aside::Waiting));
     }
     let done = shortcuts::opened_by(&call, &result);

@@ -79,8 +79,15 @@ pub(crate) fn release(session: &str, text: &str) -> Option<Held> {
 }
 
 fn in_language(root: &ProfileRoot, ko: &str, en: &str) -> String {
-    let is_korean = crate::upgrade_notice::language(&root.0) == "ko";
-    if is_korean { ko } else { en }.into()
+    said_in(crate::upgrade_notice::language(&root.0), ko, en).into()
+}
+
+fn said_in<T>(language: &str, ko: T, en: T) -> T {
+    if language == "ko" {
+        ko
+    } else {
+        en
+    }
 }
 
 fn owner(view: &Webview) -> Result<(), String> {

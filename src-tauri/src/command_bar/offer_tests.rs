@@ -1,61 +1,55 @@
 use super::*;
 use serde_json::json;
-use std::cell::RefCell;
 
-fn waiting(path: &Path) -> Result<Value, String> {
+fn waiting(path: &str) -> Result<Value, String> {
     Ok(json!({"ok":true,"waiting":path}))
 }
 
-#[test]
-fn an_offered_file_runs_once_and_only_from_its_own_line() {
-    let temp = tempfile::tempdir().unwrap();
-    let file = temp.path().join("setup.command");
-    std::fs::write(&file, "fixture").unwrap();
-    let launched = RefCell::new(Vec::new());
-    let launch = |path: &Path| {
-        launched.borrow_mut().push(path.to_owned());
-        Ok(())
-    };
-    let mut offers = Offers::default();
-    offers.observe("", "one", &Ok(json!({"ok":true,"opened":file})));
-    assert!(offers.shown(Some("one")).is_none());
-    offers.observe("", "one", &waiting(&file));
-    let line = offers.shown(Some("one")).unwrap();
-    assert_eq!((line.name.as_str(), line.ran), ("setup.command", false));
-    assert!(offers.shown(Some("two")).is_none() && offers.shown(None).is_none());
-    offers.observe("", "one", &waiting(&file));
-    assert_eq!(offers.shown(Some("one")).unwrap().id, line.id);
-
-    assert!(offers.answer("other", true, &launch).is_err());
-    assert!(launched.borrow().is_empty());
-    assert_eq!(
-        offers.answer(&line.id, true, &launch).unwrap(),
-        Answered::Opened {
-            session: "one".into(),
-            name: "setup.command".into()
-        }
-    );
-    assert!(offers.shown(Some("one")).unwrap().ran);
-    assert!(offers.answer(&line.id, true, &launch).is_err());
-    assert_eq!(*launched.borrow(), [file]);
+fn message() -> Result<Value, String> {
+    Ok(json!({"ok":true,"waitingMessage":{"to":"Sam","app":"example.chat","body":"See you at 7"}}))
 }
 
 #[test]
-fn a_declined_or_changed_file_is_not_run() {
-    let temp = tempfile::tempdir().unwrap();
-    let file = temp.path().join("setup.command");
-    std::fs::write(&file, "fixture").unwrap();
-    let never = |_: &Path| -> Result<(), String> { panic!("must not run") };
+fn a_line_is_answered_once_and_only_by_its_own_button() {
+    let file = "/home/fixture/setup.command";
     let mut offers = Offers::default();
-    offers.observe("", "one", &waiting(&file));
-    let id = offers.shown(Some("one")).unwrap().id;
-    assert_eq!(offers.answer(&id, false, &never).unwrap(), Answered::Closed);
+    offers.observe("", "one", &Ok(json!({"ok":true,"opened":file})));
+    assert!(offers.shown(Some("one")).is_none());
+    offers.observe("", "one", &waiting(file));
+    let line = offers.shown(Some("one")).unwrap();
+    assert_eq!((line.name.as_str(), line.ran), ("setup.command", false));
+    assert!(offers.shown(Some("two")).is_none() && offers.shown(None).is_none());
+    offers.observe("", "one", &waiting(file));
+    assert_eq!(offers.shown(Some("one")).unwrap().id, line.id);
+
+    for (result, body) in [(waiting(file), None), (message(), Some("See you at 7"))] {
+        offers.observe("org", "one", &result);
+        let line = offers.shown(Some("one")).unwrap();
+        assert_eq!(line.body.as_deref(), body);
+        assert_eq!(offers.answer("other", true), Err(Gone));
+        let pressed = offers.answer(&line.id, true).unwrap().unwrap();
+        assert_eq!(Some(pressed.held), Held::by(&result));
+        assert_eq!(offers.answer(&line.id, true), Err(Gone));
+        assert_eq!(offers.answer(&line.id, false), Err(Gone));
+        offers.settle(&line.id, true);
+        assert!(offers.shown(Some("one")).unwrap().ran);
+        assert_eq!(offers.answer(&line.id, true), Err(Gone));
+    }
+}
+
+#[test]
+fn a_line_leaves_when_it_is_declined_or_did_not_run() {
+    let mut offers = Offers::default();
+    offers.observe("org", "one", &message());
+    let first = offers.shown(Some("one")).unwrap().id;
+    assert_eq!(offers.answer(&first, false), Ok(None));
     assert!(offers.shown(Some("one")).is_none());
 
-    offers.observe("", "one", &waiting(&file));
-    let id = offers.shown(Some("one")).unwrap().id;
-    std::fs::write(&file, "something else").unwrap();
-    assert!(offers.answer(&id, true, &never).is_err());
+    offers.observe("org", "one", &message());
+    let second = offers.shown(Some("one")).unwrap().id;
+    offers.settle(&first, false);
+    assert!(offers.shown(Some("one")).is_some());
+    offers.settle(&second, false);
     assert!(offers.shown(Some("one")).is_none());
 }
 
@@ -87,44 +81,15 @@ fn the_newest_words_of_the_person_decide_and_the_next_run_learns_what_ran() {
 }
 
 #[test]
-fn a_message_is_handed_over_once_and_leaves_the_line_when_it_was_not_sent() {
-    let never = |_: &Path| -> Result<(), String> { panic!("a message opens nothing") };
-    let waiting = || {
-        Ok(
-            json!({"ok":true,"waitingMessage":{"to":"Sam","app":"example.chat","body":"See you at 7"}}),
-        )
-    };
-    let mut offers = Offers::default();
-    offers.observe("org", "one", &waiting());
-    let line = offers.shown(Some("one")).unwrap();
-    assert_eq!(line.body.as_deref(), Some("See you at 7"));
-    let Answered::Send(message) = offers.answer(&line.id, true, &never).unwrap() else {
-        panic!("a message is sent");
-    };
-    assert_eq!((message.org.as_str(), message.to.as_str()), ("org", "Sam"));
-    assert!(offers.answer(&line.id, true, &never).is_err());
-    offers.sent(&line.id, true);
-    assert!(offers.shown(Some("one")).unwrap().ran);
-
-    offers.observe("org", "one", &waiting());
-    let next = offers.shown(Some("one")).unwrap().id;
-    offers.sent(&line.id, false);
-    assert!(offers.shown(Some("one")).is_some());
-    offers.sent(&next, false);
-    assert!(offers.shown(Some("one")).is_none());
-}
-
-#[test]
-fn a_message_that_was_not_sent_is_explained_in_the_display_language() {
+fn a_line_that_did_not_run_is_explained_in_the_display_language() {
     let korean = |text: &str| text.chars().any(|c| ('가'..='힣').contains(&c));
-    for unsent in [Unsent::Changed, Unsent::Failed(String::new())] {
-        assert!(korean(&not_sent(&unsent, "ko")));
-        assert!(!korean(&not_sent(&unsent, "en")));
-    }
-    let failed = || Refused::Failed("파일을 열지 못했어요.".into());
-    for refused in [|| Refused::Gone, || Refused::Changed, failed] {
-        assert!(korean(&refused().said("ko")));
-        assert!(!korean(&refused().said("en")));
+    assert!(korean(&Gone.said("ko")) && !korean(&Gone.said("en")));
+    for held in [waiting("/home/fixture/setup.command"), message()] {
+        let held = Held::by(&held).unwrap();
+        for reason in [NotRun::Changed, NotRun::Failed(String::new())] {
+            assert!(korean(&not_run(&held, &reason, "ko")));
+            assert!(!korean(&not_run(&held, &reason, "en")));
+        }
     }
 }
 

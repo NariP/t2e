@@ -1,4 +1,4 @@
-use super::session::NamespaceData;
+use super::{action::Action, session::NamespaceData};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -6,6 +6,7 @@ pub(super) const HEADED: &str = "--headed";
 const ACTION_TIMEOUT_MS: u64 = 5_000;
 const SNAPSHOT_TIMEOUT_MS: u64 = 8_000;
 const MAX_GET_CHARS: u64 = 8_000;
+const UNKNOWN: &str = "지원하지 않는 Mac 앱 제어 동작입니다.";
 pub(super) const BLOCKED: &str =
     "이 앱은 조작하지 않도록 막혀 있어요. 설정의 티이 오버레이 탭에서 풀 수 있어요.";
 
@@ -522,27 +523,10 @@ fn key_combo(args: &Value) -> Result<&str, String> {
 }
 
 fn mutation<'a>(
-    action: &str,
+    action: Action,
     args: &'a Value,
     state: &'a NamespaceData,
 ) -> Result<Request<'a>, String> {
-    if ![
-        "click",
-        "double_click",
-        "press",
-        "check",
-        "uncheck",
-        "expand",
-        "collapse",
-        "set_value",
-        "type",
-        "select",
-        "scroll",
-    ]
-    .contains(&action)
-    {
-        return Err("지원하지 않는 Mac 앱 제어 동작입니다.".into());
-    }
     let ref_id = field(args, "ref")?;
     let scope = state.scope(ref_id)?;
     let target = RefArgs {
@@ -550,18 +534,18 @@ fn mutation<'a>(
         timeout_ms: ACTION_TIMEOUT_MS,
     };
     let entry = match action {
-        "click" => BatchEntry::Click(target),
-        "double_click" => BatchEntry::DoubleClick(target),
-        "press" => BatchEntry::Press {
+        Action::Click => BatchEntry::Click(target),
+        Action::DoubleClick => BatchEntry::DoubleClick(target),
+        Action::Press => BatchEntry::Press {
             combo: key_combo(args)?,
             app: scope.app_target(),
             window_id: scope.window_id.as_deref(),
         },
-        "check" => BatchEntry::Check(target),
-        "uncheck" => BatchEntry::Uncheck(target),
-        "expand" => BatchEntry::Expand(target),
-        "collapse" => BatchEntry::Collapse(target),
-        "scroll" => {
+        Action::Check => BatchEntry::Check(target),
+        Action::Uncheck => BatchEntry::Uncheck(target),
+        Action::Expand => BatchEntry::Expand(target),
+        Action::Collapse => BatchEntry::Collapse(target),
+        Action::Scroll => {
             let direction = optional_string(args, "direction")?.unwrap_or("down");
             if !["up", "down", "left", "right"].contains(&direction) {
                 return Err("스크롤 방향 오류".into());
@@ -572,23 +556,32 @@ fn mutation<'a>(
                 amount: integer(args, "amount", 1, 20, 3)?,
             }
         }
-        _ => {
+        Action::SetValue | Action::Type | Action::Select => {
             let text = field(args, "text")?;
             if text.len() > 6000 {
                 return Err("입력은 6000바이트 이하로 제한돼요.".into());
             }
             match action {
-                "set_value" => BatchEntry::SetValue {
+                Action::SetValue => BatchEntry::SetValue {
                     target,
                     value: text,
                 },
-                "select" => BatchEntry::Select {
+                Action::Select => BatchEntry::Select {
                     target,
                     value: text,
                 },
                 _ => BatchEntry::Type { target, text },
             }
         }
+        Action::Status
+        | Action::ListApps
+        | Action::ListWindows
+        | Action::Snapshot
+        | Action::Get
+        | Action::Launch
+        | Action::Find
+        | Action::Open
+        | Action::Run => return Err(UNKNOWN.into()),
     };
     let wait = match (
         optional_string(args, "waitFor")?,
@@ -616,7 +609,7 @@ fn mutation<'a>(
     Ok(Request::Change(Change {
         scope,
         entry,
-        focus: (action == "press").then_some(ref_id),
+        focus: (action == Action::Press).then_some(ref_id),
         wait,
     }))
 }
@@ -634,6 +627,7 @@ pub(super) fn parse<'a>(
         "text",
         "keys",
         "draft",
+        "body",
         "property",
         "direction",
         "amount",
@@ -656,9 +650,9 @@ pub(super) fn parse<'a>(
     {
         return Err("지원하지 않는 앱 제어 옵션입니다.".into());
     }
-    let action = optional_string(args, "action")?.unwrap_or("status");
+    let action = Action::of(args).ok_or(UNKNOWN)?;
     if !args["activate"].is_null() {
-        if action != "launch" {
+        if action != Action::Launch {
             return Err("activate는 launch에서만 사용할 수 있어요.".into());
         }
         if !args["activate"].is_boolean() {
@@ -666,16 +660,16 @@ pub(super) fn parse<'a>(
         }
     }
     match action {
-        "status" => Ok(Request::Read(vec!["status".into()])),
-        "list_apps" => Ok(Request::Read(vec!["list-apps".into()])),
-        "list_windows" => Ok(Request::Read(vec![
+        Action::Status => Ok(Request::Read(vec!["status".into()])),
+        Action::ListApps => Ok(Request::Read(vec!["list-apps".into()])),
+        Action::ListWindows => Ok(Request::Read(vec![
             "list-windows".into(),
             format!("--app={}", resolve_app_target(args)?),
         ])),
-        "snapshot" => snapshot_request(args, state),
-        "get" => get_request(args, state),
+        Action::Snapshot => snapshot_request(args, state),
+        Action::Get => get_request(args, state),
         _ if readonly => Err("읽기 전용 대화에서는 Mac 앱을 조작할 수 없어요.".into()),
-        "launch" => {
+        Action::Launch => {
             let target = resolve_app_target(args)?;
             let mut argv = vec!["launch".into(), "--timeout=15000".into()];
             if args["activate"].as_bool().unwrap_or(true) {

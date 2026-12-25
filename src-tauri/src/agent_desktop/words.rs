@@ -56,7 +56,7 @@ fn joined(before: char, next: char) -> Option<char> {
         .flatten()
 }
 
-pub(super) fn composed(text: &str) -> String {
+pub(crate) fn composed(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for next in text.chars() {
         match out
@@ -72,6 +72,13 @@ pub(super) fn composed(text: &str) -> String {
         }
     }
     out
+}
+
+pub(crate) fn spaceless(text: &str) -> String {
+    composed(text)
+        .split_whitespace()
+        .collect::<String>()
+        .to_lowercase()
 }
 
 pub(crate) fn letters(text: &str) -> String {
