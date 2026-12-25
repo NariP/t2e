@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { compare, inspect } from "../../scripts/korean-guard.mjs";
+
+test("Korean in a screen counts unless it is the Korean side of a translation", () => {
+  const code = [
+    "const t = useText();",
+    'const title = "설정";',
+    'const save = t("Save", "저장");',
+    'const failed = { ko: "실패했어요", en: "Failed" };',
+    'const label = language === "ko" ? "열기" : "Open";',
+    'const shown = <p title="도움말">안녕하세요</p>;',
+    "const asks = /삭제|지워/u;",
+    "const long = t(",
+    '  "A long English sentence",',
+    '  "긴 한국어 문장",',
+    ");",
+    "const note = `총 ${n}개`;",
+  ].join("\n");
+  assert.deepEqual(inspect("desktop-ui/src/example.tsx", code), [2, 6, 7, 12]);
+});
+
+test("Korean in Rust counts unless a translation call or the Korean arm holds it", () => {
+  const code = [
+    "fn a(language: Language) -> String {",
+    '    let plain = "대화를 찾을 수 없어요.";',
+    "    let both = language.text(",
+    '        "Not found.",',
+    '        "찾을 수 없어요.",',
+    "    );",
+    '    let bar = in_language(&root, "보냈어요", "Sent");',
+    "    match language {",
+    '        Language::Korean => format!("{}번", version),',
+    '        Language::English => format!("number {}", version),',
+    "    }",
+    '    let raw = r#"한국어로 요약한다"#;',
+    '    let name = context("요청");',
+    "}",
+    "#[cfg(test)]",
+    "mod tests {",
+    '    const EXPECTED: &str = "테스트 기대값";',
+    "}",
+  ].join("\n");
+  assert.deepEqual(inspect("src-tauri/src/example.rs", code), [2, 12, 13]);
+});
+
+test("comments may hold Korean where a file can have comments", () => {
+  assert.deepEqual(
+    inspect("src-tauri/native/Example.swift", 'let a = "열기" // 여는 버튼\n// 설명\nlet b = 1'),
+    [1],
+  );
+  assert.deepEqual(
+    inspect("integrations/example/style.css", '/* 머리말 */\n.a::after{content:"더보기"}'),
+    [2],
+  );
+});
+
+test("a file may hold fewer Korean lines than its ceiling but never more", () => {
+  const found = { "a.ts": [1, 2, 3], "b.rs": [4], "new.tsx": [9] };
+  const { over, under } = compare(found, { "a.ts": 3, "b.rs": 2, "gone.ts": 5 });
+  assert.deepEqual(
+    over.map((item) => item.file),
+    ["new.tsx"],
+  );
+  assert.deepEqual(under.map((item) => item.file).sort(), ["b.rs", "gone.ts"]);
+});
