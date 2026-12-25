@@ -32,16 +32,16 @@ import { Tabs, TabsList, TabsTrigger } from "./ui/tabs";
 import type { useHomeScreenInstall } from "./use-home-screen-install";
 import type { useRemoteTheme } from "./use-remote-theme";
 
-const tools = [
-  { id: "create", label: "생성 현황", icon: Image },
-  { id: "artifacts", label: "결과물", icon: Image },
-  { id: "code", label: "코드 보기", icon: Code },
-  { id: "memory", label: "메모리", icon: BookOpen },
-  { id: "bots", label: "봇", icon: Bot },
-  { id: "inbox", label: "알림함", icon: Bell },
-  { id: "deployments", label: "배포", icon: Rocket },
-  { id: "journal", label: "일지·할 일", icon: NotebookPen },
-  { id: "routines", label: "루틴", icon: Repeat },
+const toolsFor = (t: Text) => [
+  { id: "create", label: t("Creation status", "생성 현황"), icon: Image },
+  { id: "artifacts", label: t("Output", "결과물"), icon: Image },
+  { id: "code", label: t("View code", "코드 보기"), icon: Code },
+  { id: "memory", label: t("Memory", "메모리"), icon: BookOpen },
+  { id: "bots", label: t("Bots", "봇"), icon: Bot },
+  { id: "inbox", label: t("Inbox", "알림함"), icon: Bell },
+  { id: "deployments", label: t("Deployments", "배포"), icon: Rocket },
+  { id: "journal", label: t("Journal · To-do", "일지·할 일"), icon: NotebookPen },
+  { id: "routines", label: t("Routines", "루틴"), icon: Repeat },
 ];
 type Props = {
   theme: ReturnType<typeof useRemoteTheme>;
@@ -60,8 +60,8 @@ type Props = {
   onLogout: () => void;
 };
 function scopeLabel(t: Text, orgs: Org[], project?: Project) {
-  if (!project) return "티투이";
-  if (project.assistant && project.org === "all") return "오늘";
+  if (!project) return t("T2E", "티투이");
+  if (project.assistant && project.org === "all") return t("Today", "오늘");
   return [organizationName(project.org, t, orgs), project.name].join(" / ");
 }
 
@@ -87,7 +87,8 @@ export function RemoteNavigation({
   const t = useText();
   const [open, setOpen] = useState(false);
   const [installError, setInstallError] = useState(false);
-  const conversationTitle = project ? "새 대화" : "내 대화";
+  const tools = toolsFor(t);
+  const conversationTitle = project ? t("New chat", "새 대화") : t("My chats", "내 대화");
   const heading =
     page === "work"
       ? session?.title || conversationTitle
@@ -128,27 +129,28 @@ export function RemoteNavigation({
                 spec={normalizeAvatar(data.bots?.find((b) => b.id === s.botId)?.avatar, s.botId)}
                 mood="idle"
                 size={16}
-                label="봇의 작업"
+                label={t("Bot task", "봇의 작업")}
               />
             )}
           </MenuButton>
         ))}
-        {!rows.length && <small>아직 대화가 없어요.</small>}
+        {!rows.length && <small>{t("No chats yet.", "아직 대화가 없어요.")}</small>}
         {!execute && !rows.length && (
           <MenuButton size="lg" onClick={() => closeAfter(() => onConversation(p))}>
-            열기
+            {t("Open", "열기")}
           </MenuButton>
         )}
         {execute && (
           <MenuButton size="lg" onClick={() => closeAfter(() => onConversation(p))}>
-            <Plus size={15} />새 대화
+            <Plus size={15} />
+            {t("New chat", "새 대화")}
           </MenuButton>
         )}
       </details>
     );
   }
   const projects = data.projects.filter((p) => !p.assistant);
-  const visibleTools = project || session ? tools : tools.filter((t) => t.id !== "code");
+  const visibleTools = project || session ? tools : tools.filter((tool) => tool.id !== "code");
   return (
     <header className="remote-topbar">
       <div className="remote-heading">
@@ -162,29 +164,29 @@ export function RemoteNavigation({
             size="icon-lg"
             className="remote-menu-icon"
             disabled={busy}
-            aria-label="메뉴 열기"
+            aria-label={t("Open menu", "메뉴 열기")}
           >
             <Menu />
           </Button>
         </DialogTrigger>
         <DialogDrawer className="remote-drawer">
-          <DialogTitle className="sr-only">티투이 메뉴</DialogTitle>
+          <DialogTitle className="sr-only">{t("T2E menu", "티투이 메뉴")}</DialogTitle>
           <div className="remote-drawer-brand">
-            <img src="/brand/t2e-face-128.webp" alt="티투이" />
+            <img src="/brand/t2e-face-128.webp" alt={t("T2E", "티투이")} />
             <DialogClose asChild>
               <Button
                 variant="ghost"
                 size="icon-lg"
                 className="remote-menu-icon"
-                aria-label="메뉴 닫기"
+                aria-label={t("Close menu", "메뉴 닫기")}
               >
                 <X />
               </Button>
             </DialogClose>
           </div>
-          <nav aria-label="티투이 메뉴">
+          <nav aria-label={t("T2E menu", "티투이 메뉴")}>
             <section>
-              <h2>오늘</h2>
+              <h2>{t("Today", "오늘")}</h2>
               {today && (
                 <MenuButton
                   size="lg"
@@ -192,11 +194,18 @@ export function RemoteNavigation({
                   onClick={() => closeAfter(() => onConversation(today, todaySession))}
                 >
                   <CalendarDays size={16} />
-                  오늘 대화
+                  {t("Today's chat", "오늘 대화")}
                   <ImportantNoticeBadge />
                 </MenuButton>
               )}
-              {!today && <small>오늘을 쓰려면 모든 조직을 공유해 다시 연결해 주세요</small>}
+              {!today && (
+                <small>
+                  {t(
+                    "To use Today, share all organizations and connect again",
+                    "오늘을 쓰려면 모든 조직을 공유해 다시 연결해 주세요",
+                  )}
+                </small>
+              )}
             </section>
             {!!data.bots?.some((b) => b.status === "active" || b.status === "paused") && (
               <section className="remote-bots">
@@ -207,7 +216,7 @@ export function RemoteNavigation({
               </section>
             )}
             <section>
-              <h2>프로젝트</h2>
+              <h2>{t("Projects", "프로젝트")}</h2>
               {[...new Set(projects.map((p) => p.org))].map((org) => (
                 <div key={org}>
                   <h3>
@@ -231,17 +240,17 @@ export function RemoteNavigation({
               ))}
             </section>
             <section className="remote-theme">
-              <h2 id="remote-theme-label">화면 테마</h2>
+              <h2 id="remote-theme-label">{t("Screen theme", "화면 테마")}</h2>
               <Tabs
                 value={theme.preference}
                 onValueChange={(value) => theme.select(value as typeof theme.preference)}
               >
-                <TabsList aria-label="테마">
+                <TabsList aria-label={t("Theme", "테마")}>
                   {(
                     [
-                      ["system", "기기 설정"],
-                      ["light", "라이트"],
-                      ["dark", "다크"],
+                      ["system", t("Device", "기기 설정")],
+                      ["light", t("Light", "라이트")],
+                      ["dark", t("Dark", "다크")],
                     ] as const
                   ).map(([value, label]) => (
                     <TabsTrigger key={value} value={value}>
@@ -260,22 +269,28 @@ export function RemoteNavigation({
                     void home.install().catch(() => setInstallError(true));
                   }}
                 >
-                  <SquarePlus />홈 화면에 추가
+                  <SquarePlus />
+                  {t("Add to Home Screen", "홈 화면에 추가")}
                 </MenuButton>
               </section>
             )}
             {installError && (
-              <ErrorLine>설치 창을 열 수 없어요. 페이지를 새로고침해 주세요.</ErrorLine>
+              <ErrorLine>
+                {t(
+                  "Couldn't open the install prompt. Reload the page.",
+                  "설치 창을 열 수 없어요. 페이지를 새로고침해 주세요.",
+                )}
+              </ErrorLine>
             )}
           </nav>
           <footer>
             <small>
               {name}
-              {!execute && " · 조회 전용"}
+              {!execute && t(" · View only", " · 조회 전용")}
             </small>
             <MenuButton size="lg" disabled={busy} onClick={() => closeAfter(onLogout)}>
               <LogOut size={15} />
-              연결 해제
+              {t("Disconnect", "연결 해제")}
             </MenuButton>
           </footer>
         </DialogDrawer>

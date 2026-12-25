@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import type { Provider } from "@/lib/providers";
 import type { PermissionMode } from "@/lib/workspace";
 import ReactMarkdown from "react-markdown";
@@ -40,9 +41,14 @@ export function RemoteOutgoingMessage({
   onEdit: () => void;
   onDismiss: () => void;
 }) {
+  const t = useText();
   return (
     <div className="remote-outgoing">
-      <article className="work-message user" data-submitted-message="" aria-label="내 메시지">
+      <article
+        className="work-message user"
+        data-submitted-message=""
+        aria-label={t("My message", "내 메시지")}
+      >
         <div className="markdown">
           {item.files.length > 0 && (
             <div className="composer-attachments sent-attachments">
@@ -56,7 +62,7 @@ export function RemoteOutgoingMessage({
             </div>
           )}
           <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ChatLink }}>
-            {item.prompt || "첨부 파일을 확인해 주세요."}
+            {item.prompt || t("Check the attached files.", "첨부 파일을 확인해 주세요.")}
           </ReactMarkdown>
         </div>
       </article>
@@ -64,13 +70,13 @@ export function RemoteOutgoingMessage({
       {item.phase === "failed" && (
         <div className="flex flex-wrap items-center justify-end gap-1.5">
           <Button variant="outline" size="xs" type="button" disabled={!canRetry} onClick={onRetry}>
-            다시 보내기
+            {t("Send again", "다시 보내기")}
           </Button>
           <Button variant="ghost" size="xs" type="button" disabled={!canEdit} onClick={onEdit}>
-            입력창으로
+            {t("Back to input", "입력창으로")}
           </Button>
           <Button variant="ghost" size="xs" type="button" disabled={!canRetry} onClick={onDismiss}>
-            전송 취소
+            {t("Cancel sending", "전송 취소")}
           </Button>
         </div>
       )}

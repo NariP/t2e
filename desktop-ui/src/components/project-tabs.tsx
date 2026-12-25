@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { formatDate } from "@/lib/format";
 import type { Memory } from "@/lib/workspace";
 import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
@@ -12,24 +13,36 @@ export function ProjectDiffTab({
   diff,
   onRefresh,
 }: { diff: ProjectDiff | null; onRefresh: () => void }) {
+  const t = useText();
   return (
     <div className="work-diff">
       <div>
-        <p>현재 폴더의 변경 사항 · 작업 전 변경도 포함됩니다.</p>
+        <p>
+          {t(
+            "Changes in the current folder · Includes changes made before the task.",
+            "현재 폴더의 변경 사항 · 작업 전 변경도 포함됩니다.",
+          )}
+        </p>
         <Button variant="outline" size="sm" onClick={onRefresh}>
           <RefreshCw size={14} />
-          새로고침
+          {t("Refresh", "새로고침")}
         </Button>
       </div>
       {diff ? (
         <>
-          <pre>{diff.status || "변경 파일 없음"}</pre>
+          <pre>{diff.status || t("No changed files", "변경 파일 없음")}</pre>
           <pre>
-            {diff.diff || (diff.git ? "새 파일의 내용은 아직 Git diff에 포함되지 않습니다." : "")}
+            {diff.diff ||
+              (diff.git
+                ? t(
+                    "New file contents aren't in the Git diff yet.",
+                    "새 파일의 내용은 아직 Git diff에 포함되지 않습니다.",
+                  )
+                : "")}
           </pre>
         </>
       ) : (
-        <p>변경 내용을 불러오는 중…</p>
+        <p>{t("Loading changes…", "변경 내용을 불러오는 중…")}</p>
       )}
     </div>
   );
@@ -46,22 +59,37 @@ export function ProjectMemoryTab({
   onDelete: (memory: Memory) => void;
   onSource: (sessionId: string) => void;
 }) {
+  const t = useText();
   return (
     <div className="work-memory">
       <div className="memory-heading">
-        <p>고정 메모리와 최근 작업 4건을 다음 실행에 전달합니다. 최대 16,000자.</p>
+        <p>
+          {t(
+            "The pinned memory and the 4 most recent tasks go to the next run. Up to 16,000 characters.",
+            "고정 메모리와 최근 작업 4건을 다음 실행에 전달합니다. 최대 16,000자.",
+          )}
+        </p>
         <Button onClick={() => onEdit({ title: "", content: "" })}>
           <Plus size={14} />
-          메모리 추가
+          {t("Add memory", "메모리 추가")}
         </Button>
       </div>
       {memories.length === 0 && (
-        <p>저장된 메모리가 없습니다. 작업이 완료되면 결과가 자동 기록됩니다.</p>
+        <p>
+          {t(
+            "No saved memory. Results are recorded automatically when a task finishes.",
+            "저장된 메모리가 없습니다. 작업이 완료되면 결과가 자동 기록됩니다.",
+          )}
+        </p>
       )}
       {memories.map((m) => (
         <article key={m.id}>
           <div>
-            <span className="memory-kind">{m.kind === "note" ? "고정 메모리" : "작업 기록"}</span>
+            <span className="memory-kind">
+              {m.kind === "note"
+                ? t("Pinned memory", "고정 메모리")
+                : t("Task record", "작업 기록")}
+            </span>
             <time>{formatDate(m.updatedAt)}</time>
           </div>
           <h3>{m.title}</h3>
@@ -69,11 +97,11 @@ export function ProjectMemoryTab({
           <div>
             <Button variant="ghost" size="sm" onClick={() => onEdit(m)}>
               <Pencil size={13} />
-              {m.kind === "run" ? "수정 후 고정" : "수정"}
+              {m.kind === "run" ? t("Edit and pin", "수정 후 고정") : t("Edit", "수정")}
             </Button>
             <Button variant="ghost" size="sm" onClick={() => onDelete(m)}>
               <Trash2 size={13} />
-              삭제
+              {t("Delete", "삭제")}
             </Button>
             {m.sourceSession && (
               <Button
@@ -83,7 +111,7 @@ export function ProjectMemoryTab({
                   if (m.sourceSession) onSource(m.sourceSession);
                 }}
               >
-                원본 대화
+                {t("Original chat", "원본 대화")}
               </Button>
             )}
           </div>
@@ -106,6 +134,7 @@ export function ProjectMemoryDialog({
   onChange: (memory: Partial<Memory> | null) => void;
   onSave: () => void;
 }) {
+  const t = useText();
   return (
     <Dialog
       open={!!memory}
@@ -115,9 +144,12 @@ export function ProjectMemoryDialog({
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>프로젝트 메모리</DialogTitle>
+          <DialogTitle>{t("Project memory", "프로젝트 메모리")}</DialogTitle>
           <DialogDescription>
-            다음 Claude·Codex 작업에 전달할 규칙이나 결정사항을 적으세요.
+            {t(
+              "Write the rules or decisions to pass to the next Claude or Codex task.",
+              "다음 Claude·Codex 작업에 전달할 규칙이나 결정사항을 적으세요.",
+            )}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -128,7 +160,7 @@ export function ProjectMemoryDialog({
           }}
         >
           <label>
-            제목
+            {t("Title", "제목")}
             <Input
               size="sm"
               value={memory?.title || ""}
@@ -136,7 +168,7 @@ export function ProjectMemoryDialog({
             />
           </label>
           <label>
-            내용
+            {t("Contents", "내용")}
             <Textarea
               size="sm"
               rows={9}
@@ -150,7 +182,7 @@ export function ProjectMemoryDialog({
             disabled={busy || !memory?.title?.trim() || !memory?.content?.trim()}
             type="submit"
           >
-            저장
+            {t("Save", "저장")}
           </Button>
         </form>
       </DialogContent>

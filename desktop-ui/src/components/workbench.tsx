@@ -126,7 +126,7 @@ export function Workbench({
   const installed = useInstalledAddons().items;
   const addonTitles = new Map(addonTabs(installed).map((tab) => [tab.id, tab.title]));
   const label = (id: PanelId) =>
-    isAddonPanel(id) ? (addonTitles.get(id) ?? "애드온") : panelTitle(t, id);
+    isAddonPanel(id) ? (addonTitles.get(id) ?? t("Add-on", "애드온")) : panelTitle(t, id);
   const [lightbox, setLightbox] = useState<{ items: MediaItem[]; start: string } | null>(null);
   const [scope, setScope] = useState("today");
   const [windows, setWindows] = useState<Record<string, WindowState>>(savedWindows);
@@ -244,7 +244,9 @@ export function Workbench({
             variant="outline"
             size="icon"
             className="panel-reopen"
-            aria-label={active ? "패널 접기" : "작업 패널 열기"}
+            aria-label={
+              active ? t("Collapse panel", "패널 접기") : t("Open work panel", "작업 패널 열기")
+            }
             aria-expanded={!!active}
             aria-controls="workbench-panel"
             onClick={() => (active ? change((w) => ({ ...w, active: null })) : reopen())}
@@ -256,13 +258,13 @@ export function Workbench({
           id="workbench-panel"
           className="workbench-panel"
           hidden={!active}
-          aria-label="작업 패널"
+          aria-label={t("Work panel", "작업 패널")}
         >
           <div
             className="workbench-resizer resize-handle"
             role="separator"
             tabIndex={0}
-            aria-label="패널 너비 조절"
+            aria-label={t("Resize panel", "패널 너비 조절")}
             aria-orientation="vertical"
             aria-valuemin={320}
             aria-valuemax={maximum}
@@ -294,7 +296,7 @@ export function Workbench({
             }}
           />
           <div className="workbench-tabs app-tabbar">
-            <div className="app-tablist" role="tablist" aria-label="작업 탭">
+            <div className="app-tablist" role="tablist" aria-label={t("Work tabs", "작업 탭")}>
               {tabs.map((id) => (
                 <div key={id} className={`app-tab ${active === id ? "selected" : ""}`}>
                   <Pressable
@@ -307,7 +309,7 @@ export function Workbench({
                   <Button
                     variant="ghost"
                     size="icon"
-                    aria-label={`${label(id)} 닫기`}
+                    aria-label={t("Close {name}", "{name} 닫기", { name: label(id) })}
                     onClick={() => close(id)}
                   >
                     <X />
@@ -318,7 +320,11 @@ export function Workbench({
             <Button
               variant="ghost"
               size="icon-sm"
-              aria-label={expanded ? "패널 너비 복원" : "패널 넓게 보기"}
+              aria-label={
+                expanded
+                  ? t("Restore panel width", "패널 너비 복원")
+                  : t("Widen panel", "패널 넓게 보기")
+              }
               aria-pressed={expanded}
               onClick={() => setExpanded((v) => !v)}
             >

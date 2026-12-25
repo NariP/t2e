@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { type Text, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, optionalRead } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
@@ -23,8 +24,15 @@ type VaultKey = {
   hasSecret: boolean;
 };
 type ChosenKey = { name: string; accountId: string; label: string };
+function terminalLabel(t: Text, item: Item, order: number) {
+  const name = item.provider === "shell" ? t("Shell", "셸") : item.provider;
+  return item.running
+    ? `${name} ${order}`
+    : t("{name} {order} · Stopped", "{name} {order} · 종료됨", { name, order });
+}
 const KEY_NAME = /^[A-Z][A-Z0-9_]*_(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|CREDENTIALS)$/;
 export function TerminalPanel({ scope, active }: { scope: string; active: boolean }) {
+  const t = useText();
   const [org = "", location = "", scopedProject = ""] = scope.split(":");
   const data = useWorkspaceProjects(org);
   const [projectId, setProjectId] = useState(
@@ -65,15 +73,20 @@ export function TerminalPanel({ scope, active }: { scope: string; active: boolea
         setItems(rows);
         const focus = takeTerminalFocus(
           projectId,
-          rows.map((t) => t.id),
+          rows.map((row) => row.id),
         );
         setSelected(
-          (old) => focus || (rows.some((t) => t.id === old) ? old : rows.at(-1)?.id || ""),
+          (old) => focus || (rows.some((row) => row.id === old) ? old : rows.at(-1)?.id || ""),
         );
         setError("");
       },
       (e) => {
-        setError(errorMessage(e, "터미널 작업을 마치지 못했어요."));
+        setError(
+          errorMessage(
+            e,
+            t("Couldn't finish the terminal action.", "터미널 작업을 마치지 못했어요."),
+          ),
+        );
       },
     );
   }
@@ -122,7 +135,11 @@ export function TerminalPanel({ scope, active }: { scope: string; active: boolea
         await refresh();
         setSelected(id);
       },
-      (e) => errorMessage(e, "터미널 작업을 마치지 못했어요."),
+      (e) =>
+        errorMessage(
+          e,
+          t("Couldn't finish the terminal action.", "터미널 작업을 마치지 못했어요."),
+        ),
     );
   }
   async function close() {
@@ -132,18 +149,23 @@ export function TerminalPanel({ scope, active }: { scope: string; active: boolea
         await refresh();
       },
       (e) => {
-        setError(errorMessage(e, "터미널 작업을 마치지 못했어요."));
+        setError(
+          errorMessage(
+            e,
+            t("Couldn't finish the terminal action.", "터미널 작업을 마치지 못했어요."),
+          ),
+        );
       },
     );
   }
   return (
     <section className="tool-pane terminal-panel">
       <div className="terminal-panel-heading">
-        <h2>터미널</h2>
+        <h2>{t("Terminal", "터미널")}</h2>
         <Button
           variant="ghost"
           size="icon"
-          aria-label="터미널 새로고침"
+          aria-label={t("Refresh terminals", "터미널 새로고침")}
           onClick={() => void refresh()}
         >
           <RefreshCw />
@@ -151,7 +173,7 @@ export function TerminalPanel({ scope, active }: { scope: string; active: boolea
         <Button
           variant="ghost"
           size="icon"
-          aria-label="새 터미널"
+          aria-label={t("New terminal", "새 터미널")}
           disabled={!pid || !local || busy}
           onClick={() => void start()}
         >
@@ -159,7 +181,7 @@ export function TerminalPanel({ scope, active }: { scope: string; active: boolea
         </Button>
       </div>
       <Select
-        label="터미널 프로젝트"
+        label={t("Terminal project", "터미널 프로젝트")}
         value={pid || ""}
         onValueChange={setProjectId}
         options={data.allProjects.map((p) => ({ value: p.id, label: p.name }))}
@@ -168,24 +190,29 @@ export function TerminalPanel({ scope, active }: { scope: string; active: boolea
         <details className="terminal-keys">
           <summary>
             {chosenKeys.length > 0
-              ? `환경 변수 키 주입 (${chosenKeys.length})`
-              : "환경 변수 키 주입"}
+              ? t("Inject keys as environment variables ({count})", "환경 변수 키 주입 ({count})", {
+                  count: chosenKeys.length,
+                })
+              : t("Inject keys as environment variables", "환경 변수 키 주입")}
           </summary>
           <div className="terminal-keys-body">
             <small>
-              선택한 금고 키는 새로 여는 셸에만 환경 변수로 들어가고, 터미널 출력에서는 가려져요.
+              {t(
+                "The chosen vault keys go into newly opened shells only, as environment variables, and are hidden in terminal output.",
+                "선택한 금고 키는 새로 여는 셸에만 환경 변수로 들어가고, 터미널 출력에서는 가려져요.",
+              )}
             </small>
             {accounts.length > 0 ? (
               <>
                 <div className="terminal-keys-form">
                   <Input
-                    aria-label="환경 변수 이름"
-                    placeholder="예: API_KEY"
+                    aria-label={t("Environment variable name", "환경 변수 이름")}
+                    placeholder={t("e.g. API_KEY", "예: API_KEY")}
                     value={keyName}
                     onChange={(e) => setKeyName(e.target.value)}
                   />
                   <Select
-                    label="주입할 키"
+                    label={t("Key to inject", "주입할 키")}
                     compact
                     value={activeAccount?.id || ""}
                     onValueChange={setKeyAccountId}
@@ -201,11 +228,14 @@ export function TerminalPanel({ scope, active }: { scope: string; active: boolea
                     disabled={!canAddKey}
                     onClick={addKey}
                   >
-                    키 추가
+                    {t("Add key", "키 추가")}
                   </Button>
                 </div>
                 {chosenKeys.length > 0 && (
-                  <ul className="terminal-keys-list" aria-label="주입할 환경 변수">
+                  <ul
+                    className="terminal-keys-list"
+                    aria-label={t("Environment variables to inject", "주입할 환경 변수")}
+                  >
                     {chosenKeys.map((entry) => (
                       <li key={entry.name}>
                         <span>
@@ -219,7 +249,7 @@ export function TerminalPanel({ scope, active }: { scope: string; active: boolea
                             setChosenKeys((prev) => prev.filter((k) => k.name !== entry.name))
                           }
                         >
-                          제거
+                          {t("Remove", "제거")}
                         </Button>
                       </li>
                     ))}
@@ -227,20 +257,32 @@ export function TerminalPanel({ scope, active }: { scope: string; active: boolea
                 )}
               </>
             ) : (
-              <small>이 조직에서 주입할 수 있는 API 키가 없어요.</small>
+              <small>
+                {t(
+                  "No API keys in this organization can be injected.",
+                  "이 조직에서 주입할 수 있는 API 키가 없어요.",
+                )}
+              </small>
             )}
           </div>
         </details>
       )}
-      {!local && <p>터미널은 설치한 T2E Mac 앱에서 사용할 수 있어요.</p>}
+      {!local && (
+        <p>
+          {t(
+            "The terminal is available in the installed T2E Mac app.",
+            "터미널은 설치한 T2E Mac 앱에서 사용할 수 있어요.",
+          )}
+        </p>
+      )}
       {items.length > 1 && (
         <Select
-          label="열린 터미널"
+          label={t("Open terminals", "열린 터미널")}
           value={selected}
           onValueChange={setSelected}
-          options={items.map((t, i) => ({
-            value: t.id,
-            label: `${t.provider === "shell" ? "셸" : t.provider} ${i + 1}${t.running ? "" : " · 종료됨"}`,
+          options={items.map((item, i) => ({
+            value: item.id,
+            label: terminalLabel(t, item, i + 1),
           }))}
         />
       )}
@@ -256,9 +298,14 @@ export function TerminalPanel({ scope, active }: { scope: string; active: boolea
         !selected &&
         local && (
           <div className="terminal-empty">
-            <p>프로젝트 폴더에서 명령을 실행해요. 채팅에서 연 터미널도 여기에 표시돼요.</p>
+            <p>
+              {t(
+                "Runs commands in the project folder. Terminals opened from chat show here too.",
+                "프로젝트 폴더에서 명령을 실행해요. 채팅에서 연 터미널도 여기에 표시돼요.",
+              )}
+            </p>
             <Button disabled={!pid || busy} onClick={() => void start()}>
-              터미널 열기
+              {t("Open terminal", "터미널 열기")}
             </Button>
           </div>
         )

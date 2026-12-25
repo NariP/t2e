@@ -11,6 +11,7 @@ import {
 import { displayLanguage, errorMessage, ignoreOptional, optionalRead } from "@/lib/error-text";
 import { onKeptDrop, useKept } from "@/lib/kept-state";
 import { tagLabel } from "@/lib/orgs";
+import { currentText, textError } from "@/lib/translation";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { listen } from "@tauri-apps/api/event";
 import { ArrowUpRight, Download, Globe, KeyRound, Plus, UserRoundPen, X } from "lucide-react";
@@ -20,6 +21,7 @@ import { BrowserAutofill } from "./browser-autofill";
 import { BrowserExtensionPanel } from "./browser-extension-panel";
 import { BrowserPageButtons } from "./browser-page-buttons";
 import { BrowserSavedLogin } from "./browser-saved-login";
+import { browserWords } from "./browser-words";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
@@ -37,7 +39,8 @@ export type BrowserSeed = {
 };
 type Update = { org: string; id: string; url?: string; title?: string; sound?: boolean };
 type Popup = { org: string; url: string };
-const blank = (): BrowserTab => ({ id: crypto.randomUUID(), url: "", title: "새 탭" });
+const newTab = (text = currentText()) => text("New tab", "새 탭");
+const blank = (): BrowserTab => ({ id: crypto.randomUUID(), url: "", title: newTab() });
 let visibleOwner: symbol | null = null;
 const setVisibleOwner = (next: symbol | null) => {
   visibleOwner = next;
@@ -61,7 +64,9 @@ function address(value: string) {
   const trimmed = value.trim();
   const url = new URL(/^[a-z][a-z\d+.-]*:/i.test(trimmed) ? trimmed : `https://${trimmed}`);
   if (!["https:", "http:"].includes(url.protocol) || url.username || url.password)
-    throw new Error("http 또는 https 웹 주소를 입력해 주세요.");
+    throw textError((t) =>
+      t("Enter an http or https web address.", "http 또는 https 웹 주소를 입력해 주세요."),
+    );
   return url.href;
 }
 
@@ -83,6 +88,7 @@ export function BrowserWorkspace({
   onSelection?: (tab: { id: string; url: string }) => void;
 }) {
   const t = useText();
+  const words = browserWords(t);
   const [login, setLogin] = useState<BrowserLoginState>({ selected: org, spaces: [] });
   const [catalog, setCatalog] = useState<ReturnType<typeof browserLoginOptions>>([]);
   const [loginEpoch, setLoginEpoch] = useState(0);
@@ -119,13 +125,14 @@ export function BrowserWorkspace({
               ? browserLoginOptions(groups, t)
               : (groups[0]?.spaces ?? []).map((space) => ({
                   value: space.id,
-                  label: space.id === org ? `${tagLabel(org)} · 기본 로그인` : space.label,
+                  label:
+                    space.id === org ? browserWords(t).defaultLogin(tagLabel(org)) : space.label,
                   org,
                 })),
           );
         })
         .catch((e) => {
-          if (live) setError(errorMessage(e, "브라우저 탭을 불러오지 못했어요."));
+          if (live) setError(errorMessage(e, browserWords(t).loadFailed));
         });
     }
     return () => {
@@ -174,7 +181,7 @@ export function BrowserWorkspace({
       ...blank(),
       ...(id ? { id } : {}),
       url,
-      title: url ? new URL(url).hostname : "새 탭",
+      title: url ? new URL(url).hostname : newTab(t),
     };
     setSpaces((old) => ({
       ...old,
@@ -271,7 +278,7 @@ export function BrowserWorkspace({
       if (key === previous) return;
       previous = key;
       void command(args, () => live).catch((e) => {
-        if (live) setError(errorMessage(e, "브라우저 탭을 불러오지 못했어요."));
+        if (live) setError(errorMessage(e, words.loadFailed));
       });
     };
     sync();
@@ -303,6 +310,7 @@ export function BrowserWorkspace({
     savedLoginOpen,
     loginMenuOpen,
     changingLogin,
+    words.loadFailed,
   ]);
 
   async function act(action: string, url?: string, more: { on?: boolean } = {}) {
@@ -313,7 +321,7 @@ export function BrowserWorkspace({
         await command({ action, org, tab: selected.id, url, ...more });
       },
       (e) => {
-        setError(errorMessage(e, "브라우저 동작을 마치지 못했어요."));
+        setError(errorMessage(e, words.failed));
       },
     );
   }
@@ -335,14 +343,14 @@ export function BrowserWorkspace({
           }));
       },
       (e) => {
-        setError(errorMessage(e, "브라우저 동작을 마치지 못했어요."));
+        setError(errorMessage(e, words.failed));
       },
     );
   }
   function closeTab(id: string) {
     if (nativeWorkspace)
       void command({ action: "close", org, tab: id }).catch((e) =>
-        setError(errorMessage(e, "브라우저 동작을 마치지 못했어요.")),
+        setError(errorMessage(e, words.failed)),
       );
     setSpaces((old) => {
       const rest = (old[org] || []).filter((t) => t.id !== id);
@@ -355,10 +363,11 @@ export function BrowserWorkspace({
         <div className="browser-host">
           <div className="browser-start">
             <Globe size={32} strokeWidth={1.3} />
-            <h2>공간별 브라우저</h2>
+            <h2>{words.perSpace}</h2>
             <p>
-              사이드바에서 조직을 선택해 주세요.
-              <br />각 공간의 탭과 로그인 상태가 따로 유지돼요.
+              {words.chooseOrg}
+              <br />
+              {words.keptApart}
             </p>
           </div>
         </div>
@@ -368,9 +377,13 @@ export function BrowserWorkspace({
     <section
       className="browser-workspace"
       hidden={!active}
-      aria-label={`${tagLabel(org)} 브라우저`}
+      aria-label={words.browser(tagLabel(org))}
     >
-      <div className="browser-tabs app-tabbar app-tablist" role="tablist" aria-label="브라우저 탭">
+      <div
+        className="browser-tabs app-tabbar app-tablist"
+        role="tablist"
+        aria-label={t("Browser tabs", "브라우저 탭")}
+      >
         {tabs.map((tab) => (
           <div
             className={`browser-tab app-tab ${tab.id === selected?.id ? "active selected" : ""}`}
@@ -387,14 +400,14 @@ export function BrowserWorkspace({
             <Button
               variant="ghost"
               size="icon"
-              aria-label={`${tab.title} 탭 닫기`}
+              aria-label={t("Close {title} tab", "{title} 탭 닫기", { title: tab.title })}
               onClick={() => closeTab(tab.id)}
             >
               <X />
             </Button>
           </div>
         ))}
-        <Button variant="ghost" size="icon-sm" aria-label="새 탭" onClick={() => openTab(org)}>
+        <Button variant="ghost" size="icon-sm" aria-label={newTab(t)} onClick={() => openTab(org)}>
           <Plus />
         </Button>
       </div>
@@ -411,8 +424,8 @@ export function BrowserWorkspace({
           }}
         >
           <Input
-            aria-label="웹 주소"
-            placeholder="웹 주소 입력"
+            aria-label={t("Web address", "웹 주소")}
+            placeholder={t("Enter a web address", "웹 주소 입력")}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             spellCheck={false}
@@ -421,7 +434,7 @@ export function BrowserWorkspace({
         {catalog.length > 1 ? (
           <div className="browser-login-select">
             <Select
-              label="웹 도구 로그인 공간"
+              label={t("Web tool sign-in space", "웹 도구 로그인 공간")}
               onOpenChange={setLoginMenuOpen}
               disabled={changingLogin}
               value={login.selected}
@@ -439,7 +452,7 @@ export function BrowserWorkspace({
                       setLoginEpoch((v) => v + 1);
                     }
                   })
-                  .catch((e) => setError(errorMessage(e, "브라우저 동작을 마치지 못했어요.")))
+                  .catch((e) => setError(errorMessage(e, words.failed)))
                   .finally(() => setChangingLogin(false));
               }}
             />
@@ -451,8 +464,8 @@ export function BrowserWorkspace({
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="금고에서 로그인 입력"
-            title="금고에서 로그인 입력"
+            aria-label={t("Sign in from the vault", "금고에서 로그인 입력")}
+            title={t("Sign in from the vault", "금고에서 로그인 입력")}
             disabled={!hasUrl}
             onClick={() => setSavedLoginOpen(true)}
           >
@@ -463,8 +476,8 @@ export function BrowserWorkspace({
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="내 정보로 폼 채우기"
-            title="내 정보로 폼 채우기"
+            aria-label={t("Fill the form with my info", "내 정보로 폼 채우기")}
+            title={t("Fill the form with my info", "내 정보로 폼 채우기")}
             disabled={!hasUrl}
             onClick={() => setFormOpen(true)}
           >
@@ -475,8 +488,8 @@ export function BrowserWorkspace({
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="Chrome 프로필 연결"
-            title="Chrome 프로필 연결"
+            aria-label={words.chrome}
+            title={words.chrome}
             onClick={() => setImportOpen(true)}
           >
             <Download />
@@ -485,8 +498,8 @@ export function BrowserWorkspace({
         <Button
           variant="ghost"
           size="icon-sm"
-          title="기본 브라우저에서 열기"
-          aria-label="기본 브라우저에서 열기"
+          title={t("Open in default browser", "기본 브라우저에서 열기")}
+          aria-label={t("Open in default browser", "기본 브라우저에서 열기")}
           disabled={!nativeWorkspace || !hasUrl}
           onClick={() => void act("external", selectedUrl)}
         >
@@ -498,12 +511,8 @@ export function BrowserWorkspace({
         {(!hasUrl || !nativeWorkspace) && (
           <div className="browser-start">
             <Globe size={32} strokeWidth={1.3} />
-            <h2>{tagLabel(org)} 브라우저</h2>
-            <p>
-              {nativeWorkspace
-                ? "같은 로그인 공간의 웹 도구는 로그인 상태를 함께 사용해요."
-                : "웹사이트는 설치한 T2E Mac 앱 안에서 열 수 있어요."}
-            </p>
+            <h2>{words.browser(tagLabel(org))}</h2>
+            <p>{nativeWorkspace ? words.shared : words.macOnly}</p>
             <div className="browser-shortcuts">
               {(
                 [
@@ -543,11 +552,8 @@ export function BrowserWorkspace({
       <Dialog open={importOpen} onOpenChange={setImportOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Chrome 프로필 연결</DialogTitle>
-            <DialogDescription>
-              사용할 Chrome 프로필에서 확장을 연결해 주세요. 내장 브라우저에서도 사이트에 직접
-              로그인할 수 있어요.
-            </DialogDescription>
+            <DialogTitle>{words.chrome}</DialogTitle>
+            <DialogDescription>{words.chromeHelp}</DialogDescription>
           </DialogHeader>
           <ChromeImport org={org} ko={displayLanguage() === "ko"} />
           <BrowserExtensionPanel tag={org} />

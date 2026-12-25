@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import type { FileList as Listing } from "@/lib/code-view";
 import { useMemo } from "react";
 import { Input } from "../ui/input";
@@ -29,6 +30,7 @@ export function FileList({
   onQuery: (query: string) => void;
   pick: (path: string) => void;
 }) {
+  const t = useText();
   const files = listing?.files ?? null;
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -38,12 +40,12 @@ export function FileList({
     <>
       <Input
         size="sm"
-        aria-label="파일 찾기"
-        placeholder="파일 찾기"
+        aria-label={t("Find files", "파일 찾기")}
+        placeholder={t("Find files", "파일 찾기")}
         value={query}
         onChange={(e) => onQuery(e.target.value)}
       />
-      {!files && !failed && <output>불러오는 중…</output>}
+      {!files && !failed && <output>{t("Loading…", "불러오는 중…")}</output>}
       {files && (
         <ul className="code-view-list">
           {shown.map((f) => (
@@ -63,7 +65,14 @@ export function FileList({
       {listing?.truncated && <TruncatedList shown={files?.length ?? 0} />}
       {files && files.length > shown.length && !query && (
         <p className="code-view-meta">
-          {files.length}개 중 {shown.length}개. 이름으로 찾아 주세요.
+          {t(
+            "{shown} of {total}. Search by name.",
+            "{total}개 중 {shown}개. 이름으로 찾아 주세요.",
+            {
+              shown: shown.length,
+              total: files.length,
+            },
+          )}
         </p>
       )}
     </>

@@ -1,5 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
-import { useText } from "@/features/organizations/language";
+import { type Text, useText } from "@/features/organizations/language";
 import { useWorkspaceSelect } from "@/lib/bots";
 import { type CodePlace, type CodeScope, codePlaces, samePlaces } from "@/lib/code-places";
 import {
@@ -46,10 +46,13 @@ type Changes = {
   first?: FilePair;
 };
 const keptViews = createViewCache<Changes, FilePair>();
-const skippedText = {
-  binary: "바이너리 파일이라 내용을 보여 주지 않아요.",
-  "too-large": "파일이 너무 커서 보여 주지 않아요.",
-};
+const skippedText = (t: Text) => ({
+  binary: t(
+    "Binary file, so its content isn't shown.",
+    "바이너리 파일이라 내용을 보여 주지 않아요.",
+  ),
+  "too-large": t("The file is too large to show.", "파일이 너무 커서 보여 주지 않아요."),
+});
 export function CodeViewPanel({ projectId }: { projectId: string }) {
   const t = useText();
   const { sessionId } = useCodeTarget();
@@ -62,7 +65,12 @@ export function CodeViewPanel({ projectId }: { projectId: string }) {
   const chosen = picked.from === from ? picked.value : "";
   const place = places.find((p) => p.value === chosen) ?? places[0];
   const scope = direct ?? place;
-  if (!scope) return <p className="code-view-empty">이 대화에 연결된 프로젝트가 없어요.</p>;
+  if (!scope)
+    return (
+      <p className="code-view-empty">
+        {t("No project is linked to this chat.", "이 대화에 연결된 프로젝트가 없어요.")}
+      </p>
+    );
   return (
     <CodeBrowser
       key={place ? `${from}\n${place.value}` : projectId}
@@ -86,11 +94,12 @@ function PlacePicker({
   value,
   onChange,
 }: { places: CodePlace[]; value: string; onChange: (value: string) => void }) {
+  const t = useText();
   return (
     <Select
       compact
       required
-      label="코드를 볼 곳"
+      label={t("Where to view code", "코드를 볼 곳")}
       value={value}
       onValueChange={onChange}
       options={places.map(({ value, label }) => ({ value, label }))}
@@ -103,6 +112,7 @@ function CodeBrowser({
   startFresh,
   picker,
 }: { scope: CodeScope; startFresh: boolean; picker?: ReactNode }) {
+  const t = useText();
   const target = useCodeTarget();
   const { sessionId, projectId } = scope;
   const where = useMemo(() => ({ sessionId, projectId }), [sessionId, projectId]);
@@ -164,10 +174,12 @@ function CodeBrowser({
       .catch((e) => {
         if (seq === changesSeq.current) {
           setChanges(null);
-          setError(errorMessage(e, "바뀐 파일을 불러오지 못했어요."));
+          setError(
+            errorMessage(e, t("Couldn't load changed files.", "바뀐 파일을 불러오지 못했어요.")),
+          );
         }
       });
-  }, [where]);
+  }, [where, t]);
   useEffect(() => {
     void loadChanges();
     return () => {
@@ -182,12 +194,12 @@ function CodeBrowser({
         if (live) setFiles(v);
       })
       .catch((e) => {
-        if (live) setError(errorMessage(e, "파일을 불러오지 못했어요."));
+        if (live) setError(errorMessage(e, t("Couldn't load files.", "파일을 불러오지 못했어요.")));
       });
     return () => {
       live = false;
     };
-  }, [tab, files, where]);
+  }, [tab, files, where, t]);
   const changed = changes?.files.find((f) => f.path === path);
   const asDiff = tab === "changes" && !!changed && !whole;
   const [pairFor, setPairFor] = useState({ where, path, asDiff });
@@ -210,9 +222,12 @@ function CodeBrowser({
       })
       .catch((e) => {
         if (seq === pairSeq.current)
-          setError((shown) => shown || errorMessage(e, "파일을 불러오지 못했어요."));
+          setError(
+            (shown) =>
+              shown || errorMessage(e, t("Couldn't load the file.", "파일을 불러오지 못했어요.")),
+          );
       });
-  }, [where, path, asDiff]);
+  }, [where, path, asDiff, t]);
   useEffect(() => {
     void loadPair();
     return () => {
@@ -244,7 +259,7 @@ function CodeBrowser({
     if (!path) return null;
     if (page.drawn === "html")
       return <HtmlView sessionId={sessionId} projectId={projectId} path={path} />;
-    if (!pair) return error ? null : <output>불러오는 중…</output>;
+    if (!pair) return error ? null : <output>{t("Loading…", "불러오는 중…")}</output>;
     const after = pair.after;
     const before = "before" in pair ? pair.before : undefined;
     const beforeText = before && "text" in before ? before.text : "";
@@ -252,8 +267,7 @@ function CodeBrowser({
       return <BinaryFile where={where} path={path} />;
     const skipped =
       ("skipped" in after && after.skipped) || (before && "skipped" in before && before.skipped);
-    if (skipped)
-      return <p>{skipped === "binary" ? skippedText.binary : skippedText["too-large"]}</p>;
+    if (skipped) return <p>{skippedText(t)[skipped === "binary" ? "binary" : "too-large"]}</p>;
     const text = "text" in after ? after.text : "";
     const cut = "truncated" in after && after.truncated && <TruncatedText />;
     if (page.drawn)
@@ -270,7 +284,7 @@ function CodeBrowser({
         </>
       );
     return (
-      <Suspense fallback={<output>코드 화면 준비 중…</output>}>
+      <Suspense fallback={<output>{t("Preparing the code view…", "코드 화면 준비 중…")}</output>}>
         {cut}
         <CodeEditor
           path={path}
@@ -290,7 +304,7 @@ function CodeBrowser({
           <PlainFolderNote />
         ) : (
           <Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)}>
-            <TabsList aria-label="보기">
+            <TabsList aria-label={t("View", "보기")}>
               <TabsTrigger value="changes">
                 Changes{changes ? ` ${changes.files.length}` : ""}
               </TabsTrigger>
@@ -302,7 +316,12 @@ function CodeBrowser({
           <>
             <p className="code-view-meta">
               base <code>{changes?.base || "HEAD"}</code>
-              <Button variant="ghost" size="icon-xs" aria-label="새로고침" onClick={refresh}>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={t("Refresh", "새로고침")}
+                onClick={refresh}
+              >
                 <RefreshCw />
               </Button>
             </p>
@@ -322,7 +341,7 @@ function CodeBrowser({
       <section className="code-view-main">
         <header className="code-view-head">
           <strong title={path}>
-            <PathText path={path || "파일을 골라 주세요"} />
+            <PathText path={path || t("Choose a file", "파일을 골라 주세요")} />
           </strong>
           {page.kind && (
             <PageToggle
@@ -345,7 +364,7 @@ function CodeBrowser({
                     saveDiffMode(m);
                   }}
                 >
-                  <TabsList aria-label="diff 모양">
+                  <TabsList aria-label={t("Diff layout", "diff 모양")}>
                     {(["unified", "split"] as const).map((m) => (
                       <TabsTrigger key={m} value={m}>
                         {m}
@@ -360,7 +379,7 @@ function CodeBrowser({
                 aria-pressed={whole}
                 onClick={() => setWhole((w) => !w)}
               >
-                {whole ? "diff" : "전체 파일"}
+                {whole ? "diff" : t("Whole file", "전체 파일")}
               </Button>
             </>
           )}

@@ -1636,9 +1636,21 @@ test("a phone reader who scrolls up gets a button back to the latest message", a
   assert.equal(scroller.scrollTop, 5000);
 });
 test("a wrong or expired code on the phone says so in the display language", async (t) => {
-  for (const [language, message] of [
-    ["en", "That code is wrong or has expired. Make a new code on your Mac."],
-    ["ko", "코드가 틀렸거나 만료됐어요. Mac에서 새 코드를 만들어 주세요."],
+  for (const [language, message, name, code, connect] of [
+    [
+      "en",
+      "That code is wrong or has expired. Make a new code on your Mac.",
+      "Device name",
+      "8-digit pairing code",
+      "Connect",
+    ],
+    [
+      "ko",
+      "코드가 틀렸거나 만료됐어요. Mac에서 새 코드를 만들어 주세요.",
+      "기기 이름",
+      "8자리 연결 코드",
+      "연결",
+    ],
   ]) {
     const view = mountDesktop(
       (await bundle).outputFiles[0].text,
@@ -1652,9 +1664,9 @@ test("a wrong or expired code on the phone says so in the display language", asy
     w.fetch = async (url: string) =>
       refused(url === "/api/pair" ? "Invalid or expired pairing code" : "Pair this device");
     w.phone();
-    await view.field("기기 이름", "Synthetic phone");
-    await view.field("8자리 연결 코드", "12345678");
-    (await view.button("연결")).click();
+    await view.field(name, "Synthetic phone");
+    await view.field(code, "12345678");
+    (await view.button(connect)).click();
     const alert = await view.find(() => view.doc.querySelector('[role="alert"]'), "refused code");
     assert.equal(alert.textContent, message);
   }

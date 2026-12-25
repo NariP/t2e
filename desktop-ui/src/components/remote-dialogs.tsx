@@ -1,4 +1,5 @@
 import { GenerationPanel } from "@/features/creative/Studio";
+import { type Text, useText } from "@/features/organizations/language";
 import type { Project, Session } from "@/lib/workspace";
 import { useState } from "react";
 import { WorkflowList } from "./chat-blocks/workflow-list";
@@ -8,12 +9,12 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
 
 export type PhoneDialog = "create" | "workflow" | "resume" | "tasks";
 
-const titles: Record<PhoneDialog, string> = {
-  create: "생성 현황",
-  workflow: "워크플로우",
-  resume: "대화 이어하기",
+const titles = (t: Text): Record<PhoneDialog, string> => ({
+  create: t("Creation status", "생성 현황"),
+  workflow: t("Workflow", "워크플로우"),
+  resume: t("Resume a chat", "대화 이어하기"),
   tasks: "task",
-};
+});
 
 type Scope = {
   sessionId: string;
@@ -60,6 +61,7 @@ function DialogBody({ kind, scope }: { kind: PhoneDialog; scope: Scope }) {
 }
 
 export function RemoteDialogs({ open, ...scope }: Scope & { open: PhoneDialog | null }) {
+  const t = useText();
   const [shown, setShown] = useState(open);
   if (open && open !== shown) setShown(open);
   return (
@@ -71,7 +73,7 @@ export function RemoteDialogs({ open, ...scope }: Scope & { open: PhoneDialog | 
     >
       <DialogContent className="max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{shown ? titles[shown] : ""}</DialogTitle>
+          <DialogTitle>{shown ? titles(t)[shown] : ""}</DialogTitle>
         </DialogHeader>
         {open && <DialogBody kind={open} scope={scope} />}
       </DialogContent>

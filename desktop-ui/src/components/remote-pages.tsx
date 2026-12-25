@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import type { Project } from "@/lib/workspace";
 import { Suspense, lazy } from "react";
 import { ProjectContextPanel } from "./project-context-panel";
@@ -21,7 +22,9 @@ type Props = {
 };
 
 function MemoryPage({ project, canEdit }: Pick<Props, "project" | "canEdit">) {
-  if (!project || project.assistant) return <p>프로젝트를 먼저 선택해 주세요.</p>;
+  const t = useText();
+  if (!project || project.assistant)
+    return <p>{t("Choose a project first.", "프로젝트를 먼저 선택해 주세요.")}</p>;
   return (
     <ProjectContextPanel
       key={project.id}
@@ -33,6 +36,7 @@ function MemoryPage({ project, canEdit }: Pick<Props, "project" | "canEdit">) {
 }
 
 export function RemoteSidePage({ page, project, canEdit, onSession }: Props) {
+  const t = useText();
   switch (page) {
     case "memory":
       return (
@@ -43,7 +47,7 @@ export function RemoteSidePage({ page, project, canEdit, onSession }: Props) {
     case "journal":
       return (
         <section>
-          <Suspense fallback={<output>일지를 불러오는 중…</output>}>
+          <Suspense fallback={<output>{t("Loading the journal…", "일지를 불러오는 중…")}</output>}>
             <JournalPanel org="all" readOnly={!canEdit} />
           </Suspense>
         </section>
@@ -51,7 +55,7 @@ export function RemoteSidePage({ page, project, canEdit, onSession }: Props) {
     case "routines":
       return (
         <section className="utility-page px-5 py-6">
-          <Suspense fallback={<output>루틴을 불러오는 중…</output>}>
+          <Suspense fallback={<output>{t("Loading routines…", "루틴을 불러오는 중…")}</output>}>
             <RoutinesPanel
               org="all"
               canEdit={canEdit}

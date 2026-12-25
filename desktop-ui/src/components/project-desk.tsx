@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { closesPanel } from "@/lib/close-target";
 import { hidesOrg, useHide } from "@/lib/hide-mode";
 import * as layout from "@/lib/project-layout";
@@ -14,6 +15,7 @@ import { useStoreWithEqualityFn } from "zustand/traditional";
 import { AgentMark } from "./agent-mark";
 import { setAttachmentDraft } from "./composer-attachments";
 import { CopyIdButton } from "./copy-id-button";
+import { paneText } from "./project-desk-text";
 import { ProjectNavigator } from "./project-navigator";
 import { ProjectWorkspace, type WorkSeed } from "./project-workspace";
 import { Timed } from "./render-probe";
@@ -75,6 +77,7 @@ function WorkspacePane({
 }
 export function ProjectDesk(route: ProjectRoute) {
   const { org } = route;
+  const text = useText();
   const paneFocus = usePaneFocus();
   const hide = useHide();
   const rawProjects = useStoreWithEqualityFn(workspaceStore, (s) => s.data.projects);
@@ -287,6 +290,7 @@ export function ProjectDesk(route: ProjectRoute) {
             <div className="project-panes" key={t.id}>
               {t.panes.map((pane, index) => {
                 const next = t.panes[index + 1];
+                const words = paneText(text, pane.title, index);
                 return (
                   <div
                     className={`desk-pane ${t.focused === pane.id ? "focused" : ""}`}
@@ -302,7 +306,7 @@ export function ProjectDesk(route: ProjectRoute) {
                         className="session-pane-heading"
                         // biome-ignore lint/a11y/noNoninteractiveTabindex: 패널을 키보드로 옮기는 손잡이다. 안에 버튼이 있어 button으로 바꿀 수 없다
                         tabIndex={0}
-                        aria-label={`${pane.title} 패널 이동`}
+                        aria-label={words.move}
                         aria-describedby={`desk-move-help-${pane.id}`}
                         onPointerDown={(e) => {
                           if (
@@ -331,8 +335,7 @@ export function ProjectDesk(route: ProjectRoute) {
                         }}
                       >
                         <span id={`desk-move-help-${pane.id}`} hidden>
-                          제목을 끌어서 위치를 바꿀 수 있어요. 키보드는 Option과 좌우 화살표를
-                          누르세요.
+                          {words.moveHelp}
                         </span>
                         {t.panes.length > 1 && (
                           <GripVertical size={14} className="pane-drag-grip" aria-hidden="true" />
@@ -340,11 +343,13 @@ export function ProjectDesk(route: ProjectRoute) {
                         <AgentMark provider={pane.provider} />
                         <span title={pane.title}>{pane.title}</span>
                         <div>
-                          {pane.sessionId && <CopyIdButton id={pane.sessionId} label="대화 ID" />}
+                          {pane.sessionId && (
+                            <CopyIdButton id={pane.sessionId} label={words.chatId} />
+                          )}
                           <Button
                             variant="ghost"
                             size="icon"
-                            aria-label={`${pane.title} 패널 닫기`}
+                            aria-label={words.close}
                             onClick={() =>
                               setDesk((d) =>
                                 layout.closePane({
@@ -370,7 +375,7 @@ export function ProjectDesk(route: ProjectRoute) {
                       />
                     ) : (
                       <div className="project-tab-empty">
-                        <p>왼쪽 목록에서 프로젝트를 선택해 주세요.</p>
+                        <p>{words.empty}</p>
                       </div>
                     )}
                     {next && (
@@ -378,7 +383,7 @@ export function ProjectDesk(route: ProjectRoute) {
                         className="desk-resizer resize-handle"
                         role="separator"
                         tabIndex={0}
-                        aria-label={`패널 ${index + 1} 너비 조절`}
+                        aria-label={words.resize}
                         aria-orientation="vertical"
                         aria-valuemin={25}
                         aria-valuemax={75}

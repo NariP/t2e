@@ -1,3 +1,4 @@
+import { type Text, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import type { BotRow } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
@@ -24,24 +25,39 @@ const archiveSession = (id: string, archived: boolean, onError: (text: string) =
       await call("manage_session", { sessionId: id, archived });
     },
     (e) => {
-      onError(errorMessage(e, "프로젝트 작업을 마치지 못했어요."));
+      onError(
+        errorMessage(e, {
+          en: "Couldn't finish the project action.",
+          ko: "프로젝트 작업을 마치지 못했어요.",
+        }),
+      );
     },
   );
+function botTaskLabel(t: Text, name?: string) {
+  return name ? t("{name}'s task", "{name} 봇의 작업", { name }) : t("Bot's task", "봇 봇의 작업");
+}
 function SessionAction({ row: s, onError }: { row: NavRow; onError: (text: string) => void }) {
+  const t = useText();
   switch (s.status) {
     case "queued":
-      return <Clock3 size={13} aria-label="실행 대기" />;
+      return <Clock3 size={13} aria-label={t("Waiting to run", "실행 대기")} />;
     case "running":
-      return <LoaderCircle className="session-spinner" size={13} aria-label="실행 중" />;
+      return (
+        <LoaderCircle className="session-spinner" size={13} aria-label={t("Running", "실행 중")} />
+      );
     case "waiting":
-      return <i className="session-waiting" aria-label="확인 필요" />;
+      return <i className="session-waiting" aria-label={t("Needs attention", "확인 필요")} />;
     default:
       return (
         <Button
           variant="ghost"
           size="icon-xs"
           className="session-archive"
-          aria-label={s.archived ? `${s.title} 보관 해제` : `${s.title} 보관`}
+          aria-label={
+            s.archived
+              ? t("Unarchive {title}", "{title} 보관 해제", { title: s.title })
+              : t("Archive {title}", "{title} 보관", { title: s.title })
+          }
           onClick={() => void archiveSession(s.id, !s.archived, onError)}
         >
           {s.archived ? <ArchiveRestore /> : <Archive />}
@@ -74,6 +90,7 @@ export const NavSessionRow = memo(function NavSessionRow({
   onError: (text: string) => void;
   onSelect: (id: string, on: boolean) => void;
 }) {
+  const t = useText();
   return (
     <div className={`project-nav-row ${current ? "selected" : ""}`}>
       {archivedMode && (
@@ -83,7 +100,9 @@ export const NavSessionRow = memo(function NavSessionRow({
           disabled={deleting || !eligible}
           onChange={(on) => onSelect(s.id, on)}
         >
-          <span className="sr-only">{s.title} 삭제 선택</span>
+          <span className="sr-only">
+            {t("Choose {title} for deletion", "{title} 삭제 선택", { title: s.title })}
+          </span>
         </Checkbox>
       )}
       <MenuButton
@@ -107,7 +126,7 @@ export const NavSessionRow = memo(function NavSessionRow({
             spec={normalizeAvatar(bot?.avatar, s.botId)}
             mood="idle"
             size={16}
-            label={`${bot?.name || "봇"} 봇의 작업`}
+            label={botTaskLabel(t, bot?.name)}
           />
         )}
       </MenuButton>

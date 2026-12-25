@@ -49,9 +49,15 @@ import { InlineMenu } from "./inline-menu";
 import { notifyMacOnly } from "./mac-only";
 import { savedModelSelection } from "./model-settings";
 import { NotificationInbox } from "./notification-inbox";
+import {
+  remotePromptPlaceholder,
+  remoteSendFailure,
+  remoteSkillSendError,
+} from "./remote-app-text";
 import { RemoteArtifacts } from "./remote-artifacts";
 import { RemoteCode } from "./remote-code";
 import { type PhoneDialog, RemoteDialogs } from "./remote-dialogs";
+import { RemoteConnecting, RemoteMissingChat, RemotePairing } from "./remote-login";
 import { RemoteNavigation } from "./remote-navigation";
 import { type Outgoing, RemoteOutgoingMessage } from "./remote-outgoing-message";
 import { REMOTE_SIDE_PAGES, RemoteSidePage } from "./remote-pages";
@@ -72,7 +78,7 @@ export default function RemoteApp() {
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [ready, setReady] = useState(false);
   const [code, setCode] = usePairingCode();
-  const [name, setName] = useState("나의 휴대폰");
+  const [name, setName] = useState(() => t("My phone", "나의 휴대폰"));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [data, setData] = useState<Workspace>({ projects: [], sessions: [] });
@@ -151,7 +157,7 @@ export default function RemoteApp() {
   }
   const syncFailures = useRef(0);
   const [syncNotice, setSyncNotice] = useState("");
-  const reconnecting = "Mac에 다시 연결하는 중이에요.";
+  const reconnecting = t("Reconnecting to the Mac…", "Mac에 다시 연결하는 중이에요.");
 
   function detailIds(extraId?: string) {
     const bots = workspaceSync.current.getSnapshot().bots;
@@ -237,10 +243,16 @@ export default function RemoteApp() {
           );
           setReady(true);
           syncFailures.current = 0;
-          const notice = errorMessage(e, "Mac과 연결하지 못했어요.");
-          setSyncNotice(notice === "기기를 연결해 주세요." ? "" : notice);
+          setSyncNotice(
+            errorMessage(e, t("Couldn't connect to the Mac.", "Mac과 연결하지 못했어요.")),
+          );
         } else if (e instanceof RemoteRpcError && e.status < 500) {
-          setSyncNotice(phoneError(e, "Mac의 최신 내용을 받지 못했어요."));
+          setSyncNotice(
+            phoneError(
+              e,
+              t("Couldn't get the latest from the Mac.", "Mac의 최신 내용을 받지 못했어요."),
+            ),
+          );
         } else {
           syncFailures.current++;
           setSyncNotice(syncFailures.current > 1 ? reconnecting : "");
@@ -385,7 +397,7 @@ export default function RemoteApp() {
             ).sessionId
           : data.bots?.find((b) => b.id === id)?.chatSessionId || "";
         if (!sid) {
-          setError("아직 이 봇과 나눈 대화가 없어요.");
+          setError(t("You haven't chatted with this bot yet.", "아직 이 봇과 나눈 대화가 없어요."));
           return;
         }
         if (known?.id === sid) return;
@@ -394,7 +406,7 @@ export default function RemoteApp() {
         void refresh();
       },
       (e) => {
-        setError(errorMessage(e, "봇 대화를 열지 못했어요."));
+        setError(errorMessage(e, t("Couldn't open the bot chat.", "봇 대화를 열지 못했어요.")));
       },
     );
   }
@@ -478,9 +490,7 @@ export default function RemoteApp() {
         update({
           phase: "failed",
           rejected,
-          error: rejected
-            ? phoneError(e, "Mac이 이 요청을 받지 않았어요.")
-            : "Mac의 전송 확인을 받지 못했어요.",
+          error: rejected ? phoneError(e, remoteSendFailure(t, true)) : remoteSendFailure(t, false),
         });
       },
       () => {
@@ -494,11 +504,7 @@ export default function RemoteApp() {
     if (voiceActive) return;
     if (sending.current || inFlightOutgoing) return;
     if (!request && /^[/\$]/.test(prompt.trimStart()) && !skillInvocation) {
-      setError(
-        skillCatalog.loading
-          ? "설치된 스킬을 확인 중이에요. 잠시 후 다시 보내 주세요."
-          : skillCatalog.error || "일치하는 명령어나 스킬이 없어요.",
-      );
+      setError(remoteSkillSendError(t, skillCatalog.loading, skillCatalog.error));
       return;
     }
     const nextPrompt = request ?? skillInvocation?.text ?? prompt;
@@ -576,7 +582,7 @@ export default function RemoteApp() {
     openPhonePanel(id, phoneOpen, notifyMacOnly, panelOrg);
   function manageSession(command: PhoneCommand) {
     if (!session) {
-      setError("기존 대화를 연 뒤 사용할 수 있어요.");
+      setError(t("Open an existing chat first.", "기존 대화를 연 뒤 사용할 수 있어요."));
       return;
     }
     if (command.run === "handoff") {
@@ -586,7 +592,12 @@ export default function RemoteApp() {
     }
     if (command.run === "archive") {
       if (active) {
-        setError("작업이 끝나면 대화를 보관할 수 있어요.");
+        setError(
+          t(
+            "You can archive the chat once the task ends.",
+            "작업이 끝나면 대화를 보관할 수 있어요.",
+          ),
+        );
         return;
       }
       void act(async () => {
@@ -648,75 +659,32 @@ export default function RemoteApp() {
     ready && !!identity && page === "work" && !missingLink && !isMissingSession;
   const viewportRef = useChatViewport(canTrackViewport);
   useExternalSessionSync(identity?.execute ? session : undefined, refresh);
-  if (!ready)
-    return (
-      <main className="remote-login">
-        <output>{syncNotice || "Mac에 연결하고 있어요…"}</output>
-      </main>
-    );
+  if (!ready) return <RemoteConnecting notice={syncNotice} />;
   if (!identity)
     return (
-      <main className="remote-login">
-        <img src="/brand/t2e-face-128.webp" alt="티투이" width={64} height={64} />
-        <h1>T2E</h1>
-        <p>Mac에서 만든 연결 코드를 입력해 주세요.</p>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void pair();
-          }}
-        >
-          <label>
-            기기 이름
-            <Input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              maxLength={80}
-              autoComplete="off"
-            />
-          </label>
-          <label>
-            8자리 연결 코드
-            <Input
-              value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 8))}
-              inputMode="numeric"
-              pattern="[0-9]{8}"
-              autoComplete="one-time-code"
-              required
-            />
-          </label>
-          <Button disabled={busy || code.length !== 8}>연결</Button>
-        </form>
-        {syncNotice && <output>{syncNotice}</output>}
-        {error && <p role="alert">{error}</p>}
-        <p>Mac과 휴대폰 모두 Tailscale에 연결되어 있어야 해요.</p>
-      </main>
+      <RemotePairing
+        name={name}
+        onName={setName}
+        code={code}
+        onCode={setCode}
+        busy={busy}
+        notice={syncNotice}
+        error={error}
+        onPair={() => void pair()}
+      />
     );
   if (missingLink || isMissingSession)
-    return (
-      <main className="remote-login">
-        <h1>이 대화를 열 수 없어요</h1>
-        <p>대화가 삭제됐거나 이 기기에 해당 프로젝트 접근 권한이 없어요.</p>
-        <Button onClick={() => changeProject(data.projects[0]?.id || "")}>내 대화 목록</Button>
-      </main>
-    );
+    return <RemoteMissingChat onBack={() => changeProject(data.projects[0]?.id || "")} />;
   const getTranscriptName = () => {
     if (botChat) return session?.title ?? "";
-    return project?.assistant ? "티투이" : providerName(currentProvider, true);
-  };
-  const getPromptPlaceholder = () => {
-    if (!identity.execute) return "조회 전용으로 연결되어 있어요";
-    if (!projectId) return "대화를 열거나 프로젝트를 먼저 선택해 주세요";
-    if (session?.archived) return "보관된 대화예요 · 복원하면 이어서 요청할 수 있어요";
-    return project?.assistant ? "T2E에게 할 일을 알려주세요" : "이어서 요청하세요";
+    return project?.assistant ? t("T2E", "티투이") : providerName(currentProvider, true);
   };
 
   const renderHandoff = () => {
     if (!session || !manage) return null;
     const canHandoff = !busy && identity.execute && !!target && !!handoff.trim();
     const targets = [
-      { value: "", label: "결과를 전달할 대화" },
+      { value: "", label: t("Chat to hand off to", "결과를 전달할 대화") },
       ...data.sessions
         .filter(
           (s) =>
@@ -727,16 +695,21 @@ export default function RemoteApp() {
         .map((s) => ({ value: s.id, label: s.title })),
     ];
     return (
-      <section className="remote-session-tools" aria-label="결과 전달">
+      <section className="remote-session-tools" aria-label={t("Hand off results", "결과 전달")}>
         <Button variant="ghost" size="xs" type="button" onClick={() => setManage(false)}>
-          닫기
+          {t("Close", "닫기")}
         </Button>
-        <Select label="전달할 세션" value={target} onValueChange={setTarget} options={targets} />
+        <Select
+          label={t("Session to hand off to", "전달할 세션")}
+          value={target}
+          onValueChange={setTarget}
+          options={targets}
+        />
         <Input
-          aria-label="전달 요청"
+          aria-label={t("Handoff request", "전달 요청")}
           value={handoff}
           onChange={(e) => setHandoff(e.target.value)}
-          placeholder="이 결과를 검토하고 이어서 진행해 줘"
+          placeholder={t("Review this result and carry on", "이 결과를 검토하고 이어서 진행해 줘")}
         />
         <Button
           disabled={!canHandoff}
@@ -750,7 +723,7 @@ export default function RemoteApp() {
             )
           }
         >
-          결과 전달
+          {t("Hand off results", "결과 전달")}
         </Button>
       </section>
     );
@@ -764,10 +737,10 @@ export default function RemoteApp() {
       return (
         <InlineMenu
           touch
-          label="대화 명령"
+          label={t("Chat commands", "대화 명령")}
           items={matches.map((c) => ({
             key: c.name,
-            group: "명령",
+            group: t("Commands", "명령"),
             name: `/${c.name}`,
             kind: c.label,
             description: c.description,
@@ -789,12 +762,12 @@ export default function RemoteApp() {
     return (
       <InlineMenu
         touch
-        label="스킬 선택"
+        label={t("Choose a skill", "스킬 선택")}
         items={skillMatches.map((c) => ({
           key: c.insert,
-          group: "스킬",
+          group: t("Skills", "스킬"),
           name: c.insert.trim(),
-          kind: "스킬",
+          kind: t("Skill", "스킬"),
           description: c.description,
         }))}
         onPick={(index) => {
@@ -802,16 +775,18 @@ export default function RemoteApp() {
           input.current?.focus();
         }}
       >
-        {skillCatalog.loading && <output>설치된 스킬 확인 중…</output>}
+        {skillCatalog.loading && (
+          <output>{t("Checking installed skills…", "설치된 스킬 확인 중…")}</output>
+        )}
         {skillCatalog.error && (
           <p role="alert">
             {skillCatalog.error}{" "}
             <Button variant="outline" size="xs" type="button" onClick={skillCatalog.retry}>
-              다시 불러오기
+              {t("Load again", "다시 불러오기")}
             </Button>
           </p>
         )}
-        {hasNoSkills && <p>일치하는 스킬이 없어요.</p>}
+        {hasNoSkills && <p>{t("No matching skills.", "일치하는 스킬이 없어요.")}</p>}
       </InlineMenu>
     );
   };
@@ -839,7 +814,12 @@ export default function RemoteApp() {
         )}
         {session?.archived && identity.execute && (
           <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2 text-xs text-muted-foreground">
-            <span>보관된 대화예요. 복원하면 이어서 메시지를 보낼 수 있어요.</span>
+            <span>
+              {t(
+                "This chat is archived. Restore it to keep sending messages.",
+                "보관된 대화예요. 복원하면 이어서 메시지를 보낼 수 있어요.",
+              )}
+            </span>
             <Button
               variant="outline"
               size="xs"
@@ -849,7 +829,7 @@ export default function RemoteApp() {
                 void act(() => call("manage_session", { sessionId: session.id, archived: false }))
               }
             >
-              대화 복원
+              {t("Restore chat", "대화 복원")}
             </Button>
           </div>
         )}
@@ -860,8 +840,13 @@ export default function RemoteApp() {
           attachment={attachment}
           className="today-composer"
           toolbarClass="today-composebar"
-          label="원격 작업 요청"
-          placeholder={getPromptPlaceholder()}
+          label={t("Remote task request", "원격 작업 요청")}
+          placeholder={remotePromptPlaceholder(t, {
+            execute: identity.execute,
+            projectId,
+            archived: session?.archived,
+            assistant: project?.assistant,
+          })}
           value={prompt}
           onChange={setPrompt}
           voiceActive={voiceActive}
@@ -887,7 +872,7 @@ export default function RemoteApp() {
             runner: {
               control: (
                 <Select
-                  label="실행기"
+                  label={t("Runner", "실행기")}
                   iconOnly
                   disabled={!canChangeProvider}
                   value={currentProvider}
@@ -897,7 +882,9 @@ export default function RemoteApp() {
                     else setProvider(v as typeof provider);
                   }}
                   options={[
-                    ...(bot?.pinned ? [{ value: "", label: "등급표대로 되돌리기" }] : []),
+                    ...(bot?.pinned
+                      ? [{ value: "", label: t("Back to the tier table", "등급표대로 되돌리기") }]
+                      : []),
                     ...PROVIDERS.map((v) => ({
                       value: v as string,
                       label: providerName(v, true),
@@ -928,7 +915,7 @@ export default function RemoteApp() {
             ...stopControls,
             onStop: () => void act(stopControls.stop),
             sendDisabled: !projectId || session?.archived,
-            sendLabel: "전송",
+            sendLabel: t("Send", "전송"),
           }}
         />
       </div>
@@ -995,7 +982,10 @@ export default function RemoteApp() {
               ))}
             {isEmptyBotChat && (
               <p className="bot-board-empty">
-                아직 나눈 대화가 없어요. 아래에 할 말을 적어 보세요.
+                {t(
+                  "No messages yet. Write something below.",
+                  "아직 나눈 대화가 없어요. 아래에 할 말을 적어 보세요.",
+                )}
               </p>
             )}
             {!session && !pendingOutbox.length && <RemoteEmptyChat connected={!!project} />}
@@ -1010,7 +1000,9 @@ export default function RemoteApp() {
               />
             )}
             {session?.error && (
-              <p role="alert">{errorMessage(session.error, "작업을 마치지 못했어요.")}</p>
+              <p role="alert">
+                {errorMessage(session.error, t("That didn't finish.", "작업을 마치지 못했어요."))}
+              </p>
             )}
           </RemoteTranscript>
           {renderComposer()}
@@ -1032,7 +1024,7 @@ export default function RemoteApp() {
             {identity.organizations?.length ? (
               <>
                 <Select
-                  label="배포 조직"
+                  label={t("Deployment organization", "배포 조직")}
                   value={deploymentOrg}
                   onValueChange={setDeploymentOrg}
                   options={identity.directory.map(({ id, name }) => ({ value: id, label: name }))}
@@ -1047,8 +1039,10 @@ export default function RemoteApp() {
               </>
             ) : (
               <p>
-                배포 상황판은 조직 단위로 연결한 기기에서 사용할 수 있어요. Mac의 원격 연결 설정에서
-                조직을 선택해 다시 연결해 주세요.
+                {t(
+                  "The deployment board works on devices connected per organization. Choose an organization in the Mac's remote access settings and connect again.",
+                  "배포 상황판은 조직 단위로 연결한 기기에서 사용할 수 있어요. Mac의 원격 연결 설정에서 조직을 선택해 다시 연결해 주세요.",
+                )}
               </p>
             )}
           </section>
@@ -1056,7 +1050,11 @@ export default function RemoteApp() {
       case "bots":
         return (
           <section className="remote-bots-page">
-            {pendingBotChat && <output className="bot-board-empty">봇 대화를 여는 중…</output>}
+            {pendingBotChat && (
+              <output className="bot-board-empty">
+                {t("Opening the bot chat…", "봇 대화를 여는 중…")}
+              </output>
+            )}
             <BotsPanel
               botId={botId.startsWith("edit:") ? botId : ""}
               onBot={(id) => {
@@ -1147,7 +1145,8 @@ export default function RemoteApp() {
             onLogout={() =>
               void act(async () => {
                 const response = await fetch("/api/logout", { method: "POST" });
-                if (!response.ok) throw new Error("연결을 해제하지 못했어요.");
+                if (!response.ok)
+                  throw new Error(t("Couldn't disconnect.", "연결을 해제하지 못했어요."));
                 initialized.current = false;
                 setOutbox([]);
                 changeProject("");

@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { type Text, useText } from "@/features/organizations/language";
 import { pickFolder, projectFolder } from "@/features/workspace/api";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
@@ -12,7 +13,10 @@ import { Checkbox } from "./ui/checkbox";
 
 export const localFolders = nativeWorkspace && !remoteWorkspace;
 function folderError(reason: unknown) {
-  return errorMessage(reason, "프로젝트 폴더를 확인하지 못했어요.");
+  return errorMessage(reason, {
+    en: "Couldn't check the project folder.",
+    ko: "프로젝트 폴더를 확인하지 못했어요.",
+  });
 }
 
 export function OpenProjectFolder({
@@ -20,6 +24,7 @@ export function OpenProjectFolder({
   thread,
   name,
 }: { project: string; thread?: string; name?: string }) {
+  const t = useText();
   const [error, setError] = useState("");
   if (!localFolders) return name ? <Folder size={14} /> : null;
   return (
@@ -27,8 +32,10 @@ export function OpenProjectFolder({
       <Button
         variant={name ? "ghost" : "outline"}
         type="button"
-        title="Finder에서 열기"
-        aria-label={name ? `${name} Finder에서 열기` : undefined}
+        title={t("Open in Finder", "Finder에서 열기")}
+        aria-label={
+          name ? t("Open {name} in Finder", "{name} Finder에서 열기", { name }) : undefined
+        }
         size={name ? "icon-xs" : "xs"}
         onClick={(event) => {
           event.preventDefault();
@@ -39,7 +46,7 @@ export function OpenProjectFolder({
           );
         }}
       >
-        {name ? <Folder /> : "Finder에서 열기"}
+        {name ? <Folder /> : t("Open in Finder", "Finder에서 열기")}
       </Button>
       <ErrorLine>{error}</ErrorLine>
     </>
@@ -76,6 +83,10 @@ export function useDefaultProjectFolder(org: string) {
   return { path, shortPath: path ? shortFolderPath(path) : "", busy, error, change };
 }
 
+function fileCount(t: Text, count: number) {
+  return count === 1 ? t("1 file", "파일 1개") : t("{count} files", "파일 {count}개", { count });
+}
+
 type Preview = {
   bot: boolean;
   stamp: string;
@@ -96,6 +107,7 @@ export function ProjectCreationCard({
   title: string;
   onAnswer: (allow: boolean, answers: Record<string, string>) => Promise<void>;
 }) {
+  const t = useText();
   const [preview, setPreview] = useState<Preview>();
   const [moveFiles, setMove] = useState(false);
   const [pending, setPending] = useState(false);
@@ -150,23 +162,33 @@ export function ProjectCreationCard({
       <strong>{title}</strong>
       {preview && (
         <>
-          <p>조직 · {preview.org}</p>
-          {preview.bot && <p>이 봇이 작업할 수 있는 프로젝트에 추가해요.</p>}
-          <p className="break-all">만들 위치 · {preview.target}</p>
+          <p>{t("Organization · {org}", "조직 · {org}", { org: preview.org })}</p>
+          {preview.bot && (
+            <p>
+              {t(
+                "Adds it to the projects this bot can work on.",
+                "이 봇이 작업할 수 있는 프로젝트에 추가해요.",
+              )}
+            </p>
+          )}
+          <p className="break-all">
+            {t("Location · {target}", "만들 위치 · {target}", { target: preview.target })}
+          </p>
           <Button type="button" variant="outline" disabled={pending} onClick={change}>
-            위치 변경
+            {t("Change location", "위치 변경")}
           </Button>
           {preview.names.length > 0 && (
             <>
               <p className="break-all">
-                {preview.names.join(", ")} · 파일 {preview.count}개 · {formatBytes(preview.bytes)}
+                {preview.names.join(", ")} · {fileCount(t, preview.count)} ·{" "}
+                {formatBytes(preview.bytes)}
               </p>
               <Checkbox
                 checked={moveFiles}
                 disabled={pending || !!preview.warning}
                 onChange={setMove}
               >
-                지금 파일도 옮기기
+                {t("Move the files now too", "지금 파일도 옮기기")}
               </Checkbox>
             </>
           )}
@@ -176,10 +198,10 @@ export function ProjectCreationCard({
       <ErrorLine>{error}</ErrorLine>
       <div className="approval-actions inline-card-actions">
         <Button type="button" variant="outline" disabled={pending} onClick={() => answer(false)}>
-          거절
+          {t("Deny", "거절")}
         </Button>
         <Button type="button" disabled={pending || !preview} onClick={() => answer(true)}>
-          이번만 허용
+          {t("Allow once", "이번만 허용")}
         </Button>
       </div>
     </div>

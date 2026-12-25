@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { useAction } from "@/lib/use-action";
@@ -18,16 +19,15 @@ import {
   sessionReply,
   sessionsReply,
 } from "./simulator-policy";
+import { simulatorWords } from "./simulator-words";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
 import "./simulator-panel.css";
 
-const ownerLabels: Record<NonNullable<Session["owner"]>, string> = {
-  agent: "티투이가 조작 중",
-  human: "내가 조작 중",
-};
 export function SimulatorPanel({ scope, active }: { scope: string; active: boolean }) {
+  const t = useText();
+  const words = simulatorWords(t);
   const sid = scope.split(":").at(-1) || "";
   const [devices, setDevices] = useState<Device[]>([]);
   const [selected, setSelected] = useState("");
@@ -60,10 +60,10 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
         setError("");
       },
       (e) => {
-        setError(errorMessage(e, "시뮬레이터 작업을 마치지 못했어요."));
+        setError(errorMessage(e, words.failed));
       },
     );
-  }, [setError, rpc]);
+  }, [setError, rpc, words.failed]);
   const sessionId = session?.id;
   const shown = `${sid}\n${active}\n${local}`;
   const [shownFor, setShownFor] = useState(shown);
@@ -98,7 +98,7 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
           if (live()) setSession(sessionsReply.parse(rows)[0] || null);
         })
         .catch((e) => {
-          if (live()) setError(errorMessage(e, "시뮬레이터 화면을 불러오지 못했어요."));
+          if (live()) setError(errorMessage(e, words.noScreen));
         });
     },
     1500,
@@ -133,7 +133,7 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
           setFrameError("");
         },
         (e) => {
-          if (live) setFrameError(errorMessage(e, "시뮬레이터 화면을 불러오지 못했어요."));
+          if (live) setFrameError(errorMessage(e, words.noScreen));
         },
       );
       if (live) timer = setTimeout(frame, 100);
@@ -143,7 +143,7 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
       live = false;
       clearTimeout(timer);
     };
-  }, [sid, active, sessionId, local]);
+  }, [sid, active, sessionId, local, words.noScreen]);
   useEffect(() => {
     if (!active || session?.owner !== "human") return;
     const timer = setInterval(() => {
@@ -197,7 +197,7 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
         await fn();
         setError("");
       },
-      (e) => errorMessage(e, "시뮬레이터 작업을 마치지 못했어요."),
+      (e) => errorMessage(e, words.failed),
     );
   }
   async function connect() {
@@ -243,13 +243,15 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
             }),
           );
           if (r.delivery !== "completed")
-            throw Error(r.error?.message || "입력 결과를 확인해 주세요.");
+            throw Error(
+              r.error?.message || t("Check the input result.", "입력 결과를 확인해 주세요."),
+            );
         })
         .catch((e) => {
-          setError(errorMessage(e, "시뮬레이터 작업을 마치지 못했어요."));
+          setError(errorMessage(e, words.failed));
         });
     },
-    [setError, rpc],
+    [setError, rpc, words.failed, t],
   );
   const cancelTouch = useCallback(() => {
     if (pointer.current) act({ action: "touch", phase: "cancel", ...pointer.current });
@@ -273,18 +275,17 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
       e.clientY,
     );
   }
-  if (!local)
-    return <p className="simulator-message">시뮬레이터는 Mac 티투이에서 사용할 수 있어요.</p>;
+  if (!local) return <p className="simulator-message">{words.macOnly}</p>;
   return (
-    <section className="simulator-panel" aria-label="시뮬레이터">
+    <section className="simulator-panel" aria-label={t("Simulator", "시뮬레이터")}>
       <div className="simulator-toolbar">
         <Select
-          label="기기"
+          label={t("Device", "기기")}
           value={selected}
           onValueChange={setSelected}
           disabled={busy || !!session}
           options={[
-            { value: "", label: "기기를 선택하세요" },
+            { value: "", label: t("Choose a device", "기기를 선택하세요") },
             ...devices
               .filter((d) => d.id)
               .map((d) => ({
@@ -296,7 +297,7 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
         <Button
           variant="outline"
           size="icon"
-          aria-label="기기 새로고침"
+          aria-label={t("Refresh devices", "기기 새로고침")}
           onClick={() => void refresh()}
           disabled={busy}
         >
@@ -304,7 +305,7 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
         </Button>
         {!session && (
           <Button variant="outline" disabled={busy || !selected} onClick={() => void run(connect)}>
-            연결
+            {t("Connect", "연결")}
           </Button>
         )}
       </div>
@@ -312,25 +313,31 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
         .filter((d) => d.unavailable)
         .map((d) => (
           <p className="simulator-message" key={d.platform}>
-            {d.platform}: 개발 환경 준비가 필요해요.
+            {words.unavailable(d.platform)}
           </p>
         ))}
       {session && (
         <>
           <div className="simulator-toolbar">
-            <span>{session.owner ? ownerLabels[session.owner] : "제어권 대기"}</span>
+            <span>
+              {session.owner
+                ? words.owners[session.owner]
+                : t("Waiting for control", "제어권 대기")}
+            </span>
             <Button
               variant="outline"
               disabled={busy}
               onClick={() => void run(() => claim(session.owner === "human" ? "agent" : "human"))}
             >
               <Hand size={16} />
-              {session.owner === "human" ? "티투이에게 맡기기" : "직접 조작"}
+              {session.owner === "human"
+                ? t("Hand to T2E", "티투이에게 맡기기")
+                : t("Take control", "직접 조작")}
             </Button>
             <Button
               variant="destructive"
               size="icon"
-              aria-label="기기 연결 해제"
+              aria-label={t("Disconnect device", "기기 연결 해제")}
               disabled={busy}
               onClick={() =>
                 void run(async () => {
@@ -343,11 +350,7 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
               <Unplug />
             </Button>
           </div>
-          {session.owner === "agent" && (
-            <p className="simulator-message">
-              대화에서 이 기기로 할 작업을 요청하세요. 직접 조작으로 언제든 돌아올 수 있어요.
-            </p>
-          )}
+          {session.owner === "agent" && <p className="simulator-message">{words.agentHint}</p>}
           <div ref={setStageNode} className="simulator-stage">
             <div
               className={layout ? "simulator-device" : "simulator-plain"}
@@ -365,7 +368,7 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
                 <canvas
                   ref={canvas}
                   tabIndex={session.owner === "human" ? 0 : -1}
-                  aria-label="기기 화면"
+                  aria-label={t("Device screen", "기기 화면")}
                   onPointerDown={(e) => {
                     if (current.current?.owner !== "human") return;
                     e.currentTarget.focus();
@@ -418,8 +421,8 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
             <Button
               variant="outline"
               size="icon"
-              title="홈"
-              aria-label="홈"
+              title={t("Home", "홈")}
+              aria-label={t("Home", "홈")}
               disabled={session.owner !== "human"}
               onClick={() => act({ action: "home" })}
             >
@@ -429,7 +432,7 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
               <Button
                 variant="outline"
                 size="icon"
-                aria-label="뒤로"
+                aria-label={t("Back", "뒤로")}
                 disabled={session.owner !== "human"}
                 onClick={() => act({ action: "back" })}
               >
@@ -439,7 +442,7 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
             <Button
               variant="outline"
               size="icon"
-              aria-label="화면 저장"
+              aria-label={t("Save screen", "화면 저장")}
               onClick={() =>
                 canvas.current?.toBlob((b) => {
                   if (!b) return;
@@ -464,15 +467,15 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
             }}
           >
             <Input
-              aria-label="기기에 입력할 글"
-              placeholder="한글·영문 입력"
+              aria-label={t("Text to type on the device", "기기에 입력할 글")}
+              placeholder={t("Type text", "한글·영문 입력")}
               value={text}
               onChange={(e) => setText(e.target.value)}
               disabled={session.owner !== "human"}
               maxLength={2000}
             />
             <Button variant="outline" disabled={session.owner !== "human" || !text}>
-              입력
+              {t("Type", "입력")}
             </Button>
           </form>
           <form
@@ -483,22 +486,22 @@ export function SimulatorPanel({ scope, active }: { scope: string; active: boole
             }}
           >
             <Select
-              label="실행할 앱"
+              label={t("App to launch", "실행할 앱")}
               value={appId}
               onValueChange={setAppId}
               disabled={session.owner !== "human"}
               options={[
-                { value: "", label: "설치된 앱 선택" },
+                { value: "", label: t("Choose an installed app", "설치된 앱 선택") },
                 ...apps.map((a) => ({ value: a.id, label: a.name || a.id })),
               ]}
             />
             <Button variant="outline" disabled={session.owner !== "human" || !appId}>
-              앱 실행
+              {t("Launch app", "앱 실행")}
             </Button>
           </form>
         </>
       )}
-      {busy && <p className="simulator-message">기기를 준비하고 있어요…</p>}
+      {busy && <p className="simulator-message">{words.preparing}</p>}
       {(error || frameError) && <ErrorLine>{error || frameError}</ErrorLine>}
     </section>
   );

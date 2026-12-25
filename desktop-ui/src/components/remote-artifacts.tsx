@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { type Text, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { formatBytes, formatDateTime, localDateKey } from "@/lib/format";
@@ -12,16 +13,20 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 import { Button } from "./ui/button";
 import { DatePicker } from "./ui/date-picker";
 function PreviewImage({ url, name }: { url: string; name: string }) {
+  const t = useText();
   const [failed, setFailed] = useState(false);
   return failed ? (
     <ErrorLine>
-      이미지를 불러오지 못했어요. 아래 ‘미리보기 새로 열기’를 눌러 다시 시도해 주세요.
+      {t(
+        "Couldn't load the image. Tap ‘Reopen preview’ below to try again.",
+        "이미지를 불러오지 못했어요. 아래 ‘미리보기 새로 열기’를 눌러 다시 시도해 주세요.",
+      )}
     </ErrorLine>
   ) : (
     <img src={url} alt={name} onError={() => setFailed(true)} />
   );
 }
-function renderPreview(opened: OpenPreview, text: string) {
+function renderPreview(opened: OpenPreview, text: string, t: Text) {
   switch (opened.preview.kind) {
     case "image":
       return <PreviewImage key={opened.url} url={opened.url} name={opened.preview.name ?? ""} />;
@@ -44,11 +49,16 @@ function renderPreview(opened: OpenPreview, text: string) {
     case "text":
       return <pre>{text}</pre>;
     default:
-      return <p>이 파일은 다운로드해서 열어 주세요.</p>;
+      return <p>{t("Download this file to open it.", "이 파일은 다운로드해서 열어 주세요.")}</p>;
   }
 }
 
+function fileCount(t: Text, count: number) {
+  return count === 1 ? t("1 file", "1개 파일") : t("{count} files", "{count}개 파일", { count });
+}
+
 export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; canEdit: boolean }) {
+  const t = useText();
   const [date, setDate] = useState(localDateKey);
   const [items, setItems] = useState<Artifact[]>([]);
   const [saved, setSaved] = useState<Preview[]>([]);
@@ -87,10 +97,12 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
         })
         .catch((e) => {
           if (seq === openSequence.current)
-            setError(errorMessage(e, "산출물을 불러오지 못했어요."));
+            setError(
+              errorMessage(e, t("Couldn't load the output.", "산출물을 불러오지 못했어요.")),
+            );
         });
     },
-    [projectId, date],
+    [projectId, date, t],
   );
   useEffect(() => {
     void loadArtifacts();
@@ -110,13 +122,15 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
         setOpened(result);
         if (result.preview.kind === "text") {
           const response = await fetch(result.url);
-          if (!response.ok) throw Error("문서를 열지 못했습니다.");
+          if (!response.ok)
+            throw Error(t("Couldn't open the document.", "문서를 열지 못했습니다."));
           const content = await response.text();
           if (seq === openSequence.current) setText(content);
         }
       },
       (e) => {
-        if (seq === openSequence.current) setError(errorMessage(e, "산출물을 불러오지 못했어요."));
+        if (seq === openSequence.current)
+          setError(errorMessage(e, t("Couldn't load the output.", "산출물을 불러오지 못했어요.")));
       },
       () => {
         if (seq === openSequence.current) setBusy(false);
@@ -142,7 +156,12 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
         await show(p.id);
       },
       (e) => {
-        setError(errorMessage(e, "산출물 작업을 마치지 못했어요."));
+        setError(
+          errorMessage(
+            e,
+            t("Couldn't finish the output action.", "산출물 작업을 마치지 못했어요."),
+          ),
+        );
       },
       () => {
         setBusy(false);
@@ -159,7 +178,12 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
         setPending(null);
       },
       (e) => {
-        setError(errorMessage(e, "산출물 작업을 마치지 못했어요."));
+        setError(
+          errorMessage(
+            e,
+            t("Couldn't finish the output action.", "산출물 작업을 마치지 못했어요."),
+          ),
+        );
       },
       () => {
         setBusy(false);
@@ -169,15 +193,17 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
   return (
     <section className="remote-artifacts">
       <div className="tool-controls">
-        <h2>결과물</h2>
-        <DatePicker label="결과물 날짜" value={date} onChange={setDate} />
+        <h2>{t("Output", "결과물")}</h2>
+        <DatePicker label={t("Output date", "결과물 날짜")} value={date} onChange={setDate} />
         <Button variant="ghost" disabled={busy} onClick={() => void loadArtifacts(true)}>
-          새로고침
+          {t("Refresh", "새로고침")}
         </Button>
       </div>
       <p>
-        선택한 날짜에 수정된 프로젝트 파일입니다. 미리보기는 복사본으로 보관하며, 갱신하면 같은
-        링크에서 최신 결과를 볼 수 있어요.
+        {t(
+          "Project files changed on the chosen date. Previews are kept as copies; update one to see the latest result at the same link.",
+          "선택한 날짜에 수정된 프로젝트 파일입니다. 미리보기는 복사본으로 보관하며, 갱신하면 같은 링크에서 최신 결과를 볼 수 있어요.",
+        )}
       </p>
       <ErrorLine>{error}</ErrorLine>
       {opened && (
@@ -187,7 +213,7 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
             <Button
               variant="ghost"
               size="icon-sm"
-              aria-label="미리보기 닫기"
+              aria-label={t("Close preview", "미리보기 닫기")}
               onClick={() => {
                 openSequence.current++;
                 setOpened(null);
@@ -197,18 +223,18 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
               ×
             </Button>
           </header>
-          <div className="remote-preview-stage">{renderPreview(opened, text)}</div>
+          <div className="remote-preview-stage">{renderPreview(opened, text, t)}</div>
           <div className="tool-controls">
             <a href={`${opened.url}?download=1`} download={opened.preview.name ?? undefined}>
-              다운로드
+              {t("Download", "다운로드")}
             </a>
             <Button disabled={busy} variant="ghost" onClick={() => void show(opened.preview.id)}>
-              미리보기 새로 열기
+              {t("Reopen preview", "미리보기 새로 열기")}
             </Button>
           </div>
           {opened.preview.warnings.length > 0 && (
             <details>
-              <summary>참조 파일 안내</summary>
+              <summary>{t("About referenced files", "참조 파일 안내")}</summary>
               {opened.preview.warnings.map((w) => (
                 <p key={w}>{w}</p>
               ))}
@@ -216,34 +242,36 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
           )}
           {opened.preview.kind === "html" && (
             <small>
-              HTML·CSS·이미지·로컬 스크립트를 포함해요. 외부 API와 로그인은 이 미리보기에서 실행하지
-              않습니다.
+              {t(
+                "Includes HTML, CSS, images and local scripts. Outside APIs and sign-ins don't run in this preview.",
+                "HTML·CSS·이미지·로컬 스크립트를 포함해요. 외부 API와 로그인은 이 미리보기에서 실행하지 않습니다.",
+              )}
             </small>
           )}
         </article>
       )}
       {saved.length > 0 && (
         <section>
-          <h3>보관한 미리보기</h3>
+          <h3>{t("Saved previews", "보관한 미리보기")}</h3>
           {saved.map((p) => (
             <div className="remote-artifact-row" key={p.id}>
               <div>
                 <strong>{p.name}</strong>
                 <small>
-                  {p.files.length}개 파일 · {formatDateTime(p.modified * 1000)}
+                  {fileCount(t, p.files.length)} · {formatDateTime(p.modified * 1000)}
                 </small>
               </div>
               <Button variant="ghost" disabled={busy} onClick={() => void show(p.id)}>
-                열기
+                {t("Open", "열기")}
               </Button>
               {canEdit && (
                 <Button variant="ghost" disabled={busy} onClick={() => void create(p.source)}>
-                  갱신
+                  {t("Update", "갱신")}
                 </Button>
               )}
               {canEdit && (
                 <Button variant="ghost" disabled={busy} onClick={() => setPending(p.id)}>
-                  제거
+                  {t("Remove", "제거")}
                 </Button>
               )}
             </div>
@@ -252,17 +280,22 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
       )}
       {canEdit && pending && (
         <div className="tool-card">
-          <p>미리보기 복사본과 링크를 제거할까요? 원본 파일은 유지됩니다.</p>
+          <p>
+            {t(
+              "Remove the preview copy and its link? The original file stays.",
+              "미리보기 복사본과 링크를 제거할까요? 원본 파일은 유지됩니다.",
+            )}
+          </p>
           <Button disabled={busy} onClick={() => void remove(pending)}>
-            제거
+            {t("Remove", "제거")}
           </Button>
           <Button variant="ghost" onClick={() => setPending(null)}>
-            취소
+            {t("Cancel", "취소")}
           </Button>
         </div>
       )}
       <section>
-        <h3>{date} 파일</h3>
+        <h3>{t("Files from {date}", "{date} 파일", { date })}</h3>
         {items.map((item) => (
           <div className="remote-artifact-row" key={item.path}>
             <div>
@@ -273,12 +306,12 @@ export function RemoteArtifacts({ projectId, canEdit }: { projectId: string; can
             </div>
             {canEdit && (
               <Button variant="outline" disabled={busy} onClick={() => void create(item.path)}>
-                미리보기
+                {t("Preview", "미리보기")}
               </Button>
             )}
           </div>
         ))}
-        {!items.length && <p>이 날짜의 결과물이 없습니다.</p>}
+        {!items.length && <p>{t("No output for this date.", "이 날짜의 결과물이 없습니다.")}</p>}
       </section>
     </section>
   );

@@ -1,5 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
-import { useText } from "@/features/organizations/language";
+import { type Text, useText } from "@/features/organizations/language";
 import { useWorkspaceSelect } from "@/lib/bots";
 import { codePlaces, samePlaces } from "@/lib/code-places";
 import { type CodeTarget, codeView, useCodeTarget } from "@/lib/code-view";
@@ -16,13 +16,18 @@ import { Select } from "./ui/select";
 type Content = { files?: string[]; text?: string; error?: string };
 type Props = { projectId: string; target: CodeTarget };
 
-async function loadCode({ projectId, target }: Props): Promise<Content> {
+async function loadCode({ projectId, target }: Props, t: Text): Promise<Content> {
   const scope = { projectId, sessionId: target.sessionId };
   if (target.path) {
     const file = await codeView(scope, "file", { path: target.path, diff: false });
     if ("skipped" in file.after)
-      return { text: "파일이 너무 크거나 텍스트 형식이 아니에요. Mac에서 확인해 주세요." };
-    return { text: file.after.text || "내용이 없는 파일이에요." };
+      return {
+        text: t(
+          "The file is too large or isn't text. Check it on the Mac.",
+          "파일이 너무 크거나 텍스트 형식이 아니에요. Mac에서 확인해 주세요.",
+        ),
+      };
+    return { text: file.after.text || t("This file is empty.", "내용이 없는 파일이에요.") };
   }
   if (target.tab === "files") return codeView(scope, "files");
   const changes = await codeView(scope, "changes");
@@ -30,6 +35,7 @@ async function loadCode({ projectId, target }: Props): Promise<Content> {
 }
 
 function CodeBody({ projectId, target }: Props) {
+  const t = useText();
   const [current, setCurrent] = useState(target);
   const [content, setContent] = useState<Content>();
   const [diff, setDiff] = useState(false);
@@ -37,12 +43,12 @@ function CodeBody({ projectId, target }: Props) {
   useEffect(() => {
     let live = true;
     const load = async () => {
-      if (!diff) return loadCode({ projectId, target: current });
+      if (!diff) return loadCode({ projectId, target: current }, t);
       const result = await call("project_diff", { projectId });
       return {
         text:
           [result.status, result.diff].filter(Boolean).join("\n") ||
-          "프로젝트 폴더에 변경 사항이 없어요.",
+          t("No changes in the project folder.", "프로젝트 폴더에 변경 사항이 없어요."),
       };
     };
     void load()
@@ -50,12 +56,15 @@ function CodeBody({ projectId, target }: Props) {
         if (live) setContent(value);
       })
       .catch((error) => {
-        if (live) setContent({ error: errorMessage(error, "코드를 불러오지 못했어요.") });
+        if (live)
+          setContent({
+            error: errorMessage(error, t("Couldn't load the code.", "코드를 불러오지 못했어요.")),
+          });
       });
     return () => {
       live = false;
     };
-  }, [projectId, current, diff]);
+  }, [projectId, current, diff, t]);
   function select(tab: CodeTarget["tab"], path?: string, summary = false) {
     setContent(undefined);
     setDiff(summary);
@@ -65,19 +74,19 @@ function CodeBody({ projectId, target }: Props) {
     <>
       <div className="tool-controls">
         <Button variant="outline" onClick={() => select("changes")}>
-          변경 파일
+          {t("Changed files", "변경 파일")}
         </Button>
         <Button variant="outline" onClick={() => select("files")}>
-          전체 파일
+          {t("All files", "전체 파일")}
         </Button>
         <Button variant="outline" onClick={() => select("changes", undefined, true)}>
-          프로젝트 변경점
+          {t("Project changes", "프로젝트 변경점")}
         </Button>
       </div>
       <div className="remote-code-body">
-        {!content && <p>불러오는 중…</p>}
+        {!content && <p>{t("Loading…", "불러오는 중…")}</p>}
         {content?.error && <ErrorLine>{content.error}</ErrorLine>}
-        {content?.files?.length === 0 && <p>표시할 파일이 없어요.</p>}
+        {content?.files?.length === 0 && <p>{t("No files to show.", "표시할 파일이 없어요.")}</p>}
         {content?.files?.map((path) => (
           <Button key={path} variant="ghost" onClick={() => select(current.tab, path)}>
             {path}
@@ -112,13 +121,14 @@ function CodePlacePicker({ projectId, target }: Props) {
   const [picked, setPicked] = useState("");
   const place = places.find((p) => p.value === picked) ?? places[0];
   const scope = direct ?? place;
-  if (!scope) return <p>이 대화에 연결된 프로젝트가 없어요.</p>;
+  if (!scope)
+    return <p>{t("No project is linked to this chat.", "이 대화에 연결된 프로젝트가 없어요.")}</p>;
   return (
     <>
       {!direct && place && (
         <Select
           required
-          label="코드를 볼 곳"
+          label={t("Where to view code", "코드를 볼 곳")}
           value={place.value}
           onValueChange={setPicked}
           options={places.map(({ value, label }) => ({ value, label }))}
@@ -138,6 +148,7 @@ function CodePlacePicker({ projectId, target }: Props) {
 }
 
 export function RemoteCode({ projectId }: { projectId: string }) {
+  const t = useText();
   const target = useCodeTarget();
   const [closed, setClosed] = useState(target.nonce);
   return (
@@ -149,7 +160,7 @@ export function RemoteCode({ projectId }: { projectId: string }) {
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>코드 보기</DialogTitle>
+          <DialogTitle>{t("View code", "코드 보기")}</DialogTitle>
         </DialogHeader>
         <CodePlacePicker key={target.nonce} projectId={projectId} target={target} />
       </DialogContent>

@@ -64,6 +64,7 @@ import {
   useComposerAttachments,
 } from "./composer-attachments";
 import { ProjectArtifacts } from "./project-artifacts";
+import { completedStatus, describeSetting, engineStatus } from "./project-workspace-text";
 import { Timed } from "./render-probe";
 import { SettingsConfirmation } from "./settings-panel";
 import { useSlashLauncher } from "./slash-launcher";
@@ -158,35 +159,31 @@ function conversationRows(projectId: string | undefined, data: Workspace) {
   return rows(data);
 }
 type SettingsEntry = Session["settingsHistory"][number];
-function describeSetting(entry: SettingsEntry) {
-  switch (entry.event) {
-    case "external_session":
-      return "기존 세션 연결";
-    case "compaction":
-      return "대화 압축 완료";
-    case "context":
-      return `프로젝트 기억 ${entry.injectedChars || 0}자 전달`;
-    default: {
-      const effort = entry.effort === "default" ? "실행기 기본값" : entry.effort;
-      return `${entry.model} · 에포트 ${effort}`;
-    }
-  }
-}
-
-function engineStatus(engine: Engines["claude"] | Engines["codex"] | undefined, loginHint: string) {
-  if (!engine) return "확인 중";
-  if (engine.subscription) return "구독 연결";
-  return engine.installed ? loginHint : "설치 필요";
+function MacAppNotice() {
+  const t = useText();
+  const sentence = t(
+    "Connect projects and run them in the installed {app}.",
+    "프로젝트 연결과 실제 실행은 설치한 {app}에서 이용해 주세요.",
+  );
+  const [before, after] = sentence.split("{app}");
+  return (
+    <div className="workspace-notice">
+      {before}
+      <strong>{t("T2E Mac app", "T2E Mac 앱")}</strong>
+      {after}
+    </div>
+  );
 }
 function SettingsHistory({ entries }: { entries: SettingsEntry[] }) {
+  const t = useText();
   const [open, setOpen] = useState(false);
   return (
     <details className="work-context" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>실행 설정 이력</summary>
+      <summary>{t("Run settings history", "실행 설정 이력")}</summary>
       {open &&
         withKeys(entries, (s) => JSON.stringify(s)).map(({ key, item: s }) => (
           <p key={key}>
-            {formatTime(s.at)} · {describeSetting(s)}
+            {formatTime(s.at)} · {describeSetting(s, t)}
           </p>
         ))}
     </details>
@@ -211,6 +208,7 @@ function HandoffForm({
   busy: boolean;
   onSend: () => void;
 }) {
+  const t = useText();
   const options = useWorkspaceSelect(
     (data) =>
       data.sessions
@@ -226,14 +224,18 @@ function HandoffForm({
   return (
     <>
       <Select
-        label="받을 세션"
+        label={t("Receiving session", "받을 세션")}
         value={recipient}
         onValueChange={onRecipient}
-        options={[{ value: "", label: "세션 선택" }, ...options]}
+        options={[{ value: "", label: t("Choose session", "세션 선택") }, ...options]}
       />
-      <Textarea aria-label="전달 지시" value={text} onChange={(e) => onText(e.target.value)} />
+      <Textarea
+        aria-label={t("Handoff instruction", "전달 지시")}
+        value={text}
+        onChange={(e) => onText(e.target.value)}
+      />
       <Button disabled={!recipient || busy} onClick={onSend}>
-        전달
+        {t("Hand off", "전달")}
       </Button>
     </>
   );
@@ -372,7 +374,10 @@ export function ProjectWorkspace({
           if (alive) setEngines(v);
         })
         .catch((e) => {
-          if (alive) setError(errorMessage(e, "대화를 불러오지 못했어요."));
+          if (alive)
+            setError(
+              errorMessage(e, { en: "Couldn't load the chat.", ko: "대화를 불러오지 못했어요." }),
+            );
         });
     }
     return () => {
@@ -478,7 +483,7 @@ export function ProjectWorkspace({
   );
   const currentGit = session ? sessionGit[session.id] : undefined;
   const conversationOptions = [
-    { value: "", label: "새 대화" },
+    { value: "", label: t("New chat", "새 대화") },
     ...sessions
       .filter((s) => !!s.archived === showArchived)
       .map((s) => ({
@@ -534,7 +539,7 @@ export function ProjectWorkspace({
         projectId: currentProjectId,
         sessionId: actualSessionId,
         provider: sessionProvider || provider,
-        title: sessionTitle || "새 대화",
+        title: sessionTitle || t("New chat", "새 대화"),
         projectName,
       });
   }, [
@@ -546,6 +551,7 @@ export function ProjectWorkspace({
     sessionProvider,
     provider,
     onIdentity,
+    t,
   ]);
   const editForm = useRef<HTMLFormElement>(null);
   const queueEdit = useFollowupComposer(session?.id, !busy && !session?.reviewOnly, editForm);
@@ -568,7 +574,10 @@ export function ProjectWorkspace({
     (a, b) => paused || sameList(a, b),
   );
   const runError = useRunError(session?.id);
-  useFailureToast(`workspace-${useId()}`, error || runError.reason, "대화 작업을 마치지 못했어요.");
+  useFailureToast(`workspace-${useId()}`, error || runError.reason, {
+    en: "Couldn't finish the chat action.",
+    ko: "대화 작업을 마치지 못했어요.",
+  });
   const submission = useSubmittedDraft(draftKey, landing);
   const stopControls = useStopControls(active, !!active, call, submission.pending.at(-1)?.text);
   if (awaiting !== submission.pending.length > 0) setAwaiting(submission.pending.length > 0);
@@ -579,7 +588,9 @@ export function ProjectWorkspace({
     submission.pending.length ? submission.pending : session?.messages,
   );
   async function attempt(fn: () => Promise<void>) {
-    await execute(fn, (e) => errorMessage(e, "대화 작업을 마치지 못했어요."));
+    await execute(fn, (e) =>
+      errorMessage(e, t("Couldn't finish the chat action.", "대화 작업을 마치지 못했어요.")),
+    );
   }
   const selectSession = (
     s: Pick<Session, "id" | "projectId" | "provider" | "model" | "effort">,
@@ -642,7 +653,7 @@ export function ProjectWorkspace({
       }
     }
     if (!project) {
-      setError("프로젝트 폴더를 먼저 연결해 주세요.");
+      setError(t("Connect a project folder first.", "프로젝트 폴더를 먼저 연결해 주세요."));
       return;
     }
     if (!submission.claim()) return;
@@ -739,10 +750,7 @@ export function ProjectWorkspace({
   const settingsHistory = session?.settingsHistory;
   const context = session?.context;
   const statusText =
-    session && !submission.isPreviousFailure(session)
-      ? sessionStatusLabel(session, t) +
-        (session.status === "completed" ? " · 프로젝트 작업 기록에 저장됨" : "")
-      : null;
+    session && !submission.isPreviousFailure(session) ? completedStatus(session, t) : null;
   const sessionStatus = session?.status;
   const sessionKind = session?.kind;
   const sessionRunId = session?.runId;
@@ -772,7 +780,7 @@ export function ProjectWorkspace({
         {context && (
           <LazyDetails
             className="work-context"
-            summary="이번 작업에 전달한 프로젝트 메모리"
+            summary={t("Project memory passed to this task", "이번 작업에 전달한 프로젝트 메모리")}
             text={context}
           />
         )}
@@ -783,7 +791,16 @@ export function ProjectWorkspace({
         )}
       </div>
     );
-  }, [activities, settingsHistory, context, statusText, sessionStatus, sessionKind, sessionRunId]);
+  }, [
+    activities,
+    settingsHistory,
+    context,
+    statusText,
+    sessionStatus,
+    sessionKind,
+    sessionRunId,
+    t,
+  ]);
   useEffect(() => () => flushDraft(draftKey), [draftKey]);
 
   return (
@@ -793,7 +810,7 @@ export function ProjectWorkspace({
           className="session-tabbar app-tabbar app-tablist"
           hidden={compact}
           role="tablist"
-          aria-label="열린 세션"
+          aria-label={t("Open sessions", "열린 세션")}
         >
           {tabs
             .filter((s) => projects.some((p) => p.id === s.projectId) && !s.archived)
@@ -814,7 +831,7 @@ export function ProjectWorkspace({
                 <Button
                   variant="ghost"
                   size="icon"
-                  aria-label={`${s.title} 탭 닫기`}
+                  aria-label={t("Close {title} tab", "{title} 탭 닫기", { title: s.title })}
                   onClick={() => {
                     setPinned((old) => old.filter((id) => id !== s.id));
                     if (sessionId === s.id) newSession();
@@ -825,24 +842,20 @@ export function ProjectWorkspace({
               </div>
             ))}
           <Button variant="ghost" onClick={newSession}>
-            <Plus size={15} />새 대화
+            <Plus size={15} />
+            {t("New chat", "새 대화")}
           </Button>
         </div>
-        {!nativeWorkspace && (
-          <div className="workspace-notice">
-            프로젝트 연결과 실제 실행은 설치한 <strong>T2E Mac 앱</strong>
-            에서 이용해 주세요.
-          </div>
-        )}
+        {!nativeWorkspace && <MacAppNotice />}
 
         <ErrorLine>{route.error}</ErrorLine>
         <div className="work-layout">
           <div className="workspace-toolbar" hidden={compact}>
             {projects.length > 0 && (
               <div className="workspace-picker">
-                프로젝트
+                {t("Project", "프로젝트")}
                 <Select
-                  label="프로젝트 선택"
+                  label={t("Choose project", "프로젝트 선택")}
                   value={project?.id || ""}
                   onValueChange={(value) => {
                     setProjectId(value);
@@ -859,9 +872,9 @@ export function ProjectWorkspace({
             )}
             {project && (
               <div className="workspace-picker conversation-picker">
-                대화
+                {t("Chat", "대화")}
                 <Select
-                  label="대화 선택"
+                  label={t("Choose chat", "대화 선택")}
                   value={session?.id || ""}
                   onValueChange={(value) => {
                     const selected = sessions.find((s) => s.id === value);
@@ -875,7 +888,7 @@ export function ProjectWorkspace({
             <Button
               variant="ghost"
               size="icon"
-              aria-label="프로젝트 연결"
+              aria-label={t("Connect project", "프로젝트 연결")}
               disabled={!nativeWorkspace}
               onClick={() => {
                 setConnecting(true);
@@ -885,10 +898,10 @@ export function ProjectWorkspace({
             </Button>
           </div>
           <details className="session-management" hidden={compact && !settingsOpen}>
-            <summary>세션 관리</summary>
+            <summary>{t("Manage session", "세션 관리")}</summary>
             <div className="session-actions">
               <Checkbox checked={showArchived} onChange={(on) => setShowArchived(on)}>
-                아카이브
+                {t("Archive", "아카이브")}
               </Checkbox>
               {session && (
                 <>
@@ -900,7 +913,7 @@ export function ProjectWorkspace({
                       setRenaming(true);
                     }}
                   >
-                    이름 변경
+                    {t("Rename", "이름 변경")}
                   </Button>
                   <Button
                     variant="ghost"
@@ -918,22 +931,32 @@ export function ProjectWorkspace({
                       })
                     }
                   >
-                    {session.archived ? "복원" : "아카이브"}
+                    {session.archived ? t("Restore", "복원") : t("Archive", "아카이브")}
                   </Button>
                   <Button variant="ghost" size="sm" onClick={() => setHandoff(true)}>
-                    세션에 전달
+                    {t("Hand off to session", "세션에 전달")}
                   </Button>
                 </>
               )}
             </div>{" "}
             <details className="engine-connection-details">
-              <summary>실행기 연결 상태</summary>
+              <summary>{t("Runner connection status", "실행기 연결 상태")}</summary>
               <div className="engine-status">
                 <span className={engines?.claude.subscription ? "ready" : ""}>
-                  Claude Code · {engineStatus(engines?.claude, "구독 로그인 필요")}
+                  Claude Code ·{" "}
+                  {engineStatus(
+                    engines?.claude,
+                    t("Subscription sign-in needed", "구독 로그인 필요"),
+                    t,
+                  )}
                 </span>
                 <span className={engines?.codex.subscription ? "ready" : ""}>
-                  Codex · {engineStatus(engines?.codex, "ChatGPT 로그인 필요")}
+                  Codex ·{" "}
+                  {engineStatus(
+                    engines?.codex,
+                    t("ChatGPT sign-in needed", "ChatGPT 로그인 필요"),
+                    t,
+                  )}
                 </span>
                 <Button
                   variant="ghost"
@@ -942,7 +965,7 @@ export function ProjectWorkspace({
                   onClick={() => void attempt(async () => setEngines(await call("engines_status")))}
                 >
                   <RefreshCw size={14} />
-                  연결 확인
+                  {t("Check connection", "연결 확인")}
                 </Button>
               </div>
             </details>
@@ -952,10 +975,15 @@ export function ProjectWorkspace({
             {!project ? (
               <div className="work-empty">
                 <FolderPlus size={28} />
-                <h2>프로젝트 폴더를 연결하세요</h2>
-                <p>조직을 선택하고 로컬 폴더를 연결하면 대화·작업·메모리를 함께 관리합니다.</p>
+                <h2>{t("Connect a project folder", "프로젝트 폴더를 연결하세요")}</h2>
+                <p>
+                  {t(
+                    "Choose an organization and connect a local folder to manage chats, tasks and memory together.",
+                    "조직을 선택하고 로컬 폴더를 연결하면 대화·작업·메모리를 함께 관리합니다.",
+                  )}
+                </p>
                 <Button disabled={!nativeWorkspace} onClick={() => setConnecting(true)}>
-                  폴더 연결
+                  {t("Connect folder", "폴더 연결")}
                 </Button>
               </div>
             ) : (
@@ -1030,11 +1058,22 @@ export function ProjectWorkspace({
                             src="/brand/t2e-face-128.webp"
                             alt="T2E"
                           />
-                          <h3>{project.name}에서 무엇을 할까요?</h3>
-                          <p>이 프로젝트의 고정 메모리와 최근 작업 기록을 전달합니다.</p>
+                          <h3>
+                            {t("What should we do in {name}?", "{name}에서 무엇을 할까요?", {
+                              name: project.name,
+                            })}
+                          </h3>
                           <p>
-                            작업은 연결된 폴더에서 실행됩니다. 변경 사항은 ‘변경 파일’에서 확인할 수
-                            있습니다.
+                            {t(
+                              "The pinned memory and recent task records of this project are passed along.",
+                              "이 프로젝트의 고정 메모리와 최근 작업 기록을 전달합니다.",
+                            )}
+                          </p>
+                          <p>
+                            {t(
+                              "Tasks run in the connected folder. Check the changes in ‘Changed files’.",
+                              "작업은 연결된 폴더에서 실행됩니다. 변경 사항은 ‘변경 파일’에서 확인할 수 있습니다.",
+                            )}
                           </p>
                         </div>
                       )}
@@ -1087,7 +1126,10 @@ export function ProjectWorkspace({
                       {hasDeploymentActivity(session) && <DeploymentChatCard session={session} />}
                       {session?.error && !submission.isPreviousFailure(session) && (
                         <ErrorLine>
-                          {errorMessage(session.error, "대화 작업을 마치지 못했어요.")}
+                          {errorMessage(
+                            session.error,
+                            t("Couldn't finish the chat action.", "대화 작업을 마치지 못했어요."),
+                          )}
                         </ErrorLine>
                       )}
                     </div>
@@ -1112,9 +1154,14 @@ export function ProjectWorkspace({
                       attachment={attachment}
                       className={`work-compose ${inputGroup}`}
                       toolbarClass="work-compose-toolbar"
-                      label="프로젝트 작업 요청"
+                      label={t("Project task request", "프로젝트 작업 요청")}
                       placeholder={
-                        session ? "이어서 요청하세요" : "이 프로젝트에서 할 일을 입력하세요"
+                        session
+                          ? t("Ask a follow-up", "이어서 요청하세요")
+                          : t(
+                              "Type what to do in this project",
+                              "이 프로젝트에서 할 일을 입력하세요",
+                            )
                       }
                       value={prompt}
                       onChange={(text) => {
@@ -1148,7 +1195,7 @@ export function ProjectWorkspace({
                           onChooseRunner: () => {
                             chosenRunnerThread.current = session?.id || null;
                           },
-                          label: "실행기 선택",
+                          label: t("Choose runner", "실행기 선택"),
                           provider,
                           disabled: providerLocked,
                           onChangeProvider: changeProvider,
@@ -1183,7 +1230,7 @@ export function ProjectWorkspace({
                         busy: busy || sending,
                         sendDisabled:
                           !engines?.nodeFound || !hasProvider || route.pending || !!route.error,
-                        sendLabel: session ? "이어서 실행" : "실행",
+                        sendLabel: session ? t("Continue", "이어서 실행") : t("Run", "실행"),
                         className: "work-send",
                         stopDisabled: busy,
                         ...stopControls,
@@ -1233,11 +1280,16 @@ export function ProjectWorkspace({
         <Dialog open={renaming} onOpenChange={setRenaming}>
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>세션 이름 변경</DialogTitle>
-              <DialogDescription>실행기와 관계없이 이름을 바꿀 수 있어요.</DialogDescription>
+              <DialogTitle>{t("Rename session", "세션 이름 변경")}</DialogTitle>
+              <DialogDescription>
+                {t(
+                  "You can rename it whatever the runner.",
+                  "실행기와 관계없이 이름을 바꿀 수 있어요.",
+                )}
+              </DialogDescription>
             </DialogHeader>
             <Input
-              aria-label="새 세션 이름"
+              aria-label={t("New session name", "새 세션 이름")}
               value={sessionName}
               onChange={(e) => setSessionName(e.target.value)}
             />
@@ -1255,17 +1307,19 @@ export function ProjectWorkspace({
                 })
               }
             >
-              저장
+              {t("Save", "저장")}
             </Button>
           </DialogContent>
         </Dialog>
         <Dialog open={handoff} onOpenChange={setHandoff}>
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>다른 세션에 전달</DialogTitle>
+              <DialogTitle>{t("Hand off to another session", "다른 세션에 전달")}</DialogTitle>
               <DialogDescription>
-                현재 세션의 마지막 응답을 전달하고, 선택한 세션이 실행 중이면 작업을 마친 뒤
-                전달합니다.
+                {t(
+                  "Passes the last reply of this session. If the chosen session is running, it is passed after that task finishes.",
+                  "현재 세션의 마지막 응답을 전달하고, 선택한 세션이 실행 중이면 작업을 마친 뒤 전달합니다.",
+                )}
               </DialogDescription>
             </DialogHeader>
             <HandoffForm

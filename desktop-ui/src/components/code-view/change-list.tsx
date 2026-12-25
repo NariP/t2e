@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import type { ChangedFile } from "@/lib/code-view";
 import { MenuButton } from "../ui/rows";
 
@@ -23,8 +24,9 @@ export function ChangeList({
   path: string;
   pick: (path: string) => void;
 }) {
-  if (!changes) return failed ? null : <output>불러오는 중…</output>;
-  if (!changes.files.length) return <p>바뀐 파일이 없어요.</p>;
+  const t = useText();
+  if (!changes) return failed ? null : <output>{t("Loading…", "불러오는 중…")}</output>;
+  if (!changes.files.length) return <p>{t("No changed files.", "바뀐 파일이 없어요.")}</p>;
   return (
     <ul className="code-view-list">
       {changes.files.map((f) => (

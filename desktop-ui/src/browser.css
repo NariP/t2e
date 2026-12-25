@@ -163,7 +163,7 @@
   color: var(--foreground);
   font: inherit;
 }
-.browser-profile-fields label:has(input[aria-label="자동 입력 주소"]) {
+.browser-profile-fields label[data-field="street-address"] {
   grid-column: 1 / -1;
 }
 .browser-autofill-help {

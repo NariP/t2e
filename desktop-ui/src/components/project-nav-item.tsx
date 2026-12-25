@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import type { Project } from "@/lib/workspace";
 import { Plus, Unplug } from "lucide-react";
 import type { ReactNode } from "react";
@@ -34,10 +35,14 @@ export function ProjectNavItem({
   onRemove: () => void;
   row: (session: NavRow) => ReactNode;
 }) {
+  const t = useText();
   const shown = showAll
     ? sessions
     : sessions.filter((s, index) => index < SHORT || s.id === sessionId);
-  const foldLabel = showAll ? "접기" : "더 보기";
+  const foldLabel = showAll ? t("Collapse", "접기") : t("Show more", "더 보기");
+  const foldName = showAll
+    ? t("Collapse {name} chats", "{name} 대화 접기", { name })
+    : t("Show more {name} chats", "{name} 대화 더 보기", { name });
   return (
     <details open>
       <summary>
@@ -54,7 +59,7 @@ export function ProjectNavItem({
         <Button
           variant="ghost"
           size="icon-xs"
-          aria-label={`${name} 새 대화`}
+          aria-label={t("New chat in {name}", "{name} 새 대화", { name })}
           onClick={(e) => {
             e.preventDefault();
             onOpen({ projectId: id, provider: "claude", prompt: "", nonce: Date.now() });
@@ -65,7 +70,7 @@ export function ProjectNavItem({
         <Button
           variant="destructive"
           size="icon-xs"
-          aria-label={`${name} 프로젝트 제거`}
+          aria-label={t("Remove project {name}", "{name} 프로젝트 제거", { name })}
           onClick={(e) => {
             e.preventDefault();
             onRemove();
@@ -81,13 +86,19 @@ export function ProjectNavItem({
           size="xs"
           className="project-nav-more"
           aria-expanded={showAll}
-          aria-label={`${name} 대화 ${foldLabel}`}
+          aria-label={foldName}
           onClick={onToggle}
         >
           {foldLabel}
         </Button>
       )}
-      {!sessions.length && <small>{archived ? "보관한 대화 없음" : "새 대화를 시작하세요"}</small>}
+      {!sessions.length && (
+        <small>
+          {archived
+            ? t("No archived chats", "보관한 대화 없음")
+            : t("Start a new chat", "새 대화를 시작하세요")}
+        </small>
+      )}
     </details>
   );
 }
