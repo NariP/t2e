@@ -8,6 +8,7 @@ import {
   phonePanels,
   phoneRoute,
 } from "../src/lib/phone-panels.ts";
+import { textFor } from "../src/lib/translation.ts";
 
 test("every panel says how the phone opens it or that it is Mac-only", () => {
   assert.deepEqual(Object.keys(phonePanels).sort(), [...builtinPanelIds].sort());
@@ -42,5 +43,5 @@ test("the phone opens a panel it has and names a Mac-only one instead of doing n
   openPhonePanel("terminal", open, macOnly);
   openPhonePanel("addon:sample", open, macOnly);
   assert.deepEqual(calls, ["deployments:team", "tasks:", "mac:터미널", "mac:애드온"]);
-  assert.match(macOnlyNotice("터미널"), /^터미널.*Mac 전용 기능이에요$/);
+  assert.match(macOnlyNotice(textFor("ko"), "터미널"), /^터미널.*Mac 전용 기능이에요$/);
 });

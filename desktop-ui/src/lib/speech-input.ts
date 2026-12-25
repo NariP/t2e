@@ -1,6 +1,8 @@
+import type { Text } from "@/features/organizations/language";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { displayLanguage, ignoreOptional, optionalRead, optionalSync } from "./error-text.ts";
+import { currentText, textError } from "./translation.ts";
 
 export type SpeechEvent = {
   id: string;
@@ -42,8 +44,11 @@ const browserRecognizer = () => {
   const w = window as SpeechWindow;
   return w.SpeechRecognition ?? w.webkitSpeechRecognition;
 };
-export const speechFallback =
-  "휴대폰 키보드의 마이크로도 입력할 수 있어요. iPhone에서는 Safari로 열고 Siri 또는 받아쓰기 설정을 확인해 주세요.";
+export const speechFallback = (t: Text) =>
+  t(
+    "You can also type with the microphone on your phone's keyboard. On iPhone, open this in Safari and check the Siri or Dictation settings.",
+    "휴대폰 키보드의 마이크로도 입력할 수 있어요. iPhone에서는 Safari로 열고 Siri 또는 받아쓰기 설정을 확인해 주세요.",
+  );
 
 async function nativeStartFailure(stage: "listener" | "start", error: unknown): Promise<never> {
   const detail = (error instanceof Error ? `${error.name}: ${error.message}` : String(error))
@@ -55,21 +60,70 @@ async function nativeStartFailure(stage: "listener" | "start", error: unknown): 
       value: { at: new Date().toISOString(), stage, detail },
     }),
   );
-  throw new Error(
+  throw textError((t) =>
     stage === "listener"
-      ? "티투이의 음성 입력 연결을 준비하지 못했어요. 다시 시도해 주세요."
-      : "티투이가 Mac에 음성 입력 시작을 요청하지 못했어요. 다시 시도해 주세요.",
+      ? t(
+          "T2E couldn't prepare the voice input connection. Try again.",
+          "티투이의 음성 입력 연결을 준비하지 못했어요. 다시 시도해 주세요.",
+        )
+      : t(
+          "T2E couldn't ask the Mac to start voice input. Try again.",
+          "티투이가 Mac에 음성 입력 시작을 요청하지 못했어요. 다시 시도해 주세요.",
+        ),
   );
 }
 
 function recognitionError(code: string) {
-  if (code === "not-allowed") return "이 사이트의 마이크·음성 인식 권한을 허용해 주세요.";
+  const t = currentText();
+  if (code === "not-allowed")
+    return t(
+      "Allow microphone and speech recognition for this site.",
+      "이 사이트의 마이크·음성 인식 권한을 허용해 주세요.",
+    );
   if (code === "service-not-allowed" || code === "language-not-supported")
-    return `기기의 음성 인식 서비스를 사용할 수 없어요. ${speechFallback}`;
-  if (code === "no-speech") return "음성이 들리지 않았어요. 마이크를 누르고 다시 말해 주세요.";
+    return t(
+      "The device's speech recognition service isn't available. {fallback}",
+      "기기의 음성 인식 서비스를 사용할 수 없어요. {fallback}",
+      { fallback: speechFallback(t) },
+    );
+  if (code === "no-speech")
+    return t(
+      "No voice was heard. Press the microphone and speak again.",
+      "음성이 들리지 않았어요. 마이크를 누르고 다시 말해 주세요.",
+    );
   if (code === "audio-capture")
-    return "휴대폰의 마이크를 사용할 수 없어요. 다른 앱의 녹음·통화가 끝난 뒤 다시 시도해 주세요.";
-  return "음성 인식을 완료하지 못했어요. 네트워크 연결을 확인하거나 키보드의 받아쓰기를 사용해 주세요.";
+    return t(
+      "The phone's microphone isn't available. Try again after recording or calls in other apps end.",
+      "휴대폰의 마이크를 사용할 수 없어요. 다른 앱의 녹음·통화가 끝난 뒤 다시 시도해 주세요.",
+    );
+  return t(
+    "Speech recognition didn't finish. Check the network connection or use the keyboard's dictation.",
+    "음성 인식을 완료하지 못했어요. 네트워크 연결을 확인하거나 키보드의 받아쓰기를 사용해 주세요.",
+  );
+}
+
+function stopError() {
+  const t = currentText();
+  return t(
+    "Voice input didn't finish. Try again.",
+    "음성 입력을 마치지 못했어요. 다시 시도해 주세요.",
+  );
+}
+
+function silentServiceError() {
+  const t = currentText();
+  return t(
+    "The speech recognition service isn't responding. {fallback}",
+    "음성 인식 서비스가 응답하지 않아요. {fallback}",
+    { fallback: speechFallback(t) },
+  );
+}
+
+function micStartError() {
+  const t = currentText();
+  return t("The microphone couldn't start. {fallback}", "마이크를 시작하지 못했어요. {fallback}", {
+    fallback: speechFallback(t),
+  });
 }
 
 export const speechDriver: SpeechDriver = {
@@ -104,7 +158,7 @@ export const speechDriver: SpeechDriver = {
               id,
               state: "error",
               text: "",
-              message: "음성 입력을 마치지 못했어요. 다시 시도해 주세요.",
+              message: stopError(),
             });
           });
         },
@@ -115,13 +169,19 @@ export const speechDriver: SpeechDriver = {
       };
     }
     if (!window.isSecureContext)
-      throw Error(
-        "마이크 입력은 HTTPS 원격 주소에서 사용할 수 있어요. 티투이 설정의 원격 연결 주소로 다시 열어 주세요.",
+      throw textError((t) =>
+        t(
+          "Microphone input works on an HTTPS remote address. Open this again from the remote access address in T2E settings.",
+          "마이크 입력은 HTTPS 원격 주소에서 사용할 수 있어요. 티투이 설정의 원격 연결 주소로 다시 열어 주세요.",
+        ),
       );
     const Constructor = browserRecognizer();
     if (!Constructor)
-      throw Error(
-        "이 브라우저는 음성 입력을 지원하지 않아요. Mac 앱이나 키보드의 받아쓰기를 사용해 주세요.",
+      throw textError((t) =>
+        t(
+          "This browser doesn't support voice input. Use the Mac app or the keyboard's dictation.",
+          "이 브라우저는 음성 입력을 지원하지 않아요. Mac 앱이나 키보드의 받아쓰기를 사용해 주세요.",
+        ),
       );
     const recognition = new Constructor();
     let text = "";
@@ -189,14 +249,11 @@ export const speechDriver: SpeechDriver = {
     };
     signal?.addEventListener("abort", cancel, { once: true });
     const timer = setTimeout(stop, listeningLimit);
-    const startTimer = setTimeout(
-      () => finish("error", `음성 인식 서비스가 응답하지 않아요. ${speechFallback}`),
-      15000,
-    );
+    const startTimer = setTimeout(() => finish("error", silentServiceError()), 15000);
     try {
       recognition.start();
     } catch {
-      finish("error", `마이크를 시작하지 못했어요. ${speechFallback}`);
+      finish("error", micStartError());
     }
     return { stop, cancel };
   },

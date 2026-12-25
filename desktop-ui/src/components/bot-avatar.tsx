@@ -25,8 +25,6 @@ export type BotMood =
   | "fail"
   | "sleep"
   | "paused";
-export const BOT_COLORS = SPIRIT_COLORS.map((c) => ({ id: c.id, label: c.label, value: c.body }));
-export const BOT_TAILS = SPIRIT_TAILS.map((t) => ({ id: t.id, label: t.label }));
 
 function hash(s: string): number {
   let h = 0x811c9dc5;

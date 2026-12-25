@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { errorMessage } from "@/lib/error-text";
 import { localDateKey } from "@/lib/format";
 import { type Notice, refreshInbox } from "@/lib/inbox-store";
@@ -17,6 +18,7 @@ import { Input, Textarea } from "./ui/input";
 import "./notice-todo.css";
 
 export function NoticeTodo({ notice, compact = false }: { notice: Notice; compact?: boolean }) {
+  const t = useText();
   const [open, setOpen] = useState(false);
   const { busy, error, run: execute } = useAction("");
   const [saved, setSaved] = useState<LinkedTodo | null>(null);
@@ -24,7 +26,7 @@ export function NoticeTodo({ notice, compact = false }: { notice: Notice; compac
   const [date, setDate] = useState(localDateKey);
   const [content, setContent] = useState("");
   async function begin() {
-    const display = noticeCardDisplay(notice);
+    const display = noticeCardDisplay(notice, t);
     setTitle((display.action || display.title || notice.title).slice(0, 200));
     setDate(localDateKey());
     setContent(

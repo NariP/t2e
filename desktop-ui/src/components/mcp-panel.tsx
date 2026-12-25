@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { useHide } from "@/lib/hide-mode";
@@ -23,6 +24,7 @@ const statuses: Record<string, string> = {
   disabled: "사용 안 함",
 };
 export function McpPanel({ scope, active }: { scope: string; active: boolean }) {
+  const t = useText();
   const [org = "", location = "", scopedProject = ""] = scope.split(":");
   const data = useWorkspaceProjects(org);
   const [selected, setSelected] = useState(
@@ -46,7 +48,7 @@ export function McpPanel({ scope, active }: { scope: string; active: boolean }) 
       (item) => item.id === claudeProfiles.activeProfileId || item.isActive,
     ) ?? null;
   const activeClaudeDisplay = activeClaudeProfile
-    ? displayProfileMeta(activeClaudeProfile, hide)
+    ? displayProfileMeta(activeClaudeProfile, hide, t)
     : null;
   useEffect(() => {
     alive.current = true;

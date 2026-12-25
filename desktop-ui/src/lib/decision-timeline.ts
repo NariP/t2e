@@ -1,3 +1,4 @@
+import type { Text } from "@/features/organizations/language";
 import type { Approval, DecisionRecord } from "./workspace";
 
 export type PendingDecision = { approval: Approval; sessionId: string };
@@ -34,30 +35,30 @@ function answerSummary(answer: string) {
   return flat.length > 80 ? `${flat.slice(0, 79)}…` : flat;
 }
 
-const loginReceipts: Record<string, string> = {
-  filled: "✓ 입력됨",
-  changed: "입력칸이 바뀜",
-  answered: "✓ 입력됨",
-};
+function loginReceipt(t: Text, state: string) {
+  if (state === "changed") return t("Input field changed", "입력칸이 바뀜");
+  return t("✓ Entered", "✓ 입력됨");
+}
 
 export function isClosedDecision(record: DecisionRecord) {
   return closedStates.has(record.state) || record.answer === "expired";
 }
 
-export function outcomeText(record: DecisionRecord) {
-  if (isClosedDecision(record)) return "만료됨";
-  if (record.state === "denied" || record.answer === "deny") return "✕ 거절됨";
+export function outcomeText(record: DecisionRecord, t: Text) {
+  if (isClosedDecision(record)) return t("Expired", "만료됨");
+  if (record.state === "denied" || record.answer === "deny") return t("✕ Denied", "✕ 거절됨");
   switch (record.kind) {
     case "question":
-      return `답변: ${answerSummary(record.answer)}`;
+      return t("Answer: {answer}", "답변: {answer}", { answer: answerSummary(record.answer) });
     case "loginCode":
-      return loginReceipts[record.state] ?? "✓ 입력됨";
+      return loginReceipt(t, record.state);
     case "gitConnection":
       return "✓ GitHub 연결됨";
   }
-  if (record.plan) return "✓ 계획 승인";
-  if (record.answer === "approve_run") return "✓ 실행됨 · 이 작업 동안 허용";
-  return "✓ 실행됨 · 이번만 허용";
+  if (record.plan) return t("✓ Plan approved", "✓ 계획 승인");
+  if (record.answer === "approve_run")
+    return t("✓ Ran · allowed for this task", "✓ 실행됨 · 이 작업 동안 허용");
+  return t("✓ Ran · allowed this once", "✓ 실행됨 · 이번만 허용");
 }
 
 export function answeredApproval(record: DecisionRecord): Approval {

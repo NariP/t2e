@@ -1,5 +1,6 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { addonSlashCommands, useInstalledAddons } from "@/features/addons/model";
+import { useText } from "@/features/organizations/language";
 import { matchMentionBots } from "@/lib/bot-mentions";
 import { mentionOf, useBots } from "@/lib/bots";
 import { cachedSkills } from "@/lib/engine-command-cache";
@@ -11,7 +12,13 @@ import {
 import { findTrigger, rankByName, replaceTrigger } from "@/lib/inline-trigger";
 import { signals } from "@/lib/signals";
 import { tagRanges } from "@/lib/skill-tags";
-import { type SlashCommand, filterSlash, matchSlash, slashRequest } from "@/lib/slash-commands";
+import {
+  type ListedSlash,
+  type SlashCommand,
+  filterSlash,
+  matchSlash,
+  slashRequest,
+} from "@/lib/slash-commands";
 import { useEngineCommands } from "@/lib/use-engine-commands";
 import type { Session } from "@/lib/workspace";
 import { type KeyboardEvent, type SyntheticEvent, useId, useMemo, useRef, useState } from "react";
@@ -20,7 +27,7 @@ import { InlineMenu, type InlineMenuItem } from "./inline-menu";
 import { Button } from "./ui/button";
 import { useWorkbench } from "./workbench";
 
-type Command = SlashCommand | EngineCommand;
+type Command = ListedSlash | EngineCommand;
 type Entry = { item: InlineMenuItem; pick: () => void };
 const GROUPS = ["스킬", "실행기 명령", "화면", "동작"];
 function describe(c: Command): InlineMenuItem {
@@ -82,6 +89,7 @@ export function useSlashLauncher({
   onModel: () => void;
   onAttach: () => void;
 }) {
+  const t = useText();
   const { open } = useWorkbench();
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
@@ -133,7 +141,7 @@ export function useSlashLauncher({
   function entries(): Entry[] {
     const word = trigger ? trigger.char + trigger.query : value;
     const found = (allowSlash: boolean) => [
-      ...(allowSlash ? filterSlash(word, addonCommands) : []),
+      ...(allowSlash ? filterSlash(word, t, addonCommands) : []),
       ...filterEngineCommands(word, engineCommands),
     ];
     if (searching)

@@ -7,6 +7,7 @@ import {
   progress,
   stepState,
 } from "../src/lib/plan-view.ts";
+import { textFor } from "../src/lib/translation.ts";
 const steps: PlanStep[] = [
   { id: "s1", title: "목록", after: [], sessionId: "a" },
   { id: "s2", title: "상세", after: [], sessionId: "b" },
@@ -47,12 +48,15 @@ test("branch stack follows PR targets and warns on deep or orphaned stacks", () 
     pr: { number: branch.length, state, base },
     changed: 0,
   });
-  const tree = branchTree([
-    g("feat/a", "develop", "MERGED"),
-    g("feat/b", "feat/a"),
-    g("feat/c", "feat/b"),
-    g("feat/d", "feat/c"),
-  ]);
+  const tree = branchTree(
+    [
+      g("feat/a", "develop", "MERGED"),
+      g("feat/b", "feat/a"),
+      g("feat/c", "feat/b"),
+      g("feat/d", "feat/c"),
+    ],
+    textFor("ko"),
+  );
   assert.equal(tree.length, 1);
   assert.equal(tree[0].branch, "develop");
   const a = tree[0].children[0];

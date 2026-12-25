@@ -1,3 +1,4 @@
+import { type Text, useText } from "@/features/organizations/language";
 import { useEffect, useState } from "react";
 import { ignoreOptional } from "./error-text";
 import { modelLabel } from "./model-tiers";
@@ -21,11 +22,17 @@ export type BotRoute = {
 const isSameModel = (ran: string, next: string) =>
   ran === next || ran.split("-").includes(next) || ran.startsWith(`${next}-`);
 
-function leadLabel(provider: Provider, answer?: Answer, writing?: string | null) {
-  const model = answer?.model ? modelLabel(answer.model) : `${providerName(provider)} 기본 모델`;
+function leadLabel(t: Text, provider: Provider, answer?: Answer, writing?: string | null) {
+  const model = answer?.model
+    ? modelLabel(answer.model, t)
+    : t("{provider} default model", "{provider} 기본 모델", { provider: providerName(provider) });
   if (writing && answer?.model && !isSameModel(writing, answer.model))
-    return `지금 ${modelLabel(writing)} → 다음부터 ${model}`;
-  return `지휘 · ${model}${answer?.effort ? ` ${answer.effort}` : ""}`;
+    return t("Now {now} → from next time {model}", "지금 {now} → 다음부터 {model}", {
+      now: modelLabel(writing, t),
+      model,
+    });
+  const effort = answer?.effort ? ` ${answer.effort}` : "";
+  return t("Lead · {model}{effort}", "지휘 · {model}{effort}", { model, effort });
 }
 
 export function useBotRoute(
@@ -33,6 +40,7 @@ export function useBotRoute(
     | Pick<Session, "id" | "provider" | "status" | "kind" | "permissionMode" | "runModel" | "botId">
     | undefined,
 ): BotRoute | undefined {
+  const t = useText();
   const id = session?.kind === "bot-chat" ? session.id : "";
   const last = session?.provider ?? "claude";
   const [saved, save] = useStored(`t2e.bot-runner.${id}`);
@@ -66,7 +74,7 @@ export function useBotRoute(
     botId: session?.botId ?? "",
     provider,
     pinned: manual,
-    label: leadLabel(provider, answer, session?.status === "running" ? session.runModel : null),
+    label: leadLabel(t, provider, answer, session?.status === "running" ? session.runModel : null),
     permission: session?.permissionMode === "ask" ? "ask" : "guarded",
     send: { provider: runner, manualRunner: manual, model: "", effort: "" },
     choose: (next) => save(next),

@@ -1,3 +1,4 @@
+import type { Text } from "@/features/organizations/language";
 import type { Notice } from "./inbox-store";
 import { talkRank } from "./notice-policy.ts";
 
@@ -41,7 +42,7 @@ export function noticeDisplay(notice: Notice) {
   };
 }
 
-export function noticeCardDisplay(notice: Notice) {
+export function noticeCardDisplay(notice: Notice, t: Text) {
   const display = noticeDisplay(notice);
   if (notice.service === "google-calendar")
     return { ...display, action: null, summaryState: "calendar" as const };
@@ -49,7 +50,7 @@ export function noticeCardDisplay(notice: Notice) {
     return {
       ...display,
       title: "",
-      body: "광고·스팸은 자동 요약하지 않아요.",
+      body: t("Ads and spam aren't summarized automatically.", "광고·스팸은 자동 요약하지 않아요."),
       action: null,
       summaryState: "skipped" as const,
     };
@@ -57,7 +58,10 @@ export function noticeCardDisplay(notice: Notice) {
     return {
       ...display,
       title: "",
-      body: "보관한 알림은 원문에서 확인해 주세요.",
+      body: t(
+        "Check archived notifications in the original.",
+        "보관한 알림은 원문에서 확인해 주세요.",
+      ),
       action: null,
       summaryState: "skipped" as const,
     };
@@ -66,7 +70,9 @@ export function noticeCardDisplay(notice: Notice) {
     return {
       ...display,
       title: notice.summary.request,
-      body: notice.summary.evidence ? `근거 · ${notice.summary.evidence}` : "",
+      body: notice.summary.evidence
+        ? t("Basis · {evidence}", "근거 · {evidence}", { evidence: notice.summary.evidence })
+        : "",
       action: notice.summary.action,
       summaryState: "ready" as const,
     };
@@ -75,8 +81,11 @@ export function noticeCardDisplay(notice: Notice) {
     title: "",
     body:
       notice.summary.status === "failed"
-        ? "AI 요약을 불러오지 못했어요. 원문에서 확인해 주세요."
-        : "AI 요약을 준비하고 있어요.",
+        ? t(
+            "Couldn't load the AI summary. Check the original.",
+            "AI 요약을 불러오지 못했어요. 원문에서 확인해 주세요.",
+          )
+        : t("Preparing the AI summary…", "AI 요약을 준비하고 있어요."),
     action: null,
     summaryState: notice.summary.status === "failed" ? ("failed" as const) : ("pending" as const),
   };

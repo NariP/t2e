@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { useWorkspaceSelect } from "@/lib/bots";
 import { codePlaces, samePlaces } from "@/lib/code-places";
 import { type CodeTarget, codeView, useCodeTarget } from "@/lib/code-view";
@@ -103,8 +104,9 @@ function CodeBody({ projectId, target }: Props) {
 }
 
 function CodePlacePicker({ projectId, target }: Props) {
+  const t = useText();
   const { direct, places } = useWorkspaceSelect(
-    (data) => codePlaces(data, projectId, target.sessionId),
+    (data) => codePlaces(data, projectId, target.sessionId, t),
     samePlaces,
   );
   const [picked, setPicked] = useState("");

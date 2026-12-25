@@ -1,3 +1,4 @@
+import { type Text, useText } from "@/features/organizations/language";
 import { type BotView, duration, sessionIndex, useBotViewOfChat } from "@/lib/bots";
 import { openCaptureSource } from "@/lib/capture-records";
 import { taskModel, tierLabel } from "@/lib/model-tiers";
@@ -39,20 +40,21 @@ export type BotTaskCounts = {
 };
 
 export function useBotTaskRows({ bot, sessions }: BotView) {
+  const t = useText();
   const rows = useMemo(() => {
-    const { open, failed, done } = bot ? taskRows(bot, sessions) : noTasks;
+    const { open, failed, done } = bot ? taskRows(bot, sessions, t) : noTasks;
     const warn = open.filter((row) => row.state === "warn");
     const busy = open.filter((row) => row.state !== "warn");
     const waiting = busy.filter((row) => row.state === "wait").length;
     return { open, done, warn, busy, waiting, failed };
-  }, [bot, sessions]);
+  }, [bot, sessions, t]);
   const counts = {
     warn: rows.warn.length,
     failed: rows.failed.length,
     running: rows.busy.length - rows.waiting,
     waiting: rows.waiting,
     done: rows.done.length,
-    today: rows.done.filter((row) => dayBucket(row.endedAt) === "오늘").length,
+    today: rows.done.filter((row) => dayBucket(row.endedAt) === "today").length,
   };
   return { ...rows, counts };
 }
@@ -184,10 +186,10 @@ export function BotFlowsLive({
 }
 const HIDE_KEY = "t2e.bot-flows-hidden";
 
-function rowBadgeLabel(row: TaskRow, session?: Session): string {
-  if (row.state !== "run") return stateLabel[row.state];
-  const tier = session ? tierLabel(taskModel(session).tier) : undefined;
-  return tier || row.stage || stateLabel[row.state];
+function rowBadgeLabel(t: Text, row: TaskRow, session?: Session): string {
+  if (row.state !== "run") return stateLabel(t, row.state);
+  const tier = session ? tierLabel(t, taskModel(session).tier) : undefined;
+  return tier || row.stage || stateLabel(t, row.state);
 }
 
 export function TaskLine({
@@ -197,6 +199,7 @@ export function TaskLine({
   open,
   onToggle,
 }: { row: TaskRow; all: TaskRow[]; sessions: Session[]; open: boolean; onToggle: () => void }) {
+  const t = useText();
   const session = row.sessionId ? sessionIndex(sessions).get(row.sessionId) : undefined;
   const start = row.createdAt ? Date.parse(row.createdAt) : Number.NaN;
   const running = isOpen(row.state);
@@ -204,13 +207,13 @@ export function TaskLine({
   const end = running ? now : Date.parse(session?.updatedAt || "");
   const elapsed =
     session && Number.isFinite(start) && Number.isFinite(end)
-      ? duration(Math.max(0, end - start))
+      ? duration(t, Math.max(0, end - start))
       : "";
-  const flow = open ? trail(row, all) : "";
+  const flow = open ? trail(row, all, t) : "";
   const progress = useTaskProgress(row.sessionId, running);
-  const doing = progressLine(progress) || row.now;
+  const doing = progressLine(t, progress) || row.now;
   const isChild = row.depth > 0;
-  const badgeText = rowBadgeLabel(row, session);
+  const badgeText = rowBadgeLabel(t, row, session);
   const indentPx = isChild ? 50 + Math.min(row.depth, 3) * 14 : undefined;
   return (
     <div className={`task-line${open ? " is-open" : ""}${isChild ? " is-child" : ""}`}>

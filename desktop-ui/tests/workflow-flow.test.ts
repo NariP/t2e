@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { renderComponent } from "../../tests/support/ui.mjs";
 import { draftRows } from "../src/lib/addon-draft.ts";
+import { textFor } from "../src/lib/translation.ts";
 
 const flow = [
   {
@@ -22,7 +23,7 @@ const flow = [
 ];
 
 test("the save card lists nested steps in order and keeps their code to read", () => {
-  const rows = draftRows({ manifest: { steps: flow }, files: {} } as never);
+  const rows = draftRows({ manifest: { steps: flow }, files: {} } as never, textFor("ko"));
   assert.deepEqual(
     rows.map((row) => `${row.label} ${row.value}`),
     [

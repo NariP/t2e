@@ -1,4 +1,5 @@
 import { ConversationStrip } from "@/features/creative/Progress";
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { useBotRoute } from "@/lib/bot-route";
 import { earlierChatIds, publishRemoteWorkspace } from "@/lib/bots";
@@ -66,6 +67,7 @@ import { WorkActivities } from "./work-activities";
 import { PanelOpener } from "./workbench";
 import "./remote.css";
 export default function RemoteApp() {
+  const t = useText();
   const [voiceActive, setVoiceActive] = useState(false);
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [ready, setReady] = useState(false);
@@ -542,7 +544,7 @@ export default function RemoteApp() {
     setOutbox((items) => items.filter((x) => x.clientMessageId !== item.clientMessageId));
   }
   const text = prompt.trim();
-  const typedCommand = phoneCommand(text);
+  const typedCommand = phoneCommand(text, t);
   const isCommand = !!typedCommand;
   const active = ["queued", "running", "waiting"].includes(session?.status || "");
   const stopControls = useStopControls(session, active, call, inFlightOutgoing?.prompt);
@@ -756,7 +758,7 @@ export default function RemoteApp() {
 
   const renderSlashMenu = () => {
     if (queueEdit.editing || !identity.execute) return null;
-    const matches = text.startsWith("/") && !text.includes(" ") ? matchPhoneCommands(text) : [];
+    const matches = text.startsWith("/") && !text.includes(" ") ? matchPhoneCommands(text, t) : [];
     const shouldShowCommands = matches.length > 0;
     if (shouldShowCommands)
       return (

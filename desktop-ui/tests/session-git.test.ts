@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type SessionGit, mergeTarget, prLabel } from "../src/lib/session-git-format.ts";
+import { textFor } from "../src/lib/translation.ts";
 
 const base: SessionGit = {
   repo: "repo",
@@ -19,57 +20,69 @@ const base: SessionGit = {
 };
 
 test("prLabel formats open, draft, merged, closed and empty PR states", () => {
-  assert.equal(prLabel(base), null);
+  assert.equal(prLabel(base, textFor("ko")), null);
   assert.equal(
-    prLabel({
-      ...base,
-      pr: {
-        number: 12,
-        url: "https://github.com/org/repo/pull/12",
-        state: "OPEN",
-        base: "main",
-        draft: false,
+    prLabel(
+      {
+        ...base,
+        pr: {
+          number: 12,
+          url: "https://github.com/org/repo/pull/12",
+          state: "OPEN",
+          base: "main",
+          draft: false,
+        },
       },
-    }),
+      textFor("ko"),
+    ),
     "PR #12 열림",
   );
   assert.equal(
-    prLabel({
-      ...base,
-      pr: {
-        number: 12,
-        url: "https://github.com/org/repo/pull/12",
-        state: "OPEN",
-        base: "main",
-        draft: true,
+    prLabel(
+      {
+        ...base,
+        pr: {
+          number: 12,
+          url: "https://github.com/org/repo/pull/12",
+          state: "OPEN",
+          base: "main",
+          draft: true,
+        },
       },
-    }),
+      textFor("ko"),
+    ),
     "PR #12 초안",
   );
   assert.equal(
-    prLabel({
-      ...base,
-      pr: {
-        number: 12,
-        url: "https://github.com/org/repo/pull/12",
-        state: "MERGED",
-        base: "main",
-        draft: false,
+    prLabel(
+      {
+        ...base,
+        pr: {
+          number: 12,
+          url: "https://github.com/org/repo/pull/12",
+          state: "MERGED",
+          base: "main",
+          draft: false,
+        },
       },
-    }),
+      textFor("ko"),
+    ),
     "PR #12 머지됨",
   );
   assert.equal(
-    prLabel({
-      ...base,
-      pr: {
-        number: 12,
-        url: "https://github.com/org/repo/pull/12",
-        state: "CLOSED",
-        base: "main",
-        draft: false,
+    prLabel(
+      {
+        ...base,
+        pr: {
+          number: 12,
+          url: "https://github.com/org/repo/pull/12",
+          state: "CLOSED",
+          base: "main",
+          draft: false,
+        },
       },
-    }),
+      textFor("ko"),
+    ),
     "PR #12 닫힘",
   );
 });

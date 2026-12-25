@@ -7,6 +7,7 @@ import { readServerReply } from "./dev-server-reply";
 import { type EngineCommand, mergeEngineCommands } from "./engine-commands";
 import { optionalRead } from "./error-text";
 import { ORGS } from "./orgs";
+import { currentText, textError } from "./translation.ts";
 
 type Args = Record<string, unknown>;
 type McpRow = { name: string; status: string; url?: string };
@@ -45,8 +46,16 @@ export async function engineCapabilities(args: Args) {
       tools: [],
     })),
     agents: [],
-    note: "설치된 스킬과 등록된 MCP 연결을 표시합니다.",
+    note: toolsNote(),
   };
+}
+
+function toolsNote() {
+  const t = currentText();
+  return t(
+    "Shows installed skills and registered MCP connections.",
+    "설치된 스킬과 등록된 MCP 연결을 표시합니다.",
+  );
 }
 
 const resourceResult = z.object({
@@ -62,7 +71,9 @@ export async function connectorResources(args: Args) {
       (a.owner === organization || a.scope.includes(organization)),
   );
   if (!account || !ORGS.some((o) => o.id === organization))
-    throw Error("조회할 계정과 조직을 선택해 주세요.");
+    throw textError((t) =>
+      t("Choose the account and organization to look up.", "조회할 계정과 조직을 선택해 주세요."),
+    );
   const action = account.service === "oci" ? "oracle" : account.service;
   const items = await library.list({ org: organization });
   for (const item of items) {
@@ -99,7 +110,9 @@ export async function connectorResources(args: Args) {
 
 export async function sessionServers(args: Args) {
   if (!["list", "stop", "remove"].includes(String(args.action)))
-    throw Error("개발 서버를 다시 선택해 주세요.");
+    throw textError((t) =>
+      t("Choose the development server again.", "개발 서버를 다시 선택해 주세요."),
+    );
   const result = await invoke("dev_servers", {
     thread: String(args.sessionId),
     action: String(args.action),

@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { useWorkspaceSelect } from "@/lib/bots";
 import { type CodePlace, type CodeScope, codePlaces, samePlaces } from "@/lib/code-places";
 import {
@@ -50,9 +51,10 @@ const skippedText = {
   "too-large": "파일이 너무 커서 보여 주지 않아요.",
 };
 export function CodeViewPanel({ projectId }: { projectId: string }) {
+  const t = useText();
   const { sessionId } = useCodeTarget();
   const { direct, places } = useWorkspaceSelect(
-    (data) => codePlaces(data, projectId, sessionId),
+    (data) => codePlaces(data, projectId, sessionId, t),
     samePlaces,
   );
   const [picked, setPicked] = useState({ from: "", value: "" });

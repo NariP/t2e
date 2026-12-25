@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { taskSessions, useWorkspaceSelect } from "@/lib/bots";
 import {
   type DecisionEntry,
@@ -63,13 +64,14 @@ function receiptTone(record: DecisionRecord): StatusTone {
 }
 
 function DecisionReceipt({ record, from }: { record: DecisionRecord; from?: string }) {
+  const t = useText();
   return (
     <div className="grid min-w-0 gap-1.5 py-2">
       {from && <p className="m-0 text-muted-foreground text-xs break-words">{from}</p>}
       <div className="decision-receipt">
         <ApprovalContent approval={answeredApproval(record)} />
         <p className="decision-outcome">
-          <StatusBadge tone={receiptTone(record)}>{outcomeText(record)}</StatusBadge>
+          <StatusBadge tone={receiptTone(record)}>{outcomeText(record, t)}</StatusBadge>
         </p>
       </div>
     </div>

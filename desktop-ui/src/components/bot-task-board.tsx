@@ -1,3 +1,4 @@
+import { type Text, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import {
   type BotRow,
@@ -13,7 +14,7 @@ import { modelLabel, taskModel, tierLabel } from "@/lib/model-tiers";
 import { OrganizationName } from "@/lib/orgs";
 import { providerName } from "@/lib/providers";
 import { useSessionGit } from "@/lib/session-git";
-import { INTERRUPTED_LABEL, isInterrupted } from "@/lib/session-status";
+import { interruptedLabel, isInterrupted } from "@/lib/session-status";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import type { Project, Session } from "@/lib/workspace";
 import { useMemo, useState } from "react";
@@ -110,12 +111,12 @@ function tone(status: string): StatusTone {
   return typeof result === "string" ? result : "neutral";
 }
 
-function statusView(session: Session): { tone: StatusTone; label: string } {
+function statusView(t: Text, session: Session): { tone: StatusTone; label: string } {
   if (session.archived) return { tone: tone(session.status), label: "보관됨" };
-  if (isInterrupted(session)) return { tone: "warning", label: INTERRUPTED_LABEL };
+  if (isInterrupted(session)) return { tone: "warning", label: interruptedLabel(t) };
   return {
     tone: tone(session.status),
-    label: taskStatusLabel[session.status] || session.status,
+    label: taskStatusLabel(t, session.status) || session.status,
   };
 }
 
@@ -136,6 +137,7 @@ export function BotTaskBoard({
   only?: string[];
   empty?: string;
 }) {
+  const t = useText();
   const [showDone, setShowDone] = useState(false);
   const onlyKey = only?.join(",");
   const onlyIds = useMemo(
@@ -186,7 +188,7 @@ export function BotTaskBoard({
           const approvalTitle = s.approvals?.[0]?.title;
           const lastActivity = s.activities?.at(-1)?.text;
           const hasDetail = approvalTitle || lastActivity || s.error;
-          const status = statusView(s);
+          const status = statusView(t, s);
           const canHandBack = isInterrupted(s) && !s.archived && !info?.parent;
           const canShowApprovals = nativeWorkspace && !s.archived;
           return (
@@ -208,8 +210,8 @@ export function BotTaskBoard({
                   <WorktreeLockChip lock={buildLock} />
                   <TaskModelChip session={s} />
                   <TaskContext session={s} />
-                  <span>{duration(elapsed)}</span>
-                  <span>{relativeTime(s.updatedAt)}</span>
+                  <span>{duration(t, elapsed)}</span>
+                  <span>{relativeTime(t, s.updatedAt)}</span>
                 </span>
                 {hasDetail && (
                   <span className="bot-board-line">
@@ -271,23 +273,26 @@ export function TaskModelChip({
   stage = "",
   modelOnly = false,
 }: { session: Session; stage?: string; modelOnly?: boolean }) {
+  const t = useText();
   const m = taskModel(session);
   const effort = !modelOnly && m.effort ? ` · ${m.effort}` : "";
   const fallbackModel = modelOnly ? "" : providerName(session.provider, true);
-  const ran = m.model ? modelLabel(m.model) : fallbackModel;
+  const ran = m.model ? modelLabel(m.model, t) : fallbackModel;
   const text = modelOnly
     ? `${ran}${effort}`
-    : [stage || tierLabel(m.tier), `${ran}${effort}`].filter(Boolean).join(" · ");
+    : [stage || tierLabel(t, m.tier), `${ran}${effort}`].filter(Boolean).join(" · ");
   if (!text) return null;
   return (
     <span
       className="bot-task-model"
       title={
-        m.substituted && m.wanted ? `${modelLabel(m.wanted)}를 쓸 수 없어 대신 돌았어요` : undefined
+        m.substituted && m.wanted
+          ? `${modelLabel(m.wanted, t)}를 쓸 수 없어 대신 돌았어요`
+          : undefined
       }
     >
       {text}
-      {m.substituted && m.wanted ? ` (${modelLabel(m.wanted)} 대신)` : ""}
+      {m.substituted && m.wanted ? ` (${modelLabel(m.wanted, t)} 대신)` : ""}
     </span>
   );
 }

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { SavedRoutine } from "./capture-records";
 import { botOwner, visibleOrganizations } from "./host-workspace";
 import type { RoutineDefinition, ScheduleZoneChanges } from "./ipc.generated";
+import { textError } from "./translation.ts";
 
 interface Row {
   id: string;
@@ -95,7 +96,10 @@ export async function routineCommand(command: string, args: Record<string, unkno
     const previous = item.id
       ? (await action(org, { kind: "list" })).find((r) => r.id === item.id)
       : undefined;
-    if (item.id && !previous) throw Error("이 조직에서 루틴을 찾을 수 없어요.");
+    if (item.id && !previous)
+      throw textError((t) =>
+        t("The routine can't be found in this organization.", "이 조직에서 루틴을 찾을 수 없어요."),
+      );
     return action(org, {
       kind: "save",
       id: item.id || null,
@@ -123,7 +127,10 @@ export async function routineCommand(command: string, args: Record<string, unkno
       r.id === args.id &&
       (!(args.spaceId ?? args.projectId) || r.spaceId === (args.spaceId ?? args.projectId)),
   );
-  if (!item) throw Error("이 조직에서 루틴을 찾을 수 없어요.");
+  if (!item)
+    throw textError((t) =>
+      t("The routine can't be found in this organization.", "이 조직에서 루틴을 찾을 수 없어요."),
+    );
   if (command === "chat_routine") return item;
   const org = botOwner(item.spaceId);
   if (command === "remove_routine") return action(org, { kind: "remove", id: item.id });
@@ -134,6 +141,6 @@ export async function routineCommand(command: string, args: Record<string, unkno
     enabled: args.enabled,
   });
   const changed = rows.find((r) => r.id === item.id);
-  if (!changed) throw Error("루틴을 다시 확인해 주세요.");
+  if (!changed) throw textError((t) => t("Check the routine again.", "루틴을 다시 확인해 주세요."));
   return display(changed);
 }

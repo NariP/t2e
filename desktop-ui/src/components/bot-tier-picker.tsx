@@ -1,7 +1,8 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { DEFAULT_TIER_PRESET, type TierPresetList } from "@/features/organizations/tier-presets";
 import { errorMessage } from "@/lib/error-text";
-import { TIERS, type TierKey, type TierTable, modelLabel } from "@/lib/model-tiers";
+import { type TierKey, type TierTable, modelLabel, tiers } from "@/lib/model-tiers";
 import { type Provider, providerName } from "@/lib/providers";
 import { signals } from "@/lib/signals";
 import { call, remoteWorkspace } from "@/lib/workspace";
@@ -17,13 +18,14 @@ function TierRow({
   table,
   tier,
 }: { name: string; provider: Provider; table: TierTable; tier: TierKey }) {
+  const t = useText();
   const runner = table[tier].preferred || provider;
   const { model, effort } = table[tier][runner];
   return (
     <li>
       <span>{name}</span>
       <AgentMark provider={runner} />
-      <span>{model ? modelLabel(model) : `${providerName(runner)} 기본 모델`}</span>
+      <span>{model ? modelLabel(model, t) : `${providerName(runner)} 기본 모델`}</span>
       <small>{effort}</small>
     </li>
   );
@@ -47,6 +49,7 @@ export function BotTierPicker({
   manageLabel: string;
   onManage?: () => void;
 }) {
+  const t = useText();
   const [table, setTable] = useState<TierTable | null>(null);
   const [list, setList] = useState<TierPresetList | null>(null);
   const [error, setError] = useState("");
@@ -93,7 +96,7 @@ export function BotTierPicker({
       )}
       {table && (
         <ul>
-          {TIERS.map((tier) => (
+          {tiers(t).map((tier) => (
             <TierRow
               key={tier.key}
               name={tier.label}

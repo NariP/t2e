@@ -25,7 +25,7 @@ export function railBotLabel(t: Text, bot: BotRow, state: BotState, alerts: numb
   const mood = bot.status === "paused" ? t("Paused", "일시정지") : moods(t)[state.mood];
   const label = t("{name} · {mood}", "{name} · {mood}", { name: bot.name, mood });
   if (!state.at) return label;
-  return t("{label} · {time}", "{label} · {time}", { label, time: relativeTime(state.at) });
+  return t("{label} · {time}", "{label} · {time}", { label, time: relativeTime(t, state.at) });
 }
 
 export function moreBotsLabels(t: Text, names: string[]) {

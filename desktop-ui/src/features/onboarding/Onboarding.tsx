@@ -4,6 +4,7 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { clearFailure, notifyFailure } from "@/components/ui/toast";
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { ignoreOptional } from "@/lib/error-text";
 import { useHide } from "@/lib/hide-mode";
@@ -67,6 +68,7 @@ function useGuideState() {
 }
 
 function useProviders(active: boolean) {
+  const t = useText();
   const hide = useHide();
   type Status = [EnginesStatus | null, RunnerProfilesStatus | null];
   const [status, setStatus] = useState<Status | null>(null);
@@ -82,7 +84,7 @@ function useProviders(active: boolean) {
       live = false;
     };
   }, [active, status]);
-  const choices = status ? providerChoices(...status, hide) : [];
+  const choices = status ? providerChoices(...status, hide, t) : [];
   return { choices, reset: () => setStatus(null) };
 }
 

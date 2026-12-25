@@ -5,6 +5,7 @@ import { visibleOrganizations } from "./host-workspace";
 import { mapInboxNoticeMeta } from "./inbox-notice-map";
 import type { InboxState, Notice, NotificationSource } from "./inbox-store";
 import type { CalendarAgenda, InboxNotice, InboxSourceRow } from "./ipc.generated";
+import { currentText } from "./translation.ts";
 
 const sourceIdentity = z.object({
   name: z.string(),
@@ -33,6 +34,10 @@ function action<K extends keyof InboxReads>(request: { kind: K } & Record<string
   return invoke<InboxReads[K]>("inbox_action", { request });
 }
 
+function calendarSyncError() {
+  const t = currentText();
+  return t("Check the calendar sync.", "캘린더 동기화를 확인해 주세요.");
+}
 export async function nativeInbox(): Promise<InboxState> {
   const orgs = visibleOrganizations().map((row) => row.id);
   const [agenda, groups] = await Promise.all([
@@ -73,7 +78,7 @@ export async function nativeInbox(): Promise<InboxState> {
         targets: row.target ? [row.target] : [],
         enabled: row.enabled ?? true,
         lastChecked: parseLastChecked(row.lastChecked),
-        error: agenda.unavailable.includes(row.name) ? "캘린더 동기화를 확인해 주세요." : null,
+        error: agenda.unavailable.includes(row.name) ? calendarSyncError() : null,
       });
     const byId = new Map(group.sources.map((row) => [row.id, row]));
     for (const row of group.items) {

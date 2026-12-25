@@ -1,6 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { errorMessage } from "@/lib/error-text";
 import { useHide } from "@/lib/hide-mode";
 import { useHostEvent } from "@/lib/host-events";
@@ -24,6 +25,7 @@ const labels: Record<string, string> = {
 };
 
 export function FigmaConnectionPanel() {
+  const t = useText();
   const [status, setStatus] = useState<Record<string, string> | null>(null);
   const { busy, error, run: execute } = useAction("");
   const hide = useHide();
@@ -44,7 +46,7 @@ export function FigmaConnectionPanel() {
     const group = profilesStatus?.providers?.[provider];
     const active =
       group?.profiles?.find((item) => item.id === group.activeProfileId || item.isActive) ?? null;
-    return active ? displayProfileMeta(active, hide).label : null;
+    return active ? displayProfileMeta(active, hide, t).label : null;
   };
   return (
     <div className="figma-connection">

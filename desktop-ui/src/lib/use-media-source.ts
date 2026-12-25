@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { type MediaItem, mediaMime } from "./creative-media";
 import { errorMessage } from "./error-text.ts";
 import { dataBlob } from "./media-actions.ts";
+import { textError } from "./translation.ts";
 import { call } from "./workspace";
 
 async function read(item: MediaItem): Promise<string | Blob> {
@@ -11,7 +12,10 @@ async function read(item: MediaItem): Promise<string | Blob> {
     const data = await call("attachment_media", { projectId, id: attachmentId });
     return item.kind !== "image" && data.startsWith("data:") ? dataBlob(data) : data;
   }
-  if (!path || !projectId) throw Error("미리보기 주소를 찾지 못했어요.");
+  if (!path || !projectId)
+    throw textError((t) =>
+      t("The preview address couldn't be found.", "미리보기 주소를 찾지 못했어요."),
+    );
   const args = { projectId, path, ...(sessionId ? { sessionId } : {}) };
   const bytes = await call("artifact_preview", args);
   if (typeof bytes === "string") return dataBlob(bytes);
@@ -41,7 +45,13 @@ export function useMediaSource(item: MediaItem | undefined) {
       })
       .catch((e) => {
         if (live)
-          setResult({ id: current.id, error: errorMessage(e, "미리보기를 불러오지 못했어요.") });
+          setResult({
+            id: current.id,
+            error: errorMessage(e, {
+              en: "Couldn't load the preview.",
+              ko: "미리보기를 불러오지 못했어요.",
+            }),
+          });
       });
     return () => {
       live = false;

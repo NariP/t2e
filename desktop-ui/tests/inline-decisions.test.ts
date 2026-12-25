@@ -10,6 +10,7 @@ import {
   outcomeText,
   placeDecisions,
 } from "../src/lib/decision-timeline.ts";
+import { textFor } from "../src/lib/translation.ts";
 import type { Approval, DecisionRecord } from "../src/lib/workspace.ts";
 
 const src = resolve(import.meta.dirname, "../src");
@@ -49,9 +50,9 @@ test("an answered card says what happened", () => {
     [{ kind: "loginCode", state: "filled", answer: "", prompt: "Sign in" }, "✓ 입력됨"],
     [{ kind: "gitConnection", prompt: "Connect GitHub", answer: "" }, "✓ GitHub 연결됨"],
   ];
-  for (const [over, text] of cases) assert.equal(outcomeText(record(over)), text);
+  for (const [over, text] of cases) assert.equal(outcomeText(record(over), textFor("ko")), text);
   assert.equal(
-    outcomeText(record({ kind: "question", answer: "x".repeat(200) })).length,
+    outcomeText(record({ kind: "question", answer: "x".repeat(200) }), textFor("ko")).length,
     "답변: ".length + 80,
   );
 });

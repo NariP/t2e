@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
 import { buildUi as build } from "../../tests/support/ui.mjs";
 import { codePlaces } from "../src/lib/code-places.ts";
+import { textFor } from "../src/lib/translation.ts";
 import type { Workspace } from "../src/lib/workspace.ts";
 
 const task = (id: string, updatedAt: string, projectId = "web") => ({
@@ -31,11 +32,11 @@ const data = {
 } as unknown as Workspace;
 
 test("a project opens its own code and a bot or Today chat offers its own folder, then its newest task, then its projects", () => {
-  assert.deepEqual(codePlaces(data, "web", "direct"), {
+  assert.deepEqual(codePlaces(data, "web", "direct", textFor("ko")), {
     direct: { projectId: "web", sessionId: "direct" },
     places: [],
   });
-  const bot = codePlaces(data, "bot", "chat");
+  const bot = codePlaces(data, "bot", "chat", textFor("ko"));
   assert.equal(bot.direct, null);
   assert.deepEqual(
     bot.places.map((p) => [p.value, p.label]),
@@ -46,16 +47,16 @@ test("a project opens its own code and a bot or Today chat offers its own folder
       ["project:web", "Web"],
     ],
   );
-  assert.equal(codePlaces(data, "bot", "old").places[0]?.value, "session:old");
+  assert.equal(codePlaces(data, "bot", "old", textFor("ko")).places[0]?.value, "session:old");
   assert.deepEqual(
-    codePlaces(data, "today", undefined).places.map((p) => p.projectId),
+    codePlaces(data, "today", undefined, textFor("ko")).places.map((p) => p.projectId),
     ["web", "api", "other"],
   );
   const today = {
     ...data,
     sessions: [{ id: "day", projectId: "today", title: "Day", kind: "", updatedAt: "4" }],
   } as unknown as Workspace;
-  assert.deepEqual(codePlaces(today, "today", "day").places[0], {
+  assert.deepEqual(codePlaces(today, "today", "day", textFor("ko")).places[0], {
     value: "session:day",
     label: "이 대화 폴더",
     sessionId: "day",

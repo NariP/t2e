@@ -1,3 +1,4 @@
+import type { Text } from "@/features/organizations/language";
 import type { Provider } from "./providers";
 import type { Session } from "./workspace";
 export type TierCell = { model: string; effort: string; fallback?: string };
@@ -9,18 +10,54 @@ export type TierRow = {
 };
 export type TierTable = Record<TierKey, TierRow>;
 export type TierKey = "lead" | "design" | "review" | "build" | "light";
-export const TIERS: { key: TierKey; label: string; use: string }[] = [
-  { key: "lead", label: "지휘", use: "봇 대화 — 알아듣고, 나누고, 맡길 곳 정하고, 결과 판단" },
-  { key: "design", label: "설계", use: "구조 잡기 · 원인 분석 · 계획 → 인계 문서" },
-  { key: "review", label: "점검", use: "설계를 실행 전에 독립적으로 점검" },
-  { key: "build", label: "실행", use: "정해진 계획대로 고치기 · 작고 분명한 일" },
-  { key: "light", label: "가벼움", use: "알림 거르기 · 보고 문장 · 이름 짓기" },
-];
-export const tierLabel = (key?: string) => TIERS.find((t) => t.key === key)?.label;
+export const TIER_KEYS: TierKey[] = ["lead", "design", "review", "build", "light"];
+export function tiers(t: Text): { key: TierKey; label: string; use: string }[] {
+  return [
+    {
+      key: "lead",
+      label: t("Lead", "지휘"),
+      use: t(
+        "Bot chat — understand, split up, choose who takes it, judge the result",
+        "봇 대화 — 알아듣고, 나누고, 맡길 곳 정하고, 결과 판단",
+      ),
+    },
+    {
+      key: "design",
+      label: t("Design", "설계"),
+      use: t(
+        "Structure · root cause · plan → handoff document",
+        "구조 잡기 · 원인 분석 · 계획 → 인계 문서",
+      ),
+    },
+    {
+      key: "review",
+      label: t("Review", "점검"),
+      use: t("Review the design independently before it runs", "설계를 실행 전에 독립적으로 점검"),
+    },
+    {
+      key: "build",
+      label: t("Build", "실행"),
+      use: t(
+        "Change things to the agreed plan · small, clear tasks",
+        "정해진 계획대로 고치기 · 작고 분명한 일",
+      ),
+    },
+    {
+      key: "light",
+      label: t("Light", "가벼움"),
+      use: t(
+        "Filter notifications · report sentences · naming",
+        "알림 거르기 · 보고 문장 · 이름 짓기",
+      ),
+    },
+  ];
+}
+export const tierLabel = (t: Text, key?: string) =>
+  tiers(t).find((tier) => tier.key === key)?.label;
 
-export function modelLabel(id?: string | null) {
-  if (!id) return "기본 모델";
-  if (id === "default") return "기본 모델";
+export function modelLabel(id: string | null | undefined, t: Text) {
+  if (!id) return t("Default model", "기본 모델");
+  if (id === "default") return t("Default model", "기본 모델");
   const m = /^claude-([a-z]+)-(\d+)(?:-(\d+))?(?:-\d{8})?$/.exec(id);
   const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
   if (m) {

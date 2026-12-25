@@ -1,3 +1,4 @@
+import type { Text } from "@/features/organizations/language";
 export type PlanStep = { id: string; title: string; after: string[]; sessionId: string | null };
 export type Plan = { id: string; title: string; createdAt: string; steps: PlanStep[] };
 export type GitLite = {
@@ -48,7 +49,7 @@ export type BranchNode = {
   children: BranchNode[];
   warnings: string[];
 };
-export function branchTree(items: GitLite[]): BranchNode[] {
+export function branchTree(items: GitLite[], t: Text): BranchNode[] {
   const seen = new Map<string, GitLite>();
   for (const g of items) {
     if (g.branch && g.branch !== "(detached)") seen.set(`${g.repo}#${g.branch}`, g);
@@ -71,13 +72,19 @@ export function branchTree(items: GitLite[]): BranchNode[] {
     if (parent) {
       parent.children.push(n);
       if (parent.pr?.state === "MERGED")
-        n.warnings.push(`대상 브랜치 ${parent.branch}가 이미 머지됨 · 대상을 바꿔야 해요`);
+        n.warnings.push(
+          t(
+            "Target branch {branch} is already merged · change the target",
+            "대상 브랜치 {branch}가 이미 머지됨 · 대상을 바꿔야 해요",
+            { branch: parent.branch },
+          ),
+        );
     } else {
-      const key = `${n.repo}#${n.base || "(대상 없음)"}`;
+      const key = `${n.repo}#${n.base || ""}`;
       let root = roots.get(key);
       if (!root) {
         root = {
-          branch: n.base || "(대상 없음)",
+          branch: n.base || t("(no target)", "(대상 없음)"),
           repo: n.repo,
           base: null,
           pr: null,
@@ -93,7 +100,10 @@ export function branchTree(items: GitLite[]): BranchNode[] {
   }
   const walk = (n: BranchNode, d: number) => {
     n.depth = d;
-    if (d >= 3) n.warnings.push(`${d}단으로 쌓인 브랜치`);
+    if (d >= 3)
+      n.warnings.push(
+        t("Branch stacked {depth} levels deep", "{depth}단으로 쌓인 브랜치", { depth: d }),
+      );
     n.children.sort((a, b) => a.branch.localeCompare(b.branch));
     for (const c of n.children) walk(c, d + 1);
   };

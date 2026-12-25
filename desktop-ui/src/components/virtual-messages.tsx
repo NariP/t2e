@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { attemptSync } from "@/lib/attempt";
 import { captureSourceTarget, clearCaptureSource, useCaptureRecords } from "@/lib/capture-records";
 import { ignoreOptional } from "@/lib/error-text";
@@ -246,6 +247,7 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
   scrollRef: RefObject<HTMLDivElement | null>;
 }) {
   "use no memo";
+  const t = useText();
   const [feedback, setFeedback] = useState<Feedback[]>([]);
   const reloadFeedback = useRef(() => {});
   useEffect(() => {
@@ -277,7 +279,7 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
   );
   const replyName = (message: Message, index: number) => {
     const ran = isLiveId(message.id) ? session.runModel : message.model;
-    if (ran && message.role === "assistant") return modelLabel(ran);
+    if (ran && message.role === "assistant") return modelLabel(ran, t);
     if (name !== "Claude Code" && name !== "Codex") return name;
     const change = session.settingsHistory?.find(
       (h) =>

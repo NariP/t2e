@@ -9,6 +9,7 @@ import { withQuote } from "../src/lib/reply-quote.ts";
 import { sessionStatusLabel } from "../src/lib/session-status.ts";
 import { taskRows } from "../src/lib/task-list.ts";
 import { activityText, failureReason, progressLine } from "../src/lib/task-now.ts";
+import { textFor } from "../src/lib/translation.ts";
 import type { Session } from "../src/lib/workspace.ts";
 
 const src = resolve(import.meta.dirname, "../src");
@@ -294,6 +295,7 @@ test("a failed task waits for a decision until it is put away", () => {
       taskInfo: Object.fromEntries(sessions.map((s) => [s.id, info])),
     },
     sessions,
+    textFor("ko"),
   );
   assert.deepEqual(
     rows.failed.map((row) => row.id),
@@ -310,15 +312,16 @@ test("a running task says what it is doing in words, not as a raw command", () =
     ["run_command", '{"command":"pnpm test"}', "테스트 실행"],
     ["파일 변경", "[]", "파일 변경"],
   ];
-  for (const [text, detail, expected] of shown) assert.equal(activityText(text, detail), expected);
+  for (const [text, detail, expected] of shown)
+    assert.equal(activityText(textFor("ko"), text, detail), expected);
   const progress = { text: "Read", detail: "{}", steps: 3 };
-  assert.equal(progressLine(progress), "파일 읽기");
+  assert.equal(progressLine(textFor("ko"), progress), "파일 읽기");
   assert.equal(
-    progressLine({ ...progress, said: "이제 **컷**을 맞춥니다.\n" }),
+    progressLine(textFor("ko"), { ...progress, said: "이제 **컷**을 맞춥니다.\n" }),
     "이제 컷을 맞춥니다.",
   );
   assert.equal(
-    progressLine({
+    progressLine(textFor("ko"), {
       ...progress,
       said: "진행 중: [index.html](file:///work/index.html) 수정 — 2단계 -- 완료",
     }),
@@ -358,10 +361,16 @@ test("bot task drawer uses icon-only collapse toggle, tier badge, and step pill"
 });
 
 test("a failure reason is one plain line", () => {
-  assert.equal(failureReason("Runner returned an empty reply."), "답이 비어 있었어요.");
-  assert.equal(failureReason("database is locked"), "저장이 잠시 막혀 멈췄어요.");
-  assert.equal(failureReason("권한이 없어 **멈췄어요**.\n자세한 기록"), "권한이 없어 멈췄어요.");
-  assert.equal(failureReason(""), "실패했어요.");
+  assert.equal(
+    failureReason(textFor("ko"), "Runner returned an empty reply."),
+    "답이 비어 있었어요.",
+  );
+  assert.equal(failureReason(textFor("ko"), "database is locked"), "저장이 잠시 막혀 멈췄어요.");
+  assert.equal(
+    failureReason(textFor("ko"), "권한이 없어 **멈췄어요**.\n자세한 기록"),
+    "권한이 없어 멈췄어요.",
+  );
+  assert.equal(failureReason(textFor("ko"), ""), "실패했어요.");
 });
 
 test("replying to a failed task tells the bot which task is meant", () => {
@@ -409,7 +418,10 @@ test("a broken-off task reads as interrupted and is handed back to the same conv
 
 test("only a broken-off failure is called interrupted", () => {
   const label = (status: string, interrupted: boolean) =>
-    sessionStatusLabel({ status, interrupted, settingsHistory: [] } as unknown as Session);
+    sessionStatusLabel(
+      { status, interrupted, settingsHistory: [] } as unknown as Session,
+      textFor("ko"),
+    );
   assert.equal(label("failed", true), "중단됨");
   assert.equal(label("failed", false), "실패");
   assert.equal(label("running", true), "실행 중");
@@ -425,6 +437,7 @@ test("a task started by another task is marked interrupted but cannot be handed 
       taskInfo: { top: { createdAt: "" }, nested: { createdAt: "", parent: "top" } },
     },
     [session("top"), session("nested")],
+    textFor("ko"),
   );
   const marks = Object.fromEntries(failed.map((r) => [r.id, [r.interrupted, r.canHandBack]]));
   assert.deepEqual(marks, { top: [true, true], nested: [true, false] });

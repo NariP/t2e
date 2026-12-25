@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { browserLoginOptions, browserTags } from "../src/lib/browser-login-options.ts";
 import { setOrganizations } from "../src/lib/orgs.ts";
+import { textFor } from "../src/lib/translation.ts";
 test("lists configured organizations and a multiply selected account once", () => {
   setOrganizations([
     { id: "personal", name: "Personal" },
@@ -12,7 +13,7 @@ test("lists configured organizations and a multiply selected account once", () =
     org,
     spaces: [{ id: org, label: "조직 기본 로그인" }, shared],
   }));
-  const options = browserLoginOptions(groups);
+  const options = browserLoginOptions(groups, textFor("ko"));
   assert.deepEqual(
     options.filter((o) => !o.value.startsWith("youtube-")).map((o) => o.value),
     [...browserTags],
@@ -23,10 +24,13 @@ test("lists configured organizations and a multiply selected account once", () =
   assert.equal(options.filter((o) => o.value === shared.id).length, 1);
 });
 test("preserves private login IDs and owning tags", () => {
-  const options = browserLoginOptions([
-    { org: "hobby", spaces: [{ id: "youtube-personal", label: "Personal" }] },
-    { org: "acme", spaces: [{ id: "youtube-work", label: "Work" }] },
-  ]);
+  const options = browserLoginOptions(
+    [
+      { org: "hobby", spaces: [{ id: "youtube-personal", label: "Personal" }] },
+      { org: "acme", spaces: [{ id: "youtube-work", label: "Work" }] },
+    ],
+    textFor("ko"),
+  );
   assert.deepEqual(
     options.map((o) => [o.value, o.org]),
     [

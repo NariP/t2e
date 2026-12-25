@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { type SessionGit, mergeTarget, prLabel } from "@/lib/session-git";
 import { FolderGit2, GitBranch, GitMerge, GitPullRequest, Pencil } from "lucide-react";
 import { ChatLink } from "./chat-link";
@@ -6,9 +7,10 @@ export function SessionGitLine({
   git,
   link = true,
 }: { git: SessionGit | null | undefined; link?: boolean }) {
+  const t = useText();
   if (!git) return null;
   const target = mergeTarget(git);
-  const pr = prLabel(git);
+  const pr = prLabel(git, t);
   return (
     <span className="session-git-line" aria-label="git 상태">
       <span className="sg-item" title="레포">

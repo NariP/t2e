@@ -27,7 +27,7 @@ function workingLine(state: BarStatus, label: string, text: Text) {
   if (progress?.detail === "t2e:network:online") return progress.said || label;
   const isEnglishWithoutWords = !progress?.said && displayLanguage() === "en";
   if (isEnglishWithoutWords && label) return label;
-  return progressLine(progress) || label;
+  return progressLine(text, progress) || label;
 }
 
 function failedLine(state: BarStatus, failed: string, text: Text) {

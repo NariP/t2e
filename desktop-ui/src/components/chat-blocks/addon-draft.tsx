@@ -1,7 +1,8 @@
 import { AddonFrame } from "@/features/addons/AddonFrame";
 import { isAddonView } from "@/features/addons/frame-document";
 import { library } from "@/features/artifacts/client";
-import { KIND_NAMES, draftChanges, draftRows, flowSteps } from "@/lib/addon-draft";
+import { useText } from "@/features/organizations/language";
+import { draftChanges, draftRows, flowSteps, kindName } from "@/lib/addon-draft";
 import type { AddonDraftReply } from "@/lib/ipc.generated";
 import { call, remoteWorkspace } from "@/lib/workspace";
 import { useState } from "react";
@@ -30,6 +31,7 @@ function failurePrefix(loadError: unknown, exportError: unknown) {
 const readDraft = (id: string) => call("addon_draft_review", { id });
 
 export function ChatAddonDraft({ id, canExecute }: { id: string; canExecute: boolean }) {
+  const t = useText();
   const { review, loadError, failure, busy, update, run, live } = useReviewCard<
     AddonDraftReply,
     "decide" | "export"
@@ -63,9 +65,9 @@ export function ChatAddonDraft({ id, canExecute }: { id: string; canExecute: boo
   const manifest = review?.bundle.manifest;
   const drafting = review?.state === "draft";
   const badge = reviewBadge(failed != null, review ? (STATES[review.state] ?? null) : null);
-  const kind = (review && KIND_NAMES[review.kind]) || "제작물";
-  const rows = review ? draftRows(review.bundle) : [];
-  const changes = review?.previous ? draftChanges(review.previous, review.bundle) : [];
+  const kind = (review && kindName(t, review.kind)) || "제작물";
+  const rows = review ? draftRows(review.bundle, t) : [];
+  const changes = review?.previous ? draftChanges(review.previous, review.bundle, t) : [];
   const flow = flowSteps(manifest && "steps" in manifest ? manifest.steps : undefined);
   const panel = manifest?.kind === "addon" ? manifest.panels[0] : undefined;
   const view = panel && review ? review.bundle.files[panel.entry] : undefined;

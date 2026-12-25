@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { botAction } from "../features/bots/controls";
 import { visibleOrganizations, workspaceSnapshot } from "./host-workspace";
+import { textError } from "./translation.ts";
 
 type Args = Record<string, unknown>;
 export async function suggestions(args: Args) {
@@ -13,7 +14,10 @@ export async function suggestions(args: Args) {
   ).flat();
   if (args.operation === "list") return rows;
   const row = rows.find((r) => r.id === args.id || r.id === `proposal-${args.id}`);
-  if (!row) throw Error("처리 가능한 봇 제안을 찾지 못했어요.");
+  if (!row)
+    throw textError((t) =>
+      t("No bot suggestion that can be handled was found.", "처리 가능한 봇 제안을 찾지 못했어요."),
+    );
   return botAction(row.org, {
     kind: "suggestions",
     operation: args.operation,
@@ -44,7 +48,13 @@ export async function council(args: Args) {
       .filter((org) => args.org === "all" || org === args.org),
   );
   if (!organizations.size) return { council: false };
-  if (organizations.size !== 1) throw Error("회의에 참여할 봇의 조직을 선택해 주세요.");
+  if (organizations.size !== 1)
+    throw textError((t) =>
+      t(
+        "Choose the organization of the bots joining the meeting.",
+        "회의에 참여할 봇의 조직을 선택해 주세요.",
+      ),
+    );
   const [organization] = organizations;
   const space = `today:${organization}`;
   const request = String(args.clientMessageId);
@@ -69,13 +79,18 @@ export async function review(args: Args) {
     !runners.includes(String(args.second)) ||
     args.first === args.second
   )
-    throw Error("서로 다른 두 실행기를 선택해 주세요.");
+    throw textError((t) =>
+      t("Choose two different runners.", "서로 다른 두 실행기를 선택해 주세요."),
+    );
   const changes = await invoke<{ files: { path: string }[] }>("code_view", {
     projectId: args.projectId,
     what: "changes",
     input: null,
   });
-  if (!changes.files.length) throw Error("검토할 변경 파일이 없어요.");
+  if (!changes.files.length)
+    throw textError((t) =>
+      t("There are no changed files to review.", "검토할 변경 파일이 없어요."),
+    );
   const request = crypto.randomUUID();
   const { id } = await invoke<{ id: string }>("workspace_mutate", {
     request: {

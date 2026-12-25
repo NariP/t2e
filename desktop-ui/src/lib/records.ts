@@ -1,5 +1,6 @@
 import { signals } from "./signals";
 import { readStored, readStoredJson, writeStoredJson } from "./stored";
+import { textError } from "./translation.ts";
 import { call, nativeWorkspace, poll } from "./workspace";
 const changed = (key: string) => signals.recordsChange.send(key);
 export async function readRecords<T>(key: string, fallback: T): Promise<T> {
@@ -21,8 +22,11 @@ export async function mutateRecord<T extends { id: string }>(
   }
   const current: T[] = JSON.parse(readStored(`t2e.${key}`) || "[]");
   if (JSON.stringify(current.find((v) => v.id === id) || null) !== JSON.stringify(expected))
-    throw new Error(
-      "다른 화면에서 변경된 기록입니다. 새로 불러온 내용을 확인한 뒤 다시 저장해 주세요.",
+    throw textError((t) =>
+      t(
+        "This record was changed on another screen. Check the reloaded content, then save again.",
+        "다른 화면에서 변경된 기록입니다. 새로 불러온 내용을 확인한 뒤 다시 저장해 주세요.",
+      ),
     );
   const result = current.filter((v) => v.id !== id);
   if (value) result.push(value);

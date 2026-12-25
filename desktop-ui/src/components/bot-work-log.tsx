@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { type BotLogEntry, type BotLogPage, logSourceLabel } from "@/lib/bot-memory";
 import { call } from "@/lib/workspace";
 import { useEffect, useState } from "react";
@@ -37,13 +38,14 @@ function useBotLog(botId: string, query: string, load: BotLogLoader): LogState {
 }
 
 function LogList({ entries }: { entries: BotLogEntry[] }) {
+  const t = useText();
   return (
     <ul className="flex flex-col gap-1.5 text-sm" aria-label="작업 일지">
       {entries.map((entry) => (
         <li key={entry.key} className="flex flex-col">
           <span>{entry.title}</span>
           <small className="text-muted-foreground">
-            {entry.date} · {logSourceLabel(entry.source)}
+            {entry.date} · {logSourceLabel(t, entry.source)}
           </small>
         </li>
       ))}

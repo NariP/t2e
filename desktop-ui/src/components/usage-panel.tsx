@@ -1,6 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ErrorLine } from "@/components/ui/error-line";
+import { type Text, useText } from "@/features/organizations/language";
 import { useDirectory } from "@/features/organizations/store";
 import { localDay } from "@/lib/calendar-agenda";
 import { formatDateTime, formatNumber } from "@/lib/format";
@@ -22,11 +23,16 @@ import { Item } from "./ui/rows";
 import { AgentMark } from "@/components/agent-mark";
 export { AgentMark } from "@/components/agent-mark";
 
-function usageMetrics(loading: boolean, available: boolean, usage: ReturnType<typeof summary>) {
+function usageMetrics(
+  t: Text,
+  loading: boolean,
+  available: boolean,
+  usage: ReturnType<typeof summary>,
+) {
   if (loading) return { cost: "···", tokens: "기록 확인 중" };
   if (!available) return { cost: "—", tokens: "연결 대기" };
   return {
-    cost: estimateLabel(usage.unpriced && !usage.priced ? null : usage.cost),
+    cost: estimateLabel(t, usage.unpriced && !usage.priced ? null : usage.cost),
     tokens: `${shortNumber(usage.total)} tokens`,
   };
 }
@@ -43,10 +49,11 @@ export function UsageCard({
   available: boolean;
   onDetails: () => void;
 }) {
+  const t = useText();
   const s = summary(rows.filter((r) => r.provider === provider));
   const name = providerName(provider, true);
   const share = s.total ? Math.round((s.cached / (s.input + s.cached + s.writes)) * 100) : 0;
-  const metrics = usageMetrics(loading, available, s);
+  const metrics = usageMetrics(t, loading, available, s);
   return (
     <Item
       variant="outline"
@@ -167,6 +174,7 @@ export function UsageOverview({
   refresh: () => void;
   expanded?: boolean;
 }) {
+  const t = useText();
   const rows = report?.rows ?? [];
   const profileRows = report?.profiles ?? [];
   const hide = useHide();
@@ -176,7 +184,7 @@ export function UsageOverview({
     orgId ? (orgs.find((o) => o.id === orgId)?.name ?? orgId) : null;
   const hasGemini = rows.some((r) => r.provider === "gemini");
   const total = summary(rows);
-  const cost = estimateLabel(total.unpriced && !total.priced ? null : total.cost);
+  const cost = estimateLabel(t, total.unpriced && !total.priced ? null : total.cost);
   const providers = new Map<string, (typeof rows)[number]["provider"]>();
   for (const r of rows) if (!providers.has(r.model)) providers.set(r.model, r.provider);
   const models = [...providers]
@@ -275,7 +283,7 @@ export function UsageOverview({
                           {p.kind === "terminal" && <Badge variant="secondary">외부 터미널</Badge>}
                         </div>
                         <div className="usage-profile-stats">
-                          <strong>{estimateLabel(p.estimatedUsd, p.hasUnpriced)}</strong>
+                          <strong>{estimateLabel(t, p.estimatedUsd, p.hasUnpriced)}</strong>
                           <span>
                             {shortNumber(tokenTotal(p.tokens))} 토큰 · 요청{" "}
                             {formatNumber(p.requests)}회
@@ -341,7 +349,7 @@ export function UsageOverview({
                       <td>{shortNumber(m.input + m.cached + m.writes)}</td>
                       <td>{shortNumber(m.output)}</td>
                       <td>{formatNumber(m.requests)}</td>
-                      <td>{estimateLabel(m.priced ? m.cost : null, m.unpriced > 0)}</td>
+                      <td>{estimateLabel(t, m.priced ? m.cost : null, m.unpriced > 0)}</td>
                     </tr>
                   ))}
                   {!models.length && (

@@ -26,7 +26,7 @@ function applyToolEvent(detail: string, { historical, active, open }: ToolEventC
     if (event.result.panel === "deployments") signals.deploymentsChange.send();
     if (event.result.changed) signals.recordsChange.send(event.result.changed);
     const prefs = ui.preferences as Preference[] | undefined;
-    if (prefs) applyPreferences(prefs.map((p) => ({ ...p, label: p.key })));
+    if (prefs) applyPreferences(prefs);
     if (active && ui.browser) signals.openBrowser.send(ui.browser);
     const term = ui.terminal || ui;
     if (active && event.result.panel === "terminal" && term.projectId && term.id)

@@ -1,3 +1,4 @@
+import type { Text } from "@/features/organizations/language";
 import { z } from "zod";
 import type {
   Bundle as AuthoredBundle,
@@ -19,11 +20,18 @@ export function addonDraftId(source: string): string | null {
   }
 }
 
-export const KIND_NAMES: Partial<Record<string, string>> = {
-  addon: "애드온",
-  workflow: "워크플로",
-  script: "스크립트",
-};
+export function kindName(t: Text, kind: string): string | undefined {
+  switch (kind) {
+    case "addon":
+      return t("Add-on", "애드온");
+    case "workflow":
+      return t("Workflow", "워크플로");
+    case "script":
+      return t("Script", "스크립트");
+    default:
+      return undefined;
+  }
+}
 
 export type DraftRow = { label: string; value: string; code?: string };
 
@@ -32,88 +40,124 @@ const OPS: Record<string, string> = {
   not: "≠",
   gt: ">",
   lt: "<",
-  contains: "에 들어 있음:",
-  empty: "비었음",
 };
 const operand = (value: unknown) =>
   typeof value === "string"
     ? value.replace(/\{\{(?:inputs|steps|loop)\.([^{}]+)\}\}/gu, "$1")
     : JSON.stringify(value);
-export const conditionText = ({ left, op, right }: FlowCondition) =>
-  [operand(left), OPS[op] ?? op, right === undefined ? "" : operand(right)].join(" ").trim();
+export function conditionText({ left, op, right }: FlowCondition, t: Text) {
+  const values = { left: operand(left), right: right === undefined ? "" : operand(right) };
+  if (op === "contains")
+    return t("{left} contains {right}", "{left} 에 들어 있음: {right}", values).trim();
+  if (op === "empty") return t("{left} is empty {right}", "{left} 비었음 {right}", values).trim();
+  return [values.left, OPS[op] ?? op, values.right].join(" ").trim();
+}
 
-export function stepText(step: FlowStep): string {
-  if (step.if) return `${conditionText(step.if)} 이면`;
-  if (step.repeat)
-    return `${conditionText(step.repeat.while)} 동안 반복 (최대 ${step.repeat.max}번)`;
-  if (step.ask) return `물어보기: ${step.ask}`;
-  if (step.code) return step.code.file ?? `코드 (${step.code.language ?? "node"})`;
-  return step.do ?? "확인";
+function repeatText(t: Text, condition: string, max: number) {
+  if (max === 1)
+    return t("Repeat while {condition} (up to 1 time)", "{condition} 동안 반복 (최대 {max}번)", {
+      condition,
+      max,
+    });
+  return t("Repeat while {condition} (up to {max} times)", "{condition} 동안 반복 (최대 {max}번)", {
+    condition,
+    max,
+  });
+}
+
+export function stepText(step: FlowStep, t: Text): string {
+  if (step.if)
+    return t("If {condition}", "{condition} 이면", { condition: conditionText(step.if, t) });
+  if (step.repeat) return repeatText(t, conditionText(step.repeat.while, t), step.repeat.max);
+  if (step.ask) return t("Ask: {question}", "물어보기: {question}", { question: step.ask });
+  if (step.code)
+    return (
+      step.code.file ??
+      t("Code ({language})", "코드 ({language})", { language: step.code.language ?? "node" })
+    );
+  return step.do ?? t("Check", "확인");
 }
 
 export const flowSteps = (steps: Manifest["steps"]) =>
   (steps ?? []).filter((step): step is FlowStep => typeof step !== "string");
 
-function flowRows(steps: (string | FlowStep)[], prefix: string): DraftRow[] {
+const stepLabel = (t: Text, step: string) => t("Step {step}", "{step}단계", { step });
+function flowRows(t: Text, steps: (string | FlowStep)[], prefix: string): DraftRow[] {
   return steps.flatMap((step, index) => {
     if (typeof step === "string") return [];
     const label = `${prefix}${index + 1}`;
     const row: DraftRow = {
-      label: `${label}단계`,
-      value: `${step.id} · ${stepText(step)}`,
+      label: stepLabel(t, label),
+      value: `${step.id} · ${stepText(step, t)}`,
       ...(step.code?.source && { code: step.code.source }),
     };
     return [
       row,
-      ...flowRows(step.then ?? step.steps ?? [], `${label}-`),
-      ...flowRows(step.else ?? [], `${label}-아니면-`),
+      ...flowRows(t, step.then ?? step.steps ?? [], `${label}-`),
+      ...flowRows(t, step.else ?? [], t("{step}-else-", "{step}-아니면-", { step: label })),
     ];
   });
 }
-const placements = { button: "버튼", menu: "메뉴" };
-export function draftRows({ manifest, files }: DraftBundle): DraftRow[] {
+const placementLabel = (t: Text, placement: "button" | "menu") =>
+  placement === "menu" ? t("Menu", "메뉴") : t("Button", "버튼");
+export function draftRows({ manifest, files }: DraftBundle, t: Text): DraftRow[] {
   const rows: DraftRow[] = [];
   for (const panel of ("panels" in manifest ? manifest.panels : []) ?? [])
-    rows.push({ label: "화면", value: panel.title });
+    rows.push({ label: t("Screen", "화면"), value: panel.title });
   for (const header of ("headers" in manifest ? manifest.headers : []) ?? [])
     rows.push({
-      label: "헤더",
-      value: `${header.title} (${placements[header.placement ?? "button"]})`,
+      label: t("Header", "헤더"),
+      value: `${header.title} (${placementLabel(t, header.placement ?? "button")})`,
     });
   for (const entry of ("scripts" in manifest ? manifest.scripts : []) ?? []) {
     const doc = files[entry];
-    rows.push({ label: "동작", value: doc?.type === "steps" ? doc.steps.join(" → ") : entry });
+    rows.push({
+      label: t("Action", "동작"),
+      value: doc?.type === "steps" ? doc.steps.join(" → ") : entry,
+    });
   }
   const steps = "steps" in manifest ? (manifest.steps ?? []) : [];
   steps.forEach((step, index) => {
-    if (typeof step === "string") rows.push({ label: `${index + 1}단계`, value: step });
+    if (typeof step === "string")
+      rows.push({ label: stepLabel(t, String(index + 1)), value: step });
   });
-  rows.push(...flowRows(steps, ""));
+  rows.push(...flowRows(t, steps, ""));
   if ("calls" in manifest && manifest.calls?.length)
-    rows.push({ label: "커넥터 동작", value: manifest.calls.map((c) => c.action).join(", ") });
+    rows.push({
+      label: t("Connector actions", "커넥터 동작"),
+      value: manifest.calls.map((c) => c.action).join(", "),
+    });
   return rows;
 }
 
-const FIELDS: [keyof Manifest, string][] = [
-  ["name", "이름"],
-  ["version", "버전"],
-  ["panels", "화면"],
-  ["headers", "헤더"],
-  ["scripts", "동작"],
-  ["steps", "단계"],
-  ["calls", "커넥터 동작"],
-];
-const text = (value: unknown) => (typeof value === "string" ? value : "");
-export function draftChanges(previous: DraftBundle, next: DraftBundle): string[] {
+function fields(t: Text): [keyof Manifest, string][] {
+  return [
+    ["name", t("Name", "이름")],
+    ["version", t("Version", "버전")],
+    ["panels", t("Screen", "화면")],
+    ["headers", t("Header", "헤더")],
+    ["scripts", t("Action", "동작")],
+    ["steps", t("Steps", "단계")],
+    ["calls", t("Connector actions", "커넥터 동작")],
+  ];
+}
+const plainText = (value: unknown) => (typeof value === "string" ? value : "");
+function fileChange(t: Text, path: string, before: unknown, after: unknown) {
+  if (!before) return t("{path} added", "{path} 추가", { path });
+  return after
+    ? t("{path} edited", "{path} 수정", { path })
+    : t("{path} deleted", "{path} 삭제", { path });
+}
+export function draftChanges(previous: DraftBundle, next: DraftBundle, t: Text): string[] {
   const changes: string[] = [];
-  for (const [key, label] of FIELDS) {
+  for (const [key, label] of fields(t)) {
     const before = Object.getOwnPropertyDescriptor(previous.manifest, key)?.value;
     const after = Object.getOwnPropertyDescriptor(next.manifest, key)?.value;
     if (JSON.stringify(before ?? null) === JSON.stringify(after ?? null)) continue;
     changes.push(
       key === "name" || key === "version"
-        ? `${label}: ${text(before)} → ${text(after)}`
-        : `${label} 변경`,
+        ? `${label}: ${plainText(before)} → ${plainText(after)}`
+        : t("{label} changed", "{label} 변경", { label }),
     );
   }
   const paths = new Set([...Object.keys(previous.files), ...Object.keys(next.files)]);
@@ -121,7 +165,7 @@ export function draftChanges(previous: DraftBundle, next: DraftBundle): string[]
     const before = previous.files[path];
     const after = next.files[path];
     if (JSON.stringify(before ?? null) === JSON.stringify(after ?? null)) continue;
-    changes.push(`${path} ${before ? (after ? "수정" : "삭제") : "추가"}`);
+    changes.push(fileChange(t, path, before, after));
   }
   return changes;
 }

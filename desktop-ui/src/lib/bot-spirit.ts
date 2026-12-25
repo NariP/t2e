@@ -1,3 +1,4 @@
+import type { Text } from "@/features/organizations/language";
 import { themeColor } from "./theme-color.ts";
 type Ctx = CanvasRenderingContext2D;
 type Pen = Pick<
@@ -14,10 +15,9 @@ type Pen = Pick<
 >;
 
 type NonEmpty<T> = [T, ...T[]];
-export const SPIRIT_TAILS: NonEmpty<{ id: number; label: string; draw: (c: Pen) => void }> = [
+export const SPIRIT_TAILS: NonEmpty<{ id: number; draw: (c: Pen) => void }> = [
   {
     id: 0,
-    label: "오른쪽 꼬리",
     draw: (c) => {
       c.beginPath();
       c.moveTo(14, 38);
@@ -34,7 +34,6 @@ export const SPIRIT_TAILS: NonEmpty<{ id: number; label: string; draw: (c: Pen) 
   },
   {
     id: 1,
-    label: "왼쪽 꼬리",
     draw: (c) => {
       c.beginPath();
       c.moveTo(48, 38);
@@ -51,7 +50,6 @@ export const SPIRIT_TAILS: NonEmpty<{ id: number; label: string; draw: (c: Pen) 
   },
   {
     id: 2,
-    label: "두 갈래",
     draw: (c) => {
       c.beginPath();
       c.moveTo(14, 36);
@@ -66,7 +64,6 @@ export const SPIRIT_TAILS: NonEmpty<{ id: number; label: string; draw: (c: Pen) 
   },
   {
     id: 3,
-    label: "말린 꼬리",
     draw: (c) => {
       c.beginPath();
       c.moveTo(16, 40);
@@ -81,7 +78,6 @@ export const SPIRIT_TAILS: NonEmpty<{ id: number; label: string; draw: (c: Pen) 
   },
   {
     id: 4,
-    label: "깃털",
     draw: (c) => {
       c.beginPath();
       c.moveTo(14, 36);
@@ -100,7 +96,6 @@ export const SPIRIT_TAILS: NonEmpty<{ id: number; label: string; draw: (c: Pen) 
   },
   {
     id: 5,
-    label: "방울",
     draw: (c) => {
       c.beginPath();
       c.arc(31, 40, 17, 0, 7);
@@ -118,20 +113,51 @@ export const SPIRIT_TAILS: NonEmpty<{ id: number; label: string; draw: (c: Pen) 
   },
 ];
 
-const SPIRIT_TONES: NonEmpty<{ id: string; label: string }> = [
-  { id: "pink", label: "분홍" },
-  { id: "sky", label: "하늘" },
-  { id: "rose", label: "진분홍" },
-  { id: "coral", label: "산호" },
-  { id: "violet", label: "보라" },
-  { id: "mint", label: "민트" },
-  { id: "yellow", label: "노랑" },
-  { id: "orange", label: "주황" },
+const SPIRIT_TONES: NonEmpty<{ id: string }> = [
+  { id: "pink" },
+  { id: "sky" },
+  { id: "rose" },
+  { id: "coral" },
+  { id: "violet" },
+  { id: "mint" },
+  { id: "yellow" },
+  { id: "orange" },
 ];
 export const SPIRIT_COLORS = SPIRIT_TONES.map((c) => ({
   ...c,
   body: `var(--spirit-${c.id})`,
-})) as NonEmpty<{ id: string; label: string; body: string }>;
+})) as NonEmpty<{ id: string; body: string }>;
+
+function tailLabels(t: Text): string[] {
+  return [
+    t("Right tail", "오른쪽 꼬리"),
+    t("Left tail", "왼쪽 꼬리"),
+    t("Forked tail", "두 갈래"),
+    t("Curled tail", "말린 꼬리"),
+    t("Feather", "깃털"),
+    t("Bobble", "방울"),
+  ];
+}
+function colorLabels(t: Text): Record<string, string> {
+  return {
+    pink: t("Pink", "분홍"),
+    sky: t("Sky blue", "하늘"),
+    rose: t("Deep pink", "진분홍"),
+    coral: t("Coral", "산호"),
+    violet: t("Violet", "보라"),
+    mint: t("Mint", "민트"),
+    yellow: t("Yellow", "노랑"),
+    orange: t("Orange", "주황"),
+  };
+}
+export function botTails(t: Text) {
+  const labels = tailLabels(t);
+  return SPIRIT_TAILS.map((tail) => ({ id: tail.id, label: labels[tail.id] ?? String(tail.id) }));
+}
+export function botColors(t: Text) {
+  const labels = colorLabels(t);
+  return SPIRIT_COLORS.map((c) => ({ id: c.id, label: labels[c.id] ?? c.id, value: c.body }));
+}
 
 export type SpiritState =
   | "idle"

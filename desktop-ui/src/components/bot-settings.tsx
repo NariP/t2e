@@ -1,11 +1,13 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import type { BotMemoryTab } from "@/lib/bot-memory";
+import { botColors, botTails } from "@/lib/bot-spirit";
 import {
-  AUTONOMY,
   type BotAskKind,
   type BotRow,
   type BotScope,
   type BotWatch,
+  autonomyOptions,
   refreshBots,
   useBots,
 } from "@/lib/bots";
@@ -17,14 +19,7 @@ import { useAction } from "@/lib/use-action";
 import { type Project, call } from "@/lib/workspace";
 import { Pause, Play, Shuffle } from "lucide-react";
 import { useState } from "react";
-import {
-  BOT_COLORS,
-  BOT_TAILS,
-  BotAvatar,
-  type BotAvatarSpec,
-  normalizeAvatar,
-  pickAvatar,
-} from "./bot-avatar";
+import { BotAvatar, type BotAvatarSpec, normalizeAvatar, pickAvatar } from "./bot-avatar";
 import { BotMemoryFields, useBotMemory } from "./bot-memory-editor";
 import { BotPermissionsFields, normalizeBotScope } from "./bot-permissions-fields";
 import { BotTierField } from "./bot-tier-field";
@@ -273,6 +268,7 @@ export function BotSettings({
   onRejectSoul?: (proposal: SoulDiffProposal) => void;
   onAcknowledgeSoulChange?: (notice: SoulChangeNotice) => void;
 }) {
+  const t = useText();
   const own = projects.filter((p) => {
     const isInScope = !p.assistant && (!bot.org || p.org === bot.org);
     return isInScope;
@@ -490,22 +486,22 @@ export function BotSettings({
             <BotAvatar spec={draft.avatar} mood="idle" size={88} label="캐릭터 미리보기" />
             <div className="bot-character-fields">
               <fieldset className="bot-tails" data-block="div" aria-label="꼬리">
-                {BOT_TAILS.map((t) => (
+                {botTails(t).map((tail) => (
                   <Pressable
                     type="button"
-                    key={t.id}
-                    aria-pressed={draft.avatar.tail === t.id}
-                    aria-label={t.label}
-                    title={t.label}
+                    key={tail.id}
+                    aria-pressed={draft.avatar.tail === tail.id}
+                    aria-label={tail.label}
+                    title={tail.label}
                     disabled={!canExecute}
-                    onClick={() => avatar({ tail: t.id })}
+                    onClick={() => avatar({ tail: tail.id })}
                   >
-                    <BotAvatar spec={{ ...draft.avatar, tail: t.id }} mood="idle" size={36} />
+                    <BotAvatar spec={{ ...draft.avatar, tail: tail.id }} mood="idle" size={36} />
                   </Pressable>
                 ))}
               </fieldset>
               <fieldset className="bot-colors" data-block="div" aria-label="색">
-                {BOT_COLORS.map((c) => (
+                {botColors(t).map((c) => (
                   <Pressable
                     type="button"
                     key={c.id}
@@ -564,7 +560,7 @@ export function BotSettings({
           disabled={!canExecute}
           onValueChange={(id) => set("autonomy", id as typeof draft.autonomy)}
         >
-          {AUTONOMY.map((a) => (
+          {autonomyOptions(t).map((a) => (
             <Radio key={a.id} value={a.id}>
               <span>
                 <strong>{a.label}</strong>

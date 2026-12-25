@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { SCOPES } from "./orgs.ts";
+import { textError } from "./translation.ts";
 
 const point = z
   .object({
@@ -31,7 +32,13 @@ export function blockLanguage(language: string): string {
   return language;
 }
 export function parseBlock<T>(schema: z.ZodType<T>, source: string): T {
-  if (source.length > 20000) throw new Error("내용이 너무 길어요. 블록을 나눠 주세요.");
+  if (source.length > 20000)
+    throw textError((t) =>
+      t(
+        "The content is too long. Split it into blocks.",
+        "내용이 너무 길어요. 블록을 나눠 주세요.",
+      ),
+    );
   return schema.parse(JSON.parse(source));
 }
 export function cardReference(source: string): string | null {
@@ -43,20 +50,35 @@ export function cardReference(source: string): string | null {
 }
 export function validateDiagram(source: string): string {
   if (source.length > 20000 || source.split("\n").length > 250)
-    throw new Error("도식이 너무 커요. 나누어서 표시해 주세요.");
+    throw textError((t) =>
+      t(
+        "The diagram is too large. Split it up to show it.",
+        "도식이 너무 커요. 나누어서 표시해 주세요.",
+      ),
+    );
   const breaks = /<br\s*\/?>/gi;
   if (
     /%%\s*\{|^\s*---|\bclick\s|<\/?[a-z]|(?:https?|javascript|data):|@\{|\burl\s*\(|@import|^\s*(?:style|classDef|linkStyle)\s/im.test(
       source.replace(breaks, " "),
     )
   )
-    throw new Error("도식에는 링크·HTML·설정을 넣을 수 없어요.");
+    throw textError((t) =>
+      t(
+        "Diagrams can't hold links, HTML or settings.",
+        "도식에는 링크·HTML·설정을 넣을 수 없어요.",
+      ),
+    );
   if (
     !/^\s*(?:flowchart|graph|sequenceDiagram|stateDiagram-v2|classDiagram|erDiagram|gantt|pie|mindmap|timeline)\b/.test(
       source,
     )
   )
-    throw new Error("도식 종류를 확인해 주세요. flowchart, sequenceDiagram 등으로 시작해야 해요.");
+    throw textError((t) =>
+      t(
+        "Check the diagram type. It must start with flowchart, sequenceDiagram or similar.",
+        "도식 종류를 확인해 주세요. flowchart, sequenceDiagram 등으로 시작해야 해요.",
+      ),
+    );
   return source.replace(breaks, "<br/>");
 }
 export function chartDomain(data: ChatChartData["data"]) {

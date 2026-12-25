@@ -1,4 +1,5 @@
 import type { FlowStep } from "@/features/artifacts/author";
+import { useText } from "@/features/organizations/language";
 import { stepText } from "@/lib/addon-draft";
 import { attempt } from "@/lib/attempt";
 import {
@@ -66,8 +67,9 @@ function FlowPicture({
   rounds: Record<string, string>;
   select: (step: FlowStep) => void;
 }) {
+  const t = useText();
   const host = useRef<HTMLDivElement>(null);
-  const picture = useMemo(() => flowPicture(steps), [steps]);
+  const picture = useMemo(() => flowPicture(steps, t), [steps, t]);
   const [theme, setTheme] = useState(diagramTheme);
   const [drawn, setDrawn] = useState(0);
   const [problem, setProblem] = useState<unknown>(null);
@@ -141,6 +143,7 @@ function StepDetail({
   read?: (step: string) => Promise<{ rows: Detail[] }>;
   ask?: (text: string) => void;
 }) {
+  const t = useText();
   const [rows, setRows] = useState<Detail[]>([]);
   const [problem, setProblem] = useState<unknown>(null);
   useEffect(() => {
@@ -168,7 +171,7 @@ function StepDetail({
           </Button>
         )}
       </div>
-      <p>{stepText(step)}</p>
+      <p>{stepText(step, t)}</p>
       {step.input && <pre className="whitespace-pre-wrap font-sans">{lines(step.input)}</pre>}
       {step.code?.source && <CodeFold title="코드" source={step.code.source} />}
       {rows.map((row, index) => (

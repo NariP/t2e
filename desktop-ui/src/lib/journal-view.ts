@@ -1,4 +1,5 @@
 import { localDateKey as dateKey } from "./format.ts";
+import { textError } from "./translation.ts";
 export type JournalPeriod = "day" | "week" | "month";
 export type TodoStatus = "todo" | "in-progress" | "waiting" | "done";
 export type JournalEntry = {
@@ -33,7 +34,7 @@ export function periodRange(date: string, period: JournalPeriod) {
     !Number.isFinite(value.getTime()) ||
     dateKey(value) !== date
   )
-    throw new Error("날짜를 확인해 주세요.");
+    throw textError((t) => t("Check the date.", "날짜를 확인해 주세요."));
   const start = new Date(value);
   let end = new Date(value);
   if (period === "week") {

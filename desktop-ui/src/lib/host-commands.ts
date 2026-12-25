@@ -15,6 +15,8 @@ import { botOwner, readWorkspace, visibleOrganizations, workspaceSnapshot } from
 import { noticeLink } from "./inbox-notice-map";
 import { ORGS } from "./orgs";
 import type { ProviderProfile } from "./provider-profile";
+import { gitConfirmText } from "./session-git-format.ts";
+import { textError } from "./translation.ts";
 import type { Memory } from "./workspace";
 import type { SyncRequest } from "./workspace-sync";
 
@@ -65,12 +67,17 @@ export async function hostCommand(command: string, args: Record<string, unknown>
           (r) => r.thread === args.remoteId && (!args.provider || r.runner === args.provider),
         )
       )
-        throw Error("이 프로젝트에 연결된 대화를 선택해 주세요.");
+        throw textError((t) =>
+          t("Choose a chat linked to this project.", "이 프로젝트에 연결된 대화를 선택해 주세요."),
+        );
       await invoke("sync_external_session", { sessionId: args.remoteId });
       const session = (await workspaceSnapshot()).sessions.find(
         (s) => s.id === args.remoteId && s.projectId === args.projectId,
       );
-      if (!session) throw Error("연결한 대화를 열 수 없어요.");
+      if (!session)
+        throw textError((t) =>
+          t("The linked chat can't be opened.", "연결한 대화를 열 수 없어요."),
+        );
       return session;
     }
     case "git_op": {
@@ -91,8 +98,8 @@ export async function hostCommand(command: string, args: Record<string, unknown>
           },
         },
       );
-      if (!window.confirm(`이 Git 작업을 실행할까요?\n${JSON.stringify(preview.subject, null, 2)}`))
-        throw Error("Git 작업을 취소했어요.");
+      if (!window.confirm(gitConfirmText(preview.subject)))
+        throw textError((t) => t("The Git action was canceled.", "Git 작업을 취소했어요."));
       const result = await invoke<{ conflict: boolean }>("project_git_action", {
         thread,
         action: { kind: "apply", token: preview.token },
@@ -115,11 +122,17 @@ export async function hostCommand(command: string, args: Record<string, unknown>
         p.model.length > 160 ||
         !ORGS.some((o) => o.id === p.org)
       )
-        throw Error("연결 이름, 조직, 모델을 확인해 주세요.");
+        throw textError((t) =>
+          t(
+            "Check the connection name, organization and model.",
+            "연결 이름, 조직, 모델을 확인해 주세요.",
+          ),
+        );
       const catalog =
         await invoke<{ id: string; api?: { auth: { type: string } } }[]>("connector_catalog");
       const api = catalog.find((item) => item.id === p.service)?.api;
-      if (!api) throw Error("등록된 서비스를 선택해 주세요.");
+      if (!api)
+        throw textError((t) => t("Choose a registered service.", "등록된 서비스를 선택해 주세요."));
       if (api.auth.type !== "none") {
         const accounts = (await accountCommand("vault_accounts", { org: p.org })) as {
           id: string;
@@ -137,7 +150,12 @@ export async function hostCommand(command: string, args: Record<string, unknown>
                 (api.auth.type === "basic" && a.service === "saved-password")),
           )
         )
-          throw Error("이 서비스에 사용할 계정을 선택해 주세요.");
+          throw textError((t) =>
+            t(
+              "Choose the account to use for this service.",
+              "이 서비스에 사용할 계정을 선택해 주세요.",
+            ),
+          );
       }
       return invoke<ProviderProfile[]>("mutate_app_record", {
         key: "providers",
@@ -234,7 +252,8 @@ export async function hostCommand(command: string, args: Record<string, unknown>
           ? JSON.stringify({ org: answers?.org, repository: answers?.repository })
           : "deny";
       } else if (String(args.approvalId).startsWith("login-code:")) {
-        if (args.allow && typeof answers?.loginCode !== "string") throw Error("입력값 확인 필요");
+        if (args.allow && typeof answers?.loginCode !== "string")
+          throw textError((t) => t("Check the entered value.", "입력값 확인 필요"));
         answer = args.allow ? String(answers?.loginCode) : "@cancel";
       } else answer = formatDecisionAnswer(Boolean(args.allow), answers);
       const result = await mutate({
@@ -267,10 +286,12 @@ export async function hostCommand(command: string, args: Record<string, unknown>
       return serviceCommand(command, args);
     case "artifact_action": {
       const item = (args.item as { snapshot?: unknown })?.snapshot;
-      if (!item) throw Error("결과 목록을 새로고침해 주세요.");
+      if (!item)
+        throw textError((t) => t("Refresh the results list.", "결과 목록을 새로고침해 주세요."));
       const files = { project: args.projectId, item };
       if (args.action === "reveal") return invoke("output_reveal", files);
-      if (args.action !== "trash") throw Error("알 수 없는 파일 작업입니다.");
+      if (args.action !== "trash")
+        throw textError((t) => t("Unknown file action.", "알 수 없는 파일 작업입니다."));
       const ticket = await invoke<string>("output_review", files);
       return invoke("output_trash", { ticket });
     }
@@ -311,7 +332,13 @@ export async function hostCommand(command: string, args: Record<string, unknown>
     }
     case "remote_code": {
       const organizations = normalizeRemoteOrganizations({ organizations: args.organizations });
-      if (!organizations.length) throw Error("연결할 조직을 하나 이상 선택해 주세요.");
+      if (!organizations.length)
+        throw textError((t) =>
+          t(
+            "Choose at least one organization to connect.",
+            "연결할 조직을 하나 이상 선택해 주세요.",
+          ),
+        );
       return invoke("remote_control", {
         action: { kind: "issue", organizations, writable: args.execute === true },
       });
@@ -337,7 +364,13 @@ export async function hostCommand(command: string, args: Record<string, unknown>
         request: { kind: "original", organization: args.org, id: Number(args.id) },
       });
       const url = noticeLink(original.service, original.url);
-      if (!url) throw Error("이 알림의 원문 주소를 확인할 수 없어요.");
+      if (!url)
+        throw textError((t) =>
+          t(
+            "This notification's source address can't be found.",
+            "이 알림의 원문 주소를 확인할 수 없어요.",
+          ),
+        );
       return invoke("chrome_open_url", { organizationId: args.org, url });
     }
     case "inbox_save": {
@@ -471,7 +504,9 @@ export async function hostCommand(command: string, args: Record<string, unknown>
     case "browser_login_select": {
       const org = ORGS.find((row) => row.id === args.org);
       if (!org || (command === "browser_login_select" && args.space !== org.id))
-        throw Error("사용할 수 있는 조직을 선택해 주세요.");
+        throw textError((t) =>
+          t("Choose an organization you can use.", "사용할 수 있는 조직을 선택해 주세요."),
+        );
       return { selected: org.id, spaces: [{ id: org.id, label: org.name }] };
     }
     case "start_work":
@@ -681,11 +716,13 @@ export async function hostCommand(command: string, args: Record<string, unknown>
           return { sessionId: thread };
         }
       }
-      throw Error("지원하지 않는 봇 작업입니다.");
+      throw textError((t) => t("This bot action isn't supported.", "지원하지 않는 봇 작업입니다."));
     }
     case "connect_project":
       if (!ORGS.some((org) => org.id === args.org))
-        throw Error("사용할 수 있는 조직을 선택해 주세요.");
+        throw textError((t) =>
+          t("Choose an organization you can use.", "사용할 수 있는 조직을 선택해 주세요."),
+        );
       return mutate({ kind: "connectProject", org: args.org, path: args.path });
     case "disconnect_project":
       return mutate({ kind: "disconnectProject", id: args.projectId });
@@ -694,7 +731,9 @@ export async function hostCommand(command: string, args: Record<string, unknown>
         return mutate({ kind: "archiveThread", id: args.sessionId, archived: args.archived });
       if (typeof args.title === "string")
         return mutate({ kind: "rename", id: args.sessionId, title: args.title });
-      throw Error("변경할 대화 설정을 확인해 주세요.");
+      throw textError((t) =>
+        t("Check the chat settings to change.", "변경할 대화 설정을 확인해 주세요."),
+      );
     case "project_memories": {
       const rows = await invoke<{ id: number; category: Memory["kind"]; text: string }[]>(
         "workspace_query",
@@ -731,7 +770,9 @@ export async function hostCommand(command: string, args: Record<string, unknown>
             action: args.read ? "read" : "unread",
           },
         });
-      throw Error("변경할 알림 상태를 확인해 주세요.");
+      throw textError((t) =>
+        t("Check the notification state to change.", "변경할 알림 상태를 확인해 주세요."),
+      );
   }
   return invoke(command, args);
 }

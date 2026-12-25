@@ -4,11 +4,12 @@ import {
   isAddonPanel,
   useInstalledAddons,
 } from "@/features/addons/model";
+import { useText } from "@/features/organizations/language";
 import { closesPanel } from "@/lib/close-target";
 import type { MediaItem } from "@/lib/creative-media";
 import { KeptScope, dropKept } from "@/lib/kept-state";
 import { isScope } from "@/lib/orgs";
-import { type BuiltinPanelId, isBuiltinPanel, panelCatalog } from "@/lib/panel-catalog";
+import { type BuiltinPanelId, isBuiltinPanel, panelTitle } from "@/lib/panel-catalog";
 import { panelMaximum, panelWidth } from "@/lib/panel-width";
 import { signals } from "@/lib/signals";
 import { readStoredJson, writeStoredJson } from "@/lib/stored";
@@ -121,10 +122,11 @@ export function Workbench({
   request: { id: PanelId; nonce: number; org?: string } | null;
   render: (id: PanelId, active: boolean, scope: string) => ReactNode;
 }) {
+  const t = useText();
   const installed = useInstalledAddons().items;
   const addonTitles = new Map(addonTabs(installed).map((tab) => [tab.id, tab.title]));
   const label = (id: PanelId) =>
-    isAddonPanel(id) ? (addonTitles.get(id) ?? "애드온") : panelCatalog[id].title;
+    isAddonPanel(id) ? (addonTitles.get(id) ?? "애드온") : panelTitle(t, id);
   const [lightbox, setLightbox] = useState<{ items: MediaItem[]; start: string } | null>(null);
   const [scope, setScope] = useState("today");
   const [windows, setWindows] = useState<Record<string, WindowState>>(savedWindows);

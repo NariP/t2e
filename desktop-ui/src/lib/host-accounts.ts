@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { type Account, saveAccount, setArchived } from "../features/organizations/policy";
 import { readDirectory, updateDirectory } from "../features/organizations/store";
 import { ORGS } from "./orgs";
+import { textError } from "./translation.ts";
 
 type Input = {
   id?: string;
@@ -48,7 +49,8 @@ export async function accountCommand(command: string, args: Record<string, unkno
       const a = current.accounts.find(
         (a) => a.id === args.id && a.owner === args.org && visible.has(a.owner),
       );
-      if (!a || typeof args.archived !== "boolean") throw Error("관리할 계정을 확인해 주세요.");
+      if (!a || typeof args.archived !== "boolean")
+        throw textError((t) => t("Check the account to manage.", "관리할 계정을 확인해 주세요."));
       return setArchived(current, a.id, args.archived);
     });
   }
@@ -62,14 +64,27 @@ export async function accountCommand(command: string, args: Record<string, unkno
       input.kind,
     )
   )
-    throw Error("계정 이름, 서비스, 조직을 확인해 주세요.");
+    throw textError((t) =>
+      t(
+        "Check the account name, service and organization.",
+        "계정 이름, 서비스, 조직을 확인해 주세요.",
+      ),
+    );
   const old = input.id
     ? dir.accounts.find((a) => a.id === input.id && a.owner === input.org)
     : undefined;
-  if (input.id && !old) throw Error("다시 열어서 계정을 확인해 주세요.");
+  if (input.id && !old)
+    throw textError((t) =>
+      t("Open it again and check the account.", "다시 열어서 계정을 확인해 주세요."),
+    );
   const managed = old?.kind === "oauth" || (old?.kind === "session" && !old.connectionKind);
   if (managed && (input.secret || input.service !== old?.service))
-    throw Error("인증 서비스에서 계정을 다시 연결해 주세요.");
+    throw textError((t) =>
+      t(
+        "Connect the account again with the sign-in service.",
+        "인증 서비스에서 계정을 다시 연결해 주세요.",
+      ),
+    );
   const kind: Account["kind"] =
     input.kind === "api-key" || input.kind === "password" ? input.kind : (old?.kind ?? "session");
   const id = old?.id ?? crypto.randomUUID();
@@ -87,14 +102,24 @@ export async function accountCommand(command: string, args: Record<string, unkno
   };
   if (input.secret) {
     if (!["password", "api-key"].includes(input.kind))
-      throw Error("이 계정에는 비밀 값을 직접 저장할 수 없어요.");
+      throw textError((t) =>
+        t(
+          "Secret values can't be saved directly on this account.",
+          "이 계정에는 비밀 값을 직접 저장할 수 없어요.",
+        ),
+      );
     next.secretRef = crypto.randomUUID();
     await invoke("store_key", { id: next.secretRef, value: input.secret });
     next.needsReconnect = false;
   }
   return updateDirectory((current) => {
     if (JSON.stringify(current.accounts.find((a) => a.id === id)) !== JSON.stringify(old))
-      throw Error("다른 창에서 계정을 변경했어요. 다시 열어 주세요.");
+      throw textError((t) =>
+        t(
+          "The account was changed in another window. Open it again.",
+          "다른 창에서 계정을 변경했어요. 다시 열어 주세요.",
+        ),
+      );
     return saveAccount(current, next);
   });
 }

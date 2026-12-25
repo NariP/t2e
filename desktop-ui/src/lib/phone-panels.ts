@@ -1,4 +1,6 @@
-import { type BuiltinPanelId, isBuiltinPanel, panelCatalog } from "./panel-catalog.ts";
+import type { Text } from "@/features/organizations/language";
+import { type BuiltinPanelId, isBuiltinPanel, panelTitle } from "./panel-catalog.ts";
+import { currentText } from "./translation.ts";
 
 export type PhoneRoute =
   | "deployments"
@@ -56,7 +58,8 @@ export function phoneRoute(id: string): PhoneRoute | null {
   return isBuiltinPanel(id) ? phonePanels[id] : null;
 }
 
-export const macOnlyNotice = (name: string) => `${name} · Mac 전용 기능이에요`;
+export const macOnlyNotice = (t: Text, name: string) =>
+  t("{name} · Only on the Mac", "{name} · Mac 전용 기능이에요", { name });
 
 export function openPhonePanel(
   id: string,
@@ -66,5 +69,8 @@ export function openPhonePanel(
 ) {
   const route = phoneRoute(id);
   if (route) open[route](org);
-  else macOnly(isBuiltinPanel(id) ? panelCatalog[id].title : "애드온");
+  else {
+    const t = currentText();
+    macOnly(isBuiltinPanel(id) ? panelTitle(t, id) : t("Add-on", "애드온"));
+  }
 }

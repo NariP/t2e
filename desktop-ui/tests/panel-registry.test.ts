@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { isOpenablePanel } from "../src/lib/open-panel.ts";
-import { builtinPanelIds, isBuiltinPanel, panelCatalog } from "../src/lib/panel-catalog.ts";
+import {
+  builtinPanelIds,
+  isBuiltinPanel,
+  panelCatalog,
+  panelTitle,
+} from "../src/lib/panel-catalog.ts";
 import { slashCommands } from "../src/lib/slash-commands.ts";
+import { textFor } from "../src/lib/translation.ts";
 
 test("the agent may open exactly the registered panels marked agent-openable", () => {
   for (const id of builtinPanelIds)
@@ -37,5 +43,5 @@ test("account-tag panels are registered once with how their account chooser is s
       polish: "toolbar",
     },
   );
-  for (const id of builtinPanelIds) assert.ok(panelCatalog[id].title, `${id} has a title`);
+  for (const id of builtinPanelIds) assert.ok(panelTitle(textFor("ko"), id), `${id} has a title`);
 });

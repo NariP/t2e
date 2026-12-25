@@ -1,3 +1,4 @@
+import type { Text } from "@/features/organizations/language";
 import type { BotRow } from "./bots";
 import type { Project, Session, Workspace } from "./workspace";
 
@@ -22,6 +23,7 @@ export function codePlaces(
   data: Workspace,
   projectId: string,
   sessionId: string | undefined,
+  t: Text,
 ): { direct: CodeScope | null; places: CodePlace[] } {
   const bots = data.bots ?? [];
   const botIds = new Set(bots.map((bot) => bot.id));
@@ -44,7 +46,7 @@ export function codePlaces(
       ? [
           {
             value: `session:${current.id}`,
-            label: "이 대화 폴더",
+            label: t("This chat's folder", "이 대화 폴더"),
             sessionId: current.id,
             projectId: current.projectId,
           },

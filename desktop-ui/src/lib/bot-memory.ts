@@ -1,3 +1,4 @@
+import type { Text } from "@/features/organizations/language";
 import type { Lesson } from "./ipc.generated";
 export type BotLesson = Lesson;
 export type BotMemorySections = {
@@ -38,48 +39,93 @@ export type BotLogEntry = {
 };
 export type BotLogPage = { entries: BotLogEntry[]; nextBefore: string | null };
 
-export const MEMORY_TABS: { key: BotMemoryTab; label: string; hint: string }[] = [
-  { key: "soul", label: "SOUL", hint: "봇의 말투, 판단 기준, 일하는 성격을 적어요." },
-  { key: "facts", label: "Curated Facts", hint: "봇이 오래 기억해야 할 프로젝트·업무 사실이에요." },
-  { key: "doNot", label: "Do-Not Rules", hint: "절대 하지 말아야 할 행동과 경계 규칙을 적어요." },
-  {
-    key: "lessons",
-    label: "Lessons",
-    hint: "일하면서 배운 점이에요. 같은 주제는 하나로 덮어써요.",
-  },
-  {
-    key: "openThreads",
-    label: "Open Threads",
-    hint: "지금 남아 있는 일이에요. 끝나면 저절로 사라져요.",
-  },
-  { key: "other", label: "기타", hint: "칸을 정하지 않은 예전 기억이에요. 봇이 고칠 때 옮겨요." },
-  {
-    key: "workLog",
-    label: "작업 일지",
-    hint: "기억과 따로 두는 작업 기록이에요. 봇이 남기고 여기서는 읽기만 해요.",
-  },
-];
+export function memoryTabs(t: Text): { key: BotMemoryTab; label: string; hint: string }[] {
+  return [
+    {
+      key: "soul",
+      label: "SOUL",
+      hint: t(
+        "The bot's tone, judgement and way of working.",
+        "봇의 말투, 판단 기준, 일하는 성격을 적어요.",
+      ),
+    },
+    {
+      key: "facts",
+      label: "Curated Facts",
+      hint: t(
+        "Project and work facts the bot should remember for a long time.",
+        "봇이 오래 기억해야 할 프로젝트·업무 사실이에요.",
+      ),
+    },
+    {
+      key: "doNot",
+      label: "Do-Not Rules",
+      hint: t(
+        "Actions the bot must never take, and the limits it keeps.",
+        "절대 하지 말아야 할 행동과 경계 규칙을 적어요.",
+      ),
+    },
+    {
+      key: "lessons",
+      label: "Lessons",
+      hint: t(
+        "What the bot learned while working. One entry per topic, overwritten.",
+        "일하면서 배운 점이에요. 같은 주제는 하나로 덮어써요.",
+      ),
+    },
+    {
+      key: "openThreads",
+      label: "Open Threads",
+      hint: t(
+        "Work still open. Each item clears itself when it ends.",
+        "지금 남아 있는 일이에요. 끝나면 저절로 사라져요.",
+      ),
+    },
+    {
+      key: "other",
+      label: t("Other", "기타"),
+      hint: t(
+        "Older memory with no section yet. The bot moves it when it edits.",
+        "칸을 정하지 않은 예전 기억이에요. 봇이 고칠 때 옮겨요.",
+      ),
+    },
+    {
+      key: "workLog",
+      label: t("Work journal", "작업 일지"),
+      hint: t(
+        "A work record kept apart from memory. The bot writes it; here it is read-only.",
+        "기억과 따로 두는 작업 기록이에요. 봇이 남기고 여기서는 읽기만 해요.",
+      ),
+    },
+  ];
+}
 
-const LOG_SOURCE_LABEL: Record<string, string> = {
-  migration: "예전 기억에서 옮김",
-  "": "출처 없음",
-};
-export const logSourceLabel = (source: string) => LOG_SOURCE_LABEL[source] ?? source;
+export function logSourceLabel(t: Text, source: string) {
+  if (source === "migration") return t("Moved from older memory", "예전 기억에서 옮김");
+  if (source === "") return t("No source", "출처 없음");
+  return source;
+}
 
-const OPEN_KIND_LABEL: Record<string, string> = {
-  task: "진행 중",
-  needsInput: "입력 필요",
-  approval: "승인 대기",
-  question: "질문 대기",
-};
-export const openThreadLabel = (kind: string) => OPEN_KIND_LABEL[kind] ?? "대기";
+function openKindLabels(t: Text): Record<string, string> {
+  return {
+    task: t("In progress", "진행 중"),
+    needsInput: t("Needs input", "입력 필요"),
+    approval: t("Waiting for approval", "승인 대기"),
+    question: t("Waiting for an answer", "질문 대기"),
+  };
+}
+export const openThreadLabel = (t: Text, kind: string) =>
+  openKindLabels(t)[kind] ?? t("Waiting", "대기");
 
-const LESSON_SOURCE_LABEL: Record<string, string> = {
-  bot: "봇",
-  feedback: "대화 반응",
-  user: "직접 씀",
-};
-export const lessonSourceLabel = (source: string) => LESSON_SOURCE_LABEL[source] ?? source;
+function lessonSourceLabels(t: Text): Record<string, string> {
+  return {
+    bot: t("Bot", "봇"),
+    feedback: t("Chat reaction", "대화 반응"),
+    user: t("Written by you", "직접 씀"),
+  };
+}
+export const lessonSourceLabel = (t: Text, source: string) =>
+  lessonSourceLabels(t)[source] ?? source;
 
 const HEADINGS: [BotMemoryTextSlot, string][] = [
   ["soul", "SOUL"],

@@ -1,14 +1,19 @@
+import type { Text } from "@/features/organizations/language";
 import { TAGS, tagLabel } from "./orgs.ts";
 export type BrowserLoginSpace = { id: string; label: string };
 export type BrowserLoginState = { selected: string; spaces: BrowserLoginSpace[] };
 export { TAGS as browserTags };
-function loginLabel(space: BrowserLoginSpace, org: string) {
-  if (space.id === org) return `${tagLabel(org)} · 기본 로그인`;
+function loginLabel(t: Text, space: BrowserLoginSpace, org: string) {
+  if (space.id === org)
+    return t("{tag} · Default sign-in", "{tag} · 기본 로그인", { tag: tagLabel(org) });
   if (space.label.endsWith(" · 공용")) return space.label;
   return `${space.label} · ${org}`;
 }
 
-export function browserLoginOptions(groups: { org: string; spaces: BrowserLoginSpace[] }[]) {
+export function browserLoginOptions(
+  groups: { org: string; spaces: BrowserLoginSpace[] }[],
+  t: Text,
+) {
   const seen = new Set<string>();
   return groups.flatMap(({ org, spaces }) =>
     spaces
@@ -20,7 +25,7 @@ export function browserLoginOptions(groups: { org: string; spaces: BrowserLoginS
       .map((space) => ({
         value: space.id,
         org,
-        label: loginLabel(space, org),
+        label: loginLabel(t, space, org),
       })),
   );
 }

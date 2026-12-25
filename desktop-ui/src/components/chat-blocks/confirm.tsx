@@ -1,5 +1,6 @@
 import { ConnectorKeySettings } from "@/features/organizations/ConnectorKeySettings";
-import { CONFIRM_STATES, applyTicketOutcome } from "@/lib/confirm-ticket";
+import { useText } from "@/features/organizations/language";
+import { applyTicketOutcome, confirmStates } from "@/lib/confirm-ticket";
 import { errorMessage } from "@/lib/error-text";
 import { formatTime } from "@/lib/format";
 import { call } from "@/lib/workspace";
@@ -18,6 +19,7 @@ function failurePrefix(loadError: unknown, actionError: unknown) {
 const readTicket = (ticket: string) => call("ticket_review", { ticket });
 
 export function ChatConfirm({ ticket, canExecute }: { ticket: string; canExecute: boolean }) {
+  const t = useText();
   const { review, loadError, failure, busy, update, refresh, run } = useReviewCard(
     readTicket,
     ticket,
@@ -36,7 +38,7 @@ export function ChatConfirm({ ticket, canExecute }: { ticket: string; canExecute
     );
   }
 
-  const badge = reviewBadge(loadError != null, review ? CONFIRM_STATES[review.state] : null);
+  const badge = reviewBadge(loadError != null, review ? confirmStates(t)[review.state] : null);
   const pending = review?.state === "pending";
   const shownError =
     loadError ??

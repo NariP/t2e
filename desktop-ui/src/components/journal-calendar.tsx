@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { calendarAgenda, calendarTiming, localDay } from "@/lib/calendar-agenda";
 import { useInbox } from "@/lib/inbox-store";
 import { tagLabel } from "@/lib/orgs";
@@ -10,6 +11,7 @@ export function JournalCalendar({
   tag,
   range,
 }: { tag: string; range: { start: string; end: string } }) {
+  const t = useText();
   const { state, error } = useInbox("all");
   const today = localDay();
   const { events, sources, unavailable } = calendarAgenda(state, tag, today);
@@ -62,7 +64,7 @@ export function JournalCalendar({
               <article key={n.id} className="journal-entry">
                 <div className="journal-entry-meta">
                   <span className="journal-tag">{tagLabel(n.org)}</span>
-                  <time dateTime={n.timestamp}>{calendarTiming(n)}</time>
+                  <time dateTime={n.timestamp}>{calendarTiming(n, t)}</time>
                   {n.url && (
                     <ChatLink org={n.org} href={n.url}>
                       <span aria-label="캘린더에서 열기" title="캘린더에서 열기">

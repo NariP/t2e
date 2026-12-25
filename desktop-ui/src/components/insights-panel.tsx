@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { useBots } from "@/lib/bots";
 import { cacheRate, contextUsage } from "@/lib/context-usage";
 import { formatNumber } from "@/lib/format";
@@ -181,6 +182,7 @@ export function InsightsPanel({
   onOpenSession?: (seed: WorkSeed) => void;
   overrideData?: LocalInsightsSummary;
 }) {
+  const t = useText();
   const { allProjects } = useWorkspaceProjects(org);
   const sessions = useOrgSessions(org, "both");
   const bots = useBots();
@@ -258,6 +260,7 @@ export function InsightsPanel({
             <span>
               추정 비용{" "}
               {estimateLabel(
+                t,
                 reportTotals.priced ? reportTotals.cost : null,
                 reportTotals.unpriced > 0,
               )}

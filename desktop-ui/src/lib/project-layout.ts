@@ -1,4 +1,5 @@
 import { PROVIDERS, type Provider } from "./providers.ts";
+import { currentText } from "./translation.ts";
 export type Pane = {
   id: string;
   projectId?: string;
@@ -13,7 +14,8 @@ export type DeskTab = { id: string; panes: Pane[]; focused: string };
 export type Desk = { tabs: DeskTab[]; active: string };
 const uid = () => crypto.randomUUID();
 export function newPane(source?: Partial<Pane>): Pane {
-  return { id: uid(), provider: "claude", title: "새 대화", weight: 1, ...source };
+  const t = currentText();
+  return { id: uid(), provider: "claude", title: t("New chat", "새 대화"), weight: 1, ...source };
 }
 export function newTab(pane = newPane()): DeskTab {
   return { id: uid(), panes: [pane], focused: pane.id };

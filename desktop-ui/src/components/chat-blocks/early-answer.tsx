@@ -1,4 +1,5 @@
-import type { EarlyAnswer } from "@/lib/early-answer";
+import { useText } from "@/features/organizations/language";
+import { type EarlyAnswer, planLabel } from "@/lib/early-answer";
 import type { ReactNode } from "react";
 import "./early-answer.css";
 
@@ -29,6 +30,7 @@ function renderInlineCodeChips(text: string): ReactNode[] {
 }
 
 export function EarlyAnswerCard({ data }: { data: EarlyAnswer }) {
+  const t = useText();
   const isDirect = data.confidence === "직접 확인";
   const hasCaveats = Boolean(data.caveats?.length);
   const hasFoot = Boolean(data.confidence || data.basis || hasCaveats);
@@ -77,7 +79,7 @@ export function EarlyAnswerCard({ data }: { data: EarlyAnswer }) {
         {data.plan ? (
           <div className="early-answer-plan flex flex-col gap-0.5 rounded-lg px-3 py-2.5">
             <strong className="early-answer-plan-title text-xs">
-              {data.planLabel ?? "수정 계획 (이어서 진행)"}
+              {planLabel(t, data) ?? "수정 계획 (이어서 진행)"}
             </strong>
             <p className="m-0 text-[13px] leading-relaxed text-foreground">
               {renderInlineCodeChips(data.plan)}

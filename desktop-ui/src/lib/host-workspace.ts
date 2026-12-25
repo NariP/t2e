@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { BotAskKind, BotRow } from "./bots";
 import { classifiedPrompt } from "./connector-actions";
 import { type DecisionRow, decisionQuestions } from "./decision-format";
+import { currentText, textError } from "./translation.ts";
 
 import { ORGS, currentOrg, subscribeOrganizations } from "./orgs";
 import type { Provider } from "./providers";
@@ -117,6 +118,10 @@ subscribeOrganizations(() => {
   fingerprint = undefined;
 });
 const query = <T>(request: Record<string, unknown>) => invoke<T>("workspace_query", { request });
+function todayName() {
+  const t = currentText();
+  return t("Today", "오늘");
+}
 export function setHiddenBots(rows: string[]) {
   const next = new Set(rows);
   if (next.size === hiddenBots.size && [...next].every((id) => hiddenBots.has(id))) return;
@@ -508,7 +513,7 @@ export async function readWorkspace(request: SyncRequest): Promise<SyncResponse>
               t.projectId,
               {
                 id: t.projectId,
-                name: "오늘",
+                name: todayName(),
                 org: t.org || (t.spaceKind === "today" ? "all" : ""),
                 path: "",
                 assistant: t.spaceKind === "today",
@@ -591,6 +596,9 @@ function spaceOwner(space: string) {
 
 export function botOwner(space: string) {
   const owner = spaceOwner(space);
-  if (!owner || !ORGS.some((org) => org.id === owner)) throw Error("이 조직의 봇을 열 수 없어요.");
+  if (!owner || !ORGS.some((org) => org.id === owner))
+    throw textError((t) =>
+      t("This organization's bot can't be opened.", "이 조직의 봇을 열 수 없어요."),
+    );
   return owner;
 }

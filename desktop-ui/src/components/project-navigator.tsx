@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { groupByOrg } from "@/lib/bot-org";
 import {
@@ -79,6 +80,7 @@ export function ProjectNavigator({
   onOpenProject: (id: string, name: string) => void;
   onProjects: (projects: Project[]) => void;
 }) {
+  const t = useText();
   const bots = useBots();
   const [selected, setSelected] = useState<string[]>([]);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -151,7 +153,7 @@ export function ProjectNavigator({
       ({ project, sessions }) =>
         !query || sessions.length || project.name.toLowerCase().includes(needle),
     );
-  const groups = groupByOrg(listedProjects, ({ project }) => project.org, organizations);
+  const groups = groupByOrg(listedProjects, ({ project }) => project.org, t, organizations);
   const selectSession = (id: string, on: boolean) =>
     setSelected((old) => (on ? [...old, id] : old.filter((x) => x !== id)));
   async function deleteSelected() {

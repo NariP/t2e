@@ -1,6 +1,7 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { ChromeImport } from "@/features/browser/ChromeImport";
 import { publishBrowserTabs } from "@/features/browser/open-tabs";
+import { useText } from "@/features/organizations/language";
 import { attempt, attemptSync } from "@/lib/attempt";
 import {
   type BrowserLoginState,
@@ -81,6 +82,7 @@ export function BrowserWorkspace({
   seed: BrowserSeed | null;
   onSelection?: (tab: { id: string; url: string }) => void;
 }) {
+  const t = useText();
   const [login, setLogin] = useState<BrowserLoginState>({ selected: org, spaces: [] });
   const [catalog, setCatalog] = useState<ReturnType<typeof browserLoginOptions>>([]);
   const [loginEpoch, setLoginEpoch] = useState(0);
@@ -114,7 +116,7 @@ export function BrowserWorkspace({
           if (current) setLogin(current);
           setCatalog(
             allAccounts
-              ? browserLoginOptions(groups)
+              ? browserLoginOptions(groups, t)
               : (groups[0]?.spaces ?? []).map((space) => ({
                   value: space.id,
                   label: space.id === org ? `${tagLabel(org)} · 기본 로그인` : space.label,
@@ -129,7 +131,7 @@ export function BrowserWorkspace({
     return () => {
       live = false;
     };
-  }, [org, active, allAccounts]);
+  }, [org, active, allAccounts, t]);
   const host = useRef<HTMLDivElement>(null);
   const toolbar = useRef<HTMLDivElement>(null);
   const owner = useRef(Symbol("browser"));

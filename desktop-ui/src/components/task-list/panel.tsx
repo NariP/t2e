@@ -1,6 +1,14 @@
+import { useText } from "@/features/organizations/language";
 import { type BotRow, useBotView, useSyncedProjects } from "@/lib/bots";
 import type { Plan } from "@/lib/plan-view";
-import { type TaskRow, dayBucket, noTasks, taskRows } from "@/lib/task-list";
+import {
+  type DayBucket,
+  type TaskRow,
+  dayBucket,
+  dayBucketLabel,
+  noTasks,
+  taskRows,
+} from "@/lib/task-list";
 import { useTaskPanelTarget } from "@/lib/task-panel";
 import { useMemo, useState } from "react";
 import { TaskLine } from "../bot-flows-live";
@@ -14,7 +22,7 @@ function getEmptyMessage(query: string, filter: Filter) {
 }
 
 function groupByDay(shownDone: TaskRow[]) {
-  const days: [string, TaskRow[]][] = [];
+  const days: [DayBucket, TaskRow[]][] = [];
   for (const r of shownDone) {
     const d = dayBucket(r.endedAt);
     const last = days.at(-1);
@@ -29,9 +37,10 @@ export function TaskPanel() {
   const data = useBotView(target.botId || "");
   const bot = data.bot;
   const projects = useSyncedProjects();
+  const t = useText();
   const { open, failed, done } = useMemo(
-    () => (bot ? taskRows(bot as BotRow & { plans?: Plan[] }, data.sessions) : noTasks),
-    [bot, data.sessions],
+    () => (bot ? taskRows(bot as BotRow & { plans?: Plan[] }, data.sessions, t) : noTasks),
+    [bot, data.sessions, t],
   );
   const [filter, setFilter] = useState<Filter>("open");
   const [query, setQuery] = useState("");
@@ -102,7 +111,7 @@ export function TaskPanel() {
         )}
         {days.map(([d, rows]) => (
           <div key={d}>
-            <p className="bot-tasklist-section">{d}</p>
+            <p className="bot-tasklist-section">{dayBucketLabel(t, d)}</p>
             {rows.map((r) => line(r, true))}
           </div>
         ))}

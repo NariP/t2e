@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { isMissingCommand } from "./error-text";
+import { textError } from "./translation.ts";
 
 export type ProviderKind =
   | "open_ai_compatible"
@@ -168,7 +169,12 @@ async function request<T>(
 
 export function requireP2<T>(result: T | undefined): T {
   if (result === undefined)
-    throw new Error("이 기능을 지원하는 데스크톱 앱에서 다시 시도해 주세요.");
+    throw textError((t) =>
+      t(
+        "Try again in a desktop app that supports this feature.",
+        "이 기능을 지원하는 데스크톱 앱에서 다시 시도해 주세요.",
+      ),
+    );
   return result;
 }
 

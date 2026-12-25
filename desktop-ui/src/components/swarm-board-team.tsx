@@ -1,5 +1,6 @@
+import { type Text, useText } from "@/features/organizations/language";
 import { type BoardTeamStatus, p2, p2Available, requireP2 } from "@/lib/p2-commands";
-import { INTERRUPTED_LABEL } from "@/lib/session-status";
+import { interruptedLabel } from "@/lib/session-status";
 import { useAction } from "@/lib/use-action";
 import { GitBranch, RefreshCw, Users } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
@@ -17,8 +18,8 @@ const STATE_TONE: Record<string, "success" | "info" | "warning" | "neutral"> = {
   stopped: "neutral",
 };
 
-function memberStateLabel(state: string): string {
-  return state === "interrupted" ? INTERRUPTED_LABEL : state;
+function memberStateLabel(t: Text, state: string): string {
+  return state === "interrupted" ? interruptedLabel(t) : state;
 }
 
 export function SwarmBoardTeam({
@@ -30,6 +31,7 @@ export function SwarmBoardTeam({
   boardId: string;
   projectId?: string;
 }) {
+  const t = useText();
   const [status, setStatus] = useState<BoardTeamStatus | null>(null);
   const { busy, error, run } = useAction<unknown>(null);
 
@@ -97,7 +99,7 @@ export function SwarmBoardTeam({
                   <div className="swarm-row">
                     <strong>@{m.handle}</strong>
                     <StatusBadge tone={STATE_TONE[m.state] ?? "neutral"}>
-                      {m.role} · {memberStateLabel(m.state)}
+                      {m.role} · {memberStateLabel(t, m.state)}
                     </StatusBadge>
                   </div>
                   {m.worktreeBranch && (

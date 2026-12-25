@@ -1,3 +1,4 @@
+import type { Text } from "@/features/organizations/language";
 import { tierLabel } from "./model-tiers.ts";
 import type { Plan } from "./plan-view";
 import { isInterrupted } from "./session-status.ts";
@@ -15,17 +16,20 @@ export type TaskState =
   | "fail"
   | "stopped"
   | "done";
-export const stateLabel: Record<TaskState, string> = {
-  warn: "확인 필요",
-  analyze: "분석 중",
-  review: "점검 중",
-  run: "진행 중",
-  fix: "수정 중",
-  wait: "대기",
-  fail: "실패",
-  stopped: "멈춤",
-  done: "완료",
-};
+function stateLabels(t: Text): Record<TaskState, string> {
+  return {
+    warn: t("Needs attention", "확인 필요"),
+    analyze: t("Analyzing", "분석 중"),
+    review: t("Reviewing", "점검 중"),
+    run: t("In progress", "진행 중"),
+    fix: t("Fixing", "수정 중"),
+    wait: t("Waiting", "대기"),
+    fail: t("Failed", "실패"),
+    stopped: t("Stopped", "멈춤"),
+    done: t("Done", "완료"),
+  };
+}
+export const stateLabel = (t: Text, state: TaskState) => stateLabels(t)[state];
 export const stateTone: Record<
   TaskState,
   "warning" | "review" | "info" | "neutral" | "error" | "success"
@@ -56,6 +60,7 @@ export type TaskRow = {
   id: string;
   title: string;
   stage: string;
+  isDesignReview?: boolean;
   state: TaskState;
   sessionId?: string;
   projectId?: string;
@@ -139,7 +144,7 @@ export function promptTitle(text: string): string {
 }
 const firstPrompt = (s: Session, prompt?: string) =>
   prompt || s.messages?.find((m) => m.role === "user" && !m.internal)?.text || "";
-export function rowTitle(s: Session, prompt?: string): string {
+export function rowTitle(s: Session, t: Text, prompt?: string): string {
   const fromTitle = taskTitle(s.title);
   const fromTitleClean = promptTitle(fromTitle);
   const shouldReadPrompt =
@@ -154,12 +159,12 @@ export function rowTitle(s: Session, prompt?: string): string {
     const fromPrompt = promptTitle(firstPrompt(s, prompt));
     if (fromPrompt) return fromPrompt;
   }
-  return fromTitleClean || fromTitle;
+  return fromTitleClean || fromTitle || t("Task", "작업");
 }
 
 export type TaskRows = { open: TaskRow[]; failed: TaskRow[]; done: TaskRow[] };
 export const noTasks: TaskRows = { open: [], failed: [], done: [] };
-export function taskRows(bot: BotLike, sessions: Session[]): TaskRows {
+export function taskRows(bot: BotLike, sessions: Session[], t: Text): TaskRows {
   const index = new Map(sessions.map((s) => [s.id, s]));
   const info = bot.taskInfo || {};
   const rows = new Map<string, TaskRow>();
@@ -171,8 +176,8 @@ export function taskRows(bot: BotLike, sessions: Session[]): TaskRows {
     const interrupted = isInterrupted(s);
     rows.set(sid, {
       id: sid,
-      title: rowTitle(s, i.prompt),
-      stage: tierLabel(i.tier) || "",
+      title: rowTitle(s, t, i.prompt),
+      stage: tierLabel(t, i.tier) || "",
       state,
       sessionId: sid,
       projectId: s.projectId,
@@ -180,7 +185,7 @@ export function taskRows(bot: BotLike, sessions: Session[]): TaskRows {
       depth: 0,
       createdAt: i.createdAt,
       endedAt: isOpen(state) ? undefined : s.updatedAt,
-      now: nowLine(s),
+      now: nowLine(s, t),
       tier: i.tier,
       interrupted,
       canHandBack: interrupted && !i.parent,
@@ -191,7 +196,8 @@ export function taskRows(bot: BotLike, sessions: Session[]): TaskRows {
       const p = rows.get(r.parentId);
       if (p) {
         r.title = p.title;
-        r.stage = "설계 점검";
+        r.stage = t("Design review", "설계 점검");
+        r.isDesignReview = true;
       }
     }
   for (const plan of bot.plans || []) {
@@ -211,13 +217,19 @@ export function taskRows(bot: BotLike, sessions: Session[]): TaskRows {
       rows.set(id, {
         id,
         title: st.title,
-        stage: after.length ? `${after.join(", ")} 끝나면 시작` : "아직 안 맡김",
+        stage: after.length
+          ? t("Starts after {steps}", "{steps} 끝나면 시작", { steps: after.join(", ") })
+          : t("Not assigned yet", "아직 안 맡김"),
         state: "wait",
         parentId: st.after[0] ? idOf(st.after[0]) : undefined,
         depth: 0,
         now: after.length
-          ? `앞 task(${after.join(", ")})가 끝나면 시작해요.`
-          : "아직 맡기지 않았어요.",
+          ? t(
+              "Starts when the earlier task ({steps}) ends.",
+              "앞 task({steps})가 끝나면 시작해요.",
+              { steps: after.join(", ") },
+            )
+          : t("Not assigned yet.", "아직 맡기지 않았어요."),
       });
     }
   }
@@ -278,12 +290,12 @@ function trailMark(state: TaskState) {
   }
 }
 
-function trailLabel(row: TaskRow) {
-  const stage = row.stage === "설계 점검" ? "점검" : row.stage || row.title;
+function trailLabel(t: Text, row: TaskRow) {
+  const stage = row.isDesignReview ? t("Review", "점검") : row.stage || row.title;
   return `${stage}${trailMark(row.state)}`;
 }
 
-export function trail(row: TaskRow, all: TaskRow[]): string {
+export function trail(row: TaskRow, all: TaskRow[], t: Text): string {
   const byId = new Map(all.map((r) => [r.id, r]));
   const chain: TaskRow[] = [];
   for (
@@ -299,28 +311,48 @@ export function trail(row: TaskRow, all: TaskRow[]): string {
     child = all.find((x) => x.parentId === parent);
   }
   if (chain.length < 2) return "";
-  return chain.map(trailLabel).join(" → ");
+  return chain.map((link) => trailLabel(t, link)).join(" → ");
 }
 
-export function dayBucket(at: string | undefined, now = new Date()): string {
+export type DayBucket = "today" | "yesterday" | "week" | "earlier";
+export function dayBucket(at: string | undefined, now = new Date()): DayBucket {
   const t = at ? new Date(at) : null;
-  if (!t || Number.isNaN(+t)) return "이전";
+  if (!t || Number.isNaN(+t)) return "earlier";
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  if (+t >= start) return "오늘";
-  if (+t >= start - 86400000) return "어제";
-  if (+t >= start - 6 * 86400000) return "이번 주";
-  return "이전";
+  if (+t >= start) return "today";
+  if (+t >= start - 86400000) return "yesterday";
+  if (+t >= start - 6 * 86400000) return "week";
+  return "earlier";
+}
+export function dayBucketLabel(t: Text, bucket: DayBucket): string {
+  switch (bucket) {
+    case "today":
+      return t("Today", "오늘");
+    case "yesterday":
+      return t("Yesterday", "어제");
+    case "week":
+      return t("This week", "이번 주");
+    default:
+      return t("Earlier", "이전");
+  }
 }
 
-export function nowLine(s: Session): string {
+export function nowLine(s: Session, t: Text): string {
   const ask = s.approvals?.[0];
-  if (ask?.kind === "loginCode") return "입력 기다림";
-  if (ask) return `확인 요청: ${ask.title || "승인이 필요해요"}`;
-  if (s.status === "failed") return s.error?.split("\n")[0]?.slice(0, 120) || "실패했어요.";
-  if (s.status === "completed") return "끝났어요. 결과는 봇이 보고해요.";
-  if (s.status === "sleeping") return "기다리던 일이 끝나면 이어서 해요";
-  if (s.status === "queued" || s.followUps?.length) return "차례를 기다리는 중";
+  if (ask?.kind === "loginCode") return t("Waiting for input", "입력 기다림");
+  if (ask)
+    return t("Review requested: {title}", "확인 요청: {title}", {
+      title: ask.title || t("Approval needed", "승인이 필요해요"),
+    });
+  if (s.status === "failed")
+    return s.error?.split("\n")[0]?.slice(0, 120) || t("It failed.", "실패했어요.");
+  if (s.status === "completed")
+    return t("Done. The bot reports the result.", "끝났어요. 결과는 봇이 보고해요.");
+  if (s.status === "sleeping")
+    return t("Continues when the work it waits for ends", "기다리던 일이 끝나면 이어서 해요");
+  if (s.status === "queued" || s.followUps?.length)
+    return t("Waiting for its turn", "차례를 기다리는 중");
   const last = s.activities?.at(-1);
-  if (!last) return "시작하는 중";
-  return activityText(last.text, last.detail);
+  if (!last) return t("Starting…", "시작하는 중");
+  return activityText(t, last.text, last.detail);
 }

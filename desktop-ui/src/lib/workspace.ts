@@ -15,6 +15,7 @@ import type {
 import { mark } from "./jank-probe";
 import { publishOnSuccess } from "./signals";
 import { createStablePoll } from "./stable-poll.ts";
+import { currentText, textError } from "./translation.ts";
 export const remoteWorkspace = location.pathname === "/remote" || location.pathname === "/remote/";
 export const nativeWorkspace = isTauri() || remoteWorkspace;
 export type Project = NativeProject & { assistant?: boolean };
@@ -157,6 +158,10 @@ export function remoteFetch(url: string, init: RequestInit, timeoutMs = 20000): 
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   return fetch(url, { ...init, signal: controller.signal }).finally(() => clearTimeout(timer));
 }
+function remoteFailure() {
+  const t = currentText();
+  return t("Remote access error.", "원격 연결 오류");
+}
 export function remoteCall<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   return remoteFetch("/api/rpc", {
     method: "POST",
@@ -165,7 +170,7 @@ export function remoteCall<T>(command: string, args?: Record<string, unknown>): 
     body: JSON.stringify({ command, args: args || {} }),
   }).then(async (response) => {
     const body = await response.json();
-    if (!response.ok) throw new RemoteRpcError(body.error || "원격 연결 오류", response.status);
+    if (!response.ok) throw new RemoteRpcError(body.error || remoteFailure(), response.status);
     return body.result as T;
   });
 }
@@ -176,7 +181,14 @@ export function call<
   if (remoteWorkspace)
     return publishOnSuccess(command, args, remoteCall<CommandReply<C, A>>(command, args));
   if (!nativeWorkspace)
-    return Promise.reject(new Error("프로젝트 연결과 실행은 설치한 T2E Mac 앱에서 이용해 주세요."));
+    return Promise.reject(
+      textError((t) =>
+        t(
+          "Connect and run projects in the installed T2E Mac app.",
+          "프로젝트 연결과 실행은 설치한 T2E Mac 앱에서 이용해 주세요.",
+        ),
+      ),
+    );
   const started = performance.now();
   const pending = (hostCommand(command, args) as Promise<CommandReply<C, A>>)
     .then((result) =>

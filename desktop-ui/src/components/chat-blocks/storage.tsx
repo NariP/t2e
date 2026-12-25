@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { formatBytes, formatTime } from "@/lib/format";
 import { type StorageItem, type StorageReview, storageItemLabel } from "@/lib/storage";
@@ -12,10 +13,11 @@ import "./storage.css";
 const REVIEW_AGAIN = "정리할 저장 공간 항목을 다시 확인해서 새 미리보기 카드로 보여 줘.";
 
 function Rows({ items, label }: { items: StorageItem[]; label: string }) {
+  const t = useText();
   return (
     <ul className="storage-card-rows" aria-label={label}>
       {items.map((item) => {
-        const { group, name } = storageItemLabel(item.id);
+        const { group, name } = storageItemLabel(t, item.id);
         return (
           <li key={item.id}>
             <span>

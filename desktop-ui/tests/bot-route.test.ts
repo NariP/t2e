@@ -104,3 +104,23 @@ test("a bot composer shows the AI that will really run, keeps a choice for that 
   w.show({ ...chat, runModel: "claude-opus-5-5" });
   await shows("codex|지휘 · GPT-6 Sol high|false");
 });
+
+test("the bot composer names the AI in English when the display language is English", async (t) => {
+  const view = mountDesktop(
+    bundle.outputFiles[0].text,
+    { invoke: async () => null },
+    { language: "en" },
+  );
+  t.after(() => view.close());
+  const { doc, find } = view;
+  const w = doc.defaultView;
+  const shows = (text: string) => find(() => doc.body.textContent === text, text);
+  w.answer = () => ({ runner: "codex", model: "gpt-6-sol", effort: "high" });
+  w.show(chat);
+  await shows("codex|Lead · GPT-6 Sol high|false");
+  w.show({ ...chat, status: "running", runModel: "claude-opus-5-5" });
+  await shows("codex|Now Opus 5.5 → from next time GPT-6 Sol|false");
+  w.answer = () => ({ runner: "codex", model: "", effort: null });
+  w.show({ ...chat, id: "fresh" });
+  await shows("codex|Lead · Codex default model|false");
+});

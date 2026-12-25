@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { formatDateTime } from "@/lib/format";
@@ -54,6 +55,7 @@ function emptyLimitsMessage(busy: boolean) {
   return "Mac 앱에서 구독 사용량을 확인할 수 있어요.";
 }
 function LimitCard({ provider }: { provider: Provider }) {
+  const t = useText();
   const [data, setData] = useState<Limits | null>(null);
   const [busy, setBusy] = useState<boolean>(nativeWorkspace);
   const [error, setError] = useState("");
@@ -64,7 +66,7 @@ function LimitCard({ provider }: { provider: Provider }) {
     providerProfiles?.profiles?.find(
       (item) => item.id === providerProfiles.activeProfileId || item.isActive,
     ) ?? null;
-  const activeDisplay = activeProfile ? displayProfileMeta(activeProfile, hide) : null;
+  const activeDisplay = activeProfile ? displayProfileMeta(activeProfile, hide, t) : null;
   const name = providerName(provider, true);
   const load = useCallback(
     () =>

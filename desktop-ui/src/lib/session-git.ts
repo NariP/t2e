@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { type SessionGit, mergeTarget, prLabel } from "./session-git-format";
+import { type SessionGit, gitConfirmText, mergeTarget, prLabel } from "./session-git-format";
+import { textError } from "./translation.ts";
 import { call, nativeWorkspace, remoteWorkspace } from "./workspace";
 export { type SessionGit, mergeTarget, prLabel };
 const REFRESH_MS = 15000;
@@ -94,12 +95,8 @@ export async function gitOp(
   const args = { sessionId, operation, input };
   if (!remoteWorkspace) return call("git_op", args);
   const review = await call("git_op", args);
-  if (
-    !("token" in review) ||
-    !review.token ||
-    !window.confirm(`이 Git 작업을 실행할까요?\n${JSON.stringify(review.subject, null, 2)}`)
-  )
-    throw Error("Git 작업을 취소했어요.");
+  if (!("token" in review) || !review.token || !window.confirm(gitConfirmText(review.subject)))
+    throw textError((t) => t("The Git action was canceled.", "Git 작업을 취소했어요."));
   return call("git_op", { ...args, token: review.token });
 }
 export const shortSha = (sha?: string | null) => (sha ? sha.slice(0, 7) : "");

@@ -4,6 +4,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { appToast, clearFailure, notifyFailure } from "@/components/ui/toast";
 import { guide } from "@/features/onboarding/bridge";
+import { useText } from "@/features/organizations/language";
 import { useDirectory } from "@/features/organizations/store";
 import { attempt } from "@/lib/attempt";
 import { hidesOrg, useHide } from "@/lib/hide-mode";
@@ -32,6 +33,7 @@ function orgOptions(orgs: { id: string; name: string }[]) {
   ];
 }
 export function RunnerProfilesSection({ provider }: { provider: Provider }) {
+  const t = useText();
   const { status, refresh } = useRunnerProfiles();
   const hide = useHide();
   const { directory } = useDirectory();
@@ -226,7 +228,7 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
         <ul className="m-0 flex list-none flex-col divide-y divide-border p-0">
           {visibleProfiles.map((profile) => {
             const isEditing = editingId === profile.id;
-            const shown = displayProfileMeta(profile, hide);
+            const shown = displayProfileMeta(profile, hide, t);
             const orgName = orgLabel(shown.orgId);
             return (
               <li

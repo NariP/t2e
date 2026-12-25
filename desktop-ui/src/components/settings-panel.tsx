@@ -5,7 +5,7 @@ import { attemptSync } from "@/lib/attempt";
 import { useDebug } from "@/lib/debug";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import type { Provider } from "@/lib/providers";
-import { type Preference, applyPreferences } from "@/lib/settings";
+import { type Preference, applyPreferences, settingLabel } from "@/lib/settings";
 import { signals } from "@/lib/signals";
 import { readStored, writeStored } from "@/lib/stored";
 import { call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
@@ -92,7 +92,7 @@ export function SettingsPanel({
   });
   const [debug, setDebug] = useDebug();
   function update(key: string, value: string) {
-    applyPreferences([{ key, label: key, value }]);
+    applyPreferences([{ key, value }]);
   }
   return (
     <div className="tool-pane settings-panel">
@@ -333,7 +333,7 @@ export function SettingsConfirmation({
       <h3>{t("Change it like this?", "이렇게 바꿀까요?")}</h3>
       {items.map((i) => (
         <p key={i.key}>
-          {i.label}: {readStored(i.key) || t("Default", "기본값")} →{" "}
+          {settingLabel(t, i.key)}: {readStored(i.key) || t("Default", "기본값")} →{" "}
           <strong>{i.value || t("Auto", "자동")}</strong>
         </p>
       ))}

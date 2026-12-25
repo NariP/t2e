@@ -1,3 +1,4 @@
+import type { Text } from "@/features/organizations/language";
 import { z } from "zod";
 import type { StatusTone } from "../components/ui/status-badge";
 
@@ -17,14 +18,16 @@ export function confirmTicketId(source: string): string | null {
   }
 }
 
-export const CONFIRM_STATES: Record<ConfirmState, { tone: StatusTone; label: string }> = {
-  pending: { tone: "warning", label: "확인 대기" },
-  running: { tone: "info", label: "실행 중" },
-  done: { tone: "success", label: "완료" },
-  failed: { tone: "error", label: "실패" },
-  cancelled: { tone: "neutral", label: "취소됨" },
-  expired: { tone: "neutral", label: "만료됨" },
-};
+export function confirmStates(t: Text): Record<ConfirmState, { tone: StatusTone; label: string }> {
+  return {
+    pending: { tone: "warning", label: t("Waiting for review", "확인 대기") },
+    running: { tone: "info", label: t("Running", "실행 중") },
+    done: { tone: "success", label: t("Done", "완료") },
+    failed: { tone: "error", label: t("Failed", "실패") },
+    cancelled: { tone: "neutral", label: t("Canceled", "취소됨") },
+    expired: { tone: "neutral", label: t("Expired", "만료됨") },
+  };
+}
 
 export function applyTicketOutcome(review: ConfirmTicket, outcome: ConfirmOutcome): ConfirmTicket {
   const { message: previousMessage, error: previousError, ...fields } = review;

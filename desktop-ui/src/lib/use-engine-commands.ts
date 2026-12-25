@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { engineCommandCache as cache } from "./engine-command-cache";
 import type { EngineCommand } from "./engine-commands";
+import { currentText } from "./translation.ts";
 import { call, nativeWorkspace } from "./workspace";
 const pending = new Map<string, Promise<EngineCommand[]>>();
 export function useEngineCommands(
@@ -37,7 +38,10 @@ export function useEngineCommands(
         if (live) setState({ key, version, commands, error: "" });
       })
       .catch(() => {
-        if (live) setState({ key, version, commands: [], error: "스킬 목록을 불러오지 못했어요." });
+        if (!live) return;
+        const t = currentText();
+        const error = t("Couldn't load the skill list.", "스킬 목록을 불러오지 못했어요.");
+        setState({ key, version, commands: [], error });
       });
     return () => {
       live = false;

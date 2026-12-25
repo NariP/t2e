@@ -1,3 +1,4 @@
+import type { Text } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { PROVIDERS } from "@/lib/providers";
 import { useEffect, useEffectEvent, useRef } from "react";
@@ -5,62 +6,85 @@ import { readProfileSection } from "../features/bridge/profile";
 import { optionalRead, setDisplayLanguage } from "./error-text.ts";
 import { signals } from "./signals";
 import { readStored, watchStored, writeStored } from "./stored";
+import { currentText } from "./translation.ts";
 import { useWindowEvent } from "./use-event";
 import { type Workspace, call, nativeWorkspace, remoteWorkspace } from "./workspace";
 import { workspaceStore } from "./workspace-store";
-export type Preference = { key: string; label: string; value: string };
-const keys: Record<string, string> = {
-  "my-agent.theme": "테마",
-  "my-agent.sidebar-collapsed": "사이드바 접기",
-  "my-agent.model.claude": "Claude 기본 모델",
-  "my-agent.effort.claude": "Claude 기본 에포트",
-  "my-agent.model.codex": "Codex 기본 모델",
-  "my-agent.effort.codex": "Codex 기본 에포트",
-  "my-agent.model.gemini": "Gemini 기본 모델",
-  "my-agent.effort.gemini": "Gemini 기본 에포트",
-  "t2e.review.first": "첫 리뷰 실행기",
-  "t2e.review.second": "교차 검증 실행기",
-  "t2e.run-records.days": "실행 기록 보관 일수",
-  "t2e.bot-motion": "봇 움직임",
-  "t2e.debug": "디버그",
-  "t2e.hide": "가리기",
-};
+export type Preference = { key: string; value: string };
+const keys = [
+  "my-agent.theme",
+  "my-agent.sidebar-collapsed",
+  "my-agent.model.claude",
+  "my-agent.effort.claude",
+  "my-agent.model.codex",
+  "my-agent.effort.codex",
+  "my-agent.model.gemini",
+  "my-agent.effort.gemini",
+  "t2e.review.first",
+  "t2e.review.second",
+  "t2e.run-records.days",
+  "t2e.bot-motion",
+  "t2e.debug",
+  "t2e.hide",
+];
+function labels(t: Text): Record<string, string> {
+  return {
+    "my-agent.theme": t("Theme", "테마"),
+    "my-agent.sidebar-collapsed": t("Collapse sidebar", "사이드바 접기"),
+    "my-agent.model.claude": t("Claude default model", "Claude 기본 모델"),
+    "my-agent.effort.claude": t("Claude default effort", "Claude 기본 에포트"),
+    "my-agent.model.codex": t("Codex default model", "Codex 기본 모델"),
+    "my-agent.effort.codex": t("Codex default effort", "Codex 기본 에포트"),
+    "my-agent.model.gemini": t("Gemini default model", "Gemini 기본 모델"),
+    "my-agent.effort.gemini": t("Gemini default effort", "Gemini 기본 에포트"),
+    "t2e.review.first": t("First review runner", "첫 리뷰 실행기"),
+    "t2e.review.second": t("Cross-check runner", "교차 검증 실행기"),
+    "t2e.run-records.days": t("Days to keep run records", "실행 기록 보관 일수"),
+    "t2e.bot-motion": t("Bot motion", "봇 움직임"),
+    "t2e.debug": t("Debug", "디버그"),
+    "t2e.hide": t("Privacy mode", "가리기"),
+  };
+}
+export const settingLabel = (t: Text, key: string) =>
+  keys.includes(key) ? (labels(t)[key] ?? key) : key;
 const watched = ["t2e.bot-motion", "t2e.debug", "t2e.hide"];
 export function applyPreferences(items: Preference[]) {
+  const t = currentText();
   for (const item of items) {
-    if (!(item.key in keys)) throw new Error("지원하지 않는 설정입니다.");
+    if (!keys.includes(item.key))
+      throw new Error(t("This setting isn't supported.", "지원하지 않는 설정입니다."));
     if (item.key === "my-agent.theme" && !["light", "dark"].includes(item.value))
-      throw new Error("테마를 확인하세요.");
+      throw new Error(t("Check the theme.", "테마를 확인하세요."));
     if (item.key === "my-agent.sidebar-collapsed" && !["true", "false"].includes(item.value))
-      throw new Error("사이드바 값을 확인하세요.");
+      throw new Error(t("Check the sidebar value.", "사이드바 값을 확인하세요."));
     if (
       item.key.startsWith("t2e.review.") &&
       !(PROVIDERS as readonly string[]).includes(item.value)
     )
-      throw new Error("리뷰 실행기를 확인하세요.");
+      throw new Error(t("Check the review runner.", "리뷰 실행기를 확인하세요."));
     if (
       item.key.includes(".effort.") &&
       !["", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"].includes(
         item.value,
       )
     )
-      throw new Error("에포트 값을 확인하세요.");
+      throw new Error(t("Check the effort value.", "에포트 값을 확인하세요."));
     if (
       item.key === "t2e.run-records.days" &&
       !(/^\d{1,4}$/.test(item.value) && Number(item.value) <= 3650)
     )
-      throw new Error("보관 일수를 확인하세요.");
+      throw new Error(t("Check the number of days to keep.", "보관 일수를 확인하세요."));
     if (item.key === "t2e.bot-motion" && !["on", "off"].includes(item.value))
-      throw new Error("봇 움직임 값을 확인하세요.");
+      throw new Error(t("Check the bot motion value.", "봇 움직임 값을 확인하세요."));
     if (item.key === "t2e.debug" && !["1", ""].includes(item.value))
-      throw new Error("디버그 값을 확인하세요.");
+      throw new Error(t("Check the debug value.", "디버그 값을 확인하세요."));
     if (item.key === "t2e.hide") {
       if (item.value.length > 20000 || !readHide(item.value))
-        throw new Error("가리기 값을 확인하세요.");
+        throw new Error(t("Check the privacy mode value.", "가리기 값을 확인하세요."));
       continue;
     }
     if (item.value.length > 160 || item.value.includes("\n"))
-      throw new Error("설정값을 확인하세요.");
+      throw new Error(t("Check the setting value.", "설정값을 확인하세요."));
   }
   for (const item of items) writeStored(item.key, item.value);
   signals.settingsChange.send();
@@ -88,7 +112,7 @@ export function settingRequest(text: string): Preference[] | null {
   )
     return null;
   const result: Preference[] = [];
-  const put = (key: string, value: string) => result.push({ key, label: keys[key] ?? key, value });
+  const put = (key: string, value: string) => result.push({ key, value });
   if (/다크/.test(raw)) put("my-agent.theme", "dark");
   else if (/라이트|밝게/.test(raw)) put("my-agent.theme", "light");
   if (/사이드바.*접/.test(raw)) put("my-agent.sidebar-collapsed", "true");
@@ -123,7 +147,7 @@ export function usePersistentPreferences() {
   const pending = useRef(false);
   const edits = useRef(0);
   const persist = () => {
-    const items = Object.keys(keys).flatMap((key) => {
+    const items = keys.flatMap((key) => {
       const value = readStored(key);
       return value === null ? [] : [{ key, value }];
     });

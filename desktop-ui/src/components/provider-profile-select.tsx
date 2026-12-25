@@ -3,6 +3,7 @@ import { Avatar, AvatarBadge, AvatarFallback, avatarInitials } from "@/component
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { appToast, notifyFailure } from "@/components/ui/toast";
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { useHide } from "@/lib/hide-mode";
 import { PROVIDERS, type Provider, providerName } from "@/lib/providers";
@@ -69,6 +70,7 @@ export function ProviderProfileSelect({
   onSelectPinnedProfile,
   onFollowTable,
 }: Props) {
+  const t = useText();
   const [open, setOpen] = useState(false);
   const [switching, setSwitching] = useState(false);
   const { status } = useRunnerProfiles();
@@ -81,7 +83,7 @@ export function ProviderProfileSelect({
   const current = groups.find((group) => group.runner === provider);
   const profile = current?.effectiveProfile;
   const name = providerName(provider, true);
-  const shown = profile && displayProfileMeta(profile, hide);
+  const shown = profile && displayProfileMeta(profile, hide, t);
   const title = shown ? `${name} · ${shown.label}` : name;
   const blocked = disabled || switching;
 
@@ -150,7 +152,7 @@ export function ProviderProfileSelect({
               </Button>
             )}
             {profiles.map((item) => {
-              const meta = displayProfileMeta(item, hide);
+              const meta = displayProfileMeta(item, hide, t);
               const selected = runner === provider && item === effectiveProfile;
               return (
                 <Button

@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { type Text, useText } from "@/features/organizations/language";
 import { type Org, OrganizationName, organizationName, useOrganizations } from "@/lib/orgs";
 import type { Project, Session, Workspace } from "@/lib/workspace";
 import {
@@ -58,10 +59,10 @@ type Props = {
   home: ReturnType<typeof useHomeScreenInstall>;
   onLogout: () => void;
 };
-function scopeLabel(orgs: Org[], project?: Project) {
+function scopeLabel(t: Text, orgs: Org[], project?: Project) {
   if (!project) return "티투이";
   if (project.assistant && project.org === "all") return "오늘";
-  return [organizationName(project.org, orgs), project.name].join(" / ");
+  return [organizationName(project.org, t, orgs), project.name].join(" / ");
 }
 
 function byLatestUpdate(a: Session, b: Session) {
@@ -83,6 +84,7 @@ export function RemoteNavigation({
   home,
   onLogout,
 }: Props) {
+  const t = useText();
   const [open, setOpen] = useState(false);
   const [installError, setInstallError] = useState(false);
   const conversationTitle = project ? "새 대화" : "내 대화";
@@ -96,7 +98,7 @@ export function RemoteNavigation({
     data.sessions
       .filter((s) => s.projectId === today.id && !s.archived && !s.kind)
       .sort(byLatestUpdate)[0];
-  const scope = scopeLabel(useOrganizations(), project);
+  const scope = scopeLabel(t, useOrganizations(), project);
   const closeAfter = (action: () => void) => {
     action();
     setOpen(false);

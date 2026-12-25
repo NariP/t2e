@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { openCaptureSource } from "@/lib/capture-records";
 import { modelLabel } from "@/lib/model-tiers";
 import { z } from "zod";
@@ -69,6 +70,7 @@ export function ChatReview({
   messageId,
   canExecute,
 }: { review: Review; sessionId: string; messageId: string; canExecute: boolean }) {
+  const t = useText();
   const choices = reviewChoices(review);
   const chip = reviewChip(review);
   const title = review.title.replace(/^.*? · /, "");
@@ -76,7 +78,7 @@ export function ChatReview({
     <section className="chat-block review-card" aria-label="설계 점검 결과">
       <header>
         <span className={`review-chip is-${chip.tone}`}>{chip.label}</span>
-        {review.model && <span className="bot-task-model">{modelLabel(review.model)}</span>}
+        {review.model && <span className="bot-task-model">{modelLabel(review.model, t)}</span>}
         <small>설계 점검 · {review.round}차</small>
       </header>
       {title && <h4>{title}</h4>}

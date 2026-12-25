@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Bundle } from "../src/features/artifacts/author.ts";
 import { addonDraftId, draftChanges, draftRows } from "../src/lib/addon-draft.ts";
+import { textFor } from "../src/lib/translation.ts";
 
 const addon = (header: string, items: string[]): Bundle => ({
   manifest: {
@@ -29,24 +30,27 @@ test("a draft card accepts only a block that holds an id and nothing else", () =
 });
 
 test("a draft lists its screens, header entries, actions and steps in order", () => {
-  assert.deepEqual(draftRows(addon("Open list", ["a"])), [
+  assert.deepEqual(draftRows(addon("Open list", ["a"]), textFor("ko")), [
     { label: "화면", value: "List" },
     { label: "헤더", value: "Open list (메뉴)" },
     { label: "동작", value: "Read → Write" },
   ]);
   assert.deepEqual(
-    draftRows({
-      manifest: {
-        schemaVersion: 1,
-        packageId: "weekly",
-        name: "Weekly",
-        version: "1.0.0",
-        kind: "workflow",
-        steps: ["Collect", "Summarize"],
-        calls: [{ connector: "c1", revision: 1, action: "list" }],
+    draftRows(
+      {
+        manifest: {
+          schemaVersion: 1,
+          packageId: "weekly",
+          name: "Weekly",
+          version: "1.0.0",
+          kind: "workflow",
+          steps: ["Collect", "Summarize"],
+          calls: [{ connector: "c1", revision: 1, action: "list" }],
+        },
+        files: {},
       },
-      files: {},
-    }),
+      textFor("ko"),
+    ),
     [
       { label: "1단계", value: "Collect" },
       { label: "2단계", value: "Summarize" },
@@ -57,8 +61,8 @@ test("a draft lists its screens, header entries, actions and steps in order", ()
 
 test("a revision names what changed and stays empty when nothing did", () => {
   const before = addon("Open list", ["a"]);
-  assert.deepEqual(draftChanges(before, addon("Open list", ["a"])), []);
-  assert.deepEqual(draftChanges(before, addon("Reading list", ["a", "b"])), [
+  assert.deepEqual(draftChanges(before, addon("Open list", ["a"]), textFor("ko")), []);
+  assert.deepEqual(draftChanges(before, addon("Reading list", ["a", "b"]), textFor("ko")), [
     "헤더 변경",
     "panels/list.json 수정",
   ]);
@@ -69,7 +73,7 @@ test("a revision names what changed and stays empty when nothing did", () => {
     "panels/list.json": { type: "list", items: ["a"] },
     "panels/extra.json": { type: "list", items: [] },
   };
-  assert.deepEqual(draftChanges(before, renamed), [
+  assert.deepEqual(draftChanges(before, renamed, textFor("ko")), [
     "이름: Sample → Sample two",
     "버전: 1.0.0 → 1.1.0",
     "panels/extra.json 추가",

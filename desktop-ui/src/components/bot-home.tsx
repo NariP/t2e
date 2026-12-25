@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { botScopeLabel } from "@/lib/bot-org";
 import {
@@ -90,14 +91,15 @@ export function BotHome({
   onChatSession?: (sessionId: string) => void;
 }) {
   void onOpenTask;
+  const t = useText();
   const data = useBotView(id);
   const bot = data.bot;
   const projects = useSyncedProjects();
   const orgs = useOrganizations();
   const suggestions = useSuggestions();
   const state = useMemo(
-    () => (bot ? botState(bot, data.sessions) : undefined),
-    [bot, data.sessions],
+    () => (bot ? botState(bot, data.sessions, t) : undefined),
+    [bot, data.sessions, t],
   );
   const [error, setError] = useState("");
   useFailureToast(`bot-${useId()}`, error, "봇 설정을 저장하지 못했어요.");
@@ -236,13 +238,15 @@ export function BotHome({
                     : ((state && moodTone[state.mood]) ?? "neutral")
                 }
               >
-                {bot.status === "paused" ? botStatusLabel.paused : state && moodLabel[state.mood]}
+                {bot.status === "paused"
+                  ? botStatusLabel(t, "paused")
+                  : state && moodLabel[state.mood]}
               </span>
               <span
                 className="bot-pane-badge is-scope"
                 style={{ "--scope-hue": scopeHue(bot) } as CSSProperties}
               >
-                {botScopeLabel(bot, projects, orgs)}
+                {botScopeLabel(bot, projects, t, orgs)}
               </span>
               <div className="bot-pane-actions">
                 <CopyIdButton id={bot.id} label="봇 ID" />

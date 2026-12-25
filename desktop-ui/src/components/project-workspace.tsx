@@ -1,6 +1,7 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { ConversationStrip } from "@/features/creative/Progress";
 import { useOnboardingRunner } from "@/features/onboarding/bridge";
+import { useText } from "@/features/organizations/language";
 import { attemptSync, attempt as settle } from "@/lib/attempt";
 import { useBotRoute } from "@/lib/bot-route";
 import { answerWithRefresh } from "@/lib/decision-format";
@@ -11,7 +12,7 @@ import { formatTime } from "@/lib/format";
 import { tagLabel, visibleIn } from "@/lib/orgs";
 import { type Provider, providerName } from "@/lib/providers";
 import { setQuote, useQuote, withQuote } from "@/lib/reply-quote";
-import { sessionStatusLabel } from "@/lib/session-status";
+import { sessionStatusKind, sessionStatusLabel, sessionStatusText } from "@/lib/session-status";
 import { signals } from "@/lib/signals";
 import { readStored, readStoredJson, writeStored, writeStoredJson } from "@/lib/stored";
 import { useAction } from "@/lib/use-action";
@@ -130,7 +131,7 @@ const noSessions: Session[] = [];
 type ConversationRow = Pick<
   Session,
   "id" | "projectId" | "title" | "provider" | "model" | "effort" | "archived"
-> & { label: string };
+> & { statusKind: string };
 const noRows: ConversationRow[] = [];
 const rowsByProject = new Map<string, (data: Workspace) => ConversationRow[]>();
 function conversationRows(projectId: string | undefined, data: Workspace) {
@@ -149,7 +150,7 @@ function conversationRows(projectId: string | undefined, data: Workspace) {
           model: s.model,
           effort: s.effort,
           archived: !!s.archived,
-          label: sessionStatusLabel(s),
+          statusKind: sessionStatusKind(s),
         })),
     );
     rowsByProject.set(projectId, rows);
@@ -268,6 +269,7 @@ export function ProjectWorkspace({
   paused?: boolean;
   allowProject?: string;
 }) {
+  const t = useText();
   const [voiceActive, setVoiceActive] = useState(false);
   const [pendingSettings, setPendingSettings] = useState<Preference[] | null>(null);
   const { open: openPanel, setScope } = useWorkbench();
@@ -481,7 +483,7 @@ export function ProjectWorkspace({
       .filter((s) => !!s.archived === showArchived)
       .map((s) => ({
         value: s.id,
-        label: `${s.title} · ${providerName(s.provider)} · ${s.label}`,
+        label: `${s.title} · ${providerName(s.provider)} · ${sessionStatusText(t, s.statusKind)}`,
       })),
   ];
   useExternalSessionSync(session, () => workspaceStore.refresh());
@@ -738,7 +740,7 @@ export function ProjectWorkspace({
   const context = session?.context;
   const statusText =
     session && !submission.isPreviousFailure(session)
-      ? sessionStatusLabel(session) +
+      ? sessionStatusLabel(session, t) +
         (session.status === "completed" ? " · 프로젝트 작업 기록에 저장됨" : "")
       : null;
   const sessionStatus = session?.status;
@@ -979,7 +981,7 @@ export function ProjectWorkspace({
                       className="running-link"
                       onClick={() => selectSession(active)}
                     >
-                      {sessionStatusLabel(active)}
+                      {sessionStatusLabel(active, t)}
                       <ChevronRight size={14} />
                     </Button>
                   )}

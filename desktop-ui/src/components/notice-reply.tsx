@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { errorMessage } from "@/lib/error-text";
 import { type Notice, refreshInbox } from "@/lib/inbox-store";
 import { noticeCardDisplay } from "@/lib/notice-display";
@@ -28,10 +29,11 @@ function replyActionLabel(busy: boolean, draft: Draft | null) {
 }
 export function NoticeReply({ notice, compact = false }: { notice: Notice; compact?: boolean }) {
   const [open, setOpen] = useState(false);
+  const t = useText();
   const { busy, error, run: execute, setError } = useAction("");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [body, setBody] = useState("");
-  const display = noticeCardDisplay(notice);
+  const display = noticeCardDisplay(notice, t);
   if (!["slack", "notion", "figma"].includes(notice.service)) return null;
   function close() {
     setOpen(false);

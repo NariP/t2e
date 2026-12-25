@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import {
   type BotLesson,
   type BotMemoryDraft,
@@ -5,10 +6,10 @@ import {
   type BotMemoryTextSlot,
   type BotMemoryView,
   type BotOpenThread,
-  MEMORY_TABS,
   draftFromView,
   lessonSourceLabel,
   lineChars,
+  memoryTabs,
   openThreadLabel,
   sectionsInput,
 } from "@/lib/bot-memory";
@@ -62,6 +63,7 @@ function LessonList({
   disabled: boolean;
   onRemove: (key: string) => void;
 }) {
+  const t = useText();
   if (!lessons.length)
     return <p className="text-sm text-muted-foreground">아직 배운 점이 없어요.</p>;
   return (
@@ -70,7 +72,7 @@ function LessonList({
         <li key={lesson.key} className="flex items-start gap-2">
           <span className="flex-1">{lesson.text}</span>
           <small className="shrink-0 text-muted-foreground">
-            {lessonSourceLabel(lesson.origin)} · {formatDate(lesson.updatedAt * 1000)}
+            {lessonSourceLabel(t, lesson.origin)} · {formatDate(lesson.updatedAt * 1000)}
           </small>
           <Button
             type="button"
@@ -89,6 +91,7 @@ function LessonList({
 }
 
 function OpenThreadList({ items }: { items: BotOpenThread[] }) {
+  const t = useText();
   if (!items.length) return <p className="text-sm text-muted-foreground">남은 일이 없어요.</p>;
   return (
     <ul className="flex flex-col gap-1.5 text-sm" aria-label="남아 있는 일">
@@ -96,7 +99,7 @@ function OpenThreadList({ items }: { items: BotOpenThread[] }) {
         <li key={`${item.kind}-${item.id}`} className="flex flex-col">
           <span>{item.title}</span>
           <small className="text-muted-foreground">
-            {openThreadLabel(item.kind)}
+            {openThreadLabel(t, item.kind)}
             {item.detail ? ` · ${item.detail}` : ""}
           </small>
         </li>
@@ -155,19 +158,20 @@ type BodyProps = {
 };
 
 function MemoryTabs({ botId, failure, view, draft, tab, disabled, onTab, onDraft }: BodyProps) {
+  const t = useText();
   if (failure) return <ErrorLine error={failure} failed="기억을 불러오지 못했어요." />;
   if (!view || !draft)
     return <p className="text-sm text-muted-foreground">기억을 불러오는 중이에요.</p>;
   return (
     <Tabs value={tab} onValueChange={(value) => onTab(value as BotMemoryTab)}>
       <TabsList aria-label="봇 기억 칸">
-        {MEMORY_TABS.map((section) => (
+        {memoryTabs(t).map((section) => (
           <TabsTrigger key={section.key} value={section.key}>
             {section.label}
           </TabsTrigger>
         ))}
       </TabsList>
-      {MEMORY_TABS.map((section) => (
+      {memoryTabs(t).map((section) => (
         <TabsContent key={section.key} value={section.key} className="bot-memory-panel">
           <small className="bot-memory-hint">{section.hint}</small>
           <MemoryPanel

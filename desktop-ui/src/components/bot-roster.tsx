@@ -42,6 +42,7 @@ const byOrder = (a: BotRow, b: BotRow) =>
   (a.createdAt || "").localeCompare(b.createdAt || "") ||
   a.id.localeCompare(b.id);
 export function useRosterRows() {
+  const t = useText();
   const bots = useBots();
   const suggestions = useSuggestions();
   const projects = useSyncedProjects();
@@ -57,7 +58,7 @@ export function useRosterRows() {
         return {
           bot,
           org: botOrg(bot, projects),
-          state: botState(bot, sessions),
+          state: botState(bot, sessions, t),
           suggestions: mine.length,
           suggestionAt: mine
             .map((s) => s.createdAt)
@@ -66,18 +67,19 @@ export function useRosterRows() {
         };
       });
     return { rows };
-  }, [bots, suggestions, sessions, projects]);
+  }, [bots, suggestions, sessions, projects, t]);
 }
 function useWaitingRows(rows: Row[]) {
   const seen = useBotSeen();
   return useMemo(() => rows.filter((r) => needsAttention(r, seen[r.bot.id])), [rows, seen]);
 }
 export function BotLiveAvatar({ bot, size, label }: { bot: BotRow; size: number; label?: string }) {
+  const t = useText();
   const data = useBotView(bot.id);
   const all = useSuggestions();
   const { state: inbox } = useInbox("all");
   const seen = useBotSeen()[bot.id];
-  const state = useMemo(() => botState(bot, data.sessions), [bot, data.sessions]);
+  const state = useMemo(() => botState(bot, data.sessions, t), [bot, data.sessions, t]);
   const mine = useMemo(
     () => all.filter((s) => s.status === "new" && s.botId === bot.id),
     [all, bot.id],
@@ -132,6 +134,7 @@ function RosterRow({
   onOpen: (id: string) => void;
   drag?: ReturnType<ReturnType<typeof useDragReorder>["bind"]>;
 }) {
+  const t = useText();
   const { state: inbox } = useInbox("all");
   const alerts = botAlerts(bot, inbox.items);
   const line = getRosterLine(alerts, state, suggestions, waiting);
@@ -149,7 +152,7 @@ function RosterRow({
       <span className="bot-roster-text">
         <span className="bot-roster-name">
           <strong>{bot.name}</strong>
-          {state.at && <time>{relativeTime(state.at)}</time>}
+          {state.at && <time>{relativeTime(t, state.at)}</time>}
         </span>
         <span className="bot-roster-line">{line}</span>
       </span>
@@ -161,6 +164,7 @@ export function BotRoster({
   onOpen,
   create = true,
 }: { selected?: string; onOpen: (id: string) => void; create?: boolean }) {
+  const t = useText();
   const { rows: base } = useRosterRows();
   const waiting = useWaitingRows(base);
   const [local, setLocal] = useState<string[] | null>(null);
@@ -177,7 +181,7 @@ export function BotRoster({
     setLocal(null);
   }
   const reorderable = !!nativeWorkspace && rows.length > 1;
-  const groups = groupByOrg(rows, (r) => r.org, useOrganizations());
+  const groups = groupByOrg(rows, (r) => r.org, t, useOrganizations());
   const commit = (org: string, next: string[]) => {
     const all = groups.flatMap((g) => (g.id === org ? next : g.rows.map((r) => r.bot.id)));
     setLocal(all);
@@ -270,7 +274,7 @@ export function RailBots({
   const { state: inbox } = useInbox("all");
   if (!rows.length) return null;
   const alertsOf = (bot: BotRow) => unseenAlerts(botAlerts(bot, inbox.items), seen[bot.id]).length;
-  const groups = groupByOrg(rows, (r) => r.org);
+  const groups = groupByOrg(rows, (r) => r.org, t);
   const shown = groups.flatMap((g) => g.rows.slice(0, 1));
   const rest = groups.flatMap((g) => g.rows.slice(1));
   const restNeeds = rest.some((r) => waiting.includes(r) || alertsOf(r.bot) > 0);

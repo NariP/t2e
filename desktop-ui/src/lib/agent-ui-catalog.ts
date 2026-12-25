@@ -4,6 +4,7 @@ import { z } from "zod";
 import { chartSchema, validateDiagram } from "./chat-blocks.ts";
 import { ALL, SCOPES } from "./orgs.ts";
 import { signals } from "./signals.ts";
+import { textError } from "./translation.ts";
 const text = z.string().max(4000);
 const short = z.string().max(160);
 const id = z.string().min(1).max(100);
@@ -272,7 +273,13 @@ export const uiComponents = {
 export const uiContainers = ["Card", "Stack", "Grid", "Tabs", "Details"];
 export const agentUiCatalog = defineCatalog(schema, { components: uiComponents, actions: {} });
 export function parseAgentUi(source: string): Spec {
-  if (source.length > 48000) throw Error("화면이 너무 커요. 나누어서 표시해 주세요.");
+  if (source.length > 48000)
+    throw textError((t) =>
+      t(
+        "The screen is too large. Split it up to show it.",
+        "화면이 너무 커요. 나누어서 표시해 주세요.",
+      ),
+    );
   const raw = JSON.parse(source);
   if (
     !raw ||
@@ -280,7 +287,9 @@ export function parseAgentUi(source: string): Spec {
     Array.isArray(raw) ||
     Object.keys(raw).some((k) => !["root", "elements"].includes(k))
   )
-    throw Error("지원하는 화면 형식이 아니에요.");
+    throw textError((t) =>
+      t("This screen format isn't supported.", "지원하는 화면 형식이 아니에요."),
+    );
   const nodes = raw.elements;
   if (
     !nodes ||
@@ -289,12 +298,17 @@ export function parseAgentUi(source: string): Spec {
     Object.keys(nodes).length > 60 ||
     !Object.hasOwn(nodes, raw.root)
   )
-    throw Error("화면 구성 요소를 확인하세요.");
+    throw textError((t) => t("Check the screen's elements.", "화면 구성 요소를 확인하세요."));
   const visited = new Set<string>();
   const fields = new Set<string>();
   function visit(key: string, depth: number) {
     if (depth > 8 || visited.has(key) || !Object.hasOwn(nodes, key))
-      throw Error("화면이 순환하거나 같은 요소를 중복 사용했어요.");
+      throw textError((t) =>
+        t(
+          "The screen loops or uses the same element twice.",
+          "화면이 순환하거나 같은 요소를 중복 사용했어요.",
+        ),
+      );
     visited.add(key);
     const n = nodes[key];
     if (
@@ -302,33 +316,56 @@ export function parseAgentUi(source: string): Spec {
       Object.keys(n).some((k) => !["type", "props", "children"].includes(k)) ||
       !Object.hasOwn(uiComponents, n.type)
     )
-      throw Error("허용하지 않은 화면 요소예요.");
+      throw textError((t) =>
+        t("This screen element isn't allowed.", "허용하지 않은 화면 요소예요."),
+      );
     const type = n.type as keyof typeof uiComponents;
     n.props = uiComponents[type].props.parse(n.props);
     if (type === "Diagram") n.props.source = validateDiagram(n.props.source);
     if (type === "Link" && !/^https?:\/\//.test(n.props.url))
-      throw Error("웹 원문 주소만 연결할 수 있어요.");
+      throw textError((t) =>
+        t("Only web source addresses can be linked.", "웹 원문 주소만 연결할 수 있어요."),
+      );
     if (type === "TextInput" || type === "SelectInput") {
-      if (fields.has(n.props.name)) throw Error("입력 이름이 중복돼요.");
+      if (fields.has(n.props.name))
+        throw textError((t) => t("An input name is used twice.", "입력 이름이 중복돼요."));
       fields.add(n.props.name);
     }
-    if (n.children !== undefined && !Array.isArray(n.children)) throw Error("하위 요소 형식 오류");
+    if (n.children !== undefined && !Array.isArray(n.children))
+      throw textError((t) => t("Child element format error.", "하위 요소 형식 오류"));
     if (n.children?.length && !uiContainers.includes(type))
-      throw Error("이 요소 안에 다른 요소를 넣을 수 없어요.");
+      throw textError((t) =>
+        t(
+          "Other elements can't go inside this element.",
+          "이 요소 안에 다른 요소를 넣을 수 없어요.",
+        ),
+      );
     if (type === "Tabs" && n.children?.length !== n.props.labels.length)
-      throw Error("탭 이름과 탭 내용 수가 달라요.");
+      throw textError((t) =>
+        t(
+          "The tab names and tab contents don't match in number.",
+          "탭 이름과 탭 내용 수가 달라요.",
+        ),
+      );
     if (type === "Image" && !/^https:\/\//.test(n.props.url))
-      throw Error("https 이미지만 표시할 수 있어요.");
+      throw textError((t) =>
+        t("Only https images can be shown.", "https 이미지만 표시할 수 있어요."),
+      );
     n.children ??= [];
     for (const child of n.children) {
-      if (typeof child !== "string") throw Error("하위 요소 ID 오류");
+      if (typeof child !== "string")
+        throw textError((t) => t("Child element ID error.", "하위 요소 ID 오류"));
       visit(child, depth + 1);
     }
   }
   visit(raw.root, 0);
-  if (visited.size !== Object.keys(nodes).length) throw Error("연결되지 않은 숨은 요소가 있어요.");
+  if (visited.size !== Object.keys(nodes).length)
+    throw textError((t) =>
+      t("Some hidden elements aren't connected.", "연결되지 않은 숨은 요소가 있어요."),
+    );
   const result = agentUiCatalog.validate(raw);
-  if (!result.success) throw Error("화면 데이터 형식을 확인하세요.");
+  if (!result.success)
+    throw textError((t) => t("Check the screen data format.", "화면 데이터 형식을 확인하세요."));
   return result.data as Spec;
 }
 export type UiRequest = { projectId: string; sessionId: string; text: string };

@@ -5,6 +5,7 @@ import { ORGS } from "./orgs";
 import { isProvider } from "./providers";
 import { publishOnSuccess, signals } from "./signals";
 import { taggedSkills } from "./skill-tags";
+import { currentText, textError } from "./translation.ts";
 export async function lastChatModel(id: string) {
   const { lastRun } = await invoke<{
     lastRun?: {
@@ -43,9 +44,11 @@ export async function startConversation(assistant: boolean, args: Record<string,
     !text.trim() ||
     typeof request !== "string"
   )
-    throw Error("대화 요청을 확인해 주세요.");
+    throw textError((t) => t("Check the chat request.", "대화 요청을 확인해 주세요."));
   if (assistant && args.org !== "all" && !ORGS.some((o) => o.id === args.org))
-    throw Error("사용할 수 있는 조직을 선택해 주세요.");
+    throw textError((t) =>
+      t("Choose an organization you can use.", "사용할 수 있는 조직을 선택해 주세요."),
+    );
   const space = conversationSpace(assistant, args);
   const id =
     typeof args.sessionId === "string"
@@ -111,7 +114,7 @@ export async function queueConversation(args: Record<string, unknown>) {
     typeof args.clientMessageId !== "string" ||
     typeof args.prompt !== "string"
   )
-    throw Error("대기 메시지를 확인해 주세요.");
+    throw textError((t) => t("Check the waiting message.", "대기 메시지를 확인해 주세요."));
   const attachments = await selectedFiles(id, args.attachments);
   const skills = taggedSkills(
     args.prompt,
@@ -133,7 +136,11 @@ export async function queueConversation(args: Record<string, unknown>) {
     },
   });
   await invoke("workspace_drain", { id }).catch((cause) => {
-    const message = "메시지를 대기열에 저장했지만 실행 상태를 확인하지 못했어요.";
+    const t = currentText();
+    const message = t(
+      "The message was queued, but its run status couldn't be checked.",
+      "메시지를 대기열에 저장했지만 실행 상태를 확인하지 못했어요.",
+    );
     signals.warning.send({ message, detail: errorText(cause, message).detail });
   });
   return id;
@@ -149,7 +156,7 @@ async function selectedFiles(id: string, files: unknown) {
         typeof attachment.dataUrl !== "string" ||
         !/^data:[^,]*;base64,/.test(attachment.dataUrl)
       )
-        throw Error("첨부 파일을 확인해 주세요.");
+        throw textError((t) => t("Check the attached files.", "첨부 파일을 확인해 주세요."));
       const bytes = Uint8Array.from(
         atob(attachment.dataUrl.slice(attachment.dataUrl.indexOf(",") + 1)),
         (character) => character.charCodeAt(0),
@@ -159,7 +166,10 @@ async function selectedFiles(id: string, files: unknown) {
         .slice()
         .reverse()
         .find((f) => f.name === attachment.name);
-      if (!file) throw Error("첨부 파일을 저장하지 못했어요.");
+      if (!file)
+        throw textError((t) =>
+          t("The attached file couldn't be saved.", "첨부 파일을 저장하지 못했어요."),
+        );
       attachments.push(file);
     }
   }

@@ -2,6 +2,7 @@ import { useLayoutEffect, useState } from "react";
 import { displayLanguage, errorMessage } from "./error-text";
 import { normalizeRemoteOrganizations } from "./host-commands";
 import { organizationName } from "./orgs";
+import { currentText } from "./translation.ts";
 import { RemoteRpcError, remoteCall, remoteFetch } from "./workspace";
 
 export function usePairingCode() {
@@ -47,10 +48,19 @@ export async function deviceIdentity(): Promise<Identity> {
     ),
     remoteCall<Directory>("organizations"),
   ]);
-  if (!response.ok) throw new RemoteRpcError("이 기기의 연결을 확인해 주세요.", response.status);
+  if (!response.ok) {
+    const t = currentText();
+    throw new RemoteRpcError(
+      t("Check this device's connection.", "이 기기의 연결을 확인해 주세요."),
+      response.status,
+    );
+  }
   const row = await response.json();
   const organizations = normalizeRemoteOrganizations(row);
-  const directory = organizations.map((id) => ({ id, name: organizationName(id, rows) }));
+  const directory = organizations.map((id) => ({
+    id,
+    name: organizationName(id, currentText(), rows),
+  }));
   return {
     directory,
     name: row.name || directory.map((row) => row.name).join(", "),
@@ -69,9 +79,16 @@ export function phoneError(error: unknown, fallback: string) {
 export function actionError(error: unknown) {
   const offline =
     error instanceof TypeError || (error instanceof Error && error.name === "AbortError");
+  const t = currentText();
   return offline
-    ? "Mac의 응답을 받지 못했어요. 연결 상태를 확인해 주세요."
-    : phoneError(error, "Mac에서 요청을 처리하지 못했어요.");
+    ? t(
+        "No reply came from the Mac. Check the connection.",
+        "Mac의 응답을 받지 못했어요. 연결 상태를 확인해 주세요.",
+      )
+    : phoneError(
+        error,
+        t("The Mac couldn't handle the request.", "Mac에서 요청을 처리하지 못했어요."),
+      );
 }
 const refusedCode = {
   en: "That code is wrong or has expired. Make a new code on your Mac.",

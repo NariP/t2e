@@ -1,4 +1,5 @@
-import { BOT_ASK_OPTIONS, type BotAskKind, type BotRow, type BotScope } from "@/lib/bots";
+import { useText } from "@/features/organizations/language";
+import { type BotAskKind, type BotRow, type BotScope, botAskOptions } from "@/lib/bots";
 import type { Project } from "@/lib/workspace";
 import { Checkbox } from "./ui/checkbox";
 import { Radio, RadioGroup } from "./ui/radio-group";
@@ -35,6 +36,7 @@ export function BotPermissionsFields({
   onScope: (update: (scope: BotScope) => BotScope) => void;
   onAsk: (update: (ask: BotAskKind[]) => BotAskKind[]) => void;
 }) {
+  const t = useText();
   function chooseScope(kind: string) {
     if (kind === "orgs" && org) onScope(() => ({ kind, orgs: [org] }));
     if (kind === "projects") onScope(() => ({ kind, ids: [] }));
@@ -83,7 +85,7 @@ export function BotPermissionsFields({
       <fieldset>
         <legend>확인 없이 진행할 수 있는 작업</legend>
         <div className="bot-autonomy">
-          {BOT_ASK_OPTIONS.map(({ id, label, hint }) => (
+          {botAskOptions(t).map(({ id, label, hint }) => (
             <Checkbox
               key={id}
               checked={ask.includes(id)}

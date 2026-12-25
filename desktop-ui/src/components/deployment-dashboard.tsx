@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { useSession, useSyncedProjects } from "@/lib/bots";
 import { isDeploymentActivity } from "@/lib/deployment-activity";
@@ -330,6 +331,7 @@ export function DeploymentDashboard({
   canExecute?: boolean;
   context?: DeploymentContext;
 }) {
+  const t = useText();
   const orgs = useOrganizations();
   const [data, setData] = useState<Overview>({ org, accounts: [] });
   const [detail, setDetail] = useState<Snapshot | null>(null);
@@ -618,7 +620,7 @@ export function DeploymentDashboard({
                     <div>
                       <h3>{s.account.label}</h3>
                       {s.account.org !== org && (
-                        <small>{organizationName(s.account.org, orgs)}</small>
+                        <small>{organizationName(s.account.org, t, orgs)}</small>
                       )}
                     </div>
                     <Button

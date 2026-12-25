@@ -18,8 +18,6 @@ export function taskTitle(title: string) {
   const inside = [...body.matchAll(/\[([^\]]*)\]?/g)].map((m) => m[1] ?? "");
   const outside = clean(body.replace(/\[[^\]]*\]?/g, ""));
   const picked =
-    outside.length >= 4
-      ? outside
-      : inside.map(clean).find((s) => s.length >= 4) || outside || "작업";
+    outside.length >= 4 ? outside : inside.map(clean).find((s) => s.length >= 4) || outside;
   return picked;
 }

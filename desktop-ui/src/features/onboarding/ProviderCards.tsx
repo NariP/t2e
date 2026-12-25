@@ -6,12 +6,14 @@ import {
   avatarInitials,
 } from "@/components/ui/avatar";
 import type { Button } from "@/components/ui/button";
+import type { Text } from "@/features/organizations/language";
 import type { HideSettings } from "@/lib/hide-mode";
 import {
   type RunnerProfilesStatus,
   displayProfileMeta,
   filterVisibleProfiles,
 } from "@/lib/runner-profiles";
+import { textFor } from "@/lib/translation";
 import { type ComponentType, useId } from "react";
 import { type EnginesStatus, type RunnerId, runnerChoices } from "./model";
 
@@ -21,6 +23,7 @@ export function providerChoices(
   engines: EnginesStatus | null,
   profiles: RunnerProfilesStatus | null,
   hide: HideSettings,
+  t: Text,
 ) {
   return runnerChoices.map((choice) => {
     const engine = engines?.[choice.id];
@@ -29,7 +32,7 @@ export function providerChoices(
     const accounts = filterVisibleProfiles(entries, hide)
       .filter((profile) => profile.connected)
       .map((profile) => {
-        const info = displayProfileMeta(profile, hide);
+        const info = displayProfileMeta(profile, hide, t);
         const hint = info.accountHint?.trim() || info.label?.trim() || choice.name;
         return { id: profile.id, hint };
       });
@@ -61,7 +64,7 @@ function ProfileStatus({
   ko,
   id,
 }: { accounts: Account[]; installed: boolean; ko: boolean; id: string }) {
-  const t = (en: string, koText: string) => (ko ? koText : en);
+  const t = textFor(ko ? "ko" : "en");
   const [first] = accounts;
   if (!first) {
     return (
@@ -79,7 +82,7 @@ function ProfileStatus({
     </Avatar>
   ));
   const multiple = accounts.length > 1;
-  const count = t(`${accounts.length} profiles`, `${accounts.length}개 프로필`);
+  const count = t("{count} profiles", "{count}개 프로필", { count: accounts.length });
   return (
     <span id={id} className="guide-avatar-pill" title={accounts.map(({ hint }) => hint).join(", ")}>
       {multiple ? <AvatarGroup>{avatars}</AvatarGroup> : avatars}

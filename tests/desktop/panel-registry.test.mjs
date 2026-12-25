@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { panelCatalog } from "../../desktop-ui/src/lib/panel-catalog.ts";
+import { panelCatalog, panelTitle } from "../../desktop-ui/src/lib/panel-catalog.ts";
+import { textFor } from "../../desktop-ui/src/lib/translation.ts";
 import { conversationApp, dom, problems, until } from "./conversation-helpers.mjs";
 
 const ids = Object.keys(panelCatalog);
+const title = (id) => panelTitle(textFor("ko"), id);
 const unavailableInFixture = new Set([
   "usage_refresh_quota",
   "simulator_control",
@@ -33,15 +35,15 @@ test("every registered work panel opens as a tab with its registered name, rende
   await until(() => tabs().length === ids.length, "every registered panel tab");
   assert.deepEqual(
     tabs().map((el) => el.textContent.trim()),
-    ids.map((id) => panelCatalog[id].title),
+    ids.map(title),
   );
 
   for (const id of ids) {
-    const { title, accountTag } = panelCatalog[id];
+    const { accountTag } = panelCatalog[id];
     const tab = tabs()[ids.indexOf(id)];
     tab.click();
     const shown = await until(
-      () => body()?.getAttribute("aria-label") === title && body()?.childElementCount && body(),
+      () => body()?.getAttribute("aria-label") === title(id) && body()?.childElementCount && body(),
       `${id} panel body`,
     );
     await until(() => shown.textContent.trim() || shown.querySelector("*"), `${id} content`);

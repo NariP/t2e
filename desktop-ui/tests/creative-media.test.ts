@@ -7,6 +7,7 @@ import {
   uniqueMedia,
   writtenMedia,
 } from "../src/lib/creative-media.ts";
+import { textFor } from "../src/lib/translation.ts";
 import type { Workspace } from "../src/lib/workspace.ts";
 test("media references reject executable, credentialed and ambiguous URLs", () => {
   for (const u of [
@@ -63,7 +64,7 @@ test("conversation collection distinguishes reference attachments and shared res
       },
     ],
   } as unknown as Workspace;
-  const items = conversationMedia(data);
+  const items = conversationMedia(data, textFor("ko"));
   assert.equal(items.length, 4);
   assert.equal(items.filter((i) => i.source === "채팅 첨부").length, 1);
   assert.equal(items.filter((i) => i.path === "/project/out.png").length, 2);

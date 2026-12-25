@@ -1,8 +1,10 @@
+import { useText } from "@/features/organizations/language";
 import { botState, openBotPage, useBotView } from "@/lib/bots";
 import { ArrowRight } from "lucide-react";
 import { BotLiveAvatar } from "../bot-roster";
 import { Item } from "../ui/rows";
 export function ChatHandoff({ botId }: { botId: string }) {
+  const t = useText();
   const data = useBotView(botId);
   const bot = data.bot;
   if (!bot)
@@ -11,7 +13,7 @@ export function ChatHandoff({ botId }: { botId: string }) {
         <output>{data.loaded ? "넘긴 봇을 찾지 못했어요." : "불러오는 중…"}</output>
       </div>
     );
-  const state = botState(bot, data.sessions);
+  const state = botState(bot, data.sessions, t);
   return (
     <Item
       variant="outline"

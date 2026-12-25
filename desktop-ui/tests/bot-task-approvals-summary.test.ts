@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
 import { buildUi as build } from "../../tests/support/ui.mjs";
 import { stateOf } from "../src/lib/task-list.ts";
+import { textFor } from "../src/lib/translation.ts";
 import type { Workspace } from "../src/lib/workspace.ts";
 
 const src = resolve(import.meta.dirname, "../src");
@@ -18,6 +19,7 @@ const bundle = build({
       import {ApprovalCard} from "./components/approval-card";
       import {botTaskSummary, useBotTaskRows} from "./components/bot-flows-live";
       import {botState, useBotViewOfChat} from "./lib/bots";
+      import {textFor} from "./lib/translation";
       import {workspaceStore} from "./lib/workspace-store";
       import {readWorkspace, workspaceSnapshot} from "./lib/host-workspace";
       import {createWorkspaceSync} from "./lib/workspace-sync";
@@ -32,7 +34,7 @@ const bundle = build({
         const chat = view.sessions.find(s => s.id === "chat");
         return <>
           <span id="summary">{botTaskSummary(counts)}</span>
-          <span id="status">{botState(view.bot, view.sessions).line}</span>
+          <span id="status">{botState(view.bot, view.sessions, textFor("ko")).line}</span>
           {chat && <Decisions chat={chat} />}
         </>;
       }
@@ -297,7 +299,10 @@ test("the workspace forwards the current run report to the conversation label", 
     const data: Workspace = await view.doc.defaultView.snapshot();
     const session = data.sessions[0];
     assert.ok(session);
-    assert.equal(sessionStatusLabel(session), label);
-    assert.equal(sessionStatusLabel({ ...session, runId: "later" }), "응답 종료 · 완료 미확인");
+    assert.equal(sessionStatusLabel(session, textFor("ko")), label);
+    assert.equal(
+      sessionStatusLabel({ ...session, runId: "later" }, textFor("ko")),
+      "응답 종료 · 완료 미확인",
+    );
   }
 });

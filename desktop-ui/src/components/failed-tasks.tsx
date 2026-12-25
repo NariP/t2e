@@ -1,8 +1,9 @@
+import { useText } from "@/features/organizations/language";
 import { type BotRow, refreshBots } from "@/lib/bots";
 import { openCaptureSource } from "@/lib/capture-records";
 import { errorMessage } from "@/lib/error-text";
 import { setQuote } from "@/lib/reply-quote";
-import { INTERRUPTED_LABEL } from "@/lib/session-status";
+import { interruptedLabel } from "@/lib/session-status";
 import type { TaskRow } from "@/lib/task-list";
 import { failureReason } from "@/lib/task-now";
 import { useAction } from "@/lib/use-action";
@@ -24,7 +25,8 @@ function FailedTask({
   chatId,
   onReply,
 }: { row: TaskRow; botId: string; chatId?: string; onReply?: () => void }) {
-  const reason = failureReason(useTaskProgress(row.sessionId, true)?.error || row.now);
+  const t = useText();
+  const reason = failureReason(t, useTaskProgress(row.sessionId, true)?.error || row.now);
   const reply = () => {
     if (!chatId) return;
     setQuote(chatId, {
@@ -46,7 +48,7 @@ function FailedTask({
         onClick={() => openCaptureSource({ sessionId: row.sessionId ?? "", messageId: "" })}
       >
         {row.interrupted ? (
-          <StatusBadge tone="warning">{INTERRUPTED_LABEL}</StatusBadge>
+          <StatusBadge tone="warning">{interruptedLabel(t)}</StatusBadge>
         ) : (
           <StatusBadge tone="error">실패</StatusBadge>
         )}

@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { organizationName, useOrganizations } from "@/lib/orgs";
 import { Bell } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
@@ -5,8 +6,9 @@ import "./notice-service.css";
 import { Badge } from "./ui/badge";
 import { Pressable } from "./ui/rows";
 export function NoticeAccount({ org }: { org: string }) {
+  const t = useText();
   const orgs = useOrganizations();
-  const label = organizationName(org, orgs);
+  const label = organizationName(org, t, orgs);
   return (
     <Badge variant="secondary" className="notice-account-badge">
       {label}

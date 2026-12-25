@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { botState, useBotView, useBots, useSyncedProjects } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
 import type { BotProposal } from "@/lib/ipc.generated";
@@ -44,6 +45,7 @@ export function BotsPanel({
   onChatSession?: (sessionId: string) => void;
   canExecute?: boolean;
 }) {
+  const t = useText();
   const bots = useBots();
   const projects = useSyncedProjects();
   const editing = botId.startsWith("edit:") ? botId.slice(5) : "";
@@ -80,7 +82,7 @@ export function BotsPanel({
   const current = bots.find(
     (b) => b.id === editing && (b.status === "active" || b.status === "paused"),
   );
-  const currentMood = current ? botState(current, editingSessions).mood : "idle";
+  const currentMood = current ? botState(current, editingSessions, t).mood : "idle";
   const overview = (
     <div className="bots-manage-overview">
       <div className="tool-controls">

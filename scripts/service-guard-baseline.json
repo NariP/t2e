@@ -57,7 +57,7 @@
     "desktop-ui/src/lib/notice-policy.ts": 3,
     "desktop-ui/src/lib/panel-catalog.ts": 3,
     "desktop-ui/src/lib/phone-panels.ts": 3,
-    "desktop-ui/src/lib/slash-commands.ts": 5,
+    "desktop-ui/src/lib/slash-commands.ts": 3,
     "integrations/agent-bridge/agent.ts": 3,
     "integrations/agent-bridge/app-tools.ts": 8,
     "integrations/agent-bridge/outcome-verifier.ts": 1,

@@ -111,10 +111,11 @@ export function noticeServiceLabel(service: string) {
 }
 
 export function useNoticeCard(n: Notice) {
+  const t = useText();
   const { refresh } = useInbox("all");
   const { busy, error, run: execute, setError } = useAction("");
   const now = useNow(60000);
-  const display = noticeCardDisplay(n);
+  const display = noticeCardDisplay(n, t);
   const bucket = talkBucket(n);
   const badge = bucket && bucket !== "low" ? talkBadges[bucket] : undefined;
   async function mark(change: { read?: boolean; archived?: boolean }) {

@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { useBotView, useWorkspacePart } from "@/lib/bots";
 import { openCaptureSource } from "@/lib/capture-records";
 import { type BranchNode, type StepState, branchTree, progress, stepState } from "@/lib/plan-view";
@@ -30,6 +31,7 @@ export function ChatPlan({
   messageId,
   canExecute,
 }: { botId: string; planId: string; sessionId: string; messageId: string; canExecute: boolean }) {
+  const t = useText();
   const data = useBotView(botId);
   const bot = data.bot;
   const plan = bot?.plans?.find((p) => p.id === planId);
@@ -70,6 +72,7 @@ export function ChatPlan({
       const g = git[id];
       return g ? [{ ...g, repo: home(id) || g.repo }] : [];
     }),
+    t,
   );
   const openPrs = linked
     .map((id) => git[id])

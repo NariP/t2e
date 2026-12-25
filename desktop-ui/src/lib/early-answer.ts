@@ -1,3 +1,5 @@
+import type { Text } from "@/features/organizations/language";
+
 export type EarlyAnswerItem = {
   index?: string;
   label?: string;
@@ -9,13 +11,16 @@ export type EarlyAnswer = {
   intro: string;
   items: EarlyAnswerItem[];
   plan?: string;
-  planLabel?: string;
+  planKind?: "remaining";
   confidence?: string;
   basis?: string;
   caveats?: string[];
 };
 
 const PREFIX = "먼저 답 ·";
+
+export const planLabel = (t: Text, answer: EarlyAnswer) =>
+  answer.planKind === "remaining" ? t("Still to check", "남은 확인") : undefined;
 const BLOCK_RE = /^```t2e-early-answer\s*\n([\s\S]*?)\n```$/;
 
 export function cleanEarlyDashes(text: string): string {
@@ -56,13 +61,12 @@ function parseJsonBlock(fallbackTask: string, body: string): EarlyAnswer | null 
   const rawCaveats = Array.isArray(record.caveats) ? record.caveats : [];
   const caveats = rawCaveats.map(asCleanString).filter((v): v is string => Boolean(v));
   const planKind = asCleanString(record.planKind);
-  const planLabel = planKind === "remaining" ? "남은 확인" : undefined;
   return {
     task: asCleanString(record.task) ?? fallbackTask,
     intro: asCleanString(record.lead) ?? asCleanString(record.intro) ?? "",
     items,
     plan: asCleanString(record.plan),
-    planLabel,
+    ...(planKind === "remaining" && { planKind }),
     confidence: asCleanString(record.confidence),
     basis: asCleanString(record.basis),
     caveats: caveats.length > 0 ? caveats : undefined,

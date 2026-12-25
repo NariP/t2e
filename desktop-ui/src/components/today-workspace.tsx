@@ -1,20 +1,26 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { useOnboardingRunner } from "@/features/onboarding/bridge";
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { answerWithRefresh } from "@/lib/decision-format";
 import { hasDeploymentActivity } from "@/lib/deployment-activity";
 import { clearDraft, flushDraft, readDraft, saveDraft } from "@/lib/draft-storage";
 import { errorMessage } from "@/lib/error-text";
 import {
-  OPEN_THREAD_DUE_META,
-  OPEN_THREAD_SOURCE_LABEL,
   type OpenThreadItem,
   classifyOpenThreadDue,
+  openThreadDueMeta,
+  openThreadSourceLabel,
 } from "@/lib/open-threads";
 import { tagLabel } from "@/lib/orgs";
 import type { Provider } from "@/lib/providers";
 import { setQuote, useQuote, withQuote } from "@/lib/reply-quote";
-import { sessionStatusLabel, shouldShowTodayStatus } from "@/lib/session-status";
+import {
+  sessionStatusKind,
+  sessionStatusLabel,
+  sessionStatusText,
+  shouldShowTodayStatus,
+} from "@/lib/session-status";
 import { signals } from "@/lib/signals";
 import { useUiRequest } from "@/lib/use-ui-request";
 import { ChatComposer } from "./chat-composer";
@@ -83,7 +89,7 @@ const briefing = perWorkspace((data) => {
       status: s.status,
       title: s.title,
       project: scope.projects.find((p) => p.id === s.projectId)?.name,
-      label: sessionStatusLabel(s),
+      statusKind: sessionStatusKind(s),
       last: s.activities.at(-1)?.text,
     })),
   };
@@ -104,6 +110,7 @@ export function OpenThreadsCard({
   onComplete?: (item: OpenThreadItem) => void;
   onArchive?: (item: OpenThreadItem) => void;
 }) {
+  const t = useText();
   return (
     <section className="open-threads-card" aria-label="미결 과제">
       <div className="open-threads-head">
@@ -115,13 +122,13 @@ export function OpenThreadsCard({
         <ul className="open-threads-list">
           {items.map((item) => {
             const dueState = classifyOpenThreadDue(item.dueAt);
-            const dueMeta = dueState === "none" ? null : OPEN_THREAD_DUE_META[dueState];
+            const dueMeta = dueState === "none" ? null : openThreadDueMeta(t, dueState);
             const busy = busyId === item.id;
             return (
               <li key={item.id} className="open-threads-item">
                 <div className="open-threads-meta">
                   <StatusBadge tone="neutral">
-                    {OPEN_THREAD_SOURCE_LABEL[item.sourceKind] || item.sourceKind}
+                    {openThreadSourceLabel(t, item.sourceKind) || item.sourceKind}
                   </StatusBadge>
                   <StatusBadge tone="neutral">{tagLabel(item.org)}</StatusBadge>
                   {dueMeta && <StatusBadge tone={dueMeta.tone}>{dueMeta.label}</StatusBadge>}
@@ -175,6 +182,7 @@ const activityKey = perWorkspace((data) =>
 );
 const stateLabels: Record<string, string> = { waiting: "확인 필요", running: "실행 중" };
 const useBriefing = () => {
+  const t = useText();
   const local = useWorkspaceSelect(
     briefing,
     (a: Briefing, b: Briefing) =>
@@ -188,7 +196,9 @@ const useBriefing = () => {
   if (!overview)
     return {
       ...local,
-      cards: local.cards.slice(0, 5),
+      cards: local.cards
+        .slice(0, 5)
+        .map((c) => ({ ...c, label: sessionStatusText(t, c.statusKind) })),
       suggestions: [] as string[],
       openThreads: [] as OpenThreadItem[],
       refresh,
@@ -209,7 +219,7 @@ const useBriefing = () => {
         const known = state.get(c.id) ?? "";
         return stateLabels[known]
           ? { ...c, status: known as typeof c.status, label: stateLabels[known] }
-          : c;
+          : { ...c, label: sessionStatusText(t, c.statusKind) };
       })
       .sort((x, y) => rank(x.id) - rank(y.id))
       .slice(0, 5),
@@ -319,6 +329,7 @@ export function TodayWorkspace({
   onDraftOpened?: () => void;
   onProject: (seed: WorkSeed) => void;
 }) {
+  const t = useText();
   const notices = useTodayNotices();
   const [voiceActive, setVoiceActive] = useState(false);
   const draftKey = historyId ? `t2e.today.draft:${historyId}` : "t2e.today.draft";
@@ -597,7 +608,7 @@ export function TodayWorkspace({
   const transcriptMeta = shouldShowStatus ? (
     <div className="transcript-meta">
       <output className="muted">
-        {sessionStatusLabel(assistant)}
+        {sessionStatusLabel(assistant, t)}
         {active && assistant.activities.at(-1)?.text
           ? ` · ${assistant.activities.at(-1)?.text}`
           : ""}

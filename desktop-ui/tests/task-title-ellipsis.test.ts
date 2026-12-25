@@ -3,6 +3,7 @@ import test from "node:test";
 import { applyStyles, renderComponent } from "../../tests/support/ui.mjs";
 import { promptTitle, rowTitle } from "../src/lib/task-list.ts";
 import { taskTitle } from "../src/lib/task-title.ts";
+import { textFor } from "../src/lib/translation.ts";
 import type { Session } from "../src/lib/workspace.ts";
 
 const restriction = "코드 수정·커밋·push·댓글·Slack 발송 금지";
@@ -35,20 +36,23 @@ test("rowTitle recovers the task from the first public user message or supplied 
       { role: "user", text: `분석만 한다. ${request}` },
     ],
   } as Session;
-  assert.equal(rowTitle(session), request);
-  assert.equal(rowTitle(session, "Design the landing page"), "Design the landing page");
+  assert.equal(rowTitle(session, textFor("ko")), request);
+  assert.equal(
+    rowTitle(session, textFor("ko"), "Design the landing page"),
+    "Design the landing page",
+  );
 });
 
 test("rowTitle keeps the entire cleaned restriction if no task is available", () => {
   const title = "코드 수정·커밋·push·댓글·외부 서비스 배포·Slack 메시지 발송 금지";
   const session = { title: `봇 · ${title}.` } as Session;
-  assert.equal(rowTitle(session, "분석만 한다."), title);
+  assert.equal(rowTitle(session, textFor("ko"), "분석만 한다."), title);
 });
 
 test("rowTitle keeps meaningful English and short titles", () => {
   const title = "Design the landing page";
-  assert.equal(rowTitle({ title } as Session, request), title);
-  assert.equal(rowTitle({ title: "검토" } as Session), "검토");
+  assert.equal(rowTitle({ title } as Session, textFor("ko"), request), title);
+  assert.equal(rowTitle({ title: "검토" } as Session, textFor("ko")), "검토");
 });
 
 const taskLine = (t: Parameters<typeof renderComponent>[0]) =>
