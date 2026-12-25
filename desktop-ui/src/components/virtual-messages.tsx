@@ -1,4 +1,4 @@
-import { useText } from "@/features/organizations/language";
+import { type Text, useText } from "@/features/organizations/language";
 import { attemptSync } from "@/lib/attempt";
 import { captureSourceTarget, clearCaptureSource, useCaptureRecords } from "@/lib/capture-records";
 import { ignoreOptional } from "@/lib/error-text";
@@ -66,9 +66,13 @@ type Row =
   | { key: string; divider: string }
   | { key: string; decision: DecisionEntry };
 const rowMessageId = (row: Row) => ("message" in row ? row.message.id : undefined);
-const dayLabel = (iso: string) => {
+const dayLabel = (t: Text, iso: string) => {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "이전 대화" : `${d.getMonth() + 1}월 ${d.getDate()}일 대화`;
+  if (Number.isNaN(d.getTime())) return t("Earlier chat", "이전 대화");
+  return t("Chat on {month}/{day}", "{month}월 {day}일 대화", {
+    month: d.getMonth() + 1,
+    day: d.getDate(),
+  });
 };
 const MessageRow = memo(
   function MessageRow({
@@ -92,6 +96,7 @@ const MessageRow = memo(
     variant: "desktop" | "remote";
     bot?: BotRow;
   }) {
+    const t = useText();
     const isNextNotice =
       message.role === "system" && /^[^\n]+\n```t2e-next\n[^\n]+\n```$/u.test(message.text);
     if (message.author === "system" || isNextNotice) {
@@ -117,11 +122,15 @@ const MessageRow = memo(
       );
     }
     const botId = message.author?.startsWith("bot:") ? message.author.slice(4) : "";
-    const author = botId ? bot?.name || "봇" : name;
+    const author = botId ? bot?.name || t("Bot", "봇") : name;
     return (
       <article
         className={`work-message ${message.role}${botId ? " bot-authored" : ""}`}
-        aria-label={message.role === "user" ? "내 메시지" : `${author} 답변`}
+        aria-label={
+          message.role === "user"
+            ? t("My message", "내 메시지")
+            : t("Answer from {author}", "{author} 답변", { author })
+        }
       >
         {botId ? (
           <strong className="bot-author">
@@ -180,7 +189,7 @@ const MessageRow = memo(
             <ReplyButton
               sessionId={sessionId}
               messageId={message.id}
-              author="나"
+              author={t("me", "나")}
               text={message.text}
             />
           </div>
@@ -355,15 +364,19 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
   const rows = useMemo<Row[]>(() => {
     if (!earlier.length) return currentRows;
     const before = earlier.flatMap((s) => [
-      { key: `day:${s.id}`, divider: dayLabel(s.updatedAt) },
+      { key: `day:${s.id}`, divider: dayLabel(t, s.updatedAt) },
       ...noticeTimeline(s.messages, [], {}, noticeLookup).rows.map((r) => ({
         ...r,
         key: `${s.id}:${r.key}`,
         from: s,
       })),
     ]);
-    return [...before, { key: "day:now", divider: "지금 이어지는 대화" }, ...currentRows];
-  }, [earlier, currentRows, noticeLookup]);
+    return [
+      ...before,
+      { key: "day:now", divider: t("Continuing now", "지금 이어지는 대화") },
+      ...currentRows,
+    ];
+  }, [earlier, currentRows, noticeLookup, t]);
   useEffect(() => {
     if (!session.summaryOnly) writeStoredJson(anchorKey, currentTimeline.anchors);
   }, [anchorKey, currentTimeline.anchors, session.summaryOnly]);
@@ -472,7 +485,7 @@ const LoadedVirtualMessages = memo(function LoadedVirtualMessages({
       {(thinking || isStopping) && (
         <div className="reply-thinking">
           <ChatProgress>
-            {isStopping ? "중단하는 중…" : waitingLabel(session, messages.at(-1))}
+            {isStopping ? t("Stopping…", "중단하는 중…") : waitingLabel(session, messages.at(-1))}
           </ChatProgress>
         </div>
       )}
@@ -500,6 +513,7 @@ export const VirtualMessages = memo(function VirtualMessages(
   const earlier = props.session.kind === "bot-chat" ? earlierChatIds(bots, props.session.id) : [];
   useWorkspaceDetails(props.variant === "remote" || !visible ? [] : [props.session.id, ...earlier]);
   const firstLoad = isFirstLoad(props.session);
+  const t = useText();
   return (
     <>
       <SessionServers
@@ -509,7 +523,7 @@ export const VirtualMessages = memo(function VirtualMessages(
       />
       {props.session.summaryOnly && !firstLoad && (
         <output data-block="div" className="muted">
-          이전 대화 불러오는 중…
+          {t("Loading earlier chat…", "이전 대화 불러오는 중…")}
         </output>
       )}
       {!firstLoad && <LoadedVirtualMessages {...props} />}

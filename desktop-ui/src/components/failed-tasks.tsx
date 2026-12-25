@@ -1,4 +1,4 @@
-import { useText } from "@/features/organizations/language";
+import { type Text, useText } from "@/features/organizations/language";
 import { type BotRow, refreshBots } from "@/lib/bots";
 import { openCaptureSource } from "@/lib/capture-records";
 import { errorMessage } from "@/lib/error-text";
@@ -19,6 +19,11 @@ import { StatusBadge } from "./ui/status-badge";
 
 const SHOWN = 3;
 
+const moreFailedLabel = (t: Text, count: number) =>
+  count === 1
+    ? t("1 more failed", "실패 {count}개 더", { count })
+    : t("{count} more failed", "실패 {count}개 더", { count });
+
 function FailedTask({
   row,
   botId,
@@ -31,7 +36,9 @@ function FailedTask({
     if (!chatId) return;
     setQuote(chatId, {
       messageId: row.id,
-      author: row.interrupted ? "중단된 작업" : "실패한 작업",
+      author: row.interrupted
+        ? t("Interrupted task", "중단된 작업")
+        : t("Failed task", "실패한 작업"),
       text: `${row.title} — ${reason}`,
       task: row.sessionId,
     });
@@ -44,13 +51,13 @@ function FailedTask({
         type="button"
         className="task-line-row min-w-0 flex-1"
         title={`${row.title}\n${reason}`}
-        aria-label={`${row.title} 대화 열기`}
+        aria-label={t("Open {title} chat", "{title} 대화 열기", { title: row.title })}
         onClick={() => openCaptureSource({ sessionId: row.sessionId ?? "", messageId: "" })}
       >
         {row.interrupted ? (
           <StatusBadge tone="warning">{interruptedLabel(t)}</StatusBadge>
         ) : (
-          <StatusBadge tone="error">실패</StatusBadge>
+          <StatusBadge tone="error">{t("Failed", "실패")}</StatusBadge>
         )}
         <span className="task-line-text">
           <b>{row.title}</b>
@@ -68,8 +75,10 @@ function FailedTask({
       <Button
         variant="ghost"
         size="icon-xs"
-        aria-label={`${row.title} 어떻게 할지 말하기`}
-        title="어떻게 할지 말하기"
+        aria-label={t("Say what to do with {title}", "{title} 어떻게 할지 말하기", {
+          title: row.title,
+        })}
+        title={t("Say what to do", "어떻게 할지 말하기")}
         disabled={!chatId}
         onClick={reply}
       >
@@ -84,6 +93,7 @@ export function FailedTasks({
   bot,
   onReply,
 }: { rows: TaskRow[]; bot: BotRow; onReply?: () => void }) {
+  const t = useText();
   const [gone, setGone] = useState<string[]>([]);
   const [all, setAll] = useState(false);
   const { busy, error, run } = useAction("");
@@ -98,11 +108,11 @@ export function FailedTasks({
         }
         refreshBots();
       },
-      (cause) => errorMessage(cause, "작업을 치우지 못했어요."),
+      (cause) => errorMessage(cause, t("Could not clear the tasks.", "작업을 치우지 못했어요.")),
     );
   const more = left.length - SHOWN;
   return (
-    <section aria-label="실패한 task">
+    <section aria-label={t("Failed tasks", "실패한 task")}>
       <ul className="m-0 list-none p-0">
         {(all ? left : left.slice(0, SHOWN)).map((row) => (
           <FailedTask
@@ -118,11 +128,11 @@ export function FailedTasks({
         <div className="flex justify-end gap-1 px-2 pb-1 text-muted-foreground [&_button]:text-xs!">
           {more > 0 && (
             <Button size="xs" variant="ghost" aria-expanded={all} onClick={() => setAll(!all)}>
-              {all ? "접기" : `실패 ${more}개 더`}
+              {all ? t("Collapse", "접기") : moreFailedLabel(t, more)}
             </Button>
           )}
           <Button size="xs" variant="ghost" disabled={busy} onClick={clear}>
-            실패 모두 치우기
+            {t("Clear all failed", "실패 모두 치우기")}
           </Button>
         </div>
       )}

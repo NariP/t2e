@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { openCapture } from "@/lib/capture-records";
 import { errorMessage } from "@/lib/error-text";
@@ -10,6 +11,7 @@ import { call, remoteWorkspace } from "@/lib/workspace";
 import { useState } from "react";
 
 export function useThreadActions(refresh: () => void, close?: () => void, readOnly = false) {
+  const t = useText();
   const [threadBusy, setThreadBusy] = useState("");
   const [threadError, setThreadError] = useState("");
 
@@ -32,7 +34,13 @@ export function useThreadActions(refresh: () => void, close?: () => void, readOn
           await call("inbox_open", { org: item.org, id: item.sourceId });
           close?.();
         },
-        (e) => setThreadError(errorMessage(e, "원문 알림을 열지 못했어요.")),
+        (e) =>
+          setThreadError(
+            errorMessage(
+              e,
+              t("Could not open the original notification.", "원문 알림을 열지 못했어요."),
+            ),
+          ),
       );
       return;
     }
@@ -49,8 +57,11 @@ export function useThreadActions(refresh: () => void, close?: () => void, readOn
         if (item.sourceKind === "journal") {
           const rows = await readRecords<JournalEntry[]>("journal", []);
           const row = rows.find((r) => r.id === item.sourceId);
-          if (!row || row.done) throw new Error("이미 처리된 할 일이에요.");
-          const next = archive ? null : setTodoStatus(row, "done", undefined, "오늘에서 완료");
+          if (!row || row.done)
+            throw new Error(t("This to-do is already taken care of.", "이미 처리된 할 일이에요."));
+          const next = archive
+            ? null
+            : setTodoStatus(row, "done", undefined, t("Completed from Today", "오늘에서 완료"));
           await mutateRecord("journal", row.id, next, row);
         } else if (item.sourceKind === "notice") {
           const change = archive ? { archived: true } : { read: true };
@@ -68,8 +79,8 @@ export function useThreadActions(refresh: () => void, close?: () => void, readOn
       },
       (e) => {
         const message = archive
-          ? "미결 과제를 보관하지 못했어요."
-          : "미결 과제를 완료하지 못했어요.";
+          ? t("Could not archive the open thread.", "미결 과제를 보관하지 못했어요.")
+          : t("Could not complete the open thread.", "미결 과제를 완료하지 못했어요.");
         setThreadError(errorMessage(e, message));
       },
       () => setThreadBusy(""),

@@ -23,6 +23,7 @@ const sameTaskApprovals = (a: TaskApprovals, b: TaskApprovals) =>
   a === b || JSON.stringify(a) === JSON.stringify(b);
 
 function useTaskApprovals(sessionId: string) {
+  const t = useText();
   return useWorkspaceSelect((data) => {
     const chat = data.sessions.find((s) => s.id === sessionId);
     const bot = chat?.kind === "bot-chat" ? data.bots?.find((b) => b.id === chat.botId) : undefined;
@@ -33,7 +34,8 @@ function useTaskApprovals(sessionId: string) {
     if (!tasks.length) return noTaskApprovals;
     const labels: Record<string, string> = {};
     for (const task of tasks) {
-      const project = data.projects.find((p) => p.id === task.projectId)?.name || "프로젝트";
+      const project =
+        data.projects.find((p) => p.id === task.projectId)?.name || t("Project", "프로젝트");
       labels[task.id] = `${project} · ${task.title}`;
     }
     return {
@@ -46,6 +48,7 @@ function useTaskApprovals(sessionId: string) {
 }
 
 export function useDecisionEntries(session: Session) {
+  const t = useText();
   const tasks = useTaskApprovals(session.id);
   const pending: PendingDecision[] = [
     ...(session.approvals ?? []).map((approval) => ({ approval, sessionId: session.id })),
@@ -53,7 +56,7 @@ export function useDecisionEntries(session: Session) {
   ];
   const entries = decisionEntries(session.decisions ?? [], pending);
   const origin = (sessionId: string) =>
-    sessionId === session.id ? undefined : tasks.labels[sessionId] || "프로젝트";
+    sessionId === session.id ? undefined : tasks.labels[sessionId] || t("Project", "프로젝트");
   return { entries, origin };
 }
 

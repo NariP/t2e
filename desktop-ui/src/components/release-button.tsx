@@ -55,7 +55,12 @@ export function ReleaseButton() {
         setVersion(null);
       },
       async (cause) => {
-        setError(errorMessage(cause, "업데이트를 시작하지 못했어요."));
+        setError(
+          errorMessage(cause, {
+            en: "Could not start the update.",
+            ko: "업데이트를 시작하지 못했어요.",
+          }),
+        );
       },
       async () => {
         if (unlisten) ignoreOptional(Promise.resolve().then(unlisten));

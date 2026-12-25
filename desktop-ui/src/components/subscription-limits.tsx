@@ -1,5 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
-import { useText } from "@/features/organizations/language";
+import { type Text, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { formatDateTime } from "@/lib/format";
@@ -39,20 +39,52 @@ function getBuckets(data: Limits | null, provider: Provider): [string, Snapshot]
   return [];
 }
 
-function windowLabel(minutes: number | null) {
-  if (!minutes) return "구독 한도";
-  if (minutes >= 1440) return `${Math.round(minutes / 1440)}일`;
-  return `${Math.round(minutes / 60)}시간`;
+function windowLabel(t: Text, minutes: number | null) {
+  if (!minutes) return t("Subscription limit", "구독 한도");
+  if (minutes >= 1440) {
+    const count = Math.round(minutes / 1440);
+    return count === 1
+      ? t("1 day", "{count}일", { count })
+      : t("{count} days", "{count}일", { count });
+  }
+  const count = Math.round(minutes / 60);
+  return count === 1
+    ? t("1 hour", "{count}시간", { count })
+    : t("{count} hours", "{count}시간", { count });
 }
 
 function isValidWindow(w: LimitWindow | null | undefined): w is LimitWindow {
   return !!w && typeof w.usedPercent === "number" && Number.isFinite(w.usedPercent);
 }
 
-function emptyLimitsMessage(busy: boolean) {
-  if (busy) return "사용량을 확인하고 있어요.";
-  if (nativeWorkspace) return "조회된 구독 한도가 없어요.";
-  return "Mac 앱에서 구독 사용량을 확인할 수 있어요.";
+function emptyLimitsMessage(t: Text, busy: boolean) {
+  if (busy) return t("Checking usage.", "사용량을 확인하고 있어요.");
+  if (nativeWorkspace) return t("No subscription limits found.", "조회된 구독 한도가 없어요.");
+  return t(
+    "You can check subscription usage in the Mac app.",
+    "Mac 앱에서 구독 사용량을 확인할 수 있어요.",
+  );
+}
+
+function resetLabel(t: Text, resetsAt: number | null) {
+  if (typeof resetsAt !== "number" || !Number.isFinite(resetsAt))
+    return t("Reset time not provided", "초기화 시각 미제공");
+  const time = formatDateTime(resetsAt * 1000, {
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  return t("Resets {time}", "{time} 초기화", { time });
+}
+
+function accountLabel(t: Text, profileLabel: string, accountHint: string) {
+  if (!profileLabel) return t("T2E subscription profile", "티투이 전용 구독 프로필");
+  if (!accountHint) return t("Profile: {profile}", "프로필: {profile}", { profile: profileLabel });
+  return t("Profile: {profile} ({account})", "프로필: {profile} ({account})", {
+    profile: profileLabel,
+    account: accountHint,
+  });
 }
 function LimitCard({ provider }: { provider: Provider }) {
   const t = useText();
@@ -75,7 +107,12 @@ function LimitCard({ provider }: { provider: Provider }) {
           setData(await call("subscription_limits", { provider }));
         },
         (e) => {
-          setError(errorMessage(e, "구독 한도를 불러오지 못했어요."));
+          setError(
+            errorMessage(e, {
+              en: "Could not load subscription limits.",
+              ko: "구독 한도를 불러오지 못했어요.",
+            }),
+          );
         },
         () => {
           setBusy(false);
@@ -111,12 +148,13 @@ function LimitCard({ provider }: { provider: Provider }) {
   const accountHint = activeDisplay?.masked
     ? ""
     : activeDisplay?.accountHint || data?.accountHint || "";
-  const accountText = profileLabel
-    ? `프로필: ${profileLabel}${accountHint ? ` (${accountHint})` : ""}`
-    : "티투이 전용 구독 프로필";
+  const accountText = accountLabel(t, profileLabel, accountHint);
   const buckets = getBuckets(data, provider);
   return (
-    <section className="subscription-card" aria-label={`${name} 구독 사용량`}>
+    <section
+      className="subscription-card"
+      aria-label={t("{name} subscription usage", "{name} 구독 사용량", { name })}
+    >
       <header className="subscription-card-heading">
         <h3 className="icon-label">
           <AgentMark provider={provider} />
@@ -125,7 +163,7 @@ function LimitCard({ provider }: { provider: Provider }) {
         <Button
           variant="ghost"
           size="icon-sm"
-          aria-label={`${name} 사용량 새로고침`}
+          aria-label={t("Refresh {name} usage", "{name} 사용량 새로고침", { name })}
           disabled={!nativeWorkspace || busy}
           onClick={() => void refresh()}
         >
@@ -143,25 +181,35 @@ function LimitCard({ provider }: { provider: Provider }) {
               {showLabel && <h4>{label}</h4>}
               {[b.primary, b.secondary].filter(isValidWindow).map((w) => {
                 const used = Math.max(0, Math.min(100, w.usedPercent));
-                const windowName = windowLabel(w.windowDurationMins);
+                const windowName = windowLabel(t, w.windowDurationMins);
                 return (
                   <div className="quota-window" key={windowName}>
                     <div className="quota-window-heading">
                       <span>{windowName}</span>
-                      <strong>{(100 - used).toFixed(0)}% 남음</strong>
+                      <strong>
+                        {t("{percent}% left", "{percent}% 남음", {
+                          percent: (100 - used).toFixed(0),
+                        })}
+                      </strong>
                     </div>
                     <progress
                       max={100}
                       value={used}
-                      aria-label={`${name} ${label} ${windowName} 사용률`}
+                      aria-label={t(
+                        "{name} {label} {window} usage",
+                        "{name} {label} {window} 사용률",
+                        {
+                          name,
+                          label,
+                          window: windowName,
+                        },
+                      )}
                     />
                     <div className="quota-window-meta">
-                      <span>{used.toFixed(0)}% 사용</span>
                       <span>
-                        {typeof w.resetsAt === "number" && Number.isFinite(w.resetsAt)
-                          ? `${formatDateTime(w.resetsAt * 1000, { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })} 초기화`
-                          : "초기화 시각 미제공"}
+                        {t("{percent}% used", "{percent}% 사용", { percent: used.toFixed(0) })}
                       </span>
+                      <span>{resetLabel(t, w.resetsAt)}</span>
                     </div>
                   </div>
                 );
@@ -171,15 +219,16 @@ function LimitCard({ provider }: { provider: Provider }) {
         })}
       </div>
       {!buckets.length && (
-        <output className="subscription-empty">{emptyLimitsMessage(busy)}</output>
+        <output className="subscription-empty">{emptyLimitsMessage(t, busy)}</output>
       )}
     </section>
   );
 }
 export function SubscriptionLimits() {
+  const t = useText();
   return (
     <section className="subscription-section">
-      <h2>구독 사용량</h2>
+      <h2>{t("Subscription usage", "구독 사용량")}</h2>
       <div className="subscription-limits">
         {PROVIDERS.map((p) => (
           <LimitCard key={p} provider={p} />

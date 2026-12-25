@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { formatDateTime } from "@/lib/format";
@@ -14,6 +15,11 @@ import { Item } from "./ui/rows";
 import { Select } from "./ui/select";
 import "./resume-session-picker.css";
 type Source = "t2e" | Provider;
+const LIST_FAILED = {
+  en: "Could not load the chats to resume.",
+  ko: "이어 갈 대화 목록을 불러오지 못했어요.",
+};
+const RESUME_FAILED = { en: "Could not resume the chat.", ko: "대화를 이어 가지 못했어요." };
 export function ResumeSessionPicker({
   sessions,
   projects,
@@ -25,6 +31,7 @@ export function ResumeSessionPicker({
   org?: string;
   onOpen: (s: Session) => void | Promise<void>;
 }) {
+  const t = useText();
   const [source, setSource] = useState<Source>("t2e");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState<ExternalSearch>({ sessions: [], cursor: null });
@@ -59,8 +66,7 @@ export function ResumeSessionPicker({
           if (version === generation.current) setPage(p);
         })
         .catch((e) => {
-          if (version === generation.current)
-            setError(errorMessage(e, "이어 갈 대화 목록을 불러오지 못했어요."));
+          if (version === generation.current) setError(errorMessage(e, LIST_FAILED));
         })
         .finally(() => {
           if (version === generation.current) setLoading(false);
@@ -93,8 +99,7 @@ export function ResumeSessionPicker({
           }));
       },
       (e) => {
-        if (version === generation.current)
-          setError(errorMessage(e, "이어 갈 대화 목록을 불러오지 못했어요."));
+        if (version === generation.current) setError(errorMessage(e, LIST_FAILED));
       },
       () => {
         if (version === generation.current) setLoading(false);
@@ -116,7 +121,7 @@ export function ResumeSessionPicker({
         await onOpen(session);
       },
       (e) => {
-        setError(errorMessage(e, "대화를 이어 가지 못했어요."));
+        setError(errorMessage(e, RESUME_FAILED));
       },
       () => {
         setOpening("");
@@ -132,8 +137,12 @@ export function ResumeSessionPicker({
     )
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   return (
-    <section className="resume-picker" aria-label="대화 검색">
-      <fieldset data-block="div" className="resume-sources" aria-label="대화 출처">
+    <section className="resume-picker" aria-label={t("Search chats", "대화 검색")}>
+      <fieldset
+        data-block="div"
+        className="resume-sources"
+        aria-label={t("Chat source", "대화 출처")}
+      >
         {(["t2e", "claude", "codex"] as const).map((v) => (
           <Button
             key={v}
@@ -142,14 +151,14 @@ export function ResumeSessionPicker({
             aria-pressed={source === v}
             onClick={() => setSource(v)}
           >
-            {v === "t2e" ? "티투이" : providerName(v, true)}
+            {v === "t2e" ? t("T2E", "티투이") : providerName(v, true)}
           </Button>
         ))}
       </fieldset>
       <Input
         type="search"
-        aria-label="세션 이름 검색"
-        placeholder="세션 이름으로 검색"
+        aria-label={t("Search session names", "세션 이름 검색")}
+        placeholder={t("Search by session name", "세션 이름으로 검색")}
         value={search}
         onChange={(e) => setSearch(e.target.value)}
         disabled={!!opening}
@@ -157,11 +166,14 @@ export function ResumeSessionPicker({
       {source !== "t2e" && (
         <>
           <p className="resume-help">
-            원래 앱에서 실행을 마친 대화를 선택해 주세요. 같은 세션과 작업 폴더에서 이어갑니다.
+            {t(
+              "Choose a chat that finished running in its original app. It continues in the same session and work folder.",
+              "원래 앱에서 실행을 마친 대화를 선택해 주세요. 같은 세션과 작업 폴더에서 이어갑니다.",
+            )}
           </p>
           {
             <Select
-              label="프로젝트"
+              label={t("Project", "프로젝트")}
               value={scopedId}
               onValueChange={setProjectId}
               options={choices.map((p) => ({ value: p.id, label: p.name }))}
@@ -183,11 +195,11 @@ export function ResumeSessionPicker({
                       await onOpen(session);
                     }
                   },
-                  (e) => setError(errorMessage(e, "대화를 이어 가지 못했어요.")),
+                  (e) => setError(errorMessage(e, RESUME_FAILED)),
                 )
               }
             >
-              대화 기록 파일 연결
+              {t("Connect a chat history file", "대화 기록 파일 연결")}
             </Button>
           )}
         </>
@@ -205,7 +217,7 @@ export function ResumeSessionPicker({
                 <strong>{s.title}</strong>
                 <span>
                   {providerName(s.provider, true)} ·{" "}
-                  {projects.find((p) => p.id === s.projectId)?.name || "오늘"}
+                  {projects.find((p) => p.id === s.projectId)?.name || t("Today", "오늘")}
                 </span>
                 <small>{s.updatedAt ? formatDateTime(s.updatedAt) : ""}</small>
               </Item>
@@ -218,23 +230,25 @@ export function ResumeSessionPicker({
                 key={s.id}
                 onClick={() => void open(s)}
               >
-                <strong>{opening === s.id ? "대화 불러오는 중…" : s.title}</strong>
+                <strong>
+                  {opening === s.id ? t("Loading chat…", "대화 불러오는 중…") : s.title}
+                </strong>
                 <span>{s.cwd}</span>
                 <small>{s.updatedAt ? formatDateTime(s.updatedAt) : ""}</small>
               </Item>
             ))}
       </div>
-      {loading && <output>대화를 찾는 중…</output>}
+      {loading && <output>{t("Finding chats…", "대화를 찾는 중…")}</output>}
       {!loading && !error && (source === "t2e" ? !rows.length : !page.sessions.length) && (
         <p className="resume-help">
           {remoteWorkspace && source !== "t2e" && !scopedId
-            ? "먼저 Mac에서 프로젝트를 연결해 주세요."
-            : "일치하는 대화가 없어요."}
+            ? t("Connect a project on the Mac first.", "먼저 Mac에서 프로젝트를 연결해 주세요.")
+            : t("No matching chats.", "일치하는 대화가 없어요.")}
         </p>
       )}
       {source !== "t2e" && page.cursor && (
         <Button variant="ghost" disabled={loading || !!opening} onClick={() => void more()}>
-          더 보기
+          {t("Show more", "더 보기")}
         </Button>
       )}
     </section>

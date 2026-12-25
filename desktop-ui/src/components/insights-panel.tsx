@@ -1,8 +1,6 @@
 import { useText } from "@/features/organizations/language";
 import { useBots } from "@/lib/bots";
-import { cacheRate, contextUsage } from "@/lib/context-usage";
 import { formatNumber } from "@/lib/format";
-import { visibleIn } from "@/lib/orgs";
 import { providerName } from "@/lib/providers";
 import {
   type UsageReport,
@@ -11,165 +9,18 @@ import {
   summary as summarizeUsage,
 } from "@/lib/usage";
 import { useOrgSessions, useWorkspaceProjects } from "@/lib/use-workspace";
-import type { Session } from "@/lib/workspace";
 import { useMemo } from "react";
+import { type LocalInsightsSummary, buildLocalInsights, insightCounts } from "./insights-policy";
 import type { WorkSeed } from "./project-workspace";
 import { Button } from "./ui/button";
 import { StatusBadge } from "./ui/status-badge";
 import "./insights-panel.css";
 
-export type InsightHotspot = {
-  sessionId: string;
-  projectId: string;
-  projectName: string;
-  title: string;
-  provider: string;
-  botName?: string;
-  tokens: number;
-  cacheHitRate: number | null;
-  pendingFollowUps: number;
-  status: string;
-};
-
-export type LocalInsightsSummary = {
-  totalSessions: number;
-  totalTokens: number;
-  avgCacheHitRate: number | null;
-  totalPendingFollowUps: number;
-  hotspots: InsightHotspot[];
-  byProject: { projectId: string; name: string; tokens: number; sessions: number }[];
-  byBot: { botId: string; name: string; tokens: number; sessions: number }[];
-};
-
-type InsightSessionInput = Partial<Session> & {
-  botId?: string;
-  usage?: unknown;
-};
-
-type InsightBotInput = {
-  id: string;
-  name: string;
-  org?: string;
-  sessionIds?: string[];
-};
-
-type InsightProjectInput = {
-  id: string;
-  name: string;
-  org: string;
-  path?: string | null;
-};
-
-export function buildLocalInsights(input: {
-  org: string;
-  projects: InsightProjectInput[];
-  bots?: InsightBotInput[];
-  sessions: InsightSessionInput[];
-}): LocalInsightsSummary {
-  const scopedProjects = input.projects.filter(
-    (project) => input.org === "all" || visibleIn(project.org, input.org),
-  );
-  const projectMap = new Map(scopedProjects.map((project) => [project.id, project]));
-  const botById = new Map<string, InsightBotInput>();
-  const botBySession = new Map<string, InsightBotInput>();
-  for (const bot of input.bots ?? []) {
-    botById.set(bot.id, bot);
-    for (const sid of bot.sessionIds ?? []) {
-      botBySession.set(sid, bot);
-    }
-  }
-
-  const projectAgg = new Map<
-    string,
-    { projectId: string; name: string; tokens: number; sessions: number }
-  >();
-  const botAgg = new Map<
-    string,
-    { botId: string; name: string; tokens: number; sessions: number }
-  >();
-  const hotspots: InsightHotspot[] = [];
-  let totalTokens = 0;
-  let totalPendingFollowUps = 0;
-  let cacheRateSum = 0;
-  let cacheRateCount = 0;
-  let totalSessions = 0;
-
-  for (const session of input.sessions) {
-    if (session.archived) continue;
-    const projectId = session.projectId ?? "";
-    const project = projectMap.get(projectId);
-    if (!project && scopedProjects.length > 0 && input.org !== "all") continue;
-
-    totalSessions += 1;
-    const sessionId = session.id ?? `session-${totalSessions}`;
-    const tokens = contextUsage(session.usage).used ?? 0;
-    const cacheHitRate = cacheRate(session.usage);
-    const pendingFollowUps = session.followUps?.length ?? 0;
-
-    totalTokens += tokens;
-    totalPendingFollowUps += pendingFollowUps;
-    if (cacheHitRate !== null) {
-      cacheRateSum += cacheHitRate;
-      cacheRateCount += 1;
-    }
-
-    const bot =
-      (session.botId ? botById.get(session.botId) : undefined) ?? botBySession.get(sessionId);
-    const projectName = project?.name ?? (projectId || "일반");
-
-    hotspots.push({
-      sessionId,
-      projectId,
-      projectName,
-      title: session.title?.trim() || "제목 없는 세션",
-      provider: session.provider ?? "claude",
-      botName: bot?.name,
-      tokens,
-      cacheHitRate,
-      pendingFollowUps,
-      status: session.status ?? "idle",
-    });
-
-    if (projectId) {
-      const prevProj = projectAgg.get(projectId) ?? {
-        projectId,
-        name: projectName,
-        tokens: 0,
-        sessions: 0,
-      };
-      prevProj.tokens += tokens;
-      prevProj.sessions += 1;
-      projectAgg.set(projectId, prevProj);
-    }
-
-    if (bot) {
-      const prevBot = botAgg.get(bot.id) ?? {
-        botId: bot.id,
-        name: bot.name,
-        tokens: 0,
-        sessions: 0,
-      };
-      prevBot.tokens += tokens;
-      prevBot.sessions += 1;
-      botAgg.set(bot.id, prevBot);
-    }
-  }
-
-  hotspots.sort((a, b) => b.tokens - a.tokens || b.pendingFollowUps - a.pendingFollowUps);
-  const byProject = [...projectAgg.values()].sort((a, b) => b.tokens - a.tokens);
-  const byBot = [...botAgg.values()].sort((a, b) => b.tokens - a.tokens);
-  const avgCacheHitRate = cacheRateCount > 0 ? Math.round(cacheRateSum / cacheRateCount) : null;
-
-  return {
-    totalSessions,
-    totalTokens,
-    avgCacheHitRate,
-    totalPendingFollowUps,
-    hotspots,
-    byProject,
-    byBot,
-  };
-}
+export {
+  buildLocalInsights,
+  type InsightHotspot,
+  type LocalInsightsSummary,
+} from "./insights-policy";
 
 export function InsightsPanel({
   org,
@@ -190,13 +41,16 @@ export function InsightsPanel({
   const computed = useMemo(
     () =>
       overrideData ??
-      buildLocalInsights({
-        org,
-        projects: allProjects,
-        bots,
-        sessions,
-      }),
-    [overrideData, org, allProjects, bots, sessions],
+      buildLocalInsights(
+        {
+          org,
+          projects: allProjects,
+          bots,
+          sessions,
+        },
+        t,
+      ),
+    [overrideData, org, allProjects, bots, sessions, t],
   );
 
   const reportTotals = report?.rows.length ? summarizeUsage(report.rows) : null;
@@ -215,64 +69,84 @@ export function InsightsPanel({
   if (resolvedCacheRate === null && typeof backendInsights?.cacheHitRate === "number") {
     resolvedCacheRate = Math.round(backendInsights.cacheHitRate * 100);
   }
+  const counts = insightCounts(t);
   const cacheLabel = resolvedCacheRate === null ? "—" : `${resolvedCacheRate}%`;
 
   return (
     <div className="tool-pane insights-panel">
       <header className="insights-header">
         <div>
-          <h2>로컬 인사이트</h2>
+          <h2>{t("Local insights", "로컬 인사이트")}</h2>
           <p className="insights-subtitle">
-            외부 전송 없이 이 기기에서 세션별 현재 컨텍스트, 캐시 히트율, 대기 중인 후속 요청을
-            집계합니다.
+            {t(
+              "Totals each session's current context, cache hit rate and pending follow-ups on this device, without sending anything out.",
+              "외부 전송 없이 이 기기에서 세션별 현재 컨텍스트, 캐시 히트율, 대기 중인 후속 요청을 집계합니다.",
+            )}
           </p>
         </div>
-        <StatusBadge tone="info">로컬 전용 집계</StatusBadge>
+        <StatusBadge tone="info">{t("Local-only totals", "로컬 전용 집계")}</StatusBadge>
       </header>
 
       <div className="insights-kpis">
         <div className="insights-kpi">
-          <span>분석 세션</span>
-          <strong>{computed.totalSessions}개</strong>
+          <span>{t("Sessions analyzed", "분석 세션")}</span>
+          <strong>{counts.sessions(computed.totalSessions)}</strong>
         </div>
         <div className="insights-kpi">
-          <span>현재 컨텍스트 합계</span>
+          <span>{t("Current context total", "현재 컨텍스트 합계")}</span>
           <strong>{shortNumber(computed.totalTokens)}</strong>
           <small>{formatNumber(computed.totalTokens)} tok</small>
         </div>
         <div className="insights-kpi">
-          <span>평균 캐시 히트율</span>
+          <span>{t("Average cache hit rate", "평균 캐시 히트율")}</span>
           <strong>{cacheLabel}</strong>
         </div>
         <div className="insights-kpi">
-          <span>대기 중인 후속 요청</span>
-          <strong>{computed.totalPendingFollowUps}건</strong>
+          <span>{t("Pending follow-ups", "대기 중인 후속 요청")}</span>
+          <strong>{counts.pending(computed.totalPendingFollowUps)}</strong>
         </div>
       </div>
 
       {reportTotals && (
-        <section className="insights-section" aria-label="로컬 CLI 사용량 요약">
-          <h3>로컬 CLI 기록 합계</h3>
+        <section
+          className="insights-section"
+          aria-label={t("Local CLI usage summary", "로컬 CLI 사용량 요약")}
+        >
+          <h3>{t("Local CLI totals", "로컬 CLI 기록 합계")}</h3>
           <div className="insights-meta-row">
-            <span>총 토큰 {shortNumber(reportTotals.total)}</span>
-            <span>캐시 읽기 {shortNumber(reportTotals.cached)}</span>
-            <span>요청 {formatNumber(reportTotals.requests)}회</span>
             <span>
-              추정 비용{" "}
-              {estimateLabel(
-                t,
-                reportTotals.priced ? reportTotals.cost : null,
-                reportTotals.unpriced > 0,
-              )}
+              {t("Total tokens {count}", "총 토큰 {count}", {
+                count: shortNumber(reportTotals.total),
+              })}
+            </span>
+            <span>
+              {t("Cache reads {count}", "캐시 읽기 {count}", {
+                count: shortNumber(reportTotals.cached),
+              })}
+            </span>
+            <span>
+              {counts.requests(reportTotals.requests, formatNumber(reportTotals.requests))}
+            </span>
+            <span>
+              {t("Estimated cost {cost}", "추정 비용 {cost}", {
+                cost: estimateLabel(
+                  t,
+                  reportTotals.priced ? reportTotals.cost : null,
+                  reportTotals.unpriced > 0,
+                ),
+              })}
             </span>
           </div>
         </section>
       )}
 
-      <section className="insights-section" aria-label="토큰 핫스팟 세션">
+      <section
+        className="insights-section"
+        aria-label={t("Token hotspot sessions", "토큰 핫스팟 세션")}
+      >
         <div className="insights-section-head">
-          <h3>토큰 핫스팟</h3>
-          <StatusBadge tone="neutral">{computed.hotspots.length}건</StatusBadge>
+          <h3>{t("Token hotspots", "토큰 핫스팟")}</h3>
+          <StatusBadge tone="neutral">{counts.hotspots(computed.hotspots.length)}</StatusBadge>
         </div>
         {computed.hotspots.length > 0 && (
           <ul className="insights-hotspot-list">
@@ -288,8 +162,12 @@ export function InsightsPanel({
                 </div>
                 <div className="insights-hotspot-stats">
                   <span>{shortNumber(item.tokens)} tok</span>
-                  <span>캐시 {item.cacheHitRate === null ? "—" : `${item.cacheHitRate}%`}</span>
-                  <span>대기 {item.pendingFollowUps}건</span>
+                  <span>
+                    {t("Cache {rate}", "캐시 {rate}", {
+                      rate: item.cacheHitRate === null ? "—" : `${item.cacheHitRate}%`,
+                    })}
+                  </span>
+                  <span>{counts.waiting(item.pendingFollowUps)}</span>
                   {onOpenSession && item.projectId && (
                     <Button
                       type="button"
@@ -308,7 +186,7 @@ export function InsightsPanel({
                         })
                       }
                     >
-                      열기
+                      {t("Open", "열기")}
                     </Button>
                   )}
                 </div>
@@ -317,7 +195,9 @@ export function InsightsPanel({
           </ul>
         )}
         {computed.hotspots.length === 0 && (
-          <p className="insights-empty">아직 집계할 활성 세션 데이터가 없어요.</p>
+          <p className="insights-empty">
+            {t("No active session data to total yet.", "아직 집계할 활성 세션 데이터가 없어요.")}
+          </p>
         )}
       </section>
 
@@ -325,14 +205,12 @@ export function InsightsPanel({
         <div className="insights-breakdowns">
           {computed.byProject.length > 0 && (
             <section className="insights-section">
-              <h3>프로젝트별 비중</h3>
+              <h3>{t("Share by project", "프로젝트별 비중")}</h3>
               <ul className="insights-breakdown-list">
                 {computed.byProject.slice(0, 6).map((row) => (
                   <li key={row.projectId}>
                     <span>{row.name}</span>
-                    <small>
-                      {row.sessions}세션 · {shortNumber(row.tokens)} tok
-                    </small>
+                    <small>{counts.share(row.sessions, shortNumber(row.tokens))}</small>
                   </li>
                 ))}
               </ul>
@@ -340,14 +218,12 @@ export function InsightsPanel({
           )}
           {computed.byBot.length > 0 && (
             <section className="insights-section">
-              <h3>봇별 비중</h3>
+              <h3>{t("Share by bot", "봇별 비중")}</h3>
               <ul className="insights-breakdown-list">
                 {computed.byBot.slice(0, 6).map((row) => (
                   <li key={row.botId}>
                     <span>{row.name}</span>
-                    <small>
-                      {row.sessions}세션 · {shortNumber(row.tokens)} tok
-                    </small>
+                    <small>{counts.share(row.sessions, shortNumber(row.tokens))}</small>
                   </li>
                 ))}
               </ul>
@@ -357,16 +233,21 @@ export function InsightsPanel({
       )}
 
       {(turn1Alerts.length > 0 || cacheAlerts.length > 0 || recommendations.length > 0) && (
-        <section className="insights-section" aria-label="캐시·첫 턴 진단 경보">
+        <section
+          className="insights-section"
+          aria-label={t("Cache and first-turn alerts", "캐시·첫 턴 진단 경보")}
+        >
           <div className="insights-section-head">
-            <h3>캐시·첫 턴 진단 경보</h3>
-            <span className="insights-section-note">로컬 SQLite 실시간 분석</span>
+            <h3>{t("Cache and first-turn alerts", "캐시·첫 턴 진단 경보")}</h3>
+            <span className="insights-section-note">
+              {t("Live analysis of local SQLite", "로컬 SQLite 실시간 분석")}
+            </span>
           </div>
           <ul className="insights-breakdown-list">
             {turn1Alerts.slice(0, 4).map((alert) => (
               <li key={`turn1:${alert.runner}:${alert.sessionId}`}>
                 <span>
-                  <StatusBadge tone="warning">Turn-1 비대화</StatusBadge>{" "}
+                  <StatusBadge tone="warning">{t("Turn-1 bloat", "Turn-1 비대화")}</StatusBadge>{" "}
                   {alert.botId ?? alert.runner} ({alert.sessionId})
                 </span>
                 <small>{shortNumber(alert.totalInputTokens)} tok</small>
@@ -381,12 +262,15 @@ export function InsightsPanel({
                 <li key={`cache:${alert.entity}:${alert.targetId}:${alert.reason}`}>
                   <span>
                     <StatusBadge tone="warning">
-                      {alert.reason === "writeBurst" ? "캐시 스래싱" : "캐시 적중 낮음"}
+                      {alert.reason === "writeBurst"
+                        ? t("Cache thrashing", "캐시 스래싱")
+                        : t("Low cache hits", "캐시 적중 낮음")}
                     </StatusBadge>{" "}
                     {alert.targetId}
                   </span>
                   <small>
-                    {alert.turns}턴{rateText}
+                    {counts.turns(alert.turns)}
+                    {rateText}
                   </small>
                 </li>
               );
@@ -394,7 +278,7 @@ export function InsightsPanel({
             {recommendations.slice(0, 4).map((rec) => (
               <li key={`rec:${rec.category}:${rec.targetId}:${rec.message}`}>
                 <span>
-                  <StatusBadge tone="info">권고</StatusBadge> {rec.message}
+                  <StatusBadge tone="info">{t("Recommendation", "권고")}</StatusBadge> {rec.message}
                 </span>
                 <small>{rec.targetId}</small>
               </li>

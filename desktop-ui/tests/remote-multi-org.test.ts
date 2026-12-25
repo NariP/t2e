@@ -1053,6 +1053,7 @@ test("mobile deployment and project controls call registered phone commands", ()
     "components/chat-blocks/git.tsx",
     "components/chat-blocks/routine.tsx",
     "components/capture-panel.tsx",
+    "components/capture-reminders.tsx",
     "components/project-context-panel.tsx",
     "lib/code-view.ts",
     "lib/project-memories.ts",

@@ -32,7 +32,13 @@ export function useTodayOverview(key: string) {
         setError("");
       })
       .catch((e) => {
-        if (live) setError(errorMessage(e, "미결을 불러오지 못했어요."));
+        if (live)
+          setError(
+            errorMessage(e, {
+              en: "Could not load open threads.",
+              ko: "미결을 불러오지 못했어요.",
+            }),
+          );
       });
     return () => {
       live = false;

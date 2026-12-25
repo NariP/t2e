@@ -50,7 +50,13 @@ export function CreativeLibrary({
           if (live) set(rows);
         })
         .catch((e) => {
-          if (live) fail(errorMessage(e, "생성 기록을 불러오지 못했어요."));
+          if (live)
+            fail(
+              errorMessage(e, {
+                en: "Could not load the creation history.",
+                ko: "생성 기록을 불러오지 못했어요.",
+              }),
+            );
         });
     refresh();
     const stop = watchRecords("creative-media", refresh);
@@ -75,7 +81,7 @@ export function CreativeLibrary({
     <>
       <ErrorLine>{error}</ErrorLine>
       {rows.length > 0 && (
-        <ul aria-label="대화에서 공유한 결과">
+        <ul aria-label={t("Results shared in chats", "대화에서 공유한 결과")}>
           {rows.slice(0, limit).map((item) => (
             <li key={`${item.projectId}:${item.id}`}>
               <MediaPreviewButton item={item}>{item.name}</MediaPreviewButton>
@@ -85,7 +91,7 @@ export function CreativeLibrary({
       )}
       {rows.length > limit && (
         <Button variant="ghost" onClick={() => more((n) => n + 48)}>
-          더 보기
+          {t("Show more", "더 보기")}
         </Button>
       )}
     </>

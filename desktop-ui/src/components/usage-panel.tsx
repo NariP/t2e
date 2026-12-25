@@ -3,7 +3,6 @@ import { Button } from "@/components/ui/button";
 import { ErrorLine } from "@/components/ui/error-line";
 import { type Text, useText } from "@/features/organizations/language";
 import { useDirectory } from "@/features/organizations/store";
-import { localDay } from "@/lib/calendar-agenda";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { hidesOrg, useHide } from "@/lib/hide-mode";
 import { providerName } from "@/lib/providers";
@@ -19,6 +18,8 @@ import {
 } from "@/lib/usage";
 import { ArrowUpRight, Info, RefreshCw } from "lucide-react";
 import { Item } from "./ui/rows";
+import { UsageChart } from "./usage-chart";
+import { tokenKinds, tokensAndRequests, usageCollected, usageMethod } from "./usage-panel-text";
 
 import { AgentMark } from "@/components/agent-mark";
 export { AgentMark } from "@/components/agent-mark";
@@ -29,8 +30,8 @@ function usageMetrics(
   available: boolean,
   usage: ReturnType<typeof summary>,
 ) {
-  if (loading) return { cost: "···", tokens: "기록 확인 중" };
-  if (!available) return { cost: "—", tokens: "연결 대기" };
+  if (loading) return { cost: "···", tokens: t("Checking records", "기록 확인 중") };
+  if (!available) return { cost: "—", tokens: t("Waiting to connect", "연결 대기") };
   return {
     cost: estimateLabel(t, usage.unpriced && !usage.priced ? null : usage.cost),
     tokens: `${shortNumber(usage.total)} tokens`,
@@ -59,7 +60,7 @@ export function UsageCard({
       variant="outline"
       className={`usage-card ${provider}`}
       onClick={onDetails}
-      aria-label={`${name} 사용량 상세 보기`}
+      aria-label={t("View {name} usage details", "{name} 사용량 상세 보기", { name })}
     >
       <div className="usage-card-head">
         <div className="inline-flex items-center gap-2">
@@ -70,94 +71,23 @@ export function UsageCard({
       </div>
       <div className={`metric ${loading ? "pulse" : ""}`}>
         {metrics.cost}
-        <span>API 환산액{s.unpriced > 0 && s.priced > 0 ? " · 일부 모델" : ""}</span>
+        <span>
+          {t("API equivalent", "API 환산액")}
+          {s.unpriced > 0 && s.priced > 0 ? ` · ${t("Some models", "일부 모델")}` : ""}
+        </span>
       </div>
       <div className="usage-bottom">
         <span>{metrics.tokens}</span>
-        <span>{s.total ? `캐시 ${share}%` : "로컬 기록 기준"}</span>
+        <span>
+          {s.total
+            ? t("Cache {share}%", "캐시 {share}%", { share })
+            : t("Based on local records", "로컬 기록 기준")}
+        </span>
       </div>
       <div className="mini-meter" aria-hidden="true">
         <span style={{ width: `${share}%` }} />
       </div>
     </Item>
-  );
-}
-
-function Chart({
-  report,
-  rows,
-}: {
-  report: UsageReport | null;
-  rows: UsageRow[];
-}) {
-  const today = report?.today ?? localDay();
-  const days = Array.from({ length: 7 }, (_, i) => {
-    const date = new Date(`${today}T12:00:00`);
-    date.setDate(date.getDate() - 6 + i);
-    const key = localDay(date);
-    const records = rows.filter((r) => r.date === key);
-    return {
-      key,
-      claude: summary(records.filter((r) => r.provider === "claude")).cost,
-      codex: summary(records.filter((r) => r.provider === "codex")).cost,
-      gemini: summary(records.filter((r) => r.provider === "gemini")).cost,
-    };
-  });
-  const hasGemini = rows.some((r) => r.provider === "gemini");
-  const max = Math.max(1, ...days.map((d) => d.claude + d.codex + d.gemini));
-  return (
-    <div
-      className="usage-chart"
-      role="img"
-      aria-label={
-        hasGemini
-          ? "최근 7일 Claude Code·Codex·Gemini의 일별 API 단가 환산액"
-          : "최근 7일 Claude Code와 Codex의 일별 API 단가 환산액"
-      }
-    >
-      <div className="chart-y">
-        <span>{dollars(max)}</span>
-        <span>{dollars(max / 2)}</span>
-        <span>$0</span>
-      </div>
-      <div className="chart-plot">
-        <div className="chart-lines">
-          <i />
-          <i />
-          <i />
-        </div>
-        <div className="chart-bars">
-          {days.map((d) => {
-            const total = d.claude + d.codex + d.gemini;
-            return (
-              <div className="chart-day" key={d.key}>
-                <div
-                  className="bar-track"
-                  title={`${d.key} · Claude ${dollars(d.claude)} · Codex ${dollars(d.codex)}${hasGemini ? ` · Gemini ${dollars(d.gemini)}` : ""}`}
-                >
-                  <div
-                    className="stack"
-                    style={{
-                      height: `${(total / max) * 100}%`,
-                      minHeight: total ? 4 : 0,
-                    }}
-                  >
-                    {d.gemini > 0 && <i className="bar-gemini" style={{ flex: d.gemini }} />}
-                    <i className="bar-codex" style={{ flex: d.codex }} />
-                    <i className="bar-claude" style={{ flex: d.claude }} />
-                  </div>
-                </div>
-                <span className={d.key === today ? "today-label" : ""}>
-                  {d.key === today
-                    ? "오늘"
-                    : `${Number(d.key.slice(5, 7))}.${Number(d.key.slice(8))}`}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-    </div>
   );
 }
 
@@ -200,17 +130,22 @@ export function UsageOverview({
         <div className="panel-heading">
           <div>
             <h2>
-              {expanded ? "사용량 추이" : "나의 AI 사용량"}{" "}
-              <Badge variant="secondary">최근 7일</Badge>
+              {expanded ? t("Usage trend", "사용량 추이") : t("My AI usage", "나의 AI 사용량")}{" "}
+              <Badge variant="secondary">{t("Last 7 days", "최근 7일")}</Badge>
             </h2>
-            <p>전체 계정 · 로컬에 기록된 토큰 기준</p>
+            <p>
+              {t(
+                "All accounts · Based on locally recorded tokens",
+                "전체 계정 · 로컬에 기록된 토큰 기준",
+              )}
+            </p>
           </div>
           <Button
             variant="ghost"
             size="icon"
             onClick={refresh}
             disabled={loading}
-            aria-label="사용량 새로고침"
+            aria-label={t("Refresh usage", "사용량 새로고침")}
           >
             <RefreshCw className={loading ? "spin" : ""} />
           </Button>
@@ -226,7 +161,10 @@ export function UsageOverview({
             <div className="chart-summary">
               <strong>{loading && !report ? "···" : cost}</strong>
               <span>
-                API 단가 환산액{total.unpriced > 0 && total.priced > 0 && " · 가격 확인 모델만"}
+                {t("API-price equivalent", "API 단가 환산액")}
+                {total.unpriced > 0 &&
+                  total.priced > 0 &&
+                  ` · ${t("Priced models only", "가격 확인 모델만")}`}
               </span>
               <div className="chart-legend">
                 <span>
@@ -245,48 +183,68 @@ export function UsageOverview({
                 )}
               </div>
             </div>
-            <Chart report={report} rows={rows} />
+            <UsageChart report={report} rows={rows} />
             {report && (
-              <dl className="usage-split" aria-label="어디서 썼는지">
+              <dl className="usage-split" aria-label={t("Where it was used", "어디서 썼는지")}>
                 <div>
-                  <dt>티투이로 쓴 양</dt>
+                  <dt>{t("Used through T2E", "티투이로 쓴 양")}</dt>
                   <dd>
                     <strong>{dollars(total.appCost)}</strong>
                     {total.cost > 0 && ` · ${Math.round((total.appCost / total.cost) * 100)}%`} ·{" "}
-                    {shortNumber(total.appTotal)} 토큰 · 요청 {formatNumber(total.appRequests)}회
+                    {tokensAndRequests(
+                      t,
+                      shortNumber(total.appTotal),
+                      total.appRequests,
+                      formatNumber(total.appRequests),
+                    )}
                   </dd>
                 </div>
                 <div>
-                  <dt>터미널 등에서 직접</dt>
+                  <dt>{t("Directly in a terminal or elsewhere", "터미널 등에서 직접")}</dt>
                   <dd>
                     <strong>{dollars(Math.max(0, total.cost - total.appCost))}</strong> ·{" "}
-                    {shortNumber(Math.max(0, total.total - total.appTotal))} 토큰 · 요청{" "}
-                    {formatNumber(Math.max(0, total.requests - total.appRequests))}회
+                    {tokensAndRequests(
+                      t,
+                      shortNumber(Math.max(0, total.total - total.appTotal)),
+                      Math.max(0, total.requests - total.appRequests),
+                      formatNumber(Math.max(0, total.requests - total.appRequests)),
+                    )}
                   </dd>
                 </div>
               </dl>
             )}
             {profileRows.length > 0 && (
               <div className="usage-profiles">
-                <h3>프로필별 사용량</h3>
-                <ul className="usage-profile-list" aria-label="프로필별 사용량">
+                <h3>{t("Usage by profile", "프로필별 사용량")}</h3>
+                <ul
+                  className="usage-profile-list"
+                  aria-label={t("Usage by profile", "프로필별 사용량")}
+                >
                   {profileRows.map((p) => {
                     const hidden = hidesOrg(hide, p.orgId);
                     const org = hidden ? null : orgName(p.orgId);
-                    const label = hidden ? "숨긴 프로필" : p.label;
+                    const label = hidden ? t("Hidden profile", "숨긴 프로필") : p.label;
                     return (
                       <li key={p.key} className="usage-profile-item">
                         <div className="usage-profile-label">
                           {p.provider && <AgentMark provider={p.provider} />}
                           <strong>{label}</strong>
                           {org && <Badge variant="outline">{org}</Badge>}
-                          {p.kind === "terminal" && <Badge variant="secondary">외부 터미널</Badge>}
+                          {p.kind === "terminal" && (
+                            <Badge variant="secondary">
+                              {t("External terminal", "외부 터미널")}
+                            </Badge>
+                          )}
                         </div>
                         <div className="usage-profile-stats">
                           <strong>{estimateLabel(t, p.estimatedUsd, p.hasUnpriced)}</strong>
                           <span>
-                            {shortNumber(tokenTotal(p.tokens))} 토큰 · 요청{" "}
-                            {formatNumber(p.requests)}회
+                            {tokensAndRequests(
+                              t,
+                              shortNumber(tokenTotal(p.tokens)),
+                              p.requests,
+                              formatNumber(p.requests),
+                            )}
                           </span>
                         </div>
                       </li>
@@ -299,18 +257,18 @@ export function UsageOverview({
         )}
         <div className="chart-foot">
           <Info size={13} />
-          <span>구독 사용량의 환산값이며, 추가 청구 금액이 아니에요.</span>
+          <span>
+            {t(
+              "This converts your subscription usage; it isn't an extra charge.",
+              "구독 사용량의 환산값이며, 추가 청구 금액이 아니에요.",
+            )}
+          </span>
         </div>
       </section>
       {expanded && (
         <>
           <div className="token-grid">
-            {[
-              ["일반 입력", total.input],
-              ["캐시 읽기", total.cached],
-              ["캐시 쓰기", total.writes],
-              ["출력", total.output],
-            ].map(([label, value]) => (
+            {tokenKinds(t, total).map(([label, value]) => (
               <div className="panel token-stat" key={label}>
                 <span>{label}</span>
                 <strong>{shortNumber(Number(value))}</strong>
@@ -321,20 +279,20 @@ export function UsageOverview({
           <section className="panel">
             <div className="panel-heading">
               <div>
-                <h2>모델별 사용 내역</h2>
-                <p>최근 7일</p>
+                <h2>{t("Usage by model", "모델별 사용 내역")}</h2>
+                <p>{t("Last 7 days", "최근 7일")}</p>
               </div>
-              <Badge variant="outline">실제 로컬 기록</Badge>
+              <Badge variant="outline">{t("Actual local records", "실제 로컬 기록")}</Badge>
             </div>
             <div className="table-scroll">
               <table>
                 <thead>
                   <tr>
-                    <th>모델</th>
-                    <th>입력·캐시</th>
-                    <th>출력</th>
-                    <th>요청 수</th>
-                    <th>환산액</th>
+                    <th>{t("Model", "모델")}</th>
+                    <th>{t("Input · Cache", "입력·캐시")}</th>
+                    <th>{t("Output", "출력")}</th>
+                    <th>{t("Requests", "요청 수")}</th>
+                    <th>{t("Equivalent cost", "환산액")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -355,7 +313,12 @@ export function UsageOverview({
                   {!models.length && (
                     <tr>
                       <td colSpan={5} className="table-empty">
-                        {loading ? "기록을 불러오고 있어요." : "이 기간에 확인된 기록이 없습니다."}
+                        {loading
+                          ? t("Loading records.", "기록을 불러오고 있어요.")
+                          : t(
+                              "No records found for this period.",
+                              "이 기간에 확인된 기록이 없습니다.",
+                            )}
                       </td>
                     </tr>
                   )}
@@ -364,17 +327,15 @@ export function UsageOverview({
             </div>
           </section>
           <details className="usage-method">
-            <summary>집계 기준</summary>
+            <summary>{t("How it's counted", "집계 기준")}</summary>
+            <p>{usageMethod(t)}</p>
             <p>
-              Claude Code의 메시지별 사용량과 Codex의 누적 토큰 차이를 집계합니다. 중복 기록과 추론
-              토큰의 이중 합산을 제외하며, 캐시 읽기·쓰기 단가를 구분합니다. 공식 표준 단가 기준으로
-              도구 요금, 속도·지역 가산은 제외합니다. 단가가 확인되지 않은 모델은 합계에서
-              제외합니다.
-            </p>
-            <p>
-              단가 확인: {report?.pricingDate ?? "—"} · 마지막 수집:{" "}
-              {report ? formatDateTime(report.collectedAt) : "아직 없음"} · 확인한 로그{" "}
-              {report?.filesScanned ?? 0}개
+              {usageCollected(
+                t,
+                report?.pricingDate ?? "—",
+                report ? formatDateTime(report.collectedAt) : null,
+                report?.filesScanned ?? 0,
+              )}
             </p>
             {report?.warnings.map((w) => (
               <p key={w}>{w}</p>

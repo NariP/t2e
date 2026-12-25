@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { type Text, useText } from "@/features/organizations/language";
 import { errorMessage } from "@/lib/error-text";
 import {
   type ProviderProfile,
@@ -20,9 +21,9 @@ type ProfileOption = Pick<RunnerProfile, "id" | "label" | "isActive" | "accountH
 
 export { resolveEffectiveProfile };
 
-function formatProfileOption(profile: ProfileOption): string {
+function formatProfileOption(t: Text, profile: ProfileOption): string {
   const hint = profile.accountHint ? ` (${profile.accountHint})` : "";
-  const status = profile.connected ? "" : " · 로그인 필요";
+  const status = profile.connected ? "" : ` · ${t("Sign-in needed", "로그인 필요")}`;
   return `${profile.label}${hint}${status}`;
 }
 
@@ -60,6 +61,7 @@ export function MultiProfileSwitcher(props: SwitchProps) {
 }
 
 function LiveProfiles(props: SwitchProps & { providerId: string }) {
+  const t = useText();
   const { providerId, orgId = null } = props;
   const [rows, setRows] = useState<ProviderProfile[]>();
   const { busy, error, run: execute, setError } = useAction("");
@@ -73,7 +75,13 @@ function LiveProfiles(props: SwitchProps & { providerId: string }) {
         if (live) setRows(list);
       },
       (cause) => {
-        if (live) setError(errorMessage(cause, "프로필을 불러오지 못했어요."));
+        if (live)
+          setError(
+            errorMessage(cause, {
+              en: "Could not load profiles.",
+              ko: "프로필을 불러오지 못했어요.",
+            }),
+          );
       },
     );
     return () => {
@@ -83,7 +91,9 @@ function LiveProfiles(props: SwitchProps & { providerId: string }) {
 
   const update = (work: () => Promise<void>) => {
     if (busy || props.disabled) return;
-    void execute(work, (cause) => errorMessage(cause, "프로필을 변경하지 못했어요."));
+    void execute(work, (cause) =>
+      errorMessage(cause, t("Could not change the profile.", "프로필을 변경하지 못했어요.")),
+    );
   };
   const switchDefault = (id: string) =>
     update(async () => {
@@ -98,7 +108,12 @@ function LiveProfiles(props: SwitchProps & { providerId: string }) {
   const add = () =>
     update(async () => {
       if (alias.trim() && !validVaultAlias(alias.trim())) {
-        setError("API 키 대신 올바른 Vault 별칭을 입력해 주세요.");
+        setError(
+          t(
+            "Enter a valid Vault alias instead of an API key.",
+            "API 키 대신 올바른 Vault 별칭을 입력해 주세요.",
+          ),
+        );
         return;
       }
       requireP2(
@@ -132,7 +147,7 @@ function LiveProfiles(props: SwitchProps & { providerId: string }) {
         runningCount={count}
       />
       <details>
-        <summary>프로필 관리</summary>
+        <summary>{t("Manage profiles", "프로필 관리")}</summary>
         {rows.map((row) => (
           <div className="multi-profile-row" key={row.id}>
             <span>{row.label}</span>
@@ -141,10 +156,10 @@ function LiveProfiles(props: SwitchProps & { providerId: string }) {
               variant="ghost"
               size="xs"
               disabled={disabled}
-              aria-label={`${row.label} 프로필 삭제`}
+              aria-label={t("Delete {label} profile", "{label} 프로필 삭제", { label: row.label })}
               onClick={() => remove(row.id)}
             >
-              삭제
+              {t("Delete", "삭제")}
             </Button>
           </div>
         ))}
@@ -156,15 +171,15 @@ function LiveProfiles(props: SwitchProps & { providerId: string }) {
           }}
         >
           <label className="custom-provider-field">
-            프로필 이름
+            {t("Profile name", "프로필 이름")}
             <Input value={label} disabled={disabled} onChange={(e) => setLabel(e.target.value)} />
           </label>
           <label className="custom-provider-field">
-            프로필 Vault 별칭
+            {t("Profile Vault alias", "프로필 Vault 별칭")}
             <Input value={alias} disabled={disabled} onChange={(e) => setAlias(e.target.value)} />
           </label>
           <Button type="submit" variant="outline" size="sm" disabled={disabled || !label.trim()}>
-            프로필 추가
+            {t("Add profile", "프로필 추가")}
           </Button>
         </form>
       </details>
@@ -184,20 +199,33 @@ function ProfileControls({
   onSelectGlobal,
   onSelectPinned,
 }: SwitchProps) {
+  const t = useText();
   if (!profiles.length) return null;
 
   const resolution = resolveEffectiveProfile({ profiles, globalDefaultId, pinnedProfileId });
-  const pinnedLabel = scopeKind === "bot" ? "봇 고정 프로필" : "세션 고정 프로필";
-  const effectiveLabel = resolution.effectiveProfile ? resolution.effectiveProfile.label : "미선택";
-  const sourceLabel = resolution.source === "pinned" ? "고정 적용" : "전역 기본";
+  const isBot = scopeKind === "bot";
+  const pinnedLabel = isBot
+    ? t("Pinned bot profile", "봇 고정 프로필")
+    : t("Pinned session profile", "세션 고정 프로필");
+  const pinnedSelectLabel = isBot
+    ? t("{runner} pinned bot profile", "{runner} 봇 고정 프로필", { runner })
+    : t("{runner} pinned session profile", "{runner} 세션 고정 프로필", { runner });
+  const effectiveLabel = resolution.effectiveProfile
+    ? resolution.effectiveProfile.label
+    : t("Not chosen", "미선택");
+  const sourceLabel =
+    resolution.source === "pinned" ? t("Pinned", "고정 적용") : t("Global default", "전역 기본");
 
   return (
-    <section className="multi-profile-switcher" aria-label={`${runner} 멀티 프로필 전환`}>
+    <section
+      className="multi-profile-switcher"
+      aria-label={t("{runner} profile switcher", "{runner} 멀티 프로필 전환", { runner })}
+    >
       <div className="multi-profile-row">
         <div className="multi-profile-field">
-          <span>전역 기본 프로필</span>
+          <span>{t("Global default profile", "전역 기본 프로필")}</span>
           <Select
-            label={`${runner} 전역 기본 프로필`}
+            label={t("{runner} global default profile", "{runner} 전역 기본 프로필", { runner })}
             value={
               globalDefaultId ?? profiles.find((item) => item.isActive)?.id ?? profiles[0]?.id ?? ""
             }
@@ -205,7 +233,7 @@ function ProfileControls({
             onValueChange={(value) => onSelectGlobal?.(value)}
             options={profiles.map((item) => ({
               value: item.id,
-              label: formatProfileOption(item),
+              label: formatProfileOption(t, item),
             }))}
           />
         </div>
@@ -214,15 +242,15 @@ function ProfileControls({
           <div className="multi-profile-field">
             <span>{pinnedLabel}</span>
             <Select
-              label={`${runner} ${pinnedLabel}`}
+              label={pinnedSelectLabel}
               value={pinnedProfileId ?? ""}
               disabled={disabled}
               onValueChange={(value) => onSelectPinned(value || null)}
               options={[
-                { value: "", label: "전역 기본 따름" },
+                { value: "", label: t("Follow global default", "전역 기본 따름") },
                 ...profiles.map((item) => ({
                   value: item.id,
-                  label: formatProfileOption(item),
+                  label: formatProfileOption(t, item),
                 })),
               ]}
             />
@@ -235,8 +263,17 @@ function ProfileControls({
           {sourceLabel}: {effectiveLabel}
         </StatusBadge>
         <span>
-          전역 기본 프로필 변경은 새 실행부터 적용되며, 실행 중인 세션({runningCount}개)은 중단되지
-          않아요.
+          {runningCount === 1
+            ? t(
+                "A new global default profile applies from the next run; the running session (1) isn't interrupted.",
+                "전역 기본 프로필 변경은 새 실행부터 적용되며, 실행 중인 세션({count}개)은 중단되지 않아요.",
+                { count: runningCount },
+              )
+            : t(
+                "A new global default profile applies from the next run; running sessions ({count}) aren't interrupted.",
+                "전역 기본 프로필 변경은 새 실행부터 적용되며, 실행 중인 세션({count}개)은 중단되지 않아요.",
+                { count: runningCount },
+              )}
         </span>
       </div>
     </section>

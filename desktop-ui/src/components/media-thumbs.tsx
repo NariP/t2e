@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { type MediaItem, linkedMedia } from "@/lib/creative-media";
 import { useMediaSource } from "@/lib/use-media-source";
 import { remoteWorkspace } from "@/lib/workspace";
@@ -41,6 +42,7 @@ function Picture({
 }
 
 export function MediaThumb({ item }: { item: MediaItem }) {
+  const t = useText();
   const { ref, near } = useNear();
   const waitsForTap = remoteWorkspace && item.kind === "video";
   const { src, error, setError } = useMediaSource(near && !waitsForTap ? item : undefined);
@@ -56,7 +58,11 @@ export function MediaThumb({ item }: { item: MediaItem }) {
   return (
     <MediaPreviewButton item={item} className="media-thumb">
       <span ref={ref} className="media-thumb-frame">
-        <Picture item={item} src={src} onError={() => setError("파일을 불러오지 못했어요.")} />
+        <Picture
+          item={item}
+          src={src}
+          onError={() => setError(t("Could not load the file.", "파일을 불러오지 못했어요."))}
+        />
       </span>
     </MediaPreviewButton>
   );
@@ -67,13 +73,14 @@ export function MediaGallery({
   projectId,
   sessionId,
 }: { text: string; projectId: string; sessionId: string }) {
+  const t = useText();
   const items = useMemo(
     () => linkedMedia(text, projectId, sessionId),
     [text, projectId, sessionId],
   );
   if (!items.length) return null;
   return (
-    <ul className="media-gallery" aria-label="미리보기">
+    <ul className="media-gallery" aria-label={t("Preview", "미리보기")}>
       {items.map((item) => (
         <li key={item.id}>
           <MediaThumb item={item} />

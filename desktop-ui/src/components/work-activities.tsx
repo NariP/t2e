@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { withKeys } from "@/lib/keys";
 import type { Session } from "@/lib/workspace";
 import { memo, useState } from "react";
@@ -17,6 +18,7 @@ function ActivityEntry({ activity }: { activity: Activity }) {
 export const WorkActivities = memo(function WorkActivities({
   activities,
 }: { activities: Activity[] }) {
+  const t = useText();
   const [open, setOpen] = useState(false);
   if (!activities.length) return null;
   return (
@@ -25,7 +27,11 @@ export const WorkActivities = memo(function WorkActivities({
       open={open}
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
-      <summary>작업 기록 {activities.length}개</summary>
+      <summary>
+        {activities.length === 1
+          ? t("1 task record", "작업 기록 {count}개", { count: 1 })
+          : t("{count} task records", "작업 기록 {count}개", { count: activities.length })}
+      </summary>
       {open &&
         withKeys(activities, (a) => `${a.text}:${a.detail}`).map(({ key, item: a }) => (
           <ActivityEntry key={key} activity={a} />

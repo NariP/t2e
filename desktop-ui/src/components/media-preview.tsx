@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import type { MediaItem } from "@/lib/creative-media";
 import { type ReactNode, useEffect, useState } from "react";
 import { MediaLightbox } from "./media-lightbox";
@@ -21,6 +22,7 @@ export function MediaPreviewButton({
   children,
   className,
 }: { item: MediaItem; children?: ReactNode; className?: string }) {
+  const t = useText();
   const { openMedia } = useWorkbench();
   const [shown, setShown] = useState<MediaItem[] | null>(null);
   useEffect(() => {
@@ -35,7 +37,7 @@ export function MediaPreviewButton({
         type="button"
         data-media-id={item.id}
         className={className || "media-preview-button"}
-        aria-label={`${item.name} 크게 보기`}
+        aria-label={t("View {name} larger", "{name} 크게 보기", { name: item.name })}
         onClick={(e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -44,7 +46,7 @@ export function MediaPreviewButton({
           else setShown(siblings.some((i) => i.id === item.id) ? siblings : [item]);
         }}
       >
-        {children || "미리보기"}
+        {children || t("Preview", "미리보기")}
       </Pressable>
       {shown && <MediaLightbox items={shown} start={item.id} onClose={() => setShown(null)} />}
     </>

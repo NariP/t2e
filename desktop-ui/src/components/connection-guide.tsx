@@ -4,6 +4,7 @@ import { type Language, runnerChoices } from "@/features/onboarding/model";
 import { attempt } from "@/lib/attempt";
 import { ignoreOptional, setDisplayLanguage } from "@/lib/error-text";
 import { systemLanguage } from "@/lib/system-language";
+import { textFor } from "@/lib/translation";
 import { isTauri } from "@tauri-apps/api/core";
 import {
   type ReactNode,
@@ -112,8 +113,8 @@ export function ConnectionGuide({ children }: { children?: ReactNode }) {
       },
     );
   }
-  const ko = language === "ko";
-  const title = ko ? "티투이 연결 가이드" : "T2E connection guide";
+  const t = textFor(language);
+  const title = t("T2E connection guide", "티투이 연결 가이드");
   return (
     <Title.Provider value={title}>
       <Finished.Provider value={guideFinished}>
@@ -122,11 +123,11 @@ export function ConnectionGuide({ children }: { children?: ReactNode }) {
           <DialogContent
             className="connection-guide"
             lang={language}
-            closeLabel={ko ? "닫기" : "Close"}
+            closeLabel={t("Close", "닫기")}
             aria-describedby={undefined}
           >
             <DialogTitle>{title}</DialogTitle>
-            <Suspense fallback={<output>{ko ? "불러오는 중…" : "Loading…"}</output>}>
+            <Suspense fallback={<output>{t("Loading…", "불러오는 중…")}</output>}>
               <Guide
                 embedded
                 language={language}

@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { type OrganizationTag, PERSONAL, tagLabel } from "@/lib/orgs";
 import { call } from "@/lib/workspace";
 import { useState } from "react";
@@ -25,15 +26,19 @@ export function ConnectProjectDialog({
   attempt: (fn: () => Promise<void>) => Promise<void>;
   onConnected: (projectId: string) => Promise<void> | void;
 }) {
+  const t = useText();
   const [path, setPath] = useState("");
   const [newProjectTag, setNewProjectTag] = useState<OrganizationTag>(PERSONAL);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>프로젝트 연결</DialogTitle>
+          <DialogTitle>{t("Connect project", "프로젝트 연결")}</DialogTitle>
           <DialogDescription>
-            선택한 폴더에서 에이전트가 파일을 읽고 수정할 수 있습니다.
+            {t(
+              "The agent can read and edit files in the folder you choose.",
+              "선택한 폴더에서 에이전트가 파일을 읽고 수정할 수 있습니다.",
+            )}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -62,7 +67,7 @@ export function ConnectProjectDialog({
             <p className="selected-org-note">{tagLabel(org)}</p>
           )}
           <label>
-            프로젝트 폴더
+            {t("Project folder", "프로젝트 폴더")}
             <Input
               value={path}
               placeholder="/Users/…/my-project"
@@ -79,11 +84,11 @@ export function ConnectProjectDialog({
               })
             }
           >
-            폴더 선택
+            {t("Choose folder", "폴더 선택")}
           </Button>
           <ErrorLine>{error}</ErrorLine>
           <Button disabled={!path.trim() || busy} type="submit">
-            연결
+            {t("Connect", "연결")}
           </Button>
         </form>
       </DialogContent>

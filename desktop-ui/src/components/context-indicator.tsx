@@ -1,5 +1,7 @@
+import { type Text, useText } from "@/features/organizations/language";
 import { cacheRate, contextUsage, isCompacting } from "@/lib/context-usage";
 import { formatNumber } from "@/lib/format";
+import { currentText } from "@/lib/translation";
 import type { Session } from "@/lib/workspace";
 import { ListCollapse } from "lucide-react";
 import { useState } from "react";
@@ -37,35 +39,35 @@ const objectOf = (value: unknown): Record<string, unknown> =>
 const tokenCount = (value: unknown): number | null =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : null;
 
-function inputSegments(cached: number, fresh: number): ContextUsageSegment[] {
+function inputSegments(t: Text, cached: number, fresh: number): ContextUsageSegment[] {
   const sum = cached + fresh;
   if (sum === 0) return [];
   const cachedPercent = Math.round((cached / sum) * 100);
   return [
     {
       key: "cached",
-      label: "캐시 재사용",
-      hint: "이전 맥락 재사용",
+      label: t("Cache reuse", "캐시 재사용"),
+      hint: t("Reused earlier context", "이전 맥락 재사용"),
       tokens: cached,
       percent: cachedPercent,
     },
     {
       key: "fresh",
-      label: "신규 입력",
-      hint: "이번 턴 새로 읽음",
+      label: t("New input", "신규 입력"),
+      hint: t("Read fresh this turn", "이번 턴 새로 읽음"),
       tokens: fresh,
       percent: 100 - cachedPercent,
     },
   ];
 }
 
-function measuredInputs(usage: unknown): ContextUsageSegment[] {
+function measuredInputs(t: Text, usage: unknown): ContextUsageSegment[] {
   const data = objectOf(usage);
   const read = tokenCount(data.cache_read_input_tokens);
   if (read !== null) {
     const fresh =
       (tokenCount(data.input_tokens) ?? 0) + (tokenCount(data.cache_creation_input_tokens) ?? 0);
-    return inputSegments(read, fresh);
+    return inputSegments(t, read, fresh);
   }
   const last = objectOf(data.last);
   const source = Object.keys(last).length ? last : data;
@@ -73,10 +75,10 @@ function measuredInputs(usage: unknown): ContextUsageSegment[] {
   const input = tokenCount(source.inputTokens);
   if (cached === null || input === null || input === 0) return [];
   const reused = Math.min(cached, input);
-  return inputSegments(reused, input - reused);
+  return inputSegments(t, reused, input - reused);
 }
 
-export function buildContextSummary(usage: unknown): ContextUsageSummary {
+export function buildContextSummary(usage: unknown, t: Text = currentText()): ContextUsageSummary {
   const { used, limit } = contextUsage(usage);
   return {
     totalUsed: used,
@@ -86,51 +88,78 @@ export function buildContextSummary(usage: unknown): ContextUsageSummary {
       used === null ? null : Math.min(100, Math.round((used / COMPACTION_BOUNDARY_TOKENS) * 100)),
     nearCompaction: used !== null && used >= COMPACTION_BOUNDARY_TOKENS * 0.85,
     cacheHitRate: cacheRate(usage),
-    segments: measuredInputs(usage),
+    segments: measuredInputs(t, usage),
   };
 }
 
-function usageLine({ totalUsed, limit }: ContextUsageSummary) {
-  if (totalUsed === null) return "실행기 토큰 보고 대기 중";
+function usageLine(t: Text, { totalUsed, limit }: ContextUsageSummary) {
+  if (totalUsed === null)
+    return t("Waiting for the runner's token report", "실행기 토큰 보고 대기 중");
   const used = formatNumber(totalUsed);
-  if (limit === null) return `${used} 토큰`;
-  return `${used} / ${formatNumber(limit)} 토큰`;
+  if (limit === null) return t("{used} tokens", "{used} 토큰", { used });
+  return t("{used} / {limit} tokens", "{used} / {limit} 토큰", {
+    used,
+    limit: formatNumber(limit),
+  });
 }
 
-function remainingLabel(percent: number | null) {
-  return percent === null ? "잔여 미확인" : `${100 - percent}% 남음`;
+function remainingLabel(t: Text, percent: number | null) {
+  return percent === null
+    ? t("Remaining unknown", "잔여 미확인")
+    : t("{percent}% left", "{percent}% 남음", { percent: 100 - percent });
 }
 
-function compactionLabel({ compactionPercent, nearCompaction }: ContextUsageSummary) {
+function compactionLabel(t: Text, { compactionPercent, nearCompaction }: ContextUsageSummary) {
   if (compactionPercent === null) return "—";
-  const suffix = nearCompaction ? " · 압축 임박" : "";
-  return `${compactionPercent}%${suffix}`;
+  if (!nearCompaction) return `${compactionPercent}%`;
+  return t("{percent}% · Compaction soon", "{percent}% · 압축 임박", {
+    percent: compactionPercent,
+  });
 }
 
-function indicatorLabel(remaining: number | null, rate: number | null) {
-  const remainingText = remaining === null ? "잔여량 미확인" : `${remaining}% 남음`;
-  const cacheText = rate === null ? "" : ` · 캐시 적중 ${rate}%`;
-  return `컨텍스트 ${remainingText}${cacheText} · 자세히 보기`;
+function indicatorLabel(t: Text, remaining: number | null, rate: number | null) {
+  if (remaining === null && rate === null)
+    return t("Context remaining unknown · View details", "컨텍스트 잔여량 미확인 · 자세히 보기");
+  if (remaining === null)
+    return t(
+      "Context remaining unknown · Cache hits {rate}% · View details",
+      "컨텍스트 잔여량 미확인 · 캐시 적중 {rate}% · 자세히 보기",
+      { rate: rate ?? 0 },
+    );
+  if (rate === null)
+    return t(
+      "Context {remaining}% left · View details",
+      "컨텍스트 {remaining}% 남음 · 자세히 보기",
+      {
+        remaining,
+      },
+    );
+  return t(
+    "Context {remaining}% left · Cache hits {rate}% · View details",
+    "컨텍스트 {remaining}% 남음 · 캐시 적중 {rate}% · 자세히 보기",
+    { remaining, rate },
+  );
 }
 
 export function ContextUsagePanel({ session }: { session?: Session }) {
   const { percent } = contextUsage(session?.usage);
-  const summary = buildContextSummary(session?.usage);
+  const t = useText();
+  const summary = buildContextSummary(session?.usage, t);
 
   return (
-    <section className="context-usage" aria-label="컨텍스트 사용량">
+    <section className="context-usage" aria-label={t("Context usage", "컨텍스트 사용량")}>
       <header className="context-usage-head">
         <div>
-          <strong>컨텍스트 사용량</strong>
-          <small>{usageLine(summary)}</small>
+          <strong>{t("Context usage", "컨텍스트 사용량")}</strong>
+          <small>{usageLine(t, summary)}</small>
         </div>
         <div className="context-usage-badges">
           <StatusBadge tone={percent !== null && percent >= 80 ? "warning" : "neutral"}>
-            {remainingLabel(percent)}
+            {remainingLabel(t, percent)}
           </StatusBadge>
           {summary.cacheHitRate !== null && (
             <StatusBadge tone={summary.cacheHitRate >= 80 ? "success" : "info"}>
-              캐시 {summary.cacheHitRate}%
+              {t("Cache {rate}%", "캐시 {rate}%", { rate: summary.cacheHitRate })}
             </StatusBadge>
           )}
         </div>
@@ -138,8 +167,12 @@ export function ContextUsagePanel({ session }: { session?: Session }) {
 
       <div className="context-usage-compaction">
         <div className="context-usage-compaction-row">
-          <span>자동 압축 기준 · {formatNumber(summary.compactionBoundary)} 토큰</span>
-          <span>{compactionLabel(summary)}</span>
+          <span>
+            {t("Auto-compaction threshold · {tokens} tokens", "자동 압축 기준 · {tokens} 토큰", {
+              tokens: formatNumber(summary.compactionBoundary),
+            })}
+          </span>
+          <span>{compactionLabel(t, summary)}</span>
         </div>
         <div className="context-usage-track" aria-hidden="true">
           <span
@@ -158,7 +191,15 @@ export function ContextUsagePanel({ session }: { session?: Session }) {
                 className="context-usage-bar-segment"
                 data-segment={seg.key}
                 style={{ width: `${seg.percent}%` }}
-                title={`${seg.label} · ${formatNumber(seg.tokens)} 토큰 (${seg.percent}%)`}
+                title={t(
+                  "{label} · {tokens} tokens ({percent}%)",
+                  "{label} · {tokens} 토큰 ({percent}%)",
+                  {
+                    label: seg.label,
+                    tokens: formatNumber(seg.tokens),
+                    percent: seg.percent,
+                  },
+                )}
               />
             ))}
           </div>
@@ -179,7 +220,12 @@ export function ContextUsagePanel({ session }: { session?: Session }) {
         </>
       )}
 
-      <p className="context-usage-note">실행기가 보고한 이번 턴 입력 토큰 기준이에요.</p>
+      <p className="context-usage-note">
+        {t(
+          "Based on this turn's input tokens as reported by the runner.",
+          "실행기가 보고한 이번 턴 입력 토큰 기준이에요.",
+        )}
+      </p>
     </section>
   );
 }
@@ -189,11 +235,12 @@ export function ContextUsageDetails({ session }: { session?: Session }) {
 }
 
 export function ContextIndicator({ session }: { session?: Session }) {
+  const t = useText();
   const [expanded, setExpanded] = useState(false);
   const { percent } = contextUsage(session?.usage);
   const remaining = percent === null ? null : 100 - percent;
   const rate = cacheRate(session?.usage);
-  const label = indicatorLabel(remaining, rate);
+  const label = indicatorLabel(t, remaining, rate);
 
   return (
     <Popover open={expanded} onOpenChange={setExpanded}>
@@ -246,10 +293,16 @@ export function ContextIndicator({ session }: { session?: Session }) {
 }
 
 export function CompactionNotice({ session }: { session?: Session }) {
+  const t = useText();
   return isCompacting(session) ? (
     <output data-block="div" className="compaction-notice">
       <ListCollapse size={15} aria-hidden="true" />
-      <span>대화 최적화 중 · 몇 분 정도 걸릴 수 있습니다</span>
+      <span>
+        {t(
+          "Optimizing the chat · This may take a few minutes",
+          "대화 최적화 중 · 몇 분 정도 걸릴 수 있습니다",
+        )}
+      </span>
     </output>
   ) : null;
 }

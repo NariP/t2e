@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { Fragment, type ReactNode, type Ref } from "react";
 import { Item } from "./ui/rows";
 import "./inline-menu.css";
@@ -29,6 +30,7 @@ export function InlineMenu({
   children?: ReactNode;
   ref?: Ref<HTMLDivElement>;
 }) {
+  const t = useText();
   const active = items[selected];
   return (
     <div className="slash-menu" data-touch={touch || undefined}>
@@ -64,7 +66,7 @@ export function InlineMenu({
       {active && !touch && (
         <div className="inline-footer">
           <span>{active.description}</span>
-          <span>↑↓ 이동 · Enter 선택 · Esc 닫기</span>
+          <span>{t("↑↓ Move · Enter Choose · Esc Close", "↑↓ 이동 · Enter 선택 · Esc 닫기")}</span>
         </div>
       )}
     </div>
