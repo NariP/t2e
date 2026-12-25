@@ -1,5 +1,6 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { ConversationStrip } from "@/features/creative/Progress";
+import { useOnboardingRunner } from "@/features/onboarding/bridge";
 import { attemptSync, attempt as settle } from "@/lib/attempt";
 import { useBotRoute } from "@/lib/bot-route";
 import { answerWithRefresh } from "@/lib/decision-format";
@@ -284,6 +285,8 @@ export function ProjectWorkspace({
     () => seed?.sessionId || readStored(`t2e.session.${paneId}`) || "",
   );
   const chosenRunnerThread = useRef<string | null>(null);
+  const onboardingRunner = useOnboardingRunner();
+  const [seenOnboardingRunner, setSeenOnboardingRunner] = useState<Provider | null>(null);
   const [chosenProvider, setProvider] = useState<Provider>(seed?.provider || "claude");
   const [prompt, setPrompt] = useState(seed?.prompt || "");
   const [model, setModel] = useState(
@@ -510,6 +513,19 @@ export function ProjectWorkspace({
   const actualSessionId = session?.id;
   const sessionTitle = session?.title;
   const sessionProvider = session?.provider;
+  if (
+    onboardingRunner &&
+    seenOnboardingRunner !== onboardingRunner &&
+    !seed?.provider &&
+    !sessionProvider &&
+    !chosenRunnerThread.current
+  ) {
+    setSeenOnboardingRunner(onboardingRunner);
+    const saved = savedModelSelection(onboardingRunner);
+    setProvider(onboardingRunner);
+    setModel(saved.model);
+    setEffort(saved.effort);
+  }
   useEffect(() => {
     if (currentProjectId && projectName !== undefined && (!sessionId || actualSessionId))
       onIdentity?.({

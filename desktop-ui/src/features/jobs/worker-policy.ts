@@ -1,18 +1,63 @@
 import type { Connector } from "../../lib/connector-spec.ts";
+import type { Artifact } from "../artifacts/author.ts";
 import type { DiscoveredHost, Location } from "./worker.ts";
 
 export const DIRECT_WORKER_SOURCE = "direct";
 export const MANUAL_HOST_OPTION = "__manual__";
 const directLabel = "직접 연결";
 
+export type WorkerAccount = {
+  id: string;
+  service: string;
+  label: string;
+  archived?: boolean;
+};
+
 export function cloudWorkerConnectors(items: readonly Connector[]): Connector[] {
   return items.filter((item) => item.workerSource === true);
+}
+
+export function mergeWorkerSourceConnectors(
+  catalog: readonly Connector[],
+  artifacts: readonly Artifact[],
+): Connector[] {
+  const merged = [...catalog];
+  const seen = new Set(merged.map((item) => item.id));
+  for (const artifact of artifacts) {
+    const manifest = artifact.bundle.manifest;
+    if (manifest.kind !== "connector" || manifest.workerSource !== true) continue;
+    const id = manifest.packageId;
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    merged.push({
+      schemaVersion: 1,
+      id,
+      name: manifest.name,
+      adapter: "api-key",
+      url: manifest.baseUrl ?? "https://example.invalid",
+      workerSource: true,
+      capabilities: [],
+    });
+  }
+  return merged;
 }
 
 export function workerConnectorOptions(items: readonly Connector[]) {
   return [
     { value: DIRECT_WORKER_SOURCE, label: directLabel },
     ...cloudWorkerConnectors(items).map(({ id, name }) => ({ value: id, label: name })),
+  ];
+}
+
+export function workerAccountOptions(
+  accounts: readonly WorkerAccount[],
+  connectorId: string,
+  noneLabel: string,
+) {
+  const matching = accounts.filter((item) => !item.archived && item.service === connectorId);
+  return [
+    { value: "", label: noneLabel },
+    ...matching.map((item) => ({ value: item.id, label: item.label || item.id })),
   ];
 }
 
@@ -29,10 +74,13 @@ type Source = Pick<Location, "connectorId" | "accountId">;
 export function formatWorkerSource(
   { connectorId, accountId }: Source,
   items: readonly Connector[],
+  accounts: readonly WorkerAccount[] = [],
 ) {
   if (!connectorId || connectorId === DIRECT_WORKER_SOURCE) return directLabel;
   const name = items.find((item) => item.id === connectorId)?.name ?? connectorId;
-  return accountId ? `${name} · ${accountId}` : name;
+  if (!accountId) return name;
+  const accountLabel = accounts.find((item) => item.id === accountId)?.label || accountId;
+  return `${name} · ${accountLabel}`;
 }
 
 export function buildWorkerConnectPayload({

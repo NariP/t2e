@@ -109,6 +109,7 @@ pub fn execute(
         provider,
         auth,
         engine,
+        ..
     } = bundle.manifest.content
     else {
         return Err("Choose a connector".into());

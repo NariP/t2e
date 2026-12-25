@@ -48,11 +48,11 @@ export function GuideActions({
   ko,
   busy,
   disabled,
-  language,
   paired,
   ready,
   go,
   connect,
+  onContinueLanguage,
   finish,
 }: {
   button: typeof Button;
@@ -60,11 +60,11 @@ export function GuideActions({
   ko: boolean;
   busy: boolean;
   disabled: boolean;
-  language: boolean;
   paired: boolean;
   ready: boolean;
   go: (step: GuideStep) => void;
   connect: () => void;
+  onContinueLanguage: () => void;
   finish: () => void;
 }) {
   const previous = { 1: 1, 2: 1, 3: 2, 4: 3 } as const;
@@ -84,8 +84,8 @@ export function GuideActions({
           {next}
         </Action>
       )}
-      {step === 2 && language && (
-        <Action disabled={busy} onClick={() => go(3)}>
+      {step === 2 && (
+        <Action disabled={busy} onClick={onContinueLanguage}>
           {next}
         </Action>
       )}

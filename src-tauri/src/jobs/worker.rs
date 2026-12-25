@@ -203,6 +203,54 @@ pub(super) fn connect_with(
     connect_with_source(root, org, name, alias, None, None, transport)
 }
 
+fn validate_org_account(
+    root: &Path,
+    org: &str,
+    connector_id: Option<&str>,
+    account_id: Option<&str>,
+) -> Result<()> {
+    let Some(account_id) = account_id else {
+        return Ok(());
+    };
+    let Some(connector_id) = connector_id else {
+        return Err("Choose a cloud connector before selecting an account".into());
+    };
+    #[derive(Deserialize)]
+    struct OrgSettings {
+        #[serde(default)]
+        accounts: Vec<OrgAccount>,
+    }
+    #[derive(Deserialize)]
+    struct OrgAccount {
+        id: String,
+        #[serde(default)]
+        owner: Option<String>,
+        #[serde(default)]
+        scope: Vec<String>,
+        service: String,
+        #[serde(default)]
+        archived: bool,
+        #[serde(default, rename = "needsReconnect")]
+        needs_reconnect: bool,
+    }
+    let path = root.join("settings/organizations.json");
+    let text = std::fs::read_to_string(&path)
+        .map_err(|_| "Choose an account saved in this organization's vault".to_owned())?;
+    let settings: OrgSettings =
+        serde_json::from_str(&text).map_err(|_| "Invalid organization account settings.")?;
+    let valid = settings.accounts.iter().any(|account| {
+        account.id == account_id
+            && !account.archived
+            && !account.needs_reconnect
+            && account.service == connector_id
+            && (account.owner.as_deref() == Some(org) || account.scope.iter().any(|s| s == org))
+    });
+    if !valid {
+        return Err("Choose an active account for this connector in the organization".into());
+    }
+    Ok(())
+}
+
 fn connect_with_source(
     root: &Path,
     org: &str,
@@ -215,6 +263,7 @@ fn connect_with_source(
     t2e_worker::validate_id(org)?;
     let connector_id = source_id(connector_id)?;
     let account_id = source_id(account_id)?;
+    validate_org_account(root, org, connector_id, account_id)?;
     known_alias(alias)?;
     if name.trim().is_empty() || name.chars().count() > 80 {
         return Err("Enter a worker name".into());
@@ -640,9 +689,32 @@ mod source_tests {
         }
     }
 
+    fn seed_org_accounts(root: &Path, accounts: Value) {
+        let dir = root.join("settings");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("organizations.json"),
+            serde_json::to_string(&json!({"accounts": accounts})).unwrap(),
+        )
+        .unwrap();
+    }
+
     #[test]
     fn connector_and_account_round_trip_and_replace_by_organization_and_alias() {
         let root = tempfile::tempdir().unwrap();
+        seed_org_accounts(
+            root.path(),
+            json!([
+                {
+                    "id": "team:dev-1",
+                    "owner": "personal",
+                    "scope": ["personal"],
+                    "service": "gcp",
+                    "archived": false,
+                    "needsReconnect": false
+                }
+            ]),
+        );
         let id = connect(
             root.path(),
             json!({"connectorId":"gcp","accountId":"team:dev-1"}),
@@ -671,6 +743,68 @@ mod source_tests {
             locations(root.path(), "personal").unwrap()[1]["connectorId"],
             Value::Null
         );
+    }
+
+    #[test]
+    fn rejects_unmatched_or_inactive_organization_accounts_before_transport() {
+        let root = tempfile::tempdir().unwrap();
+        seed_org_accounts(
+            root.path(),
+            json!([
+                {
+                    "id": "acc-ok",
+                    "owner": "personal",
+                    "scope": ["personal"],
+                    "service": "gcp"
+                },
+                {
+                    "id": "acc-other-org",
+                    "owner": "work",
+                    "scope": ["work"],
+                    "service": "gcp"
+                },
+                {
+                    "id": "acc-archived",
+                    "owner": "personal",
+                    "scope": ["personal"],
+                    "service": "gcp",
+                    "archived": true
+                },
+                {
+                    "id": "acc-reconnect",
+                    "owner": "personal",
+                    "scope": ["personal"],
+                    "service": "gcp",
+                    "needsReconnect": true
+                },
+                {
+                    "id": "acc-oci",
+                    "owner": "personal",
+                    "scope": ["personal"],
+                    "service": "oci"
+                }
+            ]),
+        );
+        for extra in [
+            json!({"accountId":"acc-ok"}),
+            json!({"connectorId":"gcp","accountId":"acc-missing"}),
+            json!({"connectorId":"gcp","accountId":"acc-other-org"}),
+            json!({"connectorId":"gcp","accountId":"acc-archived"}),
+            json!({"connectorId":"gcp","accountId":"acc-reconnect"}),
+            json!({"connectorId":"gcp","accountId":"acc-oci"}),
+        ] {
+            let mut request =
+                json!({"kind":"connect","organization":"personal","name":"Server","alias":"work"});
+            request
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            let action = serde_json::from_value(request).unwrap();
+            assert!(
+                run_with(root.path(), action, &|_, _| panic!("unexpected transport")).is_err(),
+                "expected rejection for {extra}"
+            );
+        }
     }
 
     #[test]

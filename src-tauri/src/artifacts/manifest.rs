@@ -52,6 +52,8 @@ pub enum Content {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(test, ts(optional))]
         engine: Option<Box<super::engine::Engine>>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        worker_source: bool,
         actions: Vec<Action>,
     },
     Addon {
@@ -489,6 +491,7 @@ impl Manifest {
                 requires_auth,
                 auth,
                 engine,
+                ..
             } => {
                 if engine.is_some() && *provider != Some(Provider::Generation) {
                     return Err("Only generation connectors declare an engine".into());

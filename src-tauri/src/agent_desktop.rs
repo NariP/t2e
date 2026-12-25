@@ -25,6 +25,10 @@ use session::NamespaceData;
 
 const MAX_STDOUT_BYTES: usize = 4_194_304;
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(35);
+pub const ACCESSIBILITY_SETTINGS_URL: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+const ACCESSIBILITY_GUIDANCE: &str =
+    "Enable T2E in System Settings -> Privacy & Security -> Accessibility.";
 static BINARY: OnceLock<PathBuf> = OnceLock::new();
 static ACTING: Mutex<(usize, Option<Instant>)> = Mutex::new((0, None));
 
@@ -125,6 +129,44 @@ fn unknown_result() -> Value {
     }})
 }
 
+fn enrich_permission_error(value: &mut Value) {
+    let is_denied = value["ok"] == false && value["error"]["code"] == "PERM_DENIED";
+    if is_denied {
+        if let Some(error) = value.get_mut("error").and_then(Value::as_object_mut) {
+            error.insert("settingsUrl".into(), json!(ACCESSIBILITY_SETTINGS_URL));
+            error.insert("guidance".into(), json!(ACCESSIBILITY_GUIDANCE));
+        }
+    }
+    if let Some(post) = value.get_mut("postObservation") {
+        enrich_permission_error(post);
+    }
+}
+
+fn open_accessibility_with(
+    isolated: bool,
+    open: impl FnOnce(&str) -> Result<bool, String>,
+) -> Result<(), String> {
+    if isolated {
+        return Err("System Settings is disabled in isolated profiles".into());
+    }
+    if !open(ACCESSIBILITY_SETTINGS_URL)? {
+        return Err("Could not open Accessibility settings".into());
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn open_accessibility_settings() -> Result<(), String> {
+    let isolated = crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some();
+    open_accessibility_with(isolated, |url| {
+        Command::new("/usr/bin/open")
+            .arg(url)
+            .status()
+            .map(|status| status.success())
+            .map_err(|e| e.to_string())
+    })
+}
+
 fn execute(
     args: &Value,
     read_only: bool,
@@ -132,7 +174,7 @@ fn execute(
     now: i64,
     call: &Call<'_>,
 ) -> Result<Value, String> {
-    let result = match request::parse(args, read_only, state)? {
+    let mut result = match request::parse(args, read_only, state)? {
         Request::Read(argv) => {
             let value = observation::validate_app_response(call(&argv));
             if observation::lists_no_windows(&argv, &value) {
@@ -207,6 +249,7 @@ fn execute(
             outcome.response
         }
     };
+    enrich_permission_error(&mut result);
     Ok(result)
 }
 

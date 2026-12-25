@@ -887,6 +887,18 @@ fn rust_ipc_types_match_the_generated_typescript() {
         }),
     );
     commands.insert(
+        "chrome_reveal_extension",
+        direct(&mut bindings, || {
+            crate::chrome::chrome_reveal_extension(missing())
+        }),
+    );
+    commands.insert(
+        "open_accessibility_settings",
+        direct(&mut bindings, || {
+            crate::agent_desktop::open_accessibility_settings()
+        }),
+    );
+    commands.insert(
         "connector_catalog",
         direct(&mut bindings, || {
             crate::renderer::catalog::connector_catalog(missing())

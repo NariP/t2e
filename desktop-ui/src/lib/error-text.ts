@@ -267,6 +267,20 @@ const HINTS: [RegExp, Copy][] = [
     },
   ],
   [
+    /Install the ([A-Za-z0-9._-]+) CLI/iu,
+    {
+      ko: "먼저 필요한 AI CLI를 설치한 뒤 다시 확인해 주세요.",
+      en: "Install the required AI CLI first, then check again.",
+    },
+  ],
+  [
+    /PERM_DENIED|Privacy_Accessibility|Accessibility.*permission|System Settings.*Accessibility/iu,
+    {
+      ko: "Mac 앱 제어를 쓰려면 시스템 설정 → 개인정보 보호 및 보안 → 손쉬운 사용에서 티투이를 켜 주세요.",
+      en: "Enable T2E in System Settings → Privacy & Security → Accessibility to control Mac apps.",
+    },
+  ],
+  [
     /EACCES|EPERM|permission denied|operation not permitted|access is denied/iu,
     { ko: "파일 접근 권한을 확인해 주세요.", en: "Check the file access permissions." },
   ],

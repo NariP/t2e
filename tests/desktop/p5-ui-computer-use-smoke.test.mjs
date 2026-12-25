@@ -160,7 +160,7 @@ test("the header omits empty overflow menu and retired run status shortcuts", as
   assert.equal(await page.getByRole("button", { name: "화면 도구 더 보기" }).count(), 0);
 });
 
-test("the collapsed rail and narrow menu open settings with a guide on every tab", async (t) => {
+test("the collapsed rail and narrow menu open settings with display language on general", async (t) => {
   const page = await openHome(t);
   const settings = page.locator("main .settings-panel");
   const title = settings.getByRole("heading", { name: "연결 및 설정", exact: true });
@@ -168,7 +168,8 @@ test("the collapsed rail and narrow menu open settings with a guide on every tab
   const sidebar = page.locator("#main-navigation");
   assert.ok(await page.locator(".sidebar-collapsed #main-navigation").isVisible());
   await navigate(page, "연결 및 설정", "connections", title);
-  assert.equal(await guide.count(), 1);
+  assert.equal(await guide.count(), 0);
+  assert.equal(await settings.getByRole("group", { name: "표시 언어" }).count(), 1);
   await navigate(page, "오늘", "today", composer(page));
   await page.setViewportSize({ width: 390, height: 660 });
   await sidebar.waitFor({ state: "hidden" });
@@ -180,11 +181,6 @@ test("the collapsed rail and narrow menu open settings with a guide on every tab
     await settings.getByRole("tabpanel", { name, exact: true }).waitFor();
     await checkLayout(page, settings, name);
   }
-  await guide.click();
-  const dialog = page.getByRole("dialog", { name: "티투이 연결 가이드" });
-  await dialog.waitFor();
-  await dialog.getByRole("button", { name: "닫기", exact: true }).click();
-  await dialog.waitFor({ state: "hidden" });
   await settings.getByRole("tab", { name: "애드온", selected: true }).waitFor();
 });
 

@@ -299,6 +299,35 @@ fn completed_mutation_with_failed_observation_stays_successful_and_invalidates_o
 }
 
 #[test]
+fn permission_denied_adds_accessibility_guidance_and_settings_url() {
+    let mut state = state();
+    let reply = execute(
+        &json!({"action":"list_apps"}),
+        true,
+        &mut state,
+        &|_| json!({"ok":false,"error":{"code":"PERM_DENIED","message":"denied"}}),
+    )
+    .unwrap();
+    assert_eq!(reply["error"]["settingsUrl"], ACCESSIBILITY_SETTINGS_URL);
+    assert_eq!(
+        reply["error"]["guidance"],
+        "Enable T2E in System Settings -> Privacy & Security -> Accessibility."
+    );
+    assert_eq!(
+        open_accessibility_with(true, |_| panic!("unexpected open")).unwrap_err(),
+        "System Settings is disabled in isolated profiles"
+    );
+    let mut opened = None;
+    open_accessibility_with(false, |url| {
+        opened = Some(url.to_owned());
+        Ok(true)
+    })
+    .unwrap();
+    assert_eq!(opened.as_deref(), Some(ACCESSIBILITY_SETTINGS_URL));
+    assert!(open_accessibility_with(false, |_| Ok(false)).is_err());
+}
+
+#[test]
 fn missing_action_result_distinguishes_not_started_and_unknown_delivery() {
     for (stopped, keep_ref) in [
         (json!({"reason":"deadline","after_index":0}), true),

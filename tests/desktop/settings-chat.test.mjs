@@ -87,7 +87,7 @@ const trigger = (view, label) =>
     label,
   );
 
-test("settings opened from chat can reopen the completed guide in the saved language", async (t) => {
+test("settings opened from chat hides the connection guide button once setup is finished and exposes display language", async (t) => {
   const app = await openApp(t, { language: "ko", visible: true });
   const { view } = app;
   const request = "설정 열어줘";
@@ -101,17 +101,8 @@ test("settings opened from chat can reopen the completed guide in the saved lang
     "settings opened in the conversation",
   );
   assert.ok(!view.doc.querySelector(".connection-guide"));
-  const guide = await view.button("티투이 연결 가이드");
-  assert.ok(settings.contains(guide));
-  guide.click();
-  const dialog = await view.find(
-    () => view.doc.querySelector('[role="dialog"].connection-guide'),
-    "reopened guide",
-  );
-  assert.equal(dialog.lang, "ko");
-  await view.click("닫기");
-  await view.find(() => !view.doc.contains(dialog), "guide closed");
-  assert.ok(view.doc.contains(settings));
+  assert.ok(!settings.textContent.includes("티투이 연결 가이드"));
+  assert.ok(settings.textContent.includes("표시 언어"));
 });
 
 test("chat reports every user setting, changes each one, and the settings screen and a reopened app show the saved values", async (t) => {

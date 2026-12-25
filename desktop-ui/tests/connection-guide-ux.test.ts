@@ -40,6 +40,7 @@ async function setup(
   settings = false,
   waitForLogin = false,
   profiles: Record<string, unknown> | null = {},
+  installed = true,
 ) {
   let state: GuideState = {
     runner: null,
@@ -61,13 +62,18 @@ async function setup(
         }
         if (command === "engines_status")
           return {
+            claude: { installed, subscription: false },
             codex: {
-              installed: true,
-              subscription: subscribed,
+              installed,
+              subscription: subscribed && installed,
               activeProfileLabel: "Personal",
               accountHint: "alex@example.test",
             },
-            gemini: { installed: true, subscription: subscribed, activeProfileLabel: "Studio" },
+            gemini: {
+              installed,
+              subscription: subscribed && installed,
+              activeProfileLabel: "Studio",
+            },
           };
         if (command === "runner_profiles_status" && !profiles) throw Error("Unavailable");
         if (command === "runner_profiles_status")
@@ -163,7 +169,7 @@ test("the slim stepper and footer keep navigation separate from selecting a sign
   await view.button("한국어");
   assert.equal(view.state().runner, "gemini");
   assert.ok(!view.calls.some((name) => name.startsWith("onboarding_")));
-  language(["이전"]);
+  language(["이전", "계속하기"]);
   assert.equal(guide.querySelectorAll('.guide-languages button[data-variant="outline"]').length, 2);
   await view.click("한국어");
   await view.button("건너뛰기");
@@ -207,6 +213,30 @@ test("the slim stepper and footer keep navigation separate from selecting a sign
   assert.equal(view.state().language, "en");
   assert.equal(view.state().runner, "codex");
   assert.ok(!view.calls.some((name) => name.startsWith("migration_")));
+});
+
+test("uninstalled CLIs are labeled separately and show install guidance instead of starting login", async (t) => {
+  const view = await setup(
+    t,
+    {},
+    false,
+    false,
+    false,
+    {
+      codex: { installed: false, profiles: [] },
+      claude: { installed: false, profiles: [] },
+      gemini: { installed: false, profiles: [] },
+    },
+    false,
+  );
+  const codex = await view.button("Codex");
+  assert.equal(codex.querySelector(".guide-provider-status")?.textContent, "설치 필요");
+  const guide = view.doc.querySelector(".connection-guide");
+  assert.match(guide.textContent, /이 Mac에 설치된 AI CLI가 없어요/);
+  await view.click("Codex");
+  assert.ok(!view.calls.includes("onboarding_login_start"));
+  assert.match(guide.textContent, /Codex CLI/);
+  await view.button("다시 확인");
 });
 
 test("single profile pills use the engine hint or label when profile lookup is unavailable", async (t) => {

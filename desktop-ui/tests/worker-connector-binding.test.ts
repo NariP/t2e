@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import builtin from "../connectors/registry.json" with { type: "json" };
+import type { Artifact } from "../src/features/artifacts/author.ts";
 import {
   DIRECT_WORKER_SOURCE,
   MANUAL_HOST_OPTION,
@@ -8,6 +9,8 @@ import {
   cloudWorkerConnectors,
   discoveredHostOptions,
   formatWorkerSource,
+  mergeWorkerSourceConnectors,
+  workerAccountOptions,
   workerConnectorOptions,
 } from "../src/features/jobs/worker-policy.ts";
 import type { Connector } from "../src/lib/connector-spec.ts";
@@ -87,5 +90,55 @@ test("cloud worker requests include only the selected connector and nonempty acc
       connectorId: "gcp",
       accountId: "team:dev",
     },
+  );
+});
+
+test("mergeWorkerSourceConnectors includes opted-in artifact connectors without duplicating IDs", () => {
+  const artifact = (packageId: string, name: string, workerSource?: boolean): Artifact => ({
+    id: `art-${packageId}`,
+    revision: 1,
+    owner: "personal",
+    grants: [],
+    origin: null,
+    folder: packageId,
+    bundle: {
+      files: {},
+      manifest: {
+        schemaVersion: 1,
+        packageId,
+        name,
+        version: "1.0.0",
+        kind: "connector",
+        baseUrl: "https://cloud.example.invalid",
+        workerSource,
+      },
+    },
+  });
+  const merged = mergeWorkerSourceConnectors(connectors, [
+    artifact("gcp", "Duplicate GCP", true),
+    artifact("private-cloud", "Private Cloud", true),
+    artifact("slack-copy", "Not Worker", false),
+  ]);
+  const ids = cloudWorkerConnectors(merged).map((item) => item.id);
+  assert.deepEqual(ids, ["gcp", "oci", "aws", "private-cloud"]);
+});
+
+test("workerAccountOptions filters active matching connector accounts and formatWorkerSource shows labels", () => {
+  const accounts = [
+    { id: "acc-1", service: "gcp", label: "Ops GCP", archived: false },
+    { id: "acc-2", service: "gcp", label: "Old GCP", archived: true },
+    { id: "acc-3", service: "oci", label: "Ops OCI", archived: false },
+  ];
+  assert.deepEqual(workerAccountOptions(accounts, "gcp", "선택 안 함"), [
+    { value: "", label: "선택 안 함" },
+    { value: "acc-1", label: "Ops GCP" },
+  ]);
+  assert.equal(
+    formatWorkerSource({ connectorId: "gcp", accountId: "acc-1" }, connectors, accounts),
+    "Google Cloud · Ops GCP",
+  );
+  assert.equal(
+    formatWorkerSource({ connectorId: "gcp", accountId: "missing" }, connectors, accounts),
+    "Google Cloud · missing",
   );
 });

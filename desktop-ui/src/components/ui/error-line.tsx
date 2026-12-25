@@ -1,8 +1,40 @@
-import { type Copy, displayLanguage, errorText } from "@/lib/error-text";
+import { useText } from "@/features/organizations/language";
+import { type Copy, displayLanguage, errorText, ignoreOptional } from "@/lib/error-text";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { cn } from "cn";
 import { Component, type ReactNode } from "react";
 import { Button } from "./button";
 import "./error-line.css";
+
+const ACCESSIBILITY_PATTERN =
+  /PERM_DENIED|Privacy_Accessibility|Accessibility.*permission|System Settings.*Accessibility/iu;
+
+function isAccessibilityError(error: unknown) {
+  if (typeof error === "string") return ACCESSIBILITY_PATTERN.test(error);
+  if (error instanceof Error) return ACCESSIBILITY_PATTERN.test(error.message);
+  if (typeof error === "object" && error !== null) {
+    const raw = JSON.stringify(error);
+    return ACCESSIBILITY_PATTERN.test(raw);
+  }
+  return false;
+}
+
+function AccessibilityButton() {
+  const t = useText();
+  if (!isTauri()) return null;
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="xs"
+      onClick={() => {
+        ignoreOptional(invoke("open_accessibility_settings"));
+      }}
+    >
+      {t("Open Accessibility Settings", "손쉬운 사용 설정 열기")}
+    </Button>
+  );
+}
 
 export function ErrorDetail({ detail }: { detail?: string }) {
   if (!detail) return null;
@@ -37,13 +69,19 @@ export function ErrorLine({
     );
   if (error == null || error === "" || error === false) return null;
   const { text, detail } = errorText(error, failed);
+  const showAccessibility = isAccessibilityError(error) || isAccessibilityError(text);
   return (
     <div className={cn("error-line", className)}>
       <p role="alert">{text}</p>
-      {onRetry && (
-        <Button type="button" variant="outline" size="xs" onClick={onRetry}>
-          {retryLabel ?? (displayLanguage() === "en" ? "Try again" : "다시 시도")}
-        </Button>
+      {(onRetry || showAccessibility) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {onRetry && (
+            <Button type="button" variant="outline" size="xs" onClick={onRetry}>
+              {retryLabel ?? (displayLanguage() === "en" ? "Try again" : "다시 시도")}
+            </Button>
+          )}
+          {showAccessibility && <AccessibilityButton />}
+        </div>
       )}
       <ErrorDetail detail={detail} />
     </div>

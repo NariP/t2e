@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useOnboardingRunner } from "@/features/onboarding/bridge";
 import { attempt } from "@/lib/attempt";
 import { answerWithRefresh } from "@/lib/decision-format";
 import { hasDeploymentActivity } from "@/lib/deployment-activity";
@@ -337,6 +338,8 @@ export function TodayWorkspace({
     saveDraft(draftKey, prompt);
   }, [draftKey, prompt]);
   const chosenRunnerThread = useRef<string | null>(null);
+  const onboardingRunner = useOnboardingRunner();
+  const [seenOnboardingRunner, setSeenOnboardingRunner] = useState<Provider | null>(null);
   const [provider, setProvider] = useState<Provider>("claude");
   const [settings, setSettings] = useState(() => ({
     claude: savedModelSelection("claude"),
@@ -391,6 +394,15 @@ export function TodayWorkspace({
   ) {
     setSeenProvider({ id: assistantId, provider: sessionProvider });
     if (sessionProvider) setProvider(sessionProvider);
+  }
+  if (
+    onboardingRunner &&
+    seenOnboardingRunner !== onboardingRunner &&
+    !sessionProvider &&
+    !chosenRunnerThread.current
+  ) {
+    setSeenOnboardingRunner(onboardingRunner);
+    setProvider(onboardingRunner);
   }
   const engine = provider;
   const chatOrg = assistantProject?.org || org;

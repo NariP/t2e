@@ -24,9 +24,20 @@ export function AuthorEditor({
   close,
   ko,
   quick,
-}: GitScope & { editing: GitProfile | null; close: () => void; ko: boolean; quick: boolean }) {
-  const [name, setName] = useState(editing?.name ?? "");
-  const [email, setEmail] = useState(editing?.email ?? "");
+  initialName,
+  initialEmail,
+  onDraftFields,
+}: GitScope & {
+  editing: GitProfile | null;
+  close: () => void;
+  ko: boolean;
+  quick: boolean;
+  initialName?: string;
+  initialEmail?: string;
+  onDraftFields?: (fields: { name: string; email: string }) => void;
+}) {
+  const [name, setName] = useState(editing?.name ?? initialName ?? "");
+  const [email, setEmail] = useState(editing?.email ?? initialEmail ?? "");
   const cli = editing?.cliLogin;
   const cliValue = cli ? `cli:${cli}` : "";
   const [account, setAccount] = useState(editing?.account ?? cliValue);
@@ -56,11 +67,26 @@ export function AuthorEditor({
       <div className="grid grid-cols-2 gap-2">
         <label className="grid min-w-0 gap-1">
           {ko ? "작성자 이름" : "Author name"}
-          <Input required value={name} onChange={(e) => setName(e.target.value)} />
+          <Input
+            required
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              onDraftFields?.({ name: e.target.value, email });
+            }}
+          />
         </label>
         <label className="grid min-w-0 gap-1">
           {ko ? "이메일" : "Email"}
-          <Input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+          <Input
+            required
+            type="email"
+            value={email}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              onDraftFields?.({ name, email: e.target.value });
+            }}
+          />
         </label>
       </div>
       {!quick && (

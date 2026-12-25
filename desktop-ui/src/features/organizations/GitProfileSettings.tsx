@@ -86,14 +86,29 @@ function RepositoryBindings({ directory, org, busy, save }: GitScope) {
   );
 }
 
+export type GitDraft = { open: boolean; org: string; name: string; email: string };
 export type GitStatus = { ready: boolean; busy: boolean };
-type Props = { initialOrg?: string; ko?: boolean; onStatus?: (status: GitStatus) => void };
-export function GitProfileSettings({ ko = true, initialOrg = "", onStatus }: Props) {
+type Props = {
+  initialOrg?: string;
+  ko?: boolean;
+  draft?: GitDraft;
+  onDraftChange?: (draft: GitDraft) => void;
+  onStatus?: (status: GitStatus) => void;
+};
+export function GitProfileSettings({
+  ko = true,
+  initialOrg = "",
+  draft,
+  onDraftChange,
+  onStatus,
+}: Props) {
   const { directory, error } = useDirectory();
-  const [selection, setSelection] = useState(initialOrg);
+  const [selection, setSelection] = useState(draft?.org || initialOrg);
   const [expandedOrg, setExpandedOrg] = useState("");
   const [busy, setBusy] = useState(false);
-  const [editing, setEditing] = useState<GitProfile | null>();
+  const [editing, setEditing] = useState<GitProfile | null | undefined>(() =>
+    draft?.open ? null : undefined,
+  );
   const [deleting, setDeleting] = useState("");
   const [failure, setFailure] = useState("");
   const orgs = directory?.organizations ?? [];
@@ -112,6 +127,7 @@ export function GitProfileSettings({ ko = true, initialOrg = "", onStatus }: Pro
     setEditing(undefined);
     setDeleting("");
     setFailure("");
+    onDraftChange?.({ open: false, org, name: "", email: "" });
   };
   const save: GitSave = async (change) => {
     setBusy(true);
@@ -155,6 +171,7 @@ export function GitProfileSettings({ ko = true, initialOrg = "", onStatus }: Pro
                 onClick={() => {
                   close();
                   setEditing(null);
+                  onDraftChange?.({ open: true, org: targetOrg, name: "", email: "" });
                 }}
               >
                 {ko ? "작성자 추가" : "Add author"}
@@ -171,6 +188,13 @@ export function GitProfileSettings({ ko = true, initialOrg = "", onStatus }: Pro
               close={close}
               ko={ko}
               quick={quick}
+              initialName={draft?.name}
+              initialEmail={draft?.email}
+              onDraftFields={
+                editing === null && onDraftChange
+                  ? (fields) => onDraftChange({ open: true, org: targetOrg, ...fields })
+                  : undefined
+              }
             />
           </div>
         )}
@@ -297,6 +321,7 @@ export function GitProfileSettings({ ko = true, initialOrg = "", onStatus }: Pro
             onValueChange={(id) => {
               close();
               setSelection(id);
+              onDraftChange?.({ open: false, org: id, name: "", email: "" });
             }}
             options={orgs.map((o) => ({ value: o.id, label: o.name }))}
           />

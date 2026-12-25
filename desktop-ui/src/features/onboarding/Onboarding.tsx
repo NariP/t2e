@@ -3,30 +3,27 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ErrorLine } from "@/components/ui/error-line";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select } from "@/components/ui/select";
 import { clearFailure, notifyFailure } from "@/components/ui/toast";
 import { attempt } from "@/lib/attempt";
-import { type Copy, errorMessage, ignoreOptional } from "@/lib/error-text";
+import { ignoreOptional } from "@/lib/error-text";
 import { useHide } from "@/lib/hide-mode";
 import { useHostEvent } from "@/lib/host-events";
 import type { RunnerProfilesStatus } from "@/lib/runner-profiles";
 import { signals } from "@/lib/signals";
-import { useAction } from "@/lib/use-action";
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
-import { useDirectory } from "../organizations/store";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import type { GitDraft } from "../organizations/GitProfileSettings";
+import { ChromePicker, ScopedChrome, useTask } from "./ChromeStep";
+import { CliInstallGuide } from "./CliInstallGuide";
 import { GitStep } from "./GitStep";
 import { GuideActions, type GuideStep, GuideStepper } from "./GuideStepper";
-import { ProfileRow } from "./ProfileRow";
 import { ProviderCards, providerChoices } from "./ProviderCards";
 import { guide } from "./bridge";
 import {
-  type ChromeProfile,
   type EnginesStatus,
   type GuideState,
   type Language,
   type LoginEvent,
   type LoginState,
-  type PairTicket,
   type RunnerId,
   runnerChoices,
 } from "./model";
@@ -89,279 +86,6 @@ function useProviders(active: boolean) {
   return { choices, reset: () => setStatus(null) };
 }
 
-function useTask(failureId: string, fallback: Copy) {
-  const { busy, error, run } = useAction<unknown>(null);
-  return {
-    busy,
-    error,
-    run: (task: () => Promise<void>) =>
-      run(
-        () => {
-          clearFailure(failureId);
-          return task();
-        },
-        (cause) => {
-          notifyFailure(failureId, cause, fallback);
-          return cause;
-        },
-      ),
-  };
-}
-
-type PendingPair = { organization: string; profile: ChromeProfile; ticket: PairTicket };
-
-function ChromePicker({
-  organization,
-  state,
-  autoOpen = false,
-  onPaired,
-}: {
-  organization: string;
-  state: GuideState;
-  autoOpen?: boolean;
-  onPaired?: (org: string) => void;
-}) {
-  const ko = state.language === "ko";
-  const [candidates, setCandidates] = useState<ChromeProfile[] | null>(null);
-  const [pending, setPending] = useState<PendingPair | null>(null);
-  const [notice, setNotice] = useState("");
-  const task = useTask("onboarding-chrome", {
-    ko: "Chrome 프로필을 연결하지 못했어요.",
-    en: "Could not complete Chrome pairing.",
-  });
-  const profiles = state.chrome[organization] ?? [];
-  const available = candidates?.filter(({ id }) => !profiles.some((item) => item.id === id));
-  const open = useCallback(async () => {
-    setCandidates(await guide.profiles());
-    setNotice("");
-  }, []);
-  useEffect(() => {
-    if (!autoOpen) return;
-    let active = true;
-    guide.profiles().then(
-      (list) => {
-        if (active) setCandidates(list);
-      },
-      (cause) => {
-        if (active) {
-          const failed = {
-            ko: "Chrome 프로필을 찾지 못했어요.",
-            en: "Could not list Chrome profiles.",
-          };
-          setNotice(errorMessage(cause, failed, state.language ?? "en"));
-          notifyFailure("onboarding-chrome-profiles", cause, failed);
-        }
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [autoOpen, state.language]);
-  return (
-    <div>
-      {profiles.length === 0 ? (
-        <p className="text-[13px] leading-relaxed text-muted-foreground">
-          {ko ? "연결된 Chrome 프로필이 없어요." : "No Chrome profiles connected."}
-        </p>
-      ) : (
-        <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-[13px]">
-          {profiles.map((profile) => (
-            <ProfileRow
-              key={profile.id}
-              profile={profile}
-              same={profiles}
-              action={ko ? "연결 해제" : "Disconnect"}
-              busy={task.busy}
-              onAction={() =>
-                task.run(async () => {
-                  await guide.revoke(organization, profile);
-                })
-              }
-            />
-          ))}
-        </ul>
-      )}
-      {!pending && candidates === null && (
-        <Button disabled={task.busy} onClick={() => task.run(open)}>
-          {ko ? "Chrome 프로필 연결" : "Connect a Chrome profile"}
-        </Button>
-      )}
-      {!pending && candidates !== null && (
-        <div className="mt-2 flex flex-col gap-1.5 text-[13px]">
-          <p className="text-[13px] leading-relaxed text-muted-foreground">
-            {ko ? "연결할 Chrome 프로필을 고르세요." : "Choose a Chrome profile to pair."}
-          </p>
-          {!candidates.length && (
-            <p className="text-[13px] leading-relaxed text-muted-foreground">
-              {ko
-                ? "이 Mac에서 Chrome 프로필을 찾지 못했어요. Chrome에서 프로필을 만든 뒤 다시 열어 주세요."
-                : "No profiles found on this Mac. Create a profile in Chrome and try again."}
-            </p>
-          )}
-          <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
-            {available?.map((profile) => (
-              <ProfileRow
-                key={profile.id}
-                profile={profile}
-                same={candidates}
-                action={ko ? "연결" : "Pair"}
-                busy={task.busy}
-                onAction={() =>
-                  task.run(async () => {
-                    const ticket = await guide.beginPair(organization, profile);
-                    setPending({ organization, profile, ticket });
-                  })
-                }
-              />
-            ))}
-          </ul>
-          <Button
-            className="self-start"
-            size="sm"
-            variant="ghost"
-            disabled={task.busy}
-            onClick={() => {
-              setCandidates(null);
-              setNotice("");
-            }}
-          >
-            {ko ? "취소" : "Cancel"}
-          </Button>
-        </div>
-      )}
-      {pending && (
-        <div>
-          <p className="text-[13px] leading-relaxed text-muted-foreground">
-            {ko
-              ? `${pending.profile.name}에서 티투이 확장을 열고 코드를 입력하세요.`
-              : `Open the T2E extension in ${pending.profile.name} and enter this code.`}
-          </p>
-          <output className="text-[13px] text-muted-foreground">{pending.ticket.code}</output>
-          <p className="text-[13px] leading-relaxed text-muted-foreground">
-            {ko
-              ? `유효 시간 ${pending.ticket.expiresInSeconds}초`
-              : `Valid for ${pending.ticket.expiresInSeconds} seconds.`}
-          </p>
-          <details>
-            <summary>{ko ? "확장 설치" : "Install the extension"}</summary>
-            <p className="text-[13px] leading-relaxed text-muted-foreground">
-              {ko
-                ? "압축 파일이면 먼저 풀고, Chrome 확장 관리 화면에서 개발자 모드를 켜고 압축해제된 확장 프로그램을 로드하세요."
-                : "Extract the package if zipped, enable Developer mode in Chrome Extensions, then choose Load unpacked."}
-            </p>
-            <code>{pending.ticket.packagePath}</code>
-          </details>
-          <Button
-            disabled={task.busy}
-            onClick={() =>
-              task.run(async () => {
-                const status = await guide.verifyPair(pending.organization, pending.profile);
-                if (status === "paired" || status === "paused") {
-                  setCandidates(null);
-                  setPending(null);
-                  setNotice("");
-                  onPaired?.(pending.organization);
-                } else if (status === "disconnected") {
-                  setPending(null);
-                  setNotice(
-                    ko
-                      ? "코드가 만료됐어요. 프로필을 다시 선택해 주세요."
-                      : "The code expired. Select the profile to try again.",
-                  );
-                } else
-                  setNotice(
-                    ko
-                      ? "확장에서 코드 입력을 기다리고 있어요."
-                      : "Waiting for the code in the extension.",
-                  );
-              })
-            }
-          >
-            {ko ? "연결 확인" : "Check connection"}
-          </Button>
-          <Button
-            variant="outline"
-            disabled={task.busy}
-            onClick={() =>
-              task.run(async () => {
-                await guide.revoke(pending.organization, pending.profile);
-                setPending(null);
-                setCandidates(null);
-                setNotice("");
-              })
-            }
-          >
-            {ko ? "취소" : "Cancel"}
-          </Button>
-        </div>
-      )}
-      {notice && <output className="text-[13px] text-muted-foreground">{notice}</output>}
-      {task.error != null && (
-        <ErrorLine
-          error={task.error}
-          failed={ko ? "Chrome 연결을 마치지 못했어요." : "Could not complete Chrome pairing."}
-        />
-      )}
-    </div>
-  );
-}
-
-function ScopedChrome({
-  state,
-  autoOpen,
-  onPaired,
-}: { state: GuideState; autoOpen?: boolean; onPaired?: (org: string) => void }) {
-  const { directory, error } = useDirectory();
-  const [selection, setSelection] = useState("");
-  const ko = state.language === "ko";
-  if (error)
-    return (
-      <ErrorLine
-        error={error}
-        failed={ko ? "조직 목록을 불러오지 못했어요." : "Could not load organizations."}
-      />
-    );
-  if (!directory)
-    return (
-      <output className="text-[13px] text-muted-foreground">
-        {ko ? "조직 불러오는 중…" : "Loading organizations…"}
-      </output>
-    );
-  const selected = directory.organizations.some((org) => org.id === selection) ? selection : "";
-  const current =
-    directory.current ??
-    (directory.organizations.length === 1
-      ? (directory.organizations[0]?.id ?? selected)
-      : selected);
-  return (
-    <div>
-      {!directory.current && directory.organizations.length > 1 && (
-        <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
-          {ko ? "조직" : "Organization"}{" "}
-          <Select
-            label={ko ? "조직" : "Organization"}
-            value={current}
-            onValueChange={setSelection}
-            options={[
-              { value: "", label: ko ? "조직 선택" : "Choose an organization" },
-              ...directory.organizations.map((org) => ({ value: org.id, label: org.name })),
-            ]}
-          />
-        </Label>
-      )}
-      {current && (
-        <ChromePicker
-          key={current}
-          organization={current}
-          state={state}
-          autoOpen={autoOpen}
-          onPaired={onPaired}
-        />
-      )}
-    </div>
-  );
-}
-
 export function BrowserConnections({ organization }: { organization?: string } = {}) {
   const { state, error } = useGuideState();
   if (error != null)
@@ -416,6 +140,8 @@ export function Onboarding({
   const task = useTask("onboarding-action", failure);
   const [git, setGit] = useState({ ready: false, busy: false });
   const [gitOrg, setGitOrg] = useState("");
+  const [gitDraft, setGitDraft] = useState<GitDraft>({ open: false, org: "", name: "", email: "" });
+  const [missingRunner, setMissingRunner] = useState<RunnerId | null>(null);
   const [step, setStep] = useState<GuideStep | null>(null);
   const [selectedRunner, setSelectedRunner] = useState<RunnerId | null>(null);
   const afterAI = state?.language ? 3 : 2;
@@ -429,6 +155,8 @@ export function Onboarding({
   const startingRef = useRef<{ runner: RunnerId; events: LoginEvent[] } | null>(null);
 
   const connected = providers.choices.filter((choice) => choice.signedIn);
+  const allMissing =
+    providers.choices.length > 0 && providers.choices.every((choice) => !choice.installed);
   const completeLogin = async (runner: RunnerId) => {
     await guide.recordRunner(runner);
     setSelectedRunner(runner);
@@ -593,8 +321,24 @@ export function Onboarding({
               selected={selected}
               disabled={task.busy || !!login}
               onSelect={(choice) => {
-                if (choice.signedIn) setSelectedRunner(choice.id);
-                else void task.run(() => startSignIn(choice.id));
+                if (choice.signedIn) {
+                  setMissingRunner(null);
+                  setSelectedRunner(choice.id);
+                } else if (!choice.installed) setMissingRunner(choice.id);
+                else {
+                  setMissingRunner(null);
+                  void task.run(() => startSignIn(choice.id));
+                }
+              }}
+            />
+            <CliInstallGuide
+              ko={ko}
+              runner={missingRunner}
+              allMissing={allMissing}
+              disabled={task.busy || !!login}
+              onRecheck={() => {
+                setMissingRunner(null);
+                providers.reset();
               }}
             />
             {login && (
@@ -657,7 +401,7 @@ export function Onboarding({
                   key={value}
                   variant="outline"
                   disabled={task.busy}
-                  aria-pressed={state.language === value}
+                  aria-pressed={(state.language ?? displayLanguage) === value}
                   onClick={() => task.run(() => language(value))}
                 >
                   {value === "en" ? "English" : "한국어"}
@@ -667,16 +411,16 @@ export function Onboarding({
           </>
         )}
         {!finished && currentStep === 3 && (
-          <ScopedChrome
-            state={state}
-            onPaired={(org) => {
-              setGitOrg(org);
-              setStep(4);
-            }}
-          />
+          <ScopedChrome state={state} onPaired={(org) => setGitOrg(org)} />
         )}
         {!finished && currentStep === 4 && (
-          <GitStep ko={ko} organization={gitOrg} onStatus={setGit} />
+          <GitStep
+            ko={ko}
+            organization={gitOrg}
+            draft={gitDraft}
+            onDraftChange={setGitDraft}
+            onStatus={setGit}
+          />
         )}
         {task.busy && !login && (
           <output className="text-[13px] text-muted-foreground">
@@ -694,11 +438,13 @@ export function Onboarding({
           ko={ko}
           busy={task.busy || git.busy}
           disabled={isContinueDisabled}
-          language={!!state.language}
           paired={paired}
           ready={git.ready}
           go={setStep}
           connect={() => selected && task.run(() => completeLogin(selected))}
+          onContinueLanguage={() =>
+            void task.run(() => language(state.language ?? displayLanguage))
+          }
           finish={() => task.run(finish)}
         />
       )}

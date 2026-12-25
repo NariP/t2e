@@ -7,6 +7,12 @@ import { openApp } from "./app.mjs";
 
 const runnerCalls = /^(workspace_run|today_dialogue|bot_flow|fixture_bot_turn)$/;
 const plain = (value) => JSON.parse(JSON.stringify(value));
+const installedEngines = () => ({
+  nodeFound: true,
+  claude: { installed: true, subscription: false },
+  codex: { installed: true, subscription: false },
+  gemini: { installed: true, subscription: false },
+});
 const guideDialog = (view) =>
   view.find(() => view.doc.querySelector('[role="dialog"].connection-guide'), "connection guide");
 
@@ -24,7 +30,7 @@ async function chromeFolder(root) {
 }
 
 test("a new install starts the guide in English, offers language only after the AI connects and applies built-in Korean without an AI call", async (t) => {
-  const app = await openApp(t);
+  const app = await openApp(t, { commands: { engines_status: installedEngines } });
   const view = app.view;
   const dialog = await guideDialog(view);
   await view.find(() => dialog.textContent.includes("Codex"), "runner choices");
@@ -71,7 +77,7 @@ test("a new install starts the guide in English, offers language only after the 
 });
 
 test("the guide continues in the same dialog after the AI connects; choosing the work Chrome profile pairs exactly that profile", async (t) => {
-  const app = await openApp(t);
+  const app = await openApp(t, { commands: { engines_status: installedEngines } });
   await chromeFolder(app.root);
   const view = app.view;
   const dialog = await guideDialog(view);
@@ -110,6 +116,8 @@ test("the guide continues in the same dialog after the AI connects; choosing the
   ]);
   assert.equal((await app.backend.invoke("fixture_extension_pair", { code })).ok, true);
   await view.click("연결 확인");
+  await view.find(() => dialog.textContent.includes("Work"), "paired Chrome profile row");
+  await view.click("계속하기");
   await view.button("GitHub로 로그인 (gh)");
   assert.equal(dialog.querySelector(".guide-step-title").textContent, "Git 프로필 (선택)");
   assert.ok(!dialog.querySelector('[data-slot="card"]'));
@@ -152,7 +160,7 @@ test("the guide continues in the same dialog after the AI connects; choosing the
 });
 
 test("deferring Chrome and Git finishes the guide; the browser screen and the guide chat open the same picker and a cancelled profile stays unpaired", async (t) => {
-  const app = await openApp(t, { visible: true });
+  const app = await openApp(t, { visible: true, commands: { engines_status: installedEngines } });
   await chromeFolder(app.root);
   const view = app.view;
   const dialog = await guideDialog(view);

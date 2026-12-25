@@ -60,3 +60,24 @@ fn p78_today_groups_require_a_visible_organization() {
         assert!(group(org).is_err());
     }
 }
+
+#[test]
+fn reveal_extension_respects_isolation_and_existing_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("t2e-chrome-extension.zip");
+    let missing = dir.path().join("missing.zip");
+    std::fs::write(&package, b"zip").unwrap();
+    let mut called = Vec::new();
+    assert_eq!(
+        reveal_extension_with(&package, true, |_| panic!("unexpected open")).unwrap_err(),
+        "Finder is disabled in isolated profiles"
+    );
+    assert!(reveal_extension_with(&missing, false, |_| panic!("unexpected open")).is_err());
+    reveal_extension_with(&package, false, |target| {
+        called.push(target.to_path_buf());
+        Ok(true)
+    })
+    .unwrap();
+    assert_eq!(called, vec![package.clone()]);
+    assert!(reveal_extension_with(&package, false, |_| Ok(false)).is_err());
+}

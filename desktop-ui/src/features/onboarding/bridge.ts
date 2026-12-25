@@ -1,8 +1,9 @@
 import { attempt } from "@/lib/attempt";
-import { isMissingCommand, optionalRead } from "@/lib/error-text";
+import { ignoreOptional, isMissingCommand, optionalRead } from "@/lib/error-text";
 import { fetchRunnerProfilesStatus } from "@/lib/runner-profiles";
 import { signals } from "@/lib/signals";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { useEffect, useState } from "react";
 import { readProfileSection, writeProfileSection } from "../bridge/profile";
 import {
   type ChromeProfile,
@@ -11,6 +12,7 @@ import {
   type LoginStart,
   type PairStatus,
   type PairTicket,
+  type RunnerId,
   createGuide,
 } from "./model";
 
@@ -55,3 +57,24 @@ export const guide = createGuide({
   pairRevoke: (organizationId, profileId) =>
     native<void>("chrome_pair_revoke", { organizationId, profileId }),
 });
+
+export function revealChromeExtension() {
+  return native<void>("chrome_reveal_extension");
+}
+
+export function useOnboardingRunner(): RunnerId | null {
+  const [runner, setRunner] = useState<RunnerId | null>(null);
+  useEffect(() => {
+    const live = true;
+    const read = () => {
+      ignoreOptional(
+        guide.load().then((state) => {
+          if (live) setRunner(state.runner);
+        }),
+      );
+    };
+    read();
+    return signals.guideChange.on(read);
+  }, []);
+  return runner;
+}

@@ -48,6 +48,7 @@ export type Manifest = {
   kind: Kind;
   baseUrl?: string;
   requiresAuth?: boolean;
+  workerSource?: boolean;
   engine?: unknown;
   auth?: "basic" | { header: string };
   provider?:

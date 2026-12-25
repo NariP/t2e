@@ -11,6 +11,7 @@ import { call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { useEffect, useRef, useState } from "react";
 import { AgentProviderSettings } from "./agent-provider-settings";
 import { setBotMotionEnabled } from "./bot-avatar";
+import { DisplayLanguageSettings } from "./display-language-settings";
 import { HideSettings } from "./hide-settings-card";
 import { savedModelSelection } from "./model-settings";
 import { OrganizationManager } from "./organization-manager";
@@ -110,6 +111,7 @@ export function SettingsPanel({
               </div>
             </div>
             <div className="settings-card">
+              <DisplayLanguageSettings />
               <div className="settings-row">
                 <span className="settings-label">
                   테마

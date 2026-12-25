@@ -54,6 +54,53 @@ pub struct PairCode {
     expires_in_seconds: u32,
     package_path: PathBuf,
 }
+fn extension_package_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let packaged = app
+        .path()
+        .resource_dir()
+        .map_err(|e| e.to_string())?
+        .join("chrome/t2e-chrome-extension.zip");
+    if cfg!(debug_assertions) && !packaged.is_file() {
+        let cwd = env::current_dir().map_err(|e| e.to_string())?;
+        let base = if cwd.ends_with("src-tauri") {
+            cwd.parent().unwrap_or(&cwd)
+        } else {
+            &cwd
+        };
+        Ok(base.join(".out/chrome-extension"))
+    } else {
+        Ok(packaged)
+    }
+}
+fn reveal_extension_with(
+    path: &Path,
+    isolated: bool,
+    open: impl FnOnce(&Path) -> Result<bool, String>,
+) -> Result<(), String> {
+    if isolated {
+        return Err("Finder is disabled in isolated profiles".into());
+    }
+    if !path.exists() {
+        return Err("Chrome extension package is unavailable".into());
+    }
+    if !open(path)? {
+        return Err("Could not reveal the Chrome extension in Finder".into());
+    }
+    Ok(())
+}
+#[tauri::command(async)]
+pub fn chrome_reveal_extension(app: AppHandle) -> Result<(), String> {
+    let path = extension_package_path(&app)?;
+    let isolated = crate::dev::isolated() || env::var_os("T2E_PROFILE_ROOT").is_some();
+    reveal_extension_with(&path, isolated, |target| {
+        std::process::Command::new("/usr/bin/open")
+            .arg("-R")
+            .arg(target)
+            .status()
+            .map(|status| status.success())
+            .map_err(|e| e.to_string())
+    })
+}
 #[tauri::command(async)]
 pub fn chrome_pair_start(
     app: AppHandle,
@@ -61,24 +108,7 @@ pub fn chrome_pair_start(
     organization_id: String,
     profile_id: String,
 ) -> Result<PairCode, String> {
-    let packaged = app
-        .path()
-        .resource_dir()
-        .map_err(|e| e.to_string())?
-        .join("chrome/t2e-chrome-extension.zip");
-    let package_path = if cfg!(debug_assertions) && !packaged.is_file() {
-        {
-            let cwd = env::current_dir().map_err(|e| e.to_string())?;
-            let base = if cwd.ends_with("src-tauri") {
-                cwd.parent().unwrap_or(&cwd)
-            } else {
-                &cwd
-            };
-            base.join(".out/chrome-extension")
-        }
-    } else {
-        packaged
-    };
+    let package_path = extension_package_path(&app)?;
     pair_start(&root, &organization_id, &profile_id, package_path)
 }
 pub fn pair_start(

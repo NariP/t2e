@@ -19,19 +19,19 @@ Download the signed and notarized `.dmg` from [GitHub Releases](https://github.c
 1. **Connect AI**\
    Check the profile avatars and connection status for Claude Code, Codex, and Gemini. Select a connected CLI runner and click **Continue**, or sign in with a new isolated profile. To switch profiles during a chat, open the AI runner picker on the left of the composer and select a profile by its avatar.
 2. **Display language**\
-   Choose 한국어 or English.
-3. **Connect Chrome and install the extension (optional)**\
+   Choose 한국어 or English, or click **Continue** to keep the system language. Change it later under **Connections and settings → General → Display language**.
+3. **Connect Chrome (optional)**\
    Install the T2E extension to let the AI automate tasks in Chrome or use the current page as context. Choose **Skip** to set it up later.
 
-   1. In step 3 or the **Chrome connection** settings, choose your organization and select **Connect a Chrome profile**. Pick the profile, then expand **Install the extension**. Open the extension folder at the displayed path in Finder. If the path points to a `.zip` package, copy it out of the app and unzip it first.
+   1. In step 3 or the **Chrome profiles** settings, choose your organization and select **Connect a Chrome profile**. Pick the profile, then expand **Install the extension**. Use **Open in Finder** or **Copy path** for the extension package. If the path points to a `.zip` package, copy it out of the app and unzip it first.
    2. In that Chrome profile, open `chrome://extensions` and turn on **Developer mode** in the upper right.
    3. Click **Load unpacked** and select the extension folder containing `manifest.json`.
-   4. Click the T2E extension icon in the Chrome toolbar and enter the code shown in the guide. Back in t2e, click **Check connection** to confirm the profile is paired with the right organization.
+   4. Click the T2E extension icon in the Chrome toolbar and enter the code shown in the guide. Back in t2e, click **Check connection** to confirm the profile is paired with the right organization, then click **Continue**.
 
 4. **Git profile (optional)**\
    Choose an organization, then sign in to GitHub with an isolated `gh` profile or enter a Git author name and email for that organization.
 
-Open **Connections and settings** at the bottom of the sidebar to reopen the **T2E connection guide** or switch to the **Remote connection** and **Add-ons** tabs. In the collapsed sidebar, use the gear icon. In a narrow window, open the menu at the top left first.
+Open **Connections and settings** at the bottom of the sidebar to switch to the **General** (display language), **Remote connection**, and **Add-ons** tabs (or reopen the **T2E connection guide** if setup was closed before finishing). In the collapsed sidebar, use the gear icon. In a narrow window, open the menu at the top left first.
 
 To use a custom model, register a provider under **Connections and settings → AI · Profiles**, then choose the provider and model in the composer's **Model settings**.
 

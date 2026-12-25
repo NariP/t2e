@@ -1,4 +1,6 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import type { Artifact } from "@/features/artifacts/author";
+import { library } from "@/features/artifacts/client";
 import {
   type Location,
   servers,
@@ -9,30 +11,60 @@ import {
 import {
   DIRECT_WORKER_SOURCE,
   MANUAL_HOST_OPTION,
+  type WorkerAccount,
   buildWorkerConnectPayload,
   discoveredHostOptions,
   formatWorkerSource,
+  mergeWorkerSourceConnectors,
+  workerAccountOptions,
   workerConnectorOptions,
 } from "@/features/jobs/worker-policy";
+import { useText } from "@/features/organizations/language";
 import type { Connector } from "@/lib/connector-spec";
-import { errorMessage } from "@/lib/error-text";
+import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { ALL, currentOrg, useOrganizations } from "@/lib/orgs";
+import { signals } from "@/lib/signals";
 import { useAction } from "@/lib/use-action";
-import { type FormEvent, useState } from "react";
+import { call, nativeWorkspace } from "@/lib/workspace";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 import builtin from "../../connectors/registry.json";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
 
-const connectors = builtin as Connector[];
-const connectorOptions = workerConnectorOptions(connectors);
+const builtinConnectors = builtin as Connector[];
+
+function useWorkerSources(org: string) {
+  const [catalog, setCatalog] = useState<Connector[]>(builtinConnectors);
+  const [artifacts, setArtifacts] = useState<Artifact[]>([]);
+  const [accounts, setAccounts] = useState<WorkerAccount[]>([]);
+  const refresh = useCallback(() => {
+    if (!nativeWorkspace || !org) return;
+    ignoreOptional(call("connector_catalog").then(setCatalog));
+    ignoreOptional(library.list({ org }).then(setArtifacts));
+    ignoreOptional(call("vault_accounts", { org }).then(setAccounts));
+  }, [org]);
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+  signals.connectorsChange.useOn(refresh);
+  signals.vaultChange.useOn(refresh);
+  signals.addonsChange.useOn(refresh);
+  signals.workspaceChange.useOn(refresh);
+  const sources = mergeWorkerSourceConnectors(catalog, artifacts);
+  return { sources, accounts };
+}
 
 function ConnectedServerRow({
   place,
+  sources,
+  accounts,
   busy,
   onDisconnect,
 }: {
   place: Location;
+  sources: Connector[];
+  accounts: WorkerAccount[];
   busy: boolean;
   onDisconnect: () => void;
 }) {
@@ -43,7 +75,7 @@ function ConnectedServerRow({
           <span>{place.name}</span>
           <span className="settings-pill is-ok">연결됨</span>
         </span>
-        <small>{formatWorkerSource(place, connectors)}</small>
+        <small>{formatWorkerSource(place, sources, accounts)}</small>
       </div>
       <Button
         variant="outline"
@@ -87,10 +119,15 @@ function OrganizationServers({
   org: string;
   orgPicker: React.ReactNode;
 }) {
+  const t = useText();
   const remote = servers(useWorkerLocations(org));
   const hosts = useDiscoveredHosts(org);
+  const { sources, accounts } = useWorkerSources(org);
+  const connectorOptions = workerConnectorOptions(sources);
   const [connectorId, setConnectorId] = useState(DIRECT_WORKER_SOURCE);
   const [accountId, setAccountId] = useState("");
+  const accountOptions = workerAccountOptions(accounts, connectorId, t("None", "선택 안 함"));
+  const hasMatchingAccounts = accountOptions.length > 1;
   const [host, setHost] = useState("");
   const [manualAlias, setManualAlias] = useState("");
   const [customName, setCustomName] = useState<string | null>(null);
@@ -141,6 +178,8 @@ function OrganizationServers({
                 <ConnectedServerRow
                   key={place.id}
                   place={place}
+                  sources={sources}
+                  accounts={accounts}
                   busy={busy}
                   onDisconnect={() =>
                     act(async () => {
@@ -174,11 +213,16 @@ function OrganizationServers({
         >
           <div className="settings-row">
             <span className="settings-label">
-              클라우드 커넥터
-              <small>연결 방식과 사용할 클라우드 공급자를 선택합니다.</small>
+              {t("Cloud connector", "클라우드 커넥터")}
+              <small>
+                {t(
+                  "Records the cloud provider and organization account alongside connecting to t2e-worker via the chosen SSH alias.",
+                  "클라우드 공급자와 조직 계정을 출처로 기록하고, 선택한 SSH 별칭의 t2e-worker에 연결합니다.",
+                )}
+              </small>
             </span>
             <Select
-              label="클라우드 커넥터"
+              label={t("Cloud connector", "클라우드 커넥터")}
               value={connectorId}
               options={connectorOptions}
               disabled={busy}
@@ -189,16 +233,26 @@ function OrganizationServers({
             />
           </div>
           {connectorId !== DIRECT_WORKER_SOURCE && (
-            <label className="settings-row">
-              <span className="settings-label">계정 ID (선택)</span>
-              <Input
-                className="max-w-56"
-                maxLength={128}
-                disabled={busy}
+            <div className="settings-row">
+              <span className="settings-label">
+                {t("Account (optional)", "계정 선택 (선택)")}
+                {!hasMatchingAccounts && (
+                  <small>
+                    {t(
+                      "No saved accounts for this connector in this organization.",
+                      "이 조직의 금고에 등록된 계정이 없어요.",
+                    )}
+                  </small>
+                )}
+              </span>
+              <Select
+                label={t("Account (optional)", "계정 선택 (선택)")}
                 value={accountId}
-                onChange={(e) => setAccountId(e.target.value)}
+                options={accountOptions}
+                disabled={busy || !hasMatchingAccounts}
+                onValueChange={setAccountId}
               />
-            </label>
+            </div>
           )}
           {hosts.length > 0 && (
             <div className="settings-row">

@@ -175,7 +175,7 @@ export type LoginAccounts = { origin: string, accounts: Array<LoginAccount>, tic
 export type LoginFilled = { filled: boolean, };
 export type LoginStarted = { id: string, state: string, };
 export type Make = { models: Array<string>, resolutions?: Array<string>, duration?: Range, references: number, body?: JsonValue, taskAt?: string, };
-export type Manifest = { schemaVersion: number, packageId: string, name: string, version: string, tools?: Array<Declaration>, prompt?: string, } & ({ "kind": "connector", baseUrl: string, requiresAuth?: boolean, provider?: Provider, auth?: Auth, engine?: Engine, actions: Array<ConnectorAction>, } | { "kind": "addon", panels: Array<Panel>, headers: Array<Header>, scripts: Array<string>, pages?: Array<Page>, settings?: Array<AddonSetting>, } | { "kind": "workflow", steps: Steps, inputs?: { [key in string]: JsonValue }, calls?: Array<ToolStep>, } | { "kind": "script", steps: Array<string>, calls?: Array<ToolStep>, });
+export type Manifest = { schemaVersion: number, packageId: string, name: string, version: string, tools?: Array<Declaration>, prompt?: string, } & ({ "kind": "connector", baseUrl: string, requiresAuth?: boolean, provider?: Provider, auth?: Auth, engine?: Engine, workerSource?: boolean, actions: Array<ConnectorAction>, } | { "kind": "addon", panels: Array<Panel>, headers: Array<Header>, scripts: Array<string>, pages?: Array<Page>, settings?: Array<AddonSetting>, } | { "kind": "workflow", steps: Steps, inputs?: { [key in string]: JsonValue }, calls?: Array<ToolStep>, } | { "kind": "script", steps: Array<string>, calls?: Array<ToolStep>, });
 export type MarketplacePackage = { origin: string, commit: string, bundle: Bundle, };
 export type MarketplaceReply = Catalog | MarketplacePackage;
 export type MemoryLimits = { lineChars: number, lessons: number, lessonChars: number, };
@@ -401,6 +401,7 @@ export type NativeCommandReplies = {
   choose_vault_transfer: VaultTransferReview | null;
   chrome_link_settings: ChromeLinkSettings;
   chrome_open_url: ChromeOpened;
+  chrome_reveal_extension: null;
   chrome_review_receipts: Array<ChromeReceipt>;
   cloud_build_commit: BuildDecisionReceipt;
   cloud_build_list: CloudBuildQueue;
@@ -453,6 +454,7 @@ export type NativeCommandReplies = {
   message_feedback: Array<MessageFeedback>;
   model_catalog: Array<RunnerModel>;
   mutate_app_record: JsonValue;
+  open_accessibility_settings: null;
   overlay_settings: OverlaySettings;
   overlay_settings_set: OverlaySettings;
   overlay_shortcut_forget: OverlaySettings;

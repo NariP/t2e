@@ -63,6 +63,21 @@ fn preview_rejects_secrets_invalid_paths_and_missing_entry_without_writing() {
 }
 
 #[test]
+fn connector_manifest_accepts_worker_source_and_defaults_to_false() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = request(
+        dir.path(),
+        json!({"op":"preview","bundle":bundle("connector","Plain")}),
+    )
+    .unwrap();
+    assert_eq!(plain["manifest"].get("workerSource"), None);
+    let mut cloud = bundle("connector", "Private Cloud");
+    cloud["manifest"]["workerSource"] = json!(true);
+    let preview = request(dir.path(), json!({"op":"preview","bundle":cloud})).unwrap();
+    assert_eq!(preview["manifest"]["workerSource"], json!(true));
+}
+
+#[test]
 fn all_four_kinds_export_independent_snapshots_with_companion_files() {
     let dir = tempfile::tempdir().unwrap();
     for (kind, folder) in [

@@ -24,7 +24,8 @@ export function providerChoices(
 ) {
   return runnerChoices.map((choice) => {
     const engine = engines?.[choice.id];
-    const entries = profiles?.providers?.[choice.id]?.profiles ?? [];
+    const provider = profiles?.providers?.[choice.id];
+    const entries = provider?.profiles ?? [];
     const accounts = filterVisibleProfiles(entries, hide)
       .filter((profile) => profile.connected)
       .map((profile) => {
@@ -40,30 +41,45 @@ export function providerChoices(
         hint: masked ? choice.name : hint || choice.name,
       });
     }
-    return { ...choice, accounts, signedIn: accounts.length > 0 };
+    const knownInstall = engine?.installed !== undefined || provider?.installed !== undefined;
+    const installed = knownInstall ? Boolean(engine?.installed || provider?.installed) : true;
+    return { ...choice, accounts, signedIn: accounts.length > 0, installed };
   });
 }
 
 type Choice = ReturnType<typeof providerChoices>[number];
 
-function ProfileStatus({ accounts, ko, id }: { accounts: Account[]; ko: boolean; id: string }) {
+function missingAccountLabel(installed: boolean, ko: boolean) {
+  const t = (en: string, koText: string) => (ko ? koText : en);
+  if (!installed) return t("Install CLI", "설치 필요");
+  return t("Sign in", "로그인 필요");
+}
+
+function ProfileStatus({
+  accounts,
+  installed,
+  ko,
+  id,
+}: { accounts: Account[]; installed: boolean; ko: boolean; id: string }) {
+  const t = (en: string, koText: string) => (ko ? koText : en);
   const [first] = accounts;
-  if (!first)
+  if (!first) {
     return (
       <span id={id} className="guide-provider-status">
-        {ko ? "로그인 필요" : "Sign in"}
+        {missingAccountLabel(installed, ko)}
       </span>
     );
+  }
   const avatars = accounts.slice(0, 3).map(({ id, hint }, index) => (
     <Avatar size="sm" key={id}>
       <AvatarFallback aria-hidden="true">{avatarInitials(hint)}</AvatarFallback>
       <AvatarBadge>
-        {index === 0 && <span className="sr-only">{ko ? "로그인됨" : "Signed in"}</span>}
+        {index === 0 && <span className="sr-only">{t("Signed in", "로그인됨")}</span>}
       </AvatarBadge>
     </Avatar>
   ));
   const multiple = accounts.length > 1;
-  const count = ko ? `${accounts.length}개 프로필` : `${accounts.length} profiles`;
+  const count = t(`${accounts.length} profiles`, `${accounts.length}개 프로필`);
   return (
     <span id={id} className="guide-avatar-pill" title={accounts.map(({ hint }) => hint).join(", ")}>
       {multiple ? <AvatarGroup>{avatars}</AvatarGroup> : avatars}
@@ -91,8 +107,9 @@ export function ProviderCards({
   providerIcon: ProviderIcon,
   onSelect,
 }: Props) {
+  const t = (en: string, koText: string) => (ko ? koText : en);
   const prefix = useId();
-  if (!choices.length) return <output>{ko ? "불러오는 중…" : "Loading…"}</output>;
+  if (!choices.length) return <output>{t("Loading…", "불러오는 중…")}</output>;
   return (
     <div className="guide-providers">
       {choices.map((choice) => {
@@ -109,7 +126,12 @@ export function ProviderCards({
           >
             {ProviderIcon && <ProviderIcon provider={choice.id} />}
             <span>{choice.name}</span>
-            <ProfileStatus accounts={choice.accounts} ko={ko} id={statusId} />
+            <ProfileStatus
+              accounts={choice.accounts}
+              installed={choice.installed}
+              ko={ko}
+              id={statusId}
+            />
           </Action>
         );
       })}

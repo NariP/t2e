@@ -1,7 +1,7 @@
 import { signals } from "@/lib/signals";
 import { nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import type { ReactNode } from "react";
-import { ConnectionGuideLabel } from "./connection-guide";
+import { ConnectionGuideLabel, useGuideFinished } from "./connection-guide";
 import { Button } from "./ui/button";
 import { AppTabs } from "./ui/tabs";
 
@@ -14,11 +14,12 @@ export function SettingsTabs({
   setTab: (tab: string) => void;
   children: ReactNode;
 }) {
+  const guideFinished = useGuideFinished();
   return (
     <>
       <div className="flex items-center justify-between gap-3 px-6 pt-[18px]">
         <h2 className="m-0 text-lg font-bold">연결 및 설정</h2>
-        {!remoteWorkspace && (
+        {!remoteWorkspace && !guideFinished && (
           <Button variant="outline" size="sm" onClick={() => signals.openGuide.send()}>
             <ConnectionGuideLabel />
           </Button>
