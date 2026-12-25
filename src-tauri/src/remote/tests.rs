@@ -624,47 +624,6 @@ async fn paired_mobile_views_read_the_selected_workspaces_through_http() {
             .status(),
         StatusCode::FORBIDDEN
     );
-    for path in [
-        "/",
-        "/mobile.mjs",
-        "/install.mjs",
-        "/sw.js",
-        "/manifest.webmanifest",
-        "/icon-192.png",
-        "/icon-512.png",
-    ] {
-        let res = router
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri(path)
-                    .header("host", host)
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-        assert_eq!(res.headers()["cache-control"], "no-store");
-        let payload = to_bytes(res.into_body(), 65536).await.unwrap();
-        match path {
-            "/" => assert!(std::str::from_utf8(&payload)
-                .unwrap()
-                .contains("Add to Home Screen")),
-            "/manifest.webmanifest" => {
-                let v: serde_json::Value = serde_json::from_slice(&payload).unwrap();
-                assert_eq!(v["display"], "standalone");
-            }
-            "/icon-192.png" | "/icon-512.png" => assert_eq!(&payload[..8], b"\x89PNG\r\n\x1a\n"),
-            "/install.mjs" => assert!(std::str::from_utf8(&payload)
-                .unwrap()
-                .contains("t2e.remote.theme")),
-            "/sw.js" => assert!(std::str::from_utf8(&payload)
-                .unwrap()
-                .contains("url.pathname")),
-            _ => assert!(std::str::from_utf8(&payload).unwrap().contains("installUi")),
-        }
-    }
     revoke(
         &mut db,
         devices(&model::database(root.path()).unwrap()).unwrap()[0]["id"]
@@ -845,10 +804,16 @@ async fn snapshot_http_route_uses_pairing_and_never_serves_active_html() {
         .unwrap()
         .publish("alpha", Payload::file(&file).unwrap(), 3, now)
         .unwrap();
-    let app = super::http::with_previews(
+    let app = super::http::with_assets(
         root.path().into(),
         "https://fixture.ts.net".into(),
         snapshots.clone(),
+        std::sync::Arc::new(|_| None),
+        super::Host {
+            app: None,
+            resume: std::sync::Arc::new(|_| {}),
+            answer: None,
+        },
     );
     let get = |token: &str| {
         Request::builder()
@@ -1009,11 +974,16 @@ async fn phone_answers_schedule_the_scoped_followup_without_an_open_conversation
     let token = pair(&mut db, &code, "Phone", now).unwrap();
     let posted = Arc::new(Mutex::new(Vec::new()));
     let capture = posted.clone();
-    let router = super::http::with_resume(
+    let router = super::http::with_assets(
         root.path().into(),
         "https://phone.example.test".into(),
         Default::default(),
-        Arc::new(move |t| capture.lock().unwrap().push(t)),
+        Arc::new(|_| None),
+        super::Host {
+            app: None,
+            resume: Arc::new(move |t| capture.lock().unwrap().push(t)),
+            answer: None,
+        },
     );
     let body = json!({"kind":"answer","thread":thread,"id":id,"answer":"green"}).to_string();
     let call = |cookie: &str| {
@@ -1493,8 +1463,17 @@ async fn multi_org_preview_uses_each_allowed_scope_and_hides_other_snapshots() {
     let mut db = model::database(dir.path()).unwrap();
     let token = multi_phone(dir.path(), &mut db);
     let bank = Shared::default();
-    let app =
-        super::http::with_previews(dir.path().into(), "https://phone.test".into(), bank.clone());
+    let app = super::http::with_assets(
+        dir.path().into(),
+        "https://phone.test".into(),
+        bank.clone(),
+        std::sync::Arc::new(|_| None),
+        super::Host {
+            app: None,
+            resume: std::sync::Arc::new(|_| {}),
+            answer: None,
+        },
+    );
     for org in ["a", "b", "c"] {
         let id = bank
             .lock()

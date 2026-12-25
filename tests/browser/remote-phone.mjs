@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { request } from "node:http";
 import { createInterface } from "node:readline";
-import { SourceTextModule } from "node:vm";
-import { CookieJar, JSDOM } from "jsdom";
+import { CookieJar } from "jsdom";
+import { buildDesktop, mountDesktop } from "../desktop/dom-fixture.mjs";
 
 const [port, otherThread] = process.argv.slice(2);
 assert.match(port, /^\d+$/);
@@ -23,11 +23,11 @@ function native(command, args = {}) {
 }
 const timer = setTimeout(() => {
   throw Error("Timed out driving the isolated phone");
-}, 45000);
-const issued = [];
+}, 120000);
 const remote = (action) => native("remote_control", { action });
 let phone;
 try {
+  const bundle = await buildDesktop();
   const address = (await remote({ kind: "enable" })).url;
   assert.equal(address, "https://phone.example.ts.net:8443");
   const issue = async () => {
@@ -35,26 +35,24 @@ try {
     const value = await remote({ kind: "issue", organization: "work", writable: false });
     const after = Math.floor(Date.now() / 1000);
     assert.ok(value.expires >= before + 300 && value.expires <= after + 300);
-    issued.push(value.code);
     return value.code;
   };
   const unexpected = [];
   const jar = new CookieJar();
   const replies = [];
-  function denyTransport() {
-    unexpected.push("phone transport");
-    throw new Error("Unexpected phone transport");
-  }
   const send = async (path, options = {}) => {
     const url = new URL(path, address);
-    if (url.origin !== address) denyTransport();
+    if (url.origin !== address) {
+      unexpected.push(url.href);
+      throw new Error("Unexpected phone transport");
+    }
     const cookie = await jar.getCookieString(url.href);
     const response = await new Promise((done, fail) => {
       const req = request(
         {
           host: "127.0.0.1",
           port: Number(port),
-          path: url.pathname,
+          path: url.pathname + url.search,
           method: options.method ?? "GET",
           headers: {
             ...options.headers,
@@ -84,78 +82,85 @@ try {
     replies.push({ path: url.pathname, status: response.status });
     return response;
   };
-  phone = new JSDOM(await (await send("/")).text(), {
-    url: address,
-    runScripts: "outside-only",
-    cookieJar: jar,
-  });
-  const w = phone.window;
-  Object.assign(w, {
-    fetch: send,
-    XMLHttpRequest: denyTransport,
-    WebSocket: denyTransport,
-    EventSource: denyTransport,
-  });
-  w.navigator.sendBeacon = denyTransport;
-  const context = phone.getInternalVMContext();
-  const source = async (url) =>
-    new SourceTextModule(await (await send(url)).text(), {
-      context,
-      identifier: new URL(url, address).href,
-    });
-  const entry = await source("/mobile.mjs");
-  await entry.link((specifier, module) => source(new URL(specifier, module.identifier).href));
-  await entry.evaluate();
-  const el = (id) => w.document.getElementById(id);
-  const wait = (check, name) =>
-    new Promise((resolve, reject) => {
-      const shown = () => {
-        if (!check()) return;
-        observer.disconnect();
-        clearTimeout(late);
-        resolve();
-      };
-      const observer = new w.MutationObserver(shown);
-      const late = setTimeout(() => {
-        observer.disconnect();
-        reject(Error(`Phone did not show ${name}. Status: ${el("status").textContent}`));
-      }, 2000);
-      observer.observe(w.document, {
-        subtree: true,
-        childList: true,
-        characterData: true,
-        attributes: true,
-      });
-      shown();
-    });
-  await wait(() => el("status").textContent === "Pair this phone", "initial pairing");
-  const pair = (code) => {
-    const form = el("pair");
-    form.elements.code.value = code;
-    form.elements.name.value = "Synthetic phone";
-    form.requestSubmit();
+  const root = await send("/");
+  assert.equal(root.status, 307);
+  assert.equal(root.headers.get("location"), "/remote");
+  const shell = await send("/remote");
+  assert.equal(shell.status, 200);
+  assert.match(shell.headers.get("content-type"), /text\/html/);
+  assert.match(await shell.text(), /<div id="root"><\/div>/);
+  phone = mountDesktop(
+    bundle,
+    {},
+    {
+      path: `${address}/remote`,
+      visible: true,
+      configureWindow(w) {
+        w.isTauri = false;
+        w.__TAURI_INTERNALS__ = undefined;
+        w.fetch = (url, init = {}) => send(String(url), init);
+      },
+    },
+  );
+  const { doc, find } = phone;
+  const w = doc.defaultView;
+  const text = () => doc.body.textContent;
+  const composerSelector = 'textarea[aria-label="원격 작업 요청"]';
+  const pairForm = () => doc.querySelector("main.remote-login form");
+  await find(pairForm, "initial pairing form");
+  const pair = async (code) => {
+    await phone.field("기기 이름", "Synthetic phone");
+    await phone.field("8자리 연결 코드", code);
+    (await phone.button("연결")).click();
   };
   const expired = await issue();
   await native("expire_code");
-  pair(expired);
-  await wait(
-    () => el("status").textContent === "Invalid or expired pairing code",
+  const before = replies.length;
+  await pair(expired);
+  const rejection = await find(
+    () => doc.querySelector("main.remote-login [role=alert]"),
     "expired code rejection",
   );
+  assert.match(rejection.textContent, /\S/);
+  assert.deepEqual(
+    replies.slice(before).find((reply) => reply.path === "/api/pair"),
+    { path: "/api/pair", status: 401 },
+  );
+  assert.ok(pairForm());
   const code = await issue();
-  pair(code);
-  await wait(() => el("threads").querySelector("button"), "scoped thread list");
-  assert.equal(el("pair").hidden, true);
+  await pair(code);
+  await find(() => !pairForm(), "paired");
+  const press = async (label, name) =>
+    (
+      await find(
+        () =>
+          [...doc.querySelectorAll("button")].find(
+            (el) =>
+              !el.disabled &&
+              (el.getAttribute("aria-label") === label || el.textContent.includes(label)),
+          ),
+        name,
+      )
+    ).click();
+  await press("메뉴 열기", "phone menu");
+  await press("Reporter", "the shared bot");
+  await find(
+    () => text().includes("Atelier forecast") && text().includes("Selected organization body"),
+    "scoped conversation",
+  );
   const cookie = await jar.getCookies(`${address}/api/command`);
   assert.equal(cookie.length, 1);
   assert.ok(cookie[0].httpOnly && cookie[0].secure && cookie[0].sameSite === "strict");
-  assert.equal(w.document.cookie, "");
+  assert.equal(doc.cookie, "");
   const post = (path, body) =>
     send(path, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
+  const stale = await post("/api/pair", { code: expired, name: "Second phone" });
+  assert.equal(stale.status, 401);
+  assert.deepEqual(await stale.json(), { error: "Invalid or expired pairing code" });
   assert.equal((await post("/api/pair", { code, name: "Second phone" })).status, 401);
   assert.equal((await post("/api/command", { kind: "read", id: otherThread })).status, 403);
   const listing = await (await post("/api/command", { kind: "threads" })).json();
@@ -173,15 +178,11 @@ try {
     ).status,
     403,
   );
-  assert.match(el("threads").textContent, /Atelier forecast/);
-  assert.doesNotMatch(w.document.body.textContent, /Family expenses|Personal organization body/);
-  el("threads").querySelector("button").click();
-  await wait(
-    () => el("messages").textContent.includes("Selected organization body"),
-    "scoped conversation",
-  );
-  assert.equal(el("draft").hidden, true);
-  assert.equal(el("title").textContent, "Atelier forecast");
+  await find(() => text().includes("Selected organization body"), "scoped conversation body");
+  assert.doesNotMatch(text(), /Family expenses|Personal organization body/);
+  const composer = await find(() => doc.querySelector(composerSelector), "read-only composer");
+  assert.equal(composer.placeholder, "조회 전용으로 연결되어 있어요");
+  assert.equal(composer.disabled, true);
   const paired = (await remote({ kind: "status" })).devices;
   assert.deepEqual(
     paired.map((device) => [device.name, device.organization, device.writable]),
@@ -189,19 +190,17 @@ try {
   );
   const after = await remote({ kind: "revoke", id: paired[0].id });
   assert.deepEqual(after.devices, []);
-  el("refresh").click();
-  await wait(() => el("status").textContent === "Device disconnected", "revoked response");
-  assert.deepEqual(replies.at(-1), { path: "/api/command", status: 401 });
-  assert.equal(el("pair").hidden, false);
-  assert.ok(el("conversation").hidden && el("workspace").hidden);
-  assert.equal(el("draft").elements.draft.value, "");
-  assert.doesNotMatch(
-    w.document.body.textContent,
-    /Atelier forecast|Selected organization body|Synthetic response/,
+  const revoked = replies.length;
+  w.dispatchEvent(new w.Event("online"));
+  await find(() => pairForm(), "pairing form after revoke");
+  assert.ok(
+    replies.slice(revoked).some((reply) => reply.path === "/api/command" && reply.status === 401),
   );
+  assert.ok(!doc.querySelector(composerSelector));
+  assert.doesNotMatch(text(), /Atelier forecast|Selected organization body|Synthetic response/);
   assert.deepEqual(unexpected, []);
 } finally {
-  phone?.window.close();
+  phone?.close();
   input.close();
   process.stdin.unref();
   clearTimeout(timer);

@@ -181,7 +181,7 @@ async function installPet(backend) {
   });
 }
 
-test("the pet window re-reads exactly once per pet update and stops its two-second poll once events flow", async (t) => {
+test("the pet window re-reads exactly once per change event and stops its two-second poll once events flow", async (t) => {
   const clock = uiClock({ intervals: true });
   const app = await openApp(t, { language: "ko" });
   await installPet(app.backend);
@@ -204,19 +204,19 @@ test("the pet window re-reads exactly once per pet update and stops its two-seco
   const polled = reads();
   await clock.advance(2000);
   await pet.find(() => reads() > polled, "polls before any event");
-  pet.emit("t2e:pet-update", null);
+  pet.emit("t2e:jobs", null);
   await pet.find(() => reads() > polled + 1, "read after the event");
   await settle();
   const quiet = reads();
   let expected = quiet;
-  for (const name of ["t2e:pet-update", "t2e:jobs", "t2e:workspace-changed"]) {
+  for (const name of ["t2e:jobs", "t2e:workspace-changed"]) {
     expected++;
     pet.emit(name, null);
     await pet.find(() => reads() === expected, "read after the update");
   }
-  assert.equal(reads(), quiet + 3);
+  assert.equal(reads(), quiet + 2);
   await clock.advance(4200);
-  assert.equal(reads(), quiet + 3);
+  assert.equal(reads(), quiet + 2);
 });
 
 test("bot flows do not reload on a timer while idle and reload once per job update", async (t) => {
@@ -301,6 +301,6 @@ test("when change events are active, idle conversation list and pet window do no
   const petQuiet = petReads();
   await clock.advance(3200);
   assert.equal(petReads(), petQuiet, "no 2s pet idle polling when change events are active");
-  pet.emit("t2e:pet-update", null);
+  pet.emit("t2e:jobs", null);
   await pet.find(() => petReads() > petQuiet, "pet reads on update event");
 });

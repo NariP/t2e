@@ -102,6 +102,47 @@ async fn remote_assets_are_restricted_to_the_bundle() {
 }
 
 #[tokio::test]
+async fn home_screen_files_come_from_the_bundle_brand_and_the_service_worker() {
+    let dir = tempfile::tempdir().unwrap();
+    let router = http::with_assets(
+        dir.path().into(),
+        ORIGIN.into(),
+        Default::default(),
+        std::sync::Arc::new(|path| match path {
+            "brand/t2e.webmanifest" => Some(br#"{"display":"standalone"}"#.to_vec()),
+            "brand/t2e-home-192.png" => Some(b"\x89PNG192".to_vec()),
+            "brand/t2e-home-512.png" => Some(b"\x89PNG512".to_vec()),
+            _ => None,
+        }),
+        super::Host {
+            answer: None,
+            resume: std::sync::Arc::new(|_| {}),
+            app: None,
+        },
+    );
+    for (path, mime, body) in [
+        (
+            "/manifest.webmanifest",
+            "application/manifest+json",
+            "standalone",
+        ),
+        ("/icon-192.png", "image/png", "PNG192"),
+        ("/icon-512.png", "image/png", "PNG512"),
+        ("/sw.js", "javascript", "url.pathname"),
+    ] {
+        let res = send(&router, path, "", Value::Null).await;
+        assert_eq!(res.status(), 200, "{path}");
+        assert_eq!(res.headers()["cache-control"], "no-store", "{path}");
+        assert!(res.headers()["content-type"]
+            .to_str()
+            .unwrap()
+            .contains(mime));
+        let bytes = to_bytes(res.into_body(), 65536).await.unwrap();
+        assert!(String::from_utf8_lossy(&bytes).contains(body), "{path}");
+    }
+}
+
+#[tokio::test]
 async fn logout_revokes_both_command_and_rpc_access() {
     let dir = tempfile::tempdir().unwrap();
     let mut db = database(dir.path()).unwrap();

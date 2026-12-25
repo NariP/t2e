@@ -26,10 +26,11 @@ impl Phone {
         let writer = issue("personal", true);
         let reader = issue("personal", false);
         let other = issue("other", true);
-        let router = http::with_host(
+        let router = http::with_assets(
             dir.path().into(),
             ORIGIN.into(),
             Default::default(),
+            std::sync::Arc::new(|_| None),
             super::super::Host {
                 resume: std::sync::Arc::new(|_| {}),
                 app: None,

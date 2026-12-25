@@ -396,7 +396,6 @@ fn main() {
                 t2e::weather_location::weather_forecast,
                 storage::creative::creative_index,
                 storage::creative::creative_action,
-                t2e::desktop_pet::pet_track,
                 t2e::desktop_pet::pet_set,
                 t2e::desktop_pet::pet_status,
                 t2e::desktop_pet::pet_drag,

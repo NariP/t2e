@@ -137,7 +137,7 @@ flowchart LR
 | [`integrations/remote-client/`](integrations/remote-client/README.md) | 원격 접속용 기기 페어링 |
 | [`integrations/chrome-extension/`](integrations/chrome-extension/) | `integrations/chrome-host/`의 네이티브 메시징 호스트와 연결하는 Chrome 확장 프로그램 |
 | [`integrations/simulator/`](integrations/simulator/) | iOS 및 Android 시뮬레이터 제어 |
-| [`integrations/mobile/`](integrations/mobile/) | 모바일 웹 앱 |
+| [`integrations/mobile/`](integrations/mobile/) | 폰 화면의 서비스 워커. 화면 자체는 `desktop-ui`의 `/remote` 페이지 |
 | [`integrations/telegram/`](integrations/telegram/) | Telegram 브리지 |
 | [`integrations/webview/`](integrations/webview/) | 로그인 및 문의 양식 스크립트 |
 | [`vendor/`](vendor/) | 버전을 고정한 에이전트, UI, 모바일, 작업 큐 키트 |

@@ -137,7 +137,7 @@ flowchart LR
 | [`integrations/remote-client/`](integrations/remote-client/README.md) | Device pairing for remote access |
 | [`integrations/chrome-extension/`](integrations/chrome-extension/) | Chrome extension paired with the native messaging host in `integrations/chrome-host/` |
 | [`integrations/simulator/`](integrations/simulator/) | iOS and Android simulator controls |
-| [`integrations/mobile/`](integrations/mobile/) | Mobile web app |
+| [`integrations/mobile/`](integrations/mobile/) | Service worker for the phone screen; the screen itself is the `/remote` page of `desktop-ui` |
 | [`integrations/telegram/`](integrations/telegram/) | Telegram bridge |
 | [`integrations/webview/`](integrations/webview/) | Login and contact form scripts |
 | [`vendor/`](vendor/) | Pinned agent, UI, mobile, and task queue kits |

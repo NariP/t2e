@@ -739,6 +739,102 @@ test("leaving the phone screen while dictating stops the mic and keeps the words
   await view.button("마이크로 입력");
   assert.equal(composer.value, "said before leaving");
 });
+function phoneMicrophone(w: Window & typeof globalThis) {
+  const mic = { hear: (_text: string) => {} };
+  Object.assign(w, { isTauri: false, isSecureContext: true });
+  Object.assign(w, {
+    SpeechRecognition: class {
+      onstart?: () => void;
+      onresult?: (event: { results: { transcript: string }[][] }) => void;
+      start() {
+        mic.hear = (transcript) => this.onresult?.({ results: [[{ transcript }]] });
+        this.onstart?.();
+      }
+      stop() {}
+      abort() {}
+    },
+  });
+  return mic;
+}
+const micButton = (doc: Document) =>
+  [...doc.querySelectorAll("button")].find(
+    (el) => el.getAttribute("aria-label") === "마이크로 입력",
+  );
+test("words dictated in one phone conversation never land in the next one", async (t) => {
+  const view = await paired(t, true, true, true);
+  const w = view.doc.defaultView;
+  const mic = phoneMicrophone(w);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  await view.click("마이크로 입력");
+  await view.button("음성 입력 완료");
+  mic.hear("meant for Today");
+  await view.find(
+    () => view.doc.querySelector(".voice-input output")?.textContent === "meant for Today",
+    "live transcript",
+  );
+  w.openCaptureSource({ sessionId: "source", messageId: "1" });
+  await view.find(
+    () => (w.localStorage.getItem("t2e.remote.lastConversation") || "").includes("source"),
+    "the other conversation",
+  );
+  await view.button("마이크로 입력");
+  mic.hear("late words");
+  await afterOtherAnswers();
+  const composer = view.doc.querySelector(".remote-compose-dock textarea");
+  assert.equal(composer.value, "");
+  assert.doesNotMatch(view.doc.body.textContent, /meant for Today|late words/);
+});
+test("a read-only phone offers no dictation into its composer", async (t) => {
+  const view = await paired(t, true, false);
+  phoneMicrophone(view.doc.defaultView);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  const button = await view.find(() => micButton(view.doc), "microphone button");
+  assert.equal(button.disabled, true);
+});
+test("the phone offers Add to Home Screen only after the browser allows it, opens the prompt on a tap, and keeps the chosen theme", async (t) => {
+  const view = await paired(t, true, true);
+  const w = view.doc.defaultView;
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  const offer = () =>
+    [...view.doc.querySelectorAll(".remote-drawer button")].find((el) =>
+      el.textContent.includes("홈 화면에 추가"),
+    );
+  await view.click("메뉴 열기");
+  await view.find(() => view.doc.querySelector(".remote-drawer"), "menu");
+  assert.ok(!offer());
+  let prompts = 0;
+  const request = Object.assign(new w.Event("beforeinstallprompt", { cancelable: true }), {
+    prompt: async () => {
+      prompts++;
+    },
+  });
+  w.dispatchEvent(request);
+  assert.equal(request.defaultPrevented, true);
+  const button = await view.find(offer, "home screen offer");
+  assert.equal(prompts, 0);
+  button.click();
+  await view.find(() => prompts === 1, "install prompt");
+  await view.find(() => !offer(), "offer used once");
+  w.dispatchEvent(
+    Object.assign(new w.Event("beforeinstallprompt", { cancelable: true }), {
+      prompt: async () => {},
+    }),
+  );
+  await view.find(offer, "offer again");
+  w.dispatchEvent(new w.Event("appinstalled"));
+  await view.find(() => !offer(), "installed");
+  const dark = await view.find(
+    () =>
+      [...view.doc.querySelectorAll('.remote-theme [role="tab"]')].find(
+        (el) => el.textContent === "다크",
+      ),
+    "dark theme",
+  );
+  dark.dispatchEvent(new w.MouseEvent("mousedown", { bubbles: true, button: 0 }));
+  dark.click();
+  await view.find(() => view.doc.documentElement.classList.contains("dark"), "dark page");
+  assert.equal(w.localStorage.getItem("t2e.remote.theme"), "dark");
+});
 test("the phone keeps a conversation it just left and returns to Today after a long absence", async (t) => {
   const view = await paired(t, true, true, true);
   const w = view.doc.defaultView;

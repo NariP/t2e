@@ -822,7 +822,6 @@ fn main() -> Result<(), String> {
     let mut mcp = mcp_fixture::Mcp::default();
     let mut env_preview = None;
     let mut transfer = None;
-    let pet = t2e::desktop_pet::Pet::default();
     let mut pet_open = root
         .read("desktop-pet")
         .map_err(|e| e.to_string())?
@@ -1051,7 +1050,7 @@ fn main() -> Result<(), String> {
                 }
                 "pet_status" => {
                     t2e::desktop_pet::require(&root)?;
-                    let mut data = t2e::desktop_pet::snapshot(&root, &pet)?;
+                    let mut data = t2e::desktop_pet::snapshot(&root)?;
                     data["enabled"] = json!(pet_open);
                     data["language"] = json!("en");
                     Ok(data)
@@ -1060,19 +1059,11 @@ fn main() -> Result<(), String> {
                     t2e::desktop_pet::require(&root)?;
                     t2e::desktop_pet::target(
                         &root,
-                        &pet,
                         args["thread"].as_str().ok_or("Missing conversation")?,
                     )
                 }
                 "pet_drag" => Ok(Value::Null),
                 "change_events_active" => Ok(json!(t2e::changes::is_active())),
-                "pet_track" => {
-                    pet.track(
-                        args["thread"].as_str().ok_or("Missing conversation")?,
-                        args["active"].as_bool().ok_or("Invalid state")?,
-                    )?;
-                    Ok(Value::Null)
-                }
                 "collector_status" => serde_json::to_value(t2e::inbox::collector::status(
                     &db,
                     args["organization"].as_str().ok_or("Organization missing")?,

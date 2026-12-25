@@ -109,11 +109,6 @@
   font-size: 16px;
   outline: none;
 }
-.project-workspace .work-compose .engine-tools {
-  display: inline-flex;
-  margin: 0;
-  align-items: center;
-}
 @container (max-width: 560px) {
   .project-workspace .work-compose .model-settings {
     flex: 1;

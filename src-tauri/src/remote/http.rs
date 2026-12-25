@@ -19,7 +19,7 @@ struct Context {
     origin: String,
     previews: super::previews::Shared,
     host: super::Host,
-    assets: Option<super::assets::Loader>,
+    assets: super::assets::Loader,
 }
 fn deny(code: StatusCode, error: &str) -> Response {
     (code, Json(json!({"error":error}))).into_response()
@@ -353,9 +353,7 @@ async fn page(
     response
 }
 async fn asset(State(c): State<Context>, uri: axum::http::Uri) -> Response {
-    let Some(loader) = c.assets else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
+    let loader = c.assets;
     tokio::task::spawn_blocking(move || {
         let path = match uri.path() {
             "/remote/" => "/remote",
@@ -369,54 +367,18 @@ async fn asset(State(c): State<Context>, uri: axum::http::Uri) -> Response {
     .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
 }
 #[cfg(test)]
-fn file(content_type: &'static str, bytes: &'static [u8]) -> Response {
-    ([(header::CONTENT_TYPE, content_type)], Body::from(bytes)).into_response()
-}
-#[cfg(test)]
 pub fn router(root: PathBuf, origin: String) -> Router {
-    with_previews(root, origin, Default::default())
-}
-#[cfg(test)]
-pub(super) fn with_previews(
-    root: PathBuf,
-    origin: String,
-    previews: super::previews::Shared,
-) -> Router {
-    with_resume(root, origin, previews, std::sync::Arc::new(|_| {}))
-}
-#[cfg(test)]
-pub(super) fn with_resume(
-    root: PathBuf,
-    origin: String,
-    previews: super::previews::Shared,
-    resume: std::sync::Arc<dyn Fn(String) + Send + Sync>,
-) -> Router {
-    with_host(
+    with_assets(
         root,
         origin,
-        previews,
+        Default::default(),
+        std::sync::Arc::new(|_| None),
         super::Host {
             app: None,
-            resume,
+            resume: std::sync::Arc::new(|_| {}),
             answer: None,
         },
     )
-}
-#[cfg(test)]
-pub(super) fn with_host(
-    root: PathBuf,
-    origin: String,
-    previews: super::previews::Shared,
-    host: super::Host,
-) -> Router {
-    let ctx = Context {
-        root,
-        origin,
-        previews,
-        host,
-        assets: None,
-    };
-    routes(legacy(), ctx)
 }
 pub(super) fn with_assets(
     root: PathBuf,
@@ -429,7 +391,7 @@ pub(super) fn with_assets(
         root,
         origin,
         previews,
-        assets: Some(assets),
+        assets,
         host,
     };
     routes(
@@ -441,113 +403,6 @@ pub(super) fn with_assets(
             .fallback(get(asset)),
         ctx,
     )
-}
-#[cfg(test)]
-fn legacy() -> Router<Context> {
-    use axum::response::Html;
-    Router::new()
-        .route(
-            "/remote",
-            get(|| async { axum::response::Redirect::temporary("/") }),
-        )
-        .route(
-            "/remote/",
-            get(|| async { axum::response::Redirect::temporary("/") }),
-        )
-        .route(
-            "/sw.js",
-            get(|| async {
-                file(
-                    "text/javascript; charset=utf-8",
-                    include_bytes!("../../../integrations/mobile/sw.js"),
-                )
-            }),
-        )
-        .route(
-            "/install.mjs",
-            get(|| async {
-                file(
-                    "text/javascript; charset=utf-8",
-                    include_bytes!("../../../integrations/mobile/install.mjs"),
-                )
-            }),
-        )
-        .route(
-            "/",
-            get(|| async { Html(include_str!("../../../integrations/mobile/index.html")) }),
-        )
-        .route(
-            "/dictation.mjs",
-            get(|| async {
-                file(
-                    "text/javascript; charset=utf-8",
-                    include_bytes!("../../../integrations/mobile/dictation.mjs"),
-                )
-            }),
-        )
-        .route(
-            "/dashboard.mjs",
-            get(|| async {
-                file(
-                    "text/javascript; charset=utf-8",
-                    include_bytes!("../../../integrations/mobile/dashboard.mjs"),
-                )
-            }),
-        )
-        .route(
-            "/mobile.mjs",
-            get(|| async {
-                file(
-                    "text/javascript; charset=utf-8",
-                    include_bytes!("../../../integrations/mobile/app.mjs"),
-                )
-            }),
-        )
-        .route(
-            "/style.css",
-            get(|| async {
-                file(
-                    "text/css",
-                    include_bytes!("../../../integrations/mobile/style.css"),
-                )
-            }),
-        )
-        .route(
-            "/manifest.webmanifest",
-            get(|| async {
-                file(
-                    "application/manifest+json",
-                    include_bytes!("../../../integrations/mobile/manifest.webmanifest"),
-                )
-            }),
-        )
-        .route(
-            "/icon.png",
-            get(|| async {
-                file(
-                    "image/png",
-                    include_bytes!("../../../integrations/chrome-extension/icon.png"),
-                )
-            }),
-        )
-        .route(
-            "/icon-192.png",
-            get(|| async {
-                file(
-                    "image/png",
-                    include_bytes!("../../../integrations/mobile/icon-192.png"),
-                )
-            }),
-        )
-        .route(
-            "/icon-512.png",
-            get(|| async {
-                file(
-                    "image/png",
-                    include_bytes!("../../../integrations/mobile/icon-512.png"),
-                )
-            }),
-        )
 }
 fn routes(router: Router<Context>, ctx: Context) -> Router {
     router

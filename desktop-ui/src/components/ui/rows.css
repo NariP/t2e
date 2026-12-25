@@ -49,12 +49,6 @@
   outline: none;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 35%, transparent);
 }
-.ui-item:has(> .ui-item-content) {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-}
 .ui-item {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -80,39 +74,6 @@
   border-radius: 12px;
   background: var(--card);
   box-shadow: 0 1px 2px var(--shadow-row);
-}
-.ui-item-media {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  background: var(--secondary);
-  color: var(--muted-foreground);
-}
-.ui-item-content {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.ui-item-title {
-  font-size: 14px;
-  font-weight: 500;
-}
-.ui-item-description {
-  font-size: 13px;
-  font-weight: 400;
-  color: var(--muted-foreground);
-}
-.ui-item-actions {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted-foreground);
 }
 .ui-pressable {
   border: 0;

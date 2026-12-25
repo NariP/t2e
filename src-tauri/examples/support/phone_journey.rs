@@ -89,7 +89,6 @@ esac
     let mut child = Command::new("node")
         .args([
             "--disable-warning=ExperimentalWarning",
-            "--experimental-vm-modules",
             "tests/browser/remote-phone.mjs",
         ])
         .arg(port.to_string())
@@ -117,7 +116,22 @@ esac
                 if matches!(action, Action::Enable) {
                     let socket = listener.take().unwrap();
                     let proxy = Proxy::with_cli(cli.as_os_str(), port, (None, None)).unwrap();
-                    let router = http::router(root.0.clone(), proxy.origin.clone());
+                    let shell = repo.join("desktop-ui/remote/index.html");
+                    let router = http::with_assets(
+                        root.0.clone(),
+                        proxy.origin.clone(),
+                        Default::default(),
+                        std::sync::Arc::new(move |path| {
+                            (path == "remote/index.html")
+                                .then(|| fs::read(&shell).ok())
+                                .flatten()
+                        }),
+                        super::Host {
+                            app: None,
+                            resume: std::sync::Arc::new(|_| {}),
+                            answer: None,
+                        },
+                    );
                     let task =
                         tokio::spawn(async move { axum::serve(socket, router).await.unwrap() });
                     *connection.lock().unwrap() = Some(Active {

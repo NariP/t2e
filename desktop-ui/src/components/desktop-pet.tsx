@@ -87,7 +87,7 @@ export function DesktopPet() {
     );
   };
 
-  useLiveInterval(read, ["t2e:pet-update", "t2e:jobs", "t2e:workspace-changed"], 2000, 30000);
+  useLiveInterval(read, ["t2e:jobs", "t2e:workspace-changed"], 2000, 30000);
   const reread = useEffectEvent(read);
   const shown = useRef(hide);
   useEffect(() => {

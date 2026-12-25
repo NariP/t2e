@@ -856,9 +856,7 @@ fn overlay_turns_share_one_private_thread_until_reset() {
     assert!(denied["error"].is_string());
     let index = model::query(&db, Query::RendererIndex).unwrap();
     assert!(!index.to_string().contains(&first.id));
-    assert!(
-        crate::desktop_pet::target(&root, &crate::desktop_pet::Pet::default(), &first.id).is_err()
-    );
+    assert!(crate::desktop_pet::target(&root, &first.id).is_err());
     assert!(conversation::decide(&root, &work, "another-card", "approve".into()).is_err());
     conversation::decide(&root, &work, &card.id, "deny".into()).unwrap();
     let claimed = workspace::model::followups::claim(&mut db, &first.id)
