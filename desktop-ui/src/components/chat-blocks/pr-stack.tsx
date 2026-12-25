@@ -1,7 +1,8 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { type Text, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { showInCodeView } from "@/lib/code-view";
-import { errorMessage } from "@/lib/error-text";
+import { displayLanguage, errorMessage } from "@/lib/error-text";
 import { gitOp } from "@/lib/session-git";
 import { call } from "@/lib/workspace";
 import { useState } from "react";
@@ -51,17 +52,55 @@ function stateBadge(p: Pr): [Tone, string] {
   if (p.review === "CHANGES_REQUESTED") return ["warning", "changes requested"];
   return ["review", "review"];
 }
-const ciBadge: Record<string, [Tone, string]> = {
-  pass: ["success", "CI 통과"],
-  pending: ["info", "CI 도는 중"],
-  fail: ["error", "CI 실패"],
-};
+const ciBadge = (t: Text): Record<string, [Tone, string]> => ({
+  pass: ["success", t("CI passed", "CI 통과")],
+  pending: ["info", t("CI running", "CI 도는 중")],
+  fail: ["error", t("CI failed", "CI 실패")],
+});
+
+function Emphasized({ sentence }: { sentence: string }) {
+  const [before, bold, after] = sentence.split("*");
+  return (
+    <>
+      {before}
+      <b>{bold}</b>
+      {after}
+    </>
+  );
+}
+
+function RestackPlan({ t, number, onto }: { t: Text; number: number; onto: string }) {
+  return (
+    <span>
+      <Emphasized
+        sentence={t(
+          "Will *rebase* #{number} onto {onto} and change the PR base to {onto}. Push uses --force-with-lease.",
+          "#{number}를 {onto} 위로 *rebase*하고 PR base를 {onto}로 바꿔요. push는 --force-with-lease.",
+          { number, onto },
+        )}
+      />
+    </span>
+  );
+}
+
+function TopPrHint({ t, number }: { t: Text; number: number }) {
+  return (
+    <Emphasized
+      sentence={t(
+        "A lower PR doesn't show what the PRs above it change. To see everything, look at the top one, *#{number}*.",
+        "아래 PR만 보면 위 PR 내용이 안 보여요. 다 보려면 맨 위 *#{number}*를 보세요.",
+        { number },
+      )}
+    />
+  );
+}
 
 export function ChatPrStack({
   card,
   sessionId,
   canExecute,
 }: { card: Card; sessionId: string; canExecute: boolean }) {
+  const t = useText();
   const { open } = useWorkbench();
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -83,7 +122,12 @@ export function ChatPrStack({
         setUsed(name);
       },
       (e) => {
-        setError(errorMessage(e, "PR 스택 작업을 마치지 못했어요."));
+        setError(
+          errorMessage(
+            e,
+            t("Couldn't finish the PR stack operation.", "PR 스택 작업을 마치지 못했어요."),
+          ),
+        );
       },
       () => {
         setBusy("");
@@ -106,9 +150,9 @@ export function ChatPrStack({
     );
   function stackHeader(): [Tone, string] {
     if (stuck) return ["error", "conflict"];
-    if (card.step?.result === "done") return ["success", "restack 완료"];
-    if (moving) return ["warning", "rebase 필요"];
-    return ["neutral", `${card.prs.length}개`];
+    if (card.step?.result === "done") return ["success", t("Restack done", "restack 완료")];
+    if (moving) return ["warning", t("Rebase needed", "rebase 필요")];
+    return ["neutral", t("{count}", "{count}개", { count: card.prs.length })];
   }
   const [headTone, headLabel] = stackHeader();
 
@@ -117,8 +161,16 @@ export function ChatPrStack({
       return (
         <>
           <span>
-            rebase가 conflict {conflicts.length}개로 멈췄어요. 봇이 고쳐서 continue 하거나, abort로
-            되돌려요.
+            {conflicts.length === 1
+              ? t(
+                  "The rebase stopped on 1 conflict. Let the bot fix it and continue, or abort to undo.",
+                  "rebase가 conflict 1개로 멈췄어요. 봇이 고쳐서 continue 하거나, abort로 되돌려요.",
+                )
+              : t(
+                  "The rebase stopped on {count} conflicts. Let the bot fix them and continue, or abort to undo.",
+                  "rebase가 conflict {count}개로 멈췄어요. 봇이 고쳐서 continue 하거나, abort로 되돌려요.",
+                  { count: conflicts.length },
+                )}
           </span>
           <span className="pr-stack-space" />
           {live && (
@@ -132,7 +184,7 @@ export function ChatPrStack({
                 abort
               </Button>
               <Button size="sm" disabled={!!busy} onClick={() => void fix()}>
-                봇이 고치고 continue
+                {t("Bot fixes and continues", "봇이 고치고 continue")}
               </Button>
             </>
           )}
@@ -141,22 +193,30 @@ export function ChatPrStack({
     if (card.step?.result === "done")
       return (
         <span>
-          #{card.step.number}를 {card.step.onto} 위로 옮기고 PR base를 {card.step.onto}로 바꿨어요.
-          push는 --force-with-lease로 했어요.
+          {t(
+            "Moved #{number} onto {onto} and changed the PR base to {onto}. Pushed with --force-with-lease.",
+            "#{number}를 {onto} 위로 옮기고 PR base를 {onto}로 바꿨어요. push는 --force-with-lease로 했어요.",
+            { number: card.step.number ?? "", onto: card.step.onto ?? "" },
+          )}
         </span>
       );
     if (moving)
       return (
         <>
-          <span>
-            #{moving.number}를 {moving.restackOnto} 위로 <b>rebase</b>하고 PR base를{" "}
-            {moving.restackOnto}로 바꿔요. push는 --force-with-lease.
-          </span>
+          <RestackPlan t={t} number={moving.number} onto={moving.restackOnto ?? ""} />
           <span className="pr-stack-space" />
           {live && mine?.number === moving.number ? (
-            <GitCards thread={sessionId} language="ko" />
+            <GitCards thread={sessionId} language={displayLanguage()} />
           ) : (
-            <small>#{moving.number} 브랜치의 대화에서 할 수 있어요.</small>
+            <small>
+              {t(
+                "You can do this in the chat of branch #{number}.",
+                "#{number} 브랜치의 대화에서 할 수 있어요.",
+                {
+                  number: moving.number,
+                },
+              )}
+            </small>
           )}
         </>
       );
@@ -164,17 +224,15 @@ export function ChatPrStack({
       <>
         <span>
           {openPrs.length > 1 && top ? (
-            <>
-              아래 PR만 보면 위 PR 내용이 안 보여요. 다 보려면 맨 위 <b>#{top.number}</b>를 보세요.
-            </>
+            <TopPrHint t={t} number={top.number} />
           ) : (
-            "쌓인 PR이에요."
+            t("These are stacked PRs.", "쌓인 PR이에요.")
           )}
         </span>
         <span className="pr-stack-space" />
         {mine && sessionId && (
           <Button size="sm" variant="outline" onClick={() => view()}>
-            코드에서 보기
+            {t("View in code", "코드에서 보기")}
           </Button>
         )}
       </>
@@ -200,7 +258,7 @@ export function ChatPrStack({
         </li>
         {card.prs.map((p) => {
           const [tone, label] = stateBadge(p);
-          const c = p.ci && p.state === "OPEN" ? ciBadge[p.ci] : undefined;
+          const c = p.ci && p.state === "OPEN" ? ciBadge(t)[p.ci] : undefined;
           return (
             <li key={p.number} className="pr-stack-row">
               <span className="pr-stack-rail" aria-hidden>
@@ -212,15 +270,22 @@ export function ChatPrStack({
                     #{p.number} {p.title}
                   </b>
                   <StatusBadge tone={tone}>{label}</StatusBadge>
-                  {p.restackOnto && <StatusBadge tone="warning">base 바뀜</StatusBadge>}
+                  {p.restackOnto && (
+                    <StatusBadge tone="warning">{t("Base changed", "base 바뀜")}</StatusBadge>
+                  )}
                   {c && <StatusBadge tone={c[0]}>{c[1]}</StatusBadge>}
-                  {p.head === card.branch && <span className="pr-stack-chip">이 대화</span>}
+                  {p.head === card.branch && (
+                    <span className="pr-stack-chip">{t("This chat", "이 대화")}</span>
+                  )}
                 </span>
                 <small>
                   {p.head} →{" "}
                   {p.restackOnto ? (
                     <>
-                      <s>{p.base}</s> {p.restackOnto} 으로 옮겨야 함
+                      <s>{p.base}</s>{" "}
+                      {t("needs to move to {onto}", "{onto} 으로 옮겨야 함", {
+                        onto: p.restackOnto,
+                      })}
                     </>
                   ) : (
                     p.base
@@ -231,7 +296,7 @@ export function ChatPrStack({
               {p.url && (
                 <span className="pr-stack-actions">
                   <ChatLink href={p.url} sessionId={sessionId}>
-                    PR 열기
+                    {t("Open PR", "PR 열기")}
                   </ChatLink>
                 </span>
               )}
@@ -243,7 +308,11 @@ export function ChatPrStack({
         <ul className="git-card-files pr-stack-files">
           {conflicts.map((f) => (
             <li key={f}>
-              <MenuButton type="button" onClick={() => view(f)} title="코드에서 보기">
+              <MenuButton
+                type="button"
+                onClick={() => view(f)}
+                title={t("View in code", "코드에서 보기")}
+              >
                 <code>{f}</code>
               </MenuButton>
             </li>
@@ -253,7 +322,15 @@ export function ChatPrStack({
       <div className="pr-stack-foot">{renderStackFooter()}</div>
       {used && (
         <output data-inline="small">
-          {used === "fix" ? "봇에게 맡겼어요." : `${used} 했어요. 결과는 아래 카드에 있어요.`}
+          {used === "fix"
+            ? t("Handed to the bot.", "봇에게 맡겼어요.")
+            : t(
+                "Ran {name}. The result is in the card below.",
+                "{name} 했어요. 결과는 아래 카드에 있어요.",
+                {
+                  name: used,
+                },
+              )}
         </output>
       )}
       <ErrorLine>{error}</ErrorLine>

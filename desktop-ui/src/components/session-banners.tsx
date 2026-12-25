@@ -1,7 +1,9 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { errorMessage } from "@/lib/error-text";
 import { tagLabel } from "@/lib/orgs";
 import { type BuildLock, p2, p2Available } from "@/lib/p2-commands";
+import { type Text, currentText } from "@/lib/translation";
 import { useVisibleInterval } from "@/lib/use-event";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "./ui/button";
@@ -17,6 +19,7 @@ export type SkillPromotionSuggestion = {
 };
 
 export function BuildLockBanner({ thread }: { thread: string }) {
+  const t = useText();
   const [lock, setLock] = useState<BuildLock | null>(null);
   const [error, setError] = useState("");
   const [supported, setSupported] = useState(p2Available);
@@ -32,7 +35,13 @@ export function BuildLockBanner({ thread }: { thread: string }) {
           setLock(result ?? null);
           setError("");
         },
-        (cause) => setError(errorMessage(cause, "빌드 상태를 불러오지 못했어요.")),
+        (cause) =>
+          setError(
+            errorMessage(cause, {
+              en: "Couldn't load the build status.",
+              ko: "빌드 상태를 불러오지 못했어요.",
+            }),
+          ),
       )
       .finally(() => {
         pending.current = false;
@@ -45,27 +54,43 @@ export function BuildLockBanner({ thread }: { thread: string }) {
   if (error) return <ErrorLine>{error}</ErrorLine>;
   if (!lock) return null;
   return (
-    <section className="session-banner" aria-label="빌드 및 테스트 상태">
+    <section
+      className="session-banner"
+      aria-label={t("Build and test status", "빌드 및 테스트 상태")}
+    >
       <div className="session-banner-head">
         <strong>
-          {lock.owner_thread === thread ? "이 대화" : "다른 대화"}에서 {lock.command} 실행 중
+          {lock.owner_thread === thread
+            ? t("Running {command} in this chat", "이 대화에서 {command} 실행 중", {
+                command: lock.command,
+              })
+            : t("Running {command} in another chat", "다른 대화에서 {command} 실행 중", {
+                command: lock.command,
+              })}
         </strong>
         {lock.queued_waiters > 0 && (
-          <StatusBadge tone="info">대기 {lock.queued_waiters}건</StatusBadge>
+          <StatusBadge tone="info">
+            {t("{count} waiting", "대기 {count}건", { count: lock.queued_waiters })}
+          </StatusBadge>
         )}
       </div>
     </section>
   );
 }
 
-export function resolveOrgScopeBadge(orgScope: string | undefined | null): {
+export function resolveOrgScopeBadge(
+  orgScope: string | undefined | null,
+  t: Text = currentText(),
+): {
   scope: string;
   label: string;
   tone: StatusTone;
 } {
   const scope = (orgScope ?? "").trim() || "personal";
-  if (scope === "personal") return { scope, label: "개인 (personal)", tone: "info" };
-  if (scope === "all" || scope === "shared") return { scope, label: "공통", tone: "neutral" };
+  if (scope === "personal")
+    return { scope, label: t("Personal (personal)", "개인 (personal)"), tone: "info" };
+  if (scope === "all" || scope === "shared")
+    return { scope, label: t("Shared", "공통"), tone: "neutral" };
   return { scope, label: `${tagLabel(scope)} (${scope})`, tone: "warning" };
 }
 
@@ -80,13 +105,21 @@ export function SkillPromotionBanner({
   onPromote: (suggestion: SkillPromotionSuggestion) => void;
   onDismiss: (suggestion: SkillPromotionSuggestion) => void;
 }) {
+  const t = useText();
   if (!suggestion) return null;
-  const orgBadge = resolveOrgScopeBadge(suggestion.orgScope);
+  const orgBadge = resolveOrgScopeBadge(suggestion.orgScope, t);
   return (
-    <section className="session-banner is-skill" aria-label="스킬 승격 제안">
+    <section
+      className="session-banner is-skill"
+      aria-label={t("Skill promotion suggestion", "스킬 승격 제안")}
+    >
       <div className="session-banner-head">
-        <strong>반복 지시 → Skill 승격 제안</strong>
-        <StatusBadge tone="info">반복 {suggestion.repeatCount}회 감지</StatusBadge>
+        <strong>
+          {t("Repeated instruction → Skill promotion suggestion", "반복 지시 → Skill 승격 제안")}
+        </strong>
+        <StatusBadge tone="info">
+          {t("Repeated {count} times", "반복 {count}회 감지", { count: suggestion.repeatCount })}
+        </StatusBadge>
         <StatusBadge tone={orgBadge.tone}>{orgBadge.label}</StatusBadge>
       </div>
       <div className="session-banner-body">
@@ -96,7 +129,7 @@ export function SkillPromotionBanner({
       </div>
       <div className="session-banner-actions">
         <Button type="button" size="xs" disabled={busy} onClick={() => onPromote(suggestion)}>
-          스킬로 승격
+          {t("Promote to skill", "스킬로 승격")}
         </Button>
         <Button
           type="button"
@@ -105,7 +138,7 @@ export function SkillPromotionBanner({
           disabled={busy}
           onClick={() => onDismiss(suggestion)}
         >
-          닫기
+          {t("Close", "닫기")}
         </Button>
       </div>
     </section>

@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { type Text, useText } from "@/features/organizations/language";
 import { errorMessage } from "@/lib/error-text";
 import { publishOnSuccess, signals } from "@/lib/signals";
 import { useAction } from "@/lib/use-action";
@@ -9,16 +10,17 @@ import { useEffect, useState } from "react";
 import { Button } from "../ui/button";
 import type { BlockContext } from "./cards";
 
-const actions = {
-  routine: "루틴 작성",
-  bot: "봇 제안 열기",
-  skill: "스킬 저장",
-  script: "스크립트 저장",
-};
+type ProposalKind = "routine" | "bot" | "skill" | "script";
+const actions = (t: Text): Record<ProposalKind, string> => ({
+  routine: t("Write routine", "루틴 작성"),
+  bot: t("Open bot suggestion", "봇 제안 열기"),
+  skill: t("Save skill", "스킬 저장"),
+  script: t("Save script", "스크립트 저장"),
+});
 type Proposal = {
   id: number;
   message: number;
-  kind: keyof typeof actions;
+  kind: ProposalKind;
   title: string;
   summary?: string;
   procedure?: string;
@@ -36,6 +38,7 @@ export function RepeatSuggestion({
   messageId,
   canExecute,
 }: BlockContext & { id: number }) {
+  const t = useText();
   const [item, setItem] = useState<Proposal | null>(null);
   const { busy, error, run: execute, setError } = useAction("");
   const organization = projectId === "today" ? "all" : projectId.replace(/^today:/, "");
@@ -109,10 +112,10 @@ export function RepeatSuggestion({
           disabled={!canExecute || busy}
           onClick={() => void decide("dismiss")}
         >
-          숨기기
+          {t("Hide", "숨기기")}
         </Button>
         <Button disabled={!canExecute || busy} onClick={() => void decide("save")}>
-          {actions[item.kind]}
+          {actions(t)[item.kind]}
         </Button>
       </div>
     </article>

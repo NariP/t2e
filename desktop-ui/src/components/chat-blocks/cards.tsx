@@ -1,6 +1,7 @@
 import { ChatAddonBlock } from "@/features/addons/ChatAddonBlock";
 import { ChromeImport } from "@/features/browser/ChromeImport";
 import { BrowserRequestCard } from "@/features/browser/RequestCard";
+import { useText } from "@/features/organizations/language";
 import { addonDraftId } from "@/lib/addon-draft";
 import {
   cardReference,
@@ -78,9 +79,20 @@ const workflowBlock = z.union([
   z.object({ flow: z.string().uuid(), org: z.string().min(1).max(200) }).strict(),
 ]);
 
+function Preparing({ what }: { what: "diagram" | "screen" }) {
+  const t = useText();
+  return (
+    <output>
+      {what === "diagram"
+        ? t("Preparing the diagram…", "도식 준비 중…")
+        : t("Preparing the screen…", "화면 준비 중…")}
+    </output>
+  );
+}
+
 export const CHAT_CARDS: readonly ChatCard[] = [
   card("mermaid", asText, (source) => (
-    <Suspense fallback={<output>도식 준비 중…</output>}>
+    <Suspense fallback={<Preparing what="diagram" />}>
       <ChatDiagram source={source} />
     </Suspense>
   )),
@@ -114,7 +126,7 @@ export const CHAT_CARDS: readonly ChatCard[] = [
     <ChatBot id={id} projectId={projectId} canExecute={canExecute} />
   )),
   card("t2e-ui", asText, (source, { projectId, sessionId, canExecute }) => (
-    <Suspense fallback={<output>화면 준비 중…</output>}>
+    <Suspense fallback={<Preparing what="screen" />}>
       <ChatAgentUi
         source={source}
         projectId={projectId}

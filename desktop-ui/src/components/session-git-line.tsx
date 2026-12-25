@@ -12,51 +12,66 @@ export function SessionGitLine({
   const target = mergeTarget(git);
   const pr = prLabel(git, t);
   return (
-    <span className="session-git-line" aria-label="git 상태">
-      <span className="sg-item" title="레포">
+    <span className="session-git-line" aria-label={t("Git status", "git 상태")}>
+      <span className="sg-item" title={t("Repository", "레포")}>
         <FolderGit2 size={12} />
         {git.repo}
       </span>
-      <span className="sg-item" title="브랜치">
+      <span className="sg-item" title={t("Branch", "브랜치")}>
         <GitBranch size={12} />
         {git.branch}
         {target && (
-          <span className="sg-target" title="머지 대상">
+          <span className="sg-target" title={t("Merge target", "머지 대상")}>
             <GitMerge size={12} />
             {target}
           </span>
         )}
       </span>
       {git.inProgress && (
-        <span className="sg-item sg-warn" title="진행 중인 git 작업">
+        <span
+          className="sg-item sg-warn"
+          title={t("Git operation in progress", "진행 중인 git 작업")}
+        >
           {git.inProgress}
           {git.conflicts?.length ? ` · conflict ${git.conflicts.length}` : ""}
         </span>
       )}
       {!!git.behind && (
-        <span className="sg-item sg-warn" title={`${git.base}보다 뒤처진 commit`}>
+        <span
+          className="sg-item sg-warn"
+          title={t("Commits behind {base}", "{base}보다 뒤처진 commit", { base: String(git.base) })}
+        >
           {git.behind} behind
         </span>
       )}
       {!!git.ahead && (
-        <span className="sg-item" title={`${git.base}보다 앞선 commit`}>
+        <span
+          className="sg-item"
+          title={t("Commits ahead of {base}", "{base}보다 앞선 commit", { base: String(git.base) })}
+        >
           {git.ahead} ahead
         </span>
       )}
       {git.behind === 0 && !!git.base && !git.inProgress && (
-        <span className="sg-item sg-ok" title={`${git.base} 기준`}>
+        <span
+          className="sg-item sg-ok"
+          title={t("Compared with {base}", "{base} 기준", { base: git.base })}
+        >
           up to date
         </span>
       )}
       {git.worktree && (
-        <span className="sg-item sg-worktree" title="워크트리에서 작업 중">
+        <span
+          className="sg-item sg-worktree"
+          title={t("Working in a worktree", "워크트리에서 작업 중")}
+        >
           🌿 {git.worktree}
         </span>
       )}
       {git.changed > 0 && (
-        <span className="sg-item" title="커밋 안 한 변경 파일">
+        <span className="sg-item" title={t("Uncommitted changed files", "커밋 안 한 변경 파일")}>
           <Pencil size={12} />
-          변경 {git.changed}
+          {t("{count} changed", "변경 {count}", { count: git.changed })}
         </span>
       )}
       {pr &&

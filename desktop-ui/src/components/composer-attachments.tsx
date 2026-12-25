@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { call } from "@/lib/workspace";
@@ -47,6 +48,7 @@ export function moveAttachmentDraft(from: string, to: string) {
   }
 }
 export function useComposerAttachments(key: string) {
+  const t = useText();
   const files = useDrafts((drafts) => drafts[key]) || empty;
   const input = useRef<HTMLInputElement>(null);
   const [error, setError] = useState("");
@@ -80,9 +82,16 @@ export function useComposerAttachments(key: string) {
       async () => {
         const current = draftOf(key) || empty;
         if (current.length + incoming.length > 10)
-          throw Error("한 번에 파일 10개까지 첨부할 수 있어요.");
+          throw Error(
+            t(
+              "You can attach up to 10 files at a time.",
+              "한 번에 파일 10개까지 첨부할 수 있어요.",
+            ),
+          );
         if ([...current, ...incoming].reduce((sum, f) => sum + f.size, 0) > 30 * 1024 * 1024)
-          throw Error("첨부 전체 크기는 30MB 이하여야 해요.");
+          throw Error(
+            t("Attachments must total 30MB or less.", "첨부 전체 크기는 30MB 이하여야 해요."),
+          );
         const added = await Promise.all(
           incoming.map(async (file) => {
             const image = file.type.startsWith("image/");
@@ -90,15 +99,42 @@ export function useComposerAttachments(key: string) {
               image &&
               !["image/png", "image/jpeg", "image/gif", "image/webp"].includes(file.type)
             )
-              throw Error("이미지는 PNG, JPG, GIF, WebP로 첨부해 주세요.");
+              throw Error(
+                t(
+                  "Attach images as PNG, JPG, GIF or WebP.",
+                  "이미지는 PNG, JPG, GIF, WebP로 첨부해 주세요.",
+                ),
+              );
             if (!file.size || file.size > (image ? 5 : 20) * 1024 * 1024)
               throw Error(
-                `${file.name}: ${image ? "이미지는 5" : "파일은 20"}MB 이하로 첨부해 주세요.`,
+                image
+                  ? t(
+                      "{name}: Attach images of 5MB or less.",
+                      "{name}: 이미지는 5MB 이하로 첨부해 주세요.",
+                      {
+                        name: file.name,
+                      },
+                    )
+                  : t(
+                      "{name}: Attach files of 20MB or less.",
+                      "{name}: 파일은 20MB 이하로 첨부해 주세요.",
+                      {
+                        name: file.name,
+                      },
+                    ),
               );
             const dataUrl = await new Promise<string>((resolve, reject) => {
               const reader = new FileReader();
               reader.onload = () => resolve(String(reader.result));
-              reader.onerror = () => reject(Error("파일을 읽지 못했어요. 다시 첨부해 주세요."));
+              reader.onerror = () =>
+                reject(
+                  Error(
+                    t(
+                      "Couldn't read the file. Attach it again.",
+                      "파일을 읽지 못했어요. 다시 첨부해 주세요.",
+                    ),
+                  ),
+                );
               reader.readAsDataURL(file);
             });
             return {
@@ -112,7 +148,9 @@ export function useComposerAttachments(key: string) {
         setAttachmentDraft(key, [...(draftOf(key) || empty), ...added]);
       },
       (e) => {
-        setError(errorMessage(e, "첨부 파일을 추가하지 못했어요."));
+        setError(
+          errorMessage(e, t("Couldn't add the attachment.", "첨부 파일을 추가하지 못했어요.")),
+        );
       },
       () => {
         reading.current = false;
@@ -155,12 +193,17 @@ export function useComposerAttachments(key: string) {
     clear: () => setAttachmentDraft(key, []),
     pick: () => input.current?.click(),
     picker: (
-      <FileInput ref={input} multiple label="첨부 파일 선택" onFiles={(files) => void add(files)} />
+      <FileInput
+        ref={input}
+        multiple
+        label={t("Choose files to attach", "첨부 파일 선택")}
+        onFiles={(files) => void add(files)}
+      />
     ),
     preview: (
       <>
         {files.length > 0 && (
-          <div className="composer-attachments" aria-label="첨부 파일">
+          <div className="composer-attachments" aria-label={t("Attachments", "첨부 파일")}>
             {files.map((f) => (
               <AttachmentChip
                 key={f.id}
@@ -176,7 +219,9 @@ export function useComposerAttachments(key: string) {
             ))}
           </div>
         )}
-        {loading && <output data-inline="small">첨부 파일 읽는 중…</output>}
+        {loading && (
+          <output data-inline="small">{t("Reading attachments…", "첨부 파일 읽는 중…")}</output>
+        )}
         <ErrorLine>{error}</ErrorLine>
       </>
     ),
@@ -187,6 +232,7 @@ export function AttachmentChip({
   image,
   remove,
 }: { name: string; image?: string; remove?: () => void }) {
+  const t = useText();
   return (
     <div className={`attachment-chip ${image ? "image-attachment" : ""}`}>
       {image ? (
@@ -203,7 +249,7 @@ export function AttachmentChip({
           size="icon-xs"
           type="button"
           className="attachment-remove"
-          aria-label={`${name} 첨부 제거`}
+          aria-label={t("Remove attachment {name}", "{name} 첨부 제거", { name })}
           onClick={remove}
         >
           <X />

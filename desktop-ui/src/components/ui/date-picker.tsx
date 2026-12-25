@@ -1,3 +1,4 @@
+import { type Text, useText } from "@/features/organizations/language";
 import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { Button } from "./button";
@@ -10,6 +11,29 @@ const parse = (value: string) => {
   const [y, m, d] = value.split("-").map(Number);
   return y && m && d ? { y, m: m - 1, d } : null;
 };
+const monthNames = (t: Text) => [
+  t("January", "1월"),
+  t("February", "2월"),
+  t("March", "3월"),
+  t("April", "4월"),
+  t("May", "5월"),
+  t("June", "6월"),
+  t("July", "7월"),
+  t("August", "8월"),
+  t("September", "9월"),
+  t("October", "10월"),
+  t("November", "11월"),
+  t("December", "12월"),
+];
+const weekdays = (t: Text) => [
+  t("Sun", "일"),
+  t("Mon", "월"),
+  t("Tue", "화"),
+  t("Wed", "수"),
+  t("Thu", "목"),
+  t("Fri", "금"),
+  t("Sat", "토"),
+];
 export function DatePicker({
   value,
   onChange,
@@ -23,6 +47,8 @@ export function DatePicker({
   disabled?: boolean;
   className?: string;
 }) {
+  const t = useText();
+  const months = monthNames(t);
   const picked = parse(value);
   const now = new Date();
   const [open, setOpen] = useState(false);
@@ -50,11 +76,17 @@ export function DatePicker({
           type="button"
           variant="outline"
           disabled={disabled}
-          aria-label={`${label}: ${value || "고르지 않음"}`}
+          aria-label={`${label}: ${value || t("Not chosen", "고르지 않음")}`}
           className={className}
         >
           <CalendarDays size={16} />
-          {picked ? `${picked.y}년 ${picked.m + 1}월 ${picked.d}일` : "날짜 고르기"}
+          {picked
+            ? t("{month} {day}, {year}", "{year}년 {month} {day}일", {
+                year: picked.y,
+                month: months[picked.m] ?? "",
+                day: picked.d,
+              })
+            : t("Choose a date", "날짜 고르기")}
         </Button>
       </PopoverTrigger>
       <PopoverContent className="ui-calendar" align="start" sideOffset={6}>
@@ -63,24 +95,24 @@ export function DatePicker({
             type="button"
             variant="ghost"
             size="icon-xs"
-            aria-label="이전 달"
+            aria-label={t("Previous month", "이전 달")}
             onClick={() => move(-1)}
           >
             <ChevronLeft />
           </Button>
-          {view.y}년 {view.m + 1}월
+          {t("{month} {year}", "{year}년 {month}", { year: view.y, month: months[view.m] ?? "" })}
           <Button
             type="button"
             variant="ghost"
             size="icon-xs"
-            aria-label="다음 달"
+            aria-label={t("Next month", "다음 달")}
             onClick={() => move(1)}
           >
             <ChevronRight />
           </Button>
         </div>
         <div className="ui-calendar-grid">
-          {["일", "월", "화", "수", "목", "금", "토"].map((d) => (
+          {weekdays(t).map((d) => (
             <small key={d}>{d}</small>
           ))}
           {slotKeys("gap", first).map((key) => (

@@ -1,3 +1,4 @@
+import { type Text, useText } from "@/features/organizations/language";
 import { flowSteps } from "@/lib/addon-draft";
 import { requestFromUi } from "@/lib/agent-ui-catalog";
 import { attempt } from "@/lib/attempt";
@@ -86,16 +87,16 @@ export function readRun(raw: WorkflowRunView) {
 export type Run = ReturnType<typeof readRun>;
 
 const watching = new Set(["running", "check", "ask", "approval", "failed", "uncertain"]);
-const states: Record<string, string> = {
-  running: "실행 중",
-  check: "확인 대기",
-  ask: "입력 대기",
-  approval: "승인 대기",
-  failed: "실패",
-  uncertain: "확인이 필요해요",
-  done: "완료",
-  stopped: "중단",
-};
+const states = (t: Text): Record<string, string> => ({
+  running: t("Running", "실행 중"),
+  check: t("Waiting for review", "확인 대기"),
+  ask: t("Waiting for input", "입력 대기"),
+  approval: t("Waiting for approval", "승인 대기"),
+  failed: t("Failed", "실패"),
+  uncertain: t("Needs checking", "확인이 필요해요"),
+  done: t("Done", "완료"),
+  stopped: t("Stopped", "중단"),
+});
 export const request = <const Request extends Record<string, unknown>>(
   thread: string,
   args: Request,
@@ -129,6 +130,7 @@ export function WorkflowCard({
   canExecute: boolean;
   initial?: Run;
 }) {
+  const t = useText();
   const [run, setRun] = useState<Run | null>(initial ?? null);
   const [problem, setProblem] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -164,13 +166,26 @@ export function WorkflowCard({
     requestFromUi({
       projectId,
       sessionId: thread,
-      text: `워크플로우 ‘${run?.title ?? ""}’의 ${step} 단계를 고쳐 줘: `,
+      text: t(
+        "Fix step {step} of workflow ‘{title}’: ",
+        "워크플로우 ‘{title}’의 {step} 단계를 고쳐 줘: ",
+        {
+          title: run?.title ?? "",
+          step,
+        },
+      ),
     });
   useVisibleInterval(() => void refresh(), run?.state === "running" ? 1200 : 5000, {
     on: !!run && watching.has(run.state),
     first: false,
   });
-  if (!run) return <ErrorLine failed="워크플로우를 읽지 못했어요." error={problem} />;
+  if (!run)
+    return (
+      <ErrorLine
+        failed={t("Couldn't read the workflow.", "워크플로우를 읽지 못했어요.")}
+        error={problem}
+      />
+    );
   const update = (args: Record<string, unknown>, patch: Partial<Run>) => {
     if (!canExecute || pending.current) return;
     pending.current = true;
@@ -206,7 +221,7 @@ export function WorkflowCard({
       <div className="flex items-center gap-2">
         <strong className="min-w-0 flex-1 truncate">
           {run.title}
-          {run.test ? " · 시험" : ""}
+          {run.test ? ` · ${t("Test", "시험")}` : ""}
         </strong>
         <FlowButton
           title={run.title}
@@ -218,24 +233,39 @@ export function WorkflowCard({
         />
       </div>
       <output className="text-muted-foreground">
-        {states[run.state] ?? run.state} · {run.completed}/{run.total} 단계
+        {states(t)[run.state] ?? run.state} ·{" "}
+        {t("{done}/{total} steps", "{done}/{total} 단계", {
+          done: run.completed,
+          total: run.total,
+        })}
         {run.step && <> · {run.step}</>}
         {run.rounds?.map(({ id, round, max }) => (
           <span key={id}>
             {" "}
-            · {id} {round}/{max}번째
+            ·{" "}
+            {t("{id} round {round}/{max}", "{id} {round}/{max}번째", { id, round, max: max ?? "" })}
           </span>
         ))}
         {run.itemsTotal > 1 && (
           <>
             {" "}
-            · {run.count}/{run.itemsTotal} 항목
+            ·{" "}
+            {t("{done}/{total} items", "{done}/{total} 항목", {
+              done: run.count,
+              total: run.itemsTotal,
+            })}
           </>
         )}
       </output>
       {run.risks?.length > 0 && watching.has(run.state) && (
         <p className="text-muted-foreground">
-          전송·비용이 생길 수 있는 단계: {riskText(run.risks)}
+          {t(
+            "Steps that may send data or cost money: {steps}",
+            "전송·비용이 생길 수 있는 단계: {steps}",
+            {
+              steps: riskText(run.risks),
+            },
+          )}
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
@@ -251,7 +281,7 @@ export function WorkflowCard({
             disabled={disabled}
             onClick={() => update({ action: "stop" }, { state: "stopped" })}
           >
-            멈추기
+            {t("Stop", "멈추기")}
           </Button>
         )}
         {run.state === "failed" && (
@@ -260,7 +290,7 @@ export function WorkflowCard({
             disabled={disabled}
             onClick={() => update({ action: "retry" }, { state: "running" })}
           >
-            실패한 것만 다시
+            {t("Retry only the failed ones", "실패한 것만 다시")}
           </Button>
         )}
       </div>
@@ -298,7 +328,14 @@ export function WorkflowCard({
         step.items.map((item) => (
           <StepNote
             key={item.id}
-            name={step.round ? `${step.id} (${step.round}번째)` : step.id}
+            name={
+              step.round
+                ? t("{id} (round {round})", "{id} ({round}번째)", {
+                    id: step.id,
+                    round: step.round,
+                  })
+                : step.id
+            }
             item={item}
             test={run.test}
             disabled={disabled}
@@ -308,7 +345,10 @@ export function WorkflowCard({
           />
         )),
       )}
-      <ErrorLine failed="워크플로우를 갱신하지 못했어요." error={problem} />
+      <ErrorLine
+        failed={t("Couldn't update the workflow.", "워크플로우를 갱신하지 못했어요.")}
+        error={problem}
+      />
     </section>
   );
 }
@@ -319,6 +359,7 @@ export function SavedWorkflow({
   thread,
   projectId,
 }: { id: string; org: string; thread: string; projectId: string }) {
+  const t = useText();
   const load = useCallback(() => readFlow(thread, { id, org }), [id, org, thread]);
   return (
     <SavedFlow
@@ -327,7 +368,9 @@ export function SavedWorkflow({
         requestFromUi({
           projectId,
           sessionId: thread,
-          text: `워크플로우의 ${step} 단계를 고쳐 줘: `,
+          text: t("Fix step {step} of the workflow: ", "워크플로우의 {step} 단계를 고쳐 줘: ", {
+            step,
+          }),
         })
       }
     />

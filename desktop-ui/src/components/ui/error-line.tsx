@@ -1,11 +1,5 @@
 import { useText } from "@/features/organizations/language";
-import {
-  type Copy,
-  displayLanguage,
-  errorText,
-  ignoreOptional,
-  needsAccessibility,
-} from "@/lib/error-text";
+import { type Copy, errorText, ignoreOptional, needsAccessibility } from "@/lib/error-text";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { cn } from "cn";
 import { Component, type ReactNode } from "react";
@@ -30,10 +24,11 @@ function AccessibilityButton() {
 }
 
 export function ErrorDetail({ detail }: { detail?: string }) {
+  const t = useText();
   if (!detail) return null;
   return (
     <details className="error-detail">
-      <summary>{displayLanguage() === "en" ? "Details" : "자세히"}</summary>
+      <summary>{t("Details", "자세히")}</summary>
       <pre>{detail}</pre>
     </details>
   );
@@ -54,6 +49,7 @@ export function ErrorLine({
   retryLabel?: string;
   className?: string;
 }) {
+  const t = useText();
   if (children)
     return (
       <span className="error-line" role="alert">
@@ -70,7 +66,7 @@ export function ErrorLine({
         <div className="flex flex-wrap items-center gap-2">
           {onRetry && (
             <Button type="button" variant="outline" size="xs" onClick={onRetry}>
-              {retryLabel ?? (displayLanguage() === "en" ? "Try again" : "다시 시도")}
+              {retryLabel ?? t("Try again", "다시 시도")}
             </Button>
           )}
           {showAccessibility && <AccessibilityButton />}

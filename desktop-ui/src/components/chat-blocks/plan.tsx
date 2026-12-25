@@ -1,4 +1,4 @@
-import { useText } from "@/features/organizations/language";
+import { type Text, useText } from "@/features/organizations/language";
 import { useBotView, useWorkspacePart } from "@/lib/bots";
 import { openCaptureSource } from "@/lib/capture-records";
 import { type BranchNode, type StepState, branchTree, progress, stepState } from "@/lib/plan-view";
@@ -16,14 +16,14 @@ const mark: Record<StepState, string> = {
   ready: "⚪",
   blocked: "⏸",
 };
-const text: Record<StepState, string> = {
-  done: "끝남",
-  running: "작업 중",
-  waiting: "확인 필요",
-  failed: "실패",
-  ready: "시작 전 · 맡길 수 있음",
-  blocked: "앞 task 기다림",
-};
+const stepText = (t: Text): Record<StepState, string> => ({
+  done: t("Done", "끝남"),
+  running: t("Working", "작업 중"),
+  waiting: t("Needs attention", "확인 필요"),
+  failed: t("Failed", "실패"),
+  ready: t("Not started · Ready to assign", "시작 전 · 맡길 수 있음"),
+  blocked: t("Waiting for earlier tasks", "앞 task 기다림"),
+});
 export function ChatPlan({
   botId,
   planId,
@@ -58,7 +58,11 @@ export function ChatPlan({
   if (!bot || !plan)
     return (
       <div className="chat-block">
-        <output>{data.loaded ? "이 계획을 찾지 못했어요." : "계획을 불러오는 중…"}</output>
+        <output>
+          {data.loaded
+            ? t("Couldn't find this plan.", "이 계획을 찾지 못했어요.")
+            : t("Loading the plan…", "계획을 불러오는 중…")}
+        </output>
       </div>
     );
   const p = progress(states);
@@ -81,29 +85,42 @@ export function ChatPlan({
   const options = [
     ...openPrs.map((g) => ({
       type: "reply" as const,
-      label: `PR #${g.pr.number} 머지`,
+      label: t("Merge PR #{number}", "PR #{number} 머지", { number: g.pr.number }),
       prompt: `${g.repo}의 PR #${g.pr.number}(${g.branch} → ${g.pr.base})을 머지해 줘. 머지 전에 검사가 통과했는지 확인해.`,
     })),
     ...(ready > 0
       ? [
           {
             type: "reply" as const,
-            label: `다음 task ${ready}개 맡기기`,
+            label:
+              ready === 1
+                ? t("Assign the next task", "다음 task 1개 맡기기")
+                : t("Assign the next {count} tasks", "다음 task {count}개 맡기기", {
+                    count: ready,
+                  }),
             prompt: `계획 "${plan.title}"에서 앞 task가 끝나 시작할 수 있는 task를 지금 한 번에 맡겨 줘.`,
           },
         ]
       : []),
   ].slice(0, 3);
   return (
-    <section className="chat-block plan-block" aria-label={`${plan.title} 진척`}>
+    <section
+      className="chat-block plan-block"
+      aria-label={t("{title} progress", "{title} 진척", { title: plan.title })}
+    >
       <header className="plan-head">
         <BotAvatar spec={normalizeAvatar(bot.avatar, bot.id)} mood="idle" size={24} />
         <strong>{plan.title}</strong>
         <span className="plan-count">
-          {p.done}/{p.total} 끝남
+          {t("{done}/{total} done", "{done}/{total} 끝남", { done: p.done, total: p.total })}
         </span>
       </header>
-      <progress className="plan-bar" aria-label="진행률" value={p.percent} max={100} />
+      <progress
+        className="plan-bar"
+        aria-label={t("Progress", "진행률")}
+        value={p.percent}
+        max={100}
+      />
       <ol className="plan-steps">
         {plan.steps.map((st, i) => {
           const sid = st.sessionId;
@@ -122,7 +139,7 @@ export function ChatPlan({
                   <span aria-hidden="true">{mark[state]}</span>
                   <strong>{st.title}</strong>
                   <small>
-                    {text[state]}
+                    {stepText(t)[state]}
                     {state === "blocked" && st.after.length
                       ? ` (${st.after.map((a) => plan.steps.find((x) => x.id === a)?.title || a).join(", ")})`
                       : ""}
@@ -135,8 +152,8 @@ export function ChatPlan({
         })}
       </ol>
       {tree.length > 0 && (
-        <div className="plan-tree" aria-label="브랜치 계단">
-          <p className="plan-tree-title">브랜치</p>
+        <div className="plan-tree" aria-label={t("Branch stack", "브랜치 계단")}>
+          <p className="plan-tree-title">{t("Branches", "브랜치")}</p>
           {tree.map((r) => (
             <Branch key={`${r.repo}#${r.branch}`} node={r} />
           ))}
@@ -154,12 +171,16 @@ export function ChatPlan({
     </section>
   );
 }
-const prStates: Record<string, string> = { MERGED: "머지됨", CLOSED: "닫힘" };
-function pullRequestLabel(pr: BranchNode["pr"]) {
+function pullRequestLabel(t: Text, pr: BranchNode["pr"]) {
   if (!pr) return "";
-  return ` · PR #${pr.number} ${prStates[pr.state] ?? "열림"}`;
+  if (pr.state === "MERGED")
+    return ` · ${t("PR #{number} merged", "PR #{number} 머지됨", { number: pr.number })}`;
+  if (pr.state === "CLOSED")
+    return ` · ${t("PR #{number} closed", "PR #{number} 닫힘", { number: pr.number })}`;
+  return ` · ${t("PR #{number} open", "PR #{number} 열림", { number: pr.number })}`;
 }
 function Branch({ node }: { node: BranchNode }) {
+  const t = useText();
   return (
     <div className="plan-branch" style={{ paddingLeft: node.depth ? 14 : 0 }}>
       <span className="plan-branch-name">
@@ -167,8 +188,10 @@ function Branch({ node }: { node: BranchNode }) {
         {node.depth === 0 ? `${node.repo.split("/").pop()} · ` : ""}
         {node.branch}
         <small>
-          {pullRequestLabel(node.pr)}
-          {node.changed ? ` · 변경 ${node.changed}` : ""}
+          {pullRequestLabel(t, node.pr)}
+          {node.changed
+            ? ` · ${t("{count} changed", "변경 {count}", { count: node.changed })}`
+            : ""}
         </small>
       </span>
       {node.warnings.map((w) => (

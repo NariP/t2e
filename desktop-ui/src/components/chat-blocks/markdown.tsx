@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { attemptSync } from "@/lib/attempt";
 import { blockLanguage } from "@/lib/chat-blocks";
 import { fileReference, showInCodeView } from "@/lib/code-view";
@@ -19,26 +20,39 @@ import { useWorkbench } from "../workbench";
 import { type BlockContext, type DrawCard, chatCard } from "./cards";
 import { EarlyAnswerCard } from "./early-answer";
 import "./styles.css";
+function BlockFailed() {
+  const t = useText();
+  return (
+    <ErrorLine>
+      {t(
+        "Couldn't load the block. Open the chat again.",
+        "블록을 불러오지 못했어요. 대화를 다시 열어 주세요.",
+      )}
+    </ErrorLine>
+  );
+}
 class BlockBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() {
     return { failed: true };
   }
   render() {
-    return this.state.failed ? (
-      <ErrorLine>블록을 불러오지 못했어요. 대화를 다시 열어 주세요.</ErrorLine>
-    ) : (
-      this.props.children
-    );
+    return this.state.failed ? <BlockFailed /> : this.props.children;
   }
 }
 
 function Unreadable({ source }: { source: string }) {
+  const t = useText();
   return (
     <div className="chat-block">
-      <output>블록 작성 중이거나 형식을 확인해야 해요.</output>
+      <output>
+        {t(
+          "The block is still being written or its format needs checking.",
+          "블록 작성 중이거나 형식을 확인해야 해요.",
+        )}
+      </output>
       <details>
-        <summary>원문 보기</summary>
+        <summary>{t("View source", "원문 보기")}</summary>
         <pre>{source}</pre>
       </details>
     </div>
@@ -66,8 +80,14 @@ function FileLink({
   open,
   children,
 }: { file: FileTarget; open: (file: FileTarget) => void; children?: ReactNode }) {
+  const t = useText();
   return (
-    <Pressable type="button" className="file-ref" title="코드에서 보기" onClick={() => open(file)}>
+    <Pressable
+      type="button"
+      className="file-ref"
+      title={t("View in code", "코드에서 보기")}
+      onClick={() => open(file)}
+    >
       {children}
     </Pressable>
   );
@@ -97,6 +117,7 @@ export function ChatMarkdown({
   filePath?: string;
   onFile?: (file: FileTarget) => void;
 }) {
+  const t = useText();
   const { open } = useWorkbench();
   const openFile = useCallback(
     (ref: FileTarget) => {
@@ -146,18 +167,21 @@ export function ChatMarkdown({
         );
       },
       img: ({ src, alt }: { src?: string; alt?: string }) => {
-        const { item, file } = target(src, alt || "이미지", "image");
+        const { item, file } = target(src, alt || t("Image", "이미지"), "image");
         if (file)
           return (
             <FileLink file={file} open={openFile}>
               {alt || file.path}
             </FileLink>
           );
-        if (!item) return <span>{alt || "이미지 주소를 확인해 주세요."}</span>;
+        if (!item)
+          return (
+            <span>{alt || t("Check the image address.", "이미지 주소를 확인해 주세요.")}</span>
+          );
         if (item.path) return <MediaThumb item={item} />;
         return (
           <MediaPreviewButton item={item}>
-            <img src={src} alt={alt || "이미지"} loading="lazy" />
+            <img src={src} alt={alt || t("Image", "이미지")} loading="lazy" />
           </MediaPreviewButton>
         );
       },
@@ -176,7 +200,7 @@ export function ChatMarkdown({
           <Pressable
             type="button"
             className="file-ref"
-            title="코드에서 보기"
+            title={t("View in code", "코드에서 보기")}
             onClick={() => openFile(ref)}
           >
             <code>{children}</code>
@@ -209,7 +233,7 @@ export function ChatMarkdown({
         return <pre>{children}</pre>;
       },
     }),
-    [assistant, projectId, sessionId, messageId, canExecute, filePath, openFile, target],
+    [assistant, projectId, sessionId, messageId, canExecute, filePath, openFile, target, t],
   );
   const early = assistant ? parseEarlyAnswer(text) : null;
   if (early) {

@@ -10,7 +10,11 @@ export function ChatHandoff({ botId }: { botId: string }) {
   if (!bot)
     return (
       <div className="chat-block">
-        <output>{data.loaded ? "넘긴 봇을 찾지 못했어요." : "불러오는 중…"}</output>
+        <output>
+          {data.loaded
+            ? t("Couldn't find the bot it was handed to.", "넘긴 봇을 찾지 못했어요.")
+            : t("Loading…", "불러오는 중…")}
+        </output>
       </div>
     );
   const state = botState(bot, data.sessions, t);
@@ -20,11 +24,11 @@ export function ChatHandoff({ botId }: { botId: string }) {
       type="button"
       className="chat-block handoff-block"
       onClick={() => openBotPage(bot.id)}
-      aria-label={`${bot.name} 대화 열기`}
+      aria-label={t("Open {name} chat", "{name} 대화 열기", { name: bot.name })}
     >
       <BotLiveAvatar bot={bot} size={28} />
       <span className="handoff-text">
-        <strong>{bot.name}에 넘겼어요</strong>
+        <strong>{t("Handed to {name}", "{name}에 넘겼어요", { name: bot.name })}</strong>
         <small>{state.line}</small>
       </span>
       <ArrowRight size={16} aria-hidden="true" />

@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { useBots } from "@/lib/bots";
 import { isFirstLoad } from "@/lib/chat-loading";
 import type { Session } from "@/lib/workspace";
@@ -8,6 +9,7 @@ export function ChatLoading({ session }: { session?: Session }) {
   return session ? <Cover key={session.id} session={session} /> : null;
 }
 function Cover({ session }: { session: Session }) {
+  const t = useText();
   const bot = useBots().find((b) => b.id === session.botId);
   const loading = isFirstLoad(session);
   const [shown, setShown] = useState(loading);
@@ -45,7 +47,7 @@ function Cover({ session }: { session: Session }) {
             <img src="/brand/t2e-face-64.webp" width={56} height={56} alt="" />
           )}
         </span>
-        대화 불러오는 중…
+        {t("Loading chat…", "대화 불러오는 중…")}
       </span>
     </output>
   );

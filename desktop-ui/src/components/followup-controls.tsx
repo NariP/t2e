@@ -1,3 +1,4 @@
+import { type Text, useText } from "@/features/organizations/language";
 import { errorMessage } from "@/lib/error-text";
 import { useAction } from "@/lib/use-action";
 import { type Session, call } from "@/lib/workspace";
@@ -10,8 +11,13 @@ import { ErrorLine } from "./ui/error-line";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
 
 export function FollowupControls({ disabled }: { disabled: boolean }) {
+  const t = useText();
   return (
-    <fieldset data-block="div" className="composer-send-actions" aria-label="추가 메시지 전송">
+    <fieldset
+      data-block="div"
+      className="composer-send-actions"
+      aria-label={t("Send follow-up message", "추가 메시지 전송")}
+    >
       <TooltipProvider delayDuration={250}>
         <Tooltip>
           <TooltipTrigger asChild>
@@ -20,14 +26,14 @@ export function FollowupControls({ disabled }: { disabled: boolean }) {
               size="icon-sm"
               className="followup-action followup-send"
               data-icon-primary=""
-              aria-label="다음 차례에 보내기"
+              aria-label={t("Send next turn", "다음 차례에 보내기")}
               disabled={disabled}
             >
               <ArrowUp aria-hidden="true" />
             </Button>
           </TooltipTrigger>
           <TooltipContent className="composer-action-tooltip" side="top" sideOffset={8}>
-            다음 차례에 보내기
+            {t("Send next turn", "다음 차례에 보내기")}
           </TooltipContent>
         </Tooltip>
       </TooltipProvider>
@@ -35,13 +41,13 @@ export function FollowupControls({ disabled }: { disabled: boolean }) {
   );
 }
 type QueuedMessage = NonNullable<Session["followUps"]>[number];
-const HEADINGS: Record<string, string> = {
-  editing: "수정 중 · 보내지 않고 기다려요",
-  pending: "대기 중",
-  sending: "전달 중…",
-  running: "보내는 중…",
-  uncertain: "전달 확인 필요",
-};
+const headings = (t: Text): Partial<Record<string, string>> => ({
+  editing: t("Editing · Waiting without sending", "수정 중 · 보내지 않고 기다려요"),
+  pending: t("Waiting", "대기 중"),
+  sending: t("Delivering…", "전달 중…"),
+  running: t("Sending…", "보내는 중…"),
+  uncertain: t("Delivery needs checking", "전달 확인 필요"),
+});
 function FollowupIconAction({
   danger,
   label,
@@ -90,6 +96,7 @@ function FollowupMessage({
   variant: "desktop" | "remote";
   passing: boolean;
 }) {
+  const t = useText();
   const composer = useFollowupComposerContext();
   const saved = composer?.saved[`${session.id}:${q.message.id}`];
   const { busy, error, run: execute, setError } = useAction("");
@@ -105,14 +112,18 @@ function FollowupMessage({
         await call(command, { sessionId: session.id, messageId: q.message.id, ...args });
         return true;
       },
-      (e) => errorMessage(e, "대기 메시지를 바꾸지 못했어요."),
+      (e) =>
+        errorMessage(
+          e,
+          t("Couldn't change the waiting message.", "대기 메시지를 바꾸지 못했어요."),
+        ),
     );
   };
   if (deleted) return null;
   return (
     <div className={`followup-message ${variant}${editing ? " is-editing" : ""}`}>
       <div className="followup-heading">
-        <span>{HEADINGS[q.state] ?? "전송 실패"}</span>
+        <span>{headings(t)[q.state] ?? t("Send failed", "전송 실패")}</span>
         {canExecute && pending && !held && !editing && (
           <div className="followup-heading-actions">
             <Button
@@ -120,21 +131,21 @@ function FollowupMessage({
               size="xs"
               type="button"
               disabled={busy || !composer || composer.busy || !!composer.messageId}
-              aria-label="대기 메시지 수정"
+              aria-label={t("Edit waiting message", "대기 메시지 수정")}
               onClick={() => {
                 setError("");
                 composer?.begin(session, { ...q, message: { ...q.message, text } });
               }}
             >
               <Pencil size={13} aria-hidden="true" />
-              수정
+              {t("Edit", "수정")}
             </Button>
             <Button
               variant="ghost"
               size="xs"
               type="button"
               disabled={busy}
-              aria-label="대기 메시지 삭제"
+              aria-label={t("Delete waiting message", "대기 메시지 삭제")}
               data-danger="true"
               onClick={() =>
                 void act("delete_followup", { expected: text }).then((ok) => {
@@ -143,22 +154,27 @@ function FollowupMessage({
               }
             >
               <Trash2 size={13} aria-hidden="true" />
-              삭제
+              {t("Delete", "삭제")}
             </Button>
           </div>
         )}
       </div>
-      <article className="work-message user" aria-label="대기 메시지">
+      <article className="work-message user" aria-label={t("Waiting message", "대기 메시지")}>
         <MessageAttachments files={q.message.attachments} projectId={session.projectId} />
         <div className="markdown">
-          <p className="followup-text">{q.message.internal ? "데일리 브리프 생성 요청" : text}</p>
+          <p className="followup-text">
+            {q.message.internal ? t("Daily brief request", "데일리 브리프 생성 요청") : text}
+          </p>
         </div>
-        {editing && <small>입력창에서 수정 중</small>}
+        {editing && <small>{t("Editing in the message box", "입력창에서 수정 중")}</small>}
       </article>
       <ErrorLine>{error}</ErrorLine>
       <ErrorLine
         error={q.error}
-        failed="메시지를 보내지 못했어요. 대화를 확인한 뒤 다시 보내 주세요."
+        failed={t(
+          "Couldn't send the message. Check the chat, then send it again.",
+          "메시지를 보내지 못했어요. 대화를 확인한 뒤 다시 보내 주세요.",
+        )}
       />
       {canExecute && !editing && (
         <div className="followup-actions">
@@ -170,7 +186,7 @@ function FollowupMessage({
               disabled={busy}
               onClick={() => void act("hold_followup", { hold: false })}
             >
-              다시 대기시키기
+              {t("Queue again", "다시 대기시키기")}
             </Button>
           )}
           {pending && !held && !q.immediate && (
@@ -181,13 +197,13 @@ function FollowupMessage({
               disabled={busy || passing}
               onClick={() => void act("prioritize_followup", {})}
             >
-              지금 반영
+              {t("Apply now", "지금 반영")}
             </Button>
           )}
           {["failed", "uncertain"].includes(q.state) && (
             <>
               <FollowupIconAction
-                label="다시 보내기"
+                label={t("Send again", "다시 보내기")}
                 disabled={busy}
                 onClick={() => void act("retry_followup", {})}
               >
@@ -195,7 +211,7 @@ function FollowupMessage({
               </FollowupIconAction>
               <FollowupIconAction
                 danger
-                label="목록에서 삭제"
+                label={t("Remove from list", "목록에서 삭제")}
                 disabled={busy}
                 onClick={() =>
                   void act("delete_followup", { expected: text }).then((ok) => {

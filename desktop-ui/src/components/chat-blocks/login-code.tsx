@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { useInterval } from "@/lib/use-event";
 import type { Approval } from "@/lib/workspace";
@@ -9,14 +10,16 @@ import { Input } from "../ui/input";
 import "./login-code.css";
 
 export function LoginCodeStatus({ status }: { status?: string }) {
+  const t = useText();
   if (status === "filled")
     return (
       <span className="login-code-status">
         <ShieldCheck size={15} />
-        입력됨
+        {t("Entered", "입력됨")}
       </span>
     );
-  if (status === "changed") return <span className="login-code-status">입력칸이 바뀜</span>;
+  if (status === "changed")
+    return <span className="login-code-status">{t("Field changed", "입력칸이 바뀜")}</span>;
   return null;
 }
 
@@ -29,6 +32,7 @@ export function LoginCodeCard({
   disabled?: boolean;
   onAnswer: (allow: boolean, answers: Record<string, string>) => Promise<void>;
 }) {
+  const t = useText();
   const area = useRef<HTMLDivElement>(null);
   const sending = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -36,7 +40,9 @@ export function LoginCodeCard({
   const [now, setNow] = useState(() => Date.now());
   const { expiresAt = 0, length, address, frames = [] } = approval.code ?? {};
   const secret = approval.code?.kind === "secret";
-  const fields = approval.code?.fields ?? [{ name: "로그인 인증번호", label: "", length }];
+  const fields = approval.code?.fields ?? [
+    { name: t("Sign-in code", "로그인 인증번호"), label: "", length },
+  ];
   const remaining = Math.max(0, Math.ceil((expiresAt - now) / 1000));
   const expired = remaining === 0;
   useInterval(() => setNow(Date.now()), 500, !expired);
@@ -93,7 +99,9 @@ export function LoginCodeCard({
           type="button"
           variant="ghost"
           size="icon-xs"
-          aria-label={secret ? "입력 취소" : "인증 취소"}
+          aria-label={
+            secret ? t("Cancel entry", "입력 취소") : t("Cancel verification", "인증 취소")
+          }
           disabled={disabled || busy}
           onClick={() => void send(false)}
         >
@@ -103,12 +111,13 @@ export function LoginCodeCard({
       <bdi dir="ltr">{address}</bdi>
       {frames.length > 0 && (
         <small>
-          이 페이지 안의 다른 사이트로 들어가요 · <bdi dir="ltr">{frames.join(", ")}</bdi>
+          {t("Goes into another site inside this page", "이 페이지 안의 다른 사이트로 들어가요")} ·{" "}
+          <bdi dir="ltr">{frames.join(", ")}</bdi>
         </small>
       )}
       {expired ? (
         <div>
-          {approval.code.closed ? "닫힘" : "만료됨"} ·{" "}
+          {approval.code.closed ? t("Closed", "닫힘") : t("Expired", "만료됨")} ·{" "}
           <Button
             variant="outline"
             type="button"
@@ -116,7 +125,7 @@ export function LoginCodeCard({
             disabled={disabled || busy}
             onClick={() => void send(true)}
           >
-            {secret ? "다시 입력" : "새 인증번호 요청"}
+            {secret ? t("Enter again", "다시 입력") : t("Request a new code", "새 인증번호 요청")}
           </Button>
         </div>
       ) : (
@@ -126,7 +135,7 @@ export function LoginCodeCard({
               <span>{field.name}</span>
               {field.label && (
                 <small>
-                  실제 입력칸 · <bdi>{field.label}</bdi>
+                  {t("Actual field", "실제 입력칸")} · <bdi>{field.label}</bdi>
                 </small>
               )}
               <Input
@@ -168,12 +177,12 @@ export function LoginCodeCard({
               disabled={disabled || busy}
               onClick={() => void send(true)}
             >
-              입력하기
+              {t("Enter", "입력하기")}
             </Button>
           </div>
         </div>
       )}
-      {failed && <ErrorLine>입력값 확인 필요</ErrorLine>}
+      {failed && <ErrorLine>{t("Check what you entered", "입력값 확인 필요")}</ErrorLine>}
     </div>
   );
 }

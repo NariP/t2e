@@ -39,10 +39,13 @@ export function EarlyAnswerCard({ data }: { data: EarlyAnswer }) {
       ? "m-0 text-[13.5px] font-semibold leading-snug text-foreground"
       : "m-0 text-[13.5px] leading-relaxed text-foreground";
   return (
-    <section className="early-answer-card my-1 overflow-hidden bg-card" aria-label="먼저 답">
+    <section
+      className="early-answer-card my-1 overflow-hidden bg-card"
+      aria-label={t("Early answer", "먼저 답")}
+    >
       <div className="early-answer-head flex flex-col items-start gap-1 px-3.5 py-2.5">
         <span className="early-answer-badge inline-flex h-[22px] shrink-0 items-center rounded-md px-2 text-[11.5px] font-bold">
-          먼저 답
+          {t("Early answer", "먼저 답")}
         </span>
         {data.task ? (
           <span className="text-[13px] font-semibold leading-snug text-foreground">
@@ -79,7 +82,7 @@ export function EarlyAnswerCard({ data }: { data: EarlyAnswer }) {
         {data.plan ? (
           <div className="early-answer-plan flex flex-col gap-0.5 rounded-lg px-3 py-2.5">
             <strong className="early-answer-plan-title text-xs">
-              {planLabel(t, data) ?? "수정 계획 (이어서 진행)"}
+              {planLabel(t, data) ?? t("Fix plan (continuing)", "수정 계획 (이어서 진행)")}
             </strong>
             <p className="m-0 text-[13px] leading-relaxed text-foreground">
               {renderInlineCodeChips(data.plan)}
@@ -100,7 +103,12 @@ export function EarlyAnswerCard({ data }: { data: EarlyAnswer }) {
           ) : null}
           {data.basis ? <span className="leading-snug">{data.basis}</span> : null}
           {hasCaveats ? (
-            <span className="leading-snug">· 확인 한계: {data.caveats?.join("; ")}</span>
+            <span className="leading-snug">
+              ·{" "}
+              {t("Limits: {caveats}", "확인 한계: {caveats}", {
+                caveats: data.caveats?.join("; ") ?? "",
+              })}
+            </span>
           ) : null}
         </div>
       ) : null}

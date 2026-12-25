@@ -1,9 +1,11 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { type Text, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { providerName } from "@/lib/providers";
 import { signals } from "@/lib/signals";
 import { themeColor } from "@/lib/theme-color";
+import { currentText } from "@/lib/translation";
 import { useAction } from "@/lib/use-action";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
@@ -24,18 +26,25 @@ import { RemoteSessionCard } from "./remote-session-card";
 import { Button } from "./ui/button";
 import { Select } from "./ui/select";
 type Command = "rename" | "resume" | "status" | "compact" | "remote-control";
-const names = {
-  rename: "이름 변경",
-  resume: "대화 이어하기",
-  status: "대화 상태",
-  compact: "대화 압축",
-  "remote-control": "휴대폰에서 이어가기",
-};
+const names = (t: Text): Record<Command, string> => ({
+  rename: t("Rename", "이름 변경"),
+  resume: t("Resume a chat", "대화 이어하기"),
+  status: t("Chat status", "대화 상태"),
+  compact: t("Compact the chat", "대화 압축"),
+  "remote-control": t("Continue on your phone", "휴대폰에서 이어가기"),
+});
+const loadFailed = { en: "Couldn't load the chat details.", ko: "대화 정보를 불러오지 못했어요." };
+function loginLine(t: Text, subscribed: boolean) {
+  return subscribed
+    ? t("Subscription sign-in confirmed", "구독 로그인 확인")
+    : t("Sign-in needed", "로그인 확인 필요");
+}
 export function OriginalTerminal({
   id,
   onClose,
   closeOnUnmount = true,
 }: { id: string; onClose: () => void; closeOnUnmount?: boolean }) {
+  const t = useText();
   const host = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
   const closesOnUnmount = useEffectEvent(() => closeOnUnmount);
@@ -58,7 +67,7 @@ export function OriginalTerminal({
       if (!host.current?.clientWidth) return;
       fit.fit();
       void call("terminal_resize", { id, cols: terminal.cols, rows: terminal.rows }).catch((e) => {
-        if (live) setError(errorMessage(e, "대화 정보를 불러오지 못했어요."));
+        if (live) setError(errorMessage(e, loadFailed));
       });
     };
     const observer = new ResizeObserver(resize);
@@ -70,7 +79,7 @@ export function OriginalTerminal({
           await call("terminal_write", { id, text });
         })
         .catch((e) => {
-          if (live) setError(errorMessage(e, "대화 정보를 불러오지 못했어요."));
+          if (live) setError(errorMessage(e, loadFailed));
         });
     });
     async function poll() {
@@ -82,13 +91,14 @@ export function OriginalTerminal({
           if (data.bytes.length) terminal.write(new Uint8Array(data.bytes));
           since = data.next;
           if (!data.running) {
-            setError("터미널 실행이 끝났어요.");
+            const text = currentText();
+            setError(text("The terminal run has ended.", "터미널 실행이 끝났어요."));
             return false;
           }
           return true;
         },
         (e) => {
-          if (live) setError(errorMessage(e, "대화 정보를 불러오지 못했어요."));
+          if (live) setError(errorMessage(e, loadFailed));
           return false;
         },
       );
@@ -109,17 +119,18 @@ export function OriginalTerminal({
       <div ref={host} style={{ height: 420, minWidth: 0 }} />
       {error && <output>{error}</output>}
       <Button variant="outline" onClick={onClose}>
-        터미널 종료
+        {t("Close terminal", "터미널 종료")}
       </Button>
     </>
   );
 }
 function ResumeCommand({ org, onOpen }: { org: string; onOpen: (seed: WorkSeed) => void }) {
+  const t = useText();
   const all = useWorkspaceProjects("all");
   const sessions = useOrgSessions("all", "both");
   return (
     <section className="tool-pane">
-      <h2>대화 이어하기</h2>
+      <h2>{t("Resume a chat", "대화 이어하기")}</h2>
       <ResumeSessionPicker
         org={org}
         projects={all.allProjects}
@@ -156,6 +167,7 @@ function SessionCommand({
   command,
   onOpen,
 }: { scope: string; command: Exclude<Command, "resume">; onOpen: (seed: WorkSeed) => void }) {
+  const t = useText();
   const [org = "", location = "", projectId, currentId] = scope.split(":");
   const projects = useWorkspaceProjects(org).projects;
   const syncError = useWorkspaceError();
@@ -190,7 +202,7 @@ function SessionCommand({
           if (live) setEngines(v);
         })
         .catch((e) => {
-          if (live) setError(errorMessage(e, "대화 정보를 불러오지 못했어요."));
+          if (live) setError(errorMessage(e, loadFailed));
         });
     return () => {
       live = false;
@@ -207,7 +219,7 @@ function SessionCommand({
             title: title.trim(),
             archived: null,
           });
-          setMessage("이름을 변경했어요.");
+          setMessage(t("Renamed.", "이름을 변경했어요."));
         } else if (command === "compact") {
           await call("start_work", {
             clientMessageId: crypto.randomUUID(),
@@ -220,10 +232,15 @@ function SessionCommand({
             effort: session.effort,
             attachments: [],
           });
-          setMessage("압축을 요청했어요. 대화에서 진행 상태를 확인하세요.");
+          setMessage(
+            t(
+              "Compaction requested. Check its progress in the chat.",
+              "압축을 요청했어요. 대화에서 진행 상태를 확인하세요.",
+            ),
+          );
         }
       },
-      (e) => errorMessage(e, "명령을 실행하지 못했어요."),
+      (e) => errorMessage(e, t("Couldn't run the command.", "명령을 실행하지 못했어요.")),
     );
   }
   if (command === "remote-control")
@@ -234,10 +251,10 @@ function SessionCommand({
     );
   return (
     <section className="tool-pane">
-      <h2>{names[command]}</h2>
+      <h2>{names(t)[command]}</h2>
       {
         <Select
-          label="대화"
+          label={t("Chat", "대화")}
           value={id || ""}
           onValueChange={setId}
           options={rows.map((s) => ({
@@ -247,28 +264,50 @@ function SessionCommand({
         />
       }
       {!nativeWorkspace && (
-        <output>실제 대화 명령은 T2E Mac 앱이나 연결된 원격 화면에서 사용할 수 있어요.</output>
+        <output>
+          {t(
+            "Chat commands work in the T2E Mac app or a connected remote screen.",
+            "실제 대화 명령은 T2E Mac 앱이나 연결된 원격 화면에서 사용할 수 있어요.",
+          )}
+        </output>
       )}
       {nativeWorkspace && !rows.length && (
-        <p>아직 선택할 대화가 없어요. 프로젝트에서 대화를 시작한 뒤 사용해 주세요.</p>
+        <p>
+          {t(
+            "No chats to choose yet. Start a chat in a project first.",
+            "아직 선택할 대화가 없어요. 프로젝트에서 대화를 시작한 뒤 사용해 주세요.",
+          )}
+        </p>
       )}
       {session && command !== "rename" && command !== "status" && !session.runId && (
-        <p>실행기에서 한 번 이상 진행한 대화가 필요해요.</p>
+        <p>
+          {t(
+            "Needs a chat that has run in a runner at least once.",
+            "실행기에서 한 번 이상 진행한 대화가 필요해요.",
+          )}
+        </p>
       )}
-      {running && command === "compact" && <p>진행 중인 작업이 끝나면 실행할 수 있어요.</p>}
+      {running && command === "compact" && (
+        <p>
+          {t(
+            "You can run this once the task in progress finishes.",
+            "진행 중인 작업이 끝나면 실행할 수 있어요.",
+          )}
+        </p>
+      )}
       <ErrorLine>{syncError}</ErrorLine>
       <ErrorLine>{error}</ErrorLine>
       {message && <output>{message}</output>}
       {command === "rename" && (
         <>
           <Input
-            aria-label="새 대화 이름"
+            aria-label={t("New chat name", "새 대화 이름")}
             value={title}
             maxLength={200}
             onChange={(e) => setTitle(e.target.value)}
           />
           <Button disabled={!session || busy || !title.trim()} onClick={() => void action()}>
-            저장
+            {t("Save", "저장")}
           </Button>
         </>
       )}
@@ -276,22 +315,22 @@ function SessionCommand({
         <>
           {session && (
             <dl>
-              <dt>실행기</dt>
+              <dt>{t("Runner", "실행기")}</dt>
               <dd>{providerName(session.provider, true)}</dd>
-              <dt>모델</dt>
-              <dd>{session.model || "실행기 기본값"}</dd>
-              <dt>에포트</dt>
-              <dd>{session.effort || "실행기 기본값"}</dd>
-              <dt>진행 상태</dt>
+              <dt>{t("Model", "모델")}</dt>
+              <dd>{session.model || t("Runner default", "실행기 기본값")}</dd>
+              <dt>{t("Effort", "에포트")}</dt>
+              <dd>{session.effort || t("Runner default", "실행기 기본값")}</dd>
+              <dt>{t("Status", "진행 상태")}</dt>
               <dd>{session.status}</dd>
-              <dt>최근 작업</dt>
-              <dd>{session.activities.at(-1)?.text || "작업 기록 없음"}</dd>
+              <dt>{t("Latest activity", "최근 작업")}</dt>
+              <dd>{session.activities.at(-1)?.text || t("No activity yet", "작업 기록 없음")}</dd>
             </dl>
           )}
           {engines && (
             <p>
-              Claude {engines.claude.subscription ? "구독 로그인 확인" : "로그인 확인 필요"} · Codex{" "}
-              {engines.codex.subscription ? "구독 로그인 확인" : "로그인 확인 필요"}
+              Claude {loginLine(t, engines.claude.subscription)} · Codex{" "}
+              {loginLine(t, engines.codex.subscription)}
             </p>
           )}
         </>
@@ -299,11 +338,13 @@ function SessionCommand({
       {command === "compact" && (
         <>
           <p>
-            선택한 대화의 실행기에 컨텍스트 압축을 요청합니다. 대화가 짧으면 압축되지 않을 수
-            있어요.
+            {t(
+              "Asks the chosen chat's runner to compact its context. A short chat may not be compacted.",
+              "선택한 대화의 실행기에 컨텍스트 압축을 요청합니다. 대화가 짧으면 압축되지 않을 수 있어요.",
+            )}
           </p>
           <Button disabled={!session?.runId || !!running || busy} onClick={() => void action()}>
-            대화 압축
+            {t("Compact the chat", "대화 압축")}
           </Button>
         </>
       )}
@@ -326,7 +367,7 @@ function SessionCommand({
                 })
           }
         >
-          대화 열기
+          {t("Open chat", "대화 열기")}
         </Button>
       )}
     </section>

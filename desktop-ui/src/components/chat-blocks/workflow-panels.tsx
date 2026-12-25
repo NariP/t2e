@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { useState } from "react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -21,18 +22,19 @@ function ChoiceItem({
   choose: (choice: Choice) => void;
   disabled: boolean;
 }) {
+  const t = useText();
   const thumb = item.thumbnail;
   const choices: [Choice, string][] = [
-    ["accept", "맞음"],
-    ["redo", "다시"],
-    ["skip", "빼기"],
+    ["accept", t("Correct", "맞음")],
+    ["redo", t("Redo", "다시")],
+    ["skip", t("Leave out", "빼기")],
   ];
   return (
     <li className="flex flex-wrap items-center gap-2">
       {thumb ? (
         <OutputThumb id={item.id} file={thumb} thread={thread} projectId={projectId} />
       ) : (
-        <span>{position}번</span>
+        <span>{t("No. {position}", "{position}번", { position })}</span>
       )}
       {choices.map(([choice, label]) => (
         <Button
@@ -63,11 +65,15 @@ export function CheckPanel({
   disabled: boolean;
   answer: (picks: Record<string, Choice>) => void;
 }) {
+  const t = useText();
   const [choices, setChoices] = useState<Record<string, Choice>>({});
   const complete = run.items.every((item) => choices[item.id]);
   return (
     <div className="flex flex-col gap-2">
-      <ul aria-label="확인할 항목" className="m-0 flex list-none flex-col gap-2 p-0">
+      <ul
+        aria-label={t("Items to check", "확인할 항목")}
+        className="m-0 flex list-none flex-col gap-2 p-0"
+      >
         {run.items.map((item, index) => (
           <ChoiceItem
             key={item.id}
@@ -96,20 +102,21 @@ export function CheckPanel({
           )
         }
       >
-        선택 저장
+        {t("Save choices", "선택 저장")}
       </Button>
     </div>
   );
 }
 
 function ReviewDetails({ details }: { details?: unknown }) {
+  const t = useText();
   const code = (details as { code?: unknown } | null)?.code;
   if (typeof code !== "string")
     return <pre className="my-1 whitespace-pre-wrap font-sans">{lines(details)}</pre>;
   const { code: _, ...rest } = details as Record<string, unknown>;
   return (
     <>
-      <CodeFold title="실행할 코드" source={code} open />
+      <CodeFold title={t("Code to run", "실행할 코드")} source={code} open />
       <pre className="my-1 whitespace-pre-wrap font-sans">{lines(rest)}</pre>
     </>
   );
@@ -120,6 +127,7 @@ export function Approvals({
   disabled,
   approve,
 }: { rows: Run["approvals"]; disabled: boolean; approve: (ids: string[]) => void }) {
+  const t = useText();
   return (
     <>
       {rows.map(({ id, review }) => (
@@ -127,7 +135,7 @@ export function Approvals({
           <strong>{review.title}</strong>
           <ReviewDetails details={review.details} />
           <Button size="sm" disabled={disabled} onClick={() => approve([id])}>
-            승인
+            {t("Approve", "승인")}
           </Button>
         </div>
       ))}
@@ -138,7 +146,7 @@ export function Approvals({
           disabled={disabled}
           onClick={() => approve(rows.map(({ id }) => id))}
         >
-          {rows.length}개 모두 승인
+          {t("Approve all {count}", "{count}개 모두 승인", { count: rows.length })}
         </Button>
       )}
     </>
@@ -154,6 +162,7 @@ export function AskPanel({
   disabled: boolean;
   reply: (value: string) => void;
 }) {
+  const t = useText();
   const [text, setText] = useState("");
   const value = text.trim();
   if (question.type === "choice")
@@ -189,13 +198,13 @@ export function AskPanel({
           aria-label={question.text}
           className="min-w-0 flex-1"
           inputMode={question.type === "number" ? "decimal" : undefined}
-          placeholder={question.type === "file" ? "파일 경로" : undefined}
+          placeholder={question.type === "file" ? t("File path", "파일 경로") : undefined}
           value={text}
           disabled={disabled}
           onChange={(event) => setText(event.target.value)}
         />
         <Button size="sm" type="submit" disabled={disabled || !value}>
-          보내기
+          {t("Send", "보내기")}
         </Button>
       </div>
     </form>

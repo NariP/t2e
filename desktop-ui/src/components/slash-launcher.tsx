@@ -1,6 +1,6 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { addonSlashCommands, useInstalledAddons } from "@/features/addons/model";
-import { useText } from "@/features/organizations/language";
+import { type Text, useText } from "@/features/organizations/language";
 import { matchMentionBots } from "@/lib/bot-mentions";
 import { mentionOf, useBots } from "@/lib/bots";
 import { cachedSkills } from "@/lib/engine-command-cache";
@@ -29,35 +29,48 @@ import { useWorkbench } from "./workbench";
 
 type Command = ListedSlash | EngineCommand;
 type Entry = { item: InlineMenuItem; pick: () => void };
-const GROUPS = ["스킬", "실행기 명령", "화면", "동작"];
-function describe(c: Command): InlineMenuItem {
+type Group = "skill" | "command" | "screen" | "action";
+const GROUPS: Group[] = ["skill", "command", "screen", "action"];
+const groupLabels = (t: Text): Record<Group, string> => ({
+  skill: t("Skills", "스킬"),
+  command: t("Runner commands", "실행기 명령"),
+  screen: t("Screens", "화면"),
+  action: t("Actions", "동작"),
+});
+function groupOf(c: Command): Group {
+  if ("insert" in c) return c.kind === "command" ? "command" : "skill";
+  return "panel" in c || "page" in c ? "screen" : "action";
+}
+function describe(t: Text, c: Command, group: Group): InlineMenuItem {
+  const label = groupLabels(t)[group];
   if ("insert" in c) {
-    const kind = c.kind === "command" ? "실행기 명령" : "스킬";
     const name = c.insert.trim();
     return {
-      key: `${kind}:${name}:${c.name}`,
-      group: kind,
+      key: `${group}:${name}:${c.name}`,
+      group: label,
       name,
-      kind,
+      kind: label,
       description: c.description,
     };
   }
-  const group = "panel" in c || "page" in c ? "화면" : "동작";
   return {
     key: `slash:${c.name}`,
-    group,
+    group: label,
     name: `/${c.name}`,
     kind: c.label,
     description: c.description,
   };
 }
-function arrange(commands: Command[], query: string) {
+function arrange(t: Text, commands: Command[], query: string) {
   const ranked = rankByName(
-    commands.map((command) => ({ command, item: describe(command) })),
+    commands.map((command) => {
+      const group = groupOf(command);
+      return { command, group, item: describe(t, command, group) };
+    }),
     query,
     (row) => row.item.name,
   );
-  return GROUPS.flatMap((group) => ranked.filter((row) => row.item.group === group));
+  return GROUPS.flatMap((group) => ranked.filter((row) => row.group === group));
 }
 const isInlineCommand = (c: Command) =>
   "insert" in c
@@ -145,11 +158,11 @@ export function useSlashLauncher({
       ...filterEngineCommands(word, engineCommands),
     ];
     if (searching)
-      return arrange(found(!value.trimStart().startsWith("$")), value.trim().slice(1)).map(
+      return arrange(t, found(!value.trimStart().startsWith("$")), value.trim().slice(1)).map(
         ({ command, item }) => ({ item, pick: () => choose(command) }),
       );
     if (trigger && midSlash)
-      return arrange(found(trigger.char === "/").filter(isInlineCommand), trigger.query).map(
+      return arrange(t, found(trigger.char === "/").filter(isInlineCommand), trigger.query).map(
         ({ command, item }) => ({
           item,
           pick: () => {
@@ -162,9 +175,9 @@ export function useSlashLauncher({
     return matchMentionBots(bots, value.slice(0, caret), mention).map((bot) => ({
       item: {
         key: `bot:${bot.id}`,
-        group: "봇",
+        group: t("Bots", "봇"),
         name: mentionOf(bot.name),
-        kind: "봇",
+        kind: t("Bot", "봇"),
         description: (bot.responsibility.split("\n")[0] ?? "").slice(0, 120),
       },
       pick: () => replace(mentionOf(bot.name)),
@@ -230,8 +243,15 @@ export function useSlashLauncher({
       setDismissed(false);
       setError(
         catalog.loading
-          ? "설치된 스킬을 확인 중이에요. 잠시 후 다시 보내 주세요."
-          : catalog.error || "일치하는 명령어나 스킬이 없어요. /help로 목록을 확인해 주세요.",
+          ? t(
+              "Checking installed skills. Send it again in a moment.",
+              "설치된 스킬을 확인 중이에요. 잠시 후 다시 보내 주세요.",
+            )
+          : catalog.error ||
+              t(
+                "No matching command or skill. Check the list with /help.",
+                "일치하는 명령어나 스킬이 없어요. /help로 목록을 확인해 주세요.",
+              ),
       );
     }
     return true;
@@ -275,22 +295,33 @@ export function useSlashLauncher({
         <InlineMenu
           id={id}
           ref={list}
-          label={trigger?.char === "@" ? "봇 부르기" : "명령어 선택"}
+          label={
+            trigger?.char === "@"
+              ? t("Call a bot", "봇 부르기")
+              : t("Choose a command", "명령어 선택")
+          }
           items={matches.map((entry) => entry.item)}
           selected={selected}
           onPick={(index) => matches[index]?.pick()}
         >
-          {searching && catalog.loading && <output>설치된 스킬 확인 중…</output>}
+          {searching && catalog.loading && (
+            <output>{t("Checking installed skills…", "설치된 스킬 확인 중…")}</output>
+          )}
           {searching && catalog.error && (
             <ErrorLine>
               {catalog.error}{" "}
               <Button variant="outline" size="xs" type="button" onClick={catalog.retry}>
-                다시 불러오기
+                {t("Load again", "다시 불러오기")}
               </Button>
             </ErrorLine>
           )}
           {!matches.length && !catalog.loading && !catalog.error && (
-            <p>일치하는 명령어나 스킬이 없어요. /help로 목록을 확인하세요.</p>
+            <p>
+              {t(
+                "No matching command or skill. Check the list with /help.",
+                "일치하는 명령어나 스킬이 없어요. /help로 목록을 확인하세요.",
+              )}
+            </p>
           )}
         </InlineMenu>
       )}

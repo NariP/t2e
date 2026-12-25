@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { type Text, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { refreshBots } from "@/lib/bots";
 import { openCaptureSource } from "@/lib/capture-records";
@@ -17,17 +18,26 @@ import "./bot.css";
 type BotRecord = BotCard & {
   tasks?: { id: string; title: string; status: string; lastReply?: string; archived: boolean }[];
 };
-const labels: Partial<Record<string, string>> = {
-  proposed: "생성 제안",
-  active: "사용 가능",
-  paused: "일시정지",
-  dismissed: "제안 숨김",
-};
+const labels = (t: Text): Partial<Record<string, string>> => ({
+  proposed: t("Suggested", "생성 제안"),
+  active: t("Available", "사용 가능"),
+  paused: t("Paused", "일시정지"),
+  dismissed: t("Suggestion hidden", "제안 숨김"),
+});
+const taskStates = (t: Text): Partial<Record<string, string>> => ({
+  completed: t("Answered", "답변 완료"),
+  running: t("In progress", "진행 중"),
+  waiting: t("Waiting for review", "확인 대기"),
+  queued: t("Waiting", "대기 중"),
+  failed: t("Failed", "실패"),
+  stopped: t("Stopped", "중단"),
+});
 export function ChatBot({
   id,
   projectId,
   canExecute,
 }: { id: string; projectId: string; canExecute: boolean }) {
+  const t = useText();
   const [bot, setBot] = useState<BotRecord>();
   const [draft, setDraft] = useState<BotRecord>();
   const [busy, setBusy] = useState(false);
@@ -51,7 +61,13 @@ export function ChatBot({
         if (n === generation.current) setBot(item);
       },
       (e) => {
-        if (n === generation.current) setError(errorMessage(e, "봇 카드를 불러오지 못했어요."));
+        if (n === generation.current)
+          setError(
+            errorMessage(e, {
+              en: "Couldn't load the bot card.",
+              ko: "봇 카드를 불러오지 못했어요.",
+            }),
+          );
       },
     );
   }, [id, projectId]);
@@ -107,7 +123,9 @@ export function ChatBot({
         }
       },
       async (e) => {
-        setError(errorMessage(e, "봇 제안을 처리하지 못했어요."));
+        setError(
+          errorMessage(e, t("Couldn't handle the bot suggestion.", "봇 제안을 처리하지 못했어요.")),
+        );
         await load();
       },
       () => {
@@ -116,24 +134,28 @@ export function ChatBot({
       },
     );
   }
-  const liveTasks = (bot?.tasks || []).filter((t) => !t.archived);
+  const liveTasks = (bot?.tasks || []).filter((task) => !task.archived);
   return (
-    <section className="chat-block bot-card" aria-label="에이전트 봇" aria-busy={busy}>
+    <section
+      className="chat-block bot-card"
+      aria-label={t("Agent bot", "에이전트 봇")}
+      aria-busy={busy}
+    >
       <header>
         <div className="icon-label">
           <Bot size={20} />
-          <strong>{bot?.name || "봇 불러오는 중"}</strong>
+          <strong>{bot?.name || t("Loading bot", "봇 불러오는 중")}</strong>
         </div>
         <div className="icon-label">
           {bot && (
             <StatusBadge tone={bot.status === "active" ? "success" : "neutral"}>
-              {labels[bot.status]}
+              {labels(t)[bot.status]}
             </StatusBadge>
           )}
           <Button
             size="icon"
             variant="ghost"
-            aria-label="봇 새로고침"
+            aria-label={t("Refresh bot", "봇 새로고침")}
             disabled={busy}
             onClick={() => void load()}
           >
@@ -146,12 +168,25 @@ export function ChatBot({
         <>
           <p>{bot.reason}</p>
           <div className="bot-responsibility">{bot.responsibility}</div>
-          {bot.scopeLabel && <p className="bot-meta">사용 범위 · {bot.scopeLabel}</p>}
+          {bot.scopeLabel && (
+            <p className="bot-meta">
+              {t("Scope", "사용 범위")} · {bot.scopeLabel}
+            </p>
+          )}
           <p className="bot-meta">
-            {bot.provider ? providerName(bot.provider, true) : "기본 실행기"} · 프로젝트의 연결과
-            도구 사용 · 작업별 권한 확인
+            {bot.provider ? providerName(bot.provider, true) : t("Default runner", "기본 실행기")} ·{" "}
+            {t(
+              "Uses the project's connections and tools · Asks permission per task",
+              "프로젝트의 연결과 도구 사용 · 작업별 권한 확인",
+            )}
           </p>
-          {!!bot.skills.length && <p className="bot-meta">연결 스킬: {bot.skills.join(", ")}</p>}
+          {!!bot.skills.length && (
+            <p className="bot-meta">
+              {t("Connected skills: {skills}", "연결 스킬: {skills}", {
+                skills: bot.skills.join(", "),
+              })}
+            </p>
+          )}
           {draft ? (
             <form
               className="bot-editor"
@@ -161,7 +196,7 @@ export function ChatBot({
               }}
             >
               <label>
-                이름
+                {t("Name", "이름")}
                 <Input
                   size="sm"
                   required
@@ -171,7 +206,7 @@ export function ChatBot({
                 />
               </label>
               <label>
-                담당 업무
+                {t("Responsibility", "담당 업무")}
                 <Textarea
                   size="sm"
                   required
@@ -181,7 +216,7 @@ export function ChatBot({
                 />
               </label>
               <Select
-                label="기본 실행기"
+                label={t("Default runner", "기본 실행기")}
                 value={draft.provider ?? ""}
                 options={[
                   { value: "claude", label: "Claude Code" },
@@ -193,7 +228,7 @@ export function ChatBot({
                 }}
               />
               <label>
-                기억
+                {t("Memory", "기억")}
                 <Textarea
                   size="sm"
                   maxLength={8000}
@@ -202,12 +237,15 @@ export function ChatBot({
                 />
               </label>
               <p className="bot-meta">
-                실행기 변경은 새 작업부터 적용돼요. 기존 대화의 모델은 그 대화에서 바꿀 수 있어요.
+                {t(
+                  "A runner change applies from the next task. Change the model of an existing chat in that chat.",
+                  "실행기 변경은 새 작업부터 적용돼요. 기존 대화의 모델은 그 대화에서 바꿀 수 있어요.",
+                )}
               </p>
               <div className="bot-actions">
-                <Button disabled={busy}>저장</Button>
+                <Button disabled={busy}>{t("Save", "저장")}</Button>
                 <Button type="button" variant="outline" onClick={() => setDraft(undefined)}>
-                  취소
+                  {t("Cancel", "취소")}
                 </Button>
               </div>
             </form>
@@ -215,13 +253,16 @@ export function ChatBot({
             <>
               {bot.status === "proposed" && (
                 <p className="bot-meta">
-                  만들기를 눌러도 바로 작업하거나 예약하지 않아요. 맡길 일을 입력하면 시작해요.
+                  {t(
+                    "Creating it doesn't start or schedule any work. It starts when you give it a task.",
+                    "만들기를 눌러도 바로 작업하거나 예약하지 않아요. 맡길 일을 입력하면 시작해요.",
+                  )}
                 </p>
               )}
               {bot.status === "proposed" && choosesOwner && (
                 <div className="bot-owner">
                   <Select
-                    label="소속"
+                    label={t("Organization", "소속")}
                     value={owner}
                     disabled={!canExecute || busy}
                     onValueChange={setOwner}
@@ -233,14 +274,14 @@ export function ChatBot({
                 {bot.status === "proposed" && (
                   <>
                     <Button disabled={!canExecute || busy} onClick={() => void act("activate")}>
-                      봇 만들기
+                      {t("Create bot", "봇 만들기")}
                     </Button>
                     <Button
                       variant="outline"
                       disabled={!canExecute || busy}
                       onClick={() => void act("dismiss")}
                     >
-                      이 제안 숨기기
+                      {t("Hide this suggestion", "이 제안 숨기기")}
                     </Button>
                   </>
                 )}
@@ -251,7 +292,7 @@ export function ChatBot({
                     onClick={() => void act(bot.status === "active" ? "pause" : "activate")}
                   >
                     {bot.status === "active" ? <Pause size={15} /> : <Play size={15} />}{" "}
-                    {bot.status === "active" ? "일시정지" : "재개"}
+                    {bot.status === "active" ? t("Pause", "일시정지") : t("Resume", "재개")}
                   </Button>
                 )}
                 {!bot.scopeLabel && bot.status !== "dismissed" && (
@@ -261,14 +302,16 @@ export function ChatBot({
                     onClick={() => setDraft(bot)}
                   >
                     <Settings2 size={15} />
-                    설정
+                    {t("Settings", "설정")}
                   </Button>
                 )}
               </div>
               {bot.status === "paused" && (
                 <p className="bot-meta">
-                  새 작업과 다음 예약 실행을 막아요. 이미 실행 중인 작업은 해당 대화에서 중단할 수
-                  있어요.
+                  {t(
+                    "New tasks and the next scheduled run are blocked. Stop a task that is already running in its chat.",
+                    "새 작업과 다음 예약 실행을 막아요. 이미 실행 중인 작업은 해당 대화에서 중단할 수 있어요.",
+                  )}
                 </p>
               )}
               {!bot.scopeLabel && bot.status === "active" && (
@@ -280,47 +323,44 @@ export function ChatBot({
                   }}
                 >
                   <label>
-                    새로 맡길 일
+                    {t("New task", "새로 맡길 일")}
                     <Textarea
                       size="sm"
                       value={prompt}
                       maxLength={20000}
                       onChange={(e) => setPrompt(e.target.value)}
-                      placeholder="이번에 할 일을 적어 주세요"
+                      placeholder={t("Write what to do this time", "이번에 할 일을 적어 주세요")}
                       disabled={!canExecute || busy}
                     />
                   </label>
-                  <Button disabled={!canExecute || busy || !prompt.trim()}>작업 요청</Button>
+                  <Button disabled={!canExecute || busy || !prompt.trim()}>
+                    {t("Request task", "작업 요청")}
+                  </Button>
                 </form>
               )}
             </>
           )}
           {!!liveTasks.length && (
             <details>
-              <summary>작업 대화 {liveTasks.length}개</summary>
-              {liveTasks.map((t) => (
-                <article key={t.id} className="bot-task-row">
+              <summary>
+                {liveTasks.length === 1
+                  ? t("1 task chat", "작업 대화 1개")
+                  : t("{count} task chats", "작업 대화 {count}개", { count: liveTasks.length })}
+              </summary>
+              {liveTasks.map((task) => (
+                <article key={task.id} className="bot-task-row">
                   <Button
                     variant="outline"
-                    onClick={() => openCaptureSource({ sessionId: t.id, messageId: "" })}
+                    onClick={() => openCaptureSource({ sessionId: task.id, messageId: "" })}
                   >
-                    {t.title}
+                    {task.title}
                   </Button>
                   <span>
-                    {t.archived
-                      ? "보관됨"
-                      : (
-                          {
-                            completed: "답변 완료",
-                            running: "진행 중",
-                            waiting: "확인 대기",
-                            queued: "대기 중",
-                            failed: "실패",
-                            stopped: "중단",
-                          } as Record<string, string>
-                        )[t.status] || t.status}
+                    {task.archived
+                      ? t("Archived", "보관됨")
+                      : taskStates(t)[task.status] || task.status}
                   </span>
-                  {t.lastReply && <p>{t.lastReply}</p>}
+                  {task.lastReply && <p>{task.lastReply}</p>}
                 </article>
               ))}
             </details>

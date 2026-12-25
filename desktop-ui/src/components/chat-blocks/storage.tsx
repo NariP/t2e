@@ -23,7 +23,9 @@ function Rows({ items, label }: { items: StorageItem[]; label: string }) {
             <span>
               <small>{group}</small> {name}
             </span>
-            <span>{item.busy ? "사용 중이라 빼요" : formatBytes(item.bytes)}</span>
+            <span>
+              {item.busy ? t("In use, so left out", "사용 중이라 빼요") : formatBytes(item.bytes)}
+            </span>
           </li>
         );
       })}
@@ -38,6 +40,7 @@ export function ChatStorage({
   sessionId,
   canExecute,
 }: { ticket: string; sessionId: string; canExecute: boolean }) {
+  const t = useText();
   const {
     review,
     loadError,
@@ -87,50 +90,87 @@ export function ChatStorage({
   const again = canExecute && sessionId && !asked ? reviewAgain : undefined;
   const failed = loadError ?? failure?.error ?? null;
   const state = done
-    ? { tone: "success" as const, label: "정리함" }
-    : (reviewBadge(!!failed, null) ?? { tone: "warning" as const, label: "승인 대기" });
+    ? { tone: "success" as const, label: t("Cleaned up", "정리함") }
+    : (reviewBadge(!!failed, null) ?? {
+        tone: "warning" as const,
+        label: t("Waiting for approval", "승인 대기"),
+      });
   return (
-    <section className="chat-block storage-card" aria-label="저장 공간 정리">
+    <section
+      className="chat-block storage-card"
+      aria-label={t("Storage cleanup", "저장 공간 정리")}
+    >
       <header className="storage-card-title">
-        <strong>저장 공간 정리</strong>
+        <strong>{t("Storage cleanup", "저장 공간 정리")}</strong>
         <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
       </header>
-      {!review && !loadError && <output>정리할 항목을 확인하는 중…</output>}
+      {!review && !loadError && (
+        <output>{t("Checking what to clean up…", "정리할 항목을 확인하는 중…")}</output>
+      )}
       {review && (
         <>
-          <Rows items={chosen} label="정리할 항목" />
+          <Rows items={chosen} label={t("Items to clean up", "정리할 항목")} />
           {along.length > 0 && (
             <div className="storage-card-along">
-              <p>함께 정리되는 전용 첨부</p>
-              <Rows items={along} label="함께 정리되는 전용 첨부" />
+              <p>{t("Attachments only used here, cleaned up too", "함께 정리되는 전용 첨부")}</p>
+              <Rows
+                items={along}
+                label={t("Attachments only used here, cleaned up too", "함께 정리되는 전용 첨부")}
+              />
             </div>
           )}
-          {busy.length > 0 && <Rows items={busy} label="사용 중이라 제외" />}
+          {busy.length > 0 && (
+            <Rows items={busy} label={t("Left out because in use", "사용 중이라 제외")} />
+          )}
           <p className="storage-card-line">
-            모두 {formatBytes(total)} · 다른 대화가 함께 쓰는 첨부와 사용 중인 파일은 남겨요.
+            {t("Total {size}", "모두 {size}", { size: formatBytes(total) })} ·{" "}
+            {t(
+              "Attachments other chats share and files in use are kept.",
+              "다른 대화가 함께 쓰는 첨부와 사용 중인 파일은 남겨요.",
+            )}
           </p>
           {!done && (
-            <small>{until}까지 승인할 수 있어요. 확인하고 15분이 지나면 다시 확인해야 해요.</small>
+            <small>
+              {t(
+                "You can approve until {time}. After 15 minutes it needs checking again.",
+                "{time}까지 승인할 수 있어요. 확인하고 15분이 지나면 다시 확인해야 해요.",
+                { time: until },
+              )}
+            </small>
           )}
         </>
       )}
       {review && !done && !failed && canExecute && (
         <div className="storage-card-actions">
           <Button size="sm" disabled={cleaning} onClick={() => void clean()}>
-            정리
+            {t("Clean up", "정리")}
           </Button>
         </div>
       )}
-      {done && <output data-inline="small">정리했어요. 모두 {formatBytes(total)} 비웠어요.</output>}
+      {done && (
+        <output data-inline="small">
+          {t("Cleaned up. Freed {size} in total.", "정리했어요. 모두 {size} 비웠어요.", {
+            size: formatBytes(total),
+          })}
+        </output>
+      )}
       {failed != null && (
         <ErrorLine
           error={failed}
-          failed={loadError ? "정리 내용을 불러오지 못했어요." : "정리하지 못했어요."}
+          failed={
+            loadError
+              ? t("Couldn't load the cleanup details.", "정리 내용을 불러오지 못했어요.")
+              : t("Couldn't clean up.", "정리하지 못했어요.")
+          }
           onRetry={again ? () => void again() : undefined}
-          retryLabel="다시 확인하기"
+          retryLabel={t("Check again", "다시 확인하기")}
         />
       )}
-      {asked && <output data-inline="small">다시 확인해 달라고 했어요.</output>}
+      {asked && (
+        <output data-inline="small">
+          {t("Asked to check again.", "다시 확인해 달라고 했어요.")}
+        </output>
+      )}
     </section>
   );
 }

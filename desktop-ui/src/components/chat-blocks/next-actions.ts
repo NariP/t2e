@@ -139,7 +139,12 @@ export async function sendChoices(
     const result = await attempt(
       () => dispatch(sessionId, group),
       (error) => {
-        errors.push(errorMessage(error, "다음 행동을 실행하지 못했어요."));
+        errors.push(
+          errorMessage(error, {
+            en: "Couldn't run the next action.",
+            ko: "다음 행동을 실행하지 못했어요.",
+          }),
+        );
         return null;
       },
     );

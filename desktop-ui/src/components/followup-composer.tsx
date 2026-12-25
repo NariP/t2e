@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
@@ -31,6 +32,7 @@ export function useFollowupComposer(
   enabled: boolean,
   formRef: RefObject<HTMLFormElement | null>,
 ) {
+  const t = useText();
   const [edits, setEdits] = useState<Record<string, Edit>>({});
   const [saved, setSaved] = useState<Record<string, { before: string[]; text: string }>>({});
   const [saving, setSaving] = useState(false);
@@ -90,7 +92,10 @@ export function useFollowupComposer(
                 ...old,
                 [draft.sessionId]: {
                   ...draft,
-                  error: errorMessage(e, "추가 메시지를 보내지 못했어요."),
+                  error: errorMessage(
+                    e,
+                    t("Couldn't send the follow-up message.", "추가 메시지를 보내지 못했어요."),
+                  ),
                 },
               }
             : old,
@@ -147,7 +152,7 @@ export function useFollowupComposer(
     },
     header: edit ? (
       <div className="followup-composer-heading">
-        <span>대기 메시지 수정 중</span>
+        <span>{t("Editing a waiting message", "대기 메시지 수정 중")}</span>
         <MessageAttachments files={edit.files} projectId={edit.projectId} />
         <ErrorLine>{edit.error}</ErrorLine>
       </div>
@@ -155,10 +160,10 @@ export function useFollowupComposer(
     actions: edit ? (
       <div className="followup-edit-actions">
         <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={cancel}>
-          취소
+          {t("Cancel", "취소")}
         </Button>
         <Button type="submit" size="sm" disabled={saving || !enabled || !edit.text.trim()}>
-          {saving ? "저장 중…" : "수정 저장"}
+          {saving ? t("Saving…", "저장 중…") : t("Save edit", "수정 저장")}
         </Button>
       </div>
     ) : null,

@@ -1,9 +1,11 @@
+import { useText } from "@/features/organizations/language";
 import { type ChatChartData, chartDomain } from "@/lib/chat-blocks";
 import { formatNumber } from "@/lib/format";
 import { withKeys } from "@/lib/keys";
 import { useId } from "react";
 
 export function ChatChart({ chart }: { chart: ChatChartData }) {
+  const t = useText();
   const id = useId();
   const { min, max } = chartDomain(chart.data);
   const scale = (n: number) => ((n - min) / (max - min)) * 100;
@@ -42,15 +44,19 @@ export function ChatChart({ chart }: { chart: ChatChartData }) {
       ) : (
         <>
           <div className="chat-line-limits">
-            <span>최대 {format(max)}</span>
-            <span>최소 {format(min)}</span>
+            <span>{t("Max {value}", "최대 {value}", { value: format(max) })}</span>
+            <span>{t("Min {value}", "최소 {value}", { value: format(min) })}</span>
           </div>
           <svg
             className="chat-line"
             viewBox="-2 -5 104 110"
             preserveAspectRatio="none"
             role="img"
-            aria-label={`${chart.title}. 아래 데이터 표에서 각 값을 확인할 수 있어요.`}
+            aria-label={t(
+              "{title}. See each value in the data table below.",
+              "{title}. 아래 데이터 표에서 각 값을 확인할 수 있어요.",
+              { title: chart.title },
+            )}
           >
             <line
               x1="0"
@@ -80,12 +86,12 @@ export function ChatChart({ chart }: { chart: ChatChartData }) {
         </>
       )}
       <details>
-        <summary>데이터 보기</summary>
+        <summary>{t("View data", "데이터 보기")}</summary>
         <table>
           <thead>
             <tr>
-              <th scope="col">항목</th>
-              <th scope="col">값</th>
+              <th scope="col">{t("Item", "항목")}</th>
+              <th scope="col">{t("Value", "값")}</th>
             </tr>
           </thead>
           <tbody>

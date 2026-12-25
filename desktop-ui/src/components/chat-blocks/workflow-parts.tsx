@@ -1,3 +1,4 @@
+import { type Text, useText } from "@/features/organizations/language";
 import { mediaKind } from "@/lib/creative-media";
 import { MediaThumb } from "../media-thumbs";
 import { Button } from "../ui/button";
@@ -39,8 +40,9 @@ export function Results({
   thread,
   projectId,
 }: { rows: Result[]; thread: string; projectId: string }) {
+  const t = useText();
   return (
-    <div className="flex flex-col gap-2" aria-label="결과">
+    <div className="flex flex-col gap-2" aria-label={t("Results", "결과")}>
       <div className="flex flex-wrap gap-2">
         {rows.flatMap((row) =>
           (row.outputs ?? []).map((file) => (
@@ -77,10 +79,16 @@ export function AutoSwitch({
   disabled,
   onChange,
 }: { auto: boolean; disabled: boolean; onChange: (auto: boolean) => void }) {
+  const t = useText();
   return (
     <div className="flex items-center gap-2">
-      <Switch label="오토모드" checked={auto} disabled={disabled} onChange={onChange} />
-      <span>오토모드</span>
+      <Switch
+        label={t("Auto mode", "오토모드")}
+        checked={auto}
+        disabled={disabled}
+        onChange={onChange}
+      />
+      <span>{t("Auto mode", "오토모드")}</span>
     </div>
   );
 }
@@ -99,20 +107,25 @@ export function CodeFold({
   source,
   open,
 }: { title: string; source: string; open?: boolean }) {
+  const t = useText();
+  const count = source.split("\n").length;
   return (
     <details open={open}>
       <summary className="cursor-pointer">
-        {title} · {source.split("\n").length}줄
+        {title} · {count === 1 ? t("1 line", "1줄") : t("{count} lines", "{count}줄", { count })}
       </summary>
       <pre className="my-1 max-h-80 overflow-auto rounded-md bg-muted p-2 text-xs">{source}</pre>
     </details>
   );
 }
 
-function planned(plan: NonNullable<StepItem["plan"]>) {
+function planned(t: Text, plan: NonNullable<StepItem["plan"]>) {
   if (plan.unknown !== undefined)
-    return "앞 단계를 건너뛰어 어느 쪽으로 갈지 알 수 없어 시험을 여기서 멈췄어요.";
-  return `건너뜀 · ${plan.tool ?? ""} ${lines(plan.input)}`;
+    return t(
+      "An earlier step was skipped, so it's unclear which way to go. The test stopped here.",
+      "앞 단계를 건너뛰어 어느 쪽으로 갈지 알 수 없어 시험을 여기서 멈췄어요.",
+    );
+  return `${t("Skipped", "건너뜀")} · ${plan.tool ?? ""} ${lines(plan.input)}`;
 }
 
 export function StepNote({
@@ -128,16 +141,23 @@ export function StepNote({
   disabled: boolean;
   resolve: (again: boolean) => void;
 }) {
+  const t = useText();
   if (item.uncertain)
     return (
       <div className="flex flex-wrap items-center gap-2">
-        <span>{name} · 응답을 받지 못했어요. 됐는지 봐 주세요</span>
+        <span>
+          {name} ·{" "}
+          {t(
+            "No response came back. Check whether it worked",
+            "응답을 받지 못했어요. 됐는지 봐 주세요",
+          )}
+        </span>
         {item.reason && <small className="text-muted-foreground">{item.reason}</small>}
         <Button size="sm" variant="outline" disabled={disabled} onClick={() => resolve(false)}>
-          됐어요
+          {t("It worked", "됐어요")}
         </Button>
         <Button size="sm" variant="outline" disabled={disabled} onClick={() => resolve(true)}>
-          다시 하기
+          {t("Do it again", "다시 하기")}
         </Button>
       </div>
     );
@@ -148,14 +168,14 @@ export function StepNote({
         <p>
           {name} · {first}
         </p>
-        {log.length > 0 && <CodeFold title="로그" source={log.join("\n")} />}
+        {log.length > 0 && <CodeFold title={t("Log", "로그")} source={log.join("\n")} />}
       </div>
     );
   }
   if (item.plan)
     return (
       <p>
-        {name} · {planned(item.plan)}
+        {name} · {planned(t, item.plan)}
       </p>
     );
   if (test && item.result)

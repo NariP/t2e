@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { escapeAction } from "@/lib/stopping";
 import { useAutoGrow } from "@/lib/use-auto-grow";
 import { useHeldSubmit } from "@/lib/use-held-submit";
@@ -73,6 +74,7 @@ function SendAction({
   blocked,
   onStop,
 }: { actions: Actions; hasDraft: boolean; blocked: boolean; onStop: () => void }) {
+  const t = useText();
   if (actions.running && hasDraft) return <FollowupControls disabled={blocked} />;
   if (actions.running)
     return (
@@ -82,8 +84,8 @@ function SendAction({
         data-icon-primary=""
         className={actions.className}
         disabled={actions.stopDisabled || actions.stopping}
-        aria-label="작업 중단"
-        title="중단 (Esc)"
+        aria-label={t("Stop", "작업 중단")}
+        title={t("Stop (Esc)", "중단 (Esc)")}
         onClick={onStop}
       >
         <Square fill={actions.stopFill ?? "none"} />
@@ -104,6 +106,7 @@ function SendAction({
 }
 
 function ToolRow({ tools, pick }: { tools: Tools; pick: () => void }) {
+  const t = useText();
   return (
     <>
       {tools.attachmentOnly ? (
@@ -112,7 +115,7 @@ function ToolRow({ tools, pick }: { tools: Tools; pick: () => void }) {
           size="icon-sm"
           type="button"
           className="composer-tools-trigger"
-          aria-label="파일 첨부"
+          aria-label={t("Attach files", "파일 첨부")}
           disabled={tools.attachmentDisabled}
           onClick={pick}
         >
@@ -127,7 +130,11 @@ function ToolRow({ tools, pick }: { tools: Tools; pick: () => void }) {
       ) : (
         <ProviderProfileSelect {...tools.runner} />
       )}
-      <fieldset data-block="div" className="composer-model-group" aria-label="컨텍스트와 모델">
+      <fieldset
+        data-block="div"
+        className="composer-model-group"
+        aria-label={t("Context and model", "컨텍스트와 모델")}
+      >
         <ContextIndicator session={tools.context} />
         {"tier" in tools.model ? (
           <BotTierButton {...tools.model.tier} />

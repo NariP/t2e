@@ -1,5 +1,5 @@
 import type { FlowStep } from "@/features/artifacts/author";
-import { useText } from "@/features/organizations/language";
+import { type Text, useText } from "@/features/organizations/language";
 import { stepText } from "@/lib/addon-draft";
 import { attempt } from "@/lib/attempt";
 import {
@@ -20,12 +20,18 @@ export type Mark = "now" | "done" | "failed" | "skipped";
 type Detail = { input?: unknown; result?: unknown; error?: string; plan?: unknown };
 type Flow = { title: string; steps: FlowStep[] };
 
-const MARKS: Record<Mark, { sign: string; label: string; color: string }> = {
-  now: { sign: "▶", label: "지금", color: "var(--brand)" },
-  done: { sign: "✓", label: "끝남", color: "var(--status-success)" },
-  failed: { sign: "✕", label: "실패", color: "var(--destructive)" },
-  skipped: { sign: "–", label: "건너뜀", color: "var(--muted-foreground)" },
+const MARKS: Record<Mark, { sign: string; color: string }> = {
+  now: { sign: "▶", color: "var(--brand)" },
+  done: { sign: "✓", color: "var(--status-success)" },
+  failed: { sign: "✕", color: "var(--destructive)" },
+  skipped: { sign: "–", color: "var(--muted-foreground)" },
 };
+const markLabels = (t: Text): Record<Mark, string> => ({
+  now: t("Now", "지금"),
+  done: t("Done", "끝남"),
+  failed: t("Failed", "실패"),
+  skipped: t("Skipped", "건너뜀"),
+});
 const SVG = "http://www.w3.org/2000/svg";
 
 function nodeName(element: Element) {
@@ -108,9 +114,12 @@ function FlowPicture({
       const id = node.dataset.step ?? "";
       const mark = marks[id];
       paint(node, mark, rounds[id]);
-      node.setAttribute("aria-label", [id, mark && MARKS[mark].label].filter(Boolean).join(" · "));
+      node.setAttribute(
+        "aria-label",
+        [id, mark && markLabels(t)[mark]].filter(Boolean).join(" · "),
+      );
     }
-  }, [drawn, marks, rounds]);
+  }, [drawn, marks, rounds, t]);
   const choose = (target: EventTarget) => {
     const id = (target as Element).closest<SVGGElement>("g.node[data-step]")?.dataset.step;
     const step = picture.steps.find((item) => item.id === id);
@@ -118,18 +127,21 @@ function FlowPicture({
   };
   return (
     <>
-      {!drawn && !problem && <output>순서도를 그리는 중…</output>}
+      {!drawn && !problem && <output>{t("Drawing the flowchart…", "순서도를 그리는 중…")}</output>}
       <div
         ref={host}
         className="flex justify-center [&_svg]:h-auto [&_svg]:max-w-full"
         role="group"
-        aria-label="순서도"
+        aria-label={t("Flowchart", "순서도")}
         onClick={(event) => choose(event.target)}
         onKeyDown={(event) => {
           if (event.key === "Enter" || event.key === " ") choose(event.target);
         }}
       />
-      <ErrorLine failed="순서도를 그리지 못했어요." error={problem} />
+      <ErrorLine
+        failed={t("Couldn't draw the flowchart.", "순서도를 그리지 못했어요.")}
+        error={problem}
+      />
     </>
   );
 }
@@ -161,35 +173,40 @@ function StepDetail({
     <section
       ref={(element) => element?.scrollIntoView?.({ block: "nearest" })}
       className="flex flex-col gap-2 rounded-lg border p-3 text-sm"
-      aria-label="단계 내용"
+      aria-label={t("Step details", "단계 내용")}
     >
       <div className="flex items-center gap-2">
         <strong className="min-w-0 flex-1 truncate">{step.id}</strong>
         {ask && (
           <Button size="sm" variant="outline" onClick={() => ask(step.id)}>
-            이 단계 고치기
+            {t("Fix this step", "이 단계 고치기")}
           </Button>
         )}
       </div>
       <p>{stepText(step, t)}</p>
       {step.input && <pre className="whitespace-pre-wrap font-sans">{lines(step.input)}</pre>}
-      {step.code?.source && <CodeFold title="코드" source={step.code.source} />}
+      {step.code?.source && <CodeFold title={t("Code", "코드")} source={step.code.source} />}
       {rows.map((row, index) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: 한 번 읽은 결과라 순서가 바뀌지 않는다
         <div key={index} className="border-t pt-2">
-          {row.error && <CodeFold title="오류" source={row.error} open />}
+          {row.error && <CodeFold title={t("Error", "오류")} source={row.error} open />}
           {row.result !== undefined && (
-            <pre className="whitespace-pre-wrap font-sans">결과 · {lines(row.result)}</pre>
+            <pre className="whitespace-pre-wrap font-sans">
+              {t("Result", "결과")} · {lines(row.result)}
+            </pre>
           )}
           {row.input !== undefined && (
             <details>
-              <summary className="cursor-pointer">넣은 값</summary>
+              <summary className="cursor-pointer">{t("Input", "넣은 값")}</summary>
               <pre className="whitespace-pre-wrap font-sans">{lines(row.input)}</pre>
             </details>
           )}
         </div>
       ))}
-      <ErrorLine failed="단계 결과를 읽지 못했어요." error={problem} />
+      <ErrorLine
+        failed={t("Couldn't read the step result.", "단계 결과를 읽지 못했어요.")}
+        error={problem}
+      />
     </section>
   );
 }
@@ -238,6 +255,7 @@ export function FlowButton({
   read?: (step: string) => Promise<{ rows: Detail[] }>;
   ask?: (text: string) => void;
 }) {
+  const t = useText();
   const [open, setOpen] = useState(false);
   const [flow, setFlow] = useState<Flow | null>(null);
   const [problem, setProblem] = useState<unknown>(null);
@@ -252,10 +270,13 @@ export function FlowButton({
     <Dialog open={open} onOpenChange={change}>
       <DialogTrigger asChild>
         <Button size="sm" variant="ghost">
-          <Workflow /> 순서도
+          <Workflow /> {t("Flowchart", "순서도")}
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[88dvh] overflow-y-auto sm:max-w-3xl" closeLabel="닫기">
+      <DialogContent
+        className="max-h-[88dvh] overflow-y-auto sm:max-w-3xl"
+        closeLabel={t("Close", "닫기")}
+      >
         <DialogTitle>{title}</DialogTitle>
         {flow && (
           <FlowView
@@ -270,7 +291,10 @@ export function FlowButton({
             }
           />
         )}
-        <ErrorLine failed="순서도를 열지 못했어요." error={problem} />
+        <ErrorLine
+          failed={t("Couldn't open the flowchart.", "순서도를 열지 못했어요.")}
+          error={problem}
+        />
       </DialogContent>
     </Dialog>
   );
@@ -280,6 +304,7 @@ export function SavedFlow({
   load,
   ask,
 }: { load: () => Promise<Flow>; ask?: (text: string) => void }) {
+  const t = useText();
   const [flow, setFlow] = useState<Flow | null>(null);
   const [problem, setProblem] = useState<unknown>(null);
   useEffect(() => {
@@ -294,9 +319,12 @@ export function SavedFlow({
   }, [load]);
   return (
     <section className="chat-block flex flex-col gap-2 rounded-xl border p-3 text-sm [&_p]:m-0!">
-      <strong>{flow?.title ?? "순서도"}</strong>
+      <strong>{flow?.title ?? t("Flowchart", "순서도")}</strong>
       {flow && <FlowView steps={flow.steps} ask={ask} />}
-      <ErrorLine failed="순서도를 읽지 못했어요." error={problem} />
+      <ErrorLine
+        failed={t("Couldn't read the flowchart.", "순서도를 읽지 못했어요.")}
+        error={problem}
+      />
     </section>
   );
 }

@@ -1,4 +1,5 @@
 import { GitConnectionCard } from "@/features/organizations/GitConnectionCard";
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { withKeys } from "@/lib/keys";
 import { questionParts } from "@/lib/question-format";
@@ -41,6 +42,7 @@ export function ApprovalCard({
   disabled?: boolean;
   onAnswer: (allow: boolean, answers: Record<string, string>) => Promise<void>;
 }) {
+  const t = useText();
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
   if (localFolders && a.kind === "approval" && a.title.startsWith("작업용 프로젝트 만들기 · "))
@@ -100,7 +102,7 @@ export function ApprovalCard({
       })}
       <div className="approval-actions inline-card-actions">
         <Button variant="outline" disabled={locked} onClick={() => void respond(false)}>
-          거절
+          {t("Deny", "거절")}
         </Button>
         <Button
           disabled={
@@ -111,7 +113,7 @@ export function ApprovalCard({
           onClick={() => void respond(true)}
         >
           <Check size={14} />
-          {a.kind === "question" ? "답변 보내기" : "이번만 허용"}
+          {a.kind === "question" ? t("Send answer", "답변 보내기") : t("Allow once", "이번만 허용")}
         </Button>
         {runGrant && (
           <Button
@@ -120,12 +122,20 @@ export function ApprovalCard({
             title={runGrant}
             onClick={() => void respond(true, "approve_run")}
           >
-            이 작업 동안 허용
+            {t("Allow for this task", "이 작업 동안 허용")}
           </Button>
         )}
       </div>
       {runGrant && (
-        <small className="inline-card-note">이 작업 동안 허용하면 묻지 않음: {runGrant}</small>
+        <small className="inline-card-note">
+          {t(
+            "Allowed for this task without asking again: {grant}",
+            "이 작업 동안 허용하면 묻지 않음: {grant}",
+            {
+              grant: runGrant,
+            },
+          )}
+        </small>
       )}
     </div>
   );

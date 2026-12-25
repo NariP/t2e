@@ -1,5 +1,6 @@
 import { CopyButton } from "@/components/copy-button";
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, optionalRead } from "@/lib/error-text";
 import catalog from "@/lib/feedback-catalog.json";
@@ -39,6 +40,7 @@ export function MessageFeedback({
   disabled?: boolean;
   actions?: ReactNode;
 }) {
+  const t = useText();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [note, setNote] = useState(feedback?.note || "");
@@ -68,7 +70,7 @@ export function MessageFeedback({
         return true;
       },
       async (e) => {
-        setError(errorMessage(e, "평가를 저장하지 못했어요."));
+        setError(errorMessage(e, t("Couldn't save the rating.", "평가를 저장하지 못했어요.")));
         await optionalRead(async () => {
           onUpdate(await call("message_feedback", { sessionId }));
         });
@@ -94,7 +96,7 @@ export function MessageFeedback({
             variant="outline"
             size="sm"
             disabled={disabled || busy}
-            aria-label={`${r.label} 취소`}
+            aria-label={t("Remove {label}", "{label} 취소", { label: r.label })}
             title={r.label}
             onClick={() => void toggle(r.key)}
           >
@@ -105,7 +107,12 @@ export function MessageFeedback({
         {!disabled && (
           <Popover open={open} onOpenChange={setOpen}>
             <PopoverTrigger asChild>
-              <Button variant="ghost" size="icon-xs" aria-label="답변 평가" title="답변 평가">
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={t("Rate answer", "답변 평가")}
+                title={t("Rate answer", "답변 평가")}
+              >
                 <SmilePlus />
               </Button>
             </PopoverTrigger>
@@ -114,7 +121,7 @@ export function MessageFeedback({
               sideOffset={6}
               collisionPadding={12}
               align="start"
-              aria-label="여러 반응 선택"
+              aria-label={t("Choose reactions", "여러 반응 선택")}
             >
               <div className="message-feedback-options">
                 {catalog.map((r) => (
@@ -138,11 +145,11 @@ export function MessageFeedback({
                   setOpen(false);
                 }}
               >
-                의견 남기기
+                {t("Leave feedback", "의견 남기기")}
               </Button>
               <PopoverClose asChild>
                 <Button variant="outline" size="sm">
-                  닫기
+                  {t("Close", "닫기")}
                 </Button>
               </PopoverClose>
             </PopoverContent>
@@ -151,11 +158,11 @@ export function MessageFeedback({
         <CopyButton
           variant="ghost"
           size="icon-xs"
-          aria-label={copied ? "복사됨" : "답변 복사"}
-          title={copied ? "복사됨" : "답변 복사"}
+          aria-label={copied ? t("Copied", "복사됨") : t("Copy answer", "답변 복사")}
+          title={copied ? t("Copied", "복사됨") : t("Copy answer", "답변 복사")}
           text={text}
           onCopied={() => setCopied(true)}
-          onFailure={() => setError("복사하지 못했어요.")}
+          onFailure={() => setError(t("Couldn't copy.", "복사하지 못했어요."))}
         >
           {copied ? <Check /> : <Copy />}
         </CopyButton>
@@ -183,14 +190,14 @@ export function MessageFeedback({
         >
           <Input
             size="sm"
-            aria-label="답변 수정 의견"
+            aria-label={t("Feedback on how to fix the answer", "답변 수정 의견")}
             value={note}
             maxLength={2000}
             onChange={(e) => setNote(e.target.value)}
-            placeholder="어떻게 고치면 좋을까요?"
+            placeholder={t("How should it be fixed?", "어떻게 고치면 좋을까요?")}
           />
           <Button size="sm" disabled={busy}>
-            저장
+            {t("Save", "저장")}
           </Button>
           <Button
             type="button"
@@ -201,7 +208,7 @@ export function MessageFeedback({
               setNote(feedback?.note || "");
             }}
           >
-            취소
+            {t("Cancel", "취소")}
           </Button>
         </form>
       )}

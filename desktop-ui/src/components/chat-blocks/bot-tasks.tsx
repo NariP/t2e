@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { refreshBots, sessionIndex, useBotView, useBotViewOfChat } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
@@ -11,6 +12,7 @@ import { Button } from "../ui/button";
 import { useWorkbench } from "../workbench";
 
 export function ChatBotTasks({ id, sessionId: chatId }: { id: string; sessionId: string }) {
+  const t = useText();
   const data = useBotView(id);
   const isOwnChat = useBotViewOfChat(chatId).bot?.id === id;
   const workbench = useWorkbench();
@@ -20,7 +22,11 @@ export function ChatBotTasks({ id, sessionId: chatId }: { id: string; sessionId:
   if (!bot)
     return (
       <div className="chat-block">
-        <output>{data.loaded ? "이 봇의 작업을 볼 수 없어요." : "작업 보드를 불러오는 중…"}</output>
+        <output>
+          {data.loaded
+            ? t("Can't show this bot's tasks.", "이 봇의 작업을 볼 수 없어요.")
+            : t("Loading the task board…", "작업 보드를 불러오는 중…")}
+        </output>
       </div>
     );
   const sessions = sessionIndex(data.sessions);
@@ -43,10 +49,12 @@ export function ChatBotTasks({ id, sessionId: chatId }: { id: string; sessionId:
         <strong>{bot.name} · task</strong>
         <span>
           {botTaskSummary({ ...counts, today: 0 })}
-          {open.length > 0 && counts.done > 0 && ` · 완료 ${counts.done}`}
+          {open.length > 0 &&
+            counts.done > 0 &&
+            ` · ${t("Done {count}", "완료 {count}", { count: counts.done })}`}
         </span>
         <Button type="button" size="xs" variant="ghost" onClick={more}>
-          크게 보기
+          {t("View larger", "크게 보기")}
         </Button>
       </div>
       {pending.map(({ sessionId, approval }) => (
@@ -60,7 +68,13 @@ export function ChatBotTasks({ id, sessionId: chatId }: { id: string; sessionId:
                   await call("answer_work", { sessionId, approvalId: approval.id, allow, answers });
                   refreshBots();
                 },
-                (e) => setError(errorMessage(e, "맡긴 일을 바꾸지 못했어요.")),
+                (e) =>
+                  setError(
+                    errorMessage(
+                      e,
+                      t("Couldn't change the assigned task.", "맡긴 일을 바꾸지 못했어요."),
+                    ),
+                  ),
               );
             }}
           />

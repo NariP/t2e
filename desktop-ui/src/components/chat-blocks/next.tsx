@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { scopeProjects, useBotView, useBots, useSyncedProjects } from "@/lib/bots";
 import { openCaptureSource } from "@/lib/capture-records";
 import { signals } from "@/lib/signals";
@@ -26,6 +27,7 @@ const panels: PanelId[] = [
 ];
 
 function Tasks({ botId, ids }: { botId: string; ids: string[] }) {
+  const t = useText();
   const work = useBotView(botId);
   const projects = useSyncedProjects();
   if (!work.bot) return null;
@@ -36,7 +38,7 @@ function Tasks({ botId, ids }: { botId: string; ids: string[] }) {
         sessions={work.sessions}
         projects={projects}
         only={ids}
-        empty="맡겼어요. 작업 대화를 여는 중…"
+        empty={t("Assigned. Opening the task chat…", "맡겼어요. 작업 대화를 여는 중…")}
         onOpen={(s) => openCaptureSource({ sessionId: s.id, messageId: "" })}
       />
     </div>
@@ -63,6 +65,7 @@ function Choices({
   exclusive,
   storage,
 }: Props & { storage: string }) {
+  const t = useText();
   const bots = useBots();
   const projects = useSyncedProjects();
   const { open } = useWorkbench();
@@ -119,16 +122,22 @@ function Choices({
   }
   const count = pending.length;
   const showSend = !exclusive && count > 0;
-  const sendLabel = count > 1 ? `${count}개 보내기` : "보내기";
+  const sendLabel =
+    count > 1 ? t("Send {count}", "{count}개 보내기", { count }) : t("Send", "보내기");
   function status() {
-    if (progress?.waiting) return "봇 작업 대기 중";
-    if (progress) return "보내는 중…";
-    if (choice.retry.length) return "완료되지 않은 항목만 다시 선택해 주세요.";
-    if (choice.done.length) return `${choice.done.length}개 완료`;
+    if (progress?.waiting) return t("Waiting for the bot's task", "봇 작업 대기 중");
+    if (progress) return t("Sending…", "보내는 중…");
+    if (choice.retry.length)
+      return t(
+        "Choose only the items that didn't finish, then send again.",
+        "완료되지 않은 항목만 다시 선택해 주세요.",
+      );
+    if (choice.done.length)
+      return t("{count} done", "{count}개 완료", { count: choice.done.length });
     return "";
   }
   return (
-    <fieldset data-block="div" className="chat-next" aria-label="이어서 할 일">
+    <fieldset data-block="div" className="chat-next" aria-label={t("Next steps", "이어서 할 일")}>
       {valid.map(({ o, index }) => {
         const completed = choice.done.includes(index);
         const pressed = completed || (progress?.selected ?? pending).includes(index);
@@ -140,7 +149,9 @@ function Choices({
             size="sm"
             variant={pressed ? "default" : "outline"}
             aria-pressed={toggle ? pressed : undefined}
-            aria-label={completed ? `${o.label} 완료` : undefined}
+            aria-label={
+              completed ? t("{label} done", "{label} 완료", { label: o.label }) : undefined
+            }
             disabled={locked(index)}
             onClick={() => pick(o, index)}
           >
