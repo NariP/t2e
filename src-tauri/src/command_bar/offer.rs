@@ -1,9 +1,10 @@
 use super::{
     conversation::{self, Done},
-    notify, owner, said_in,
+    notify, owner,
 };
 use crate::{
     agent_desktop::{Held, NotRun},
+    language::Language,
     profile::ProfileRoot,
 };
 use serde::Serialize;
@@ -39,13 +40,13 @@ struct Offered {
 pub(super) struct Gone;
 
 impl Gone {
-    fn said(&self, language: &str) -> String {
-        said_in(
-            language,
-            "이미 처리했거나 닫은 줄이에요.",
-            "This line was already handled or closed.",
-        )
-        .into()
+    fn said(&self, language: Language) -> String {
+        language
+            .text(
+                "This line was already handled or closed.",
+                "이미 처리했거나 닫은 줄이에요.",
+            )
+            .into()
     }
 }
 
@@ -147,7 +148,7 @@ pub fn command_bar_offer(
     run: bool,
 ) -> Result<(), String> {
     owner(&view)?;
-    let language = crate::upgrade_notice::language(&root.0);
+    let language = Language::read(&root.0);
     let answered = OFFERS.lock().map_err(crate::err)?.answer(&id, run);
     notify(&app);
     let Some(pressed) = answered.map_err(|gone| gone.said(language))? else {
@@ -168,7 +169,7 @@ pub fn command_bar_offer(
     conversation::note_done(&root, &pressed.session, &done)
 }
 
-fn not_run(held: &Held, reason: &NotRun, language: &str) -> String {
+fn not_run(held: &Held, reason: &NotRun, language: Language) -> String {
     let (ko, en) = match (held, reason) {
         (Held::File { .. }, NotRun::Changed) => (
             "묻는 사이 파일이 바뀌어서 열지 않았어요. 다시 요청해 주세요.",
@@ -186,7 +187,7 @@ fn not_run(held: &Held, reason: &NotRun, language: &str) -> String {
             "Could not confirm that it was sent. Check the window.",
         ),
     };
-    let text = said_in(language, ko, en);
+    let text = language.text(en, ko);
     match (held, reason) {
         (Held::Message { .. }, NotRun::Failed(reason)) if !reason.is_empty() => {
             format!("{text} ({reason})")

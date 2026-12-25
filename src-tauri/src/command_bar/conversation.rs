@@ -4,6 +4,7 @@ use super::{
 };
 use crate::{
     agent_desktop::Held,
+    language::Language,
     profile::ProfileRoot,
     workspace::{
         model::{self, Mutation, Query, Turn, OVERLAY_SPACE},
@@ -165,7 +166,7 @@ pub(super) enum Done<'a> {
 }
 
 impl Done<'_> {
-    pub(super) fn said(&self, language: &str) -> String {
+    pub(super) fn said(&self, language: Language) -> String {
         let (ko, en) = match self {
             Self::Opened(name) => (format!("바로 열었어요: {name}"), format!("Opened: {name}")),
             Self::Waiting(name) => (
@@ -177,13 +178,13 @@ impl Done<'_> {
                 format!("Sent to {to}: {body}"),
             ),
         };
-        super::said_in(language, ko, en)
+        language.text(en, ko)
     }
 }
 
 pub(super) fn note_done(root: &ProfileRoot, session: &str, done: &Done) -> Result<(), String> {
     let db = &model::database(&root.0)?;
-    let said = done.said(crate::upgrade_notice::language(&root.0));
+    let said = done.said(Language::read(&root.0));
     crate::workspace::messages::append_assistant(db, session, &said).map_err(crate::err)?;
     model::history::mark(db, session)
 }
@@ -203,7 +204,7 @@ fn exchange(root: &ProfileRoot, turn: &Turn, done: &Done) -> Result<(), String> 
         Mutation::LocalExchange {
             id: turn.id.clone(),
             text: turn.text.clone(),
-            answer: done.said(crate::upgrade_notice::language(&root.0)),
+            answer: done.said(Language::read(&root.0)),
         },
     )?;
     model::history::mark(&db, &turn.id)
@@ -338,7 +339,7 @@ pub(super) fn explained(root: &ProfileRoot, text: String) -> String {
         }
         _ => return text,
     };
-    super::in_language(root, &text, en)
+    Language::read(&root.0).text(en, &text).to_owned()
 }
 
 fn continued_request(db: &Connection, work: &Work) -> Result<String, String> {

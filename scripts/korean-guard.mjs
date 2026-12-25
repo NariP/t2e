@@ -154,7 +154,7 @@ function rustTokens(source) {
 
 const OPEN = new Set(["(", "[", "{"]);
 const CLOSE = new Set([")", "]", "}"]);
-const RUST_TRANSLATOR = /(?:\btext|\bin_language|\bsaid_in)\s*$/u;
+const RUST_TRANSLATOR = /\btext\s*$/u;
 const KOREAN_ARM = /\bLanguage::Korean\s*$/u;
 
 function enclosedByTranslation(code, at) {

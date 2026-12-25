@@ -83,12 +83,12 @@ fn the_newest_words_of_the_person_decide_and_the_next_run_learns_what_ran() {
 #[test]
 fn a_line_that_did_not_run_is_explained_in_the_display_language() {
     let korean = |text: &str| text.chars().any(|c| ('가'..='힣').contains(&c));
-    assert!(korean(&Gone.said("ko")) && !korean(&Gone.said("en")));
+    assert!(korean(&Gone.said(Language::Korean)) && !korean(&Gone.said(Language::English)));
     for held in [waiting("/home/fixture/setup.command"), message()] {
         let held = Held::by(&held).unwrap();
         for reason in [NotRun::Changed, NotRun::Failed(String::new())] {
-            assert!(korean(&not_run(&held, &reason, "ko")));
-            assert!(!korean(&not_run(&held, &reason, "en")));
+            assert!(korean(&not_run(&held, &reason, Language::Korean)));
+            assert!(!korean(&not_run(&held, &reason, Language::English)));
         }
     }
 }
@@ -115,7 +115,7 @@ fn what_is_kept_in_the_conversation_follows_the_display_language() {
             "Sent to Sam: See you at 7",
         ),
     ] {
-        assert_eq!(done.said("ko"), ko);
-        assert_eq!(done.said("en"), en);
+        assert_eq!(done.said(Language::Korean), ko);
+        assert_eq!(done.said(Language::English), en);
     }
 }

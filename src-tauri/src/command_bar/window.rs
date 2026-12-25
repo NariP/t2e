@@ -285,11 +285,12 @@ pub(super) fn shortcut(app: &AppHandle, settings: &Settings) {
         let _ = app.run_on_main_thread(move || {
             let status = unsafe { t2e_command_bar_shortcut(code, event) };
             let error = (status != 0).then(|| {
-                super::in_language(
-                    &handle.state::<crate::profile::ProfileRoot>(),
-                    "다른 앱이 단축키를 사용 중이에요. 티이 오버레이에서 단축키를 바꿔 주세요.",
-                    "Another app uses this shortcut. Change it in the Tii Overlay menu.",
-                )
+                crate::language::Language::read(&handle.state::<crate::profile::ProfileRoot>().0)
+                    .text(
+                        "Another app uses this shortcut. Change it in the Tii Overlay menu.",
+                        "다른 앱이 단축키를 사용 중이에요. 티이 오버레이에서 단축키를 바꿔 주세요.",
+                    )
+                    .to_owned()
             });
             super::change_bar(&handle, |bar| bar.shortcut_error = error);
         });

@@ -79,18 +79,6 @@ pub(crate) fn release(session: &str, text: &str) -> Option<Held> {
     is_wanted.then(|| held.take()).flatten().map(|kept| kept.2)
 }
 
-fn in_language(root: &ProfileRoot, ko: &str, en: &str) -> String {
-    said_in(crate::upgrade_notice::language(&root.0), ko, en).into()
-}
-
-fn said_in<T>(language: &str, ko: T, en: T) -> T {
-    if language == "ko" {
-        ko
-    } else {
-        en
-    }
-}
-
 fn owner(view: &Webview) -> Result<(), String> {
     if view.label() == LABEL {
         Ok(())

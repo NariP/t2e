@@ -754,7 +754,8 @@ where
                 return Err("전환할 프로필 ID나 이름을 알려 주세요.".into());
             }
             if crate::onboarding::profiles::is_busy(runner_id) {
-                return Err(crate::onboarding::profiles::BUSY_ERROR.into());
+                return Err(crate::onboarding::profiles::Refusal::Busy
+                    .said(crate::language::Language::read(self.ctx.root)));
             }
             let candidates: Vec<_> = self
                 .runner_profiles

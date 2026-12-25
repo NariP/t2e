@@ -1,7 +1,6 @@
 mod backup;
 mod barrier;
 mod consolidate;
-mod language;
 pub(crate) mod media_split;
 mod open;
 pub mod progress;
@@ -16,7 +15,7 @@ mod workspace_upgrade;
 pub(crate) use workspace_upgrade::fixture_steps;
 
 use crate::err;
-use language::Language;
+use crate::language::Language;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::path::Path;
 

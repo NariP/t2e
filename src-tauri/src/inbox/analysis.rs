@@ -176,7 +176,7 @@ pub(super) fn process(
             .prepare("SELECT name FROM spaces WHERE kind='project' AND connected=1 AND org=?1 ORDER BY id LIMIT 20")
             .map_err(model::error)?
             .query_map([&first.org],|row|row.get(0)).map_err(model::error)?.collect::<rusqlite::Result<_>>().map_err(model::error)?;
-        let update = json!({"language":crate::upgrade_notice::language(&root.0),"service":first.service,"projects":projects,"records":batch.iter().map(|p|&p.record).collect::<Vec<_>>()});
+        let update = json!({"language":crate::language::Language::read(&root.0).code(),"service":first.service,"projects":projects,"records":batch.iter().map(|p|&p.record).collect::<Vec<_>>()});
         let ctx = RunContext {
             prompt: format!("{INSTRUCTIONS}\ncontextUpdate\n{update}"),
             cwd: None,

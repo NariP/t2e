@@ -72,7 +72,7 @@ pub(super) fn judge_with(
     let runner = profile.read("onboarding").map_err(err)?.unwrap_or_default()["runner"].clone();
     let opts: Options = serde_json::from_value(json!({"runner":runner,"model":""})).map_err(err)?;
     let options = opts.with_tier(root, "light");
-    let data = json!({"language":crate::upgrade_notice::language(root),"kind":item.kind,"samples":item.evidence});
+    let data = json!({"language":crate::language::Language::read(root).code(),"kind":item.kind,"samples":item.evidence});
     let reply = run(
         RunContext {
             prompt: format!("{JUDGE}\n{JUDGMENT_SCHEMA}\n\n{data}"),

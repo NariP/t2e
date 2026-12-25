@@ -1,9 +1,8 @@
 use super::{
-    apply_bar, change_bar, conversation, hide, in_language, midrun, offer, owner, settings,
-    shortcuts, window, BarStatus, Beside, CommandBar, Current, Mode, Settings, Shortcut, Work,
-    LABEL,
+    apply_bar, change_bar, conversation, hide, midrun, offer, owner, settings, shortcuts, window,
+    BarStatus, Beside, CommandBar, Current, Mode, Settings, Shortcut, Work, LABEL,
 };
-use crate::{profile::ProfileRoot, workspace};
+use crate::{language::Language, profile::ProfileRoot, workspace};
 use std::time::Instant;
 use tauri::{AppHandle, State, Webview};
 
@@ -73,7 +72,7 @@ pub fn command_bar_state(
                 match follow {
                     Some(conversation::Follow::Taken) => bar.task.drop_next(),
                     Some(conversation::Follow::Lost) => {
-                        bar.task.lost_next(in_language(&root, "방금 보낸 요청이 전달됐는지 확인하지 못했어요. 결과를 보고 다시 보내 주세요.", "Could not confirm that your last request arrived. Check the result and send it again."));
+                        bar.task.lost_next(Language::read(&root.0).text("Could not confirm that your last request arrived. Check the result and send it again.", "방금 보낸 요청이 전달됐는지 확인하지 못했어요. 결과를 보고 다시 보내 주세요.").to_owned());
                     }
                     Some(conversation::Follow::Waiting) | None => {}
                 }
@@ -123,7 +122,7 @@ pub fn command_bar_state(
             remembered: bar.task.opened_at_once().is_some(),
             beside: bar.beside.clone(),
             offer: offer::shown(bar.session_id.as_deref()),
-            language: crate::upgrade_notice::language(&root.0),
+            language: Language::read(&root.0).code(),
         }
     }))
 }
@@ -155,11 +154,12 @@ pub async fn command_bar_submit(
     }
     let (source, session, previous) = change_bar(&app, |bar| {
         if !can_submit(bar) {
-            return Err(in_language(
-                &root,
-                "먼저 보낸 요청을 처리하고 있어요. 잠시 후 다시 보내 주세요.",
-                "Your last request is still being handled. Send this again in a moment.",
-            ));
+            return Err(Language::read(&root.0)
+                .text(
+                    "Your last request is still being handled. Send this again in a moment.",
+                    "먼저 보낸 요청을 처리하고 있어요. 잠시 후 다시 보내 주세요.",
+                )
+                .to_owned());
         }
         bar.mode = Mode::Input;
         let previous = bar.task.send();
@@ -180,11 +180,12 @@ pub async fn command_bar_submit(
             if !terminal(&status) {
                 if let Some(card) = conversation::pending(&db, &previous)? {
                     if card.kind != "question" {
-                        return Err(in_language(
-                            &root,
-                            "먼저 대기 중인 확인에 응답해 주세요.",
-                            "Answer the waiting question first.",
-                        ));
+                        return Err(Language::read(&root.0)
+                            .text(
+                                "Answer the waiting question first.",
+                                "먼저 대기 중인 확인에 응답해 주세요.",
+                            )
+                            .to_owned());
                     }
                     conversation::decide(&root, &previous, &card.id, turn.text)?;
                     return Ok(Submission::Answered(previous));
@@ -345,11 +346,12 @@ pub fn command_bar_decide(
     owner(&view)?;
     change_bar(&app, |bar| {
         if !bar.can_decide(&id, Instant::now()) {
-            return Err(in_language(
-                &root,
-                "현재 표시 중인 결정을 다시 확인해 주세요.",
-                "This question has changed. Look at it again.",
-            ));
+            return Err(Language::read(&root.0)
+                .text(
+                    "This question has changed. Look at it again.",
+                    "현재 표시 중인 결정을 다시 확인해 주세요.",
+                )
+                .to_owned());
         }
         let work = bar.task.work().ok_or("실행 중인 대화가 없어요.")?;
         conversation::decide(&root, work, &id, answer)?;
@@ -368,10 +370,11 @@ pub fn command_bar_stop(
 ) -> Result<(), String> {
     owner(&view)?;
     let mut bar = state.0.lock().map_err(crate::err)?;
-    let work = bar
-        .task
-        .work()
-        .ok_or_else(|| in_language(&root, "중단할 작업이 없어요.", "Nothing is running."))?;
+    let work = bar.task.work().ok_or_else(|| {
+        Language::read(&root.0)
+            .text("Nothing is running.", "중단할 작업이 없어요.")
+            .to_owned()
+    })?;
     conversation::visible(&workspace::model::database(&root.0)?, &work.session_id)?;
     workspace::stop_work(root, work.session_id.clone())?;
     bar.task.drop_next();
@@ -405,11 +408,12 @@ pub fn command_bar_clear(
                 && !terminal(&conversation::run_state(&db, work)?.0);
         }
         if live {
-            return Err(in_language(
-                &root,
-                "진행 중인 작업은 중단한 뒤에 지울 수 있어요.",
-                "Stop the running work before clearing it.",
-            ));
+            return Err(Language::read(&root.0)
+                .text(
+                    "Stop the running work before clearing it.",
+                    "진행 중인 작업은 중단한 뒤에 지울 수 있어요.",
+                )
+                .to_owned());
         }
         if let Some(text) = bar.task.opened_at_once() {
             shortcuts::forget(&workspace::model::database(&root.0)?, Some(text))?;
@@ -477,11 +481,12 @@ pub fn command_bar_reset(
     owner(&view)?;
     change_bar(&app, |bar| {
         if bar.task.is_sending() {
-            return Err(in_language(
-                &root,
-                "요청 준비가 끝나면 새 세션을 열 수 있어요.",
-                "A new session can start once this request is ready.",
-            ));
+            return Err(Language::read(&root.0)
+                .text(
+                    "A new session can start once this request is ready.",
+                    "요청 준비가 끝나면 새 세션을 열 수 있어요.",
+                )
+                .to_owned());
         }
         if let Some(session) = &bar.session_id {
             let _ = crate::workspace::cancel::stop_in(&root.0, session.clone());

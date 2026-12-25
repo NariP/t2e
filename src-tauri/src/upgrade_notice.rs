@@ -1,4 +1,5 @@
 use crate::{
+    language::Language,
     profile::ProfileRoot,
     workspace::migrations::progress::{self, Event, Stage, Watching},
 };
@@ -151,13 +152,6 @@ impl Drop for Helper {
     }
 }
 
-pub fn language(root: &Path) -> &'static str {
-    match ProfileRoot(root.to_owned()).read("onboarding") {
-        Ok(Some(settings)) if settings["language"] == "ko" => "ko",
-        _ => "en",
-    }
-}
-
 pub fn theme(root: &Path) -> &'static str {
     match ProfileRoot(root.to_owned()).read("preferences") {
         Ok(Some(settings)) if settings["theme"] == "dark" => "dark",
@@ -187,7 +181,7 @@ pub fn watch(root: &Path) -> Notice {
     let program = std::env::current_exe().ok();
     watch_with(
         Box::new(|| std::thread::sleep(DELAY)),
-        helper(program, language(root), theme(root)),
+        helper(program, Language::read(root).code(), theme(root)),
     )
 }
 

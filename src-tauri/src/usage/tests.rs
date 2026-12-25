@@ -209,7 +209,7 @@ for command in ['initialize', 'get_usage']:
     cmd1.env_clear().env("PATH", "/usr/bin:/bin");
     let res1 = quota::refresh(root.path(), RunnerId::Claude, cmd1, 1_900_000_000).unwrap();
     assert_eq!(res1["subscription"]["profileId"], first.id);
-    assert_eq!(res1["subscription"]["profileLabel"], "기본");
+    assert_eq!(res1["subscription"]["profileLabel"], "Default");
     assert_eq!(
         res1["subscription"]["rateLimitsByLimitId"]["claude"]["primary"]["usedPercent"],
         18.0

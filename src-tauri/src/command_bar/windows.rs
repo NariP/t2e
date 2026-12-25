@@ -1,5 +1,5 @@
-use super::{in_language, settings, Settings, LABEL};
-use crate::profile::ProfileRoot;
+use super::{settings, Settings, LABEL};
+use crate::{language::Language, profile::ProfileRoot};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
@@ -212,16 +212,17 @@ pub fn command_bar_pick(
         let preferences = settings(&root)?;
         let windows = visible();
         if windows.is_empty() {
-            return Err(in_language(
-                &root,
-                "고를 수 있는 창이 화면에 없어요.",
-                "There is no window to pick on this screen.",
-            ));
+            return Err(Language::read(&root.0)
+                .text(
+                    "There is no window to pick on this screen.",
+                    "고를 수 있는 창이 화면에 없어요.",
+                )
+                .to_owned());
         }
         let request = serde_json::json!({
             "windows": windows,
             "selected": chosen(&windows, &preferences.windows),
-            "hint": in_language(&root, HINT.0, HINT.1),
+            "hint": Language::read(&root.0).text(HINT.1, HINT.0).to_owned(),
         });
         *PICKING.lock().map_err(crate::err)? = Some((app.clone(), windows));
         app.run_on_main_thread(move || native::pick(&request, picked))

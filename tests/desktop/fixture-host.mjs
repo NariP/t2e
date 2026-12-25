@@ -24,7 +24,7 @@ export function cleanup(t, task) {
   tasks.push(async () => task());
 }
 export function host(binary, root, env = {}) {
-  const proc = spawn(binary, [root], {
+  const proc = spawn(binary, [root, "-AppleLanguages", "(en-US)"], {
     env: isolatedEnv({ home: join(root, "test-home"), extra: { ...env, T2E_PROFILE_ROOT: root } }),
     stdio: ["pipe", "pipe", "inherit"],
     detached: true,

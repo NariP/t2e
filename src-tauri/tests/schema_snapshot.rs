@@ -88,6 +88,9 @@ fn empty_workspace_retries_with_the_attachment_database_already_initialized() {
 #[test]
 fn missing_workspace_surfaces_detached_attachments_as_a_startup_failure() {
     let root = tempfile::tempdir().unwrap();
+    ProfileRoot(root.path().to_path_buf())
+        .write("onboarding", &serde_json::json!({ "language": "en" }))
+        .unwrap();
     let media_path = root.path().join("media.sqlite3");
     let media = Connection::open(&media_path).unwrap();
     media

@@ -297,7 +297,7 @@ pub(super) fn process(
             let mut data = context.clone();
             data["alerts"] = json!(items);
             data["service"] = json!(service);
-            data["language"] = json!(crate::upgrade_notice::language(&root.0));
+            data["language"] = json!(crate::language::Language::read(&root.0).code());
             let ctx = RunContext {
                 prompt: format!("{GUIDE}\ncontextUpdate\n{data}"),
                 cwd: None,

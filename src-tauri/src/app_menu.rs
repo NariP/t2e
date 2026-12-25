@@ -1,3 +1,4 @@
+use crate::language::Language;
 use tauri::{
     menu::{Menu, MenuEvent, MenuItem, MenuItemKind, Submenu},
     AppHandle, Manager, Wry,
@@ -5,6 +6,34 @@ use tauri::{
 
 const CLOSE_TAB: &str = "close-active-tab";
 const COMMAND_BAR: &str = "open-command-bar";
+
+#[derive(Debug, PartialEq, Eq)]
+struct Labels {
+    close_tab: &'static str,
+    open_overlay: &'static str,
+}
+
+fn labels(language: Language) -> Labels {
+    Labels {
+        close_tab: language.text("Close tab", "탭 닫기"),
+        open_overlay: language.text("Open Tii Overlay", "티이 오버레이 열기"),
+    }
+}
+
+fn launch_language(app: &AppHandle) -> Language {
+    app.path()
+        .app_data_dir()
+        .ok()
+        .and_then(|primary| {
+            crate::dev::profile_path(
+                &primary,
+                std::env::var_os("T2E_PROFILE_ROOT").map(std::path::PathBuf::from),
+                crate::dev::isolated(),
+            )
+            .ok()
+        })
+        .map_or_else(Language::system, |root| Language::read(&root))
+}
 
 fn closes_window(text: &str) -> bool {
     text.replace('&', "").trim().starts_with("Close")
@@ -25,10 +54,10 @@ fn without_close(menu: &Submenu<Wry>) -> tauri::Result<bool> {
 
 pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::default(app)?;
-    let close_tab = MenuItem::with_id(app, CLOSE_TAB, "탭 닫기", true, Some("CmdOrCtrl+W"))?;
+    let labels = labels(launch_language(app));
+    let close_tab = MenuItem::with_id(app, CLOSE_TAB, labels.close_tab, true, Some("CmdOrCtrl+W"))?;
     #[cfg(target_os = "macos")]
-    let command_bar =
-        MenuItem::with_id(app, COMMAND_BAR, "티이 오버레이 열기", true, None::<&str>)?;
+    let command_bar = MenuItem::with_id(app, COMMAND_BAR, labels.open_overlay, true, None::<&str>)?;
     let mut placed = false;
     for item in menu.items()? {
         let MenuItemKind::Submenu(submenu) = item else {
@@ -59,7 +88,26 @@ pub fn handle(app: &AppHandle, event: &MenuEvent) {
 
 #[cfg(test)]
 mod tests {
-    use super::closes_window;
+    use super::{closes_window, labels, Labels};
+    use crate::language::Language;
+
+    #[test]
+    fn the_added_entries_are_named_in_the_display_language() {
+        assert_eq!(
+            labels(Language::English),
+            Labels {
+                close_tab: "Close tab",
+                open_overlay: "Open Tii Overlay",
+            }
+        );
+        assert_eq!(
+            labels(Language::Korean),
+            Labels {
+                close_tab: "탭 닫기",
+                open_overlay: "티이 오버레이 열기",
+            }
+        );
+    }
 
     #[test]
     fn only_the_entries_that_close_the_window_are_replaced() {

@@ -220,10 +220,14 @@ fn reports_after_the_notice_is_dropped_are_ignored() {
 #[test]
 fn the_language_and_theme_come_from_settings_without_opening_the_workspace() {
     let root = tempfile::tempdir().unwrap();
+    let language = |root: &Path| Language::read(root).code();
+    crate::language::pretend_system_language(Language::English);
     assert_eq!(
         (language(root.path()), theme(root.path())),
         ("en", "system")
     );
+    crate::language::pretend_system_language(Language::Korean);
+    assert_eq!(language(root.path()), "ko");
     let profile = ProfileRoot(root.path().to_owned());
     profile
         .write("onboarding", &json!({ "language": "ko" }))

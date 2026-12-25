@@ -32,7 +32,7 @@ test("the English side of a translation may not hold Korean, and a renamed trans
   assert.deepEqual(inspect("desktop-ui/src/example.tsx", code), [3, 5]);
 });
 
-test("Korean in Rust counts unless a translation call or the Korean arm holds it", () => {
+test("Korean in Rust counts unless language.text or the Korean arm holds it", () => {
   const code = [
     "fn a(language: Language) -> String {",
     '    let plain = "대화를 찾을 수 없어요.";',
@@ -54,7 +54,7 @@ test("Korean in Rust counts unless a translation call or the Korean arm holds it
     '    const EXPECTED: &str = "테스트 기대값";',
     "}",
   ].join("\n");
-  assert.deepEqual(inspect("src-tauri/src/example.rs", code), [2, 13, 14]);
+  assert.deepEqual(inspect("src-tauri/src/example.rs", code), [2, 7, 8, 13, 14]);
 });
 
 test("comments may hold Korean where a file can have comments", () => {
