@@ -47,7 +47,8 @@ async function send(view, text) {
   const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value").set;
   setter.call(box, text);
   box.dispatchEvent(new view.doc.defaultView.Event("input", { bubbles: true }));
-  await view.click("요청 보내기");
+  const isEnglish = view.doc.documentElement.dataset.displayLanguage === "en";
+  await view.click(isEnglish ? "Send request" : "요청 보내기");
 }
 
 const headings = (view, heading) =>

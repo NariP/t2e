@@ -42,7 +42,10 @@ async function dictation(t, language = "ko", pageLanguage = "ko") {
   const h = ui(view);
   await view.click({ ko: "오늘", en: "Today" }[language]);
   const composer = await view.find(
-    () => view.doc.querySelector('textarea[aria-label="T2E에게 요청"]'),
+    () =>
+      view.doc.querySelector(
+        `textarea[aria-label="${{ ko: "T2E에게 요청", en: "Ask T2E" }[language]}"]`,
+      ),
     "composer",
   );
   const sent = () => app.backend.calls.filter((c) => sending.includes(c.command));
