@@ -7,6 +7,7 @@ import { errorMessage } from "@/lib/error-text";
 import { TIER_KEYS, type TierKey, type TierTable, modelLabel, tiers } from "@/lib/model-tiers";
 import { PROVIDERS, type Provider, isProvider, providerName } from "@/lib/providers";
 import tierDefaults from "@/lib/tier-defaults.json";
+import { currentText } from "@/lib/translation";
 import { type ModelChoice, call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { useEffect, useMemo, useState } from "react";
 import { BotTierPresets } from "./bot-tier-presets";
@@ -18,7 +19,8 @@ import { notify } from "./ui/toast";
 const runnerOptions = PROVIDERS.map((value) => ({ value, label: providerName(value, true) }));
 const CLAUDE_EFFORTS = ["", "low", "medium", "high", "xhigh", "max"];
 const CODEX_EFFORTS = ["low", "medium", "high", "xhigh"];
-const effortOptions = (list: string[]) => list.map((v) => ({ value: v, label: v || "기본" }));
+const effortOptions = (list: string[], t: Text) =>
+  list.map((v) => ({ value: v, label: v || t("Default", "기본") }));
 function families(models: ModelChoice[] | null, t: Text) {
   const seen = new Set<string>(["opus", "sonnet", "haiku"]);
   for (const m of models ?? []) {
@@ -40,11 +42,15 @@ const canonical = (value: unknown) =>
   );
 
 let cachedTierTable: TierTable | null = null;
-const onlyDefault: TierPresetList = {
-  presets: [{ id: DEFAULT_TIER_PRESET, name: "기본" }],
-  bots: {},
+const onlyDefault = (): TierPresetList => {
+  const text = currentText();
+  return { presets: [{ id: DEFAULT_TIER_PRESET, name: text("Default", "기본") }], bots: {} };
 };
 const cachedTierCatalogs = new Map<Provider, ModelChoice[]>();
+const failedLoad = {
+  en: "Could not load the model tier table.",
+  ko: "모델 등급표를 불러오지 못했어요.",
+};
 
 export function ModelTierSettings() {
   const t = useText();
@@ -73,7 +79,7 @@ export function ModelTierSettings() {
         setSaved(next);
         setTable(next);
       })
-      .catch((e) => setError(errorMessage(e, "모델 등급표를 불러오지 못했어요.")));
+      .catch((e) => setError(errorMessage(e, failedLoad)));
   }
   async function change(request: Record<string, unknown>, id?: string) {
     setSaving(true);
@@ -85,7 +91,10 @@ export function ModelTierSettings() {
         setList(next);
         done = true;
       },
-      (e) => setError(errorMessage(e, "프리셋을 바꾸지 못했어요.")),
+      (e) =>
+        setError(
+          errorMessage(e, { en: "Could not change the preset.", ko: "프리셋을 바꾸지 못했어요." }),
+        ),
       () => setSaving(false),
     );
     return done;
@@ -100,14 +109,14 @@ export function ModelTierSettings() {
     if (!usable) return;
     void call("tier_presets", { operation: "list" })
       .then(setList)
-      .catch(() => setList(onlyDefault));
+      .catch(() => setList(onlyDefault()));
     void call("model_tiers", { operation: "get" })
       .then((next) => {
         cachedTierTable = next;
         setSaved(next);
         setTable(next);
       })
-      .catch((e) => setError(errorMessage(e, "모델 등급표를 불러오지 못했어요.")));
+      .catch((e) => setError(errorMessage(e, failedLoad)));
     void call("model_catalog", { provider: "claude" })
       .then((list) => {
         cachedTierCatalogs.set("claude", list);
@@ -130,17 +139,17 @@ export function ModelTierSettings() {
   const claudeOptions = useMemo(() => families(claude, t), [claude, t]);
   const geminiOptions = useMemo(
     () => [
-      { value: "", label: "기본 모델" },
+      { value: "", label: t("Default model", "기본 모델") },
       ...(gemini ?? []).map((m) => ({ value: m.id, label: m.name || m.id })),
     ],
-    [gemini],
+    [gemini, t],
   );
   const codexOptions = useMemo(
     () => [
-      { value: "", label: "기본 모델" },
+      { value: "", label: t("Default model", "기본 모델") },
       ...(codex ?? []).map((m) => ({ value: m.id, label: m.name || m.id })),
     ],
-    [codex],
+    [codex, t],
   );
   const changed = !same(saved, table);
   async function save() {
@@ -154,11 +163,19 @@ export function ModelTierSettings() {
         setSaved(next);
         setTable(next);
         notify(
-          "저장했어요. 다음 답과 새로 맡기는 일부터 적용돼요. 진행 중인 일은 원래 모델로 끝내요.",
+          t(
+            "Saved. It applies from the next reply and newly assigned tasks. Tasks in progress finish on their original model.",
+            "저장했어요. 다음 답과 새로 맡기는 일부터 적용돼요. 진행 중인 일은 원래 모델로 끝내요.",
+          ),
         );
       },
       (e) => {
-        setError(errorMessage(e, "모델 등급표를 저장하지 못했어요."));
+        setError(
+          errorMessage(e, {
+            en: "Could not save the model tier table.",
+            ko: "모델 등급표를 저장하지 못했어요.",
+          }),
+        );
       },
       () => {
         setSaving(false);
@@ -188,14 +205,20 @@ export function ModelTierSettings() {
       : [...options, { value, label: modelLabel(value, t) }];
   return (
     <>
-      <section className="settings-section model-tier-settings" aria-label="모델 등급표">
+      <section
+        className="settings-section model-tier-settings"
+        aria-label={t("Model tier table", "모델 등급표")}
+      >
         <div className="settings-group-head">
           <div className="settings-head-group">
-            <h3>작업 등급별 모델 배정 (모델 등급표)</h3>
+            <h3>
+              {t("Models by task tier (model tier table)", "작업 등급별 모델 배정 (모델 등급표)")}
+            </h3>
             <p className="settings-hint">
-              등급별 우선 AI를 고르면 역할마다 다른 AI를 섞어 쓸 수 있고, 한도에 걸리면 같은 등급
-              행의 다른 연결된 AI로 자동 전환돼요. 저장하면 새로 맡기는 일부터 적용돼요(봇 대화는
-              다음 답부터).
+              {t(
+                "Choosing a preferred AI for each tier lets you mix AIs by role. When one hits its limit, work moves to another connected AI in the same tier. Saved changes apply to newly assigned tasks (bot chats from the next reply).",
+                "등급별 우선 AI를 고르면 역할마다 다른 AI를 섞어 쓸 수 있고, 한도에 걸리면 같은 등급 행의 다른 연결된 AI로 자동 전환돼요. 저장하면 새로 맡기는 일부터 적용돼요(봇 대화는 다음 답부터).",
+              )}
             </p>
           </div>
         </div>
@@ -212,14 +235,14 @@ export function ModelTierSettings() {
           />
           {!table ? (
             <output className="settings-hint flex min-h-[360px] items-center p-4" aria-busy="true">
-              불러오는 중…
+              {t("Loading…", "불러오는 중…")}
             </output>
           ) : (
-            <table className="model-tier-table" aria-label="등급별 모델">
+            <table className="model-tier-table" aria-label={t("Models by tier", "등급별 모델")}>
               <thead>
                 <tr className="model-tier-head">
-                  <th scope="col">등급</th>
-                  <th scope="col">우선 AI</th>
+                  <th scope="col">{t("Tier", "등급")}</th>
+                  <th scope="col">{t("Preferred AI", "우선 AI")}</th>
                   <th scope="col">Claude Code</th>
                   <th scope="col">Codex</th>
                   <th scope="col">Gemini</th>
@@ -237,7 +260,7 @@ export function ModelTierSettings() {
                       <td className="model-tier-cell">
                         <Select
                           compact
-                          label={`${tier.label} 우선 AI`}
+                          label={t("{tier} preferred AI", "{tier} 우선 AI", { tier: tier.label })}
                           value={row.preferred || PROVIDERS[0]}
                           disabled={saving}
                           onValueChange={(v) => changeRunner(tier.key, v)}
@@ -247,7 +270,9 @@ export function ModelTierSettings() {
                       <td className="model-tier-cell">
                         <Select
                           compact
-                          label={`${tier.label} Claude 모델`}
+                          label={t("{tier} Claude model", "{tier} Claude 모델", {
+                            tier: tier.label,
+                          })}
                           disabled={saving}
                           value={row.claude.model}
                           onValueChange={(v) => changeCell(tier.key, "claude", "model", v)}
@@ -255,18 +280,22 @@ export function ModelTierSettings() {
                         />
                         <Select
                           compact
-                          label={`${tier.label} Claude 에포트`}
+                          label={t("{tier} Claude effort", "{tier} Claude 에포트", {
+                            tier: tier.label,
+                          })}
                           disabled={saving}
                           value={row.claude.effort}
                           onValueChange={(v) => changeCell(tier.key, "claude", "effort", v)}
-                          options={effortOptions(CLAUDE_EFFORTS)}
+                          options={effortOptions(CLAUDE_EFFORTS, t)}
                         />
                         {row.claude.fallback !== undefined && (
                           <small className="model-tier-fallback">
-                            없거나 한도면 →{" "}
+                            {t("If missing or at the limit →", "없거나 한도면 →")}{" "}
                             <Select
                               compact
-                              label={`${tier.label} 대체 모델`}
+                              label={t("{tier} fallback model", "{tier} 대체 모델", {
+                                tier: tier.label,
+                              })}
                               disabled={saving}
                               value={row.claude.fallback}
                               onValueChange={(v) => changeCell(tier.key, "claude", "fallback", v)}
@@ -278,7 +307,7 @@ export function ModelTierSettings() {
                       <td className="model-tier-cell">
                         <Select
                           compact
-                          label={`${tier.label} Codex 모델`}
+                          label={t("{tier} Codex model", "{tier} Codex 모델", { tier: tier.label })}
                           disabled={saving}
                           value={row.codex.model}
                           onValueChange={(v) => changeCell(tier.key, "codex", "model", v)}
@@ -286,17 +315,21 @@ export function ModelTierSettings() {
                         />
                         <Select
                           compact
-                          label={`${tier.label} Codex 에포트`}
+                          label={t("{tier} Codex effort", "{tier} Codex 에포트", {
+                            tier: tier.label,
+                          })}
                           disabled={saving}
                           value={row.codex.effort}
                           onValueChange={(v) => changeCell(tier.key, "codex", "effort", v)}
-                          options={effortOptions(CODEX_EFFORTS)}
+                          options={effortOptions(CODEX_EFFORTS, t)}
                         />
                       </td>
                       <td className="model-tier-cell">
                         <Select
                           compact
-                          label={`${tier.label} Gemini 모델`}
+                          label={t("{tier} Gemini model", "{tier} Gemini 모델", {
+                            tier: tier.label,
+                          })}
                           disabled={saving}
                           value={row.gemini.model}
                           onValueChange={(v) => changeCell(tier.key, "gemini", "model", v)}
@@ -304,11 +337,13 @@ export function ModelTierSettings() {
                         />
                         <Select
                           compact
-                          label={`${tier.label} Gemini 에포트`}
+                          label={t("{tier} Gemini effort", "{tier} Gemini 에포트", {
+                            tier: tier.label,
+                          })}
                           disabled={saving}
                           value={row.gemini.effort}
                           onValueChange={(v) => changeCell(tier.key, "gemini", "effort", v)}
-                          options={effortOptions(CODEX_EFFORTS)}
+                          options={effortOptions(CODEX_EFFORTS, t)}
                         />
                       </td>
                     </tr>
@@ -318,7 +353,11 @@ export function ModelTierSettings() {
             </table>
           )}
           <div className="flex flex-wrap items-center justify-end gap-2 rounded-b-xl border-t border-border bg-secondary/35 px-4 py-[11px]">
-            {changed && <span className="settings-hint mr-auto">저장하지 않은 변경이 있어요</span>}
+            {changed && (
+              <span className="settings-hint mr-auto">
+                {t("You have unsaved changes", "저장하지 않은 변경이 있어요")}
+              </span>
+            )}
             {changed && (
               <Button
                 type="button"
@@ -327,7 +366,7 @@ export function ModelTierSettings() {
                 disabled={saving}
                 onClick={() => setTable(saved)}
               >
-                변경 취소
+                {t("Discard changes", "변경 취소")}
               </Button>
             )}
             <Button
@@ -337,7 +376,7 @@ export function ModelTierSettings() {
               disabled={saving || !table}
               onClick={() => setTable(defaultTiers)}
             >
-              기본값으로 되돌리기
+              {t("Reset to defaults", "기본값으로 되돌리기")}
             </Button>
             <Button
               type="button"
@@ -345,7 +384,7 @@ export function ModelTierSettings() {
               disabled={saving || !changed}
               onClick={() => void save()}
             >
-              저장
+              {t("Save", "저장")}
             </Button>
           </div>
         </div>

@@ -1,5 +1,7 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import { errorMessage } from "@/lib/error-text";
+import { currentText } from "@/lib/translation";
 import { nativeWorkspace } from "@/lib/workspace";
 import { FolderOpen, Pencil, Plus } from "lucide-react";
 import { type FormEvent, useRef, useState } from "react";
@@ -18,10 +20,15 @@ import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
 
-export const organizationSaveError = (cause: unknown) =>
-  cause instanceof Error && cause.message === "That organization name is already in use."
-    ? "이미 사용 중인 조직 이름이에요."
-    : errorMessage(cause, "조직을 저장하지 못했어요.");
+export const organizationSaveError = (cause: unknown) => {
+  const t = currentText();
+  return cause instanceof Error && cause.message === "That organization name is already in use."
+    ? t("That organization name is already in use.", "이미 사용 중인 조직 이름이에요.")
+    : errorMessage(cause, {
+        en: "Could not save the organization.",
+        ko: "조직을 저장하지 못했어요.",
+      });
+};
 
 export async function createOrganization(name: string) {
   const id = crypto.randomUUID();
@@ -30,6 +37,7 @@ export async function createOrganization(name: string) {
 }
 
 function Editor({ row, close }: { row: Organization | null; close: () => void }) {
+  const t = useText();
   const [name, setName] = useState(row?.name ?? "");
   const [color, setColor] = useState(row?.color ?? organizationColors[0]);
   const [error, setError] = useState("");
@@ -61,11 +69,13 @@ function Editor({ row, close }: { row: Organization | null; close: () => void })
         if (!open && !saving.current) close();
       }}
     >
-      <DialogContent aria-describedby={undefined} closeLabel="닫기">
-        <DialogTitle>{row ? "조직 편집" : "새 조직"}</DialogTitle>
+      <DialogContent aria-describedby={undefined} closeLabel={t("Close", "닫기")}>
+        <DialogTitle>
+          {row ? t("Edit organization", "조직 편집") : t("New organization", "새 조직")}
+        </DialogTitle>
         <form className="space-y-4" onSubmit={submit}>
           <label className="grid gap-1">
-            조직 이름
+            {t("Organization name", "조직 이름")}
             <Input
               value={name}
               maxLength={120}
@@ -75,7 +85,7 @@ function Editor({ row, close }: { row: Organization | null; close: () => void })
           </label>
           {row && (
             <label className="grid gap-1">
-              색상
+              {t("Color", "색상")}
               <Input
                 type="color"
                 bare
@@ -87,10 +97,10 @@ function Editor({ row, close }: { row: Organization | null; close: () => void })
           <ErrorLine>{error}</ErrorLine>
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" disabled={busy} onClick={close}>
-              취소
+              {t("Cancel", "취소")}
             </Button>
             <Button type="submit" disabled={busy || !name.trim()}>
-              {row ? "변경 저장" : "조직 만들기"}
+              {row ? t("Save changes", "변경 저장") : t("Create organization", "조직 만들기")}
             </Button>
           </div>
         </form>
@@ -106,6 +116,7 @@ function OrganizationRow({
   row: Organization;
   onEdit: () => void;
 }) {
+  const t = useText();
   const { path, shortPath, busy, error, change } = useDefaultProjectFolder(row.id);
   return (
     <div className="settings-row">
@@ -120,7 +131,9 @@ function OrganizationRow({
         </span>
         {localFolders && (
           <small title={path || undefined}>
-            {shortPath ? `기본 폴더: ${shortPath}` : "기본 폴더: 불러오는 중…"}
+            {shortPath
+              ? t("Default folder: {path}", "기본 폴더: {path}", { path: shortPath })
+              : t("Default folder: Loading…", "기본 폴더: 불러오는 중…")}
           </small>
         )}
         <ErrorLine>{error}</ErrorLine>
@@ -132,8 +145,10 @@ function OrganizationRow({
             variant="ghost"
             size="icon-sm"
             disabled={busy}
-            aria-label={`${row.name} 기본 폴더 변경`}
-            title="기본 폴더 변경"
+            aria-label={t("Change default folder for {name}", "{name} 기본 폴더 변경", {
+              name: row.name,
+            })}
+            title={t("Change default folder", "기본 폴더 변경")}
             onClick={change}
           >
             <FolderOpen />
@@ -143,8 +158,8 @@ function OrganizationRow({
           type="button"
           variant="ghost"
           size="icon-sm"
-          aria-label={`${row.name} 편집`}
-          title={`${row.name} 편집`}
+          aria-label={t("Edit {name}", "{name} 편집", { name: row.name })}
+          title={t("Edit {name}", "{name} 편집", { name: row.name })}
           onClick={onEdit}
         >
           <Pencil />
@@ -155,21 +170,27 @@ function OrganizationRow({
 }
 
 export function OrganizationManager() {
+  const t = useText();
   const { directory, error } = useDirectory();
   const [editing, setEditing] = useState<Organization | null | undefined>(undefined);
-  if (!directory) return <output>{error ?? "조직을 불러오는 중…"}</output>;
+  if (!directory)
+    return <output>{error ?? t("Loading organizations…", "조직을 불러오는 중…")}</output>;
   return (
     <>
       <section className="settings-section">
         <div className="settings-group-head">
           <div className="settings-head-group">
-            <h3>조직 및 기본 프로젝트 폴더</h3>
+            <h3>{t("Organizations and default project folders", "조직 및 기본 프로젝트 폴더")}</h3>
             <p className="settings-hint">
-              조직별로 색상과 새 프로젝트가 저장될 기본 폴더를 정합니다.
+              {t(
+                "Set each organization's color and the default folder for its new projects.",
+                "조직별로 색상과 새 프로젝트가 저장될 기본 폴더를 정합니다.",
+              )}
             </p>
           </div>
           <Button variant="outline" size="sm" onClick={() => setEditing(null)}>
-            <Plus size={14} />새 조직
+            <Plus size={14} />
+            {t("New organization", "새 조직")}
           </Button>
         </div>
         <div className="settings-card">

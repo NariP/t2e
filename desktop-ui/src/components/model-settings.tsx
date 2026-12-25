@@ -1,5 +1,6 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { Select } from "@/components/ui/select";
+import { type Text, useText } from "@/features/organizations/language";
 import { errorMessage } from "@/lib/error-text";
 import { useHide } from "@/lib/hide-mode";
 import { lastChatModel } from "@/lib/host-chat";
@@ -54,7 +55,13 @@ export function useChatRoute(
       })
       .catch((cause) => {
         if (live)
-          setState({ key, error: errorMessage(cause, "대화의 모델 설정을 불러오지 못했어요.") });
+          setState({
+            key,
+            error: errorMessage(cause, {
+              en: "Could not load this chat's model settings.",
+              ko: "대화의 모델 설정을 불러오지 못했어요.",
+            }),
+          });
       });
     return () => {
       live = false;
@@ -93,6 +100,7 @@ function CustomProfiles({
   onChange: (value: ModelSelection) => void;
   disabled: boolean;
 }) {
+  const t = useText();
   const [profiles, setProfiles] = useState<ProviderProfile[]>();
   const [failure, setFailure] = useState("");
   useEffect(() => {
@@ -103,7 +111,13 @@ function CustomProfiles({
         if (live) setProfiles(rows ?? []);
       })
       .catch((cause) => {
-        if (live) setFailure(errorMessage(cause, "프로필 목록을 불러오지 못했어요."));
+        if (live)
+          setFailure(
+            errorMessage(cause, {
+              en: "Could not load profiles.",
+              ko: "프로필 목록을 불러오지 못했어요.",
+            }),
+          );
       });
     return () => {
       live = false;
@@ -119,14 +133,18 @@ function CustomProfiles({
       <ErrorLine>{failure}</ErrorLine>
       {shouldShowProfiles && (
         <Select
-          label="커스텀 프로필"
+          label={t("Custom profile", "커스텀 프로필")}
           value={selection.customProfileId ?? ""}
           disabled={disabled || !profiles.length}
           onValueChange={(id) => onChange({ ...selection, customProfileId: id || undefined })}
           options={[
             {
               value: "",
-              label: active ? `기본 프로필 · ${active.label}` : "프로필 선택",
+              label: active
+                ? t("Default profile · {profile}", "기본 프로필 · {profile}", {
+                    profile: active.label,
+                  })
+                : t("Choose profile", "프로필 선택"),
               disabled: !active,
             },
             ...profiles.map((profile) => ({ value: profile.id, label: profile.label })),
@@ -134,17 +152,34 @@ function CustomProfiles({
         />
       )}
       {profiles && !selectedProfile && (
-        <ErrorLine>이 조직에서 사용할 수 있는 프로필을 선택해 주세요.</ErrorLine>
+        <ErrorLine>
+          {t(
+            "Choose a profile available in this organization.",
+            "이 조직에서 사용할 수 있는 프로필을 선택해 주세요.",
+          )}
+        </ErrorLine>
       )}
-      {pinned && <StatusBadge tone="info">고정 프로필 적용 중</StatusBadge>}
+      {pinned && (
+        <StatusBadge tone="info">{t("Pinned profile in use", "고정 프로필 적용 중")}</StatusBadge>
+      )}
       <p className="composer-profile-hint">
-        전역 기본 프로필을 변경해도 진행 중인 실행은 유지돼요.
+        {t(
+          "Changing the global default profile keeps runs in progress going.",
+          "전역 기본 프로필을 변경해도 진행 중인 실행은 유지돼요.",
+        )}
       </p>
       {!provider.capabilities.supportsVision && (
-        <output>Vision 미지원 · 이미지를 읽을 수 없어요.</output>
+        <output>
+          {t("No Vision · Cannot read images.", "Vision 미지원 · 이미지를 읽을 수 없어요.")}
+        </output>
       )}
       {!provider.capabilities.supportsCodeMode && (
-        <output>Code Mode 미지원 · 도구를 한 단계씩 실행해요.</output>
+        <output>
+          {t(
+            "No Code Mode · Runs tools one step at a time.",
+            "Code Mode 미지원 · 도구를 한 단계씩 실행해요.",
+          )}
+        </output>
       )}
     </div>
   );
@@ -183,8 +218,8 @@ function catalog(provider: Provider, profileKey = "") {
 
 const fallbackModelLabels: Record<string, string> = { opus: "Opus", "gpt-6-astra": "Astra" };
 
-function getModelOptions(models: ModelChoice[] | null, model: string) {
-  const options = [{ value: "", label: "자동" }];
+function getModelOptions(t: Text, models: ModelChoice[] | null, model: string) {
+  const options = [{ value: "", label: t("Auto", "자동") }];
   if (model && !models?.some((m) => m.id === model)) {
     const label = fallbackModelLabels[model];
     options.push({ value: model, label: typeof label === "string" ? label : model });
@@ -192,9 +227,9 @@ function getModelOptions(models: ModelChoice[] | null, model: string) {
   return [...options, ...(models || []).map((m) => ({ value: m.id, label: m.name }))];
 }
 
-function getEffortName(effort: string) {
+function getEffortName(t: Text, effort: string) {
   if (effort) return effort.charAt(0).toUpperCase() + effort.slice(1);
-  return "자동";
+  return t("Auto", "자동");
 }
 
 export function ModelSettings({
@@ -221,6 +256,7 @@ export function ModelSettings({
   pinnedProfileId?: string | null;
   onChange: (selection: ModelSelection) => void;
 }) {
+  const t = useText();
   const [expanded, setExpanded] = useState(!!openRequest);
   const [seenRequest, setSeenRequest] = useState(openRequest);
   if (seenRequest !== openRequest) {
@@ -240,7 +276,13 @@ export function ModelSettings({
         setProviderError("");
       })
       .catch((cause) => {
-        if (live) setProviderError(errorMessage(cause, "제공자 목록을 불러오지 못했어요."));
+        if (live)
+          setProviderError(
+            errorMessage(cause, {
+              en: "Could not load providers.",
+              ko: "제공자 목록을 불러오지 못했어요.",
+            }),
+          );
       });
     return () => {
       live = false;
@@ -271,7 +313,13 @@ export function ModelSettings({
           if (seq === seqRef.current) setModels(list);
         })
         .catch((e) => {
-          if (seq === seqRef.current) setError(errorMessage(e, "모델 설정을 불러오지 못했어요."));
+          if (seq === seqRef.current)
+            setError(
+              errorMessage(e, {
+                en: "Could not load model settings.",
+                ko: "모델 설정을 불러오지 못했어요.",
+              }),
+            );
         });
     },
     [],
@@ -306,21 +354,22 @@ export function ModelSettings({
     }
     onChange(enableCodeMode === undefined ? selection : { ...selection, enableCodeMode });
   }
+  const macOnly = t(
+    "Choosing a model is available in the Mac app.",
+    "모델 선택은 Mac 앱에서 이용할 수 있어요.",
+  );
+  const checkingModels = t("Checking the model list", "모델 목록 확인 중");
   function renderCatalogStatus() {
     if (!nativeWorkspace)
       return (
-        <span
-          className="model-status"
-          title="모델 선택은 Mac 앱에서 이용할 수 있어요."
-          aria-label="모델 선택은 Mac 앱에서 이용할 수 있어요."
-        >
+        <span className="model-status" title={macOnly} aria-label={macOnly}>
           ⓘ
         </span>
       );
     if (error)
       return (
         <ErrorLine>
-          목록을 불러오지 못했어요.{" "}
+          {t("Could not load the list.", "목록을 불러오지 못했어요.")}{" "}
           <Button
             variant="link"
             size="xs"
@@ -328,7 +377,7 @@ export function ModelSettings({
             title={error}
             onClick={() => void loadCatalog(provider, activeProfileKey)}
           >
-            다시 시도
+            {t("Try again", "다시 시도")}
           </Button>
         </ErrorLine>
       );
@@ -337,8 +386,8 @@ export function ModelSettings({
       <output
         className="model-status"
         data-inline="span"
-        aria-label="모델 목록 확인 중"
-        title="모델 목록 확인 중"
+        aria-label={checkingModels}
+        title={checkingModels}
       >
         …
       </output>
@@ -346,7 +395,7 @@ export function ModelSettings({
   }
 
   const effortOptions = [
-    { value: "", label: "자동" },
+    { value: "", label: t("Auto", "자동") },
     ...(effort && !efforts.includes(effort) ? [{ value: effort, label: effort }] : []),
     ...efforts.map((value) => ({ value, label: value })),
   ];
@@ -354,16 +403,16 @@ export function ModelSettings({
     <div className="model-settings">
       <div className="model-setting">
         <Select
-          label="모델 선택"
+          label={t("Choose model", "모델 선택")}
           value={model}
           disabled={disabled || !models}
           onValueChange={(value) => change({ model: value, effort: "" })}
-          options={getModelOptions(models, model)}
+          options={getModelOptions(t, models, model)}
         />
       </div>
       <div className="model-setting">
         <Select
-          label="에포트 선택"
+          label={t("Choose effort", "에포트 선택")}
           value={effort}
           disabled={disabled || !efforts.length}
           onValueChange={(value) => change({ model, effort: value })}
@@ -375,11 +424,11 @@ export function ModelSettings({
   );
   if (!compact) return controls;
   const modelName =
-    (customProviderId && [custom?.label ?? "커스텀", model].join(" · ")) ||
+    (customProviderId && [custom?.label ?? t("Custom", "커스텀"), model].join(" · ")) ||
     models?.find((item) => item.id === model)?.name ||
     ({ opus: "Opus", "gpt-6-astra": "GPT-6 Astra" }[model] ?? model) ||
-    "자동";
-  const effortName = getEffortName(effort);
+    t("Auto", "자동");
+  const effortName = getEffortName(t, effort);
   const shouldShowCodeMode = provider === "claude" && (newChat || enableCodeMode);
   return (
     <Popover open={expanded} onOpenChange={setExpanded}>
@@ -390,7 +439,14 @@ export function ModelSettings({
           type="button"
           className="composer-model-trigger"
           disabled={disabled}
-          aria-label={`모델 및 에포트: ${modelName}, ${effortName}`}
+          aria-label={t(
+            "Model and effort: {model}, {effort}",
+            "모델 및 에포트: {model}, {effort}",
+            {
+              model: modelName,
+              effort: effortName,
+            },
+          )}
         >
           <span className="composer-model-name">{modelName}</span>
           <span className="composer-effort-name">{effortName}</span>
@@ -403,12 +459,12 @@ export function ModelSettings({
         align="end"
         sideOffset={10}
         collisionPadding={12}
-        aria-label="모델 및 에포트 설정"
+        aria-label={t("Model and effort settings", "모델 및 에포트 설정")}
       >
         <ErrorLine>{providerError}</ErrorLine>
         {(providers.length > 0 || customProviderId) && (
           <Select
-            label="모델 제공자"
+            label={t("Model provider", "모델 제공자")}
             value={customProviderId ?? ""}
             disabled={disabled}
             onValueChange={(id) => {
@@ -434,9 +490,9 @@ export function ModelSettings({
         )}
         {customProviderId ? (
           <label className="model-setting">
-            모델 ID
+            {t("Model ID", "모델 ID")}
             <Input
-              aria-label="모델 ID"
+              aria-label={t("Model ID", "모델 ID")}
               disabled={disabled}
               value={model}
               placeholder={custom?.defaultModel}
@@ -449,8 +505,8 @@ export function ModelSettings({
         ) : (
           <>
             <div className="composer-settings-labels">
-              <span>모델</span>
-              <span>에포트</span>
+              <span>{t("Model", "모델")}</span>
+              <span>{t("Effort", "에포트")}</span>
             </div>
             {controls}
             {shouldShowCodeMode && (
@@ -460,7 +516,7 @@ export function ModelSettings({
                 disabled={disabled || !newChat}
                 onChange={(checked) => onChange({ model, effort, enableCodeMode: checked })}
               >
-                Code Mode · 대화 시작 후 고정
+                {t("Code Mode · Fixed once the chat starts", "Code Mode · 대화 시작 후 고정")}
               </Checkbox>
             )}
           </>

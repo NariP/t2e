@@ -183,7 +183,9 @@ test("chat reports every user setting, changes each one, and the settings screen
     );
     assert.equal(await trigger(v, "Run record retention"), "90 days");
     await v.find(
-      () => v.doc.querySelector('button[aria-label="기본 보기로"]')?.dataset.state === "checked",
+      () =>
+        v.doc.querySelector('button[aria-label="Back to normal view"]')?.dataset.state ===
+        "checked",
       "hide switch on",
     );
     await v.find(
@@ -209,7 +211,7 @@ test("chat reports every user setting, changes each one, and the settings screen
     for (const r of RUNNERS) {
       const seg = await v.find(
         () =>
-          [...v.doc.querySelectorAll('[aria-label="AI 실행기 선택"] [role="tab"]')].find(
+          [...v.doc.querySelectorAll('[aria-label="Choose AI runner"] [role="tab"]')].find(
             (b) => b.textContent.trim() === runnerLabels[r],
           ),
         `runner switcher ${r}`,

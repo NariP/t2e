@@ -8,9 +8,9 @@ import {
 } from "@/components/ui/dialog";
 import { ErrorLine } from "@/components/ui/error-line";
 import { Select } from "@/components/ui/select";
+import { type Text, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
-import { ALL, tagLabel } from "@/lib/orgs";
 import { signals } from "@/lib/signals";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { ArrowUpRight, ChevronRight, KeyRound, Plus, RefreshCw, Search } from "lucide-react";
@@ -24,6 +24,15 @@ import { PasswordImport } from "./password-import";
 import { Input } from "./ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 import { VaultStorage } from "./vault-storage";
+import {
+  type VaultMode,
+  emptyAccountMessage,
+  failedVault,
+  failedVaultWork,
+  vaultNotes,
+  vaultOrgName,
+  vaultText,
+} from "./vault-text";
 import "@/vault.css";
 import type { Connector } from "@/lib/connector-spec";
 import { type Account, type ResourceResult, VaultAccountCard } from "./vault-account-card";
@@ -50,21 +59,14 @@ const NO_CONNECTOR: Connector = {
   url: "",
   capabilities: [],
 };
-const orgName = (value?: string) => (value === ALL ? "전체" : value && tagLabel(value));
-const kinds = [
+const kinds = (t: Text) => [
   { value: "oauth", label: "Google 로그인" },
-  { value: "password", label: "저장 비밀번호" },
-  { value: "cli", label: "이 Mac의 CLI 로그인" },
-  { value: "api-key", label: "API 키 보관" },
-  { value: "browser", label: "브라우저 계정" },
-  { value: "subscription", label: "이 Mac의 구독 로그인" },
+  { value: "password", label: t("Saved password", "저장 비밀번호") },
+  { value: "cli", label: t("CLI sign-in on this Mac", "이 Mac의 CLI 로그인") },
+  { value: "api-key", label: t("Stored API key", "API 키 보관") },
+  { value: "browser", label: t("Browser account", "브라우저 계정") },
+  { value: "subscription", label: t("Subscription sign-in on this Mac", "이 Mac의 구독 로그인") },
 ];
-
-type VaultMode = "accounts" | "secrets";
-const draftTitles: Record<VaultMode, { add: string; edit: string }> = {
-  accounts: { add: "계정 등록", edit: "계정 수정" },
-  secrets: { add: "보관 항목 추가", edit: "보관 항목 수정" },
-};
 const serviceLabels: Record<string, { identity?: string; scope: string }> = {
   sentry: { identity: "Sentry 조직/프로젝트 (선택)", scope: "Sentry 조직/프로젝트 (선택)" },
   clarity: {
@@ -82,12 +84,6 @@ function defaultKind(mode: VaultMode, service: string, adapter?: string) {
   return "browser";
 }
 
-function emptyAccountMessage(search: string, showArchived: boolean, mode: VaultMode) {
-  if (search) return "검색 결과가 없어요.";
-  if (showArchived) return "보관한 항목이 없어요.";
-  if (mode === "secrets") return "저장한 키나 비밀번호가 없어요.";
-  return "등록된 계정이 없어요. 추가하거나 로그인 관리에서 기존 로그인을 찾아보세요.";
-}
 export function VaultPanel({
   org,
   onOpenBrowser,
@@ -99,6 +95,10 @@ export function VaultPanel({
   mode?: "accounts" | "secrets";
   initialService?: string;
 }) {
+  const t = useText();
+  const vt = vaultText(t, mode);
+  const notes = vaultNotes(t);
+  const orgName = (value?: string) => vaultOrgName(t, value);
   const [connectors, setConnectors] = useState<Connector[]>(builtin as Connector[]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [service, setService] = useState(
@@ -155,7 +155,7 @@ export function VaultPanel({
           }
         })
         .catch((e) => {
-          if (counter.current === version) setError(errorMessage(e, "금고를 불러오지 못했어요."));
+          if (counter.current === version) setError(errorMessage(e, failedVault));
         });
     }
     loadedVersion.current = version;
@@ -171,7 +171,7 @@ export function VaultPanel({
         if (generation.current === version) setAccounts(items);
       })
       .catch((e) => {
-        if (generation.current === version) setError(errorMessage(e, "금고를 불러오지 못했어요."));
+        if (generation.current === version) setError(errorMessage(e, failedVault));
       });
   });
   async function action(fn: () => Promise<void>) {
@@ -183,7 +183,7 @@ export function VaultPanel({
         await fn();
       },
       (e) => {
-        if (version === generation.current) setError(errorMessage(e, "금고를 불러오지 못했어요."));
+        if (version === generation.current) setError(errorMessage(e, failedVault));
       },
       () => {
         if (version === generation.current) setBusy(false);
@@ -213,7 +213,7 @@ export function VaultPanel({
             });
             setAccountErrors((old) => ({
               ...old,
-              [account.id]: errorMessage(e, "금고 작업을 마치지 못했어요."),
+              [account.id]: errorMessage(e, failedVaultWork),
             }));
           }
         },
@@ -270,21 +270,12 @@ export function VaultPanel({
   );
   const details = (
     <div className="account-details">
-      {!nativeWorkspace && (
-        <p className="workspace-notice">
-          계정과 키 저장, 로그인 확인은 T2E Mac 앱에서 이용해 주세요.
-        </p>
-      )}
-      {org === "all" && (
-        <p className="vault-note">
-          모든 계정 태그의 계정을 보고 있습니다. 계정을 등록하려면 이 화면에서 계정 태그를
-          선택하세요.
-        </p>
-      )}
+      {!nativeWorkspace && <p className="workspace-notice">{notes.macStore}</p>}
+      {org === "all" && <p className="vault-note">{notes.allTags}</p>}
       <div className="account-service-select">
-        <span>서비스</span>
+        <span>{t("Service", "서비스")}</span>
         <Select
-          label="서비스 선택"
+          label={t("Choose service", "서비스 선택")}
           value={service}
           onValueChange={chooseService}
           options={available.map((item) => ({ value: item.id, label: item.name }))}
@@ -297,12 +288,16 @@ export function VaultPanel({
           onConnected={() =>
             void call("vault_accounts", { org })
               .then(setAccounts)
-              .catch((e) => setError(errorMessage(e, "금고 작업을 마치지 못했어요.")))
+              .catch((e) => setError(errorMessage(e, failedVaultWork)))
           }
         />
       )}
       {selected.adapter === "local" && <LocalConnector key={service} service={service} org={org} />}
-      {!found && <p className="vault-note">연결할 수 있는 서비스가 없습니다.</p>}
+      {!found && (
+        <p className="vault-note">
+          {t("No services to connect.", "연결할 수 있는 서비스가 없습니다.")}
+        </p>
+      )}
       {found && (
         <>
           <div className="connector-heading">
@@ -326,7 +321,7 @@ export function VaultPanel({
                   })
                 }
               >
-                브라우저 열기
+                {t("Open browser", "브라우저 열기")}
                 <ArrowUpRight size={15} />
               </Button>
               {selected.adapter === "cli" && (
@@ -345,7 +340,7 @@ export function VaultPanel({
                   }
                 >
                   <RefreshCw size={15} />
-                  로그인 찾기
+                  {t("Find sign-ins", "로그인 찾기")}
                 </Button>
               )}
               <Button
@@ -353,13 +348,13 @@ export function VaultPanel({
                 onClick={() => addAccount()}
               >
                 <Plus size={16} />
-                {mode === "secrets" ? "보관 항목 추가" : "계정 등록"}
+                {vt.add}
               </Button>
             </div>
           </div>
           {service === "figma" && <FigmaConnectionPanel />}
           <ErrorLine>{error}</ErrorLine>
-          {busy && <output className="vault-note">확인 중…</output>}
+          {busy && <output className="vault-note">{t("Checking…", "확인 중…")}</output>}
           {discoveryNote && (
             <div className="discovered-accounts">
               <p>{discoveryNote}</p>
@@ -377,7 +372,7 @@ export function VaultPanel({
                     disabled={org === "all" || busy}
                     onClick={() => addAccount(identity)}
                   >
-                    이 {mode === "secrets" ? "보관 항목 추가" : "계정 등록"}
+                    {vt.addThis}
                   </Button>
                 </div>
               ))}
@@ -386,29 +381,29 @@ export function VaultPanel({
           <label className="connector-search vault-detail-search">
             <Search size={16} />
             <Input
-              aria-label="보관 항목 검색"
-              placeholder="이름, 계정 또는 사이트 검색"
+              aria-label={t("Search stored items", "보관 항목 검색")}
+              placeholder={t("Search by name, account or site", "이름, 계정 또는 사이트 검색")}
               value={detailSearch}
               onChange={(e) => setDetailSearch(e.target.value)}
             />
           </label>
           <div className="vault-list-heading">
-            <h3>
-              {mode === "secrets" ? "보관 항목" : "계정"} {visible.length}
-            </h3>
+            <h3>{vt.heading(visible.length)}</h3>
             <Button variant="ghost" size="xs" onClick={() => setShowArchived((value) => !value)}>
-              {showArchived ? "사용 중인 계정" : "보관한 계정"}
+              {showArchived
+                ? t("Accounts in use", "사용 중인 계정")
+                : t("Archived accounts", "보관한 계정")}
             </Button>
           </div>
           {visible.length === 0 && (
             <div className="vault-empty">
               <KeyRound size={25} />
-              <p>{showArchived ? "보관한 계정이 없습니다." : "등록된 계정이 없습니다."}</p>
-              <span>
-                {selected.adapter === "cli"
-                  ? "‘로그인 찾기’로 이 Mac의 계정을 불러올 수 있어요."
-                  : "계정마다 이름을 붙여 구분할 수 있어요."}
-              </span>
+              <p>
+                {showArchived
+                  ? t("No archived accounts.", "보관한 계정이 없습니다.")
+                  : t("No accounts yet.", "등록된 계정이 없습니다.")}
+              </p>
+              <span>{selected.adapter === "cli" ? notes.findSignIns : notes.nameAccounts}</span>
             </div>
           )}
           <div className="vault-accounts">
@@ -429,16 +424,14 @@ export function VaultPanel({
               />
             ))}
           </div>
-          <p className="vault-note">
-            브라우저 열기는 로그인 상태나 자동 조작을 보장하지 않습니다. 계정을 등록해도 에이전트의
-            실행 계정이 자동 전환되지는 않습니다.
-          </p>
+          <p className="vault-note">{notes.browserNote}</p>
         </>
       )}
     </div>
   );
   const draftOrg = draft?.id ? accounts.find((a) => a.id === draft.id)?.org : org;
   const labels = serviceLabels[service];
+  const accountHint = t("Account identifier", "계정 구분 정보");
   return (
     <section className="vault-panel">
       <VaultStorage org={org} />
@@ -450,34 +443,32 @@ export function VaultPanel({
             onClick={() => addAccount()}
           >
             <Plus size={15} />
-            추가
+            {t("Add", "추가")}
           </Button>
           <Button variant="ghost" onClick={() => setManaging(true)}>
-            {mode === "secrets" ? "보관함 관리" : "로그인 관리"}
+            {vt.manage}
           </Button>
           <Button
             variant="ghost"
             aria-pressed={showArchived}
             onClick={() => setShowArchived((v) => !v)}
           >
-            {showArchived ? "사용 중인 항목" : "보관한 항목"}
+            {showArchived
+              ? t("Items in use", "사용 중인 항목")
+              : t("Archived items", "보관한 항목")}
           </Button>
         </div>
         <label className="connector-search">
           <Search size={16} />
           <Input
-            aria-label="계정·금고 검색"
-            placeholder="이름 또는 서비스 검색"
+            aria-label={t("Search accounts and vault", "계정·금고 검색")}
+            placeholder={t("Search by name or service", "이름 또는 서비스 검색")}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
         </label>
-        {!nativeWorkspace && (
-          <p className="vault-note">계정 등록과 로그인 확인은 T2E Mac 앱에서 이용해 주세요.</p>
-        )}
-        {org === "all" && (
-          <p className="vault-note">계정을 추가하려면 이 화면에서 계정 태그를 선택하세요.</p>
-        )}
+        {!nativeWorkspace && <p className="vault-note">{notes.macAccounts}</p>}
+        {org === "all" && <p className="vault-note">{notes.chooseTag}</p>}
         <ErrorLine>{error}</ErrorLine>
         <div className="connector-rows account-rows">
           {accountRows.map((account) => (
@@ -493,7 +484,7 @@ export function VaultPanel({
               <Button
                 variant="ghost"
                 size="icon-xs"
-                aria-label={`${account.label} 관리`}
+                aria-label={t("Manage {name}", "{name} 관리", { name: account.label })}
                 onClick={() => {
                   chooseService(account.service);
                   setManaging(true);
@@ -505,27 +496,28 @@ export function VaultPanel({
           ))}
         </div>
         {!accountRows.length && (
-          <p className="account-empty">{emptyAccountMessage(search, showArchived, mode)}</p>
+          <p className="account-empty">{emptyAccountMessage(t, search, showArchived, mode)}</p>
         )}
         <Dialog open={managing} onOpenChange={setManaging}>
           <DialogContent className="account-management-dialog">
             <DialogHeader>
               <DialogTitle>
-                {mode === "secrets" ? "보관함 관리" : "로그인 관리"}
+                {vt.manage}
                 <span className="vault-org-badge">{orgName(org)}</span>
               </DialogTitle>
-              <DialogDescription>
-                {mode === "secrets"
-                  ? "키와 비밀번호는 이 Mac의 티투이 암호화 금고에 저장해요."
-                  : "서비스별 계정과 연결 상태를 관리해요."}
-              </DialogDescription>
+              <DialogDescription>{vt.manageHint}</DialogDescription>
             </DialogHeader>
             {mode === "secrets" ? (
               <Tabs defaultValue="stored" className="vault-management-tabs">
-                <TabsList className="app-tabbar" aria-label="보관함 관리 메뉴">
-                  <TabsTrigger value="stored">저장 항목</TabsTrigger>
-                  <TabsTrigger value="passwords">비밀번호 가져오기</TabsTrigger>
-                  <TabsTrigger value="keys">키 가져오기</TabsTrigger>
+                <TabsList
+                  className="app-tabbar"
+                  aria-label={t("Stored items menu", "보관함 관리 메뉴")}
+                >
+                  <TabsTrigger value="stored">{t("Saved items", "저장 항목")}</TabsTrigger>
+                  <TabsTrigger value="passwords">
+                    {t("Import passwords", "비밀번호 가져오기")}
+                  </TabsTrigger>
+                  <TabsTrigger value="keys">{t("Import keys", "키 가져오기")}</TabsTrigger>
                 </TabsList>
                 <TabsContent value="stored" className="vault-dialog-body">
                   {details}
@@ -551,7 +543,7 @@ export function VaultPanel({
       >
         <DialogContent className="vault-edit-dialog">
           <DialogHeader>
-            <DialogTitle>{draftTitles[mode][draft?.id ? "edit" : "add"]}</DialogTitle>
+            <DialogTitle>{draft?.id ? vt.edit : vt.add}</DialogTitle>
             <DialogDescription>
               {selected.name} · {orgName(draftOrg)}
             </DialogDescription>
@@ -581,9 +573,9 @@ export function VaultPanel({
             >
               {!draft.id && (
                 <div className="vault-field">
-                  서비스
+                  {t("Service", "서비스")}
                   <Select
-                    label="등록할 서비스"
+                    label={t("Service to add", "등록할 서비스")}
                     value={draft.service}
                     options={available
                       .filter((c) => c.adapter !== "local")
@@ -601,21 +593,21 @@ export function VaultPanel({
                 </div>
               )}
               <label>
-                계정 이름
+                {t("Account name", "계정 이름")}
                 <Input
                   required
                   value={draft.label}
-                  placeholder="예: 회사 업무용"
+                  placeholder={t("e.g. For work", "예: 회사 업무용")}
                   onChange={(e) => setDraft({ ...draft, label: e.target.value })}
                 />
               </label>
               <div className="vault-field">
-                연결 방식
+                {t("Connection method", "연결 방식")}
                 <Select
-                  label="계정 연결 방식"
+                  label={t("Account connection method", "계정 연결 방식")}
                   value={draft.kind}
                   disabled={!!draft.id}
-                  options={kinds.filter(
+                  options={kinds(t).filter(
                     (k) =>
                       (k.value !== "oauth" || draft.kind === "oauth") &&
                       ["api-key", "password"].includes(k.value) === (mode === "secrets"),
@@ -624,15 +616,16 @@ export function VaultPanel({
                 />
               </div>
               <label>
-                {labels?.identity ?? "이메일 또는 계정 ID"}
+                {labels?.identity ?? t("Email or account ID", "이메일 또는 계정 ID")}
                 <Input
                   value={draft.identity}
-                  placeholder={service === "github" ? "username@github.com" : "계정 구분 정보"}
+                  placeholder={service === "github" ? "username@github.com" : accountHint}
                   onChange={(e) => setDraft({ ...draft, identity: e.target.value })}
                 />
               </label>
               <label>
-                {labels?.scope ?? "팀 또는 프로젝트 범위 (선택)"}
+                {labels?.scope ??
+                  t("Team or project scope (optional)", "팀 또는 프로젝트 범위 (선택)")}
                 <Input
                   value={draft.scope}
                   onChange={(e) => setDraft({ ...draft, scope: e.target.value })}
@@ -640,25 +633,24 @@ export function VaultPanel({
               </label>
               {["api-key", "password"].includes(draft.kind) && (
                 <label>
-                  {draft.kind === "password" ? "비밀번호" : "API 키"}
+                  {draft.kind === "password" ? t("Password", "비밀번호") : t("API key", "API 키")}
                   <Input
                     type="password"
                     autoComplete="new-password"
                     value={draft.secret}
-                    placeholder={draft.id ? "변경할 때만 새 키 입력" : "티투이 암호화 금고에 저장"}
+                    placeholder={
+                      draft.id
+                        ? t("Enter a new key only to change it", "변경할 때만 새 키 입력")
+                        : t("Saved in the T2E encrypted vault", "티투이 암호화 금고에 저장")
+                    }
                     onChange={(e) => setDraft({ ...draft, secret: e.target.value })}
                   />
                 </label>
               )}
-              {draft.kind === "browser" && (
-                <p className="vault-note">
-                  브라우저 계정은 구분 정보를 보관합니다. 비밀번호나 브라우저 쿠키를 복사하지
-                  않습니다.
-                </p>
-              )}
+              {draft.kind === "browser" && <p className="vault-note">{notes.browserAccount}</p>}
               <ErrorLine>{error}</ErrorLine>
               <Button type="submit" disabled={busy || !draft.label.trim()}>
-                {busy ? "저장 중…" : "저장"}
+                {busy ? t("Saving…", "저장 중…") : t("Save", "저장")}
               </Button>
             </form>
           )}

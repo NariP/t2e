@@ -7,6 +7,7 @@ import { guide } from "@/features/onboarding/bridge";
 import { useText } from "@/features/organizations/language";
 import { useDirectory } from "@/features/organizations/store";
 import { attempt } from "@/lib/attempt";
+import type { Copy } from "@/lib/error-text";
 import { hidesOrg, useHide } from "@/lib/hide-mode";
 import { useHostEvent } from "@/lib/host-events";
 import { type Provider, providerName } from "@/lib/providers";
@@ -26,12 +27,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { type ActiveLogin, RunnerProfileLoginCard } from "./runner-profile-login";
-function orgOptions(orgs: { id: string; name: string }[]) {
-  return [
-    { value: "", label: "조직 표시 없음" },
-    ...orgs.map((o) => ({ value: o.id, label: o.name })),
-  ];
-}
+import { orgOptions, profileFailed } from "./runner-profiles-text";
 export function RunnerProfilesSection({ provider }: { provider: Provider }) {
   const t = useText();
   const { status, refresh } = useRunnerProfiles();
@@ -58,14 +54,24 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
     await refresh();
     appToast.success(
       label
-        ? `'${label}' 프로필을 연결했어요.`
-        : `${providerName(provider, true)} 프로필 로그인을 완료했어요.`,
+        ? t("Connected the '{label}' profile.", "'{label}' 프로필을 연결했어요.", { label })
+        : t(
+            "Finished signing in to the {runner} profile.",
+            "{runner} 프로필 로그인을 완료했어요.",
+            {
+              runner: providerName(provider, true),
+            },
+          ),
     );
     await attempt(
       async () => {
         if (!(await guide.load()).runner) await guide.recordRunner(provider);
       },
-      (cause) => notifyFailure("guide-runner", cause, "연결 가이드에 AI를 저장하지 못했어요."),
+      (cause) =>
+        notifyFailure("guide-runner", cause, {
+          en: "Could not save the AI to the connection guide.",
+          ko: "연결 가이드에 AI를 저장하지 못했어요.",
+        }),
     );
   }
 
@@ -80,8 +86,8 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
       if (payload.state === "failed") {
         notifyFailure(
           `runner-login-${provider}`,
-          payload.message || "로그인을 완료하지 못했어요.",
-          "AI 프로필 로그인에 실패했어요.",
+          payload.message || t("Could not finish signing in.", "로그인을 완료하지 못했어요."),
+          { en: "Signing in to the AI profile failed.", ko: "AI 프로필 로그인에 실패했어요." },
         );
       }
       return;
@@ -100,14 +106,14 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
   if (!state)
     return (
       <output className="settings-hint flex min-h-[112px] items-center p-4" aria-busy="true">
-        프로필을 불러오는 중…
+        {t("Loading profiles…", "프로필을 불러오는 중…")}
       </output>
     );
 
   const safeUrl = login?.url && /^https?:\/\//i.test(login.url) ? login.url : undefined;
   const orgLabel = (id: string | null) => (id ? (orgs.find((o) => o.id === id)?.name ?? id) : null);
   const visibleProfiles = filterVisibleProfiles(state.profiles, hide);
-  async function runBusy(failureId: string, fallback: string, work: () => Promise<void>) {
+  async function runBusy(failureId: string, fallback: Copy, work: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
     clearFailure(failureId);
@@ -125,7 +131,7 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
   async function handleCreate() {
     const label = newLabel.trim();
     if (!label) return;
-    await runBusy("runner-profile-create", "프로필을 추가하지 못했어요.", async () => {
+    await runBusy("runner-profile-create", profileFailed.create, async () => {
       const created = await createRunnerProfile({
         runner: provider,
         label,
@@ -136,21 +142,34 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
       setNewOrg("");
       setAdding(false);
       await refresh();
-      appToast.success(`'${created.label}' 프로필을 추가했어요.`);
+      appToast.success(
+        t("Added the '{label}' profile.", "'{label}' 프로필을 추가했어요.", {
+          label: created.label,
+        }),
+      );
     });
   }
   async function handleActivate(profile: RunnerProfile) {
-    await runBusy("runner-profile-activate", "프로필을 전환하지 못했어요.", async () => {
+    await runBusy("runner-profile-activate", profileFailed.activate, async () => {
       const next = await activateRunnerProfile({ runner: provider, profileId: profile.id });
       await refresh();
-      appToast.success(`${providerName(provider, true)} 프로필을 '${next.label}'로 전환했어요.`);
+      appToast.success(
+        t(
+          "Switched the {runner} profile to '{label}'.",
+          "{runner} 프로필을 '{label}'로 전환했어요.",
+          {
+            runner: providerName(provider, true),
+            label: next.label,
+          },
+        ),
+      );
     });
   }
 
   async function handleRename(profile: RunnerProfile) {
     const label = editLabel.trim();
     if (!label) return;
-    await runBusy("runner-profile-update", "프로필 이름을 바꾸지 못했어요.", async () => {
+    await runBusy("runner-profile-update", profileFailed.rename, async () => {
       await updateRunnerProfile({
         profileId: profile.id,
         label,
@@ -158,29 +177,37 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
       });
       setEditingId(null);
       await refresh();
-      appToast.success("프로필 정보를 저장했어요.");
+      appToast.success(t("Saved the profile.", "프로필 정보를 저장했어요."));
     });
   }
 
   async function handleLogout(profile: RunnerProfile) {
-    await runBusy("runner-profile-logout", "프로필을 로그아웃하지 못했어요.", async () => {
+    await runBusy("runner-profile-logout", profileFailed.logout, async () => {
       await logoutRunnerProfile(profile.id);
       await refresh();
-      appToast.info(`'${profile.label}' 프로필에서 로그아웃했어요.`);
+      appToast.info(
+        t("Signed out of the '{label}' profile.", "'{label}' 프로필에서 로그아웃했어요.", {
+          label: profile.label,
+        }),
+      );
     });
   }
 
   async function handleDelete(profile: RunnerProfile) {
-    await runBusy("runner-profile-delete", "프로필을 삭제하지 못했어요.", async () => {
+    await runBusy("runner-profile-delete", profileFailed.remove, async () => {
       await deleteRunnerProfile(profile.id);
       await refresh();
-      appToast.info(`'${profile.label}' 프로필을 삭제했어요.`);
+      appToast.info(
+        t("Deleted the '{label}' profile.", "'{label}' 프로필을 삭제했어요.", {
+          label: profile.label,
+        }),
+      );
     });
   }
 
   async function handleLogin(profile: RunnerProfile) {
     if (login) return;
-    await runBusy(`runner-login-${provider}`, "프로필 로그인을 시작하지 못했어요.", async () => {
+    await runBusy(`runner-login-${provider}`, profileFailed.login, async () => {
       setCode("");
       const started = await startProfileLogin({ runner: provider, profileId: profile.id });
       if (started.state === "succeeded" || !started.id) return loginSucceeded(profile.label);
@@ -195,12 +222,20 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
       <div className="settings-row">
         <span className="settings-label">
           <span className="inline-flex flex-wrap items-center gap-1.5">
-            <span>격리 프로필</span>
+            <span>{t("Isolated profiles", "격리 프로필")}</span>
             <span className="settings-pill is-brand">
-              {providerName(provider, true)} · {visibleProfiles.length}개
+              {t("{runner} · {count}", "{runner} · {count}개", {
+                runner: providerName(provider, true),
+                count: visibleProfiles.length,
+              })}
             </span>
           </span>
-          <small>외부 터미널 로그인과 분리된 전용 인증 홈을 사용합니다.</small>
+          <small>
+            {t(
+              "Uses its own sign-in home, separate from terminal sign-ins.",
+              "외부 터미널 로그인과 분리된 전용 인증 홈을 사용합니다.",
+            )}
+          </small>
         </span>
         {!adding && (
           <Button
@@ -210,7 +245,7 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
             disabled={busy}
             onClick={() => setAdding(true)}
           >
-            + 프로필 추가
+            {t("+ Add profile", "+ 프로필 추가")}
           </Button>
         )}
       </div>
@@ -218,8 +253,11 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
       {!state.installed && (
         <div className="settings-row">
           <p className="settings-hint">
-            이 Mac에서 {providerName(provider, true)} CLI를 찾지 못했어요. CLI 설치 후 로그인할 수
-            있어요.
+            {t(
+              "Could not find the {runner} CLI on this Mac. Install the CLI to sign in.",
+              "이 Mac에서 {runner} CLI를 찾지 못했어요. CLI 설치 후 로그인할 수 있어요.",
+              { runner: providerName(provider, true) },
+            )}
           </p>
         </div>
       )}
@@ -244,21 +282,21 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
                     }}
                   >
                     <Input
-                      aria-label="프로필 이름"
+                      aria-label={t("Profile name", "프로필 이름")}
                       value={editLabel}
                       onChange={(e) => setEditLabel(e.target.value)}
-                      placeholder="프로필 이름"
+                      placeholder={t("Profile name", "프로필 이름")}
                     />
                     {orgs.length > 0 && (
                       <Select
-                        label="조직 표시"
+                        label={t("Organization shown", "조직 표시")}
                         value={editOrg}
                         onValueChange={setEditOrg}
-                        options={orgOptions(orgs)}
+                        options={orgOptions(t, orgs)}
                       />
                     )}
                     <Button type="submit" size="xs" disabled={busy || !editLabel.trim()}>
-                      저장
+                      {t("Save", "저장")}
                     </Button>
                     <Button
                       type="button"
@@ -266,7 +304,7 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
                       variant="ghost"
                       onClick={() => setEditingId(null)}
                     >
-                      취소
+                      {t("Cancel", "취소")}
                     </Button>
                   </form>
                 ) : (
@@ -274,14 +312,28 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
                     <div className="runner-profile-info">
                       <div className="runner-profile-name-line">
                         <strong>{shown.label}</strong>
-                        {profile.isActive && <span className="settings-pill is-ok">사용 중</span>}
+                        {profile.isActive && (
+                          <span className="settings-pill is-ok">{t("In use", "사용 중")}</span>
+                        )}
                         {orgName && <Badge variant="outline">{orgName}</Badge>}
-                        {!profile.connected && <span className="settings-pill">로그인 필요</span>}
+                        {!profile.connected && (
+                          <span className="settings-pill">
+                            {t("Sign-in needed", "로그인 필요")}
+                          </span>
+                        )}
                       </div>
                       <span className="runner-profile-hint">
                         {profile.connected
-                          ? `로그인됨 · ${shown.accountHint || "전용 인증 홈 사용 중"}`
-                          : shown.accountHint || "외부 터미널과 분리된 독립 프로필"}
+                          ? t("Signed in · {hint}", "로그인됨 · {hint}", {
+                              hint:
+                                shown.accountHint ||
+                                t("Using its own sign-in home", "전용 인증 홈 사용 중"),
+                            })
+                          : shown.accountHint ||
+                            t(
+                              "Separate profile, apart from the terminal",
+                              "외부 터미널과 분리된 독립 프로필",
+                            )}
                       </span>
                     </div>
                     <div className="runner-profile-actions">
@@ -292,7 +344,7 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
                           disabled={busy}
                           onClick={() => void handleActivate(profile)}
                         >
-                          전환
+                          {t("Switch", "전환")}
                         </Button>
                       )}
                       <Button
@@ -302,7 +354,9 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
                         disabled={busy || !!login || !state.installed}
                         onClick={() => void handleLogin(profile)}
                       >
-                        {profile.connected ? "다시 로그인" : "로그인"}
+                        {profile.connected
+                          ? t("Sign in again", "다시 로그인")
+                          : t("Sign in", "로그인")}
                       </Button>
                       <Button
                         type="button"
@@ -315,7 +369,7 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
                           setEditOrg(profile.orgId ?? "");
                         }}
                       >
-                        편집
+                        {t("Edit", "편집")}
                       </Button>
                       {profile.connected && (
                         <Button
@@ -325,7 +379,7 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
                           disabled={busy}
                           onClick={() => void handleLogout(profile)}
                         >
-                          로그아웃
+                          {t("Sign out", "로그아웃")}
                         </Button>
                       )}
                       <Button
@@ -334,8 +388,8 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
                         variant="ghost"
                         className="settings-icon-danger"
                         disabled={busy}
-                        aria-label={`${shown.label} 삭제`}
-                        title="프로필 삭제"
+                        aria-label={t("Delete {name}", "{name} 삭제", { name: shown.label })}
+                        title={t("Delete profile", "프로필 삭제")}
                         onClick={() => void handleDelete(profile)}
                       >
                         <Trash2 />
@@ -373,21 +427,21 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
           }}
         >
           <Input
-            aria-label="새 프로필 이름"
+            aria-label={t("New profile name", "새 프로필 이름")}
             value={newLabel}
             onChange={(e) => setNewLabel(e.target.value)}
-            placeholder="새 프로필 이름 (예: 회사)"
+            placeholder={t("New profile name (e.g. Work)", "새 프로필 이름 (예: 회사)")}
           />
           {orgs.length > 0 && (
             <Select
-              label="조직 표시"
+              label={t("Organization shown", "조직 표시")}
               value={newOrg}
               onValueChange={setNewOrg}
-              options={orgOptions(orgs)}
+              options={orgOptions(t, orgs)}
             />
           )}
           <Button type="submit" size="xs" disabled={busy || !newLabel.trim()}>
-            추가
+            {t("Add", "추가")}
           </Button>
           <Button
             type="button"
@@ -399,7 +453,7 @@ export function RunnerProfilesSection({ provider }: { provider: Provider }) {
               setNewOrg("");
             }}
           >
-            취소
+            {t("Cancel", "취소")}
           </Button>
         </form>
       )}

@@ -68,12 +68,13 @@ function ConnectedServerRow({
   busy: boolean;
   onDisconnect: () => void;
 }) {
+  const t = useText();
   return (
     <li className="settings-row">
       <div className="settings-label">
         <span className="inline-flex flex-wrap items-center gap-1.5">
           <span>{place.name}</span>
-          <span className="settings-pill is-ok">연결됨</span>
+          <span className="settings-pill is-ok">{t("Connected", "연결됨")}</span>
         </span>
         <small>{formatWorkerSource(place, sources, accounts)}</small>
       </div>
@@ -81,16 +82,17 @@ function ConnectedServerRow({
         variant="outline"
         size="sm"
         disabled={busy}
-        aria-label={`${place.name} 연결 해제`}
+        aria-label={t("Disconnect {name}", "{name} 연결 해제", { name: place.name })}
         onClick={onDisconnect}
       >
-        연결 해제
+        {t("Disconnect", "연결 해제")}
       </Button>
     </li>
   );
 }
 
 export function ServerSettings() {
+  const t = useText();
   const orgs = useOrganizations();
   const [picked, setPicked] = useState(() => (currentOrg !== ALL ? currentOrg : ""));
   const org = orgs.some((row) => row.id === picked) ? picked : (orgs[0]?.id ?? "");
@@ -101,7 +103,7 @@ export function ServerSettings() {
       orgPicker={
         orgs.length > 1 ? (
           <Select
-            label="클라우드 서버를 연결할 조직"
+            label={t("Organization to connect the cloud server to", "클라우드 서버를 연결할 조직")}
             value={org}
             onValueChange={setPicked}
             options={orgs.map((row) => ({ value: row.id, label: row.name }))}
@@ -139,7 +141,12 @@ function OrganizationServers({
   const name = customName ?? selected?.alias.slice(0, 80) ?? "";
   const act = (work: () => Promise<void>) => {
     setStatus("");
-    void execute(work, (e) => errorMessage(e, "서버 설정을 저장하지 못했어요."));
+    void execute(work, (e) =>
+      errorMessage(e, {
+        en: "Could not save the server settings.",
+        ko: "서버 설정을 저장하지 못했어요.",
+      }),
+    );
   };
   const connect = (e: FormEvent) => {
     e.preventDefault();
@@ -148,7 +155,11 @@ function OrganizationServers({
       await worker(
         buildWorkerConnectPayload({ organization: org, name, alias, connectorId, accountId }),
       );
-      setStatus(`${name.trim()} 클라우드 서버를 연결했어요`);
+      setStatus(
+        t("Connected the {name} cloud server", "{name} 클라우드 서버를 연결했어요", {
+          name: name.trim(),
+        }),
+      );
       setCustomName(null);
       setManualAlias("");
       setHost("");
@@ -161,10 +172,12 @@ function OrganizationServers({
       <section className="settings-section server-settings">
         <div className="settings-group-head">
           <div className="settings-head-group">
-            <h3>클라우드 서버 (선택)</h3>
+            <h3>{t("Cloud server (optional)", "클라우드 서버 (선택)")}</h3>
             <p className="settings-hint">
-              연결하지 않아도 모든 일은 이 Mac에서 돕니다. 클라우드 서버는 Mac이 꺼져 있을 때 상시
-              루틴과 애드온을 대신 돌립니다.
+              {t(
+                "Without it, everything runs on this Mac. A cloud server runs always-on routines and add-ons while the Mac is off.",
+                "연결하지 않아도 모든 일은 이 Mac에서 돕니다. 클라우드 서버는 Mac이 꺼져 있을 때 상시 루틴과 애드온을 대신 돌립니다.",
+              )}
             </p>
           </div>
           {orgPicker}
@@ -173,7 +186,10 @@ function OrganizationServers({
         {status && <output className="settings-hint">{status}</output>}
         <div className="settings-card overflow-hidden">
           {remote.length ? (
-            <ul className="server-list divide-y divide-border" aria-label="연결된 클라우드 서버">
+            <ul
+              className="server-list divide-y divide-border"
+              aria-label={t("Connected cloud servers", "연결된 클라우드 서버")}
+            >
               {remote.map((place) => (
                 <ConnectedServerRow
                   key={place.id}
@@ -191,7 +207,9 @@ function OrganizationServers({
             </ul>
           ) : (
             <div className="settings-row">
-              <p className="settings-hint">연결된 클라우드 서버가 없어요.</p>
+              <p className="settings-hint">
+                {t("No connected cloud servers.", "연결된 클라우드 서버가 없어요.")}
+              </p>
             </div>
           )}
         </div>
@@ -200,15 +218,18 @@ function OrganizationServers({
       <section className="settings-section">
         <div className="settings-group-head">
           <div className="settings-head-group">
-            <h3>새 클라우드 서버 연결</h3>
+            <h3>{t("Connect a new cloud server", "새 클라우드 서버 연결")}</h3>
             <p className="settings-hint">
-              감지된 SSH 호스트를 고르거나 별칭을 입력해 조직 워커로 붙입니다.
+              {t(
+                "Choose a detected SSH host or enter an alias to add it as the organization's worker.",
+                "감지된 SSH 호스트를 고르거나 별칭을 입력해 조직 워커로 붙입니다.",
+              )}
             </p>
           </div>
         </div>
         <form
           className="settings-card overflow-hidden"
-          aria-label="클라우드 서버 연결"
+          aria-label={t("Connect cloud server", "클라우드 서버 연결")}
           onSubmit={connect}
         >
           <div className="settings-row">
@@ -257,11 +278,16 @@ function OrganizationServers({
           {hosts.length > 0 && (
             <div className="settings-row">
               <span className="settings-label">
-                연결할 서버
-                <small>SSH 설정에서 읽은 서버 또는 직접 입력</small>
+                {t("Server to connect", "연결할 서버")}
+                <small>
+                  {t(
+                    "A server read from your SSH settings, or enter one",
+                    "SSH 설정에서 읽은 서버 또는 직접 입력",
+                  )}
+                </small>
               </span>
               <Select
-                label="연결할 서버"
+                label={t("Server to connect", "연결할 서버")}
                 required
                 disabled={busy}
                 value={host}
@@ -275,11 +301,16 @@ function OrganizationServers({
           )}
           <div className="settings-row">
             <span className="settings-label">
-              클라우드 서버 이름
-              <small>목록에 표시할 이름 (예: tokyo-worker-01)</small>
+              {t("Cloud server name", "클라우드 서버 이름")}
+              <small>
+                {t(
+                  "Name shown in the list (e.g. tokyo-worker-01)",
+                  "목록에 표시할 이름 (예: tokyo-worker-01)",
+                )}
+              </small>
             </span>
             <label className="w-full max-w-56">
-              <span className="sr-only">클라우드 서버 이름</span>
+              <span className="sr-only">{t("Cloud server name", "클라우드 서버 이름")}</span>
               <Input
                 required
                 disabled={busy}
@@ -293,11 +324,13 @@ function OrganizationServers({
           {manual && (
             <div className="settings-row">
               <span className="settings-label">
-                SSH 호스트 별칭
-                <small>~/.ssh/config 에 정의된 Host 별칭</small>
+                {t("SSH host alias", "SSH 호스트 별칭")}
+                <small>
+                  {t("A Host alias defined in ~/.ssh/config", "~/.ssh/config 에 정의된 Host 별칭")}
+                </small>
               </span>
               <label className="w-full max-w-56">
-                <span className="sr-only">SSH 호스트 별칭</span>
+                <span className="sr-only">{t("SSH host alias", "SSH 호스트 별칭")}</span>
                 <Input
                   required
                   disabled={busy}
@@ -311,7 +344,7 @@ function OrganizationServers({
           )}
           <div className="flex items-center justify-end border-t border-border px-4 py-3">
             <Button type="submit" size="sm" disabled={busy || !org || !alias || !name.trim()}>
-              클라우드 서버 연결
+              {t("Connect cloud server", "클라우드 서버 연결")}
             </Button>
           </div>
         </form>

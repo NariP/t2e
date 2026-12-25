@@ -38,7 +38,7 @@ test("model tier cells reset the dashboard borders and header background", async
 
 test("the profile name and organization edit action is labeled 편집", async () => {
   const profiles = await readFile(resolve(src, "components/runner-profiles-section.tsx"), "utf8");
-  assert.match(profiles, />\s*편집\s*<\/Button>/u);
+  assert.match(profiles, /\{t\("Edit", "편집"\)\}\s*<\/Button>/u);
   assert.doesNotMatch(profiles, /이름 변경/u);
 });
 
@@ -151,7 +151,7 @@ test("settings cards never stack bottom and top dividers between adjacent rows",
 
   const serverSettings = await readFile(resolve(src, "components/server-settings.tsx"), "utf8");
   const serverForm = serverSettings.match(
-    /<form\s+className="([^"]*)"\s+aria-label="클라우드 서버 연결"/u,
+    /<form\s+className="([^"]*)"\s+aria-label=\{t\("Connect cloud server", "클라우드 서버 연결"\)\}/u,
   )?.[1];
   assert.ok(serverForm);
   assert.doesNotMatch(serverForm, /\bdivide-y\b/u);

@@ -13,7 +13,13 @@ export function CapabilityWarnings({ providerId }: { providerId: string }) {
           if (live) setWarnings(result ?? []);
         },
         (cause) => {
-          if (live) setWarnings([errorMessage(cause, "지원 기능을 확인하지 못했어요.")]);
+          if (live)
+            setWarnings([
+              errorMessage(cause, {
+                en: "Could not check supported features.",
+                ko: "지원 기능을 확인하지 못했어요.",
+              }),
+            ]);
         },
       );
     return () => {

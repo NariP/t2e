@@ -14,6 +14,7 @@ import {
   worker,
   workerRun,
 } from "@/features/jobs/worker";
+import { type Text, useText } from "@/features/organizations/language";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { formatDateTime } from "@/lib/format";
 import { useAction } from "@/lib/use-action";
@@ -26,10 +27,10 @@ import "./worker-locations.css";
 type Binding = NonNullable<WorkerState["addons"]>[number];
 type State = WorkerState;
 type EventAddon = { id: string; name: string; revision: number; entry: string };
-const operations: [Operation, string][] = [
-  ["record", "일지 기록"],
+const operations = (t: Text): [Operation, string][] => [
+  ["record", t("Journal entry", "일지 기록")],
   ["githubAccount", "GitHub 계정 확인"],
-  ["browserSite", "현재 브라우저 사이트 조회"],
+  ["browserSite", t("Look up the current browser site", "현재 브라우저 사이트 조회")],
 ];
 
 function Choices({
@@ -66,6 +67,7 @@ function Choices({
 }
 
 export function WorkerLocations({ org }: { org: string }) {
+  const t = useText();
   const locations = useWorkerLocations(org);
   const remote = servers(locations).length > 0;
   const [addons, setAddons] = useState<EventAddon[]>([]);
@@ -115,7 +117,13 @@ export function WorkerLocations({ org }: { org: string }) {
         if (live) setBindings(value.addons ?? []);
       },
       (e) => {
-        if (live) setError(errorMessage(e, "실행 위치를 불러오지 못했어요."));
+        if (live)
+          setError(
+            errorMessage(e, {
+              en: "Could not load where things run.",
+              ko: "실행 위치를 불러오지 못했어요.",
+            }),
+          );
       },
     );
     return () => {
@@ -124,7 +132,12 @@ export function WorkerLocations({ org }: { org: string }) {
   }, [setError, org, addonPlace]);
   async function act(work: () => Promise<void>) {
     setStatus("");
-    await execute(work, (e) => errorMessage(e, "실행 위치를 바꾸지 못했어요."));
+    await execute(work, (e) =>
+      errorMessage(e, {
+        en: "Could not change where things run.",
+        ko: "실행 위치를 바꾸지 못했어요.",
+      }),
+    );
   }
   const nameOf = (id: string) => {
     const place = locations.find((row) => row.id === id);
@@ -152,7 +165,11 @@ export function WorkerLocations({ org }: { org: string }) {
       await workerRun(org, selected, { ...input, id: token.id });
       token.accepted();
       setText("");
-      setStatus(placeable ? `${nameOf(selected)}에 저장했어요` : "저장했어요");
+      setStatus(
+        placeable
+          ? t("Saved to {place}", "{place}에 저장했어요", { place: nameOf(selected) })
+          : t("Saved", "저장했어요"),
+      );
       await inspect(selected);
     });
   }
@@ -176,21 +193,31 @@ export function WorkerLocations({ org }: { org: string }) {
       setBindings(next.addons ?? []);
     });
   }
+  const sectionTitle = t(
+    "Routines that run without AI and always-on add-ons",
+    "AI 없이 도는 루틴과 상시 애드온",
+  );
   return (
-    <section className="worker-locations" aria-label="AI 없이 도는 루틴과 상시 애드온">
-      <h3>AI 없이 도는 루틴과 상시 애드온</h3>
+    <section className="worker-locations" aria-label={sectionTitle}>
+      <h3>{sectionTitle}</h3>
       <ErrorLine>{error}</ErrorLine>
       {status && <output>{status}</output>}
-      <form className="worker-form" aria-label="예약 루틴 만들기" onSubmit={submit}>
+      <form
+        className="worker-form"
+        aria-label={t("Make a scheduled routine", "예약 루틴 만들기")}
+        onSubmit={submit}
+      >
         <Choices
-          label="동작"
+          label={t("Action", "동작")}
           value={operation}
           onChange={(value) => setOperation(value as Operation)}
-          items={operations}
+          items={operations(t)}
         />
         {operation !== "githubAccount" && (
           <label>
-            {operation === "record" ? "기록" : "연결된 Chrome 프로필 ID"}
+            {operation === "record"
+              ? t("Entry", "기록")
+              : t("Connected Chrome profile ID", "연결된 Chrome 프로필 ID")}
             <Input
               required
               maxLength={operation === "record" ? 16384 : 128}
@@ -200,7 +227,7 @@ export function WorkerLocations({ org }: { org: string }) {
           </label>
         )}
         <label>
-          시작 시각
+          {t("Start time", "시작 시각")}
           <Input
             type="datetime-local"
             step={1}
@@ -210,7 +237,7 @@ export function WorkerLocations({ org }: { org: string }) {
           />
         </label>
         <label>
-          반복 간격(분)
+          {t("Repeat every (minutes)", "반복 간격(분)")}
           <Input
             type="number"
             min={1}
@@ -222,7 +249,7 @@ export function WorkerLocations({ org }: { org: string }) {
         </label>
         {placeable && (
           <Choices
-            label="실행할 위치"
+            label={t("Where to run", "실행할 위치")}
             value={selected}
             onChange={setTarget}
             items={possible.map((place) => [place.id, placeName(place)])}
@@ -236,13 +263,13 @@ export function WorkerLocations({ org }: { org: string }) {
           </p>
         )}
         <Button type="submit" disabled={busy || !selected}>
-          루틴 저장
+          {t("Save routine", "루틴 저장")}
         </Button>
       </form>
-      <div className="worker-form" aria-label="상시 애드온">
+      <div className="worker-form" aria-label={t("Always-on add-ons", "상시 애드온")}>
         {addonPlaceable && (
           <Choices
-            label="상시 애드온 위치"
+            label={t("Where always-on add-ons run", "상시 애드온 위치")}
             value={addonPlace}
             onChange={setAddonPlace}
             items={journalPlaces.map((place) => [place.id, placeName(place)])}
@@ -250,7 +277,10 @@ export function WorkerLocations({ org }: { org: string }) {
         )}
         {!addons.length && (
           <p className="worker-note">
-            일지 이벤트를 처리하는 애드온을 설치하면 여기서 켤 수 있어요.
+            {t(
+              "Install an add-on that handles journal events to turn it on here.",
+              "일지 이벤트를 처리하는 애드온을 설치하면 여기서 켤 수 있어요.",
+            )}
           </p>
         )}
         {addons.map((addon) => {
@@ -264,16 +294,18 @@ export function WorkerLocations({ org }: { org: string }) {
                 disabled={busy || !bindings}
                 onClick={() => toggleAddon(addon, enabled)}
               >
-                {enabled ? `${addon.name} 끄기` : `${addon.name} 켜기`}
+                {enabled
+                  ? t("Turn off {name}", "{name} 끄기", { name: addon.name })
+                  : t("Turn on {name}", "{name} 켜기", { name: addon.name })}
               </Button>
             </div>
           );
         })}
       </div>
-      <div className="worker-form" aria-label="워커 결과">
+      <div className="worker-form" aria-label={t("Worker results", "워커 결과")}>
         {remote && (
           <Choices
-            label="결과를 볼 위치"
+            label={t("Where to view results", "결과를 볼 위치")}
             value={view}
             onChange={(value) => {
               setView(value);
@@ -294,12 +326,12 @@ export function WorkerLocations({ org }: { org: string }) {
               })
             }
           >
-            결과 새로고침
+            {t("Refresh results", "결과 새로고침")}
           </Button>
         </div>
         {state && (
           <>
-            <ul className="worker-results" aria-label="처리 결과">
+            <ul className="worker-results" aria-label={t("Results", "처리 결과")}>
               {state.results.map((row, index) => (
                 <li key={`${row.id}-${row.at}-${index}`}>
                   {formatDateTime(row.at * 1000)} · {row.value}
@@ -308,7 +340,9 @@ export function WorkerLocations({ org }: { org: string }) {
             </ul>
             {state.jobs.map((job) => (
               <div key={job.id} className="worker-row">
-                <span>예약 {formatDateTime(job.due * 1000)}</span>
+                <span>
+                  {t("Scheduled {time}", "예약 {time}", { time: formatDateTime(job.due * 1000) })}
+                </span>
                 <Button
                   variant="ghost"
                   size="sm"
@@ -320,7 +354,7 @@ export function WorkerLocations({ org }: { org: string }) {
                     })
                   }
                 >
-                  예약 취소
+                  {t("Cancel schedule", "예약 취소")}
                 </Button>
               </div>
             ))}

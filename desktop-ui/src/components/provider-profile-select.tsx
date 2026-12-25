@@ -3,7 +3,7 @@ import { Avatar, AvatarBadge, AvatarFallback, avatarInitials } from "@/component
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { appToast, notifyFailure } from "@/components/ui/toast";
-import { useText } from "@/features/organizations/language";
+import { type Text, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { useHide } from "@/lib/hide-mode";
 import { PROVIDERS, type Provider, providerName } from "@/lib/providers";
@@ -50,6 +50,7 @@ async function switchRunnerProfile(
   runner: Provider,
   profile: RunnerProfile | undefined,
   onPin: Props["onSelectPinnedProfile"],
+  t: Text,
 ) {
   if (onPin) {
     onPin(profile && !profile.isActive ? profile.id : null);
@@ -57,12 +58,16 @@ async function switchRunnerProfile(
   }
   if (!profile || profile.isActive) return;
   await activateRunnerProfile({ runner, profileId: profile.id });
-  appToast.success(`${providerName(runner, true)} 프로필을 전환했어요.`);
+  appToast.success(
+    t("Switched the {runner} profile.", "{runner} 프로필을 전환했어요.", {
+      runner: providerName(runner, true),
+    }),
+  );
 }
 
 export function ProviderProfileSelect({
   provider,
-  label = "실행기",
+  label,
   disabled = false,
   pinnedProfileId,
   onChooseRunner,
@@ -71,6 +76,7 @@ export function ProviderProfileSelect({
   onFollowTable,
 }: Props) {
   const t = useText();
+  const shownLabel = label ?? t("Runner", "실행기");
   const [open, setOpen] = useState(false);
   const [switching, setSwitching] = useState(false);
   const { status } = useRunnerProfiles();
@@ -92,12 +98,16 @@ export function ProviderProfileSelect({
     setSwitching(true);
     await attempt(
       async () => {
-        await switchRunnerProfile(runner, item, onSelectPinnedProfile);
+        await switchRunnerProfile(runner, item, onSelectPinnedProfile, t);
         onChooseRunner?.();
         if (runner !== provider) onChangeProvider(runner);
         setOpen(false);
       },
-      (cause) => notifyFailure("runner-profile-switch", cause, "프로필을 전환하지 못했어요."),
+      (cause) =>
+        notifyFailure("runner-profile-switch", cause, {
+          en: "Could not switch the profile.",
+          ko: "프로필을 전환하지 못했어요.",
+        }),
       () => setSwitching(false),
     );
   }
@@ -110,7 +120,7 @@ export function ProviderProfileSelect({
           variant="ghost"
           size="icon"
           className="provider-profile-trigger"
-          aria-label={`${label}: ${name}`}
+          aria-label={`${shownLabel}: ${name}`}
           aria-description={shown?.label}
           title={title}
           disabled={blocked}
@@ -127,7 +137,7 @@ export function ProviderProfileSelect({
       </PopoverTrigger>
       <PopoverContent
         className="provider-profile-popover"
-        aria-label="실행기 및 프로필"
+        aria-label={t("Runners and profiles", "실행기 및 프로필")}
         side="top"
         align="start"
         sideOffset={10}
@@ -171,9 +181,9 @@ export function ProviderProfileSelect({
                     <span>{meta.label}</span>
                     {meta.accountHint && <small>{meta.accountHint}</small>}
                   </span>
-                  {!item.connected && <small>로그인 필요</small>}
-                  {item.isActive && <small>활성</small>}
-                  {selected && pinned && <small>고정</small>}
+                  {!item.connected && <small>{t("Sign-in needed", "로그인 필요")}</small>}
+                  {item.isActive && <small>{t("Active", "활성")}</small>}
+                  {selected && pinned && <small>{t("Pinned", "고정")}</small>}
                   {selected && <Check size={14} />}
                 </Button>
               );
@@ -191,7 +201,7 @@ export function ProviderProfileSelect({
               setOpen(false);
             }}
           >
-            등급표대로 되돌리기
+            {t("Go back to the tier table", "등급표대로 되돌리기")}
           </Button>
         )}
         <Button
@@ -204,7 +214,7 @@ export function ProviderProfileSelect({
             setOpen(false);
           }}
         >
-          프로필 추가 · 로그인 관리…
+          {t("Add profile · Manage sign-ins…", "프로필 추가 · 로그인 관리…")}
         </Button>
       </PopoverContent>
     </Popover>

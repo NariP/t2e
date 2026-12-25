@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { PROVIDERS, type Provider, providerName } from "@/lib/providers";
 import { signals } from "@/lib/signals";
 import { useState } from "react";
@@ -14,22 +15,25 @@ export function AgentProviderSettings({
   models: Record<Provider, ModelSelection>;
   onChangeModel: (provider: Provider, selection: ModelSelection) => void;
 }) {
+  const t = useText();
   const [selected, setSelected] = useState<Provider>("claude");
   return (
     <>
       <section className="settings-section">
         <div className="flex flex-col items-start gap-2.5 px-0.5">
           <div className="settings-head-group">
-            <h3>AI 실행기 및 계정 프로필</h3>
+            <h3>{t("AI runners and account profiles", "AI 실행기 및 계정 프로필")}</h3>
             <p className="settings-hint">
-              실행기별로 여러 계정을 격리 저장하고 기본 모델·에포트를 고릅니다. 전역 기본 프로필
-              변경은 새 실행부터 적용되며 실행 중인 세션은 중단되지 않아요.
+              {t(
+                "Keep several accounts apart for each runner and choose the default model and effort. A new global default profile applies from the next run and does not stop running sessions.",
+                "실행기별로 여러 계정을 격리 저장하고 기본 모델·에포트를 고릅니다. 전역 기본 프로필 변경은 새 실행부터 적용되며 실행 중인 세션은 중단되지 않아요.",
+              )}
             </p>
           </div>
           <div
             className="inline-flex gap-0.5 self-start rounded-[10px] border border-border bg-secondary p-[3px]"
             role="tablist"
-            aria-label="AI 실행기 선택"
+            aria-label={t("Choose AI runner", "AI 실행기 선택")}
           >
             {PROVIDERS.map((provider) => {
               const active = selected === provider;
@@ -58,8 +62,13 @@ export function AgentProviderSettings({
           <RunnerProfilesSection key={selected} provider={selected} />
           <div className="settings-row">
             <span className="settings-label">
-              기본 모델 및 에포트
-              <small>특수 지정이 없을 때 새 대화에 적용되는 기본값입니다.</small>
+              {t("Default model and effort", "기본 모델 및 에포트")}
+              <small>
+                {t(
+                  "The default for new chats when nothing else is set.",
+                  "특수 지정이 없을 때 새 대화에 적용되는 기본값입니다.",
+                )}
+              </small>
             </span>
             <ModelSettings
               provider={selected}
