@@ -520,19 +520,17 @@ export function ProjectWorkspace({
   const actualSessionId = session?.id;
   const sessionTitle = session?.title;
   const sessionProvider = session?.provider;
-  if (
-    onboardingRunner &&
-    seenOnboardingRunner !== onboardingRunner &&
-    !seed?.provider &&
-    !sessionProvider &&
-    !chosenRunnerThread.current
-  ) {
+  const seededProvider = seed?.provider;
+  useEffect(() => {
+    const isNewChoice = !!onboardingRunner && seenOnboardingRunner !== onboardingRunner;
+    const isRunnerDecided = !!seededProvider || !!sessionProvider || !!chosenRunnerThread.current;
+    if (!isNewChoice || isRunnerDecided) return;
     setSeenOnboardingRunner(onboardingRunner);
     const saved = savedModelSelection(onboardingRunner);
     setProvider(onboardingRunner);
     setModel(saved.model);
     setEffort(saved.effort);
-  }
+  });
   useEffect(() => {
     if (currentProjectId && projectName !== undefined && (!sessionId || actualSessionId))
       onIdentity?.({

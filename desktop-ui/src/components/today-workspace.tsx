@@ -450,15 +450,13 @@ export function TodayWorkspace({
     setSeenProvider({ id: assistantId, provider: sessionProvider });
     if (sessionProvider) setProvider(sessionProvider);
   }
-  if (
-    onboardingRunner &&
-    seenOnboardingRunner !== onboardingRunner &&
-    !sessionProvider &&
-    !chosenRunnerThread.current
-  ) {
+  useEffect(() => {
+    const isNewChoice = !!onboardingRunner && seenOnboardingRunner !== onboardingRunner;
+    const isRunnerDecided = !!sessionProvider || !!chosenRunnerThread.current;
+    if (!isNewChoice || isRunnerDecided) return;
     setSeenOnboardingRunner(onboardingRunner);
     setProvider(onboardingRunner);
-  }
+  });
   const engine = provider;
   const chatOrg = assistantProject?.org || org;
   const route = useChatRoute(assistant, engine, chatOrg);
