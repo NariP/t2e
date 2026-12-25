@@ -892,43 +892,6 @@
       "additionalProperties": false
     }
   },
-  "Choices": {
-    "description": "Suggested next steps; a click puts the prompt in the composer. Never auto-sends.",
-    "props": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "type": "object",
-      "properties": {
-        "options": {
-          "minItems": 1,
-          "maxItems": 4,
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "label": {
-                "type": "string",
-                "maxLength": 160
-              },
-              "prompt": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 2000
-              }
-            },
-            "required": [
-              "label",
-              "prompt"
-            ],
-            "additionalProperties": false
-          }
-        }
-      },
-      "required": [
-        "options"
-      ],
-      "additionalProperties": false
-    }
-  },
   "Diagram": {
     "description": "Mermaid architecture, flow, or sequence diagram (flowchart, graph, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, gantt, pie, mindmap, timeline). Draw flows left to right (LR) with at most 6 short-label steps so one screen shows all of it; put details in the text. No links, HTML, or styling directives.",
     "props": {

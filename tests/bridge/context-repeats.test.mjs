@@ -19,6 +19,7 @@ import {
   adaptiveWorkInstructions,
   recoveryAdvice,
 } from "../../integrations/agent-bridge/adaptive-work.ts";
+import { uiCatalog } from "../../integrations/agent-bridge/agent-ui.ts";
 import {
   fixedRules,
   helpReader,
@@ -239,6 +240,14 @@ test("a blocked route leads to the next route, not to the user", () => {
   assert.doesNotMatch(advised.recoveryAdvice.next, /bypass|Do not use another tool/i);
   assert.match(advised.recoveryAdvice.next, /another route/);
   assert.doesNotMatch(toolHelp("web").instructions, /bypass|remote debugging/i);
+});
+
+test("choices the user picks are offered through one card", () => {
+  const visuals = toolHelp("visuals").instructions;
+  assert.doesNotMatch(visuals, /Choices/);
+  assert.match(visuals, /t2e-next/);
+  assert.throws(() => uiCatalog({ components: ["Choices"] }), /known UI component/);
+  assert.ok(uiCatalog({ components: ["RequestButton"] }).components.RequestButton);
 });
 
 test("a tool that needs an add-on names the next route instead of forbidding it", () => {
