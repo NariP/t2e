@@ -3,6 +3,7 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { ALL, PERSONAL, currentOrg, isTag, orgName } from "@/lib/orgs";
 import { useState } from "react";
 import type { ArtifactContext } from "../artifacts/author";
+import { type Text, useText } from "../organizations/language";
 import { AddonFrame, type FrameRequest } from "./AddonFrame";
 import { isAddonView } from "./frame-document";
 import { type AddonJob, addonJobKey, startAddonScript, useAddonJob } from "./jobs";
@@ -17,11 +18,15 @@ export function scopeContext(scope: string): ArtifactContext {
     : { org: organization };
 }
 
-function jobText(job: AddonJob) {
-  if (job.state === "running") return "실행 중…";
+function jobText(t: Text, job: AddonJob) {
+  if (job.state === "running") return t("Running…", "실행 중…");
   if (job.state === "done")
-    return `완료 (${job.completed}/${job.total}) ${JSON.stringify(job.results ?? [])}`;
-  return `중단됨: ${job.error}`;
+    return t("Done ({completed}/{total}) {results}", "완료 ({completed}/{total}) {results}", {
+      completed: job.completed ?? 0,
+      total: job.total ?? 0,
+      results: JSON.stringify(job.results ?? []),
+    });
+  return t("Interrupted: {error}", "중단됨: {error}", { error: job.error ?? "" });
 }
 
 function ScriptRow({
@@ -33,6 +38,7 @@ function ScriptRow({
   script: string;
   context: ArtifactContext;
 }) {
+  const t = useText();
   const job = useAddonJob(addonJobKey(tab.addon.id, script, context));
   const doc = tab.addon.bundle.files[script];
   const label = doc?.type === "steps" ? (doc.steps[0] ?? script) : script;
@@ -45,14 +51,17 @@ function ScriptRow({
         disabled={job?.state === "running"}
         onClick={() => void startAddonScript(tab.addon, script, context)}
       >
-        {label} 실행
+        {t("Run {label}", "{label} 실행", { label })}
       </Button>
-      {job && <output className="w-full text-[13px] text-muted-foreground">{jobText(job)}</output>}
+      {job && (
+        <output className="w-full text-[13px] text-muted-foreground">{jobText(t, job)}</output>
+      )}
     </li>
   );
 }
 
 export function AddonTabView({ tab, scope }: { tab: AddonTab; scope: string }) {
+  const t = useText();
   const context = scopeContext(scope);
   const [notice, setNotice] = useState("");
   const manifest = tab.addon.bundle.manifest;
@@ -62,7 +71,12 @@ export function AddonTabView({ tab, scope }: { tab: AddonTab; scope: string }) {
   );
   const request = (r: FrameRequest) => {
     if ((r.addon && r.addon !== tab.addon.id) || !scripts.includes(r.script)) {
-      setNotice("다른 애드온이나 등록되지 않은 동작은 실행하지 않아요.");
+      setNotice(
+        t(
+          "Actions from other add-ons or unregistered actions do not run.",
+          "다른 애드온이나 등록되지 않은 동작은 실행하지 않아요.",
+        ),
+      );
       return;
     }
     setNotice("");
@@ -79,11 +93,17 @@ export function AddonTabView({ tab, scope }: { tab: AddonTab; scope: string }) {
       {isAddonView(view) ? (
         <AddonFrame title={tab.title} view={view} onRequest={request} />
       ) : (
-        <ErrorLine>이 애드온의 화면 파일을 열 수 없어요: {tab.panel.entry}</ErrorLine>
+        <ErrorLine>
+          {t(
+            "Could not open this add-on's screen file: {entry}",
+            "이 애드온의 화면 파일을 열 수 없어요: {entry}",
+            { entry: tab.panel.entry },
+          )}
+        </ErrorLine>
       )}
       {notice && <output className="text-[13px] text-muted-foreground">{notice}</output>}
       {scripts.length > 0 && (
-        <ul className="addon-scripts" aria-label="애드온 동작">
+        <ul className="addon-scripts" aria-label={t("Add-on actions", "애드온 동작")}>
           {scripts.map((script) => (
             <ScriptRow key={script} tab={tab} script={script} context={context} />
           ))}

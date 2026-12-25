@@ -1,4 +1,5 @@
 import type { Button } from "@/components/ui/button";
+import { textFor } from "@/lib/translation";
 export type GuideStep = 1 | 2 | 3 | 4;
 
 const steps = [1, 2, 3, 4] as const;
@@ -9,22 +10,28 @@ function segmentState(number: GuideStep, step: GuideStep) {
 }
 
 export function GuideStepper({ step, ko }: { step: GuideStep; ko: boolean }) {
-  const titles = ko
-    ? ["AI 연결", "표시 언어", "크롬 연결 (선택)", "Git 프로필 (선택)"]
-    : ["Connect AI", "Display language", "Connect Chrome (optional)", "Git profile (optional)"];
-  const descriptions = ko
-    ? [
-        "이 Mac에서 사용할 AI 구독을 선택하세요. 로그인은 티투이 전용 프로필에만 저장돼요.",
-        "앱 화면과 안내 문구에서 사용할 기본 언어를 고르세요.",
-        "Chrome 프로필을 연결하면 AI가 해당 프로필로 웹 작업을 도울 수 있어요.",
-        "GitHub에 로그인하거나 이 조직에서 쓸 Git 작성자를 추가하세요.",
-      ]
-    : [
-        "Which AI subscription would you like to connect on this Mac?",
-        "Choose your display language.",
-        "Connect a Chrome profile so your AI can help with web tasks in that profile.",
-        "Sign in to GitHub or add a Git author for this organization.",
-      ];
+  const t = textFor(ko ? "ko" : "en");
+  const titles = [
+    t("Connect AI", "AI 연결"),
+    t("Display language", "표시 언어"),
+    t("Connect Chrome (optional)", "크롬 연결 (선택)"),
+    t("Git profile (optional)", "Git 프로필 (선택)"),
+  ];
+  const descriptions = [
+    t(
+      "Which AI subscription would you like to connect on this Mac?",
+      "이 Mac에서 사용할 AI 구독을 선택하세요. 로그인은 티투이 전용 프로필에만 저장돼요.",
+    ),
+    t("Choose your display language.", "앱 화면과 안내 문구에서 사용할 기본 언어를 고르세요."),
+    t(
+      "Connect a Chrome profile so your AI can help with web tasks in that profile.",
+      "Chrome 프로필을 연결하면 AI가 해당 프로필로 웹 작업을 도울 수 있어요.",
+    ),
+    t(
+      "Sign in to GitHub or add a Git author for this organization.",
+      "GitHub에 로그인하거나 이 조직에서 쓸 Git 작성자를 추가하세요.",
+    ),
+  ];
   return (
     <div className="guide-stepper" aria-live="polite">
       <div className="guide-progress-track" aria-hidden="true">
@@ -67,16 +74,17 @@ export function GuideActions({
   onContinueLanguage: () => void;
   finish: () => void;
 }) {
+  const t = textFor(ko ? "ko" : "en");
   const previous = { 1: 1, 2: 1, 3: 2, 4: 3 } as const;
-  const next = ko ? "계속하기" : "Continue";
-  const skip = ko ? "건너뛰기" : "Skip";
-  const start = ko ? "지금 바로 시작하기" : "Start now";
-  const later = ko ? "나중에 연결" : "Maybe later";
+  const next = t("Continue", "계속하기");
+  const skip = t("Skip", "건너뛰기");
+  const start = t("Start now", "지금 바로 시작하기");
+  const later = t("Maybe later", "나중에 연결");
   return (
     <div className="guide-actions">
       {step !== 1 && (
         <Action variant="outline" disabled={busy} onClick={() => go(previous[step])}>
-          {ko ? "이전" : "Back"}
+          {t("Back", "이전")}
         </Action>
       )}
       {step === 1 && (

@@ -68,7 +68,8 @@ export function BotFlows({
         if (seq === generation.current) setSnapshot(value);
       },
       (e) => {
-        if (seq === generation.current) setError(errorMessage(e, "플로우를 불러오지 못했어요."));
+        if (seq === generation.current)
+          setError(errorMessage(e, t("Could not load flows.", "플로우를 불러오지 못했어요.")));
       },
     );
   };
@@ -104,7 +105,7 @@ export function BotFlows({
         setSnapshot(next);
         await onChange();
       },
-      (e) => errorMessage(e, "플로우를 처리하지 못했어요."),
+      (e) => errorMessage(e, t("Could not process the flow.", "플로우를 처리하지 못했어요.")),
     );
   }
   return (

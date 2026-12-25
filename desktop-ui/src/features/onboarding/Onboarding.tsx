@@ -11,6 +11,7 @@ import { useHide } from "@/lib/hide-mode";
 import { useHostEvent } from "@/lib/host-events";
 import type { RunnerProfilesStatus } from "@/lib/runner-profiles";
 import { signals } from "@/lib/signals";
+import { textFor } from "@/lib/translation";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { GitDraft } from "../organizations/GitProfileSettings";
 import { ChromePicker, ScopedChrome, useTask } from "./ChromeStep";
@@ -28,6 +29,8 @@ import {
   type RunnerId,
   runnerChoices,
 } from "./model";
+
+const LANGUAGE_NAMES: Record<Language, string> = { en: "English", ko: "한국어" };
 
 function useGuideState() {
   const [state, setState] = useState<GuideState | null>(null);
@@ -239,6 +242,7 @@ export function Onboarding({
       </output>
     );
   const ko = (state.language ?? displayLanguage) === "ko";
+  const t = textFor(ko ? "ko" : "en");
   const runnerName = runnerChoices.find((item) => item.id === state.runner)?.name;
   const startSignIn = async (runner: RunnerId) => {
     setLoginError(null);
@@ -297,12 +301,13 @@ export function Onboarding({
 
   const safeUrl = login?.url && /^https?:\/\//i.test(login.url) ? login.url : undefined;
   const loginStatusText = (current: LoginState) => {
-    if (current === "starting") return ko ? "로그인을 준비하고 있어요…" : "Starting sign-in…";
+    if (current === "starting") return t("Starting sign-in…", "로그인을 준비하고 있어요…");
     if (current === "needs_code")
-      return ko
-        ? "브라우저에 표시된 인증 코드를 입력해 주세요."
-        : "Enter the authorization code shown in your browser.";
-    return ko ? "브라우저에서 로그인을 완료해 주세요…" : "Finish signing in in your browser…";
+      return t(
+        "Enter the authorization code shown in your browser.",
+        "브라우저에 표시된 인증 코드를 입력해 주세요.",
+      );
+    return t("Finish signing in in your browser…", "브라우저에서 로그인을 완료해 주세요…");
   };
   const body = (
     <>
@@ -310,7 +315,7 @@ export function Onboarding({
       <div className="guide-body">
         {shouldShowRunner && (
           <output className="text-[13px] text-muted-foreground">
-            {ko ? `${runnerName} 연결됨` : `${runnerName} connected`}
+            {t("{name} connected", "{name} 연결됨", { name: runnerName ?? "" })}
           </output>
         )}
         {shouldShowProviders && (
@@ -357,15 +362,15 @@ export function Onboarding({
                     }}
                   >
                     <Label className="flex min-w-0 flex-1 flex-col gap-1.5 text-[13px] font-medium">
-                      {ko ? "인증 코드" : "Authorization code"}
+                      {t("Authorization code", "인증 코드")}
                       <CodeInput
                         value={code}
                         onChange={(e) => setCode(e.target.value)}
-                        placeholder={ko ? "코드 입력" : "Enter code"}
+                        placeholder={t("Enter code", "코드 입력")}
                       />
                     </Label>
                     <Action type="submit" disabled={task.busy || !code.trim()}>
-                      {ko ? "확인" : "Submit"}
+                      {t("Submit", "확인")}
                     </Action>
                   </form>
                 )}
@@ -377,7 +382,7 @@ export function Onboarding({
                       size="sm"
                       onClick={() => window.open(safeUrl, "_blank", "noopener,noreferrer")}
                     >
-                      {ko ? "링크 열기" : "Open link"}
+                      {t("Open link", "링크 열기")}
                     </Action>
                   )}
                   <Action
@@ -387,7 +392,7 @@ export function Onboarding({
                     disabled={task.busy}
                     onClick={() => task.run(cancelSignIn)}
                   >
-                    {ko ? "취소" : "Cancel"}
+                    {t("Cancel", "취소")}
                   </Action>
                 </div>
               </div>
@@ -396,7 +401,7 @@ export function Onboarding({
         )}
         {(finished || currentStep === 2) && (
           <>
-            {finished && <p>{ko ? "연결 가이드를 마쳤어요." : "Setup complete."}</p>}
+            {finished && <p>{t("Setup complete.", "연결 가이드를 마쳤어요.")}</p>}
             <div className="guide-languages">
               {(["en", "ko"] as const).map((value) => (
                 <Action
@@ -406,7 +411,7 @@ export function Onboarding({
                   aria-pressed={(state.language ?? displayLanguage) === value}
                   onClick={() => task.run(() => language(value))}
                 >
-                  {value === "en" ? "English" : "한국어"}
+                  {LANGUAGE_NAMES[value]}
                 </Action>
               ))}
             </div>
@@ -426,7 +431,7 @@ export function Onboarding({
         )}
         {task.busy && !login && (
           <output className="text-[13px] text-muted-foreground">
-            {ko ? "처리 중이에요…" : "Working…"}
+            {t("Working…", "처리 중이에요…")}
           </output>
         )}
         {(task.error != null || loginError != null) && (
@@ -456,7 +461,7 @@ export function Onboarding({
   return (
     <Card className="gap-4 rounded-[14px] py-5 shadow-none">
       <CardHeader className="px-5">
-        <CardTitle className="text-[15px]">{ko ? "연결 가이드" : "Connection guide"}</CardTitle>
+        <CardTitle className="text-[15px]">{t("Connection guide", "연결 가이드")}</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col items-start gap-3 px-5">{body}</CardContent>
     </Card>

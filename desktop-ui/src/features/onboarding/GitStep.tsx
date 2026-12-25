@@ -1,3 +1,4 @@
+import { textFor } from "@/lib/translation";
 import {
   type GitDraft,
   GitProfileSettings,
@@ -17,6 +18,7 @@ export function GitStep({
   onDraftChange: (draft: GitDraft) => void;
   onStatus: (status: GitStatus) => void;
 }) {
+  const t = textFor(ko ? "ko" : "en");
   return (
     <div className="guide-git">
       <GitProfileSettings
@@ -27,9 +29,10 @@ export function GitStep({
         onStatus={onStatus}
       />
       <p>
-        {ko
-          ? "저장소별 설정은 설정 → 조직 → Git 프로필에서 변경할 수 있어요."
-          : "Manage repository overrides in Settings → Organizations → Git profiles."}
+        {t(
+          "Manage repository overrides in Settings → Organizations → Git profiles.",
+          "저장소별 설정은 설정 → 조직 → Git 프로필에서 변경할 수 있어요.",
+        )}
       </p>
     </div>
   );

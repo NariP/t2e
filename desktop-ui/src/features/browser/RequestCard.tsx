@@ -176,7 +176,7 @@ export function BrowserRequestCard({
       className="flex flex-col items-stretch gap-3 rounded-xl border border-border/50 bg-card p-4 shadow-[var(--shadow-row)]"
     >
       <p className="text-[13px] font-medium">
-        {browserSteps[request.action][ko ? 1 : 0]} · {request.url}
+        {browserSteps[request.action][ko ? "ko" : "en"]} · {request.url}
       </p>
       {detail && <p className="text-[13px] text-muted-foreground">{detail}</p>}
       <div className="inline-card-actions">

@@ -41,7 +41,7 @@
     "desktop-ui/src/features/organizations/GitOrgSummaryRows.tsx": 1,
     "desktop-ui/src/features/organizations/GitProfileSettings.tsx": 4,
     "desktop-ui/src/features/organizations/pr-stack.ts": 6,
-    "desktop-ui/src/features/organizations/PullStack.tsx": 8,
+    "desktop-ui/src/features/organizations/PullStack.tsx": 7,
     "desktop-ui/src/lib/bots.ts": 1,
     "desktop-ui/src/lib/calendar-agenda.ts": 2,
     "desktop-ui/src/lib/decision-timeline.ts": 1,

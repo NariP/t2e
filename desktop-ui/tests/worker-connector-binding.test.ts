@@ -14,8 +14,10 @@ import {
   workerConnectorOptions,
 } from "../src/features/jobs/worker-policy.ts";
 import type { Connector } from "../src/lib/connector-spec.ts";
+import { textFor } from "../src/lib/translation.ts";
 
 const connectors = builtin as Connector[];
+const ko = textFor("ko");
 const direct = { value: "direct", label: "직접 연결" };
 const base = { organization: "personal", alias: "dev", name: "Dev server" };
 
@@ -25,22 +27,22 @@ test("only opted-in cloud CLIs are worker sources, with direct SSH first", () =>
     cloudWorkerConnectors(connectors).map((item) => item.id),
     ["gcp", "oci", "aws"],
   );
-  assert.deepEqual(workerConnectorOptions(connectors), [
+  assert.deepEqual(workerConnectorOptions(ko, connectors), [
     direct,
     { value: "gcp", label: "Google Cloud" },
     { value: "oci", label: "Oracle Cloud" },
     { value: "aws", label: "AWS" },
   ]);
-  assert.deepEqual(workerConnectorOptions([]), [direct]);
+  assert.deepEqual(workerConnectorOptions(ko, []), [direct]);
   const custom = { ...connectors[0]!, id: "custom", workerSource: true };
   assert.deepEqual(cloudWorkerConnectors([custom, { ...custom, workerSource: false }]), [custom]);
 });
 
 test("detected host labels fall back to the alias and end with advanced manual entry", () => {
   assert.equal(MANUAL_HOST_OPTION, "__manual__");
-  assert.deepEqual(discoveredHostOptions([]), []);
+  assert.deepEqual(discoveredHostOptions(ko, []), []);
   assert.deepEqual(
-    discoveredHostOptions([
+    discoveredHostOptions(ko, [
       { alias: "dev", label: "Development" },
       { alias: "prod", label: "" },
     ]),
@@ -53,18 +55,21 @@ test("detected host labels fall back to the alias and end with advanced manual e
 });
 
 test("worker labels show the source and optional account without losing unknown connector IDs", () => {
-  assert.equal(formatWorkerSource({}, connectors), "직접 연결");
-  assert.equal(formatWorkerSource({ connectorId: null, accountId: null }, connectors), "직접 연결");
+  assert.equal(formatWorkerSource(ko, {}, connectors), "직접 연결");
   assert.equal(
-    formatWorkerSource({ connectorId: "direct", accountId: "old" }, connectors),
+    formatWorkerSource(ko, { connectorId: null, accountId: null }, connectors),
     "직접 연결",
   );
-  assert.equal(formatWorkerSource({ connectorId: "oci" }, connectors), "Oracle Cloud");
   assert.equal(
-    formatWorkerSource({ connectorId: "gcp", accountId: "team:dev" }, connectors),
+    formatWorkerSource(ko, { connectorId: "direct", accountId: "old" }, connectors),
+    "직접 연결",
+  );
+  assert.equal(formatWorkerSource(ko, { connectorId: "oci" }, connectors), "Oracle Cloud");
+  assert.equal(
+    formatWorkerSource(ko, { connectorId: "gcp", accountId: "team:dev" }, connectors),
     "Google Cloud · team:dev",
   );
-  assert.equal(formatWorkerSource({ connectorId: "previous" }, connectors), "previous");
+  assert.equal(formatWorkerSource(ko, { connectorId: "previous" }, connectors), "previous");
 });
 
 test("direct worker requests retain the old IPC shape and discard stale accounts", () => {
@@ -134,11 +139,11 @@ test("workerAccountOptions filters active matching connector accounts and format
     { value: "acc-1", label: "Ops GCP" },
   ]);
   assert.equal(
-    formatWorkerSource({ connectorId: "gcp", accountId: "acc-1" }, connectors, accounts),
+    formatWorkerSource(ko, { connectorId: "gcp", accountId: "acc-1" }, connectors, accounts),
     "Google Cloud · Ops GCP",
   );
   assert.equal(
-    formatWorkerSource({ connectorId: "gcp", accountId: "missing" }, connectors, accounts),
+    formatWorkerSource(ko, { connectorId: "gcp", accountId: "missing" }, connectors, accounts),
     "Google Cloud · missing",
   );
 });

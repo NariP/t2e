@@ -1,10 +1,11 @@
 import type { Connector } from "../../lib/connector-spec.ts";
+import type { Text } from "../../lib/translation.ts";
 import type { Artifact } from "../artifacts/author.ts";
 import type { DiscoveredHost, Location } from "./worker.ts";
 
 export const DIRECT_WORKER_SOURCE = "direct";
 export const MANUAL_HOST_OPTION = "__manual__";
-const directLabel = "직접 연결";
+const directLabel = (t: Text) => t("Direct connection", "직접 연결");
 
 export type WorkerAccount = {
   id: string;
@@ -42,9 +43,9 @@ export function mergeWorkerSourceConnectors(
   return merged;
 }
 
-export function workerConnectorOptions(items: readonly Connector[]) {
+export function workerConnectorOptions(t: Text, items: readonly Connector[]) {
   return [
-    { value: DIRECT_WORKER_SOURCE, label: directLabel },
+    { value: DIRECT_WORKER_SOURCE, label: directLabel(t) },
     ...cloudWorkerConnectors(items).map(({ id, name }) => ({ value: id, label: name })),
   ];
 }
@@ -61,22 +62,23 @@ export function workerAccountOptions(
   ];
 }
 
-export function discoveredHostOptions(hosts: readonly DiscoveredHost[]) {
+export function discoveredHostOptions(t: Text, hosts: readonly DiscoveredHost[]) {
   if (!hosts.length) return [];
   return [
     ...hosts.map(({ alias, label }) => ({ value: alias, label: label || alias })),
-    { value: MANUAL_HOST_OPTION, label: "직접 입력 (고급)" },
+    { value: MANUAL_HOST_OPTION, label: t("Enter manually (advanced)", "직접 입력 (고급)") },
   ];
 }
 
 type Source = Pick<Location, "connectorId" | "accountId">;
 
 export function formatWorkerSource(
+  t: Text,
   { connectorId, accountId }: Source,
   items: readonly Connector[],
   accounts: readonly WorkerAccount[] = [],
 ) {
-  if (!connectorId || connectorId === DIRECT_WORKER_SOURCE) return directLabel;
+  if (!connectorId || connectorId === DIRECT_WORKER_SOURCE) return directLabel(t);
   const name = items.find((item) => item.id === connectorId)?.name ?? connectorId;
   if (!accountId) return name;
   const accountLabel = accounts.find((item) => item.id === accountId)?.label || accountId;

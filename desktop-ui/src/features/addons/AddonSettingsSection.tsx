@@ -8,6 +8,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { Artifact } from "../artifacts/author";
 import { library } from "../artifacts/client";
 import { readProfileSection, writeProfileSection } from "../bridge/profile";
+import { type Text, useText } from "../organizations/language";
 
 export type AddonSettingKind = "boolean" | "enum" | "integer" | "string";
 export type AddonSettingValue = boolean | string | number;
@@ -103,14 +104,17 @@ function resolveValue(
 }
 
 function validateInput(
+  t: Text,
   spec: AddonSettingSpec,
   raw: string,
 ): { ok: true; value: number | string } | { ok: false; message: string } {
   if (spec.kind === "integer") {
     const trimmed = raw.trim();
-    if (!/^-?\d+$/u.test(trimmed)) return { ok: false, message: "정수로 입력해 주세요." };
+    if (!/^-?\d+$/u.test(trimmed))
+      return { ok: false, message: t("Enter a whole number.", "정수로 입력해 주세요.") };
     const parsed = Number(trimmed);
-    if (!Number.isSafeInteger(parsed)) return { ok: false, message: "정수로 입력해 주세요." };
+    if (!Number.isSafeInteger(parsed))
+      return { ok: false, message: t("Enter a whole number.", "정수로 입력해 주세요.") };
     if (
       (spec.min !== undefined && parsed < spec.min) ||
       (spec.max !== undefined && parsed > spec.max)
@@ -118,22 +122,45 @@ function validateInput(
       if (spec.min !== undefined && spec.max !== undefined)
         return {
           ok: false,
-          message: `${spec.min}에서 ${spec.max} 사이의 정수로 입력해 주세요.`,
+          message: t(
+            "Enter a whole number from {min} to {max}.",
+            "{min}에서 {max} 사이의 정수로 입력해 주세요.",
+            { min: spec.min, max: spec.max },
+          ),
         };
       if (spec.min !== undefined)
-        return { ok: false, message: `${spec.min} 이상의 정수로 입력해 주세요.` };
-      return { ok: false, message: `${spec.max} 이하의 정수로 입력해 주세요.` };
+        return {
+          ok: false,
+          message: t(
+            "Enter a whole number of {min} or more.",
+            "{min} 이상의 정수로 입력해 주세요.",
+            { min: spec.min },
+          ),
+        };
+      return {
+        ok: false,
+        message: t("Enter a whole number of {max} or less.", "{max} 이하의 정수로 입력해 주세요.", {
+          max: spec.max ?? 0,
+        }),
+      };
     }
     return { ok: true, value: parsed };
   }
   if ([...raw].some((ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127))
-    return { ok: false, message: "제어 문자는 입력할 수 없어요." };
+    return {
+      ok: false,
+      message: t("Control characters are not allowed.", "제어 문자는 입력할 수 없어요."),
+    };
   if (utf8Bytes.encode(raw).length > 512)
-    return { ok: false, message: "512바이트 이하로 입력해 주세요." };
+    return {
+      ok: false,
+      message: t("Enter 512 bytes or fewer.", "512바이트 이하로 입력해 주세요."),
+    };
   return { ok: true, value: raw };
 }
 
 export function AddonSettingsSection() {
+  const t = useText();
   const [groups, setGroups] = useState<AddonSettingGroup[]>([]);
   const [values, setValues] = useState<AddonSettingsMap>({});
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -209,7 +236,7 @@ export function AddonSettingsSection() {
   function handleTextInput(packageId: string, spec: AddonSettingSpec, raw: string) {
     const rowKey = `${packageId}\u0000${spec.key}`;
     setDrafts((prev) => ({ ...prev, [rowKey]: raw }));
-    const verdict = validateInput(spec, raw);
+    const verdict = validateInput(t, spec, raw);
     if (!verdict.ok) {
       setFieldErrors((prev) => ({ ...prev, [rowKey]: verdict.message }));
       return;
@@ -236,13 +263,17 @@ export function AddonSettingsSection() {
   if (groups.length === 0 && !error) return null;
 
   return (
-    <section className="settings-section" aria-label="애드온 설정">
+    <section className="settings-section" aria-label={t("Add-on settings", "애드온 설정")}>
       <div className="settings-group-head">
         <div className="settings-head-group">
-          <h3>애드온 설정</h3>
+          <h3>{t("Add-on settings", "애드온 설정")}</h3>
         </div>
       </div>
-      <ErrorLine error={error} failed="애드온 설정을 불러오지 못했어요." onRetry={load} />
+      <ErrorLine
+        error={error}
+        failed={t("Could not load add-on settings.", "애드온 설정을 불러오지 못했어요.")}
+        onRetry={load}
+      />
       {groups.map((group) => (
         <div key={group.packageId} className="settings-card overflow-hidden">
           <div className="border-b border-border px-4 py-2.5">

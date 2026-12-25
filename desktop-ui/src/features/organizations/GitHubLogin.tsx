@@ -4,6 +4,7 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
+import { textFor } from "@/lib/translation";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
@@ -35,6 +36,7 @@ export function GitHubLogin({
   busy: boolean;
   onBusy: (busy: boolean) => void;
 }) {
+  const t = textFor(ko ? "ko" : "en");
   const [accounts, setAccounts] = useState<string[] | null>(null);
   const [manual, setManual] = useState(false);
   useEffect(() => {
@@ -66,7 +68,7 @@ export function GitHubLogin({
     [],
   );
   const fail = (cause: unknown) => {
-    const fallback = ko ? "GitHub에 연결하지 못했어요." : "Could not connect to GitHub.";
+    const fallback = t("Could not connect to GitHub.", "GitHub에 연결하지 못했어요.");
     if (typeof cause === "string" && cause.includes("brew install gh")) {
       setError(
         ko ? cause : "Install GitHub CLI with brew install gh or add a PAT in Accounts & Vault.",
@@ -109,9 +111,10 @@ export function GitHubLogin({
       if (event.id !== login.id) return;
       if (event.state === "open_failed") {
         setError(
-          ko
-            ? "인증 페이지를 열 수 없어요. 브라우저를 확인한 뒤 다시 열어 주세요."
-            : "Check your browser and reopen the verification page.",
+          t(
+            "Check your browser and reopen the verification page.",
+            "인증 페이지를 열 수 없어요. 브라우저를 확인한 뒤 다시 열어 주세요.",
+          ),
         );
         return;
       }
@@ -160,16 +163,16 @@ export function GitHubLogin({
       },
     );
   }
-  const copyLabel = ko ? "코드 복사" : "Copy code";
-  const copiedLabel = ko ? "복사됨" : "Copied";
+  const copyLabel = t("Copy code", "코드 복사");
+  const copiedLabel = t("Copied", "복사됨");
   const waiting = progress?.state === "waiting_browser" ? progress : null;
   const shouldList = accounts && !manual && (accounts.length > 0 || onConnected);
   const canSignIn = !progress && accounts && !shouldList;
-  const signIn = ko ? "GitHub로 로그인" : "Sign in with GitHub";
+  const signIn = t("Sign in with GitHub", "GitHub로 로그인");
   return (
     <div className="flex flex-col items-start gap-2">
       {!accounts && (
-        <output>{ko ? "로그인한 계정을 확인하고 있어요…" : "Looking for accounts…"}</output>
+        <output>{t("Looking for accounts…", "로그인한 계정을 확인하고 있어요…")}</output>
       )}
       {!progress && shouldList && (
         <>
@@ -180,11 +183,11 @@ export function GitHubLogin({
               disabled={busy}
               onClick={() => void choose(login)}
             >
-              {ko ? `@${login} 연결` : `Connect @${login}`}
+              {t("Connect @{login}", "@{login} 연결", { login })}
             </Button>
           ))}
           <Button variant="ghost" disabled={busy} onClick={() => setManual(true)}>
-            {ko ? "다른 계정으로 로그인" : "Sign in with another account"}
+            {t("Sign in with another account", "다른 계정으로 로그인")}
           </Button>
         </>
       )}
@@ -194,12 +197,12 @@ export function GitHubLogin({
         </Button>
       )}
       {progress?.state === "starting" && (
-        <output>{ko ? "GitHub 로그인을 준비하고 있어요…" : "Starting GitHub sign-in…"}</output>
+        <output>{t("Starting GitHub sign-in…", "GitHub 로그인을 준비하고 있어요…")}</output>
       )}
       {waiting && (
         <>
           <p>
-            {ko ? "GitHub에서 이 일회용 코드를 입력하세요." : "Enter this one-time code on GitHub."}
+            {t("Enter this one-time code on GitHub.", "GitHub에서 이 일회용 코드를 입력하세요.")}
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <code className="font-mono text-base tracking-wide">{waiting.code}</code>
@@ -223,7 +226,7 @@ export function GitHubLogin({
                 }, fail)
               }
             >
-              {ko ? "인증 페이지 열기" : "Open verification page"}
+              {t("Open verification page", "인증 페이지 열기")}
             </Button>
           </div>
         </>
@@ -234,7 +237,7 @@ export function GitHubLogin({
           size="sm"
           onClick={() => void attempt(() => cancel(progress.id), fail)}
         >
-          {ko ? "로그인 취소" : "Cancel sign-in"}
+          {t("Cancel sign-in", "로그인 취소")}
         </Button>
       )}
       <ErrorLine>{error}</ErrorLine>

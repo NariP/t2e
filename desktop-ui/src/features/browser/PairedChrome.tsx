@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { attempt } from "@/lib/attempt";
 import { profilePrompt } from "@/lib/chat-link";
 import { errorMessage } from "@/lib/error-text";
+import { textFor } from "@/lib/translation";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 
@@ -13,6 +14,7 @@ export function PairedChrome({
   label,
   ko,
 }: { org: string; url: string; thread?: string; label: string; ko: boolean }) {
+  const t = textFor(ko ? "ko" : "en");
   const [choose, setChoose] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, show] = useState("");
@@ -30,9 +32,10 @@ export function PairedChrome({
           url,
         });
         show(
-          ko
-            ? "Chrome 탭을 열었습니다. 확장 팝업에서 현재 페이지 작업을 검토하세요."
-            : "Chrome tab opened. Review this page's actions in the extension popup.",
+          t(
+            "Chrome tab opened. Review this page's actions in the extension popup.",
+            "Chrome 탭을 열었습니다. 확장 팝업에서 현재 페이지 작업을 검토하세요.",
+          ),
         );
       },
       async (e) => {
@@ -40,7 +43,7 @@ export function PairedChrome({
         setChoose(Boolean(prompt));
         show(
           prompt ??
-            errorMessage(e, ko ? "Chrome 탭을 열지 못했어요." : "Could not open the Chrome tab."),
+            errorMessage(e, t("Could not open the Chrome tab.", "Chrome 탭을 열지 못했어요.")),
         );
       },
       async () => setBusy(false),

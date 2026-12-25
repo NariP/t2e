@@ -76,7 +76,7 @@ function ConnectedServerRow({
           <span>{place.name}</span>
           <span className="settings-pill is-ok">{t("Connected", "연결됨")}</span>
         </span>
-        <small>{formatWorkerSource(place, sources, accounts)}</small>
+        <small>{formatWorkerSource(t, place, sources, accounts)}</small>
       </div>
       <Button
         variant="outline"
@@ -125,7 +125,7 @@ function OrganizationServers({
   const remote = servers(useWorkerLocations(org));
   const hosts = useDiscoveredHosts(org);
   const { sources, accounts } = useWorkerSources(org);
-  const connectorOptions = workerConnectorOptions(sources);
+  const connectorOptions = workerConnectorOptions(t, sources);
   const [connectorId, setConnectorId] = useState(DIRECT_WORKER_SOURCE);
   const [accountId, setAccountId] = useState("");
   const accountOptions = workerAccountOptions(accounts, connectorId, t("None", "선택 안 함"));
@@ -291,7 +291,7 @@ function OrganizationServers({
                 required
                 disabled={busy}
                 value={host}
-                options={discoveredHostOptions(hosts)}
+                options={discoveredHostOptions(t, hosts)}
                 onValueChange={(next) => {
                   setHost(next);
                   if (!name.trim()) setCustomName(null);

@@ -15,6 +15,7 @@ import {
   recommendedList,
   reviewedPackage,
 } from "../artifacts/client";
+import { type Text, useText } from "../organizations/language";
 import { useDirectory } from "../organizations/store";
 import { AddonSettingsSection } from "./AddonSettingsSection";
 import { addonPanelId, builtinOf, useInstalledAddons } from "./model";
@@ -28,15 +29,18 @@ function openTargets(item: Artifact): { id: PanelId; title: string }[] {
   if (!panelBuiltins.includes(builtin)) return [];
   return [{ id: builtin as PanelId, title: m.panels?.[0]?.title ?? m.name }];
 }
-const sources: [string, string][] = [
+const sources = (t: Text): [string, string][] => [
   ["git:", "Git"],
-  ["market:", "추천 목록"],
-  ["local:", "로컬 폴더"],
+  ["market:", t("Recommended list", "추천 목록")],
+  ["local:", t("Local folder", "로컬 폴더")],
 ];
-const sourceName = (origin: string) => {
-  const match = sources.find(([prefix]) => origin.startsWith(prefix));
+const sourceName = (t: Text, origin: string) => {
+  const match = sources(t).find(([prefix]) => origin.startsWith(prefix));
   return match ? `${match[1]} · ${origin.slice(match[0].length)}` : origin;
 };
+
+const placementName = (t: Text, placement: string | undefined) =>
+  placement === "menu" ? t("Menu", "메뉴") : t("Button", "버튼");
 
 function Preview({
   preview,
@@ -49,8 +53,10 @@ function Preview({
   onInstall: (targetOrg: string) => void;
   onCancel: () => void;
 }) {
+  const t = useText();
   const m = preview.bundle.manifest;
   const { directory } = useDirectory();
+  const none = t("None", "없음");
   const [selected, setSelected] = useState("");
   const organizations = directory?.organizations ?? ORGS;
   const targetOrg = selected || directory?.current || PERSONAL;
@@ -59,49 +65,60 @@ function Preview({
     const doc = preview.bundle.files[entry];
     const steps = doc?.type === "steps" ? doc.steps.join(" → ") : entry;
     const calls = doc?.type === "steps" ? (doc.calls ?? []) : [];
-    return `${steps}${calls.length ? ` · 커넥터 동작 ${calls.map((c) => c.action).join(", ")}` : ""}`;
+    if (!calls.length) return steps;
+    return t("{steps} · Connector actions {actions}", "{steps} · 커넥터 동작 {actions}", {
+      steps,
+      actions: calls.map((c) => c.action).join(", "),
+    });
   });
   for (const action of m.actions ?? []) actions.push(action.title);
   return (
     <section
       className="addon-preview flex flex-col items-start gap-3 rounded-lg border border-border p-4"
-      aria-label="설치 전 확인"
+      aria-label={t("Review before install", "설치 전 확인")}
     >
       <h4 className="text-sm font-semibold">
         {m.name} {m.version}
       </h4>
       <dl className="grid w-full gap-1.5 text-[13px] [&_dt]:w-12 [&_dt]:shrink-0 [&_dt]:text-muted-foreground">
         <div>
-          <dt>출처</dt>
-          <dd>{sourceName(preview.origin)}</dd>
+          <dt>{t("Source", "출처")}</dt>
+          <dd>{sourceName(t, preview.origin)}</dd>
         </div>
         <div>
-          <dt>버전</dt>
-          <dd>{preview.commit ? `${m.version} · 커밋 ${preview.commit}` : m.version}</dd>
-        </div>
-        <div>
-          <dt>화면</dt>
-          <dd>{(m.panels ?? []).map((p) => p.title).join(", ") || "없음"}</dd>
-        </div>
-        <div>
-          <dt>헤더</dt>
+          <dt>{t("Version", "버전")}</dt>
           <dd>
-            {(m.headers ?? [])
-              .map((h) => `${h.title} (${h.placement === "menu" ? "메뉴" : "버튼"})`)
-              .join(", ") || "없음"}
+            {preview.commit
+              ? t("{version} · Commit {commit}", "{version} · 커밋 {commit}", {
+                  version: m.version,
+                  commit: preview.commit,
+                })
+              : m.version}
           </dd>
         </div>
         <div>
-          <dt>동작</dt>
-          <dd>{actions.join(" / ") || "없음"}</dd>
+          <dt>{t("Screen", "화면")}</dt>
+          <dd>{(m.panels ?? []).map((p) => p.title).join(", ") || none}</dd>
+        </div>
+        <div>
+          <dt>{t("Header", "헤더")}</dt>
+          <dd>
+            {(m.headers ?? [])
+              .map((h) => `${h.title} (${placementName(t, h.placement)})`)
+              .join(", ") || none}
+          </dd>
+        </div>
+        <div>
+          <dt>{t("Action", "동작")}</dt>
+          <dd>{actions.join(" / ") || none}</dd>
         </div>
       </dl>
       <div className="flex flex-wrap items-center gap-2">
         {m.kind !== "addon" && (
           <label className="flex flex-col gap-1.5 text-[13px] font-medium">
-            설치할 조직
+            {t("Organization to install in", "설치할 조직")}
             <Select
-              label="설치할 조직"
+              label={t("Organization to install in", "설치할 조직")}
               value={targetOrg}
               disabled={busy}
               options={organizations.map(({ id, name }) => ({ value: id, label: name }))}
@@ -113,10 +130,10 @@ function Preview({
           disabled={busy || (m.kind !== "addon" && !validTarget)}
           onClick={() => onInstall(targetOrg)}
         >
-          설치
+          {t("Install", "설치")}
         </Button>
         <Button variant="ghost" onClick={onCancel}>
-          취소
+          {t("Cancel", "취소")}
         </Button>
       </div>
     </section>
@@ -124,6 +141,7 @@ function Preview({
 }
 
 export function AddonsManager() {
+  const t = useText();
   const { items } = useInstalledAddons();
   const { open } = useWorkbench();
   const [url, setUrl] = useState("");
@@ -142,17 +160,24 @@ export function AddonsManager() {
   useEffect(loadCatalog, []);
   return (
     <div className="flex flex-col gap-9">
-      <section className="settings-section" aria-label="설치한 애드온">
+      <section className="settings-section" aria-label={t("Installed add-ons", "설치한 애드온")}>
         <div className="settings-group-head">
           <div className="settings-head-group">
-            <h3>설치한 애드온</h3>
-            <p className="settings-hint">현재 프로필에 설치된 확장 화면과 동작 모듈입니다.</p>
+            <h3>{t("Installed add-ons", "설치한 애드온")}</h3>
+            <p className="settings-hint">
+              {t(
+                "Extra screens and action modules installed in this profile.",
+                "현재 프로필에 설치된 확장 화면과 동작 모듈입니다.",
+              )}
+            </p>
           </div>
         </div>
         <div className="settings-card overflow-hidden">
           {items.length === 0 ? (
             <div className="settings-row">
-              <p className="settings-hint">설치한 애드온이 없어요.</p>
+              <p className="settings-hint">
+                {t("No add-ons installed.", "설치한 애드온이 없어요.")}
+              </p>
             </div>
           ) : (
             <ul className="flex flex-col divide-y divide-border empty:hidden">
@@ -166,7 +191,7 @@ export function AddonsManager() {
                         <span className="font-medium">{m.name}</span>
                         <span className="settings-pill is-brand">{m.version}</span>
                       </span>
-                      <small className="min-w-0 truncate">{sourceName(item.origin ?? "")}</small>
+                      <small className="min-w-0 truncate">{sourceName(t, item.origin ?? "")}</small>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
                       {targets.map((panel) => (
@@ -174,8 +199,8 @@ export function AddonsManager() {
                           key={panel.id}
                           variant="ghost"
                           size="icon-sm"
-                          aria-label={`${panel.title} 열기`}
-                          title={`${panel.title} 열기`}
+                          aria-label={t("Open {title}", "{title} 열기", { title: panel.title })}
+                          title={t("Open {title}", "{title} 열기", { title: panel.title })}
                           onClick={() => open(panel.id)}
                         >
                           <ExternalLink />
@@ -190,20 +215,26 @@ export function AddonsManager() {
         </div>
       </section>
       <AddonSettingsSection />
-      <section className="settings-section" aria-label="추천 애드온 및 커넥터">
+      <section
+        className="settings-section"
+        aria-label={t("Recommended add-ons and connectors", "추천 애드온 및 커넥터")}
+      >
         <div className="settings-group-head">
           <div className="settings-head-group">
-            <h3>추천 목록 및 직접 설치</h3>
+            <h3>{t("Recommended list and manual install", "추천 목록 및 직접 설치")}</h3>
             <p className="settings-hint">
-              검토된 패키지를 확인하고 설치하거나 Git 주소·로컬 폴더에서 직접 불러옵니다.
+              {t(
+                "Review and install checked packages, or load one yourself from a Git address or a local folder.",
+                "검토된 패키지를 확인하고 설치하거나 Git 주소·로컬 폴더에서 직접 불러옵니다.",
+              )}
             </p>
           </div>
           <Button
             variant="ghost"
             size="icon-sm"
             disabled={busy}
-            aria-label="추천 목록 새로고침"
-            title="추천 목록 새로고침"
+            aria-label={t("Refresh recommended list", "추천 목록 새로고침")}
+            title={t("Refresh recommended list", "추천 목록 새로고침")}
             onClick={loadCatalog}
           >
             <RefreshCw />
@@ -212,7 +243,12 @@ export function AddonsManager() {
         <div className="settings-card overflow-hidden">
           {catalog && catalog.packages.length === 0 && (
             <div className="settings-row">
-              <p className="settings-hint">아직 등재된 애드온이나 커넥터가 없어요.</p>
+              <p className="settings-hint">
+                {t(
+                  "No add-ons or connectors listed yet.",
+                  "아직 등재된 애드온이나 커넥터가 없어요.",
+                )}
+              </p>
             </div>
           )}
           {(catalog?.packages.length ?? 0) > 0 && (
@@ -233,27 +269,37 @@ export function AddonsManager() {
                     variant="outline"
                     size="sm"
                     disabled={busy}
-                    aria-label={`${p.name} 확인`}
+                    aria-label={t("Review {name}", "{name} 확인", { name: p.name })}
                     onClick={() =>
                       run(async () => {
                         setPreview(await reviewedPackage(p.packageId));
                       })
                     }
                   >
-                    설치 확인
+                    {t("Review install", "설치 확인")}
                   </Button>
                 </li>
               ))}
             </ul>
           )}
-          <section className="settings-row" aria-label="직접 설치">
+          <section className="settings-row" aria-label={t("Manual install", "직접 설치")}>
             <div className="settings-label">
-              <span>Git 주소 · 로컬 폴더로 직접 설치</span>
-              <small>사전 권한 검토 카드에서 변경 범위를 확인한 뒤 설치합니다.</small>
+              <span>
+                {t(
+                  "Install from a Git address or local folder",
+                  "Git 주소 · 로컬 폴더로 직접 설치",
+                )}
+              </span>
+              <small>
+                {t(
+                  "Installs after you check what changes on the permission review card.",
+                  "사전 권한 검토 카드에서 변경 범위를 확인한 뒤 설치합니다.",
+                )}
+              </small>
             </div>
             <div className="flex flex-wrap items-center justify-end gap-1.5">
               <label className="w-52">
-                <span className="sr-only">Git 주소</span>
+                <span className="sr-only">{t("Git address", "Git 주소")}</span>
                 <Input
                   value={url}
                   placeholder="https://github.com/..."
@@ -263,14 +309,14 @@ export function AddonsManager() {
               <Button
                 size="sm"
                 disabled={busy || !url.trim()}
-                aria-label="저장소 확인"
+                aria-label={t("Check repository", "저장소 확인")}
                 onClick={() =>
                   run(async () => {
                     setPreview(await library.git(url.trim()));
                   })
                 }
               >
-                저장소 확인
+                {t("Check repository", "저장소 확인")}
               </Button>
               <Button
                 variant="outline"
@@ -283,7 +329,7 @@ export function AddonsManager() {
                   })
                 }
               >
-                폴더 열기
+                {t("Open folder", "폴더 열기")}
               </Button>
             </div>
           </section>
@@ -300,7 +346,11 @@ export function AddonsManager() {
               const context = preview.bundle.manifest.kind === "addon" ? null : { org: targetOrg };
               const installed = await library.install(preview, context);
               setPreview(null);
-              setDone(`${installed.bundle.manifest.name}을 설치했어요.`);
+              setDone(
+                t("Installed {name}.", "{name}을 설치했어요.", {
+                  name: installed.bundle.manifest.name,
+                }),
+              );
             })
           }
         />

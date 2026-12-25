@@ -3,6 +3,7 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { errorMessage } from "@/lib/error-text";
+import { textFor } from "@/lib/translation";
 import { useAction } from "@/lib/use-action";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
@@ -31,17 +32,19 @@ type Props = {
 export function PullStack(props: Props) {
   const repo = repositoryFromOrigin(props.state.remote);
   const [opened, open] = useState(false);
+  const t = textFor(props.ko ? "ko" : "en");
   if (!repo) return null;
   return (
     <>
       <Button variant="outline" aria-expanded={opened} onClick={() => open(!opened)}>
-        {props.ko ? "PR 스택" : "Pull request stack"}
+        {t("Pull request stack", "PR 스택")}
       </Button>
       {opened && <Review key={repo} repo={repo} {...props} />}
     </>
   );
 }
 function Review({ state, ko, done, review, repo }: Props & { repo: string }) {
+  const t = textFor(ko ? "ko" : "en");
   const [options, setOptions] = useState<Artifact[]>([]);
   const [id, choose] = useState("");
   const item = options.find((a) => a.id === id);
@@ -79,13 +82,11 @@ function Review({ state, ko, done, review, repo }: Props & { repo: string }) {
     await execute(f, (e) => errorMessage(e, failed));
   }
   async function request<T>(action: string, body: unknown) {
-    if (!item) throw Error(ko ? "GitHub 커넥터를 선택하세요." : "Choose a GitHub connector.");
+    if (!item) throw Error(t("Choose a GitHub connector.", "GitHub 커넥터를 선택하세요."));
     const key = await selectConnectorKey(item.id, org, "https://api.github.com", true);
     if (key.kind !== "ready")
       throw Error(
-        ko
-          ? "이 저장소의 GitHub 계정을 선택하세요."
-          : "Select a GitHub account for this repository.",
+        t("Select a GitHub account for this repository.", "이 저장소의 GitHub 계정을 선택하세요."),
       );
     return invoke<T>("run_artifact_action", {
       call: {
@@ -105,7 +106,7 @@ function Review({ state, ko, done, review, repo }: Props & { repo: string }) {
   const parent = current ? rows.find((r) => r.head === current.base && r.merged) : null;
   const stage = done?.conflict ? null : done?.operation;
   return (
-    <section aria-label={ko ? "스택 검토" : "Review pull request stack"}>
+    <section aria-label={t("Review pull request stack", "스택 검토")}>
       <p className="text-[13px] leading-relaxed text-muted-foreground">{repo}</p>
       {options.length === 0 && (
         <Button
@@ -122,14 +123,14 @@ function Review({ state, ko, done, review, repo }: Props & { repo: string }) {
             })
           }
         >
-          {ko ? "GitHub PR 커넥터 등록" : "Register GitHub pull request connector"}
+          {t("Register GitHub pull request connector", "GitHub PR 커넥터 등록")}
         </Button>
       )}
       {options.length > 1 && (
         <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
-          {ko ? "GitHub 연결" : "GitHub connection"}
+          {t("GitHub connection", "GitHub 연결")}
           <Select
-            label={ko ? "GitHub 연결" : "GitHub connection"}
+            label={t("GitHub connection", "GitHub 연결")}
             value={id}
             onValueChange={(next) => {
               choose(next);
@@ -137,7 +138,7 @@ function Review({ state, ko, done, review, repo }: Props & { repo: string }) {
               setLoaded(false);
             }}
             options={[
-              { value: "", label: ko ? "선택" : "Choose" },
+              { value: "", label: t("Choose", "선택") },
               ...options.map((a) => ({
                 value: a.id,
                 label: `${a.bundle.manifest.name} · ${a.id.slice(0, 8)}`,
@@ -161,13 +162,13 @@ function Review({ state, ko, done, review, repo }: Props & { repo: string }) {
               })
             }
           >
-            {ko ? "PR 불러오기" : "Load pull requests"}
+            {t("Load pull requests", "PR 불러오기")}
           </Button>
         </>
       )}
       {loaded && !rows.length && (
         <p className="text-[13px] leading-relaxed text-muted-foreground">
-          {ko ? "현재 브랜치에 열린 PR이 없어요." : "No open pull request for this branch."}
+          {t("No open pull request for this branch.", "현재 브랜치에 열린 PR이 없어요.")}
         </p>
       )}
       {rows.map((r) => (
@@ -189,16 +190,16 @@ function Review({ state, ko, done, review, repo }: Props & { repo: string }) {
             disabled={busy}
             onClick={() => void review("restack", parent.base, parent.headSha)}
           >
-            {ko ? "스택 재정렬 검토" : "Review restack"}
+            {t("Review restack", "스택 재정렬 검토")}
           </Button>
           {stage === "restack" && done?.head === state.head && (
             <Button disabled={busy} onClick={() => void review("push", "", current.headSha)}>
-              {ko ? "원격 변경 검토" : "Review publish"}
+              {t("Review publish", "원격 변경 검토")}
             </Button>
           )}
           {stage === "push" && done?.head === state.head && (
             <Button disabled={busy} onClick={() => setReviewBase(true)}>
-              {ko ? "PR 기준 변경 검토" : "Review base change"}
+              {t("Review base change", "PR 기준 변경 검토")}
             </Button>
           )}
           {reviewBase && (
@@ -218,14 +219,14 @@ function Review({ state, ko, done, review, repo }: Props & { repo: string }) {
                     });
                     setReviewBase(false);
                     setRows(rows.map((r) => (r.number === saved.number ? saved : r)));
-                    setNotice(ko ? "PR 기준을 변경했어요." : "Pull request base updated.");
+                    setNotice(t("Pull request base updated.", "PR 기준을 변경했어요."));
                   })
                 }
               >
-                {ko ? "PR 기준 변경" : "Update pull request base"}
+                {t("Update pull request base", "PR 기준 변경")}
               </Button>
               <Button variant="ghost" onClick={() => setReviewBase(false)}>
-                {ko ? "취소" : "Cancel"}
+                {t("Cancel", "취소")}
               </Button>
             </fieldset>
           )}

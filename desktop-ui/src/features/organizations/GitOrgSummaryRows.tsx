@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { textFor } from "@/lib/translation";
 import { Pencil, Unlink } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import {
@@ -36,6 +37,7 @@ export function AuthorEditor({
   initialEmail?: string;
   onDraftFields?: (fields: { name: string; email: string }) => void;
 }) {
+  const t = textFor(ko ? "ko" : "en");
   const [name, setName] = useState(editing?.name ?? initialName ?? "");
   const [email, setEmail] = useState(editing?.email ?? initialEmail ?? "");
   const cli = editing?.cliLogin;
@@ -44,8 +46,8 @@ export function AuthorEditor({
   const accounts = directory.accounts.filter(
     (a) => !a.archived && !a.needsReconnect && a.scope.includes(org) && isGitService(a.service),
   );
-  const saveLabel = ko ? "저장" : "Save";
-  const editLabel = ko ? "변경 저장" : "Save changes";
+  const saveLabel = t("Save", "저장");
+  const editLabel = t("Save changes", "변경 저장");
   const isDisabled = busy || !name.trim() || !email.trim();
   return (
     <form
@@ -66,7 +68,7 @@ export function AuthorEditor({
     >
       <div className="grid grid-cols-2 gap-2">
         <label className="grid min-w-0 gap-1">
-          {ko ? "작성자 이름" : "Author name"}
+          {t("Author name", "작성자 이름")}
           <Input
             required
             value={name}
@@ -77,7 +79,7 @@ export function AuthorEditor({
           />
         </label>
         <label className="grid min-w-0 gap-1">
-          {ko ? "이메일" : "Email"}
+          {t("Email", "이메일")}
           <Input
             required
             type="email"
@@ -91,12 +93,12 @@ export function AuthorEditor({
       </div>
       {!quick && (
         <Select
-          label="HTTPS 계정"
+          label={t("HTTPS account", "HTTPS 계정")}
           disabled={busy}
           value={account}
           onValueChange={setAccount}
           options={[
-            { value: "", label: "계정 연결 안 함" },
+            { value: "", label: t("Don't connect an account", "계정 연결 안 함") },
             ...(cli ? [{ value: cliValue, label: `@${cli} (gh)` }] : []),
             ...accounts.map((a) => ({ value: a.id, label: `${a.label} · ${a.service}` })),
           ]}
@@ -104,7 +106,7 @@ export function AuthorEditor({
       )}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" disabled={busy} onClick={close}>
-          {ko ? "취소" : "Cancel"}
+          {t("Cancel", "취소")}
         </Button>
         <Button type="submit" disabled={isDisabled}>
           {editing ? editLabel : saveLabel}
@@ -116,6 +118,7 @@ export function AuthorEditor({
 
 export function GitOrgSummaryRows({
   directory,
+  ko,
   expandedOrg,
   busy,
   onOpenOrg,
@@ -123,12 +126,14 @@ export function GitOrgSummaryRows({
   renderPanel,
 }: {
   directory: Directory;
+  ko: boolean;
   expandedOrg: string;
   busy: boolean;
   onOpenOrg: (orgId: string) => void;
   onRequestUnlink: (orgId: string, profile: GitProfile) => void;
   renderPanel: (orgId: string) => ReactNode;
 }) {
+  const t = textFor(ko ? "ko" : "en");
   return (
     <>
       {directory.organizations.map((orgRow) => {
@@ -140,17 +145,22 @@ export function GitOrgSummaryRows({
           : "";
         const handle = primary?.cliLogin ? `@${primary.cliLogin}` : primary?.name;
         const subText = primary
-          ? [primary.email, accountLabel].filter(Boolean).join(" · ") || "저장소 권한 사용 중"
-          : "기본 macOS Git 설정을 사용합니다.";
+          ? [primary.email, accountLabel].filter(Boolean).join(" · ") ||
+            t("Using repository permissions", "저장소 권한 사용 중")
+          : t("Uses the default macOS Git settings.", "기본 macOS Git 설정을 사용합니다.");
         return (
           <div className="border-t border-border first:border-t-0" key={orgRow.id}>
             <div className="settings-row">
               <div className="settings-label">
                 <span className="inline-flex flex-wrap items-center gap-1.5">
                   <span className="font-medium">
-                    {primary ? `${orgRow.name} · ${handle}` : `${orgRow.name} · 연결 안 됨`}
+                    {primary
+                      ? `${orgRow.name} · ${handle}`
+                      : t("{name} · Not connected", "{name} · 연결 안 됨", { name: orgRow.name })}
                   </span>
-                  {primary && <span className="settings-pill is-ok">연결됨</span>}
+                  {primary && (
+                    <span className="settings-pill is-ok">{t("Connected", "연결됨")}</span>
+                  )}
                 </span>
                 <small>{subText}</small>
               </div>
@@ -161,8 +171,10 @@ export function GitOrgSummaryRows({
                     variant="ghost"
                     size="icon-sm"
                     disabled={busy}
-                    aria-label={`${orgRow.name} 계정 변경`}
-                    title="계정 변경"
+                    aria-label={t("Change account for {name}", "{name} 계정 변경", {
+                      name: orgRow.name,
+                    })}
+                    title={t("Change account", "계정 변경")}
                     onClick={() => onOpenOrg(isExpanded ? "" : orgRow.id)}
                   >
                     <Pencil />
@@ -173,8 +185,10 @@ export function GitOrgSummaryRows({
                     size="icon-sm"
                     className="settings-icon-danger"
                     disabled={busy}
-                    aria-label={`${orgRow.name} GitHub 연결 해제`}
-                    title="연결 해제"
+                    aria-label={t("Disconnect GitHub for {name}", "{name} GitHub 연결 해제", {
+                      name: orgRow.name,
+                    })}
+                    title={t("Disconnect", "연결 해제")}
                     onClick={() => onRequestUnlink(orgRow.id, primary)}
                   >
                     <Unlink />
@@ -186,10 +200,10 @@ export function GitOrgSummaryRows({
                   variant="outline"
                   size="sm"
                   disabled={busy}
-                  aria-label={`${orgRow.name} 연결`}
+                  aria-label={t("Connect {name}", "{name} 연결", { name: orgRow.name })}
                   onClick={() => onOpenOrg(isExpanded ? "" : orgRow.id)}
                 >
-                  {isExpanded ? "닫기" : "연결"}
+                  {isExpanded ? t("Close", "닫기") : t("Connect", "연결")}
                 </Button>
               )}
             </div>

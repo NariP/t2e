@@ -6,11 +6,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { useWorkspaceSelect } from "@/lib/bots";
+import { displayLanguage, watchDisplayLanguage } from "@/lib/error-text";
 import { hidesOrg, useHide } from "@/lib/hide-mode";
 import type { CreativeIndex, CreativeItem } from "@/lib/ipc.generated";
 import { useOrganizations } from "@/lib/orgs";
 import { call } from "@/lib/workspace";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type Language, useText } from "../organizations/language";
 import { type Asset, Gallery, Preview } from "../storage/WorkspaceMedia";
 import { Progress, useProgress } from "./Progress";
 export type Item = CreativeItem;
@@ -20,7 +22,7 @@ function canShowThumbnail(item: Item) {
 }
 
 const key = (v: Asset) => JSON.stringify([v.digest, v.thread ?? v.source?.project, v.name]);
-function Thumbnail({ item, ko }: { item: Item; ko: boolean }) {
+function Thumbnail({ item, language }: { item: Item; language: Language }) {
   const target = useRef<HTMLSpanElement>(null);
   const [seen, set] = useState(false);
   useEffect(() => {
@@ -41,7 +43,7 @@ function Thumbnail({ item, ko }: { item: Item; ko: boolean }) {
   }, []);
   return (
     <span ref={target} className="result-thumbnail">
-      {seen && <Preview asset={item} thread="" zoom={100} language={ko ? "ko" : "en"} />}
+      {seen && <Preview asset={item} thread="" zoom={100} language={language} />}
     </span>
   );
 }
@@ -55,6 +57,7 @@ export function GenerationPanel({ botId, ...props }: PanelProps & { botId?: stri
   return <ConversationResults key={thread} {...props} thread={thread} />;
 }
 function ConversationResults({ thread, writable = true, close }: PanelProps) {
+  const t = useText();
   const hide = useHide();
   const organizations = useOrganizations().filter((o) => !hidesOrg(hide, o.id));
   const [all, choose] = useState(!thread);
@@ -67,7 +70,7 @@ function ConversationResults({ thread, writable = true, close }: PanelProps) {
   const selected = all ? undefined : thread;
   const filters = { organizations: ids, thread: selected, kind, search };
   return (
-    <section className="generation-panel" aria-label="생성 현황">
+    <section className="generation-panel" aria-label={t("Creation status", "생성 현황")}>
       <div className="generation-controls">
         <Button
           size="sm"
@@ -76,7 +79,7 @@ function ConversationResults({ thread, writable = true, close }: PanelProps) {
           aria-pressed={!all}
           onClick={() => choose(false)}
         >
-          이 대화
+          {t("This chat", "이 대화")}
         </Button>
         <Button
           size="sm"
@@ -84,37 +87,40 @@ function ConversationResults({ thread, writable = true, close }: PanelProps) {
           aria-pressed={all}
           onClick={() => choose(true)}
         >
-          모든 대화
-          <CountBadge count={rows.length - here.length} aria-label="다른 대화의 작업" />
+          {t("All chats", "모든 대화")}
+          <CountBadge
+            count={rows.length - here.length}
+            aria-label={t("Tasks in other chats", "다른 대화의 작업")}
+          />
         </Button>
       </div>
       {all && (
         <Select
-          label="소재 조직"
+          label={t("Asset organization", "소재 조직")}
           value={org}
           onValueChange={filter}
           options={[
-            { value: "all", label: "모든 조직" },
+            { value: "all", label: t("All organizations", "모든 조직") },
             ...organizations.map((o) => ({ value: o.id, label: o.name })),
           ]}
         />
       )}
       <ErrorLine>{error}</ErrorLine>
       <Progress rows={all ? rows : here} writable={writable} close={close} />
-      <strong>완성된 결과</strong>
+      <strong>{t("Finished results", "완성된 결과")}</strong>
       <Label className="flex flex-col gap-1">
-        소재 검색
+        {t("Search assets", "소재 검색")}
         <Input maxLength={200} value={search} onChange={(e) => write(e.currentTarget.value)} />
       </Label>
       <Select
-        label="소재 종류"
+        label={t("Asset type", "소재 종류")}
         value={kind}
         onValueChange={select}
         options={[
-          { value: "", label: "모든 종류" },
-          { value: "image", label: "이미지" },
-          { value: "video", label: "영상" },
-          { value: "audio", label: "음악" },
+          { value: "", label: t("All types", "모든 종류") },
+          { value: "image", label: t("Image", "이미지") },
+          { value: "video", label: t("Video", "영상") },
+          { value: "audio", label: t("Music", "음악") },
         ]}
       />
       <Results key={JSON.stringify([ids, selected, hide])} {...filters} revision={revision} />
@@ -129,6 +135,8 @@ function Results({
   search,
   revision,
 }: { organizations: string[]; thread?: string; kind: string; search: string; revision: number }) {
+  const t = useText();
+  const language = useSyncExternalStore(watchDisplayLanguage, displayLanguage, displayLanguage);
   const [offset, page] = useState(0);
   const [data, set] = useState<Library>();
   const [error, fail] = useState("");
@@ -181,13 +189,15 @@ function Results({
     <>
       <ErrorLine>{error}</ErrorLine>
       {data?.unavailable.map((name) => (
-        <p key={name}>열 수 없는 프로젝트 · {name}</p>
+        <p key={name}>
+          {t("Project that cannot be opened · {name}", "열 수 없는 프로젝트 · {name}", { name })}
+        </p>
       ))}
       <ul className="flex min-w-0 flex-col gap-1">
         {data?.items.map((item) => (
           <li key={key(item)}>
             <Button variant="ghost" onClick={() => show(item)}>
-              {canShowThumbnail(item) && <Thumbnail item={item} ko />}
+              {canShowThumbnail(item) && <Thumbnail item={item} language={language} />}
               {item.name}
             </Button>
           </li>
@@ -195,12 +205,12 @@ function Results({
       </ul>
       {offset > 0 && (
         <Button variant="outline" onClick={() => page((n) => Math.max(0, n - 60))}>
-          이전 페이지
+          {t("Previous page", "이전 페이지")}
         </Button>
       )}
       {data && offset + 60 < data.total && (
         <Button variant="outline" onClick={() => page((n) => n + 60)}>
-          다음 페이지
+          {t("Next page", "다음 페이지")}
         </Button>
       )}
       {selected && data && (
@@ -214,15 +224,15 @@ function Results({
             pin(v);
             show(null);
           }}
-          language="ko"
+          language={language}
         />
       )}
       {pinned && (
-        <aside aria-label="패널 소재">
+        <aside aria-label={t("Pinned asset", "패널 소재")}>
           <h3>{pinned.name}</h3>
-          <Preview asset={pinned} thread="" zoom={100} language="ko" />
+          <Preview asset={pinned} thread="" zoom={100} language={language} />
           <Button variant="ghost" onClick={() => pin(null)}>
-            패널에서 닫기
+            {t("Close from panel", "패널에서 닫기")}
           </Button>
         </aside>
       )}
