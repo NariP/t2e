@@ -13,12 +13,14 @@ import {
 import { signals } from "@/lib/signals";
 import { useEffect, useState } from "react";
 
+const LANGUAGE_NAMES: Record<Language, string> = { ko: "한국어", en: "English" };
+const options = (Object.keys(LANGUAGE_NAMES) as Language[]).map((value) => ({
+  value,
+  label: LANGUAGE_NAMES[value],
+}));
+
 export function DisplayLanguageSettings() {
   const t = useText();
-  const options: { value: Language; label: string }[] = [
-    { value: "ko", label: t("한국어", "한국어") },
-    { value: "en", label: "English" },
-  ];
   const [language, setLanguage] = useState<Language>(displayLanguage);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");

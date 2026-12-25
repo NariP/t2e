@@ -20,6 +20,18 @@ test("Korean in a screen counts unless it is the Korean side of a translation", 
   assert.deepEqual(inspect("desktop-ui/src/example.tsx", code), [2, 6, 7, 12]);
 });
 
+test("the English side of a translation may not hold Korean, and a renamed translator still counts as one", () => {
+  const code = [
+    "const t = useText();",
+    "const say = useText();",
+    'const name = t("한국어", "한국어");',
+    'const ask = say("What should I do?", "무엇을 할까요?");',
+    'const other = label("Open", "열기");',
+    'const names = { ko: "한국어", en: "English" };',
+  ].join("\n");
+  assert.deepEqual(inspect("desktop-ui/src/example.tsx", code), [3, 5]);
+});
+
 test("Korean in Rust counts unless a translation call or the Korean arm holds it", () => {
   const code = [
     "fn a(language: Language) -> String {",
@@ -29,6 +41,7 @@ test("Korean in Rust counts unless a translation call or the Korean arm holds it
     '        "찾을 수 없어요.",',
     "    );",
     '    let bar = in_language(&root, "보냈어요", "Sent");',
+    '    let said = said_in(language, "닫았어요", "Closed");',
     "    match language {",
     '        Language::Korean => format!("{}번", version),',
     '        Language::English => format!("number {}", version),',
@@ -41,7 +54,7 @@ test("Korean in Rust counts unless a translation call or the Korean arm holds it
     '    const EXPECTED: &str = "테스트 기대값";',
     "}",
   ].join("\n");
-  assert.deepEqual(inspect("src-tauri/src/example.rs", code), [2, 12, 13]);
+  assert.deepEqual(inspect("src-tauri/src/example.rs", code), [2, 13, 14]);
 });
 
 test("comments may hold Korean where a file can have comments", () => {

@@ -37,15 +37,30 @@ function mentionsKorean(path) {
   return found;
 }
 
-function isTranslation(path) {
-  return Boolean(
-    path.findParent((parent) => {
-      if (parent.isCallExpression()) return TRANSLATORS.has(calleeName(parent.node.callee));
-      if (parent.isObjectProperty()) return keyName(parent.node.key) === "ko";
-      if (parent.isConditionalExpression()) return mentionsKorean(parent.get("test"));
-      return false;
-    }),
-  );
+function isTranslation(path, translators) {
+  let child = path;
+  for (let parent = path.parentPath; parent; parent = parent.parentPath) {
+    if (parent.isCallExpression() && translators.has(calleeName(parent.node.callee)))
+      return child.listKey !== "arguments" || child.key !== 0;
+    if (parent.isObjectProperty() && keyName(parent.node.key) === "ko") return true;
+    if (parent.isConditionalExpression() && mentionsKorean(parent.get("test"))) return true;
+    child = parent;
+  }
+  return false;
+}
+
+function translatorsOf(ast) {
+  const names = new Set(TRANSLATORS);
+  traverse(ast, {
+    VariableDeclarator({ node }) {
+      const isRenamed =
+        node.id.type === "Identifier" &&
+        node.init?.type === "CallExpression" &&
+        calleeName(node.init.callee) === "useText";
+      if (isRenamed) names.add(node.id.name);
+    },
+  });
+  return names;
 }
 
 export function inspectScript(file, code) {
@@ -61,8 +76,9 @@ export function inspectScript(file, code) {
     },
   });
   const lines = new Set();
+  const translators = translatorsOf(ast);
   const check = (path, text) => {
-    if (HANGUL.test(text) && !isTranslation(path)) lines.add(path.node.loc.start.line);
+    if (HANGUL.test(text) && !isTranslation(path, translators)) lines.add(path.node.loc.start.line);
   };
   traverse(ast, {
     StringLiteral(path) {
@@ -138,7 +154,7 @@ function rustTokens(source) {
 
 const OPEN = new Set(["(", "[", "{"]);
 const CLOSE = new Set([")", "]", "}"]);
-const RUST_TRANSLATOR = /(?:\btext|\bin_language)\s*$/u;
+const RUST_TRANSLATOR = /(?:\btext|\bin_language|\bsaid_in)\s*$/u;
 const KOREAN_ARM = /\bLanguage::Korean\s*$/u;
 
 function enclosedByTranslation(code, at) {
