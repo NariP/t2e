@@ -13,6 +13,7 @@ import {
   type Identity,
   actionError,
   deviceIdentity,
+  pairingError,
   phoneError,
   usePairingCode,
 } from "@/lib/remote-pairing";
@@ -346,12 +347,12 @@ export default function RemoteApp() {
           body: JSON.stringify({ code, name }),
         });
         const v = await r.json();
-        if (!r.ok) throw new Error(v.error);
+        if (!r.ok) throw new RemoteRpcError(v.error, r.status);
         setCode("");
         await refresh();
       },
       (e) => {
-        setError(actionError(e));
+        setError(pairingError(e));
       },
       () => {
         setBusy(false);

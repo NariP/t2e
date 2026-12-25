@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState } from "react";
-import { errorMessage } from "./error-text";
+import { displayLanguage, errorMessage } from "./error-text";
 import { normalizeRemoteOrganizations } from "./host-commands";
 import { organizationName } from "./orgs";
 import { RemoteRpcError, remoteCall, remoteFetch } from "./workspace";
@@ -72,4 +72,12 @@ export function actionError(error: unknown) {
   return offline
     ? "Mac의 응답을 받지 못했어요. 연결 상태를 확인해 주세요."
     : phoneError(error, "Mac에서 요청을 처리하지 못했어요.");
+}
+const refusedCode = {
+  en: "That code is wrong or has expired. Make a new code on your Mac.",
+  ko: "코드가 틀렸거나 만료됐어요. Mac에서 새 코드를 만들어 주세요.",
+};
+export function pairingError(error: unknown) {
+  const isRefused = error instanceof RemoteRpcError && error.status === 401;
+  return isRefused ? refusedCode[displayLanguage()] : actionError(error);
 }
