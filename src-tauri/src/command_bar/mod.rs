@@ -78,6 +78,11 @@ pub(crate) fn release(session: &str, text: &str) -> Option<Held> {
     is_wanted.then(|| held.take()).flatten().map(|kept| kept.2)
 }
 
+fn in_language(root: &ProfileRoot, ko: &str, en: &str) -> String {
+    let is_korean = crate::upgrade_notice::language(&root.0) == "ko";
+    if is_korean { ko } else { en }.into()
+}
+
 fn owner(view: &Webview) -> Result<(), String> {
     if view.label() == LABEL {
         Ok(())

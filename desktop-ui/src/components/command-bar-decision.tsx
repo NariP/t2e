@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
+import { useText } from "@/features/organizations/language";
 import { decisionQuestions, formatDecisionAnswer } from "@/lib/decision-format";
 import type { Decision } from "@/lib/ipc.generated";
 import { useState } from "react";
@@ -17,6 +18,7 @@ export function CommandBarDecision({
   onInput: () => void;
   onAnswer: (answer: string) => void;
 }) {
+  const text = useText();
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const disabled = busy || !enabled;
   if (decision.kind === "approval") {
@@ -27,10 +29,10 @@ export function CommandBarDecision({
         </p>
         <div className="flex justify-end gap-2">
           <Button size="sm" variant="outline" disabled={disabled} onClick={() => onAnswer("deny")}>
-            거절
+            {text("Deny", "거절")}
           </Button>
           <Button size="sm" disabled={disabled} onClick={() => onAnswer("approve")}>
-            승인
+            {text("Approve", "승인")}
           </Button>
         </div>
       </div>
@@ -58,7 +60,7 @@ export function CommandBarDecision({
           disabled={disabled}
           onClick={onInput}
         >
-          직접 입력
+          {text("Type an answer", "직접 입력")}
         </Button>
       </div>
     );
@@ -71,7 +73,7 @@ export function CommandBarDecision({
             <span>{question}</span>
             <Select
               compact
-              label={`답변 ${index + 1} 선택`}
+              label={text(`Choose answer ${index + 1}`, `답변 ${index + 1} 선택`)}
               value={answers[question] ?? ""}
               options={(options ?? []).map(({ label }) => ({ value: label, label }))}
               onValueChange={(answer) => setAnswers({ ...answers, [question]: answer })}
@@ -85,7 +87,7 @@ export function CommandBarDecision({
         disabled={disabled || questions.some(({ question }) => !Object.hasOwn(answers, question))}
         onClick={() => onAnswer(formatDecisionAnswer(true, answers))}
       >
-        응답
+        {text("Answer", "응답")}
       </Button>
     </div>
   );

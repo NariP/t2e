@@ -444,6 +444,14 @@ fn hud_explains_an_interrupted_run() {
         detail.is_some_and(|text| !text.is_empty()),
         "an error always says why"
     );
+    let root = &runs.profile.1;
+    for reason in [crate::jobs::interruption::REASON, conversation::UNFINISHED] {
+        assert!(conversation::explained(root, reason.into()).is_ascii());
+    }
+    assert_eq!(
+        conversation::explained(root, "실패 이유".into()),
+        "실패 이유"
+    );
 }
 
 #[test]

@@ -366,3 +366,41 @@ test("a lost connection is named while waiting and after the run stops", async (
     app.close();
   }
 });
+
+test("nothing on the overlay is Korean when the display language is English", async () => {
+  const state = { language: "en", settings: { attachFrontmostWindow: true } };
+  const card = { id: "card", prompt: "Send it?", choices: [], questions: [] };
+  const app = await mountOverlay(() => ({ work: WORK, ...state }));
+  app.win.HTMLElement.prototype.animate = () => ({ cancel() {} });
+  const korean = () =>
+    [app.doc.body, ...app.doc.body.querySelectorAll("*")].flatMap((element) =>
+      [
+        ...["aria-label", "title", "placeholder", "alt"].map((name) => element.getAttribute(name)),
+        ...[...element.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent),
+      ].filter((text) => KOREAN.test(text ?? "")),
+    );
+  const field = () => app.doc.querySelector('textarea[aria-label="Request"]');
+  try {
+    await app.find(field, "English field");
+    for (const [change, text] of [
+      [{ status: "queued" }, "Waiting to start"],
+      [{ status: "running", progress: { text: "Read", steps: 1 } }, "Working"],
+      [{ status: "error" }, "Could not finish"],
+      [{ status: "done", remembered: true }, "Done"],
+      [{ status: "running", beside: { id: "one", name: "Notes" } }, "Opened Notes"],
+      [{ status: "waiting", decision: { ...card, kind: "approval" } }, "Approve"],
+      [{ status: "waiting", decision: { ...card, kind: "question" } }, "Type an answer"],
+      [{ status: null, work: null, lastReply: "Earlier", decision: null }, "Earlier"],
+    ]) {
+      Object.assign(state, change);
+      app.changed();
+      await app.shows(text);
+      assert.deepEqual(korean(), [], text);
+    }
+    await app.click("Menu");
+    await app.shows("New session");
+    assert.deepEqual(korean(), [], "menu");
+  } finally {
+    app.close();
+  }
+});

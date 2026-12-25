@@ -323,6 +323,19 @@ pub(super) fn decide(
     Ok(())
 }
 
+pub(super) const UNFINISHED: &str = "요청을 끝내지 못했어요. 다시 보내 주세요.";
+
+pub(super) fn explained(root: &ProfileRoot, text: String) -> String {
+    let en = match text.as_str() {
+        UNFINISHED => "The request did not finish. Send it again.",
+        crate::jobs::interruption::REASON => {
+            "The run was interrupted. Check what was already done."
+        }
+        _ => return text,
+    };
+    super::in_language(root, &text, en)
+}
+
 fn continued_request(db: &Connection, work: &Work) -> Result<String, String> {
     let mut request = work.request.clone();
     for _ in 0..8 {
@@ -362,8 +375,7 @@ pub(super) fn run_state(db: &Connection, work: &Work) -> Result<(String, Option<
         detail = Some(if was_interrupted {
             crate::jobs::interruption::REASON.into()
         } else {
-            failure_reason(db, &work.session_id, &request)?
-                .unwrap_or_else(|| "요청을 끝내지 못했어요. 다시 보내 주세요.".into())
+            failure_reason(db, &work.session_id, &request)?.unwrap_or_else(|| UNFINISHED.into())
         });
     }
     if detail.is_none() && status == "done" {

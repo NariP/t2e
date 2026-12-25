@@ -294,8 +294,11 @@ pub(super) fn shortcut(app: &AppHandle, settings: &Settings) {
             let status = unsafe { t2e_command_bar_shortcut(code, event) };
             if let Ok(mut bar) = handle.state::<CommandBar>().0.lock() {
                 bar.shortcut_error = (status != 0).then(|| {
-                    "다른 앱이 단축키를 사용 중이에요. 티이 오버레이에서 단축키를 바꿔 주세요."
-                        .into()
+                    super::in_language(
+                        &handle.state::<crate::profile::ProfileRoot>(),
+                        "다른 앱이 단축키를 사용 중이에요. 티이 오버레이에서 단축키를 바꿔 주세요.",
+                        "Another app uses this shortcut. Change it in the Tii Overlay menu.",
+                    )
                 });
             }
             notify(&handle);

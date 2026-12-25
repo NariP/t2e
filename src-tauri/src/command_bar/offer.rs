@@ -42,6 +42,31 @@ pub(super) enum Answered {
     Send(Outgoing),
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Refused {
+    Gone,
+    Changed,
+    Failed(String),
+}
+
+impl Refused {
+    fn said(self, language: &str) -> String {
+        let (ko, en) = match self {
+            Self::Gone => (
+                "이미 처리했거나 닫은 줄이에요.",
+                "This line was already handled or closed.",
+            ),
+            Self::Changed => (
+                "묻는 사이 파일이 바뀌어서 열지 않았어요. 다시 요청해 주세요.",
+                "The file changed in the meantime, so it was not opened. Ask again.",
+            ),
+            Self::Failed(reason) if language == "ko" => return reason,
+            Self::Failed(_) => ("", "The file could not be opened."),
+        };
+        if language == "ko" { ko } else { en }.into()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Outgoing {
     id: String,
@@ -128,12 +153,12 @@ impl Offers {
         id: &str,
         run: bool,
         launch: &dyn Fn(&Path) -> Result<(), String>,
-    ) -> Result<Answered, String> {
+    ) -> Result<Answered, Refused> {
         let offered = self
             .0
             .as_mut()
             .filter(|offered| offered.shown.id == id && !offered.shown.ran)
-            .ok_or("현재 표시 중인 파일이 아니에요.")?;
+            .ok_or(Refused::Gone)?;
         if !run {
             self.0 = None;
             return Ok(Answered::Closed);
@@ -142,7 +167,7 @@ impl Offers {
             Kept::File { path, stamp } => (path, stamp),
             Kept::Message { org, is_sending } => {
                 if std::mem::replace(is_sending, true) {
-                    return Err("현재 표시 중인 파일이 아니에요.".into());
+                    return Err(Refused::Gone);
                 }
                 return Ok(Answered::Send(Outgoing {
                     id: id.into(),
@@ -155,9 +180,9 @@ impl Offers {
         };
         if kept.is_none() || stamp(path) != *kept {
             self.0 = None;
-            return Err("묻는 사이 파일이 바뀌어서 열지 않았어요. 다시 요청해 주세요.".into());
+            return Err(Refused::Changed);
         }
-        launch(path)?;
+        launch(path).map_err(Refused::Failed)?;
         offered.shown.ran = true;
         Ok(Answered::Opened {
             session: offered.session.clone(),
@@ -210,7 +235,8 @@ pub fn command_bar_offer(
             .map_err(crate::err)?
             .answer(&id, run, &crate::agent_desktop::run_offered);
     notify(&app);
-    match answered? {
+    let language = crate::upgrade_notice::language(&root.0);
+    match answered.map_err(|refused| refused.said(language))? {
         Answered::Closed => Ok(()),
         Answered::Opened { session, name } => {
             conversation::note_done(&root, &session, &Done::Opened(&name))
@@ -227,7 +253,7 @@ pub fn command_bar_offer(
                 .map_err(crate::err)?
                 .sent(&message.id, sent.is_ok());
             notify(&app);
-            sent.map_err(|unsent| not_sent(&unsent, crate::upgrade_notice::language(&root.0)))?;
+            sent.map_err(|unsent| not_sent(&unsent, language))?;
             let (to, body) = (&message.to, &message.body);
             conversation::note_done(&root, &message.session, &Done::Sent { to, body })
         }

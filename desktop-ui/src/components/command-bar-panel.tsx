@@ -4,6 +4,7 @@ import { CommandBarMenu } from "@/components/command-bar-menu";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
 import { VoiceInput } from "@/components/voice-input";
+import { type Text, useText } from "@/features/organizations/language";
 import { startOverlayDrag, useOverlayFit } from "@/lib/command-bar-frame";
 import type { BarStatus, Settings } from "@/lib/ipc.generated";
 import { ArrowUp, Crosshair } from "lucide-react";
@@ -14,13 +15,21 @@ const MAX_FIELD_HEIGHT = 72;
 const GLASS = "border-transparent shadow-xl";
 const SOLID = "border-border/50 bg-card shadow-xl";
 
-function targetHint(state: BarStatus) {
-  if (!state.settings.attachFrontmostWindow) return "창 정보를 붙이지 않아요 · 눌러서 창 고르기";
+function targetHint(state: BarStatus, text: Text) {
+  if (!state.settings.attachFrontmostWindow)
+    return text(
+      "No window info attached · Click to pick windows",
+      "창 정보를 붙이지 않아요 · 눌러서 창 고르기",
+    );
   const names = (state.context?.windows ?? []).map((w) =>
     w.windowTitle ? `${w.appName} · ${w.windowTitle}` : w.appName,
   );
-  const scope = state.settings.windows.length ? "고른 창" : "보이는 창 전체";
-  return names.length ? `${scope}: ${names.join(", ")}` : `${scope} · 눌러서 창 고르기`;
+  const scope = state.settings.windows.length
+    ? text("Picked windows", "고른 창")
+    : text("All visible windows", "보이는 창 전체");
+  return names.length
+    ? `${scope}: ${names.join(", ")}`
+    : `${scope} · ${text("Click to pick windows", "눌러서 창 고르기")}`;
 }
 
 function TargetButton({
@@ -34,6 +43,7 @@ function TargetButton({
   disabled: boolean;
   onPick: () => void;
 }) {
+  const text = useText();
   const count = state.settings.windows.length;
   const isOff = !state.settings.attachFrontmostWindow;
   const tone = count ? "text-brand" : "";
@@ -44,8 +54,8 @@ function TargetButton({
       size="icon"
       hidden={hidden}
       disabled={disabled}
-      aria-label="창 고르기"
-      title={targetHint(state)}
+      aria-label={text("Pick windows", "창 고르기")}
+      title={targetHint(state, text)}
       className="relative -mx-1"
       onClick={onPick}
     >
@@ -116,15 +126,18 @@ export function CommandBarPanel({
   onAnswer: (answer: string) => void;
   onOffer: (id: string, run: boolean) => void;
 }) {
+  const say = useText();
   const frame = useRef<HTMLFormElement>(null);
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   useOverlayFit(frame, onFrameError, menu);
   const answering = state.answering === true;
   const isTyping = state.mode === "input";
   const prompt = answering ? state.decision?.prompt : null;
-  const activity = prompt ? null : overlayActivity(state, sending, error);
+  const activity = prompt ? null : overlayActivity(state, sending, error, say);
   const isDisabled = !text.trim() || busy || recording || sending || state.queued;
-  const placeholder = answering ? "답변을 입력하세요" : "무엇을 할까요?";
+  const placeholder = answering
+    ? say("Type your answer", "답변을 입력하세요")
+    : say("What should I do?", "무엇을 할까요?");
   useEffect(() => {
     if (!isTyping) fieldRef.current?.blur();
   }, [fieldRef, isTyping]);
@@ -162,7 +175,7 @@ export function CommandBarPanel({
           bare
           ref={fieldRef}
           rows={1}
-          aria-label={answering ? "답변" : "보낼 요청"}
+          aria-label={answering ? say("Answer", "답변") : say("Request", "보낼 요청")}
           placeholder={placeholder}
           hidden={recording}
           className="min-h-8 flex-1 resize-none bg-transparent py-1.5 text-sm leading-5 outline-none"
@@ -189,7 +202,9 @@ export function CommandBarPanel({
             size="icon"
             hidden={recording}
             className="rounded-full"
-            aria-label={answering ? "답변 보내기" : "요청 보내기"}
+            aria-label={
+              answering ? say("Send answer", "답변 보내기") : say("Send request", "요청 보내기")
+            }
             disabled={isDisabled || (answering && !canAnswer)}
           >
             <ArrowUp />

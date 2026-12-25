@@ -1,10 +1,13 @@
-use super::{notify, settings, CommandBar, Settings, LABEL};
+use super::{in_language, notify, settings, CommandBar, Settings, LABEL};
 use crate::profile::ProfileRoot;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 const LIMIT: usize = 24;
-const HINT: &str = "창을 눌러 고르기 · 다시 누르면 빼기 · Enter 완료 · Esc 취소";
+const HINT: (&str, &str) = (
+    "창을 눌러 고르기 · 다시 누르면 빼기 · Enter 완료 · Esc 취소",
+    "Click a window to pick it · Click again to drop it · Enter to finish · Esc to cancel",
+);
 
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -209,12 +212,16 @@ pub fn command_bar_pick(
         let preferences = settings(&root)?;
         let windows = visible();
         if windows.is_empty() {
-            return Err("고를 수 있는 창이 화면에 없어요.".into());
+            return Err(in_language(
+                &root,
+                "고를 수 있는 창이 화면에 없어요.",
+                "There is no window to pick on this screen.",
+            ));
         }
         let request = serde_json::json!({
             "windows": windows,
             "selected": chosen(&windows, &preferences.windows),
-            "hint": HINT,
+            "hint": in_language(&root, HINT.0, HINT.1),
         });
         *PICKING.lock().map_err(crate::err)? = Some((app.clone(), windows));
         app.run_on_main_thread(move || native::pick(&request, picked))

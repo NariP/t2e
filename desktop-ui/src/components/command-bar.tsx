@@ -7,6 +7,19 @@ import type { BarStatus } from "@/lib/ipc.generated";
 import { invoke } from "@tauri-apps/api/core";
 import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 
+const FAILED = {
+  frame: { en: "Could not adjust the overlay.", ko: "티이 오버레이 창을 조정하지 못했어요." },
+  prefetch: { en: "Could not look ahead for files.", ko: "미리 찾기를 하지 못했어요." },
+  read: {
+    en: "Could not read the overlay's state.",
+    ko: "티이 오버레이 상태를 읽지 못했어요.",
+  },
+  request: {
+    en: "Could not handle the request.",
+    ko: "티이 오버레이 요청을 처리하지 못했어요.",
+  },
+};
+
 export default function CommandBar() {
   const [state, setState] = useState<BarStatus | null>(null);
   const [text, setText] = useState("");
@@ -18,7 +31,7 @@ export default function CommandBar() {
   const [readyDecision, setReadyDecision] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
   const frameError = useCallback(
-    (reason: unknown) => setError(errorMessage(reason, "티이 오버레이 창을 조정하지 못했어요.")),
+    (reason: unknown) => setError(errorMessage(reason, FAILED.frame)),
     [],
   );
   const refreshing = useRef(false);
@@ -31,7 +44,7 @@ export default function CommandBar() {
   const isWatching = sending || (hasWork && !isSettled);
   const decisionReady = state?.canDecide && readyDecision === decisionId;
   const prefetchError = useCallback(
-    (reason: unknown) => setError(errorMessage(reason, "미리 찾기를 하지 못했어요.")),
+    (reason: unknown) => setError(errorMessage(reason, FAILED.prefetch)),
     [],
   );
   const drafting = Boolean(text) || recording;
@@ -55,7 +68,7 @@ export default function CommandBar() {
           setState(await invoke<BarStatus>("command_bar_state"));
         } while (refreshAgain.current);
       },
-      (reason) => setError(errorMessage(reason, "티이 오버레이 상태를 읽지 못했어요.")),
+      (reason) => setError(errorMessage(reason, FAILED.read)),
       () => {
         refreshing.current = false;
       },
@@ -98,7 +111,7 @@ export default function CommandBar() {
         await action();
         await refresh();
       },
-      (reason) => setError(errorMessage(reason, "티이 오버레이 요청을 처리하지 못했어요.")),
+      (reason) => setError(errorMessage(reason, FAILED.request)),
       () => setBusy(false),
     );
   };
@@ -120,7 +133,7 @@ export default function CommandBar() {
       },
       (reason) => {
         setText((typed) => typed || sent);
-        setError(errorMessage(reason, "티이 오버레이 요청을 처리하지 못했어요."));
+        setError(errorMessage(reason, FAILED.request));
       },
       async () => {
         setSending(false);

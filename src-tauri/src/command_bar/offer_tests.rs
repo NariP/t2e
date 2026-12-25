@@ -121,6 +121,11 @@ fn a_message_that_was_not_sent_is_explained_in_the_display_language() {
         assert!(korean(&not_sent(&unsent, "ko")));
         assert!(!korean(&not_sent(&unsent, "en")));
     }
+    let failed = || Refused::Failed("파일을 열지 못했어요.".into());
+    for refused in [|| Refused::Gone, || Refused::Changed, failed] {
+        assert!(korean(&refused().said("ko")));
+        assert!(!korean(&refused().said("en")));
+    }
 }
 
 #[test]

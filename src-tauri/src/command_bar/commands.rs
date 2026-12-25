@@ -1,6 +1,7 @@
 use super::{
-    conversation, hide, midrun, notify, offer, owner, settings, shortcuts, update_window, window,
-    BarStatus, Beside, CommandBar, Current, Mode, Settings, Shortcut, Work, LABEL,
+    conversation, hide, in_language, midrun, notify, offer, owner, settings, shortcuts,
+    update_window, window, BarStatus, Beside, CommandBar, Current, Mode, Settings, Shortcut, Work,
+    LABEL,
 };
 use crate::{profile::ProfileRoot, workspace};
 use std::time::Instant;
@@ -53,7 +54,7 @@ pub fn command_bar_state(
                     )?;
                 }
                 status = Some(run);
-                detail = message;
+                detail = message.map(|text| conversation::explained(&root, text));
             } else {
                 invalidate = true;
             }
@@ -76,10 +77,7 @@ pub fn command_bar_state(
                 Some(conversation::Follow::Taken) => bar.next_work = None,
                 Some(conversation::Follow::Lost) => {
                     bar.next_work = None;
-                    bar.error = Some(
-                        "방금 보낸 요청이 전달됐는지 확인하지 못했어요. 결과를 보고 다시 보내 주세요."
-                            .into(),
-                    );
+                    bar.error = Some(in_language(&root, "방금 보낸 요청이 전달됐는지 확인하지 못했어요. 결과를 보고 다시 보내 주세요.", "Could not confirm that your last request arrived. Check the result and send it again."));
                 }
                 Some(conversation::Follow::Waiting) | None => {}
             }
@@ -172,7 +170,11 @@ pub async fn command_bar_submit(
     let (source, session, previous, reopened) = {
         let mut bar = state.0.lock().map_err(crate::err)?;
         if !can_submit(&bar) {
-            return Err("티이 오버레이에 보낼 요청을 확인해 주세요.".into());
+            return Err(in_language(
+                &root,
+                "먼저 보낸 요청을 처리하고 있어요. 잠시 후 다시 보내 주세요.",
+                "Your last request is still being handled. Send this again in a moment.",
+            ));
         }
         let reopened = bar.mode != Mode::Input;
         bar.mode = Mode::Input;
@@ -204,7 +206,11 @@ pub async fn command_bar_submit(
             if !terminal(&status) {
                 if let Some(card) = conversation::pending(&db, &previous)? {
                     if card.kind != "question" {
-                        return Err("먼저 대기 중인 확인에 응답해 주세요.".into());
+                        return Err(in_language(
+                            &root,
+                            "먼저 대기 중인 확인에 응답해 주세요.",
+                            "Answer the waiting question first.",
+                        ));
                     }
                     conversation::decide(&root, &previous, &card.id, turn.text)?;
                     return Ok(Submission::Answered(previous));
@@ -385,7 +391,11 @@ pub fn command_bar_decide(
     owner(&view)?;
     let mut bar = state.0.lock().map_err(crate::err)?;
     if !bar.can_decide(&id, Instant::now()) {
-        return Err("현재 표시 중인 결정을 다시 확인해 주세요.".into());
+        return Err(in_language(
+            &root,
+            "현재 표시 중인 결정을 다시 확인해 주세요.",
+            "This question has changed. Look at it again.",
+        ));
     }
     let work = bar.work.as_ref().ok_or("실행 중인 대화가 없어요.")?;
     conversation::decide(&root, work, &id, answer)?;
@@ -411,7 +421,7 @@ pub fn command_bar_stop(
     let work = bar
         .work
         .as_ref()
-        .ok_or("중단할 티이 오버레이 작업이 없어요.")?;
+        .ok_or_else(|| in_language(&root, "중단할 작업이 없어요.", "Nothing is running."))?;
     conversation::visible(&workspace::model::database(&root.0)?, &work.session_id)?;
     workspace::stop_work(root, work.session_id.clone())?;
     bar.next_work = None;
@@ -452,7 +462,11 @@ pub fn command_bar_clear(
             && !terminal(&conversation::run_state(&db, work)?.0);
     }
     if live {
-        return Err("진행 중인 작업은 중단한 뒤에 지울 수 있어요.".into());
+        return Err(in_language(
+            &root,
+            "진행 중인 작업은 중단한 뒤에 지울 수 있어요.",
+            "Stop the running work before clearing it.",
+        ));
     }
     if let Some(text) = bar.opened_at_once.take() {
         shortcuts::forget(&workspace::model::database(&root.0)?, Some(&text))?;
@@ -530,7 +544,11 @@ pub fn command_bar_reset(
     owner(&view)?;
     let mut bar = state.0.lock().map_err(crate::err)?;
     if bar.submitting {
-        return Err("요청 준비가 끝나면 새 세션을 열 수 있어요.".into());
+        return Err(in_language(
+            &root,
+            "요청 준비가 끝나면 새 세션을 열 수 있어요.",
+            "A new session can start once this request is ready.",
+        ));
     }
     if let Some(session) = &bar.session_id {
         let _ = crate::workspace::cancel::stop_in(&root.0, session.clone());

@@ -129,6 +129,7 @@ for (const [language, pageLanguage] of [
   ["ko", "en"],
 ])
   test(`the Mac listens in the app's display language (${language}), not the language written in the page (${pageLanguage})`, async (t) => {
+    const isKorean = language === "ko";
     const { app, view, speech } = await dictation(t, language, pageLanguage);
     await view.find(
       () =>
@@ -141,9 +142,9 @@ for (const [language, pageLanguage] of [
       () => view.doc.documentElement.dataset.displayLanguage === language,
       "display language applied",
     );
-    await view.click("마이크로 입력");
+    await view.click(isKorean ? "마이크로 입력" : "Dictate");
     await view.find(() => speech.length === 1, "speech start");
     assert.equal(speech[0][1].language, language);
-    await view.click("음성 입력 취소");
+    await view.click(isKorean ? "음성 입력 취소" : "Cancel dictation");
     await view.find(() => speech.length === 2, "speech cancel");
   });

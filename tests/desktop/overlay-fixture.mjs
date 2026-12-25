@@ -13,6 +13,7 @@ const STATE = {
   work: null,
   status: null,
   progress: null,
+  language: "ko",
 };
 export const WORK = { sessionId: "fixture", request: "run-1" };
 
