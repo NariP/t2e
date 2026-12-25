@@ -351,10 +351,27 @@ pub fn open(app: &AppHandle) {
     window::open(app);
 }
 
-fn update_window(app: &AppHandle, old: Mode, new: Mode) {
+fn apply_bar<T>(app: &AppHandle, work: impl FnOnce(&mut Current) -> T) -> T {
+    let (done, old, new) = {
+        let state = app.state::<CommandBar>();
+        let mut bar = state
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let old = bar.mode;
+        let done = work(&mut bar);
+        (done, old, bar.mode)
+    };
     if old != new {
         window::present(app, new);
     }
+    done
+}
+
+fn change_bar<T>(app: &AppHandle, work: impl FnOnce(&mut Current) -> T) -> T {
+    let done = apply_bar(app, work);
+    notify(app);
+    done
 }
 
 fn notify(app: &AppHandle) {
@@ -362,16 +379,14 @@ fn notify(app: &AppHandle) {
 }
 
 fn hide(app: &AppHandle) {
-    if let Ok(mut current) = app.state::<CommandBar>().0.lock() {
-        current.mode = Mode::Hidden;
-        current.generation = current.generation.wrapping_add(1);
-        current.source = None;
-        current.shown_decision = None;
-        current.answering = false;
-    }
     crate::speech_input::cancel_window(LABEL);
-    window::present(app, Mode::Hidden);
-    notify(app);
+    change_bar(app, |bar| {
+        bar.mode = Mode::Hidden;
+        bar.generation = bar.generation.wrapping_add(1);
+        bar.source = None;
+        bar.shown_decision = None;
+        bar.answering = false;
+    });
 }
 
 #[cfg(test)]

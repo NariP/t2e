@@ -1,3 +1,4 @@
+import { overlaySurface } from "@/components/command-bar-parts";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Pressable } from "@/components/ui/rows";
 import { Select } from "@/components/ui/select";
@@ -80,7 +81,7 @@ export function CommandBarMenu({
         sideOffset={10}
         avoidCollisions={false}
         aria-label={text("Tii Overlay menu", "티이 오버레이 메뉴")}
-        className={`z-50 flex w-64 flex-col rounded-xl border p-1 text-popover-foreground ${state.glass ? "border-transparent shadow-xl" : "border-border/50 bg-popover shadow-xl"}`}
+        className={`z-50 flex w-64 flex-col rounded-xl border p-1 text-popover-foreground ${overlaySurface(state.glass, "popover")}`}
       >
         <div className={ROW}>
           <Lead>

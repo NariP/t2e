@@ -1,4 +1,4 @@
-use super::{in_language, notify, settings, CommandBar, Settings, LABEL};
+use super::{in_language, settings, Settings, LABEL};
 use crate::profile::ProfileRoot;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -156,12 +156,11 @@ pub(super) fn refresh(app: &AppHandle, preferences: &Settings) {
     } else {
         Vec::new()
     };
-    if let Ok(mut bar) = app.state::<CommandBar>().0.lock() {
+    super::change_bar(app, |bar| {
         if let Some(source) = &mut bar.source {
             source.windows = windows;
         }
-    }
-    notify(app);
+    });
 }
 
 #[cfg(target_os = "macos")]
@@ -177,20 +176,21 @@ extern "C" fn picked(raw: *const std::ffi::c_char) {
         let Some(ids) = ids else { return };
         tauri::async_runtime::spawn_blocking(move || {
             let root = app.state::<ProfileRoot>();
-            let Ok(mut preferences) = settings(&root) else {
-                return;
-            };
-            preferences.windows = windows
+            let picked: Vec<WindowRef> = windows
                 .iter()
                 .filter(|window| ids.contains(&window.id))
                 .map(Visible::reference)
                 .take(LIMIT)
                 .collect();
-            preferences.attach_frontmost_window = true;
-            if let Ok(value) = serde_json::to_value(&preferences) {
-                let _ = root.write("command-bar", &value);
+            let saved = super::manage::update(&root, |settings| {
+                settings.windows = picked;
+                settings.attach_frontmost_window = true;
+                settings.clone()
+            });
+            match saved {
+                Ok(preferences) => refresh(&app, &preferences),
+                Err(error) => eprintln!("command bar: {error}"),
             }
-            refresh(&app, &preferences);
         });
     });
     if handled.is_err() {

@@ -74,7 +74,6 @@ fn rust_ipc_types_match_the_generated_typescript() {
                 missing(),
                 missing(),
                 missing(),
-                missing(),
             )
             .await
         }),
@@ -83,7 +82,6 @@ fn rust_ipc_types_match_the_generated_typescript() {
         "command_bar_decide",
         direct(&mut bindings, || {
             crate::command_bar::command_bar_decide(
-                missing(),
                 missing(),
                 missing(),
                 missing(),
@@ -101,13 +99,13 @@ fn rust_ipc_types_match_the_generated_typescript() {
     commands.insert(
         "command_bar_dismiss",
         direct(&mut bindings, || {
-            crate::command_bar::command_bar_dismiss(missing(), missing(), missing())
+            crate::command_bar::command_bar_dismiss(missing(), missing())
         }),
     );
     commands.insert(
         "command_bar_clear",
         direct(&mut bindings, || {
-            crate::command_bar::command_bar_clear(missing(), missing(), missing(), missing())
+            crate::command_bar::command_bar_clear(missing(), missing(), missing())
         }),
     );
     commands.insert(
@@ -175,7 +173,7 @@ fn rust_ipc_types_match_the_generated_typescript() {
     commands.insert(
         "command_bar_input",
         direct(&mut bindings, || {
-            crate::command_bar::command_bar_input(missing(), missing(), missing(), missing())
+            crate::command_bar::command_bar_input(missing(), missing(), missing())
         }),
     );
     commands.insert(
@@ -199,14 +197,13 @@ fn rust_ipc_types_match_the_generated_typescript() {
     commands.insert(
         "command_bar_reset",
         direct(&mut bindings, || {
-            crate::command_bar::command_bar_reset(missing(), missing(), missing(), missing())
+            crate::command_bar::command_bar_reset(missing(), missing(), missing())
         }),
     );
     commands.insert(
         "command_bar_set",
         direct(&mut bindings, || {
             crate::command_bar::command_bar_set(
-                missing(),
                 missing(),
                 missing(),
                 missing(),

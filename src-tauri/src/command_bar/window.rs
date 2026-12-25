@@ -52,23 +52,17 @@ fn handle_event(kind: i32) {
     let _ = app.run_on_main_thread(move || match kind {
         0 => open_now(&handle, true),
         1 | 2 => {
-            let state = handle.state::<CommandBar>();
-            let Ok(mut bar) = state.0.lock() else { return };
-            if bar.mode != Mode::Input {
-                return;
-            }
-            if bar.keeps_keys(
-                kind == 1,
-                crate::agent_desktop::acted_within(OPENED_APP_FRONTS_WITHIN),
-            ) {
-                drop(bar);
+            let is_app_action = crate::agent_desktop::acted_within(OPENED_APP_FRONTS_WITHIN);
+            let keeps_keys = super::change_bar(&handle, |bar| {
+                let keeps_keys = bar.keeps_keys(kind == 1, is_app_action);
+                if !keeps_keys {
+                    bar.rest();
+                }
+                keeps_keys
+            });
+            if keeps_keys {
                 present(&handle, Mode::Input);
-                return;
             }
-            bar.rest();
-            drop(bar);
-            present(&handle, Mode::Hud);
-            notify(&handle);
         }
         _ => {}
     });
@@ -155,14 +149,12 @@ fn open_now(app: &AppHandle, toggle: bool) {
                 super::windows::refresh(&app, &preferences);
             }
             let id = crate::agent_desktop::front_window_id(&root, &source);
-            if let Ok(mut bar) = app.state::<CommandBar>().0.lock() {
-                if bar.generation == generation && bar.mode == Mode::Input {
-                    if let Some(source) = &mut bar.source {
-                        source.window_id = id;
-                    }
+            super::change_bar(&app, |bar| {
+                let is_same_opening = bar.generation == generation && bar.mode == Mode::Input;
+                if let Some(source) = bar.source.as_mut().filter(|_| is_same_opening) {
+                    source.window_id = id;
                 }
-            }
-            notify(&app);
+            });
         });
     }
 }
@@ -292,16 +284,14 @@ pub(super) fn shortcut(app: &AppHandle, settings: &Settings) {
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
             let status = unsafe { t2e_command_bar_shortcut(code, event) };
-            if let Ok(mut bar) = handle.state::<CommandBar>().0.lock() {
-                bar.shortcut_error = (status != 0).then(|| {
-                    super::in_language(
-                        &handle.state::<crate::profile::ProfileRoot>(),
-                        "다른 앱이 단축키를 사용 중이에요. 티이 오버레이에서 단축키를 바꿔 주세요.",
-                        "Another app uses this shortcut. Change it in the Tii Overlay menu.",
-                    )
-                });
-            }
-            notify(&handle);
+            let error = (status != 0).then(|| {
+                super::in_language(
+                    &handle.state::<crate::profile::ProfileRoot>(),
+                    "다른 앱이 단축키를 사용 중이에요. 티이 오버레이에서 단축키를 바꿔 주세요.",
+                    "Another app uses this shortcut. Change it in the Tii Overlay menu.",
+                )
+            });
+            super::change_bar(&handle, |bar| bar.shortcut_error = error);
         });
     }
 }

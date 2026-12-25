@@ -858,3 +858,23 @@ fn overlay_turns_share_one_private_thread_until_reset() {
         first.id
     );
 }
+
+#[test]
+fn settings_changed_at_the_same_time_all_stay() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = ProfileRoot::open(temp.path().to_path_buf()).unwrap();
+    std::thread::scope(|scope| {
+        for number in 0..8 {
+            let root = &root;
+            scope.spawn(move || {
+                manage::update(root, |settings| {
+                    settings
+                        .windows
+                        .push(picked("Files", "example.files", &number.to_string()));
+                })
+                .unwrap();
+            });
+        }
+    });
+    assert_eq!(settings(&root).unwrap().windows.len(), 8);
+}

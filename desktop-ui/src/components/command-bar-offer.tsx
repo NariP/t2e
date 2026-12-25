@@ -1,8 +1,8 @@
-import { Button } from "@/components/ui/button";
+import { RoundButton } from "@/components/command-bar-parts";
 import { useText } from "@/features/organizations/language";
 import type { RunOffer } from "@/lib/ipc.generated";
 import { Check, MessageCircleQuestion, Play, X } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
 const ICON = "size-4 shrink-0";
 const READY_MS = 500;
@@ -36,21 +36,6 @@ function stateName(offer: RunOffer, text: ReturnType<typeof useText>) {
   if (offer.body === null)
     return offer.ran ? text("Opened", "열었어요") : text("Run this file?", "이 파일을 실행할까요?");
   return offer.ran ? text("Sent", "보냈어요") : text("Send this?", "이대로 보낼까요?");
-}
-
-function LineButton({
-  label,
-  disabled,
-  onClick,
-  children,
-}: { label: string; disabled: boolean; onClick: () => void; children: ReactNode }) {
-  return (
-    <Button size="icon-xs" variant="ghost" aria-label={label} disabled={disabled} onClick={onClick}>
-      <span className="flex size-4.5 items-center justify-center rounded-full bg-muted [--icon-art-size:10px] [--icon-stroke:2.5]">
-        {children}
-      </span>
-    </Button>
-  );
 }
 
 export function CommandBarOffer({
@@ -106,22 +91,22 @@ export function CommandBarOffer({
       )}
       <div className={isMessage ? "mt-0.5 flex items-center" : "flex items-center"}>
         {(settled || !offer.ran) && (
-          <LineButton
+          <RoundButton
             label={text("Dismiss", "닫기")}
             disabled={busy}
             onClick={settled ? onClear : () => onAnswer(false)}
           >
             <X />
-          </LineButton>
+          </RoundButton>
         )}
         {!offer.ran && (
-          <LineButton
+          <RoundButton
             label={offer.body === null ? text("Run", "실행") : text("Send", "보내기")}
             disabled={busy || !ready}
             onClick={() => onAnswer(true)}
           >
             <Play className="fill-current" />
-          </LineButton>
+          </RoundButton>
         )}
       </div>
     </div>

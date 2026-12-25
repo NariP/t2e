@@ -43,46 +43,54 @@ pub(crate) fn read(root: &ProfileRoot, db: &Connection) -> Result<OverlaySetting
     })
 }
 
-fn save(root: &ProfileRoot, settings: &Settings) -> Result<(), String> {
+static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(super) fn update<T>(
+    root: &ProfileRoot,
+    edit: impl FnOnce(&mut Settings) -> T,
+) -> Result<T, String> {
+    let _saving = SAVING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut settings = settings(root)?;
+    let edited = edit(&mut settings);
     root.write(
         "command-bar",
         &serde_json::to_value(settings).map_err(crate::err)?,
     )
-    .map_err(crate::err)
+    .map_err(crate::err)?;
+    Ok(edited)
 }
 
 pub(crate) fn change(root: &ProfileRoot, change: Change) -> Result<(), String> {
-    let mut settings = settings(root)?;
-    settings.enabled = change.enabled.unwrap_or(settings.enabled);
-    settings.shortcut = change.shortcut.unwrap_or(settings.shortcut);
-    settings.attach_frontmost_window = change
-        .attach_frontmost_window
-        .unwrap_or(settings.attach_frontmost_window);
-    settings.remember = change.remember.unwrap_or(settings.remember);
-    settings.allow_secret_apps = change
-        .allow_secret_apps
-        .unwrap_or(settings.allow_secret_apps);
-    settings.allow_self = change.allow_self.unwrap_or(settings.allow_self);
-    save(root, &settings)
+    fn set<T>(now: &mut T, wanted: Option<T>) {
+        if let Some(wanted) = wanted {
+            *now = wanted;
+        }
+    }
+    update(root, |settings| {
+        set(&mut settings.enabled, change.enabled);
+        set(&mut settings.shortcut, change.shortcut);
+        set(
+            &mut settings.attach_frontmost_window,
+            change.attach_frontmost_window,
+        );
+        set(&mut settings.remember, change.remember);
+        set(&mut settings.allow_secret_apps, change.allow_secret_apps);
+        set(&mut settings.allow_self, change.allow_self);
+    })
 }
 
 pub(crate) fn forget(root: &ProfileRoot, db: &Connection, what: Forget) -> Result<usize, String> {
     match what {
         Forget::Request(request) => shortcuts::forget(db, Some(&request)),
         Forget::Requests => shortcuts::forget(db, None),
-        Forget::Window(window) => {
-            let mut settings = settings(root)?;
+        Forget::Window(window) => update(root, |settings| {
             let before = settings.windows.len();
             settings.windows.retain(|kept| *kept != window);
-            save(root, &settings)?;
-            Ok(before - settings.windows.len())
-        }
-        Forget::Windows => {
-            let mut settings = settings(root)?;
-            let before = std::mem::take(&mut settings.windows).len();
-            save(root, &settings)?;
-            Ok(before)
-        }
+            before - settings.windows.len()
+        }),
+        Forget::Windows => update(root, |settings| std::mem::take(&mut settings.windows).len()),
     }
 }
 

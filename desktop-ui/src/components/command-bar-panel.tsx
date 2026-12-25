@@ -1,6 +1,7 @@
 import "@/components/command-bar.css";
 import { CommandBarActivity, overlayActivity } from "@/components/command-bar-activity";
 import { CommandBarMenu } from "@/components/command-bar-menu";
+import { overlaySurface } from "@/components/command-bar-parts";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
 import { VoiceInput } from "@/components/voice-input";
@@ -11,9 +12,6 @@ import { ArrowUp, Crosshair } from "lucide-react";
 import { type KeyboardEvent, type RefObject, useEffect, useRef, useState } from "react";
 
 const MAX_FIELD_HEIGHT = 72;
-
-const GLASS = "border-transparent shadow-xl";
-const SOLID = "border-border/50 bg-card shadow-xl";
 
 function targetHint(state: BarStatus, text: Text) {
   if (!state.settings.attachFrontmostWindow)
@@ -151,7 +149,7 @@ export function CommandBarPanel({
   return (
     <form
       ref={frame}
-      className={`overlay-form absolute inset-x-6 top-2 flex cursor-grab flex-col gap-1 rounded-3xl border px-2 py-1.5 text-card-foreground active:cursor-grabbing ${state.glass ? GLASS : SOLID}`}
+      className={`overlay-form absolute inset-x-6 top-2 flex cursor-grab flex-col gap-1 rounded-3xl border px-2 py-1.5 text-card-foreground active:cursor-grabbing ${overlaySurface(state.glass, "card")}`}
       onPointerDown={(event) => startOverlayDrag(event, onFrameError)}
       onSubmit={(event) => {
         event.preventDefault();

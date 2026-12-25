@@ -1,5 +1,6 @@
 import { CommandBarDecision } from "@/components/command-bar-decision";
 import { CommandBarOffer } from "@/components/command-bar-offer";
+import { RoundButton } from "@/components/command-bar-parts";
 import { Button } from "@/components/ui/button";
 import { type Text, useText } from "@/features/organizations/language";
 import type { BarStatus, Beside } from "@/lib/ipc.generated";
@@ -215,17 +216,9 @@ export function CommandBarActivity({
               </Button>
             )}
             {canClear && (
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={clearName}
-                title={clearHint}
-                onClick={onClear}
-              >
-                <span className="flex size-4.5 items-center justify-center rounded-full bg-muted [--icon-art-size:10px] [--icon-stroke:2.5]">
-                  <X />
-                </span>
-              </Button>
+              <RoundButton label={clearName} hint={clearHint} onClick={onClear}>
+                <X />
+              </RoundButton>
             )}
           </div>
         </div>
