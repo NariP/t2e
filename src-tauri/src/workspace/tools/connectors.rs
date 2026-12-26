@@ -66,7 +66,10 @@ fn choose_organization(profile: &ProfileRoot) -> Result<Value> {
         return Err(NO_ORG.into());
     }
     Ok(json!({"questionRequired": {
-        "question": "어느 조직의 커넥터를 쓸까요?",
+        "question": crate::language::Language::read(&profile.0).text(
+            "Which organization's connector should be used?",
+            "어느 조직의 커넥터를 쓸까요?",
+        ),
         "field": "org",
         "choices": choices,
     }}))
@@ -228,19 +231,16 @@ pub(super) fn call_with(
     match run(request) {
         Ok(result) => Ok(json!({"result": result})),
         Err(e) if e == crate::artifacts::NEEDS_CONFIRMATION && !confirmed => {
+            let language = crate::language::Language::read(ctx.root);
             let mut details = vec![format!("분류: {operation}")];
             if let Some(body) = &input {
-                details.push(format!(
-                    "입력: {}",
-                    body.to_string().chars().take(1500).collect::<String>()
-                ));
+                let body = body.to_string().chars().take(1500).collect::<String>();
+                details.push(language.text(format!("Input: {body}"), format!("입력: {body}")));
             }
             if let Some(account) = &account {
                 let shown = account_label(&settings, account);
-                details.push(format!(
-                    "계정: {}",
-                    shown["label"].as_str().unwrap_or(account)
-                ));
+                let shown = shown["label"].as_str().unwrap_or(account);
+                details.push(language.text(format!("Account: {shown}"), format!("계정: {shown}")));
             }
             let title = format!(
                 "{} · {}",

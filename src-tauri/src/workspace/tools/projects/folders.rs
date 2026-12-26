@@ -1,4 +1,5 @@
 use super::{approval, error, managed, organization, transfer, Context, Result, Scope};
+use crate::language::Language;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::{
@@ -16,7 +17,12 @@ fn home(root: &Path) -> Result<PathBuf> {
     }
     std::env::var_os("HOME")
         .map(PathBuf::from)
-        .ok_or("홈 폴더를 찾을 수 없어요.")?
+        .ok_or_else(|| {
+            Language::read(root).text(
+                "Your home folder can't be found.",
+                "홈 폴더를 찾을 수 없어요.",
+            )
+        })?
         .canonicalize()
         .map_err(error)
 }
@@ -33,11 +39,21 @@ pub(super) fn check(root: &Path, db: &Connection, org: &str, folder: &Path) -> R
             .components()
             .any(|c| matches!(c, std::path::Component::ParentDir))
     {
-        return Err("홈이나 앱 데이터 폴더를 제외하고 공백 없는 작업 폴더를 선택해 주세요.".into());
+        return Err(Language::read(root)
+            .text(
+                "Choose a work folder without spaces, other than your home or the app data folder.",
+                "홈이나 앱 데이터 폴더를 제외하고 공백 없는 작업 폴더를 선택해 주세요.",
+            )
+            .into());
     }
     for part in folder.ancestors() {
         if part.is_symlink() || (part.exists() && !part.is_dir()) {
-            return Err("링크가 아닌 실제 폴더를 선택해 주세요.".into());
+            return Err(Language::read(root)
+                .text(
+                    "Choose a real folder, not a link.",
+                    "링크가 아닌 실제 폴더를 선택해 주세요.",
+                )
+                .into());
         }
     }
     let mut stmt=db.prepare("SELECT path,1 FROM spaces WHERE connected=1 AND kind='project' AND org<>?1 AND path IS NOT NULL UNION ALL SELECT path,0 FROM project_parents WHERE org<>?1").map_err(error)?;
@@ -55,7 +71,12 @@ pub(super) fn check(root: &Path, db: &Connection, org: &str, folder: &Path) -> R
             || other.starts_with(folder)
             || (project && other.parent() == Some(folder))
         {
-            return Err("다른 조직이 사용하는 폴더예요. 다른 위치를 선택해 주세요.".into());
+            return Err(Language::read(root)
+                .text(
+                    "Another organization uses this folder. Choose a different place.",
+                    "다른 조직이 사용하는 폴더예요. 다른 위치를 선택해 주세요.",
+                )
+                .into());
         }
     }
     Ok(())
@@ -72,7 +93,12 @@ pub(super) fn parent(root: &Path, db: &Connection, org: &str) -> Result<PathBuf>
         let folder = PathBuf::from(path);
         check(root, db, org, &folder)?;
         if !folder.is_dir() && folder.parent() != Some(home(root)?.join("T2E").as_path()) {
-            return Err("기본 폴더를 찾을 수 없어요. 조직 설정에서 다시 선택해 주세요.".into());
+            return Err(Language::read(root)
+                .text(
+                    "The default folder can't be found. Choose it again in the organization settings.",
+                    "기본 폴더를 찾을 수 없어요. 조직 설정에서 다시 선택해 주세요.",
+                )
+                .into());
         }
         return Ok(folder);
     }
@@ -120,7 +146,9 @@ pub(super) fn parent(root: &Path, db: &Connection, org: &str) -> Result<PathBuf>
 fn selected(root: &Path, db: &Connection, org: &str, raw: &str) -> Result<PathBuf> {
     let folder = PathBuf::from(raw);
     if !folder.is_absolute() || !folder.is_dir() || folder.is_symlink() {
-        return Err("기존 폴더를 선택해 주세요.".into());
+        return Err(Language::read(root)
+            .text("Choose an existing folder.", "기존 폴더를 선택해 주세요.")
+            .into());
     }
     let folder = folder.canonicalize().map_err(error)?;
     check(root, db, org, &folder)?;
@@ -143,12 +171,22 @@ pub(super) fn change(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value
     };
     let folder = selected(ctx.root, ctx.db, &org, path)?;
     let key = json!({"action":"folder","org":org,"path":folder}).to_string();
+    let language = Language::read(ctx.root);
+    let shown = folder.display();
     if let Some(card) = approval(
         ctx,
         args,
         &key,
-        "기본 프로젝트 폴더 변경".into(),
-        format!("조직: {org}\n경로: {}", folder.display()),
+        language
+            .text(
+                "Change the default project folder",
+                "기본 프로젝트 폴더 변경",
+            )
+            .into(),
+        language.text(
+            format!("Organization: {org}\nPath: {shown}"),
+            format!("조직: {org}\n경로: {shown}"),
+        ),
         "update",
     )? {
         return Ok(card);
@@ -164,28 +202,42 @@ pub(super) fn request(root: &Path, db: &Connection, args: &Value) -> Result<Valu
             None => Ok(json!({"path":parent(root,db,org)?})),
         };
     }
+    let language = Language::read(root);
     let decision = args["decision"]
         .as_str()
-        .ok_or("승인 카드를 선택해 주세요.")?;
-    let (token,thread,org,name,target,bot):(String,String,String,String,String,bool)=db.query_row("SELECT a.token,a.thread_id AS thread,json_extract(a.call,'$.org'),json_extract(a.call,'$.name'),c.target,json_extract(a.call,'$.botId') IS NOT NULL FROM thread_decisions d JOIN tool_approvals a ON d.thread_id=a.thread_id AND a.tool='projects' JOIN project_folder_cards c ON a.token=c.token AND d.id=c.decision WHERE d.id=? AND d.state='pending' AND d.kind='approval' AND a.expires>=unixepoch() LIMIT 1",[decision],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).map_err(|_|"프로젝트 만들기 승인이 만료됐어요.")?;
+        .ok_or_else(|| language.text("Choose an approval card.", "승인 카드를 선택해 주세요."))?;
+    let (token,thread,org,name,target,bot):(String,String,String,String,String,bool)=db.query_row("SELECT a.token,a.thread_id AS thread,json_extract(a.call,'$.org'),json_extract(a.call,'$.name'),c.target,json_extract(a.call,'$.botId') IS NOT NULL FROM thread_decisions d JOIN tool_approvals a ON d.thread_id=a.thread_id AND a.tool='projects' JOIN project_folder_cards c ON a.token=c.token AND d.id=c.decision WHERE d.id=? AND d.state='pending' AND d.kind='approval' AND a.expires>=unixepoch() LIMIT 1",[decision],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).map_err(|_|language.text("The approval to create the project expired.", "프로젝트 만들기 승인이 만료됐어요."))?;
     crate::today::dialogue::privacy(root, &org)?;
     let path = Path::new(&target);
     let dir = match args["parent"].as_str() {
         Some(other) if Some(Path::new(other)) != path.parent() => selected(root, db, &org, other)?,
-        _ => path.parent().ok_or("경로를 확인해 주세요.")?.to_owned(),
+        _ => path
+            .parent()
+            .ok_or_else(|| language.text("Check the path.", "경로를 확인해 주세요."))?
+            .to_owned(),
     };
     check(root, db, &org, &dir)?;
     let target = dir.join(managed::available_slug(db, &dir, &name)?);
     let files = transfer::inspect(root, db, &thread)?;
     if let Some(shown) = args["target"].as_str() {
         if Some(shown) != target.to_str() {
-            return Err("폴더 이름이 바뀌었어요. 만들 위치를 다시 확인해 주세요.".into());
+            return Err(language
+                .text(
+                    "The folder name changed. Check where to create it again.",
+                    "폴더 이름이 바뀌었어요. 만들 위치를 다시 확인해 주세요.",
+                )
+                .into());
         }
         let moving = args["moveFiles"] == true;
         if moving {
-            files.ensure_ready()?;
+            files.ensure_ready(language)?;
             if args["stamp"] != files.stamp {
-                return Err("작업 파일이 바뀌었어요. 위치 변경에서 다시 확인해 주세요.".into());
+                return Err(language
+                    .text(
+                        "The chat's files changed. Check them again in Change location.",
+                        "작업 파일이 바뀌었어요. 위치 변경에서 다시 확인해 주세요.",
+                    )
+                    .into());
             }
         }
         let changed = db
@@ -195,7 +247,12 @@ pub(super) fn request(root: &Path, db: &Connection, args: &Value) -> Result<Valu
             )
             .map_err(error)?;
         if changed != 1 {
-            return Err("승인 카드를 다시 요청해 주세요.".into());
+            return Err(language
+                .text(
+                    "Ask for the approval card again.",
+                    "승인 카드를 다시 요청해 주세요.",
+                )
+                .into());
         }
     }
     Ok(
@@ -242,13 +299,19 @@ pub fn workspace_project_folder(
 ) -> Result<ProjectFolderReply> {
     let db = crate::workspace::model::database(&root.0)?;
     if let Some(id) = request["project"].as_str() {
+        let language = Language::read(&root.0);
         let (org, path): (String, String) = db
             .query_row(
                 "SELECT org,path FROM spaces WHERE id=? AND kind='project' AND connected=1",
                 [id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
-            .map_err(|_| "연결된 프로젝트를 찾을 수 없어요.")?;
+            .map_err(|_| {
+                language.text(
+                    "The connected project can't be found.",
+                    "연결된 프로젝트를 찾을 수 없어요.",
+                )
+            })?;
         crate::today::dialogue::privacy(&root.0, &org)?;
         let folder = if let Some(thread) = request["thread"].as_str() {
             db.query_row(
@@ -258,19 +321,26 @@ pub fn workspace_project_folder(
             )
             .map_err(error)?;
             crate::organizations::project_git::run_directory(&db, thread, Some(path))?
-                .ok_or("작업 폴더가 없어요.")?
+                .ok_or_else(|| language.text("There is no work folder.", "작업 폴더가 없어요."))?
         } else {
             path
         };
         if !Path::new(&folder).is_dir() || !Path::new(&folder).is_absolute() {
-            return Err("작업 폴더를 찾을 수 없어요.".into());
+            return Err(language
+                .text(
+                    "The work folder can't be found.",
+                    "작업 폴더를 찾을 수 없어요.",
+                )
+                .into());
         }
         let status = std::process::Command::new("/usr/bin/open")
             .arg(&folder)
             .status()
             .map_err(error)?;
         if !status.success() {
-            return Err("Finder에서 열 수 없어요.".into());
+            return Err(language
+                .text("It can't be opened in Finder.", "Finder에서 열 수 없어요.")
+                .into());
         }
         return Ok(ProjectFolderReply::Opened);
     }

@@ -145,6 +145,7 @@ pub fn choose(
     language: Language,
     home: Option<&Path>,
     path: &[PathBuf],
+    display: crate::language::Language,
 ) -> Result<Runtime, String> {
     let name = match language {
         Language::Node => "Node",
@@ -166,11 +167,17 @@ pub fn choose(
         }
     }
     best.ok_or_else(|| match wanted {
-        Some(wanted) => format!(
-            "{name} {}이(가) 필요해요. 설치한 뒤 다시 해 주세요.",
-            wanted.label
+        Some(wanted) => {
+            let label = wanted.label;
+            display.text(
+                format!("{name} {label} is needed. Install it, then try again."),
+                format!("{name} {label}이(가) 필요해요. 설치한 뒤 다시 해 주세요."),
+            )
+        }
+        None => display.text(
+            format!("{name} was not found. Install it, then try again."),
+            format!("{name}을(를) 찾지 못했어요. 설치한 뒤 다시 해 주세요."),
         ),
-        None => format!("{name}을(를) 찾지 못했어요. 설치한 뒤 다시 해 주세요."),
     })
 }
 
@@ -205,14 +212,16 @@ mod tests {
             "node",
             "v90.4.0",
         );
-        let pick = || {
+        let pick_in = |display| {
             choose(
                 &project,
                 Language::Node,
                 Some(&home),
                 std::slice::from_ref(&path),
+                display,
             )
         };
+        let pick = || pick_in(crate::language::Language::English);
         assert_eq!(pick().unwrap().version, Version::new(94, 1, 0));
         std::fs::write(
             project.join("package.json"),
@@ -223,7 +232,14 @@ mod tests {
         std::fs::write(project.join(".nvmrc"), "v90.2\n").unwrap();
         assert_eq!(pick().unwrap().version, Version::new(90, 2, 0));
         std::fs::write(project.join(".nvmrc"), "91").unwrap();
-        assert!(pick().err().unwrap().contains("Node 91"));
+        assert_eq!(
+            pick().err().unwrap(),
+            "Node 91 is needed. Install it, then try again."
+        );
+        assert_eq!(
+            pick_in(crate::language::Language::Korean).err().unwrap(),
+            "Node 91이(가) 필요해요. 설치한 뒤 다시 해 주세요."
+        );
     }
 
     #[test]

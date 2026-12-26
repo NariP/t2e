@@ -426,11 +426,19 @@ fn share(ctx: &Context, scope: &Scope, org: &str, args: &Value, host: &dyn Host)
             }
         }));
     }
+    let language = crate::language::Language::read(ctx.root);
+    let (name, source) = (&row.name, &row.source);
     request_approval(
         ctx,
         &call_key,
-        format!("미리보기 공유 · {}", row.name),
-        format!("조직: {org}\n대상: {}\n유효 시간: {minutes}분", row.source),
+        language.text(
+            format!("Share preview · {name}"),
+            format!("미리보기 공유 · {name}"),
+        ),
+        language.text(
+            format!("Organization: {org}\nTarget: {source}\nValid for: {minutes} min"),
+            format!("조직: {org}\n대상: {source}\n유효 시간: {minutes}분"),
+        ),
         "create",
     )
 }
@@ -463,11 +471,19 @@ fn remove(ctx: &Context, scope: &Scope, org: &str, args: &Value, host: &dyn Host
             .map_err(error)?;
         return Ok(json!({ "removed": row.id }));
     }
+    let language = crate::language::Language::read(ctx.root);
+    let (name, source) = (&row.name, &row.source);
     request_approval(
         ctx,
         &call_key,
-        format!("미리보기 삭제 · {}", row.name),
-        format!("조직: {org}\n대상: {}", row.source),
+        language.text(
+            format!("Delete preview · {name}"),
+            format!("미리보기 삭제 · {name}"),
+        ),
+        language.text(
+            format!("Organization: {org}\nTarget: {source}"),
+            format!("조직: {org}\n대상: {source}"),
+        ),
         "delete",
     )
 }

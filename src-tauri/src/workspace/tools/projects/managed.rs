@@ -84,7 +84,12 @@ pub(super) fn create(
     let path = target.to_str().ok_or("Unsupported folder name.")?;
     let key =
         json!({"action":"create","org":org,"name":name,"targetPath":path,"botId":null}).to_string();
-    let mut details = format!("조직: {}\n경로: {path}", org.replace(char::is_control, " "));
+    let language = crate::language::Language::read(ctx.root);
+    let shown_org = org.replace(char::is_control, " ");
+    let mut details = language.text(
+        format!("Organization: {shown_org}\nPath: {path}"),
+        format!("조직: {shown_org}\n경로: {path}"),
+    );
     let title = format!(
         "작업용 프로젝트 만들기 · {}",
         name.replace(char::is_control, " ")
@@ -99,9 +104,13 @@ pub(super) fn create(
                 .map(|s| s.replace(char::is_control, " "))
                 .collect::<Vec<_>>()
                 .join(", ");
-            details.push_str(&format!(
-                "\n현재 파일: {names} · {}개 · {} B",
-                files.count, files.bytes
+            let (count, bytes) = (files.count, files.bytes);
+            details.push_str(&language.text(
+                format!(
+                    "\nCurrent files: {names} · {count} {} · {bytes} B",
+                    if count == 1 { "item" } else { "items" }
+                ),
+                format!("\n현재 파일: {names} · {count}개 · {bytes} B"),
             ));
         }
         if let Some(reason) = files.warning {
@@ -141,7 +150,7 @@ pub(super) fn create(
     folders::check(&root, ctx.db, &org, parent)?;
     let project = available_slug(ctx.db, parent, name)?;
     if parent.join(&project) != target {
-        return Err("만들 위치가 바뀌었어요. 다시 승인해 주세요.".into());
+        return Err("The target folder changed. Ask for approval again.".into());
     }
     build(
         ctx,

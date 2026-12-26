@@ -239,7 +239,7 @@ test("chat reports every user setting, changes each one, and the settings screen
   await view.find(() => view.doc.documentElement.classList.contains("dark"), "dark after reopen");
   await check(view);
   await send(view, ASK);
-  const reopened = await reported(view, "현재 설정", listed.length, "바꾼 설정");
+  const reopened = await reported(view, "Current settings", listed.length, "바꾼 설정");
   for (const [key, value] of Object.entries(changes))
     assert.equal(reopened[key], value, `${key} keeps its value after reopening`);
 

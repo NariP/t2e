@@ -128,22 +128,32 @@ fn label(runner: &str) -> Result<&'static str> {
 fn offer(ctx: &Context, name: &str, owner: &str) -> Result<Value> {
     let mine = ctx.options.runner.adapter().label();
     let owner = label(owner)?;
+    let language = crate::language::Language::read(ctx.root);
     let reply =
         |label: String, prompt: String| json!({"label": label, "type": "reply", "prompt": prompt});
     let mut options = vec![
         reply(
-            "이번만 쓰기".into(),
-            format!("{name} 스킬을 이번만 써서 이어서 해 줘."),
+            language.text("Use once", "이번만 쓰기").into(),
+            language.text(
+                format!("Use the {name} skill just this once and continue."),
+                format!("{name} 스킬을 이번만 써서 이어서 해 줘."),
+            ),
         ),
         reply(
-            format!("{mine}에 추가"),
-            format!("{name} 스킬을 {mine}에 추가하고 이어서 해 줘."),
+            language.text(format!("Add to {mine}"), format!("{mine}에 추가")),
+            language.text(
+                format!("Add the {name} skill to {mine} and continue."),
+                format!("{name} 스킬을 {mine}에 추가하고 이어서 해 줘."),
+            ),
         ),
     ];
     if crate::today::bots::calls::this_bot(ctx.db, ctx.thread)?.is_some() {
         options.push(reply(
-            format!("{owner}에게 맡기기"),
-            format!("이 일은 {name} 스킬이 있는 {owner}에게 맡겨 줘."),
+            language.text(format!("Hand to {owner}"), format!("{owner}에게 맡기기")),
+            language.text(
+                format!("Hand this to {owner}, which has the {name} skill."),
+                format!("이 일은 {name} 스킬이 있는 {owner}에게 맡겨 줘."),
+            ),
         ));
     }
     Ok(json!({
@@ -180,20 +190,25 @@ fn add(
         .map(|file| format!("- {}", file.display()))
         .collect();
     let more = package.files.len().saturating_sub(shown.len());
-    let mut details = format!(
-        "{} 스킬을 {}에서 {}로 복사해요. 원본은 그대로 둬요.\n파일 {}개 · {}KB\n{}",
-        package.name,
-        label(from)?,
-        label(runner)?,
+    let language = crate::language::Language::read(ctx.root);
+    let (name, source, target) = (&package.name, label(from)?, label(runner)?);
+    let (count, kb, list) = (
         package.files.len(),
         package.bytes.div_ceil(1024),
         shown.join("\n"),
     );
+    let mut details = language.text(
+        format!(
+            "Copies the {name} skill from {source} to {target}. The original stays as it is.\n{count} {} · {kb}KB\n{list}",
+            if count == 1 { "file" } else { "files" }
+        ),
+        format!("{name} 스킬을 {source}에서 {target}로 복사해요. 원본은 그대로 둬요.\n파일 {count}개 · {kb}KB\n{list}"),
+    );
     if more > 0 {
-        details.push_str(&format!("\n외 {more}개"));
+        details.push_str(&language.text(format!("\n{more} more"), format!("\n외 {more}개")));
     }
     let call = json!({"add":folder,"from":from,"to":runner,"scope":place,"project":project,"digest":package.digest}).to_string();
-    let title = format!("스킬 추가 · {}", package.name);
+    let title = language.text(format!("Add skill · {name}"), format!("스킬 추가 · {name}"));
     let request = approval::Ask {
         tool: "skills",
         call: &call,

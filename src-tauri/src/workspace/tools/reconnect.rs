@@ -141,15 +141,20 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
             }
         }));
     }
+    let language = crate::language::Language::read(ctx.root);
+    let previous = saved_path.as_deref().unwrap_or("");
     approval::ask(
         ctx,
         approval::Ask {
             tool: "reconnect",
             call: &call_key,
-            title: format!("이관 프로젝트 다시 연결 · {name}"),
-            details: format!(
-                "조직: {org}\n이전 경로: {}\n새 폴더: {canonical}",
-                saved_path.as_deref().unwrap_or("")
+            title: language.text(
+                format!("Reconnect imported project · {name}"),
+                format!("이관 프로젝트 다시 연결 · {name}"),
+            ),
+            details: language.text(
+                format!("Organization: {org}\nPrevious path: {previous}\nNew folder: {canonical}"),
+                format!("조직: {org}\n이전 경로: {previous}\n새 폴더: {canonical}"),
             ),
             operation: "update",
         },

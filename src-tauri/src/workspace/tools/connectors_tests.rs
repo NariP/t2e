@@ -123,6 +123,10 @@ fn a_create_action_waits_for_approval_and_runs_once_with_its_token() {
     assert_eq!(approval["title"], "Orders · Add order");
     assert_eq!(approval["operation"], "create");
     assert!(approval["details"].as_str().unwrap().contains("tea"));
+    assert_eq!(
+        approval["details"],
+        "분류: create\nInput: {\"item\":\"tea\"}"
+    );
     assert!(sent.borrow().is_empty());
     let token = approval["token"].as_str().unwrap().to_owned();
     let mut changed = args.clone();
@@ -258,7 +262,17 @@ fn an_all_organizations_today_chat_asks_which_visible_organization_before_any_ca
     let asked = run(&f, &thread, args.clone(), false, &sent).unwrap();
     let question = &asked["questionRequired"];
     assert_eq!(question["field"], "org");
-    assert!(!question["question"].as_str().unwrap().is_empty());
+    assert_eq!(
+        question["question"],
+        "Which organization's connector should be used?"
+    );
+    crate::language::pretend_system_language(crate::language::Language::Korean);
+    let korean = run(&f, &thread, args.clone(), false, &sent).unwrap();
+    assert_eq!(
+        korean["questionRequired"]["question"],
+        "어느 조직의 커넥터를 쓸까요?"
+    );
+    crate::language::pretend_system_language(crate::language::Language::English);
     assert_eq!(
         question["choices"],
         json!([{"label":"Personal","value":"personal"},{"label":"Company","value":"company"}])

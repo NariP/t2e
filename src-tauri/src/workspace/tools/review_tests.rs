@@ -173,6 +173,25 @@ fn start_supports_gemini_as_second_reviewer() {
     });
     let asked = run_tool(&f, &f.thread, false, args.clone(), &calls).unwrap();
     assert_eq!(asked["approvalRequired"]["operation"], "create");
+    assert_eq!(
+        asked["approvalRequired"]["title"],
+        "Start cross-review · 1 file"
+    );
+    assert_eq!(
+        asked["approvalRequired"]["details"],
+        "Files: app.txt\nFirst reviewer: claude\nSecond reviewer: gemini\nInstructions: Check with Gemini"
+    );
+    crate::language::pretend_system_language(crate::language::Language::Korean);
+    let korean = run_tool(&f, &f.thread, false, args.clone(), &calls).unwrap();
+    assert_eq!(
+        korean["approvalRequired"]["title"],
+        "상호 리뷰 시작 · 1개 파일"
+    );
+    assert_eq!(
+        korean["approvalRequired"]["details"],
+        "대상 파일: app.txt\n첫 리뷰어: claude\n두 번째 리뷰어: gemini\n지시사항: Check with Gemini"
+    );
+    crate::language::pretend_system_language(crate::language::Language::English);
     let token = asked["approvalRequired"]["token"]
         .as_str()
         .unwrap()

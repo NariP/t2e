@@ -379,3 +379,34 @@ fn notices_lists_this_organizations_notifications_with_search_and_limit() {
     let today = run(&f, &f.today, "notices", json!({"org":"company"}), &host).unwrap();
     assert_eq!(today["notices"].as_array().unwrap().len(), 2);
 }
+
+#[test]
+fn hidden_runner_profiles_are_masked_with_an_english_label_for_the_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::language::pretend_system_language(crate::language::Language::Korean);
+    let hidden = crate::onboarding::profiles::create_profile(
+        dir.path(),
+        RunnerId::Claude,
+        "Company",
+        Some("vault"),
+        false,
+    )
+    .unwrap();
+    crate::onboarding::profiles::activate_profile(dir.path(), RunnerId::Claude, &hidden.id)
+        .unwrap();
+    crate::profile::ProfileRoot(dir.path().into())
+        .write(
+            "preferences",
+            &json!({"privacy":{"enabled":true,"organizations":["vault"],"bots":[]}}),
+        )
+        .unwrap();
+    let summary = super::profiles_summary(dir.path()).unwrap();
+    assert_eq!(summary["claude"]["activeProfileLabel"], "Profile");
+    let masked: Vec<_> = summary["claude"]["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["id"] == hidden.id.as_str())
+        .collect();
+    assert_eq!(masked[0]["label"], "Profile");
+}

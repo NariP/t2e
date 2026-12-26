@@ -160,7 +160,23 @@ fn revising_by_name_edits_the_same_original_and_refuses_a_stale_draft() {
         &context,
     )
     .unwrap_err();
-    assert!(stale.contains("바뀌었"), "{stale}");
+    assert_eq!(
+        stale,
+        "The original changed in the meantime. Make the draft again from the latest original."
+    );
+    crate::language::pretend_system_language(crate::language::Language::Korean);
+    let stale = decide(
+        f.profile.path(),
+        two["draft"]["id"].as_str().unwrap(),
+        "save",
+        &context,
+    )
+    .unwrap_err();
+    assert_eq!(
+        stale,
+        "그사이 원본이 바뀌었어요. 최신 원본으로 초안을 다시 만들어 주세요."
+    );
+    crate::language::pretend_system_language(crate::language::Language::English);
     assert_eq!(saved(&f)[0]["revision"], 2);
     let report = json!({"manifest":{"schemaVersion":1,"packageId":"weekly","name":"Weekly report","version":"1.0.0","kind":"workflow","steps":["Collect","Summarize"]}});
     let flow = draft(&f, &f.thread, report.clone()).unwrap();

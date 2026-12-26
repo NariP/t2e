@@ -5,6 +5,7 @@ use super::{
 use crate::{
     artifacts::workflow_definition::{Language, Source},
     err,
+    language::Language as DisplayLanguage,
     process_guard::ChildGuard,
 };
 use serde_json::{json, Value};
@@ -54,6 +55,7 @@ pub struct Job {
     pub process_home: PathBuf,
     pub home: Option<PathBuf>,
     pub test: bool,
+    pub display: DisplayLanguage,
 }
 
 enum Entry {
@@ -141,24 +143,41 @@ pub fn start(id: Uuid, job: Job) {
 }
 
 pub fn file_hash(folder: &Path, file: &str) -> Result<(PathBuf, String, String)> {
+    located(folder, file, DisplayLanguage::English)
+}
+
+fn located(
+    folder: &Path,
+    file: &str,
+    display: DisplayLanguage,
+) -> Result<(PathBuf, String, String)> {
     let root = folder.canonicalize().map_err(err)?;
-    let path = root
-        .join(file)
-        .canonicalize()
-        .map_err(|_| format!("코드 파일이 없어요: {file}"))?;
+    let path = root.join(file).canonicalize().map_err(|_| {
+        display.text(
+            format!("The code file is missing: {file}"),
+            format!("코드 파일이 없어요: {file}"),
+        )
+    })?;
     if !path.starts_with(&root) || !path.is_file() {
-        return Err(format!("프로젝트 밖의 코드는 실행하지 않아요: {file}"));
+        return Err(display.text(
+            format!("Code outside the project is not run: {file}"),
+            format!("프로젝트 밖의 코드는 실행하지 않아요: {file}"),
+        ));
     }
     let text = fs::read_to_string(&path).map_err(err)?;
     let hash = crate::sha256_hex(text.as_bytes());
     Ok((path, hash, text))
 }
 
-pub fn changed(folder: &Path, source: &Source) -> Result<Option<(String, String)>> {
+pub fn changed(
+    folder: &Path,
+    source: &Source,
+    display: DisplayLanguage,
+) -> Result<Option<(String, String)>> {
     let Some(file) = &source.file else {
         return Ok(None);
     };
-    let (_, hash, text) = file_hash(folder, file)?;
+    let (_, hash, text) = located(folder, file, display)?;
     Ok((source.hash.as_ref() != Some(&hash)).then_some((hash, text)))
 }
 
@@ -198,7 +217,8 @@ fn search_path(folder: &Path) -> Vec<PathBuf> {
 fn execute(job: &Job, cancel: &AtomicBool) -> Result<Value> {
     let path = search_path(&job.folder);
     let language = job.source.language;
-    let runtime = runtime::choose(&job.folder, language, job.home.as_deref(), &path)?;
+    let display = job.display;
+    let runtime = runtime::choose(&job.folder, language, job.home.as_deref(), &path, display)?;
     fs::create_dir_all(&job.scratch).map_err(err)?;
     fs::create_dir_all(&job.process_home).map_err(err)?;
     let work = tempfile::Builder::new()
@@ -221,13 +241,20 @@ fn execute(job: &Job, cancel: &AtomicBool) -> Result<Value> {
             path
         }
         (None, Some(file)) => {
-            let (path, hash, _) = file_hash(&job.folder, file)?;
+            let (path, hash, _) = located(&job.folder, file, display)?;
             if job.source.hash.as_ref() != Some(&hash) {
-                return Err(format!("확인한 뒤 코드가 바뀌었어요: {file}"));
+                return Err(display.text(
+                    format!("The code changed after it was reviewed: {file}"),
+                    format!("확인한 뒤 코드가 바뀌었어요: {file}"),
+                ));
             }
             path
         }
-        (None, None) => return Err("실행할 코드가 없어요.".into()),
+        (None, None) => {
+            return Err(display
+                .text("There is no code to run.", "실행할 코드가 없어요.")
+                .into())
+        }
     };
     let entry = work.path().join(format!("run-{name}"));
     fs::write(&entry, wrapper).map_err(err)?;
@@ -274,13 +301,25 @@ fn execute(job: &Job, cancel: &AtomicBool) -> Result<Value> {
         }
         if cancel.load(Ordering::Relaxed) || !LIVE.load(Ordering::Relaxed) {
             cancel.store(true, Ordering::Relaxed);
-            return Err("멈췄어요.".into());
+            return Err(display.text("Stopped.", "멈췄어요.").into());
         }
         if Instant::now() >= deadline {
-            return Err(format!("{}분이 지나 멈췄어요.", job.minutes));
+            let minutes = job.minutes;
+            return Err(display.text(
+                format!(
+                    "Stopped after {minutes} {}.",
+                    if minutes == 1 { "minute" } else { "minutes" }
+                ),
+                format!("{minutes}분이 지나 멈췄어요."),
+            ));
         }
         if fs::metadata(&log_path).is_ok_and(|m| m.len() > LOG) {
-            return Err("로그가 너무 길어 멈췄어요.".into());
+            return Err(display
+                .text(
+                    "Stopped because the log grew too long.",
+                    "로그가 너무 길어 멈췄어요.",
+                )
+                .into());
         }
         std::thread::sleep(Duration::from_millis(50));
     };
@@ -291,20 +330,41 @@ fn execute(job: &Job, cancel: &AtomicBool) -> Result<Value> {
         let blocked =
             job.test && (log.contains("EPERM") || log.contains("Operation not permitted"));
         let reason = if blocked {
-            "시험이라 막힌 동작이 있어요(인터넷 또는 임시 폴더 밖에 쓰기)."
+            display.text(
+                "A test run blocked an action (internet, or writing outside the temporary folder).",
+                "시험이라 막힌 동작이 있어요(인터넷 또는 임시 폴더 밖에 쓰기).",
+            )
         } else {
-            "코드가 오류로 끝났어요."
+            display.text("The code ended with an error.", "코드가 오류로 끝났어요.")
         };
         return Err(format!("{reason}\n{log}").trim().to_owned());
     }
     let size = fs::metadata(&result)
-        .map_err(|_| "코드가 결과를 돌려주지 않았어요.".to_owned())?
+        .map_err(|_| {
+            display
+                .text(
+                    "The code returned no result.",
+                    "코드가 결과를 돌려주지 않았어요.",
+                )
+                .to_owned()
+        })?
         .len();
     if size > RESULT {
-        return Err("결과가 4MB보다 커요. 파일로 저장하고 경로를 돌려주세요.".into());
+        return Err(display
+            .text(
+                "The result is larger than 4 MB. Save it to a file and return the path.",
+                "결과가 4MB보다 커요. 파일로 저장하고 경로를 돌려주세요.",
+            )
+            .into());
     }
-    let value: Value = serde_json::from_slice(&fs::read(&result).map_err(err)?)
-        .map_err(|_| "코드의 결과가 JSON이 아니에요.".to_owned())?;
+    let value: Value = serde_json::from_slice(&fs::read(&result).map_err(err)?).map_err(|_| {
+        display
+            .text(
+                "The code's result is not JSON.",
+                "코드의 결과가 JSON이 아니에요.",
+            )
+            .to_owned()
+    })?;
     let mut value = match value {
         Value::Object(fields) => Value::Object(fields),
         other => json!({"value":other}),

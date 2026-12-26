@@ -1,12 +1,17 @@
+use super::Applied;
+use crate::language::Language;
 use serde_json::{json, Value};
 
 type Result<T> = std::result::Result<T, String>;
 const TIERS: [&str; 5] = ["lead", "design", "review", "build", "light"];
 const RUNNERS: [&str; 3] = ["claude", "codex", "gemini"];
 const DEFAULT: &str = "default";
-const DEFAULT_NAME: &str = "기본";
-pub(super) const APPLIED: &str = "다음 답과 새로 맡기는 일부터 반영";
-pub(super) const HOW: &str = "tier-preset.<이름>.<lead|design|review|build|light>.<claude|codex|gemini>.<model|effort> 로 칸 변경 (없는 이름은 기본을 복사해 새로 만듦) | tier-preset.<이름> 에 delete";
+const KOREAN_DEFAULT_NAME: &str = "기본";
+pub(super) const HOW: &str = "set a cell with tier-preset.<name>.<lead|design|review|build|light>.<claude|codex|gemini>.<model|effort> (an unknown name copies the default preset into a new one) | delete on tier-preset.<name>";
+
+fn default_name(language: Language) -> &'static str {
+    language.text("Default", "기본")
+}
 
 pub(super) enum Key<'a> {
     Names,
@@ -55,7 +60,7 @@ fn saved(p: &Value) -> &[Value] {
 }
 fn is_default(name: &str) -> bool {
     let name = name.trim();
-    name.is_empty() || name.eq_ignore_ascii_case(DEFAULT) || name == DEFAULT_NAME
+    name.is_empty() || name.eq_ignore_ascii_case(DEFAULT) || name == KOREAN_DEFAULT_NAME
 }
 fn find<'a>(p: &'a Value, name: &str) -> Option<&'a Value> {
     let name = name.trim();
@@ -66,13 +71,13 @@ fn find<'a>(p: &'a Value, name: &str) -> Option<&'a Value> {
                 .is_some_and(|saved| saved.eq_ignore_ascii_case(name))
     })
 }
-fn name_of(p: &Value, bot: &str) -> String {
+fn name_of(p: &Value, bot: &str, language: Language) -> String {
     let id = p["botTierPresets"][bot].as_str().unwrap_or(DEFAULT);
     saved(p)
         .iter()
         .find(|preset| preset["id"] == id)
         .and_then(|preset| preset["name"].as_str())
-        .unwrap_or(DEFAULT_NAME)
+        .unwrap_or(default_name(language))
         .to_owned()
 }
 fn text(value: &Value) -> String {
@@ -82,33 +87,49 @@ fn text(value: &Value) -> String {
     }
 }
 
-pub(super) fn label(key: &Key, bots: &[(String, String)]) -> String {
+pub(super) fn label(key: &Key, bots: &[(String, String)], language: Language) -> String {
     match key {
-        Key::Names => "등급표 프리셋".into(),
+        Key::Names => language.text("Tier table preset", "등급표 프리셋").into(),
         Key::Bot(id) => {
             let name = bots.iter().find(|(bot, _)| bot == id).map(|(_, name)| name);
-            format!("{} 봇 등급표 프리셋", name.map_or(*id, String::as_str))
+            let name = name.map_or(*id, String::as_str);
+            language.text(
+                format!("{name} bot tier table preset"),
+                format!("{name} 봇 등급표 프리셋"),
+            )
         }
-        Key::Whole(name) => format!("등급표 프리셋 ({})", name.trim()),
+        Key::Whole(name) => {
+            let name = name.trim();
+            language.text(
+                format!("Tier table preset ({name})"),
+                format!("등급표 프리셋 ({name})"),
+            )
+        }
         Key::Cell {
             name,
             tier,
             runner,
             field,
-        } => format!("{} 프리셋 {tier} 등급 {runner} {field}", name.trim()),
+        } => {
+            let name = name.trim();
+            language.text(
+                format!("{name} preset {tier} tier {runner} {field}"),
+                format!("{name} 프리셋 {tier} 등급 {runner} {field}"),
+            )
+        }
     }
 }
 
-pub(super) fn get(p: &Value, key: &Key, bots: &[(String, String)]) -> String {
+pub(super) fn get(p: &Value, key: &Key, bots: &[(String, String)], language: Language) -> String {
     match key {
-        Key::Names => std::iter::once(DEFAULT_NAME)
+        Key::Names => std::iter::once(default_name(language))
             .chain(saved(p).iter().filter_map(|preset| preset["name"].as_str()))
             .collect::<Vec<_>>()
             .join(", "),
-        Key::Bot(id) => name_of(p, id),
+        Key::Bot(id) => name_of(p, id, language),
         Key::Whole(name) => {
             let Some(preset) = find(p, name) else {
-                return "없음".into();
+                return language.text("none", "없음").into();
             };
             let users: Vec<&str> = bots
                 .iter()
@@ -116,7 +137,7 @@ pub(super) fn get(p: &Value, key: &Key, bots: &[(String, String)]) -> String {
                 .map(|(_, name)| name.as_str())
                 .collect();
             match users.is_empty() {
-                true => "쓰는 봇 없음".into(),
+                true => language.text("No bots use it", "쓰는 봇 없음").into(),
                 false => users.join(", "),
             }
         }
@@ -135,7 +156,7 @@ pub(super) fn get(p: &Value, key: &Key, bots: &[(String, String)]) -> String {
     }
 }
 
-fn assign(p: &mut Value, bot: &str, raw: &str) -> Result<&'static str> {
+fn assign(p: &mut Value, bot: &str, raw: &str) -> Result<Applied> {
     if !p["botTierPresets"].is_object() {
         p["botTierPresets"] = json!({});
     }
@@ -145,47 +166,52 @@ fn assign(p: &mut Value, bot: &str, raw: &str) -> Result<&'static str> {
             find(p, raw)
                 .map(|preset| preset["id"].clone())
                 .ok_or_else(|| {
-                    format!("프리셋 이름을 확인해 주세요: {}", get(p, &Key::Names, &[]))
+                    format!(
+                        "Unknown preset. Use one of: {}",
+                        get(p, &Key::Names, &[], Language::English)
+                    )
                 })?,
         ),
     };
     let assigned = p["botTierPresets"]
         .as_object_mut()
-        .ok_or("설정을 확인해 주세요.")?;
+        .ok_or("Saved preferences are not readable.")?;
     match chosen {
         Some(id) => assigned.insert(bot.to_owned(), id),
         None => assigned.remove(bot),
     };
-    Ok(APPLIED)
+    Ok(Applied::NextReply)
 }
 
-fn remove(p: &mut Value, name: &str, raw: &str) -> Result<&'static str> {
+fn remove(p: &mut Value, name: &str, raw: &str) -> Result<Applied> {
     if !matches!(raw, "delete" | "삭제") {
-        return Err("프리셋을 지우려면 delete 를 넣어 주세요. 칸은 tier-preset.<이름>.<등급>.<AI>.<model|effort> 로 바꿔요.".into());
+        return Err("To delete the preset, set it to delete. Change a cell with tier-preset.<name>.<tier>.<runner>.<model|effort>.".into());
     }
     let id = find(p, name)
         .map(|preset| preset["id"].clone())
-        .ok_or("프리셋을 찾을 수 없어요.")?;
+        .ok_or("Preset not found.")?;
     if let Some(presets) = p["tierPresets"].as_array_mut() {
         presets.retain(|preset| preset["id"] != id);
     }
     if let Some(assigned) = p["botTierPresets"].as_object_mut() {
         assigned.retain(|_, preset| *preset != id);
     }
-    Ok("이 프리셋을 쓰던 봇은 기본 프리셋으로 돌아감")
+    Ok(Applied::PresetRemoved)
 }
 
 fn ensure(p: &mut Value, name: &str) -> Result<usize> {
     let name = name.trim();
     if is_default(name) {
-        return Err("기본 프리셋의 칸은 tier.<등급>.<AI>.<model|effort> 로 바꿔요.".into());
+        return Err(
+            "Change a cell of the default preset with tier.<tier>.<runner>.<model|effort>.".into(),
+        );
     }
     if let Some(found) = find(p, name).map(|preset| preset["id"].clone()) {
         let at = saved(p).iter().position(|preset| preset["id"] == found);
-        return at.ok_or_else(|| "프리셋을 찾을 수 없어요.".into());
+        return at.ok_or_else(|| "Preset not found.".into());
     }
     if name.chars().count() > 40 {
-        return Err("프리셋 이름은 40자 이하로 알려 주세요.".into());
+        return Err("Use a preset name of 40 characters or fewer.".into());
     }
     let copy = json!({
         "id": uuid::Uuid::new_v4().to_string(),
@@ -198,12 +224,12 @@ fn ensure(p: &mut Value, name: &str) -> Result<usize> {
     }
     let presets = p["tierPresets"]
         .as_array_mut()
-        .ok_or("설정을 확인해 주세요.")?;
+        .ok_or("Saved preferences are not readable.")?;
     presets.push(copy);
     Ok(presets.len() - 1)
 }
 
-pub(super) fn set(p: &mut Value, key: &Key, raw: &str, efforts: &[&str]) -> Result<&'static str> {
+pub(super) fn set(p: &mut Value, key: &Key, raw: &str, efforts: &[&str]) -> Result<Applied> {
     match key {
         Key::Names => Err(HOW.into()),
         Key::Bot(id) => assign(p, id, raw),
@@ -219,14 +245,17 @@ pub(super) fn set(p: &mut Value, key: &Key, raw: &str, efforts: &[&str]) -> Resu
                 other => other,
             };
             if *field == "effort" && !efforts.contains(&value) {
-                return Err("에포트 값을 확인해 주세요.".into());
+                return Err(
+                    "Use an effort of default, none, minimal, low, medium, high, xhigh, max or ultra."
+                        .into(),
+                );
             }
             let is_model_id = value.len() <= 128
                 && value
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '/' | '-'));
             if *field == "model" && !is_model_id {
-                return Err("모델 ID를 확인해 주세요.".into());
+                return Err("Check the model ID.".into());
             }
             let at = ensure(p, name)?;
             let cell = &mut p["tierPresets"][at]["tiers"][*tier][*runner];
@@ -234,7 +263,7 @@ pub(super) fn set(p: &mut Value, key: &Key, raw: &str, efforts: &[&str]) -> Resu
                 *cell = json!({"model":"","effort":""});
             }
             cell[*field] = json!(value);
-            Ok(APPLIED)
+            Ok(Applied::NextReply)
         }
     }
 }

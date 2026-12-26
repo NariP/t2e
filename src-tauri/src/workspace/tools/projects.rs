@@ -267,12 +267,19 @@ fn connect(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     })
     .to_string();
     let display_name = custom_name.as_deref().unwrap_or(default_name);
+    let language = crate::language::Language::read(ctx.root);
     if let Some(card) = approval(
         ctx,
         args,
         &call_key,
-        format!("프로젝트 연결 · {display_name}"),
-        format!("조직: {org}\n폴더: {canonical}"),
+        language.text(
+            format!("Connect project · {display_name}"),
+            format!("프로젝트 연결 · {display_name}"),
+        ),
+        language.text(
+            format!("Organization: {org}\nFolder: {canonical}"),
+            format!("조직: {org}\n폴더: {canonical}"),
+        ),
         "create",
     )? {
         return Ok(card);
@@ -342,12 +349,19 @@ fn disconnect(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
         "org": project_org,
     })
     .to_string();
+    let language = crate::language::Language::read(ctx.root);
     if let Some(card) = approval(
         ctx,
         args,
         &call_key,
-        format!("프로젝트 연결 해제 · {name}"),
-        format!("조직: {project_org}\n폴더: {path}"),
+        language.text(
+            format!("Disconnect project · {name}"),
+            format!("프로젝트 연결 해제 · {name}"),
+        ),
+        language.text(
+            format!("Organization: {project_org}\nFolder: {path}"),
+            format!("조직: {project_org}\n폴더: {path}"),
+        ),
         "delete",
     )? {
         return Ok(card);

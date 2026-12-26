@@ -1,4 +1,5 @@
 use super::{Context, Effect, Result, Scope};
+use crate::language::Language;
 use crate::renderer::terminals::Terminals;
 use crate::workspace::{
     model::decisions::{self, Opening, Settlement},
@@ -21,16 +22,42 @@ use std::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-const UNAVAILABLE: &str = "입력 요청이 만료되었거나 입력칸이 바뀌었어요. 새로 요청해 주세요.";
-const INVALID: &str = "입력칸과 값의 길이를 확인해 주세요.";
-const FILLED: &str =
-    "비공개 입력 카드가 채워졌어요. 값은 읽지 말고 같은 화면에서 남은 일을 이어서 진행해 주세요.";
-const CHANGED: &str = "비공개 입력 카드에 값이 들어왔지만 입력칸이 바뀌어 채우지 못했어요. 화면을 다시 확인하고 필요하면 ask_secret으로 카드를 새로 열어 주세요.";
-const FOREIGN: &str = "봇 대화에서는 이 대화가 연 내장 브라우저 탭에만 입력 카드를 열 수 있어요. 다른 화면은 bot_run으로 프로젝트에 맡기세요. 맡긴 작업이 연 카드를 다시 띄울 때는 ask_secret {again: 작업 sessionId}를 쓰세요.";
-const RETRY: &str = "같은 입력칸을 확인하고 ask_secret으로 일회용 입력 카드를 다시 열어 주세요.";
-const NO_CARD: &str =
-    "다시 열 입력 카드가 없어요. 이 대화나 이 대화가 맡긴 작업이 연 카드만 다시 열 수 있어요.";
-const HANDED: &str = "입력칸을 바로 찾지 못해, 카드를 연 대화에 다시 찾아 열라고 넘겼어요.";
+const UNAVAILABLE: &str = "This input request expired or its field changed. Request it again.";
+const INVALID: &str = "Check the input fields and the length of each value.";
+const FOREIGN: &str = "In a bot chat, open input cards only for in-app browser tabs this chat opened.\nHand other screens to a project with bot_run.\nTo reopen a card an assigned task opened, use ask_secret {again: <task sessionId>}.";
+const NO_CARD: &str = "There is no input card to reopen. Only cards opened by this chat or by tasks it assigned can be reopened.";
+const HANDED: &str = "The field was not found right away. The chat that opened the card was asked to find the field and open the card again.";
+
+#[derive(Clone, Copy)]
+enum FollowUp {
+    Filled,
+    Changed,
+    Retry,
+    Resend,
+}
+
+impl FollowUp {
+    fn said(self, language: Language) -> &'static str {
+        match self {
+            Self::Filled => language.text(
+                "The private input card was filled. Don't read the values; continue the remaining work on the same screen.",
+                "비공개 입력 카드가 채워졌어요. 값은 읽지 말고 같은 화면에서 남은 일을 이어서 진행해 주세요.",
+            ),
+            Self::Changed => language.text(
+                "A value was entered in the private input card, but the field changed, so it was not filled. Check the screen again and, if needed, open a new card with ask_secret.",
+                "비공개 입력 카드에 값이 들어왔지만 입력칸이 바뀌어 채우지 못했어요. 화면을 다시 확인하고 필요하면 ask_secret으로 카드를 새로 열어 주세요.",
+            ),
+            Self::Retry => language.text(
+                "Check the same field and open a one-time input card again with ask_secret.",
+                "같은 입력칸을 확인하고 ask_secret으로 일회용 입력 카드를 다시 열어 주세요.",
+            ),
+            Self::Resend => language.text(
+                "Request the verification code to be sent again once, then open a new verification code card with ask_secret. Do not approve payments or transfers.",
+                "인증번호 재전송을 한 번 요청한 뒤 ask_secret으로 새 인증번호 카드를 열어 주세요. 결제나 송금은 승인하지 않습니다.",
+            ),
+        }
+    }
+}
 const LAST_CARD: &str = "SELECT d.id,d.state,d.options,d.rowid FROM thread_decisions d JOIN threads t ON t.id=d.thread_id JOIN spaces s ON s.id=t.space_id
     WHERE d.thread_id=?1 AND d.kind='loginCode' AND t.archived=0 AND s.connected=1
     AND (?1=?2 OR ?1 IN (SELECT child_thread_id FROM tasks WHERE parent_thread_id=?2
@@ -195,7 +222,7 @@ fn reopen(again: Again) -> mpsc::Receiver<()> {
         UNATTENDED.with(|unattended| unattended.set(true));
         if open(&ctx, &again.args).get("error").is_some() {
             let _ = failed.send(());
-            restart(&ctx, RETRY, again.resume.clone());
+            restart(&ctx, FollowUp::Retry, again.resume.clone());
         }
     });
     heard
@@ -258,7 +285,8 @@ fn again(ctx: &Context, args: &Value) -> Result<Value> {
     }
     Ok(json!({"status":"opening"}))
 }
-fn restart(ctx: &Context, prompt: &str, options: crate::workspace::Options) {
+fn restart(ctx: &Context, follow_up: FollowUp, options: crate::workspace::Options) {
+    let prompt = follow_up.said(Language::read(ctx.root));
     let queued = immediate(ctx.db, |tx| {
         crate::jobs::cancel_waits(tx, ctx.thread)?;
         crate::workspace::model::followups::add(tx, ctx.thread, prompt, options)
@@ -278,6 +306,12 @@ pub(crate) fn answer(
     id: &str,
     text: &str,
 ) -> Result<Value> {
+    let language = Language::for_database(db);
+    let unavailable = language.text(
+        UNAVAILABLE,
+        "입력 요청이 만료되었거나 입력칸이 바뀌었어요. 새로 요청해 주세요.",
+    );
+    let invalid = language.text(INVALID, "입력칸과 값의 길이를 확인해 주세요.");
     let (state, options): (String, String) = db
         .query_row(
             "SELECT d.state,d.options FROM thread_decisions d
@@ -286,31 +320,31 @@ pub(crate) fn answer(
             params![id, thread],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
-        .map_err(|_| UNAVAILABLE)?;
+        .map_err(|_| unavailable)?;
     if !matches!(state.as_str(), "pending" | "expired" | "cancelled") {
-        return Err(UNAVAILABLE.into());
+        return Err(unavailable.into());
     }
-    let mut waiting = PENDING.lock().map_err(|_| UNAVAILABLE)?;
+    let mut waiting = PENDING.lock().map_err(|_| unavailable)?;
     let active = waiting.get(id).filter(|p| p.until > Instant::now());
     if matches!(text, "@resend" | "@retry") || active.is_none() {
-        let mut info: Value = serde_json::from_str(&options).map_err(|_| UNAVAILABLE)?;
+        let mut info: Value = serde_json::from_str(&options).map_err(|_| unavailable)?;
         let secret = info["code"]["kind"] == "secret";
         let action = if secret { "@retry" } else { "@resend" };
         if active.is_some()
             || (state == "pending" && !waiting.contains_key(id))
             || (text != action && text != "@cancel")
         {
-            return Err(UNAVAILABLE.into());
+            return Err(unavailable.into());
         }
         let card = remembered(db, thread, &info);
         if state == "cancelled" && card.is_none() {
-            return Err(UNAVAILABLE.into());
+            return Err(unavailable.into());
         }
         drop(waiting);
         let changed =
-            decisions::settle(db, Settlement::DenyLogin, [id]).map_err(|_| UNAVAILABLE)?;
+            decisions::settle(db, Settlement::DenyLogin, [id]).map_err(|_| unavailable)?;
         if changed != 1 {
-            return Err(UNAVAILABLE.into());
+            return Err(unavailable.into());
         }
         if text != action {
             return Ok(json!({"state":"expired"}));
@@ -318,28 +352,29 @@ pub(crate) fn answer(
         if let Some(card) = card {
             drop(reopen(card));
         } else {
-            let opts = serde_json::from_value(info["resume"].take()).map_err(|_| UNAVAILABLE)?;
+            let opts = serde_json::from_value(info["resume"].take()).map_err(|_| unavailable)?;
             let prompt = if secret {
-                RETRY
+                FollowUp::Retry
             } else {
-                "인증번호 재전송을 한 번 요청한 뒤 ask_secret으로 새 인증번호 카드를 열어 주세요. 결제나 송금은 승인하지 않습니다."
-            };
+                FollowUp::Resend
+            }
+            .said(language);
             crate::workspace::model::followups::add(db, thread, prompt, opts)?;
         }
         return Ok(json!({"state":"expired"}));
     }
-    let entry = active.ok_or(UNAVAILABLE)?;
+    let entry = active.ok_or(unavailable)?;
     let code = if text == "@cancel" {
         None
     } else {
         let raw = if !entry.secret && !text.starts_with('[') && entry.lengths.len() == 1 {
             vec![text.to_owned()]
         } else {
-            serde_json::from_str::<Vec<String>>(text).map_err(|_| INVALID)?
+            serde_json::from_str::<Vec<String>>(text).map_err(|_| invalid)?
         };
         let mut values: Vec<_> = raw.into_iter().map(Zeroizing::new).collect();
         if values.len() != entry.lengths.len() {
-            return Err(INVALID.into());
+            return Err(invalid.into());
         }
         for (value, length) in values.iter_mut().zip(&entry.lengths) {
             if !entry.secret {
@@ -350,13 +385,13 @@ pub(crate) fn answer(
                 || length.is_some_and(|len| len != n)
                 || value.chars().any(char::is_control)
             {
-                return Err(INVALID.into());
+                return Err(invalid.into());
             }
         }
         Some(values)
     };
-    let pending = waiting.remove(id).ok_or(UNAVAILABLE)?;
-    pending.sender.send(code).map_err(|_| UNAVAILABLE)?;
+    let pending = waiting.remove(id).ok_or(unavailable)?;
+    pending.sender.send(code).map_err(|_| unavailable)?;
     Ok(json!({"state":"received"}))
 }
 
@@ -451,7 +486,9 @@ pub(crate) fn wait_fields(
     if !matches!(result, Ok(1)) {
         PENDING.lock().map_err(|_| UNAVAILABLE)?.remove(id);
         finish(None);
-        return Err("입력 요청을 열 수 없어요. 기존 카드가 있는지 확인하세요.".into());
+        return Err(
+            "Could not open the input request. Check whether a card is already open.".into(),
+        );
     }
     crate::jobs::awaiting_user(&run, true);
     refresh(ctx);
@@ -507,8 +544,8 @@ pub(crate) fn wait_fields(
     refresh(ctx);
     if left.load(Ordering::Acquire) {
         match status {
-            "filled" => restart(ctx, FILLED, resume),
-            "changed" => restart(ctx, CHANGED, resume),
+            "filled" => restart(ctx, FollowUp::Filled, resume),
+            "changed" => restart(ctx, FollowUp::Changed, resume),
             _ => {}
         }
     }
@@ -531,7 +568,7 @@ pub(crate) fn wipe(args: &mut Value) {
 
 pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     if ctx.read_only {
-        return Err("읽기 전용 대화에서는 로그인할 수 없어요.".into());
+        return Err("This chat is read-only; it cannot sign in.".into());
     }
     if args.get("again").is_some() {
         return again(ctx, args);
@@ -614,7 +651,8 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
             let target = terminals
                 .code_target(id, &scope.space, ctx.thread)
                 .map_err(|_| UNAVAILABLE)?;
-            let card = json!({"address":"터미널","kind":request.kind,"fields":[{"name":request.name,"label":target.prompt,"length":request.length}],"again":request.again});
+            let address = Language::read(ctx.root).text("Terminal", "터미널");
+            let card = json!({"address":address,"kind":request.kind,"fields":[{"name":request.name,"label":target.prompt,"length":request.length}],"again":request.again});
             return wait_fields(ctx, &ticket, &title, card, ttl, |values| {
                 values.is_some_and(|v| {
                     terminals
@@ -643,7 +681,7 @@ pub(super) fn browser(
     let ready = send(prepare).map_err(|_| UNAVAILABLE)?;
     if ready["status"] == "iframe" {
         return Err(
-            "다른 페이지가 삽입된 입력칸은 주소를 확인할 수 없어요. 사이트에서 직접 입력해 주세요."
+            "The address of a field inside an embedded page can't be checked. Ask the user to enter it on the site directly."
                 .into(),
         );
     }
@@ -677,7 +715,7 @@ pub(super) fn browser(
             .is_some_and(|l| !l.is_empty())
     {
         send(json!({"ticket":ticket,"action":"code_cancel"})).map_err(|_| UNAVAILABLE)?;
-        return Err("이 사이트에는 저장된 계정이 있어요. 먼저 login_accounts와 login_fill로 금고 로그인을 사용하세요. 저장된 비밀번호가 맞지 않거나 PIN처럼 다른 값이 필요하면 useCard:true로 다시 요청하세요.".into());
+        return Err("This site has a saved account. Use login_accounts and login_fill for the vault sign-in first. If the saved password fails or another value such as a PIN is needed, request again with useCard:true.".into());
     }
     let fields: Vec<_> = fields
         .iter()
@@ -717,6 +755,7 @@ pub(super) fn browser(
 }
 
 pub(super) fn advise(ctx: &Context, org: &str, target: Value, found: &Value) -> Option<Value> {
+    let language = Language::read(ctx.root);
     let fields = found["fields"].as_array().filter(|rows| !rows.is_empty())?;
     let address = url::Url::parse(found["address"].as_str()?).ok()?;
     let code = fields.iter().all(|field| field["kind"] == "code");
@@ -734,7 +773,8 @@ pub(super) fn advise(ctx: &Context, org: &str, target: Value, found: &Value) -> 
                 .take(80)
                 .collect();
             if name.trim().is_empty() {
-                name = format!("입력 {}", i + 1);
+                let n = i + 1;
+                name = language.text(format!("Input {n}"), format!("입력 {n}"));
             }
             if !names.insert(name.clone()) {
                 name = format!("{name} {}", i + 1);
@@ -764,7 +804,11 @@ pub(super) fn advise(ctx: &Context, org: &str, target: Value, found: &Value) -> 
         "next": next,
         "askSecret": {
             "service": address.host_str()?,
-            "name": if code { "인증번호" } else { "비공개 입력" },
+            "name": if code {
+                language.text("Verification code", "인증번호")
+            } else {
+                language.text("Private input", "비공개 입력")
+            },
             "kind": if code { "code" } else { "secret" },
             "org": org,
             "target": target,

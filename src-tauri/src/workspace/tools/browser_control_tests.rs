@@ -154,7 +154,10 @@ fn f07_07_a_read_only_conversation_reads_but_never_changes_a_page() {
         let error = f
             .call("one", true, json!({"action":action}), &fake)
             .unwrap_err();
-        assert!(error.contains("읽기 전용"), "{action}: {error}");
+        assert_eq!(
+            error, "This chat is read-only; it cannot operate Chrome.",
+            "{action}"
+        );
     }
     assert!(fake.sessions.borrow().is_empty() && fake.sent.borrow().is_empty());
     f.call("one", true, json!({"action":"snapshot"}), &fake)
@@ -288,4 +291,38 @@ fn private_fields_come_back_with_ready_card_arguments() {
     assert_eq!(ask["service"], "shop.fixture.test");
     assert_eq!(ask["target"]["tabId"], "tab-1");
     assert_eq!(ask["fields"][0]["selector"], "#code");
+}
+
+#[test]
+fn upload_and_cleanup_refusals_speak_english_to_the_agent() {
+    crate::language::pretend_system_language(crate::language::Language::Korean);
+    let f = fixture("mint");
+    let fake = Fake::default();
+    let upload = |files: Value| {
+        f.call(
+            "one",
+            false,
+            json!({"action":"upload","inputId":"@e1","revision":"r","files":files}),
+            &fake,
+        )
+        .unwrap_err()
+    };
+    assert_eq!(upload(json!([])), "Give 1 to 20 project files to upload.");
+    assert_eq!(
+        upload(json!([".env"])),
+        "Hidden files and settings folders can't be uploaded."
+    );
+    assert_eq!(
+        upload(json!(["missing.png"])),
+        "The file to upload was not found."
+    );
+    assert_eq!(
+        upload(json!(["photo.png", "photo.png"])),
+        "The same file was given twice."
+    );
+    let unfinished = json!({"action":"finish_session","outcome":{"status":"incomplete","evidence":["x"],"remaining":[]}});
+    assert_eq!(
+        f.call("one", false, unfinished, &fake).unwrap_err(),
+        "Clean up the tabs only after finishing with no remaining work."
+    );
 }

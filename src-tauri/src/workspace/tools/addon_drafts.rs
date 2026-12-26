@@ -209,12 +209,20 @@ pub fn decide(root: &Path, id: &str, decision: &str, context: &Value) -> Result<
     let here = self::context(&draft.org, draft.project.as_deref());
     let artifact = match &draft.base {
         Some((artifact, revision, _)) => {
-            let now = current(root, &draft, artifact)
-                .ok_or("원본을 이 대화에서 더 이상 찾을 수 없어요.")?;
+            let language = crate::language::Language::read(root);
+            let now = current(root, &draft, artifact).ok_or_else(|| {
+                language.text(
+                    "The original can no longer be found in this chat.",
+                    "원본을 이 대화에서 더 이상 찾을 수 없어요.",
+                )
+            })?;
             if now["revision"].as_i64() != Some(*revision) {
-                return Err(
-                    "그사이 원본이 바뀌었어요. 최신 원본으로 초안을 다시 만들어 주세요.".into(),
-                );
+                return Err(language
+                    .text(
+                        "The original changed in the meantime. Make the draft again from the latest original.",
+                        "그사이 원본이 바뀌었어요. 최신 원본으로 초안을 다시 만들어 주세요.",
+                    )
+                    .into());
             }
             crate::artifacts::handle(
                 root,

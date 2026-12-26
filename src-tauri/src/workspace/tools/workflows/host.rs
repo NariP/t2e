@@ -114,13 +114,20 @@ pub(super) fn code_folder(
     home.canonicalize().map_err(crate::err)
 }
 
-fn code_review(run: &Run, item: &Item, folder: &Path, asks: bool) -> Result<Option<Outcome>> {
+fn code_review(
+    run: &Run,
+    item: &Item,
+    folder: &Path,
+    asks: bool,
+    display: crate::language::Language,
+) -> Result<Option<Outcome>> {
     let source: Source = serde_json::from_value(item.input["code"].clone()).map_err(crate::err)?;
-    if let Some((hash, text)) = code::changed(folder, &source)? {
+    if let Some((hash, text)) = code::changed(folder, &source, display)? {
         let mut input = item.input.clone();
         input["code"]["hash"] = json!(hash);
+        let file = source.file.unwrap_or_default();
         return Ok(Some(Outcome::Approval(json!({
-            "title":format!("바뀐 코드 확인 · {}", source.file.unwrap_or_default()),
+            "title":display.text(format!("Review changed code · {file}"), format!("바뀐 코드 확인 · {file}")),
             "details":{"code":text,"input":item.input["input"]},
             "input":input,
         }))));
@@ -128,7 +135,7 @@ fn code_review(run: &Run, item: &Item, folder: &Path, asks: bool) -> Result<Opti
     if asks && !run.auto && !item.approved {
         let shown = source.source.or(source.file);
         return Ok(Some(Outcome::Approval(
-            json!({"title":"코드 실행","details":{"code":shown,"input":item.input["input"]}}),
+            json!({"title":display.text("Run code", "코드 실행"),"details":{"code":shown,"input":item.input["input"]}}),
         )));
     }
     Ok(None)
@@ -142,7 +149,8 @@ fn start_code(
     asks: bool,
 ) -> Result<Outcome> {
     let folder = code_folder(root, scope, &run.thread_id)?;
-    if let Some(review) = code_review(run, item, &folder, asks)? {
+    let display = crate::language::Language::read(root);
+    if let Some(review) = code_review(run, item, &folder, asks, display)? {
         return Ok(review);
     }
     let input = &item.input;
@@ -159,6 +167,7 @@ fn start_code(
             process_home: root.join("process-home"),
             home: crate::onboarding::profiles::personal_home(),
             test: run.test,
+            display,
         },
     );
     Ok(Outcome::Waiting {

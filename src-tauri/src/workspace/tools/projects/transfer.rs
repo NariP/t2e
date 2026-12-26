@@ -1,4 +1,5 @@
 use super::{error, Result};
+use crate::language::Language;
 use rusqlite::{params, Connection};
 use rustix::fs::CloneFlags;
 use serde_json::Value;
@@ -18,18 +19,20 @@ pub(super) struct Files {
     pub warning: Option<String>,
 }
 impl Files {
-    pub fn ensure_ready(&self) -> Result<()> {
+    pub fn ensure_ready(&self, language: Language) -> Result<()> {
         if let Some(reason) = &self.warning {
             return Err(reason.clone());
         }
         if self.names.is_empty() {
-            return Err("옮길 파일이 없어요.".into());
+            return Err(language
+                .text("There are no files to move.", "옮길 파일이 없어요.")
+                .into());
         }
         Ok(())
     }
 }
 
-fn busy(root: &Path, db: &Connection, source: &Path) -> Result<Option<String>> {
+fn busy(root: &Path, db: &Connection, source: &Path, language: Language) -> Result<Option<String>> {
     let servers = root.join("dev-servers");
     if servers.is_dir() {
         for entry in fs::read_dir(servers).map_err(error)? {
@@ -57,7 +60,12 @@ fn busy(root: &Path, db: &Connection, source: &Path) -> Result<Option<String>> {
                     .success()
             {
                 return Ok(Some(
-                    "이 폴더를 쓰는 서버가 있어요. 서버를 멈춘 뒤 옮겨 주세요.".into(),
+                    language
+                        .text(
+                            "A server is using this folder. Stop the server, then move it.",
+                            "이 폴더를 쓰는 서버가 있어요. 서버를 멈춘 뒤 옮겨 주세요.",
+                        )
+                        .into(),
                 ));
             }
         }
@@ -78,16 +86,27 @@ fn busy(root: &Path, db: &Connection, source: &Path) -> Result<Option<String>> {
         .any(|line| line.starts_with(&inside))
     {
         return Ok(Some(
-            "이 폴더의 파일을 쓰고 있는 프로그램이 있어요. 끝난 뒤 옮겨 주세요.".into(),
+            language
+                .text(
+                    "A program is using files in this folder. Move it after it finishes.",
+                    "이 폴더의 파일을 쓰고 있는 프로그램이 있어요. 끝난 뒤 옮겨 주세요.",
+                )
+                .into(),
         ));
     }
-    let path = source.to_str().ok_or("지원하지 않는 경로예요.")?;
-    let url = url::Url::from_directory_path(source).map_err(|_| "잘못된 경로예요.")?;
+    let unsupported = || language.text("This path isn't supported.", "지원하지 않는 경로예요.");
+    let path = source.to_str().ok_or_else(unsupported)?;
+    let url = url::Url::from_directory_path(source)
+        .map_err(|_| language.text("This path isn't valid.", "잘못된 경로예요."))?;
     let scheduled:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM routines WHERE enabled=1 AND (instr(definition,?1)>0 OR instr(definition,?2)>0 OR instr(definition,?3)>0))",params![path,url.as_str().trim_end_matches('/'),path.strip_prefix("/private").unwrap_or(path)],|r|r.get(0)).map_err(error)?;
-    Ok(
-        scheduled
-            .then(|| "이 경로를 쓰는 예약 작업이 있어요. 예약을 변경한 뒤 옮겨 주세요.".into()),
-    )
+    Ok(scheduled.then(|| {
+        language
+            .text(
+                "A scheduled task uses this path. Change the schedule, then move it.",
+                "이 경로를 쓰는 예약 작업이 있어요. 예약을 변경한 뒤 옮겨 주세요.",
+            )
+            .into()
+    }))
 }
 
 fn stays_inside(link: &Path, target: &Path, source: &Path) -> bool {
@@ -109,7 +128,13 @@ fn stays_inside(link: &Path, target: &Path, source: &Path) -> bool {
     true
 }
 
-fn scan(source: &Path, path: &Path, files: &mut Files, hash: &mut Sha256) -> Result<()> {
+fn scan(
+    source: &Path,
+    path: &Path,
+    files: &mut Files,
+    hash: &mut Sha256,
+    language: Language,
+) -> Result<()> {
     let meta = fs::symlink_metadata(path).map_err(error)?;
     hash.update(path.as_os_str().as_encoded_bytes());
     hash.update(meta.ino().to_le_bytes());
@@ -117,7 +142,7 @@ fn scan(source: &Path, path: &Path, files: &mut Files, hash: &mut Sha256) -> Res
     hash.update(meta.mtime_nsec().to_le_bytes());
     if meta.is_dir() {
         for child in entries(path)? {
-            scan(source, &child, files, hash)?;
+            scan(source, &child, files, hash, language)?;
         }
     } else if meta.is_file() {
         files.bytes += meta.len();
@@ -128,10 +153,24 @@ fn scan(source: &Path, path: &Path, files: &mut Files, hash: &mut Sha256) -> Res
         hash.update(target.as_os_str().as_encoded_bytes());
         files.count += 1;
         if !stays_inside(path, &target, source) {
-            files.warning = Some("폴더 밖을 가리키는 링크가 있어 자동으로 옮길 수 없어요.".into());
+            files.warning = Some(
+                language
+                    .text(
+                        "There is a link pointing outside the folder, so it can't be moved automatically.",
+                        "폴더 밖을 가리키는 링크가 있어 자동으로 옮길 수 없어요.",
+                    )
+                    .into(),
+            );
         }
     } else {
-        files.warning = Some("특수 파일이 있어 자동으로 옮길 수 없어요.".into());
+        files.warning = Some(
+            language
+                .text(
+                    "There is a special file, so it can't be moved automatically.",
+                    "특수 파일이 있어 자동으로 옮길 수 없어요.",
+                )
+                .into(),
+        );
     }
     Ok(())
 }
@@ -147,6 +186,7 @@ fn entries(path: &Path) -> Result<Vec<PathBuf>> {
 }
 
 pub(super) fn inspect(root: &Path, db: &Connection, thread: &str) -> Result<Files> {
+    let language = Language::read(root);
     let mut files = Files::default();
     let source = root
         .canonicalize()
@@ -160,15 +200,24 @@ pub(super) fn inspect(root: &Path, db: &Connection, thread: &str) -> Result<File
         || source.is_symlink()
         || root.join("agent-home").is_symlink()
     {
-        files.warning = Some("대화 폴더의 위치를 확인해 주세요.".into());
+        files.warning = Some(
+            language
+                .text(
+                    "Check where the chat folder is.",
+                    "대화 폴더의 위치를 확인해 주세요.",
+                )
+                .into(),
+        );
         return Ok(files);
     }
     let mut hash = Sha256::new();
     for path in entries(&source)? {
-        let name = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .ok_or("지원하지 않는 파일 이름이에요.")?;
+        let name = path.file_name().and_then(|s| s.to_str()).ok_or_else(|| {
+            language.text(
+                "This file name isn't supported.",
+                "지원하지 않는 파일 이름이에요.",
+            )
+        })?;
         if path.is_symlink()
             && db
                 .query_row(
@@ -181,11 +230,11 @@ pub(super) fn inspect(root: &Path, db: &Connection, thread: &str) -> Result<File
             continue;
         }
         files.names.push(name.to_owned());
-        scan(&source, &path, &mut files, &mut hash)?;
+        scan(&source, &path, &mut files, &mut hash, language)?;
     }
     files.stamp = format!("{:x}", hash.finalize());
     if !files.names.is_empty() && files.warning.is_none() {
-        files.warning = busy(root, db, &source.canonicalize().map_err(error)?)?;
+        files.warning = busy(root, db, &source.canonicalize().map_err(error)?, language)?;
     }
     Ok(files)
 }
@@ -224,7 +273,7 @@ fn copy(from: &Path, to: &Path, copies: &mut Copies) -> Result<()> {
         for path in entries(from)? {
             copy(
                 &path,
-                &to.join(path.file_name().ok_or("잘못된 파일 경로예요.")?),
+                &to.join(path.file_name().ok_or("Invalid file path.")?),
                 copies,
             )?;
         }
@@ -235,28 +284,28 @@ fn copy(from: &Path, to: &Path, copies: &mut Copies) -> Result<()> {
             .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
             .open(from)
             .map_err(error)?;
-        let dir = fs::File::open(to.parent().ok_or("잘못된 파일 경로예요.")?).map_err(error)?;
-        let name = to.file_name().ok_or("잘못된 파일 경로예요.")?;
+        let dir = fs::File::open(to.parent().ok_or("Invalid file path.")?).map_err(error)?;
+        let name = to.file_name().ok_or("Invalid file path.")?;
         if rustix::fs::fclonefileat(&input, &dir, name, CloneFlags::empty()).is_ok() {
             let copied = to.symlink_metadata().map_err(error)?;
             let size = copied.len();
             copies.remember(to, copied);
             if size != meta.len() {
-                return Err("파일 크기가 바뀌었어요.".into());
+                return Err("A file's size changed while copying.".into());
             }
             return Ok(());
         }
         let mut output = fs::File::create_new(to).map_err(error)?;
         copies.remember(to, output.metadata().map_err(error)?);
         if io::copy(&mut input, &mut output).map_err(error)? != meta.len() {
-            return Err("파일 크기가 바뀌었어요.".into());
+            return Err("A file's size changed while copying.".into());
         }
         output.set_permissions(meta.permissions()).map_err(error)?;
     } else if meta.is_symlink() {
         symlink(fs::read_link(from).map_err(error)?, to).map_err(error)?;
         copies.remember(to, to.symlink_metadata().map_err(error)?);
     } else {
-        return Err("특수 파일을 옮길 수 없어요.".into());
+        return Err("Special files can't be moved.".into());
     }
     Ok(())
 }
@@ -269,10 +318,11 @@ pub(super) fn verified_copy(
     stamp: &str,
     copies: &mut Copies,
 ) -> Result<Files> {
+    let language = Language::read(root);
     let files = inspect(root, db, thread)?;
-    files.ensure_ready()?;
+    files.ensure_ready(language)?;
     if files.stamp != stamp {
-        return Err("작업 파일이 바뀌었어요. 다시 확인해 주세요.".into());
+        return Err("The chat's files changed. Check them again.".into());
     }
     for name in &files.names {
         copy(
@@ -283,14 +333,14 @@ pub(super) fn verified_copy(
     }
     rustix::fs::sync();
     let mut copied = Files::default();
-    scan(target, target, &mut copied, &mut Sha256::new())?;
+    scan(target, target, &mut copied, &mut Sha256::new(), language)?;
     if copied.warning.is_some() || (copied.count, copied.bytes) != (files.count, files.bytes) {
-        return Err("파일 수나 크기가 일치하지 않아요. 원본을 유지했어요.".into());
+        return Err("The file count or size doesn't match. The originals were kept.".into());
     }
     let after = inspect(root, db, thread)?;
-    after.ensure_ready()?;
+    after.ensure_ready(language)?;
     if after.stamp != stamp {
-        return Err("복사 중에 파일이 바뀌었어요. 원본을 유지했어요.".into());
+        return Err("Files changed while copying. The originals were kept.".into());
     }
     Ok(files)
 }

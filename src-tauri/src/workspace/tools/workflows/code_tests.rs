@@ -12,6 +12,7 @@ fn job(folder: &Path, text: &str, input: Value) -> Job {
         scratch,
         home: None,
         test: false,
+        display: crate::language::Language::English,
     }
 }
 
@@ -98,10 +99,16 @@ fn a_file_that_changed_after_it_was_reviewed_does_not_run() {
     job.source.file = Some("tool.mjs".into());
     job.source.hash = Some(hash);
     assert_eq!(run(&job).unwrap(), json!({"value":1}));
-    assert!(changed(temp.path(), &job.source).unwrap().is_none());
+    assert!(
+        changed(temp.path(), &job.source, crate::language::Language::English)
+            .unwrap()
+            .is_none()
+    );
     std::fs::write(&file, "export default () => 2").unwrap();
     assert!(run(&job).is_err());
-    let (_, text) = changed(temp.path(), &job.source).unwrap().unwrap();
+    let (_, text) = changed(temp.path(), &job.source, crate::language::Language::English)
+        .unwrap()
+        .unwrap();
     assert_eq!(text, "export default () => 2");
     assert!(file_hash(temp.path(), "../elsewhere.mjs").is_err());
 }
@@ -141,4 +148,32 @@ export default ({mark}) => new Promise(() => {
             .unwrap()
             .success()
     });
+}
+
+#[test]
+fn run_failures_follow_the_display_language() {
+    let temp = tempfile::tempdir().unwrap();
+    for (display, ended, missing) in [
+        (
+            crate::language::Language::English,
+            "The code ended with an error.",
+            "There is no code to run.",
+        ),
+        (
+            crate::language::Language::Korean,
+            "코드가 오류로 끝났어요.",
+            "실행할 코드가 없어요.",
+        ),
+    ] {
+        let mut failing = job(
+            temp.path(),
+            "export default () => { throw new Error('boom') }",
+            json!({}),
+        );
+        failing.display = display;
+        let error = run(&failing).unwrap_err();
+        assert_eq!(error.lines().next(), Some(ended), "{error}");
+        failing.source = serde_json::from_value(json!({"language":"node"})).unwrap();
+        assert_eq!(run(&failing).unwrap_err(), missing);
+    }
 }

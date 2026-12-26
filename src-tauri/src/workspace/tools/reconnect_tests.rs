@@ -153,6 +153,30 @@ fn reconnecting_imported_project_requires_approval_and_preserves_project_and_thr
 
     let args = json!({"id": proj_id, "path": canonical});
     let asked = call_tool(&db, dir.path(), &today_thread, false, args.clone());
+    let title = asked["approvalRequired"]["title"].as_str().unwrap();
+    assert!(
+        title.starts_with("Reconnect imported project · "),
+        "{title}"
+    );
+    let details = asked["approvalRequired"]["details"].as_str().unwrap();
+    assert!(
+        details.starts_with("Organization: ")
+            && details.contains("\nPrevious path: ")
+            && details.contains("\nNew folder: "),
+        "{details}"
+    );
+    crate::language::pretend_system_language(crate::language::Language::Korean);
+    let korean = call_tool(&db, dir.path(), &today_thread, false, args.clone());
+    let title = korean["approvalRequired"]["title"].as_str().unwrap();
+    assert!(title.starts_with("이관 프로젝트 다시 연결 · "), "{title}");
+    let details = korean["approvalRequired"]["details"].as_str().unwrap();
+    assert!(
+        details.starts_with("조직: ")
+            && details.contains("\n이전 경로: ")
+            && details.contains("\n새 폴더: "),
+        "{details}"
+    );
+    crate::language::pretend_system_language(crate::language::Language::English);
     let token = asked["approvalRequired"]["token"]
         .as_str()
         .unwrap()

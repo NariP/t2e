@@ -112,13 +112,19 @@ fn reply(
         .chars()
         .take(DETAILS)
         .collect();
+    let language = crate::language::Language::read(ctx.root);
+    let source = draft["source"].as_str().unwrap_or("");
+    let target = draft["target"].as_str().unwrap_or("");
     let ask = approval::Ask {
         tool: "inbox",
         call: &key,
-        title: format!("알림 답장 · {}", draft["source"].as_str().unwrap_or("")),
-        details: format!(
-            "받는 곳: {}\n본문: {body}",
-            draft["target"].as_str().unwrap_or("")
+        title: language.text(
+            format!("Reply to notification · {source}"),
+            format!("알림 답장 · {source}"),
+        ),
+        details: language.text(
+            format!("To: {target}\nMessage: {body}"),
+            format!("받는 곳: {target}\n본문: {body}"),
         ),
         operation: "create",
     };

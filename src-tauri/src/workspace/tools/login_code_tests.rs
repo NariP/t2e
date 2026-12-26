@@ -8,6 +8,11 @@ fn setup() -> tempfile::TempDir {
     db.execute_batch("INSERT INTO spaces(id,name,kind,org,path,connected) VALUES('sp','Project','project','mint','',1);INSERT INTO threads(id,space_id,title) VALUES('one','sp','First'),('two','sp','Second');").unwrap();
     root
 }
+fn speak(root: &Path, code: &str) {
+    crate::profile::ProfileRoot(root.into())
+        .write("onboarding", &json!({"language": code}))
+        .unwrap();
+}
 fn request(db: &Connection, root: &Path, args: Value) -> Value {
     let opts = serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
     call(
@@ -32,9 +37,9 @@ fn login_code_rejects_raw_values_before_opening_a_card() {
         root.path(),
         json!({"service":"Password","kind":"secret","name":"비밀번호","value":"invalid","target":{"kind":"terminal","id":"missing"}}),
     );
-    assert!(
-        result["error"].as_str().unwrap().contains("입력"),
-        "{result}"
+    assert_eq!(
+        result["error"],
+        "Check the input fields and the length of each value."
     );
     assert_eq!(decisions::pending(&db, None, None).unwrap(), json!([]));
 }
@@ -280,6 +285,7 @@ fn private_fields_preserve_special_characters_and_leave_no_records() {
 #[test]
 fn private_fields_retry_expired_secret_without_resending_a_code() {
     let root = setup();
+    speak(root.path(), "ko");
     let db = database(root.path()).unwrap();
     let opts = serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
     let ctx = Context {
@@ -380,6 +386,7 @@ fn a_bot_conversation_opens_a_card_only_for_a_tab_it_opened() {
 #[test]
 fn a_page_read_hands_over_arguments_that_open_the_card_as_they_are() {
     let root = setup();
+    speak(root.path(), "ko");
     let db = database(root.path()).unwrap();
     let opts = serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
     let ctx = Context {
@@ -510,8 +517,10 @@ fn a_card_stays_open_after_its_turn_ends_and_restarts_the_conversation_when_it_i
         assert_eq!(task.join().unwrap(), json!({"status":"filled"}));
     });
     let texts = queued(&db);
-    assert_eq!(texts.len(), 1, "{texts:?}");
-    assert!(texts[0].contains("채워"), "{texts:?}");
+    assert_eq!(
+        texts,
+        ["The private input card was filled. Don't read the values; continue the remaining work on the same screen."]
+    );
     assert_eq!(parked(&db), 0);
     assert_eq!(
         decisions::pending(&db, None, Some("one")).unwrap(),
@@ -637,6 +646,7 @@ fn state_of(db: &Connection, id: &str) -> String {
 #[test]
 fn retrying_a_closed_secret_card_opens_it_again_on_the_same_field_without_the_agent() {
     let root = setup();
+    speak(root.path(), "ko");
     let db = database(root.path()).unwrap();
     assert_eq!(
         card_in(root.path(), "login-code:retried", 0)["status"],
@@ -652,8 +662,10 @@ fn retrying_a_closed_secret_card_opens_it_again_on_the_same_field_without_the_ag
     assert!(queued(&db).is_empty());
     decisions::answer(&db, "one", &again, r#"["pa ss!w0rd"]"#).unwrap();
     let texts = wait_queued(&db);
-    assert_eq!(texts.len(), 1, "{texts:?}");
-    assert!(texts[0].contains("채워"), "{texts:?}");
+    assert_eq!(
+        texts,
+        ["비공개 입력 카드가 채워졌어요. 값은 읽지 말고 같은 화면에서 남은 일을 이어서 진행해 주세요."]
+    );
     no_secret(root.path(), "pa ss!w0rd");
 }
 #[test]
@@ -758,4 +770,55 @@ fn a_conversation_opens_the_last_card_of_a_task_it_handed_out_again_and_of_no_ot
     let reply = ask("chat", json!({"again":"one"}));
     assert_eq!(reply["status"], "handed", "{reply}");
     assert!(wait_queued(&db)[0].contains("ask_secret"));
+}
+
+#[test]
+fn card_answers_follow_ups_and_suggested_names_follow_the_display_language() {
+    let cases = [
+        (
+            "en",
+            "This input request expired or its field changed. Request it again.",
+            "Request the verification code to be sent again once, then open a new verification code card with ask_secret. Do not approve payments or transfers.",
+            "Verification code",
+            "Input 1",
+        ),
+        (
+            "ko",
+            "입력 요청이 만료되었거나 입력칸이 바뀌었어요. 새로 요청해 주세요.",
+            "인증번호 재전송을 한 번 요청한 뒤 ask_secret으로 새 인증번호 카드를 열어 주세요. 결제나 송금은 승인하지 않습니다.",
+            "인증번호",
+            "입력 1",
+        ),
+    ];
+    for (code, unavailable, resend, name, field) in cases {
+        let root = setup();
+        speak(root.path(), code);
+        let db = database(root.path()).unwrap();
+        let opts =
+            serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
+        let ctx = Context {
+            db: &db,
+            root: root.path(),
+            thread: "one",
+            options: &opts,
+            notify: &|_| {},
+            read_only: false,
+        };
+        let id = "login-code:language";
+        login_code::wait(&ctx, id, "Login", "https://fixture.test", None, 0, |_| {
+            false
+        })
+        .unwrap();
+        assert_eq!(
+            decisions::answer(&db, "one", id, "7Q4X19").unwrap_err(),
+            unavailable
+        );
+        decisions::answer(&db, "one", id, "@resend").unwrap();
+        assert_eq!(queued(&db), [resend]);
+        let found = json!({"address":"https://shop.fixture.test","fields":[
+            {"kind":"code","label":"","selector":"#code","length":6}]});
+        let advice = login_code::advise(&ctx, "mint", json!({}), &found).unwrap();
+        assert_eq!(advice["askSecret"]["name"], name);
+        assert_eq!(advice["askSecret"]["fields"][0]["name"], field);
+    }
 }

@@ -143,8 +143,15 @@ fn inbox_reply_asks_first_and_sends_once_only_with_its_own_approval() {
     let asked = run(&f, &f.thread, "inbox_reply", args.clone(), &sent).unwrap();
     let approval = &asked["approvalRequired"];
     assert_eq!(approval["operation"], "create");
+    assert!(approval["title"]
+        .as_str()
+        .unwrap()
+        .starts_with("Reply to notification · "));
     assert!(approval["title"].as_str().unwrap().contains("Team chat"));
-    assert!(approval["details"].as_str().unwrap().contains("On it"));
+    assert!(approval["details"]
+        .as_str()
+        .unwrap()
+        .contains("\nMessage: On it"));
     let token = approval["token"].as_str().unwrap().to_owned();
     assert!(sent.borrow().is_empty());
     assert_eq!(reply_state(&f, "personal"), "draft");

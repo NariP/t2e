@@ -120,15 +120,26 @@ fn trash_output(
         trash_fn(&path)?;
         return Ok(json!({ "trashed": item }));
     }
+    let language = crate::language::Language::read(ctx.root);
+    let (project, name, kind, bytes, version) = (
+        &scope.name,
+        &item.name,
+        &item.kind,
+        item.bytes,
+        &item.version,
+    );
     approval::ask(
         ctx,
         approval::Ask {
             tool: "deliverables",
             call: &call_key,
-            title: format!("프로젝트 산출물 휴지통으로 이동 · {}", item.name),
-            details: format!(
-                "프로젝트: {}\n파일: {}\n종류: {}\n크기: {} bytes\n버전: {}",
-                scope.name, item.name, item.kind, item.bytes, item.version
+            title: language.text(
+                format!("Move project output to the Trash · {name}"),
+                format!("프로젝트 산출물 휴지통으로 이동 · {name}"),
+            ),
+            details: language.text(
+                format!("Project: {project}\nFile: {name}\nKind: {kind}\nSize: {bytes} bytes\nVersion: {version}"),
+                format!("프로젝트: {project}\n파일: {name}\n종류: {kind}\n크기: {bytes} bytes\n버전: {version}"),
             ),
             operation: "delete",
         },

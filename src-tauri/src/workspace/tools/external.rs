@@ -128,13 +128,21 @@ fn import(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
             "imported": true,
         }));
     }
+    let language = crate::language::Language::read(ctx.root);
+    let (name, space) = (&scope.name, &scope.space);
     approval::ask(
         ctx,
         approval::Ask {
             tool: "external",
             call: &call_key,
-            title: format!("외부 대화 가져오기 · {}", scope.name),
-            details: format!("프로젝트: {}\n파일: {canonical_str}", scope.space),
+            title: language.text(
+                format!("Import external chat · {name}"),
+                format!("외부 대화 가져오기 · {name}"),
+            ),
+            details: language.text(
+                format!("Project: {space}\nFile: {canonical_str}"),
+                format!("프로젝트: {space}\n파일: {canonical_str}"),
+            ),
             operation: "create",
         },
         None,

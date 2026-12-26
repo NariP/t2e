@@ -46,7 +46,10 @@ fn a_rejected_change_leaves_every_setting_in_the_batch_unchanged() {
         dir.path(),
         json!({"changes":[{"key":"ui.theme","value":"dark"},{"key":"jobs.stall-minutes","value":"0"}]}),
     );
-    assert!(failed["error"].as_str().unwrap().contains("멈춤 경고"));
+    assert_eq!(
+        failed["error"],
+        "jobs.stall-minutes: Use a number of minutes from 1 to 1440."
+    );
     assert_eq!(value(dir.path(), "ui.theme"), "light");
     assert_eq!(value(dir.path(), "jobs.stall-minutes"), "30");
     assert!(crate::profile::ProfileRoot(dir.path().into())
@@ -62,10 +65,10 @@ fn restore_on_launch_cannot_be_turned_on_by_chat_before_remote_access_is_enabled
         dir.path(),
         json!({"changes":[{"key":"remote.restore","value":"on"}]}),
     );
-    assert!(refused["error"]
-        .as_str()
-        .unwrap()
-        .contains("원격 연결을 먼저"));
+    assert_eq!(
+        refused["error"],
+        "remote.restore: Turn on remote access before turning on automatic start."
+    );
     assert_eq!(value(dir.path(), "remote.restore"), "off");
 }
 
@@ -295,6 +298,19 @@ fn remote_enabled_toggle_requires_approval_and_allows_restore_on_launch() {
     );
     let asked =
         call_remote(json!({"changes": [{"key": "remote.enabled", "value": "on"}]})).unwrap();
+    assert_eq!(asked["approvalRequired"]["title"], "Change T2E settings");
+    assert_eq!(
+        asked["approvalRequired"]["details"],
+        "Remote access (remote.enabled): off → on"
+    );
+    choose_language(dir.path(), "ko");
+    let asked =
+        call_remote(json!({"changes": [{"key": "remote.enabled", "value": "on"}]})).unwrap();
+    assert_eq!(asked["approvalRequired"]["title"], "티투이 설정 변경");
+    assert_eq!(
+        asked["approvalRequired"]["details"],
+        "원격 연결 (remote.enabled): off → on"
+    );
     let token = asked["approvalRequired"]["token"]
         .as_str()
         .unwrap()
@@ -502,7 +518,7 @@ fn heavy_command_slots_and_rules_are_read_and_changed_through_settings() {
         dir.path(),
         json!({"changes":[{"key":"runs.heavy-slots","value":"9"}]}),
     );
-    assert!(refused["error"].as_str().unwrap().contains("0에서 8"));
+    assert!(refused["error"].as_str().unwrap().contains("from 0 to 8"));
     let refused = run(
         dir.path(),
         json!({"changes":[{"key":"runs.heavy-commands","value":"cargo $(x)"}]}),
@@ -535,7 +551,7 @@ fn stale_task_hours_default_to_six_and_accept_one_to_a_week() {
         dir.path(),
         json!({"changes":[{"key":"tasks.stale-hours","value":"0"}]}),
     );
-    assert!(refused["error"].as_str().unwrap().contains("1에서 168"));
+    assert!(refused["error"].as_str().unwrap().contains("from 1 to 168"));
     run(
         dir.path(),
         json!({"changes":[{"key":"tasks.stale-hours","value":"12"}]}),
@@ -552,7 +568,10 @@ fn reaction_score_thresholds_default_to_forty_and_eighty_and_stay_ordered() {
         dir.path(),
         json!({"changes":[{"key":"learning.low-score","value":"85"}]}),
     );
-    assert!(refused["error"].as_str().unwrap().contains("낮음 기준"));
+    assert!(refused["error"]
+        .as_str()
+        .unwrap()
+        .contains("lower than the high threshold"));
     run(
         dir.path(),
         json!({"changes":[{"key":"learning.low-score","value":"30"},{"key":"learning.high-score","value":"90"}]}),
@@ -564,6 +583,7 @@ fn reaction_score_thresholds_default_to_forty_and_eighty_and_stay_ordered() {
 #[test]
 fn chat_makes_a_preset_by_changing_its_cell_moves_a_bot_to_it_and_removes_it() {
     let dir = tempfile::tempdir().unwrap();
+    choose_language(dir.path(), "ko");
     let db = database(dir.path()).unwrap();
     db.execute(
         "INSERT INTO spaces(id,kind,name,org) VALUES('writer','bot','Writer','personal')",
@@ -623,4 +643,92 @@ fn chat_makes_a_preset_by_changing_its_cell_moves_a_bot_to_it_and_removes_it() {
     assert!(removed["error"].is_null(), "{removed}");
     assert_eq!(value(dir.path(), "tier-preset"), "기본");
     assert_eq!(value(dir.path(), "bot.writer.tier-preset"), "기본");
+}
+
+fn choose_language(root: &std::path::Path, code: &str) {
+    crate::profile::ProfileRoot(root.into())
+        .write("onboarding", &json!({"language": code}))
+        .unwrap();
+}
+
+#[test]
+fn listed_and_changed_settings_follow_the_saved_display_language() {
+    let english = tempfile::tempdir().unwrap();
+    choose_language(english.path(), "en");
+    let listed = run(english.path(), json!({}));
+    let show = listed["show"].as_str().unwrap();
+    assert!(
+        show.starts_with("Current settings\n- Theme (ui.theme): light"),
+        "{show}"
+    );
+    assert!(show.contains("- Stall warning (minutes) (jobs.stall-minutes): 30"));
+    assert!(show.contains("- Default Chrome profile for links (chrome.links)"));
+    assert!(!show.chars().any(|c| ('가'..='힣').contains(&c)), "{show}");
+    for row in listed["settings"].as_array().unwrap() {
+        let choices = row["choices"].as_str().unwrap_or("");
+        assert!(
+            !choices.chars().any(|c| ('가'..='힣').contains(&c)),
+            "{row}"
+        );
+    }
+    let changed = run(
+        english.path(),
+        json!({"changes":[{"key":"ui.theme","value":"dark"},{"key":"sleep.window","value":"09:00-18:00"}]}),
+    );
+    let show = changed["show"].as_str().unwrap();
+    assert!(show.starts_with("Changed settings\n- Theme (ui.theme): light → dark · Applies to the app screen right away"), "{show}");
+    assert!(
+        show.contains("off → 09:00-18:00 · Applies to keep awake within a minute"),
+        "{show}"
+    );
+
+    let korean = tempfile::tempdir().unwrap();
+    choose_language(korean.path(), "ko");
+    let listed = run(korean.path(), json!({}));
+    let show = listed["show"].as_str().unwrap();
+    assert!(
+        show.starts_with("현재 설정\n- 테마 (ui.theme): light"),
+        "{show}"
+    );
+    assert!(show.contains("- 멈춤 경고 (분) (jobs.stall-minutes): 30"));
+    assert!(show.contains("- Chrome 링크 기본 프로필 (chrome.links)"));
+    let changed = run(
+        korean.path(),
+        json!({"changes":[{"key":"ui.theme","value":"dark"},{"key":"sleep.window","value":"09:00-18:00"}]}),
+    );
+    let show = changed["show"].as_str().unwrap();
+    assert!(
+        show.starts_with("바꾼 설정\n- 테마 (ui.theme): light → dark · 앱 화면에 바로 반영"),
+        "{show}"
+    );
+    assert!(
+        show.contains("off → 09:00-18:00 · 1분 안에 잠자기 방지에 반영"),
+        "{show}"
+    );
+}
+
+#[test]
+fn preset_names_follow_the_display_language_and_refusals_speak_english_to_the_model() {
+    let english = tempfile::tempdir().unwrap();
+    choose_language(english.path(), "en");
+    assert_eq!(value(english.path(), "tier-preset"), "Default");
+    let refused = run(
+        english.path(),
+        json!({"changes":[{"key":"jobs.stall-minutes","value":"0"}]}),
+    );
+    assert_eq!(
+        refused["error"],
+        "jobs.stall-minutes: Use a number of minutes from 1 to 1440."
+    );
+    let korean = tempfile::tempdir().unwrap();
+    choose_language(korean.path(), "ko");
+    assert_eq!(value(korean.path(), "tier-preset"), "기본");
+    let refused = run(
+        korean.path(),
+        json!({"changes":[{"key":"jobs.stall-minutes","value":"0"}]}),
+    );
+    assert_eq!(
+        refused["error"],
+        "jobs.stall-minutes: Use a number of minutes from 1 to 1440."
+    );
 }

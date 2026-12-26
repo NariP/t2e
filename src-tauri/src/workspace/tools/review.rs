@@ -206,22 +206,31 @@ fn start(
             "paths": paths,
         }));
     }
+    let language = crate::language::Language::read(ctx.root);
+    let count = paths.len();
+    let files = paths.join(", ");
+    let default = language.text("Default", "기본값");
+    let (first, second) = (first.unwrap_or(default), second.unwrap_or(default));
+    let instruction = if instruction.is_empty() {
+        language.text("(none)", "(없음)")
+    } else {
+        instruction
+    };
     approval::ask(
         ctx,
         approval::Ask {
             tool: "review",
             call: &call_key,
-            title: format!("상호 리뷰 시작 · {}개 파일", paths.len()),
-            details: format!(
-                "대상 파일: {}\n첫 리뷰어: {}\n두 번째 리뷰어: {}\n지시사항: {}",
-                paths.join(", "),
-                first.unwrap_or("기본값"),
-                second.unwrap_or("기본값"),
-                if instruction.is_empty() {
-                    "(없음)"
-                } else {
-                    instruction
-                }
+            title: language.text(
+                format!(
+                    "Start cross-review · {count} {}",
+                    if count == 1 { "file" } else { "files" }
+                ),
+                format!("상호 리뷰 시작 · {count}개 파일"),
+            ),
+            details: language.text(
+                format!("Files: {files}\nFirst reviewer: {first}\nSecond reviewer: {second}\nInstructions: {instruction}"),
+                format!("대상 파일: {files}\n첫 리뷰어: {first}\n두 번째 리뷰어: {second}\n지시사항: {instruction}"),
             ),
             operation: "create",
         },

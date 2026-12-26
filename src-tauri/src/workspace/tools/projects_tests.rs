@@ -337,6 +337,7 @@ fn bot_chat(f: &mut Fixture, projects: Vec<String>) -> (String, String) {
 
 #[test]
 fn create_waits_for_approval_then_connects_once_with_the_original_name() {
+    crate::language::pretend_system_language(crate::language::Language::Korean);
     let f = fixture();
     let thread = &f.today_thread;
     let mut args = json!({"action":"create","name":"Research Notes","org":"work"});
@@ -762,6 +763,7 @@ fn project_folder_card_describes_files_and_does_not_move_by_default() {
 #[test]
 fn project_folder_move_keeps_links_and_thumbnails_and_rolls_back_failures() {
     use std::fs;
+    crate::language::pretend_system_language(crate::language::Language::Korean);
     for fail in [true, false] {
         let mut f = fixture();
         let bot = "today:work".to_owned();
@@ -946,4 +948,117 @@ fn project_folder_two_consecutive_delegations_share_the_created_working_director
         std::fs::read_dir(target.parent().unwrap()).unwrap().count(),
         1
     );
+}
+
+#[test]
+fn project_cards_folder_warnings_and_refusals_follow_the_display_language() {
+    use crate::language::{pretend_system_language, Language};
+    let cases = [
+        (
+            Language::English,
+            "Connect project · Custom App",
+            "Organization: work\nFolder: ",
+            "Disconnect project · Custom App",
+            "Change the default project folder",
+            "Organization: work\nPath: ",
+            "\nCurrent files: clips · 2 items · 5 B",
+            "There is a link pointing outside the folder, so it can't be moved automatically.",
+            "Choose a work folder without spaces, other than your home or the app data folder.",
+            "Choose an existing folder.",
+        ),
+        (
+            Language::Korean,
+            "프로젝트 연결 · Custom App",
+            "조직: work\n폴더: ",
+            "프로젝트 연결 해제 · Custom App",
+            "기본 프로젝트 폴더 변경",
+            "조직: work\n경로: ",
+            "\n현재 파일: clips · 2개 · 5 B",
+            "폴더 밖을 가리키는 링크가 있어 자동으로 옮길 수 없어요.",
+            "홈이나 앱 데이터 폴더를 제외하고 공백 없는 작업 폴더를 선택해 주세요.",
+            "기존 폴더를 선택해 주세요.",
+        ),
+    ];
+    for (language, connect, place, disconnect, folder, path, files, link, refused, missing) in cases
+    {
+        pretend_system_language(language);
+        let mut f = fixture();
+        let events = RefCell::new(vec![]);
+        let fresh = tempfile::tempdir().unwrap();
+        let canonical = fresh.path().canonicalize().unwrap();
+        let args = json!({"action":"connect","path":canonical,"name":"Custom App","org":"work"});
+        let asked = run(&f, &f.today_thread, false, args.clone(), &events).unwrap();
+        assert_eq!(asked["approvalRequired"]["title"], connect);
+        assert_eq!(
+            asked["approvalRequired"]["details"],
+            format!("{place}{}", canonical.display())
+        );
+        let mut approved = args;
+        approved["confirmToken"] = asked["approvalRequired"]["token"].clone();
+        let done = run(&f, &f.today_thread, false, approved, &events).unwrap();
+        let id = done["connected"]["id"].clone();
+        let asked = run(
+            &f,
+            &f.today_thread,
+            false,
+            json!({"action":"disconnect","projectId":id}),
+            &events,
+        )
+        .unwrap();
+        assert_eq!(asked["approvalRequired"]["title"], disconnect);
+
+        let chosen = f.home.path().canonicalize().unwrap().join("chosen");
+        std::fs::create_dir_all(&chosen).unwrap();
+        let card = manage(
+            &f,
+            &f.today_thread,
+            json!({"action":"folder","org":"work","path":chosen}),
+        )
+        .unwrap();
+        assert_eq!(card["approvalRequired"]["title"], folder);
+        assert_eq!(
+            manage(
+                &f,
+                &f.today_thread,
+                json!({"action":"folder","org":"work","path":f.home.path()})
+            )
+            .unwrap_err(),
+            refused
+        );
+        assert_eq!(
+            manage(
+                &f,
+                &f.today_thread,
+                json!({"action":"folder","org":"work","path":"/nonexistent/place"})
+            )
+            .unwrap_err(),
+            missing
+        );
+
+        let thread = conversation(&mut f.db, "today:work", "Today");
+        let clips = f.dir.path().join("agent-home").join(&thread).join("clips");
+        std::fs::create_dir_all(&clips).unwrap();
+        std::fs::write(clips.join("a.png"), b"image").unwrap();
+        std::os::unix::fs::symlink("../../other", clips.join("escape")).unwrap();
+        let card = manage(
+            &f,
+            &thread,
+            json!({"action":"create","name":"Film","org":"work"}),
+        )
+        .unwrap();
+        let meta = &card["approvalRequired"];
+        assert_eq!(meta["title"], "작업용 프로젝트 만들기 · Film");
+        let details = meta["details"].as_str().unwrap();
+        assert!(details.starts_with(path), "{details}");
+        assert!(details.contains(files), "{details}");
+        assert!(details.ends_with(&format!("\n{link}")), "{details}");
+        f.db.execute("INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES(?,?,'live:d','run','approval','card','[]','{}')",params![meta["projectDecision"].as_str(),thread]).unwrap();
+        let preview = folders::request(
+            f.dir.path(),
+            &f.db,
+            &json!({"decision":meta["projectDecision"]}),
+        )
+        .unwrap();
+        assert_eq!(preview["warning"], link);
+    }
 }
