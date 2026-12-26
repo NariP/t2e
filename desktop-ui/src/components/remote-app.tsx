@@ -14,6 +14,7 @@ import {
   type Identity,
   actionError,
   deviceIdentity,
+  followMacLanguage,
   pairingError,
   phoneError,
   usePairingCode,
@@ -187,6 +188,7 @@ export default function RemoteApp() {
         syncFailures.current = 0;
         setSyncNotice("");
         setReady(true);
+        followMacLanguage(device.language);
         setOrganizations(device.directory);
         setIdentity(device);
         const orgs = device.organizations;

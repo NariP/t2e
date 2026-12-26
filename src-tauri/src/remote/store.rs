@@ -311,7 +311,7 @@ pub fn access(db: &mut Connection, token: &str, command: Command, time: i64) -> 
             text,
         } => super::clients::incoming(&tx, &orgs, &device, &thread_id, request_id, &text, time)?,
         Command::Identity => {
-            json!({"organization":orgs.first(),"organizations":orgs,"writable":writable})
+            json!({"organization":orgs.first(),"organizations":orgs,"writable":writable,"language":crate::language::Language::for_database(&tx).code()})
         }
         Command::Today { day } => {
             json!({"writable":writable,"items":super::dashboard::today(&tx,&orgs,&day)?})

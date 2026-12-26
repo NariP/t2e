@@ -1,3 +1,4 @@
+use crate::language::Language;
 use axum::{
     body::Body,
     http::header,
@@ -52,7 +53,23 @@ fn mime(path: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
-pub(super) fn serve(load: &Loader, uri: &str) -> Option<Response> {
+const PAGE_OPENING: &str = r#"<html lang="en">"#;
+
+fn in_display_language(page: Vec<u8>, language: Language) -> Vec<u8> {
+    let page = match String::from_utf8(page) {
+        Ok(page) => page,
+        Err(not_text) => return not_text.into_bytes(),
+    };
+    let code = language.code();
+    page.replacen(
+        PAGE_OPENING,
+        &format!(r#"<html lang="{code}" data-display-language="{code}">"#),
+        1,
+    )
+    .into_bytes()
+}
+
+pub(super) fn serve(load: &Loader, uri: &str, language: Language) -> Option<Response> {
     let path = uri.strip_prefix('/')?;
     if path.split('/').any(|part| {
         part.starts_with('.')
@@ -84,5 +101,10 @@ pub(super) fn serve(load: &Loader, uri: &str) -> Option<Response> {
         "sw.js" => Some(include_bytes!("../../../integrations/mobile/sw.js").to_vec()),
         _ => None,
     })?;
+    let bytes = if path == "remote/index.html" {
+        in_display_language(bytes, language)
+    } else {
+        bytes
+    };
     Some(([(header::CONTENT_TYPE, content_type)], Body::from(bytes)).into_response())
 }

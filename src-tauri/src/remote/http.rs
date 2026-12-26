@@ -353,13 +353,13 @@ async fn page(
     response
 }
 async fn asset(State(c): State<Context>, uri: axum::http::Uri) -> Response {
-    let loader = c.assets;
+    let loader = c.assets.clone();
     tokio::task::spawn_blocking(move || {
         let path = match uri.path() {
             "/remote/" => "/remote",
             path => path,
         };
-        super::assets::serve(&loader, path)
+        super::assets::serve(&loader, path, crate::language::Language::read(&c.root))
     })
     .await
     .ok()

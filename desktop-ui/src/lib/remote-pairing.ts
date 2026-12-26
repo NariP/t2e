@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState } from "react";
-import { displayLanguage, errorMessage } from "./error-text";
+import { displayLanguage, errorMessage, setDisplayLanguage } from "./error-text";
 import { normalizeRemoteOrganizations } from "./host-commands";
 import { organizationName } from "./orgs";
 import { currentText } from "./translation.ts";
@@ -33,7 +33,11 @@ export type Identity = {
   execute: boolean;
   expires: number;
   organizations: string[];
+  language?: "en" | "ko";
 };
+export function followMacLanguage(language: Identity["language"]) {
+  if (language && language !== displayLanguage()) setDisplayLanguage(language);
+}
 export async function deviceIdentity(): Promise<Identity> {
   const [response, rows] = await Promise.all([
     remoteFetch(
@@ -67,6 +71,7 @@ export async function deviceIdentity(): Promise<Identity> {
     execute: row.writable === true,
     expires: row.expires,
     organizations,
+    language: row.language === "en" || row.language === "ko" ? row.language : undefined,
   };
 }
 

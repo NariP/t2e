@@ -101,6 +101,62 @@ async fn remote_assets_are_restricted_to_the_bundle() {
     }
 }
 
+fn choose_language(root: &std::path::Path, language: &str) {
+    crate::profile::ProfileRoot(root.into())
+        .write("onboarding", &json!({ "language": language }))
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_phone_page_starts_in_the_language_chosen_on_the_mac() {
+    let dir = tempfile::tempdir().unwrap();
+    let router = http::with_assets(
+        dir.path().into(),
+        ORIGIN.into(),
+        Default::default(),
+        std::sync::Arc::new(|path| {
+            (path == "remote/index.html")
+                .then(|| include_bytes!("../../../desktop-ui/remote/index.html").to_vec())
+        }),
+        super::Host {
+            answer: None,
+            resume: std::sync::Arc::new(|_| {}),
+            app: None,
+        },
+    );
+    for language in ["ko", "en"] {
+        choose_language(dir.path(), language);
+        let res = send(&router, "/remote", "", Value::Null).await;
+        assert_eq!(res.status(), 200);
+        let bytes = to_bytes(res.into_body(), 65536).await.unwrap();
+        let page = String::from_utf8_lossy(&bytes);
+        assert!(
+            page.contains(&format!(
+                r#"<html lang="{language}" data-display-language="{language}">"#
+            )),
+            "{language}: {}",
+            page.lines().nth(1).unwrap_or_default()
+        );
+        assert!(page.contains(r#"<div id="root"></div>"#), "{language}");
+    }
+}
+
+#[tokio::test]
+async fn a_paired_phone_is_told_the_language_chosen_on_the_mac() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = database(dir.path()).unwrap();
+    let token = phone(&mut db, true);
+    let router = http::router(dir.path().into(), ORIGIN.into());
+    for language in ["ko", "en"] {
+        choose_language(dir.path(), language);
+        let res = send(&router, "/api/command", &token, json!({"kind":"identity"})).await;
+        assert_eq!(res.status(), 200);
+        let bytes = to_bytes(res.into_body(), 65536).await.unwrap();
+        let identity: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(identity["language"], language);
+    }
+}
+
 #[tokio::test]
 async fn home_screen_files_come_from_the_bundle_brand_and_the_service_worker() {
     let dir = tempfile::tempdir().unwrap();

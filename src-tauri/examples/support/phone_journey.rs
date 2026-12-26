@@ -55,6 +55,8 @@ async fn phone_pairs_with_desktop_and_forgets_revoked_conversation() {
         ]
     });
     root.write("organizations", &directory).unwrap();
+    root.write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
     let mut db = model::database(&root.0).unwrap();
     thread(
         &mut db,

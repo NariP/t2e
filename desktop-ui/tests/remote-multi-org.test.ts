@@ -1124,6 +1124,27 @@ test("phone Git reviews the preview before submitting its confirmation token", a
   assert.equal(requests[2].token, "reviewed");
 });
 
+test("an open phone switches to the language the Mac reports", async (t) => {
+  const view = await paired(t, false, true);
+  const w = view.doc.defaultView;
+  const mac = w.fetch;
+  let chosen = "ko";
+  w.fetch = async (url: string, init: RequestInit) => {
+    const reply = await mac(url, init);
+    if (url !== "/api/command") return reply;
+    const identity = await reply.json();
+    return { ...reply, json: async () => ({ ...identity, language: chosen }) };
+  };
+  const composer = (label: string) => view.doc.querySelector(`textarea[aria-label="${label}"]`);
+  await view.find(() => composer("원격 작업 요청"), "Korean composer");
+  chosen = "en";
+  w.dispatchEvent(new w.Event("online"));
+  await view.find(() => composer("Remote task request"), "English composer");
+  chosen = "ko";
+  w.dispatchEvent(new w.Event("online"));
+  await view.find(() => composer("원격 작업 요청"), "Korean composer again");
+});
+
 test("phone memory editor is available only to writable devices", async (t) => {
   for (const writable of [true, false]) {
     const view = await paired(t, false, writable);

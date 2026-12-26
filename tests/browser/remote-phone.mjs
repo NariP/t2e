@@ -88,14 +88,19 @@ try {
   const shell = await send("/remote");
   assert.equal(shell.status, 200);
   assert.match(shell.headers.get("content-type"), /text\/html/);
-  assert.match(await shell.text(), /<div id="root"><\/div>/);
+  const page = await shell.text();
+  assert.match(page, /<div id="root"><\/div>/);
+  const servedLanguage = /<html[^>]* data-display-language="([a-z]+)"/u.exec(page)?.[1];
+  assert.equal(servedLanguage, "ko");
   phone = mountDesktop(
     bundle,
     {},
     {
       path: `${address}/remote`,
       visible: true,
+      language: "en",
       configureWindow(w) {
+        w.document.documentElement.dataset.displayLanguage = servedLanguage;
         w.isTauri = false;
         w.__TAURI_INTERNALS__ = undefined;
         w.fetch = (url, init = {}) => send(String(url), init);

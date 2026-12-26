@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { type TestContext, test } from "node:test";
 import { buildUi, mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
-import { systemLanguage } from "../src/lib/system-language.ts";
+import { startingLanguage, systemLanguage } from "../src/lib/system-language.ts";
 
 const root = resolve(import.meta.dirname, "..");
 let desktop: Promise<string> | undefined;
@@ -34,7 +34,7 @@ async function buildDesktop() {
   return bundle.outputFiles[0].text;
 }
 
-function open(t: TestContext, reported: string) {
+function open(t: TestContext, reported: string, served?: string) {
   desktop ??= buildDesktop();
   return desktop.then((code) => {
     const view = mountDesktop(
@@ -47,8 +47,10 @@ function open(t: TestContext, reported: string) {
         },
       },
       {
-        configureWindow: (w: Window) =>
-          Object.defineProperty(w.navigator, "language", { configurable: true, value: reported }),
+        configureWindow: (w: Window) => {
+          Object.defineProperty(w.navigator, "language", { configurable: true, value: reported });
+          if (served) w.document.documentElement.dataset.displayLanguage = served;
+        },
       },
     );
     t.after(() => view.close());
@@ -79,6 +81,29 @@ for (const [reported, language, menu] of [
   test(`a first run on a ${reported} system starts in ${language}`, async (t) => {
     const view = await open(t, reported);
     assert.equal(view.doc.documentElement.lang, language);
+    await view.find(
+      () => view.doc.querySelector("#main-navigation")?.getAttribute("aria-label") === menu,
+      menu,
+    );
+  });
+}
+
+test("a language the Mac wrote into the page wins over the language of the browser", () => {
+  assert.equal(startingLanguage("ko", "en-US"), "ko");
+  assert.equal(startingLanguage("en", "ko-KR"), "en");
+  for (const unknown of [undefined, "", "ja"]) {
+    assert.equal(startingLanguage(unknown, "ko-KR"), "ko");
+    assert.equal(startingLanguage(unknown, "en-US"), "en");
+  }
+});
+
+for (const [served, reported, menu] of [
+  ["ko", "en-US", "주 메뉴"],
+  ["en", "ko-KR", "Main menu"],
+] as const) {
+  test(`a page the Mac served in ${served} starts in ${served} on a ${reported} browser`, async (t) => {
+    const view = await open(t, reported, served);
+    assert.equal(view.doc.documentElement.lang, served);
     await view.find(
       () => view.doc.querySelector("#main-navigation")?.getAttribute("aria-label") === menu,
       menu,
