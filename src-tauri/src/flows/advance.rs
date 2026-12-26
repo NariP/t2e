@@ -311,7 +311,11 @@ pub(super) fn advance(
         }
         if f.steps.iter().all(|s| s.state == "done") {
             f.state = "done".into();
-            let report=format!("All {} steps of the flow \"{}\" are done.\nCheck each step's result.\nReport only what was completed and what still needs checking.\nDo not start new work.",f.steps.len(),f.draft.title);
+            let report = finished_report(
+                crate::language::Language::for_database(&tx),
+                &f.draft.title,
+                f.steps.len(),
+            );
             crate::workspace::model::followups::add(&tx, thread, &report, f.options.clone())?;
             save(&tx, &mut f)?;
             tx.commit().map_err(err)?;
@@ -412,4 +416,20 @@ pub(super) fn advance(
         save(&tx, &mut f)?;
         tx.commit().map_err(err)?;
     }
+}
+
+pub(super) fn finished_report(
+    language: crate::language::Language,
+    title: &str,
+    steps: usize,
+) -> String {
+    let english = if steps == 1 {
+        format!("The only step of the flow \"{title}\" is done.\nCheck its result.\nReport only what was completed and what still needs checking.\nDo not start new work.")
+    } else {
+        format!("All {steps} steps of the flow \"{title}\" are done.\nCheck each step's result.\nReport only what was completed and what still needs checking.\nDo not start new work.")
+    };
+    language.text(
+        english,
+        format!("플로우 ‘{title}’의 {steps}개 단계가 끝났어요. 각 단계 결과를 확인하고 완료 내용과 남은 확인 사항만 사용자에게 보고하세요. 새 작업을 시작하지 마세요."),
+    )
 }
