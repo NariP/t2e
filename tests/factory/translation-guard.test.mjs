@@ -110,3 +110,19 @@ test("the report names each problem with file and line and ends with one summary
   assert.equal(clean.problems, 0);
   assert.deepEqual(clean.lines, ["Translation guard: 0 problem(s)."]);
 });
+
+test("the bridge translator imported from its language module is checked the same way", () => {
+  const code = [
+    "import { text } from './language.ts';",
+    "const a = text('Deploys.', '배포해요');",
+    "const b = text('Script step: {reason}', '스크립트 단계: {reason}', { reason });",
+    "const c = text(`Script step: ${reason}`, `스크립트 단계: ${reason}`);",
+    "const d = text(reason, '이유');",
+  ].join("\n");
+  assert.deepEqual(lines("integrations/agent-bridge/risk.ts", code), [4, 5]);
+});
+
+test("a function that happens to be called text is not checked without the language module", () => {
+  const code = ["import { text } from './format.ts';", "const a = text(value, other);"].join("\n");
+  assert.deepEqual(lines("integrations/agent-bridge/format.ts", code), []);
+});

@@ -78,6 +78,24 @@ fn parity_scope_and_rules_reach_every_start() {
 }
 
 #[test]
+fn every_start_tells_the_bridge_the_display_language() {
+    let f = fixture();
+    for language in ["ko", "en"] {
+        crate::profile::ProfileRoot(f.profile.path().into())
+            .write("onboarding", &json!({ "language": language }))
+            .unwrap();
+        let start = capture(
+            &f,
+            RunnerId::Claude,
+            &format!("language-{language}"),
+            "hello",
+            RECEIVED,
+        );
+        assert_eq!(start["language"], language);
+    }
+}
+
+#[test]
 fn parity_feedback_is_bounded_and_scoped() {
     let mut f = fixture();
     let db = database(f.profile.path()).unwrap();

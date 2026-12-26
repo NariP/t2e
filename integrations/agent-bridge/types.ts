@@ -55,6 +55,7 @@ export interface RunConfig {
   devServerRoot?: string;
   org?: string;
   allOrganizations?: boolean;
+  language?: string;
   claudePath?: string;
   codexPath?: string;
   packet?: unknown;

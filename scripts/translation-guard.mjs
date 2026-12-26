@@ -4,13 +4,14 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseSync, traverse } from "@babel/core";
 
-const ROOTS = ["desktop-ui/src", "addons"];
+const ROOTS = ["desktop-ui/src", "addons", "integrations/agent-bridge"];
 const SKIPPED = /(?:^|\/)(?:node_modules|target|dist|gen|build|vendor|fixtures|\.out)\//u;
 const TEST = /(?:\.(?:test|spec)\.[a-z]+$|(?:^|\/)(?:tests|__tests__)\/)/u;
 const GENERATED = /(?:\.generated\.ts|\.d\.mts|\.d\.ts)$/u;
 const SCRIPT = /\.tsx?$/u;
 const CONVENTIONAL = ["t", "text"];
 const TRANSLATION_TYPE = "Text";
+const LANGUAGE_MODULE = /(?:^|\/)language(?:\.[cm]?ts)?$/u;
 
 export const ADVICE =
   'A translation call takes fixed text: put the changing parts in as named values, e.g. t("{count} items", "... {count} ...", { count }).';
@@ -34,9 +35,11 @@ function translatorsOf(ast) {
   const typed = new Set();
   let knowsTranslation = false;
   traverse(ast, {
-    ImportSpecifier({ node }) {
+    ImportSpecifier({ node, parent }) {
       const imported = node.imported.name ?? node.imported.value;
-      if (imported === "useText" || imported === TRANSLATION_TYPE) knowsTranslation = true;
+      const isBridgeTranslator = imported === "text" && LANGUAGE_MODULE.test(parent.source.value);
+      if (imported === "useText" || imported === TRANSLATION_TYPE || isBridgeTranslator)
+        knowsTranslation = true;
     },
     VariableDeclarator({ node }) {
       const isFromUseText =

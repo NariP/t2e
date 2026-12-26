@@ -28,6 +28,7 @@ import {runCodex} from './run-codex.ts';
 import {runGemini} from './run-gemini.ts';
 import {runApi} from './run-api.ts';
 import {answerLight} from './light.ts';
+import {showIn} from './language.ts';
 import {OFFLINE_FAILURE,endpoint,reachable,watchNetwork} from './network-watch.ts';
 import type {NetworkWatch} from './network-watch.ts';
 import {externalSessions} from './external-sessions.ts';
@@ -161,6 +162,7 @@ input.on("line", async (line) => {
     const message: Inbound = JSON.parse(line);
     if (!config && ["start", "catalog", "capabilities", "limits", "external_sessions", "session_inquiry", "light"].includes(message.type)) {
       config = message as RunConfig;
+      showIn(config.language);
       verifier.configure(config);
       offer(config.actions, config.tools, Boolean(config.botChat), config.overlay);
       helpOnce=helpReader(config.givenHelp??{},(action,digest)=>emit({type:"help_given",action,digest}));

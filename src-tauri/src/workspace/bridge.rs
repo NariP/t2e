@@ -406,6 +406,7 @@ fn start(request: &Request, resume: Option<&str>, memory: Option<&str>, bot_task
         "sessionId":request.thread,
         "org":agent.org,
         "allOrganizations":agent.all_organizations,
+        "language":crate::language::Language::read(request.root).code(),
         "cwd":request.cwd,
         "prompt":agent.message,
         "task":agent.task,
