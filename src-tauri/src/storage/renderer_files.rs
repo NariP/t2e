@@ -1,5 +1,5 @@
 use super::{media, outputs, project_host::project_folder};
-use crate::{profile::ProfileRoot, workspace::model::database};
+use crate::{language::Language, profile::ProfileRoot, workspace::model::database};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::params;
@@ -68,11 +68,12 @@ fn artifact_rows(root: &Path, project_id: &str, date: &str) -> Result<Vec<Projec
     Ok(rows)
 }
 pub(crate) fn thread_folders(root: &Path, thread: &str) -> Result<Vec<PathBuf>> {
+    let language = Language::read(root);
     let db = database(root)?;
-    let space: String =
-        crate::workspace::model::thread_space(&db, thread).map_err(|_| "대화를 찾을 수 없어요.")?;
+    let space: String = crate::workspace::model::thread_space(&db, thread)
+        .map_err(|_| language.text("This chat can't be found.", "대화를 찾을 수 없어요."))?;
     let mut nothing = PathBuf::new();
-    let mut folders = conversation_folders(root, &space, thread, &mut nothing)?;
+    let mut folders = conversation_folders(root, &space, thread, &mut nothing, language)?;
     let home = root.join("agent-home").join(thread);
     for (_, target) in transfers(&db, &home, &space, thread)? {
         folders.extend(target.parent().map(Path::to_path_buf));
@@ -114,6 +115,7 @@ fn conversation_folders(
     space: &str,
     thread: &str,
     requested: &mut PathBuf,
+    language: Language,
 ) -> Result<Vec<PathBuf>> {
     let db = database(root)?;
     let source: Option<String> = db
@@ -122,7 +124,7 @@ fn conversation_folders(
             params![thread, space],
             |r| r.get(0),
         )
-        .map_err(|_| "대화를 찾을 수 없어요.")?;
+        .map_err(|_| language.text("This chat can't be found.", "대화를 찾을 수 없어요."))?;
     let running = crate::organizations::project_git::run_directory(&db, thread, source.clone())
         .ok()
         .flatten();
@@ -144,7 +146,7 @@ fn conversation_folders(
             };
             return Ok(vec![target
                 .parent()
-                .ok_or("대상 폴더가 없어요.")?
+                .ok_or(language.text("The target folder is missing.", "대상 폴더가 없어요."))?
                 .to_owned()]);
         }
     }
@@ -193,12 +195,13 @@ pub(crate) fn conversation_media(
     thread: Option<&str>,
     path: &str,
 ) -> Result<(Vec<u8>, &'static str)> {
+    let language = Language::read(root);
     let mut requested = PathBuf::from(path);
     if requested.is_absolute() {
-        return read_resolved(&requested);
+        return read_resolved(&requested, language);
     }
     let folders = match thread {
-        Some(thread) => conversation_folders(root, space, thread, &mut requested)?,
+        Some(thread) => conversation_folders(root, space, thread, &mut requested, language)?,
         None => vec![project_folder(root, space)?],
     };
     let requested = requested.as_path();
@@ -221,26 +224,39 @@ pub(crate) fn conversation_media(
         .iter()
         .find(|(folder, relative)| folder.join(relative).exists())
         .or(places.first())
-        .ok_or("이 대화의 폴더 밖에 있는 파일입니다.")?;
+        .ok_or(language.text(
+            "This file is outside this chat's folders.",
+            "이 대화의 폴더 밖에 있는 파일입니다.",
+        ))?;
     let inside = relative
         .components()
         .all(|c| matches!(c, Component::Normal(_)));
     if inside {
-        return read_resolved(&folder.join(relative));
+        return read_resolved(&folder.join(relative), language);
     }
-    read_media(folder, relative)
+    read_media(folder, relative, language)
 }
-fn read_resolved(path: &Path) -> Result<(Vec<u8>, &'static str)> {
-    let file = path.canonicalize().map_err(|_| "파일이 지워졌어요.")?;
-    let folder = file.parent().ok_or("파일이 지워졌어요.")?;
-    let name = PathBuf::from(file.file_name().ok_or("파일이 지워졌어요.")?);
-    read_media(folder, &name)
+fn read_resolved(path: &Path, language: Language) -> Result<(Vec<u8>, &'static str)> {
+    let deleted = language.text("The file was deleted.", "파일이 지워졌어요.");
+    let file = path.canonicalize().map_err(|_| deleted)?;
+    let folder = file.parent().ok_or(deleted)?;
+    let name = PathBuf::from(file.file_name().ok_or(deleted)?);
+    read_media(folder, &name, language)
 }
-fn read_media(folder: &Path, relative: &Path) -> Result<(Vec<u8>, &'static str)> {
+fn read_media(
+    folder: &Path,
+    relative: &Path,
+    language: Language,
+) -> Result<(Vec<u8>, &'static str)> {
     let item = outputs::describe(folder, relative)?;
     let mime = media::mime(&item.name).filter(|_| item.kind != "document");
     let Some(mime) = mime.filter(|_| item.bytes <= 64 * 1024 * 1024) else {
-        return Err("이 파일은 Finder에서 열어 주세요.".into());
+        return Err(language
+            .text(
+                "Open this file in Finder.",
+                "이 파일은 Finder에서 열어 주세요.",
+            )
+            .into());
     };
     let mut bytes = Vec::with_capacity(item.bytes as usize);
     for i in 0..item.bytes.div_ceil(media::CHUNK as u64) {
@@ -264,11 +280,20 @@ fn attachment_bytes(
     digest: &str,
     image_only: bool,
 ) -> Result<(Vec<u8>, &'static str)> {
+    let language = Language::read(&root.0);
     let db = database(&root.0)?;
-    let (thread,name,size):(String,String,i64)=db.query_row("SELECT l.thread_id,l.name,o.size FROM media_links l JOIN media_store.media_objects o ON o.digest=l.digest JOIN threads t ON t.id=l.thread_id WHERE t.space_id=? AND l.digest=? ORDER BY l.rowid LIMIT 1",params![project_id,digest],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|_|"프로젝트에서 첨부 파일을 찾을 수 없어요.")?;
-    let mime = media::mime(&name).ok_or("지원하지 않는 미디어 형식입니다.")?;
+    let (thread,name,size):(String,String,i64)=db.query_row("SELECT l.thread_id,l.name,o.size FROM media_links l JOIN media_store.media_objects o ON o.digest=l.digest JOIN threads t ON t.id=l.thread_id WHERE t.space_id=? AND l.digest=? ORDER BY l.rowid LIMIT 1",params![project_id,digest],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|_|language.text("The attachment can't be found in this project.", "프로젝트에서 첨부 파일을 찾을 수 없어요."))?;
+    let mime = media::mime(&name).ok_or(language.text(
+        "This media format isn't supported.",
+        "지원하지 않는 미디어 형식입니다.",
+    ))?;
     if !(0..=64 * 1024 * 1024).contains(&size) || image_only && !mime.starts_with("image/") {
-        return Err("첨부 파일의 종류나 크기를 확인해 주세요.".into());
+        return Err(language
+            .text(
+                "Check the attachment's type and size.",
+                "첨부 파일의 종류나 크기를 확인해 주세요.",
+            )
+            .into());
     }
     let mut bytes = Vec::with_capacity(size as usize);
     for i in 0..(size as usize).div_ceil(media::CHUNK) {
@@ -285,12 +310,17 @@ pub(crate) fn attachment(
     let (bytes, mime) = attachment_bytes(root, project_id, digest, image_only)?;
     Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
 }
-pub(super) fn save_download(folder: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf> {
+pub(super) fn save_download(
+    folder: &Path,
+    name: &str,
+    bytes: &[u8],
+    language: Language,
+) -> Result<PathBuf> {
     let name = Path::new(name)
         .file_name()
         .and_then(|n| n.to_str())
         .filter(|n| !n.chars().any(char::is_control))
-        .ok_or("파일 이름을 확인해 주세요.")?;
+        .ok_or(language.text("Check the file name.", "파일 이름을 확인해 주세요."))?;
     let (stem, ext) = match name.rsplit_once('.') {
         Some((stem, ext)) if !stem.is_empty() => (stem, format!(".{ext}")),
         _ => (name, String::new()),
@@ -314,7 +344,12 @@ pub(super) fn save_download(folder: &Path, name: &str, bytes: &[u8]) -> Result<P
             Err(e) => return Err(err(e)),
         }
     }
-    Err("같은 이름의 파일이 너무 많아요.".into())
+    Err(language
+        .text(
+            "There are too many files with the same name.",
+            "같은 이름의 파일이 너무 많아요.",
+        )
+        .into())
 }
 #[tauri::command(async)]
 pub fn media_download(
@@ -325,18 +360,35 @@ pub fn media_download(
     attachment_id: Option<String>,
     name: String,
 ) -> Result<String> {
+    let language = Language::read(&root.0);
     if crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
-        return Err("격리된 프로필에서는 다운로드 폴더에 저장하지 않아요.".into());
+        return Err(language
+            .text(
+                "An isolated profile doesn't save to the Downloads folder.",
+                "격리된 프로필에서는 다운로드 폴더에 저장하지 않아요.",
+            )
+            .into());
     }
     let (bytes, _) = match (attachment_id, path) {
         (Some(id), _) => attachment_bytes(&root, &project_id, &id, false)?,
         (None, Some(path)) => {
             conversation_media(&root.0, &project_id, session_id.as_deref(), &path)?
         }
-        (None, None) => return Err("저장할 파일을 찾지 못했어요.".into()),
+        (None, None) => {
+            return Err(language
+                .text(
+                    "Couldn't find the file to save.",
+                    "저장할 파일을 찾지 못했어요.",
+                )
+                .into())
+        }
     };
-    let home = std::env::var_os("HOME").ok_or("다운로드 폴더를 찾지 못했어요.")?;
-    let saved = save_download(&PathBuf::from(home).join("Downloads"), &name, &bytes)?;
+    let home = std::env::var_os("HOME").ok_or(language.text(
+        "Couldn't find the Downloads folder.",
+        "다운로드 폴더를 찾지 못했어요.",
+    ))?;
+    let downloads = PathBuf::from(home).join("Downloads");
+    let saved = save_download(&downloads, &name, &bytes, language)?;
     Ok(saved.to_string_lossy().into_owned())
 }
 #[tauri::command(async)]

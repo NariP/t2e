@@ -21,7 +21,7 @@ impl Rpc<'_> {
     }
     pub(super) fn suggestions(&mut self, args: &Value) -> Result<Value> {
         if !self.shares_all()? {
-            return Err("봇 제안은 모든 조직을 공유한 기기에서만 볼 수 있어요.".into());
+            return Err(super::BOT_SUGGESTIONS_NEED_EVERY_ORGANIZATION.into());
         }
         let operation = field(args, "operation")?;
         match operation {

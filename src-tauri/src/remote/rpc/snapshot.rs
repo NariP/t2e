@@ -185,8 +185,8 @@ impl Rpc<'_> {
             .cloned()
             .collect();
         let today = if self.space("today").is_ok() {
-            projects
-                .push(json!({"id":"today","name":"오늘","org":"all","path":"","assistant":true}));
+            let name = self.language().text("Today", "오늘");
+            projects.push(json!({"id":"today","name":name,"org":"all","path":"","assistant":true}));
             model::active_today(self.db)?
         } else {
             None
@@ -205,10 +205,16 @@ impl Rpc<'_> {
                 } else {
                     Value::Null
                 };
+                let language = self.language();
                 item["details"] = json!(match status["account"].as_str() {
-                    Some(login) => format!("연결됨 · @{login}"),
-                    None if org.is_empty() => "조직 선택 필요".to_owned(),
-                    None => "연결 안 됨".to_owned(),
+                    Some(login) => language.text(
+                        format!("Connected · @{login}"),
+                        format!("연결됨 · @{login}"),
+                    ),
+                    None if org.is_empty() => language
+                        .text("Choose an organization", "조직 선택 필요")
+                        .to_owned(),
+                    None => language.text("Not connected", "연결 안 됨").to_owned(),
                 });
             }
             approvals_by_thread

@@ -108,7 +108,7 @@ fn attach(app: &AppHandle, root: &ProfileRoot) -> Result<(), String> {
     };
     let owner = host.ns_window().map_err(crate::err)?;
     if !unsafe { t2e_command_bar_attach(owner, event) } {
-        return Err("티이 오버레이의 화면을 준비하지 못했어요.".into());
+        return Err("Could not attach the Tii Overlay window.".into());
     }
     ATTACHED.store(true, Ordering::Release);
     Ok(())

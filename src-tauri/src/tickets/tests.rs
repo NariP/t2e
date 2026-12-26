@@ -18,8 +18,17 @@ fn act(db: &mut Connection, data: Value) -> Value {
     model::mutate(db, serde_json::from_value(data).unwrap()).unwrap()
 }
 
+fn speak(f: &Fixture, language: &str) {
+    ProfileRoot(f.profile.path().to_path_buf())
+        .write("onboarding", &json!({ "language": language }))
+        .unwrap();
+}
+
 fn fixture() -> Fixture {
     let (profile, mut db) = profile_database();
+    ProfileRoot(profile.path().to_path_buf())
+        .write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
     let folders = folders(2);
     let project = create_project(&mut db, folders[0].path(), "personal");
     let other = create_project(&mut db, folders[1].path(), "personal");
@@ -256,4 +265,105 @@ fn restoring_takes_only_archived_conversations() {
     let done = commit(&root, &ticket).unwrap();
     assert_eq!(done["state"], "done", "{done}");
     assert_eq!(archived(&f, &f.sibling), Some(false));
+}
+
+#[test]
+fn session_cards_and_outcomes_follow_the_display_language() {
+    let mut f = fixture();
+    let root = f.profile.path().to_owned();
+    let card_text = |card: &Value| {
+        json!({
+            "title": card["title"],
+            "summary": card["summary"],
+            "confirm": card["confirmLabel"],
+            "rows": card["rows"],
+            "warnings": card["warnings"],
+        })
+    };
+    speak(&f, "en");
+    let english = prepare(&f, "archive", &[&f.sibling, &f.third]);
+    assert_eq!(
+        card_text(&review(&root, &english).unwrap()),
+        json!({
+            "title": "Archive 2 chats",
+            "summary": "Archived chats can be restored from the archive.",
+            "confirm": "Archive",
+            "rows": [{"label":"Chat","value":"Old draft"},{"label":"Chat","value":"Scratch"}],
+            "warnings": null,
+        })
+    );
+    let done = commit(&root, &english).unwrap();
+    assert_eq!(done["message"], "Archived 2 chats.");
+    act(
+        &mut f.db,
+        json!({"kind":"archiveThread","id":f.third,"archived":false}),
+    );
+    speak(&f, "ko");
+    let korean = prepare(&f, "restore", &[&f.sibling]);
+    assert_eq!(
+        card_text(&review(&root, &korean).unwrap()),
+        json!({
+            "title": "대화 1개 복원",
+            "summary": "보관함의 대화를 대화 목록으로 되돌려요.",
+            "confirm": "복원",
+            "rows": [{"label":"대화","value":"Old draft"}],
+            "warnings": null,
+        })
+    );
+    assert_eq!(
+        commit(&root, &korean).unwrap()["message"],
+        "대화 1개를 복원했어요."
+    );
+    act(
+        &mut f.db,
+        json!({"kind":"archiveThread","id":f.sibling,"archived":true}),
+    );
+    let deleting = prepare(&f, "delete", &[&f.sibling]);
+    let card = review(&root, &deleting).unwrap();
+    assert_eq!(card["title"], "대화 1개 삭제");
+    assert_eq!(
+        card["summary"],
+        "보관된 대화와 그 대화에만 쓰인 첨부를 지워요."
+    );
+    assert_eq!(card["confirmLabel"], "삭제");
+    assert_eq!(
+        card["warnings"],
+        json!(["삭제한 대화와 첨부는 되돌릴 수 없어요."])
+    );
+    act(
+        &mut f.db,
+        json!({"kind":"archiveThread","id":f.sibling,"archived":false}),
+    );
+    assert_eq!(
+        commit(&root, &deleting).unwrap_err(),
+        "대상 대화가 바뀌었어요. 다시 확인해 주세요."
+    );
+    speak(&f, "en");
+    assert_eq!(
+        commit(&root, &deleting).unwrap_err(),
+        "The chats have changed. Check again."
+    );
+    let lock = crate::workspace::thread_lock(&root, &f.sibling).unwrap();
+    lock.try_lock().unwrap();
+    let busy = prepare(&f, "archive", &[&f.sibling]);
+    let card = review(&root, &busy).unwrap();
+    assert_eq!(card["title"], "Archive 1 chat");
+    assert_eq!(
+        card["warnings"],
+        json!(["‘Old draft’ is replying right now. If it's still replying when you confirm, it won't be archived."])
+    );
+    assert_eq!(
+        commit(&root, &busy).unwrap_err(),
+        "‘Old draft’ is replying. Check again after the reply finishes."
+    );
+    speak(&f, "ko");
+    assert_eq!(
+        commit(&root, &busy).unwrap_err(),
+        "‘Old draft’ 대화가 응답 중이에요. 응답이 끝난 뒤 다시 확인해 주세요."
+    );
+    let busy = prepare(&f, "archive", &[&f.sibling]);
+    assert_eq!(
+        review(&root, &busy).unwrap()["warnings"],
+        json!(["‘Old draft’ 대화는 지금 응답 중이에요. 확정할 때도 응답 중이면 보관하지 않아요."])
+    );
 }

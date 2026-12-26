@@ -4,10 +4,6 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 const LIMIT: usize = 24;
-const HINT: (&str, &str) = (
-    "창을 눌러 고르기 · 다시 누르면 빼기 · Enter 완료 · Esc 취소",
-    "Click a window to pick it · Click again to drop it · Enter to finish · Esc to cancel",
-);
 
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -205,7 +201,12 @@ pub fn command_bar_pick(
     root: tauri::State<'_, ProfileRoot>,
 ) -> Result<(), String> {
     if view.label() != LABEL {
-        return Err("티이 오버레이에서 실행해 주세요.".into());
+        return Err(Language::read(&root.0)
+            .text(
+                "Run this from the Tii Overlay.",
+                "티이 오버레이에서 실행해 주세요.",
+            )
+            .into());
     }
     #[cfg(target_os = "macos")]
     {
@@ -222,7 +223,10 @@ pub fn command_bar_pick(
         let request = serde_json::json!({
             "windows": windows,
             "selected": chosen(&windows, &preferences.windows),
-            "hint": Language::read(&root.0).text(HINT.1, HINT.0).to_owned(),
+            "hint": Language::read(&root.0).text(
+                "Click a window to pick it · Click again to drop it · Enter to finish · Esc to cancel",
+                "창을 눌러 고르기 · 다시 누르면 빼기 · Enter 완료 · Esc 취소",
+            ),
         });
         *PICKING.lock().map_err(crate::err)? = Some((app.clone(), windows));
         app.run_on_main_thread(move || native::pick(&request, picked))

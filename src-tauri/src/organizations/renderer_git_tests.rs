@@ -428,3 +428,76 @@ fn only_html_files_open_in_the_browser() {
         assert!(!is_page(Path::new(path)), "{path}");
     }
 }
+
+#[test]
+fn code_view_errors_follow_the_display_language() {
+    let (_dir, root, _project, bot, _today) = plain_profile();
+    let errors = |root: &ProfileRoot| {
+        [
+            view_for(root, Some(&bot), None, "nope", &Value::Null).unwrap_err(),
+            view_for(root, None, None, "files", &Value::Null).unwrap_err(),
+            view_for(root, Some("missing"), None, "files", &Value::Null).unwrap_err(),
+            view_for(root, Some(&bot), Some("p"), "files", &Value::Null).unwrap_err(),
+            view_for(root, Some(&bot), None, "file", &Value::Null).unwrap_err(),
+            view_for(root, Some(&bot), None, "file", &json!({"path": "gone.txt"})).unwrap_err(),
+            view_for(
+                root,
+                Some(&bot),
+                None,
+                "file",
+                &json!({"path": "reference"}),
+            )
+            .unwrap_err(),
+            page_for(root, Some(&bot), None, &json!({"path": "a.txt"})).unwrap_err(),
+            page_for(root, Some(&bot), None, &json!({"path": "gone.html"})).unwrap_err(),
+            show(root, Some(&bot), None, &json!({"path": "a.txt"}), true).unwrap_err(),
+            show(root, Some(&bot), None, &json!({"path": "a.txt"}), false).unwrap_err(),
+        ]
+    };
+    let english = errors(&root);
+    assert_eq!(
+        english,
+        [
+            "This code view isn't supported.",
+            "Choose a project.",
+            "This chat can't be found.",
+            "This chat's project has changed.",
+            "Choose a file.",
+            "The file was deleted.",
+            "Only files can be opened.",
+            "Only HTML files can be shown as a page.",
+            "The file was deleted.",
+            "Only HTML files open in the browser.",
+            "An isolated profile doesn't open Finder.",
+        ]
+    );
+    root.write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
+    let korean = errors(&root);
+    assert_eq!(
+        korean,
+        [
+            "지원하지 않는 코드 조회입니다.",
+            "프로젝트를 선택해 주세요.",
+            "대화를 찾을 수 없어요.",
+            "대화의 프로젝트가 변경됐어요.",
+            "파일을 선택해 주세요.",
+            "파일이 지워졌어요.",
+            "파일만 열 수 있어요.",
+            "HTML 파일만 화면으로 볼 수 있어요.",
+            "파일이 지워졌어요.",
+            "HTML 파일만 브라우저에서 열 수 있어요.",
+            "격리된 프로필에서는 Finder를 열지 않아요.",
+        ]
+    );
+}
+
+#[test]
+fn a_folder_that_is_not_a_repository_says_so_in_the_display_language() {
+    let (_dir, root, _project, _bot, _today) = plain_profile();
+    let status = |root: &ProfileRoot| serde_json::to_value(diff_for(root, "p").unwrap()).unwrap();
+    assert_eq!(status(&root)["status"], "Not a Git repository.");
+    root.write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
+    assert_eq!(status(&root)["status"], "Git 저장소가 아닙니다.");
+}

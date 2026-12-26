@@ -170,24 +170,23 @@ pub fn command_bar_offer(
 }
 
 fn not_run(held: &Held, reason: &NotRun, language: Language) -> String {
-    let (ko, en) = match (held, reason) {
-        (Held::File { .. }, NotRun::Changed) => (
-            "묻는 사이 파일이 바뀌어서 열지 않았어요. 다시 요청해 주세요.",
+    let text = match (held, reason) {
+        (Held::File { .. }, NotRun::Changed) => language.text(
             "The file changed in the meantime, so it was not opened. Ask again.",
+            "묻는 사이 파일이 바뀌어서 열지 않았어요. 다시 요청해 주세요.",
         ),
         (Held::File { .. }, NotRun::Failed(_)) => {
-            ("파일을 열지 못했어요.", "The file could not be opened.")
+            language.text("The file could not be opened.", "파일을 열지 못했어요.")
         }
-        (Held::Message { .. }, NotRun::Changed) => (
-            "그 사이 글이나 받는 창이 바뀌어서 보내지 않았어요. 다시 요청해 주세요.",
+        (Held::Message { .. }, NotRun::Changed) => language.text(
             "The text or its window changed, so nothing was sent. Ask again.",
+            "그 사이 글이나 받는 창이 바뀌어서 보내지 않았어요. 다시 요청해 주세요.",
         ),
-        (Held::Message { .. }, NotRun::Failed(_)) => (
-            "보냈는지 확인하지 못했어요. 받는 창을 확인해 주세요.",
+        (Held::Message { .. }, NotRun::Failed(_)) => language.text(
             "Could not confirm that it was sent. Check the window.",
+            "보냈는지 확인하지 못했어요. 받는 창을 확인해 주세요.",
         ),
     };
-    let text = language.text(en, ko);
     match (held, reason) {
         (Held::Message { .. }, NotRun::Failed(reason)) if !reason.is_empty() => {
             format!("{text} ({reason})")

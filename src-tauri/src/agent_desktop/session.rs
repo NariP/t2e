@@ -15,7 +15,7 @@ use std::{
 const MAX_GENERATIONS: usize = 8;
 const MAX_NAMESPACES: usize = 64;
 const NAMESPACE_TTL: Duration = Duration::from_secs(2 * 60 * 60);
-const BUSY: &str = "다른 Mac 앱 제어 요청이 진행 중이에요.";
+const BUSY: &str = "Another Mac app control request is in progress.";
 
 struct Generation {
     refs: HashSet<String>,
@@ -37,7 +37,7 @@ impl NamespaceData {
             .rev()
             .find(|generation| generation.refs.contains(reference))
             .map(|generation| &generation.scope)
-            .ok_or_else(|| "이 대화에서 새 snapshot을 읽고 반환된 ref를 사용해 주세요.".into())
+            .ok_or_else(|| "Take a new snapshot in this chat and use a ref it returns.".into())
     }
 
     pub(super) fn register(&mut self, tree: &Value, scope: TargetScope) {
@@ -251,7 +251,9 @@ pub(super) fn with_namespace<T>(
     f: impl FnOnce(&str, &mut NamespaceData) -> Result<T, String>,
 ) -> Result<T, String> {
     let key = NamespaceKey {
-        root: root.canonicalize().map_err(|_| "앱 제어 저장 경로 오류")?,
+        root: root
+            .canonicalize()
+            .map_err(|_| "The app control storage path is invalid.")?,
         id: namespace_id(org, thread),
     };
     let in_use = lock_registry()

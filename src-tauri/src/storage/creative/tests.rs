@@ -316,6 +316,8 @@ fn a_bot_lists_engines_and_a_free_workflow_on_the_users_own_server_runs_once_to_
 #[test]
 fn a_conversation_generation_waits_for_its_confirmation_card_before_anything_is_queued() {
     let (_dir, root, db) = without_studio();
+    root.write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
     let manifest = music_manifest();
     let source=crate::artifacts::handle(&root.0,json!({"op":"install","origin":"local:mureka","context":{"organization":"personal"},"bundle":{"manifest":manifest,"files":{}}})).unwrap();
     let id = source["id"].as_str().unwrap();
@@ -426,4 +428,23 @@ fn panel_keeps_history_and_scopes_actions_to_visible_jobs() {
     )
     .unwrap();
     assert_eq!(list(None), json!([]));
+}
+
+#[test]
+fn a_stale_job_action_says_so_in_the_display_language() {
+    let (_dir, root, _db) = fresh();
+    let cancel = || {
+        super::handle(
+            &root,
+            super::Action::Cancel {
+                org: "personal".into(),
+                id: "missing".into(),
+            },
+        )
+        .unwrap_err()
+    };
+    assert_eq!(cancel(), "The task's status has changed. Check again.");
+    root.write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
+    assert_eq!(cancel(), "작업 상태가 바뀌었어요. 다시 확인해 주세요.");
 }

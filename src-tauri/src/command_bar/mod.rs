@@ -15,7 +15,7 @@ mod window;
 mod windows;
 pub use windows::*;
 
-use crate::profile::ProfileRoot;
+use crate::{language::Language, profile::ProfileRoot};
 use serde::{Deserialize, Serialize};
 use std::{
     sync::Mutex,
@@ -83,7 +83,13 @@ fn owner(view: &Webview) -> Result<(), String> {
     if view.label() == LABEL {
         Ok(())
     } else {
-        Err("티이 오버레이에서 실행해 주세요.".into())
+        let root = view.state::<ProfileRoot>();
+        Err(Language::read(&root.0)
+            .text(
+                "Run this from the Tii Overlay.",
+                "티이 오버레이에서 실행해 주세요.",
+            )
+            .into())
     }
 }
 

@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{language::Language, profile::ProfileRoot, workspace};
 use std::time::Instant;
-use tauri::{AppHandle, State, Webview};
+use tauri::{AppHandle, Manager, State, Webview};
 
 #[tauri::command(async)]
 pub fn command_bar_state(
@@ -147,7 +147,12 @@ pub async fn command_bar_submit(
 ) -> Result<Work, String> {
     owner(&view)?;
     if crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
-        return Err("격리 프로필에서는 개인 AI를 실행할 수 없어요.".into());
+        return Err(Language::read(&root.0)
+            .text(
+                "An isolated profile can't run your personal AI.",
+                "격리 프로필에서는 개인 AI를 실행할 수 없어요.",
+            )
+            .into());
     }
     if attach_context {
         super::windows::refresh(&app, &settings(&root)?);
@@ -353,7 +358,9 @@ pub fn command_bar_decide(
                 )
                 .to_owned());
         }
-        let work = bar.task.work().ok_or("실행 중인 대화가 없어요.")?;
+        let work = bar.task.work().ok_or(
+            Language::read(&root.0).text("No chat is running.", "실행 중인 대화가 없어요."),
+        )?;
         conversation::decide(&root, work, &id, answer)?;
         workspace::schedule_drain(&app, work.session_id.clone());
         bar.card = None;
@@ -434,7 +441,13 @@ pub fn command_bar_fit(
 ) -> Result<(), String> {
     owner(&view)?;
     if !height.is_finite() {
-        return Err("티이 오버레이 크기를 확인해 주세요.".into());
+        let root = app.state::<ProfileRoot>();
+        return Err(Language::read(&root.0)
+            .text(
+                "Check the Tii Overlay size.",
+                "티이 오버레이 크기를 확인해 주세요.",
+            )
+            .into());
     }
     window::fit(&app, height, window::surface(card), window::surface(menu));
     Ok(())
@@ -450,9 +463,10 @@ pub fn command_bar_drag(view: Webview, app: AppHandle) -> Result<(), String> {
 #[tauri::command(async)]
 pub fn command_bar_input(view: Webview, app: AppHandle, answer: bool) -> Result<(), String> {
     owner(&view)?;
+    let language = Language::read(&app.state::<ProfileRoot>().0);
     apply_bar(&app, |bar| {
         if answer && bar.card.is_none() {
-            return Err("응답할 카드가 없어요.");
+            return Err(language.text("There's no card to answer.", "응답할 카드가 없어요."));
         }
         bar.answer(answer);
         Ok(())

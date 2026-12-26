@@ -228,7 +228,7 @@ impl Sending {
         let body = args["body"]
             .as_str()
             .filter(|body| words::holds(&script.text, body))
-            .ok_or("body에는 스크립트가 써 넣은 글을 그대로 넣어 주세요.")?
+            .ok_or("Set body to the exact text the script types.")?
             .to_owned();
         let request = script.request.clone();
         self.scripted = None;
@@ -331,13 +331,11 @@ impl Sending {
                     || words::holds(script, body)
                     || words::holds(earlier, body)
             })
-            .ok_or("body에는 스크립트가 보내는 글을 그대로 넣어 주세요.")?;
+            .ok_or("Set body to the exact text the script sends.")?;
         let is_from_field = field.as_ref().is_some_and(|field| *field == body);
         let to = match self.draft.as_ref().filter(|_| is_from_field) {
             Some(draft) => draft.to.clone(),
-            None => given("to")
-                .ok_or("to에는 받는 사람을 넣어 주세요.")?
-                .to_owned(),
+            None => given("to").ok_or("Set to to the recipient.")?.to_owned(),
         };
         self.scripted = None;
         let draft = self.draft.take_if(|_| is_from_field);
@@ -369,7 +367,7 @@ impl Sending {
 fn answered(args: &Value) -> Result<Option<&str>, String> {
     match args["draft"].as_str() {
         Some(answer) if !ANSWERS.contains(&answer) => {
-            Err(format!("draft는 {} 중 하나여야 해요.", ANSWERS.join(", ")))
+            Err(format!("draft must be one of {}.", ANSWERS.join(", ")))
         }
         answer => Ok(answer),
     }

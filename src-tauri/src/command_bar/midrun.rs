@@ -101,9 +101,9 @@ pub(super) fn ask(
         };
         let _ = send.send(crate::workspace::run_one_shot(&root, context, options));
     });
-    receive
-        .recv_timeout(DECIDE_WITHIN)
-        .map_err(|_| "빠른 판단이 늦어 실행 중인 작업에 맡겨요.".to_owned())?
+    receive.recv_timeout(DECIDE_WITHIN).map_err(|_| {
+        "The quick decision took too long; leaving it to the running task.".to_owned()
+    })?
 }
 
 pub(crate) fn notes(held: (Option<FrontWindow>, Vec<Value>)) -> Value {

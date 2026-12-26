@@ -1316,6 +1316,21 @@ async fn a_phone_shows_the_preset_a_bot_uses_and_moves_a_visible_bot_to_another(
     .await;
     assert_eq!(
         listed["presets"],
+        json!([{"id":"default","name":"Default"},{"id":"lean","name":"Lean"}])
+    );
+    crate::profile::ProfileRoot(dir.path().to_path_buf())
+        .write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
+    let korean = rpc(
+        &router,
+        &reader,
+        "tier_presets",
+        json!({"operation":"list"}),
+        200,
+    )
+    .await;
+    assert_eq!(
+        korean["presets"],
         json!([{"id":"default","name":"기본"},{"id":"lean","name":"Lean"}])
     );
     assert_eq!(
@@ -1735,7 +1750,15 @@ async fn github_connection_on_phone_is_status_only_even_for_writable_devices() {
     let snapshot = rpc(&router, &writer, "workspace_state", json!({}), 200).await;
     let card = &snapshot["sessions"][0]["approvals"][0];
     assert_eq!(card["kind"], "gitConnection");
-    assert_eq!(card["details"], "연결됨 · @chosen");
+    assert_eq!(card["details"], "Connected · @chosen");
+    crate::profile::ProfileRoot(root.path().to_path_buf())
+        .write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
+    let korean = rpc(&router, &writer, "workspace_state", json!({}), 200).await;
+    assert_eq!(
+        korean["sessions"][0]["approvals"][0]["details"],
+        "연결됨 · @chosen"
+    );
     assert!(card["code"].is_null());
     let args = json!({"sessionId":"conversation","approvalId":card["id"],"allow":true,"answers":{"org":"shared"}});
     rpc(&router, &writer, "answer_work", args, 403).await;

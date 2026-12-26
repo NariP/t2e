@@ -6,9 +6,9 @@ pub(super) const HEADED: &str = "--headed";
 const ACTION_TIMEOUT_MS: u64 = 5_000;
 const SNAPSHOT_TIMEOUT_MS: u64 = 8_000;
 const MAX_GET_CHARS: u64 = 8_000;
-const UNKNOWN: &str = "지원하지 않는 Mac 앱 제어 동작입니다.";
+const UNKNOWN: &str = "Unsupported Mac app control action.";
 pub(super) const BLOCKED: &str =
-    "이 앱은 조작하지 않도록 막혀 있어요. 설정의 티이 오버레이 탭에서 풀 수 있어요.";
+    "This app is blocked from control. The user can unblock it in the Tii Overlay tab of Settings.";
 
 const SECRET_APPS: &[&str] = &[
     "securityagent",
@@ -134,7 +134,7 @@ fn valid_app(name: &str) -> bool {
 fn app_name(args: &Value) -> Result<&str, String> {
     let app = field(args, "app")?.trim();
     if !valid_app(app) {
-        return Err("앱 이름을 확인해 주세요.".into());
+        return Err("Give a valid app name.".into());
     }
     if is_blocked_app(app, "") || running_identities(app).iter().any(blocked_identity) {
         return Err(BLOCKED.into());
@@ -146,7 +146,7 @@ fn field<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
     args[key]
         .as_str()
         .filter(|s| !s.is_empty() && !s.contains('\0'))
-        .ok_or_else(|| format!("{key} 값이 필요해요."))
+        .ok_or_else(|| format!("{key} is required."))
 }
 
 fn optional_string<'a>(args: &'a Value, key: &str) -> Result<Option<&'a str>, String> {
@@ -163,7 +163,7 @@ fn integer(args: &Value, key: &str, min: u64, max: u64, default: u64) -> Result<
     args[key]
         .as_u64()
         .filter(|v| (min..=max).contains(v))
-        .ok_or_else(|| format!("{key}는 {min}~{max} 사이의 정수여야 해요."))
+        .ok_or_else(|| format!("{key} must be an integer from {min} to {max}."))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -242,7 +242,7 @@ impl Snapshot {
     ) -> Result<Self, String> {
         let mode = optional_string(options, "observe")?.unwrap_or("auto");
         if !["auto", "full", "interactive"].contains(&mode) {
-            return Err("observe는 auto, full, interactive 중 하나여야 해요.".into());
+            return Err("observe must be auto, full or interactive.".into());
         }
         let interactive_only =
             options["interactiveOnly"].as_bool().unwrap_or(false) || mode == "interactive";
@@ -432,14 +432,14 @@ fn snapshot_request(args: &Value, state: &NamespaceData) -> Result<Request<'stat
         .transpose()?;
     let window_id = optional_string(args, "windowId")?;
     if window_id.is_some_and(|id| !valid_window(id)) {
-        return Err("list_windows에서 반환된 windowId를 사용하세요.".into());
+        return Err("Use a windowId returned by list_windows.".into());
     }
     let surface = optional_string(args, "surface")?.unwrap_or("window");
     if !["window", "menu", "menubar", "sheet", "popover", "alert"].contains(&surface) {
-        return Err("지원하지 않는 화면 종류입니다.".into());
+        return Err("Unsupported surface.".into());
     }
     if surface != "window" && args["skeleton"] == true {
-        return Err("메뉴와 대화상자는 skeleton을 사용하지 마세요.".into());
+        return Err("Do not use skeleton for menus and dialogs.".into());
     }
     let root = optional_string(args, "root")?;
     let scope = if let Some(root) = root {
@@ -447,7 +447,7 @@ fn snapshot_request(args: &Value, state: &NamespaceData) -> Result<Request<'stat
         let wrong_app = app.is_some_and(|app| !scope.is_app(app, || resolve_app_target(args).ok()));
         let wrong_window = window_id.is_some_and(|id| Some(id) != scope.window_id.as_deref());
         if surface != "window" || scope.surface != "window" || wrong_app || wrong_window {
-            return Err("root는 같은 앱 창에서 반환된 ref와 함께 사용하세요.".into());
+            return Err("Use root with a ref returned from the same app window.".into());
         }
         scope.clone()
     } else {
@@ -470,7 +470,7 @@ fn get_request(args: &Value, state: &NamespaceData) -> Result<Request<'static>, 
     state.scope(reference)?;
     let property = optional_string(args, "property")?.unwrap_or("text");
     if !["text", "value", "title", "bounds", "role", "states"].contains(&property) {
-        return Err("지원하지 않는 속성입니다.".into());
+        return Err("Unsupported property.".into());
     }
     let offset = integer(args, "offset", 0, usize::MAX as u64, 0)? as usize;
     let max_chars = integer(args, "maxChars", 1, MAX_GET_CHARS, MAX_GET_CHARS)? as usize;
@@ -519,7 +519,7 @@ fn key_combo(args: &Value) -> Result<&str, String> {
         keys.len() <= 40 && !keys.starts_with('-') && keys.bytes().all(|b| b.is_ascii_graphic());
     is_combo
         .then_some(keys)
-        .ok_or_else(|| "keys는 return, escape, cmd+f 같은 키 하나나 단축키여야 해요.".into())
+        .ok_or_else(|| "keys must be one key or shortcut, such as return, escape or cmd+f.".into())
 }
 
 fn mutation<'a>(
@@ -548,7 +548,7 @@ fn mutation<'a>(
         Action::Scroll => {
             let direction = optional_string(args, "direction")?.unwrap_or("down");
             if !["up", "down", "left", "right"].contains(&direction) {
-                return Err("스크롤 방향 오류".into());
+                return Err("direction must be up, down, left or right.".into());
             }
             BatchEntry::Scroll {
                 target,
@@ -559,7 +559,7 @@ fn mutation<'a>(
         Action::SetValue | Action::Type | Action::Select => {
             let text = field(args, "text")?;
             if text.len() > 6000 {
-                return Err("입력은 6000바이트 이하로 제한돼요.".into());
+                return Err("text is limited to 6000 bytes.".into());
             }
             match action {
                 Action::SetValue => BatchEntry::SetValue {
@@ -588,7 +588,7 @@ fn mutation<'a>(
         optional_string(args, "waitForGone")?,
     ) {
         (None, None) => None,
-        (Some(_), Some(_)) => return Err("waitFor와 waitForGone 중 하나만 사용하세요.".into()),
+        (Some(_), Some(_)) => return Err("Use only one of waitFor and waitForGone.".into()),
         (present, gone) => {
             let (flag, selector) = present
                 .map(|s| ("--wait-for", s))
@@ -648,15 +648,15 @@ pub(super) fn parse<'a>(
         .as_object()
         .is_none_or(|o| o.keys().any(|k| !OPTIONS.contains(&k.as_str())))
     {
-        return Err("지원하지 않는 앱 제어 옵션입니다.".into());
+        return Err("Unsupported app control option.".into());
     }
     let action = Action::of(args).ok_or(UNKNOWN)?;
     if !args["activate"].is_null() {
         if action != Action::Launch {
-            return Err("activate는 launch에서만 사용할 수 있어요.".into());
+            return Err("activate works only with launch.".into());
         }
         if !args["activate"].is_boolean() {
-            return Err("activate는 불리언이어야 해요.".into());
+            return Err("activate must be a boolean.".into());
         }
     }
     match action {
@@ -668,7 +668,7 @@ pub(super) fn parse<'a>(
         ])),
         Action::Snapshot => snapshot_request(args, state),
         Action::Get => get_request(args, state),
-        _ if readonly => Err("읽기 전용 대화에서는 Mac 앱을 조작할 수 없어요.".into()),
+        _ if readonly => Err("Mac apps cannot be controlled from a read-only chat.".into()),
         Action::Launch => {
             let target = resolve_app_target(args)?;
             let mut argv = vec!["launch".into(), "--timeout=15000".into()];

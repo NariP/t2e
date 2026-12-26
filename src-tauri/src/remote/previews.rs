@@ -183,7 +183,12 @@ pub fn preview_create(
     path: String,
 ) -> Result<PreviewInfo, String> {
     let active = remote.0.lock().map_err(|_| "Remote service unavailable")?;
-    let service = active.as_ref().ok_or("먼저 원격 연결을 켜 주세요.")?;
+    let service = active
+        .as_ref()
+        .ok_or(crate::language::Language::read(&root.0).text(
+            "Turn on remote access first.",
+            "먼저 원격 연결을 켜 주세요.",
+        ))?;
     create(
         &root.0,
         &service.previews,

@@ -51,7 +51,7 @@ fn active_surface<'a>(before: &Value, after: &'a Value) -> Option<&'a str> {
 fn observation_failure(error: Value) -> Value {
     json!({
         "ok":false, "error":error, "retryAction":"forbidden",
-        "guidance":"변경 동작은 이미 실행되었어요. 같은 동작을 다시 실행하지 말고 snapshot 또는 list_windows로 현재 화면만 확인하세요."
+        "guidance":"The change already ran.\nDo not run the same action again.\nOnly check the current screen with snapshot or list_windows."
     })
 }
 
@@ -96,7 +96,7 @@ fn stopped_error(batch: &Value) -> Value {
         Some("output_limit") => "OUTPUT_LIMIT",
         _ => "MISSING_BATCH_RESULT",
     };
-    json!({"code":code, "message":"앱 제어 배치에서 결과를 확인하지 못했어요.", "stopped":stopped})
+    json!({"code":code, "message":"Could not confirm the result of the app control batch.", "stopped":stopped})
 }
 
 fn batch_args(scope: &TargetScope, entry: BatchEntry<'_>, snapshot: &Snapshot) -> Vec<String> {

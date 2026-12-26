@@ -1,5 +1,5 @@
-use super::{error, Draft, Env, Kind, Origin, Result, AGAIN};
-use crate::profile::ProfileRoot;
+use super::{error, Draft, Env, Kind, Origin, Result};
+use crate::{language::Language, profile::ProfileRoot};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -15,12 +15,12 @@ fn here(origin: &Origin) -> Value {
     json!({"org": origin.org, "projectId": origin.project.then(|| origin.space.clone())})
 }
 
-fn kind_label(kind: &str) -> &'static str {
+fn kind_label(kind: &str, language: Language) -> &'static str {
     match kind {
-        "workflow" => "워크플로",
-        "script" => "스크립트",
-        "connector" => "커넥터",
-        _ => "제작물",
+        "workflow" => language.text("Workflow", "워크플로"),
+        "script" => language.text("Script", "스크립트"),
+        "connector" => language.text("Connector", "커넥터"),
+        _ => language.text("Creation", "제작물"),
     }
 }
 
@@ -81,12 +81,14 @@ fn prepare(root: &Path, db: &Connection, origin: &Origin, args: &Value) -> Resul
         .filter(|t| !t.is_empty() && t.len() <= 20)
         .ok_or("Give 1–20 targets as [{org, projectId?}].")?;
     let mut grants: Vec<Value> = item["grants"].as_array().cloned().unwrap_or_default();
+    let language = Language::read(root);
+    let name = manifest["name"].as_str().unwrap_or("");
     let mut rows = vec![
+        (language.text("Item", "항목").to_owned(), name.to_owned()),
         (
-            "항목".to_owned(),
-            manifest["name"].as_str().unwrap_or("").to_owned(),
+            language.text("Type", "종류").to_owned(),
+            kind_label(kind, language).to_owned(),
         ),
-        ("종류".to_owned(), kind_label(kind).to_owned()),
     ];
     let mut added = 0;
     for target in targets {
@@ -111,27 +113,32 @@ fn prepare(root: &Path, db: &Connection, origin: &Origin, args: &Value) -> Resul
             }
             None => (
                 json!({"org": org, "projectId": null}),
-                format!("{org_name} 전체"),
+                language.text(format!("All of {org_name}"), format!("{org_name} 전체")),
             ),
         };
         if grants.contains(&grant) {
             continue;
         }
         grants.push(grant);
-        rows.push(("공유 대상".to_owned(), place));
+        rows.push((language.text("Share with", "공유 대상").to_owned(), place));
         added += 1;
     }
     if added == 0 {
         return Err("It is already shared with every target given.".into());
     }
     Ok(Draft {
-        title: format!("‘{}’ 공유", manifest["name"].as_str().unwrap_or("")),
+        title: language.text(format!("Share ‘{name}’"), format!("‘{name}’ 공유")),
         summary: Some(
-            "공유 대상은 같은 원본을 그대로 쓰고 고칠 수 있어요. 복사본은 만들지 않아요.".into(),
+            language
+                .text(
+                    "Those you share with use and edit the same original. No copy is made.",
+                    "공유 대상은 같은 원본을 그대로 쓰고 고칠 수 있어요. 복사본은 만들지 않아요.",
+                )
+                .into(),
         ),
         rows,
         warnings: vec![],
-        confirm: "공유".into(),
+        confirm: language.text("Share", "공유").into(),
         danger: false,
         payload: json!({
             "id": id,
@@ -145,13 +152,24 @@ fn prepare(root: &Path, db: &Connection, origin: &Origin, args: &Value) -> Resul
 }
 
 fn check(env: &Env, _: &Connection, _: &Origin, payload: &Value) -> Result<()> {
+    let language = Language::read(env.root);
     let item = crate::artifacts::handle(
         env.root,
         json!({"op":"get","id":payload["id"],"context":payload["context"]}),
     )
-    .map_err(|_| format!("공유할 원본을 찾을 수 없어요. {AGAIN}"))?;
+    .map_err(|_| {
+        language.text(
+            "The original to share can't be found. Check again.",
+            "공유할 원본을 찾을 수 없어요. 다시 확인해 주세요.",
+        )
+    })?;
     if item["revision"] != payload["revision"] {
-        return Err(format!("그사이 원본이 바뀌었어요. {AGAIN}"));
+        return Err(language
+            .text(
+                "The original changed in the meantime. Check again.",
+                "그사이 원본이 바뀌었어요. 다시 확인해 주세요.",
+            )
+            .into());
     }
     Ok(())
 }
@@ -161,12 +179,15 @@ fn commit(env: &Env, _: &mut Connection, payload: &Value) -> Result<(String, Val
         env.root,
         json!({"op":"share","id":payload["id"],"revision":payload["revision"],"grants":payload["grants"],"context":payload["context"]}),
     )?;
+    let name = payload["name"].as_str().unwrap_or("");
+    let added = &payload["added"];
+    let message = match Language::read(env.root) {
+        Language::English if added == 1 => format!("Shared ‘{name}’ with 1 more place."),
+        Language::English => format!("Shared ‘{name}’ with {added} more places."),
+        Language::Korean => format!("‘{name}’을(를) {added}곳에 더 공유했어요."),
+    };
     Ok((
-        format!(
-            "‘{}’을(를) {}곳에 더 공유했어요.",
-            payload["name"].as_str().unwrap_or(""),
-            payload["added"]
-        ),
+        message,
         json!({"artifactId": payload["id"], "grants": shared["grants"], "revision": shared["revision"]}),
     ))
 }

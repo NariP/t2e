@@ -1,4 +1,5 @@
-use super::{error, Draft, Env, Kind, Origin, Result, AGAIN};
+use super::{error, Draft, Env, Kind, Origin, Result};
+use crate::language::Language;
 use crate::workspace::model::{self, Mutation};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -40,11 +41,66 @@ impl Action {
             Action::Delete => "delete",
         }
     }
-    fn verb(self) -> &'static str {
+    fn verb(self, language: Language) -> &'static str {
         match self {
-            Action::Archive => "보관",
-            Action::Restore => "복원",
-            Action::Delete => "삭제",
+            Action::Archive => language.text("Archive", "보관"),
+            Action::Restore => language.text("Restore", "복원"),
+            Action::Delete => language.text("Delete", "삭제"),
+        }
+    }
+    fn title(self, count: usize, language: Language) -> String {
+        let one = count == 1;
+        match (self, one) {
+            (Action::Archive, true) => {
+                language.text("Archive 1 chat".to_owned(), "대화 1개 보관".to_owned())
+            }
+            (Action::Archive, false) => language.text(
+                format!("Archive {count} chats"),
+                format!("대화 {count}개 보관"),
+            ),
+            (Action::Restore, true) => {
+                language.text("Restore 1 chat".to_owned(), "대화 1개 복원".to_owned())
+            }
+            (Action::Restore, false) => language.text(
+                format!("Restore {count} chats"),
+                format!("대화 {count}개 복원"),
+            ),
+            (Action::Delete, true) => {
+                language.text("Delete 1 chat".to_owned(), "대화 1개 삭제".to_owned())
+            }
+            (Action::Delete, false) => language.text(
+                format!("Delete {count} chats"),
+                format!("대화 {count}개 삭제"),
+            ),
+        }
+    }
+    fn done(self, count: usize, language: Language) -> String {
+        let one = count == 1;
+        match (self, one) {
+            (Action::Archive, true) => language.text(
+                "Archived 1 chat.".to_owned(),
+                "대화 1개를 보관했어요.".to_owned(),
+            ),
+            (Action::Archive, false) => language.text(
+                format!("Archived {count} chats."),
+                format!("대화 {count}개를 보관했어요."),
+            ),
+            (Action::Restore, true) => language.text(
+                "Restored 1 chat.".to_owned(),
+                "대화 1개를 복원했어요.".to_owned(),
+            ),
+            (Action::Restore, false) => language.text(
+                format!("Restored {count} chats."),
+                format!("대화 {count}개를 복원했어요."),
+            ),
+            (Action::Delete, true) => language.text(
+                "Deleted 1 chat.".to_owned(),
+                "대화 1개를 삭제했어요.".to_owned(),
+            ),
+            (Action::Delete, false) => language.text(
+                format!("Deleted {count} chats."),
+                format!("대화 {count}개를 삭제했어요."),
+            ),
         }
     }
 }
@@ -136,9 +192,10 @@ fn draft(
         }
         targets.push(found);
     }
+    let language = Language::read(root);
     let mut rows: Vec<(String, String)> = targets
         .iter()
-        .map(|t| ("대화".to_owned(), t.title.clone()))
+        .map(|t| (language.text("Chat", "대화").to_owned(), t.title.clone()))
         .collect();
     let mut warnings = vec![];
     let mut payload = json!({"ids": ids});
@@ -146,41 +203,68 @@ fn draft(
         Action::Archive => {
             for t in &targets {
                 if replying(root, &t.id)? {
-                    warnings.push(format!(
-                        "‘{}’ 대화는 지금 응답 중이에요. 확정할 때도 응답 중이면 보관하지 않아요.",
-                        t.title
+                    let title = &t.title;
+                    warnings.push(language.text(
+                        format!("‘{title}’ is replying right now. If it's still replying when you confirm, it won't be archived."),
+                        format!("‘{title}’ 대화는 지금 응답 중이에요. 확정할 때도 응답 중이면 보관하지 않아요."),
                     ));
                 }
             }
-            "보관한 대화는 보관함에서 다시 꺼낼 수 있어요."
+            language.text(
+                "Archived chats can be restored from the archive.",
+                "보관한 대화는 보관함에서 다시 꺼낼 수 있어요.",
+            )
         }
-        Action::Restore => "보관함의 대화를 대화 목록으로 되돌려요.",
+        Action::Restore => language.text(
+            "Moves the archived chats back to the chat list.",
+            "보관함의 대화를 대화 목록으로 되돌려요.",
+        ),
         Action::Delete => {
             let review = plan(db, &ids).map_err(|_| {
                 "Some of these archived conversations are still in use (a reply or generation is pending). Try again after they finish.".to_owned()
             })?;
             let attachments = review["attachments"].as_array().map_or(0, Vec::len);
             if attachments > 0 {
-                rows.push(("함께 지우는 첨부".into(), format!("{attachments}개")));
+                rows.push((
+                    language
+                        .text("Attachments deleted with them", "함께 지우는 첨부")
+                        .into(),
+                    language.text(format!("{attachments}"), format!("{attachments}개")),
+                ));
             }
             payload["review"] = review;
-            warnings.push("삭제한 대화와 첨부는 되돌릴 수 없어요.".into());
-            "보관된 대화와 그 대화에만 쓰인 첨부를 지워요."
+            warnings.push(
+                language
+                    .text(
+                        "Deleted chats and attachments can't be restored.",
+                        "삭제한 대화와 첨부는 되돌릴 수 없어요.",
+                    )
+                    .into(),
+            );
+            language.text(
+                "Deletes the archived chats and the attachments used only by them.",
+                "보관된 대화와 그 대화에만 쓰인 첨부를 지워요.",
+            )
         }
     };
     Ok(Draft {
-        title: format!("대화 {}개 {}", targets.len(), action.verb()),
+        title: action.title(targets.len(), language),
         summary: Some(summary.into()),
         rows,
         warnings,
-        confirm: action.verb().into(),
+        confirm: action.verb(language).into(),
         danger: action == Action::Delete,
         payload,
     })
 }
 
-fn changed() -> String {
-    format!("대상 대화가 바뀌었어요. {AGAIN}")
+fn changed(language: Language) -> String {
+    language
+        .text(
+            "The chats have changed. Check again.",
+            "대상 대화가 바뀌었어요. 다시 확인해 주세요.",
+        )
+        .into()
 }
 
 fn check(
@@ -190,24 +274,26 @@ fn check(
     origin: &Origin,
     payload: &Value,
 ) -> Result<()> {
+    let language = Language::read(env.root);
     let ids = ids(&payload["ids"]);
     if ids.is_empty() || ids.contains(&origin.thread) {
-        return Err(changed());
+        return Err(changed(language));
     }
     for id in &ids {
-        let found = target(db, origin, id)?.ok_or_else(changed)?;
+        let found = target(db, origin, id)?.ok_or_else(|| changed(language))?;
         if found.archived != (action != Action::Archive) {
-            return Err(changed());
+            return Err(changed(language));
         }
         if action == Action::Archive && replying(env.root, id)? {
-            return Err(format!(
-                "‘{}’ 대화가 응답 중이에요. 응답이 끝난 뒤 {AGAIN}",
-                found.title
+            let title = &found.title;
+            return Err(language.text(
+                format!("‘{title}’ is replying. Check again after the reply finishes."),
+                format!("‘{title}’ 대화가 응답 중이에요. 응답이 끝난 뒤 다시 확인해 주세요."),
             ));
         }
     }
     if action == Action::Delete && plan(db, &ids).ok().as_ref() != Some(&payload["review"]) {
-        return Err(changed());
+        return Err(changed(language));
     }
     Ok(())
 }
@@ -218,14 +304,21 @@ fn commit(
     db: &mut Connection,
     payload: &Value,
 ) -> Result<(String, Value)> {
+    let language = Language::read(env.root);
     let ids = ids(&payload["ids"]);
     match action {
         Action::Archive => {
             let mut held = vec![];
             for id in &ids {
                 let lock = crate::workspace::thread_lock(env.root, id)?;
-                lock.try_lock()
-                    .map_err(|_| "응답 중인 대화가 있어 보관하지 않았어요.".to_owned())?;
+                lock.try_lock().map_err(|_| {
+                    language
+                        .text(
+                            "A chat is replying, so nothing was archived.",
+                            "응답 중인 대화가 있어 보관하지 않았어요.",
+                        )
+                        .to_owned()
+                })?;
                 held.push(lock);
             }
             for id in &ids {
@@ -254,14 +347,14 @@ fn commit(
             let _maintenance = crate::storage::maintenance::exclusive(env.root)?;
             let review = crate::storage::media::plan_sessions(db, &ids)?;
             if serde_json::to_value(&review).map_err(error)? != payload["review"] {
-                return Err(changed());
+                return Err(changed(language));
             }
             crate::storage::media::erase(db, &review)?;
             let _ = db.execute_batch("VACUUM");
         }
     }
     Ok((
-        format!("대화 {}개를 {}했어요.", ids.len(), action.verb()),
+        action.done(ids.len(), language),
         json!({"action": action.code(), "ids": ids}),
     ))
 }

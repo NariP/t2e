@@ -184,7 +184,8 @@ impl Rpc<'_> {
         let named = saved
             .iter()
             .map(|preset| json!({"id":preset["id"],"name":preset["name"]}));
-        let presets: Vec<Value> = std::iter::once(json!({"id":"default","name":"기본"}))
+        let default = self.language().text("Default", "기본");
+        let presets: Vec<Value> = std::iter::once(json!({"id":"default","name":default}))
             .chain(named)
             .collect();
         let assigned = prefs["botTierPresets"]

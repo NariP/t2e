@@ -24,8 +24,8 @@ pub(super) fn validate_app_response(mut value: Value) -> Value {
     value
 }
 
-pub(super) const STARTED_GUIDANCE: &str = "요청한 앱이 화면을 다른 앱에 넘겼을 수 있어요. 같은 launch를 다시 실행하지 말고 startedApps의 앱을 snapshot으로 읽어 확인하세요.";
-const WINDOWLESS_GUIDANCE: &str = "이 앱은 실행 중이지만 일반 창이 없어요. 떠 있는 막대나 패널은 창 목록에 나오지 않으니 snapshot으로 읽으세요.";
+pub(super) const STARTED_GUIDANCE: &str = "The requested app may have handed its window to another app.\nDo not run the same launch again.\nRead the apps in startedApps with snapshot to check.";
+const WINDOWLESS_GUIDANCE: &str = "This app is running but has no regular window.\nFloating bars and panels are not in the window list; read them with snapshot.";
 
 fn started_at(app: &Value) -> Option<i64> {
     app["process_instance"]
@@ -138,7 +138,8 @@ pub(super) fn paginate_get(value: &mut Value, offset: usize, max_chars: usize) {
     data["total_chars"] = json!(total);
     data["offset"] = json!(start);
     data["next_offset"] = json!((next_offset < total).then_some(next_offset));
-    data["offset_warning"] = json!("갱신되는 텍스트는 페이지 사이에 문자 오프셋이 바뀔 수 있어요.");
+    data["offset_warning"] =
+        json!("Character offsets can shift between pages when the text updates.");
 }
 
 fn shorten(text: &mut String, limit: usize) -> Option<usize> {
@@ -149,7 +150,7 @@ fn shorten(text: &mut String, limit: usize) -> Option<usize> {
     let end = text.char_indices().nth(200).unwrap().0;
     let start = text.char_indices().nth(count - 300).unwrap().0;
     *text = format!(
-        "{}\n… [중략 {}자] …\n{}",
+        "{}\n… [{} characters omitted] …\n{}",
         &text[..end],
         count - 500,
         &text[start..]
@@ -236,7 +237,7 @@ fn truncate_tree_strings(node: &mut Value) -> usize {
             let hint = if let Some(property) = property {
                 json!({"action":"get", "ref":reference, "property":property, "offset":0, "maxChars":8000})
             } else {
-                json!("get으로 이 요소의 text, title 또는 value를 확인할 수 있어요.")
+                json!("Use get to read this element's text, title or value.")
             };
             fields.insert("read_full_hint".into(), hint);
         }
@@ -359,7 +360,7 @@ pub(super) fn prepare_snapshot(value: Value) -> Value {
     }
     let data = &mut value["data"];
     if !data["tree"].is_object() {
-        return error("INVALID_OBSERVATION", "화면 트리를 읽지 못했어요.");
+        return error("INVALID_OBSERVATION", "Could not read the screen tree.");
     }
     let tree = &mut data["tree"];
     let truncated_strings = truncate_tree_strings(tree);
@@ -375,14 +376,14 @@ pub(super) fn prepare_snapshot(value: Value) -> Value {
     if let Some(dropped) = dropped_leaves {
         data["complete"] = json!(false);
         data["droppedLeaves"] = json!(dropped);
-        data["observation"] = json!({"status":"budget_trimmed","guidance":"출력 한도에 맞추어 트리를 줄였어요. 필요한 범위를 root나 surface로 좁혀 읽으세요."});
+        data["observation"] = json!({"status":"budget_trimmed","guidance":"The tree was trimmed to fit the output limit.\nNarrow the read with root or surface."});
     } else if root_only {
         data["complete"] = json!(false);
-        data["observation"] = json!({"status":"root_only","guidance":"창 제목만 읽혔어요. 앱에 버튼이 없거나 조작할 수 없다는 뜻은 아니에요. list_windows로 대상 창을 확인하고, 실제로 열린 sheet·popover·menu가 있으면 그 surface를 읽으세요. 같은 창을 반복 조회하거나 depth만 늘리지 마세요. 읽기 실패가 계속되면 확인한 제한을 설명하고 가능한 다른 작업 경로를 사용하세요. 포커스를 빼앗는 입력으로 자동 전환하지 마세요."});
+        data["observation"] = json!({"status":"root_only","guidance":"Only the window title was read.\nThis does not mean the app has no buttons or cannot be controlled.\nCheck the target window with list_windows.\nIf a sheet, popover or menu is actually open, read that surface.\nDo not query the same window again or only raise depth.\nIf reading keeps failing, explain the limit you found and use another available path.\nDo not switch to input that steals focus."});
     } else if data["complete"] == false && has_rows_out_of_view(&data["tree"]) {
         data["observation"] = json!({"status":"partial","guidance":LONG_LIST});
     } else if data["complete"] == false {
-        data["observation"] = json!({"status":"partial","guidance":"화면 일부만 읽었어요. 반환되지 않은 대상이 없다고 단정하지 말고 필요한 창이나 surface를 좁혀 확인하세요."});
+        data["observation"] = json!({"status":"partial","guidance":"Only part of the screen was read.\nDo not assume missing targets do not exist.\nNarrow to the window or surface you need."});
     }
     value
 }

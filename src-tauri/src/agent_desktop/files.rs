@@ -132,7 +132,7 @@ fn text<'a>(args: &'a Value, key: &str, max: usize) -> Result<Option<&'a str>, S
         {
             Ok(Some(value.trim()))
         }
-        _ => Err(format!("{key} 값을 확인해 주세요.")),
+        _ => Err(format!("Check the value of {key}.")),
     }
 }
 
@@ -143,7 +143,7 @@ fn number(args: &Value, key: &str, max: u64) -> Result<Option<u64>, String> {
             .as_u64()
             .filter(|n| (1..=max).contains(n))
             .map(Some)
-            .ok_or_else(|| format!("{key}는 1에서 {max} 사이여야 해요.")),
+            .ok_or_else(|| format!("{key} must be from 1 to {max}.")),
     }
 }
 
@@ -151,7 +151,7 @@ fn flag(args: &Value, key: &str) -> Result<bool, String> {
     match &args[key] {
         Value::Null => Ok(false),
         Value::Bool(value) => Ok(*value),
-        _ => Err(format!("{key}는 불리언이어야 해요.")),
+        _ => Err(format!("{key} must be a boolean.")),
     }
 }
 
@@ -173,7 +173,7 @@ fn located(places: &Places, raw: &str) -> Result<PathBuf, String> {
         None => PathBuf::from(raw),
     };
     if !path.is_absolute() || !places.allows(&path) {
-        return Err("이 위치는 찾거나 열 수 없어요.".into());
+        return Err("This location cannot be searched or opened.".into());
     }
     Ok(path)
 }
@@ -189,14 +189,14 @@ fn query(places: &Places, args: &Value) -> Result<Query, String> {
                 .iter()
                 .find(|(name, _)| *name == kind)
                 .map(|(_, uti)| *uti)
-                .ok_or("kind는 app, folder, image, movie, audio, pdf, text, presentation, spreadsheet, archive 중 하나여야 해요.")?,
+                .ok_or("kind must be one of app, folder, image, movie, audio, pdf, text, presentation, spreadsheet, archive.")?,
         ),
     };
     if words.is_empty() && kind.is_none() {
-        return Err("name이나 kind 중 하나는 필요해요.".into());
+        return Err("Give name or kind.".into());
     }
     if words.len() > WORDS {
-        return Err("name은 낱말 여섯 개 이하로 줄여 주세요.".into());
+        return Err("Shorten name to six words or fewer.".into());
     }
     Ok(Query {
         words,
@@ -389,8 +389,7 @@ fn show(
     if runs_code {
         let Some(request) = request else {
             return Err(
-                "열면 실행되는 파일이에요. reveal을 true로 해서 Finder에서 보여 주기만 할 수 있어요."
-                    .into(),
+                "Opening this file runs it. Set reveal to true to only show it in Finder.".into(),
             );
         };
         let shown = consent(places, path, request, picked_by);
@@ -414,26 +413,26 @@ pub(super) fn execute(
         .as_object()
         .is_none_or(|o| o.keys().any(|key| !OPTIONS.contains(&key.as_str())))
     {
-        return Err("지원하지 않는 찾기·열기 옵션입니다.".into());
+        return Err("Unsupported find or open option.".into());
     }
     let reveal = flag(args, "reveal")?;
     let wants_open = flag(args, "open")? || reveal;
     let picked_by = text(args, "pickedBy", 20)?;
     if picked_by.is_some_and(|picked| !PICKS.contains(&picked)) {
-        return Err("pickedBy는 name, latest, purpose 중 하나여야 해요.".into());
+        return Err("pickedBy must be name, latest or purpose.".into());
     }
     if args["action"] == "open" {
         if read_only {
-            return Err("읽기 전용 대화에서는 파일이나 앱을 열 수 없어요.".into());
+            return Err("Files and apps cannot be opened from a read-only chat.".into());
         }
-        let wanted = text(args, "path", 1024)?.ok_or("path 값이 필요해요.")?;
+        let wanted = text(args, "path", 1024)?.ok_or("path is required.")?;
         if is_settings_link(wanted) {
             opener(Path::new(wanted), false)?;
             return Ok(json!({"ok":true,"command":"open","opened":wanted,"revealed":false}));
         }
         let path = located(places, wanted)?;
         if !path.exists() {
-            return Err("그 위치에 파일이 없어요. find로 다시 찾아 주세요.".into());
+            return Err("No file at that path. Search again with find.".into());
         }
         let mut result = json!({"ok":true,"command":"open","revealed":reveal});
         show(places, &path, reveal, picked_by, request, opener)?.note(&mut result, &path);
@@ -473,7 +472,7 @@ pub(super) fn execute(
             None if found.is_empty() => {}
             None => {
                 result["notOpened"] =
-                    json!("비슷한 결과가 여러 개예요. 요청에 맞는 path를 골라 open으로 여세요.")
+                    json!("Several similar results. Choose the path that fits the request and open it with open.")
             }
         }
     }
@@ -498,7 +497,7 @@ fn spotlight_within(
         crate::process_guard::run_until(command.arg(predicate(query)), SCAN * PATH_BYTES, &|| {
             std::time::Instant::now() >= deadline
         })
-        .map_err(|_| "파일 색인을 읽지 못했어요.")?;
+        .map_err(|_| "Could not read the file index.")?;
     Ok(listed(&ran.stdout))
 }
 
@@ -520,11 +519,11 @@ fn launch(path: &Path, reveal: bool) -> Result<(), String> {
         .arg(path)
         .stdin(std::process::Stdio::null())
         .status()
-        .map_err(|_| "파일을 열지 못했어요.")?;
+        .map_err(|_| "Could not open the file.")?;
     if done.success() {
         Ok(())
     } else {
-        Err("파일을 열지 못했어요.".into())
+        Err("Could not open the file.".into())
     }
 }
 
@@ -624,7 +623,7 @@ pub(super) fn run(read_only: bool, args: &Value, request: Option<&str>) -> Resul
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .filter(|_| !cfg!(test))
-        .ok_or("홈 폴더를 찾지 못했어요.")?;
+        .ok_or("Could not find the home folder.")?;
     execute(
         &Places::mac(home),
         read_only,

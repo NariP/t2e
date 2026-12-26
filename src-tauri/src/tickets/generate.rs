@@ -1,5 +1,5 @@
 use super::{Draft, Env, Kind, Origin, Result};
-use crate::profile::ProfileRoot;
+use crate::{language::Language, profile::ProfileRoot};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -76,11 +76,11 @@ pub(crate) fn review(root: &Path, origin: &Origin, args: &Value) -> Result<(Stri
     Ok((org, review))
 }
 
-fn options(request: &Value) -> String {
+fn options(request: &Value, language: Language) -> String {
     let seconds = request["duration"]
         .as_i64()
         .filter(|n| request["kind"] == "video" && *n > 0)
-        .map(|n| format!("{n}초"));
+        .map(|n| language.text(format!("{n}s"), format!("{n}초")));
     let resolution = request["resolution"]
         .as_str()
         .filter(|r| request["kind"] == "video" && !r.is_empty());
@@ -93,39 +93,55 @@ fn options(request: &Value) -> String {
 
 fn prepare(root: &Path, _: &Connection, origin: &Origin, args: &Value) -> Result<Draft> {
     let (org, review) = review(root, origin, args)?;
+    Ok(card(&org, &review, Language::read(root)))
+}
+
+fn card(org: &str, review: &Value, language: Language) -> Draft {
     let request = &review["input"];
     let text = |key: &str| request[key].as_str().unwrap_or("").to_owned();
     let prompt: String = text("prompt").chars().take(300).collect();
+    let service = review["service"].as_str().unwrap_or("");
     let mut rows = vec![
         (
-            "서비스".to_owned(),
-            review["service"].as_str().unwrap_or("").to_owned(),
+            language.text("Service", "서비스").to_owned(),
+            service.to_owned(),
         ),
-        ("종류".to_owned(), text("kind")),
-        ("모델".to_owned(), text("model")),
-        ("설명".to_owned(), prompt),
-        ("옵션".to_owned(), options(request)),
+        (language.text("Type", "종류").to_owned(), text("kind")),
+        (language.text("Model", "모델").to_owned(), text("model")),
+        (language.text("Description", "설명").to_owned(), prompt),
+        (
+            language.text("Options", "옵션").to_owned(),
+            options(request, language),
+        ),
     ];
     let references = request["references"].as_array().map_or(0, Vec::len);
     if references > 0 {
-        rows.push(("참고 파일".to_owned(), format!("{references}개")));
+        rows.push((
+            language.text("Reference files", "참고 파일").to_owned(),
+            language.text(format!("{references}"), format!("{references}개")),
+        ));
     }
-    Ok(Draft {
-        title: format!("‘{}’로 생성", review["service"].as_str().unwrap_or("")),
+    Draft {
+        title: language.text(
+            format!("Generate with ‘{service}’"),
+            format!("‘{service}’로 생성"),
+        ),
         summary: None,
         rows,
         warnings: if review["asksFirst"] == false {
             vec![]
         } else {
-            vec![
-                "유료 생성일 수 있어요. 확정하면 생성 대기열에 들어가 공급자에게 요청을 보내요."
-                    .into(),
-            ]
+            vec![language
+                .text(
+                    "This may be a paid generation. Once you confirm, it joins the generation queue and the request goes to the provider.",
+                    "유료 생성일 수 있어요. 확정하면 생성 대기열에 들어가 공급자에게 요청을 보내요.",
+                )
+                .to_owned()]
         },
-        confirm: "생성".into(),
+        confirm: language.text("Generate", "생성").to_owned(),
         danger: false,
         payload: json!({"org": org, "job": review["id"],"key":review["key"]}),
-    })
+    }
 }
 
 fn check(env: &Env, _: &Connection, _: &Origin, payload: &Value) -> Result<()> {
@@ -141,8 +157,18 @@ fn commit(env: &Env, _: &mut Connection, payload: &Value) -> Result<(String, Val
     let org = payload["org"].as_str().unwrap_or("");
     let job = payload["job"].as_str().unwrap_or("");
     crate::storage::creative::enqueue(&profile, org, job)?;
+    let language = Language::read(env.root);
     Ok((
-        "생성 요청을 대기열에 넣었어요. 끝나면 이 대화에 알려 드려요.".into(),
+        language
+            .text(
+                "The generation request is in the queue. You'll be told in this chat when it's done.",
+                "생성 요청을 대기열에 넣었어요. 끝나면 이 대화에 알려 드려요.",
+            )
+            .into(),
         json!({"job": job}),
     ))
 }
+
+#[cfg(test)]
+#[path = "generate_tests.rs"]
+mod tests;

@@ -340,7 +340,7 @@ fn notify(root: &Path, thread: &str) -> Result<()> {
 }
 
 fn denial(reason: &str) -> String {
-    format!("t2e: 이 저장소의 Git 프로필 계정으로는 보낼 수 없어서 실행하지 않았어요. {reason}")
+    format!("t2e: Not run because this repository's Git profile account cannot send to this remote. {reason}")
 }
 
 pub fn prepare(root: &Path, thread: &str, secret: Secret, base: Base) -> Result<Option<Routing>> {

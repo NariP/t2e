@@ -14,6 +14,6 @@ test("a test profile never opens Finder to reveal a code file", async (t) => {
       what: "reveal",
       input: { path: "notes.md" },
     }),
-    /격리된 프로필에서는 Finder를 열지 않아요/,
+    /An isolated profile doesn.t open Finder\./,
   );
 });

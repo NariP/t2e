@@ -1,4 +1,4 @@
-use crate::{profile::ProfileRoot, workspace::tools::validate_org};
+use crate::{language::Language, profile::ProfileRoot, workspace::tools::validate_org};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -36,9 +36,15 @@ pub(crate) fn settings(
                     .as_array()
                     .is_some_and(|rows| rows.iter().any(|o| o == org)))
     };
+    let language = Language::read(root);
     if let Some(change) = &change {
         if !visible(&change.org) {
-            return Err("이 대화에서 사용할 수 있는 조직의 Chrome 프로필을 골라 주세요.".into());
+            return Err(language
+                .text(
+                    "Choose a Chrome profile from an organization this chat can use.",
+                    "이 대화에서 사용할 수 있는 조직의 Chrome 프로필을 골라 주세요.",
+                )
+                .into());
         }
         validate_org(root, &change.org)?;
         host::set_link_default(root, &change.scope, &change.org, &change.profile_id)?;
@@ -87,15 +93,19 @@ pub(crate) fn settings(
         data["defaultHidden"] = json!(true);
     }
     if let Some(change) = change {
-        let target = if change.scope == "global" {
-            "조직이 없는 링크"
+        let (org, profile) = (&change.org, &change.profile_id);
+        let show = if change.scope == "global" {
+            language.text(
+                format!("Links without an organization now open in the {org} · {profile} profile."),
+                format!("조직이 없는 링크는 이제 {org} · {profile} 프로필로 열어요."),
+            )
         } else {
-            "이 조직의 링크"
+            language.text(
+                format!("This organization's links now open in the {org} · {profile} profile."),
+                format!("이 조직의 링크는 이제 {org} · {profile} 프로필로 열어요."),
+            )
         };
-        data["show"] = json!(format!(
-            "{target}는 이제 {} · {} 프로필로 열어요.",
-            change.org, change.profile_id
-        ));
+        data["show"] = json!(show);
     }
     Ok(data)
 }

@@ -234,7 +234,10 @@ pub(super) fn checked(root: &ProfileRoot, org: &str, id: &str, now: i64) -> Resu
         r.account =
             crate::organizations::connector::account_choice(&dir, org, &r.connector.to_string())?
                 .and_then(|choice| choice.chosen)
-                .ok_or("생성 서비스에 사용할 키를 선택해 주세요.")?;
+                .ok_or(crate::language::Language::read(&root.0).text(
+                    "Choose the key to use for the generation service.",
+                    "생성 서비스에 사용할 키를 선택해 주세요.",
+                ))?;
     }
     r.visible(root, &db)?;
     r.authorize(root, &manifest)?;

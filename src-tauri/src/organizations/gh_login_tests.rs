@@ -256,3 +256,20 @@ fn device_login_expires_without_exposing_diagnostics() {
     assert!(failure.contains("만료"));
     sessions().lock().unwrap().remove(&session.id);
 }
+
+#[test]
+fn an_unknown_organization_is_refused_in_the_display_language() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = ProfileRoot(dir.path().to_path_buf());
+    assert!(known_organization(&root, "personal").is_ok());
+    assert_eq!(
+        known_organization(&root, "elsewhere").unwrap_err(),
+        "Check the organization."
+    );
+    root.write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
+    assert_eq!(
+        known_organization(&root, "elsewhere").unwrap_err(),
+        "조직을 확인해 주세요."
+    );
+}

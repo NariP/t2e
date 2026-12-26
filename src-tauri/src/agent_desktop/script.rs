@@ -49,27 +49,27 @@ pub(super) fn parse(read_only: bool, args: &Value) -> Result<Script<'_>, String>
         .as_object()
         .is_none_or(|o| o.keys().any(|key| !OPTIONS.contains(&key.as_str())))
     {
-        return Err("run은 script, language, timeoutSeconds만 받아요.".into());
+        return Err("run accepts only script, language and timeoutSeconds.".into());
     }
     if read_only {
-        return Err("읽기 전용 대화에서는 스크립트를 실행할 수 없어요.".into());
+        return Err("Scripts cannot run from a read-only chat.".into());
     }
     let text = args["script"]
         .as_str()
         .filter(|text| !text.trim().is_empty() && text.len() <= MAX_SCRIPT && !text.contains('\0'))
-        .ok_or("script는 비어 있지 않은 8000자 이하 글이어야 해요.")?;
+        .ok_or("script must be non-empty text of at most 8000 characters.")?;
     let language = match args["language"].as_str() {
         None | Some("sh") => Language::Shell,
         Some("applescript") => Language::AppleScript,
         Some("jxa") => Language::JavaScript,
-        Some(_) => return Err("language는 sh, applescript, jxa 중 하나여야 해요.".into()),
+        Some(_) => return Err("language must be sh, applescript or jxa.".into()),
     };
     let seconds = match &args["timeoutSeconds"] {
         Value::Null => DEFAULT_SECONDS,
         value => value
             .as_u64()
             .filter(|n| (1..=MAX_SECONDS).contains(n))
-            .ok_or("timeoutSeconds는 1에서 60 사이여야 해요.")?,
+            .ok_or("timeoutSeconds must be from 1 to 60.")?,
     };
     Ok(Script {
         language,
@@ -119,7 +119,7 @@ fn spawn(script: &Script<'_>) -> Result<Finished, String> {
     let ran = crate::process_guard::run_until(&mut command, 4 * MAX_OUTPUT, &|| {
         std::time::Instant::now() >= deadline
     })
-    .map_err(|_| "스크립트를 실행하지 못했어요.")?;
+    .map_err(|_| "Could not run the script.")?;
     Ok(Finished {
         code: ran.status.and_then(|status| status.code()),
         stdout: String::from_utf8_lossy(&ran.stdout).into_owned(),
@@ -130,7 +130,7 @@ fn spawn(script: &Script<'_>) -> Result<Finished, String> {
 
 pub(super) fn run(read_only: bool, args: &Value) -> Result<Value, String> {
     if cfg!(test) {
-        return Err("스크립트는 테스트에서 실행하지 않아요.".into());
+        return Err("Scripts do not run in tests.".into());
     }
     execute(read_only, args, &spawn)
 }

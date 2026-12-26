@@ -30,9 +30,15 @@ pub(super) fn prepare(
     session: Option<&str>,
     text: &str,
 ) -> Result<(Turn, Options), String> {
+    let language = Language::read(&root.0);
     let text = text.trim();
     if text.is_empty() || text.len() > 64000 {
-        return Err("보낼 요청을 확인해 주세요.".into());
+        return Err(language
+            .text(
+                "Check the request you want to send.",
+                "보낼 요청을 확인해 주세요.",
+            )
+            .into());
     }
     let mut db = model::database(&root.0)?;
     let id = if let Some(session) = session {
@@ -54,7 +60,10 @@ pub(super) fn prepare(
             },
         )?["id"]
             .as_str()
-            .ok_or("티이 오버레이 세션을 만들지 못했어요.")?
+            .ok_or(language.text(
+                "Couldn't start a Tii Overlay session.",
+                "티이 오버레이 세션을 만들지 못했어요.",
+            ))?
             .to_owned()
     };
     let turn = Turn {
@@ -82,7 +91,12 @@ pub(super) fn visible(db: &Connection, session: &str) -> Result<(), String> {
     {
         Ok(())
     } else {
-        Err("티이 오버레이 세션을 찾지 못했어요.".into())
+        Err(Language::for_database(db)
+            .text(
+                "Couldn't find the Tii Overlay session.",
+                "티이 오버레이 세션을 찾지 못했어요.",
+            )
+            .into())
     }
 }
 
@@ -110,7 +124,11 @@ pub(super) fn queue(root: &ProfileRoot, turn: Turn, options: Options) -> Result<
             options,
         },
     )?;
-    let id = row["id"].as_i64().ok_or("후속 요청을 저장하지 못했어요.")?;
+    let language = Language::read(&root.0);
+    let id = row["id"].as_i64().ok_or(language.text(
+        "Couldn't save the follow-up request.",
+        "후속 요청을 저장하지 못했어요.",
+    ))?;
     let queued = model::query(
         &db,
         Query::Followups {
@@ -123,7 +141,10 @@ pub(super) fn queue(root: &ProfileRoot, turn: Turn, options: Options) -> Result<
         .flatten()
         .find(|row| row["id"].as_i64() == Some(id))
         .and_then(|row| row["request"].as_str())
-        .ok_or("후속 요청을 찾지 못했어요.")?;
+        .ok_or(language.text(
+            "Couldn't find the follow-up request.",
+            "후속 요청을 찾지 못했어요.",
+        ))?;
     crate::workspace::bridge::steer(&root.0, &db, &turn.id, id)?;
     Ok(Work {
         session_id: turn.id,
@@ -167,18 +188,19 @@ pub(super) enum Done<'a> {
 
 impl Done<'_> {
     pub(super) fn said(&self, language: Language) -> String {
-        let (ko, en) = match self {
-            Self::Opened(name) => (format!("바로 열었어요: {name}"), format!("Opened: {name}")),
-            Self::Waiting(name) => (
-                format!("실행 버튼을 기다리고 있어요: {name}"),
+        match self {
+            Self::Opened(name) => {
+                language.text(format!("Opened: {name}"), format!("바로 열었어요: {name}"))
+            }
+            Self::Waiting(name) => language.text(
                 format!("Waiting for the run button: {name}"),
+                format!("실행 버튼을 기다리고 있어요: {name}"),
             ),
-            Self::Sent { to, body } => (
-                format!("{to}에게 보냈어요: {body}"),
+            Self::Sent { to, body } => language.text(
                 format!("Sent to {to}: {body}"),
+                format!("{to}에게 보냈어요: {body}"),
             ),
-        };
-        language.text(en, ko)
+        }
     }
 }
 
@@ -309,13 +331,19 @@ pub(super) fn decide(
     id: &str,
     answer: String,
 ) -> Result<(), String> {
+    let language = Language::read(&root.0);
     let mut db = model::database(&root.0)?;
     visible(&db, &work.session_id)?;
     let current = pending(&db, work)?
         .filter(|row| row.id == id)
-        .ok_or("현재 표시 중인 결정이 아니에요.")?;
+        .ok_or(language.text(
+            "This isn't the decision being shown now.",
+            "현재 표시 중인 결정이 아니에요.",
+        ))?;
     if current.kind == "approval" && !matches!(answer.as_str(), "approve" | "deny") {
-        return Err("승인 또는 거절을 선택해 주세요.".into());
+        return Err(language
+            .text("Choose Approve or Deny.", "승인 또는 거절을 선택해 주세요.")
+            .into());
     }
     model::mutate(
         &mut db,
@@ -329,11 +357,15 @@ pub(super) fn decide(
     Ok(())
 }
 
-pub(super) const UNFINISHED: &str = "요청을 끝내지 못했어요. 다시 보내 주세요.";
+pub(super) fn unfinished(language: Language) -> &'static str {
+    language.text(
+        "The request did not finish. Send it again.",
+        "요청을 끝내지 못했어요. 다시 보내 주세요.",
+    )
+}
 
 pub(super) fn explained(root: &ProfileRoot, text: String) -> String {
     let en = match text.as_str() {
-        UNFINISHED => "The request did not finish. Send it again.",
         crate::jobs::interruption::REASON => {
             "The run was interrupted. Check what was already done."
         }
@@ -381,7 +413,8 @@ pub(super) fn run_state(db: &Connection, work: &Work) -> Result<(String, Option<
         detail = Some(if was_interrupted {
             crate::jobs::interruption::REASON.into()
         } else {
-            failure_reason(db, &work.session_id, &request)?.unwrap_or_else(|| UNFINISHED.into())
+            failure_reason(db, &work.session_id, &request)?
+                .unwrap_or_else(|| unfinished(Language::for_database(db)).into())
         });
     }
     if detail.is_none() && status == "done" {

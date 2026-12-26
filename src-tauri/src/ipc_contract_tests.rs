@@ -213,7 +213,7 @@ fn operations_keep_existing_jobs_diffs_tickets_and_readiness_keys() {
     let diff = organizations::renderer_git::diff_for(&profile, "fixture").unwrap();
     assert_eq!(
         serde_json::to_value(diff).unwrap(),
-        json!({"git":false,"status":"Git 저장소가 아닙니다.","diff":""})
+        json!({"git":false,"status":"Not a Git repository.","diff":""})
     );
     same_reply::<BTreeMap<String, renderer::replies::TaskProgress>>("task_progress", json!({}));
     let origin = crate::test_support::conversation(&mut db, "fixture", "Origin");

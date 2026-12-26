@@ -54,7 +54,7 @@ impl Daemon {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|_| "Mac 앱 제어 도구를 실행하지 못했어요.")?;
+            .map_err(|_| "Could not start the Mac app control tool.")?;
         let mut input = child.stdin.take().expect("daemon stdin is piped");
         let mut output = BufReader::new(child.stdout.take().expect("daemon stdout is piped"));
         let (send, requests) = mpsc::sync_channel::<Vec<u8>>(1);

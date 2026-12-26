@@ -20,6 +20,7 @@ pub(crate) fn handle(root: &ProfileRoot, action: Action) -> Result<Value> {
         return super::engines(root, org).map(Value::Array);
     }
     let (org, id) = action.target();
+    let language = crate::language::Language::read(&root.0);
     let hidden = privacy(root, org)?;
     let db = media_host::db(&root.0)?;
     let visible = format!("org=?1 AND thread_id IN (SELECT t.id {THREADS})");
@@ -49,7 +50,9 @@ pub(crate) fn handle(root: &ProfileRoot, action: Action) -> Result<Value> {
                                 .as_str()
                                 .map(str::to_owned)
                         })
-                        .unwrap_or_else(|| "생성 서비스".into())
+                        .unwrap_or_else(|| {
+                            language.text("Generation service", "생성 서비스").into()
+                        })
                 });
                 Ok(json!({
                   "id":r.get::<_,String>(0)?,
@@ -82,7 +85,12 @@ pub(crate) fn handle(root: &ProfileRoot, action: Action) -> Result<Value> {
         Action::Engines { .. } | Action::Status { .. } => unreachable!(),
     };
     if changed != 1 {
-        return Err("작업 상태가 바뀌었어요. 다시 확인해 주세요.".into());
+        return Err(language
+            .text(
+                "The task's status has changed. Check again.",
+                "작업 상태가 바뀌었어요. 다시 확인해 주세요.",
+            )
+            .into());
     }
     Ok(Value::Null)
 }

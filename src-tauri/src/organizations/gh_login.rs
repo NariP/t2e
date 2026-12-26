@@ -170,6 +170,21 @@ pub struct LoginStarted {
     state: &'static str,
 }
 
+fn known_organization(root: &ProfileRoot, organization_id: &str) -> Result<(), String> {
+    let known = match root.read("organizations").map_err(|_| FAILED)? {
+        Some(dir) => dir["organizations"]
+            .as_array()
+            .is_some_and(|orgs| orgs.iter().any(|row| row["id"] == organization_id)),
+        None => organization_id == "personal",
+    };
+    if known {
+        return Ok(());
+    }
+    Err(crate::language::Language::read(&root.0)
+        .text("Check the organization.", "조직을 확인해 주세요.")
+        .into())
+}
+
 #[tauri::command(async)]
 pub fn gh_login_start(
     window: tauri::WebviewWindow,
@@ -177,15 +192,7 @@ pub fn gh_login_start(
     organization_id: String,
     host: String,
 ) -> Result<LoginStarted, String> {
-    let known = match root.read("organizations").map_err(|_| FAILED)? {
-        Some(dir) => dir["organizations"]
-            .as_array()
-            .is_some_and(|orgs| orgs.iter().any(|row| row["id"] == organization_id)),
-        None => organization_id == "personal",
-    };
-    if !known {
-        return Err("조직을 확인해 주세요.".into());
-    }
+    known_organization(&root, &organization_id)?;
     let path = std::env::var_os("PATH").unwrap_or_default();
     let program =
         find_gh(&path).or_else(|_| find_gh(OsStr::new("/opt/homebrew/bin:/usr/local/bin")))?;

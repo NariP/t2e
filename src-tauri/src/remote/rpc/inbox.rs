@@ -78,7 +78,10 @@ impl Rpc<'_> {
                 let error = agenda["unavailable"]
                     .as_array()
                     .is_some_and(|rows| rows.contains(&s["name"]))
-                    .then_some("캘린더 동기화를 확인해 주세요.");
+                    .then_some(
+                        self.language()
+                            .text("Check the calendar sync.", "캘린더 동기화를 확인해 주세요."),
+                    );
                 sources.push(json!({"org":org,"id":s["id"],"label":s["name"],"service":service,"accountId":s["account"].as_str().unwrap_or_default(),"targets":targets,"enabled":s["enabled"]!=false,"lastChecked":checked,"error":error}));
             }
             let mut offset = 0;

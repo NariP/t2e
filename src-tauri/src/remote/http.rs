@@ -1,5 +1,5 @@
-use super::store;
-use crate::workspace::model::database;
+use super::{rpc::BOT_SUGGESTIONS_NEED_EVERY_ORGANIZATION, store};
+use crate::{language::Language, workspace::model::database};
 use axum::{
     body::Body,
     extract::{DefaultBodyLimit, Request, State},
@@ -214,15 +214,26 @@ async fn logout(State(c): State<Context>, headers: HeaderMap) -> Response {
         _ => deny(StatusCode::INTERNAL_SERVER_ERROR, "Logout failed"),
     }
 }
-pub(super) fn phone_reason(error: &str) -> Option<&str> {
+pub(super) fn phone_reason(error: &str, language: Language) -> Option<&str> {
     let korean = error.chars().any(|c| ('가'..='힣').contains(&c));
     let private = error.contains(['/', '\\', '~', '@', '='])
         || error
             .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
             .any(|word| word.len() >= 16);
-    (korean && !private && error.chars().count() <= 200).then_some(error)
+    let is_sentence = match language {
+        Language::Korean => korean,
+        Language::English => !korean && plain_english_sentence(error),
+    };
+    (is_sentence && !private && error.chars().count() <= 200).then_some(error)
 }
-fn rpc_failure(error: &str) -> Response {
+fn plain_english_sentence(error: &str) -> bool {
+    let technical =
+        error.contains(['_', '[', ']', '{', '}', '(', ')', '`', '<', '>']) || error.contains("::");
+    error.starts_with(|c: char| c.is_ascii_uppercase())
+        && error.ends_with(['.', '!', '?'])
+        && !technical
+}
+fn rpc_failure(error: &str, language: Language) -> Response {
     match error {
         "Read-only device"
         | "Outside device scope"
@@ -238,7 +249,7 @@ fn rpc_failure(error: &str) -> Response {
         | "Wrong session"
         | "Unsupported command"
         | "Unknown command"
-        | "봇 제안은 모든 조직을 공유한 기기에서만 볼 수 있어요." => deny(
+        | BOT_SUGGESTIONS_NEED_EVERY_ORGANIZATION => deny(
             StatusCode::FORBIDDEN,
             "This action is unavailable for this device",
         ),
@@ -277,7 +288,10 @@ fn rpc_failure(error: &str) -> Response {
         | "Enter between 1 and 256 characters." => deny(StatusCode::BAD_REQUEST, error),
         _ => deny(
             StatusCode::BAD_REQUEST,
-            phone_reason(error).unwrap_or("요청을 처리하지 못했어요."),
+            phone_reason(error, language).unwrap_or(language.text(
+                "The Mac couldn't handle the request.",
+                "요청을 처리하지 못했어요.",
+            )),
         ),
     }
 }
@@ -290,6 +304,7 @@ async fn rpc(
         return deny(StatusCode::UNAUTHORIZED, "Pair this phone");
     };
     let secret = token.clone();
+    let failures = c.root.clone();
     match tokio::task::spawn_blocking(move || {
         let mut db = database(&c.root)?;
         let tx = db
@@ -314,7 +329,7 @@ async fn rpc(
         Ok(Err(error)) if error == "Device disconnected" => {
             deny(StatusCode::UNAUTHORIZED, "Pair this phone")
         }
-        Ok(Err(error)) => rpc_failure(&error),
+        Ok(Err(error)) => rpc_failure(&error, Language::read(&failures)),
         Err(_) => deny(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Remote service unavailable",

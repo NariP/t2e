@@ -81,3 +81,60 @@ fn reveal_extension_respects_isolation_and_existing_path() {
     assert_eq!(called, vec![package.clone()]);
     assert!(reveal_extension_with(&package, false, |_| Ok(false)).is_err());
 }
+
+#[test]
+fn link_settings_messages_follow_the_display_language() {
+    use t2e_chrome_host as host;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for (org, id) in [
+        ("mint", "Default"),
+        ("mint", "Profile 2"),
+        ("rose", "Profile 3"),
+    ] {
+        let code = host::issue(root, org, id, host::now()).unwrap();
+        host::exchange(
+            root,
+            serde_json::json!({"protocol":1,"action":"pair","code":code}),
+            host::now(),
+        )
+        .unwrap();
+    }
+    let change = |org: &str, scope: &str| -> links::LinkChange {
+        serde_json::from_value(
+            serde_json::json!({"scope": scope, "org": org, "profileId": "Profile 2"}),
+        )
+        .unwrap()
+    };
+    let said = |org: &str, scope: &str| -> Result<String, String> {
+        links::settings(root, "mint", Some(change(org, scope)))
+            .map(|data| data["show"].as_str().unwrap().to_owned())
+    };
+    assert_eq!(
+        said("mint", "organization").unwrap(),
+        "This organization's links now open in the mint · Profile 2 profile."
+    );
+    assert_eq!(
+        said("mint", "global").unwrap(),
+        "Links without an organization now open in the mint · Profile 2 profile."
+    );
+    assert_eq!(
+        said("rose", "organization").unwrap_err(),
+        "Choose a Chrome profile from an organization this chat can use."
+    );
+    crate::profile::ProfileRoot(root.to_path_buf())
+        .write("onboarding", &serde_json::json!({"language": "ko"}))
+        .unwrap();
+    assert_eq!(
+        said("mint", "organization").unwrap(),
+        "이 조직의 링크는 이제 mint · Profile 2 프로필로 열어요."
+    );
+    assert_eq!(
+        said("mint", "global").unwrap(),
+        "조직이 없는 링크는 이제 mint · Profile 2 프로필로 열어요."
+    );
+    assert_eq!(
+        said("rose", "organization").unwrap_err(),
+        "이 대화에서 사용할 수 있는 조직의 Chrome 프로필을 골라 주세요."
+    );
+}

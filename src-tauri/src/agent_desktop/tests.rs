@@ -492,7 +492,7 @@ fn compaction_is_unicode_safe_preserves_identifiers_and_enforces_the_tree_budget
         assert_eq!(
             button[field],
             format!(
-                "{}\n… [중략 501자] …\n{}",
+                "{}\n… [501 characters omitted] …\n{}",
                 "한".repeat(200),
                 "🧩".repeat(300)
             )

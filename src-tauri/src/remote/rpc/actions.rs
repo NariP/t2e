@@ -106,7 +106,9 @@ impl Rpc<'_> {
             .unwrap_or_default();
         let mut text = args["prompt"].as_str().ok_or("Invalid request")?;
         if text.trim().is_empty() && !files.is_empty() {
-            text = "첨부 파일을 확인해 주세요.";
+            text = self
+                .language()
+                .text("Check the attached files.", "첨부 파일을 확인해 주세요.");
         }
         if text.trim().is_empty() || text.len() > 64000 {
             return Err("Invalid request".into());
@@ -188,7 +190,10 @@ impl Rpc<'_> {
         let instruction = args["instruction"]
             .as_str()
             .filter(|s| !s.is_empty())
-            .unwrap_or("마지막 응답을 이어서 확인해 주세요.");
+            .unwrap_or(self.language().text(
+                "Review the last reply and continue.",
+                "마지막 응답을 이어서 확인해 주세요.",
+            ));
         let letter = parse(
             json!({"source":source,"target":target,"action":"forward","instruction":instruction,"request":Uuid::new_v4(),
             "options":{"runner":last["runner"].as_str().unwrap_or("claude"),"model":last["model"].as_str().unwrap_or_default(),"effort":last["effort"]}}),

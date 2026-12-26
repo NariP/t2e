@@ -1,4 +1,5 @@
 use super::*;
+use crate::language::Language;
 use rusqlite::Connection;
 
 struct Phone {
@@ -98,7 +99,7 @@ async fn c1_stale_detail_is_dropped_without_losing_the_rest() {
 }
 #[test]
 fn c11_plain_korean_reasons_reach_the_phone_but_paths_do_not() {
-    let text = |error: &str| http::phone_reason(error).map(str::to_owned);
+    let text = |error: &str| http::phone_reason(error, Language::Korean).map(str::to_owned);
     let reason = "커밋 안 한 변경이 있어서 되돌리지 않았어요.";
     assert_eq!(text(reason), Some(reason.into()));
     for hidden in [
@@ -106,6 +107,22 @@ fn c11_plain_korean_reasons_reach_the_phone_but_paths_do_not() {
         "private /tmp/example token-123",
         "키 sk-abcdef1234567890을 확인해 주세요.",
         "열지 못했어요: ~/secret",
+    ] {
+        assert_eq!(text(hidden), None, "{hidden}");
+    }
+}
+#[test]
+fn plain_english_reasons_reach_an_english_phone_but_technical_ones_do_not() {
+    let text = |error: &str| http::phone_reason(error, Language::English).map(str::to_owned);
+    let reason = "This chat can't be found.";
+    assert_eq!(text(reason), Some(reason.into()));
+    assert_eq!(text("커밋 안 한 변경이 있어서 되돌리지 않았어요."), None);
+    for hidden in [
+        "Couldn't open /Users/example/a.txt.",
+        "no such table: threads",
+        "Invalid value for field_name.",
+        "Failed {code: 3}.",
+        "Check sk-abcdef1234567890 again.",
     ] {
         assert_eq!(text(hidden), None, "{hidden}");
     }
@@ -127,17 +144,30 @@ async fn c11_safe_validation_reaches_phone_and_internal_errors_are_masked() {
         String::from_utf8(to_bytes(reply.into_body(), 4096).await.unwrap().to_vec()).unwrap();
     assert!(text.contains("Enter between"), "{text}");
     f.db.execute_batch("CREATE TRIGGER fail_change BEFORE UPDATE ON threads BEGIN SELECT RAISE(ABORT,'private /tmp/example token-123'); END;").unwrap();
-    let reply = send(
-        &f.router,
-        "/api/rpc",
-        &f.writer,
-        json!({"command":"manage_session","args":{"sessionId":"work","title":"valid"}}),
-    )
-    .await;
-    assert_eq!(reply.status(), 400);
-    let text =
-        String::from_utf8(to_bytes(reply.into_body(), 4096).await.unwrap().to_vec()).unwrap();
+    let masked = || async {
+        let reply = send(
+            &f.router,
+            "/api/rpc",
+            &f.writer,
+            json!({"command":"manage_session","args":{"sessionId":"work","title":"valid"}}),
+        )
+        .await;
+        assert_eq!(reply.status(), 400);
+        String::from_utf8(to_bytes(reply.into_body(), 4096).await.unwrap().to_vec()).unwrap()
+    };
+    let text = masked().await;
     assert!(!text.contains("private") && !text.contains("token-123") && !text.contains("/tmp"));
+    assert_eq!(
+        text,
+        json!({"error":"The Mac couldn't handle the request."}).to_string()
+    );
+    crate::profile::ProfileRoot(f.dir.path().to_path_buf())
+        .write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
+    assert_eq!(
+        masked().await,
+        json!({"error":"요청을 처리하지 못했어요."}).to_string()
+    );
 }
 #[tokio::test]
 async fn c2_next_approval_in_snapshot() {

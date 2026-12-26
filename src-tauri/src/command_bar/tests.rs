@@ -1,5 +1,6 @@
 use super::task::Task;
 use super::*;
+use crate::language::Language;
 use crate::workspace;
 use crate::workspace::model::{self, Turn};
 use serde_json::json;
@@ -450,9 +451,15 @@ fn hud_explains_an_interrupted_run() {
         "an error always says why"
     );
     let root = &runs.profile.1;
-    for reason in [crate::jobs::interruption::REASON, conversation::UNFINISHED] {
-        assert!(conversation::explained(root, reason.into()).is_ascii());
-    }
+    assert!(conversation::explained(root, crate::jobs::interruption::REASON.into()).is_ascii());
+    assert_eq!(
+        conversation::unfinished(Language::English),
+        "The request did not finish. Send it again."
+    );
+    assert_eq!(
+        conversation::unfinished(Language::Korean),
+        "요청을 끝내지 못했어요. 다시 보내 주세요."
+    );
     assert_eq!(
         conversation::explained(root, "실패 이유".into()),
         "실패 이유"
@@ -893,4 +900,40 @@ fn settings_changed_at_the_same_time_all_stay() {
         }
     });
     assert_eq!(settings(&root).unwrap().windows.len(), 8);
+}
+
+#[test]
+fn overlay_request_errors_follow_the_display_language() {
+    let (_temp, root, db, id) = profile();
+    let work = Work {
+        session_id: id.clone(),
+        request: "none".into(),
+    };
+    let errors = |root: &ProfileRoot| {
+        [
+            conversation::prepare(root, None, "   ")
+                .map(|_| ())
+                .unwrap_err(),
+            conversation::visible(&db, "missing").unwrap_err(),
+            conversation::decide(root, &work, "missing", "approve".into()).unwrap_err(),
+        ]
+    };
+    assert_eq!(
+        errors(&root),
+        [
+            "Check the request you want to send.",
+            "Couldn't find the Tii Overlay session.",
+            "This isn't the decision being shown now.",
+        ]
+    );
+    root.write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
+    assert_eq!(
+        errors(&root),
+        [
+            "보낼 요청을 확인해 주세요.",
+            "티이 오버레이 세션을 찾지 못했어요.",
+            "현재 표시 중인 결정이 아니에요.",
+        ]
+    );
 }

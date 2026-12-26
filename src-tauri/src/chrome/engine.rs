@@ -18,9 +18,9 @@ type Pending = Arc<Mutex<HashMap<String, Sender<Result<Value>>>>>;
 const LINE: u64 = 1024 * 1024;
 const REPLY: Duration = Duration::from_secs(65);
 const CLOSED: &str =
-    "브라우저 엔진이 종료됐어요. 보낸 변경은 다시 보내지 말고 결과를 먼저 확인하세요.";
-const SLOW: &str = "페이지 작업 시간이 지났지만 Chrome 연결은 유지했어요. 변경 요청은 다시 보내지 말고 새 화면에서 결과를 먼저 확인하세요.";
-const UNRESPONSIVE: &str = "브라우저 엔진이 응답하지 않아 다시 시작할 준비를 했어요. 변경 요청은 다시 보내지 말고 결과를 먼저 확인하세요.";
+    "The browser engine stopped.\nDo not resend the changes you sent.\nCheck the result first.";
+const SLOW: &str = "The page action timed out, but the Chrome connection is kept.\nDo not resend change requests.\nCheck the result on a fresh view first.";
+const UNRESPONSIVE: &str = "The browser engine stopped responding and will restart.\nDo not resend change requests.\nCheck the result first.";
 static ENGINE: OnceLock<PathBuf> = OnceLock::new();
 
 pub fn use_engine(path: PathBuf) {
@@ -31,7 +31,9 @@ fn script() -> Result<&'static Path> {
         .get()
         .map(PathBuf::as_path)
         .filter(|path| path.is_file())
-        .ok_or_else(|| "브라우저 엔진이 앱에 없어요. 앱을 다시 설치해 주세요.".into())
+        .ok_or_else(|| {
+            "The browser engine is missing from the app. The app needs to be reinstalled.".into()
+        })
 }
 
 struct Worker {
@@ -56,7 +58,7 @@ impl Worker {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|_| "브라우저 엔진을 시작하지 못했어요.")?;
+            .map_err(|_| "Could not start the browser engine.")?;
         let input = child.stdin.take();
         let output = child.stdout.take().ok_or(CLOSED)?;
         let pending = Pending::default();
@@ -104,7 +106,7 @@ impl Worker {
             crate::workspace::tools::login_code::wipe(args);
         }
         if line.len() > 1_000_000 {
-            return Err("브라우저 요청이 너무 커요. 단계를 나눠 주세요.".into());
+            return Err("The browser request is too large. Split it into steps.".into());
         }
         line.push(b'\n');
         let (sender, receiver) = mpsc::channel();
@@ -142,7 +144,7 @@ impl Worker {
         }
         Err(reply["error"]
             .as_str()
-            .unwrap_or("브라우저 작업을 마치지 못했어요.")
+            .unwrap_or("The browser action did not finish.")
             .to_owned())
     }
     fn stop(&self) {
@@ -175,7 +177,7 @@ fn worker(name: &str) -> Result<Arc<Worker>> {
         return Ok(worker.clone());
     }
     let node = crate::onboarding::find_program("node", &[])
-        .map_err(|_| "Node.js를 찾을 수 없어 브라우저 엔진을 시작하지 못했어요.")?;
+        .map_err(|_| "Could not start the browser engine because Node.js was not found.")?;
     let worker = Arc::new(Worker::start(&node, script()?)?);
     all.insert(name.to_owned(), worker.clone());
     Ok(worker)

@@ -8,9 +8,13 @@ mod mobile;
 mod review;
 mod snapshot;
 mod transcript;
+
+pub(super) const BOT_SUGGESTIONS_NEED_EVERY_ORGANIZATION: &str =
+    "Bot suggestions need a device that shares every organization.";
 use super::{previews, store::Device, Host};
 use crate::renderer::replies::{progress, Replies};
 use crate::{
+    language::Language,
     profile::ProfileRoot,
     workspace::model::{self, Query, Result},
 };
@@ -78,6 +82,9 @@ pub(super) fn dispatch(
 }
 
 impl Rpc<'_> {
+    fn language(&self) -> Language {
+        Language::read(&self.root.0)
+    }
     fn write(&self) -> Result<()> {
         self.device
             .writable
@@ -389,7 +396,10 @@ impl Rpc<'_> {
                         .and_then(|r| r["name"].as_str())
                         .map(str::trim)
                         .filter(|name| !name.is_empty() && uuid::Uuid::parse_str(name).is_err())
-                        .unwrap_or("알 수 없는 조직");
+                        .unwrap_or(
+                            self.language()
+                                .text("Unknown organization", "알 수 없는 조직"),
+                        );
                     json!({"id":org,"name":name})
                 })
                 .collect(),
