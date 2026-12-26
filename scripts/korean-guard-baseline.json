@@ -29,7 +29,6 @@
   "desktop-ui/src/components/notification-inbox.tsx": 2,
   "desktop-ui/src/components/project-workspace.tsx": 3,
   "desktop-ui/src/components/remote-app.tsx": 2,
-  "desktop-ui/src/components/review-panel.tsx": 1,
   "desktop-ui/src/components/secret-entry.tsx": 5,
   "desktop-ui/src/components/server-deployment.tsx": 1,
   "desktop-ui/src/components/session-banners.tsx": 4,

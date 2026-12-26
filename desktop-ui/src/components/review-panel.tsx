@@ -34,10 +34,13 @@ export function ReviewPanel({
   const [projectId, setProject] = useState("");
   const [first, setFirst] = useState(() => readStored("t2e.review.first") || "codex");
   const [second, setSecond] = useState(() => readStored("t2e.review.second") || "claude");
-  const [prompt, setPrompt] = useKept(
-    "review-draft",
-    "현재 변경 사항에서 버그, 회귀 위험, 테스트 누락을 검토해 주세요.",
-  );
+  const [edited, setPrompt] = useKept<string | null>("review-draft", null);
+  const prompt =
+    edited ??
+    t(
+      "Review the current changes for bugs, regression risks and missing tests.",
+      "현재 변경 사항에서 버그, 회귀 위험, 테스트 누락을 검토해 주세요.",
+    );
   const { busy, error, run: execute } = useAction("");
   const id = projects.some((p) => p.id === projectId) ? projectId : projects[0]?.id || "";
   async function start() {
