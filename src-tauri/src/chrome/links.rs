@@ -162,20 +162,25 @@ pub(crate) fn open(
     })
 }
 
-pub(crate) fn guidance(error: &str) -> Option<&'static str> {
-    match error {
-        "Choose the Chrome profile to open this URL" => Some(
+pub(crate) fn guidance(error: &str, language: Language) -> Option<&'static str> {
+    let said = match error {
+        "Choose the Chrome profile to open this URL" => language.text(
+            "Choose the Chrome profile to open links from this organization. This choice will be remembered.",
             "이 조직에서 링크를 열 Chrome 프로필을 골라 주세요. 다음부터 이 선택을 기억할게요.",
         ),
-        "Pair a Chrome profile in this organization first" => {
-            Some("링크를 열려면 먼저 Chrome 프로필을 연결해 주세요.")
-        }
-        "Selected Chrome profile is paused" => Some(
+        "Pair a Chrome profile in this organization first" => language.text(
+            "Connect a Chrome profile first to open links.",
+            "링크를 열려면 먼저 Chrome 프로필을 연결해 주세요.",
+        ),
+        "Selected Chrome profile is paused" => language.text(
+            "The chosen Chrome profile is paused. Connect it again or choose another profile.",
             "선택한 Chrome 프로필이 일시정지됐어요. 다시 연결하거나 다른 프로필을 골라 주세요.",
         ),
-        "Selected Chrome profile was disconnected" => Some(
+        "Selected Chrome profile was disconnected" => language.text(
+            "The default Chrome profile was disconnected. Connect it again or choose another profile.",
             "기본 Chrome 프로필의 연결이 해제됐어요. 다시 연결하거나 다른 프로필을 골라 주세요.",
         ),
-        _ => None,
-    }
+        _ => return None,
+    };
+    Some(said)
 }

@@ -11,6 +11,7 @@ const OPTIONS: &[&str] = &[
     "body",
 ];
 const MAX_SCRIPT: usize = 8000;
+pub(super) const NOT_STARTED: &str = "Could not run the script.";
 const MAX_OUTPUT: usize = 8000;
 const DEFAULT_SECONDS: u64 = 20;
 const MAX_SECONDS: u64 = 60;
@@ -119,7 +120,7 @@ fn spawn(script: &Script<'_>) -> Result<Finished, String> {
     let ran = crate::process_guard::run_until(&mut command, 4 * MAX_OUTPUT, &|| {
         std::time::Instant::now() >= deadline
     })
-    .map_err(|_| "Could not run the script.")?;
+    .map_err(|_| NOT_STARTED)?;
     Ok(Finished {
         code: ran.status.and_then(|status| status.code()),
         stdout: String::from_utf8_lossy(&ran.stdout).into_owned(),

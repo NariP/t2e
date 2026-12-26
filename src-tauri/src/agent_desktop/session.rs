@@ -15,7 +15,8 @@ use std::{
 const MAX_GENERATIONS: usize = 8;
 const MAX_NAMESPACES: usize = 64;
 const NAMESPACE_TTL: Duration = Duration::from_secs(2 * 60 * 60);
-const BUSY: &str = "Another Mac app control request is in progress.";
+pub(super) const BUSY: &str = "Another Mac app control request is in progress.";
+pub(super) const STORAGE_PATH: &str = "The app control storage path is invalid.";
 
 struct Generation {
     refs: HashSet<String>,
@@ -251,9 +252,7 @@ pub(super) fn with_namespace<T>(
     f: impl FnOnce(&str, &mut NamespaceData) -> Result<T, String>,
 ) -> Result<T, String> {
     let key = NamespaceKey {
-        root: root
-            .canonicalize()
-            .map_err(|_| "The app control storage path is invalid.")?,
+        root: root.canonicalize().map_err(|_| STORAGE_PATH)?,
         id: namespace_id(org, thread),
     };
     let in_use = lock_registry()

@@ -35,7 +35,7 @@ pub fn tick(db: &Connection, id: Uuid, epoch: Uuid, tools: &impl Tools) -> Resul
             }
         }
     }
-    let Some(action) = run.advance()? else {
+    let Some(action) = run.advance(crate::language::Language::for_database(db))? else {
         return Ok(save(db, &before, &run)?.then_some(run));
     };
     let rows = run.current_items().ok_or("Missing workflow step items")?;

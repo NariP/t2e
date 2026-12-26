@@ -187,11 +187,13 @@ fn not_run(held: &Held, reason: &NotRun, language: Language) -> String {
             "보냈는지 확인하지 못했어요. 받는 창을 확인해 주세요.",
         ),
     };
-    match (held, reason) {
-        (Held::Message { .. }, NotRun::Failed(reason)) if !reason.is_empty() => {
-            format!("{text} ({reason})")
-        }
-        _ => text.into(),
+    let reason = match reason {
+        NotRun::Failed(snag) if matches!(held, Held::Message { .. }) => snag.said(language),
+        _ => None,
+    };
+    match reason {
+        Some(reason) => language.text(format!("{text} {reason}"), format!("{text} ({reason})")),
+        None => text.into(),
     }
 }
 

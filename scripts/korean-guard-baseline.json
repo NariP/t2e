@@ -96,7 +96,6 @@
   "src-tauri/src/agent_desktop/request.rs": 3,
   "src-tauri/src/artifacts/comments/personal.rs": 2,
   "src-tauri/src/artifacts/gmail.rs": 3,
-  "src-tauri/src/chrome/links.rs": 4,
   "src-tauri/src/inbox/alerts.rs": 1,
   "src-tauri/src/inbox/model/telegram.rs": 7,
   "src-tauri/src/organizations/clone.rs": 1,
@@ -128,6 +127,5 @@
   "src-tauri/src/workspace/tools/settings.rs": 7,
   "src-tauri/src/workspace/tools/task_brief.rs": 8,
   "src-tauri/src/workspace/tools/workflows.rs": 3,
-  "src-tauri/src/workspace/tools/workflows/state.rs": 1,
   "src-tauri/src/workspace/tools/write_paths.rs": 23
 }

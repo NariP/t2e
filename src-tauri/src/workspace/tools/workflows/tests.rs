@@ -142,7 +142,7 @@ fn restart_keeps_completed_receipts_and_never_replays_unknown_writes() {
     let epoch = Uuid::new_v4();
     tick(&db, run.id, epoch, &tools).unwrap();
     let (before, mut run) = state::load(&db, run.id).unwrap().unwrap();
-    run.advance().unwrap();
+    run.advance(crate::language::Language::English).unwrap();
     run.current_items().unwrap()[0].outcome = Outcome::Claimed { epoch, read: false };
     assert!(state::save(&db, &before, &run).unwrap());
     drop(db);

@@ -305,7 +305,10 @@ fn open_links_is_dispatched_and_shares_user_defaults_with_settings() {
         missing.get("error").is_none(),
         "bridge drops other fields on error"
     );
-    assert!(missing["reason"].as_str().unwrap().contains("연결"));
+    assert_eq!(
+        missing["reason"],
+        "Connect a Chrome profile first to open links."
+    );
     assert_eq!(missing["panelHint"], "open_panel:{panel:\"chrome\"}");
     let code = host::issue(dir.path(), "mint", "Default", host::now()).unwrap();
     host::exchange(
@@ -402,6 +405,7 @@ fn chrome_profile_status_enriches_metadata_and_open_links_routes_profile_id() {
         .write(
             "onboarding",
             &json!({
+                "language": "ko",
                 "chrome": {
                     "mint": [
                         {"id": "Default", "name": "Personal Main", "account": "m***@gmail.com"},
@@ -450,10 +454,9 @@ fn chrome_profile_status_enriches_metadata_and_open_links_routes_profile_id() {
     .unwrap();
     assert_eq!(res["ok"], false);
     assert_eq!(res["opened"], 0);
-    assert!(
-        res["reason"]
-            .as_str()
-            .is_some_and(|reason| reason.contains("해제")),
-        "expected disconnected profile guidance, got {res:?}"
+    assert_eq!(
+        res["reason"],
+        "The default Chrome profile was disconnected. Connect it again or choose another profile.",
+        "expected disconnected profile guidance in English for the AI, got {res:?}"
     );
 }

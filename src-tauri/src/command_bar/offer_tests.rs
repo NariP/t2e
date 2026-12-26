@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_desktop::Snag;
 use serde_json::json;
 
 fn waiting(path: &str) -> Result<Value, String> {
@@ -86,11 +87,67 @@ fn a_line_that_did_not_run_is_explained_in_the_display_language() {
     assert!(korean(&Gone.said(Language::Korean)) && !korean(&Gone.said(Language::English)));
     for held in [waiting("/home/fixture/setup.command"), message()] {
         let held = Held::by(&held).unwrap();
-        for reason in [NotRun::Changed, NotRun::Failed(String::new())] {
+        for reason in [NotRun::Changed, NotRun::Failed(Snag::Unexplained)] {
             assert!(korean(&not_run(&held, &reason, Language::Korean)));
             assert!(!korean(&not_run(&held, &reason, Language::English)));
         }
     }
+}
+
+#[test]
+fn why_a_held_message_was_not_sent_is_told_in_the_display_language() {
+    let held = Held::by(&message()).unwrap();
+    let lead_ko = "보냈는지 확인하지 못했어요. 받는 창을 확인해 주세요.";
+    let lead_en = "Could not confirm that it was sent. Check the window.";
+    for (snag, ko, en) in [
+        (
+            Snag::ToolMissing,
+            "Mac 앱 제어 도구가 앱에 없어요. 앱을 다시 빌드해 주세요.",
+            "The Mac app control tool is missing from the app. Rebuild the app.",
+        ),
+        (
+            Snag::StoragePath,
+            "앱 제어 저장 경로 오류",
+            "The app control storage path is invalid.",
+        ),
+        (
+            Snag::Busy,
+            "다른 Mac 앱 제어 요청이 진행 중이에요.",
+            "Another Mac app control request is in progress.",
+        ),
+        (
+            Snag::ScriptNotStarted,
+            "스크립트를 실행하지 못했어요.",
+            "Could not run the script.",
+        ),
+        (
+            Snag::ResultUnknown,
+            "앱 제어 결과를 확인하지 못했어요. 상태를 새로 읽고 확인하세요. 자동 재시도하지 마세요.",
+            "The app control result is unknown. Read the current state again to check. Do not retry automatically.",
+        ),
+        (
+            Snag::BatchUnconfirmed,
+            "앱 제어 배치에서 결과를 확인하지 못했어요.",
+            "Could not confirm the result of the app control batch.",
+        ),
+        (
+            Snag::AccessibilityDenied,
+            "Mac 앱 제어를 쓰려면 시스템 설정 → 개인정보 보호 및 보안 → 손쉬운 사용에서 티투이를 켜 주세요.",
+            "Enable T2E in System Settings → Privacy & Security → Accessibility to control Mac apps.",
+        ),
+    ] {
+        let reason = NotRun::Failed(snag);
+        assert_eq!(
+            not_run(&held, &reason, Language::Korean),
+            format!("{lead_ko} ({ko})")
+        );
+        let english = not_run(&held, &reason, Language::English);
+        assert_eq!(english, format!("{lead_en} {en}"));
+        assert!(english.len() <= 200 && english.ends_with('.'));
+    }
+    let unexplained = NotRun::Failed(Snag::Unexplained);
+    assert_eq!(not_run(&held, &unexplained, Language::Korean), lead_ko);
+    assert_eq!(not_run(&held, &unexplained, Language::English), lead_en);
 }
 
 #[test]

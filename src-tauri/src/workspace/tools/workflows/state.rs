@@ -2,6 +2,7 @@ use crate::artifacts::workflow_definition::{
     self, Action, Ask, AskKind, Check, Code, Compare, Condition, Line, Op, Step,
 };
 use crate::err;
+use crate::language::Language;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -620,7 +621,7 @@ impl Run {
         }
     }
 
-    fn turn(&mut self, line: &Line, lines: &[Line]) -> Result<()> {
+    fn turn(&mut self, line: &Line, lines: &[Line], language: Language) -> Result<()> {
         let key = self.here(line);
         match (line.op, &line.step.action) {
             (Op::Jump(to), _) => self.cursor = to,
@@ -644,7 +645,11 @@ impl Run {
                 if !condition(&rounds.test, &env)? {
                     self.cursor = end;
                 } else if round.done >= rounds.max {
-                    return Err(format!("{}번을 넘겨 멈췄어요.", rounds.max));
+                    let max = rounds.max;
+                    return Err(language.text(
+                        format!("Stopped after repeating more than {max} times."),
+                        format!("{max}번을 넘겨 멈췄어요."),
+                    ));
                 } else {
                     self.cursor += 1;
                 }
@@ -679,7 +684,7 @@ impl Run {
         Ok(())
     }
 
-    pub fn advance(&mut self) -> Result<Option<Work>> {
+    pub fn advance(&mut self, language: Language) -> Result<Option<Work>> {
         let lines = self.lines();
         while self.state == Status::Running {
             let Some(line) = lines.get(self.cursor) else {
@@ -688,7 +693,7 @@ impl Run {
             };
             let key = self.here(line);
             if line.op != Op::Run {
-                if let Err(error) = self.turn(line, &lines) {
+                if let Err(error) = self.turn(line, &lines, language) {
                     self.halt(key, error);
                 }
                 continue;

@@ -29,6 +29,7 @@ pub const ACCESSIBILITY_SETTINGS_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 const ACCESSIBILITY_GUIDANCE: &str =
     "Enable T2E in System Settings -> Privacy & Security -> Accessibility.";
+const TOOL_MISSING: &str = "The Mac app control tool is missing from the app. Rebuild the app.";
 static BINARY: OnceLock<PathBuf> = OnceLock::new();
 static ACTING: Mutex<(usize, Option<Instant>)> = Mutex::new((0, None));
 
@@ -67,7 +68,7 @@ fn binary() -> Result<&'static Path, String> {
         .get()
         .map(PathBuf::as_path)
         .filter(|path| path.is_file())
-        .ok_or_else(|| "The Mac app control tool is missing from the app. Rebuild the app.".into())
+        .ok_or_else(|| TOOL_MISSING.into())
 }
 
 fn desktop_command(binary: &Path, root: &Path, namespace: &str) -> Result<Command, String> {
@@ -327,7 +328,7 @@ fn send_held(root: &Path, org: &str, thread: &str, body: &str) -> Result<(), Not
         sent = release(body, state, now, call, &|args| script::run(false, args));
         Ok(json!({}))
     })
-    .map_err(NotRun::Failed)?;
+    .map_err(|error| NotRun::Failed(Snag::of_error(&error)))?;
     sent
 }
 
@@ -345,23 +346,19 @@ fn release(
     state.sending = sending;
     let held = held?;
     if Action::of(&held) == Some(Action::Run) {
-        let done = run_script(&held).map_err(NotRun::Failed)?;
+        let done = run_script(&held).map_err(|error| NotRun::Failed(Snag::of_error(&error)))?;
         if done["ok"] == true {
             return Ok(());
         }
-        let reason = done["stderr"].as_str().unwrap_or_default().trim();
-        return Err(NotRun::Failed(reason.into()));
+        return Err(NotRun::Failed(Snag::Unexplained));
     }
     let result = execute(&held, false, state, now, call).map_err(|_| NotRun::Changed)?;
     if result["actionExecuted"] == true {
         return Ok(());
     }
-    Err(NotRun::Failed(
-        result["error"]["message"]
-            .as_str()
-            .unwrap_or_default()
-            .into(),
-    ))
+    Err(NotRun::Failed(Snag::of_code(
+        result["error"]["code"].as_str().unwrap_or_default(),
+    )))
 }
 
 type Work<'a> = dyn FnMut(&mut NamespaceData, &Call<'_>) -> Result<Value, String> + 'a;
@@ -415,7 +412,7 @@ fn connected(
 
 pub(crate) use action::Action as DesktopAction;
 pub(crate) use files::suggested;
-pub(crate) use held::{Held, NotRun};
+pub(crate) use held::{Held, NotRun, Snag};
 pub(crate) use request::{is_blocked_app, permit};
 pub(crate) use words::{composed, letters, spaceless};
 

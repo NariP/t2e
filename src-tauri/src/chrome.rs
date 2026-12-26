@@ -221,6 +221,16 @@ pub enum ChromeOpenError {
     Message(String),
 }
 
+fn open_error(root: &Path, error: String) -> ChromeOpenError {
+    match links::guidance(&error, crate::language::Language::read(root)) {
+        Some(message) => ChromeOpenError::Profile(ChromeProfilePrompt {
+            code: "chrome_profile_required",
+            message,
+        }),
+        None => ChromeOpenError::Message(error),
+    }
+}
+
 #[tauri::command]
 pub async fn chrome_open_url(
     root: State<'_, ProfileRoot>,
@@ -230,6 +240,7 @@ pub async fn chrome_open_url(
     url: String,
 ) -> Result<ChromeOpened, ChromeOpenError> {
     let root = root.0.clone();
+    let root_for_error = root.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let org = organization_id.as_deref().filter(|id| !id.is_empty());
         let Some(thread) = thread_id else {
@@ -249,12 +260,6 @@ pub async fn chrome_open_url(
     })
     .await
     .map_err(|e| ChromeOpenError::Message(e.to_string()))?
-    .map_err(|error| match links::guidance(&error) {
-        Some(message) => ChromeOpenError::Profile(ChromeProfilePrompt {
-            code: "chrome_profile_required",
-            message,
-        }),
-        None => ChromeOpenError::Message(error),
-    })?;
+    .map_err(|error| open_error(&root_for_error, error))?;
     serde_json::from_value(result).map_err(|e| ChromeOpenError::Message(e.to_string()))
 }

@@ -138,3 +138,52 @@ fn link_settings_messages_follow_the_display_language() {
         "이 대화에서 사용할 수 있는 조직의 Chrome 프로필을 골라 주세요."
     );
 }
+
+#[test]
+fn link_open_guidance_follows_the_display_language() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let cases = [
+        (
+            "Choose the Chrome profile to open this URL",
+            "Choose the Chrome profile to open links from this organization. This choice will be remembered.",
+            "이 조직에서 링크를 열 Chrome 프로필을 골라 주세요. 다음부터 이 선택을 기억할게요.",
+        ),
+        (
+            "Pair a Chrome profile in this organization first",
+            "Connect a Chrome profile first to open links.",
+            "링크를 열려면 먼저 Chrome 프로필을 연결해 주세요.",
+        ),
+        (
+            "Selected Chrome profile is paused",
+            "The chosen Chrome profile is paused. Connect it again or choose another profile.",
+            "선택한 Chrome 프로필이 일시정지됐어요. 다시 연결하거나 다른 프로필을 골라 주세요.",
+        ),
+        (
+            "Selected Chrome profile was disconnected",
+            "The default Chrome profile was disconnected. Connect it again or choose another profile.",
+            "기본 Chrome 프로필의 연결이 해제됐어요. 다시 연결하거나 다른 프로필을 골라 주세요.",
+        ),
+    ];
+    let shown = |error: &str| match open_error(root, error.to_owned()) {
+        ChromeOpenError::Profile(prompt) => {
+            assert_eq!(prompt.code, "chrome_profile_required");
+            Some(prompt.message.to_owned())
+        }
+        ChromeOpenError::Message(message) => {
+            assert_eq!(message, error);
+            None
+        }
+    };
+    for (error, english, _) in cases {
+        assert_eq!(shown(error).as_deref(), Some(english));
+    }
+    assert_eq!(shown("Invalid web address"), None);
+    crate::profile::ProfileRoot(root.to_path_buf())
+        .write("onboarding", &serde_json::json!({"language": "ko"}))
+        .unwrap();
+    for (error, _, korean) in cases {
+        assert_eq!(shown(error).as_deref(), Some(korean));
+    }
+    assert_eq!(shown("Invalid web address"), None);
+}

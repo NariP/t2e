@@ -267,18 +267,74 @@ fn a_script_that_sends_words_tii_wrote_waits_and_then_runs_unchanged() {
 }
 
 #[test]
-fn a_held_script_that_failed_says_why() {
-    let mut state = NamespaceData::default();
-    let args = script(
-        r#"tell application "Fixture" to send "Hello there""#,
-        json!({"draft":"message","to":"Sam","body":"Hello there"}),
-    );
-    scripted(&mut state, &args, SAID).unwrap().unwrap();
+fn a_held_script_that_failed_tells_a_known_reason_and_hides_its_raw_output() {
+    let held = || {
+        let mut state = NamespaceData::default();
+        let args = script(
+            r#"tell application "Fixture" to send "Hello there""#,
+            json!({"draft":"message","to":"Sam","body":"Hello there"}),
+        );
+        scripted(&mut state, &args, SAID).unwrap().unwrap();
+        state
+    };
     let fails = |_: &Value| Ok(json!({"ok":false,"stderr":"No such buddy\n"}));
     assert_eq!(
-        release("Hello there", &mut state, NOW, &|_| json!({}), &fails),
-        Err(NotRun::Failed("No such buddy".into()))
+        release("Hello there", &mut held(), NOW, &|_| json!({}), &fails),
+        Err(NotRun::Failed(Snag::Unexplained))
     );
+    let not_started = |_: &Value| Err(script::NOT_STARTED.to_owned());
+    assert_eq!(
+        release(
+            "Hello there",
+            &mut held(),
+            NOW,
+            &|_| json!({}),
+            &not_started
+        ),
+        Err(NotRun::Failed(Snag::ScriptNotStarted))
+    );
+}
+
+#[test]
+fn a_held_message_that_failed_is_told_by_the_control_error_code() {
+    for (code, snag) in [
+        ("UNKNOWN_RESULT", Snag::ResultUnknown),
+        ("TIMEOUT", Snag::BatchUnconfirmed),
+        ("OUTPUT_LIMIT", Snag::BatchUnconfirmed),
+        ("MISSING_BATCH_RESULT", Snag::BatchUnconfirmed),
+        ("PERM_DENIED", Snag::AccessibilityDenied),
+        ("ELEMENT_NOT_FOUND", Snag::Unexplained),
+    ] {
+        let chat = Chat::new();
+        let mut state = chat.state();
+        chat.write(&mut state, "See you", "reply");
+        chat.act(&mut state, &enter(Some("message")), "reply");
+        let call = |argv: &[String]| {
+            if argv.iter().any(|arg| arg == "batch") {
+                json!({"ok":false,"error":{"code":code,"message":"Fixture tool message"}})
+            } else {
+                chat.answer(argv)
+            }
+        };
+        assert_eq!(
+            release("See you", &mut state, NOW, &call, &no_script),
+            Err(NotRun::Failed(snag)),
+            "{code}"
+        );
+    }
+}
+
+#[test]
+fn the_reasons_a_held_message_could_not_start_are_known_by_their_source() {
+    for (error, snag) in [
+        (TOOL_MISSING, Snag::ToolMissing),
+        (session::STORAGE_PATH, Snag::StoragePath),
+        (session::BUSY, Snag::Busy),
+        (script::NOT_STARTED, Snag::ScriptNotStarted),
+        ("Scripts do not run in tests.", Snag::Unexplained),
+    ] {
+        assert_eq!(Snag::of_error(error), snag, "{error}");
+    }
 }
 
 #[test]

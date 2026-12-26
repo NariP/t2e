@@ -1,4 +1,5 @@
 use super::{files, send_held};
+use crate::language::Language;
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
@@ -23,7 +24,74 @@ pub(crate) enum Held {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum NotRun {
     Changed,
-    Failed(String),
+    Failed(Snag),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Snag {
+    ToolMissing,
+    StoragePath,
+    Busy,
+    ScriptNotStarted,
+    ResultUnknown,
+    BatchUnconfirmed,
+    AccessibilityDenied,
+    Unexplained,
+}
+
+impl Snag {
+    pub(super) fn of_error(error: &str) -> Self {
+        match error {
+            super::TOOL_MISSING => Self::ToolMissing,
+            super::session::STORAGE_PATH => Self::StoragePath,
+            super::session::BUSY => Self::Busy,
+            super::script::NOT_STARTED => Self::ScriptNotStarted,
+            _ => Self::Unexplained,
+        }
+    }
+
+    pub(super) fn of_code(code: &str) -> Self {
+        match code {
+            "UNKNOWN_RESULT" => Self::ResultUnknown,
+            "TIMEOUT" | "OUTPUT_LIMIT" | "MISSING_BATCH_RESULT" => Self::BatchUnconfirmed,
+            "PERM_DENIED" => Self::AccessibilityDenied,
+            _ => Self::Unexplained,
+        }
+    }
+
+    pub(crate) fn said(&self, language: Language) -> Option<&'static str> {
+        let said = match self {
+            Self::ToolMissing => language.text(
+                "The Mac app control tool is missing from the app. Rebuild the app.",
+                "Mac 앱 제어 도구가 앱에 없어요. 앱을 다시 빌드해 주세요.",
+            ),
+            Self::StoragePath => language.text(
+                "The app control storage path is invalid.",
+                "앱 제어 저장 경로 오류",
+            ),
+            Self::Busy => language.text(
+                "Another Mac app control request is in progress.",
+                "다른 Mac 앱 제어 요청이 진행 중이에요.",
+            ),
+            Self::ScriptNotStarted => {
+                language.text("Could not run the script.", "스크립트를 실행하지 못했어요.")
+            }
+            Self::ResultUnknown => language.text(
+                "The app control result is unknown. Read the current state again to check. Do not retry automatically.",
+                "앱 제어 결과를 확인하지 못했어요. 상태를 새로 읽고 확인하세요. 자동 재시도하지 마세요.",
+            ),
+            Self::BatchUnconfirmed => language.text(
+                "Could not confirm the result of the app control batch.",
+                "앱 제어 배치에서 결과를 확인하지 못했어요.",
+            ),
+            Self::AccessibilityDenied => language.text(
+                "Enable T2E in System Settings → Privacy & Security → Accessibility to control Mac apps.",
+                "Mac 앱 제어를 쓰려면 시스템 설정 → 개인정보 보호 및 보안 → 손쉬운 사용에서 티투이를 켜 주세요.",
+            ),
+            Self::Unexplained => return None,
+        };
+        Some(said)
+    }
 }
 
 fn stamp(path: &Path) -> Option<Stamp> {
@@ -90,7 +158,7 @@ impl Held {
                 if kept.is_none() || stamp(path) != *kept {
                     return Err(NotRun::Changed);
                 }
-                open(path).map_err(NotRun::Failed)
+                open(path).map_err(|_| NotRun::Failed(Snag::Unexplained))
             }
             Self::Message { body, .. } => send(body),
         }
@@ -115,7 +183,7 @@ mod tests {
         };
         let send = |body: &str| {
             ran.borrow_mut().push(body.to_owned());
-            Err(NotRun::Failed("late".into()))
+            Err(NotRun::Failed(Snag::Busy))
         };
         assert_eq!(Held::by(&Ok(json!({"ok":true,"opened":file}))), None);
         assert_eq!(Held::by(&Err("no".into())), None);
@@ -135,10 +203,7 @@ mod tests {
             (held.name().as_str(), held.place().as_str()),
             ("Sam", "example.chat")
         );
-        assert_eq!(
-            held.run_with(&open, &send),
-            Err(NotRun::Failed("late".into()))
-        );
+        assert_eq!(held.run_with(&open, &send), Err(NotRun::Failed(Snag::Busy)));
         assert_eq!(
             *ran.borrow(),
             [file.to_string_lossy().into_owned(), "See you at 7".into()]

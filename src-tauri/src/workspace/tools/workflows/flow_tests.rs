@@ -117,15 +117,24 @@ fn a_loop_can_run_zero_times_and_stops_at_its_limit() {
     assert_eq!(run.state, Status::Done);
     assert_eq!(run.view()["results"][0]["avg"], 0.0);
 
-    let (db, id, tools) = start(average(), json!({"count":9}), false);
-    for _ in 0..5 {
-        assert_eq!(go(&db, id, &tools).state, Status::Ask);
-        reply(&db, id, json!(1));
+    for (language, said) in [
+        (
+            crate::language::Language::English,
+            "Stopped after repeating more than 5 times.",
+        ),
+        (crate::language::Language::Korean, "5번을 넘겨 멈췄어요."),
+    ] {
+        crate::language::pretend_system_language(language);
+        let (db, id, tools) = start(average(), json!({"count":9}), false);
+        for _ in 0..5 {
+            assert_eq!(go(&db, id, &tools).state, Status::Ask);
+            reply(&db, id, json!(1));
+        }
+        let run = go(&db, id, &tools);
+        assert_eq!(run.state, Status::Failed);
+        assert_eq!(tools.seen.borrow().len(), 5);
+        assert!(run.view()["steps"].to_string().contains(said));
     }
-    let run = go(&db, id, &tools);
-    assert_eq!(run.state, Status::Failed);
-    assert_eq!(tools.seen.borrow().len(), 5);
-    assert!(run.view()["steps"].to_string().contains("5번을 넘겨"));
 }
 
 #[test]
@@ -213,7 +222,7 @@ fn answers_are_checked_against_the_question_on_screen() {
     assert!(run.reply("pick", &json!("다")).is_err());
     assert!(run.reply("many", &json!("가")).is_err());
     run.reply("pick", &json!("가")).unwrap();
-    run.advance().unwrap();
+    run.advance(crate::language::Language::English).unwrap();
     assert!(run.reply("many", &json!("여러 개")).is_err());
     run.reply("many", &json!("1,200")).unwrap();
     let Outcome::Done(value) = &run.items["many"][0].outcome else {
