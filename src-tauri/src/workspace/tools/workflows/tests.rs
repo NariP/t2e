@@ -424,3 +424,17 @@ fn f04_08_workflow_treats_bot_consult_as_read_only_and_awaits_swarm_board() {
 
 #[path = "flow_tests.rs"]
 mod flow;
+
+#[test]
+fn a_code_step_is_named_as_a_risk_in_the_display_language() {
+    let home = tempfile::tempdir().unwrap();
+    let item = json!({"bundle":{"manifest":{"steps":[
+        {"id":"calc","code":{"source":"export default x => x"}}
+    ]}}});
+    let risks = || super::risk_steps(home.path(), &json!({}), &item);
+    assert_eq!(risks(), vec![json!({"id":"calc","tool":"Code"})]);
+    crate::profile::ProfileRoot(home.path().into())
+        .write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
+    assert_eq!(risks(), vec![json!({"id":"calc","tool":"코드"})]);
+}

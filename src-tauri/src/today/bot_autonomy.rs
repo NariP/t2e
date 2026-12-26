@@ -554,7 +554,10 @@ pub(crate) fn bot_options(
 }
 
 pub(crate) fn review_reply_options(db: &Connection, parent: &str) -> Result<Options> {
-    let missing = "먼저 대화에서 실행기를 선택해 주세요.";
+    let missing = crate::language::Language::for_database(db).text(
+        "Choose a runner in the chat first.",
+        "먼저 대화에서 실행기를 선택해 주세요.",
+    );
     let (bot, org) = calls::this_bot(db, parent)?.ok_or(missing)?;
     let choosing: bool = db
         .query_row(

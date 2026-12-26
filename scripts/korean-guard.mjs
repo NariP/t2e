@@ -3,6 +3,7 @@ import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseSync, traverse } from "@babel/core";
+import { split } from "./rust-test-code.mjs";
 
 const BASELINE = fileURLToPath(new URL("./korean-guard-baseline.json", import.meta.url));
 const ROOTS = [
@@ -193,11 +194,8 @@ function enclosedByTranslation(code, at) {
   return false;
 }
 
-export function inspectRust(source) {
-  const tests = /#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([a-z]+\))?\s+)?mod\s/u.exec(
-    source,
-  );
-  const shipped = tests ? source.slice(0, tests.index) : source;
+export function inspectRust(source, file = "example.rs") {
+  const shipped = split(file, source).product;
   const { strings, code } = rustTokens(shipped);
   const lines = new Set();
   for (const string of strings) {
@@ -220,7 +218,7 @@ export function inspectMarkup(file, source) {
 }
 
 export function inspect(file, source) {
-  if (file.endsWith(".rs")) return inspectRust(source);
+  if (file.endsWith(".rs")) return inspectRust(source, file);
   if (SCRIPT.test(file)) return inspectScript(file, source);
   return inspectMarkup(file, source);
 }

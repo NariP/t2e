@@ -420,7 +420,12 @@ pub(crate) fn hold_background_work(
     let held = crate::organizations::background::hold_starts(root)?;
     let db = crate::workspace::model::database(root)?;
     if crate::workspace::migrations::live_workers(&db)? {
-        return Err("진행 중인 백그라운드 작업이 끝난 뒤 업데이트해 주세요.".into());
+        return Err(crate::language::Language::read(root)
+            .text(
+                "Update after the background work in progress finishes.",
+                "진행 중인 백그라운드 작업이 끝난 뒤 업데이트해 주세요.",
+            )
+            .into());
     }
     Ok(held)
 }

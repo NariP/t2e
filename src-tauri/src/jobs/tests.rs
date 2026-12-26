@@ -876,7 +876,14 @@ fn reopening_the_app_resumes_recent_quit_runs_once_and_skips_the_rest() {
     assert_eq!(resumed, vec![recent.clone()]);
     let db = crate::workspace::model::database(root.path()).unwrap();
     let queued = crate::workspace::model::followups::list(&db, &recent).unwrap();
-    assert_eq!(queued[0]["text"], crate::workspace::model::RESUME_PROMPT);
+    assert_eq!(
+        queued[0]["text"],
+        "The app restarted and the run was cut off. Don't repeat finished work. Check the chat history and the files, then continue what is left."
+    );
+    assert_eq!(
+        crate::workspace::model::resume_prompt(crate::language::Language::Korean),
+        "앱이 다시 시작되면서 실행이 끊겼어요. 이미 끝낸 작업은 반복하지 말고, 대화 기록과 파일 상태를 확인해서 남은 일을 이어서 해 주세요."
+    );
     let options: String = db
         .query_row(
             "SELECT options FROM followups WHERE thread_id=?",
@@ -904,7 +911,7 @@ fn reopening_the_app_resumes_recent_quit_runs_once_and_skips_the_rest() {
         notes,
         vec![
             super::interruption::notice(crate::language::Language::English).to_owned(),
-            "앱을 다시 켜서 하던 일을 이어서 진행해요.".to_owned(),
+            "The app restarted, so the work continues where it left off.".to_owned(),
         ]
     );
     let again: String = db
@@ -922,16 +929,24 @@ fn reopening_the_app_resumes_recent_quit_runs_once_and_skips_the_rest() {
     assert!(crate::workspace::model::recover_after_restart(root.path())
         .unwrap()
         .is_empty());
-    crate::workspace::model::resume_failed(root.path(), &recent, "runner missing").unwrap();
-    let db = crate::workspace::model::database(root.path()).unwrap();
-    let last: String = db
-        .query_row(
+    let failed = |root: &std::path::Path| {
+        crate::workspace::model::resume_failed(root, &recent, "runner missing").unwrap();
+        let db = crate::workspace::model::database(root).unwrap();
+        db.query_row(
             "SELECT body FROM messages WHERE thread_id=? ORDER BY id DESC LIMIT 1",
             [&recent],
-            |r| r.get(0),
+            |r| r.get::<_, String>(0),
         )
+        .unwrap()
+    };
+    assert_eq!(failed(root.path()), "Couldn't resume: runner missing");
+    crate::profile::ProfileRoot(root.path().into())
+        .write("onboarding", &json!({"language": "ko"}))
         .unwrap();
-    assert_eq!(last, "이어서 시작하지 못했어요: runner missing");
+    assert_eq!(
+        failed(root.path()),
+        "이어서 시작하지 못했어요: runner missing"
+    );
 }
 
 #[test]

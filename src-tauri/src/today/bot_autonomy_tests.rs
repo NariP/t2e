@@ -411,3 +411,16 @@ fn a_bot_working_on_its_own_checks_out_only_what_its_next_task_names() {
         assert_eq!(turn.text == "Task", expected.is_empty(), "{key}");
     }
 }
+#[test]
+fn a_reply_without_a_runner_asks_to_choose_one_in_the_display_language() {
+    let home = tempfile::tempdir().unwrap();
+    let db = model::database(home.path()).unwrap();
+    db.execute_batch("INSERT INTO threads(id,space_id,title) VALUES('chat','today','Chat');")
+        .unwrap();
+    let refusal = || review_reply_options(&db, "chat").err().unwrap();
+    assert_eq!(refusal(), "Choose a runner in the chat first.");
+    crate::profile::ProfileRoot(home.path().into())
+        .write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
+    assert_eq!(refusal(), "먼저 대화에서 실행기를 선택해 주세요.");
+}

@@ -367,3 +367,80 @@ fn session_cards_and_outcomes_follow_the_display_language() {
         json!(["‘Old draft’ 대화는 지금 응답 중이에요. 확정할 때도 응답 중이면 보관하지 않아요."])
     );
 }
+
+#[test]
+fn confirmation_refusals_follow_the_display_language() {
+    let mut f = fixture();
+    let root = f.profile.path().to_owned();
+    let expired = prepare(&f, "archive", &[&f.sibling]);
+    f.db.execute(
+        "UPDATE tickets SET expires=unixepoch()-1 WHERE ticket=?",
+        [&expired],
+    )
+    .unwrap();
+    let crashed = prepare(&f, "archive", &[&f.sibling]);
+    f.db.execute(
+        "UPDATE tickets SET state='running',boot='an earlier launch' WHERE ticket=?",
+        [&crashed],
+    )
+    .unwrap();
+    let orphaned = prepare(&f, "archive", &[&f.sibling]);
+    act(
+        &mut f.db,
+        json!({"kind":"archiveThread","id":f.thread,"archived":true}),
+    );
+    let said = |root: &Path| {
+        (
+            review(root, "missing-ticket").unwrap_err(),
+            commit(root, &expired).unwrap_err(),
+            commit(root, &orphaned).unwrap_err(),
+            review(root, &crashed).unwrap()["error"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+            cancel(root, &crashed).unwrap_err(),
+        )
+    };
+    speak(&f, "en");
+    let english = said(&root);
+    assert_eq!(english.0, "Couldn't find this confirmation card.");
+    assert_eq!(english.1, "The time to confirm has passed. Check again.");
+    assert_eq!(
+        english.2,
+        "The chat that made this card was archived or is gone. Check again."
+    );
+    assert_eq!(
+        english.3,
+        "Unconfirmed run: the app closed during the run, so the result couldn't be checked. Check the target's state yourself."
+    );
+    assert_eq!(
+        english.4,
+        "This confirmation was already handled, so it can't be canceled."
+    );
+    speak(&f, "ko");
+    let korean = said(&root);
+    assert_eq!(korean.0, "이 확인 카드를 찾지 못했어요.");
+    assert_eq!(korean.1, "확인 기한이 지났어요. 다시 확인해 주세요.");
+    assert_eq!(
+        korean.2,
+        "이 카드를 만든 대화가 보관되었거나 없어졌어요. 다시 확인해 주세요."
+    );
+    assert_eq!(korean.3, english.3);
+    assert_eq!(korean.4, "이미 처리된 확인이라 취소할 수 없어요.");
+}
+
+#[test]
+fn an_unconfirmed_run_is_recorded_in_the_display_language() {
+    let f = fixture();
+    let root = f.profile.path();
+    let crashed = prepare(&f, "archive", &[&f.sibling]);
+    f.db.execute(
+        "UPDATE tickets SET state='running',boot='an earlier launch' WHERE ticket=?",
+        [&crashed],
+    )
+    .unwrap();
+    assert_eq!(
+        review(root, &crashed).unwrap()["error"],
+        "확인되지 않은 실행: 실행 도중 앱이 꺼져 결과를 확인하지 못했어요. 대상의 상태를 직접 확인해 주세요."
+    );
+}

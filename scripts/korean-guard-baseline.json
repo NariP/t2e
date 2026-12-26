@@ -121,12 +121,14 @@
   "src-tauri/src/renderer/discovery.rs": 4,
   "src-tauri/src/renderer/mod.rs": 1,
   "src-tauri/src/renderer/replies.rs": 1,
+  "src-tauri/src/today/bot_autonomy.rs": 1,
   "src-tauri/src/today/bot_design.rs": 1,
   "src-tauri/src/today/bot_log_migration.rs": 44,
   "src-tauri/src/today/bot_memory.rs": 8,
   "src-tauri/src/today/bot_receipts.rs": 1,
   "src-tauri/src/today/bot_verdict.rs": 3,
   "src-tauri/src/today/memory_sections.rs": 1,
+  "src-tauri/src/today/proposals.rs": 1,
   "src-tauri/src/workspace/bridge.rs": 4,
   "src-tauri/src/workspace/cancel.rs": 1,
   "src-tauri/src/workspace/delegation.rs": 3,
@@ -140,6 +142,7 @@
   "src-tauri/src/workspace/tools/settings_presets.rs": 3,
   "src-tauri/src/workspace/tools/settings.rs": 7,
   "src-tauri/src/workspace/tools/task_brief.rs": 9,
+  "src-tauri/src/workspace/tools/workflows.rs": 3,
   "src-tauri/src/workspace/tools/workflows/state.rs": 1,
   "src-tauri/src/workspace/tools/write_paths.rs": 23
 }

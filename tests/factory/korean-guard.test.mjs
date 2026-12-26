@@ -78,6 +78,25 @@ test("Korean in the English position of language.text counts", () => {
   assert.deepEqual(inspect("src-tauri/src/example.rs", code), [2, 5, 13]);
 });
 
+test("Korean after a test module declaration still counts as product code", () => {
+  const code = [
+    "#[cfg(test)]",
+    '#[path = "example_tests.rs"]',
+    "mod tests;",
+    'const NOTICE: &str = "선언 뒤의 제품 글";',
+    "#[cfg(test)]",
+    "mod inline {",
+    '    const EXPECTED: &str = "테스트 기대값";',
+    "}",
+    'fn after() -> &\'static str { "테스트 모듈 뒤의 제품 글" }',
+    "#[test]",
+    'fn checks() { assert_eq!(after(), "테스트 함수 안"); }',
+    "#[cfg(test)]",
+    'fn helper() -> &\'static str { "테스트 전용 도우미" }',
+  ].join("\n");
+  assert.deepEqual(inspect("src-tauri/src/example.rs", code), [4, 9]);
+});
+
 test("comments may hold Korean where a file can have comments", () => {
   assert.deepEqual(
     inspect("src-tauri/native/Example.swift", 'let a = "열기" // 여는 버튼\n// 설명\nlet b = 1'),

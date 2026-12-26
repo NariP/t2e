@@ -1189,6 +1189,16 @@ fn compact_on_a_live_runner_session_uses_the_runner_s_own_compaction() {
     let texts = lookup(&db, json!({"kind":"messages","id":id}));
     let last = texts.as_array().unwrap().last().unwrap().clone();
     assert_eq!(last["role"], "system");
+    assert_eq!(last["text"], "Compacted the chat context.");
+    crate::profile::ProfileRoot(home.path().into())
+        .write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
+    turn(&mut db, &request("shrink-again", "/compact"), |_| {
+        Ok(String::new())
+    })
+    .unwrap();
+    let texts = lookup(&db, json!({"kind":"messages","id":id}));
+    let last = texts.as_array().unwrap().last().unwrap().clone();
     assert_eq!(last["text"], "대화 맥락을 압축했어요.");
     let checkpoints: i64 = db
         .query_row(

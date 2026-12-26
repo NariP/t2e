@@ -420,3 +420,47 @@ fn an_older_profile_gains_the_interrupted_mark_without_losing_tasks() {
         .unwrap();
     assert_eq!(kept, ("ready".into(), false));
 }
+
+#[test]
+fn a_task_cut_off_by_quitting_or_while_waiting_closes_in_the_display_language() {
+    for (language, quit, waited) in [
+        (
+            "en",
+            "The app closed, so the task stopped. Check what finished, then hand it over again if needed.",
+            "The task stopped while waiting. Check what finished, then hand it over again if needed.",
+        ),
+        (
+            "ko",
+            "앱이 꺼져 작업이 중단됐어요. 끝난 부분을 확인한 뒤 필요하면 다시 맡겨 주세요.",
+            "기다리던 중에 작업이 멈췄어요. 끝난 부분을 확인한 뒤 필요하면 다시 맡겨 주세요.",
+        ),
+    ] {
+        let mut f = fixture();
+        let root = f._dirs.0.path().to_owned();
+        crate::profile::ProfileRoot(root.clone())
+            .write("onboarding", &json!({ "language": language }))
+            .unwrap();
+        let child = assign(&f, "quit", START);
+        job(&f, "quit", &child, "uncertain", START, "uncertain");
+        crate::workspace::model::recover_after_restart(&root).unwrap();
+        assert_eq!(state(&f, "quit"), "failed");
+        assert!(
+            parent_errors(&f).iter().any(|error| error.contains(quit)),
+            "{:?}",
+            parent_errors(&f)
+        );
+        let parked = assign(&f, "parked", START);
+        let tx = f
+            .db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+        crate::workspace::model::close_parked(&tx, &parked, "parked").unwrap();
+        tx.commit().unwrap();
+        assert_eq!(state(&f, "parked"), "failed");
+        assert!(
+            parent_errors(&f).iter().any(|error| error.contains(waited)),
+            "{:?}",
+            parent_errors(&f)
+        );
+    }
+}

@@ -40,7 +40,22 @@ fn an_update_is_refused_while_a_worker_lives_and_starts_resume_after_it() {
         .unwrap();
     db.execute("INSERT INTO background_commands(id,thread_id,recipe,script,cwd,state,pid,started) VALUES('job','t','build','build','.','running',?,unixepoch())", [worker.id()])
         .unwrap();
-    assert!(crate::storage::hold_background_work(root.path()).is_err());
+    let refusal = || {
+        crate::storage::hold_background_work(root.path())
+            .err()
+            .unwrap()
+    };
+    assert_eq!(
+        refusal(),
+        "Update after the background work in progress finishes."
+    );
+    crate::profile::ProfileRoot(root.path().into())
+        .write("onboarding", &serde_json::json!({"language": "ko"}))
+        .unwrap();
+    assert_eq!(
+        refusal(),
+        "진행 중인 백그라운드 작업이 끝난 뒤 업데이트해 주세요."
+    );
     worker.kill().unwrap();
     worker.wait().unwrap();
     drop(crate::storage::hold_background_work(root.path()).unwrap());

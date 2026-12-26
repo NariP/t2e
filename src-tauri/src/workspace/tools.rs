@@ -335,7 +335,10 @@ fn desktop(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
 pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
     let outcome = scope(ctx.db, ctx.thread).and_then(|scope| {
         if scope.space == super::model::OVERLAY_SPACE && !OVERLAY_ACTIONS.contains(&action) {
-            return Err("이 도구는 티이 오버레이에서 사용할 수 없어요.".into());
+            return Err(format!(
+                "{action} is not available in the Tii Overlay. Actions that work there: {}.",
+                OVERLAY_ACTIONS.join(", ")
+            ));
         }
         route(ctx, &scope, action, args).unwrap_or_else(|| {
             Err(format!(

@@ -572,6 +572,19 @@ fn profile_revisions_and_mandatory_soul_notices_cover_structured_and_legacy_edit
         assert_eq!(result["soul_change_notice"].is_object(), field == "soul");
     }
     refused(&change("soul", "stale", 3));
+    let soul_notice = || -> String {
+        f.db.query_row(
+            "SELECT body FROM messages WHERE thread_id='chat' AND role='system' ORDER BY id DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert!(
+        soul_notice().starts_with("The bot edited its SOUL (v3 → v4).\n"),
+        "{}",
+        soul_notice()
+    );
     let list = || call(&f.db, "chat", "bots", json!({}))["bots"][0].clone();
     let row = list();
     assert_eq!(row["profile"]["identity"], "content identity");
@@ -591,6 +604,9 @@ fn profile_revisions_and_mandatory_soul_notices_cover_structured_and_legacy_edit
         true
     );
     assert_eq!(list()["soul_change_notices"], json!([]));
+    crate::profile::ProfileRoot(f._profile.path().into())
+        .write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
     let edited = call(
         &f.db,
         "chat",
@@ -598,6 +614,11 @@ fn profile_revisions_and_mandatory_soul_notices_cover_structured_and_legacy_edit
         json!({"id":"b","replace":[{"from":"content soul","to":"new tone"}]}),
     );
     assert_eq!(edited["soul_change_notice"]["after_rev"], 5, "{edited}");
+    assert!(
+        soul_notice().starts_with("봇이 SOUL을 수정했어요 (v4 → v5).\n"),
+        "{}",
+        soul_notice()
+    );
     assert_eq!(list()["profile"]["soul"], "new tone");
     assert_eq!(list()["soul_change_notices"].as_array().unwrap().len(), 1);
 }

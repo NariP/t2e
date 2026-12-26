@@ -1,3 +1,4 @@
+use crate::language::Language;
 use crate::profile::ProfileRoot;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
@@ -12,8 +13,6 @@ mod tests;
 type Result<T> = std::result::Result<T, String>;
 const LIFETIME: i64 = 86_400;
 const KEEP: i64 = 30 * 86_400;
-pub(crate) const AGAIN: &str = "다시 확인해 주세요.";
-const UNCONFIRMED: &str = "확인되지 않은 실행: 실행 도중 앱이 꺼져 결과를 확인하지 못했어요. 대상의 상태를 직접 확인해 주세요.";
 
 use crate::err as error;
 
@@ -128,7 +127,14 @@ fn settle(db: &Connection, ticket: &str) -> Result<()> {
     .map_err(error)?;
     db.execute(
         "UPDATE tickets SET state='failed',error=?2 WHERE ticket=?1 AND state='running' AND coalesce(boot,'')<>?3",
-        params![ticket, UNCONFIRMED, boot()],
+        params![
+            ticket,
+            Language::for_database(db).text(
+                "Unconfirmed run: the app closed during the run, so the result couldn't be checked. Check the target's state yourself.",
+                "확인되지 않은 실행: 실행 도중 앱이 꺼져 결과를 확인하지 못했어요. 대상의 상태를 직접 확인해 주세요.",
+            ),
+            boot()
+        ],
     )
     .map_err(error)?;
     Ok(())
@@ -169,7 +175,14 @@ fn read(db: &Connection, ticket: &str) -> Result<Row> {
     )
     .optional()
     .map_err(error)?
-    .ok_or_else(|| "이 확인 카드를 찾지 못했어요.".into())
+    .ok_or_else(|| {
+        Language::for_database(db)
+            .text(
+                "Couldn't find this confirmation card.",
+                "이 확인 카드를 찾지 못했어요.",
+            )
+            .into()
+    })
 }
 
 fn outcome(row: &Row, result: bool) -> Value {
@@ -242,7 +255,14 @@ fn origin(db: &Connection, row: &Row) -> Result<Origin> {
     .optional()
     .map_err(error)?
     .filter(|o| o.org == row.org)
-    .ok_or_else(|| format!("이 카드를 만든 대화가 보관되었거나 없어졌어요. {AGAIN}"))
+    .ok_or_else(|| {
+        Language::for_database(db)
+            .text(
+                "The chat that made this card was archived or is gone. Check again.",
+                "이 카드를 만든 대화가 보관되었거나 없어졌어요. 다시 확인해 주세요.",
+            )
+            .into()
+    })
 }
 
 pub fn commit(root: &Path, ticket: &str) -> Result<Value> {
@@ -250,7 +270,14 @@ pub fn commit(root: &Path, ticket: &str) -> Result<Value> {
     let row = read(&db, ticket)?;
     match row.state.as_str() {
         "pending" => {}
-        "expired" => return Err(format!("확인 기한이 지났어요. {AGAIN}")),
+        "expired" => {
+            return Err(Language::for_database(&db)
+                .text(
+                    "The time to confirm has passed. Check again.",
+                    "확인 기한이 지났어요. 다시 확인해 주세요.",
+                )
+                .into())
+        }
         _ => return Ok(outcome(&row, false)),
     }
     let kind = kind(&row.kind)?;
@@ -292,7 +319,12 @@ pub fn cancel(root: &Path, ticket: &str) -> Result<Value> {
         )
         .map_err(error)?;
     if changed == 0 {
-        return Err("이미 처리된 확인이라 취소할 수 없어요.".into());
+        return Err(Language::for_database(&db)
+            .text(
+                "This confirmation was already handled, so it can't be canceled.",
+                "이미 처리된 확인이라 취소할 수 없어요.",
+            )
+            .into());
     }
     Ok(json!({"state":"cancelled"}))
 }

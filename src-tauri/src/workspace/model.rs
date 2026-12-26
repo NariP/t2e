@@ -43,6 +43,7 @@ pub(crate) fn with_file_types(list: &mut Value) {
     }
 }
 use crate::err as error;
+use crate::language::Language;
 
 pub(crate) fn newest_active_thread(
     db: &Connection,
@@ -983,12 +984,30 @@ fn saved_notes(db: &Connection, thread: &str) -> Result<String> {
         text
     })
 }
-pub const RESUME_PROMPT: &str = "앱이 다시 시작되면서 실행이 끊겼어요. 이미 끝낸 작업은 반복하지 말고, 대화 기록과 파일 상태를 확인해서 남은 일을 이어서 해 주세요.";
-const RESUME_NOTE: &str = "앱을 다시 켜서 하던 일을 이어서 진행해요.";
-const TASK_INTERRUPTED: &str =
-    "앱이 꺼져 작업이 중단됐어요. 끝난 부분을 확인한 뒤 필요하면 다시 맡겨 주세요.";
-const WAIT_ENDED: &str =
-    "기다리던 중에 작업이 멈췄어요. 끝난 부분을 확인한 뒤 필요하면 다시 맡겨 주세요.";
+pub fn resume_prompt(language: Language) -> &'static str {
+    language.text(
+        "The app restarted and the run was cut off. Don't repeat finished work. Check the chat history and the files, then continue what is left.",
+        "앱이 다시 시작되면서 실행이 끊겼어요. 이미 끝낸 작업은 반복하지 말고, 대화 기록과 파일 상태를 확인해서 남은 일을 이어서 해 주세요.",
+    )
+}
+fn resume_note(language: Language) -> &'static str {
+    language.text(
+        "The app restarted, so the work continues where it left off.",
+        "앱을 다시 켜서 하던 일을 이어서 진행해요.",
+    )
+}
+fn task_interrupted(language: Language) -> &'static str {
+    language.text(
+        "The app closed, so the task stopped. Check what finished, then hand it over again if needed.",
+        "앱이 꺼져 작업이 중단됐어요. 끝난 부분을 확인한 뒤 필요하면 다시 맡겨 주세요.",
+    )
+}
+fn wait_ended(language: Language) -> &'static str {
+    language.text(
+        "The task stopped while waiting. Check what finished, then hand it over again if needed.",
+        "기다리던 중에 작업이 멈췄어요. 끝난 부분을 확인한 뒤 필요하면 다시 맡겨 주세요.",
+    )
+}
 const RESUME_WINDOW: i64 = 30 * 60;
 const RESUME_LIMIT: usize = 8;
 static RESUMABLE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -1002,7 +1021,10 @@ pub fn resume_failed(root: &Path, thread: &str, reason: &str) -> Result<()> {
     crate::workspace::messages::append_system(
         &database(root)?,
         thread,
-        &format!("이어서 시작하지 못했어요: {reason}"),
+        &Language::read(root).text(
+            format!("Couldn't resume: {reason}"),
+            format!("이어서 시작하지 못했어요: {reason}"),
+        ),
     )
     .map_err(error)?;
     Ok(())
@@ -1046,8 +1068,9 @@ pub(crate) fn close_parked(db: &rusqlite::Transaction<'_>, thread: &str, root: &
         return Ok(());
     }
     crate::today::bots::autonomy::settle(db, root, "failed", false)?;
-    relay::report(db, thread, root, WAIT_ENDED, "failed")?;
-    delegation::interrupt_in_tx(db, thread, root, WAIT_ENDED)
+    let ended = wait_ended(Language::for_database(db));
+    relay::report(db, thread, root, ended, "failed")?;
+    delegation::interrupt_in_tx(db, thread, root, ended)
 }
 fn restart_unstarted(db: &mut Connection, now: i64) -> Result<Vec<String>> {
     let mut restarted = Vec::new();
@@ -1092,6 +1115,7 @@ pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
         return Ok(vec![]);
     }
     let mut db = database(root)?;
+    let language = Language::read(root);
     crate::workspace::transitions::immediate(&db, |tx| {
         decisions::settle(tx, decisions::Settlement::ExpireLoginAfterRestart, [])
     })?;
@@ -1154,7 +1178,7 @@ pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
             .map_err(error)?;
         let prior_root = fallback::root(&tx, &thread, &request)?
             .unwrap_or(decisions::root_request(&tx, &thread, &request)?);
-        let queued = followups::add(&tx, &thread, RESUME_PROMPT, options)?;
+        let queued = followups::add(&tx, &thread, resume_prompt(language), options)?;
         let next: String = tx
             .query_row(
                 "SELECT request FROM followups WHERE id=?",
@@ -1174,12 +1198,13 @@ pub fn recover_after_restart(root: &Path) -> Result<Vec<String>> {
             )
             .map_err(error)?;
         }
-        crate::workspace::messages::append_system(&tx, &thread, RESUME_NOTE).map_err(error)?;
+        crate::workspace::messages::append_system(&tx, &thread, resume_note(language))
+            .map_err(error)?;
         tx.commit().map_err(error)?;
         resumed.push(thread);
     }
     delegation::close_left_decisions(&db)?;
-    delegation::close_orphans(&mut db, TASK_INTERRUPTED)?;
+    delegation::close_orphans(&mut db, task_interrupted(language))?;
     if let Ok(mut list) = RESUMABLE.lock() {
         list.extend(resumed.iter().cloned());
     }
@@ -1309,7 +1334,12 @@ pub fn turn_with_options(
         return Err("The assignment is no longer active.".into());
     }
     if Some(initial) != location(&tx)? {
-        return Err("작업 폴더가 바뀌었어요. 대화를 다시 열고 확인해 주세요.".into());
+        return Err(Language::for_database(&tx)
+            .text(
+                "The work folder changed. Reopen the chat and check it.",
+                "작업 폴더가 바뀌었어요. 대화를 다시 열고 확인해 주세요.",
+            )
+            .into());
     }
 
     let mut sections = if overlay {
@@ -1503,10 +1533,12 @@ pub fn turn_with_options(
     } else {
         run(RunContext { prompt, cwd, agent })
     };
+    let compacted =
+        Language::for_database(db).text("Compacted the chat context.", "대화 맥락을 압축했어요.");
     let result = response.and_then(|s| {
         if native {
             Ok(if s.trim().is_empty() {
-                "대화 맥락을 압축했어요.".to_owned()
+                compacted.to_owned()
             } else {
                 s
             })
@@ -1666,7 +1698,10 @@ pub fn turn_with_options(
                 super::messages::append_system(
                     &tx,
                     &request.id,
-                    "부모 대화가 보관되었거나 삭제되어 설계 검토를 건너뛰었어요.",
+                    Language::for_database(&tx).text(
+                        "The parent chat was archived or deleted, so the design review was skipped.",
+                        "부모 대화가 보관되었거나 삭제되어 설계 검토를 건너뛰었어요.",
+                    ),
                 )
                 .map_err(error)?;
             }

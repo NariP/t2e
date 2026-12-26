@@ -258,7 +258,10 @@ fn remember(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
         crate::workspace::messages::append_system(
             &tx,
             thread,
-            &format!("봇이 SOUL을 수정했어요 (v{before_rev} → v{after_rev}).\n{diff}"),
+            &crate::language::Language::for_database(&tx).text(
+                format!("The bot edited its SOUL (v{before_rev} → v{after_rev}).\n{diff}"),
+                format!("봇이 SOUL을 수정했어요 (v{before_rev} → v{after_rev}).\n{diff}"),
+            ),
         )
         .map_err(error)?;
         tx.execute(

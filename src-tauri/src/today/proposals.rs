@@ -307,7 +307,11 @@ pub(crate) fn surface_improvement(db: &Connection, item: &Improvement) -> Result
         params![id, item.org, key, json!([item.space]).to_string()],
     )
     .map_err(err)?;
-    let details = json!({"summary":"대화 반응에서 나온 고칠 점","procedure":item.procedure,
+    let summary = crate::language::Language::for_database(db).text(
+        "An improvement found in chat reactions.",
+        "대화 반응에서 나온 고칠 점",
+    );
+    let details = json!({"summary":summary,"procedure":item.procedure,
         "evidence":[{"message":item.message,"text":item.title}]});
     db.execute(
         "INSERT INTO proposal_details(proposal_id,day,details) VALUES(?,?,?)",

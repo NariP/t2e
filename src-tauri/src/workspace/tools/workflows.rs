@@ -49,6 +49,7 @@ fn artifact(root: &Path, scope: &Scope, org: &str, id: Uuid) -> Result<Value> {
 }
 
 fn risk_steps(root: &Path, context: &Value, item: &Value) -> Vec<Value> {
+    let code = crate::language::Language::read(root).text("Code", "코드");
     let steps: Vec<Step> =
         serde_json::from_value(item["bundle"]["manifest"]["steps"].clone()).unwrap_or_default();
     all_steps(&steps)
@@ -59,7 +60,7 @@ fn risk_steps(root: &Path, context: &Value, item: &Value) -> Vec<Value> {
                 (!host::read_only(root, context, &work.tool, &input))
                     .then(|| json!({"id":step.id,"tool":work.tool}))
             }
-            Action::Code(_) => Some(json!({"id":step.id,"tool":"코드"})),
+            Action::Code(_) => Some(json!({"id":step.id,"tool":code})),
             _ => None,
         })
         .collect()

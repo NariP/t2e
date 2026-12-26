@@ -682,8 +682,27 @@ fn p78_a7_followup_preserves_manual_runner() {
 }
 #[test]
 fn p78_a8_archived_parent_does_not_lose_design() {
-    for deletion in [false, true] {
+    for (deletion, language, notice) in [
+        (
+            false,
+            "en",
+            "The parent chat was archived or deleted, so the design review was skipped.",
+        ),
+        (
+            true,
+            "en",
+            "The parent chat was archived or deleted, so the design review was skipped.",
+        ),
+        (
+            false,
+            "ko",
+            "부모 대화가 보관되었거나 삭제되어 설계 검토를 건너뛰었어요.",
+        ),
+    ] {
         let home = tempdir().unwrap();
+        crate::profile::ProfileRoot(home.path().into())
+            .write("onboarding", &json!({ "language": language }))
+            .unwrap();
         let mut db = database(home.path()).unwrap();
         p78_bot(&db);
         let child = crate::workspace::model::delegation::create(&db, "chat", "p", "plan", "design")
@@ -713,7 +732,7 @@ fn p78_a8_archived_parent_does_not_lose_design() {
             Ok("design answer".into())
         })
         .unwrap();
-        assert_eq!(db.query_row("SELECT count(*) FROM messages WHERE thread_id=? AND (body='design answer' OR (role='system' AND body LIKE '%검토%'))",[&child],|r|r.get::<_,i64>(0)).unwrap(),2);
+        assert_eq!(db.query_row("SELECT count(*) FROM messages WHERE thread_id=? AND (body='design answer' OR (role='system' AND body=?))",rusqlite::params![&child, notice],|r|r.get::<_,i64>(0)).unwrap(),2);
         assert_eq!(
             db.query_row("SELECT count(*) FROM bot_design_reviews", [], |r| r
                 .get::<_, i64>(0))

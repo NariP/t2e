@@ -2000,3 +2000,13 @@ fn s5_conversation_can_change_schedule_zones_only_with_write_access() {
         .unwrap();
     assert_eq!(zone, "America/New_York");
 }
+
+#[test]
+fn an_overlay_conversation_is_told_in_english_that_other_tools_are_unavailable() {
+    let (_profile, mut db) = profile_database();
+    let thread = conversation(&mut db, model::OVERLAY_SPACE, "Overlay");
+    assert_eq!(
+        call(&db, &thread, "sessions", &json!({}))["error"],
+        "sessions is not available in the Tii Overlay. Actions that work there: desktop, wait, help."
+    );
+}

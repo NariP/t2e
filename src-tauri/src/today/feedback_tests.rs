@@ -349,3 +349,32 @@ fn s5_feedback_remains_claimed_after_a_westward_date_change() {
         .unwrap();
     assert_eq!(claims, "2026-12-05:2");
 }
+
+#[test]
+fn an_improvement_from_chat_reactions_is_summarised_in_the_display_language() {
+    for (language, expected) in [
+        ("en", "An improvement found in chat reactions."),
+        ("ko", "대화 반응에서 나온 고칠 점"),
+    ] {
+        let (home, mut db) = fixture();
+        crate::profile::ProfileRoot(home.path().into())
+            .write("onboarding", &json!({ "language": language }))
+            .unwrap();
+        say(&db, "job", "assistant", "Used the token again", at(3, 10));
+        let complaint = say(&db, "job", "user", "Stop using the token", at(3, 11));
+        scan_with(&mut db, at(4, 5), LIMITS, |_| {
+            Ok(json!({"scores":[
+                {"id":complaint,"positivity":15,"correction":true,"lesson":{"key":"use-cli","text":"Use the logged-in CLI"}}
+            ]}))
+        })
+        .unwrap();
+        let summary: String = db
+            .query_row(
+                "SELECT json_extract(details,'$.summary') FROM proposal_details",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(summary, expected);
+    }
+}
