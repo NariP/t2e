@@ -532,6 +532,13 @@ fn p71_migrates_watch_skips_old_no_reply_paused_and_prevents_double_handoff() {
     assert_eq!(hand(&mut db, last)["queued"], true);
     assert_eq!(hand(&mut db, last)["queued"], false);
     assert_eq!(count(&db, "SELECT count(*) FROM followups"), 1);
+    let queued: String = db
+        .query_row("SELECT text FROM followups", [], |r| r.get(0))
+        .unwrap();
+    assert!(
+        queued.starts_with(&format!("[Assigned notification] #{last}\n")),
+        "{queued}"
+    );
     assert_eq!(
         count(&db, "SELECT count(*) FROM threads WHERE space_id='watcher'"),
         1

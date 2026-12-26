@@ -812,7 +812,7 @@ fn a_brief_names_the_task_and_is_handed_over_as_sections() {
     assert_eq!(title, "Tidy the plan");
     assert_eq!(
         prompt,
-        "Make the plan scannable.\n\n## Answer first\nCan the plan be read at a glance?\nAs soon as you have the answer, report it with task_result {status:\"partial\",lead,items:[{label,detail}],plan?,evidence,evidenceKind,basis,remaining} before the remaining steps. Do not put a prose paragraph in answer; put a 1-2 sentence conclusion in lead and structured facts in items (1..12 label/detail pairs). evidenceKind is direct when a source directly records the asked fact and inferred (shown as 추정) when a related fact stands in; basis names that source or what the inference rests on.\n\n## Steps\n1. Split the table\n\n## Done when\n- Saved"
+        "Make the plan scannable.\n\n## Answer first\nCan the plan be read at a glance?\nAs soon as you have the answer, report it with task_result {status:\"partial\",lead,items:[{label,detail}],plan?,evidence,evidenceKind,basis,remaining} before the remaining steps. Do not put a prose paragraph in answer; put a 1-2 sentence conclusion in lead and structured facts in items (1..12 label/detail pairs). evidenceKind is direct when a source directly records the asked fact and inferred when a related fact stands in; basis names that source or what the inference rests on.\n\n## Steps\n1. Split the table\n\n## Done when\n- Saved"
     );
 }
 

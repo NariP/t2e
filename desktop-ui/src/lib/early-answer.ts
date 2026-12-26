@@ -17,11 +17,31 @@ export type EarlyAnswer = {
   caveats?: string[];
 };
 
-const PREFIX = "먼저 답 ·";
+const LEGACY_KOREAN = { prefix: "먼저 답 ·", direct: "직접 확인", inferred: "추정" };
+
+export type EvidenceKind = "direct" | "inferred";
+
+export const evidenceLabels = (t: Text): Record<EvidenceKind, string> => ({
+  direct: t("Checked directly", "직접 확인"),
+  inferred: t("Inferred", "추정"),
+});
+
+function evidenceKind(confidence: string): EvidenceKind | undefined {
+  if (confidence === "direct" || confidence === LEGACY_KOREAN.direct) return "direct";
+  if (confidence === "inferred" || confidence === LEGACY_KOREAN.inferred) return "inferred";
+  return undefined;
+}
+
+export function evidenceBadge(t: Text, answer: EarlyAnswer) {
+  if (!answer.confidence) return undefined;
+  const kind = evidenceKind(answer.confidence);
+  if (!kind) return { label: answer.confidence, isDirect: false };
+  return { label: evidenceLabels(t)[kind], isDirect: kind === "direct" };
+}
 
 export const planLabel = (t: Text, answer: EarlyAnswer) =>
   answer.planKind === "remaining" ? t("Still to check", "남은 확인") : undefined;
-const BLOCK_RE = /^```t2e-early-answer\s*\n([\s\S]*?)\n```$/;
+const CARD_RE = /^([^\n]*)\n```t2e-early-answer\s*\n([\s\S]*?)\n```$/;
 
 export function cleanEarlyDashes(text: string): string {
   return text
@@ -37,12 +57,18 @@ function asCleanString(value: unknown): string | undefined {
   return trimmed || undefined;
 }
 
-function parseJsonBlock(fallbackTask: string, body: string): EarlyAnswer | null {
-  const match = BLOCK_RE.exec(body.trim());
-  if (!match?.[1]) return null;
+function headingTask(heading: string): string {
+  const dot = heading.indexOf("·");
+  return cleanEarlyDashes(dot === -1 ? heading.trim() : heading.slice(dot + 1).trim());
+}
+
+function parseJsonCard(text: string): EarlyAnswer | null {
+  const match = CARD_RE.exec(text);
+  if (!match?.[2]) return null;
+  const fallbackTask = headingTask(match[1] ?? "");
   let raw: unknown;
   try {
-    raw = JSON.parse(match[1]);
+    raw = JSON.parse(match[2]);
   } catch {
     return null;
   }
@@ -169,16 +195,11 @@ function parseItems(content: string): {
 
 export function parseEarlyAnswer(text: string): EarlyAnswer | null {
   const trimmed = text.trim();
-  if (!trimmed.startsWith(PREFIX)) return null;
-  const afterPrefix = trimmed.slice(PREFIX.length).trim();
+  const jsonCard = parseJsonCard(trimmed);
+  if (jsonCard) return jsonCard;
+  if (!trimmed.startsWith(LEGACY_KOREAN.prefix)) return null;
+  const afterPrefix = trimmed.slice(LEGACY_KOREAN.prefix.length).trim();
   if (!afterPrefix) return null;
-
-  const firstNewline = afterPrefix.indexOf("\n");
-  if (firstNewline !== -1) {
-    const headerTask = cleanEarlyDashes(afterPrefix.slice(0, firstNewline).trim());
-    const jsonCard = parseJsonBlock(headerTask, afterPrefix.slice(firstNewline + 1));
-    if (jsonCard) return jsonCard;
-  }
 
   const { body: withoutEvidence, confidence, basis } = splitEvidence(afterPrefix);
   const newlineIdx = withoutEvidence.indexOf("\n");

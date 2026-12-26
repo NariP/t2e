@@ -22,7 +22,7 @@ import { codePlaces } from "../src/lib/code-places.ts";
 import { confirmStates } from "../src/lib/confirm-ticket.ts";
 import { conversationMedia, mediaReference } from "../src/lib/creative-media.ts";
 import { outcomeText } from "../src/lib/decision-timeline.ts";
-import { parseEarlyAnswer, planLabel } from "../src/lib/early-answer.ts";
+import { evidenceBadge, parseEarlyAnswer, planLabel } from "../src/lib/early-answer.ts";
 import { setDisplayLanguage } from "../src/lib/error-text.ts";
 import { flowPicture } from "../src/lib/flow-diagram.ts";
 import { modelLabel, tierLabel, tiers } from "../src/lib/model-tiers.ts";
@@ -273,6 +273,30 @@ both([
     },
     ["Still to check", undefined],
     ["남은 확인", undefined],
+  ],
+  [
+    "an early answer's evidence badge, from the code and from stored Korean words",
+    (t) =>
+      ["direct", "inferred", "직접 확인", "추정", "Hunch"].map((confidence) => {
+        const answer = parseEarlyAnswer(
+          `Early answer · Task\n\`\`\`t2e-early-answer\n${JSON.stringify({ lead: "Lead", confidence })}\n\`\`\``,
+        );
+        return answer && evidenceBadge(t, answer);
+      }),
+    [
+      { label: "Checked directly", isDirect: true },
+      { label: "Inferred", isDirect: false },
+      { label: "Checked directly", isDirect: true },
+      { label: "Inferred", isDirect: false },
+      { label: "Hunch", isDirect: false },
+    ],
+    [
+      { label: "직접 확인", isDirect: true },
+      { label: "추정", isDirect: false },
+      { label: "직접 확인", isDirect: true },
+      { label: "추정", isDirect: false },
+      { label: "Hunch", isDirect: false },
+    ],
   ],
   [
     "flow steps and the diagram's fixed words",

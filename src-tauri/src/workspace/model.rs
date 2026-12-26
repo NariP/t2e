@@ -1431,7 +1431,7 @@ pub fn turn_with_options(
                 &tx,
                 &request.id,
                 !followups::is_internal(&tx, &request.id, &request.request)?
-                    && !text.starts_with(crate::inbox::alerts::HANDOFF),
+                    && !crate::inbox::alerts::is_handoff(text),
             )? {
                 "ask".into()
             } else {

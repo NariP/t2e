@@ -1,4 +1,5 @@
 import { type Text, useText } from "@/features/organizations/language";
+import { evidenceLabels } from "@/lib/early-answer";
 import { withKeys } from "@/lib/keys";
 import type { Session } from "@/lib/workspace";
 import { memo, useState } from "react";
@@ -12,14 +13,10 @@ const statusLabels = (t: Text): Record<string, string> => ({
   needs_input: t("Needs input", "입력 필요"),
 });
 
-const evidenceLabels = (t: Text): Record<string, string> => ({
-  direct: t("Checked directly", "직접 확인"),
-  inferred: t("Inferred", "추정"),
-});
-
 function formatBasis(t: Text, outcome: Outcome): string | null {
   if (!outcome.basis) return null;
-  const label = evidenceLabels(t)[outcome.evidenceKind ?? ""] ?? t("Basis", "근거");
+  const labels: Record<string, string> = evidenceLabels(t);
+  const label = labels[outcome.evidenceKind ?? ""] ?? t("Basis", "근거");
   return `${label} · ${outcome.basis}`;
 }
 

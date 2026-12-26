@@ -78,7 +78,11 @@ test("a bot plans steps, hands at most three at once to a project, reports a fin
   app.view.emit("t2e:jobs");
   await until(async () => (await replies()).some((m) => m.text === "Copy summary"), "one summary");
   assert.equal((await replies()).length, 4);
-  assert.ok(!(await h.feed(chat.id)).some((m) => m.text.startsWith("[봇 보고]")));
+  assert.ok(
+    !(await h.feed(chat.id)).some(
+      (m) => m.text.startsWith("[Bot report]") || m.text.startsWith("[봇 보고]"),
+    ),
+  );
   const details = await until(
     () => s.doc().querySelector(".bot-chat-pane details.task-result"),
     "task result",

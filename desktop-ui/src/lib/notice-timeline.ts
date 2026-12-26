@@ -23,9 +23,18 @@ export function readNoticeAnchors(raw: unknown): NoticeAnchors {
   );
 }
 
+const HANDED_NOTIFICATION_MARKER = "[Assigned notification]";
+const KOREAN_HANDED_NOTIFICATION_MARKER = "[맡긴 알림]";
+const LEGACY_KOREAN_NOTICE_ID_LINE = /알림 ID:\s*(\S+)/g;
+
+export const isHandedNotification = (text: string) =>
+  text.startsWith(HANDED_NOTIFICATION_MARKER) || text.startsWith(KOREAN_HANDED_NOTIFICATION_MARKER);
+
 export function handedNoticeIds(message: Message): string[] {
-  if (!/^\[맡긴 알림\]/.test(message.text)) return [];
-  return [...message.text.matchAll(/알림 ID:\s*(\S+)/g)].flatMap((m) => (m[1] ? [m[1]] : []));
+  if (!message.text.startsWith(KOREAN_HANDED_NOTIFICATION_MARKER)) return [];
+  return [...message.text.matchAll(LEGACY_KOREAN_NOTICE_ID_LINE)].flatMap((m) =>
+    m[1] ? [m[1]] : [],
+  );
 }
 export function noticeTimeline(
   messages: Message[],

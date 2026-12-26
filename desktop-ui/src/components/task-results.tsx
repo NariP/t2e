@@ -1,4 +1,5 @@
 import { type Text, useText } from "@/features/organizations/language";
+import { isHandedNotification } from "@/lib/notice-timeline";
 import { currentText } from "@/lib/translation";
 import type { Session } from "@/lib/workspace";
 
@@ -53,11 +54,20 @@ function finishedTasksLabel(t: Text, count: string | undefined) {
     { count },
   );
 }
+const BOT_REPORT_COUNT = /^\[Bot report\] (\d+)/;
+const LEGACY_KOREAN_BOT_REPORT = { marker: "[봇 보고]", count: /(\d+)건/ };
+
+function reportedTaskCount(text: string): { count?: string } | undefined {
+  const current = BOT_REPORT_COUNT.exec(text);
+  if (current) return { count: current[1] };
+  if (!text.startsWith(LEGACY_KOREAN_BOT_REPORT.marker)) return undefined;
+  return { count: LEGACY_KOREAN_BOT_REPORT.count.exec(text)?.[1] };
+}
 function thinkingLabel(t: Text, last?: { internal?: boolean; text: string }, reporting?: boolean) {
   if (reporting) return t("Summarizing the results…", "결과를 정리하는 중…");
-  if (last?.internal && /^\[봇 보고\]/.test(last.text))
-    return finishedTasksLabel(t, /(\d+)건/.exec(last.text)?.[1]);
-  if (last?.internal && /^\[맡긴 알림\]/.test(last.text))
+  const report = last?.internal ? reportedTaskCount(last.text) : undefined;
+  if (report) return finishedTasksLabel(t, report.count);
+  if (last?.internal && isHandedNotification(last.text))
     return t(
       "Reading new notifications and sorting out to-dos…",
       "새 알림을 읽고 할 일을 정리하는 중…",

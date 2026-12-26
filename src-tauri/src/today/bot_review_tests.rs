@@ -66,7 +66,7 @@ fn p67_suggest_groups_success_and_failure_and_claims_only_once() {
     let report = claim(&mut db).unwrap().expect("lead report");
     assert_eq!(report.turn.id, "parent");
     assert!(
-        report.turn.text.contains("2건")
+        report.turn.text.starts_with("[Bot report] 2 tasks\n")
             && report.turn.text.contains("Failed · ")
             && report.turn.text.contains("Done · ")
     );
@@ -94,12 +94,28 @@ fn p67_auto_batches_only_related_projects_and_quiet_does_not_run() {
         }
         let report = claim(&mut db).unwrap();
         if mode == "auto" {
-            assert!(report.unwrap().turn.text.contains("2건"));
+            assert!(report
+                .unwrap()
+                .turn
+                .text
+                .starts_with("[Bot report] 2 tasks\n"));
         } else {
             assert!(report.is_none());
         }
         assert!(claim(&mut db).unwrap().is_none());
     }
+}
+#[test]
+fn a_report_on_one_task_names_one_task_in_english() {
+    let (_home, mut db) = profile("auto");
+    let id = task(&db, "only");
+    model::delegation::report(&db, &id, "only", "ready", "done").unwrap();
+    let report = claim(&mut db).unwrap().expect("report");
+    assert!(
+        report.turn.text.starts_with("[Bot report] 1 task\n"),
+        "{}",
+        report.turn.text
+    );
 }
 #[test]
 fn p67_design_is_checked_read_only_then_corrected_in_place_and_stops_after_second_fix() {
@@ -271,7 +287,7 @@ fn s4_report_keeps_completion_until_its_branch_is_checked() {
     assert_eq!(count(&db, "SELECT count(*) FROM bot_receipts"), 2);
     assert_eq!(count(&db, "SELECT count(*) FROM bot_report_batches"), 0);
     let report = claim_at(&mut db, now).unwrap().unwrap();
-    assert!(report.turn.text.contains("2건"));
+    assert!(report.turn.text.starts_with("[Bot report] 2 tasks\n"));
     assert!(report.turn.text.contains("Worktree branch: review-ready"));
     assert_eq!(count(&db, "SELECT count(*) FROM bot_receipts"), 0);
     assert!(claim_at(&mut db, now).unwrap().is_none());
@@ -397,7 +413,7 @@ fn p67_batches_across_the_same_bots_chats_only_when_the_first_deadline_arrives()
     assert!(claim_at(&mut db, 99).unwrap().is_none());
     let report = claim_at(&mut db, 100).unwrap().unwrap();
     assert_eq!(report.turn.id, "latest");
-    assert!(report.turn.text.contains("2건"));
+    assert!(report.turn.text.starts_with("[Bot report] 2 tasks\n"));
     assert!(claim(&mut db).unwrap().is_none());
 }
 #[test]
@@ -815,7 +831,7 @@ fn report_visibility_one_summary_for_a_batch_even_after_restart() {
     let visible = "SELECT count(*) FROM messages WHERE thread_id='parent' AND internal=0";
     assert_eq!(count(&db, visible), 0);
     let report = claim(&mut db).unwrap().unwrap();
-    assert!(report.turn.text.contains("2건"));
+    assert!(report.turn.text.starts_with("[Bot report] 2 tasks\n"));
     run(&mut db, &report.turn, "lead", "summary", false);
     conclude(&db, &report, Ok(())).unwrap();
     drop(db);

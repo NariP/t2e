@@ -1,5 +1,5 @@
 import { useText } from "@/features/organizations/language";
-import { type EarlyAnswer, planLabel } from "@/lib/early-answer";
+import { type EarlyAnswer, evidenceBadge, planLabel } from "@/lib/early-answer";
 import type { ReactNode } from "react";
 import "./early-answer.css";
 
@@ -31,9 +31,9 @@ function renderInlineCodeChips(text: string): ReactNode[] {
 
 export function EarlyAnswerCard({ data }: { data: EarlyAnswer }) {
   const t = useText();
-  const isDirect = data.confidence === "직접 확인";
+  const badge = evidenceBadge(t, data);
   const hasCaveats = Boolean(data.caveats?.length);
-  const hasFoot = Boolean(data.confidence || data.basis || hasCaveats);
+  const hasFoot = Boolean(badge || data.basis || hasCaveats);
   const leadClass =
     data.items.length > 0
       ? "m-0 text-[13.5px] font-semibold leading-snug text-foreground"
@@ -92,13 +92,13 @@ export function EarlyAnswerCard({ data }: { data: EarlyAnswer }) {
       </div>
       {hasFoot ? (
         <div className="early-answer-foot flex flex-wrap items-center gap-1.5 px-3.5 py-2 text-xs text-muted-foreground">
-          {data.confidence ? (
+          {badge ? (
             <span
               className={`early-answer-kind inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-semibold ${
-                isDirect ? "is-direct" : "is-inferred"
+                badge.isDirect ? "is-direct" : "is-inferred"
               }`}
             >
-              {data.confidence}
+              {badge.label}
             </span>
           ) : null}
           {data.basis ? <span className="leading-snug">{data.basis}</span> : null}

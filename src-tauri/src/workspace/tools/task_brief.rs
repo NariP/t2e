@@ -175,7 +175,7 @@ pub(super) fn read(args: &Value) -> Result<Task> {
     let first = if korean {
         "답을 얻는 즉시 남은 일보다 먼저 task_result {status:\"partial\",lead,items:[{label,detail}],plan?,evidence,evidenceKind,basis,remaining}로 보고한다. answer에 줄글을 쓰지 말고 1~2문장 결론을 lead에, 항목별 핵심은 items(label·detail, 1~12개)에 나눠 적는다. 물은 사실을 직접 기록한 출처가 있으면 evidenceKind는 direct, 비슷한 다른 사실로 짐작했으면 inferred(추정)이고 basis에 그 출처나 근거를 적는다."
     } else {
-        "As soon as you have the answer, report it with task_result {status:\"partial\",lead,items:[{label,detail}],plan?,evidence,evidenceKind,basis,remaining} before the remaining steps. Do not put a prose paragraph in answer; put a 1-2 sentence conclusion in lead and structured facts in items (1..12 label/detail pairs). evidenceKind is direct when a source directly records the asked fact and inferred (shown as 추정) when a related fact stands in; basis names that source or what the inference rests on."
+        "As soon as you have the answer, report it with task_result {status:\"partial\",lead,items:[{label,detail}],plan?,evidence,evidenceKind,basis,remaining} before the remaining steps. Do not put a prose paragraph in answer; put a 1-2 sentence conclusion in lead and structured facts in items (1..12 label/detail pairs). evidenceKind is direct when a source directly records the asked fact and inferred when a related fact stands in; basis names that source or what the inference rests on."
     };
     text.push_str(&format!("\n\n## {}\n{question}\n{first}", names[0]));
     for (heading, items, numbered) in [

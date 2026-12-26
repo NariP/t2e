@@ -1657,7 +1657,7 @@ printf '%s\n' '{{"type":"done","status":"completed"}}'
     assert_eq!(before_reply[0].0, "assistant");
     let body = &before_reply[0].1;
     assert!(
-        body.starts_with("먼저 답 · Bridge\n```t2e-early-answer\n"),
+        body.starts_with("Early answer · Bridge\n```t2e-early-answer\n"),
         "{body}"
     );
     let json_text = body
@@ -1670,7 +1670,7 @@ printf '%s\n' '{{"type":"done","status":"completed"}}'
     assert_eq!(payload["lead"], "The branch was made by account-b.");
     assert_eq!(payload["items"][0]["label"], "Creator");
     assert_eq!(payload["plan"], "Check linked pull requests next.");
-    assert_eq!(payload["confidence"], "추정");
+    assert_eq!(payload["confidence"], "inferred");
     assert_eq!(
         payload["basis"],
         "author of the first commit after the base branch"
@@ -1682,6 +1682,37 @@ printf '%s\n' '{{"type":"done","status":"completed"}}'
         })
         .unwrap();
     assert_eq!(state, "ready");
+}
+
+#[test]
+fn an_early_answer_heads_with_the_display_language_and_carries_the_evidence_code() {
+    let fixture = fixture();
+    let db = delegated(&fixture);
+    let outcome = json!({"status":"partial","lead":"Lead.","items":[{"label":"Creator","detail":"account-b"}],"evidence":["record"],"evidenceKind":"direct","basis":"log","remaining":[],"source":"agent_report"});
+    model::delegation::answer(&db, &fixture.thread, &outcome).unwrap();
+    crate::profile::ProfileRoot(fixture.profile.path().to_owned())
+        .write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
+    let korean = json!({"status":"partial","lead":"Lead two.","items":[{"label":"Creator","detail":"account-b"}],"evidence":["record"],"evidenceKind":"inferred","basis":"log","remaining":[],"source":"agent_report"});
+    model::delegation::answer(&db, &fixture.thread, &korean).unwrap();
+    let lines = parent_lines(&db);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0]
+        .1
+        .starts_with("Early answer · Bridge\n```t2e-early-answer\n"));
+    assert!(
+        lines[0].1.contains(r#""confidence":"direct""#),
+        "{}",
+        lines[0].1
+    );
+    assert!(lines[1]
+        .1
+        .starts_with("먼저 답 · Bridge\n```t2e-early-answer\n"));
+    assert!(
+        lines[1].1.contains(r#""confidence":"inferred""#),
+        "{}",
+        lines[1].1
+    );
 }
 
 #[test]
@@ -1701,7 +1732,7 @@ printf '%s\n' '{"type":"task_answer","outcome":{"status":"partial","lead":"Done.
     let db = database(fixture.profile.path()).unwrap();
     let count: i64 = db
         .query_row(
-            "SELECT count(*) FROM messages WHERE body LIKE '먼저 답%'",
+            "SELECT count(*) FROM messages WHERE body LIKE '%```t2e-early-answer%'",
             [],
             |r| r.get(0),
         )
@@ -1726,7 +1757,7 @@ printf '%s\n' '{"type":"task_answer","outcome":{"status":"partial","answer":"pro
     .unwrap();
     let count: i64 = db
         .query_row(
-            "SELECT count(*) FROM messages WHERE body LIKE '먼저 답%'",
+            "SELECT count(*) FROM messages WHERE body LIKE '%```t2e-early-answer%'",
             [],
             |r| r.get(0),
         )
@@ -1734,7 +1765,7 @@ printf '%s\n' '{"type":"task_answer","outcome":{"status":"partial","answer":"pro
     assert_eq!(count, 1);
     let body: String = db
         .query_row(
-            "SELECT body FROM messages WHERE body LIKE '먼저 답%' ORDER BY rowid DESC LIMIT 1",
+            "SELECT body FROM messages WHERE body LIKE '%```t2e-early-answer%' ORDER BY rowid DESC LIMIT 1",
             [],
             |r| r.get(0),
         )

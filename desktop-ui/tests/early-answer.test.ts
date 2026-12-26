@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { cleanEarlyDashes, parseEarlyAnswer } from "../src/lib/early-answer.ts";
 
+const fenced = (heading: string, payload: object) =>
+  `${heading}\n\`\`\`t2e-early-answer\n${JSON.stringify(payload)}\n\`\`\``;
+
 describe("early-answer parser", () => {
   it("parses structured numbered items, modification plan, and direct evidence", () => {
     const raw =
@@ -92,6 +95,25 @@ describe("early-answer parser", () => {
     );
     assert.equal(parsed.confidence, "직접 확인");
     assert.equal(parsed.basis, "운영 DB 읽기 전용 조회이며 메타 실시간 상태가 아닌 기록입니다.");
+  });
+
+  it("recognises the card by its fenced block whatever language heads it", () => {
+    const payload = { task: "Bridge", lead: "Lead.", confidence: "direct", basis: "log" };
+    for (const heading of ["Early answer · Bridge", "먼저 답 · Bridge"]) {
+      const parsed = parseEarlyAnswer(fenced(heading, payload));
+      assert.ok(parsed, heading);
+      assert.equal(parsed.task, "Bridge");
+      assert.equal(parsed.intro, "Lead.");
+      assert.equal(parsed.confidence, "direct");
+    }
+    assert.equal(
+      parseEarlyAnswer(fenced("Early answer · Bridge", payload).replace("\n", "\n\n")),
+      null,
+    );
+    assert.equal(
+      parseEarlyAnswer("Early answer · Bridge\nThe branch was made by account-b."),
+      null,
+    );
   });
 
   it("returns null for normal assistant messages", () => {

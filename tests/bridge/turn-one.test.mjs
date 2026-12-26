@@ -174,7 +174,7 @@ test("every long guide removed from the prefix is still returned by help", () =>
     web: /paired extension/,
     computer: /agent-desktop/,
     accounts: /google-calendar/,
-    waiting: /\[깨움\]/,
+    waiting: /starts it again with a message that carries the wait receipt/,
     outcome: /evidence/,
     recovery: /virtualized table/,
   };

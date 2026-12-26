@@ -556,8 +556,7 @@ pub fn answer(db: &Connection, child: &str, outcome: &Value) -> Result<()> {
             .replace("--", "-")
     };
     let confidence = match outcome["evidenceKind"].as_str() {
-        Some("direct") => "직접 확인",
-        Some("inferred") => "추정",
+        Some(kind @ ("direct" | "inferred")) => kind,
         _ => return Ok(()),
     };
     let task_title = clean(&title);
@@ -625,7 +624,11 @@ pub fn answer(db: &Connection, child: &str, outcome: &Value) -> Result<()> {
         }
     }
     let encoded = serde_json::to_string(&payload).map_err(error)?;
-    let body = format!("먼저 답 · {task_title}\n```t2e-early-answer\n{encoded}\n```");
+    let heading = crate::language::Language::for_database(db).text(
+        format!("Early answer · {task_title}"),
+        format!("먼저 답 · {task_title}"),
+    );
+    let body = format!("{heading}\n```t2e-early-answer\n{encoded}\n```");
     db.execute(
         "INSERT INTO messages(thread_id,role,body) SELECT ?1,'assistant',?2
         WHERE NOT EXISTS(SELECT 1 FROM messages WHERE thread_id=?1 AND body=?2)",

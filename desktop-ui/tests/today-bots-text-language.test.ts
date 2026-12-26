@@ -47,7 +47,14 @@ async function lib(t: TestContext) {
 
 const now = Date.parse("2026-03-01T10:00:00Z");
 const counts = { warn: 1, failed: 0, running: 2, waiting: 0, done: 0, today: 0 };
-const report = { internal: true, text: "[봇 보고] 3건" };
+const report = { internal: true, text: "[Bot report] 3 tasks\nSummarize the results." };
+const storedReport = { internal: true, text: "[봇 보고] 3건" };
+const oneReport = { internal: true, text: "[Bot report] 1 task\nSummarize the results." };
+const handoff = {
+  internal: true,
+  text: "[Assigned notification] #4\nSuggest how to handle this notification.",
+};
+const storedHandoff = { internal: true, text: "[맡긴 알림] #4 propose a reply" };
 
 const english = {
   age: ["Just now", "5 min ago", "2 hr ago", "1 day ago", "3 days ago", "Scheduled"],
@@ -57,6 +64,10 @@ const english = {
     "Waiting in line because the limit for running at once is reached…",
     "3 tasks are done. Summarizing the results…",
     "Thinking…",
+    "3 tasks are done. Summarizing the results…",
+    "The task is done. Summarizing the results…",
+    "Reading new notifications and sorting out to-dos…",
+    "Reading new notifications and sorting out to-dos…",
   ],
   roster: ["New notifications 2 · Invoice", "1 suggestion", "3 suggestions", "2 proposed bots"],
   journal: ["This week's to-dos", "Today's to-dos", "Journal & To-dos", "Nothing waiting."],
@@ -72,6 +83,10 @@ const korean = {
     "동시에 돌릴 수 있는 수가 차서 순서를 기다리는 중이에요…",
     "task 3개가 끝났어요. 결과를 정리하는 중…",
     "생각하는 중…",
+    "task 3개가 끝났어요. 결과를 정리하는 중…",
+    "task가 끝났어요. 결과를 정리하는 중…",
+    "새 알림을 읽고 할 일을 정리하는 중…",
+    "새 알림을 읽고 할 일을 정리하는 중…",
   ],
   roster: ["새 알림 2 · Invoice", "제안 1개가 있어요", "제안 3개가 있어요", "제안된 봇 2개"],
   journal: ["주간 할 일", "오늘 할 일", "일지·투두", "대기 항목이 없어요."],
@@ -103,6 +118,10 @@ for (const [language, words] of [
         waitingLabel({ status: "queued" }, undefined, text),
         waitingLabel({ status: "running" }, report, text),
         waitingLabel({ status: "running" }, undefined, text),
+        waitingLabel({ status: "running" }, storedReport, text),
+        waitingLabel({ status: "running" }, oneReport, text),
+        waitingLabel({ status: "running" }, handoff, text),
+        waitingLabel({ status: "running" }, storedHandoff, text),
       ],
       words.waiting,
     );
