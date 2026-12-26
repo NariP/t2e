@@ -57,6 +57,27 @@ test("Korean in Rust counts unless language.text or the Korean arm holds it", ()
   assert.deepEqual(inspect("src-tauri/src/example.rs", code), [2, 7, 8, 13, 14]);
 });
 
+test("Korean in the English position of language.text counts", () => {
+  const code = [
+    "fn a(language: Language, name: &str) -> String {",
+    '    let swapped = language.text("닫기", "Close");',
+    '    let ok = language.text("Close", "닫기");',
+    "    let built = language.text(",
+    '        format!("{name} 파일이 없어요."),',
+    '        format!("The file {name} is missing."),',
+    "    );",
+    "    let fine = language.text(",
+    '        format!("The file {name} is missing."),',
+    '        format!("{name} 파일이 없어요."),',
+    "    );",
+    '    let nested = language.text(label(language.text("Chat", "대화")), wrap("대화"));',
+    '    let alone = text("혼자");',
+    "    built",
+    "}",
+  ].join("\n");
+  assert.deepEqual(inspect("src-tauri/src/example.rs", code), [2, 5, 13]);
+});
+
 test("comments may hold Korean where a file can have comments", () => {
   assert.deepEqual(
     inspect("src-tauri/native/Example.swift", 'let a = "열기" // 여는 버튼\n// 설명\nlet b = 1'),

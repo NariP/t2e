@@ -160,6 +160,7 @@ const KOREAN_ARM = /\bLanguage::Korean\s*$/u;
 function enclosedByTranslation(code, at) {
   let depth = 0;
   let armPossible = true;
+  let isLaterArgument = false;
   const floor = Math.max(0, at - 6000);
   for (let i = at - 1; i >= floor; i--) {
     const ch = code[i];
@@ -172,13 +173,16 @@ function enclosedByTranslation(code, at) {
         depth -= 1;
         continue;
       }
-      if (ch === "(" && RUST_TRANSLATOR.test(code.slice(Math.max(0, i - 40), i))) return true;
+      if (ch === "(" && RUST_TRANSLATOR.test(code.slice(Math.max(0, i - 40), i)))
+        return isLaterArgument;
       armPossible = true;
+      isLaterArgument = false;
       continue;
     }
     if (depth > 0) continue;
     if (ch === "," || ch === ";") {
       armPossible = false;
+      if (ch === ",") isLaterArgument = true;
       continue;
     }
     if (ch === ">" && code[i - 1] === "=" && armPossible) {
