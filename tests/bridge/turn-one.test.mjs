@@ -337,9 +337,12 @@ test("the first in-app browser result gives bots the same web guidance as help",
   assert.match(text, /chrome_profile/u);
 });
 
-test("a bot editing its own memory is never asked and leaves a visible activity line", async () => {
+test("a bot editing its own memory is never asked and leaves a visible activity line", async (t) => {
   assert.equal(needsAppToolApproval("bot_remember", { id: "bot", add: ["note"] }), false);
   const { memoryActivity } = await import("../../integrations/agent-bridge/app-tools.ts");
+  const { showIn } = await import("../../integrations/agent-bridge/language.ts");
+  t.after(() => showIn(undefined));
+  showIn("ko");
   const line = memoryActivity({
     id: "bot",
     add: ["new note"],

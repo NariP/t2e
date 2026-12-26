@@ -91,6 +91,7 @@ fn request(
         "id": id.unwrap_or_default(),
         "command": command,
         "cwd": cwd,
+        "language": crate::language::Language::read(root).code(),
     });
     let node = crate::onboarding::find_program("node", &[])?;
     let out = Command::new(node)

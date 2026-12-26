@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { planPresentation } from "../../integrations/agent-bridge/approval-plan.ts";
 import { presentApproval } from "../../integrations/agent-bridge/approval-presentation.ts";
+import { showIn } from "../../integrations/agent-bridge/language.ts";
 import {
   RunApprovals,
   approvalScope,
@@ -201,7 +202,9 @@ test("the first step of a kind asks and offers a run-wide allow with the task an
   assert.equal(shown.runGrant, scope.label);
 });
 
-test("only an explicit run-wide answer stops later asks for the same kind, and logs each auto-allowed step", async () => {
+test("only an explicit run-wide answer stops later asks for the same kind, and logs each auto-allowed step", async (t) => {
+  t.after(() => showIn(undefined));
+  showIn("ko");
   const h = harness();
   const step = (command) => ({
     card: presentApproval("Bash", { command }, { cwd }),
@@ -246,7 +249,9 @@ test("a declined run-wide answer grants nothing and a new run starts empty", asy
   assert.equal(next.asked.length, 1);
 });
 
-test("an approved plan lets its own steps run and keeps asking for anything outside it", async () => {
+test("an approved plan lets its own steps run and keeps asking for anything outside it", async (t) => {
+  t.after(() => showIn(undefined));
+  showIn("ko");
   const h = harness("Prepare the release notes");
   const plan = planPresentation(
     {
@@ -359,7 +364,9 @@ function planFirst() {
   return { ...h, run };
 }
 
-test("after three cards without an approved plan, the next uncovered step is refused with a plan request", async () => {
+test("after three cards without an approved plan, the next uncovered step is refused with a plan request", async (t) => {
+  t.after(() => showIn(undefined));
+  showIn("ko");
   const h = planFirst();
   h.replies.push({ allow: true, scope: "run" });
   await h.run("pnpm test");
@@ -421,7 +428,9 @@ test("a run configured without plan-first keeps asking past three cards", async 
   assert.equal(h.asked.length, 5);
 });
 
-test("an approved plan registers optional probe and fallback steps together", async () => {
+test("an approved plan registers optional probe and fallback steps together", async (t) => {
+  t.after(() => showIn(undefined));
+  showIn("ko");
   const h = harness("Check deployment envs");
   const plan = planPresentation(
     {

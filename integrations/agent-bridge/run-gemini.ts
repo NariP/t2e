@@ -10,6 +10,7 @@ import {contextPrompt,rulesDigest,rulesUpdate,skillNote} from './context.ts';
 import {rulesSent} from './rules-sent.ts';
 import {attachmentText} from './attachments.ts';
 import type {Inbound, RunHost} from './run-host.ts';
+import {text as t} from './language.ts';
 
 export async function runGemini(host: RunHost) {
   const {emit, appTool, finish, ask, fullContext, cleanEnv} = host;
@@ -24,8 +25,8 @@ export async function runGemini(host: RunHost) {
   const delivered = config.resume ? update?.digest : rulesDigest(config);
   const prompt = attachmentText((config.resume || !context ? '' : context + '\n\n') + (update?.text ?? '') + contextPrompt(config), config.attachments);
   const {agyPath} = config;
-  if (!agyPath) throw new Error('Gemini 실행기(agy)를 찾지 못했어요. 터미널에서 agy를 설치하고 한 번 실행해 로그인해 주세요.');
-  if (prompt.trim().startsWith('/')) throw new Error('Gemini의 /명령은 여기서 지원하지 않습니다.');
+  if (!agyPath) throw new Error(t("Couldn't find the Gemini runner (agy). Install agy in a terminal, then run it once to sign in.", 'Gemini 실행기(agy)를 찾지 못했어요. 터미널에서 agy를 설치하고 한 번 실행해 로그인해 주세요.'));
+  if (prompt.trim().startsWith('/')) throw new Error(t("Gemini /commands aren't supported here.", 'Gemini의 /명령은 여기서 지원하지 않습니다.'));
   emit({type: 'context_policy', revision: config.contextRevision, injectedChars: (config.contextUpdate || '').length});
   const waiting: Inbound[] = [];
   const runningSteps = new Set<unknown>();
@@ -54,7 +55,7 @@ export async function runGemini(host: RunHost) {
     child.stderr.on('data', (d: Buffer) => {
       const output = String(d); errors = (errors + output).slice(-4000);
       emit({type: 'diagnostic', text: output.slice(-2000)});
-      if (softDenied(output)) emit({type: 'activity', text: '승인이 필요한 동작을 건너뜀', detail: output.trim().slice(0, 500)});
+      if (softDenied(output)) emit({type: 'activity', text: t('Skipped an action that needs approval', '승인이 필요한 동작을 건너뜀'), detail: output.trim().slice(0, 500)});
     });
     createInterface({input: child.stdout}).on('line', line => {
       for (const event of geminiEvents(line, state)) {
@@ -77,7 +78,7 @@ export async function runGemini(host: RunHost) {
     child.on('exit', (_, signal) => {
       if (signal && !stopped && !interrupting && !state.result) {
         tools?.close();
-        end('failed', '실행기가 완료 결과 없이 종료되었습니다.', 'execution_interrupted');
+        end('failed', t('The runner exited without a result.', '실행기가 완료 결과 없이 종료되었습니다.'), 'execution_interrupted');
       }
     });
     child.on('close', code => {
@@ -100,26 +101,26 @@ export async function runGemini(host: RunHost) {
         return;
       }
       const denied = r?.response?.trim() ? undefined : deniedTool(errors);
-      if (denied) return end('failed', `Gemini가 ${DENIED[denied] ?? denied} 권한이 없어 멈췄어요. 작업 폴더 안의 파일로 다시 맡기거나 Claude, Codex로 바꿔 주세요.`);
+      if (denied) return end('failed', deniedText(denied));
       if (succeeded) {
         if ((config.conversationHistory || config.contextUpdate) && !config.prompt?.trim().startsWith('/')) emit({type: 'context_received'});
         return end('completed');
       }
-      if (!r && !errors.trim()) return end('failed', '실행기가 완료 결과 없이 종료되었습니다.', 'execution_interrupted');
-      end('failed', r?.error || errors.trim().split('\n').slice(-3).join('\n') || `Gemini 실행이 끝났어요 (코드 ${code}).`);
+      if (!r && !errors.trim()) return end('failed', t('The runner exited without a result.', '실행기가 완료 결과 없이 종료되었습니다.'), 'execution_interrupted');
+      end('failed', r?.error || errors.trim().split('\n').slice(-3).join('\n') || t('The Gemini run ended (code {code}).', 'Gemini 실행이 끝났어요 (코드 {code}).', {code: String(code)}));
     });
   };
   const askAboutSkipped = async (command: string) => {
-    if (config.overlay) return end('failed', '티이 오버레이에서는 데스크톱 도구만 사용할 수 있어요.');
-    if (config.readOnly) return end('failed', '읽기 전용 대화라 승인이 필요한 명령은 실행할 수 없어요.');
-    if (!command || approved.includes(command)) return end('failed', 'Gemini가 승인이 필요한 동작을 실행하지 못했어요. Claude나 Codex로 바꿔서 다시 시도해 주세요.');
-    const answer = await ask('permission', '명령 실행 승인', presentApproval('commandExecution',{command},{cwd:config.cwd}));
+    if (config.overlay) return end('failed', t('Tii Overlay can use only desktop tools.', '티이 오버레이에서는 데스크톱 도구만 사용할 수 있어요.'));
+    if (config.readOnly) return end('failed', t("This is a read-only chat, so commands that need approval can't run.", '읽기 전용 대화라 승인이 필요한 명령은 실행할 수 없어요.'));
+    if (!command || approved.includes(command)) return end('failed', t("Gemini couldn't run an action that needs approval. Switch to Claude or Codex and try again.", 'Gemini가 승인이 필요한 동작을 실행하지 못했어요. Claude나 Codex로 바꿔서 다시 시도해 주세요.'));
+    const answer = await ask('permission', t('Approve a command', '명령 실행 승인'), presentApproval('commandExecution',{command},{cwd:config.cwd}));
     if (stopped) return end('stopped');
     if (answer.allow) {
       approved.push(command);
       return launch(APPROVED, []);
     }
-    emit({type: 'message', id: `skipped-${randomUUID()}`, text: `승인하지 않아서 이 명령은 실행하지 않았어요.\n\n\`\`\`\n${command}\n\`\`\``});
+    emit({type: 'message', id: `skipped-${randomUUID()}`, text: t("I didn't run this command because it wasn't approved.\n\n```\n{command}\n```", '승인하지 않아서 이 명령은 실행하지 않았어요.\n\n```\n{command}\n```', {command})});
     end('completed');
   };
   host.acceptInput = message => { waiting.push(message); takeOver(); };
@@ -144,6 +145,10 @@ function toolStep(line: string): Step | null {
   };
 }
 
-const DENIED: Record<string, string> = {write_file: '작업 폴더 밖에 파일을 쓸', read_file: '작업 폴더 밖의 파일을 읽을'};
-const APPROVED = '건너뛴 명령을 사용자가 승인했어요. 그 명령을 그대로 실행하고 이어서 하세요.';
-const CONTINUE = '끝낸 일은 반복하지 말고, 새 메시지를 반영해 이어서 하세요.';
+function deniedText(tool: string) {
+  if (tool === 'write_file') return t('Gemini stopped because it may not write files outside the work folder. Assign the task again with files inside the work folder, or switch to Claude or Codex.', 'Gemini가 작업 폴더 밖에 파일을 쓸 권한이 없어 멈췄어요. 작업 폴더 안의 파일로 다시 맡기거나 Claude, Codex로 바꿔 주세요.');
+  if (tool === 'read_file') return t('Gemini stopped because it may not read files outside the work folder. Assign the task again with files inside the work folder, or switch to Claude or Codex.', 'Gemini가 작업 폴더 밖의 파일을 읽을 권한이 없어 멈췄어요. 작업 폴더 안의 파일로 다시 맡기거나 Claude, Codex로 바꿔 주세요.');
+  return t('Gemini stopped because it lacks the {tool} permission. Assign the task again with files inside the work folder, or switch to Claude or Codex.', 'Gemini가 {tool} 권한이 없어 멈췄어요. 작업 폴더 안의 파일로 다시 맡기거나 Claude, Codex로 바꿔 주세요.', {tool});
+}
+const APPROVED = 'The user approved the skipped command. Run that exact command, then continue.';
+const CONTINUE = 'Do not repeat finished work. Continue with the new message.';

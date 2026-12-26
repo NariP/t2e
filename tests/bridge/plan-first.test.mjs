@@ -8,6 +8,7 @@ const app = (action, input) => ({ app: { action, input } });
 test("a run that keeps asking is told to submit one plan, and the approved plan runs its exact commands", async (t) => {
   const run = launch(t, {
     reply: "allow",
+    config: { language: "ko" },
     steps: [
       bash("python3 export.py > out.txt"),
       bash("sleep 20; cat out.txt"),

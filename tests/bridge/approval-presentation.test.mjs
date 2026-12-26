@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { presentApproval } from "../../integrations/agent-bridge/approval-presentation.ts";
+import { showIn } from "../../integrations/agent-bridge/language.ts";
 
 test("actual inputs supply file, recipient, setting and terminal targets and approval content", () => {
   const cases = [
@@ -103,12 +104,15 @@ test("a runner explanation cannot stand in for a missing command", async () => {
   );
 });
 
-test("file edits distinguish the current text from its replacement", () => {
-  const card = presentApproval("Edit", { file_path: "notes", old_string: "a", new_string: "b" });
-  assert.deepEqual(
-    card.blocks.filter((b) => b.kind === "code").map((b) => b.label),
-    ["변경 전", "변경 후"],
-  );
+test("file edits distinguish the current text from its replacement", (t) => {
+  t.after(() => showIn(undefined));
+  const labels = () =>
+    presentApproval("Edit", { file_path: "notes", old_string: "a", new_string: "b" })
+      .blocks.filter((b) => b.kind === "code")
+      .map((b) => b.label);
+  assert.deepEqual(labels(), ["Before", "After"]);
+  showIn("ko");
+  assert.deepEqual(labels(), ["변경 전", "변경 후"]);
 });
 
 test("what a command sends stays visible while only secret query values are masked", () => {
@@ -121,7 +125,9 @@ test("what a command sends stays visible while only secret query values are mask
   assert.doesNotMatch(shown, /private123/);
 });
 
-test("without its own description an approval shows the agent's latest progress as what it is doing", () => {
+test("without its own description an approval shows the agent's latest progress as what it is doing", (t) => {
+  t.after(() => showIn(undefined));
+  showIn("ko");
   const latest = `${"앞선 이야기. ".repeat(60)}브랜치 상태를 확인해서 어느 작업이 남았는지 보겠습니다. token=abc123`;
   const shown = presentApproval(
     "commandExecution",

@@ -51,6 +51,7 @@ test("a dev server the conversation started keeps running after the answer and a
     sessionId: thread,
     cwd: path,
     command: "python3 -m http.server 0 --bind 127.0.0.1",
+    language: "ko",
   };
   const started = JSON.parse(
     execFileSync(

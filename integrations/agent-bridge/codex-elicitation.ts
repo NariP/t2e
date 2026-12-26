@@ -1,3 +1,4 @@
+import { text as t } from "./language.ts";
 type Reply = { allow?: boolean; answers?: Record<string, string> };
 type Ask = (
   kind: "permission" | "question",
@@ -39,16 +40,16 @@ function toolDetails(message: string, meta: Record<string, unknown>) {
 }
 
 export async function answerElicitation(ask: Ask, params: Record<string, unknown>): Promise<ElicitationResult> {
-  const server = text(params.serverName) || "커넥터";
+  const server = text(params.serverName) || t("Connector", "커넥터");
   const message = text(params.message);
   if (params.mode === "url") {
-    const reply = await ask("permission", `${server} 확인 요청`, `${message}\n${text(params.url)}`);
+    const reply = await ask("permission", t("{server} confirmation request", "{server} 확인 요청", { server }), `${message}\n${text(params.url)}`);
     return reply.allow ? { action: "accept", content: null, _meta: null } : declined;
   }
   const schema = record(params.requestedSchema);
   const fields = Object.entries(record(schema.properties)) as [string, Field][];
   if (!fields.length) {
-    const reply = await ask("permission", `${server} 커넥터 실행 승인`, toolDetails(message, record(params._meta)));
+    const reply = await ask("permission", t("Approve the {server} connector run", "{server} 커넥터 실행 승인", { server }), toolDetails(message, record(params._meta)));
     return reply.allow ? { action: "accept", content: {}, _meta: null } : declined;
   }
   const questions = fields.map(([id, field]) => {
@@ -60,7 +61,7 @@ export async function answerElicitation(ask: Ask, params: Record<string, unknown
       ...(options.length ? { options } : {}),
     };
   });
-  const reply = await ask("question", `${server} 확인 요청`, message, questions);
+  const reply = await ask("question", t("{server} confirmation request", "{server} 확인 요청", { server }), message, questions);
   if (reply.allow === false || !reply.answers) return declined;
   const required = Array.isArray(schema.required) ? schema.required.map(String) : [];
   const content: Record<string, unknown> = {};

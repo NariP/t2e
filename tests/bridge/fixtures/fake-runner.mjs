@@ -199,6 +199,18 @@ function codex() {
     }
     if (message.id === "tool-call") {
       record({ toolResult: message.result });
+      if (process.env.FAKE_PATCH)
+        notify("item/completed", {
+          item: {
+            type: "fileChange",
+            id: "exec-1",
+            changes: JSON.parse(process.env.FAKE_PATCH).map((path) => ({
+              path,
+              kind: { type: "update" },
+            })),
+            status: "completed",
+          },
+        });
       notify("turn/completed", { turn: { id: turn, status: "completed" } });
       return;
     }

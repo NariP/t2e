@@ -59,16 +59,16 @@ export function externalBusy({processRunning,incomplete,modifiedAt,ownedStoppedA
  const stoppedOwnRun=Number.isFinite(stopped)&&Number.isFinite(modified)&&modified<=stopped&&stopped<=Date.now();
  return !!processRunning || (!!incomplete&&!stoppedOwnRun);
 }
-function claudeMeta(s: ClaudeSessionInfo){return {id:s.sessionId,provider:'claude',title:(s.customTitle||s.summary||s.firstPrompt||'이름 없는 대화').slice(0,200),cwd:s.cwd||'',updatedAt:new Date(s.lastModified).toISOString(),model:null,effort:null};}
-function codexMeta(s: CodexThread){return {id:s.id,provider:'codex',title:(s.name||s.preview||'이름 없는 대화').slice(0,200),cwd:s.cwd||'',updatedAt:new Date(s.updatedAt*1000).toISOString(),model:s.model||null,effort:s.reasoningEffort||null};}
+function claudeMeta(s: ClaudeSessionInfo){return {id:s.sessionId,provider:'claude',title:(s.customTitle||s.summary||s.firstPrompt||'Untitled chat').slice(0,200),cwd:s.cwd||'',updatedAt:new Date(s.lastModified).toISOString(),model:null,effort:null};}
+function codexMeta(s: CodexThread){return {id:s.id,provider:'codex',title:(s.name||s.preview||'Untitled chat').slice(0,200),cwd:s.cwd||'',updatedAt:new Date(s.updatedAt*1000).toISOString(),model:s.model||null,effort:s.reasoningEffort||null};}
 export async function codexClient<T>(binary: string,fn: (request: CodexRequest) => Promise<T>,env: NodeJS.ProcessEnv=process.env): Promise<T>{
  const child=spawn(binary,['app-server'],{stdio:['pipe','pipe','ignore'],env:{...env,OTEL_SDK_DISABLED:'true'}});
  const pending=new Map<number, Pending>();let seq=0;const lines=createInterface({input:child.stdout});
  const rejectAll=(e: Error)=>{for(const p of pending.values()){clearTimeout(p.timer);p.reject(e)}pending.clear()};
- child.on('error',rejectAll);child.on('exit',()=>rejectAll(new Error('Codex 세션 조회 연결이 종료됐어요.')));
+ child.on('error',rejectAll);child.on('exit',()=>rejectAll(new Error('The Codex session lookup connection closed.')));
  lines.on('line',line=>{let m;try{m=JSON.parse(line)}catch{return}const p=pending.get(m.id);if(!p)return;pending.delete(m.id);clearTimeout(p.timer);m.error?p.reject(new Error(m.error.message)):p.resolve(m.result)});
- const request: CodexRequest=(method,params)=>new Promise((resolve,reject)=>{const id=++seq;const timer=setTimeout(()=>{pending.delete(id);reject(new Error('세션 조회 시간이 초과됐어요.'))},20000);pending.set(id,{resolve,reject,timer});child.stdin.write(JSON.stringify({id,method,params})+'\n')});
- try{await request('initialize',{clientInfo:{name:'t2e_session_browser',version:'1.0.0'},capabilities:{experimentalApi:true}});child.stdin.write(JSON.stringify({method:'initialized',params:{}})+'\n');return await fn(request)}finally{rejectAll(new Error('세션 조회 종료'));lines.close();child.kill();}
+ const request: CodexRequest=(method,params)=>new Promise((resolve,reject)=>{const id=++seq;const timer=setTimeout(()=>{pending.delete(id);reject(new Error('The session lookup timed out.'))},20000);pending.set(id,{resolve,reject,timer});child.stdin.write(JSON.stringify({id,method,params})+'\n')});
+ try{await request('initialize',{clientInfo:{name:'t2e_session_browser',version:'1.0.0'},capabilities:{experimentalApi:true}});child.stdin.write(JSON.stringify({method:'initialized',params:{}})+'\n');return await fn(request)}finally{rejectAll(new Error('The session lookup ended.'));lines.close();child.kill();}
 }
 type Reader=(config: ExternalConfig,action: string | undefined,sessionId: string)=>Promise<unknown>;
 const readers: Partial<Record<Provider,Reader>>={
@@ -79,7 +79,7 @@ const readers: Partial<Record<Provider,Reader>>={
    const all=((await listSessions(config.cwd?{dir:config.cwd}:{})) as ClaudeSessionInfo[]).map(claudeMeta).filter(s=>s.cwd&&(!q||s.title.toLocaleLowerCase().includes(q))).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
    return {sessions:all.slice(offset,offset+50),cursor:offset+50<all.length?String(offset+50):null};
   }
-  const info=await getSessionInfo(sessionId) as ClaudeSessionInfo | undefined;if(!info)throw new Error('원본 Claude Code 대화를 찾지 못했어요.');
+  const info=await getSessionInfo(sessionId) as ClaudeSessionInfo | undefined;if(!info)throw new Error('The original Claude Code chat was not found.');
   const rows=await getSessionMessages(sessionId) as unknown as ClaudeRow[];const last=rows.at(-1);const messages=claudeMessages(rows);
   const anchors=Array.isArray(config.historyAnchorIds)?(config.historyAnchorIds as unknown[]).filter((id): id is string=>typeof id==='string').slice(-2000):[];
   const recovered=anchors.length&&!messages.some(m=>anchors.includes(m.id))&&info.cwd?await recoverClaudeHistory({sessionId,cwd:info.cwd,tip:last?.uuid,anchors,root:personalRoot}):null;
@@ -107,7 +107,7 @@ const readers: Partial<Record<Provider,Reader>>={
 export async function externalSessions(config: ExternalConfig){
  const {provider,action}=config,sessionId=config.sessionId ?? '';
  const read=isProvider(provider)&&runners[provider].externalHistory?readers[provider]:undefined;
- if(!read||!['list','read'].includes(action ?? ''))throw new Error('세션 조회 요청이 올바르지 않아요.');
- if(action==='read'&&!uuid.test(sessionId))throw new Error('세션 ID가 올바르지 않아요.');
+ if(!read||!['list','read'].includes(action ?? ''))throw new Error('The session lookup request is not valid.');
+ if(action==='read'&&!uuid.test(sessionId))throw new Error('The session ID is not valid.');
  return read(config,action,sessionId);
 }

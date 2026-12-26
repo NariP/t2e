@@ -145,5 +145,5 @@ test("task_result help asks for direct evidence first and explains the inference
   offer(["help", "wait", "task_result"], [], false);
   const help = toolHelp("task_result").instructions;
   assert.match(help, /directly records/);
-  assert.match(help, /추정/);
+  assert.match(help, /labels as Inferred/);
 });

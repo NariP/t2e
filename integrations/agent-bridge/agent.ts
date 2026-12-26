@@ -28,7 +28,7 @@ import {runCodex} from './run-codex.ts';
 import {runGemini} from './run-gemini.ts';
 import {runApi} from './run-api.ts';
 import {answerLight} from './light.ts';
-import {showIn} from './language.ts';
+import {showIn,text} from './language.ts';
 import {OFFLINE_FAILURE,endpoint,reachable,watchNetwork} from './network-watch.ts';
 import type {NetworkWatch} from './network-watch.ts';
 import {externalSessions} from './external-sessions.ts';
@@ -56,15 +56,15 @@ let outcome: TaskOutcome | null=null;
 let relayedAnswer: string | undefined;
 const browserLearning = new BrowserLearningBatch();
 const outputGuard = new OutputGuard();
-const BOT_CHAT_REFUSAL='봇 대화에서는 이 도구를 쓰지 않아요. 폴더나 외부 작업이 필요하면 bot_run으로 범위 안 프로젝트에 맡기세요.';
+const BOT_CHAT_REFUSAL='A bot chat does not use this tool. For folder or outside work, assign it with bot_run to a project in scope.';
 async function appTool(args: {action: string; input: string}): Promise<ToolResult>{
  toolsRunning+=1;
  try{return outputGuard.limit(await runAppTool(args));}finally{toolsRunning-=1;network?.heard();}
 }
 async function runAppTool(args: {action: string; input: string}): Promise<ToolResult>{
  if(config.appTools && config.botChat && !isAction(args.action) && config.actions?.includes(args.action))return {error:BOT_CHAT_REFUSAL};
- if(!config.appTools || !isAction(args.action)) return {error:'T2E 도구를 사용할 수 없습니다.'};
- let parsed: any;try{parsed=JSON.parse(args.input)}catch{return {error:'input은 JSON 문자열이어야 합니다.'}};
+ if(!config.appTools || !isAction(args.action)) return {error:'T2E tools are not available.'};
+ let parsed: any;try{parsed=JSON.parse(args.input)}catch{return {error:'input must be a JSON string.'}};
  if(args.action==='task_result'||args.action==='help'&&parsed.action==='task_result'&&parsed.status){
   try{const candidate=taskOutcome(parsed);const checked=verifier.verify(candidate);if(!checked.ok)return {error:checked.error,code:checked.code};outcome=checked.outcome;if(outcome.status==='partial'){const answerKey=JSON.stringify([outcome.lead??outcome.answer,outcome.items,outcome.plan]);const fresh=relayedAnswer!==answerKey;relayedAnswer=answerKey;if(fresh)emit({type:'task_answer',outcome});return {recorded:true,relayed:true,outcome}}return {recorded:true,outcome}}catch(e){return {error:errorText(e),code:'invalid_task_result'}}
  }
@@ -81,20 +81,20 @@ async function runAppTool(args: {action: string; input: string}): Promise<ToolRe
  const environmentError=browserEnvironmentError(args.action,parsed);
  if(environmentError)return {error:environmentError};
  if(config.botChat && !botChatActions.has(args.action))return {error:BOT_CHAT_REFUSAL};
- if(config.readOnly && isMutatingAppTool(args.action,parsed))return {error:'읽기 전용 대화에서는 변경 작업을 실행할 수 없습니다.'};
+ if(config.readOnly && isMutatingAppTool(args.action,parsed))return {error:'A read-only chat cannot run changes.'};
  if(args.action==='ask_secret'||args.action==='github_connection')return appRequest(args.action,parsed);
  if(quietSelfEdits.has(args.action)){}
  else if(config.permissionMode==='guarded'){
   const risk=classifyAppTool(args.action,parsed,{cwd:config.cwd,scriptsPath:config.scriptsPath,allowed:config.allowActions});
-  if(risk.risk==='high'){const approval=await permission(risk.reason);if(!approval.allow)return approval.refusal??{error:'사용자가 실행을 취소했습니다.'};grant(risk.ask);}
- } else if(needsAppToolApproval(args.action,parsed) && config.permissionMode!=="bypass") {const approval=await permission();if(!approval.allow)return approval.refusal??{error:'사용자가 실행을 취소했습니다.'};}
+  if(risk.risk==='high'){const approval=await permission(risk.reason);if(!approval.allow)return approval.refusal??{error:'The user canceled the run.'};grant(risk.ask);}
+ } else if(needsAppToolApproval(args.action,parsed) && config.permissionMode!=="bypass") {const approval=await permission();if(!approval.allow)return approval.refusal??{error:'The user canceled the run.'};}
  let result=withBrowserRules(args.action,recoveryAdvice(args.action,parsed,await appRequest(args.action,browserLearning.observe(args.action,parsed),toolWait(args.action,parsed))));
  if(quietSelfEdits.has(args.action)&&!(result as {error?: unknown}).error)emit({type:'activity',...memoryActivity(parsed)});
  ({result,input:parsed}=await answerToolQuestion(result,parsed,ask,next=>appRequest(args.action,next)) as {result: ToolResult; input: any});
  const required=approvalRequired(result);
  if(required){
   const approval=await ask('permission',required.title,required.details,undefined,args.action==="start_project"?required.projectDecision:undefined,undefined,required.operation);
-  if(!approval.allow)return {error:'사용자가 실행을 취소했습니다.'};
+  if(!approval.allow)return {error:'The user canceled the run.'};
   result=await appRequest(args.action,{...parsed,confirmToken:required.token},required.projectDecision?30*60_000:undefined);
  }
  return result;
@@ -111,7 +111,7 @@ function toolWait(action: string,input: {action?: unknown; timeoutSeconds?: unkn
  return (seconds+30)*1000;
 }
 async function appRequest(action: string,parsed: unknown,timeoutMs=action==="ask_secret"?17*60_000:120000): Promise<ToolResult>{
- const id=randomUUID();return await new Promise<ToolResult>(resolve=>{const timer=setTimeout(()=>{appRequests.delete(id);resolve({error:'도구 응답 시간 초과. 변경 요청을 자동 재시도하지 마세요.'})},timeoutMs);appRequests.set(id,{resolve,timer});emit({type:'app_tool',id,action,args:parsed,requestedAt:Date.now()});});
+ const id=randomUUID();return await new Promise<ToolResult>(resolve=>{const timer=setTimeout(()=>{appRequests.delete(id);resolve({error:'The tool did not answer in time. Do not retry a change automatically.'})},timeoutMs);appRequests.set(id,{resolve,timer});emit({type:'app_tool',id,action,args:parsed,requestedAt:Date.now()});});
 }
 function withBrowserRules(action: string,result: ToolResult): ToolResult{
  if(!['browser','chrome_profile','browser_control'].includes(action)||!result||typeof result!=='object')return result;
@@ -154,7 +154,7 @@ function ask(kind: 'permission' | 'question', title: string, details?: string | 
     signal.addEventListener('abort',abort,{once:true});
     const presentation=typeof details==='object'?details:undefined;
     const fallback=presentation?.blocks.find(block=>block.kind==='command')?.body??presentation?.reason;
-    emit({ type: "approval", id, kind, title:kind==='question'?'확인이 필요해요':title, details:kind==='question'?undefined:fallback??details, presentation, questions, ...(operation?{operation}:{}) });
+    emit({ type: "approval", id, kind, title:kind==='question'?text('Needs your review','확인이 필요해요'):title, details:kind==='question'?undefined:fallback??details, presentation, questions, ...(operation?{operation}:{}) });
   });
 }
 input.on("line", async (line) => {

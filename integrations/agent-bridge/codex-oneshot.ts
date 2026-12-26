@@ -88,7 +88,7 @@ export async function askCodexOnce(o: OneShot): Promise<string> {
     send({method: 'initialized', params: {}});
     if (o.requireSubscription) {
       const identity = await request('account/read', {});
-      if (identity.account?.type !== 'chatgpt') throw Error('Codex 구독 로그인을 확인해 주세요.');
+      if (identity.account?.type !== 'chatgpt') throw Error('Check the Codex subscription sign-in.');
     }
     const thread = await request('thread/start', o.params);
     await request('turn/start', {threadId: thread.thread.id, environments: [], input: [{type: 'text', text: o.input, text_elements: []}], approvalPolicy: 'never'});

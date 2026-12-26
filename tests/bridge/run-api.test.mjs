@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { showIn } from "../../integrations/agent-bridge/language.ts";
 import { apiEndpoint, runApiLoop } from "../../integrations/agent-bridge/run-api.ts";
 import { isolatedEnv } from "../support/isolated-env.mjs";
 import { killGroup } from "../support/processes.mjs";
@@ -276,16 +277,25 @@ test("cancelling stops a waiting request and a running tool, and leaves a histor
 });
 
 test("a cut-off, refused, failed or unreadable reply ends the run with a reason and never runs its tools", async (t) => {
+  t.after(() => showIn(undefined));
   const tool = [{ type: "tool_use", id: "t1", name: "lookup", input: {} }];
   const cases = [
-    [claude(tool, {}, "max_tokens"), /길이/],
-    [claude([], {}, "refusal"), /거절/],
-    [claude([], {}, "model_context_window_exceeded"), /맥락/],
-    [{ status: 429, body: { error: { message: "rate limit for synthetic-key" } } }, /429/],
-    [{ raw: "<html>" }, /읽을 수 없/],
-    [{ body: { unexpected: true } }, /읽을 수 없/],
-  ];
-  for (const [reply, reason] of cases) {
+    [claude(tool, {}, "max_tokens"), /길이/, /length limit/],
+    [claude([], {}, "refusal"), /거절/, /refused/],
+    [claude([], {}, "model_context_window_exceeded"), /맥락/, /context/],
+    [
+      { status: 429, body: { error: { message: "rate limit for synthetic-key" } } },
+      /429/,
+      /failed \(429\)/,
+    ],
+    [{ raw: "<html>" }, /읽을 수 없/, /Couldn't read/],
+    [{ body: { unexpected: true } }, /읽을 수 없/, /Couldn't read/],
+  ].flatMap(([reply, ko, en]) => [
+    ["ko", reply, ko],
+    ["en", reply, en],
+  ]);
+  for (const [language, reply, reason] of cases) {
+    showIn(language);
     const server = await serve(t, [reply]);
     const { run, calls } = loop({
       protocol: "anthropic-api",
@@ -324,8 +334,14 @@ test("keys only go to https or this Mac, and never follow a redirect", async (t)
     );
   assert.throws(
     () => apiEndpoint({ protocol: "other", baseUrl: "https://example.test" }),
+    /protocol is not supported/,
+  );
+  showIn("ko");
+  assert.throws(
+    () => apiEndpoint({ protocol: "other", baseUrl: "https://example.test" }),
     /프로토콜/,
   );
+  showIn(undefined);
   for (const refused of [
     "http://api.example.test/v1",
     "http://127.0.0.1.example.test",
@@ -441,7 +457,7 @@ test("a run with an API provider uses the app tools with the same approval and n
   assert.equal(events.findLast((event) => event.type === "message").text, "Not saved");
   assert.equal(server.requests[0].headers.authorization, "Bearer synthetic-key");
   assert.match(server.requests[0].body.messages[0].content, /Project rules/);
-  assert.match(server.requests[1].body.messages.at(-1).content, /취소/);
+  assert.match(server.requests[1].body.messages.at(-1).content, /canceled/);
   assert.doesNotMatch(JSON.stringify(events), /synthetic-key/);
   const readOnly = await serve(t, [openai({ content: "Read" }, {})]);
   await bridge(t, readOnly, { readOnly: true });

@@ -25,6 +25,7 @@ test("reproduction: ungrounded estimates are rejected before run_evidence, and r
 
   const run = launch(t, {
     reply: "allow",
+    config: { language: "ko" },
     onAppTool: (event) => {
       if (event.action === "run_evidence") return evidencePayload;
       return { ok: true };

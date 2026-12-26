@@ -1,4 +1,5 @@
 import type {SkillTag} from './types.ts';
+import {text as t} from './language.ts';
 import {pathToFileURL} from 'node:url';
 
 import {toolContent} from './tool-content.ts';
@@ -61,7 +62,7 @@ export async function runCodex(host: RunHost) {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         requests.delete(id);
-        reject(new Error(`${method}: 응답 시간이 초과되었습니다.`));
+        reject(new Error(t("{method}: the response timed out.", "{method}: 응답 시간이 초과되었습니다.", { method })));
       }, 60000);
       requests.set(id, { resolve, reject, timer });
       send({ id, method, params });
@@ -80,12 +81,12 @@ export async function runCodex(host: RunHost) {
     const killed = !!signal || !code || code >= 128;
     for (const r of requests.values()) {
       clearTimeout(r.timer);
-      r.reject(new Error("Codex 실행기가 종료되었습니다."));
+      r.reject(new Error(t("The Codex runner exited.", "Codex 실행기가 종료되었습니다.")));
     }
     if (!host.finished)
       finish(
         host.stopped ? "stopped" : "failed",
-        "Codex 실행기가 완료 결과 없이 종료되었습니다.",
+        t("The Codex runner exited without a result.", "Codex 실행기가 완료 결과 없이 종료되었습니다."),
         killed && !host.stopped ? "execution_interrupted" : undefined,
       );
   });
@@ -95,7 +96,7 @@ export async function runCodex(host: RunHost) {
     const inventory=await request("skills/list",{cwds:[config.cwd]});
     const installed: EngineMessage[]=inventory.data.flatMap((row: EngineMessage)=>row.skills||[]).filter((s: EngineMessage)=>s.enabled!==false&&s.path);
     const leading=match&&installed.find(s=>s.name===match[1]);
-    if(match&&!leading)throw new Error("이 프로젝트에서 사용할 수 있는 스킬이 아닙니다. 목록을 새로고침해 주세요.");
+    if(match&&!leading)throw new Error(t("This skill isn't available in this project. Refresh the list.", "이 프로젝트에서 사용할 수 있는 스킬이 아닙니다. 목록을 새로고침해 주세요."));
     const names=new Set([...(leading?[leading.name]:[]),...tagged.map(t=>t.name)]);
     return installed.filter(s=>names.has(s.name)).map(s=>({type:"skill",name:s.name,path:s.path}));
   }
@@ -140,8 +141,8 @@ export async function runCodex(host: RunHost) {
           const decision = await executionApproval(
             config, ask, m.method, paths ? { ...p, paths } : p,
             m.method.includes("commandExecution")
-              ? "명령 실행 승인"
-              : "파일 변경 승인",
+              ? t("Approve a command", "명령 실행 승인")
+              : t("Approve a file change", "파일 변경 승인"),
             [...texts.values()].at(-1) ?? "",
           );
           send({
@@ -154,7 +155,7 @@ export async function runCodex(host: RunHost) {
         } else if (m.method === "item/tool/requestUserInput") {
           const answer = await ask(
             "question",
-            "확인이 필요합니다",
+            "Needs your answer",
             "",
             p.questions,
           );
@@ -163,26 +164,26 @@ export async function runCodex(host: RunHost) {
               q.id,
               {
                 answers: [
-                  answer.answers?.[q.id] || "사용자가 답변을 취소했습니다.",
+                  answer.answers?.[q.id] || "The user canceled the answer.",
                 ],
               },
             ]),
           );
           send({ id: m.id, result: { answers } });
         } else if (m.method === "mcpServer/elicitation/request") {
-          emit({ type: "activity", text: "커넥터 확인 요청", detail: JSON.stringify(p).slice(0, 4000) });
+          emit({ type: "activity", text: t("Connector confirmation request", "커넥터 확인 요청"), detail: JSON.stringify(p).slice(0, 4000) });
           send({ id: m.id, result: await answerElicitation(ask, p) });
         } else {
           send({
             id: m.id,
             error: {
               code: -32601,
-              message: "이 요청은 T2E에서 아직 지원하지 않습니다.",
+              message: "T2E does not support this request yet.",
             },
           });
           emit({
             type: "activity",
-            text: "지원하지 않는 승인 요청을 거절했습니다.",
+            text: t("Denied an unsupported approval request.", "지원하지 않는 승인 요청을 거절했습니다."),
             detail: m.method,
           });
         }
@@ -207,8 +208,8 @@ export async function runCodex(host: RunHost) {
       if (i?.type === "agentMessage")
         emit({ type: "message", id: i.id, text: i.text });
       else if (i?.type === "imageGeneration" && typeof i.savedPath === "string")
-        emit({ type: "message", id: i.id, text: `![이미지](${imageLink(i.savedPath)})` });
-      else if (i?.type === "contextCompaction") {if(threadId)storage.update(threadId,{toolNotice:undefined});emit({type:"activity",text:"대화 최적화 완료",detail:"t2e:compaction:end"});emit({type:"compaction",data:{provider:"codex"}});emit({type:"activity",text:"대화 압축 완료",detail:"Codex contextCompaction"});}
+        emit({ type: "message", id: i.id, text: t("![Image]({link})", "![이미지]({link})", { link: imageLink(i.savedPath) }) });
+      else if (i?.type === "contextCompaction") {if(threadId)storage.update(threadId,{toolNotice:undefined});emit({type:"activity",text:t("Chat optimized","대화 최적화 완료"),detail:"t2e:compaction:end"});emit({type:"compaction",data:{provider:"codex"}});emit({type:"activity",text:t("Chat compacted","대화 압축 완료"),detail:"Codex contextCompaction"});}
       else if (i?.type === "commandExecution")
         emit({
           type: "activity",
@@ -221,7 +222,8 @@ export async function runCodex(host: RunHost) {
       else if (i?.type === "fileChange")
         emit({
           type: "activity",
-          text: "파일 변경",
+          kind: "file_change",
+          text: t("File change", "파일 변경"),
           detail: JSON.stringify(i.changes).slice(0, 16000),
         });
     }
@@ -229,7 +231,7 @@ export async function runCodex(host: RunHost) {
       patches.set(p.item.id, (p.item.changes || []).flatMap((c: EngineMessage) => [c.path, c.kind?.move_path]).filter((path: unknown) => typeof path === "string" && path));
     if (m.method === "item/completed") patches.delete(p.item?.id);
     if (m.method === "item/started" && p.item?.type === "contextCompaction")
-      emit({type:"activity",text:"대화 최적화 중",detail:"t2e:compaction:start"});
+      emit({type:"activity",text:t("Optimizing the chat…","대화 최적화 중"),detail:"t2e:compaction:start"});
     if (m.method === "item/started" && p.item?.type === "commandExecution")
       emit({ type: "activity", commandId: p.item.id, text: p.item.command, detail: "실행 중" });
     if (m.method === "thread/tokenUsage/updated")
@@ -246,10 +248,10 @@ export async function runCodex(host: RunHost) {
       child.kill();
     }
     if (m.method === "error" && !p.willRetry)
-      emit({ type: "activity", text: "실행 오류", detail: p.error?.message });
+      emit({ type: "activity", text: t("Run error", "실행 오류"), detail: p.error?.message });
     if (m.method === "error" && p.willRetry && rateLimited(p.error?.message, p.error?.additionalDetails)) {
-      emit({ type: "activity", text: "사용량 제한으로 대기 중", detail: p.error?.message });
-      if (!rateTimer) rateTimer = setTimeout(() => { finish("failed", "Codex rate limit (429): 대기가 길어 다른 실행기로 넘겨요."); child.kill(); }, RATE_WAIT_MS);
+      emit({ type: "activity", text: t("Waiting out a rate limit…", "사용량 제한으로 대기 중"), detail: p.error?.message });
+      if (!rateTimer) rateTimer = setTimeout(() => { finish("failed", t("Codex rate limit (429): the wait is long, so the task moves to another runner.", "Codex rate limit (429): 대기가 길어 다른 실행기로 넘겨요.")); child.kill(); }, RATE_WAIT_MS);
     } else if (rateTimer && m.method !== "error") { clearTimeout(rateTimer); rateTimer = null; }
   });
   await request("initialize", {
@@ -261,7 +263,7 @@ export async function runCodex(host: RunHost) {
   if (auth.account?.type !== "chatgpt") {
     child.kill();
     throw new Error(
-      "Codex에서 ChatGPT 구독으로 로그인해 주세요. API 키로는 실행하지 않습니다.",
+      t("Sign in to Codex with a ChatGPT subscription. T2E doesn't run with an API key.", "Codex에서 ChatGPT 구독으로 로그인해 주세요. API 키로는 실행하지 않습니다."),
     );
   }
   if (config.limits) {
@@ -279,12 +281,12 @@ export async function runCodex(host: RunHost) {
         servers.push(...page.data.map((server: EngineMessage) => ({ name: server.name, status: server.authStatus || "unknown", tools: Object.values(server.tools || {}).map((t: EngineMessage) => ({ name: t.name, description: t.description || "" })) })));
         cursor = page.nextCursor;
       } while (cursor);
-    } catch { notes.push("MCP 목록 조회에 실패했습니다. 스킬 목록만 표시합니다."); }
+    } catch { notes.push(t("Couldn't load the MCP list. Only skills are shown.", "MCP 목록 조회에 실패했습니다. 스킬 목록만 표시합니다.")); }
     const entries = skills.data.flatMap((row: EngineMessage) => row.skills || []);
     emit({ type: "capabilities", data: {
       provider: "codex", fetchedAt: new Date().toISOString(),
       commands: entries.map((skill: EngineMessage) => ({ name: skill.name, description: skill.description || "", insert: `$${skill.name} `, kind: "skill", enabled: skill.enabled !== false })),
-      servers, agents: [], note: ["Codex 스킬은 $이름으로 사용합니다. CLI 전용 /명령은 이 입력창에서 실행하지 않습니다.", ...notes].join(" "),
+      servers, agents: [], note: [t("Use a Codex skill as $name. CLI-only /commands don't run from this input.", "Codex 스킬은 $이름으로 사용합니다. CLI 전용 /명령은 이 입력창에서 실행하지 않습니다."), ...notes].join(" "),
     }});
     finish("completed"); return;
   }
@@ -315,8 +317,8 @@ export async function runCodex(host: RunHost) {
   }
   const prompt = config.prompt ?? "";
   const compact = prompt.trim() === "/compact";
-  if (compact && !config.resume) throw new Error("압축할 기존 대화를 선택하세요.");
-  if (!compact && prompt.trim().startsWith("/")) throw new Error("Codex의 /명령은 여기서 지원하지 않습니다. 스킬 목록에서 $명령을 선택하거나 모델 선택창을 이용해 주세요.");
+  if (compact && !config.resume) throw new Error(t("Choose an existing chat to compact.", "압축할 기존 대화를 선택하세요."));
+  if (!compact && prompt.trim().startsWith("/")) throw new Error(t("Codex /commands aren't supported here. Choose a $command from the skill list or use the model picker.", "Codex의 /명령은 여기서 지원하지 않습니다. 스킬 목록에서 $명령을 선택하거나 모델 선택창을 이용해 주세요."));
   emit({type:"context_policy",revision:config.contextRevision,injectedChars:(config.contextUpdate||"").length});
   const permissions = codexPermissions(config);
   const params = {
@@ -343,7 +345,7 @@ export async function runCodex(host: RunHost) {
   threadId = result.thread.id;
   emit({ type: "session", id: threadId, storage: "t2e-private" });
   if (compact) {
-    emit({type:"activity",text:"대화 최적화 중",detail:"t2e:compaction:start"});
+    emit({type:"activity",text:t("Optimizing the chat…","대화 최적화 중"),detail:"t2e:compaction:start"});
     await request("thread/compact/start",{threadId});
     return;
   }

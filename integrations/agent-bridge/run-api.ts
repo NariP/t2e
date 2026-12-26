@@ -7,6 +7,7 @@ import {CompactionGate} from './context-budget.ts';
 import {contextPrompt} from './context.ts';
 import type {Inbound, RunHost} from './run-host.ts';
 import type {ApiConfig, ApiProtocol, ApiUsage, BridgeEvent, Emit} from './types.ts';
+import {text as t} from './language.ts';
 
 export interface ApiBlock { type: string; [key: string]: any }
 export interface ApiMessage { role: 'user' | 'assistant'; content: ApiBlock[] }
@@ -41,11 +42,11 @@ interface Protocol {
 
 const MAX_TURNS = 100;
 const MAX_TOKENS = 16000;
-const CUT = '답이 길이 제한에서 잘렸어요. 요청을 나눠서 다시 시도해 주세요.';
-const FULL = '대화 맥락이 모델 한도를 넘었어요. 새 대화에서 이어서 진행해 주세요.';
-const REFUSED = '모델이 이 요청을 거절했어요.';
-const UNREADABLE = 'API 응답을 읽을 수 없어요. 주소와 프로토콜 설정을 확인해 주세요.';
-const CANCELLED = '사용자가 실행을 취소했습니다.';
+const cut = () => t('The reply was cut off at the length limit. Split the request and try again.', '답이 길이 제한에서 잘렸어요. 요청을 나눠서 다시 시도해 주세요.');
+const full = () => t('The chat context is over the model limit. Continue in a new chat.', '대화 맥락이 모델 한도를 넘었어요. 새 대화에서 이어서 진행해 주세요.');
+const refused = () => t('The model refused this request.', '모델이 이 요청을 거절했어요.');
+const unreadable = () => t("Couldn't read the API reply. Check the address and protocol settings.", 'API 응답을 읽을 수 없어요. 주소와 프로토콜 설정을 확인해 주세요.');
+const CANCELLED = 'The user canceled the run.';
 const count = (value: unknown): number => typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
 const textOf = (content: ApiBlock[]): string => content.filter(b => b.type === 'text').map(b => b.text).join('\n');
 
@@ -88,7 +89,7 @@ const openai: Protocol = {
     return {
       model: reply.model,
       content: [...(message.content ? [{type: 'text', text: message.content}] : []), ...calls],
-      stop: reason === 'length' ? CUT : reason === 'content_filter' ? REFUSED : calls.length ? 'tools' : 'end',
+      stop: reason === 'length' ? cut() : reason === 'content_filter' ? refused() : calls.length ? 'tools' : 'end',
       usage: {
         inputTokens: Math.max(count(reply.usage?.prompt_tokens) - cacheReadTokens - cacheWriteTokens, 0),
         outputTokens: count(reply.usage?.completion_tokens), cacheReadTokens, cacheWriteTokens,
@@ -96,7 +97,16 @@ const openai: Protocol = {
     };
   },
 };
-const stops: Record<string, string> = {tool_use: 'tools', pause_turn: 'pause', max_tokens: CUT, refusal: REFUSED, model_context_window_exceeded: FULL};
+function stopOf(reason: unknown): string {
+  switch (reason) {
+    case 'tool_use': return 'tools';
+    case 'pause_turn': return 'pause';
+    case 'max_tokens': return cut();
+    case 'refusal': return refused();
+    case 'model_context_window_exceeded': return full();
+    default: return 'end';
+  }
+}
 const anthropic: Protocol = {
   path: '/v1/messages',
   headers: (key): Record<string, string> => ({'anthropic-version': '2026-10-21', ...(key ? {'x-api-key': key} : {})}),
@@ -110,11 +120,11 @@ const anthropic: Protocol = {
     messages,
   }),
   parse: reply => {
-    if (!Array.isArray(reply.content)) throw new Error(UNREADABLE);
+    if (!Array.isArray(reply.content)) throw new Error(unreadable());
     return {
       model: reply.model,
       content: reply.content,
-      stop: stops[reply.stop_reason] ?? 'end',
+      stop: stopOf(reply.stop_reason),
       usage: {
         inputTokens: count(reply.usage?.input_tokens), outputTokens: count(reply.usage?.output_tokens),
         cacheReadTokens: count(reply.usage?.cache_read_input_tokens), cacheWriteTokens: count(reply.usage?.cache_creation_input_tokens),
@@ -126,11 +136,11 @@ const protocols: Record<ApiProtocol, Protocol> = {'openai-compatible': openai, '
 
 export function apiEndpoint(api: ApiConfig): string {
   const protocol = protocols[api.protocol];
-  if (!protocol) throw new Error('지원하지 않는 API 프로토콜이에요.');
+  if (!protocol) throw new Error(t('This API protocol is not supported.', '지원하지 않는 API 프로토콜이에요.'));
   const url = new URL(api.baseUrl);
   const local = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local)) throw new Error('API 주소는 https여야 해요. http는 이 Mac 안의 서버에만 쓸 수 있어요.');
-  if (url.username || url.password) throw new Error('API 주소에 계정이나 키를 넣지 마세요.');
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local)) throw new Error(t('The API address must use https. http works only for a server on this Mac.', 'API 주소는 https여야 해요. http는 이 Mac 안의 서버에만 쓸 수 있어요.'));
+  if (url.username || url.password) throw new Error(t("Don't put an account or key in the API address.", 'API 주소에 계정이나 키를 넣지 마세요.'));
   const base = url.pathname.replace(/\/+$/, '');
   return url.origin + (protocol.path.startsWith('/v1/') ? base.replace(/\/v1$/, '') : base) + protocol.path;
 }
@@ -165,8 +175,8 @@ async function ask(loop: ApiLoop, messages: ApiMessage[], turn: number): Promise
   const raw = await response.text();
   let reply: any;
   try { reply = JSON.parse(raw); } catch { reply = null; }
-  if (!response.ok) throw new Error(`API 요청이 실패했어요 (${response.status}). ${String(reply?.error?.message ?? raw).slice(0, 500)}`);
-  try { return protocol.parse(reply, turn); } catch { throw new Error(UNREADABLE); }
+  if (!response.ok) throw new Error(t('The API request failed ({status}). {detail}', 'API 요청이 실패했어요 ({status}). {detail}', {status: response.status, detail: String(reply?.error?.message ?? raw).slice(0, 500)}));
+  try { return protocol.parse(reply, turn); } catch { throw new Error(unreadable()); }
 }
 
 async function runTool(loop: ApiLoop, block: ApiBlock): Promise<ApiBlock> {
@@ -233,7 +243,7 @@ export async function runApiLoop(loop: ApiLoop): Promise<ApiResult> {
         if (archived !== messages) messages = withoutThinking(archived);
       }
     }
-    return end('failed', '도구 호출이 너무 오래 이어져서 멈췄어요. 남은 일을 나눠서 다시 요청해 주세요.');
+    return end('failed', t('Stopped because tool calls went on too long. Split the remaining work and ask again.', '도구 호출이 너무 오래 이어져서 멈췄어요. 남은 일을 나눠서 다시 요청해 주세요.'));
   } catch (error) {
     if (signal.aborted) return end('stopped');
     const reason = error instanceof Error ? error.message : String(error);
@@ -244,8 +254,8 @@ export async function runApiLoop(loop: ApiLoop): Promise<ApiResult> {
 export async function runApi(host: RunHost): Promise<void> {
   const {config, emit, finish, appTool, fullContext, runAbort} = host;
   const {api} = config;
-  if (!api) throw new Error('API 프로바이더 설정이 없어요.');
-  if ((config.prompt ?? '').trim().startsWith('/')) throw new Error('API 프로바이더는 여기서 /명령을 지원하지 않아요.');
+  if (!api) throw new Error(t('The API provider is not set up.', 'API 프로바이더 설정이 없어요.'));
+  if ((config.prompt ?? '').trim().startsWith('/')) throw new Error(t("The API provider doesn't support /commands here.", 'API 프로바이더는 여기서 /명령을 지원하지 않아요.'));
   emit({type: 'context_policy', revision: config.contextRevision, injectedChars: (config.contextUpdate || '').length});
   const {name, description, inputSchema} = dynamicTool();
   const waiting: Inbound[] = [];

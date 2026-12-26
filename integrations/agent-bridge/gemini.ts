@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import type {BridgeEvent, Emit, Finish, RunConfig} from './types.ts';
+import {text as t} from './language.ts';
 const run = promisify(execFile);
 
 type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -51,9 +52,9 @@ export function geminiEvents(line: string, state: GeminiState): BridgeEvent[] {
       if (state.text.trim()) { state.replied = true; out.push({type: 'message', id: state.id, text: state.text}); }
     } else if (s.step_type === 'tool' && s.state === 'ACTIVE') {
       const p = s.tool_info?.parameters || {};
-      out.push({type: 'activity', text: s.tool_name || s.tool_info?.name || '도구', detail: JSON.stringify(p.CommandLine ? {command: p.CommandLine} : p).slice(0, 2000)});
+      out.push({type: 'activity', text: s.tool_name || s.tool_info?.name || t('Tool', '도구'), detail: JSON.stringify(p.CommandLine ? {command: p.CommandLine} : p).slice(0, 2000)});
     } else if (s.step_type === 'tool' && s.state === 'DONE' && s.tool_info?.error) {
-      out.push({type: 'activity', text: '도구 오류', detail: String(s.tool_info.error.message || '').slice(0, 500)});
+      out.push({type: 'activity', text: t('Tool error', '도구 오류'), detail: String(s.tool_info.error.message || '').slice(0, 500)});
     }
     if (s.usage && s.step_type === 'agent_response') { const data = usage(s.usage); state.context = data.context; out.push({type: 'usage', data}); }
   } else if (e.event === 'result') {
@@ -99,11 +100,11 @@ export function usageLimits(rows: UsageRow[]): {rateLimitsByLimitId: Record<stri
   return {rateLimitsByLimitId: byGroup};
 }
 export async function geminiInfo({config, emit, finish, env}: RunDeps): Promise<void> {
-  if (!config.agyPath) throw new Error('Gemini 실행기(agy)를 찾지 못했어요.');
+  if (!config.agyPath) throw new Error(t("Couldn't find the Gemini runner (agy).", 'Gemini 실행기(agy)를 찾지 못했어요.'));
   const agy = config.agyPath;
   const out = async (...args: string[]) => (await run(agy, args, {env, timeout: 30000, maxBuffer: 4 * 1024 * 1024})).stdout;
   if (config.catalog) emit({type: 'catalog', models: parseModels(await out('models'))});
   else if (config.limits) emit({type: 'limits', data: usageLimits(parseUsage(await out('usage')))});
-  else emit({type: 'capabilities', data: {provider: 'gemini', fetchedAt: new Date().toISOString(), commands: [], agents: [], servers: [], note: 'Gemini(agy)는 화면 없이 한 턴씩 돌아요. 티투이 도구는 Claude·Codex와 같이 쓰고, 그 밖에 승인이 필요한 동작은 건너뛰고 알려 줘요.'}});
+  else emit({type: 'capabilities', data: {provider: 'gemini', fetchedAt: new Date().toISOString(), commands: [], agents: [], servers: [], note: t('Gemini (agy) runs one turn at a time without a screen. It uses T2E tools like Claude and Codex, and skips and reports other actions that need approval.', 'Gemini(agy)는 화면 없이 한 턴씩 돌아요. 티투이 도구는 Claude·Codex와 같이 쓰고, 그 밖에 승인이 필요한 동작은 건너뛰고 알려 줘요.')}});
   finish('completed');
 }

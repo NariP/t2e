@@ -80,6 +80,7 @@ function launch(
     env = {},
     permissionMode = "ask",
     workDirs,
+    language,
   } = {},
 ) {
   const dirs = profile();
@@ -117,6 +118,7 @@ function launch(
     sessionId: "contract",
     cwd: dirs.work,
     workDirs,
+    language,
     prompt: "hello",
     context: "contract context",
     actions,
@@ -425,15 +427,39 @@ test("codex: app tools, other MCP tools, sub-agents and web searches are logged 
   ]);
 });
 
-test("codex: a generated image is shown in the reply by its file", async (t) => {
-  const saved = "/tmp/fixture images/apple (1).png";
-  const run = launch("codex", { env: { FAKE_IMAGE: saved } });
-  t.after(run.kill);
-  await run.wait((event) => event.type === "done", "done");
-  const shown = run.events.filter((event) => event.type === "message").map((event) => event.text);
-  assert.deepEqual(shown.at(-1), "![이미지](file:///tmp/fixture%20images/apple%20%281%29.png)");
-  assert.ok(shown.includes("fake reply"));
-});
+for (const [language, alt] of [
+  [undefined, "Image"],
+  ["ko", "이미지"],
+])
+  test(`codex: a generated image is shown in the reply by its file (${language ?? "en"})`, async (t) => {
+    const saved = "/tmp/fixture images/apple (1).png";
+    const run = launch("codex", { env: { FAKE_IMAGE: saved }, language });
+    t.after(run.kill);
+    await run.wait((event) => event.type === "done", "done");
+    const shown = run.events.filter((event) => event.type === "message").map((event) => event.text);
+    assert.deepEqual(shown.at(-1), `![${alt}](file:///tmp/fixture%20images/apple%20%281%29.png)`);
+    assert.ok(shown.includes("fake reply"));
+  });
+
+for (const [language, title, line] of [
+  [undefined, "Approve a file change", "File change"],
+  ["ko", "파일 변경 승인", "파일 변경"],
+])
+  test(`codex: a patch card and its activity line follow the display language (${language ?? "en"})`, async (t) => {
+    const run = launch("codex", {
+      env: { FAKE_PATCH: JSON.stringify(["/outside/report.md"]) },
+      language,
+    });
+    t.after(run.kill);
+    const asked = await run.wait((event) => event.type === "approval", "approval");
+    assert.equal(asked.title, title);
+    run.send({ type: "answer", id: asked.id, allow: true });
+    const logged = await run.wait(
+      (event) => event.type === "activity" && event.kind === "file_change",
+      "patch line",
+    );
+    assert.equal(logged.text, line);
+  });
 
 for (const kind of runners)
   test(`${kind}: a run is told to look up a named skill or AI before calling it missing`, async (t) => {
@@ -460,26 +486,39 @@ test("gemini: a command it skipped is asked about, then only that command is all
   assert.deepEqual(allowed(second), ["mcp(t2e/*)", "command(make film)"]);
 });
 
-test("gemini: a blocked file write says why instead of ending with an empty reply", async (t) => {
-  const run = launch("gemini", { env: { FAKE_DENY_WRITE: "1" }, workDirs: ["/tmp/bot-folder"] });
-  t.after(run.kill);
-  const done = await run.wait((event) => event.type === "done", "done");
-  assert.equal(done.status, "failed");
-  assert.match(done.error, /파일을 쓸 권한이 없어/);
-  const { argv } = run.records().find((entry) => entry.argv?.includes("--add-dir"));
-  assert.equal(argv[argv.indexOf("--add-dir") + 1], "/tmp/bot-folder");
-});
+for (const [language, said] of [
+  [undefined, /may not write files outside the work folder/],
+  ["ko", /파일을 쓸 권한이 없어/],
+])
+  test(`gemini: a blocked file write says why instead of ending with an empty reply (${language ?? "en"})`, async (t) => {
+    const run = launch("gemini", {
+      env: { FAKE_DENY_WRITE: "1" },
+      workDirs: ["/tmp/bot-folder"],
+      language,
+    });
+    t.after(run.kill);
+    const done = await run.wait((event) => event.type === "done", "done");
+    assert.equal(done.status, "failed");
+    assert.match(done.error, said);
+    const { argv } = run.records().find((entry) => entry.argv?.includes("--add-dir"));
+    assert.equal(argv[argv.indexOf("--add-dir") + 1], "/tmp/bot-folder");
+  });
 
-test("gemini: a refused command ends with a plain answer instead of an empty one", async (t) => {
-  const run = launch("gemini", { env: { FAKE_DENY: "1" } });
-  t.after(run.kill);
-  const asked = await run.wait((event) => event.type === "approval", "approval");
-  run.send({ type: "answer", id: asked.id, allow: false });
-  const done = await run.wait((event) => event.type === "done", "done");
-  assert.equal(done.status, "completed");
-  assert.match(run.events.findLast((event) => event.type === "message").text, /실행하지 않았어요/);
-  assert.equal(run.records().filter((entry) => entry.argv).length, 1);
-});
+for (const [language, title, said] of [
+  [undefined, "Approve a command", /didn't run this command/],
+  ["ko", "명령 실행 승인", /실행하지 않았어요/],
+])
+  test(`gemini: a refused command ends with a plain answer instead of an empty one (${language ?? "en"})`, async (t) => {
+    const run = launch("gemini", { env: { FAKE_DENY: "1" }, language });
+    t.after(run.kill);
+    const asked = await run.wait((event) => event.type === "approval", "approval");
+    assert.equal(asked.title, title);
+    run.send({ type: "answer", id: asked.id, allow: false });
+    const done = await run.wait((event) => event.type === "done", "done");
+    assert.equal(done.status, "completed");
+    assert.match(run.events.findLast((event) => event.type === "message").text, said);
+    assert.equal(run.records().filter((entry) => entry.argv).length, 1);
+  });
 
 for (const kind of runners) {
   test(`${kind}: losing only the runner reports interruption once without repeating work`, async (t) => {
@@ -498,6 +537,25 @@ for (const kind of runners) {
     assert.equal(workers().length, 1);
   });
 }
+
+const interrupted = {
+  codex: [
+    "The Codex runner exited without a result.",
+    "Codex 실행기가 완료 결과 없이 종료되었습니다.",
+  ],
+  gemini: ["The runner exited without a result.", "실행기가 완료 결과 없이 종료되었습니다."],
+};
+for (const kind of Object.keys(interrupted))
+  for (const language of [undefined, "ko"])
+    test(`${kind}: the interruption notice follows the display language (${language ?? "en"})`, async (t) => {
+      const run = launch(kind, { hold: true, language });
+      t.after(run.kill);
+      await run.wait((event) => event.type === "message", "partial reply");
+      const runner = run.records().find((entry) => entry.pid && entry.argv[0] !== "auth").pid;
+      process.kill(runner, "SIGKILL");
+      const done = await run.wait((event) => event.type === "done", "interruption");
+      assert.equal(done.error, interrupted[kind][language === "ko" ? 1 : 0]);
+    });
 
 for (const kind of runners) {
   test(`${kind}: a runner that gives up on its own is a failure, not an interruption`, async (t) => {

@@ -3,6 +3,7 @@ import { stepSummary } from "./approval-presentation.ts";
 import type { ApprovalPresentation } from "./approval-shape.ts";
 import { classifyFileWrite, shellRisk } from "./risk.ts";
 import type { Ask, AskReply, Emit } from "./types.ts";
+import { text as t } from "./language.ts";
 
 export type Scope = { key: string; label: string };
 export type ScopeContext = {
@@ -23,20 +24,22 @@ const browserTools = new Set([
   "agent_browser",
   "playwright_browser",
 ]);
-const browserActions: Record<string, string> = {
-  open: "웹페이지 열기",
-  show: "탭 보기",
-  navigate: "웹페이지 이동",
-  back: "뒤로 가기",
-  forward: "앞으로 가기",
-  reload: "새로고침",
-  scroll: "스크롤",
-  search: "페이지 검색",
-  link: "링크 열기",
-  close: "탭 닫기",
-  sound: "소리 켜고 끄기",
-  evaluate: "웹페이지에서 스크립트 실행",
-};
+const browserActions = () =>
+  ({
+    open: t("Open pages", "웹페이지 열기"),
+    show: t("Show tabs", "탭 보기"),
+    navigate: t("Go to pages", "웹페이지 이동"),
+    back: t("Go back", "뒤로 가기"),
+    forward: t("Go forward", "앞으로 가기"),
+    reload: t("Refresh", "새로고침"),
+    scroll: t("Scroll", "스크롤"),
+    search: t("Search pages", "페이지 검색"),
+    link: t("Open links", "링크 열기"),
+    close: t("Close tabs", "탭 닫기"),
+    sound: t("Turn sound on or off", "소리 켜고 끄기"),
+    evaluate: t("Run scripts", "웹페이지에서 스크립트 실행"),
+  }) as Record<string, string>;
+const groupedBrowserActions = new Set(Object.keys(browserActions()));
 const addressed = new Set(["open", "navigate"]);
 
 const readPrograms = new Set([
@@ -234,10 +237,17 @@ function singleCommandScope(line: string, cwd = ""): Scope | null {
   if (neverGrouped.has(program) || program === "cd") return null;
   const sub = words.slice(1).find((w) => !w.startsWith("-"));
   if (readPrograms.has(program) || (program === "git" && sub && readGit.has(sub)))
-    return { key: "command|read", label: "읽기 명령(git status·ls·cat 등)" };
-  if (!subcommandPrograms.has(program)) return { key: `command|${program}`, label: `${program} 명령` };
+    return {
+      key: "command|read",
+      label: t("Read commands (git status, ls, cat and similar)", "읽기 명령(git status·ls·cat 등)"),
+    };
+  if (!subcommandPrograms.has(program))
+    return { key: `command|${program}`, label: t("{program} commands", "{program} 명령", { program }) };
   if (!sub || runnerSubcommands.has(sub)) return null;
-  return { key: `command|${program} ${sub}`, label: `${program} ${sub} 명령` };
+  return {
+    key: `command|${program} ${sub}`,
+    label: t("{program} {sub} commands", "{program} {sub} 명령", { program, sub }),
+  };
 }
 
 export function commandScope(command: unknown, cwd = "", workDirs: string[] = []): Scope | null {
@@ -279,7 +289,7 @@ function inside(paths: string[], context: ScopeContext) {
 function fileScope(tool: string, input: Fields, context: ScopeContext): Scope | null {
   const paths = [...filePaths(input), ...(typeof input.grantRoot === "string" && input.grantRoot ? [input.grantRoot] : [])];
   if (!inside(paths, context)) return null;
-  return { key: `file|${tool}`, label: "작업 폴더 안 파일 변경" };
+  return { key: `file|${tool}`, label: t("File changes in the work folder", "작업 폴더 안 파일 변경") };
 }
 
 function hostOf(value: unknown) {
@@ -306,7 +316,7 @@ function siteDomain(host: string): string {
 
 function browserScope(tool: string, input: Fields, context: ScopeContext): Scope | null {
   const action = text(input.action);
-  if (!Object.hasOwn(browserActions, action)) return null;
+  if (!groupedBrowserActions.has(action)) return null;
   const host = addressed.has(action) ? hostOf(input.url) : (context.tab?.host ?? "");
   if (!host) return null;
   const tab = context.tab?.id ?? text(input.tabId ?? input.target);
@@ -315,10 +325,10 @@ function browserScope(tool: string, input: Fields, context: ScopeContext): Scope
   if (!site) return null;
   const group = browseActions.has(action) ? "browse" : action;
   const owner = `${text(input.org)}/${text(input.profileId)}`;
-  const what = browseActions.has(action) ? "웹페이지 탐색" : browserActions[action];
+  const what = browseActions.has(action) ? t("Browse pages", "웹페이지 탐색") : browserActions()[action];
   return {
     key: `browser|${tool}|${group}|${site}|${owner}`,
-    label: `${site} ${what}`,
+    label: t("{what} on {site}", "{site} {what}", { site, what }),
   };
 }
 
@@ -337,7 +347,10 @@ export function approvalScope(tool: string, raw: unknown, context: ScopeContext 
     if (terminalCommand.has(action))
       return commandScope(input.text ?? input.input ?? input.command, context.cwd, context.workDirs);
     return ["open", "close"].includes(action)
-      ? { key: `terminal|${action}`, label: `터미널 ${action === "open" ? "열기" : "닫기"}` }
+      ? {
+          key: `terminal|${action}`,
+          label: action === "open" ? t("Open a terminal", "터미널 열기") : t("Close a terminal", "터미널 닫기"),
+        }
       : null;
   }
   return null;
@@ -418,7 +431,7 @@ function detailOf(presentation: ApprovalPresentation) {
 export const PLAN_FIRST_AFTER = 3;
 export const PLAN_FIRST = {
   error:
-    "승인 카드를 이미 3번 띄웠어요. 남은 단계를 approval_plan으로 한 장에 올려 승인받은 뒤 계속하세요. 계획의 명령과 글자 그대로(공백만 정리) 같은 명령만 묻지 않아요.",
+    "You have already shown 3 approval cards. Put the remaining steps on one approval_plan card, get it approved, then continue. Only commands identical to a plan command, apart from whitespace, skip asking.",
   code: "plan_required",
   useInstead: "approval_plan",
 } as const;
@@ -457,7 +470,7 @@ export class RunApprovals {
     if (plan?.length && plan.every((key) => this.planned.has(key))) {
       this.emit({
         type: "activity",
-        text: `계획대로 실행 · ${presentation.title}`.slice(0, 200),
+        text: t("Ran as planned · {title}", "계획대로 실행 · {title}", { title: presentation.title }).slice(0, 200),
         detail: detailOf(presentation),
       });
       return { allow: true };
@@ -465,7 +478,7 @@ export class RunApprovals {
     if (scope && this.granted.has(scope.key)) {
       this.emit({
         type: "activity",
-        text: `자동 허용 · ${presentation.title}`.slice(0, 200),
+        text: t("Allowed automatically · {title}", "자동 허용 · {title}", { title: presentation.title }).slice(0, 200),
         detail: detailOf(presentation),
       });
       return { allow: true };
@@ -473,7 +486,7 @@ export class RunApprovals {
     if (this.planFirst && !this.planApproved && this.cards >= PLAN_FIRST_AFTER) {
       this.emit({
         type: "activity",
-        text: `계획 먼저 · ${presentation.title}`.slice(0, 200),
+        text: t("Plan first · {title}", "계획 먼저 · {title}", { title: presentation.title }).slice(0, 200),
         detail: detailOf(presentation),
       });
       return { allow: false, refusal: PLAN_FIRST };

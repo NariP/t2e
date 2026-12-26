@@ -157,7 +157,7 @@ test("read-only blocks terminal writes without dispatching", async (t) => {
   );
   assert.deepEqual(events, []);
   assert.equal(toolResult.success, false);
-  assert.match(JSON.stringify(toolResult.contentItems), /읽기 전용/);
+  assert.match(JSON.stringify(toolResult.contentItems), /read-only chat cannot run changes/);
 });
 
 test("a script uses only the matching engine tab, even when agent text names another site", async (t) => {
@@ -182,7 +182,15 @@ test("a script uses only the matching engine tab, even when agent text names ano
       ],
     },
   };
-  const { events } = await invoke(t, "browser_control", input, {}, null, false, tabs);
+  const { events } = await invoke(
+    t,
+    "browser_control",
+    input,
+    { language: "ko" },
+    null,
+    false,
+    tabs,
+  );
   assert.deepEqual(
     events.map((e) => e.type),
     ["app_tool", "approval"],

@@ -1,4 +1,5 @@
 import { approvalRule } from "./risk.ts";
+import { text as t } from "./language.ts";
 import type { AppRequest } from "./types.ts";
 import type { ApprovalBlock, ApprovalPresentation } from "./approval-shape.ts";
 
@@ -12,22 +13,22 @@ type Context = {
 const fields = (v: unknown): Fields =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Fields) : {};
 const text = (v: unknown) => (typeof v === "string" ? v : "");
-const hidden = "[가림]";
+const hidden = () => t("[hidden]", "[가림]");
 const sensitive =
   /(password|passwd|passphrase|secret|token|authorization|cookie|api.?key|private.?key|credential|login|otp|auth.?code|verification.?code|card.?number|security.?code|^pin$|^cvv$|^cvc$|^env$|^headers$|user.?name|one.?time|cc-(number|csc|exp)|비밀번호|인증번호|보안코드|카드번호)/i;
 function safeText(value: string) {
   return value
-    .replace(/(https?:\/\/)[^/\s@]+@/gi, "$1[가림]@")
+    .replace(/(https?:\/\/)[^/\s@]+@/gi, `$1${hidden()}@`)
     .replace(
       /([?&#][\w.-]*(?:key|sig|signature|auth|code|session|credential|password|token|secret)[\w.-]*=)[^&#\s"']+/gi,
-      "$1[가림]",
+      `$1${hidden()}`,
     )
-    .replace(/(?:Bearer|Basic)\s+[^\s"']+/gi, hidden)
+    .replace(/(?:Bearer|Basic)\s+[^\s"']+/gi, hidden())
     .replace(
       /((?:password|passwd|token|api[_-]?key|secret|authorization|cookie|otp|pin)["']?\s*(?:[=:]\s*|\s+))("[^"]*"|'[^']*'|[^\s,;]+)/gi,
-      "$1[가림]",
+      `$1${hidden()}`,
     )
-    .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/g, hidden);
+    .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/g, hidden());
 }
 
 function latest(value: string) {
@@ -73,13 +74,13 @@ export async function appApproval(
   return { presentation: presentApproval(tool, input, { ...context, tab }), tab };
 }
 
-const labels = {
-  command: "실행할 명령",
-  message: "보낼 내용",
-  amount: "금액",
-  code: "실행할 코드",
-  input: "입력",
-};
+const labels = () => ({
+  command: t("Command to run", "실행할 명령"),
+  message: t("Message to send", "보낼 내용"),
+  amount: t("Amount", "금액"),
+  code: t("Code to run", "실행할 코드"),
+  input: t("Input", "입력"),
+});
 const kinds: Record<string, ApprovalBlock["kind"]> = {
   script: "code",
   code: "code",
@@ -100,6 +101,8 @@ export function presentApproval(
   const rule = approvalRule(tool, text(values.action));
   const targets: ApprovalPresentation["targets"] = [];
   const blocks: ApprovalBlock[] = [];
+  const mask = hidden();
+  const names = labels();
   const description = safeText(
     text(values.reason) ||
       text(values.description) ||
@@ -107,8 +110,8 @@ export function presentApproval(
       latest(context.summary ?? ""),
   );
   if (context.tab) {
-    targets.push({ label: "사이트", value: context.tab.host });
-    if (context.tab.title) targets.push({ label: "탭 제목", value: context.tab.title });
+    targets.push({ label: t("Site", "사이트"), value: context.tab.host });
+    if (context.tab.title) targets.push({ label: t("Tab title", "탭 제목"), value: context.tab.title });
   }
   const visit = (raw: unknown, path: string, field: string, key: string) => {
     const row = fields(raw);
@@ -117,7 +120,7 @@ export function presentApproval(
       ["key", "name", "type", "field", "label", "selector", "autocomplete"].some((name) =>
         sensitive.test(text(row[name])),
       );
-    const value = privateValue ? hidden : raw;
+    const value = privateValue ? mask : raw;
     if (Array.isArray(value) && value.length) {
       value.forEach((item, i) => visit(item, path + "[" + i + "]", field, key));
       return;
@@ -130,13 +133,13 @@ export function presentApproval(
     }
     const body = safeText(typeof value === "string" ? value : (JSON.stringify(value) ?? ""));
     const label = rule?.targets[field];
-    if (typeof label === "string" && body && body !== hidden && value != null)
+    if (typeof label === "string" && body && body !== mask && value != null)
       targets.push({ label, value: body });
     const explicit = rule?.content?.[key];
     const kind =
       typeof explicit === "string" ? explicit : Object.hasOwn(kinds, key) ? kinds[key] : "input";
     const caption = rule?.labels?.[key];
-    const fallback = kind === "input" ? safeText(path) || labels.input : labels[kind];
+    const fallback = kind === "input" ? safeText(path) || names.input : names[kind];
     blocks.push({ kind, label: typeof caption === "string" ? caption : fallback, body });
   };
   if (Array.isArray(input) && tool === "settings") visit(input, "changes", "changes", "changes");
@@ -148,7 +151,7 @@ export function presentApproval(
   const unverified = rule?.tab ? !context.tab : !targets.length || !!missingCommand;
   return {
     title: rule?.title ?? safeText(tool),
-    reason: safeText(context.reason ?? "") || "실행 전에 승인을 받도록 설정돼 있어요.",
+    reason: safeText(context.reason ?? "") || t("This is set to ask before running.", "실행 전에 승인을 받도록 설정돼 있어요."),
     targets,
     blocks,
     expanded: !rule || unverified,

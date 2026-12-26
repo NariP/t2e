@@ -59,7 +59,7 @@ test("a declined or unanswered choice never calls the tool again", async () => {
     const r = recorder(() => reply);
     const out = await answerToolQuestion(asked, input, r.ask, r.again);
     assert.equal(r.calls.length, 0);
-    assert.match(out.result.error, /고르지 않았/);
+    assert.match(out.result.error, /did not choose/);
   }
 });
 

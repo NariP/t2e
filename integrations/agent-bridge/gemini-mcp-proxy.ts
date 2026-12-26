@@ -13,7 +13,7 @@ if (url && token) {
 const server = new Server({name: 't2e', version: '1.0.0'}, {capabilities: {tools: {}}});
 server.setRequestHandler(ListToolsRequestSchema, async () => client ? client.listTools() : {tools: []});
 server.setRequestHandler(CallToolRequestSchema, async r => {
-  if (!client) throw new Error('티투이 도구는 티투이가 띄운 실행에서만 쓸 수 있어요.');
+  if (!client) throw new Error('T2E tools work only in a run that T2E started.');
   return client.callTool(r.params, undefined, {timeout: 30 * 60_000, resetTimeoutOnProgress: true});
 });
 await server.connect(new StdioServerTransport());

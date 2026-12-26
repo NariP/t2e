@@ -15,7 +15,7 @@ interface LightConfig extends RunConfig {
 }
 function failure(engine: string, detail: unknown): Error & {code?: string} {
   const limited = isUsageLimit(detail);
-  const error: Error & {code?: string} = Error(limited ? `${engine} 사용량 한도` : `${engine} 응답 실패`);
+  const error: Error & {code?: string} = Error(limited ? `${engine} usage limit reached.` : `${engine} did not answer.`);
   if (limited) error.code = 'usage_limit';
   return error;
 }
@@ -29,7 +29,7 @@ function parse(answer: string,wantJson: boolean): unknown{
  try{return JSON.parse(text)}catch{}
  const start=text.indexOf('{'),end=text.lastIndexOf('}');
  if(start>=0&&end>start)try{return JSON.parse(text.slice(start,end+1))}catch{}
- throw Error('가벼운 모델의 응답 형식이 맞지 않아요.');
+ throw Error('The light model reply was not in the expected format.');
 }
 
 async function viaClaude(config: LightConfig,env: NodeJS.ProcessEnv,query: Query): Promise<string>{
@@ -39,7 +39,7 @@ async function viaClaude(config: LightConfig,env: NodeJS.ProcessEnv,query: Query
   const options={cwd:config.cwd,pathToClaudeCodeExecutable:config.claudePath,env,abortController:controller,
    settingSources:[],tools:[],mcpServers:{},strictMcpConfig:true,persistSession:false,permissionMode:'default',maxTurns:1,
    model:(config.tier==='low'&&config.tierModels?.claude?.model)||claudeModels[config.tier]||'haiku',extraArgs:{'no-chrome':null},
-   canUseTool:async()=>({behavior:'deny',message:'도구 없이 답하는 요청입니다.'}),
+   canUseTool:async()=>({behavior:'deny',message:'Answer without tools.'}),
    systemPrompt:config.instructions+(config.json?'\nRespond with a single JSON object only, no prose, no code fence.':'')};
   for await(const event of query({prompt:JSON.stringify(config.packet??{}),options})){
    if(event.type==='assistant')answer=(event.message?.content||[]).filter(c=>c.type==='text').map(c=>c.text).join('\n');
@@ -48,13 +48,13 @@ async function viaClaude(config: LightConfig,env: NodeJS.ProcessEnv,query: Query
     answer=event.result||answer;done=true;
    }
   }
-  if(!done||!answer.trim())throw Error('Claude 응답이 비어 있어요.');
+  if(!done||!answer.trim())throw Error('Claude returned an empty reply.');
   return answer;
  }finally{clearTimeout(timer)}
 }
 
 async function viaCodex(config: LightConfig,env: NodeJS.ProcessEnv): Promise<string>{
- if(!config.codexPath)throw Error('Codex 실행기를 찾지 못했어요.');
+ if(!config.codexPath)throw Error('The Codex runner was not found.');
  const params=oneShotParams(config.cwd,config.instructions+(config.json?'\nRespond with a single JSON object only, no prose, no code fence.':''));
  params.config.model_reasoning_effort=(config.tier==='low'&&config.tierModels?.codex?.effort)||codexEffort[config.tier]||'low';
  if(config.tier==='low'&&config.tierModels?.codex?.model)params.model=config.tierModels.codex.model;
@@ -63,8 +63,8 @@ async function viaCodex(config: LightConfig,env: NodeJS.ProcessEnv): Promise<str
   input:JSON.stringify(config.packet??{}),
   timeoutMs:config.timeoutMs||90000,
   onToolRequest:'refuse',
-  errors:{start:'Codex를 시작하지 못했어요.',exit:'Codex가 종료됐어요.',timeout:'Codex 응답 시간 초과',
-   request:detail=>Error(detail||'Codex 요청 실패'),
+  errors:{start:'Could not start Codex.',exit:'Codex exited.',timeout:'Codex timed out.',
+   request:detail=>Error(detail||'The Codex request failed.'),
    incomplete:detail=>failure('Codex',detail)},
  });
 }
@@ -87,5 +87,5 @@ export async function answerLight(config: LightConfig,env: NodeJS.ProcessEnv,que
    if((error as {code?: string}).code!=='usage_limit'&&via[provider].ready(config))break;
   }
  }
- throw lastError||Error('가벼운 모델 호출 실패');
+ throw lastError||Error('The light model call failed.');
 }

@@ -78,3 +78,22 @@ fn the_conversation_starts_a_server_in_its_own_folder_and_a_read_only_one_only_l
     )
     .is_err());
 }
+
+#[test]
+fn every_helper_request_names_the_display_language() {
+    let (profile, _folder, thread, helper) = fixture();
+    for language in ["ko", "en"] {
+        crate::profile::ProfileRoot(profile.path().into())
+            .write("onboarding", &json!({ "language": language }))
+            .unwrap();
+        let listed = chat_with(
+            profile.path(),
+            &helper,
+            &thread,
+            false,
+            &json!({"action":"list"}),
+        )
+        .unwrap();
+        assert_eq!(listed["echo"]["language"], language);
+    }
+}

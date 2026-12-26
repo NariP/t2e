@@ -6,6 +6,7 @@ import {homedir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {StreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import {claudeTools} from './app-tools.ts';
+import {text as t} from './language.ts';
 
 type AppToolCall = (args: {action: string; input: string}) => Promise<unknown>;
 export interface GeminiTools { env: {T2E_GEMINI_MCP_URL: string; T2E_GEMINI_MCP_TOKEN: string}; close: () => void }
@@ -27,7 +28,7 @@ export async function startGeminiTools(call: AppToolCall): Promise<GeminiTools> 
   });
   await new Promise<void>((ok, fail) => { http.once('error', fail); http.listen(0, '127.0.0.1', ok); });
   const address = http.address();
-  if (!address || typeof address === 'string') throw new Error('티투이 도구 서버를 열지 못했어요.');
+  if (!address || typeof address === 'string') throw new Error(t("Couldn't open the T2E tool server.", '티투이 도구 서버를 열지 못했어요.'));
   return {
     env: {T2E_GEMINI_MCP_URL: `http://127.0.0.1:${address.port}/mcp`, T2E_GEMINI_MCP_TOKEN: token},
     close: () => { http.close(); server.close().catch(() => {}); },

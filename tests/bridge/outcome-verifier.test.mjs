@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { showIn } from "../../integrations/agent-bridge/language.ts";
 import { createOutcomeVerifier } from "../../integrations/agent-bridge/outcome-verifier.ts";
 import { taskOutcome } from "../../integrations/agent-bridge/task-outcome.ts";
 import { launch } from "./fixtures/scripted-run.mjs";
@@ -41,7 +42,9 @@ test("taskOutcome validates caveats and counts invariants cleanly", () => {
   assert.throws(() => taskOutcome({ ...validCompleted, caveats: Array(11).fill("gap") }));
 });
 
-test("botChat zero-tool direct completion downgrades to inferred without blocking, while non-botChat stays direct", () => {
+test("botChat zero-tool direct completion downgrades to inferred without blocking, while non-botChat stays direct", (t) => {
+  t.after(() => showIn(undefined));
+  showIn("ko");
   const botVerifier = createOutcomeVerifier();
   botVerifier.configure({ botChat: true, prompt: "What is our deployment status?" });
   botVerifier.observeEvent({ type: "app_tool", action: "help", args: {} });
@@ -57,7 +60,9 @@ test("botChat zero-tool direct completion downgrades to inferred without blockin
   assert.equal(direct.outcome.evidenceKind, "direct");
 });
 
-test("dev server without visual inspection nudges once then passes unconditionally with caveat", () => {
+test("dev server without visual inspection nudges once then passes unconditionally with caveat", (t) => {
+  t.after(() => showIn(undefined));
+  showIn("ko");
   const verifier = createOutcomeVerifier();
   verifier.configure({ botTask: true, prompt: "Start preview and verify layout" });
   verifier.observeEvent({ type: "app_tool", action: "dev_servers", args: { action: "start" } });
@@ -71,7 +76,9 @@ test("dev server without visual inspection nudges once then passes unconditional
   assert.deepEqual(second.outcome.caveats, ["브라우저 실화면 미검증"]);
 });
 
-test("prompt scope exclusions and rate-limits bypass nudges without hurting usability", () => {
+test("prompt scope exclusions and rate-limits bypass nudges without hurting usability", (t) => {
+  t.after(() => showIn(undefined));
+  showIn("ko");
   const visualExcluded = createOutcomeVerifier();
   visualExcluded.configure({
     botTask: true,
@@ -128,7 +135,7 @@ test("audio cut truncation in sentence_timing + timeline triggers one nudge then
 test("agent bridge enforces one verification nudge and records caveat on retry", async (t) => {
   const run = launch(t, {
     reply: "allow",
-    config: { botTask: true, prompt: "Run dev server and verify UI" },
+    config: { botTask: true, prompt: "Run dev server and verify UI", language: "ko" },
     steps: [
       { app: { action: "dev_servers", input: { action: "start" } } },
       { app: { action: "task_result", input: validCompleted } },

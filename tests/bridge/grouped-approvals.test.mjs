@@ -65,6 +65,7 @@ async function run(t, sequence, answer, config = {}) {
     codexPath,
     codexStorageRoot: join(root, "storage"),
     devServerRoot: join(root, "servers"),
+    language: "ko",
     ...config,
   });
   const events = [];
