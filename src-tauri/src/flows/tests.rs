@@ -177,6 +177,10 @@ fn fan_out_retries_in_place_joins_and_wakes_once() {
     let queue = model::followups::list(&db, "parent").unwrap();
     assert_eq!(queue.as_array().unwrap().len(), 1);
     assert!(queue[0]["text"].as_str().unwrap().contains("Publish"));
+    assert!(queue[0]["text"]
+        .as_str()
+        .unwrap()
+        .ends_with("\nCheck each step's result.\nReport only what was completed and what still needs checking.\nDo not start new work."));
 }
 
 #[test]

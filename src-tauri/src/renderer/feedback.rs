@@ -1,17 +1,30 @@
 use super::*;
-fn normalize(value: &Value) -> Result<Value> {
+use crate::language::Language;
+fn normalize(value: &Value, language: Language) -> Result<Value> {
     let catalog: Vec<Value> = serde_json::from_str(include_str!(
         "../../../desktop-ui/src/lib/feedback-catalog.json"
     ))
     .unwrap();
-    let keys = value["keys"].as_array().ok_or("반응 목록을 확인하세요.")?;
+    let keys = value["keys"]
+        .as_array()
+        .ok_or_else(|| language.text("Check the list of reactions.", "반응 목록을 확인하세요."))?;
     if keys.len() > catalog.len() || keys.iter().any(|k| !catalog.iter().any(|r| r["key"] == *k)) {
-        return Err("지원하지 않는 반응이에요.".into());
+        return Err(language
+            .text(
+                "That reaction isn't supported.",
+                "지원하지 않는 반응이에요.",
+            )
+            .into());
     }
     let note = value["note"]
         .as_str()
         .filter(|s| s.chars().count() <= 2000)
-        .ok_or("수정 의견은 2,000자 이내로 남겨 주세요.")?
+        .ok_or_else(|| {
+            language.text(
+                "Keep the correction note to 2,000 characters or fewer.",
+                "수정 의견은 2,000자 이내로 남겨 주세요.",
+            )
+        })?
         .trim();
     let picked = catalog
         .iter()
@@ -29,16 +42,19 @@ pub(crate) fn update(
     value: Option<&Value>,
     expected: Option<&Value>,
 ) -> Result<Value> {
+    let language = Language::for_database(db);
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
     if let Some(input) = value {
         let id: i64 = mid
-            .ok_or("평가할 답변을 선택해 주세요.")?
+            .ok_or_else(|| {
+                language.text("Choose a reply to rate.", "평가할 답변을 선택해 주세요.")
+            })?
             .parse()
             .map_err(err)?;
-        let excerpt:String=tx.query_row("SELECT substr(body,1,1000) FROM messages WHERE id=? AND thread_id=? AND role='assistant'",params![id,sid],|r|r.get(0)).optional().map_err(err)?.ok_or("저장된 답변만 평가할 수 있어요.")?;
-        let input = normalize(input)?;
+        let excerpt:String=tx.query_row("SELECT substr(body,1,1000) FROM messages WHERE id=? AND thread_id=? AND role='assistant'",params![id,sid],|r|r.get(0)).optional().map_err(err)?.ok_or_else(||language.text("Only saved replies can be rated.","저장된 답변만 평가할 수 있어요."))?;
+        let input = normalize(input, language)?;
         let prior: Option<String> = tx
             .query_row(
                 "SELECT body FROM renderer_feedback WHERE message_id=?",
@@ -55,7 +71,12 @@ pub(crate) fn update(
             .as_ref()
             != expected
         {
-            return Err("다른 창에서 평가가 바뀌었어요. 다시 열어 주세요.".into());
+            return Err(language
+                .text(
+                    "The rating changed in another window. Open it again.",
+                    "다른 창에서 평가가 바뀌었어요. 다시 열어 주세요.",
+                )
+                .into());
         }
         if input["keys"].as_array().is_some_and(Vec::is_empty) && input["note"] == "" {
             tx.execute("DELETE FROM renderer_feedback WHERE message_id=?", [id])
@@ -104,4 +125,30 @@ pub fn message_feedback(
         expected.as_ref(),
     )?;
     serde_json::from_value(values).map_err(err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rating_errors_follow_the_display_language() {
+        let refusals = |language: &str| {
+            let (profile, mut db) = crate::test_support::profile_database();
+            crate::profile::ProfileRoot(profile.path().to_owned())
+                .write("onboarding", &json!({ "language": language }))
+                .unwrap();
+            [
+                update(&mut db, "s", None, Some(&json!({})), None).unwrap_err(),
+                normalize(&json!({"keys":["nope"]}), Language::for_database(&db)).unwrap_err(),
+            ]
+        };
+        assert_eq!(
+            refusals("en"),
+            ["Choose a reply to rate.", "That reaction isn't supported."]
+        );
+        assert_eq!(
+            refusals("ko"),
+            ["평가할 답변을 선택해 주세요.", "지원하지 않는 반응이에요."]
+        );
+    }
 }

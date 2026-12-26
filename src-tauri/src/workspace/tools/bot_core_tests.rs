@@ -213,11 +213,11 @@ fn p66_role_rules_and_scoped_recent_tasks_are_shared_without_expanding_child_per
             "flow_propose",
             "only what is needed to answer the user's question",
             "brief.question",
-            "더 볼까요?",
+            "short follow-up suggestions",
             "status \"partial\"",
-            "먼저 답",
+            "early answer message",
             "directly records",
-            "추정",
+            "it is an inference",
         ] {
             assert!(context.contains(rule), "{rule}");
         }
@@ -574,6 +574,10 @@ fn p66_unstarted_task_accepts_a_revision_without_creating_a_second_task() {
 #[test]
 fn a_finished_task_report_carries_its_evidence_label_into_the_parent_chat() {
     let f = fixture();
+    let profile = std::path::Path::new(f.db.path().unwrap()).parent().unwrap();
+    crate::profile::ProfileRoot(profile.to_owned())
+        .write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
     let ask = |key: &str, outcome: Value| -> String {
         let child = delegation::create(&f.db, "chat", &f.project, "Who opened the branch", key)
             .unwrap()["id"]

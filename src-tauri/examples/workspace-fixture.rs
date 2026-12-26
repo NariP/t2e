@@ -919,7 +919,7 @@ fn main() -> Result<(), String> {
                 "mcp_connections" => mcp.invoke(&root.0,args),
                 "mcp_login" => {
                     mcp.sign_in(args["server"].as_str().ok_or("Server required")?)?;
-                    terminals.open_shell(&root.0, args["projectId"].as_str().ok_or("Project required")?, Path::new("/bin/sh"), &[], &organization_fixture::TestKey, &[]).map(Value::String)
+                    terminals.open_shell(&root.0, args["projectId"].as_str().ok_or("Project required")?, Path::new("/bin/sh"), &[], &organization_fixture::TestKey, &[], t2e::language::Language::read(&root.0)).map(Value::String)
                 }
                 "google_import_client" => Ok(json!(true)),
                 "google_receipts" => Ok(json!([])),
@@ -954,20 +954,20 @@ fn main() -> Result<(), String> {
                     if args["provider"] != "shell" || !args["sessionId"].is_null() || args["permission"] != "ask" || args["remoteControl"] == true {
                         return Err("Unexpected fixture terminal request".into());
                     }
-                    terminals.open_shell(&root.0, args["projectId"].as_str().ok_or("Project required")?, Path::new("/bin/sh"), &[], &organization_fixture::TestKey, &serde_json::from_value::<Vec<t2e::organizations::terminal_keys::Selection>>(if args["envSecrets"].is_null() { json!([]) } else { args["envSecrets"].clone() }).map_err(|e| e.to_string())?).map(Value::String)
+                    terminals.open_shell(&root.0, args["projectId"].as_str().ok_or("Project required")?, Path::new("/bin/sh"), &[], &organization_fixture::TestKey, &serde_json::from_value::<Vec<t2e::organizations::terminal_keys::Selection>>(if args["envSecrets"].is_null() { json!([]) } else { args["envSecrets"].clone() }).map_err(|e| e.to_string())?, t2e::language::Language::read(&root.0)).map(Value::String)
                 }
                 "terminal_list" => {
                     let project = args["projectId"].as_str().ok_or("Project required")?;
-                    serde_json::to_value(terminals.list(project)?).map_err(|error| error.to_string())
+                    serde_json::to_value(terminals.list_in(project, t2e::language::Language::read(&root.0))?).map_err(|error| error.to_string())
                 }
                 "terminal_read" => {
                     let id = args["id"].as_str().ok_or("Terminal required")?;
                     let since = args["since"].as_u64().ok_or("Offset required")?;
-                    serde_json::to_value(terminals.read(id, since)?).map_err(|error| error.to_string())
+                    serde_json::to_value(terminals.read_in(id, since, t2e::language::Language::read(&root.0))?).map_err(|error| error.to_string())
                 }
-                "terminal_write" => terminals.write(args["id"].as_str().ok_or("Terminal required")?, args["text"].as_str().ok_or("Text required")?).map(|_| Value::Null),
-                "terminal_resize" => terminals.resize(args["id"].as_str().ok_or("Terminal required")?, args["cols"].as_u64().ok_or("Columns required")? as u16, args["rows"].as_u64().ok_or("Rows required")? as u16).map(|_| Value::Null),
-                "terminal_close" => terminals.close(args["id"].as_str().ok_or("Terminal required")?).map(|_| Value::Null),
+                "terminal_write" => terminals.write_in(args["id"].as_str().ok_or("Terminal required")?, args["text"].as_str().ok_or("Text required")?, t2e::language::Language::read(&root.0)).map(|_| Value::Null),
+                "terminal_resize" => terminals.resize(args["id"].as_str().ok_or("Terminal required")?, args["cols"].as_u64().ok_or("Columns required")? as u16, args["rows"].as_u64().ok_or("Rows required")? as u16, t2e::language::Language::read(&root.0)).map(|_| Value::Null),
+                "terminal_close" => terminals.close_in(args["id"].as_str().ok_or("Terminal required")?, t2e::language::Language::read(&root.0)).map(|_| Value::Null),
                 "dev_servers" => t2e::workspace::dev_servers::manage(
                     &root.0,
                     &std::env::current_dir().map_err(|e| e.to_string())?.join(".out/agent-bridge/dev-servers.mjs").canonicalize().map_err(|e| e.to_string())?,

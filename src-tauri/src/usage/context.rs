@@ -12,7 +12,10 @@ pub struct Meter {
 }
 impl Meter {
     pub fn save(&self, db: &Connection, id: &str) -> Result<()> {
-        let tx = crate::workspace::model::completion_transaction(db, "대화 맥락 사용량을")?;
+        let tx = crate::workspace::model::completion_transaction(
+            db,
+            crate::workspace::model::Saving::ContextUsage,
+        )?;
         tx.execute("INSERT INTO conversation_context(thread_id,used,window,cached,input) VALUES(?,?,?,?,?) ON CONFLICT(thread_id) DO UPDATE SET used=excluded.used,window=excluded.window,cached=excluded.cached,input=excluded.input",
             params![id,self.used,self.window,self.cached,self.input]).map_err(err)?;
         tx.commit().map_err(err)

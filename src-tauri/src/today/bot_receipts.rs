@@ -99,6 +99,7 @@ fn try_deliver(
     let Some((bot, org, auto, quiet)) = ctx else {
         return Ok(true);
     };
+    let language = crate::language::Language::for_database(db);
     if crate::today::dialogue::privacy_preferences(prefs.as_ref().map_err(Clone::clone)?, &org)?
         .contains(&bot)
     {
@@ -127,14 +128,17 @@ fn try_deliver(
         if !covers(db, &bot, &org, &space)? || watched(db, parent, &child, &key)? {
             continue;
         }
-        let label = match status.as_str() {
+        let (label, shown) = match status.as_str() {
             "done" => {
                 choose = auto;
                 project = space.clone();
-                "완료"
+                ("Done", language.text("Done", "완료"))
             }
-            "waiting" => "승인 대기",
-            _ => "실패",
+            "waiting" => (
+                "Waiting for approval",
+                language.text("Waiting for approval", "승인 대기"),
+            ),
+            _ => ("Failed", language.text("Failed", "실패")),
         };
         if tier == "design" {
             phase = "design";
@@ -177,7 +181,7 @@ fn try_deliver(
             "{label} · {title} ({space}, {child})\n{excerpt}{handoff}"
         ));
         originals
-            .push(json!({"title":title,"body":body,"branch":branch,"child":child,"status":label}));
+            .push(json!({"title":title,"body":body,"branch":branch,"child":child,"status":shown}));
     }
     if lines.is_empty() {
         return Ok(true);

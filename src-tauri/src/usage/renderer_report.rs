@@ -1,4 +1,5 @@
-pub use super::pricing::TokenBreakdown as Tokens;
+use super::pricing::TokenBreakdown as Tokens;
+pub use crate::language::Language;
 use chrono::{DateTime, Days};
 use serde::Serialize;
 use serde_json::Value;
@@ -119,7 +120,12 @@ pub fn get_usage(root: tauri::State<crate::profile::ProfileRoot>) -> Result<Repo
     let home = if crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
         root.0.join("runner-home")
     } else {
-        PathBuf::from(std::env::var_os("HOME").ok_or("홈 폴더를 찾을 수 없습니다.")?)
+        PathBuf::from(std::env::var_os("HOME").ok_or_else(|| {
+            Language::read(&root.0).text(
+                "The home folder can't be found.",
+                "홈 폴더를 찾을 수 없습니다.",
+            )
+        })?)
     };
     report(&root.0, &home)
 }
@@ -132,6 +138,7 @@ pub(super) fn report_at(
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<Report, String> {
     let mut db = super::open(root)?;
+    let language = Language::read(root);
     let zone = crate::clock::user_zone(root);
     let now = now.with_timezone(&zone);
     let first_day = now
@@ -321,7 +328,9 @@ pub(super) fn report_at(
                 "legacy".to_owned(),
                 None,
                 None,
-                "티투이 앱 기록".to_owned(),
+                language
+                    .text("T2E app records", "티투이 앱 기록")
+                    .to_owned(),
                 None,
             ),
             Bucket::Terminal => (
@@ -329,7 +338,9 @@ pub(super) fn report_at(
                 "terminal".to_owned(),
                 None,
                 None,
-                "터미널 직접 사용".to_owned(),
+                language
+                    .text("Terminal use outside T2E", "터미널 직접 사용")
+                    .to_owned(),
                 None,
             ),
         };
@@ -369,8 +380,9 @@ pub(super) fn report_at(
 
     let mut warnings = Vec::new();
     if skipped_lines > 0 {
-        warnings.push(format!(
-            "기록 중이거나 형식이 다른 {skipped_lines}개 항목은 제외했습니다."
+        warnings.push(language.text(
+            format!("Entries left out because they are still being written or in another format: {skipped_lines}."),
+            format!("기록 중이거나 형식이 다른 {skipped_lines}개 항목은 제외했습니다."),
         ));
     }
     Ok(Report {

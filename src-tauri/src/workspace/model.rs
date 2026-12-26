@@ -98,22 +98,110 @@ pub(crate) fn interrupted_transaction(db: &Connection) -> Result<rusqlite::Trans
             Err(e) if write_locked(&e) && start.elapsed() < Duration::from_secs(8) => {
                 std::thread::sleep(Duration::from_millis(100));
             }
-            Err(e) if write_locked(&e) => return Err("다른 작업이 저장 중이라 중단된 답변을 저장하지 못했어요. 작업 기록을 확인해 주세요.".into()),
+            Err(e) if write_locked(&e) => {
+                return Err(crate::language::Language::for_database(db)
+                    .text(
+                        "Another task was saving, so the interrupted reply couldn't be saved. Check the task history.",
+                        "다른 작업이 저장 중이라 중단된 답변을 저장하지 못했어요. 작업 기록을 확인해 주세요.",
+                    )
+                    .into())
+            }
             result => return result.map_err(error),
         }
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Saving {
+    ContextReceipt,
+    RunResult,
+    RunLessons,
+    BotResult,
+    Review,
+    TodayReply,
+    Followup,
+    ChatReply,
+    RunUsage,
+    FinishedWait,
+    TaskDone,
+    ContextUsage,
+    Interrupted,
+}
+
+impl Saving {
+    pub(crate) fn blocked(self, language: crate::language::Language) -> String {
+        let first = match self {
+            Self::ContextReceipt => language.text(
+                "Another task was saving, so the chat context receipt couldn't be saved.",
+                "다른 작업이 저장 중이라 대화 맥락 수신 상태를 저장하지 못했어요.",
+            ),
+            Self::RunResult => language.text(
+                "Another task was saving, so the run result couldn't be saved.",
+                "다른 작업이 저장 중이라 실행 결과를 저장하지 못했어요.",
+            ),
+            Self::RunLessons => language.text(
+                "Another task was saving, so the run lessons couldn't be saved.",
+                "다른 작업이 저장 중이라 실행 교훈을 저장하지 못했어요.",
+            ),
+            Self::BotResult => language.text(
+                "Another task was saving, so the bot task result couldn't be saved.",
+                "다른 작업이 저장 중이라 봇 작업 결과를 저장하지 못했어요.",
+            ),
+            Self::Review => language.text(
+                "Another task was saving, so the review reply and its progress couldn't be saved.",
+                "다른 작업이 저장 중이라 검토 답변과 진행 상태를 저장하지 못했어요.",
+            ),
+            Self::TodayReply => language.text(
+                "Another task was saving, so the Today reply and its status couldn't be saved.",
+                "다른 작업이 저장 중이라 오늘 대화의 답변과 처리 상태를 저장하지 못했어요.",
+            ),
+            Self::Followup => language.text(
+                "Another task was saving, so the waiting message status couldn't be saved.",
+                "다른 작업이 저장 중이라 대기 메시지의 처리 상태를 저장하지 못했어요.",
+            ),
+            Self::ChatReply => language.text(
+                "Another task was saving, so the chat reply and its result couldn't be saved.",
+                "다른 작업이 저장 중이라 대화 답변과 처리 결과를 저장하지 못했어요.",
+            ),
+            Self::RunUsage => language.text(
+                "Another task was saving, so the run usage couldn't be saved.",
+                "다른 작업이 저장 중이라 실행 사용량을 저장하지 못했어요.",
+            ),
+            Self::FinishedWait => language.text(
+                "Another task was saving, so the finished wait couldn't be saved.",
+                "다른 작업이 저장 중이라 대기 완료 기록을 저장하지 못했어요.",
+            ),
+            Self::TaskDone => language.text(
+                "Another task was saving, so the task completion couldn't be saved.",
+                "다른 작업이 저장 중이라 작업 완료 상태를 저장하지 못했어요.",
+            ),
+            Self::ContextUsage => language.text(
+                "Another task was saving, so the chat context usage couldn't be saved.",
+                "다른 작업이 저장 중이라 대화 맥락 사용량을 저장하지 못했어요.",
+            ),
+            Self::Interrupted => language.text(
+                "Another task was saving, so the interrupted task state couldn't be saved.",
+                "다른 작업이 저장 중이라 중단된 작업 상태를 저장하지 못했어요.",
+            ),
+        };
+        let next = language.text(
+            "Check the chat and task history in a moment. Don't send work that already ran again.",
+            "잠시 후 대화와 작업 내역을 확인해 주세요. 이미 실행한 작업은 다시 보내지 마세요.",
+        );
+        format!("{first} {next}")
+    }
+}
+
 pub(crate) fn completion_transaction<'a>(
     db: &'a Connection,
-    item: &str,
+    item: Saving,
 ) -> Result<rusqlite::Transaction<'a>> {
     let begin =
         || rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate);
     match begin() {
         Err(e) if write_locked(&e) => begin().map_err(|e| {
             if write_locked(&e) {
-                format!("다른 작업이 저장 중이라 {item} 저장하지 못했어요. 잠시 후 대화와 작업 내역을 확인해 주세요. 이미 실행한 작업은 다시 보내지 마세요.")
+                item.blocked(crate::language::Language::for_database(db))
             } else {
                 error(e)
             }
@@ -1116,8 +1204,12 @@ pub fn recover_interrupted(db: &mut Connection, thread: &str) -> Result<()> {
         )
         .map_err(error)?;
     if n > 0 {
-        crate::workspace::messages::append_system(&tx, thread, crate::jobs::interruption::NOTICE)
-            .map_err(error)?;
+        crate::workspace::messages::append_system(
+            &tx,
+            thread,
+            crate::jobs::interruption::notice(crate::language::Language::for_database(&tx)),
+        )
+        .map_err(error)?;
     }
     tx.commit().map_err(error)
 }
@@ -1460,7 +1552,7 @@ pub fn turn_with_options(
         None
     };
     let report_branch = delegation::report_branch(db, &request.id, status);
-    let tx = match completion_transaction(db, "대화 답변과 처리 결과를") {
+    let tx = match completion_transaction(db, Saving::ChatReply) {
         Ok(tx) => tx,
         Err(reason) => {
             let tx = interrupted_transaction(db).map_err(|_| reason.clone())?;

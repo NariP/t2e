@@ -979,3 +979,19 @@ fn s5_clock_recurrence_resolves_gap_and_fold_once() {
         Some(s5_utc(2026, 11, 2, 6, 30))
     );
 }
+
+#[test]
+fn removing_an_unknown_routine_is_refused_in_the_display_language() {
+    let refusal = |language: &str| {
+        let (root, mut db) = setup();
+        crate::profile::ProfileRoot(root.path().to_owned())
+            .write("onboarding", &json!({ "language": language }))
+            .unwrap();
+        remove(&mut db, "org", "missing").unwrap_err()
+    };
+    assert_eq!(
+        refusal("en"),
+        "The routine can't be found in this organization."
+    );
+    assert_eq!(refusal("ko"), "이 조직에서 루틴을 찾을 수 없어요.");
+}

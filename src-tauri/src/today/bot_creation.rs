@@ -65,7 +65,7 @@ pub(super) fn card(
     approve: Option<bool>,
     hidden: &[String],
 ) -> Result<Value> {
-    let (raw,mut state,bot):(String,String,Option<String>)=db.query_row("SELECT p.definition,p.state,p.bot_id AS bot FROM bot_proposals p JOIN bot_creation_requests r ON r.proposal_id=p.id JOIN threads t ON t.id=r.thread_id JOIN spaces s ON s.id=t.space_id WHERE p.id=? AND p.org=? AND t.space_id=? AND s.connected=1",params![proposal,org,space],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|_|"이 대화에서 확인할 수 없는 봇 제안이에요.")?;
+    let (raw,mut state,bot):(String,String,Option<String>)=db.query_row("SELECT p.definition,p.state,p.bot_id AS bot FROM bot_proposals p JOIN bot_creation_requests r ON r.proposal_id=p.id JOIN threads t ON t.id=r.thread_id JOIN spaces s ON s.id=t.space_id WHERE p.id=? AND p.org=? AND t.space_id=? AND s.connected=1",params![proposal,org,space],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|_|crate::language::Language::for_database(db).text("This bot suggestion can't be checked in this chat.","이 대화에서 확인할 수 없는 봇 제안이에요."))?;
     if bot.is_some_and(|id| hidden.contains(&id)) {
         return Err("Choose a visible bot.".into());
     }

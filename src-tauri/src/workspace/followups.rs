@@ -177,7 +177,7 @@ fn claim_next(db: &mut Connection, thread: &str, wanted: Option<&str>) -> Result
     Ok(value)
 }
 pub fn finish(db: &Connection, item: &Claim, result: std::result::Result<(), &str>) -> Result<()> {
-    let tx = super::completion_transaction(db, "대기 메시지의 처리 상태를")?;
+    let tx = super::completion_transaction(db, super::Saving::Followup)?;
     match result{
         Ok(())=>tx.execute("DELETE FROM followups WHERE id=? AND request=? AND state='running'",params![item.id,item.request]),
         Err(reason)=>tx.execute("UPDATE followups SET state='failed',error=? WHERE id=? AND request=? AND state='running'",params![reason,item.id,item.request])
@@ -189,8 +189,25 @@ pub fn finish(db: &Connection, item: &Claim, result: std::result::Result<(), &st
 }
 pub fn recover(db: &Connection, thread: &str) -> Result<()> {
     db.execute("DELETE FROM followups WHERE thread_id=? AND state='running' AND EXISTS(SELECT 1 FROM deliveries d WHERE d.request=followups.request AND d.state='done')",[thread]).map_err(error)?;
-    db.execute("UPDATE followups SET state='failed',error='전달이 중단됐어요. 대화를 확인한 뒤 다시 시도해 주세요.' WHERE thread_id=? AND state='running'",[thread]).map_err(error)?;
-    db.execute("UPDATE followups SET state='failed',error='실행기의 수신 확인을 받지 못했어요.' WHERE thread_id=? AND state='sending'",[thread]).map_err(error)?;
+    let language = crate::language::Language::for_database(db);
+    let interrupted = language.text(
+        "Sending was interrupted. Check the chat, then try again.",
+        "전달이 중단됐어요. 대화를 확인한 뒤 다시 시도해 주세요.",
+    );
+    let unconfirmed = language.text(
+        "The runner didn't confirm it received the message.",
+        "실행기의 수신 확인을 받지 못했어요.",
+    );
+    db.execute(
+        "UPDATE followups SET state='failed',error=?2 WHERE thread_id=?1 AND state='running'",
+        params![thread, interrupted],
+    )
+    .map_err(error)?;
+    db.execute(
+        "UPDATE followups SET state='failed',error=?2 WHERE thread_id=?1 AND state='sending'",
+        params![thread, unconfirmed],
+    )
+    .map_err(error)?;
     Ok(())
 }
 

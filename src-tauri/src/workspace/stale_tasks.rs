@@ -10,8 +10,11 @@ pub fn hours(preferences: &serde_json::Value) -> i64 {
         .unwrap_or(DEFAULT_HOURS)
 }
 
-pub fn reason(hours: i64) -> String {
-    format!("{hours}시간 넘게 진행이 없어 멈춘 작업으로 정리했어요. 필요하면 다시 맡겨 주세요.")
+pub fn reason(hours: i64, language: crate::language::Language) -> String {
+    language.text(
+        format!("Closed as a stopped task after no progress for more than {hours} hours. Hand it over again if needed."),
+        format!("{hours}시간 넘게 진행이 없어 멈춘 작업으로 정리했어요. 필요하면 다시 맡겨 주세요."),
+    )
 }
 
 const LIVE: &str = "EXISTS(SELECT 1 FROM deliveries d WHERE d.thread_id=k.child_thread_id AND d.state='submitted')
@@ -34,7 +37,7 @@ pub fn sweep(db: &mut Connection, now: i64, hours: i64) -> Result<Option<i64>> {
         .map_err(error)?
         .collect::<rusqlite::Result<_>>()
         .map_err(error)?;
-    let text = reason(hours);
+    let text = reason(hours, crate::language::Language::for_database(db));
     for (child, request) in stale {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)

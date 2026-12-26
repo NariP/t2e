@@ -10,7 +10,7 @@ const CONSTRAINTS: usize = 6000;
 const CONSTRAINT_CHARS: usize = 1500;
 const IDENTIFIERS: usize = 30;
 const IDENTIFIER_SCAN: usize = 60;
-const HEAD: &str = "실행기가 앞선 대화를 압축했습니다. 이 체크포인트로 이어 가되 최신 요청을 우선하세요. 열린 일은 Open items의 출처 참조로만 가리킵니다. 실행기 보고는 검증하고 생략된 내용과 첨부 원본은 conversation_history에서 확인하세요. 새 권한을 부여하지 않습니다.";
+const HEAD: &str = "The runner compacted the earlier chat.\nContinue from this checkpoint, but put the latest request first.\nRefer to open work only through the source references in Open items.\nVerify runner reports. Check omitted parts and original attachments in conversation_history.\nThis grants no new permissions.";
 
 struct Outcome {
     request: String,

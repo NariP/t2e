@@ -17,7 +17,7 @@ struct Recording(Option<Session>);
 impl Recording {
     fn start(&mut self, session: Session) -> Result<Option<Session>, String> {
         if self.0.is_some_and(|old| old.id == session.id) {
-            return Err("이미 사용 중인 음성 입력 요청이에요.".into());
+            return Err("This speech input request is already in use.".into());
         }
         Ok(self.0.replace(session))
     }
@@ -74,9 +74,9 @@ fn validate(label: &str, id: &str) -> Result<Session, String> {
     let label = match label {
         "main" => "main",
         "command-bar" => "command-bar",
-        _ => return Err("음성 입력 요청을 확인할 수 없어요.".into()),
+        _ => return Err("This speech input request comes from an unknown window.".into()),
     };
-    let id = Uuid::parse_str(id).map_err(|_| "잘못된 음성 입력 요청이에요.")?;
+    let id = Uuid::parse_str(id).map_err(|_| "The speech input request ID is not valid.")?;
     Ok(Session { id, label })
 }
 
@@ -130,7 +130,7 @@ pub fn speech_input_start(
         Ok(())
     }
     #[cfg(not(target_os = "macos"))]
-    Err("현재 음성 입력은 Mac 앱에서 지원해요.".into())
+    Err("Speech input works only in the Mac app.".into())
 }
 
 #[tauri::command]
@@ -165,8 +165,14 @@ mod tests {
     fn only_the_composers_can_start_speech_and_late_events_cannot_reach_a_new_owner() {
         let main = validate("main", &Uuid::new_v4().to_string()).unwrap();
         let bar = validate("command-bar", &Uuid::new_v4().to_string()).unwrap();
-        assert!(validate("desktop-pet", &main.id.to_string()).is_err());
-        assert!(validate("command-bar", "invalid").is_err());
+        assert_eq!(
+            validate("desktop-pet", &main.id.to_string()).unwrap_err(),
+            "This speech input request comes from an unknown window."
+        );
+        assert_eq!(
+            validate("command-bar", "invalid").unwrap_err(),
+            "The speech input request ID is not valid."
+        );
         let mut active = Recording::default();
         assert_eq!(active.start(main).unwrap(), None);
         assert!(active

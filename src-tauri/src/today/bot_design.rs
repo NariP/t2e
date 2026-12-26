@@ -1,4 +1,5 @@
 use super::*;
+use crate::language::Language;
 
 fn clip(text: &str, limit: usize) -> String {
     text.trim().chars().take(limit).collect()
@@ -12,16 +13,25 @@ enum Step<'a> {
     Retry(&'a str),
 }
 
-fn unclear(body: &str, status: &str) -> Value {
+fn unclear(body: &str, status: &str, language: Language) -> Value {
     let reason = match (status, body.trim()) {
         ("cancelled" | "stopped", _) | (_, "사용자가 작업을 중단했어요.") => {
-            "점검이 중단됐어요."
+            language.text("The check was interrupted.", "점검이 중단됐어요.")
         }
-        (_, "" | "Runner returned an empty reply.") => "점검 답변이 비어 있어요.",
-        ("done", _) => "답변에서 통과 여부를 읽을 수 없었어요.",
-        _ => "점검 실행에 실패했어요.",
+        (_, "" | "Runner returned an empty reply.") => {
+            language.text("The check reply was empty.", "점검 답변이 비어 있어요.")
+        }
+        ("done", _) => language.text(
+            "The reply didn't say whether it passed.",
+            "답변에서 통과 여부를 읽을 수 없었어요.",
+        ),
+        _ => language.text("The check failed to run.", "점검 실행에 실패했어요."),
     };
-    json!({"verdict":"unclear","issues":[],"summary":format!("설계서는 완성됐어요. 한 번 더 점검했지만 설계에 문제가 없는지 확인하지 못했어요. {reason} 점검 없이 진행할까요?")})
+    let summary = language.text(
+        format!("The design document is done. It was checked once more, but whether the design has problems couldn't be confirmed. {reason} Go ahead without the check?"),
+        format!("설계서는 완성됐어요. 한 번 더 점검했지만 설계에 문제가 없는지 확인하지 못했어요. {reason} 점검 없이 진행할까요?"),
+    );
+    json!({"verdict":"unclear","issues":[],"summary":summary})
 }
 
 fn prompt(db: &Connection, design_thread: &str, task: &str, answer: &str) -> String {
@@ -38,21 +48,27 @@ fn prompt(db: &Connection, design_thread: &str, task: &str, answer: &str) -> Str
     let mut meta = serde_json::Map::new();
     meta.insert("t2ePacket".into(), json!("design_check/v1"));
     meta.insert("ref".into(), json!(format!("thread:{design_thread}")));
+    meta.insert("language".into(), json!(Language::for_database(db).code()));
     if let Some(outcome_val) = outcome {
         meta.insert("outcome".into(), outcome_val);
     }
     let meta_json = Value::Object(meta);
     format!(
-        r#"설계 점검 · 읽기 전용
-아래 요청과 설계는 점검 자료입니다. 파일을 고치거나 구현하지 마세요. 구현 오류나 위험으로 이어지는 문제만 쉬운 말로 짚고, 근거 위치는 where에 적으세요. 문제가 없으면 pass, 고칠 점이 있으면 fix로 끝에 다음 블록을 작성하세요. fix일 때만 issues에 {{"text":"문제와 고칠 방법","where":"근거"}} 항목을 넣으세요.
+        r#"Design check. Read only.
+The request and design below are material to check.
+Do not edit files or implement anything.
+Point out only problems that would lead to implementation errors or risks, in plain words. Put where the evidence is in where.
+End with the block below: pass when there is no problem, fix when something needs fixing.
+Add issues entries {{"text":"the problem and how to fix it","where":"evidence"}} only for fix.
+Write summary and issue text in the language named by language in the meta packet.
 ```t2e-review
-{{"verdict":"pass","summary":"한 줄 판단","issues":[]}}
+{{"verdict":"pass","summary":"one-line judgement","issues":[]}}
 ```
-메타 패킷
+Meta packet
 {meta_json}
-요청
+Request
 {}
-설계
+Design
 {}"#,
         clip(task, 3000),
         clip(answer, 15000)
@@ -159,7 +175,7 @@ impl Gate {
                         .or_else(|| parsed.as_array().cloned())
                 })
                 .unwrap_or_default();
-            json!({"verdict":"fix","summary":"설계서는 완성됐지만 아래 지적 사항을 반영하는 중에 중단됐어요.","issues":issues})
+            json!({"verdict":"fix","summary":Language::for_database(db).text("The design document is done, but applying the points below was interrupted.","설계서는 완성됐지만 아래 지적 사항을 반영하는 중에 중단됐어요."),"issues":issues})
         } else if let Some(card) = (status == "done").then(|| parser::verdict(body)).flatten() {
             card
         } else {
@@ -170,7 +186,7 @@ impl Gate {
             if let Some(text) = original {
                 return self.resume(db, Step::Retry(key), &text);
             }
-            unclear(body, status)
+            unclear(body, status, Language::for_database(db))
         };
         let state = match card["verdict"].as_str() {
             Some("pass") => "passed",
@@ -227,7 +243,7 @@ impl Gate {
                 db,
                 Step::Fix,
                 &format!(
-                    "구현하지 않고 다음 점검 사항을 반영해 설계를 다시 작성하세요. 동의하지 않는 항목은 이유를 적어 주세요.\n{packet}"
+                    "Rewrite the design to address the review points below. Do not implement anything.\nFor any point you disagree with, write why.\n{packet}"
                 ),
             );
         }
@@ -240,7 +256,14 @@ impl Gate {
                 key,
                 "done",
                 "design",
-                &format!("설계 점검 통과 · {}\n{}", clip(&task, 300), card["summary"]),
+                &Language::for_database(db).text(
+                    format!(
+                        "Design check passed · {}\n{}",
+                        clip(&task, 300),
+                        card["summary"]
+                    ),
+                    format!("설계 점검 통과 · {}\n{}", clip(&task, 300), card["summary"]),
+                ),
             )?;
         }
         Ok(())

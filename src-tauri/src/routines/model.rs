@@ -572,7 +572,12 @@ pub fn remove(db: &mut Connection, org: &str, id: &str) -> Result<()> {
         .map_err(err)?;
     let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM routines WHERE parent_id=?1) OR EXISTS(SELECT 1 FROM routine_runs WHERE routine_id=?1 AND state='running')",[id],|r|r.get(0)).map_err(err)?;
     if busy {
-        return Err("실행 중이거나 연결된 하위 루틴이 있습니다.".into());
+        return Err(crate::language::Language::for_database(&tx)
+            .text(
+                "This routine is running or has linked child routines.",
+                "실행 중이거나 연결된 하위 루틴이 있습니다.",
+            )
+            .into());
     }
     tx.execute("DELETE FROM routine_runs WHERE routine_id=? AND EXISTS(SELECT 1 FROM routines WHERE id=? AND org=?)",params![id,id,org]).map_err(err)?;
     if tx
@@ -583,7 +588,12 @@ pub fn remove(db: &mut Connection, org: &str, id: &str) -> Result<()> {
         .map_err(err)?
         != 1
     {
-        return Err("이 조직에서 루틴을 찾을 수 없어요.".into());
+        return Err(crate::language::Language::for_database(&tx)
+            .text(
+                "The routine can't be found in this organization.",
+                "이 조직에서 루틴을 찾을 수 없어요.",
+            )
+            .into());
     }
     tx.commit().map_err(err)
 }

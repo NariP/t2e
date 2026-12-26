@@ -394,3 +394,24 @@ fn the_conversation_hears_about_each_wait_once() {
     watch.next = Instant::now();
     assert!(watch.started_waiting("thread-a"));
 }
+
+#[test]
+fn rule_errors_go_to_the_ai_in_english_and_the_wait_shows_in_the_display_language() {
+    assert_eq!(parse_rule("  ").unwrap_err(), "The rule is empty.");
+    assert_eq!(
+        parse_rule("cargo b*d").unwrap_err(),
+        "Check the subcommand or option: b*d"
+    );
+    assert_eq!(
+        parse_rules(";").unwrap_err(),
+        "Give between 1 and 40 rules."
+    );
+    assert_eq!(
+        waiting_activity(crate::language::Language::English),
+        "Waiting for another heavy task to finish…"
+    );
+    assert_eq!(
+        waiting_activity(crate::language::Language::Korean),
+        "다른 무거운 작업이 끝나길 기다리는 중"
+    );
+}

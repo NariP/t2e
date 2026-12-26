@@ -232,13 +232,20 @@ pub fn save(db: &Connection, request: &Request, outcome: &Value) -> Result<(), S
     .map_err(|e| e.to_string())?;
     Ok(())
 }
-pub(in crate::workspace) fn evidence_line(outcome: &Value) -> Option<String> {
+pub(in crate::workspace) fn evidence_line(
+    outcome: &Value,
+    language: crate::language::Language,
+) -> Option<String> {
     let label = match outcome["evidenceKind"].as_str()? {
-        "direct" => "직접 확인",
-        "inferred" => "추정",
+        "direct" => language.text("Checked directly", "직접 확인"),
+        "inferred" => language.text("Inferred", "추정"),
         _ => return None,
     };
-    let base = format!("근거: {label} · {}", outcome["basis"].as_str()?);
+    let basis = outcome["basis"].as_str()?;
+    let base = language.text(
+        format!("Basis: {label} · {basis}"),
+        format!("근거: {label} · {basis}"),
+    );
     let caveats = outcome["caveats"]
         .as_array()
         .map(|items| {
@@ -251,7 +258,11 @@ pub(in crate::workspace) fn evidence_line(outcome: &Value) -> Option<String> {
     if caveats.is_empty() {
         Some(base)
     } else {
-        Some(format!("{base} · 확인 한계: {}", caveats.join("; ")))
+        let caveats = caveats.join("; ");
+        Some(language.text(
+            format!("{base} · Limits of the check: {caveats}"),
+            format!("{base} · 확인 한계: {caveats}"),
+        ))
     }
 }
 pub fn diagnostic(raw: &str) -> String {
@@ -353,6 +364,7 @@ pub fn masked(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::language::Language::{English, Korean};
     use crate::workspace::bridge::{Agent, RunnerId};
     use crate::workspace::model::database;
     use crate::workspace::Options;
@@ -372,8 +384,12 @@ mod tests {
         });
         assert!(valid(&base));
         assert_eq!(
-            evidence_line(&base).as_deref(),
+            evidence_line(&base, Korean).as_deref(),
             Some("근거: 추정 · first commit author")
+        );
+        assert_eq!(
+            evidence_line(&base, English).as_deref(),
+            Some("Basis: Inferred · first commit author")
         );
 
         let with_counts = json!({
@@ -389,8 +405,12 @@ mod tests {
         });
         assert!(valid(&with_counts));
         assert_eq!(
-            evidence_line(&with_counts).as_deref(),
+            evidence_line(&with_counts, Korean).as_deref(),
             Some("근거: 직접 확인 · query result · 확인 한계: 브라우저 실화면 미검증")
+        );
+        assert_eq!(
+            evidence_line(&with_counts, English).as_deref(),
+            Some("Basis: Checked directly · query result · Limits of the check: 브라우저 실화면 미검증")
         );
 
         let mismatch_counts = json!({

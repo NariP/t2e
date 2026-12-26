@@ -1,3 +1,4 @@
+use crate::language::Language;
 use serde::Serialize;
 use serde_json::Value;
 fn run(binary: &str, args: &[&str]) -> Result<String, String> {
@@ -18,8 +19,15 @@ fn run(binary: &str, args: &[&str]) -> Result<String, String> {
     }
     crate::runner_rpc::status_text(&mut cmd, false, std::time::Duration::from_secs(15))
 }
-fn parsed(binary: &str, args: &[&str]) -> Result<Value, String> {
-    serde_json::from_str(&run(binary, args)?).map_err(|_| "로그인 목록을 읽을 수 없어요.".into())
+fn parsed(binary: &str, args: &[&str], language: Language) -> Result<Value, String> {
+    serde_json::from_str(&run(binary, args)?).map_err(|_| {
+        language
+            .text(
+                "The sign-in list couldn't be read.",
+                "로그인 목록을 읽을 수 없어요.",
+            )
+            .into()
+    })
 }
 fn string(value: &Value, key: &str) -> String {
     value[key].as_str().unwrap_or_default().into()
@@ -42,23 +50,35 @@ pub struct Discovery {
 }
 
 #[tauri::command(async)]
-pub fn discover_connector(service: String) -> Result<Discovery, String> {
-    let identities=match service.as_str() {
+pub fn discover_connector(
+    root: tauri::State<crate::profile::ProfileRoot>,
+    service: String,
+) -> Result<Discovery, String> {
+    discover(&service, Language::read(&root.0))
+}
+fn discover(service: &str, language: Language) -> Result<Discovery, String> {
+    let identities=match service {
         "github"=>{
-            let value=parsed("gh",&["auth","status","--json","hosts"])?;let mut ids=Vec::new();
+            let value=parsed("gh",&["auth","status","--json","hosts"],language)?;let mut ids=Vec::new();
             if let Some(hosts)=value["hosts"].as_object(){for (host,accounts) in hosts {for a in accounts.as_array().into_iter().flatten(){let login=string(a,"login");if !login.is_empty(){ids.push(Identity{identity:format!("{login}@{host}"),label:login,scope:String::new(),status:if string(a,"state")=="success"{"로그인 확인"}else{"로그인 필요"}.into()});}}}}
             ids
         },
-        "gcp"=>parsed("gcloud",&["auth","list","--format=json(account)"])?.as_array().into_iter().flatten().map(|a|{let email=string(a,"account");Identity{identity:email.clone(),label:email,scope:String::new(),status:"저장된 로그인 · 조회 시 검증".into()}}).collect(),
+        "gcp"=>parsed("gcloud",&["auth","list","--format=json(account)"],language)?.as_array().into_iter().flatten().map(|a|{let email=string(a,"account");Identity{identity:email.clone(),label:email,scope:String::new(),status:"저장된 로그인 · 조회 시 검증".into()}}).collect(),
         "vercel"=>{let user=run("vercel",&["whoami"])?.trim().to_string();vec![Identity{identity:user.clone(),label:user,scope:String::new(),status:"로그인 확인".into()}]},
         "oci"=>oci_profiles(),
-        _=>return Ok(Discovery{identities:vec![],message:"이 서비스는 계정을 직접 등록해 주세요. 브라우저 로그인은 앱에서 자동으로 확인하지 않습니다.".into()}),
+        _=>return Ok(Discovery{identities:vec![],message:language.text("Add the account for this service yourself. The app doesn't check browser sign-ins automatically.","이 서비스는 계정을 직접 등록해 주세요. 브라우저 로그인은 앱에서 자동으로 확인하지 않습니다.").into()}),
     };
     Ok(Discovery {
         message: if identities.is_empty() {
-            "이 Mac에 저장된 계정이 없습니다."
+            language.text(
+                "No accounts are saved on this Mac.",
+                "이 Mac에 저장된 계정이 없습니다.",
+            )
         } else {
-            "등록할 계정을 선택하세요. 조직은 사이드바의 선택을 따릅니다."
+            language.text(
+                "Choose an account to add. The organization follows the choice in the sidebar.",
+                "등록할 계정을 선택하세요. 조직은 사이드바의 선택을 따릅니다.",
+            )
         }
         .into(),
         identities,
@@ -93,4 +113,20 @@ fn oci_profiles() -> Vec<Identity> {
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_manual_account_hint_follows_the_display_language() {
+        assert_eq!(
+            discover("example", Language::English).unwrap().message,
+            "Add the account for this service yourself. The app doesn't check browser sign-ins automatically."
+        );
+        assert_eq!(
+            discover("example", Language::Korean).unwrap().message,
+            "이 서비스는 계정을 직접 등록해 주세요. 브라우저 로그인은 앱에서 자동으로 확인하지 않습니다."
+        );
+    }
 }

@@ -84,7 +84,12 @@ pub(super) fn handle(
         });
     }
     if !list {
-        return Err("처리 가능한 봇 제안을 찾지 못했어요.".into());
+        return Err(crate::language::Language::for_database(db)
+            .text(
+                "No bot suggestion that can be handled was found.",
+                "처리 가능한 봇 제안을 찾지 못했어요.",
+            )
+            .into());
     }
     Ok(json!(cards))
 }

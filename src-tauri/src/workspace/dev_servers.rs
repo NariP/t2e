@@ -1,3 +1,4 @@
+use crate::language::Language;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::{
@@ -19,7 +20,12 @@ pub fn manage(
     id: Option<&str>,
 ) -> Result<Value, String> {
     if !matches!(action, "list" | "stop" | "remove") {
-        return Err("개발 서버를 다시 선택해 주세요.".into());
+        return Err(Language::read(root)
+            .text(
+                "Choose the development server again.",
+                "개발 서버를 다시 선택해 주세요.",
+            )
+            .into());
     }
     request(root, helper, thread, action, id, "", "")
 }
@@ -82,7 +88,9 @@ fn request(
     cwd: &str,
 ) -> Result<Value, String> {
     if thread.len() != 32 || !thread.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("대화를 다시 선택해 주세요.".into());
+        return Err(Language::read(root)
+            .text("Choose the chat again.", "대화를 다시 선택해 주세요.")
+            .into());
     }
     let request = json!({
         "action": action,
@@ -103,12 +111,24 @@ fn request(
     if !out.status.success() {
         let reason = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         return Err(if reason.is_empty() {
-            "개발 서버 상태를 확인하지 못했어요.".into()
+            Language::read(root)
+                .text(
+                    "The development server status couldn't be checked.",
+                    "개발 서버 상태를 확인하지 못했어요.",
+                )
+                .into()
         } else {
             reason
         });
     }
-    serde_json::from_slice(&out.stdout).map_err(|_| "개발 서버 응답을 읽지 못했어요.".into())
+    serde_json::from_slice(&out.stdout).map_err(|_| {
+        Language::read(root)
+            .text(
+                "The development server reply couldn't be read.",
+                "개발 서버 응답을 읽지 못했어요.",
+            )
+            .into()
+    })
 }
 
 #[tauri::command(async)]

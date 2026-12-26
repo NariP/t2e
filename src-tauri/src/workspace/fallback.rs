@@ -1,4 +1,5 @@
 use super::{error, followups, Result, Turn};
+use crate::language::Language;
 use crate::{
     onboarding::{
         auth::{auth_adapter, Subscription},
@@ -10,7 +11,12 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::Path;
 
-pub const CONTINUE_PROMPT: &str = "이전 실행이 사용 한도로 중단돼 실행기를 바꿔 이어서 진행해요. 이미 끝낸 작업은 반복하지 말고, 대화 기록과 작업 기록을 확인해 남은 일을 이어서 해 주세요.";
+pub fn continue_prompt(language: Language) -> &'static str {
+    language.text(
+        "The previous run stopped at its usage limit, so a different runner continues. Don't repeat finished work. Check the chat and task history, then continue what is left.",
+        "이전 실행이 사용 한도로 중단돼 실행기를 바꿔 이어서 진행해요. 이미 끝낸 작업은 반복하지 말고, 대화 기록과 작업 기록을 확인해 남은 일을 이어서 해 주세요.",
+    )
+}
 
 pub struct FallbackContext<'a> {
     pub profile_root: Option<&'a Path>,
@@ -215,7 +221,7 @@ fn prepare_with_strategy(
         key: root_key.clone(),
         original: options.clone(),
         next: None,
-        prompt: CONTINUE_PROMPT,
+        prompt: continue_prompt(Language::for_database(db)),
     };
     let mut tried = db
         .prepare("SELECT runner FROM runner_switch_attempts WHERE root=?")
@@ -305,7 +311,12 @@ fn enqueue(
     Ok(())
 }
 
-pub const HAND_UP_PROMPT: &str = "가벼운 모델이 이 일을 넘겼어요. 지금부터는 더 큰 모델이 맡습니다. 이미 끝낸 작업은 반복하지 말고, 대화 기록을 확인해 사용자의 요청을 끝까지 해 주세요. 다시 넘기지 마세요.";
+pub fn hand_up_prompt(language: Language) -> &'static str {
+    language.text(
+        "The light model handed this job over. A larger model takes it from here. Don't repeat finished work. Check the chat history and finish the user's request. Don't hand it over again.",
+        "가벼운 모델이 이 일을 넘겼어요. 지금부터는 더 큰 모델이 맡습니다. 이미 끝낸 작업은 반복하지 말고, 대화 기록을 확인해 사용자의 요청을 끝까지 해 주세요. 다시 넘기지 마세요.",
+    )
+}
 const LIGHT: &str = "light";
 
 fn hands_up(reply: &str) -> Option<String> {
@@ -330,6 +341,7 @@ pub(super) fn hand_up(
         return None;
     }
     let reason = hands_up(reply)?;
+    let language = Language::read(path);
     let saved = crate::profile::ProfileRoot(path.to_owned())
         .read("preferences")
         .ok()
@@ -358,9 +370,12 @@ pub(super) fn hand_up(
         original: options.clone(),
         next: Some((
             next,
-            format!("더 큰 모델({model})로 넘겨 이어서 해요: {reason}"),
+            language.text(
+                format!("Handing over to a larger model ({model}) to continue: {reason}"),
+                format!("더 큰 모델({model})로 넘겨 이어서 해요: {reason}"),
+            ),
         )),
-        prompt: HAND_UP_PROMPT,
+        prompt: hand_up_prompt(language),
     })
 }
 

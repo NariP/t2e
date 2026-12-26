@@ -108,7 +108,14 @@ fn a_task_without_a_live_run_fails_after_the_set_hours_and_tells_the_bot() {
     assert_eq!(state(&f, "quiet"), "failed");
     let errors = parent_errors(&f);
     assert_eq!(errors.len(), 1);
-    assert!(errors[0].contains(&reason(6)));
+    assert!(errors[0].contains(&reason(6, crate::language::Language::English)));
+    assert!(errors[0].contains(
+        "Closed as a stopped task after no progress for more than 6 hours. Hand it over again if needed."
+    ));
+    assert_eq!(
+        reason(6, crate::language::Language::Korean),
+        "6시간 넘게 진행이 없어 멈춘 작업으로 정리했어요. 필요하면 다시 맡겨 주세요."
+    );
     assert_eq!(sweep(&mut f.db, START + 9 * HOUR, 6).unwrap(), None);
     assert_eq!(parent_errors(&f).len(), 1);
 }
@@ -316,6 +323,9 @@ fn a_broken_off_task_closes_once_nothing_is_left_to_continue_it() {
     assert_eq!(state(&f, "broken"), "failed");
     assert_eq!(shown(&f, &child), (json!("failed"), json!(true)));
     assert_eq!(parent_errors(&f).len(), 1);
+    assert!(parent_errors(&f)[0].contains(
+        "The run broke off, so the task stopped. Check what finished, then hand it over again if needed."
+    ));
     delegation::close_broken(&mut f.db).unwrap();
     assert_eq!(parent_errors(&f).len(), 1);
 }

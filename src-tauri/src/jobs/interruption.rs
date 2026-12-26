@@ -1,15 +1,24 @@
 use super::{
     err, kit, live, now, settle_watchers, Connection, Path, Result, Selected, State, Store,
 };
+use crate::language::Language;
 use crate::workspace::model;
 use rusqlite::params;
 use serde_json::json;
 
 pub(crate) const REASON: &str = "실행이 중단됐어요. 이미 처리된 작업이 있는지 확인해 주세요.";
-pub(crate) const NOTICE: &str = r#"실행이 중단됐어요. 지금까지 받은 내용을 확인한 뒤 이어갈 수 있어요.
+pub(crate) fn notice(language: Language) -> &'static str {
+    language.text(
+        r#"The run was interrupted. Check what was received so far, then you can continue.
+```t2e-next
+{"exclusive":true,"options":[{"type":"reply","label":"Continue","prompt":"Check the chat and run history of the interrupted task and do only the remaining work. Don't repeat work that is already done. Don't rerun actions whose result is unclear, such as sending something outside. Ask me first."}]}
+```"#,
+        r#"실행이 중단됐어요. 지금까지 받은 내용을 확인한 뒤 이어갈 수 있어요.
 ```t2e-next
 {"exclusive":true,"options":[{"type":"reply","label":"이어서 진행","prompt":"중단된 작업의 대화와 실행 기록을 확인하고 남은 일만 진행해 주세요. 이미 끝난 작업은 반복하지 마세요. 외부 전송 등 결과가 불분명한 동작은 재실행하지 말고 먼저 사용자에게 확인해 주세요."}]}
-```"#;
+```"#,
+    )
+}
 const PENDING: &str = "SELECT d.thread_id AS thread,d.request FROM deliveries d JOIN run_jobs j ON j.id=d.request AND j.thread_id=d.thread_id
 WHERE d.state='submitted' AND (j.state='running'
 OR (j.state='uncertain' AND json_extract(j.record,'$.result.reason')='execution_interrupted'))";
@@ -29,7 +38,12 @@ pub(crate) fn finish(tx: &rusqlite::Transaction<'_>, thread: &str, request: &str
     };
     if let Some(job) = store.list()?.pop() {
         if job.scope != thread {
-            return Err("작업과 대화가 일치하지 않아요.".into());
+            return Err(Language::for_database(tx)
+                .text(
+                    "The task and the chat don't match.",
+                    "작업과 대화가 일치하지 않아요.",
+                )
+                .into());
         }
         kit::finish(
             &store,
@@ -41,7 +55,8 @@ pub(crate) fn finish(tx: &rusqlite::Transaction<'_>, thread: &str, request: &str
     }
     let original = model::decisions::root_request(tx, thread, request)?;
     if !crate::today::bots::autonomy::results::is_report(tx, &original)? {
-        crate::workspace::messages::append_system(tx, thread, NOTICE).map_err(err)?;
+        crate::workspace::messages::append_system(tx, thread, notice(Language::for_database(tx)))
+            .map_err(err)?;
     }
     crate::today::bots::autonomy::settle(tx, &original, "failed", false)?;
     model::relay::report(tx, thread, &original, REASON, "failed")?;
@@ -89,7 +104,7 @@ pub(crate) fn sweep(root: &Path, db: &Connection) -> Result<Vec<String>> {
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(err)?;
     if let Err(error) = super::release_answered(db, None, State::Succeeded) {
-        eprintln!("답을 받은 대기 실행 정리 실패: {error}");
+        eprintln!("Failed to release answered waiting runs: {error}");
     }
     let mut recovered = vec![];
     for (thread, request) in rows {
@@ -105,14 +120,14 @@ pub(crate) fn sweep(root: &Path, db: &Connection) -> Result<Vec<String>> {
         match recover_locked(db, &thread) {
             Ok(true) => recovered.push(thread),
             Ok(false) => (),
-            Err(error) => eprintln!("중단된 대화 복구 실패: {error}"),
+            Err(error) => eprintln!("Failed to recover an interrupted chat: {error}"),
         }
     }
     Ok(recovered)
 }
 
 fn recover_locked(db: &Connection, thread: &str) -> Result<bool> {
-    let tx = model::completion_transaction(db, "중단된 작업 상태를")?;
+    let tx = model::completion_transaction(db, model::Saving::Interrupted)?;
     if !recover_thread(&tx, thread)? {
         return Ok(false);
     }

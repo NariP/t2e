@@ -760,13 +760,13 @@ fn rust_ipc_types_match_the_generated_typescript() {
     commands.insert(
         "terminal_list",
         direct(&mut bindings, || {
-            crate::renderer::terminals::terminal_list(missing())
+            crate::renderer::terminals::terminal_list(missing(), missing())
         }),
     );
     commands.insert(
         "terminal_read",
         direct(&mut bindings, || {
-            crate::renderer::terminals::terminal_read(missing(), missing())
+            crate::renderer::terminals::terminal_read(missing(), missing(), missing())
         }),
     );
     commands.insert(
@@ -907,7 +907,7 @@ fn rust_ipc_types_match_the_generated_typescript() {
     commands.insert(
         "discover_connector",
         direct(&mut bindings, || {
-            crate::renderer::discovery::discover_connector(missing())
+            crate::renderer::discovery::discover_connector(missing(), missing())
         }),
     );
     commands.insert(
@@ -977,13 +977,13 @@ fn rust_ipc_types_match_the_generated_typescript() {
     commands.insert(
         "terminal_close",
         direct(&mut bindings, || {
-            crate::renderer::terminals::terminal_close(missing())
+            crate::renderer::terminals::terminal_close(missing(), missing())
         }),
     );
     commands.insert(
         "terminal_resize",
         direct(&mut bindings, || {
-            crate::renderer::terminals::terminal_resize(missing(), missing(), missing())
+            crate::renderer::terminals::terminal_resize(missing(), missing(), missing(), missing())
         }),
     );
     commands.insert(
@@ -1003,13 +1003,13 @@ fn rust_ipc_types_match_the_generated_typescript() {
     commands.insert(
         "terminal_write",
         direct(&mut bindings, || {
-            crate::renderer::terminals::terminal_write(missing(), missing())
+            crate::renderer::terminals::terminal_write(missing(), missing(), missing())
         }),
     );
     commands.insert(
         "validate_connectors",
         direct(&mut bindings, || {
-            crate::renderer::catalog::validate_connectors(missing())
+            crate::renderer::catalog::validate_connectors(missing(), missing())
         }),
     );
     commands.insert(

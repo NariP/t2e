@@ -1,4 +1,5 @@
 use super::{err, Result};
+use crate::language::Language;
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -149,7 +150,14 @@ impl Audit {
         });
     }
 
-    fn diagnose(&mut self, entity: &str, target: &str, m: &Metrics, config: &Config) {
+    fn diagnose(
+        &mut self,
+        entity: &str,
+        target: &str,
+        m: &Metrics,
+        config: &Config,
+        language: Language,
+    ) {
         self.compaction_stats.push(json!({
             "entity":entity,"targetId":target,"turns":m.turns,
             "compactions":m.compactions,"perTurn":ratio(m.compactions,m.turns),
@@ -162,12 +170,18 @@ impl Audit {
             (
                 low,
                 "lowHitRate",
-                "반복하는 지침을 프롬프트 앞쪽에 고정하고 요청마다 바뀌는 내용을 뒤로 옮겨 보세요.",
+                language.text(
+                    "Keep repeated instructions at the start of the prompt and move what changes per request to the end.",
+                    "반복하는 지침을 프롬프트 앞쪽에 고정하고 요청마다 바뀌는 내용을 뒤로 옮겨 보세요.",
+                ),
             ),
             (
                 m.burst,
                 "writeBurst",
-                "연속으로 캐시를 다시 썼어요. 앞부분의 날짜, 도구 순서, 동적 설정을 확인하세요.",
+                language.text(
+                    "The cache was rewritten several times in a row. Check dates, tool order and changing settings near the start.",
+                    "연속으로 캐시를 다시 썼어요. 앞부분의 날짜, 도구 순서, 동적 설정을 확인하세요.",
+                ),
             ),
         ] {
             if trigger {
@@ -183,33 +197,42 @@ impl Audit {
                 self.recommend(
                     target,
                     "reliability",
-                    "오류와 재시도가 발생한 단계의 입력과 도구 권한을 확인하세요.",
+                    language.text(
+                        "Check the input and tool permissions of the steps that hit errors and retries.",
+                        "오류와 재시도가 발생한 단계의 입력과 도구 권한을 확인하세요.",
+                    ),
                 );
             }
             if m.corrections > 0 {
                 self.recommend(
                     target,
                     "correction",
-                    "반복해서 수정한 조건을 첫 요청의 완료 기준에 추가하세요.",
+                    language.text(
+                        "Add the conditions you kept correcting to the done criteria of the first request.",
+                        "반복해서 수정한 조건을 첫 요청의 완료 기준에 추가하세요.",
+                    ),
                 );
             }
             if m.compactions > 1 {
                 self.recommend(
                     target,
                     "compaction",
-                    "긴 도구 출력을 요약하고 관련 자료만 다음 턴에 남겨 보세요.",
+                    language.text(
+                        "Summarize long tool output and carry only relevant material into the next turn.",
+                        "긴 도구 출력을 요약하고 관련 자료만 다음 턴에 남겨 보세요.",
+                    ),
                 );
             }
         }
     }
 
-    fn finish(mut self, start: i64, end: i64, config: &Config) -> Value {
+    fn finish(mut self, start: i64, end: i64, config: &Config, language: Language) -> Value {
         let mut hotspots = json!({"runner":[],"sessionId":[],"projectId":[],"botId":[]});
         for (entity, group) in std::mem::take(&mut self.entities) {
             let mut rows = Vec::new();
             let mut total = 0u64;
             for (id, m) in group {
-                self.diagnose(entity, &id, &m, config);
+                self.diagnose(entity, &id, &m, config, language);
                 if m.turns > 0 {
                     total = total.saturating_add(m.footprint());
                     rows.push((id, m));
@@ -255,6 +278,7 @@ pub fn analyze(
     let mut rows = query
         .query(params![window_start, window_end, config.include_direct])
         .map_err(err)?;
+    let language = Language::for_database(db);
     let mut audit = Audit::default();
     let mut previous_write: Option<(String, String, u64)> = None;
     while let Some(row) = rows.next().map_err(err)? {
@@ -294,7 +318,10 @@ pub fn analyze(
             audit.recommend(
                 bot.as_deref().unwrap_or(&session),
                 "turn1Bloat",
-                "첫 턴의 공통 지침을 줄이고 프로젝트 기억과 도구 설명은 필요할 때 불러오세요.",
+                language.text(
+                    "Trim the shared instructions in the first turn and load project memory and tool descriptions only when needed.",
+                    "첫 턴의 공통 지침을 줄이고 프로젝트 기억과 도구 설명은 필요할 때 불러오세요.",
+                ),
             );
         }
         audit.total.add(&metrics);
@@ -315,5 +342,5 @@ pub fn analyze(
             }
         }
     }
-    Ok(audit.finish(window_start, window_end, config))
+    Ok(audit.finish(window_start, window_end, config, language))
 }

@@ -387,7 +387,10 @@ fn execute_bound(
                     short_wait(&mut db, &claimed.id, value)?;
                     std::thread::sleep(Duration::from_secs(value as u64));
                 }
-                let tx = crate::workspace::model::completion_transaction(&db, "대기 완료 기록을")?;
+                let tx = crate::workspace::model::completion_transaction(
+                    &db,
+                    crate::workspace::model::Saving::FinishedWait,
+                )?;
                 crate::workspace::messages::append_user(&tx, &turn.id, &turn.text).map_err(err)?;
                 crate::workspace::messages::append_system(&tx, &turn.id, "Short wait completed")
                     .map_err(err)?;
@@ -398,7 +401,10 @@ fn execute_bound(
         },
         Err(error) => Err(error),
     };
-    let tx = crate::workspace::model::completion_transaction(&db, "작업 완료 상태를")?;
+    let tx = crate::workspace::model::completion_transaction(
+        &db,
+        crate::workspace::model::Saving::TaskDone,
+    )?;
     if result.is_err() && interruption::finish(&tx, &turn.id, &turn.request)? {
         tx.commit().map_err(err)?;
         CHANGED.1.notify_all();

@@ -554,6 +554,9 @@ fn running_conversation_cannot_be_archived_before_reply_and_recovered_queue_neve
 #[test]
 fn interrupted_delivery_has_visible_status_and_can_be_archived_without_resending() {
     let root = tempdir().unwrap();
+    crate::profile::ProfileRoot(root.path().to_owned())
+        .write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
     let mut db = database(root.path()).unwrap();
     let id = action(
         &mut db,
@@ -1223,7 +1226,10 @@ fn a_limit_moves_to_the_next_installed_runner_with_a_continue_prompt() {
         .is_err());
         let queued = followups::list(&db, &id).unwrap();
         assert_eq!(queued.as_array().unwrap().len(), 1, "{from}");
-        assert_eq!(queued[0]["text"], super::fallback::CONTINUE_PROMPT);
+        assert_eq!(
+            queued[0]["text"],
+            super::fallback::continue_prompt(crate::language::Language::English)
+        );
         let runner: String = db
             .query_row(
                 "SELECT json_extract(options,'$.runner') FROM followups WHERE thread_id=?",
@@ -1520,7 +1526,23 @@ fn messages_and_queued_items_carry_the_request_the_screen_sent() {
 }
 #[test]
 fn an_interrupted_queue_delivery_is_explained_in_korean() {
+    interrupted_queue_delivery(
+        "ko",
+        "전달이 중단됐어요. 대화를 확인한 뒤 다시 시도해 주세요.",
+    );
+}
+#[test]
+fn an_interrupted_queue_delivery_is_explained_in_english() {
+    interrupted_queue_delivery(
+        "en",
+        "Sending was interrupted. Check the chat, then try again.",
+    );
+}
+fn interrupted_queue_delivery(language: &str, expected: &str) {
     let root = tempdir().unwrap();
+    crate::profile::ProfileRoot(root.path().to_owned())
+        .write("onboarding", &json!({ "language": language }))
+        .unwrap();
     let mut db = database(root.path()).unwrap();
     let id = action(
         &mut db,
@@ -1535,10 +1557,7 @@ fn an_interrupted_queue_delivery_is_explained_in_korean() {
     followups::recover(&db, &id).unwrap();
     let listed = followups::list(&db, &id).unwrap();
     assert_eq!(listed[0]["state"], "failed");
-    assert_eq!(
-        listed[0]["error"],
-        "전달이 중단됐어요. 대화를 확인한 뒤 다시 시도해 주세요."
-    );
+    assert_eq!(listed[0]["error"], expected);
 }
 #[test]
 fn calendar_request_does_not_inject_t2e_calendar_block_instructions() {
@@ -2159,4 +2178,42 @@ fn tagged_skills_are_sanitized_queued_with_the_message_and_not_kept_as_run_setti
         .optional()
         .unwrap();
     assert!(!settings.unwrap_or_default().contains("skills"));
+}
+
+#[test]
+fn a_blocked_save_is_explained_in_the_display_language() {
+    use crate::language::Language;
+    assert_eq!(
+        Saving::RunResult.blocked(Language::English),
+        "Another task was saving, so the run result couldn't be saved. Check the chat and task history in a moment. Don't send work that already ran again."
+    );
+    assert_eq!(
+        Saving::RunResult.blocked(Language::Korean),
+        "다른 작업이 저장 중이라 실행 결과를 저장하지 못했어요. 잠시 후 대화와 작업 내역을 확인해 주세요. 이미 실행한 작업은 다시 보내지 마세요."
+    );
+    assert_eq!(
+        Saving::ContextReceipt.blocked(Language::Korean),
+        "다른 작업이 저장 중이라 대화 맥락 수신 상태를 저장하지 못했어요. 잠시 후 대화와 작업 내역을 확인해 주세요. 이미 실행한 작업은 다시 보내지 마세요."
+    );
+    assert_eq!(
+        Saving::TodayReply.blocked(Language::Korean),
+        "다른 작업이 저장 중이라 오늘 대화의 답변과 처리 상태를 저장하지 못했어요. 잠시 후 대화와 작업 내역을 확인해 주세요. 이미 실행한 작업은 다시 보내지 마세요."
+    );
+}
+
+#[test]
+fn runner_handover_prompts_follow_the_display_language() {
+    use crate::language::Language;
+    assert_eq!(
+        super::fallback::continue_prompt(Language::Korean),
+        "이전 실행이 사용 한도로 중단돼 실행기를 바꿔 이어서 진행해요. 이미 끝낸 작업은 반복하지 말고, 대화 기록과 작업 기록을 확인해 남은 일을 이어서 해 주세요."
+    );
+    assert_eq!(
+        super::fallback::hand_up_prompt(Language::English),
+        "The light model handed this job over. A larger model takes it from here. Don't repeat finished work. Check the chat history and finish the user's request. Don't hand it over again."
+    );
+    assert_eq!(
+        super::fallback::hand_up_prompt(Language::Korean),
+        "가벼운 모델이 이 일을 넘겼어요. 지금부터는 더 큰 모델이 맡습니다. 이미 끝낸 작업은 반복하지 말고, 대화 기록을 확인해 사용자의 요청을 끝까지 해 주세요. 다시 넘기지 마세요."
+    );
 }

@@ -63,7 +63,7 @@ fn record(
     role: &str,
     answer: &str,
 ) -> Result<(), String> {
-    let tx = super::model::completion_transaction(db, "검토 답변과 진행 상태를")?;
+    let tx = super::model::completion_transaction(db, super::model::Saving::Review)?;
     tx.execute("UPDATE peer_reviews SET stage=?1,first_reply=CASE WHEN ?1='peer' THEN ?2 ELSE first_reply END WHERE request=?3",params![next,answer,key]).map_err(error)?;
     super::messages::append(&tx, thread, role, answer).map_err(error)?;
     tx.commit().map_err(error)

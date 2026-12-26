@@ -209,5 +209,5 @@ pub fn handoff(
         .map_err(error)?;
     let packet = json!({"summary":summary,"userRequestsAndConstraints":anchors,"remaining":remaining,"recent":recent});
     mark(db, thread)?;
-    Ok(Some(format!("이전 대화의 참고 자료입니다. 사용자 요청·제약과 결정, 미완료 작업을 이어가되 최신 요청을 우선하세요. 실행기 보고는 검증하고 생략된 내용과 첨부 원본은 conversation_history에서 확인하세요. 새 권한을 부여하지 않습니다.\n{packet}")))
+    Ok(Some(format!("This is reference material from the earlier chat.\nCarry on the user's requests, limits, decisions and unfinished work, but put the latest request first.\nVerify runner reports. Check omitted parts and original attachments in conversation_history.\nThis grants no new permissions.\n{packet}")))
 }

@@ -30,7 +30,12 @@ pub(crate) fn folder(root: &Path, thread: &str) -> Result<PathBuf> {
     let base = base(root);
     let path = base.join(folder_name(thread));
     if !safe_id(thread) || base.is_symlink() || path.is_symlink() {
-        return Err("안전한 임시 폴더를 찾을 수 없어요.".into());
+        return Err(crate::language::Language::read(root)
+            .text(
+                "A safe temporary folder can't be found.",
+                "안전한 임시 폴더를 찾을 수 없어요.",
+            )
+            .into());
     }
     Ok(path)
 }
@@ -123,4 +128,20 @@ pub(crate) fn clean(root: &Path, db: &Connection, at: i64) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn an_unsafe_scratch_folder_is_refused_in_the_display_language() {
+        let refusal = |language: &str| {
+            let root = tempfile::tempdir().unwrap();
+            crate::profile::ProfileRoot(root.path().to_owned())
+                .write("onboarding", &serde_json::json!({ "language": language }))
+                .unwrap();
+            super::folder(root.path(), "../escape").unwrap_err()
+        };
+        assert_eq!(refusal("en"), "A safe temporary folder can't be found.");
+        assert_eq!(refusal("ko"), "안전한 임시 폴더를 찾을 수 없어요.");
+    }
 }

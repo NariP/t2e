@@ -592,6 +592,7 @@ fn the_project_terminal_gets_the_same_identity_and_credential() {
             &["-c", "git commit -q --allow-empty -m terminal && git --no-pager log -1 --format='who=%an|%ce' && git push -q origin HEAD:main; printf 'pushed=%s\\n' \"$?\"; exec cat"],
             &TestKey,
             &[],
+            crate::language::Language::English,
         )
         .unwrap();
     let output = crate::test_support::until("the push to be reported", || {

@@ -25,7 +25,12 @@ pub(super) fn settings(
     let mut revision = version(tx, bot)?;
     if op != "get" {
         if expected != Some(revision) {
-            return Err("봇 설정이 변경됐어요. 새로고침해 주세요.".into());
+            return Err(crate::language::Language::for_database(tx)
+                .text(
+                    "The bot settings changed. Refresh to see them.",
+                    "봇 설정이 변경됐어요. 새로고침해 주세요.",
+                )
+                .into());
         }
         match op {
             "pause" | "activate" => paused = op == "pause",
@@ -51,11 +56,12 @@ pub(super) fn settings(
                             serde_json::from_value(scope["ids"].clone()).map_err(err)?
                         }
                         Some("orgs") if scope["orgs"] == json!([org]) => vec![],
-                        _ => {
-                            return Err(
-                                "봇이 속한 조직 또는 그 조직의 프로젝트를 선택해 주세요.".into()
+                        _ => return Err(crate::language::Language::for_database(tx)
+                            .text(
+                                "Choose the bot's organization or projects in that organization.",
+                                "봇이 속한 조직 또는 그 조직의 프로젝트를 선택해 주세요.",
                             )
-                        }
+                            .into()),
                     };
                 }
                 validate(tx, org, &d)?;

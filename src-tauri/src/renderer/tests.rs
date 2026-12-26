@@ -41,3 +41,47 @@ fn journal_accepts_legacy_state_and_stores_the_canonical_key() {
     assert_eq!(after[0]["state"], "in-progress");
     assert!(after[0].get("status").is_none());
 }
+
+#[test]
+fn app_data_errors_follow_the_display_language() {
+    let refusals = |language: &str| {
+        let temp = tempfile::tempdir().unwrap();
+        let root = ProfileRoot(temp.path().to_owned());
+        root.write("onboarding", &json!({ "language": language }))
+            .unwrap();
+        let mut db = database(&root.0).unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let both = json!({"id":id,"state":"waiting","status":"done"});
+        [
+            read(&db, "bad key!").unwrap_err(),
+            put(&db, "journal", &json!([])).unwrap_err(),
+            change(&mut db, "journal", &id, Some(both), None).unwrap_err(),
+            change(
+                &mut db,
+                "notes",
+                "not-a-uuid",
+                Some(json!({"id":"x"})),
+                None,
+            )
+            .unwrap_err(),
+        ]
+    };
+    assert_eq!(
+        refusals("en"),
+        [
+            "Check the save name.",
+            "Choose a single Journal entry.",
+            "The entry has two different states. Check it again.",
+            "The entry ID or size is not valid.",
+        ]
+    );
+    assert_eq!(
+        refusals("ko"),
+        [
+            "저장 이름을 확인해 주세요.",
+            "일지의 개별 기록을 선택해 주세요.",
+            "기록 상태가 서로 다릅니다. 다시 확인해 주세요.",
+            "기록 ID 또는 크기 오류",
+        ]
+    );
+}

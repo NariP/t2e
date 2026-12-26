@@ -906,7 +906,19 @@ printf '%s\n' '{"type":"message","id":"a","text":"Updated"}' '{"type":"done","st
 
 #[test]
 fn a_send_first_message_without_a_receipt_is_marked_uncertain_when_the_run_ends() {
+    unconfirmed_when_the_run_ends("ko", "실행기의 수신 확인을 받지 못했어요.");
+}
+
+#[test]
+fn an_unconfirmed_send_first_message_is_explained_in_the_display_language() {
+    unconfirmed_when_the_run_ends("en", "The runner didn't confirm it received the message.");
+}
+
+fn unconfirmed_when_the_run_ends(language: &str, expected: &str) {
     let fixture = fixture();
+    crate::profile::ProfileRoot(fixture.profile.path().to_path_buf())
+        .write("onboarding", &json!({ "language": language }))
+        .unwrap();
     let out = tempdir().unwrap();
     let item = queued(&fixture, "Stop after the build");
     let cmd = fake(
@@ -929,10 +941,7 @@ printf '%s\n' '{"type":"done","status":"completed"}'
     steering.join().unwrap();
     assert_eq!(
         state(&fixture, item),
-        Some((
-            "failed".into(),
-            "실행기의 수신 확인을 받지 못했어요.".into()
-        ))
+        Some(("failed".into(), expected.into()))
     );
 }
 
@@ -1426,6 +1435,9 @@ fn interrupted_bridge_or_runner_preserves_partial_reply_and_closes_both_records(
     for script in ["sleep 20 & exit 1", runner_exit] {
         let f = fixture();
         let root = f.profile.path();
+        crate::profile::ProfileRoot(root.to_path_buf())
+            .write("onboarding", &json!({"language": "ko"}))
+            .unwrap();
         let agent = agent("allow");
         let mut req = request(&f, &agent, RunnerId::Claude);
         req.request = "bridge-interrupted";

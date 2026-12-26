@@ -575,7 +575,7 @@ pub(crate) fn review_reply_options(db: &Connection, parent: &str) -> Result<Opti
 }
 
 pub fn conclude(db: &Connection, job: &Job, outcome: Result<()>) -> Result<()> {
-    let tx = workspace::model::completion_transaction(db, "봇 작업 결과를")?;
+    let tx = workspace::model::completion_transaction(db, workspace::model::Saving::BotResult)?;
     let db = &tx;
     let delivered: Option<String> = db
         .query_row(

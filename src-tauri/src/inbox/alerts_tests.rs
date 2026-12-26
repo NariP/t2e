@@ -152,7 +152,14 @@ fn an_alert_message_carries_the_notices_it_covers() {
 }
 
 fn posted(reply: &str) -> String {
+    posted_in(reply, "ko")
+}
+
+fn posted_in(reply: &str, language: &str) -> String {
     let f = fixture();
+    crate::profile::ProfileRoot(f._profile.path().to_owned())
+        .write("onboarding", &serde_json::json!({ "language": language }))
+        .unwrap();
     f.db.execute_batch(
         "INSERT INTO inbox_sources(id,org,name,config) VALUES('s','work','Source','{}');
         INSERT INTO notices(id,inbox_source_id,external,sender,title,body,place,reply_target,attention,important)
@@ -235,4 +242,16 @@ fn a_proposal_without_choices_stays_plain_text() {
         );
     }
     assert!(posted(r#"{"text":"Only text","options":[]}"#).contains("\n\nOnly text\n\n"));
+}
+
+#[test]
+fn a_posted_notification_speaks_the_display_language() {
+    assert_eq!(
+        posted_in("Plain proposal", "en"),
+        "Notification #7 · Ann · first\n\nPlain proposal\n\nSending, posting and refunds wait for your confirmation."
+    );
+    assert_eq!(
+        posted_in("Plain proposal", "ko"),
+        "알림 #7 · Ann · first\n\nPlain proposal\n\n전송·게시·환불은 확인 후 진행합니다."
+    );
 }

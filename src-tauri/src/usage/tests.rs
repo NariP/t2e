@@ -240,6 +240,9 @@ for command in ['initialize', 'get_usage']:
 fn report_breaks_down_isolated_profiles_separately_from_direct_terminal_usage() {
     let root = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
+    crate::profile::ProfileRoot(root.path().to_owned())
+        .write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
     let now = crate::test_support::moment();
     let iso_now = now.to_rfc3339();
 
@@ -900,4 +903,81 @@ fn parity_legacy_report_keeps_profile_and_cost_without_reopening_logs() {
     assert_eq!(report.files_scanned, 0);
     assert_eq!(report.profiles[0].profile_id.as_ref(), Some(&profile.id));
     assert_eq!(report.profiles[0].estimated_usd, Some(0.006));
+}
+
+#[test]
+fn insight_recommendations_follow_the_display_language() {
+    let advice = |language: &str| {
+        let root = tempfile::tempdir().unwrap();
+        crate::profile::ProfileRoot(root.path().to_owned())
+            .write("onboarding", &json!({ "language": language }))
+            .unwrap();
+        let db = open(root.path()).unwrap();
+        receipt(&db, "a", 10, &[(90000, 0, 0)]);
+        let config = insights::Config {
+            turn1_threshold: 1,
+            ..Default::default()
+        };
+        let result = insights::analyze(&db, 10, 10, &config).unwrap();
+        result["recommendations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["category"] == "turn1Bloat")
+            .unwrap()["message"]
+            .clone()
+    };
+    assert_eq!(
+        advice("en"),
+        "Trim the shared instructions in the first turn and load project memory and tool descriptions only when needed."
+    );
+    assert_eq!(
+        advice("ko"),
+        "첫 턴의 공통 지침을 줄이고 프로젝트 기억과 도구 설명은 필요할 때 불러오세요."
+    );
+}
+
+#[test]
+fn usage_report_labels_and_warnings_follow_the_display_language() {
+    let labels = |language: &str| {
+        let root = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        crate::profile::ProfileRoot(root.path().to_owned())
+            .write("onboarding", &json!({ "language": language }))
+            .unwrap();
+        let dir = home.path().join(".claude/projects/fixture");
+        std::fs::create_dir_all(&dir).unwrap();
+        let line = json!({
+            "type": "assistant",
+            "timestamp": crate::test_support::moment().to_rfc3339(),
+            "sessionId": "term",
+            "message": {"id": "m-term", "model": "claude-sonnet-4-5",
+                "usage": {"input_tokens": 400, "output_tokens": 100}}
+        });
+        std::fs::write(dir.join("term.jsonl"), format!("{line}\n{{broken\n")).unwrap();
+        let report =
+            renderer_report::report_at(root.path(), home.path(), crate::test_support::moment())
+                .unwrap();
+        let json_report = serde_json::to_value(&report).unwrap();
+        (
+            json_report["profiles"][0]["label"].clone(),
+            json_report["warnings"].clone(),
+        )
+    };
+    assert_eq!(
+        labels("en"),
+        (
+            json!("Terminal use outside T2E"),
+            json!([
+                "Entries left out because they are still being written or in another format: 1."
+            ])
+        )
+    );
+    assert_eq!(
+        labels("ko"),
+        (
+            json!("터미널 직접 사용"),
+            json!(["기록 중이거나 형식이 다른 1개 항목은 제외했습니다."])
+        )
+    );
 }

@@ -806,3 +806,11 @@ fn only_a_double_click_may_take_the_pointer() {
         }
     }
 }
+
+#[test]
+fn an_unknown_app_control_result_tells_the_ai_in_english_not_to_retry() {
+    assert_eq!(
+        unknown_result()["error"]["message"],
+        "The app control result is unknown.\nRead the current state again to check.\nDo not retry automatically."
+    );
+}

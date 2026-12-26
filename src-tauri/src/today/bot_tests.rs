@@ -507,3 +507,19 @@ fn renderer_settings_reject_invalid_approval_categories_atomically() {
     assert_eq!(allowed_actions(&db, "chat").unwrap(), ["merge"]);
     assert_eq!(version(&db, "b").unwrap(), 0);
 }
+
+#[test]
+fn a_missing_bot_suggestion_is_refused_in_the_display_language() {
+    let refusal = |language: &str| {
+        let (profile, db) = crate::test_support::profile_database();
+        crate::profile::ProfileRoot(profile.path().to_owned())
+            .write("onboarding", &json!({ "language": language }))
+            .unwrap();
+        suggestions::handle(&db, "org", "approve", Some(999), None, &[]).unwrap_err()
+    };
+    assert_eq!(
+        refusal("en"),
+        "No bot suggestion that can be handled was found."
+    );
+    assert_eq!(refusal("ko"), "처리 가능한 봇 제안을 찾지 못했어요.");
+}

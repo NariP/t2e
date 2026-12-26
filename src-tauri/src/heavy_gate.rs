@@ -13,7 +13,12 @@ use std::{
 pub const GATE_FLAG: &str = "--t2e-heavy-gate";
 pub const HELD: &str = "T2E_HEAVY_HELD";
 pub const THREAD: &str = "T2E_HEAVY_THREAD";
-pub const WAITING_ACTIVITY: &str = "다른 무거운 작업이 끝나길 기다리는 중";
+pub fn waiting_activity(language: crate::language::Language) -> &'static str {
+    language.text(
+        "Waiting for another heavy task to finish…",
+        "다른 무거운 작업이 끝나길 기다리는 중",
+    )
+}
 const DECLARATION: &str = include_str!("../declarations/heavy-commands.json");
 const MAX_SLOTS: usize = 8;
 const MARKER: &str = ".t2e-heavy-gate";
@@ -53,13 +58,13 @@ fn pattern(text: &str) -> bool {
 
 pub fn parse_rule(text: &str) -> Result<Rule, String> {
     let mut words = text.split_whitespace();
-    let program = words.next().ok_or("규칙이 비어 있어요.")?;
+    let program = words.next().ok_or("The rule is empty.")?;
     if !word(program, true) {
-        return Err(format!("프로그램 이름을 확인해 주세요: {program}"));
+        return Err(format!("Check the program name: {program}"));
     }
     let patterns: Vec<String> = words.map(str::to_owned).collect();
     if let Some(bad) = patterns.iter().find(|p| !pattern(p)) {
-        return Err(format!("하위 명령이나 옵션을 확인해 주세요: {bad}"));
+        return Err(format!("Check the subcommand or option: {bad}"));
     }
     Ok(Rule {
         program: program.to_owned(),
@@ -74,7 +79,7 @@ pub fn parse_rules(text: &str) -> Result<Vec<Rule>, String> {
         .map(parse_rule)
         .collect::<Result<Vec<_>, _>>()?;
     if rules.is_empty() || rules.len() > 40 {
-        return Err("규칙은 1개에서 40개까지 알려 주세요.".into());
+        return Err("Give between 1 and 40 rules.".into());
     }
     Ok(rules)
 }
@@ -453,12 +458,13 @@ pub fn run(dir: &Path, slots: usize, real: &Path, args: &[OsString], thread: Opt
     let held = if std::env::var_os(HELD).is_some() || slots == 0 {
         None
     } else {
+        let waiting = waiting_activity(crate::language::Language::English);
         match acquire(dir, slots, thread, |busy| {
-            eprintln!("{WAITING_ACTIVITY} ({busy}/{slots})")
+            eprintln!("{waiting} ({busy}/{slots})")
         }) {
             Ok(slot) => Some(slot),
             Err(reason) => {
-                eprintln!("{WAITING_ACTIVITY}: {reason}");
+                eprintln!("{waiting}: {reason}");
                 None
             }
         }

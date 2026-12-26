@@ -206,11 +206,13 @@ pub fn brief_items(
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
                 );
-                let (label, action) = if ko {
-                    ("제안", "제안 보기")
+                let shown = if ko {
+                    crate::language::Language::Korean
                 } else {
-                    ("Suggestion", "open suggestion")
+                    crate::language::Language::English
                 };
+                let (label, action) =
+                    shown.text(("Suggestion", "open suggestion"), ("제안", "제안 보기"));
                 if kind.is_empty() {
                     return Ok(format!("{label} · {title}"));
                 }

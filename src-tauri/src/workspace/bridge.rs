@@ -281,7 +281,7 @@ impl ContextUpdate {
         if !history && self.notice.is_none() && self.digests.is_empty() && !self.reset {
             return Ok(());
         }
-        let tx = super::model::completion_transaction(db, "대화 맥락 수신 상태를")?;
+        let tx = super::model::completion_transaction(db, super::model::Saving::ContextReceipt)?;
         self.apply(&tx, request, history)?;
         tx.commit().map_err(|e| e.to_string())
     }
@@ -635,7 +635,7 @@ pub(crate) fn begin(db: &rusqlite::Transaction<'_>, thread: &str) -> Result<(), 
 fn release(db: &rusqlite::Transaction<'_>, thread: &str, open: &[String]) -> Result<(), String> {
     db.execute(
         "UPDATE followups SET state='failed',error=? WHERE thread_id=? AND state='sending'",
-        params![UNCONFIRMED, thread],
+        params![unconfirmed(db), thread],
     )
     .map_err(|e| e.to_string())?;
     decisions::settle(db, Settlement::ExpireLiveThread, [thread])?;
@@ -980,7 +980,12 @@ fn note(
     }
     Ok(())
 }
-const UNCONFIRMED: &str = "실행기의 수신 확인을 받지 못했어요.";
+fn unconfirmed(db: &Connection) -> &'static str {
+    crate::language::Language::for_database(db).text(
+        "The runner didn't confirm it received the message.",
+        "실행기의 수신 확인을 받지 못했어요.",
+    )
+}
 fn steer_id(request: &str) -> Option<String> {
     let hex = request.as_bytes();
     (hex.len() == 32 && hex.iter().all(u8::is_ascii_hexdigit)).then(|| {
@@ -1046,7 +1051,7 @@ pub fn steer(root: &Path, db: &Connection, thread: &str, id: i64) -> Result<bool
     match packet {
         Ok(packet) => {
             if send(&input, &packet).is_err() {
-                steer_failed(db, thread, &request, UNCONFIRMED)?;
+                steer_failed(db, thread, &request, unconfirmed(db))?;
             }
         }
         Err(reason) => steer_failed(db, thread, &request, &reason)?,
@@ -1109,7 +1114,7 @@ fn steer_ack(db: &Connection, thread: &str, event: &Value) -> Result<(), String>
             )
             .map_err(|e| e.to_string())?;
         }
-        _ => steer_failed(db, thread, &request, UNCONFIRMED)?,
+        _ => steer_failed(db, thread, &request, unconfirmed(db))?,
     }
     Ok(())
 }
@@ -1351,7 +1356,9 @@ pub(crate) fn run_with_tool(
                         &db,
                         request.thread,
                         request.request,
-                        crate::heavy_gate::WAITING_ACTIVITY,
+                        crate::heavy_gate::waiting_activity(
+                            crate::language::Language::for_database(&db),
+                        ),
                         "",
                     )?;
                 }
@@ -1502,7 +1509,8 @@ pub(crate) fn run_with_tool(
                 let elapsed_secs = Some(run_started.elapsed().as_secs() as i64);
                 let now = chrono::Utc::now().timestamp();
                 if event["status"] == "completed" {
-                    let tx = super::model::completion_transaction(&db, "실행 결과를")?;
+                    let tx =
+                        super::model::completion_transaction(&db, super::model::Saving::RunResult)?;
                     update.apply(&tx, request, false)?;
                     run_report::save(&tx, request, &event["outcome"])?;
                     run_evidence::record_from_outcome(
@@ -1519,7 +1527,9 @@ pub(crate) fn run_with_tool(
                         .as_str()
                         .filter(|e| !e.trim().is_empty())
                         .unwrap_or("The runner failed.");
-                    if let Ok(tx) = super::model::completion_transaction(&db, "실행 교훈을") {
+                    if let Ok(tx) =
+                        super::model::completion_transaction(&db, super::model::Saving::RunLessons)
+                    {
                         let _ = run_evidence::record_run_failure(
                             &tx,
                             request.thread,

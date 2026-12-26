@@ -326,3 +326,53 @@ fn f03_12_memory_reset_smart_clean_backs_up_prunes_and_refreshes_threads() {
     assert!(after_hard.facts.is_empty());
     assert!(after_hard.do_not.is_empty());
 }
+
+#[test]
+fn memory_reset_names_the_backup_in_the_display_language_and_tells_the_ai_in_english() {
+    let backup = |language: &str| {
+        let (home, db) = fixture();
+        crate::profile::ProfileRoot(home.path().to_owned())
+            .write("onboarding", &json!({"language": language}))
+            .unwrap();
+        db.execute(
+            "INSERT INTO messages(thread_id,role,body) VALUES('chat','user','old turn')",
+            [],
+        )
+        .unwrap();
+        reset(
+            &db,
+            "one",
+            "b",
+            ResetOptions {
+                mode: "smart_clean".into(),
+                dry_run: false,
+                keep_soul: None,
+                reground: false,
+                prune_project_runs_keep: Some(0),
+            },
+        )
+        .unwrap();
+        let title: String = db
+            .query_row("SELECT title FROM bot_log WHERE bot_id='b'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        let summary: String = db
+            .query_row(
+                "SELECT summary FROM thread_checkpoints WHERE thread_id='chat'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        (title, summary)
+    };
+    let (english, summary) = backup("en");
+    assert_eq!(english, "Original memory backup before reset (1/1)");
+    assert_eq!(
+        summary,
+        "[Bot memory cleaned] Lasting rules and facts from earlier chats moved into the cleaned bot memory and a journal backup.\nWork only from the latest repository state and the current request."
+    );
+    let (korean, korean_summary) = backup("ko");
+    assert_eq!(korean, "메모리 리셋 전 원문 백업 (1/1)");
+    assert_eq!(korean_summary, summary);
+}

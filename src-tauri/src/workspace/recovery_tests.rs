@@ -9,7 +9,7 @@ use crate::{
             database,
             fallback::{
                 self, ActiveProfileCrossRunnerStrategy, FallbackContext, FallbackStrategy,
-                LocalRunnerReadiness, CONTINUE_PROMPT,
+                LocalRunnerReadiness,
             },
             followups, turn_with_options, Turn,
         },
@@ -85,7 +85,10 @@ fn fallback_requires_installation_and_login_and_never_rotates_profiles() {
     let next = followups::claim(&mut db, &source.id).unwrap().unwrap();
     assert_eq!(next.options.runner, Gemini);
     assert!(next.options.custom_profile_id.is_none());
-    assert_eq!(next.text, CONTINUE_PROMPT);
+    assert_eq!(
+        next.text,
+        fallback::continue_prompt(crate::language::Language::English)
+    );
     assert_eq!(
         profiles::active_profile(root.path(), Claude).unwrap().id,
         profiles::default_id(Claude)
@@ -120,7 +123,10 @@ fn fallback_finishes_the_limited_followup_before_later_requests_without_replayin
         calls,
         [
             ("first".into(), Claude),
-            (CONTINUE_PROMPT.into(), Codex),
+            (
+                fallback::continue_prompt(crate::language::Language::English).into(),
+                Codex,
+            ),
             ("second".into(), Claude),
             ("third".into(), Claude)
         ]

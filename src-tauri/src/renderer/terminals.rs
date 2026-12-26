@@ -1,3 +1,4 @@
+use crate::language::Language;
 use crate::organizations::{
     git_routing::{self, Routing},
     terminal_keys::{self, Mask, Selection},
@@ -22,6 +23,8 @@ pub struct TerminalRead {
 }
 
 const MAX_BUFFER: usize = 2 * 1024 * 1024;
+const TERMINAL_FAULT: &str = "The terminal couldn't be reached.";
+const RESIZE_FAULT: &str = "The terminal couldn't be resized.";
 #[derive(Default)]
 struct Output {
     bytes: VecDeque<u8>,
@@ -66,10 +69,18 @@ impl Terminals {
         provider: String,
         routing: Option<Routing>,
         mask: Mask,
+        language: Language,
     ) -> Result<String, String> {
-        let mut items = self.items.lock().map_err(|_| "터미널 상태 오류")?;
+        let mut items = self.items.lock().map_err(|_| {
+            language.text("The terminal state couldn't be read.", "터미널 상태 오류")
+        })?;
         if items.len() >= 20 {
-            return Err("열린 터미널을 종료한 뒤 다시 시작해 주세요.".into());
+            return Err(language
+                .text(
+                    "Close an open terminal, then start again.",
+                    "열린 터미널을 종료한 뒤 다시 시작해 주세요.",
+                )
+                .into());
         }
         let pair = native_pty_system()
             .openpty(PtySize {
@@ -78,16 +89,30 @@ impl Terminals {
                 pixel_width: 0,
                 pixel_height: 0,
             })
-            .map_err(|e| format!("터미널 생성 실패: {e}"))?;
-        let mut reader = pair
-            .master
-            .try_clone_reader()
-            .map_err(|_| "출력 연결 실패")?;
-        let writer = pair.master.take_writer().map_err(|_| "입력 연결 실패")?;
-        let mut child = pair
-            .slave
-            .spawn_command(cmd)
-            .map_err(|e| format!("터미널 실행 실패: {e}"))?;
+            .map_err(|e| {
+                language.text(
+                    "The terminal couldn't be created.".to_owned(),
+                    format!("터미널 생성 실패: {e}"),
+                )
+            })?;
+        let mut reader = pair.master.try_clone_reader().map_err(|_| {
+            language.text(
+                "The terminal output couldn't be connected.",
+                "출력 연결 실패",
+            )
+        })?;
+        let writer = pair.master.take_writer().map_err(|_| {
+            language.text(
+                "The terminal input couldn't be connected.",
+                "입력 연결 실패",
+            )
+        })?;
+        let mut child = pair.slave.spawn_command(cmd).map_err(|e| {
+            language.text(
+                "The terminal couldn't start.".to_owned(),
+                format!("터미널 실행 실패: {e}"),
+            )
+        })?;
         drop(pair.slave);
         let terminal = Arc::new(Terminal {
             owner: Default::default(),
@@ -144,12 +169,19 @@ impl Terminals {
         Ok(id)
     }
     fn get(&self, id: &str) -> Result<Arc<Terminal>, String> {
+        self.get_in(id, Language::English)
+    }
+    fn get_in(&self, id: &str, language: Language) -> Result<Arc<Terminal>, String> {
         self.items
             .lock()
-            .map_err(|_| "터미널 오류")?
+            .map_err(|_| language.text(TERMINAL_FAULT, "터미널 오류"))?
             .get(id)
             .cloned()
-            .ok_or("터미널이 종료되었습니다.".into())
+            .ok_or_else(|| {
+                language
+                    .text("The terminal has closed.", "터미널이 종료되었습니다.")
+                    .into()
+            })
     }
     pub(crate) fn bind_thread(&self, id: &str, thread: &str) -> Result<(), String> {
         self.get(id)?
@@ -230,7 +262,17 @@ impl Terminals {
         Ok(self.get(id)?.project.clone())
     }
     pub fn list(&self, project: &str) -> Result<Vec<TerminalStatus>, String> {
-        let items = self.items.lock().map_err(|_| "터미널 오류")?;
+        self.list_in(project, Language::English)
+    }
+    pub fn list_in(
+        &self,
+        project: &str,
+        language: Language,
+    ) -> Result<Vec<TerminalStatus>, String> {
+        let items = self
+            .items
+            .lock()
+            .map_err(|_| language.text(TERMINAL_FAULT, "터미널 오류"))?;
         let mut rows = items
             .iter()
             .filter(|(_, t)| t.project == project)
@@ -246,8 +288,19 @@ impl Terminals {
             .collect())
     }
     pub fn read(&self, id: &str, since: u64) -> Result<TerminalRead, String> {
-        let t = self.get(id)?;
-        let out = t.output.lock().map_err(|_| "출력 오류")?;
+        self.read_in(id, since, Language::English)
+    }
+    pub fn read_in(
+        &self,
+        id: &str,
+        since: u64,
+        language: Language,
+    ) -> Result<TerminalRead, String> {
+        let t = self.get_in(id, language)?;
+        let out = t
+            .output
+            .lock()
+            .map_err(|_| language.text("The terminal output couldn't be read.", "출력 오류"))?;
         let start = since
             .max(out.offset)
             .min(out.offset + out.bytes.len() as u64);
@@ -266,45 +319,67 @@ impl Terminals {
         })
     }
     pub fn write(&self, id: &str, text: &str) -> Result<(), String> {
+        self.write_in(id, text, Language::English)
+    }
+    pub fn write_in(&self, id: &str, text: &str, language: Language) -> Result<(), String> {
         if text.len() > 65536 {
-            return Err("입력이 너무 깁니다.".into());
+            return Err(language
+                .text("The input is too long.", "입력이 너무 깁니다.")
+                .into());
         }
-        let t = self.get(id)?;
+        let t = self.get_in(id, language)?;
         if t.done.load(Ordering::SeqCst) {
-            return Err("터미널 실행이 끝났습니다.".into());
+            return Err(language
+                .text(
+                    "The terminal has finished running.",
+                    "터미널 실행이 끝났습니다.",
+                )
+                .into());
         }
-        let mut writer = t.writer.lock().map_err(|_| "입력 오류")?;
+        let mut writer = t
+            .writer
+            .lock()
+            .map_err(|_| language.text("The terminal input couldn't be used.", "입력 오류"))?;
         t.writes.fetch_add(1, Ordering::SeqCst);
         writer
             .write_all(text.as_bytes())
             .and_then(|_| writer.flush())
-            .map_err(|_| "입력 전달 실패".into())
+            .map_err(|_| {
+                language
+                    .text("The input couldn't reach the terminal.", "입력 전달 실패")
+                    .into()
+            })
     }
-    pub fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<(), String> {
+    pub fn resize(&self, id: &str, cols: u16, rows: u16, language: Language) -> Result<(), String> {
         if !(10..=500).contains(&cols) || !(3..=300).contains(&rows) {
-            return Err("터미널 크기 오류".into());
+            return Err(language
+                .text("The terminal size is not valid.", "터미널 크기 오류")
+                .into());
         }
-        let t = self.get(id)?;
+        let t = self.get_in(id, language)?;
         let result = t
             .master
             .lock()
-            .map_err(|_| "크기 조절 오류")?
+            .map_err(|_| language.text(RESIZE_FAULT, "크기 조절 오류"))?
             .resize(PtySize {
                 rows,
                 cols,
                 pixel_width: 0,
                 pixel_height: 0,
             })
-            .map_err(|_| "크기 조절 실패".into());
+            .map_err(|_| language.text(RESIZE_FAULT, "크기 조절 실패").into());
         result
     }
     pub fn close(&self, id: &str) -> Result<(), String> {
+        self.close_in(id, Language::English)
+    }
+    pub fn close_in(&self, id: &str, language: Language) -> Result<(), String> {
         let t = self
             .items
             .lock()
-            .map_err(|_| "터미널 오류")?
+            .map_err(|_| language.text(TERMINAL_FAULT, "터미널 오류"))?
             .remove(id)
-            .ok_or("터미널이 없습니다.")?;
+            .ok_or_else(|| language.text("The terminal can't be found.", "터미널이 없습니다."))?;
         if !t.done.load(Ordering::SeqCst) {
             if let Some(pid) = i32::try_from(t.pid)
                 .ok()
@@ -314,10 +389,15 @@ impl Terminals {
                     let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::HUP);
                 }
             }
-            let _ = t.killer.lock().map_err(|_| "종료 오류")?.kill();
+            let _ = t
+                .killer
+                .lock()
+                .map_err(|_| language.text("The terminal couldn't be closed.", "종료 오류"))?
+                .kill();
         }
         Ok(())
     }
+    #[allow(clippy::too_many_arguments)]
     pub fn open_shell(
         &self,
         root: &std::path::Path,
@@ -326,6 +406,7 @@ impl Terminals {
         args: &[&str],
         provider: &impl WrappingKey,
         keys: &[Selection],
+        language: Language,
     ) -> Result<String, String> {
         let mut cmd = command(root, project, shell)?;
         cmd.args(args);
@@ -363,6 +444,7 @@ impl Terminals {
             "shell".into(),
             routing,
             Mask::new(masks),
+            language,
         )
     }
     pub fn open_project_shell(
@@ -371,7 +453,16 @@ impl Terminals {
         project: &str,
         keys: &[Selection],
     ) -> Result<String, String> {
-        personal()?;
+        self.open_project_shell_in(root, project, keys, Language::English)
+    }
+    pub fn open_project_shell_in(
+        &self,
+        root: &std::path::Path,
+        project: &str,
+        keys: &[Selection],
+        language: Language,
+    ) -> Result<String, String> {
+        personal(language)?;
         self.open_shell(
             root,
             project,
@@ -379,6 +470,7 @@ impl Terminals {
             &["-l"],
             &vault::Keychain,
             keys,
+            language,
         )
     }
     #[cfg(test)]
@@ -393,6 +485,7 @@ impl Terminals {
             "shell".into(),
             None,
             Mask::new(vec![]),
+            Language::English,
         )
     }
     pub fn shutdown(&self) {
@@ -407,11 +500,19 @@ impl Terminals {
     }
 }
 
-fn personal() -> Result<(), String> {
+fn personal(language: Language) -> Result<(), String> {
     if crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
-        return Err("격리된 프로필에서 개인 터미널은 비활성화됩니다.".into());
+        return Err(personal_refusal(language));
     }
     Ok(())
+}
+fn personal_refusal(language: Language) -> String {
+    language
+        .text(
+            "Personal terminals are turned off in an isolated profile.",
+            "격리된 프로필에서 개인 터미널은 비활성화됩니다.",
+        )
+        .into()
 }
 fn command(
     root: &std::path::Path,
@@ -442,14 +543,25 @@ pub fn terminal_start(
     remote_control: Option<bool>,
     env_secrets: Option<Vec<Selection>>,
 ) -> Result<String, String> {
+    let language = Language::read(&root.0);
     if provider != "shell"
         || session_id.is_some()
         || permission != "ask"
         || remote_control == Some(true)
     {
-        return Err("이 화면에서는 프로젝트 작업용 셸을 열 수 있어요.".into());
+        return Err(language
+            .text(
+                "This screen can open a shell for project work only.",
+                "이 화면에서는 프로젝트 작업용 셸을 열 수 있어요.",
+            )
+            .into());
     }
-    Terminals::shared().open_project_shell(&root.0, &project_id, &env_secrets.unwrap_or_default())
+    Terminals::shared().open_project_shell_in(
+        &root.0,
+        &project_id,
+        &env_secrets.unwrap_or_default(),
+        language,
+    )
 }
 #[tauri::command(async)]
 pub fn mcp_login(
@@ -457,14 +569,20 @@ pub fn mcp_login(
     project_id: String,
     server: String,
 ) -> Result<String, String> {
+    let language = Language::read(&root.0);
     if server.trim().is_empty()
         || server.len() > 512
         || server.starts_with('-')
         || server.chars().any(char::is_control)
     {
-        return Err("MCP 서버 이름을 확인해 주세요.".into());
+        return Err(language
+            .text(
+                "Check the MCP server name.",
+                "MCP 서버 이름을 확인해 주세요.",
+            )
+            .into());
     }
-    personal()?;
+    personal(language)?;
     let mut cmd = command(
         &root.0,
         &project_id,
@@ -477,6 +595,7 @@ pub fn mcp_login(
         format!("claude-mcp:{server}"),
         None,
         Mask::new(vec![]),
+        language,
     )
 }
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -488,24 +607,43 @@ pub struct TerminalStatus {
 }
 
 #[tauri::command(async)]
-pub fn terminal_list(project_id: String) -> Result<Vec<TerminalStatus>, String> {
-    Terminals::shared().list(&project_id)
+pub fn terminal_list(
+    root: tauri::State<crate::profile::ProfileRoot>,
+    project_id: String,
+) -> Result<Vec<TerminalStatus>, String> {
+    Terminals::shared().list_in(&project_id, Language::read(&root.0))
 }
 #[tauri::command(async)]
-pub fn terminal_read(id: String, since: u64) -> Result<TerminalRead, String> {
-    Terminals::shared().read(&id, since)
+pub fn terminal_read(
+    root: tauri::State<crate::profile::ProfileRoot>,
+    id: String,
+    since: u64,
+) -> Result<TerminalRead, String> {
+    Terminals::shared().read_in(&id, since, Language::read(&root.0))
 }
 #[tauri::command(async)]
-pub fn terminal_write(id: String, text: String) -> Result<(), String> {
-    Terminals::shared().write(&id, &text)
+pub fn terminal_write(
+    root: tauri::State<crate::profile::ProfileRoot>,
+    id: String,
+    text: String,
+) -> Result<(), String> {
+    Terminals::shared().write_in(&id, &text, Language::read(&root.0))
 }
 #[tauri::command(async)]
-pub fn terminal_resize(id: String, cols: u16, rows: u16) -> Result<(), String> {
-    Terminals::shared().resize(&id, cols, rows)
+pub fn terminal_resize(
+    root: tauri::State<crate::profile::ProfileRoot>,
+    id: String,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    Terminals::shared().resize(&id, cols, rows, Language::read(&root.0))
 }
 #[tauri::command(async)]
-pub fn terminal_close(id: String) -> Result<(), String> {
-    Terminals::shared().close(&id)
+pub fn terminal_close(
+    root: tauri::State<crate::profile::ProfileRoot>,
+    id: String,
+) -> Result<(), String> {
+    Terminals::shared().close_in(&id, Language::read(&root.0))
 }
 
 #[cfg(test)]

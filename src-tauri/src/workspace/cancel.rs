@@ -48,7 +48,7 @@ pub(crate) fn check() -> Result<(), String> {
     Ok(())
 }
 pub(crate) fn stop_in(root: &std::path::Path, session_id: String) -> Result<(), String> {
-    let running = stop_work(session_id.clone());
+    let running = stop_work_in(session_id.clone(), crate::language::Language::read(root));
     let mut db = super::database(root)?;
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -68,8 +68,14 @@ pub(crate) fn stop_in(root: &std::path::Path, session_id: String) -> Result<(), 
 }
 
 pub fn stop_work(session_id: String) -> Result<(), String> {
+    stop_work_in(session_id, crate::language::Language::English)
+}
+fn stop_work_in(session_id: String, language: crate::language::Language) -> Result<(), String> {
     let map = running().lock().map_err(|_| "Runner state unavailable")?;
-    for flag in map.get(&session_id).ok_or("실행 중인 작업이 없어요.")? {
+    let flags = map
+        .get(&session_id)
+        .ok_or_else(|| language.text("No task is running.", "실행 중인 작업이 없어요."))?;
+    for flag in flags {
         flag.store(true, Ordering::Release);
     }
     crate::jobs::wake_waiting_runs();
@@ -117,6 +123,18 @@ mod tests {
         assert_eq!(state("Mine"), "held");
         assert_eq!(state("Background result"), "ready");
         assert_eq!(state("Elsewhere"), "ready");
+    }
+    #[test]
+    fn stopping_when_nothing_runs_says_so_in_the_display_language() {
+        let refusal = |language: &str| {
+            let root = tempfile::tempdir().unwrap();
+            crate::profile::ProfileRoot(root.path().to_owned())
+                .write("onboarding", &serde_json::json!({ "language": language }))
+                .unwrap();
+            stop_in(root.path(), "idle-thread".into()).unwrap_err()
+        };
+        assert_eq!(refusal("en"), "No task is running.");
+        assert_eq!(refusal("ko"), "실행 중인 작업이 없어요.");
     }
     #[test]
     fn stopping_a_thread_does_not_affect_the_next_run() {

@@ -326,6 +326,9 @@ fn abandoned_tasks_report_once_and_wake_the_waiting_bot() {
 #[test]
 fn interrupted_conversations_are_recovered_independently_of_silent_live_work() {
     let mut desk = desk();
+    crate::profile::ProfileRoot(desk.root.path().to_owned())
+        .write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
     let mut turns = Vec::new();
     let at = core::now();
     for key in [

@@ -67,9 +67,18 @@ fn p67_suggest_groups_success_and_failure_and_claims_only_once() {
     assert_eq!(report.turn.id, "parent");
     assert!(
         report.turn.text.contains("2건")
-            && report.turn.text.contains("실패")
-            && report.turn.text.contains("완료")
+            && report.turn.text.contains("Failed · ")
+            && report.turn.text.contains("Done · ")
     );
+    let items: String = db
+        .query_row("SELECT items FROM bot_report_batches", [], |r| r.get(0))
+        .unwrap();
+    let statuses: Vec<Value> = serde_json::from_str::<Vec<Value>>(&items)
+        .unwrap()
+        .into_iter()
+        .map(|item| item["status"].clone())
+        .collect();
+    assert_eq!(statuses, [json!("Done"), json!("Failed")]);
     assert!(claim(&mut db).unwrap().is_none());
     assert!(provide(&db, "parent", &report.turn.request, &json!({}))
         .unwrap()
@@ -364,7 +373,7 @@ fn p67_report_deadlines_survive_upgrade_and_resolved_approvals_disappear() {
         .unwrap();
     let report = claim(&mut db).unwrap().unwrap();
     assert!(
-        report.turn.text.contains("승인 대기")
+        report.turn.text.contains("Waiting for approval")
             && report.turn.text.contains(&child)
             && !report.turn.text.contains(&other)
     );
@@ -423,7 +432,8 @@ fn p67_wait_registered_during_batch_delay_consumes_the_receipt() {
 }
 #[test]
 fn p67_malformed_verdict_asks_before_proceeding_and_never_schedules_build() {
-    let (_home, mut db) = profile("auto");
+    let (home, mut db) = profile("auto");
+    speak(&home, "ko");
     design(&mut db);
     let check = claim(&mut db).unwrap().unwrap();
     run(&mut db, &check.turn, "review", "not a verdict", true);
@@ -439,6 +449,11 @@ fn p67_malformed_verdict_asks_before_proceeding_and_never_schedules_build() {
         1
     );
     assert_eq!(count(&db,"SELECT count(*) FROM messages WHERE thread_id='parent' AND body LIKE '%설계서%완성%' AND body LIKE '%확인하지 못%' AND body LIKE '%Prepare notes%'"),1);
+}
+fn speak(home: &tempfile::TempDir, language: &str) {
+    crate::profile::ProfileRoot(home.path().to_owned())
+        .write("onboarding", &json!({ "language": language }))
+        .unwrap();
 }
 #[test]
 fn p67_approval_is_only_reported_once_per_run_without_waking_a_quiet_bot() {
@@ -570,7 +585,12 @@ fn review_never_discards_problems_even_when_the_verdict_conflicts() {
 }
 
 fn missing_check(reply: Result<String>, reason: &str) {
+    missing_check_in("ko", reply, reason);
+}
+
+fn missing_check_in(language: &str, reply: Result<String>, reason: &str) {
     let (home, mut db) = profile("auto");
+    speak(&home, language);
     design(&mut db);
     let first = claim(&mut db).unwrap().unwrap();
     let options =
@@ -623,6 +643,28 @@ fn missing_check(reply: Result<String>, reason: &str) {
         .unwrap();
     assert!(card.contains(reason), "{card}");
     assert!(!card.contains("private-error"));
+}
+
+#[test]
+fn an_unclear_design_check_is_explained_in_the_display_language() {
+    missing_check_in(
+        "en",
+        Err("private-error".into()),
+        "The design document is done. It was checked once more, but whether the design has problems couldn't be confirmed. The check failed to run. Go ahead without the check?",
+    );
+}
+
+#[test]
+fn the_design_check_prompt_is_english_and_names_the_display_language() {
+    let (home, mut db) = profile("auto");
+    speak(&home, "ko");
+    design(&mut db);
+    let check = claim(&mut db).unwrap().unwrap();
+    assert!(check.turn.text.starts_with("Design check. Read only.\n"));
+    assert!(check.turn.text.contains(
+        "Write summary and issue text in the language named by language in the meta packet."
+    ));
+    assert!(check.turn.text.contains("\"language\":\"ko\""));
 }
 
 #[test]
@@ -952,7 +994,7 @@ fn design_review_loop_carries_design_outcome_packet_and_typed_fix_envelope() {
     let meta_json = first
         .turn
         .text
-        .split_once("메타 패킷\n")
+        .split_once("Meta packet\n")
         .and_then(|(_, rest)| rest.lines().next())
         .unwrap();
     let check_packet: Value = serde_json::from_str(meta_json).unwrap();

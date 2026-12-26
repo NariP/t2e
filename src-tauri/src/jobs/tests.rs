@@ -748,7 +748,10 @@ fn reopening_the_app_closes_runs_left_from_the_last_session() {
             .collect::<rusqlite::Result<Vec<_>>>()
             .unwrap()
     };
-    let expected = [("system".to_owned(), super::interruption::NOTICE.to_owned())];
+    let expected = [(
+        "system".to_owned(),
+        super::interruption::notice(crate::language::Language::English).to_owned(),
+    )];
     assert_eq!(notices(), expected);
     crate::workspace::model::recover_after_restart(root.path()).unwrap();
     assert_eq!(notices(), expected);
@@ -900,7 +903,7 @@ fn reopening_the_app_resumes_recent_quit_runs_once_and_skips_the_rest() {
     assert_eq!(
         notes,
         vec![
-            super::interruption::NOTICE.to_owned(),
+            super::interruption::notice(crate::language::Language::English).to_owned(),
             "앱을 다시 켜서 하던 일을 이어서 진행해요.".to_owned(),
         ]
     );

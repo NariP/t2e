@@ -340,6 +340,8 @@ fn a_light_run_hands_the_job_to_the_conversation_model_once() {
     use model::Query;
     let temp = tempfile::tempdir().unwrap();
     let root = ProfileRoot::open(temp.path().to_path_buf()).unwrap();
+    root.write("onboarding", &json!({"language": "ko"}))
+        .unwrap();
     root.write(
         "preferences",
         &json!({
@@ -412,7 +414,7 @@ fn a_light_run_hands_the_job_to_the_conversation_model_once() {
     let continued = Turn {
         id: first.id.clone(),
         request: next_request,
-        text: workspace::model::fallback::HAND_UP_PROMPT.into(),
+        text: workspace::model::fallback::hand_up_prompt(crate::language::Language::Korean).into(),
     };
     model::turn_with_options(&mut db, &continued, &next, |_| Ok(signal.into())).unwrap();
     let switches: i64 = db

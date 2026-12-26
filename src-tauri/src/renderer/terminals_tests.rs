@@ -61,6 +61,7 @@ fn a_chosen_vault_key_reaches_only_that_program_and_its_value_is_hidden_in_outpu
             ],
             &TestKey,
             &keys,
+            Language::English,
         )
         .unwrap();
     let shown = output(&terminals, &id, "end-of-output");
@@ -91,6 +92,7 @@ fn a_key_from_another_account_tag_or_with_a_plain_name_is_refused_before_startin
             &[],
             &TestKey,
             &serde_json::from_value::<Vec<Selection>>(keys).unwrap(),
+            Language::English,
         )
     };
     assert!(start(json!([{"name":"EXAMPLE_API_KEY","accountId":ACCOUNT}])).is_err());
@@ -109,7 +111,14 @@ fn login_code_requires_owned_silent_unchanged_prompt_and_never_echoes() {
         "stty -echo; printf 'Login code: '; read -r code; [ \"$code\" = '7Q4X19' ] && touch accepted; printf '%s' \"$code\"; sleep 0.1; printf ' Welcome back'; sleep 0.1",
     ]);
     let id = t
-        .spawn(cmd, "p".into(), "shell".into(), None, Mask::new(vec![]))
+        .spawn(
+            cmd,
+            "p".into(),
+            "shell".into(),
+            None,
+            Mask::new(vec![]),
+            Language::English,
+        )
         .unwrap();
     t.bind_thread(&id, "one").unwrap();
     let target = crate::test_support::until("the terminal to ask for the code", || {
@@ -129,4 +138,30 @@ fn login_code_requires_owned_silent_unchanged_prompt_and_never_echoes() {
     assert!(!shown.contains("7Q4X19"));
     assert!(shown.contains("[REDACTED] Welcome back"), "{shown}");
     t.shutdown();
+}
+
+#[test]
+fn terminal_errors_for_the_screen_follow_the_display_language() {
+    let terminals = Terminals::default();
+    let gone = |language| terminals.read_in("missing", 0, language).err().unwrap();
+    assert_eq!(gone(Language::English), "The terminal has closed.");
+    assert_eq!(gone(Language::Korean), "터미널이 종료되었습니다.");
+    let closed = |language| terminals.close_in("missing", language).unwrap_err();
+    assert_eq!(closed(Language::English), "The terminal can't be found.");
+    assert_eq!(closed(Language::Korean), "터미널이 없습니다.");
+    let size = |language| terminals.resize("missing", 1, 1, language).unwrap_err();
+    assert_eq!(size(Language::English), "The terminal size is not valid.");
+    assert_eq!(size(Language::Korean), "터미널 크기 오류");
+    let long = "x".repeat(70_000);
+    let typed = |language| terminals.write_in("missing", &long, language).unwrap_err();
+    assert_eq!(typed(Language::English), "The input is too long.");
+    assert_eq!(typed(Language::Korean), "입력이 너무 깁니다.");
+    assert_eq!(
+        personal_refusal(Language::English),
+        "Personal terminals are turned off in an isolated profile."
+    );
+    assert_eq!(
+        personal_refusal(Language::Korean),
+        "격리된 프로필에서 개인 터미널은 비활성화됩니다."
+    );
 }

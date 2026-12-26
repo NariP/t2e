@@ -287,6 +287,10 @@ fn a_day_sends_at_most_five_batches_of_twenty() {
     scan_with(&mut db, at(4, 5), LIMITS, |prompt| {
         let items: Value =
             serde_json::from_str(&prompt[prompt.rfind("\n\n").unwrap() + 2..]).unwrap();
+        assert!(prompt.starts_with("Score how satisfied the user was with each AI reply"));
+        assert!(prompt
+            .contains("\nWrite lesson text in the language named by language in the input.\n"));
+        assert_eq!(items["language"], "en");
         let ids: Vec<i64> = items["items"]
             .as_array()
             .unwrap()

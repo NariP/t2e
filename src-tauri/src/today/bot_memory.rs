@@ -380,6 +380,8 @@ fn has_uuid_pair(line: &str) -> bool {
     false
 }
 
+const MEMORY_CLEANED: &str = "[Bot memory cleaned] Lasting rules and facts from earlier chats moved into the cleaned bot memory and a journal backup.\nWork only from the latest repository state and the current request.";
+
 fn is_stale_other_line(line: &str) -> bool {
     if super::migration::classify(line, false).0 {
         return true;
@@ -620,6 +622,7 @@ pub(crate) fn reset(db: &Connection, org: &str, bot: &str, opts: ResetOptions) -
     }
     let ts = now();
     let local_date = crate::clock::date_now(db);
+    let language = crate::language::Language::for_database(db);
     let mut backup_keys = Vec::new();
     if !raw_memory.trim().is_empty() {
         let chunks = chunk_text_for_log(&raw_memory, 3500);
@@ -627,7 +630,14 @@ pub(crate) fn reset(db: &Connection, org: &str, bot: &str, opts: ResetOptions) -
         let tags = vec!["memory-backup".to_owned()];
         for (idx, chunk) in chunks.into_iter().enumerate() {
             let key = format!("memory-backup-{ts}-p{}", idx + 1);
-            let title = format!("메모리 리셋 전 원문 백업 ({}/{})", idx + 1, total);
+            let title = language.text(
+                format!(
+                    "Original memory backup before reset ({}/{})",
+                    idx + 1,
+                    total
+                ),
+                format!("메모리 리셋 전 원문 백업 ({}/{})", idx + 1, total),
+            );
             super::log::add(
                 db,
                 org,
@@ -665,12 +675,7 @@ pub(crate) fn reset(db: &Connection, org: &str, bot: &str, opts: ResetOptions) -
             )
             .map_err(err)?;
         if max_id > 0 {
-            crate::workspace::model::history::save(
-                db,
-                tid,
-                max_id,
-                "[봇 기억 세척 완료] 이전 대화의 영구 규칙과 사실은 정리된 봇 기억과 작업 일지 백업으로 이관되었습니다. 최신 저장소 상태와 현재 요청만 기준으로 작업하세요.",
-            )?;
+            crate::workspace::model::history::save(db, tid, max_id, MEMORY_CLEANED)?;
             crate::workspace::model::history::mark_compacted(db, tid)?;
         }
         db.execute("DELETE FROM thread_sessions WHERE thread_id=?1", [tid])

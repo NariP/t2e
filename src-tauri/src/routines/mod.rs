@@ -299,11 +299,11 @@ fn summarize(app: &AppHandle, root: &Path, packet: &str) -> Option<String> {
         serde_json::from_value(serde_json::json!({"runner":runner,"model":"","effort":null}))
             .ok()?;
     let options = options.with_tier(root, "light");
-    let instruction = if data["language"] == "ko" {
-        crate::today::DAILY_KO
+    let instruction = crate::today::daily_instruction(if data["language"] == "ko" {
+        crate::language::Language::Korean
     } else {
-        crate::today::DAILY_EN
-    };
+        crate::language::Language::English
+    });
     let turn = crate::workspace::model::Turn {
         id: thread,
         request: uuid::Uuid::new_v4().to_string(),

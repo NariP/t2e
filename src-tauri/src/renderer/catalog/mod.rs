@@ -1,6 +1,7 @@
 mod fields;
 mod spec;
 use super::err;
+use crate::language::Language;
 use crate::profile::ProfileRoot;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -27,16 +28,24 @@ pub struct Connector {
     pub url: String,
     pub capabilities: Vec<String>,
 }
-pub fn validated_url(value: &str) -> Result<String, String> {
-    let url = tauri::Url::parse(value.trim()).map_err(|_| "올바른 웹 주소를 입력해 주세요.")?;
+pub fn validated_url(value: &str, language: Language) -> Result<String, String> {
+    let url = tauri::Url::parse(value.trim()).map_err(|_| {
+        language.text(
+            "Enter a valid web address.",
+            "올바른 웹 주소를 입력해 주세요.",
+        )
+    })?;
     if !["https", "http"].contains(&url.scheme())
         || url.host_str().is_none()
         || !url.username().is_empty()
         || url.password().is_some()
     {
-        return Err(
-            "로그인 정보가 포함되지 않은 HTTP 또는 HTTPS 주소만 사용할 수 있습니다.".into(),
-        );
+        return Err(language
+            .text(
+                "Use an HTTP or HTTPS address without sign-in details.",
+                "로그인 정보가 포함되지 않은 HTTP 또는 HTTPS 주소만 사용할 수 있습니다.",
+            )
+            .into());
     }
     Ok(url.to_string())
 }
@@ -63,30 +72,44 @@ pub fn connector_catalog(root: State<ProfileRoot>) -> Result<Vec<Connector>, Str
     Ok(rows)
 }
 #[tauri::command(async)]
-pub fn validate_connectors(definition: String) -> Result<spec::Manifest, String> {
-    spec::parse(&definition)
+pub fn validate_connectors(
+    root: State<ProfileRoot>,
+    definition: String,
+) -> Result<spec::Manifest, String> {
+    spec::parse(&definition, Language::read(&root.0))
 }
 #[tauri::command(async)]
 pub fn import_connectors(
     root: State<ProfileRoot>,
     definition: String,
 ) -> Result<Vec<Connector>, String> {
+    let language = Language::read(&root.0);
     let mut db = db(&root)?;
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(err)?;
     let builtins = builtins();
     let mut imported = Vec::new();
-    for c in spec::parse(&definition)?.connectors {
+    for c in spec::parse(&definition, language)?.connectors {
         let serialized = serde_json::to_value(&c).map_err(err)?;
         if let Some(b) = builtins.iter().find(|b| b.id == c.id) {
             if serde_json::to_value(b).map_err(err)? != serialized {
-                return Err("기본 커넥터를 덮어쓸 수 없어요.".into());
+                return Err(language
+                    .text(
+                        "A built-in connector can't be replaced.",
+                        "기본 커넥터를 덮어쓸 수 없어요.",
+                    )
+                    .into());
             }
             continue;
         }
         if !matches!(c.adapter.as_str(), "browser" | "api-key" | "password") {
-            return Err("브라우저 또는 API 연결을 선택해 주세요.".into());
+            return Err(language
+                .text(
+                    "Choose a browser or API connection.",
+                    "브라우저 또는 API 연결을 선택해 주세요.",
+                )
+                .into());
         }
         let old: Option<String> = tx
             .query_row(
@@ -98,7 +121,10 @@ pub fn import_connectors(
             .map_err(err)?;
         if let Some(old) = old {
             if serde_json::from_str::<serde_json::Value>(&old).map_err(err)? != serialized {
-                return Err(format!("다른 정의가 등록된 ID입니다: {}", c.id));
+                return Err(language.text(
+                    format!("Another definition already uses the ID {}.", c.id),
+                    format!("다른 정의가 등록된 ID입니다: {}", c.id),
+                ));
             }
             continue;
         }
@@ -118,8 +144,11 @@ pub fn add_connector(
     name: String,
     url: String,
 ) -> Result<Connector, String> {
+    let language = Language::read(&root.0);
     if name.trim().is_empty() || name.len() > 80 {
-        return Err("서비스 이름을 입력해 주세요.".into());
+        return Err(language
+            .text("Enter the service name.", "서비스 이름을 입력해 주세요.")
+            .into());
     }
     let c = Connector {
         schema_version: 1,
@@ -127,7 +156,7 @@ pub fn add_connector(
         id: format!("custom-{}", Uuid::new_v4()),
         name: name.trim().into(),
         adapter: "browser".into(),
-        url: validated_url(&url)?,
+        url: validated_url(&url, language)?,
         capabilities: vec!["브라우저 열기".into()],
         org: None,
         api: None,

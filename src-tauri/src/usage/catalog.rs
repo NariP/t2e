@@ -110,7 +110,12 @@ pub async fn model_catalog(
     provider: RunnerId,
 ) -> Result<Vec<RunnerModel>> {
     if crate::dev::isolated() || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
-        return Err("개발 프로필에서는 개인 실행기 조회가 비활성화돼요.".into());
+        return Err(crate::language::Language::read(&root.0)
+            .text(
+                "Looking up personal runners is turned off in a development profile.",
+                "개발 프로필에서는 개인 실행기 조회가 비활성화돼요.",
+            )
+            .into());
     }
     let root_path = root.0.clone();
     tauri::async_runtime::spawn_blocking(move || {

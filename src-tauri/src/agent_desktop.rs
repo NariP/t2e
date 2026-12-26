@@ -67,7 +67,7 @@ fn binary() -> Result<&'static Path, String> {
         .get()
         .map(PathBuf::as_path)
         .filter(|path| path.is_file())
-        .ok_or_else(|| "Mac 앱 제어 도구가 앱에 없어요. 앱을 다시 빌드해 주세요.".into())
+        .ok_or_else(|| "The Mac app control tool is missing from the app. Rebuild the app.".into())
 }
 
 fn desktop_command(binary: &Path, root: &Path, namespace: &str) -> Result<Command, String> {
@@ -77,11 +77,12 @@ fn desktop_command(binary: &Path, root: &Path, namespace: &str) -> Result<Comman
         .symlink_metadata()
         .is_ok_and(|m| m.file_type().is_symlink())
     {
-        return Err("앱 제어 저장 경로 오류".into());
+        return Err("The app control storage path is a symbolic link.".into());
     }
-    std::fs::create_dir_all(&dir).map_err(|_| "앱 제어 저장 폴더 오류")?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|_| "The app control storage folder couldn't be created.")?;
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
-        .map_err(|_| "앱 제어 저장 권한 오류")?;
+        .map_err(|_| "The app control storage folder permissions couldn't be set.")?;
     let mut command = Command::new(binary);
     for key in [
         "AGENT_DESKTOP_SESSION",
@@ -111,7 +112,7 @@ fn invoke(
     let ran = crate::process_guard::run_until(command.args(args), MAX_STDOUT_BYTES + 1, &|| {
         Instant::now() >= deadline
     })
-    .map_err(|_| "Mac 앱 제어 도구를 실행하지 못했어요.")?;
+    .map_err(|_| "The Mac app control tool couldn't run.")?;
     if ran.status.is_none() || ran.stdout.len() > MAX_STDOUT_BYTES {
         return Ok(unknown_result());
     }
@@ -124,7 +125,7 @@ fn invoke(
 fn unknown_result() -> Value {
     json!({"ok":false,"error":{
         "code":"UNKNOWN_RESULT",
-        "message":"앱 제어 결과를 확인하지 못했어요. 상태를 새로 읽고 확인하세요. 자동 재시도하지 마세요.",
+        "message":"The app control result is unknown.\nRead the current state again to check.\nDo not retry automatically.",
         "disposition":{"delivery":"unknown","retry":"unsafe"}
     }})
 }

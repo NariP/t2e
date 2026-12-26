@@ -10,7 +10,7 @@ pub(crate) mod proposals;
 pub use proposals::{tick as scan_proposals, tick_with as scan_proposals_with};
 mod reports;
 use reports::set_report;
-pub use reports::{pending_reports, report_tick, summarize_reports, DAILY_EN, DAILY_KO};
+pub use reports::{daily_instruction, pending_reports, report_tick, summarize_reports};
 #[cfg(test)]
 mod tests;
 use crate::{onboarding::RunnerId, profile::ProfileRoot, workspace::model::database};

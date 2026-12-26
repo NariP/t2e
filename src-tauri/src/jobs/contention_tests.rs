@@ -193,7 +193,23 @@ fn readers_do_not_need_the_writer_even_before_first_observation() {
 
 #[test]
 fn exhausted_answer_lock_reports_what_to_check_without_replay() {
+    let reason = exhausted_answer_lock("ko");
+    assert!(
+        reason.contains("답") && reason.contains("저장") && reason.contains("확인"),
+        "{reason}"
+    );
+    assert!(!reason.contains("database is locked"));
+    assert_eq!(
+        exhausted_answer_lock("en"),
+        "Another task was saving, so the chat reply and its result couldn't be saved. Check the chat and task history in a moment. Don't send work that already ran again."
+    );
+}
+
+fn exhausted_answer_lock(language: &str) -> String {
     let root = tempdir().unwrap();
+    crate::profile::ProfileRoot(root.path().to_owned())
+        .write("onboarding", &json!({ "language": language }))
+        .unwrap();
     let mut db = database(root.path()).unwrap();
     let turn = conversation(&mut db);
     db.busy_timeout(Duration::from_millis(10)).unwrap();
@@ -207,11 +223,6 @@ fn exhausted_answer_lock_reports_what_to_check_without_replay() {
         Ok("answer".into())
     })
     .unwrap_err();
-    assert!(
-        reason.contains("답") && reason.contains("저장") && reason.contains("확인"),
-        "{reason}"
-    );
-    assert!(!reason.contains("database is locked"));
     drop(lock);
     assert_eq!(
         db.query_row(
@@ -222,6 +233,7 @@ fn exhausted_answer_lock_reports_what_to_check_without_replay() {
         .unwrap(),
         0
     );
+    reason
 }
 
 #[test]

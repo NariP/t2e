@@ -221,7 +221,10 @@ pub(crate) fn record_app(
     raw: &str,
     at: i64,
 ) -> Result<()> {
-    let tx = crate::workspace::model::completion_transaction(db, "실행 사용량을")?;
+    let tx = crate::workspace::model::completion_transaction(
+        db,
+        crate::workspace::model::Saving::RunUsage,
+    )?;
     runner.adapter().record_receipt(&tx, model, raw, at)?;
     tx.commit().map_err(err)
 }

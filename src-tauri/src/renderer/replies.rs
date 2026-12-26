@@ -70,7 +70,10 @@ enum ReplyRole {
 }
 
 fn snapshot(state: &Replies, session_id: String) -> Result<Option<ReplySnapshot>, String> {
-    let rows = state.0.lock().map_err(|_| "응답 상태를 읽지 못했어요.")?;
+    let rows = state
+        .0
+        .lock()
+        .map_err(|_| "The live reply state couldn't be read.")?;
     Ok(rows.get(&session_id).map(|reply| ReplySnapshot {
         session_id: session_id.clone(),
         run_id: reply.request.clone(),
@@ -137,7 +140,7 @@ pub fn progress(
         let said = replies
             .0
             .lock()
-            .map_err(|_| "응답 상태를 읽지 못했어요.")?
+            .map_err(|_| "The live reply state couldn't be read.")?
             .get(id)
             .and_then(|reply| saying(&reply.text));
         let row: Option<TaskProgress> = db

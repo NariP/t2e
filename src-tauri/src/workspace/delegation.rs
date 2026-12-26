@@ -646,8 +646,12 @@ fn with_evidence(db: &Connection, child: &str, body: &str) -> Result<String> {
     Ok(
         match outcome
             .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-            .and_then(|o| crate::workspace::bridge::run_report::evidence_line(&o))
-        {
+            .and_then(|o| {
+                crate::workspace::bridge::run_report::evidence_line(
+                    &o,
+                    crate::language::Language::for_database(db),
+                )
+            }) {
             Some(line) => format!("{body}\n{line}"),
             None => body.to_owned(),
         },
@@ -789,10 +793,12 @@ pub(super) fn close_orphans(db: &mut Connection, reason: &str) -> Result<()> {
     }
     Ok(())
 }
-const RUN_BROKEN: &str =
-    "실행이 끊겨 작업이 중단됐어요. 끝난 부분을 확인한 뒤 필요하면 다시 맡겨 주세요.";
 pub fn close_broken(db: &mut Connection) -> Result<()> {
-    close_orphans(db, RUN_BROKEN)
+    let reason = crate::language::Language::for_database(db).text(
+        "The run broke off, so the task stopped. Check what finished, then hand it over again if needed.",
+        "실행이 끊겨 작업이 중단됐어요. 끝난 부분을 확인한 뒤 필요하면 다시 맡겨 주세요.",
+    );
+    close_orphans(db, reason)
 }
 pub fn archive_due(db: &Connection, at: i64) -> Result<usize> {
     let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
