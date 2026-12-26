@@ -1,16 +1,18 @@
 import { useText } from "@/features/organizations/language";
 import { withKeys } from "@/lib/keys";
+import { activityDetail } from "@/lib/task-now";
 import type { Session } from "@/lib/workspace";
 import { memo, useState } from "react";
 
 type Activity = Session["activities"][number];
 
 function ActivityEntry({ activity }: { activity: Activity }) {
+  const t = useText();
   const [open, setOpen] = useState(false);
   return (
     <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>{activity.text}</summary>
-      {open && <pre>{activity.detail}</pre>}
+      {open && <pre>{activityDetail(t, activity.detail)}</pre>}
     </details>
   );
 }

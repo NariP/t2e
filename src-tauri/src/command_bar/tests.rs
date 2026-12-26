@@ -443,17 +443,44 @@ fn a_light_run_hands_the_job_to_the_conversation_model_once() {
 }
 
 #[test]
-fn hud_explains_an_interrupted_run() {
+fn hud_explains_an_interrupted_run_in_the_display_language() {
+    for (language, said) in [
+        (
+            "en",
+            "The run was interrupted. Check what was already done.",
+        ),
+        (
+            "ko",
+            "실행이 중단됐어요. 이미 처리된 작업이 있는지 확인해 주세요.",
+        ),
+    ] {
+        let runs = Runs::new();
+        let (_, root, db, session) = &runs.profile;
+        root.write("onboarding", &json!({ "language": language }))
+            .unwrap();
+        db.execute(
+            "INSERT INTO deliveries(request,thread_id,text,state) VALUES('cut-short',?,'fixture','submitted')",
+            [session],
+        )
+        .unwrap();
+        runs.end("cut-short", Err("runner went away"));
+        assert_eq!(
+            runs.shown(session, "cut-short"),
+            ("error".into(), Some(said.into()))
+        );
+    }
+}
+
+#[test]
+fn hud_explains_an_unfinished_run() {
     let runs = Runs::new();
-    runs.end("cut-short", Err(crate::jobs::interruption::REASON));
+    runs.end("cut-short", Err("runner went away"));
     let (status, detail) = runs.shown(&runs.profile.3, "cut-short");
     assert_eq!(status, "error");
     assert!(
         detail.is_some_and(|text| !text.is_empty()),
         "an error always says why"
     );
-    let root = &runs.profile.1;
-    assert!(conversation::explained(root, crate::jobs::interruption::REASON.into()).is_ascii());
     assert_eq!(
         conversation::unfinished(Language::English),
         "The request did not finish. Send it again."
@@ -461,10 +488,6 @@ fn hud_explains_an_interrupted_run() {
     assert_eq!(
         conversation::unfinished(Language::Korean),
         "요청을 끝내지 못했어요. 다시 보내 주세요."
-    );
-    assert_eq!(
-        conversation::explained(root, "실패 이유".into()),
-        "실패 이유"
     );
 }
 

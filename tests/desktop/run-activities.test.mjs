@@ -60,8 +60,11 @@ test("only the latest request is shown and repeated commands stay distinct", asy
   );
   const unchanged = await readWorkspace({ epoch: first.epoch, details: { [thread]: 1 } });
   assert.equal(unchanged.details.length, 0);
-  for (const detail of ["first", "second"]) {
-    add.run(thread, "r2", "check", "실행 중");
+  for (const [running, detail] of [
+    ["실행 중", "first"],
+    ["t2e:command:start", "second"],
+  ]) {
+    add.run(thread, "r2", "check", running);
     add.run(thread, "r2", "check", detail);
   }
   add.run(thread, "r2", "Opened a pull request", "#12");

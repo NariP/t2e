@@ -317,7 +317,8 @@ fn abandoned_tasks_report_once_and_wake_the_waiting_bot() {
             |r| r.get(0),
         )
         .unwrap();
-    assert!(result.contains("중단"), "{result}");
+    let reason = super::interruption::reason(crate::language::Language::for_database(&desk.db));
+    assert!(result.contains(reason), "{result}");
     assert_eq!(core::wake(&mut desk.db, core::now()).unwrap(), 1);
     assert_eq!(desk.reports(), 1);
     assert_eq!(core::wake(&mut desk.db, core::now()).unwrap(), 0);

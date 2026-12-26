@@ -488,7 +488,9 @@ fn abandon_in_tx(db: &Transaction<'_>, child: &str, key: &str, reason: &str) -> 
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .map_err(error)?;
-        crate::today::bots::autonomy::finished(db, &parent, child, key, &prompt, reason, "failed")?;
+        crate::today::bots::autonomy::finished(
+            db, &parent, child, key, &prompt, reason, "failed", None,
+        )?;
         db.execute(
             "DELETE FROM followups WHERE thread_id=? AND state='awaiting_start'",
             [child],
@@ -683,6 +685,17 @@ pub(crate) fn report_in_tx(
     status: &str,
     branch: Option<&str>,
 ) -> Result<()> {
+    report_ended_in_tx(db, child, key, body, status, branch, None)
+}
+pub(crate) fn report_ended_in_tx(
+    db: &Transaction<'_>,
+    child: &str,
+    key: &str,
+    body: &str,
+    status: &str,
+    branch: Option<&str>,
+    ended: Option<crate::workspace::cancel::RunEnd>,
+) -> Result<()> {
     if let Some(ChangedTask { parent, prompt, .. }) = set_state(
         db,
         TaskChange::Report {
@@ -707,7 +720,7 @@ pub(crate) fn report_in_tx(
             .map_err(error)?;
         if !managed
             && crate::today::bots::autonomy::finished(
-                db, &parent, child, key, &prompt, body, status,
+                db, &parent, child, key, &prompt, body, status, ended,
             )?
         {
             return Ok(());

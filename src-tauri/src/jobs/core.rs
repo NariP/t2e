@@ -338,7 +338,8 @@ fn execute_bound(
     if let Some(options) = options.filter(|_| delegated) {
         keep_request(&db, turn, options)?;
     }
-    let _stop = crate::workspace::cancel::Run::begin(&turn.id)?;
+    let _stop =
+        crate::workspace::cancel::Run::begin(&turn.id, crate::language::Language::read(root))?;
     let claimed = loop {
         if let Some(job) = admit(&mut db, &turn.request, now())? {
             break job;
@@ -408,7 +409,7 @@ fn execute_bound(
     if result.is_err() && interruption::finish(&tx, &turn.id, &turn.request)? {
         tx.commit().map_err(err)?;
         CHANGED.1.notify_all();
-        return Err(interruption::REASON.into());
+        return Err(interruption::reason(crate::language::Language::read(root)).into());
     }
     let pending:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM thread_decisions WHERE thread_id=? AND source=? AND state='pending')",params![turn.id,turn.request],|row|row.get(0)).map_err(err)?;
     let state = if pending {

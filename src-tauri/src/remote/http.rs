@@ -253,11 +253,7 @@ fn rpc_failure(error: &str, language: Language) -> Response {
             StatusCode::FORBIDDEN,
             "This action is unavailable for this device",
         ),
-        "다른 화면에서 대기 메시지를 변경했어요."
-        | "다른 대기 메시지에 사용된 요청 ID입니다."
-        | "대기 메시지 저장 실패"
-        | "다른 화면에서 변경된 기록입니다. 다시 확인해 주세요."
-        | "Wait for the active run or maintenance to finish before importing or cleaning up."
+        "Wait for the active run or maintenance to finish before importing or cleaning up."
         | "This request was already submitted. Check its conversation history."
         | "Selected attachment is unavailable in this conversation"
         | "This cleanup review is no longer available. Review it again."

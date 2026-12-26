@@ -6,7 +6,16 @@ use crate::workspace::model;
 use rusqlite::params;
 use serde_json::json;
 
-pub(crate) const REASON: &str = "실행이 중단됐어요. 이미 처리된 작업이 있는지 확인해 주세요.";
+pub(crate) fn reason(language: Language) -> &'static str {
+    language.text(
+        "The run was interrupted. Check what was already done.",
+        "실행이 중단됐어요. 이미 처리된 작업이 있는지 확인해 주세요.",
+    )
+}
+pub(crate) fn interrupted(language: Language) -> String {
+    crate::workspace::cancel::end(crate::workspace::cancel::RunEnd::Interrupted);
+    reason(language).into()
+}
 pub(crate) fn notice(language: Language) -> &'static str {
     language.text(
         r#"The run was interrupted. Check what was received so far, then you can continue.
@@ -59,14 +68,15 @@ pub(crate) fn finish(tx: &rusqlite::Transaction<'_>, thread: &str, request: &str
             .map_err(err)?;
     }
     crate::today::bots::autonomy::settle(tx, &original, "failed", false)?;
-    model::relay::report(tx, thread, &original, REASON, "failed")?;
-    model::delegation::interrupt_in_tx(tx, thread, &original, REASON)?;
+    let reason = reason(Language::for_database(tx));
+    model::relay::report(tx, thread, &original, reason, "failed")?;
+    model::delegation::interrupt_in_tx(tx, thread, &original, reason)?;
     settle_watchers(
         tx,
         thread,
         &original,
         State::Uncertain,
-        &format!("Interrupted: {REASON}"),
+        &format!("Interrupted: {reason}"),
     )?;
     Ok(true)
 }

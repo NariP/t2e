@@ -427,6 +427,21 @@ test("codex: app tools, other MCP tools, sub-agents and web searches are logged 
   ]);
 });
 
+for (const language of [undefined, "ko"])
+  test(`codex: a started command is marked running by a code value, whatever the display language (${language ?? "en"})`, async (t) => {
+    const started = [{ type: "commandExecution", id: "exec-7", command: "pnpm test" }];
+    const run = launch("codex", { env: { FAKE_STARTED: JSON.stringify(started) }, language });
+    t.after(run.kill);
+    await run.wait((event) => event.type === "done", "done");
+    const running = run.events.filter(
+      (event) => event.type === "activity" && event.commandId === "exec-7",
+    );
+    assert.deepEqual(
+      running.map((event) => [event.text, event.detail]),
+      [["pnpm test", "t2e:command:start"]],
+    );
+  });
+
 for (const [language, alt] of [
   [undefined, "Image"],
   ["ko", "이미지"],

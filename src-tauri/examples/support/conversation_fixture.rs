@@ -185,7 +185,9 @@ impl Held {
                             )
                             .map_err(error)?;
                         if stopped {
-                            return Err("사용자가 작업을 중단했어요.".into());
+                            return Err(t2e::workspace::cancel::stopped(
+                                t2e::language::Language::for_database(&watch),
+                            ));
                         }
                         let status = std::fs::read_to_string(&ack).unwrap_or_default();
                         if !status.trim().is_empty() {

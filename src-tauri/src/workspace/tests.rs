@@ -2227,3 +2227,55 @@ fn runner_handover_prompts_follow_the_display_language() {
         "가벼운 모델이 이 일을 넘겼어요. 지금부터는 더 큰 모델이 맡습니다. 이미 끝낸 작업은 반복하지 말고, 대화 기록을 확인해 사용자의 요청을 끝까지 해 주세요. 다시 넘기지 마세요."
     );
 }
+
+#[test]
+fn waiting_message_conflicts_are_explained_in_the_display_language() {
+    for (language, changed, reused) in [
+        (
+            "en",
+            "The waiting message was changed on another screen.",
+            "Another waiting message already uses this request ID.",
+        ),
+        (
+            "ko",
+            "다른 화면에서 대기 메시지를 변경했어요.",
+            "다른 대기 메시지에 사용된 요청 ID입니다.",
+        ),
+    ] {
+        let home = tempdir().unwrap();
+        crate::profile::ProfileRoot(home.path().into())
+            .write("onboarding", &serde_json::json!({ "language": language }))
+            .unwrap();
+        let mut db = database(home.path()).unwrap();
+        let request = uuid::Uuid::new_v4().to_string();
+        db.execute_batch(&format!(
+            "INSERT INTO threads(id,space_id,title) VALUES('a','today','A'),('b','today','B');
+             INSERT INTO followups(id,thread_id,text,options,rank) VALUES(7,'a','Now','{{}}',1);
+             INSERT INTO renderer_queue_submissions(request,thread_id,body,row_id) VALUES('{request}','a','{{}}',7);"
+        ))
+        .unwrap();
+        let edited = followups::control(
+            &db,
+            "a",
+            7,
+            followups::Control::Edit,
+            "Later",
+            Some("Earlier"),
+        );
+        assert_eq!(edited.unwrap_err(), changed);
+        let queued = mutate(
+            &mut db,
+            Mutation::QueueSubmission {
+                thread: "b".into(),
+                text: "Again".into(),
+                request,
+                first: false,
+                provider: None,
+                manual_runner: false,
+                attachments: vec![],
+                skills: vec![],
+            },
+        );
+        assert_eq!(queued.unwrap_err(), reused);
+    }
+}

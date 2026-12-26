@@ -1767,3 +1767,36 @@ async fn github_connection_on_phone_is_status_only_even_for_writable_devices() {
         "pending"
     );
 }
+
+#[tokio::test]
+async fn a_record_changed_elsewhere_is_explained_on_the_phone_in_the_display_language() {
+    for (language, said) in [
+        (
+            "en",
+            "This record was changed on another screen. Check it again.",
+        ),
+        ("ko", "다른 화면에서 변경된 기록입니다. 다시 확인해 주세요."),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        crate::profile::ProfileRoot(dir.path().into())
+            .write("onboarding", &json!({ "language": language }))
+            .unwrap();
+        let mut db = database(dir.path()).unwrap();
+        let router = http::router(dir.path().into(), ORIGIN.into());
+        let writer = phone(&mut db, true);
+        db.execute_batch(
+            "INSERT INTO spaces(id,name,kind,org) VALUES('p','P','project','shared');",
+        )
+        .unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let entry = json!({"id":id,"org":"shared","kind":"todo","date":"2026-01-01","title":"Plan","projectId":"p"});
+        let change = json!({"command":"mutate_app_record","args":{"key":"journal","id":id,"value":entry,"expected":null}});
+        let first = send(&router, "/api/rpc", &writer, change.clone()).await;
+        assert_eq!(first.status(), 200);
+        let again = send(&router, "/api/rpc", &writer, change).await;
+        assert_eq!(again.status(), 400);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(again.into_body(), 100000).await.unwrap()).unwrap();
+        assert_eq!(body["error"], said);
+    }
+}

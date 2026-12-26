@@ -426,7 +426,7 @@ pub(crate) fn execute(
     if std::env::var_os("T2E_PROFILE_ROOT").is_some() {
         return Err("Personal AI is disabled in isolated profiles.".into());
     }
-    let _run = cancel::Run::begin(&turn.id)?;
+    let _run = cancel::Run::begin(&turn.id, crate::language::Language::read(root))?;
     let custom = options.custom_provider_id.is_some();
     let _profile_run = (!custom).then(|| crate::onboarding::profiles::begin_run(options.runner));
     let executable = (!custom).then(|| options.runner.executable()).transpose()?;

@@ -1,5 +1,6 @@
 use super::*;
 use crate::language::Language;
+use crate::workspace::cancel::RunEnd;
 
 fn clip(text: &str, limit: usize) -> String {
     text.trim().chars().take(limit).collect()
@@ -13,11 +14,10 @@ enum Step<'a> {
     Retry(&'a str),
 }
 
-fn unclear(body: &str, status: &str, language: Language) -> Value {
+fn unclear(body: &str, status: &str, ended: Option<RunEnd>, language: Language) -> Value {
+    let stopped = matches!(status, "cancelled" | "stopped") || ended == Some(RunEnd::Stopped);
     let reason = match (status, body.trim()) {
-        ("cancelled" | "stopped", _) | (_, "사용자가 작업을 중단했어요.") => {
-            language.text("The check was interrupted.", "점검이 중단됐어요.")
-        }
+        _ if stopped => language.text("The check was interrupted.", "점검이 중단됐어요."),
         (_, "" | "Runner returned an empty reply.") => {
             language.text("The check reply was empty.", "점검 답변이 비어 있어요.")
         }
@@ -149,6 +149,7 @@ impl Gate {
         key: &str,
         body: &str,
         status: &str,
+        ended: Option<RunEnd>,
     ) -> Result<()> {
         let task: String = db
             .query_row(
@@ -186,7 +187,7 @@ impl Gate {
             if let Some(text) = original {
                 return self.resume(db, Step::Retry(key), &text);
             }
-            unclear(body, status, Language::for_database(db))
+            unclear(body, status, ended, Language::for_database(db))
         };
         let state = match card["verdict"].as_str() {
             Some("pass") => "passed",
@@ -276,10 +277,11 @@ pub(super) fn advance(
     key: &str,
     body: &str,
     status: &str,
+    ended: Option<RunEnd>,
 ) -> Result<bool> {
     let gate=db.query_row("SELECT design_thread_id AS design,review_thread_id AS review,round,state FROM bot_design_reviews WHERE active=?1 AND state IN ('checking','fixing') AND (design_thread_id=?2 OR review_thread_id=?2)",params![key,child],|r|Ok(Gate{design:r.get(0)?,review:r.get(1)?,round:r.get(2)?,state:r.get(3)?})).optional().map_err(err)?;
     if let Some(gate) = gate {
-        gate.finish(db, parent, key, body, status)?;
+        gate.finish(db, parent, key, body, status, ended)?;
         return Ok(true);
     }
     Ok(false)

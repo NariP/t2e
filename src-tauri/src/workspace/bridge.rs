@@ -974,10 +974,12 @@ fn note(
         event["detail"].as_str().unwrap_or(""),
     )?;
     if let Some(id) = command.filter(|_| {
-        event["detail"] == "실행 중"
-            && event["text"]
-                .as_str()
-                .is_some_and(|text| !text.trim().is_empty())
+        matches!(
+            event["detail"].as_str(),
+            Some(super::model::COMMAND_START | super::model::LEGACY_COMMAND_START)
+        ) && event["text"]
+            .as_str()
+            .is_some_and(|text| !text.trim().is_empty())
     }) {
         commands.insert(id.to_owned(), db.last_insert_rowid());
     }
@@ -1346,7 +1348,9 @@ pub(crate) fn run_with_tool(
             stopping = Some(Instant::now() + Duration::from_secs(5));
         }
         if stopping.is_some_and(|limit| Instant::now() >= limit) {
-            return Err("사용자가 작업을 중단했어요.".into());
+            return Err(super::cancel::stopped(
+                crate::language::Language::for_database(&db),
+            ));
         }
         let event = match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(event) => event?,
@@ -1369,9 +1373,11 @@ pub(crate) fn run_with_tool(
             }
             Err(_) => {
                 return Err(if stopping.is_some() {
-                    "사용자가 작업을 중단했어요.".into()
+                    super::cancel::stopped(crate::language::Language::for_database(&db))
                 } else {
-                    crate::jobs::interruption::REASON.into()
+                    crate::jobs::interruption::interrupted(crate::language::Language::for_database(
+                        &db,
+                    ))
                 })
             }
         };
@@ -1550,9 +1556,13 @@ pub(crate) fn run_with_tool(
                         reply: transcript.text(),
                         meter: std::mem::take(&mut usage),
                     }),
-                    Some("stopped") => Err("사용자가 작업을 중단했어요.".into()),
+                    Some("stopped") => Err(super::cancel::stopped(
+                        crate::language::Language::for_database(&db),
+                    )),
                     _ if event["code"] == "execution_interrupted" => {
-                        Err(crate::jobs::interruption::REASON.into())
+                        Err(crate::jobs::interruption::interrupted(
+                            crate::language::Language::for_database(&db),
+                        ))
                     }
                     _ if event["code"] == "usage_limit" => {
                         Err(crate::workspace::USAGE_LIMIT.into())

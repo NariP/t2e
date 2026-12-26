@@ -146,11 +146,15 @@ pub fn progress(
         let row: Option<TaskProgress> = db
             .query_row(
                 "SELECT json_object('text',substr(text,1,400),'detail',substr(detail,1,400),'at',at,
-                 'steps',(SELECT count(*) FROM run_activities b WHERE b.request=a.request AND b.detail<>'실행 중'))
+                 'steps',(SELECT count(*) FROM run_activities b WHERE b.request=a.request AND b.detail NOT IN (?2,?3)))
                  FROM run_activities a WHERE thread_id=?1
                  AND request=(SELECT id FROM run_jobs WHERE thread_id=?1 ORDER BY rowid DESC LIMIT 1)
                  AND text<>'Runner diagnostic' ORDER BY id DESC LIMIT 1",
-                [id],
+                rusqlite::params![
+                    id,
+                    crate::workspace::model::COMMAND_START,
+                    crate::workspace::model::LEGACY_COMMAND_START
+                ],
                 |r| r.get::<_, String>(0),
             )
             .optional()
@@ -232,6 +236,29 @@ mod tests {
                 "idle":{"steps":0,"error":null,"said":null}
             })
         );
+    }
+
+    #[test]
+    fn running_command_lines_are_not_counted_as_steps_whichever_version_stored_them() {
+        let home = tempfile::tempdir().unwrap();
+        let db = crate::workspace::model::database(home.path()).unwrap();
+        db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Fixture','team');
+            INSERT INTO threads(id,space_id,title) VALUES('chat','p','Chat');
+            INSERT INTO run_jobs(id,thread_id,record) VALUES('run','chat','{\"state\":\"running\",\"nextAt\":0}');").unwrap();
+        for (text, detail) in [
+            ("pnpm test", crate::workspace::model::COMMAND_START),
+            ("pnpm test", "48 passed"),
+            ("pnpm lint", crate::workspace::model::LEGACY_COMMAND_START),
+            ("pnpm lint", "clean"),
+        ] {
+            db.execute(
+                "INSERT INTO run_activities(thread_id,request,text,detail,at) VALUES('chat','run',?,?,1)",
+                [text, detail],
+            )
+            .unwrap();
+        }
+        let result = super::progress(&db, &super::Replies::default(), &["chat".into()]).unwrap();
+        assert_eq!(serde_json::to_value(result).unwrap()["chat"]["steps"], 2);
     }
 
     #[test]

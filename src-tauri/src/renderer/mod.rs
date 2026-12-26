@@ -181,7 +181,12 @@ fn change(
     };
     let found = rows.iter().find(|row| row["id"] == id);
     if found != expected.as_ref() {
-        return Err("다른 화면에서 변경된 기록입니다. 다시 확인해 주세요.".into());
+        return Err(Language::for_database(&tx)
+            .text(
+                "This record was changed on another screen. Check it again.",
+                "다른 화면에서 변경된 기록입니다. 다시 확인해 주세요.",
+            )
+            .into());
     }
     if (found.is_none() && uuid::Uuid::parse_str(id).is_err())
         || value

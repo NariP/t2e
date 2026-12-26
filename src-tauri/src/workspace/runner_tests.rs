@@ -272,7 +272,7 @@ fn stopping_a_runner_stops_and_reaps_the_cli_and_its_grandchild() {
     cmd.env_clear()
         .env("T2E_GUARD_DIR", temp.path())
         .args(["-c", FAMILY]);
-    let _run = cancel::Run::begin("guard-test").unwrap();
+    let _run = cancel::Run::begin("guard-test", crate::language::Language::English).unwrap();
     let stopper = std::thread::spawn({
         let dir = temp.path().to_owned();
         move || {

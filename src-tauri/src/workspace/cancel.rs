@@ -1,5 +1,6 @@
+use crate::language::Language;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -13,10 +14,31 @@ fn running() -> &'static Mutex<Running> {
     static ACTIVE: OnceLock<Mutex<Running>> = OnceLock::new();
     ACTIVE.get_or_init(Default::default)
 }
-thread_local! { static CURRENT: RefCell<Option<Flag>> = const { RefCell::new(None) }; }
-pub(crate) struct Run(String, Flag, Option<Flag>);
+type Current = (Flag, Language);
+thread_local! {
+    static CURRENT: RefCell<Option<Current>> = const { RefCell::new(None) };
+    static ENDED: Cell<Option<RunEnd>> = const { Cell::new(None) };
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunEnd {
+    Stopped,
+    Interrupted,
+}
+pub(crate) fn take_end() -> Option<RunEnd> {
+    ENDED.take()
+}
+pub(crate) fn end(why: RunEnd) {
+    ENDED.set(Some(why));
+}
+pub fn stopped(language: Language) -> String {
+    end(RunEnd::Stopped);
+    language
+        .text("The user stopped the task.", "사용자가 작업을 중단했어요.")
+        .into()
+}
+pub(crate) struct Run(String, Flag, Option<Current>);
 impl Run {
-    pub(crate) fn begin(id: &str) -> Result<Self, String> {
+    pub(crate) fn begin(id: &str, language: Language) -> Result<Self, String> {
         let flag = Flag::default();
         running()
             .lock()
@@ -24,7 +46,8 @@ impl Run {
             .entry(id.into())
             .or_default()
             .push(flag.clone());
-        let previous = CURRENT.replace(Some(flag.clone()));
+        let previous = CURRENT.replace(Some((flag.clone(), language)));
+        ENDED.set(None);
         Ok(Self(id.into(), flag, previous))
     }
 }
@@ -42,10 +65,16 @@ impl Drop for Run {
     }
 }
 pub(crate) fn check() -> Result<(), String> {
-    if CURRENT.with_borrow(|f| f.as_ref().is_some_and(|f| f.load(Ordering::Acquire))) {
-        return Err("사용자가 작업을 중단했어요.".into());
+    let stop = CURRENT.with_borrow(|current| {
+        current
+            .as_ref()
+            .filter(|(flag, _)| flag.load(Ordering::Acquire))
+            .map(|(_, language)| *language)
+    });
+    match stop {
+        Some(language) => Err(stopped(language)),
+        None => Ok(()),
     }
-    Ok(())
 }
 pub(crate) fn stop_in(root: &std::path::Path, session_id: String) -> Result<(), String> {
     let running = stop_work_in(session_id.clone(), crate::language::Language::read(root));
@@ -137,14 +166,36 @@ mod tests {
         assert_eq!(refusal("ko"), "실행 중인 작업이 없어요.");
     }
     #[test]
+    fn a_stopped_run_says_so_in_its_language_and_marks_why_it_ended() {
+        use crate::language::Language;
+        for (language, said) in [
+            (Language::English, "The user stopped the task."),
+            (Language::Korean, "사용자가 작업을 중단했어요."),
+        ] {
+            let _run = Run::begin("cancel-language", language).unwrap();
+            assert_eq!(take_end(), None);
+            stop_work("cancel-language".into()).unwrap();
+            assert_eq!(check().unwrap_err(), said);
+            assert_eq!(take_end(), Some(RunEnd::Stopped));
+            assert_eq!(take_end(), None);
+        }
+    }
+    #[test]
+    fn a_new_run_forgets_how_the_previous_one_ended() {
+        let language = crate::language::Language::English;
+        let _ = stopped(language);
+        let _run = Run::begin("cancel-forget", language).unwrap();
+        assert_eq!(take_end(), None);
+    }
+    #[test]
     fn stopping_a_thread_does_not_affect_the_next_run() {
-        let run = Run::begin("cancel-test").unwrap();
+        let run = Run::begin("cancel-test", crate::language::Language::English).unwrap();
         assert!(stop_work("unrelated".into()).is_err());
         assert!(check().is_ok());
         stop_work("cancel-test".into()).unwrap();
         assert!(check().is_err());
         drop(run);
-        let _next = Run::begin("cancel-test").unwrap();
+        let _next = Run::begin("cancel-test", crate::language::Language::English).unwrap();
         assert!(check().is_ok());
     }
 }

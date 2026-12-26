@@ -627,7 +627,14 @@ printf '%s\n' '{"type":"done","status":"failed","error":"limit","code":"usage_li
         &request(&fixture, &agent, RunnerId::Claude),
         |_, _| {},
     );
-    assert_eq!(silent.err().unwrap(), crate::jobs::interruption::REASON);
+    assert_eq!(
+        silent.err().unwrap(),
+        crate::jobs::interruption::reason(crate::language::Language::English)
+    );
+    assert_eq!(
+        crate::workspace::cancel::take_end(),
+        Some(crate::workspace::cancel::RunEnd::Interrupted)
+    );
 }
 #[test]
 fn a_tool_result_that_opens_a_panel_is_recorded_for_the_screen() {
@@ -1047,7 +1054,9 @@ while IFS= read -r line; do
 done
 "#,
     );
-    let _run = crate::workspace::cancel::Run::begin(&fixture.thread).unwrap();
+    let _run =
+        crate::workspace::cancel::Run::begin(&fixture.thread, crate::language::Language::English)
+            .unwrap();
     let (started_tx, started_rx) = std::sync::mpsc::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     let release_rx = Arc::new(Mutex::new(release_rx));
@@ -1087,9 +1096,10 @@ done
     let elapsed = start_at.elapsed();
     let _ = release_tx.send(());
     stopper.join().unwrap();
+    assert_eq!(outcome.err().as_deref(), Some("The user stopped the task."));
     assert_eq!(
-        outcome.err().as_deref(),
-        Some("사용자가 작업을 중단했어요.")
+        crate::workspace::cancel::take_end(),
+        Some(crate::workspace::cancel::RunEnd::Stopped)
     );
     assert!(elapsed < Duration::from_secs(2), "took {:?}", elapsed);
     assert!(fs::read_to_string(out.path().join("stopped"))
@@ -1344,41 +1354,73 @@ include!("context_tests.rs");
 
 #[test]
 fn two_requests_show_only_current_activities_pairing_by_command_identity() {
-    let f = fixture();
-    let first = r#"{"type":"activity","text":"old","detail":"old output"}"#;
-    let second = r#"{"type":"activity","text":"check","detail":"실행 중","commandId":"a"}
-{"type":"activity","text":"check","detail":"실행 중","commandId":"b"}
-{"type":"activity","text":"check","detail":"second","commandId":"b"}
-{"type":"activity","text":"check","detail":"first","commandId":"a"}"#;
-    for (key, events) in [("first", first), ("second", second)] {
+    for running in [model::COMMAND_START, model::LEGACY_COMMAND_START] {
+        let f = fixture();
+        let first = r#"{"type":"activity","text":"old","detail":"old output"}"#;
+        let second = [
+            json!({"type":"activity","text":"check","detail":running,"commandId":"a"}),
+            json!({"type":"activity","text":"check","detail":running,"commandId":"b"}),
+            json!({"type":"activity","text":"check","detail":"second","commandId":"b"}),
+            json!({"type":"activity","text":"check","detail":"first","commandId":"a"}),
+        ]
+        .map(|event| event.to_string())
+        .join("\n");
+        for (key, events) in [("first", first.to_owned()), ("second", second)] {
+            capture(
+                &f,
+                RunnerId::Codex,
+                key,
+                key,
+                &format!("{events}\n{RECEIVED}"),
+            );
+        }
+        let db = database(f.profile.path()).unwrap();
+        let rows = model::query(
+            &db,
+            model::Query::Activities {
+                id: f.thread.clone(),
+            },
+        )
+        .unwrap();
+        assert_eq!(rows.as_array().unwrap().len(), 2, "{running}: {rows}");
+        assert_eq!(rows[0]["detail"], "first");
+        assert_eq!(rows[1]["detail"], "second");
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM run_activities WHERE request='first'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+    }
+}
+
+#[test]
+fn a_command_still_running_reads_as_the_running_code_even_when_an_earlier_version_stored_it() {
+    for running in [model::COMMAND_START, model::LEGACY_COMMAND_START] {
+        let f = fixture();
+        let events = json!({"type":"activity","text":"pnpm test","detail":running,"commandId":"a"});
         capture(
             &f,
             RunnerId::Codex,
-            key,
-            key,
+            "run",
+            "run",
             &format!("{events}\n{RECEIVED}"),
         );
-    }
-    let db = database(f.profile.path()).unwrap();
-    let rows = model::query(
-        &db,
-        model::Query::Activities {
-            id: f.thread.clone(),
-        },
-    )
-    .unwrap();
-    assert_eq!(rows.as_array().unwrap().len(), 2, "{rows}");
-    assert_eq!(rows[0]["detail"], "first");
-    assert_eq!(rows[1]["detail"], "second");
-    assert_eq!(
-        db.query_row(
-            "SELECT count(*) FROM run_activities WHERE request='first'",
-            [],
-            |r| r.get::<_, i64>(0)
+        let db = database(f.profile.path()).unwrap();
+        let rows = model::query(
+            &db,
+            model::Query::Activities {
+                id: f.thread.clone(),
+            },
         )
-        .unwrap(),
-        1
-    );
+        .unwrap();
+        assert_eq!(rows.as_array().unwrap().len(), 1, "{running}: {rows}");
+        assert_eq!(rows[0]["text"], "pnpm test");
+        assert_eq!(rows[0]["detail"], model::COMMAND_START);
+    }
 }
 
 #[test]

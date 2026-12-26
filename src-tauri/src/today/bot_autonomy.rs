@@ -126,6 +126,7 @@ fn fallback_receipt(tx: &Transaction<'_>, id: &str, parent: &str) -> Result<()> 
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn finished(
     db: &Transaction<'_>,
     parent: &str,
@@ -134,8 +135,9 @@ pub fn finished(
     prompt: &str,
     body: &str,
     status: &str,
+    ended: Option<crate::workspace::cancel::RunEnd>,
 ) -> Result<bool> {
-    if design::advance(db, parent, child, key, body, status)? {
+    if design::advance(db, parent, child, key, body, status, ended)? {
         return Ok(true);
     }
     let ctx:Option<(String,String,String,Option<String>)>=db.query_row("SELECT b.id,b.org,p.id,coalesce(a.phase,json_extract(r.settings,'$.tier'))
@@ -578,6 +580,7 @@ pub(crate) fn review_reply_options(db: &Connection, parent: &str) -> Result<Opti
 }
 
 pub fn conclude(db: &Connection, job: &Job, outcome: Result<()>) -> Result<()> {
+    let ended = crate::workspace::cancel::take_end();
     let tx = workspace::model::completion_transaction(db, workspace::model::Saving::BotResult)?;
     let db = &tx;
     let delivered: Option<String> = db
@@ -601,7 +604,15 @@ pub fn conclude(db: &Connection, job: &Job, outcome: Result<()>) -> Result<()> {
         .filter(|_| delivered.is_none() && !matches!(job.kind.as_str(), "report" | "review"))
     {
         crate::workspace::messages::append_error(db, &job.turn.id, &e).map_err(err)?;
-        delegation::report_in_tx(db, &job.turn.id, &job.turn.request, &e, "failed", None)?;
+        delegation::report_ended_in_tx(
+            db,
+            &job.turn.id,
+            &job.turn.request,
+            &e,
+            "failed",
+            None,
+            ended,
+        )?;
     }
     tx.commit().map_err(err)
 }

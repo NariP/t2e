@@ -32,6 +32,8 @@ use serde_json::{json, Value};
 use std::{path::Path, time::Duration};
 
 pub type Result<T> = std::result::Result<T, String>;
+pub(crate) const COMMAND_START: &str = "t2e:command:start";
+pub(crate) const LEGACY_COMMAND_START: &str = "실행 중";
 pub(crate) const MESSAGE_JSON: &str = "json_object('id',m.id,'role',m.role,'text',m.body,'rating',m.rating,'feedback',m.feedback,'request',m.request,'run',m.run,'model',(SELECT model FROM run_models WHERE run=m.run),'internal',json(CASE WHEN m.internal THEN 'true' ELSE 'false' END),'notices',(SELECT json_group_array(notice_id) FROM (SELECT notice_id FROM inbox_handoffs WHERE message_id=m.id ORDER BY notice_id) HAVING count(*)>0),'reports',json((SELECT items FROM bot_report_batches WHERE message_id=m.id AND m.role='assistant')),'attachments',(SELECT json_group_array(json(f)) FROM (SELECT json_object('id',a.digest,'name',a.name,'size',o.size) f FROM message_attachments a JOIN media_store.media_objects o ON o.digest=a.digest WHERE a.message_id=m.id ORDER BY a.rowid)))";
 pub(crate) fn with_file_types(list: &mut Value) {
     for message in list.as_array_mut().into_iter().flatten() {
@@ -556,12 +558,12 @@ pub fn query(db: &Connection, q: Query) -> Result<Value> {
          WHERE t.space_id=? AND t.archived=? AND instr(lower(t.title),lower(?))>0 ORDER BY t.rowid DESC",params![space,archived,search]),
         Query::LeadRoute{id,runner,manual}=>fallback::lead_route(db,&id,runner,manual),
         Query::Thread{id}=>rows(db,"SELECT json_object('id',id,'space',space_id,'title',title,'draft',draft,'lastRun',json((SELECT settings FROM thread_run_settings WHERE thread_id=threads.id)),'permission',coalesce((SELECT mode FROM permissions WHERE thread_id=threads.id),'risky')) FROM threads WHERE id=?",[id])?.as_array_mut().and_then(|v|v.pop()).ok_or_else(||"Conversation not found.".into()),
-        Query::Activities{id}=>rows(db,"SELECT json_object('id',id,'request',request,'text',text,'detail',detail,'at',at) FROM (SELECT id,request,text,detail,at,lead(text) OVER w AS next_text,lead(detail) OVER w AS next_detail
+        Query::Activities{id}=>rows(db,"SELECT json_object('id',id,'request',request,'text',text,'detail',CASE WHEN detail=?3 THEN ?2 ELSE detail END,'at',at) FROM (SELECT id,request,text,detail,at,lead(text) OVER w AS next_text,lead(detail) OVER w AS next_detail
             FROM run_activities WHERE thread_id=?1 AND request=coalesce(
                 (SELECT request FROM thread_run_settings WHERE thread_id=?1),
                 (SELECT request FROM run_activities WHERE thread_id=?1 ORDER BY id DESC LIMIT 1))
             WINDOW w AS (ORDER BY id))
-            WHERE NOT (detail='실행 중' AND next_text IS text AND next_detail<>'실행 중') ORDER BY id",[id]),
+            WHERE NOT (detail IN (?2,?3) AND next_text IS text AND next_detail NOT IN (?2,?3)) ORDER BY id",params![id,COMMAND_START,LEGACY_COMMAND_START]),
         Query::Messages{id,before}=>{
             let mut list=rows(db,&format!("SELECT {MESSAGE_JSON} FROM (SELECT id,role,body,rating,feedback,request,run,internal FROM messages WHERE thread_id=? AND id<? ORDER BY id DESC LIMIT 50) m ORDER BY m.id"),params![id,before.unwrap_or(i64::MAX)])?;
             with_file_types(&mut list);
@@ -668,7 +670,12 @@ pub(super) fn mutate_data(db: &mut Connection, m: Mutation) -> Result<super::Mut
             let previous:Option<(String,String,i64)>=tx.query_row("SELECT thread_id AS thread,body,row_id FROM renderer_queue_submissions WHERE request=?",[&request],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(error)?;
             if let Some((owner, prior, id)) = previous {
                 if owner != thread || prior != body {
-                    return Err("다른 대기 메시지에 사용된 요청 ID입니다.".into());
+                    return Err(Language::for_database(&tx)
+                        .text(
+                            "Another waiting message already uses this request ID.",
+                            "다른 대기 메시지에 사용된 요청 ID입니다.",
+                        )
+                        .into());
                 }
                 Reply::Row(SavedId { id })
             } else {
@@ -688,7 +695,12 @@ pub(super) fn mutate_data(db: &mut Connection, m: Mutation) -> Result<super::Mut
                 opts.skills = skills;
                 crate::jobs::cancel_waits(&tx, &thread)?;
                 let row = followups::add(&tx, &thread, &text, opts)?;
-                let id = row["id"].as_i64().ok_or("대기 메시지 저장 실패")?;
+                let id = row["id"].as_i64().ok_or_else(|| {
+                    Language::for_database(&tx).text(
+                        "Couldn't save the waiting message.",
+                        "대기 메시지 저장 실패",
+                    )
+                })?;
                 if first {
                     followups::control_in_tx(
                         &tx,
@@ -1528,11 +1540,13 @@ pub fn turn_with_options(
     let git_card = agent.as_ref().is_some_and(|a| !a.read_only && !a.overlay)
         && options.attachments.is_empty()
         && github_connection::requested(text);
+    super::cancel::take_end();
     let response = if git_card {
         Ok(github_connection::TITLE.to_owned())
     } else {
         run(RunContext { prompt, cwd, agent })
     };
+    let ended = super::cancel::take_end();
     let compacted =
         Language::for_database(db).text("Compacted the chat context.", "대화 맥락을 압축했어요.");
     let result = response.and_then(|s| {
@@ -1606,13 +1620,10 @@ pub fn turn_with_options(
             return Err(reason);
         }
     };
-    if result
-        .as_ref()
-        .is_err_and(|reason| reason == crate::jobs::interruption::REASON)
-    {
+    if result.is_err() && ended == Some(super::cancel::RunEnd::Interrupted) {
         crate::jobs::interruption::finish(&tx, &request.id, &request.request)?;
         tx.commit().map_err(error)?;
-        return Err(crate::jobs::interruption::REASON.into());
+        return Err(crate::jobs::interruption::reason(Language::for_database(db)).into());
     }
     let fallback = prepared
         .map(|plan| plan.record(&tx, request))
@@ -1706,13 +1717,14 @@ pub fn turn_with_options(
                 .map_err(error)?;
             }
         }
-        delegation::report_in_tx(
+        delegation::report_ended_in_tx(
             &tx,
             &request.id,
             &root,
             body,
             status,
             report_branch.as_deref(),
+            ended,
         )?;
     }
     tx.commit().map_err(error)?;

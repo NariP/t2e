@@ -85,7 +85,9 @@ fn opted_in_bot_follows_recommendations_but_waits_at_design_handoff_and_risky_ac
     db.execute("UPDATE bot_config SET autonomous=0 WHERE bot_id='b'", [])
         .unwrap();
     immediate(&db, |tx| {
-        finished(tx, "parent", &first, "another", "Review", "Result", "done")
+        finished(
+            tx, "parent", &first, "another", "Review", "Result", "done", None,
+        )
     })
     .unwrap();
     assert!(claim(&mut db).unwrap().is_none());

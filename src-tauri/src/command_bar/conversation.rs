@@ -364,16 +364,6 @@ pub(super) fn unfinished(language: Language) -> &'static str {
     )
 }
 
-pub(super) fn explained(root: &ProfileRoot, text: String) -> String {
-    let en = match text.as_str() {
-        crate::jobs::interruption::REASON => {
-            "The run was interrupted. Check what was already done."
-        }
-        _ => return text,
-    };
-    Language::read(&root.0).text(en, &text).to_owned()
-}
-
 fn continued_request(db: &Connection, work: &Work) -> Result<String, String> {
     let mut request = work.request.clone();
     for _ in 0..8 {
@@ -411,7 +401,7 @@ pub(super) fn run_state(db: &Connection, work: &Work) -> Result<(String, Option<
         .is_some_and(|result| result["reason"] == "execution_interrupted");
     if detail.is_none() && status == "error" {
         detail = Some(if was_interrupted {
-            crate::jobs::interruption::REASON.into()
+            crate::jobs::interruption::reason(Language::for_database(db)).into()
         } else {
             failure_reason(db, &work.session_id, &request)?
                 .unwrap_or_else(|| unfinished(Language::for_database(db)).into())

@@ -5,9 +5,10 @@ use tauri::{
     Manager,
 };
 
+type Release = Result<(), fn() -> String>;
 struct Runner {
     entered: mpsc::Sender<String>,
-    resume: Mutex<mpsc::Receiver<Result<(), String>>>,
+    resume: Mutex<mpsc::Receiver<Release>>,
 }
 impl TurnRuntime for MockRuntime {
     fn enabled() -> bool {
@@ -27,7 +28,8 @@ impl TurnRuntime for MockRuntime {
             .lock()
             .unwrap()
             .recv_timeout(Duration::from_secs(8))
-            .map_err(|e| e.to_string())??;
+            .map_err(|e| e.to_string())?
+            .map_err(|fail| fail())?;
         Ok(format!("Handled {}", turn.text))
     }
     fn wake(_: &tauri::AppHandle<Self>, _: &Path) {}
@@ -122,8 +124,8 @@ async fn verify_command_queue(interrupted: bool) {
     assert_eq!(events.recv_timeout(limit).unwrap(), "first");
     assert!(start("collision").await.is_err());
     queue(&mut db, "second");
-    let first = if interrupted {
-        Err(crate::jobs::interruption::REASON.into())
+    let first: Release = if interrupted {
+        Err(|| crate::jobs::interruption::interrupted(crate::language::Language::English))
     } else {
         Ok(())
     };

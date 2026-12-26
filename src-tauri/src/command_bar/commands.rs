@@ -53,7 +53,7 @@ pub fn command_bar_state(
                     )?;
                 }
                 status = Some(run);
-                detail = message.map(|text| conversation::explained(&root, text));
+                detail = message;
             } else {
                 invalidate = true;
             }

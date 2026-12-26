@@ -83,7 +83,12 @@ pub(crate) fn control_in_tx(
             )
             .map_err(error)?;
         if !matches {
-            return Err("다른 화면에서 대기 메시지를 변경했어요.".into());
+            return Err(crate::language::Language::for_database(db)
+                .text(
+                    "The waiting message was changed on another screen.",
+                    "다른 화면에서 대기 메시지를 변경했어요.",
+                )
+                .into());
         }
     }
     let params = params![thread, id];

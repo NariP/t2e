@@ -233,7 +233,7 @@ export async function runCodex(host: RunHost) {
     if (m.method === "item/started" && p.item?.type === "contextCompaction")
       emit({type:"activity",text:t("Optimizing the chat…","대화 최적화 중"),detail:"t2e:compaction:start"});
     if (m.method === "item/started" && p.item?.type === "commandExecution")
-      emit({ type: "activity", commandId: p.item.id, text: p.item.command, detail: "실행 중" });
+      emit({ type: "activity", commandId: p.item.id, text: p.item.command, detail: "t2e:command:start" });
     if (m.method === "thread/tokenUsage/updated")
       emit({ type: "usage", data: p.tokenUsage });
     if (m.method === "turn/started") turnId = p.turn.id;

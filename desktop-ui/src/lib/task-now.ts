@@ -105,6 +105,11 @@ const fileName = (path: unknown) =>
     .split("/")
     .pop() ?? "";
 
+export const COMMAND_START = "t2e:command:start";
+export function activityDetail(t: Text, detail: string): string {
+  return detail === COMMAND_START ? t("Running", "실행 중") : detail;
+}
+
 export function activityText(t: Text, text: string, detail = ""): string {
   if (/^(\/bin\/)?(zsh|bash|sh) -l?c /.test(text)) return commandName(t, text);
   const name = text.replace(/^T2E · /, "");

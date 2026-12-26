@@ -600,11 +600,11 @@ fn review_never_discards_problems_even_when_the_verdict_conflicts() {
     }
 }
 
-fn missing_check(reply: Result<String>, reason: &str) {
+fn missing_check(reply: impl Fn() -> Result<String>, reason: &str) {
     missing_check_in("ko", reply, reason);
 }
 
-fn missing_check_in(language: &str, reply: Result<String>, reason: &str) {
+fn missing_check_in(language: &str, reply: impl Fn() -> Result<String>, reason: &str) {
     let (home, mut db) = profile("auto");
     speak(&home, language);
     design(&mut db);
@@ -615,7 +615,7 @@ fn missing_check_in(language: &str, reply: Result<String>, reason: &str) {
     let attempt = |db: &mut Connection, turn: &Turn| {
         model::turn_with_options(db, turn, &options, |ctx| {
             assert!(ctx.agent.unwrap().read_only);
-            reply.clone()
+            reply()
         })
         .unwrap_err();
     };
@@ -665,7 +665,7 @@ fn missing_check_in(language: &str, reply: Result<String>, reason: &str) {
 fn an_unclear_design_check_is_explained_in_the_display_language() {
     missing_check_in(
         "en",
-        Err("private-error".into()),
+        || Err("private-error".into()),
         "The design document is done. It was checked once more, but whether the design has problems couldn't be confirmed. The check failed to run. Go ahead without the check?",
     );
 }
@@ -685,17 +685,33 @@ fn the_design_check_prompt_is_english_and_names_the_display_language() {
 
 #[test]
 fn review_failure_retries_only_the_check_once() {
-    missing_check(Err("private-error".into()), "실패");
+    missing_check(|| Err("private-error".into()), "실패");
 }
 
 #[test]
 fn review_cancelled_by_runner_retries_only_the_check_once() {
-    missing_check(Err("사용자가 작업을 중단했어요.".into()), "중단");
+    missing_check(
+        || {
+            Err(crate::workspace::cancel::stopped(
+                crate::language::Language::Korean,
+            ))
+        },
+        "중단",
+    );
+}
+
+#[test]
+fn review_stopped_by_the_user_is_explained_in_the_display_language() {
+    missing_check_in(
+        "en",
+        || Err(crate::workspace::cancel::stopped(crate::language::Language::English)),
+        "The design document is done. It was checked once more, but whether the design has problems couldn't be confirmed. The check was interrupted. Go ahead without the check?",
+    );
 }
 
 #[test]
 fn review_blank_reply_retries_only_the_check_once() {
-    missing_check(Ok("  ".into()), "비어");
+    missing_check(|| Ok("  ".into()), "비어");
 }
 
 #[test]
