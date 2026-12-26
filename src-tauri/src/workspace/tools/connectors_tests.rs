@@ -123,10 +123,7 @@ fn a_create_action_waits_for_approval_and_runs_once_with_its_token() {
     assert_eq!(approval["title"], "Orders · Add order");
     assert_eq!(approval["operation"], "create");
     assert!(approval["details"].as_str().unwrap().contains("tea"));
-    assert_eq!(
-        approval["details"],
-        "분류: create\nInput: {\"item\":\"tea\"}"
-    );
+    assert_eq!(approval["details"], "Input: {\"item\":\"tea\"}");
     assert!(sent.borrow().is_empty());
     let token = approval["token"].as_str().unwrap().to_owned();
     let mut changed = args.clone();

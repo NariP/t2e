@@ -218,9 +218,10 @@ test("a bot chat is offered only bot chat actions from its first turn", () => {
 test("a bot gets one managed project card and only approval forwards its token", async (t) => {
   const args = { action: "create", name: "Research" };
   const card = {
-    title: "작업용 프로젝트 만들기 · Research",
-    details: "조직: work",
+    title: "Create work project · Research",
+    details: "Organization: work",
     operation: "create",
+    purpose: "createProject",
     token: "one-time",
     projectDecision: "project-approval-1",
   };
@@ -234,7 +235,7 @@ test("a bot gets one managed project card and only approval forwards its token",
       },
       respond(event) {
         if (event.type === "approval") {
-          approvals.push([event.id, event.title, event.details, event.operation]);
+          approvals.push([event.id, event.title, event.details, event.operation, event.purpose]);
           return { type: "answer", id: event.id, allow };
         }
         if (event.type === "app_tool") {
@@ -246,7 +247,9 @@ test("a bot gets one managed project card and only approval forwards its token",
         }
       },
     });
-    assert.deepEqual(approvals, [[card.projectDecision, card.title, card.details, card.operation]]);
+    assert.deepEqual(approvals, [
+      [card.projectDecision, card.title, card.details, card.operation, card.purpose],
+    ]);
     const expected = [["start_project", args]];
     if (allow) expected.push(["start_project", { ...args, confirmToken: card.token }]);
     assert.deepEqual(calls, expected);

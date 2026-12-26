@@ -93,16 +93,17 @@ async function runAppTool(args: {action: string; input: string}): Promise<ToolRe
  ({result,input:parsed}=await answerToolQuestion(result,parsed,ask,next=>appRequest(args.action,next)) as {result: ToolResult; input: any});
  const required=approvalRequired(result);
  if(required){
-  const approval=await ask('permission',required.title,required.details,undefined,args.action==="start_project"?required.projectDecision:undefined,undefined,required.operation);
+  const projectDecision=args.action==="start_project"?required.projectDecision:undefined;
+  const approval=await ask('permission',required.title,required.details,undefined,projectDecision,undefined,{operation:required.operation,purpose:projectDecision?required.purpose:undefined});
   if(!approval.allow)return {error:'The user canceled the run.'};
   result=await appRequest(args.action,{...parsed,confirmToken:required.token},required.projectDecision?30*60_000:undefined);
  }
  return result;
 }
-function approvalRequired(result: ToolResult): {title: string; details: string; token: string; operation?: string; projectDecision?: string} | null{
+function approvalRequired(result: ToolResult): {title: string; details: string; token: string; operation?: string; purpose?: string; projectDecision?: string} | null{
  const value=(result as {approvalRequired?: unknown} | null)?.approvalRequired as Record<string, unknown> | undefined;
  if(!value||typeof value.title!=='string'||typeof value.token!=='string')return null;
- return {title:value.title,details:typeof value.details==='string'?value.details:'',token:value.token,projectDecision:typeof value.projectDecision==="string"?value.projectDecision:undefined,operation:typeof value.operation==='string'?value.operation:undefined};
+ return {title:value.title,details:typeof value.details==='string'?value.details:'',token:value.token,projectDecision:typeof value.projectDecision==="string"?value.projectDecision:undefined,operation:typeof value.operation==='string'?value.operation:undefined,purpose:typeof value.purpose==='string'?value.purpose:undefined};
 }
 function toolWait(action: string,input: {action?: unknown; timeoutSeconds?: unknown}): number | undefined{
  if(action!=='terminal'||input?.action!=='run')return undefined;
@@ -145,7 +146,7 @@ const finish: Finish = async (status, error, reason) => {
   } catch {}
   input.close();
 }
-function ask(kind: 'permission' | 'question', title: string, details?: string | ApprovalPresentation, questions?: unknown[], id: string = randomUUID(), signal: AbortSignal = runAbort.signal, operation?: string): Promise<AskReply> {
+function ask(kind: 'permission' | 'question', title: string, details?: string | ApprovalPresentation, questions?: unknown[], id: string = randomUUID(), signal: AbortSignal = runAbort.signal, codes: {operation?: string; purpose?: string} = {}): Promise<AskReply> {
   if(signal.aborted)return Promise.resolve({allow:false});
   return new Promise<AskReply>(resolve=>{
     const abort=()=>{pending.delete(id);emit({type:'resolved',id});settle({allow:false});};
@@ -154,7 +155,7 @@ function ask(kind: 'permission' | 'question', title: string, details?: string | 
     signal.addEventListener('abort',abort,{once:true});
     const presentation=typeof details==='object'?details:undefined;
     const fallback=presentation?.blocks.find(block=>block.kind==='command')?.body??presentation?.reason;
-    emit({ type: "approval", id, kind, title:kind==='question'?text('Needs your review','확인이 필요해요'):title, details:kind==='question'?undefined:fallback??details, presentation, questions, ...(operation?{operation}:{}) });
+    emit({ type: "approval", id, kind, title:kind==='question'?text('Needs your review','확인이 필요해요'):title, details:kind==='question'?undefined:fallback??details, presentation, questions, ...(codes.operation?{operation:codes.operation}:{}), ...(codes.purpose?{purpose:codes.purpose}:{}) });
   });
 }
 input.on("line", async (line) => {

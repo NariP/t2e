@@ -33,6 +33,11 @@ function QuestionText({ text }: { text: string }) {
     </span>
   );
 }
+const legacyKoreanProjectCreationTitle = "작업용 프로젝트 만들기 · ";
+function asksToCreateProject(a: Approval) {
+  if (a.kind !== "approval") return false;
+  return a.purpose === "createProject" || a.title.startsWith(legacyKoreanProjectCreationTitle);
+}
 export function ApprovalCard({
   approval: a,
   onAnswer,
@@ -45,7 +50,7 @@ export function ApprovalCard({
   const t = useText();
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
-  if (localFolders && a.kind === "approval" && a.title.startsWith("작업용 프로젝트 만들기 · "))
+  if (localFolders && asksToCreateProject(a))
     return <ProjectCreationCard key={a.id} decision={a.id} title={a.title} onAnswer={onAnswer} />;
   if (a.kind === "gitConnection")
     return <GitConnectionCard key={a.id} approval={a} onAnswer={onAnswer} />;

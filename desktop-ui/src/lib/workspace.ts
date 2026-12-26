@@ -28,6 +28,7 @@ export type Memory = {
   sourceSession: string | null;
   updatedAt: string;
 };
+export type ApprovalPurpose = "createProject";
 export type Approval = {
   presentation?: ApprovalPresentation;
   repository?: string;
@@ -46,6 +47,7 @@ export type Approval = {
   title: string;
   details: string;
   operation?: Operation;
+  purpose?: ApprovalPurpose;
   questions?: {
     id?: string;
     question: string;

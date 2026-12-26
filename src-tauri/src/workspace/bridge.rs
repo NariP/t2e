@@ -710,6 +710,9 @@ fn ask(db: &Connection, request: &Request, event: &Value) -> Result<(), String> 
         }
         _ => json!({}),
     };
+    if !question && event["purpose"] == super::tools::projects::CREATE_PROJECT_PURPOSE {
+        options["purpose"] = event["purpose"].clone();
+    }
     if let Some(card) = presentation {
         options["presentation"] = card.clone();
     }

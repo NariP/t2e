@@ -7,6 +7,8 @@ pub mod folders;
 mod managed;
 mod transfer;
 
+pub(crate) const CREATE_PROJECT_PURPOSE: &str = "createProject";
+
 pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     if ctx.read_only {
         return Err("This conversation is read-only; it cannot start or manage projects.".into());

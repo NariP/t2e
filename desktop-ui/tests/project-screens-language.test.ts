@@ -218,6 +218,48 @@ const cases: Case[] = [
     },
   },
   {
+    name: "project creation approval",
+    setup: 'import { ApprovalCard } from "./components/approval-card";',
+    component:
+      '<ApprovalCard approval={{ id: "d2", kind: "approval", purpose: "createProject", title: "Create work project · Film", details: "" }} onAnswer={async () => {}} />',
+    invoke: (command) =>
+      command === "workspace_project_folder"
+        ? {
+            bot: false,
+            stamp: "1",
+            target: "/a/film",
+            parent: "/a",
+            names: [],
+            count: 0,
+            bytes: 0,
+            org: "Personal",
+          }
+        : null,
+    en: { text: ["Create work project · Film", "Location · /a/film", "Change location"] },
+    ko: { text: ["Create work project · Film", "만들 위치 · /a/film", "위치 변경"] },
+  },
+  {
+    name: "project creation approval stored before its purpose code",
+    setup: 'import { ApprovalCard } from "./components/approval-card";',
+    component:
+      '<ApprovalCard approval={{ id: "d3", kind: "approval", title: "작업용 프로젝트 만들기 · Film", details: "" }} onAnswer={async () => {}} />',
+    invoke: (command) =>
+      command === "workspace_project_folder"
+        ? {
+            bot: false,
+            stamp: "1",
+            target: "/a/film",
+            parent: "/a",
+            names: [],
+            count: 0,
+            bytes: 0,
+            org: "Personal",
+          }
+        : null,
+    en: { text: ["작업용 프로젝트 만들기 · Film", "Location · /a/film", "Change location"] },
+    ko: { text: ["작업용 프로젝트 만들기 · Film", "만들 위치 · /a/film", "위치 변경"] },
+  },
+  {
     name: "project screen wording",
     setup: `import { useText } from "./features/organizations/language";
       import { paneText } from "./components/project-desk-text";

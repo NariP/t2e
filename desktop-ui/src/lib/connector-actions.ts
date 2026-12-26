@@ -54,14 +54,16 @@ export function draftDetails(
   return lines;
 }
 
-const TAGGED = /^분류: (create|read|update|delete)$/u;
+const LEGACY_KOREAN_OPERATION_LINE = /^분류: (create|read|update|delete)$/u;
 export function classifiedPrompt(
   prompt: string,
   options?: { operation?: unknown } | null,
 ): { title: string; details: string; operation?: Operation } {
   const lines = prompt.split("\n");
-  const tagged = lines.findIndex((line, index) => index > 0 && TAGGED.test(line));
-  const written = tagged > 0 ? lines[tagged]?.match(TAGGED)?.[1] : undefined;
+  const tagged = lines.findIndex(
+    (line, index) => index > 0 && LEGACY_KOREAN_OPERATION_LINE.test(line),
+  );
+  const written = tagged > 0 ? lines[tagged]?.match(LEGACY_KOREAN_OPERATION_LINE)?.[1] : undefined;
   const operation = [options?.operation, written].find(isOperation);
   if (!operation) return { title: prompt, details: "" };
   return {

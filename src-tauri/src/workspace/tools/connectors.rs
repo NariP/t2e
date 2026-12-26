@@ -232,7 +232,7 @@ pub(super) fn call_with(
         Ok(result) => Ok(json!({"result": result})),
         Err(e) if e == crate::artifacts::NEEDS_CONFIRMATION && !confirmed => {
             let language = crate::language::Language::read(ctx.root);
-            let mut details = vec![format!("분류: {operation}")];
+            let mut details = vec![];
             if let Some(body) = &input {
                 let body = body.to_string().chars().take(1500).collect::<String>();
                 details.push(language.text(format!("Input: {body}"), format!("입력: {body}")));

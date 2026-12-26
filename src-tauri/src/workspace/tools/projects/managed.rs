@@ -90,9 +90,10 @@ pub(super) fn create(
         format!("Organization: {shown_org}\nPath: {path}"),
         format!("조직: {shown_org}\n경로: {path}"),
     );
-    let title = format!(
-        "작업용 프로젝트 만들기 · {}",
-        name.replace(char::is_control, " ")
+    let shown_name = name.replace(char::is_control, " ");
+    let title = language.text(
+        format!("Create work project · {shown_name}"),
+        format!("작업용 프로젝트 만들기 · {shown_name}"),
     );
     if args.get("confirmToken").is_none_or(Value::is_null) {
         let files = transfer::inspect(&root, ctx.db, ctx.thread)?;
@@ -120,6 +121,7 @@ pub(super) fn create(
         let mut card =
             approval(ctx, args, &key, title, details, "create")?.ok_or("Missing approval")?;
         card["approvalRequired"]["projectDecision"] = json!(decision);
+        card["approvalRequired"]["purpose"] = json!(super::CREATE_PROJECT_PURPOSE);
         ctx.db
             .execute(
                 "INSERT INTO project_folder_cards(token,decision,target,stamp) VALUES(?,?,?,?)",

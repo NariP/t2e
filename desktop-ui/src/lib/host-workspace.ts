@@ -61,6 +61,7 @@ type PendingDecision = DecisionRow & {
   options?: {
     repository?: string;
     operation?: unknown;
+    purpose?: unknown;
     presentation?: Session["approvals"][number]["presentation"];
     code?: Session["approvals"][number]["code"];
   } | null;
@@ -288,6 +289,7 @@ function toApproval(d: PendingDecision): Session["approvals"][number] {
     kind: d.kind,
     ...(classified?.operation ? classified : approvalText(d.kind, d.prompt)),
     ...(d.options?.presentation ? { presentation: d.options.presentation } : {}),
+    ...(d.options?.purpose === "createProject" ? { purpose: "createProject" as const } : {}),
     ...(questions ? { questions } : {}),
   };
 }

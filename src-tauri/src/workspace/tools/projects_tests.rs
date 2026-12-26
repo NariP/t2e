@@ -336,6 +336,22 @@ fn bot_chat(f: &mut Fixture, projects: Vec<String>) -> (String, String) {
 }
 
 #[test]
+fn create_approval_carries_its_purpose_and_an_english_title() {
+    crate::language::pretend_system_language(crate::language::Language::English);
+    let f = fixture();
+    let proposal = manage(
+        &f,
+        &f.today_thread,
+        json!({"action":"create","name":"Research Notes","org":"work"}),
+    )
+    .unwrap();
+    let card = &proposal["approvalRequired"];
+    assert_eq!(card["title"], "Create work project · Research Notes");
+    assert_eq!(card["purpose"], "createProject");
+    assert!(card["projectDecision"].is_string());
+}
+
+#[test]
 fn create_waits_for_approval_then_connects_once_with_the_original_name() {
     crate::language::pretend_system_language(crate::language::Language::Korean);
     let f = fixture();
@@ -346,6 +362,7 @@ fn create_waits_for_approval_then_connects_once_with_the_original_name() {
     let proposal = manage(&f, thread, args.clone()).unwrap();
     let card = &proposal["approvalRequired"];
     assert_eq!(card["title"], "작업용 프로젝트 만들기 · Research Notes");
+    assert_eq!(card["purpose"], "createProject");
     assert_eq!(
         card["details"],
         format!("조직: work\n경로: {}", target.display())
@@ -965,6 +982,7 @@ fn project_cards_folder_warnings_and_refusals_follow_the_display_language() {
             "There is a link pointing outside the folder, so it can't be moved automatically.",
             "Choose a work folder without spaces, other than your home or the app data folder.",
             "Choose an existing folder.",
+            "Create work project · Film",
         ),
         (
             Language::Korean,
@@ -977,9 +995,22 @@ fn project_cards_folder_warnings_and_refusals_follow_the_display_language() {
             "폴더 밖을 가리키는 링크가 있어 자동으로 옮길 수 없어요.",
             "홈이나 앱 데이터 폴더를 제외하고 공백 없는 작업 폴더를 선택해 주세요.",
             "기존 폴더를 선택해 주세요.",
+            "작업용 프로젝트 만들기 · Film",
         ),
     ];
-    for (language, connect, place, disconnect, folder, path, files, link, refused, missing) in cases
+    for (
+        language,
+        connect,
+        place,
+        disconnect,
+        folder,
+        path,
+        files,
+        link,
+        refused,
+        missing,
+        created,
+    ) in cases
     {
         pretend_system_language(language);
         let mut f = fixture();
@@ -1047,7 +1078,7 @@ fn project_cards_folder_warnings_and_refusals_follow_the_display_language() {
         )
         .unwrap();
         let meta = &card["approvalRequired"];
-        assert_eq!(meta["title"], "작업용 프로젝트 만들기 · Film");
+        assert_eq!(meta["title"], created);
         let details = meta["details"].as_str().unwrap();
         assert!(details.starts_with(path), "{details}");
         assert!(details.contains(files), "{details}");

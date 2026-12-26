@@ -1747,3 +1747,39 @@ printf '%s\n' '{"type":"task_answer","outcome":{"status":"partial","answer":"pro
     assert!(!body.contains("—"), "{body}");
     assert!(!body.contains("--"), "{body}");
 }
+
+#[test]
+fn an_approval_keeps_a_known_purpose_code_for_the_screen() {
+    let f = fixture();
+    let db = database(f.profile.path()).unwrap();
+    let runner = agent("ask");
+    let run = request(&f, &runner, RunnerId::Codex);
+    ask(&db,&run,&json!({"id":"project","kind":"permission","title":"Create work project · Film","details":"Path: /a","operation":"create","purpose":"createProject"})).unwrap();
+    ask(
+        &db,
+        &run,
+        &json!({"id":"other","kind":"permission","title":"Tool","purpose":"somethingElse"}),
+    )
+    .unwrap();
+    ask(&db,&run,&json!({"id":"asked","kind":"question","title":"Tool","purpose":"createProject","questions":[{"question":"Which?"}]})).unwrap();
+    let pending = model::query(
+        &db,
+        serde_json::from_value(json!({"kind":"pendingDecisions","thread":f.thread})).unwrap(),
+    )
+    .unwrap();
+    let options = |id: &str| {
+        pending
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap()["options"]
+            .clone()
+    };
+    assert_eq!(
+        options("project"),
+        json!({"operation":"create","purpose":"createProject"})
+    );
+    assert_eq!(options("other"), json!({}));
+    assert_eq!(options("asked"), json!({}));
+}
