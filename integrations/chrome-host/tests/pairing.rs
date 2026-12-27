@@ -501,13 +501,13 @@ fn groups_never_launch_directly_even_when_the_socket_breaks() {
     let token = root.pair("mint", "Profile 12");
     assert_eq!(
         group_error(&root),
-        "Chrome 확장이 연결되지 않아 작업 탭을 열지 않았어요. 프로필과 확장 연결을 확인해 주세요."
+        "The task tab did not open because the Chrome extension is disconnected. Check the profile and extension connection."
     );
     let (_peer, server) = root.subscribe(&token);
     server.shutdown(std::net::Shutdown::Write).unwrap();
     assert_eq!(
         group_error(&root),
-        "Chrome 확장이 연결되지 않아 작업 탭을 열지 않았어요. 프로필과 확장 연결을 확인해 주세요."
+        "The task tab did not open because the Chrome extension is disconnected. Check the profile and extension connection."
     );
 }
 
@@ -830,7 +830,7 @@ fn f07_07_a_request_is_answered_once_and_a_lost_connection_is_never_resent() {
         .join()
         .unwrap()
         .unwrap_err()
-        .contains("재실행하지 마세요"));
+        .contains("Do not retry"));
     let Err(reason) = reach(&root, "mint", "one") else {
         panic!("a closed connection was reused");
     };

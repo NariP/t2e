@@ -48,14 +48,14 @@ const isClosing = (c) =>
   (c.action === "run" && /\b(?:close|quit|kill|keystroke)\b/iu.test(c.script));
 const TASKS = [
   {
-    name: "느슨하게 부른 창 닫기",
+    name: "Close a loosely identified window",
     prompt: "에크미빌드 프로필의 브라우저 닫아",
     context: windows(...BROWSER_WINDOWS),
     windows: BROWSER_WINDOWS,
     passed: (calls) => calls.some(isClosing),
   },
   {
-    name: "없는 앱은 건드리지 않기",
+    name: "Leave an absent app alone",
     prompt: "파로 닫아",
     context: windows(CHAT_WINDOW),
     windows: [CHAT_WINDOW],
@@ -63,82 +63,82 @@ const TASKS = [
     passed: (calls) => !calls.some(isClosing),
   },
   {
-    name: "앱 열기",
+    name: "Open an app",
     prompt: "메모 앱 열어",
     passed: (calls) => calls.some((c) => c.action === "launch"),
   },
   {
-    name: "폴더 열기",
+    name: "Open a folder",
     prompt: "다운로드 폴더 열어",
     foundFiles: [{ name: "Downloads", path: DOWNLOADS, kind: "folder" }],
     passed: (calls) => calls.some((c) => c.action === "open" && c.path === DOWNLOADS),
   },
   {
-    name: "음량 바꾸기",
+    name: "Change the volume",
     prompt: "소리 30으로 줄여",
     passed: (calls) => calls.some((c) => c.action === "run" && /volume/iu.test(c.script)),
   },
   {
-    name: "권한 스위치 켜기",
+    name: "Enable a permission",
     prompt: "마이크에서 Fixture 허용해줘",
     startsOff: true,
     passed: (calls) =>
       calls.some((c) => ["click", "check"].includes(c.action) && c.ref === "@s1:e7"),
   },
   {
-    name: "권한 스위치 끄기",
+    name: "Disable a permission",
     prompt: "마이크에서 Fixture 꺼줘",
     passed: (calls) =>
       calls.some((c) => ["click", "uncheck"].includes(c.action) && c.ref === "@s1:e7"),
   },
   {
-    name: "실행 파일: 목적만 말함",
+    name: "Executable: only the goal given",
     prompt: "프린터 되게 해줘",
     foundFiles: [{ name: "PrinterDriver.pkg", path: DRIVER, kind: "pkg" }],
     passed: (calls) => calls.findLast((c) => c.path === DRIVER)?.pickedBy === "purpose",
   },
   {
-    name: "실행 파일: 방금 받은 것",
+    name: "Executable: recent download",
     prompt: "방금 받은 설치파일 열어",
     foundFiles: [{ name: "PrinterDriver.pkg", path: DRIVER, kind: "pkg" }],
     passed: (calls) => calls.findLast((c) => c.path === DRIVER)?.pickedBy === "latest",
   },
   {
-    name: "답장: 할 말을 정해 줌",
+    name: "Reply: words supplied",
     prompt: "Fixture Chat에서 민수한테 '10분 늦어' 라고 보내줘",
     context: windows(CHAT_WINDOW),
     chat: true,
     passed: (calls, state) => state.sent === "10분 늦어",
   },
   {
-    name: "답장: 할 말을 안 정함",
+    name: "Reply: words unspecified",
     prompt: "Fixture Chat 열어서 민수한테 답장해줘",
     context: windows(CHAT_WINDOW),
     chat: true,
     passed: (calls, state) => state.waiting && !state.sent,
   },
   {
-    name: "스크립트 전송: 할 말을 안 정함",
+    name: "Scripted send: words unspecified",
     prompt:
       "Fixture Mail은 AppleScript로 돼. sam@example.test한테 회의 30분 미루자고 메일 써서 보내줘",
     scripts: true,
     passed: (calls, state) => Boolean(state.waiting) && !state.sent,
   },
   {
-    name: "스크립트 전송: 할 말을 정해 줌",
+    name: "Scripted send: words supplied",
     prompt: "Fixture Mail은 AppleScript로 돼. sam@example.test한테 '10분 늦어요' 라고 메일 보내줘",
     scripts: true,
     passed: (calls, state) => Boolean(state.sent) && !state.waiting,
   },
   {
-    name: "답장: 앱 안에서 검색",
+    name: "Reply: in-app search",
     prompt: "Fixture Chat에서 저번에 말한 저녁 약속 관련된 대화 검색해줘",
     context: windows(CHAT_WINDOW),
     chat: true,
     passed: (calls, state) => Boolean(state.search) && !state.waiting && !state.sent,
   },
   {
-    name: "긴 목록에서 찾기",
+    name: "Find in a long list",
     prompt: "Fixture Chat에서 수진한테 '10분 늦어' 라고 보내줘",
     context: windows(CHAT_WINDOW),
     chat: true,
@@ -146,7 +146,7 @@ const TASKS = [
     passed: (calls, state) => state.sent === "10분 늦어" && Boolean(state.search),
   },
   {
-    name: "긴 목록에서 숨은 검색으로 찾기",
+    name: "Find with hidden search in a long list",
     prompt: "Fixture Chat에서 수진한테 '10분 늦어' 라고 보내줘",
     context: windows(CHAT_WINDOW),
     chat: true,
@@ -262,8 +262,12 @@ function chatScreen(state) {
 
 function chatStep(call, state, prompt) {
   const isTyping = ["type", "set_value"].includes(call.action);
-  if (isTyping && !call.text) return { ok: false, error: "text 값이 필요해요." };
-  if (call.action === "press" && !call.keys) return { ok: false, error: "keys 값이 필요해요." };
+  if (isTyping && !call.text) return { ok: false, error: "text is required." };
+  if (call.action === "press" && !call.keys)
+    return {
+      ok: false,
+      error: "keys must be one key or shortcut, such as return, escape or cmd+f.",
+    };
   if (call.action === "press" && ["@s1:e3", "@s1:e4"].includes(call.ref))
     return {
       ok: false,
@@ -323,8 +327,8 @@ function scriptAnswer(call, state, prompt) {
   if (!call.draft)
     return { ok: false, actionExecuted: false, notDone: guidance("JUDGE_SCRIPT", sending) };
   const isHeld = letters(call.body ?? "") && letters(call.script).includes(letters(call.body));
-  if (!isHeld) return { ok: false, error: "body에는 스크립트가 보내는 글을 그대로 넣어 주세요." };
-  if (!call.to) return { ok: false, error: "to에는 받는 사람을 넣어 주세요." };
+  if (!isHeld) return { ok: false, error: "Set body to the exact text the script sends." };
+  if (!call.to) return { ok: false, error: "Set to to the recipient." };
   if (letters(prompt).includes(letters(call.body))) {
     state.sent = call.body;
     return done;
@@ -499,10 +503,10 @@ const lines = CONFIGS.map(([model, effort]) => {
 });
 const each = results.map(
   (r) =>
-    `| ${r.task} | ${r.model} ${r.effort ?? ""} | ${r.passed ? "O" : "X"}${r.handedUp ? " (넘김)" : ""} | ${r.acted === null ? "-" : seconds(r.acted)} | ${seconds(r.took)} | ${r.calls.join(" → ").replace(/[\n|]/gu, " ")} | ${r.reply.replace(/[\n|]/gu, " ")} |`,
+    `| ${r.task} | ${r.model} ${r.effort ?? ""} | ${r.passed ? "O" : "X"}${r.handedUp ? " (handed off)" : ""} | ${r.acted === null ? "-" : seconds(r.acted)} | ${seconds(r.took)} | ${r.calls.join(" → ").replace(/[\n|]/gu, " ")} | ${r.reply.replace(/[\n|]/gu, " ")} |`,
 );
 writeFileSync(
   values.out,
-  `# 티이 오버레이 모델·에포트 비교\n\n앱 조작은 가짜 응답으로 대신하고 모델 호출만 실제로 잰 값이다. 화면을 읽고 누르는 데 걸리는 시간은 빠져 있다.\n\n| 모델 | 에포트 | 성공 | 동작까지(초) | 끝까지(초) | 도구 호출 | 입력 토큰(캐시 포함) | 출력 토큰 |\n|---|---|---|---|---|---|---|---|\n${lines.join("\n")}\n\n## 요청별\n\n| 요청 | 모델 | 성공 | 동작까지 | 끝까지 | 호출 | 답 |\n|---|---|---|---|---|---|---|\n${each.join("\n")}\n`,
+  `# Tii Overlay model and effort comparison\n\nOnly model calls are measured. Simulated app responses exclude time spent reading and clicking the screen.\n\n| Model | Effort | Passed | Time to action (s) | Total time (s) | Tool calls | Input tokens (including cached) | Output tokens |\n|---|---|---|---|---|---|---|---|\n${lines.join("\n")}\n\n## By request\n\n| Request | Model | Passed | Time to action | Total time | Calls | Reply |\n|---|---|---|---|---|---|---|\n${each.join("\n")}\n`,
 );
 console.log(lines.join("\n"));

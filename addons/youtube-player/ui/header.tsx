@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { useText } from "@/features/organizations/language";
 import "./player.css";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -8,6 +9,7 @@ import { useState } from "react";
 import { YoutubePlayerControls } from "./controls.tsx";
 import { useNowPlayingYoutubePlayer } from "./state.ts";
 export function YoutubePopover({ org, onOpen, onVisibilityChange }: AddonHeaderProps) {
+  const t = useText();
   const [open, setOpen] = useState(false);
   const changeOpen = (value: boolean) => {
     setOpen(value);
@@ -25,7 +27,7 @@ export function YoutubePopover({ org, onOpen, onVisibilityChange }: AddonHeaderP
           variant="ghost"
           size="icon-sm"
           className="youtube-header-trigger"
-          aria-label="음악 플레이어"
+          aria-label={t("Music player", "음악 플레이어")}
           data-playing={snapshot?.player.ready && !snapshot.player.paused}
         >
           <Music2 size={18} strokeWidth={1.6} />
@@ -36,13 +38,13 @@ export function YoutubePopover({ org, onOpen, onVisibilityChange }: AddonHeaderP
         align="end"
         sideOffset={10}
         collisionPadding={12}
-        aria-label="음악 플레이어"
+        aria-label={t("Music player", "음악 플레이어")}
       >
         <div className="youtube-mini-heading">
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="YouTube 계정 및 재생목록 설정"
+            aria-label={t("YouTube account and playlist settings", "YouTube 계정 및 재생목록 설정")}
             onClick={openSettings}
           >
             <Settings2 size={16} />
@@ -61,9 +63,9 @@ export function YoutubePopover({ org, onOpen, onVisibilityChange }: AddonHeaderP
           </>
         ) : (
           <div className="youtube-mini-empty">
-            <p>재생할 음악을 선택해 주세요.</p>
+            <p>{t("Choose music to play.", "재생할 음악을 선택해 주세요.")}</p>
             <Button variant="outline" onClick={openSettings}>
-              YouTube 열기
+              {t("Open YouTube", "YouTube 열기")}
             </Button>
           </div>
         )}

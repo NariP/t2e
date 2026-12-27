@@ -30,7 +30,11 @@ export async function buildExtension(output = join(root, ".out")) {
   const identity = JSON.parse(await readFile(join(source, "identity.json"), "utf8"));
   try {
     await mkdir(folder);
+    await mkdir(join(folder, "_locales", "en"), { recursive: true });
+    await mkdir(join(folder, "_locales", "ko"), { recursive: true });
     for (const file of [
+      "_locales/en/messages.json",
+      "_locales/ko/messages.json",
       "client.mjs",
       "open-tab.mjs",
       "wake-tabs.mjs",
@@ -73,6 +77,7 @@ export async function buildExtension(output = join(root, ".out")) {
     );
     const manifest = {
       manifest_version: 3,
+      default_locale: "en",
       minimum_chrome_version: "125",
       name: "T2E Browser",
       version: "0.2.0",

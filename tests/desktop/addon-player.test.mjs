@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { cp } from "node:fs/promises";
+import { cp, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { installFromFolder, ui } from "./addon-helpers.mjs";
+import { installDirect, installFromFolder, ui } from "./addon-helpers.mjs";
 import { pageHost } from "./addon-page-host.mjs";
 import { openApp } from "./app.mjs";
 
@@ -16,6 +16,41 @@ const tracks = [
   { id: "abcdefghijk", title: "First song", url: "https://www.youtube.com/watch?v=abcdefghijk" },
   { id: "lmnopqrstuv", title: "Second song", url: "https://www.youtube.com/watch?v=lmnopqrstuv" },
 ];
+
+test("the English YouTube header opens the music player and account settings", async (t) => {
+  const app = await openApp(t, { language: "en", sections: { organizations } });
+  const read = async (file) =>
+    JSON.parse(await readFile(join("addons/youtube-player", file), "utf8"));
+  await installDirect(
+    app,
+    {
+      manifest: await read("artifact.json"),
+      files: { "panels/player.json": await read("panels/player.json") },
+    },
+    "local:/synthetic/youtube",
+  );
+  const view = await app.restart();
+  const player = await view.find(
+    () => view.doc.querySelector('header.topbar [aria-label="Music player"]'),
+    "music player",
+  );
+  player.click();
+  const popover = await view.find(
+    () => view.doc.querySelector('.youtube-mini-popover[aria-label="Music player"]'),
+    "English player",
+  );
+  assert.match(popover.textContent, /Choose music to play\./);
+  popover.querySelector('[aria-label="YouTube account and playlist settings"]').click();
+  const settings = await view.find(
+    () => view.doc.querySelector('.youtube-panel [aria-label="YouTube settings"]'),
+    "settings toggle",
+  );
+  settings.click();
+  await view.find(
+    () => view.doc.querySelector('.youtube-panel [aria-label="YouTube account"]'),
+    "account settings",
+  );
+});
 
 test("AC-18 a song keeps playing after its tab is closed, the header mini player shows the advanced position and pauses it, and the reopened tab shows the same paused position", async (t) => {
   const site = pageHost();

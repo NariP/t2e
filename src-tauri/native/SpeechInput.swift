@@ -6,22 +6,30 @@ import OSLog
 private let speechLog = Logger(subsystem: "app.t2e.desktop", category: "speech-input")
 private let listeningLimit: TimeInterval = 5 * 60
 
-func speechFailureMessage(_ error: NSError) -> String {
+private func speechText(_ locale: String, _ en: String, _ ko: String) -> String {
+    locale == "ko-KR" ? ko : en
+}
+
+private func missingMicrophone(_ locale: String) -> String {
+    speechText(locale, "No microphone was found. Check the sound input in System Settings.", "사용할 마이크를 찾지 못했어요. 시스템 설정의 사운드 입력을 확인해 주세요.")
+}
+
+func speechFailureMessage(_ error: NSError, _ locale: String) -> String {
     var current: NSError? = error
     for _ in 0..<8 {
         guard let value = current else { break }
         if value.domain == "kLSRErrorDomain" && value.code == 201 {
-            return "이 Mac의 받아쓰기가 꺼져 있어요. 시스템 설정 → 키보드 → 받아쓰기를 켠 뒤 다시 시도해 주세요."
+            return speechText(locale, "Dictation is off on this Mac. Turn on Dictation under Keyboard in System Settings and try again.", "이 Mac의 받아쓰기가 꺼져 있어요. 시스템 설정 → 키보드 → 받아쓰기를 켠 뒤 다시 시도해 주세요.")
         }
         if value.domain == "kAFAssistantErrorDomain" && value.code == 1110 {
-            return "음성이 들리지 않았어요. 마이크를 누르고 다시 말해 주세요."
+            return speechText(locale, "No voice was heard. Press the microphone and speak again.", "음성이 들리지 않았어요. 마이크를 누르고 다시 말해 주세요.")
         }
         if value.domain == "kAFAssistantErrorDomain" && [1101, 1107].contains(value.code) {
-            return "Mac의 음성 인식 연결이 끊겼어요. 마이크를 눌러 새로 시작해 주세요."
+            return speechText(locale, "Your Mac lost its connection to speech recognition. Press the microphone to start again.", "Mac의 음성 인식 연결이 끊겼어요. 마이크를 눌러 새로 시작해 주세요.")
         }
         current = value.userInfo[NSUnderlyingErrorKey] as? NSError
     }
-    return "음성을 인식하지 못했어요. 마이크를 눌러 다시 시도해 주세요."
+    return speechText(locale, "Speech recognition failed. Press the microphone to try again.", "음성을 인식하지 못했어요. 마이크를 눌러 다시 시도해 주세요.")
 }
 
 #if compiler(>=6.2) && !T2E_OLDER_SPEECH_ONLY
@@ -156,7 +164,7 @@ private final class SpeechInput: @unchecked Sendable {
 
     func start(_ newID: String, _ locale: String, _ callback: @escaping Callback) {
         guard id == nil else {
-            let data = try! JSONSerialization.data(withJSONObject: ["id": newID, "state": "error", "message": "다른 입력창에서 음성 입력 중이에요.", "text": ""])
+            let data = try! JSONSerialization.data(withJSONObject: ["id": newID, "state": "error", "message": speechText(locale, "Dictation is active in another input field.", "다른 입력창에서 음성 입력 중이에요."), "text": ""])
             String(data: data, encoding: .utf8)!.withCString { callback($0) }
             return
         }
@@ -167,14 +175,14 @@ private final class SpeechInput: @unchecked Sendable {
             DispatchQueue.main.async {
                 guard self.id == newID else { return }
                 guard status == .authorized else {
-                    self.finish("error", "시스템 설정 → 개인정보 보호 및 보안 → 음성 인식에서 T2E를 허용해 주세요.")
+                    self.finish("error", speechText(locale, "Allow T2E under Speech Recognition in System Settings → Privacy & Security.", "시스템 설정 → 개인정보 보호 및 보안 → 음성 인식에서 T2E를 허용해 주세요."))
                     return
                 }
                 AVCaptureDevice.requestAccess(for: .audio) { allowed in
                     DispatchQueue.main.async {
                         guard self.id == newID else { return }
                         guard allowed else {
-                            self.finish("error", "시스템 설정 → 개인정보 보호 및 보안 → 마이크에서 T2E를 허용해 주세요.")
+                            self.finish("error", speechText(locale, "Allow T2E under Microphone in System Settings → Privacy & Security.", "시스템 설정 → 개인정보 보호 및 보안 → 마이크에서 T2E를 허용해 주세요."))
                             return
                         }
                         self.record(newID)
@@ -210,7 +218,7 @@ private final class SpeechInput: @unchecked Sendable {
         } catch {
             let error = error as NSError
             speechLog.error("Audio engine start failed: domain=\(error.domain, privacy: .public) code=\(error.code)")
-            finish("error", "마이크를 시작하지 못했어요. 다른 앱의 마이크 사용과 사운드 입력을 확인해 주세요.")
+            finish("error", speechText(locale, "The microphone could not start. Check other apps using the microphone and the sound input settings.", "마이크를 시작하지 못했어요. 다른 앱의 마이크 사용과 사운드 입력을 확인해 주세요."))
             return false
         }
     }
@@ -222,7 +230,7 @@ private final class SpeechInput: @unchecked Sendable {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else {
-            finish("error", "사용할 마이크를 찾지 못했어요. 시스템 설정의 사운드 입력을 확인해 주세요.")
+            finish("error", missingMicrophone(locale))
             return
         }
         input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in dictation.append(buffer) }
@@ -250,7 +258,7 @@ private final class SpeechInput: @unchecked Sendable {
                     guard self.id == id else { return }
                     if self.stopping && !self.transcript.isEmpty { self.finish("done"); return }
                     guard !self.stopping, self.transcript.isEmpty else {
-                        self.finish("error", speechFailureMessage(error))
+                        self.finish("error", speechFailureMessage(error, self.locale))
                         return
                     }
                     self.stopAudio()
@@ -268,7 +276,7 @@ private final class SpeechInput: @unchecked Sendable {
     func recordWithRecognizer(_ id: String) {
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: locale)),
               recognizer.isAvailable, recognizer.supportsOnDeviceRecognition else {
-            finish("error", "On-device dictation is unavailable for this language. Enable dictation in System Settings, then try again.")
+            finish("error", speechText(locale, "On-device dictation is unavailable for this language. Enable dictation in System Settings, then try again.", "이 언어에서는 기기 내 받아쓰기를 사용할 수 없어요. 시스템 설정에서 받아쓰기를 켠 뒤 다시 시도해 주세요."))
             return
         }
         self.recognizer = recognizer
@@ -280,7 +288,7 @@ private final class SpeechInput: @unchecked Sendable {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else {
-            finish("error", "사용할 마이크를 찾지 못했어요. 시스템 설정의 사운드 입력을 확인해 주세요.")
+            finish("error", missingMicrophone(locale))
             return
         }
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in request.append(buffer) }
@@ -296,7 +304,7 @@ private final class SpeechInput: @unchecked Sendable {
                 if let error = error as NSError? {
                     speechLog.error("Recognition failed: domain=\(error.domain, privacy: .public) code=\(error.code) stopping=\(self.stopping)")
                     if self.stopping && !self.transcript.isEmpty { self.finish("done") }
-                    else { self.finish("error", speechFailureMessage(error)) }
+                    else { self.finish("error", speechFailureMessage(error, self.locale)) }
                 }
             }
         }

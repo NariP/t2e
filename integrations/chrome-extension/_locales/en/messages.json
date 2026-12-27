@@ -1,0 +1,188 @@
+{
+  "title": {
+    "message": "Connect T2E"
+  },
+  "checking": {
+    "message": "Checking…"
+  },
+  "pairingCode": {
+    "message": "T2E pairing code"
+  },
+  "connect": {
+    "message": "Connect to T2E"
+  },
+  "explanation": {
+    "message": "T2E handles web requests in the paired Chrome profile without bringing other apps or the active tab to the front."
+  },
+  "inspect": {
+    "message": "Review this tab"
+  },
+  "shareTab": {
+    "message": "Share current site"
+  },
+  "pause": {
+    "message": "Pause"
+  },
+  "resume": {
+    "message": "Resume"
+  },
+  "revoke": {
+    "message": "Disconnect"
+  },
+  "connected": {
+    "message": "Connected"
+  },
+  "paused": {
+    "message": "Paused"
+  },
+  "pairingNeeded": {
+    "message": "Pairing required"
+  },
+  "webTab": {
+    "message": "Open this popup on an HTTP or HTTPS tab."
+  },
+  "expired": {
+    "message": "The pairing code is invalid or expired. Check the code in T2E."
+  },
+  "pairFirst": {
+    "message": "Pair this Chrome profile first."
+  },
+  "disconnected": {
+    "message": "This Chrome profile was disconnected."
+  },
+  "resumeProfile": {
+    "message": "Resume the paused profile."
+  },
+  "failed": {
+    "message": "Check failed"
+  },
+  "unavailable": {
+    "message": "T2E could not be reached. Open the app and try again."
+  },
+  "shared": {
+    "message": "Shared: $1"
+  },
+  "review": {
+    "message": "Review this tab"
+  },
+  "scroll": {
+    "message": "Scroll"
+  },
+  "search": {
+    "message": "Enter search terms"
+  },
+  "navigate": {
+    "message": "Go to page"
+  },
+  "click": {
+    "message": "Click button"
+  },
+  "attach": {
+    "message": "Choose attachments"
+  },
+  "publish": {
+    "message": "Publish"
+  },
+  "https": {
+    "message": "Open this popup on an HTTPS tab."
+  },
+  "reviewAgain": {
+    "message": "Review this tab again."
+  },
+  "permission": {
+    "message": "Allow page actions to work on this tab."
+  },
+  "resumePaired": {
+    "message": "Resume this paired profile."
+  },
+  "tabChanged": {
+    "message": "The selected tab changed. Review this tab again."
+  },
+  "link": {
+    "message": "Choose a link on the reviewed site."
+  },
+  "action": {
+    "message": "Choose an available action."
+  },
+  "procedure": {
+    "message": "Choose a reviewed browser procedure."
+  },
+  "version": {
+    "message": "This procedure was saved for another site or version."
+  },
+  "fallback": {
+    "message": "The page action failed. Review this tab again."
+  },
+  "pairChrome": {
+    "message": "Pair this Chrome profile first."
+  },
+  "profileChanged": {
+    "message": "The paired profile changed. Review this tab again."
+  },
+  "shareStep": {
+    "message": "Share the last step’s result"
+  },
+  "connectionChanged": {
+    "message": "The Chrome connection changed. Review this tab again."
+  },
+  "expiredGrant": {
+    "message": "Sharing permission expired or was already used."
+  },
+  "result": {
+    "message": "You can see the result in the Chat."
+  },
+  "profileUnavailable": {
+    "message": "The profile is disconnected or paused."
+  },
+  "clickInput": {
+    "message": "Click the selected file input on the page, choose a file and review this tab again."
+  },
+  "chooseAgain": {
+    "message": "Choose a file and review this tab again."
+  },
+  "sent": {
+    "message": "The publish request was sent. Check the result on the site."
+  },
+  "up": {
+    "message": "Scroll up"
+  },
+  "down": {
+    "message": "Scroll down"
+  },
+  "query": {
+    "message": "Search terms"
+  },
+  "chooseFile": {
+    "message": "Choose attachments on the page"
+  },
+  "reviewPost": {
+    "message": "Review post"
+  },
+  "confirmPost": {
+    "message": "Confirm publishing the selected files"
+  },
+  "saveSteps": {
+    "message": "Save reviewed steps"
+  },
+  "saved": {
+    "message": "The reviewed steps were saved for this site."
+  },
+  "dispatched": {
+    "message": "Request sent"
+  },
+  "uncertain": {
+    "message": "Result unknown"
+  },
+  "history": {
+    "message": "View saved procedure"
+  },
+  "download": {
+    "message": "Download SKILL.md"
+  },
+  "publishQuestion": {
+    "message": "Publish $1 selected file(s) to $2?"
+  },
+  "previous": {
+    "message": "Previous post: $1 · $2"
+  }
+}

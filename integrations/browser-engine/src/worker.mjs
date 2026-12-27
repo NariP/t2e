@@ -200,16 +200,16 @@ export class Service {
     } catch (error) {
       if (error instanceof DeadlineExceeded) {
         throw new ValueError(
-          "Chrome 연결을 기다리고 있어요. 기존 연결 요청을 유지하므로 새 승인 요청이나 앱 재시작 없이 status로 다시 확인하세요. 아직 페이지 작업은 실행하지 않았어요.",
+          "Waiting for Chrome. Keep the existing connection request. Check status again without requesting approval or restarting the app. No page action has run.",
         );
       }
       if (this.connectTasks.get(endpoint) === task) this.connectTasks.delete(endpoint);
       if (req?.extensionTransport)
         throw new ValueError(
-          "Chrome 확장 연결이 종료됐어요. 같은 조직의 확장 연결을 확인하세요. 원격 디버깅 승인은 필요하지 않아요. 변경은 결과 확인 전 재전송하지 마세요.",
+          "The Chrome extension disconnected. Check the extension connection in the same organization. Remote debugging approval is unnecessary. Verify the result before resending changes.",
         );
       throw new ValueError(
-        "Chrome 연결이 종료됐어요. 등록된 프로필로 다시 연결해야 해요. Chrome이 새 연결 승인을 요구할 수 있어요. 변경 요청은 재전송 전에 결과를 확인하세요.",
+        "Chrome disconnected. Reconnect with the registered profile. Chrome may ask for approval again. Verify the result before resending changes.",
       );
     }
   }
@@ -592,14 +592,14 @@ export class Service {
           }
           if (read)
             throw new ValueError(
-              `페이지 읽기 시간 초과 (단계: ${phase}). 탭 목록 연결과 페이지 응답은 별개예요. 이 읽기 요청은 클릭·입력을 실행하지 않았어요. 탭을 확인한 뒤 reload로 같은 탭을 새로고침할 수 있어요. 미저장 내용이 있으면 먼저 확인하세요.`,
+              `Page read timed out (phase: ${phase}). The tab list and page respond separately. This read did not click or type. Check the tab and unsaved work before using reload on the same tab.`,
             );
           throw new ValueError(
-            `페이지 작업 시간 초과 (단계: ${phase}). 일부 변경이 실행됐을 수 있으니 결과를 읽기 전 재전송하지 마세요. 새로고침은 reload를 사용하며 이전 동작을 반복하지 않아요.`,
+            `Page action timed out (phase: ${phase}). Some changes may have run. Read the result before retrying. Use reload to refresh without repeating the action.`,
           );
         }
         throw new ValueError(
-          "Chrome 응답 시간이 지났어요. 승인창 또는 멈춘 탭을 확인해 주세요. 변경이 일부 실행됐을 수 있으니 새 화면을 읽기 전에는 재전송하지 마세요.",
+          "Chrome timed out. Check for an approval prompt or a stalled tab. Some changes may have run. Read the new screen before resending.",
         );
       }
     });
@@ -615,7 +615,7 @@ export class Service {
     const browser = this.connections.get(endpoint);
     return (
       !browser?.isConnected() ||
-      /확장 연결이 (바뀌|끊)|has been closed|Target closed|Session closed|Connection closed/i.test(
+      /Extension connection changed|has been closed|Target closed|Session closed|Connection closed/i.test(
         String(error?.message ?? ""),
       )
     );

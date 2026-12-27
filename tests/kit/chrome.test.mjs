@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cp, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -58,6 +59,22 @@ test("F17-04 packaging builds from an allowlist and binds the extension ID to th
   const id = [...keyHash].map((c) => String.fromCharCode(97 + Number.parseInt(c, 16))).join("");
   assert.equal(id, built.identity.extensionId);
   assert.equal(manifest.name, "T2E Browser");
+  assert.equal(manifest.default_locale, "en");
+  for (const [locale, title] of [
+    ["ko", "T2E 연결"],
+    ["en", "Connect T2E"],
+  ]) {
+    const messages = JSON.parse(
+      await readFile(join(built.directory, "_locales", locale, "messages.json"), "utf8"),
+    );
+    assert.equal(messages.title.message, title);
+    const archived = execFileSync("unzip", [
+      "-p",
+      built.archive,
+      `_locales/${locale}/messages.json`,
+    ]);
+    assert.deepEqual(JSON.parse(archived.toString()), messages);
+  }
   assert.deepEqual([...manifest.permissions].sort(), [
     "activeTab",
     "alarms",

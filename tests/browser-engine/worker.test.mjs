@@ -280,7 +280,7 @@ browserTest("tabs bypass pending page operation and timeout releases session", a
       const tabs = await f.service.handle({ ...f.req, args: { action: "tabs" } });
       assert.ok(tabs.tabs.length);
       assert.equal(pending.done, false);
-      await assert.rejects(pending.promise, valueError(/응답 시간/));
+      await assert.rejects(pending.promise, valueError(/Chrome timed out/));
     });
   } finally {
     world.evaluate = evaluate;
@@ -308,7 +308,7 @@ browserTest("timeout after write does not replay and bounds cleanup", async (f) 
           { op: "click", selector: "button" },
           { op: "wait", selector: "#never", timeoutMs: 20000 },
         ]),
-        valueError(/응답 시간/),
+        valueError(/Chrome timed out/),
       );
     });
   } finally {
@@ -632,7 +632,7 @@ browserTest("a read retries once after the transport drops; a write does not", a
     calls++;
     if (failures-- > 0)
       throw new Error(
-        "Protocol error (Target.getTargets): 확장 연결이 바뀌었어요. 새 화면부터 확인하세요.",
+        "Protocol error (Target.getTargets): Extension connection changed. Read the new screen first.",
       );
     return realTargets(...args);
   };
@@ -652,7 +652,7 @@ browserTest("a read retries once after the transport drops; a write does not", a
       extensionTransport: true,
       args: { action: "execute", revision: "x", steps: [{ op: "click", selector: "button" }] },
     }),
-    /확장 연결이 바뀌었어요/,
+    /Extension connection changed/,
   );
   assert.equal(calls, 1);
 });

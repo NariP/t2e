@@ -215,7 +215,14 @@ test("popup saves a reviewable recipe and one redacted receipt after a deliberat
   const state = { token: "paired-a" };
   const shared = [];
   let posts = 0;
+  const ko = JSON.parse(
+    await readFile("integrations/chrome-extension/_locales/ko/messages.json", "utf8"),
+  );
   const api = {
+    i18n: {
+      getUILanguage: () => "ko",
+      getMessage: (key, values) => ko[key].message.replace(/\$(\d)/gu, (_, n) => values[n - 1]),
+    },
     runtime: {
       sendNativeMessage: async (_host, data) => {
         shared.push(data);

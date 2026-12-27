@@ -8,7 +8,11 @@ const html = await readFile(new URL("popup.html", extension), "utf8");
 const css = await readFile(new URL("popup.css", extension), "utf8");
 const settled = () => new Promise((resolve) => setImmediate(resolve));
 
-async function popup(t, initial) {
+async function popup(t, initial, language = "ko") {
+  const messagesByName = await readFile(
+    new URL(`_locales/${language}/messages.json`, extension),
+    "utf8",
+  ).then(JSON.parse);
   const { window } = new JSDOM(html);
   const doc = window.document;
   const style = doc.createElement("style");
@@ -20,6 +24,10 @@ async function popup(t, initial) {
   let status = initial;
   const tab = { id: 3, url: "https://example.invalid/path?private=1" };
   const chrome = {
+    i18n: {
+      getUILanguage: () => language,
+      getMessage: (key, value) => messagesByName[key].message.replace("$1", () => String(value[0])),
+    },
     storage: {
       local: {
         get: async () => ({ ...storage }),
@@ -150,11 +158,13 @@ test("an expired code leaves pairing available for a desktop-issued hex code", a
 
 test("sharing exposes only the site origin and permission prompts have Korean feedback", async (t) => {
   const { el, chrome, tab, messages } = await popup(t, "paired");
-  await el("shareTab").onclick();
+  el("shareTab").click();
+  await settled();
   assert.equal(messages.find((m) => m.action === "shareTab").origin, "https://example.invalid");
   assert.equal(el("error").textContent, "공유 완료: https://example.invalid");
   tab.url = "chrome://settings";
-  await el("shareTab").onclick();
+  el("shareTab").click();
+  await settled();
   assert.equal(el("error").textContent, "웹페이지(HTTP/HTTPS) 탭에서 열어 주세요.");
   assert.equal(messages.filter((m) => m.action === "shareTab").length, 1);
   chrome.permissions.request = async () => false;
@@ -166,4 +176,14 @@ test("an unavailable desktop app does not leave the popup checking indefinitely"
   const { el } = await popup(t, "offline");
   assert.equal(el("status").textContent, "확인 실패");
   assert.match(el("error").textContent, /티투이.*다시 시도/);
+});
+
+test("English popup follows Chrome's UI language", async (t) => {
+  const { doc, el, checkState } = await popup(t, "paired", "en");
+  assert.equal(doc.title, "Connect T2E");
+  checkState("Connected", true);
+  assert.equal(el("inspect").textContent, "Review this tab");
+  el("shareTab").click();
+  await settled();
+  assert.equal(el("error").textContent, "Shared: https://example.invalid");
 });

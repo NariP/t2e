@@ -119,7 +119,12 @@ async function start() {
   const { value: code } = await host.send({ op: "issue", org: "mint" });
   await popup.locator('input[name="code"]').fill(code);
   await popup.locator("#pair button").click();
-  await popup.locator("#status", { hasText: "연결됨" }).waitFor();
+  const statusText = await popup.evaluate(() => ({
+    connected: chrome.i18n.getMessage("connected"),
+    paused: chrome.i18n.getMessage("paused"),
+  }));
+  assert.ok(statusText.connected && statusText.paused);
+  await popup.locator("#status", { hasText: statusText.connected }).waitFor();
   await user.bringToFront();
   const call = async (sid, args, extra = {}) => {
     const reached = await host.send({ op: "endpoint", org: "mint", sid, title: `Talk ${sid}` });
@@ -142,7 +147,20 @@ async function start() {
     if (!reply.ok) throw Error(reply.error);
     return reply.value;
   };
-  return { root, native, site, server, host, engine, context, worker, user, popup, call };
+  return {
+    root,
+    native,
+    site,
+    server,
+    host,
+    engine,
+    context,
+    worker,
+    user,
+    popup,
+    call,
+    statusText,
+  };
 }
 
 before(async () => {
@@ -292,7 +310,7 @@ test(
       "the first click",
     );
     await world.popup.locator("#pause").click();
-    await world.popup.locator("#status", { hasText: "일시정지됨" }).waitFor();
+    await world.popup.locator("#status", { hasText: world.statusText.paused }).waitFor();
     await refused;
     const attached = await world.worker.evaluate(async () =>
       (await chrome.debugger.getTargets()).filter((t) => t.extensionId === chrome.runtime.id),
@@ -301,7 +319,7 @@ test(
     await assert.rejects(world.call("a", { action: "snapshot" }), /paused/i);
     assert.equal(await pageAt("/work").evaluate("window.saves"), 2);
     await world.popup.locator("#resume").click();
-    await world.popup.locator("#status", { hasText: "연결됨" }).waitFor();
+    await world.popup.locator("#status", { hasText: world.statusText.connected }).waitFor();
     const again = await world.call("a", { action: "snapshot" });
     assert.ok(again.revision);
     assert.equal(await pageAt("/work").evaluate("window.saves"), 2);

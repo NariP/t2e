@@ -1,4 +1,5 @@
-import { CONTROL, VIDEO_ONLY } from "./page-scripts.ts";
+import { currentText } from "../../../desktop-ui/src/lib/translation.ts";
+import { VIDEO_ONLY, controlScript } from "./page-scripts.ts";
 
 const ACTIONS = [
   "play",
@@ -18,13 +19,15 @@ const ACTIONS = [
 const EXCLUSIVE = ["play", "search_play", "next"];
 
 export function pageRequest(action: string, value?: number) {
-  if (!ACTIONS.includes(action)) throw new Error("지원하지 않는 재생 제어입니다.");
+  const t = currentText();
+  if (!ACTIONS.includes(action))
+    throw new Error(t("This playback control is not supported.", "지원하지 않는 재생 제어입니다."));
   if (action === "volume" && !(Number.isFinite(value) && Number(value) >= 0 && Number(value) <= 1))
-    throw new Error("음량 범위 오류");
+    throw new Error(t("The volume is out of range.", "음량 범위 오류"));
   if (action === "seek" && !(Number.isFinite(value) && Number(value) >= 0))
-    throw new Error("재생 위치 오류");
+    throw new Error(t("The playback position is invalid.", "재생 위치 오류"));
   return {
-    source: CONTROL,
+    source: controlScript(t),
     input: {
       action,
       value: value ?? null,

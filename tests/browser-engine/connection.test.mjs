@@ -57,7 +57,7 @@ test("timeout cancel and two sessions reuse one pending approval", async () => {
         (r) =>
           r.status === "rejected" &&
           r.reason instanceof ValueError &&
-          r.reason.message.includes("기존 연결 요청을 유지"),
+          r.reason.message.includes("Keep the existing connection request"),
       ),
     );
     const pending = tracked(service.connectTasks.get(ENDPOINT));
@@ -96,7 +96,7 @@ test("failed connection can recover and shutdown cancels wait", async () => {
   const service = new Service({ chromium: { connectOverCDP: connect } });
   await assert.rejects(
     service.connection(ENDPOINT),
-    (error) => error instanceof ValueError && /연결이 종료/.test(error.message),
+    (error) => error instanceof ValueError && /Chrome disconnected/.test(error.message),
   );
   const browser = { isConnected: () => true };
   connect.impl = async () => browser;
