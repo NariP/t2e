@@ -230,10 +230,6 @@ export function ContextUsagePanel({ session }: { session?: Session }) {
   );
 }
 
-export function ContextUsageDetails({ session }: { session?: Session }) {
-  return <ContextUsagePanel session={session} />;
-}
-
 export function ContextIndicator({ session }: { session?: Session }) {
   const t = useText();
   const [expanded, setExpanded] = useState(false);

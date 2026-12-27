@@ -107,7 +107,7 @@ fn full_report(prior: &Memory, size: usize) -> Value {
         .all_lines()
         .into_iter()
         .filter_map(|(slot, i, l)| {
-            let (log, reason) = super::migration::classify(l, false);
+            let (log, reason) = super::work_log_lines::classify(l);
             log.then(|| {
                 let mut item = described(i, l);
                 item["section"] = json!(slot_name(slot));
@@ -383,7 +383,7 @@ fn has_uuid_pair(line: &str) -> bool {
 const MEMORY_CLEANED: &str = "[Bot memory cleaned] Lasting rules and facts from earlier chats moved into the cleaned bot memory and a journal backup.\nWork only from the latest repository state and the current request.";
 
 fn is_stale_other_line(line: &str) -> bool {
-    if super::migration::classify(line, false).0 {
+    if super::work_log_lines::classify(line).0 {
         return true;
     }
     let lower = line.to_ascii_lowercase();

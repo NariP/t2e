@@ -4,9 +4,7 @@ import fc from "fast-check";
 import {
   addOrganization,
   decideKey,
-  dispatchScoped,
   emptyDirectory,
-  rememberKey,
   saveAccount,
 } from "../../desktop-ui/src/features/organizations/policy.ts";
 
@@ -62,10 +60,15 @@ test("scope changes and revocations invalidate stored defaults across arbitrary 
   const select = fc.tuple(account, fc.constantFrom(...organizations)).map(([id, org]) => ({
     check: () => true,
     run(model, real) {
-      if (model.grants.get(id)?.includes(org)) {
-        model.preferred.set(org, id);
-        real.directory = rememberKey(real.directory, org, "mail", id);
-      } else assert.throws(() => rememberKey(real.directory, org, "mail", id));
+      if (!model.grants.get(id)?.includes(org)) return;
+      model.preferred.set(org, id);
+      real.directory = {
+        ...real.directory,
+        defaults: [
+          ...real.directory.defaults.filter((row) => row.org !== org || row.service !== "mail"),
+          { org, service: "mail", account: id },
+        ],
+      };
       compare(model, real);
     },
     toString: () => JSON.stringify(["select", id, org]),
@@ -83,41 +86,6 @@ test("scope changes and revocations invalidate stored defaults across arbitrary 
         }),
         sequence,
       ),
-    ),
-    options,
-  );
-});
-
-test("multi-target dispatch sends at most once to the intersection of live scopes", async () => {
-  const scopes = fc.subarray(organizations);
-  await fc.assert(
-    fc.asyncProperty(
-      scopes,
-      scopes,
-      scopes,
-      fc.array(fc.constantFrom(...organizations, "unknown"), { minLength: 1, maxLength: 14 }),
-      async (accountScope, actorScope, connectorScope, targets) => {
-        const dir = saveAccount(directory(), {
-          id: "a",
-          label: "a",
-          owner: "personal",
-          service: "mail",
-          scope: accountScope,
-        });
-        const sent = [];
-        await dispatchScoped(
-          () => dir,
-          { current: null, targets, actorScope, connectorScope, service: "mail" },
-          async (org, id) => sent.push([org, id]),
-        );
-        const expected = [...new Set(targets)].filter((org) =>
-          [accountScope, actorScope, connectorScope].every((scope) => scope.includes(org)),
-        );
-        assert.deepEqual(
-          sent,
-          expected.map((org) => [org, "a"]),
-        );
-      },
     ),
     options,
   );

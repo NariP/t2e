@@ -72,7 +72,6 @@
     "src-tauri/src/artifacts/gmail.rs": 15,
     "src-tauri/src/artifacts/google.rs": 44,
     "src-tauri/src/artifacts/manifest.rs": 20,
-    "src-tauri/src/artifacts/market.rs": 1,
     "src-tauri/src/artifacts/mcp.rs": 9,
     "src-tauri/src/artifacts/oci.rs": 13,
     "src-tauri/src/artifacts/resources.rs": 29,

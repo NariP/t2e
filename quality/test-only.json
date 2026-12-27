@@ -1,6 +1,6 @@
 {
   "integrations/chrome-extension/diagnose.mjs": "A person runs it by hand to diagnose the Chrome connection.",
-  "src-tauri/src/artifacts/market.rs::review_file": "Called by the review-market example. Whether the market stays is an open product decision.",
+  "src-tauri/src/artifacts/market.rs::review_file": "A maintainer runs it by hand with cargo run --example review-market to review a package into the recommended marketplace catalog.",
   "src-tauri/src/organizations/clone.rs::bound_header_with": "The desktop test app checks the header a push would carry, reading the secret with its test vault key.",
   "src-tauri/src/organizations/env_import.rs::open_csv": "The desktop test app opens a fixed CSV where the product shows a file picker.",
   "src-tauri/src/remote.rs::set_resume": "The desktop test app sets what a phone resume does without an app window.",

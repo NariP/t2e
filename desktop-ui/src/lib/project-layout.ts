@@ -200,15 +200,6 @@ export function restore(value: unknown, legacy?: unknown): Desk {
   return fresh();
 }
 
-export function retainProjects(d: Desk, ids: Set<string>): Desk {
-  let next = d;
-  for (const tab of d.tabs) {
-    const id = projectId(tab);
-    if (id && !ids.has(id)) next = closeTab(next, tab.id);
-  }
-  return next;
-}
-
 export function reconcileProjects(
   d: Desk,
   removed: Set<string>,

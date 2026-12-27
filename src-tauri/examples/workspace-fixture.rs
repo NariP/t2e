@@ -924,10 +924,7 @@ fn main() -> Result<(), String> {
                         if turn.text.starts_with("Ask first"){Ok(format!("```t2e-decision\n{}\n```",json!({"kind":"question","prompt":"Which tone?","choices":["Formal","Casual"]})))}else if turn.text.starts_with("Design report"){Ok("Design result for report".into())}else if turn.text.starts_with("Review design"){Ok("Peer review passed".into())}else if turn.text.starts_with("Fail once") && std::fs::read(root.0.join("flow-attempted")).map_or(0,|b|b.len())<2{let seen=std::fs::read(root.0.join("flow-attempted")).map_or(0,|b|b.len());std::fs::write(root.0.join("flow-attempted"),vec![b'1';seen+1]).unwrap();Err("Synthetic failure".into())}else{Ok("Step result".into())}
                     })
                 }),
-                "artifact_market" =>t2e::artifacts::market::handle_with_recommended(serde_json::from_value(component).map_err(|e|e.to_string())?,|url|{
-                    let market=match url.host_str(){Some("market-a.example.invalid")=>"a",Some("market-b.example.invalid")=>"b",_=>return Err("Unknown fixture marketplace".into())};
-                    serde_json::from_slice(&std::fs::read(root.0.join(format!("fixture-catalog-{market}.json"))).map_err(|e|e.to_string())?).map_err(|e|e.to_string())
-                },||match std::fs::read(root.0.join("fixture-recommended.json")){
+                "artifact_market" =>t2e::artifacts::market::handle_with_recommended(serde_json::from_value(component).map_err(|e|e.to_string())?,||match std::fs::read(root.0.join("fixture-recommended.json")){
                     Ok(bytes)=>serde_json::from_slice(&bytes).map_err(|e|e.to_string()),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(json!({"schemaVersion":1,"name":"Recommended packages","packages":[]})),Err(e)=>Err(e.to_string())
                 },|repo,commit,path|{
                     if repo=="https://private.example.invalid/sketchbook.git"&&root.0.join("fixture-private-permission").is_file(){return Ok(t2e::artifacts::InstallPreview{origin:format!("git:{repo}"),commit:Some(commit.to_owned()),bundle:t2e::artifacts::at_commit_at(&root.0.join("fixture-private-repository"),commit,path)?});}

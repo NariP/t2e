@@ -510,16 +510,8 @@
   },
   {
     "suite": "node",
-    "file": "tests/organization-chat.test.mjs",
-    "name": "AC-32 creates and selects a Git author inside current organization, later chat observes same default",
-    "ids": [
-      "AC-32"
-    ]
-  },
-  {
-    "suite": "node",
     "file": "tests/organization-preferences.test.mjs",
-    "name": "all five bot grades and the polish row resolve model and effort per runner with an independent fallback",
+    "name": "the tier table lists all five bot grades and the polish row and stores model and effort per runner",
     "ids": [
       "F03-10"
     ]
@@ -580,14 +572,6 @@
     "name": "F08-17 the Claude bridge lets normal git push, fetch, pull, clone and gh commands run",
     "ids": [
       "F08-17"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/performance/messages.test.mjs",
-    "name": "an unchanged refresh retains all 500 objects; a new reply adds one reference and an edited rating replaces one",
-    "ids": [
-      "performance-contracts"
     ]
   },
   {
@@ -1775,32 +1759,7 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
-    "name": "today::bots::migration::tests::the_classifier_marks_dated_status_versions_and_task_ids_as_work_log_and_keeps_rules_and_facts",
-    "ids": [
-      "F03-12"
-    ]
-  },
-  {
-    "suite": "rust",
-    "file": "src-tauri/src/lib.rs",
-    "name": "today::bots::migration::tests::a_preview_lists_moves_and_keeps_with_reasons_and_writes_nothing",
-    "ids": [
-      "F03-12"
-    ]
-  },
-  {
-    "suite": "rust",
-    "file": "src-tauri/src/lib.rs",
-    "name": "today::bots::migration::tests::apply_moves_lines_into_the_log_in_one_transaction_and_running_it_again_changes_nothing",
-    "ids": [
-      "F03-12",
-      "F03-22"
-    ]
-  },
-  {
-    "suite": "rust",
-    "file": "src-tauri/src/lib.rs",
-    "name": "today::bots::migration::tests::a_failed_apply_leaves_memory_and_log_untouched",
+    "name": "today::bots::work_log_lines::tests::the_classifier_marks_dated_status_versions_and_task_ids_as_work_log_and_keeps_rules_and_facts",
     "ids": [
       "F03-12"
     ]
@@ -2957,9 +2916,9 @@
     ]
   },
   {
-    "suite": "node",
-    "file": "tests/desktop/imported-data.test.mjs",
-    "name": "project_reconnect lists disconnected imported projects, requires approval card confirmation, keeps project disconnected on deny, and preserves ID and history on approve",
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::model::tests::adding_the_saved_folder_again_continues_the_disconnected_project_with_its_conversations_and_attachments",
     "ids": [
       "AC-25"
     ]

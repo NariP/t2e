@@ -12,12 +12,12 @@ pub mod feed;
 pub mod followups;
 #[path = "history.rs"]
 pub(crate) mod history;
-#[path = "imported_folders.rs"]
-pub(crate) mod imported_folders;
 #[path = "journal.rs"]
 pub mod journal;
 #[path = "memory_tools.rs"]
 pub(crate) mod memory_tools;
+#[path = "project_folders.rs"]
+pub(crate) mod project_folders;
 #[path = "relay.rs"]
 pub mod relay;
 #[path = "run_context.rs"]
@@ -293,9 +293,6 @@ pub enum Query {
     },
     Projects,
     RendererIndex,
-    ImportedProjects {
-        org: String,
-    },
     Bots,
     BotTasks {
         id: String,
@@ -400,11 +397,6 @@ pub enum Mutation {
         space: String,
     },
     ConnectProject {
-        path: String,
-        org: String,
-    },
-    ReconnectImportedProject {
-        id: String,
         path: String,
         org: String,
     },
@@ -538,7 +530,6 @@ pub fn query(db: &Connection, q: Query) -> Result<Value> {
         Query::Entries(filter)=>journal::list(db,filter),
         Query::Memories{space}=>rows(db,"SELECT json_object('id',m.id,'category',m.category,'text',m.body)
             FROM memories m JOIN spaces s ON s.id=m.space_id WHERE m.space_id=? AND (m.org='' OR m.org=s.org) ORDER BY m.id DESC",[space]),
-        Query::ImportedProjects{org} => rows(db,"SELECT json_object('id',s.id,'name',s.name,'org',s.org,'path',s.path) FROM spaces s JOIN imported_project_folders f ON f.project_id=s.id WHERE f.approved=0 AND s.org=? ORDER BY s.name,s.id",[org]),
         Query::RendererIndex => {
             let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Deferred).map_err(error)?;
             let projects = query(&tx, Query::Projects)?;
@@ -618,9 +609,7 @@ pub(super) fn mutate_data(db: &mut Connection, m: Mutation) -> Result<super::Mut
         serde_json::from_value(value).map_err(error)
     }
     let folder = match &m {
-        Mutation::ConnectProject { path, .. } | Mutation::ReconnectImportedProject { path, .. } => {
-            Some(imported_folders::validate_folder(path)?)
-        }
+        Mutation::ConnectProject { path, .. } => Some(project_folders::validate_folder(path)?),
         _ => None,
     };
     let tx = db
@@ -798,19 +787,10 @@ pub(super) fn mutate_data(db: &mut Connection, m: Mutation) -> Result<super::Mut
             Reply::Empty
         }
         Mutation::ConnectProject { org, .. } => {
-            Reply::Named(decode(imported_folders::connect_folder(
+            Reply::Named(decode(project_folders::connect_folder(
                 &tx,
                 &org,
                 folder.as_deref().ok_or("Choose a folder.")?,
-                None,
-            )?)?)
-        }
-        Mutation::ReconnectImportedProject { id, org, .. } => {
-            Reply::Named(decode(imported_folders::connect_folder(
-                &tx,
-                &org,
-                folder.as_deref().ok_or("Choose a folder.")?,
-                Some(&id),
             )?)?)
         }
         Mutation::DisconnectProject { id } => {

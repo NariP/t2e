@@ -1,29 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  readOnce,
-  reconcileMessages,
-} from "../../desktop-ui/src/features/workspace/message-feed.ts";
+import { readOnce } from "../../desktop-ui/src/features/workspace/message-feed.ts";
 
-test("an unchanged refresh retains all 500 objects; a new reply adds one reference and an edited rating replaces one", () => {
-  const existing = Array.from({ length: 500 }, (_, i) => ({
-    id: i + 1,
-    text: "reply",
-    role: "assistant",
-    rating: "",
-    feedback: "",
-  }));
-  assert.equal(reconcileMessages(existing, []), existing);
-  assert.equal(reconcileMessages(existing, [{ ...existing[20] }]), existing);
-  const fresh = { ...existing[0], id: 501 };
-  const next = reconcileMessages(existing, [fresh]);
-  assert.equal(next.length, 501);
-  assert.equal(next.filter((m, i) => m !== existing[i]).length, 1);
-  const rated = { ...existing[20], rating: "up" };
-  const edits = reconcileMessages(next, [rated]);
-  assert.equal(edits.filter((m, i) => m !== next[i]).length, 1);
-  assert.equal(edits[20], rated);
-});
 test("simultaneous identical list reads share transport; a failed read is retryable", async () => {
   let calls = 0;
   let resume;

@@ -295,7 +295,7 @@ fn build(
         )
         .map_err(error)?;
         let connected =
-            crate::workspace::model::imported_folders::connect_folder(&tx, org, &canonical, None)?;
+            crate::workspace::model::project_folders::connect_folder(&tx, org, &canonical)?;
         let id = connected["id"]
             .as_str()
             .ok_or("Failed to connect project.")?;

@@ -8,7 +8,8 @@ fn lookup(db: &Connection, data: Value) -> Value {
     query(db, serde_json::from_value(data).unwrap()).unwrap()
 }
 #[test]
-fn project_reconnects_without_removing_files_or_history() {
+fn adding_the_saved_folder_again_continues_the_disconnected_project_with_its_conversations_and_attachments(
+) {
     let profile = tempdir().unwrap();
     let folder = tempdir().unwrap();
     std::fs::write(folder.path().join("kept"), b"present").unwrap();
@@ -22,10 +23,42 @@ fn project_reconnects_without_removing_files_or_history() {
         json!({"kind":"connectProject","path":folder.path(),"org":"company"})
     )
     .is_err());
+    let thread = action(
+        &mut db,
+        json!({"kind":"newThread","space":key,"title":"Earlier work"}),
+    )
+    .unwrap()["id"]
+        .clone();
+    let thread_id = thread.as_str().unwrap();
+    db.execute(
+        "INSERT INTO messages(thread_id,role,body) VALUES(?1,'user','Keep this history')",
+        [thread_id],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO media_links(thread_id,digest,name) VALUES(?1,'digest','notes.txt')",
+        [thread_id],
+    )
+    .unwrap();
     action(&mut db, json!({"kind":"disconnectProject","id":key})).unwrap();
     assert_eq!(lookup(&db, json!({"kind":"projects"})), json!([]));
     assert!(folder.path().join("kept").is_file());
     assert_eq!(action(&mut db, connect).unwrap()["id"], key);
+    let threads = lookup(
+        &db,
+        json!({"kind":"threads","space":key,"search":"","archived":false}),
+    );
+    assert_eq!(threads.as_array().unwrap().len(), 1);
+    assert_eq!(threads[0]["id"], thread);
+    let kept: (i64, i64) = db
+        .query_row(
+            "SELECT (SELECT count(*) FROM messages WHERE thread_id=?1 AND body='Keep this history'),
+                    (SELECT count(*) FROM media_links WHERE thread_id=?1 AND name='notes.txt')",
+            [thread_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(kept, (1, 1));
 }
 #[test]
 fn conversations_are_scoped_searchable_and_only_archived_ones_can_be_erased() {

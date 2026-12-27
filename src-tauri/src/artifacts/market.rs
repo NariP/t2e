@@ -1,12 +1,7 @@
-use super::{
-    execution::{send_http, HttpAction},
-    git,
-    manifest::identifier,
-};
+use super::{git, manifest::identifier};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
-use url::Url;
 
 #[derive(Deserialize)]
 #[serde(
@@ -18,8 +13,6 @@ use url::Url;
 pub enum Market {
     Recommended,
     Reviewed { package_id: String },
-    List { url: String },
-    Preview { url: String, package_id: String },
 }
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
@@ -46,12 +39,10 @@ fn title(s: &str) -> bool {
 }
 pub fn handle(
     req: Market,
-    read: impl FnOnce(&Url) -> Result<Value, String>,
     checkout: impl FnOnce(&str, &str, Option<&str>) -> Result<git::InstallPreview, String>,
 ) -> Result<Value, String> {
     handle_with_recommended(
         req,
-        read,
         || {
             serde_json::from_str(include_str!("../../../marketplace/recommended.json"))
                 .map_err(|e| e.to_string())
@@ -61,22 +52,13 @@ pub fn handle(
 }
 pub fn handle_with_recommended(
     req: Market,
-    read: impl FnOnce(&Url) -> Result<Value, String>,
     recommended: impl FnOnce() -> Result<Value, String>,
     checkout: impl FnOnce(&str, &str, Option<&str>) -> Result<git::InstallPreview, String>,
 ) -> Result<Value, String> {
-    let (raw, origin) = match &req {
-        Market::List { url } | Market::Preview { url, .. } => {
-            let normalized = git::remote(url)?;
-            let parsed = Url::parse(&normalized).map_err(|_| "Invalid catalog URL")?;
-            (read(&parsed)?, Some(format!("market:{normalized}")))
-        }
-        Market::Recommended | Market::Reviewed { .. } => (recommended()?, None),
-    };
-    let cat = validate(raw)?;
+    let cat = validate(recommended()?)?;
     let package_id = match req {
-        Market::Preview { package_id, .. } | Market::Reviewed { package_id } => package_id,
-        _ => return Ok(json!(cat)),
+        Market::Reviewed { package_id } => package_id,
+        Market::Recommended => return Ok(json!(cat)),
     };
     let package = cat
         .packages
@@ -94,7 +76,7 @@ pub fn handle_with_recommended(
         return Err("The release does not match the reviewed package and revision.".into());
     }
     Ok(
-        json!({"origin":origin.unwrap_or_else(||format!("git:{}",package.repository)), "commit":package.commit,"bundle":release.bundle}),
+        json!({"origin":format!("git:{}",package.repository), "commit":package.commit,"bundle":release.bundle}),
     )
 }
 fn validate(raw: Value) -> Result<Catalog, String> {
@@ -221,31 +203,9 @@ pub enum MarketplaceReply {
 #[tauri::command]
 pub async fn artifact_market(request: Market) -> Result<MarketplaceReply, String> {
     let value = tauri::async_runtime::spawn_blocking(move || {
-        handle(
-            request,
-            |url| {
-                send_http(
-                    &HttpAction {
-                        auth: Default::default(),
-                        response: Default::default(),
-                        own_server: false,
-                        oracle_cli: false,
-                        public_no_credentials: true,
-                        url: url.clone(),
-                        organization: String::new(),
-                        connector_id: String::new(),
-                        account: None,
-                        requires_auth: false,
-                        method: "GET",
-                        etag: None,
-                        headers: vec![],
-                        body: None,
-                    },
-                    None,
-                )
-            },
-            |repo, commit, path| git::preview_ref_at(repo, Some(commit), path),
-        )
+        handle(request, |repo, commit, path| {
+            git::preview_ref_at(repo, Some(commit), path)
+        })
     })
     .await
     .map_err(|e| e.to_string())??;

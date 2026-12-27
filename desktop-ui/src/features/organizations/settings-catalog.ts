@@ -7,40 +7,6 @@ import {
   setTierRunner,
   tierNames,
 } from "./preferences.ts";
-const aliases: Record<string, string> = {
-  테마: "ui.theme",
-  사이드바: "sidebar.collapsed",
-  "봇 움직임": "bot.motion",
-  "기록 보관 일수": "history.days",
-  "첫 리뷰 실행기": "review.first",
-  "교차 리뷰 실행기": "review.second",
-  디버그: "debug.stalls",
-  가리기: "privacy.enabled",
-  언어: "language",
-  "펫 창": "addon.pet.window",
-  "원격 자동 시작": "remote.restore",
-  "작업 중 잠자기 방지": "sleep.during-work",
-  "잠자기 방지 시간": "sleep.window",
-  "멈춤 경고": "jobs.stall-minutes",
-};
-export function parseSettingCommand(message: string): { key: string; value?: string } | null {
-  if (message.trim() === "/settings") return null;
-  const raw = message.trim().replace(/^\//, "");
-  if (/^(?:settings(?: list)?|설정(?: 목록)?)$/iu.test(raw)) return { key: "*" };
-  const m = /^(?:settings (get|set)|설정 (조회|변경))\s+(.+)$/iu.exec(raw);
-  if (!m?.[3]) return null;
-  const parts = m[3].trim();
-  const key =
-    Object.keys(aliases)
-      .sort((a, b) => b.length - a.length)
-      .find((k) => parts === k || parts.startsWith(`${k} `)) ??
-    parts.split(/\s/u)[0] ??
-    "";
-  const value = parts.slice(key.length).trim();
-  const target = aliases[key] ?? key.toLowerCase();
-  if (/^(?:set|변경)$/iu.test(m[1] ?? m[2] ?? "")) return { key: target, value };
-  return value ? { key: parts.toLowerCase() } : { key: target };
-}
 const basic = [
   "ui.theme",
   "sidebar.collapsed",

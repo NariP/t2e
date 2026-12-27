@@ -15,10 +15,6 @@ export const recommendedList = () =>
   invoke<Catalog>("artifact_market", { request: { op: "recommended" } });
 export const reviewedPackage = (packageId: string) =>
   invoke<SourcePreview>("artifact_market", { request: { op: "reviewed", packageId } });
-export const marketList = (url: string) =>
-  invoke<Catalog>("artifact_market", { request: { op: "list", url } });
-export const marketPackage = (url: string, packageId: string) =>
-  invoke<SourcePreview>("artifact_market", { request: { op: "preview", url, packageId } });
 export type Context = ArtifactContext | null;
 export type SourcePreview = { origin: string; commit: string | null; bundle: Bundle };
 export function artifactRequest<T>(request: Record<string, unknown>) {

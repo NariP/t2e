@@ -14,7 +14,6 @@ pub(crate) fn run(db: &Connection) -> Result<()> {
         [super::model::OVERLAY_NAME],
     )
     .map_err(err)?;
-    super::legacy_baseline::workspace::expired_approvals(db)?;
     db.execute(
         "DELETE FROM restart_resumes WHERE created_at < unixepoch()-30*86400",
         [],

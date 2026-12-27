@@ -1,21 +1,3 @@
-import type { Session } from "./workspace";
-export function projectSessions(
-  sessions: Session[],
-  projectId: string,
-  archived = false,
-  groupId: (id: string) => string = (id) => id,
-) {
-  return sessions
-    .filter(
-      (s) =>
-        groupId(s.projectId) === projectId && !!s.archived === archived && s.kind !== "bot-chat",
-    )
-    .sort(
-      (a, b) =>
-        (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0) || a.id.localeCompare(b.id),
-    );
-}
-
 export function projectGroups(projects: import("./workspace").Project[]) {
   const connected = projects.filter((p) => !p.assistant);
   const path = (s: string | null) => s?.replace(/\/+$/, "") ?? "";

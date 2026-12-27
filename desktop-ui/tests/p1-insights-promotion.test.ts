@@ -43,7 +43,6 @@ async function loadPart2() {
           import { createRoot } from "react-dom/client";
           export {
             SkillPromotionBanner,
-            buildContinueInProjectPrompt,
             resolveOrgScopeBadge,
           } from "./src/components/session-banners.tsx";
           export {
@@ -213,16 +212,6 @@ test("buildLocalInsights and Continue in Project prompt builder compute hotspots
     assert.equal(active.totalTokens, 75);
     assert.equal(active.totalPendingFollowUps, 1);
     assert.equal(summary.hotspots[0]?.title, "Fix flaky test");
-
-    const handoff = mod.buildContinueInProjectPrompt({
-      title: "Architecture check",
-      messages: [
-        { role: "user", text: "Compare queue vs lock design" },
-        { role: "assistant", text: "Recommended 2-tier lock design" },
-      ],
-    });
-    assert.match(handoff, /Architecture check/);
-    assert.match(handoff, /Recommended 2-tier lock design/);
 
     const rootEl = dom.window.document.getElementById("root")!;
     mod.renderInto(rootEl, mod.InsightsPanel, {

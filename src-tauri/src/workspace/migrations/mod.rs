@@ -97,6 +97,13 @@ pub const MIGRATIONS: &[Migration] = &[
         rebuilds: false,
         up: Up::Sql(include_str!("task_changes.sql")),
     },
+    Migration {
+        version: 8,
+        name: "drop_imported_project_folders",
+        destructive: true,
+        rebuilds: false,
+        up: Up::Sql(include_str!("drop_imported_project_folders.sql")),
+    },
 ];
 
 pub const LATEST: i64 = MIGRATIONS[MIGRATIONS.len() - 1].version;

@@ -2,11 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   defaults,
-  modelForTier,
   readPreferences,
 } from "../../desktop-ui/src/features/organizations/preferences.ts";
 import {
-  parseSettingCommand,
   preferenceNames,
   preferenceValue,
   setPreferenceValue,
@@ -30,15 +28,7 @@ function fixtureValueForKey(key) {
   return STATIC_PREFERENCE_VALUES[key];
 }
 
-test("localized settings commands and the typed profile catalog round-trip every cell in saved profiles", () => {
-  assert.deepEqual(parseSettingCommand("설정 변경 봇 움직임 끄기"), {
-    key: "bot.motion",
-    value: "끄기",
-  });
-  assert.deepEqual(parseSettingCommand("settings get tier.build.codex.effort"), {
-    key: "tier.build.codex.effort",
-  });
-  assert.equal(parseSettingCommand("write about settings"), null);
+test("the typed profile catalog round-trips every cell in saved profiles", () => {
   let p = readPreferences({ theme: "system", models: { claude: "", codex: "", gemini: "" } });
   for (const key of preferenceNames()) {
     const testValue = fixtureValueForKey(key);
@@ -60,6 +50,4 @@ test("localized settings commands and the typed profile catalog round-trip every
   assert.equal(preferenceValue(defaults(), "tier.polish.preferred"), "claude");
   for (const refused of ["default", "", "openai"])
     assert.throws(() => setPreferenceValue(p, "tier.lead.preferred", refused), refused);
-  const q = setPreferenceValue(defaults(), "effort.codex", "low");
-  assert.equal(modelForTier(q, "light", "codex").effort, "low");
 });

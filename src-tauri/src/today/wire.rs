@@ -190,31 +190,6 @@ pub struct BotLog {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MemoryMigrationPreview {
-    bot: String,
-    name: String,
-    move_to_log: Vec<bots::migration::Judged>,
-    keep: Vec<bots::migration::Judged>,
-    entries: Vec<bots::migration::Planned>,
-    before_chars: usize,
-    after_chars: usize,
-}
-
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MemoryMigrationResult {
-    bot: String,
-    moved: usize,
-    kept: usize,
-    entries: usize,
-    before_chars: usize,
-    after_chars: usize,
-}
-
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MemoryResetPreview {
     dry_run: bool,
     mode: String,
@@ -318,8 +293,6 @@ pub enum TodayResponse {
     BotHandoff(Option<BotHandoff>),
     Memory(MemoryView),
     Log(BotLog),
-    MigrationPreview(Vec<MemoryMigrationPreview>),
-    Migration(MemoryMigrationResult),
     ResetPreview(MemoryResetPreview),
     Reset(MemoryResetResult),
     OpenBotChat(OpenBotChat),
@@ -364,8 +337,6 @@ pub(super) fn parser(action: &Action) -> fn(Value) -> Result<TodayResponse> {
             bots::Action::Handoff { .. } => |v| Ok(R::BotHandoff(decode(v)?)),
             bots::Action::MemoryView { .. } => |v| Ok(R::Memory(decode(v)?)),
             bots::Action::LogList { .. } => |v| Ok(R::Log(decode(v)?)),
-            bots::Action::MemoryMigrationPreview { .. } => |v| Ok(R::MigrationPreview(decode(v)?)),
-            bots::Action::MemoryMigrationApply { .. } => |v| Ok(R::Migration(decode(v)?)),
             bots::Action::MemoryReset { dry_run: true, .. } => |v| Ok(R::ResetPreview(decode(v)?)),
             bots::Action::MemoryReset { .. } => |v| Ok(R::Reset(decode(v)?)),
             bots::Action::OpenChat { .. } => |v| Ok(R::OpenBotChat(decode(v)?)),

@@ -1668,3 +1668,30 @@ fn split_version() -> i64 {
         .unwrap()
         .version
 }
+
+#[test]
+fn version_8_drops_the_imported_project_marker_table_and_keeps_the_projects() {
+    let root = tempdir().unwrap();
+    let mut db = Connection::open(file(&root)).unwrap();
+    let through_7 = MIGRATIONS.partition_point(|migration| migration.version <= 7);
+    apply(&mut db, root.path(), &MIGRATIONS[..through_7]).unwrap();
+    assert_eq!(version(&db).unwrap(), 7);
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org,path,connected) VALUES('moved','project','Moved','personal','/old/moved',0);
+         INSERT INTO imported_project_folders(project_id,approved) VALUES('moved',0);",
+    )
+    .unwrap();
+    apply(&mut db, root.path(), MIGRATIONS).unwrap();
+    assert_eq!(version(&db).unwrap(), 8);
+    assert!(!model::table_exists(&db, "imported_project_folders").unwrap());
+    assert_eq!(
+        strings(
+            &db,
+            "SELECT name FROM spaces WHERE id='moved' AND connected=0"
+        ),
+        ["Moved"]
+    );
+    let fresh = tempdir().unwrap();
+    let new_install = model::database(fresh.path()).unwrap();
+    assert!(!model::table_exists(&new_install, "imported_project_folders").unwrap());
+}

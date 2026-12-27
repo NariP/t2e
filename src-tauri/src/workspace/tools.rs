@@ -38,7 +38,6 @@ pub use polish::call_with as polish_text_with;
 mod previews;
 pub mod projects;
 mod reads;
-mod reconnect;
 mod releases;
 mod review;
 mod routines;
@@ -296,7 +295,6 @@ dispatch! { ctx, scope, action, args;
     "open_panel" => panels::open(ctx, scope, args, crate::renderer::terminals::Terminals::shared()),
     "terminal" => terminals::call(ctx, scope, args),
     "session_inquiry" => inquiries::call(ctx, scope, args),
-    "project_reconnect" => reconnect::call(ctx, scope, args),
     "browser" => browser::call(ctx, scope, args),
     "github_connection" => github_connection::call(ctx,scope,args),
     "ask_secret" => login_code::call(ctx,scope,args),

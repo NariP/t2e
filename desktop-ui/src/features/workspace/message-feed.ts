@@ -2,26 +2,6 @@ import type { StoredMessage } from "@/lib/ipc.generated";
 
 export type Message = StoredMessage;
 
-export function reconcileMessages(previous: Message[], incoming: Message[]): Message[] {
-  if (!incoming.length) return previous;
-  const known = new Map(previous.map((row) => [row.id, row]));
-  let changed = false;
-  for (const row of incoming) {
-    const old = known.get(row.id);
-    if (
-      old &&
-      old.role === row.role &&
-      old.text === row.text &&
-      old.rating === row.rating &&
-      old.feedback === row.feedback
-    )
-      continue;
-    known.set(row.id, row);
-    changed = true;
-  }
-  return changed ? Array.from(known.values()).sort((a, b) => a.id - b.id) : previous;
-}
-
 export function readOnce<K, V>(read: (key: K) => Promise<V>) {
   const pending = new Map<K, Promise<V>>();
   return (key: K) => {

@@ -219,13 +219,6 @@ test("settings skips duplicate bridge approval for read queries and backend-appr
   );
 });
 
-test("project_reconnect is offered and delegates approval to the backend", () => {
-  offerAsApp(["project_reconnect"]);
-  assert.ok(dynamicTool().inputSchema.properties.action.enum.includes("project_reconnect"));
-  assert.equal(needsAppToolApproval("project_reconnect", {}), false);
-  assert.match(toolHelp("project_reconnect").instructions, /project_reconnect/);
-});
-
 test("notification tools come from the app: reads run directly, rule and source changes ask, replies use the app's own approval", () => {
   offerAsApp(["notice_rules", "notification_sources", "inbox_reply", "telegram_read", "notices"]);
   for (const input of [{}, { action: "list" }]) {

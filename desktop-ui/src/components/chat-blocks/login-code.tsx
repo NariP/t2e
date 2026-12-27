@@ -9,20 +9,6 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import "./login-code.css";
 
-export function LoginCodeStatus({ status }: { status?: string }) {
-  const t = useText();
-  if (status === "filled")
-    return (
-      <span className="login-code-status">
-        <ShieldCheck size={15} />
-        {t("Entered", "입력됨")}
-      </span>
-    );
-  if (status === "changed")
-    return <span className="login-code-status">{t("Field changed", "입력칸이 바뀜")}</span>;
-  return null;
-}
-
 export function LoginCodeCard({
   approval,
   disabled = false,

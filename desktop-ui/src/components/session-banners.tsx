@@ -144,30 +144,3 @@ export function SkillPromotionBanner({
     </section>
   );
 }
-
-export function buildContinueInProjectPrompt(
-  session: {
-    title?: string;
-    messages?: { role: string; text: string }[];
-  },
-  extraNote = "",
-): string {
-  const messages = session.messages ?? [];
-  const lastUser =
-    [...messages]
-      .reverse()
-      .find((m) => m.role === "user")
-      ?.text.trim() ?? "";
-  const lastReply =
-    [...messages]
-      .reverse()
-      .find((m) => m.role === "assistant")
-      ?.text.trim() ?? "";
-  const lines = [
-    `[프로젝트에서 이어가기] ${session.title?.trim() || "오늘 대화 요약"}`,
-    lastUser ? `- 최근 요청: ${lastUser.slice(0, 400)}` : "",
-    lastReply ? `- 핵심 맥락·결론: ${lastReply.slice(0, 800)}` : "",
-    extraNote.trim() ? `- 추가 메모: ${extraNote.trim()}` : "",
-  ].filter(Boolean);
-  return lines.join("\n");
-}

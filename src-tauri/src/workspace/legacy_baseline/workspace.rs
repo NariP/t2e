@@ -230,7 +230,7 @@ pub(crate) fn approvals(db: &Connection) -> Result<()> {
     expired_approvals(db)
 }
 
-pub(crate) fn expired_approvals(db: &Connection) -> Result<()> {
+fn expired_approvals(db: &Connection) -> Result<()> {
     for table in OLD_APPROVALS {
         if !table_exists(db, table)? {
             continue;

@@ -360,10 +360,6 @@ CREATE TABLE "followups" (
     request TEXT NOT NULL DEFAULT(lower(hex(randomblob(16)))),
     error TEXT NOT NULL DEFAULT ''
 ) STRICT;
-CREATE TABLE "imported_project_folders" (
-    project_id TEXT PRIMARY KEY REFERENCES spaces(id) ON DELETE CASCADE,
-    approved INTEGER NOT NULL DEFAULT 0 CHECK(approved IN (0,1))
-) STRICT;
 CREATE TABLE "improvement_proposals" (
     id INTEGER PRIMARY KEY,
     org TEXT NOT NULL,

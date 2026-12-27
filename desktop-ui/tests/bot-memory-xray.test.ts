@@ -277,7 +277,7 @@ test("context usage never estimates a breakdown when the runner only reports tot
     assert.equal(summary.cacheHitRate, null);
     assert.equal(summary.nearCompaction, false);
     const panel = dom.window.document.createElement("div");
-    mod.renderInto(panel, mod.ContextUsageDetails, { session: { usage } });
+    mod.renderInto(panel, mod.ContextUsagePanel, { session: { usage } });
     const text = panel.textContent ?? "";
     assert.match(text, /컨텍스트 사용량/);
     assert.match(text, /50,000 \/ 200,000 토큰/);

@@ -44,11 +44,11 @@ browserTest(
         loader: "tsx",
         contents: `
       import { createRoot } from "react-dom/client";
-      import { LoginCodeCard, LoginCodeStatus } from "./components/chat-blocks/login-code";
+      import { LoginCodeCard } from "./components/chat-blocks/login-code";
       const root=createRoot(document.body.appendChild(document.createElement("div")));
       window.draw=code=>root.render(<LoginCodeCard approval={{id:"card",title:"Example (문자) 인증번호",kind:"loginCode",code}} onAnswer={async(allow,answers)=>{
         const status=await window.submitCode(allow,answers.loginCode);
-        root.render(<LoginCodeStatus status={status}/>);
+        root.render(<output>{status}</output>);
       }}/>);
     `,
       },
@@ -74,7 +74,7 @@ browserTest(
     const input = ui.getByLabel("로그인 인증번호");
     await input.fill(secret);
     await input.press("Enter");
-    await ui.getByText("입력됨").waitFor({ timeout: 5000 });
+    await ui.getByText("filled").waitFor({ timeout: 5000 });
     assert.equal(await input.count(), 0);
     assert.equal(result.status, "filled");
     assert.equal(await f.page.locator("main").innerText(), "Signed in");

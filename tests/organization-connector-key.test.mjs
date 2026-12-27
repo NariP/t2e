@@ -7,7 +7,6 @@ import {
 } from "../desktop-ui/src/features/organizations/connector-policy.ts";
 import {
   emptyDirectory,
-  rememberKey,
   saveAccount,
   setArchived,
 } from "../desktop-ui/src/features/organizations/policy.ts";
@@ -51,7 +50,7 @@ test("default choice remains scoped and can be replaced with a direct binding", 
     ids: ["first", "second"],
     service: "mail",
   });
-  const defaulted = rememberKey(s, "personal", "mail", "first");
+  const defaulted = { ...s, defaults: [{ org: "personal", service: "mail", account: "first" }] };
   assert.deepEqual(resolveConnectorKey(defaulted, ref, true), { kind: "ready", id: "first" });
   assert.deepEqual(
     resolveConnectorKey(bindConnector(defaulted, ref, "mail", "second"), ref, true),

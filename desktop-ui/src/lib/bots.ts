@@ -234,9 +234,6 @@ function useView<T>(select: (data: Workspace) => T, same: (a: T, b: T) => boolea
   const hide = useHide();
   return useStoreWithEqualityFn(store, (state) => select(visibleWorkspace(state.data, hide)), same);
 }
-export function useBotWorkspace() {
-  return useView((data) => data);
-}
 export function useWorkspacePart<T>(select: (data: Workspace) => T) {
   return useView(select);
 }

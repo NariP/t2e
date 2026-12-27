@@ -294,7 +294,6 @@ fn package_from_git_reads_only_declared_data_at_fetched_commit() {
         market::Market::Reviewed {
             package_id: "report".into(),
         },
-        |_| panic!("unexpected network"),
         || Ok(catalog),
         |url, sha, path| {
             assert_eq!((url, sha, path), (repo, commit.as_str(), Some(prefix)));
@@ -1497,7 +1496,6 @@ fn registry_recommended_packages_pin_the_reviewed_commit_and_paths() {
     let list = |data| {
         market::handle_with_recommended(
             market::Market::Recommended,
-            |_| panic!("unexpected network"),
             || Ok(data),
             |_, _, _| panic!("unexpected checkout"),
         )

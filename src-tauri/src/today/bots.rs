@@ -13,8 +13,6 @@ pub(crate) mod creation;
 pub(crate) mod log;
 #[path = "bot_memory.rs"]
 pub(crate) mod memory;
-#[path = "bot_log_migration.rs"]
-pub(crate) mod migration;
 #[path = "bot_plans.rs"]
 pub(crate) mod plans;
 #[path = "bot_renderer.rs"]
@@ -24,6 +22,8 @@ mod suggestions;
 #[cfg(test)]
 #[path = "bot_tests.rs"]
 mod tests;
+#[path = "bot_work_log_lines.rs"]
+mod work_log_lines;
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[cfg_attr(test, ts(rename = "BotDefinition"))]
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -109,13 +109,6 @@ pub enum Action {
         limit: Option<usize>,
         #[serde(default)]
         before: Option<String>,
-    },
-    MemoryMigrationPreview {
-        #[serde(default)]
-        bot: Option<String>,
-    },
-    MemoryMigrationApply {
-        bot: String,
     },
     MemoryReset {
         bot: String,
@@ -401,7 +394,6 @@ pub fn control(db: &mut Connection, org: &str, action: Action, hidden: &[String]
             Action::Details { .. }
                 | Action::MemoryView { .. }
                 | Action::LogList { .. }
-                | Action::MemoryMigrationPreview { .. }
                 | Action::MemoryReset { dry_run: true, .. }
                 | Action::Proposals { .. }
                 | Action::DismissedCreations
@@ -456,28 +448,6 @@ pub fn control(db: &mut Connection, org: &str, action: Action, hidden: &[String]
         } => {
             check(&bot)?;
             log::view(&tx, org, &bot, query.as_deref(), limit, before.as_deref())?
-        }
-        Action::MemoryMigrationPreview { bot } => {
-            if let Some(id) = &bot {
-                check(id)?;
-            }
-            migration::preview(
-                &tx,
-                org,
-                bot.as_deref(),
-                hidden,
-                crate::clock::date_now(&tx),
-            )?
-        }
-        Action::MemoryMigrationApply { bot } => {
-            check(&bot)?;
-            migration::apply(
-                &tx,
-                org,
-                &bot,
-                crate::clock::date_now(&tx),
-                chrono::Utc::now().timestamp(),
-            )?
         }
         Action::MemoryReset {
             bot,

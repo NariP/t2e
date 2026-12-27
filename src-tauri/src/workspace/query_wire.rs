@@ -409,9 +409,7 @@ pub(super) fn query(
         (Query::Relations { .. }, _) => |v| Ok(Response::Relations(decode(v)?)),
         (Query::Entries(_), _) => |v| Ok(Response::Entries(decode(v)?)),
         (Query::Memories { .. }, _) => |v| Ok(Response::Memories(decode(v)?)),
-        (Query::Projects | Query::ImportedProjects { .. }, _) => {
-            |v| Ok(Response::Projects(decode(v)?))
-        }
+        (Query::Projects, _) => |v| Ok(Response::Projects(decode(v)?)),
         (Query::RendererIndex, _) => |v| Ok(Response::RendererIndex(decode(v)?)),
         (Query::Bots, _) => |v| Ok(Response::Bots(decode(v)?)),
         (Query::BotTasks { .. }, _) => |v| Ok(Response::BotTasks(decode(v)?)),
@@ -469,7 +467,6 @@ mod tests {
             json!({"kind":"botTasks","id":"bot","org":"personal"}),
             json!({"kind":"entries","org":"personal","tag":"","start":"2026-01-01","end":"2026-01-01"}),
             json!({"kind":"memories","space":"project"}),
-            json!({"kind":"importedProjects","org":"personal"}),
             json!({"kind":"rendererIndex"}),
             json!({"kind":"projects"}),
             json!({"kind":"bots"}),

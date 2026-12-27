@@ -6,10 +6,13 @@ test("removing a project closes only its panels, including split sessions", () =
   let d = l.split(opened());
   d = l.openProject(d, "b", "Project B");
   const kept = l.currentTab(d);
-  d = l.retainProjects(d, new Set(["b"]));
-  assert.deepEqual(d.tabs, [kept]);
+  d = l.reconcileProjects(d, new Set(["a"]), (id) => id);
+  assert.deepEqual(
+    d.tabs.map((tab) => tab.id),
+    [kept.id],
+  );
   assert.equal(d.active, kept.id);
-  d = l.retainProjects(d, new Set());
+  d = l.reconcileProjects(d, new Set(["b"]), (id) => id);
   assert.equal(d.tabs.length, 1);
   assert.equal(l.projectId(l.currentTab(d)), undefined);
 });

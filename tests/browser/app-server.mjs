@@ -56,7 +56,6 @@ export function installHostDouble() {
       bots: [],
       threads: [],
       pendingDecisions: [],
-      importedProjects: [],
       rendererIndex: {
         revision: "1",
         rows: { projects: [], sessions: [], approvals: [], bots: [] },

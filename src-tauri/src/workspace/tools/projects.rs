@@ -286,8 +286,7 @@ fn connect(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
     )? {
         return Ok(card);
     }
-    let connected =
-        crate::workspace::model::imported_folders::connect(ctx.db, &org, canonical, None)?;
+    let connected = crate::workspace::model::project_folders::connect(ctx.db, &org, canonical)?;
     let id = connected["id"]
         .as_str()
         .ok_or("Failed to connect project.")?

@@ -140,42 +140,6 @@ export function readPreferences(input: unknown): Preferences {
     throw Error("Invalid preferences.");
   return defined;
 }
-const themes = new Map<string, Theme>([
-  ["다크 모드", "dark"],
-  ["라이트 모드", "light"],
-  ["시스템 테마", "system"],
-  ["dark mode", "dark"],
-  ["light mode", "light"],
-  ["system theme", "system"],
-]);
-const runners: Record<string, RunnerId> = {
-  claude: "claude",
-  클로드: "claude",
-  codex: "codex",
-  코덱스: "codex",
-  gemini: "gemini",
-  제미나이: "gemini",
-};
-export function applyPreferenceCommand(s: Preferences, message: string) {
-  const input = message.trim();
-  const theme = themes.get(input.toLowerCase());
-  if (theme) return { state: { ...s, theme }, text: theme };
-  if (/^(show theme|현재 테마)$/iu.test(input)) return { state: s, text: s.theme };
-  const set =
-    /^(?:set )?(\S+) default model (\S.*)$/i.exec(input) ?? /^(\S+) 기본 모델\s+(.+)$/u.exec(input);
-  const get =
-    /^show (\S+) default model$/i.exec(input) ??
-    /^(\S+) 기본 모델(?:은|이 뭐야| 보여줘)?\??$/u.exec(input);
-  const match = set ?? get;
-  if (!match?.[1]) return null;
-  const id = runners[match[1].toLowerCase()];
-  if (!id) return null;
-  if (!set?.[2]) return { state: s, text: s.models[id] || "CLI default" };
-  return { state: { ...s, models: { ...s.models, [id]: set[2].trim() } }, text: set[2].trim() };
-}
-export function visibleResource(p: Privacy, org?: string | null, bot?: string | null) {
-  return !(p.enabled && ((org && p.organizations.includes(org)) || (bot && p.bots.includes(bot))));
-}
 export function visibleDirectory(s: Directory, p: Privacy): Directory {
   if (!p.enabled || !p.organizations.length) return s;
   const show = (id: string) => !p.organizations.includes(id);
@@ -224,9 +188,4 @@ export function setTier<T extends Grades>(
       },
     },
   };
-}
-
-export function modelForTier(s: Preferences, tier: Tier, runner: RunnerId): TierChoice {
-  const cell = s.tiers[tier]?.[runner];
-  return { model: cell?.model || s.models[runner], effort: cell?.effort || s.efforts[runner] };
 }
