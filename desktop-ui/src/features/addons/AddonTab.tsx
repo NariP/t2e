@@ -3,11 +3,12 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { ALL, PERSONAL, currentOrg, isTag, orgName } from "@/lib/orgs";
 import { useState } from "react";
 import type { ArtifactContext } from "../artifacts/author";
-import { type Text, useText } from "../organizations/language";
+import { type Text, useDisplayLanguage, useText } from "../organizations/language";
 import { AddonFrame, type FrameRequest } from "./AddonFrame";
 import { isAddonView } from "./frame-document";
 import { type AddonJob, addonJobKey, startAddonScript, useAddonJob } from "./jobs";
 import type { AddonTab } from "./model";
+import { addonName } from "./names";
 
 export function scopeContext(scope: string): ArtifactContext {
   const [org = ALL, kind, project] = scope.split(":");
@@ -62,6 +63,7 @@ function ScriptRow({
 
 export function AddonTabView({ tab, scope }: { tab: AddonTab; scope: string }) {
   const t = useText();
+  const language = useDisplayLanguage();
   const context = scopeContext(scope);
   const [notice, setNotice] = useState("");
   const manifest = tab.addon.bundle.manifest;
@@ -87,7 +89,7 @@ export function AddonTabView({ tab, scope }: { tab: AddonTab; scope: string }) {
       <header className="flex flex-col gap-1">
         <h2>{tab.title}</h2>
         <small className="text-xs text-muted-foreground">
-          {manifest.name} {manifest.version} · {orgName(context.org)}
+          {addonName(manifest, language)} {manifest.version} · {orgName(context.org)}
         </small>
       </header>
       {isAddonView(view) ? (

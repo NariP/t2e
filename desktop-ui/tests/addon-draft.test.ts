@@ -30,7 +30,7 @@ test("a draft card accepts only a block that holds an id and nothing else", () =
 });
 
 test("a draft lists its screens, header entries, actions and steps in order", () => {
-  assert.deepEqual(draftRows(addon("Open list", ["a"]), textFor("ko")), [
+  assert.deepEqual(draftRows(addon("Open list", ["a"]), textFor("ko"), "ko"), [
     { label: "화면", value: "List" },
     { label: "헤더", value: "Open list (메뉴)" },
     { label: "동작", value: "Read → Write" },
@@ -50,6 +50,7 @@ test("a draft lists its screens, header entries, actions and steps in order", ()
         files: {},
       },
       textFor("ko"),
+      "ko",
     ),
     [
       { label: "1단계", value: "Collect" },

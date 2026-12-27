@@ -19,15 +19,39 @@ pub(crate) fn require_installed(
     name: &str,
 ) -> Result<(), String> {
     let installed = handle(root, serde_json::json!({"op":"list","context":null}))?;
+    let before_per_language_names = without_per_language_names(bundle);
     if installed.as_array().is_some_and(|items| {
-        items
-            .iter()
-            .any(|item| item["origin"].is_string() && item["bundle"] == *bundle)
+        items.iter().any(|item| {
+            item["origin"].is_string()
+                && (item["bundle"] == *bundle || item["bundle"] == before_per_language_names)
+        })
     }) {
         Ok(())
     } else {
         Err(format!("Install the {name} add-on first."))
     }
+}
+
+fn without_per_language_names(bundle: &serde_json::Value) -> serde_json::Value {
+    let mut bundle = bundle.clone();
+    let Some(manifest) = bundle
+        .get_mut("manifest")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return bundle;
+    };
+    manifest.remove("names");
+    for list in ["panels", "headers"] {
+        let entries = manifest
+            .get_mut(list)
+            .and_then(serde_json::Value::as_array_mut);
+        for entry in entries.into_iter().flatten() {
+            if let Some(entry) = entry.as_object_mut() {
+                entry.remove("titles");
+            }
+        }
+    }
+    bundle
 }
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]

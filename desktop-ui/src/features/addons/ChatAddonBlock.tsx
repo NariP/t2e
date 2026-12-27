@@ -1,12 +1,13 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { useState } from "react";
 import { z } from "zod";
-import { useText } from "../organizations/language";
+import { useDisplayLanguage, useText } from "../organizations/language";
 import { AddonFrame, type FrameRequest } from "./AddonFrame";
 import { scopeContext } from "./AddonTab";
 import { isAddonView } from "./frame-document";
 import { startAddonScript } from "./jobs";
 import { builtinOf, useInstalledAddons } from "./model";
+import { addonName } from "./names";
 
 const blockSchema = z.object({
   addon: z.string().min(1).max(200),
@@ -16,6 +17,7 @@ const blockSchema = z.object({
 
 export function ChatAddonBlock({ source }: { source: string }) {
   const t = useText();
+  const language = useDisplayLanguage();
   const { items, ready } = useInstalledAddons();
   const [notice, setNotice] = useState("");
   const parsed = blockSchema.safeParse(JSON.parse(source));
@@ -43,7 +45,7 @@ export function ChatAddonBlock({ source }: { source: string }) {
           : t("Preparing block…", "블록 준비 중…")}
       </p>
     );
-  const title = parsed.data.title || addon.bundle.manifest.name;
+  const title = parsed.data.title || addonName(addon.bundle.manifest, language);
   const scripts = (addon.bundle.manifest.scripts ?? []).filter(
     (s) => addon.bundle.files[s]?.type === "steps",
   );

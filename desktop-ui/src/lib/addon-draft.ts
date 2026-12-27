@@ -1,5 +1,6 @@
-import type { Text } from "@/features/organizations/language";
+import type { Language, Text } from "@/features/organizations/language";
 import { z } from "zod";
+import { addonTitle } from "../features/addons/names.ts";
 import type {
   Bundle as AuthoredBundle,
   FlowCondition,
@@ -100,14 +101,18 @@ function flowRows(t: Text, steps: (string | FlowStep)[], prefix: string): DraftR
 }
 const placementLabel = (t: Text, placement: "button" | "menu") =>
   placement === "menu" ? t("Menu", "메뉴") : t("Button", "버튼");
-export function draftRows({ manifest, files }: DraftBundle, t: Text): DraftRow[] {
+export function draftRows(
+  { manifest, files }: DraftBundle,
+  t: Text,
+  language: Language,
+): DraftRow[] {
   const rows: DraftRow[] = [];
   for (const panel of ("panels" in manifest ? manifest.panels : []) ?? [])
-    rows.push({ label: t("Screen", "화면"), value: panel.title });
+    rows.push({ label: t("Screen", "화면"), value: addonTitle(panel, language) });
   for (const header of ("headers" in manifest ? manifest.headers : []) ?? [])
     rows.push({
       label: t("Header", "헤더"),
-      value: `${header.title} (${placementLabel(t, header.placement ?? "button")})`,
+      value: `${addonTitle(header, language)} (${placementLabel(t, header.placement ?? "button")})`,
     });
   for (const entry of ("scripts" in manifest ? manifest.scripts : []) ?? []) {
     const doc = files[entry];
@@ -133,6 +138,7 @@ export function draftRows({ manifest, files }: DraftBundle, t: Text): DraftRow[]
 function fields(t: Text): [keyof Manifest, string][] {
   return [
     ["name", t("Name", "이름")],
+    ["names", t("Name per language", "언어별 이름")],
     ["version", t("Version", "버전")],
     ["panels", t("Screen", "화면")],
     ["headers", t("Header", "헤더")],

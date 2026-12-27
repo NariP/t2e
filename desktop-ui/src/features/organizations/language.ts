@@ -7,7 +7,10 @@ export type { Text, Values } from "@/lib/translation";
 const english = textFor("en");
 const korean = textFor("ko");
 
+export function useDisplayLanguage(): Language {
+  return useSyncExternalStore(watchDisplayLanguage, displayLanguage, displayLanguage);
+}
+
 export function useText(): Text {
-  const language = useSyncExternalStore(watchDisplayLanguage, displayLanguage, displayLanguage);
-  return language === "ko" ? korean : english;
+  return useDisplayLanguage() === "ko" ? korean : english;
 }

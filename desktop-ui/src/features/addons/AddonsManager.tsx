@@ -15,19 +15,26 @@ import {
   recommendedList,
   reviewedPackage,
 } from "../artifacts/client";
-import { type Text, useText } from "../organizations/language";
+import { type Language, type Text, useDisplayLanguage, useText } from "../organizations/language";
 import { useDirectory } from "../organizations/store";
 import { AddonSettingsSection } from "./AddonSettingsSection";
 import { addonPanelId, builtinOf, useInstalledAddons } from "./model";
+import { addonName, addonTitle } from "./names";
 
 const panelBuiltins: string[] = ["simulator", "deployments", "polish", "usage"];
-function openTargets(item: Artifact): { id: PanelId; title: string }[] {
+function openTargets(item: Artifact, language: Language): { id: PanelId; title: string }[] {
   const m = item.bundle.manifest;
   const builtin = builtinOf(item);
   if (!builtin)
-    return (m.panels ?? []).map((p) => ({ id: addonPanelId(item.id, p.id), title: p.title }));
+    return (m.panels ?? []).map((p) => ({
+      id: addonPanelId(item.id, p.id),
+      title: addonTitle(p, language),
+    }));
   if (!panelBuiltins.includes(builtin)) return [];
-  return [{ id: builtin as PanelId, title: m.panels?.[0]?.title ?? m.name }];
+  const first = m.panels?.[0];
+  return [
+    { id: builtin as PanelId, title: first ? addonTitle(first, language) : addonName(m, language) },
+  ];
 }
 const sources = (t: Text): [string, string][] => [
   ["git:", "Git"],
@@ -54,6 +61,7 @@ function Preview({
   onCancel: () => void;
 }) {
   const t = useText();
+  const language = useDisplayLanguage();
   const m = preview.bundle.manifest;
   const { directory } = useDirectory();
   const none = t("None", "없음");
@@ -78,7 +86,7 @@ function Preview({
       aria-label={t("Review before install", "설치 전 확인")}
     >
       <h4 className="text-sm font-semibold">
-        {m.name} {m.version}
+        {addonName(m, language)} {m.version}
       </h4>
       <dl className="grid w-full gap-1.5 text-[13px] [&_dt]:w-12 [&_dt]:shrink-0 [&_dt]:text-muted-foreground">
         <div>
@@ -98,13 +106,13 @@ function Preview({
         </div>
         <div>
           <dt>{t("Screen", "화면")}</dt>
-          <dd>{(m.panels ?? []).map((p) => p.title).join(", ") || none}</dd>
+          <dd>{(m.panels ?? []).map((p) => addonTitle(p, language)).join(", ") || none}</dd>
         </div>
         <div>
           <dt>{t("Header", "헤더")}</dt>
           <dd>
             {(m.headers ?? [])
-              .map((h) => `${h.title} (${placementName(t, h.placement)})`)
+              .map((h) => `${addonTitle(h, language)} (${placementName(t, h.placement)})`)
               .join(", ") || none}
           </dd>
         </div>
@@ -142,6 +150,7 @@ function Preview({
 
 export function AddonsManager() {
   const t = useText();
+  const language = useDisplayLanguage();
   const { items } = useInstalledAddons();
   const { open } = useWorkbench();
   const [url, setUrl] = useState("");
@@ -183,12 +192,12 @@ export function AddonsManager() {
             <ul className="flex flex-col divide-y divide-border empty:hidden">
               {items.map((item) => {
                 const m = item.bundle.manifest;
-                const targets = openTargets(item);
+                const targets = openTargets(item, language);
                 return (
                   <li key={item.id} className="settings-row">
                     <div className="settings-label">
                       <span className="inline-flex flex-wrap items-center gap-1.5">
-                        <span className="font-medium">{m.name}</span>
+                        <span className="font-medium">{addonName(m, language)}</span>
                         <span className="settings-pill is-brand">{m.version}</span>
                       </span>
                       <small className="min-w-0 truncate">{sourceName(t, item.origin ?? "")}</small>
@@ -348,7 +357,7 @@ export function AddonsManager() {
               setPreview(null);
               setDone(
                 t("Installed {name}.", "{name}을 설치했어요.", {
-                  name: installed.bundle.manifest.name,
+                  name: addonName(installed.bundle.manifest, language),
                 }),
               );
             })

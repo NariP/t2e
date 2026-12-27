@@ -8,7 +8,8 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { Artifact } from "../artifacts/author";
 import { library } from "../artifacts/client";
 import { readProfileSection, writeProfileSection } from "../bridge/profile";
-import { type Text, useText } from "../organizations/language";
+import { type Text, useDisplayLanguage, useText } from "../organizations/language";
+import { type Names, addonName } from "./names";
 
 export type AddonSettingKind = "boolean" | "enum" | "integer" | "string";
 export type AddonSettingValue = boolean | string | number;
@@ -27,6 +28,7 @@ type ManifestWithSettings = Artifact["bundle"]["manifest"] & {
 type AddonSettingGroup = {
   packageId: string;
   name: string;
+  names?: Names;
   settings: AddonSettingSpec[];
 };
 type AddonSettingsMap = Record<string, Record<string, AddonSettingValue>>;
@@ -73,6 +75,7 @@ function declaredGroups(rows: Artifact[]): AddonSettingGroup[] {
       groups.push({
         packageId: manifest.packageId,
         name: manifest.name.trim() || manifest.packageId,
+        names: manifest.names,
         settings: specs,
       });
     }
@@ -161,6 +164,7 @@ function validateInput(
 
 export function AddonSettingsSection() {
   const t = useText();
+  const language = useDisplayLanguage();
   const [groups, setGroups] = useState<AddonSettingGroup[]>([]);
   const [values, setValues] = useState<AddonSettingsMap>({});
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -277,12 +281,12 @@ export function AddonSettingsSection() {
       {groups.map((group) => (
         <div key={group.packageId} className="settings-card overflow-hidden">
           <div className="border-b border-border px-4 py-2.5">
-            <h4 className="text-sm font-semibold">{group.name}</h4>
+            <h4 className="text-sm font-semibold">{addonName(group, language)}</h4>
           </div>
           {group.settings.map((spec) => {
             const rowKey = `${group.packageId}\u0000${spec.key}`;
             const controlId = `addon-setting-${group.packageId}-${spec.key}`;
-            const controlLabel = `${group.name} · ${spec.label}`;
+            const controlLabel = `${addonName(group, language)} · ${spec.label}`;
             const current = resolveValue(values, group.packageId, spec);
             const fieldError = fieldErrors[rowKey];
             return (

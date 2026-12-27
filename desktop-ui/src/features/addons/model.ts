@@ -1,3 +1,4 @@
+import { displayLanguage } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
 import { create } from "zustand";
 import billingManifest from "../../../../addons/billing-console/artifact.json";
@@ -15,6 +16,8 @@ import editorPanel from "../../../../addons/text-editor/panels/edit.json";
 import type { Artifact } from "../artifacts/author";
 import { library } from "../artifacts/client";
 import { reviewedAddon } from "../artifacts/reviewed";
+import type { Language } from "../organizations/language";
+import { addonTitle } from "./names";
 import type { NativeAddon } from "./native-types";
 
 export type BuiltinPanel = "simulator" | "deployments" | "polish" | "usage" | "pet";
@@ -107,7 +110,7 @@ export function useInstalledAddons() {
   return useInstalled();
 }
 
-export function addonTabs(items: Artifact[]): AddonTab[] {
+export function addonTabs(items: Artifact[], language: Language): AddonTab[] {
   return items
     .filter((item) => !builtinOf(item))
     .flatMap((addon) =>
@@ -115,7 +118,7 @@ export function addonTabs(items: Artifact[]): AddonTab[] {
         const native = nativeOf(addon);
         return {
           id: addonPanelId(addon.id, panel.id),
-          title: panel.title,
+          title: addonTitle(panel, language),
           addon,
           panel,
           native: native?.panel === panel.id ? native : null,
@@ -123,7 +126,7 @@ export function addonTabs(items: Artifact[]): AddonTab[] {
       }),
     );
 }
-export function addonHeaders(items: Artifact[]): AddonHeader[] {
+export function addonHeaders(items: Artifact[], language: Language): AddonHeader[] {
   return items
     .filter((item) => !builtinOf(item))
     .flatMap((addon) =>
@@ -131,7 +134,7 @@ export function addonHeaders(items: Artifact[]): AddonHeader[] {
         const native = nativeOf(addon);
         return {
           key: `${addon.id}:${header.id}`,
-          title: header.title,
+          title: addonTitle(header, language),
           placement: header.placement ?? "button",
           target: addonPanelId(addon.id, header.panel),
           native: native?.header === header.id ? native : null,
@@ -139,17 +142,18 @@ export function addonHeaders(items: Artifact[]): AddonHeader[] {
       }),
     );
 }
-export function findAddonTab(items: Artifact[], id: string) {
-  return addonTabs(items).find((tab) => tab.id === id) ?? null;
+export function findAddonTab(items: Artifact[], id: string, language: Language) {
+  return addonTabs(items, language).find((tab) => tab.id === id) ?? null;
 }
 export function claimAddonText(items: Artifact[], text: string, org: string) {
-  for (const tab of addonTabs(items)) if (tab.native?.claim?.(text, org)) return tab.id;
+  for (const tab of addonTabs(items, displayLanguage()))
+    if (tab.native?.claim?.(text, org)) return tab.id;
   return null;
 }
 export const readInstalledAddons = () => useInstalled.getState().items;
 export type AddonSlash = { name: string; label: string; description: string; panel: AddonPanelId };
 export function addonSlashCommands(items: Artifact[]): AddonSlash[] {
-  return addonTabs(items).flatMap((tab) =>
+  return addonTabs(items, displayLanguage()).flatMap((tab) =>
     tab.native?.slash ? [{ ...tab.native.slash, panel: tab.id }] : [],
   );
 }

@@ -23,7 +23,7 @@ const flow = [
 ];
 
 test("the save card lists nested steps in order and keeps their code to read", () => {
-  const rows = draftRows({ manifest: { steps: flow }, files: {} } as never, textFor("ko"));
+  const rows = draftRows({ manifest: { steps: flow }, files: {} } as never, textFor("ko"), "ko");
   assert.deepEqual(
     rows.map((row) => `${row.label} ${row.value}`),
     [

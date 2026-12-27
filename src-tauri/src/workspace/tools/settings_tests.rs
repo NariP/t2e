@@ -732,3 +732,34 @@ fn preset_names_follow_the_display_language_and_refusals_speak_english_to_the_mo
         "jobs.stall-minutes: Use a number of minutes from 1 to 1440."
     );
 }
+
+#[test]
+fn an_addon_setting_is_labelled_with_the_addon_name_in_the_display_language() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = json!({
+        "manifest": {
+            "schemaVersion": 1,
+            "packageId": "monitor",
+            "name": "Monitor",
+            "names": {"ko": "모니터"},
+            "version": "1.0.0",
+            "kind": "addon",
+            "panels": [],
+            "headers": [],
+            "scripts": [],
+            "settings": [{"key": "enabled", "label": "Enabled", "kind": "boolean", "default": true}]
+        },
+        "files": {}
+    });
+    crate::artifacts::handle(
+        dir.path(),
+        json!({"op":"install","origin":"local:monitor","bundle":bundle,"context":Value::Null}),
+    )
+    .unwrap();
+    let label = |code: &str| {
+        choose_language(dir.path(), code);
+        run(dir.path(), json!({"key": "addon.monitor.enabled"}))["settings"][0]["label"].clone()
+    };
+    assert_eq!(label("ko"), "모니터 · Enabled");
+    assert_eq!(label("en"), "Monitor · Enabled");
+}

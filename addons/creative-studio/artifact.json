@@ -1,1 +1,1 @@
-{"schemaVersion":1,"packageId":"ec4df38f-6c60-47f2-b183-c1212e234854","name":"Creative studio","version":"1.0.0","kind":"addon","panels":[{"id":"materials","title":"Creative studio","entry":"panels/materials.json"}],"headers":[],"scripts":[]}
+{"schemaVersion":1,"packageId":"ec4df38f-6c60-47f2-b183-c1212e234854","name":"Creative studio","names":{"ko":"크리에이티브 스튜디오"},"version":"1.0.0","kind":"addon","panels":[{"id":"materials","title":"Creative studio","titles":{"ko":"크리에이티브 스튜디오"},"entry":"panels/materials.json"}],"headers":[],"scripts":[]}

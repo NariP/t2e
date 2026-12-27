@@ -371,7 +371,7 @@ both([
       const before = bundle("Home", "1", { "a.js": "x", "b.js": "y" });
       const after = bundle("Start", "2", { "a.js": "z", "c.js": "w" });
       return [
-        draftRows(after, t).map((row) => `${row.label}|${row.value}`),
+        draftRows(after, t, "en").map((row) => `${row.label}|${row.value}`),
         draftChanges(before, after, t),
       ];
     },

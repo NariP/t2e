@@ -727,5 +727,8 @@ mod credentials_tests;
 #[path = "engine_tests.rs"]
 mod engine_tests;
 #[cfg(test)]
+#[path = "names_tests.rs"]
+mod names_tests;
+#[cfg(test)]
 #[path = "tests.rs"]
 mod tests;

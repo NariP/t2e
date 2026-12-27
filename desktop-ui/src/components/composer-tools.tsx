@@ -1,5 +1,5 @@
 import { addonTabs, useInstalledAddons } from "@/features/addons/model";
-import { type Text, useText } from "@/features/organizations/language";
+import { type Text, useDisplayLanguage, useText } from "@/features/organizations/language";
 import {
   Brain,
   Cloud,
@@ -35,7 +35,7 @@ export function ComposerTools({ onAttach }: { onAttach?: () => void }) {
   const t = useText();
   const { open } = useWorkbench();
   const [expanded, setExpanded] = useState(false);
-  const extra = addonTabs(useInstalledAddons().items);
+  const extra = addonTabs(useInstalledAddons().items, useDisplayLanguage());
   function choose(id: PanelId) {
     open(id);
     setExpanded(false);

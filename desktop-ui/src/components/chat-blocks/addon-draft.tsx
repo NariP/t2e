@@ -1,7 +1,8 @@
 import { AddonFrame } from "@/features/addons/AddonFrame";
 import { isAddonView } from "@/features/addons/frame-document";
+import { addonName } from "@/features/addons/names";
 import { library } from "@/features/artifacts/client";
-import { type Text, useText } from "@/features/organizations/language";
+import { type Text, useDisplayLanguage, useText } from "@/features/organizations/language";
 import { draftChanges, draftRows, flowSteps, kindName } from "@/lib/addon-draft";
 import type { AddonDraftReply } from "@/lib/ipc.generated";
 import { call, remoteWorkspace } from "@/lib/workspace";
@@ -32,6 +33,7 @@ const readDraft = (id: string) => call("addon_draft_review", { id });
 
 export function ChatAddonDraft({ id, canExecute }: { id: string; canExecute: boolean }) {
   const t = useText();
+  const language = useDisplayLanguage();
   const { review, loadError, failure, busy, update, run, live } = useReviewCard<
     AddonDraftReply,
     "decide" | "export"
@@ -66,7 +68,8 @@ export function ChatAddonDraft({ id, canExecute }: { id: string; canExecute: boo
   const drafting = review?.state === "draft";
   const badge = reviewBadge(failed != null, review ? (states(t)[review.state] ?? null) : null);
   const kind = (review && kindName(t, review.kind)) || t("Creation", "제작물");
-  const rows = review ? draftRows(review.bundle, t) : [];
+  const rows = review ? draftRows(review.bundle, t, language) : [];
+  const name = manifest ? addonName(manifest, language) : kind;
   const changes = review?.previous ? draftChanges(review.previous, review.bundle, t) : [];
   const flow = flowSteps(manifest && "steps" in manifest ? manifest.steps : undefined);
   const panel = manifest?.kind === "addon" ? manifest.panels[0] : undefined;
@@ -77,14 +80,11 @@ export function ChatAddonDraft({ id, canExecute }: { id: string; canExecute: boo
       aria-label={t("{kind} draft", "{kind} 초안", { kind })}
     >
       <header className="addon-draft-title">
-        <strong>{manifest ? `${manifest.name} ${manifest.version}` : kind}</strong>
+        <strong>{manifest ? `${name} ${manifest.version}` : kind}</strong>
         {review && <StatusBadge tone="neutral">{kind}</StatusBadge>}
         {badge && <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>}
         {flow.length > 0 && (
-          <FlowButton
-            title={manifest?.name ?? kind}
-            load={async () => ({ title: manifest?.name ?? kind, steps: flow })}
-          />
+          <FlowButton title={name} load={async () => ({ title: name, steps: flow })} />
         )}
       </header>
       {!review && !loadError && <output>{t("Checking the draft…", "초안을 확인하는 중…")}</output>}

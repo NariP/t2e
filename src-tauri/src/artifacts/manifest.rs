@@ -21,6 +21,9 @@ pub struct Manifest {
     pub schema_version: u32,
     pub package_id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub names: Option<Names>,
     pub version: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<crate::workspace::tools::Declaration>,
@@ -321,6 +324,9 @@ impl Page {
 pub struct Panel {
     pub id: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub titles: Option<Names>,
     pub entry: String,
 }
 
@@ -330,10 +336,41 @@ pub struct Panel {
 pub struct Header {
     pub id: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub titles: Option<Names>,
     pub panel: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub placement: Option<Placement>,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(transparent)]
+pub struct Names(pub BTreeMap<String, String>);
+impl Names {
+    fn get(&self, language: crate::language::Language) -> Option<&str> {
+        self.0.get(language.code()).map(String::as_str)
+    }
+    fn valid(names: Option<&Self>, max: usize) -> bool {
+        names.is_none_or(|names| {
+            !names.0.is_empty()
+                && names
+                    .0
+                    .iter()
+                    .all(|(code, said)| language_code(code) && text(said) && said.len() <= max)
+        })
+    }
+}
+fn language_code(code: &str) -> bool {
+    let mut parts = code.split('-');
+    let language = parts.next().unwrap_or_default();
+    (2..=3).contains(&language.len())
+        && language.bytes().all(|b| b.is_ascii_lowercase())
+        && parts.all(|part| {
+            (2..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphanumeric())
+        })
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -409,6 +446,12 @@ fn tool_name(name: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 impl Manifest {
+    pub fn display_name(&self, language: crate::language::Language) -> &str {
+        self.names
+            .as_ref()
+            .and_then(|names| names.get(language))
+            .unwrap_or(&self.name)
+    }
     fn validate_capabilities(&self) -> Result<(), String> {
         if (!self.tools.is_empty() || self.prompt.is_some())
             && !matches!(
@@ -473,6 +516,12 @@ impl Manifest {
             || self.name.len() > 180
         {
             return Err("Invalid schema version, package ID, or display name".into());
+        }
+        if self.names.is_some() && !matches!(self.content, Content::Addon { .. }) {
+            return Err("Only add-ons declare names per language".into());
+        }
+        if !Names::valid(self.names.as_ref(), 180) {
+            return Err("Give each per-language name as text of at most 180 bytes".into());
         }
         let version: Vec<_> = self.version.split('.').collect();
         if version.len() != 3
@@ -755,7 +804,11 @@ impl Manifest {
                     return Err("Too many add-on entries".into());
                 }
                 for panel in panels {
-                    if !identifier(&panel.id) || !ids.insert(&panel.id) || !text(&panel.title) {
+                    if !identifier(&panel.id)
+                        || !ids.insert(&panel.id)
+                        || !text(&panel.title)
+                        || !Names::valid(panel.titles.as_ref(), 4096)
+                    {
                         return Err(format!("Invalid panel: {}", panel.id));
                     }
                 }
@@ -764,6 +817,7 @@ impl Manifest {
                     if !identifier(&header.id)
                         || !header_ids.insert(&header.id)
                         || !text(&header.title)
+                        || !Names::valid(header.titles.as_ref(), 4096)
                         || !ids.contains(&header.panel)
                     {
                         return Err(format!("Invalid header target: {}", header.id));

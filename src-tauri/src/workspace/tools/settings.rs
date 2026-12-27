@@ -138,16 +138,17 @@ fn installed_addon_fields(root: &std::path::Path) -> Result<Vec<AddonField>> {
     let listed = crate::artifacts::handle(root, json!({"op":"list","context":null}))?;
     let mut fields = Vec::new();
     let mut seen = BTreeSet::new();
+    let language = Language::read(root);
     for item in listed.as_array().into_iter().flatten() {
         let Ok(manifest) = serde_json::from_value::<crate::artifacts::manifest::Manifest>(
             item["bundle"]["manifest"].clone(),
         ) else {
             continue;
         };
+        let addon_name = manifest.display_name(language).trim().to_owned();
         let Content::Addon { settings, .. } = manifest.content else {
             continue;
         };
-        let addon_name = manifest.name.trim().to_owned();
         let package_id = manifest.package_id;
         for spec in settings {
             let full_key = format!("addon.{package_id}.{}", spec.key);

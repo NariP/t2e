@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1, "packageId": "3c7611d8-ac9e-4a30-b88d-d711bef2ae3c", "name": "YouTube player (unofficial)", "version": "1.0.0", "kind": "addon",
+  "schemaVersion": 1, "packageId": "3c7611d8-ac9e-4a30-b88d-d711bef2ae3c", "name": "YouTube player (unofficial)", "names": {"ko": "YouTube 플레이어 (비공식)"}, "version": "1.0.0", "kind": "addon",
   "panels": [{"id":"player","title":"YouTube","entry":"panels/player.json"}],
   "headers": [{"id":"music","title":"YouTube","panel":"player"}], "scripts":[],
   "pages": [

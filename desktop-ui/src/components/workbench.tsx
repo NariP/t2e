@@ -4,7 +4,7 @@ import {
   isAddonPanel,
   useInstalledAddons,
 } from "@/features/addons/model";
-import { useText } from "@/features/organizations/language";
+import { useDisplayLanguage, useText } from "@/features/organizations/language";
 import { closesPanel } from "@/lib/close-target";
 import type { MediaItem } from "@/lib/creative-media";
 import { KeptScope, dropKept } from "@/lib/kept-state";
@@ -124,7 +124,8 @@ export function Workbench({
 }) {
   const t = useText();
   const installed = useInstalledAddons().items;
-  const addonTitles = new Map(addonTabs(installed).map((tab) => [tab.id, tab.title]));
+  const language = useDisplayLanguage();
+  const addonTitles = new Map(addonTabs(installed, language).map((tab) => [tab.id, tab.title]));
   const label = (id: PanelId) =>
     isAddonPanel(id) ? (addonTitles.get(id) ?? t("Add-on", "애드온")) : panelTitle(t, id);
   const [lightbox, setLightbox] = useState<{ items: MediaItem[]; start: string } | null>(null);
@@ -132,7 +133,7 @@ export function Workbench({
   const [windows, setWindows] = useState<Record<string, WindowState>>(savedWindows);
   const host = useRef<HTMLDivElement>(null);
   const [kept, setKept] = useState<PanelId[]>([]);
-  const lasting = addonTabs(installed)
+  const lasting = addonTabs(installed, language)
     .filter((tab) => tab.native?.keepMounted)
     .map((tab) => tab.id);
   const opened = lasting.filter(

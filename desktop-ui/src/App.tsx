@@ -21,7 +21,7 @@ import {
   isAddonPanel,
   useInstalledAddons,
 } from "@/features/addons/model";
-import { useText } from "@/features/organizations/language";
+import { useDisplayLanguage, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { captureSourceTarget } from "@/lib/capture-records";
 import { errorMessage } from "@/lib/error-text";
@@ -119,7 +119,8 @@ function DesktopApp() {
   const [connectorService, setConnectorService] = useState<string | undefined>();
   const [addonHeaderOpen, setAddonHeaderOpen] = useState(false);
   const addons = useInstalledAddons().items;
-  const headerItems = addonHeaders(addons);
+  const language = useDisplayLanguage();
+  const headerItems = addonHeaders(addons, language);
   const [panelRequest, setPanelRequest] = useState<{
     id: PanelId;
     nonce: number;
@@ -397,7 +398,7 @@ function DesktopApp() {
       render={(id, active, scope) => {
         const scopeOrg = scope.split(":")[0] ?? "";
         const scopedOrg = isScope(scopeOrg) ? scopeOrg : org;
-        const addonTab = isAddonPanel(id) ? findAddonTab(addons, id) : null;
+        const addonTab = isAddonPanel(id) ? findAddonTab(addons, id, language) : null;
         const entry = isAddonPanel(id) ? null : panelRegistry[id];
         const chooseAccount =
           scopedOrg === "all" && (!!addonTab?.native?.chooseAccount || !!entry?.accountTag);

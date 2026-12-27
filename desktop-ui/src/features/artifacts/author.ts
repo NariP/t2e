@@ -1,4 +1,5 @@
 import type { Context as NativeArtifactContext } from "@/lib/ipc.generated";
+import type { Names } from "../addons/names";
 
 export type Kind = "connector" | "addon" | "workflow" | "script";
 export type Action = {
@@ -44,6 +45,7 @@ export type Manifest = {
   schemaVersion: 1;
   packageId: string;
   name: string;
+  names?: Names;
   version: string;
   kind: Kind;
   baseUrl?: string;
@@ -68,8 +70,14 @@ export type Manifest = {
   actions?: Action[];
   steps?: (string | FlowStep)[];
   calls?: ToolStep[];
-  panels?: { id: string; title: string; entry: string }[];
-  headers?: { id: string; title: string; panel: string; placement?: "button" | "menu" }[];
+  panels?: { id: string; title: string; titles?: Names; entry: string }[];
+  headers?: {
+    id: string;
+    title: string;
+    titles?: Names;
+    panel: string;
+    placement?: "button" | "menu";
+  }[];
   scripts?: string[];
   pages?: { service: string; host: string; paths: string[] }[];
 };
