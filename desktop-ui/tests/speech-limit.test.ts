@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
+import { setDisplayLanguage } from "../src/lib/error-text.ts";
 import { type SpeechEvent, speechDriver } from "../src/lib/speech-input.ts";
 
 const minutes = (count: number) => count * 60_000;
@@ -9,6 +10,7 @@ class Recognizer {
   onresult?: (event: { results: { transcript: string }[][] }) => void;
   onend?: () => void;
   onstart?: () => void;
+  lang = "";
   stops = 0;
   constructor() {
     Recognizer.current = this;
@@ -70,3 +72,15 @@ test("a browser that ends early still hands over what it heard", async (t) => {
   tick(minutes(10));
   assert.equal(recognizer.stops, 0);
 });
+
+for (const [language, locale] of [
+  ["en", "en-US"],
+  ["ko", "ko-KR"],
+] as const) {
+  test(`the phone listens in ${locale} when the display language is ${language}`, async (t) => {
+    t.after(() => setDisplayLanguage("ko"));
+    setDisplayLanguage(language);
+    const { recognizer } = await phoneDictation(t);
+    assert.equal(recognizer.lang, locale);
+  });
+}

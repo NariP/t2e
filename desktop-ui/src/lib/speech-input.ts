@@ -44,6 +44,7 @@ const browserRecognizer = () => {
   const w = window as SpeechWindow;
   return w.SpeechRecognition ?? w.webkitSpeechRecognition;
 };
+const SPEECH_LOCALE = { en: "en-US", ko: "ko-KR" } as const;
 export const speechFallback = (t: Text) =>
   t(
     "You can also type with the microphone on your phone's keyboard. On iPhone, open this in Safari and check the Siri or Dictation settings.",
@@ -210,7 +211,7 @@ export const speechDriver: SpeechDriver = {
           recognition.abort();
         });
     };
-    recognition.lang = "ko-KR";
+    recognition.lang = SPEECH_LOCALE[displayLanguage()];
     recognition.continuous = true;
     recognition.interimResults = true;
     recognition.onstart = () => {
