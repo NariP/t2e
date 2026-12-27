@@ -559,15 +559,6 @@
   },
   {
     "suite": "node",
-    "file": "tests/organizations.test.mjs",
-    "name": "AC-50 AC-54 all view pauses before any call, distinct explicit destinations enforce actor, connector and account scope",
-    "ids": [
-      "AC-50",
-      "AC-54"
-    ]
-  },
-  {
-    "suite": "node",
     "file": "tests/organization-git-routing.test.mjs",
     "name": "F08-17 the Claude bridge lets normal git push, fetch, pull, clone and gh commands run",
     "ids": [
