@@ -53,7 +53,7 @@ The app includes Mixpanel templates. The five connectors below install separatel
 
 ### Run from Source
 
-On macOS 14+ (Apple Silicon), install **Node.js `>=24.12.0`**, **`pnpm@12.15.0`**, **Rust / Cargo**, and **Xcode Command Line Tools** (`swiftc`). Run these commands from the repository root.
+On macOS 14+ (Apple Silicon), install **Node.js `>=24.22.0`**, **`pnpm@12.15.0`**, **Rust / Cargo**, and **Xcode Command Line Tools** (`swiftc`). Run these commands from the repository root. With nvm, `nvm use` picks the version in `.nvmrc`.
 
 ```sh
 pnpm install

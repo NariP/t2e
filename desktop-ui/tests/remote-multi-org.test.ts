@@ -71,28 +71,34 @@ const bundle = build({
 
 async function setup(t: TestContext) {
   const issued: unknown[] = [];
+  const polls = { status: 0 };
+  let pendingCodeId: string | null = null;
   const view = mountDesktop(
     (await bundle).outputFiles[0].text,
     {
       async invoke(command: string, args: { action: { kind: string } }) {
         if (command === "workspace_query") return { projects: [], sessions: [], bots: [] };
         assert.equal(command, "remote_control");
-        if (args.action.kind === "status")
+        if (args.action.kind === "status") {
+          polls.status += 1;
           return {
+            pendingCodeId,
             url: "https://phone.test",
             devices: [
               { id: "1", organizations: ["personal", "work"], organization: "personal" },
               { id: "2", organization: "work" },
             ],
           };
+        }
         issued.push(structuredClone(args));
-        return { id: "code", code: "12345678", expires: NOW / 1000 + 300 };
+        pendingCodeId = "code";
+        return { id: pendingCodeId, code: "12345678", expires: NOW / 1000 + 300 };
       },
     },
     { configureWindow: freezeClock },
   );
   t.after(() => view.close());
-  return { ...view, issued, host: view.doc.defaultView.hostCommand };
+  return { ...view, issued, polls, host: view.doc.defaultView.hostCommand };
 }
 
 test("remote settings retain both checks, remove just one and issue the selected scope", async (t) => {
@@ -166,6 +172,12 @@ test("remote settings render the pairing URL as a QR and copy the raw digits", a
   await view.click("코드 발급");
   const code = await view.find(() => view.doc.querySelector(".pair-code strong"), "pairing code");
   assert.equal(code.textContent, "1234 5678");
+  const pollsWithCode = view.polls.status;
+  await view.find(
+    () => view.polls.status >= pollsWithCode + 2,
+    "status polls while the code is open",
+  );
+  assert.ok(view.doc.querySelector(".pair-code strong"), "a code the Mac still holds stays open");
   const expected = view.doc.createElement("div");
   expected.innerHTML = w.qr("https://phone.test/remote#code=12345678");
   const modules = (root: ParentNode) =>

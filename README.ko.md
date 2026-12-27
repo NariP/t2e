@@ -53,7 +53,7 @@ macOS 데스크톱을 직접 제어하려면 **시스템 설정 → 개인정보
 
 ### 소스에서 실행
 
-macOS 14 이상(Apple Silicon)에서 **Node.js `>=24.12.0`**, **`pnpm@12.15.0`**, **Rust / Cargo**, **Xcode Command Line Tools**(`swiftc`)를 준비하고 저장소 루트에서 실행하세요.
+macOS 14 이상(Apple Silicon)에서 **Node.js `>=24.22.0`**, **`pnpm@12.15.0`**, **Rust / Cargo**, **Xcode Command Line Tools**(`swiftc`)를 준비하고 저장소 루트에서 실행하세요. nvm을 쓴다면 `nvm use`가 `.nvmrc`에 적힌 버전을 고릅니다.
 
 ```sh
 pnpm install
