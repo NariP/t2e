@@ -9,21 +9,27 @@ fn run(root: &std::path::Path, args: Value) -> Value {
             .unwrap(),
     )
     .unwrap();
-    let thread = model::mutate(
-        &mut db,
-        serde_json::from_value(
-            json!({"kind":"newThread","space":project["id"],"title":"Settings"}),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    chat(&db, root, project["id"].as_str().unwrap(), args)
+}
+
+fn chat(db: &rusqlite::Connection, root: &std::path::Path, space: &str, args: Value) -> Value {
+    let thread = model::new_thread(db, space, "Settings").unwrap();
+    in_thread(db, root, &thread, args)
+}
+
+fn in_thread(
+    db: &rusqlite::Connection,
+    root: &std::path::Path,
+    thread: &str,
+    args: Value,
+) -> Value {
     let options =
         serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
     crate::workspace::tools::call(
         &crate::workspace::tools::Context {
-            db: &db,
+            db,
             root,
-            thread: thread["id"].as_str().unwrap(),
+            thread,
             options: &options,
             notify: &|_| {},
             read_only: false,
@@ -923,4 +929,63 @@ fn chat_changes_the_preferred_ai_of_a_bot_preset_row_but_not_its_polish_row() {
         let result = run(dir.path(), json!({"changes":[refused]}));
         assert!(result["error"].is_string(), "{result}");
     }
+}
+
+#[test]
+fn git_authors_stay_in_the_conversation_organization_across_chats() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let profile = crate::profile::ProfileRoot(root.into());
+    profile.write("organizations",&json!({"organizations":[{"id":"personal","name":"Home"},{"id":"work","name":"Work"}],"current":"work","accounts":[],"defaults":[]})).unwrap();
+    let db = database(root).unwrap();
+    let add = json!({"changes":[{"key":"git.authors","value":{"action":"add","name":"Alex","email":"alex@example.test"}}]});
+    choose_language(root, "en");
+    let refused = chat(&db, root, "today", add.clone());
+    assert_eq!(refused["error"], "Choose an organization first.");
+    let space = "today:personal";
+    let invoke = |args: Value| chat(&db, root, space, args);
+    let write = |mut args: Value| {
+        let thread = model::new_thread(&db, space, "Author").unwrap();
+        let asked = in_thread(&db, root, &thread, args.clone());
+        assert!(asked["approvalRequired"]["token"].is_string(), "{asked}");
+        args["confirmToken"] = asked["approvalRequired"]["token"].clone();
+        let result = in_thread(&db, root, &thread, args);
+        assert!(result["changed"].is_array(), "{result}");
+    };
+    let pending = invoke(add.clone());
+    assert!(pending["approvalRequired"].is_object(), "{pending}");
+    assert_eq!(invoke(json!({"key":"git.authors"}))["authors"], json!([]));
+    write(add);
+    let first = invoke(json!({"key":"git.authors"}));
+    assert_eq!(first["authors"][0]["name"], "Alex");
+    assert_eq!(first["authors"][0]["email"], "alex@example.test");
+    assert_eq!(first["default"], Value::Null);
+    let id = &first["authors"][0]["id"];
+    assert!(id.is_string());
+    write(json!({"changes":[{"key":"git.default","value":id}]}));
+    choose_language(root, "ko");
+    let later = invoke(json!({"key":"git.default"}));
+    assert_eq!(later["default"], *id);
+    assert!(later["show"]
+        .as_str()
+        .unwrap()
+        .contains("기본 Git 작성자: Alex <alex@example.test>"));
+    let elsewhere = chat(&db, root, "today:work", json!({"key":"git.authors"}));
+    let foreign = chat(
+        &db,
+        root,
+        "today:work",
+        json!({"changes":[{"key":"git.default","value":id}]}),
+    );
+    assert!(foreign["error"].is_string());
+    assert_eq!(elsewhere["authors"], json!([]));
+    assert_eq!(elsewhere["default"], Value::Null);
+    write(json!({"changes":[{"key":"git.authors","value":{"action":"remove","id":id}}]}));
+    let empty = invoke(json!({"key":"git.authors"}));
+    assert_eq!(empty["authors"], json!([]));
+    assert_eq!(empty["default"], Value::Null);
+    assert_eq!(
+        profile.read("organizations").unwrap().unwrap()["git"]["bindings"],
+        json!([])
+    );
 }

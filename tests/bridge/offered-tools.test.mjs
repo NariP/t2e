@@ -203,6 +203,9 @@ test("every offered tool keeps the line that explains its own arguments", () => 
 test("settings skips duplicate bridge approval for read queries and backend-approved changes", () => {
   offerAsApp(["settings"]);
   assert.equal(needsAppToolApproval("settings", {}), false);
+  for (const key of ["git.authors", "git.default"]) {
+    assert.equal(needsAppToolApproval("settings", { changes: [{ key, value: "id" }] }), false);
+  }
   assert.equal(
     needsAppToolApproval("settings", { changes: [{ key: "ui.theme", value: "dark" }] }),
     true,

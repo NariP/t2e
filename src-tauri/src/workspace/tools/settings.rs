@@ -11,6 +11,8 @@ const TIERS: [&str; 6] = ["lead", "design", "review", "build", "light", "polish"
 const EFFORTS: [&str; 9] = [
     "", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
 ];
+#[path = "settings_git.rs"]
+mod git;
 #[path = "settings_presets.rs"]
 mod presets;
 
@@ -1333,6 +1335,13 @@ pub(super) fn call_with_remote(
     }
     let installed = crate::desktop_pet::require(&ProfileRoot(ctx.root.to_path_buf())).is_ok();
     let mut store = Store::open(ctx, remote_status, remote_set)?;
+    if args["key"]
+        .as_str()
+        .is_some_and(|key| git::matches(&alias(key)))
+        || changes.iter().any(|(key, _)| git::matches(key))
+    {
+        return git::call(&mut store, args, &changes);
+    }
     let hidden_orgs: BTreeSet<String> = if store.preferences["privacy"]["enabled"] == true {
         store.preferences["privacy"]["organizations"]
             .as_array()
@@ -1383,6 +1392,16 @@ pub(super) fn call_with_remote(
             rows.push(json!({"key":i.key,"label":i.label,"value":value,"choices":choices}));
         }
         if only.is_none() {
+            for (key, label) in [
+                ("git.authors", language.text("Git authors", "Git 작성자")),
+                (
+                    "git.default",
+                    language.text("Default Git author", "기본 Git 작성자"),
+                ),
+            ] {
+                rows.push(json!({"key":key,"label":label,"choices":"settings {key: git.authors}"}));
+                show.push_str(&format!("\n- {label} ({key})"));
+            }
             let chrome = language.text(
                 "Default Chrome profile for links",
                 "Chrome 링크 기본 프로필",

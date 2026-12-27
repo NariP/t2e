@@ -309,6 +309,8 @@ export function needsAppToolApproval(action: string, input: ToolInput): boolean 
           : "";
       return (
         key === "remote.enabled" ||
+        key === "git.authors" ||
+        key === "git.default" ||
         key.startsWith("profile.") ||
         (key.startsWith("account.") && key.endsWith(".organizations"))
       );

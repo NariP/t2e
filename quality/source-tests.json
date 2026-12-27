@@ -1882,6 +1882,14 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::settings::tests::git_authors_stay_in_the_conversation_organization_across_chats",
+    "ids": [
+      "AC-32"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
     "name": "workspace::tools::settings::tests::a_rejected_change_leaves_every_setting_in_the_batch_unchanged",
     "ids": [
       "F15-04"
