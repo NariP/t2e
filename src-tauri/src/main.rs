@@ -160,6 +160,9 @@ fn main() {
             if let Err(e) = t2e::artifacts::remove_withdrawn(&root.0) {
                 eprintln!("withdrawn packages: {e}");
             }
+            if let Err(e) = t2e::artifacts::restore_addon_names(&root.0) {
+                eprintln!("add-on names: {e}");
+            }
             if let Err(e) = t2e::artifacts::replace_retired(&root.0, &templates) {
                 eprintln!("connector templates: {e}");
             }

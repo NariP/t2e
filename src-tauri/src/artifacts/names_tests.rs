@@ -110,6 +110,7 @@ fn an_addon_installed_with_other_per_language_text_is_not_the_bundled_addon() {
 #[test]
 fn every_addon_shipped_with_the_app_is_valid_and_has_a_korean_name() {
     let addons = Path::new(env!("CARGO_MANIFEST_DIR")).join("../addons");
+    let shipped = bundled_addons().unwrap();
     let mut checked = 0;
     for entry in fs::read_dir(&addons).unwrap() {
         let folder = entry.unwrap().path();
@@ -136,6 +137,7 @@ fn every_addon_shipped_with_the_app_is_valid_and_has_a_korean_name() {
             "{}",
             folder.display()
         );
+        assert!(shipped.contains(&serde_json::to_value(bundle).unwrap()));
         checked += 1;
     }
     assert!(checked >= 6, "{checked}");
@@ -159,4 +161,81 @@ fn text_for_a_language_the_app_does_not_show_yet_is_kept_and_the_default_is_show
     let manifest: Manifest = serde_json::from_value(shown["manifest"].clone()).unwrap();
     assert_eq!(manifest.display_name(Language::Korean), manifest.name);
     assert_eq!(manifest.display_name(Language::English), manifest.name);
+}
+
+fn install_addon(root: &Path, bundle: &Value) -> PathBuf {
+    let item = request(
+        root,
+        json!({"op":"install","origin":format!("local:{}", Uuid::new_v4()),"bundle":bundle,"context":null}),
+    )
+    .unwrap();
+    root.join("addons").join(item["folder"].as_str().unwrap())
+}
+
+fn billing_bundle() -> Value {
+    serde_json::to_value(
+        read_bundle(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../addons/billing-console"))
+            .unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn startup_restores_bundled_names_and_titles_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundled = billing_bundle();
+    let path = install_addon(
+        dir.path(),
+        &crate::artifacts::without_per_language_names(&bundled),
+    );
+    let meta = fs::read(path.join(LOCAL)).unwrap();
+    assert_eq!(restore_addon_names(dir.path()).unwrap(), 1);
+    crate::artifacts::require_installed(dir.path(), &bundled, "Billing console").unwrap();
+    assert_eq!(
+        serde_json::to_value(read_bundle(&path).unwrap()).unwrap(),
+        bundled
+    );
+    assert_eq!(fs::read(path.join(LOCAL)).unwrap(), meta);
+    assert_eq!(restore_addon_names(dir.path()).unwrap(), 0);
+}
+
+#[test]
+fn startup_keeps_named_custom_and_edited_addons_byte_for_byte() {
+    let bundled = billing_bundle();
+    let old = crate::artifacts::without_per_language_names(&bundled);
+    let mut custom = reports();
+    custom["manifest"]["name"] = bundled["manifest"]["name"].clone();
+    let mut edited = old.clone();
+    edited["files"]["panels/balance.json"]["items"][0] = json!("Edited");
+    let mut translated = old;
+    translated["manifest"]["names"] = json!({"fr":"Facturation"});
+    for bundle in [bundled.clone(), custom, edited, translated] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = install_addon(dir.path(), &bundle).join("artifact.json");
+        let mut bytes = fs::read(&file).unwrap();
+        bytes.push(b'\n');
+        fs::write(&file, &bytes).unwrap();
+        let legacy = install_addon(
+            dir.path(),
+            &crate::artifacts::without_per_language_names(&bundled),
+        );
+        assert_eq!(restore_addon_names(dir.path()).unwrap(), 1);
+        assert_eq!(
+            serde_json::to_value(read_bundle(&legacy).unwrap()).unwrap(),
+            bundled
+        );
+        assert_eq!(fs::read(file).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn startup_restores_names_even_with_an_unreadable_addon() {
+    let dir = tempfile::tempdir().unwrap();
+    let broken = install_addon(dir.path(), &reports());
+    install_addon(
+        dir.path(),
+        &crate::artifacts::without_per_language_names(&billing_bundle()),
+    );
+    fs::write(broken.join("artifact.json"), "{").unwrap();
+    assert_eq!(restore_addon_names(dir.path()).unwrap(), 1);
 }

@@ -11,7 +11,7 @@ pub use store::git::{at_commit, at_commit_at, InstallPreview};
 pub use store::weather;
 pub(crate) use store::workflow_definition;
 pub(crate) use store::Context as ArtifactContext;
-pub use store::{engine, manifest, market, script};
+pub use store::{engine, manifest, market, restore_addon_names, script};
 
 pub(crate) fn require_installed(
     root: &std::path::Path,

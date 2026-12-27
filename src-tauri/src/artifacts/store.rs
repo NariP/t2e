@@ -528,6 +528,76 @@ pub fn remove_withdrawn(root: &Path) -> Result<usize, String> {
     Ok(removed)
 }
 
+#[path = "../../../addons/bundled.rs"]
+mod bundled;
+use bundled::bundled_addons;
+
+fn replace_manifest(folder: &Path, manifest: &impl Serialize) -> Result<(), String> {
+    let file = folder.join("artifact.json");
+    let stage = tempfile::NamedTempFile::new_in(folder).map_err(|e| e.to_string())?;
+    write_json(stage.path(), manifest)?;
+    fs::set_permissions(
+        stage.path(),
+        fs::metadata(&file)
+            .map_err(|e| e.to_string())?
+            .permissions(),
+    )
+    .map_err(|e| e.to_string())?;
+    stage.persist(&file).map_err(|e| e.error.to_string())?;
+    Ok(())
+}
+
+fn restore_addon_name(path: &Path, forms: &[(Value, Value)]) -> Result<bool, String> {
+    if !path.join(LOCAL).exists() || read_json::<Meta>(&path.join(LOCAL))?.origin.is_none() {
+        return Ok(false);
+    }
+    let stored = serde_json::to_value(read_bundle(path)?).map_err(crate::err)?;
+    let Some((_, manifest)) = forms.iter().find(|(old, _)| *old == stored) else {
+        return Ok(false);
+    };
+    let raw: Value = read_json(&path.join("artifact.json"))?;
+    if raw != stored["manifest"] {
+        return Ok(false);
+    }
+    replace_manifest(path, manifest)?;
+    Ok(true)
+}
+
+pub fn restore_addon_names(root: &Path) -> Result<usize, String> {
+    let addons = dirs(root, Path::new("addons"), false)?;
+    if !addons.exists() {
+        return Ok(0);
+    }
+    let folder = dirs(root, Path::new("studio"), true)?;
+    let lock = fs::File::open(folder).map_err(crate::err)?;
+    flock(&lock, FlockOperation::LockExclusive).map_err(crate::err)?;
+    let mut forms = Vec::new();
+    for bundle in bundled_addons()? {
+        let old = super::without_per_language_names(&bundle);
+        if old != bundle {
+            forms.push((old, bundle["manifest"].clone()));
+        }
+    }
+    let mut updated = 0;
+    for entry in fs::read_dir(addons).map_err(crate::err)? {
+        let entry = match entry {
+            Ok(entry)
+                if entry.file_type().is_ok_and(|kind| kind.is_dir())
+                    && !entry.file_name().to_string_lossy().starts_with('.') =>
+            {
+                entry
+            }
+            _ => continue,
+        };
+        match restore_addon_name(&entry.path(), &forms) {
+            Ok(true) => updated += 1,
+            Ok(false) => (),
+            Err(e) => eprintln!("add-on names in {}: {e}", entry.path().display()),
+        }
+    }
+    Ok(updated)
+}
+
 pub fn declare_credential_headers(root: &Path) -> Result<usize, String> {
     if !root.join("studio").exists() && !root.join("connectors").exists() {
         return Ok(0);
@@ -555,16 +625,7 @@ pub fn declare_credential_headers(root: &Path) -> Result<usize, String> {
         if manifest.validate().is_err() {
             continue;
         }
-        let stage = tempfile::NamedTempFile::new_in(&record.path).map_err(|e| e.to_string())?;
-        write_json(stage.path(), &manifest)?;
-        fs::set_permissions(
-            stage.path(),
-            fs::metadata(&file)
-                .map_err(|e| e.to_string())?
-                .permissions(),
-        )
-        .map_err(|e| e.to_string())?;
-        stage.persist(&file).map_err(|e| e.error.to_string())?;
+        replace_manifest(&record.path, &manifest)?;
         declared += 1;
     }
     Ok(declared)
