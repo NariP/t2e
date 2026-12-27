@@ -1,6 +1,6 @@
 use super::{
     auth::{auth_adapter, Subscription},
-    find_program, profiles, RunnerId,
+    node, profiles, RunnerId,
 };
 use crate::profile::ProfileRoot;
 use serde_json::{json, Value};
@@ -44,6 +44,7 @@ fn status(id: RunnerId, executable: Option<&Path>, profile: &profiles::RunnerPro
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EnginesStatus {
     node_found: bool,
+    node_notice: Option<String>,
     claude: EngineStatus,
     codex: EngineStatus,
     gemini: EngineStatus,
@@ -71,13 +72,15 @@ pub async fn engines_status(root: tauri::State<'_, ProfileRoot>) -> Result<Engin
 
 pub fn read(root: &Path) -> Result<Value, String> {
     let personal = profiles::personal_home().is_some();
+    let node = personal.then(node::selected).flatten();
     let runner = |id: RunnerId| -> Result<Value, String> {
         let profile = profiles::active_profile(root, id)?;
         let path = personal.then(|| id.executable().ok()).flatten();
         Ok(status(id, path.as_deref(), &profile))
     };
     Ok(json!({
-        "nodeFound": personal && find_program("node", &[]).is_ok(),
+        "nodeFound": node.is_some(),
+        "nodeNotice": node.as_ref().and_then(|choice| choice.notice(root)),
         "claude": runner(RunnerId::Claude)?,
         "codex": runner(RunnerId::Codex)?,
         "gemini": runner(RunnerId::Gemini)?

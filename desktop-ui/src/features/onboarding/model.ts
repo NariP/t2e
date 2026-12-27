@@ -37,6 +37,7 @@ export type EngineStatus = {
 };
 export type EnginesStatus = {
   nodeFound: boolean;
+  nodeNotice?: string | null;
   claude: EngineStatus;
   codex: EngineStatus;
   gemini: EngineStatus;

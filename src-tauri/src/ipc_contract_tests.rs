@@ -243,7 +243,7 @@ fn operations_keep_existing_jobs_diffs_tickets_and_readiness_keys() {
     let engine = json!({"installed":false,"subscription":false,"activeProfileId":"fixture","activeProfileLabel":"Fixture","accountHint":""});
     same_reply::<onboarding::engines::EnginesStatus>(
         "engines_status",
-        json!({"nodeFound":false,"claude":engine,"codex":engine,"gemini":engine}),
+        json!({"nodeFound":false,"nodeNotice":null,"claude":engine,"codex":engine,"gemini":engine}),
     );
     assert_eq!(
         serde_json::to_value(weather_location::NativeLocation {

@@ -30,10 +30,14 @@ async function chromeFolder(root) {
 }
 
 test("a new install starts the guide in English, offers language only after the AI connects and applies built-in Korean without an AI call", async (t) => {
-  const app = await openApp(t, { commands: { engines_status: installedEngines } });
+  const nodeNotice = "Install Node.js 24.22.0 or later.";
+  const app = await openApp(t, {
+    commands: { engines_status: () => ({ ...installedEngines(), nodeNotice }) },
+  });
   const view = app.view;
   const dialog = await guideDialog(view);
   await view.find(() => dialog.textContent.includes("Codex"), "runner choices");
+  assert.ok(dialog.textContent.includes(nodeNotice));
   assert.equal(dialog.getAttribute("lang"), "en");
   assert.match(dialog.textContent, /T2E connection guide/);
   assert.match(dialog.textContent, /Which AI subscription would you like to connect on this Mac\?/);

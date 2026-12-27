@@ -19,9 +19,19 @@ pub enum RunnerId {
 pub mod auth;
 pub mod engines;
 pub mod login;
+mod node;
 pub mod profiles;
 
 pub(crate) fn find_program(executable: &str, bundles: &[&str]) -> Result<PathBuf, String> {
+    let found = if executable == "node" {
+        node::selected().map(|choice| choice.path)
+    } else {
+        candidates(executable, bundles).next()
+    };
+    found.ok_or_else(|| format!("Install the {} CLI, then try again.", executable))
+}
+
+fn candidates(executable: &str, bundles: &[&str]) -> impl Iterator<Item = PathBuf> + 'static {
     let mut paths: Vec<PathBuf> = std::env::var_os("PATH")
         .as_deref()
         .map(std::env::split_paths)
@@ -56,13 +66,10 @@ pub(crate) fn find_program(executable: &str, bundles: &[&str]) -> Result<PathBuf
             .map(|path| Path::new(path).join(executable)),
     );
     paths.extend(bundles.iter().map(PathBuf::from));
-    paths
-        .into_iter()
-        .find(|path| {
-            fs::metadata(path)
-                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-        })
-        .ok_or_else(|| format!("Install the {} CLI, then try again.", executable))
+    paths.into_iter().filter(|path| {
+        fs::metadata(path)
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    })
 }
 impl RunnerId {
     pub(crate) fn executable(self) -> Result<PathBuf, String> {

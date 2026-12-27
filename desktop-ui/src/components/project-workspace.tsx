@@ -939,6 +939,7 @@ export function ProjectWorkspace({
             </div>{" "}
             <details className="engine-connection-details">
               <summary>{t("Runner connection status", "실행기 연결 상태")}</summary>
+              {engines?.nodeNotice && <output>{engines.nodeNotice}</output>}
               <div className="engine-status">
                 <span className={engines?.claude.subscription ? "ready" : ""}>
                   Claude Code ·{" "}

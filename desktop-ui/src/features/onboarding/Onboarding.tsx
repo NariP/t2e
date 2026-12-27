@@ -88,7 +88,7 @@ function useProviders(active: boolean) {
     };
   }, [active, status]);
   const choices = status ? providerChoices(...status, hide, t) : [];
-  return { choices, reset: () => setStatus(null) };
+  return { choices, nodeNotice: status?.[0]?.nodeNotice, reset: () => setStatus(null) };
 }
 
 export function BrowserConnections({ organization }: { organization?: string } = {}) {
@@ -320,6 +320,7 @@ export function Onboarding({
         )}
         {shouldShowProviders && (
           <>
+            {providers.nodeNotice && <output>{providers.nodeNotice}</output>}
             <ProviderCards
               choices={providers.choices}
               button={Action}
