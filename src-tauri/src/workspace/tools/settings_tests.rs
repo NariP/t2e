@@ -813,3 +813,114 @@ fn chat_changes_the_polish_row_of_the_default_table_but_not_of_a_bot_preset() {
         .as_array()
         .is_none_or(Vec::is_empty));
 }
+
+#[test]
+fn chat_lists_and_changes_the_preferred_ai_of_every_row_where_the_tier_table_keeps_it() {
+    let dir = tempfile::tempdir().unwrap();
+    choose_language(dir.path(), "en");
+    let listed = run(dir.path(), json!({}));
+    let rows = listed["settings"].as_array().unwrap();
+    for tier in ["lead", "design", "review", "build", "light", "polish"] {
+        let key = format!("tier.{tier}.preferred");
+        let row = rows
+            .iter()
+            .find(|row| row["key"] == key.as_str())
+            .unwrap_or_else(|| panic!("{key} listed"));
+        assert_eq!(row["value"], "claude", "{row}");
+        assert_eq!(row["choices"], "claude | codex | gemini", "{row}");
+        assert_eq!(row["label"], format!("{tier} tier preferred AI"));
+    }
+    let show = listed["show"].as_str().unwrap();
+    assert!(
+        show.contains("- polish tier preferred AI (tier.polish.preferred): claude"),
+        "{show}"
+    );
+
+    let changed = run(
+        dir.path(),
+        json!({"changes":[
+            {"key":"tier.polish.preferred","value":"gemini"},
+            {"key":"tier.light.preferred","value":"codex"}
+        ]}),
+    );
+    assert!(changed["error"].is_null(), "{changed}");
+    let show = changed["show"].as_str().unwrap();
+    assert!(
+        show.contains("- polish tier preferred AI (tier.polish.preferred): claude → gemini · Applies to the app screen right away"),
+        "{show}"
+    );
+    assert_eq!(value(dir.path(), "tier.polish.preferred"), "gemini");
+    assert_eq!(value(dir.path(), "tier.light.preferred"), "codex");
+    let saved = || {
+        crate::profile::ProfileRoot(dir.path().into())
+            .read("preferences")
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(
+        saved()["tierRunners"],
+        json!({"polish":"gemini","light":"codex"})
+    );
+
+    for refused in ["default", "", "openai", "Claude Code"] {
+        let result = run(
+            dir.path(),
+            json!({"changes":[
+                {"key":"tier.build.preferred","value":"gemini"},
+                {"key":"tier.lead.preferred","value":refused}
+            ]}),
+        );
+        assert_eq!(
+            result["error"], "tier.lead.preferred: Use claude, codex or gemini.",
+            "{refused}"
+        );
+    }
+    assert_eq!(
+        saved()["tierRunners"],
+        json!({"polish":"gemini","light":"codex"})
+    );
+
+    choose_language(dir.path(), "ko");
+    let korean = run(dir.path(), json!({"key":"tier.polish.preferred"}));
+    assert_eq!(korean["settings"][0]["label"], "polish 등급 우선 AI");
+    assert_eq!(korean["settings"][0]["value"], "gemini");
+}
+
+#[test]
+fn chat_changes_the_preferred_ai_of_a_bot_preset_row_but_not_its_polish_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let changed = run(
+        dir.path(),
+        json!({"changes":[
+            {"key":"tier.design.preferred","value":"gemini"},
+            {"key":"tier-preset.Lean.build.preferred","value":"codex"}
+        ]}),
+    );
+    assert!(changed["error"].is_null(), "{changed}");
+    assert_eq!(
+        changed["values"]["tier-preset.Lean.build.preferred"],
+        "codex"
+    );
+    assert_eq!(changed["changed"][1]["before"], "claude");
+    assert_eq!(
+        changed["changed"][1]["label"],
+        "Lean preset build tier preferred AI"
+    );
+    let saved = crate::profile::ProfileRoot(dir.path().into())
+        .read("preferences")
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved["tierRunners"], json!({"design":"gemini"}));
+    assert_eq!(
+        saved["tierPresets"][0]["tierRunners"],
+        json!({"design":"gemini","build":"codex"})
+    );
+    for refused in [
+        json!({"key":"tier-preset.Lean.build.preferred","value":"default"}),
+        json!({"key":"tier-preset.Lean.polish.preferred","value":"codex"}),
+        json!({"key":"tier-preset.기본.build.preferred","value":"codex"}),
+    ] {
+        let result = run(dir.path(), json!({"changes":[refused]}));
+        assert!(result["error"].is_string(), "{result}");
+    }
+}

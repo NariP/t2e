@@ -7,7 +7,7 @@ const TIERS: [&str; 5] = ["lead", "design", "review", "build", "light"];
 const RUNNERS: [&str; 3] = ["claude", "codex", "gemini"];
 const DEFAULT: &str = "default";
 const KOREAN_DEFAULT_NAME: &str = "기본";
-pub(super) const HOW: &str = "set a cell with tier-preset.<name>.<lead|design|review|build|light>.<claude|codex|gemini>.<model|effort> (an unknown name copies the default preset into a new one) | delete on tier-preset.<name>";
+pub(super) const HOW: &str = "set a cell with tier-preset.<name>.<lead|design|review|build|light>.<claude|codex|gemini>.<model|effort> or a row's preferred AI with tier-preset.<name>.<tier>.preferred (an unknown name copies the default preset into a new one) | delete on tier-preset.<name>";
 
 fn default_name(language: Language) -> &'static str {
     language.text("Default", "기본")
@@ -17,6 +17,10 @@ pub(super) enum Key<'a> {
     Names,
     Bot(&'a str),
     Whole(&'a str),
+    Preferred {
+        name: &'a str,
+        tier: &'a str,
+    },
     Cell {
         name: &'a str,
         tier: &'a str,
@@ -38,6 +42,9 @@ pub(super) fn parse(key: &str) -> Option<Key<'_>> {
     let parts: Vec<&str> = key.strip_prefix("tier-preset.")?.split('.').collect();
     match parts.as_slice() {
         [name] if !name.trim().is_empty() => Some(Key::Whole(name)),
+        [name, tier, "preferred"] if !name.trim().is_empty() && TIERS.contains(tier) => {
+            Some(Key::Preferred { name, tier })
+        }
         [name, tier, runner, field]
             if !name.trim().is_empty()
                 && TIERS.contains(tier)
@@ -105,6 +112,13 @@ pub(super) fn label(key: &Key, bots: &[(String, String)], language: Language) ->
                 format!("등급표 프리셋 ({name})"),
             )
         }
+        Key::Preferred { name, tier } => {
+            let name = name.trim();
+            language.text(
+                format!("{name} preset {tier} tier preferred AI"),
+                format!("{name} 프리셋 {tier} 등급 우선 AI"),
+            )
+        }
         Key::Cell {
             name,
             tier,
@@ -140,6 +154,13 @@ pub(super) fn get(p: &Value, key: &Key, bots: &[(String, String)], language: Lan
                 true => language.text("No bots use it", "쓰는 봇 없음").into(),
                 false => users.join(", "),
             }
+        }
+        Key::Preferred { name, tier } => {
+            let runners = match find(p, name) {
+                Some(preset) => &preset["tierRunners"],
+                None => &p["tierRunners"],
+            };
+            super::preferred_text(&runners[*tier])
         }
         Key::Cell {
             name,
@@ -203,7 +224,7 @@ fn ensure(p: &mut Value, name: &str) -> Result<usize> {
     let name = name.trim();
     if is_default(name) {
         return Err(
-            "Change a cell of the default preset with tier.<tier>.<runner>.<model|effort>.".into(),
+            "Change the default preset with tier.<tier>.<runner>.<model|effort> or tier.<tier>.preferred.".into(),
         );
     }
     if let Some(found) = find(p, name).map(|preset| preset["id"].clone()) {
@@ -234,6 +255,16 @@ pub(super) fn set(p: &mut Value, key: &Key, raw: &str, efforts: &[&str]) -> Resu
         Key::Names => Err(HOW.into()),
         Key::Bot(id) => assign(p, id, raw),
         Key::Whole(name) => remove(p, name, raw),
+        Key::Preferred { name, tier } => {
+            let runner = super::preferred_runner(raw)?;
+            let at = ensure(p, name)?;
+            let runners = &mut p["tierPresets"][at]["tierRunners"];
+            if !runners.is_object() {
+                *runners = json!({});
+            }
+            runners[*tier] = json!(runner);
+            Ok(Applied::NextReply)
+        }
         Key::Cell {
             name,
             tier,

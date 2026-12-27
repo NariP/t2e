@@ -1,5 +1,12 @@
 import { type RunnerId, runnerChoices } from "../onboarding/model.ts";
-import { type Preferences, type Tier, effortChoices, setTier, tierNames } from "./preferences.ts";
+import {
+  type Preferences,
+  type Tier,
+  effortChoices,
+  setTier,
+  setTierRunner,
+  tierNames,
+} from "./preferences.ts";
 const aliases: Record<string, string> = {
   테마: "ui.theme",
   사이드바: "sidebar.collapsed",
@@ -44,9 +51,15 @@ const basic = [
   "debug.stalls",
   "privacy.enabled",
 ];
+const preferredKey = /^tier\.([a-z]+)\.preferred$/u;
+const preferredTier = (key: string) => {
+  const tier = preferredKey.exec(key)?.[1];
+  return tierNames.find((name) => name === tier) ?? null;
+};
 export function preferenceNames() {
   return [
     ...basic,
+    ...tierNames.map((t) => `tier.${t}.preferred`),
     ...runnerChoices.flatMap((r) => [
       `model.${r.id}`,
       `effort.${r.id}`,
@@ -89,6 +102,8 @@ export function preferenceValue(s: Preferences, key: string): string {
     case "review.second":
       return otherReviewer(s.firstReviewer);
   }
+  const preferred = preferredTier(key);
+  if (preferred) return s.tierRunners?.[preferred] ?? runnerChoices[0].id;
   const { runner, tier, field } = slot(key);
   if (tier) return s.tiers[tier]?.[runner]?.[field] || "default";
   const values = field === "model" ? s.models : s.efforts;
@@ -115,6 +130,12 @@ export function setPreferenceValue(s: Preferences, key: string, raw: string): Pr
           firstReviewer: key === "review.first" ? raw : otherReviewer(raw),
         };
       throw Error("Choose claude or codex.");
+  }
+  const preferred = preferredTier(key);
+  if (preferred) {
+    const choice = runnerChoices.find((r) => r.id === raw);
+    if (!choice) throw Error("Choose claude, codex or gemini.");
+    return setTierRunner(s, preferred, choice.id);
   }
   const { runner, tier, field } = slot(key);
   const value = /^(?:default|자동|기본값)$/iu.test(raw) ? "" : raw;

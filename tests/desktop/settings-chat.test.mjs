@@ -8,6 +8,14 @@ const ASK = "지금 설정 값 전부 알려줘";
 const CHANGE = "설정 이렇게 바꿔줘";
 const RUNNERS = ["claude", "codex", "gemini"];
 const TIERS = ["lead", "design", "review", "build", "light", "polish"];
+const PREFERRED = {
+  lead: "codex",
+  design: "gemini",
+  review: "claude",
+  build: "gemini",
+  light: "codex",
+  polish: "gemini",
+};
 const changes = {
   "ui.theme": "dark",
   "sidebar.collapsed": "on",
@@ -29,6 +37,7 @@ const changes = {
       ]),
     ),
   ),
+  ...Object.fromEntries(TIERS.map((t) => [`tier.${t}.preferred`, PREFERRED[t]])),
   "debug.stalls": "on",
   "privacy.enabled": "on",
   "privacy.organizations": "org-hidden",
@@ -153,6 +162,7 @@ test("chat reports every user setting, changes each one, and the settings screen
   assert.equal(before["sleep.during-work"], "on");
   assert.equal(before["sleep.window"], "off");
   assert.equal(before["jobs.stall-minutes"], "30");
+  for (const tier of TIERS) assert.equal(before[`tier.${tier}.preferred`], "claude", tier);
 
   await send(view, CHANGE);
   const after = await reported(view, "바꾼 설정", keys.length);
@@ -231,6 +241,21 @@ test("chat reports every user setting, changes each one, and the settings screen
         ),
       "every tier model on the AI defaults tab",
     );
+    const runnerNames = { claude: "Claude Code", codex: "Codex", gemini: "Gemini" };
+    const tierNames = {
+      lead: "Lead",
+      design: "Design",
+      review: "Review",
+      build: "Build",
+      light: "Light",
+      polish: "Polish",
+    };
+    for (const tier of TIERS)
+      assert.equal(
+        await trigger(v, `${tierNames[tier]} preferred AI`),
+        runnerNames[PREFERRED[tier]],
+        `${tier} preferred AI in the tier table`,
+      );
     await v.click("Today");
   };
   await check(view);
@@ -254,6 +279,7 @@ test("chat reports every user setting, changes each one, and the settings screen
     shared: false,
   });
   assert.equal(prefs.tiers.review.codex.model, "review-codex-model");
+  assert.deepEqual(prefs.tierRunners, PREFERRED);
   const guide = await app.backend.invoke("read_profile_section", { section: "onboarding" });
   assert.equal(guide.language, "en");
   assert.equal(guide.guideFinished, true);

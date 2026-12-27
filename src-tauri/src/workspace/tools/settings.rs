@@ -6,6 +6,7 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
 const TIERS: [&str; 6] = ["lead", "design", "review", "build", "light", "polish"];
+const RUNNERS: [&str; 3] = ["claude", "codex", "gemini"];
 const EFFORTS: [&str; 9] = [
     "", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
 ];
@@ -230,6 +231,14 @@ fn catalog(
         });
     }
     for tier in TIERS {
+        items.push(Item {
+            key: format!("tier.{tier}.preferred"),
+            label: language.text(
+                format!("{tier} tier preferred AI"),
+                format!("{tier} 등급 우선 AI"),
+            ),
+            choices: "claude | codex | gemini",
+        });
         for runner_id in crate::onboarding::RunnerId::ALL {
             let adapter = runner_id.adapter();
             let (id, name) = (adapter.name(), adapter.label());
@@ -499,6 +508,18 @@ fn default_text(value: &Value) -> String {
         "" => "default".into(),
         v => v.into(),
     }
+}
+fn preferred_text(value: &Value) -> String {
+    match value.as_str() {
+        Some(runner) if RUNNERS.contains(&runner) => runner.into(),
+        _ => RUNNERS[0].into(),
+    }
+}
+fn preferred_runner(raw: &str) -> Result<&'static str> {
+    RUNNERS
+        .into_iter()
+        .find(|runner| *runner == raw)
+        .ok_or_else(|| "Use claude, codex or gemini.".into())
 }
 fn list_text(value: &Value) -> String {
     let rows: Vec<&str> = value
@@ -820,6 +841,7 @@ where
                 match parts.as_slice() {
                     ["model", runner] => default_text(&p["models"][*runner]),
                     ["effort", runner] => default_text(&p["efforts"][*runner]),
+                    ["tier", tier, "preferred"] => preferred_text(&p["tierRunners"][*tier]),
                     ["tier", tier, runner, field] => {
                         default_text(&p["tiers"][*tier][*runner][*field])
                     }
@@ -1157,6 +1179,17 @@ where
             }
             _ => {
                 let parts: Vec<&str> = key.split('.').collect();
+                if let ["tier", tier, "preferred"] = parts.as_slice() {
+                    if !TIERS.contains(tier) {
+                        return Err(format!("Unknown setting: {key}"));
+                    }
+                    let runner = preferred_runner(raw)?;
+                    if !p["tierRunners"].is_object() {
+                        p["tierRunners"] = json!({});
+                    }
+                    p["tierRunners"][*tier] = json!(runner);
+                    return Ok(Applied::Screen);
+                }
                 let value = if matches!(raw, "default" | "자동" | "기본값") {
                     ""
                 } else {

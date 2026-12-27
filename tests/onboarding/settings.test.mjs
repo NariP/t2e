@@ -23,6 +23,7 @@ const STATIC_PREFERENCE_VALUES = {
 };
 
 function fixtureValueForKey(key) {
+  if (key.startsWith("tier.") && key.endsWith(".preferred")) return "gemini";
   if (key.startsWith("tier.") || key.startsWith("model.") || key.startsWith("effort.")) {
     return key.endsWith(".model") || key.startsWith("model.") ? "fixture" : "high";
   }
@@ -53,6 +54,12 @@ test("localized settings commands and the typed profile catalog round-trip every
   assert.throws(() => setPreferenceValue(p, "debug.stalls", "maybe"));
   assert.throws(() => setPreferenceValue(p, "model.codex", "bad\nmodel"));
   assert.throws(() => setPreferenceValue(p, "effort.codex", "unrecognized"));
+  for (const tier of ["lead", "design", "review", "build", "light", "polish"])
+    assert.ok(preferenceNames().includes(`tier.${tier}.preferred`), tier);
+  assert.equal(p.tierRunners.polish, "gemini");
+  assert.equal(preferenceValue(defaults(), "tier.polish.preferred"), "claude");
+  for (const refused of ["default", "", "openai"])
+    assert.throws(() => setPreferenceValue(p, "tier.lead.preferred", refused), refused);
   const q = setPreferenceValue(defaults(), "effort.codex", "low");
   assert.equal(modelForTier(q, "light", "codex").effort, "low");
 });
