@@ -130,8 +130,8 @@ function ensureGlobals() {
   } catch {
     reduceMq = null;
   }
-  document.addEventListener("visibilitychange", syncTicker);
-  window.addEventListener("focus", syncTicker);
+  document.addEventListener("visibilitychange", refreshAll);
+  window.addEventListener("focus", refreshAll);
   window.addEventListener("blur", syncTicker);
   if (typeof IntersectionObserver !== "undefined") {
     io = new IntersectionObserver((entries) => {

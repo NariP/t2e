@@ -539,6 +539,7 @@ export function drawSpirit(
   const col = colorOf(look.color);
   const tail = SPIRIT_TAILS[look.tail] ?? SPIRIT_TAILS[0];
   const k = n / 64;
+  ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, n, n);
   ctx.globalAlpha = dim;
@@ -566,6 +567,8 @@ export function drawSpirit(
   const l = layers.body.getContext("2d");
   const d = layers.shade.getContext("2d");
   if (!l || !d) throw Error("2D canvas is unavailable");
+  l.save();
+  d.save();
   l.setTransform(1, 0, 0, 1, 0, 0);
   l.globalCompositeOperation = "source-over";
   l.clearRect(0, 0, n, n);
@@ -592,7 +595,8 @@ export function drawSpirit(
   body(d, themeColor("spirit-dark"));
   l.setTransform(1, 0, 0, 1, 0, 0);
   l.drawImage(layers.shade, 0, 0);
-  l.globalCompositeOperation = "source-over";
+  d.restore();
+  l.restore();
   ctx.save();
   ctx.beginPath();
   ctx.arc(n / 2, n / 2, n / 2, 0, TAU);
@@ -602,7 +606,7 @@ export function drawSpirit(
   eyes(ctx, p, layers.body);
   ctx.restore();
   effects(ctx, n, k, p, col.shade);
-  ctx.globalAlpha = 1;
+  ctx.restore();
 }
 
 function eyes(c: Ctx, p: SpiritPose, skin: HTMLCanvasElement) {
