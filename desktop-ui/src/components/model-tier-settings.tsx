@@ -1,12 +1,19 @@
 import { ErrorLine } from "@/components/ui/error-line";
-import { type Text, useText } from "@/features/organizations/language";
+import { useText } from "@/features/organizations/language";
 import { DEFAULT_TIER_PRESET, type TierPresetList } from "@/features/organizations/tier-presets";
 import { attempt } from "@/lib/attempt";
 import { useBots } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
-import { TIER_KEYS, type TierKey, type TierTable, modelLabel, tiers } from "@/lib/model-tiers";
+import {
+  CLAUDE_EFFORTS,
+  CODEX_EFFORTS,
+  defaultTiers,
+  effortOptions,
+  families,
+  same,
+} from "@/lib/model-tier-options";
+import { type TierKey, type TierTable, modelLabel, presetTiers } from "@/lib/model-tiers";
 import { PROVIDERS, type Provider, isProvider, providerName } from "@/lib/providers";
-import tierDefaults from "@/lib/tier-defaults.json";
 import { currentText } from "@/lib/translation";
 import { type ModelChoice, call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { useEffect, useMemo, useState } from "react";
@@ -17,30 +24,6 @@ import { Select } from "./ui/select";
 import { notify } from "./ui/toast";
 
 const runnerOptions = PROVIDERS.map((value) => ({ value, label: providerName(value, true) }));
-const CLAUDE_EFFORTS = ["", "low", "medium", "high", "xhigh", "max"];
-const CODEX_EFFORTS = ["low", "medium", "high", "xhigh"];
-const effortOptions = (list: string[], t: Text) =>
-  list.map((v) => ({ value: v, label: v || t("Default", "기본") }));
-function families(models: ModelChoice[] | null, t: Text) {
-  const seen = new Set<string>(["opus", "sonnet", "haiku"]);
-  for (const m of models ?? []) {
-    const f = /^claude-([a-z]+)-/.exec(m.id)?.[1];
-    if (f) seen.add(f);
-  }
-  return [...seen].map((f) => ({ value: f, label: modelLabel(f, t) }));
-}
-
-const defaultTiers = Object.fromEntries(
-  TIER_KEYS.map((key) => [key, { preferred: PROVIDERS[0], ...tierDefaults[key] }]),
-) as TierTable;
-const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
-const canonical = (value: unknown) =>
-  JSON.stringify(value, (_, item) =>
-    item && typeof item === "object"
-      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))
-      : item,
-  );
-
 let cachedTierTable: TierTable | null = null;
 const onlyDefault = (): TierPresetList => {
   const text = currentText();
@@ -249,7 +232,7 @@ export function ModelTierSettings() {
                 </tr>
               </thead>
               <tbody>
-                {tiers(t).map((tier) => {
+                {presetTiers(t, preset).map((tier) => {
                   const row = table[tier.key];
                   return (
                     <tr key={tier.key} className="model-tier-row">

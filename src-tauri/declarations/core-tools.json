@@ -618,7 +618,7 @@
   {
     "name": "polish_text",
     "mutating": true,
-    "description": "polish_text:{text,style?,goal?,humanize?,account?,org?} polishes text through this organization's installed polish service without modifying project files or revealing secrets."
+    "description": "polish_text:{text,style?,goal?,humanize?} polishes 1 to 5,000 characters in one call with the AI and model of the model tier table's polish row, returns the edited text and the model used, and does not modify project files."
   },
   {
     "name": "app_update",

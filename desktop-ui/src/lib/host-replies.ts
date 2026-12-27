@@ -117,7 +117,6 @@ type RustCommandsThroughHost = {
   model_tiers: TierTable;
   tier_presets: TierPresetList;
   mutual_review: Awaited<ReturnType<typeof review>>;
-  polish_text: { text: string; model: string; usage: { totalTokenCount: number | null } };
   project_memories: Memory[];
   remote_code: PairingCode;
   provider_save: ProviderProfile[];

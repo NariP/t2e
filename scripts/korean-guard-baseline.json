@@ -49,7 +49,6 @@
   "desktop-ui/src/lib/error-text.ts": 2,
   "desktop-ui/src/lib/host-chat.ts": 3,
   "desktop-ui/src/lib/host-commands.ts": 2,
-  "desktop-ui/src/lib/host-services.ts": 2,
   "desktop-ui/src/lib/host-tools.ts": 1,
   "desktop-ui/src/lib/notice-display.ts": 3,
   "desktop-ui/src/lib/notice-timeline.ts": 2,

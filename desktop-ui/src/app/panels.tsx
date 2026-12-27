@@ -37,9 +37,9 @@ export const ProjectDesk = deferred<
 export const SkillManager = deferred<
   React.ComponentProps<typeof import("@/components/skill-manager")["SkillManager"]>
 >(() => import("@/components/skill-manager").then((m) => ({ default: m.SkillManager })));
-export const PolishPanel = deferred<
-  React.ComponentProps<typeof import("@/components/polish-panel")["PolishPanel"]>
->(() => import("@/components/polish-panel").then((m) => ({ default: m.PolishPanel })));
+export const PolishPanel = deferred<object>(() =>
+  import("@/components/polish-panel").then((m) => ({ default: m.PolishPanel })),
+);
 export const BotSidePanel = deferred<
   React.ComponentProps<typeof import("@/components/bot-home")["BotSidePanel"]>
 >(() => import("@/components/bot-home").then((m) => ({ default: m.BotSidePanel })));

@@ -69,5 +69,19 @@
       "model": "gemini-4-hydrogen",
       "effort": "low"
     }
+  },
+  "polish": {
+    "claude": {
+      "model": "haiku",
+      "effort": ""
+    },
+    "codex": {
+      "model": "gpt-6-luna",
+      "effort": "low"
+    },
+    "gemini": {
+      "model": "gemini-4-hydrogen",
+      "effort": "low"
+    }
   }
 }

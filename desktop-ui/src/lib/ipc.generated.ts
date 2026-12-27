@@ -213,6 +213,8 @@ export type PetStatus = { working: number, waiting: Array<WaitingConversation>, 
 export type Place = "query" | "path";
 export type Placement = "button" | "menu";
 export type Planned = { key: string, title: string, date: string, lines: number, };
+export type PolishRoute = { runner: RunnerId, model: string, effort: string | null, };
+export type Polished = { text: string, runner: RunnerId, model: string, };
 export type PowerView = { settings: SleepSettings, manual: SleepMode, active: SleepMode, localJobs: number, error: string | null, };
 export type Precheck = { command: string, timeoutSecs: number, };
 export type PreparedBuildDecision = { ticket: string, expiresAt: number, decision: string, build: Build, account: DeploymentAccount, org: string, };
@@ -232,7 +234,7 @@ export type ProjectParent = { path: string | null, org?: string, };
 export type Proposal = { id: number, bot: string | null, dismissed: boolean, reason: string, definition: JsonValue, };
 export type ProposalDecision = { state: string, bot?: JsonValue | null, };
 export type Proposed = { id: number, };
-export type Provider = "cloudResources" | "recordLookup" | "geminiText" | "generation" | "deployment" | "telegram" | "githubPulls" | "openMeteo" | "googleCalendar" | "googleGmail" | "slack" | "notion" | "figma";
+export type Provider = "cloudResources" | "recordLookup" | "generation" | "deployment" | "telegram" | "githubPulls" | "openMeteo" | "googleCalendar" | "googleGmail" | "slack" | "notion" | "figma";
 export type ProviderProfilesStatus = { installed: boolean, activeProfileId: string, profiles: Array<RunnerProfileStatus>, };
 export type PublicAccount = { id: string, name: string, service: string, kind: string, };
 export type PullRequest = { number: number, url: string, state: string, base: string, draft: boolean, };
@@ -462,6 +464,8 @@ export type NativeCommandReplies = {
   overlay_window_forget: OverlaySettings;
   pet_set: boolean;
   pet_status: PetStatus;
+  polish_route: PolishRoute;
+  polish_text: Polished;
   preview_create: PreviewInfo;
   preview_list: Array<PreviewInfo>;
   preview_open: OpenPreview;

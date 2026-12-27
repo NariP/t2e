@@ -41,13 +41,12 @@ macOS 데스크톱을 직접 제어하려면 **시스템 설정 → 개인정보
 
 **연결 및 설정 → 애드온 → 추천 목록**에서 **추천 목록 새로고침**을 누른 뒤 원하는 커넥터의 **확인** 버튼을 누르세요. 저장소와 커밋, 실행할 동작을 검토하고 **설치할 조직**을 선택한 뒤 **설치**를 누르세요.
 
-앱에는 Mixpanel 템플릿이 포함됩니다. 아래 6개 커넥터는 조직별로 따로 설치합니다. [추천 목록](marketplace/recommended.json)은 각 패키지 ID와 하위 경로를 [NariP/t2e-registry](https://github.com/NariP/t2e-registry/tree/80fff4c4892685cb80c75b75694864e1909ce325/packages)의 검토된 커밋에 고정합니다.
+앱에는 Mixpanel 템플릿이 포함됩니다. 아래 5개 커넥터는 조직별로 따로 설치합니다. [추천 목록](marketplace/recommended.json)은 각 패키지 ID와 하위 경로를 [NariP/t2e-registry](https://github.com/NariP/t2e-registry/tree/80fff4c4892685cb80c75b75694864e1909ce325/packages)의 검토된 커밋에 고정합니다.
 
 | 커넥터 | 레지스트리 내 경로 |
 | --- | --- |
 | BytePlus video | `packages/byteplus-video` |
 | MiniMax image and video | `packages/minimax-creative` |
-| Gemini text editing | `packages/gemini-polish` |
 | Mureka music | `packages/mureka-music` |
 | Seedance video | `packages/seedance-video` |
 | Open-Meteo forecast | `packages/weather-forecast` |

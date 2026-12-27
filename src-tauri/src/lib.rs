@@ -25,6 +25,7 @@ mod sqlite;
 #[cfg(test)]
 mod sqlite_trace;
 pub mod storage;
+pub mod text_polish;
 pub mod tickets;
 pub mod workspace;
 

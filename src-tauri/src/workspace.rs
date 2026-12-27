@@ -226,7 +226,6 @@ impl Options {
     pub(crate) fn model(&self) -> &str {
         &self.model
     }
-    #[cfg(test)]
     pub(crate) fn effort_name(&self) -> Option<&'static str> {
         self.effort.map(Effort::arg)
     }
@@ -577,6 +576,13 @@ pub(crate) fn run_one_shot(
     ctx: RunContext,
     options: Options,
 ) -> Result<String, String> {
+    run_one_shot_reporting(root, ctx, options).map(|(reply, _)| reply)
+}
+pub(crate) fn run_one_shot_reporting(
+    root: &Path,
+    ctx: RunContext,
+    options: Options,
+) -> Result<(String, String), String> {
     if std::env::var_os("T2E_PROFILE_ROOT").is_some() {
         return Err("Personal AI is disabled in isolated profiles.".into());
     }
@@ -590,16 +596,26 @@ pub(crate) fn run_one_shot(
     let auth = options.runner.adapter().auth();
     auth.prepare_profile_dir(&profile.dir, real_home.as_deref())?;
     auth.apply_profile_env(&mut cmd, &profile.dir, real_home.as_deref());
-    execute_stream(root, ctx, options, cmd, None, |_, _| {})
+    execute_stream_reporting(root, ctx, options, cmd, None, |_, _| {})
 }
 fn execute_stream(
+    root: &Path,
+    ctx: RunContext,
+    options: Options,
+    cmd: Command,
+    thread: Option<&str>,
+    emit: impl FnMut(bool, &str),
+) -> Result<String, String> {
+    execute_stream_reporting(root, ctx, options, cmd, thread, emit).map(|(reply, _)| reply)
+}
+fn execute_stream_reporting(
     root: &Path,
     ctx: RunContext,
     options: Options,
     mut cmd: Command,
     thread: Option<&str>,
     mut emit: impl FnMut(bool, &str),
-) -> Result<String, String> {
+) -> Result<(String, String), String> {
     let plain = |e: std::io::Error| e.to_string();
     crate::runner_rpc::subscription_only(&mut cmd);
     crate::heavy_gate::apply(&mut cmd, root, thread.unwrap_or(""));
@@ -670,6 +686,7 @@ fn execute_stream(
         std::thread::sleep(Duration::from_millis(45));
     };
     let answer = stream.finish(status.success())?;
+    let model = stream.model.clone();
     if let Some(thread) = thread {
         stream.meter.save(&database(root)?, thread)?;
     }
@@ -686,13 +703,13 @@ fn execute_stream(
             return Err("Reply exceeded the supported size.".into());
         }
         if !result.trim().is_empty() {
-            return Ok(result.trim().to_owned());
+            return Ok((result.trim().to_owned(), model));
         }
     }
     if answer.len() > stream::REPLY_CAP {
         return Err("Reply exceeded the supported size.".into());
     }
-    Ok(answer.trim().to_owned())
+    Ok((answer.trim().to_owned(), model))
 }
 
 #[tauri::command(async)]

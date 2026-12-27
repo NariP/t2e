@@ -282,7 +282,6 @@ export async function hostCommand(command: string, args: Record<string, unknown>
     case "weather_current":
     case "weather_places":
     case "weather_forecast":
-    case "polish_text":
       return serviceCommand(command, args);
     case "artifact_action": {
       const item = (args.item as { snapshot?: unknown })?.snapshot;

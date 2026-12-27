@@ -20,8 +20,6 @@ mod gmail;
 pub mod manifest;
 #[path = "market.rs"]
 pub mod market;
-#[path = "polish.rs"]
-mod polish;
 #[path = "resources.rs"]
 pub mod resources;
 #[path = "script.rs"]
@@ -475,6 +473,30 @@ pub fn replace_retired(root: &Path, templates: &Path) -> Result<usize, String> {
         replaced += 1;
     }
     Ok(replaced)
+}
+
+const WITHDRAWN_PROVIDERS: [&str; 1] = ["geminiText"];
+
+pub fn remove_withdrawn(root: &Path) -> Result<usize, String> {
+    if !root.join("studio").exists() && !root.join("connectors").exists() {
+        return Ok(0);
+    }
+    let folder = dirs(root, Path::new("studio"), true)?;
+    let lock = fs::File::open(folder).map_err(|e| e.to_string())?;
+    flock(&lock, FlockOperation::LockExclusive).map_err(|e| e.to_string())?;
+    let mut removed = 0;
+    for record in entries(root)? {
+        let raw: Value = read_json(&record.path.join("artifact.json"))?;
+        let withdrawn = raw["kind"] == "connector"
+            && raw["provider"]
+                .as_str()
+                .is_some_and(|provider| WITHDRAWN_PROVIDERS.contains(&provider));
+        if withdrawn {
+            fs::remove_dir_all(&record.path).map_err(|e| e.to_string())?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
 }
 
 pub fn declare_credential_headers(root: &Path) -> Result<usize, String> {

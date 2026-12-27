@@ -110,7 +110,6 @@ fn valid_calls(steps: &[String], calls: &[ToolStep]) -> bool {
 pub enum Provider {
     CloudResources,
     RecordLookup,
-    GeminiText,
     Generation,
     Deployment,
     Telegram,
@@ -125,9 +124,7 @@ pub enum Provider {
 
 impl Provider {
     pub fn credential_header(&self) -> Option<&'static str> {
-        super::polish::adapter(self)
-            .map(|t| t.header)
-            .or_else(|| super::comments::credential_header(self))
+        super::comments::credential_header(self)
     }
     fn accepts(&self, auth: &Auth) -> bool {
         match auth {
@@ -574,7 +571,6 @@ impl Manifest {
                 }
                 if let Some(adapter) = provider {
                     let allowed = |a: &Action| match adapter {
-                        Provider::GeminiText => super::polish::allowed(adapter, base_url, a),
                         Provider::RecordLookup => {
                             a.id == "lookup" && a.operation == Operation::Read
                         }

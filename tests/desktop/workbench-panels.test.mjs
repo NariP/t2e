@@ -13,26 +13,8 @@ import {
   until,
 } from "./conversation-helpers.mjs";
 
-const writer = (id, owner, label) => ({
-  id,
-  owner,
-  label,
-  scope: [owner],
-  service: "gemini",
-  kind: "api-key",
-  secretRef: `secret-${id}`,
-});
-
 test("panels open as tabs beside each conversation, each conversation keeps its own tabs and unsent panel drafts, and a panel's account follows the conversation's organization", async (t) => {
-  const app = await conversationApp(t, {
-    organizations: {
-      ...organizations,
-      accounts: [
-        writer("2f0c7a1e-3b4d-4e5f-8a9b-0c1d2e3f4a51", "personal", "Home writer"),
-        writer("2f0c7a1e-3b4d-4e5f-8a9b-0c1d2e3f4a52", "company", "Studio writer"),
-      ],
-    },
-  });
+  const app = await conversationApp(t);
   for (const [name, org, title] of [
     ["garden", "personal", "Garden plan"],
     ["studio", "company", "Studio launch"],
@@ -52,54 +34,62 @@ test("panels open as tabs beside each conversation, each conversation keeps its 
   const tabs = () => ui.all('[role="tab"]', panel()).map((el) => el.textContent.trim());
   const body = () => ui.all('[role="tabpanel"]', panel()).find((el) => !el.hidden);
   const account = () =>
-    body()?.querySelector('[role="combobox"][aria-label="윤문에 사용할 계정"]')?.textContent;
+    ui
+      .all('[role="tabpanel"]', panel())
+      .map((el) => el.querySelector(".vault-org-badge")?.textContent.trim())
+      .find(Boolean);
   const draft = () => body()?.querySelector('textarea[aria-label="윤문 원문"]');
-  const polish = async () => {
+  const open = async (command, tab, ready) => {
     const box = await ui.composer();
-    ui.type(box, "/polish");
+    ui.type(box, `/${command}`);
     const option = await until(
       () =>
         ui
           .all('[role="option"]')
-          .find((el) => el.querySelector("strong")?.textContent === "/polish"),
-      "/polish option",
+          .find((el) => el.querySelector("strong")?.textContent === `/${command}`),
+      `/${command} option`,
     );
     option.click();
-    await until(() => tabs().includes("윤문") && draft(), "polish tab");
+    await until(() => tabs().includes(tab) && ready(), `${tab} tab`);
   };
+  const key = () => open("key", "키 등록", account);
+  const polish = () => open("polish", "윤문", draft);
 
   await ui.openProjects();
   await ui.openSession("Garden plan");
   await ui.shows("Garden plan ready");
   assert.equal(panel().hidden, true);
-  await polish();
+  await key();
   assert.equal(panel().hidden, false);
   assert.ok(view.doc.querySelector(".workbench-main").textContent.includes("Garden plan ready"));
-  await until(
-    () => account()?.includes("Home writer"),
-    "personal account in the Personal conversation",
-  );
+  await until(() => account() === "Personal", "Personal account in the Personal conversation");
   assert.ok(!body().querySelector('[aria-label="계정 태그"]'));
+  await polish();
   ui.type(draft(), "Herb notes to tidy");
 
   await ui.openSession("Studio launch");
   await ui.shows("Studio launch ready");
   await until(() => !tabs().includes("윤문"), "the other conversation starts without that tab");
+  await key();
+  await until(() => account() === "Company", "company account in the Company conversation");
   await polish();
-  await until(
-    () => account()?.includes("Studio writer"),
-    "company account in the Company conversation",
-  );
   assert.equal(draft().value, "");
   ui.type(draft(), "Poster copy");
 
   await ui.openSession("Garden plan");
   await until(() => draft()?.value === "Herb notes to tidy", "first conversation's draft kept");
-  assert.deepEqual(tabs(), ["윤문"]);
-  await until(() => account()?.includes("Home writer"), "personal account again");
+  assert.deepEqual(tabs(), ["키 등록", "윤문"]);
+  const showKey = () =>
+    ui
+      .all('[role="tab"]', panel())
+      .find((el) => el.textContent.trim() === "키 등록")
+      .click();
+  showKey();
+  await until(() => account() === "Personal", "personal account again");
   await ui.openSession("Studio launch");
   await until(() => draft()?.value === "Poster copy", "second conversation's draft kept");
-  await until(() => account()?.includes("Studio writer"), "company account again");
+  showKey();
+  await until(() => account() === "Company", "company account again");
 });
 
 test("open_panel opens built-in panels like vault-add and installed addon panels in the workbench", async (t) => {

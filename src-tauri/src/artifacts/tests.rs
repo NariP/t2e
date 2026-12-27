@@ -995,6 +995,75 @@ fn a_connector_on_a_retired_service_adapter_becomes_its_declared_template() {
 }
 
 #[test]
+fn an_installed_gemini_text_editing_connector_from_before_the_upgrade_is_removed_and_the_library_loads(
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let context = json!({"organization":"personal"});
+    let keep = request(
+        dir.path(),
+        json!({"op":"install","origin":"git:https://example.invalid/registry","context":context,"bundle":bundle("connector","Catalog")}),
+    )
+    .unwrap();
+    let mut old_copies = vec![];
+    for (op, name) in [
+        ("install", "Gemini text editing"),
+        ("create", "Review text"),
+    ] {
+        let mut made = bundle("connector", name);
+        made["manifest"]["packageId"] = json!(format!("old-{op}"));
+        let mut call = json!({"op":op,"context":context,"bundle":made});
+        if op == "install" {
+            call["origin"] = json!("git:https://example.invalid/registry");
+        } else {
+            call["requestId"] = json!(Uuid::new_v4());
+        }
+        let made = request(dir.path(), call).unwrap();
+        let folder = ["connectors", "studio/connectors"]
+            .iter()
+            .filter_map(|base| fs::read_dir(dir.path().join(base)).ok())
+            .flatten()
+            .map(|e| e.unwrap().path())
+            .find(|p| {
+                fs::read_to_string(p.join(".t2e-local.json"))
+                    .is_ok_and(|meta| meta.contains(made["id"].as_str().unwrap()))
+            })
+            .unwrap();
+        let stored = json!({"schemaVersion":1,"packageId":"490aa469-bd82-4dfa-9ec8-7942e6c208d5",
+            "name":name,"version":"1.0.0","kind":"connector","provider":"geminiText",
+            "baseUrl":"https://generativelanguage.googleapis.com","requiresAuth":true,
+            "auth":{"header":"x-goog-api-key"},
+            "actions":[{"id":"polish","title":"Polish original text","operation":"create",
+                "path":"/v1beta/models/gemini-3.8-flash:generateContent"}]});
+        fs::write(folder.join("artifact.json"), stored.to_string()).unwrap();
+        old_copies.push(folder);
+    }
+    let list = || request(dir.path(), json!({"op":"list","context":context}));
+    assert!(
+        list().is_err(),
+        "the old definition no longer reads, which is why it must go"
+    );
+    assert_eq!(remove_withdrawn(dir.path()).unwrap(), 2);
+    assert_eq!(remove_withdrawn(dir.path()).unwrap(), 0);
+    assert!(old_copies.iter().all(|folder| !folder.exists()));
+    let listed = list().unwrap();
+    let ids: Vec<&Value> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| &i["id"])
+        .collect();
+    assert_eq!(ids, [&keep["id"]]);
+    assert_eq!(
+        request(
+            dir.path(),
+            json!({"op":"get","id":keep["id"],"context":context})
+        )
+        .unwrap()["revision"],
+        keep["revision"]
+    );
+}
+
+#[test]
 fn script_stops_on_failure_and_rejects_stale_review_and_out_of_scope_targets() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::profile::ProfileRoot(dir.path().into());
@@ -1356,11 +1425,6 @@ fn registry_recommended_packages_pin_the_reviewed_commit_and_paths() {
             "331538c9-2bb7-5a5f-9ed3-2451ed702b82",
             "MiniMax image and video",
             "packages/minimax-creative",
-        ),
-        (
-            "490aa469-bd82-4dfa-9ec8-7942e6c208d5",
-            "Gemini text editing",
-            "packages/gemini-polish",
         ),
         (
             "adf954f0-d67e-55db-b81c-e6b3b78ea021",

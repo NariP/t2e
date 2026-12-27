@@ -763,3 +763,53 @@ fn an_addon_setting_is_labelled_with_the_addon_name_in_the_display_language() {
     assert_eq!(label("ko"), "모니터 · Enabled");
     assert_eq!(label("en"), "Monitor · Enabled");
 }
+
+#[test]
+fn chat_changes_the_polish_row_of_the_default_table_but_not_of_a_bot_preset() {
+    let dir = tempfile::tempdir().unwrap();
+    let listed = run(dir.path(), json!({}));
+    let keys: Vec<&str> = listed["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["key"].as_str())
+        .collect();
+    for key in [
+        "tier.polish.claude.model",
+        "tier.polish.codex.effort",
+        "tier.polish.gemini.model",
+    ] {
+        assert!(keys.contains(&key), "{key} listed");
+    }
+    let changed = run(
+        dir.path(),
+        json!({"changes":[
+            {"key":"tier.polish.gemini.model","value":"gemini-4-neon"},
+            {"key":"tier.polish.gemini.effort","value":"medium"}
+        ]}),
+    );
+    assert!(changed["error"].is_null(), "{changed}");
+    assert_eq!(
+        value(dir.path(), "tier.polish.gemini.model"),
+        "gemini-4-neon"
+    );
+    let saved = crate::profile::ProfileRoot(dir.path().into())
+        .read("preferences")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        saved["tiers"]["polish"]["gemini"],
+        json!({"model":"gemini-4-neon","effort":"medium"})
+    );
+    let refused = run(
+        dir.path(),
+        json!({"changes":[{"key":"tier-preset.Lean.polish.claude.model","value":"haiku"}]}),
+    );
+    assert!(refused["error"].is_string(), "{refused}");
+    assert!(crate::profile::ProfileRoot(dir.path().into())
+        .read("preferences")
+        .unwrap()
+        .unwrap()["tierPresets"]
+        .as_array()
+        .is_none_or(Vec::is_empty));
+}

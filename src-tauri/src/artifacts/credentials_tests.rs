@@ -2,13 +2,6 @@ use super::*;
 use serde_json::json;
 use std::cell::RefCell;
 
-fn gemini_text() -> Value {
-    json!({"schemaVersion":1,"packageId":"test-polish","name":"Fixture editor","version":"1.0.0",
-        "kind":"connector","provider":"geminiText","baseUrl":"https://generativelanguage.googleapis.com",
-        "requiresAuth":true,"auth":{"header":"x-goog-api-key"},
-        "actions":[{"id":"polish","title":"Edit","operation":"create","path":"/v1beta/models/gemini-3.8-flash:generateContent"}]})
-}
-
 fn figma() -> Value {
     json!({"schemaVersion":1,"packageId":"figma","name":"Figma","version":"1.0.0","kind":"connector",
         "provider":"figma","baseUrl":"https://api.figma.com","requiresAuth":true,
@@ -61,36 +54,20 @@ fn credential_line(root: &Path, item: &Value, action: &str, body: Value, reply: 
 }
 
 #[test]
-fn gemini_text_and_figma_send_the_header_their_manifest_declares_and_undeclared_ones_use_bearer() {
+fn figma_sends_the_header_its_manifest_declares_and_undeclared_ones_use_bearer() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let gemini: Value = gemini_text();
-    assert_eq!(gemini["auth"], json!({"header":"x-goog-api-key"}));
-    let polish = (
-        "polish",
-        json!({"text":"원문","humanize":false}),
-        json!({"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"다듬음"}]}}]}),
+    let (body, reply) = (json!({"target":"Design123"}), json!({"comments":[]}));
+    let item = create(root, &figma());
+    assert_eq!(
+        credential_line(root, &item, "collect", body.clone(), reply.clone()),
+        "header = \"X-Figma-Token: tok-123\""
     );
-    let comments = (
-        "collect",
-        json!({"target":"Design123"}),
-        json!({"comments":[]}),
+    let legacy = create(root, &without_auth(figma()));
+    assert_eq!(
+        credential_line(root, &legacy, "collect", body, reply),
+        "header = \"Authorization: Bearer tok-123\""
     );
-    for (manifest, (action, body, reply), declared) in [
-        (gemini, polish, "header = \"x-goog-api-key: tok-123\""),
-        (figma(), comments, "header = \"X-Figma-Token: tok-123\""),
-    ] {
-        let item = create(root, &manifest);
-        assert_eq!(
-            credential_line(root, &item, action, body.clone(), reply.clone()),
-            declared
-        );
-        let legacy = create(root, &without_auth(manifest));
-        assert_eq!(
-            credential_line(root, &legacy, action, body, reply),
-            "header = \"Authorization: Bearer tok-123\""
-        );
-    }
     let plain = json!({"schemaVersion":1,"packageId":"plain","name":"Plain","version":"1.0.0",
         "kind":"connector","baseUrl":"https://api.figma.com","requiresAuth":true,
         "actions":[{"id":"files","title":"Files","operation":"read","path":"/v1/files"}]});
@@ -195,18 +172,16 @@ fn manifest_file(root: &Path, id: &Value) -> PathBuf {
 }
 
 #[test]
-fn installed_figma_and_gemini_text_connectors_gain_their_credential_header_exactly_once() {
+fn installed_figma_connectors_gain_their_credential_header_exactly_once() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     assert_eq!(declare_credential_headers(root).unwrap(), 0);
-    let gemini = without_auth(gemini_text());
     let plain = json!({"schemaVersion":1,"packageId":"plain","name":"Plain","version":"1.0.0",
         "kind":"connector","baseUrl":"https://api.figma.com","requiresAuth":true,
         "actions":[{"id":"files","title":"Files","operation":"read","path":"/v1/files"}]});
     let mut declared = figma();
     declared["name"] = json!("Figma declared");
     let items = [
-        (install(root, &gemini, "local:gemini-text/work"), true),
         (create(root, &without_auth(figma())), true),
         (
             install(root, &without_auth(figma()), "local:accounts/work/figma"),
@@ -219,7 +194,7 @@ fn installed_figma_and_gemini_text_connectors_gain_their_credential_header_exact
     let before = snapshot(root);
     let mode = |id: &Value| fs::metadata(manifest_file(root, id)).unwrap().permissions();
     let modes: Vec<_> = items.iter().map(|(item, _)| mode(&item["id"])).collect();
-    assert_eq!(declare_credential_headers(root).unwrap(), 3);
+    assert_eq!(declare_credential_headers(root).unwrap(), 2);
     for ((item, _), before) in items.iter().zip(&modes) {
         assert_eq!(&mode(&item["id"]), before);
     }
@@ -235,12 +210,8 @@ fn installed_figma_and_gemini_text_connectors_gain_their_credential_header_exact
         let new: Value = serde_json::from_slice(&after[&file]).unwrap();
         if *changes {
             let mut expected = old.clone();
-            let header = if old["provider"] == "figma" {
-                "X-Figma-Token"
-            } else {
-                "x-goog-api-key"
-            };
-            expected["auth"] = json!({ "header": header });
+            assert_eq!(old["provider"], "figma");
+            expected["auth"] = json!({ "header": "X-Figma-Token" });
             assert_eq!(new, expected);
             migrated.push(file);
         } else {

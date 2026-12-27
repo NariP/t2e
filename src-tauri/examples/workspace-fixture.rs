@@ -473,7 +473,7 @@ fn connector_double(
                 json!({"results":[{"id":"notion-comment","discussion_id":"5a515894-92ed-47d8-9328-0366cebee5a3","rich_text":[{"plain_text":"Page review"}]}],"has_more":false})
             })
         }
-        Some(host @ ("api.minimax.io" | "api.mureka.ai" | "generativelanguage.googleapis.com")) => {
+        Some(host @ ("api.minimax.io" | "api.mureka.ai")) => {
             return creative_double(root, action, host, account.as_deref())
         }
         Some("api.figma.com") => {
@@ -549,9 +549,6 @@ fn creative_double(
         ("api.minimax.io", "POST", "/v2/video_generation") => json!({"task_id":"v1"}),
         ("api.minimax.io", "GET", "/v2/query/video_generation/v1") => {
             json!({"task":{"status":"success","content":{"url":"https://fixture.example/clip.mp4"}}})
-        }
-        ("generativelanguage.googleapis.com", "POST", _) => {
-            json!({"candidates":[{"finishReason":"STOP","content":{"parts":[{"thought":true,"text":"internal fixture part"},{"text":"수요일 오후에 글을 살펴봅니다."}]}}],"usageMetadata":{"totalTokenCount":53}})
         }
         _ => return Err("Unexpected generation request".into()),
     })
@@ -1042,6 +1039,14 @@ fn main() -> Result<(), String> {
                     pet_open = enabled;
                     Ok(json!(enabled))
                 }
+                "polish_route" => t2e::text_polish::route(&root.0).and_then(|route| serde_json::to_value(route).map_err(|e| e.to_string())),
+                "polish_text" => t2e::text_polish::polish_with(&root.0, args["text"].as_str().unwrap_or_default(), args["humanize"] == true, |ctx, options| {
+                    let chosen = serde_json::to_value(&options).map_err(|e| e.to_string())?;
+                    let call = json!({"prompt":ctx.prompt,"runner":chosen["runner"],"model":chosen["model"],"effort":chosen["effort"],"tools":ctx.agent.is_some()});
+                    let mut ledger = std::fs::OpenOptions::new().create(true).append(true).open(root.0.join("fixture-polish-calls.jsonl")).map_err(|e| e.to_string())?;
+                    writeln!(ledger, "{call}").map_err(|e| e.to_string())?;
+                    Ok(("수요일 오후에 글을 살펴봅니다.".into(), format!("{}-0815", chosen["model"].as_str().unwrap_or_default())))
+                }).and_then(|done| serde_json::to_value(done).map_err(|e| e.to_string())),
                 "weather_places" => t2e::artifacts::weather::request("places", json!({"query":args["query"],"language":args["language"]}), |call| weather_double(&root, call)),
                 "weather_forecast" => t2e::artifacts::weather::request("forecast", json!({"latitude":args["latitude"],"longitude":args["longitude"]}), |call| weather_double(&root, call)),
                 "weather_location"=>{

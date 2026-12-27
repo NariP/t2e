@@ -59,6 +59,7 @@ test("a bot composer follows the model table, keeps sign-in in place and lets on
     return list.length === 5 && list.map((row) => row.textContent);
   }, "model for each kind of work");
   assert.deepEqual(rows.slice(0, 2), ["지휘Gemini 4 Neonmedium", "설계Gemini 4 Neonhigh"]);
+  assert.ok(!rows.some((row) => row.startsWith("윤문")), "polishing is not a bot's work");
   await s.shows("등급표 바꾸기");
   s.doc().dispatchEvent(
     new (s.w().KeyboardEvent)("keydown", { key: "Escape", bubbles: true, cancelable: true }),

@@ -60,12 +60,12 @@ test("privacy removes hidden entries from presentation alone, stable identities 
   assert.deepEqual(d.accounts[0].scope, ["personal", "studio"]);
 });
 
-test("all five bot grades resolve model and effort per runner with an independent fallback", async () => {
+test("all five bot grades and the polish row resolve model and effort per runner with an independent fallback", async () => {
   const { modelForTier, setTier, tierNames } = await import(
     "../desktop-ui/src/features/organizations/preferences.ts"
   );
   let s = defaults();
-  assert.deepEqual(tierNames, ["lead", "design", "review", "build", "light"]);
+  assert.deepEqual(tierNames, ["lead", "design", "review", "build", "light", "polish"]);
   s = { ...s, models: { ...s.models, codex: "default-build" } };
   s = setTier(s, "review", "codex", { model: "specific-review", effort: "high" });
   assert.deepEqual(modelForTier(s, "review", "codex"), {

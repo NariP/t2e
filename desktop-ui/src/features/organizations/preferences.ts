@@ -20,7 +20,7 @@ export interface Privacy {
   bots: string[];
   shared?: boolean;
 }
-export const tierNames = ["lead", "design", "review", "build", "light"] as const;
+export const tierNames = ["lead", "design", "review", "build", "light", "polish"] as const;
 export type Tier = (typeof tierNames)[number];
 export interface TierChoice {
   model: string;

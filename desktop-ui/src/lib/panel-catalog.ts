@@ -29,7 +29,7 @@ export const panelCatalog = {
   create: { agent: true },
   browser: { agent: true, accountTag: "own" },
   usage: { agent: true },
-  polish: { agent: true, accountTag: "toolbar" },
+  polish: { agent: true },
   skills: { agent: true },
   review: { agent: true },
   weather: { agent: true },

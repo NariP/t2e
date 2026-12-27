@@ -17,7 +17,7 @@ test("tier preferences accept old profiles and validate runner names and roles",
   }
 });
 
-test("the five grade selectors change nothing until saved, keep model cells and reset together", async (t) => {
+test("the six grade selectors of the default table change nothing until saved, keep model cells and reset together", async (t) => {
   const src = resolve(import.meta.dirname, "../src");
   const bundle = await build({
     stdin: {
@@ -76,7 +76,17 @@ test("the five grade selectors change nothing until saved, keep model cells and 
   const selectors = [...doc.querySelectorAll('[aria-label$=" 우선 AI"]')];
   assert.deepEqual(
     selectors.map((el) => el.getAttribute("aria-label")),
-    ["지휘", "설계", "점검", "실행", "가벼움"].map((name) => `${name} 우선 AI`),
+    ["지휘", "설계", "점검", "실행", "가벼움", "윤문"].map((name) => `${name} 우선 AI`),
+  );
+  const polishRow = selectors[5].closest(".model-tier-row");
+  assert.match(polishRow.textContent, /글 다듬기/);
+  assert.equal(
+    doc.querySelector('[aria-label="윤문 Claude 모델"]').textContent,
+    doc.querySelector('[aria-label="가벼움 Claude 모델"]').textContent,
+  );
+  assert.equal(
+    doc.querySelector('[aria-label="윤문 Gemini 모델"]').textContent,
+    doc.querySelector('[aria-label="가벼움 Gemini 모델"]').textContent,
   );
   assert.ok(selectors.every((el) => el.textContent === "Claude Code"));
   assert.ok(!doc.body.textContent.includes("봇 기본"));

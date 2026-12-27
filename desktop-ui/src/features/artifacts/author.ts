@@ -59,7 +59,6 @@ export type Manifest = {
     | "deployment"
     | "githubPulls"
     | "cloudResources"
-    | "geminiText"
     | "generation"
     | "openMeteo"
     | "googleCalendar"

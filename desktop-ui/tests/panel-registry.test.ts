@@ -40,7 +40,6 @@ test("account-tag panels are registered once with how their account chooser is s
       "vault-import": "toolbar",
       "vault-transfer": "toolbar",
       browser: "own",
-      polish: "toolbar",
     },
   );
   for (const id of builtinPanelIds) assert.ok(panelTitle(textFor("ko"), id), `${id} has a title`);

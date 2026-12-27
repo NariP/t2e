@@ -146,6 +146,9 @@ test("settings make a preset, change only its table, move bots to it and remove 
   };
   await find(() => doc.querySelector(".model-tier-row"), "tier table");
   assert.equal(labelled("고칠 프리셋").textContent, "기본");
+  const rows = () => doc.querySelectorAll(".model-tier-row").length;
+  assert.equal(rows(), 6);
+  assert.ok(labelled("윤문 우선 AI"), "the default table has the polish row");
   assert.ok(!doc.querySelector("select, input[type=checkbox]"), "only the shared controls");
 
   await view.click("새 프리셋");
@@ -156,6 +159,8 @@ test("settings make a preset, change only its table, move bots to it and remove 
   await find(() => labelled("고칠 프리셋").textContent === "Lean", "the new preset is open");
   const made = state.tierPresets?.[0];
   assert.equal(made?.name, "Lean");
+  await find(() => rows() === 5, "a bot preset shows only the five bot rows");
+  assert.ok(!labelled("윤문 우선 AI"), "no polish row in a bot preset");
 
   await choose("설계 우선 AI", "Gemini");
   await find(() => doc.body.textContent.includes("저장하지 않은 변경이 있어요"), "draft");

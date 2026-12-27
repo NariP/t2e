@@ -232,7 +232,6 @@ pub fn execute(
             plan.url.query_pairs_mut().append_pair("reference", key);
             send(&plan)
         }
-        Some(text @ Provider::GeminiText) => super::polish::run(&text, plan, &mut send),
         Some(Provider::CloudResources) => super::resources::run(plan, &action.id, &mut send),
         Some(Provider::Generation) => {
             super::generation::run(engine.as_deref(), plan, &action.id, &mut send)

@@ -519,7 +519,7 @@
   {
     "suite": "node",
     "file": "tests/organization-preferences.test.mjs",
-    "name": "all five bot grades resolve model and effort per runner with an independent fallback",
+    "name": "all five bot grades and the polish row resolve model and effort per runner with an independent fallback",
     "ids": [
       "F03-10"
     ]
@@ -2567,8 +2567,9 @@
   {
     "suite": "node",
     "file": "tests/desktop/creative-polish.test.mjs",
-    "name": "the polish panel sends the original with the chosen Gemini account and the humanizer option, shows only the edited text",
+    "name": "the polish panel shows the AI and model of the tier table's polish row, polishes once with them and names the model used",
     "ids": [
+      "F03-10",
       "F09-07"
     ]
   },
@@ -3668,20 +3669,18 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
-    "name": "artifacts::store::adapters_tests::text_and_generation_adapters_send_and_parse_exactly_the_recorded_bytes",
+    "name": "artifacts::store::adapters_tests::generation_adapters_send_and_parse_exactly_the_recorded_bytes",
     "ids": [
       "F08-15",
-      "F09-01",
-      "F09-07"
+      "F09-01"
     ]
   },
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
-    "name": "artifacts::store::credentials_tests::gemini_text_and_figma_send_the_header_their_manifest_declares_and_undeclared_ones_use_bearer",
+    "name": "artifacts::store::credentials_tests::figma_sends_the_header_its_manifest_declares_and_undeclared_ones_use_bearer",
     "ids": [
-      "F05-04",
-      "F09-07"
+      "F05-04"
     ]
   },
   {
@@ -3704,10 +3703,9 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
-    "name": "artifacts::store::credentials_tests::installed_figma_and_gemini_text_connectors_gain_their_credential_header_exactly_once",
+    "name": "artifacts::store::credentials_tests::installed_figma_connectors_gain_their_credential_header_exactly_once",
     "ids": [
-      "F05-04",
-      "F09-07"
+      "F05-04"
     ]
   },
   {
@@ -4340,6 +4338,104 @@
     "name": "remote::rpc_tests::home_screen_files_come_from_the_bundle_brand_and_the_service_worker",
     "ids": [
       "F11-06"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "text_polish::tests::polishing_runs_once_with_the_ai_and_model_of_the_polish_row",
+    "ids": [
+      "F03-10",
+      "F09-07"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "text_polish::tests::the_humanizer_adds_its_rules_and_an_unreported_model_falls_back_to_the_chosen_one",
+    "ids": [
+      "F09-07"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "text_polish::tests::only_the_default_preset_decides_polishing_even_for_a_bot_preset",
+    "ids": [
+      "F03-10"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "text_polish::tests::an_empty_profile_uses_the_polish_defaults_which_match_the_light_row",
+    "ids": [
+      "F03-10"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "text_polish::tests::text_outside_one_to_five_thousand_characters_never_reaches_the_ai",
+    "ids": [
+      "F09-07"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "text_polish::tests::an_empty_or_failed_reply_is_an_error_and_not_a_result",
+    "ids": [
+      "F09-07"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::polish::tests::read_only_empty_and_oversized_text_never_reach_the_ai",
+    "ids": [
+      "F09-07"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::polish::tests::chat_polishes_through_the_polish_row_and_names_the_model_used",
+    "ids": [
+      "F03-10",
+      "F09-07"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::polish::tests::redacts_secrets_from_the_text_sent_the_reply_and_errors",
+    "ids": [
+      "F09-07"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::tools::settings::tests::chat_changes_the_polish_row_of_the_default_table_but_not_of_a_bot_preset",
+    "ids": [
+      "F03-10"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "workspace::runner_tests::a_one_shot_reply_names_the_model_the_runner_reported_or_nothing_when_it_did_not",
+    "ids": [
+      "F03-10"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "artifacts::store::tests::an_installed_gemini_text_editing_connector_from_before_the_upgrade_is_removed_and_the_library_loads",
+    "ids": [
+      "F09-07"
     ]
   }
 ]

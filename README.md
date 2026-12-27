@@ -41,13 +41,12 @@ For native desktop controls, grant t2e access under **System Settings → Privac
 
 Open **Connections and settings → Add-ons → Recommended**, refresh the list, and select a connector. Review its source, commit, and actions, choose the organization that will use it, then select **Install**.
 
-The app includes Mixpanel templates. The six connectors below install separately for each organization. [The catalog](marketplace/recommended.json) pins each package ID and subdirectory to a reviewed commit of [NariP/t2e-registry](https://github.com/NariP/t2e-registry/tree/80fff4c4892685cb80c75b75694864e1909ce325/packages).
+The app includes Mixpanel templates. The five connectors below install separately for each organization. [The catalog](marketplace/recommended.json) pins each package ID and subdirectory to a reviewed commit of [NariP/t2e-registry](https://github.com/NariP/t2e-registry/tree/80fff4c4892685cb80c75b75694864e1909ce325/packages).
 
 | Connector | Registry subdirectory |
 | --- | --- |
 | BytePlus video | `packages/byteplus-video` |
 | MiniMax image and video | `packages/minimax-creative` |
-| Gemini text editing | `packages/gemini-polish` |
 | Mureka music | `packages/mureka-music` |
 | Seedance video | `packages/seedance-video` |
 | Open-Meteo forecast | `packages/weather-forecast` |

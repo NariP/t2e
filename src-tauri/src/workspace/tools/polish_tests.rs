@@ -1,279 +1,145 @@
 use super::*;
-use crate::test_support::{conversation, folders, profile_database, project as create_project};
+use crate::test_support::{conversation, profile_database};
 use rusqlite::Connection;
 use std::cell::RefCell;
 
 struct Fixture {
     profile: tempfile::TempDir,
-    folders: Vec<tempfile::TempDir>,
     db: Connection,
     thread: String,
-    foreign: String,
-    today: String,
 }
 
-fn polish_manifest() -> Value {
-    json!({
-        "schemaVersion": 1,
-        "packageId": "490aa469-bd82-4dfa-9ec8-7942e6c208d5",
-        "name": "Gemini text editing",
-        "version": "1.0.0",
-        "kind": "connector",
-        "provider": "geminiText",
-        "baseUrl": "https://generativelanguage.googleapis.com",
-        "requiresAuth": true,
-        "actions": [{
-            "id": "polish",
-            "title": "Polish original text",
-            "operation": "create",
-            "path": "/v1beta/models/gemini-3.8-flash:generateContent"
-        }]
-    })
-}
-
-fn fixture(install_polish: bool) -> Fixture {
+fn fixture() -> Fixture {
     let (profile, mut db) = profile_database();
-    let folders = folders(2);
-    let p1 = create_project(&mut db, folders[0].path(), "personal");
-    let p2 = create_project(&mut db, folders[1].path(), "company");
-    let thread = conversation(&mut db, &p1, "Write");
-    let foreign = conversation(&mut db, &p2, "Company");
-    let today = conversation(&mut db, "today", "Today");
-    if install_polish {
-        crate::artifacts::handle(
-            profile.path(),
-            json!({
-                "op": "create",
-                "requestId": uuid::Uuid::new_v4(),
-                "bundle": { "manifest": polish_manifest() },
-                "context": { "organization": "personal" }
-            }),
-        )
+    let thread = conversation(&mut db, "today", "Today");
+    let root = ProfileRoot(profile.path().to_path_buf());
+    root.write("onboarding", &json!({"runner":"claude"}))
         .unwrap();
-    }
+    root.write(
+        "preferences",
+        &json!({"tierRunners":{"polish":"gemini"},
+            "tiers":{"polish":{"gemini":{"model":"gemini-polish","effort":"low"}}}}),
+    )
+    .unwrap();
     Fixture {
         profile,
-        folders,
         db,
         thread,
-        foreign,
-        today,
     }
 }
 
 fn run_tool(
     f: &Fixture,
-    thread: &str,
     read_only: bool,
     args: Value,
-    exec: &mut dyn FnMut(Value) -> Result<Value>,
+    run: impl FnOnce(RunContext, Options) -> Result<(String, String)>,
 ) -> Result<Value> {
-    let options: crate::workspace::Options =
+    let options: Options =
         serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
     let ctx = Context {
         db: &f.db,
         root: f.profile.path(),
-        thread,
+        thread: &f.thread,
         options: &options,
         notify: &|_| {},
         read_only,
     };
-    let scope = super::super::scope(&f.db, thread)?;
-    call_with(&ctx, &scope, &args, exec)
+    call_with(&ctx, &args, run)
 }
 
 #[test]
-fn rejects_empty_oversized_and_missing_connector() {
-    let f_missing = fixture(false);
-    let calls = RefCell::new(0usize);
-    let err_missing = run_tool(
-        &f_missing,
-        &f_missing.thread,
-        true,
-        json!({"text":"Hello world"}),
-        &mut |_| {
-            *calls.borrow_mut() += 1;
-            Ok(json!({"text":"unused"}))
-        },
-    )
-    .unwrap_err();
-    assert!(err_missing.contains("polish"));
-    assert_eq!(*calls.borrow(), 0);
-
-    let f = fixture(true);
-    assert!(
-        run_tool(&f, &f.thread, true, json!({"text":"   "}), &mut |_| {
-            *calls.borrow_mut() += 1;
-            Ok(json!({"text":"unused"}))
+fn read_only_empty_and_oversized_text_never_reach_the_ai() {
+    let f = fixture();
+    let refused = |read_only: bool, args: Value| {
+        run_tool(&f, read_only, args, |_, _| {
+            panic!("the AI must not be called")
         })
-        .is_err()
-    );
-    assert!(run_tool(
-        &f,
-        &f.thread,
-        true,
-        json!({"text":"a".repeat(20_001)}),
-        &mut |_| {
-            *calls.borrow_mut() += 1;
-            Ok(json!({"text":"unused"}))
-        }
-    )
-    .is_err());
-    assert_eq!(*calls.borrow(), 0);
+        .unwrap_err()
+    };
+    assert!(refused(true, json!({"text":"Hello"})).contains("read-only"));
+    assert!(refused(false, json!({"text":"   "})).contains("5,000"));
+    assert!(refused(false, json!({"text":"a".repeat(5001)})).contains("5,000"));
 }
 
 #[test]
-fn blocks_read_only_executes_gemini_polish_and_enforces_org_scoping() {
-    let f = fixture(true);
-    let root = ProfileRoot(f.profile.path().to_path_buf());
-    let seen_prompts = RefCell::new(Vec::<String>::new());
-
-    let readonly_err = run_tool(
-        &f,
-        &f.thread,
-        true,
-        json!({"text":"원문입니다."}),
-        &mut |_| Ok(json!({"text":"nope"})),
-    )
-    .unwrap_err();
-    assert!(readonly_err.contains("read-only"));
-
-    let foreign_err = run_tool(
-        &f,
-        &f.foreign,
-        false,
-        json!({"text":"원문입니다."}),
-        &mut |_| Ok(json!({"text":"nope"})),
-    )
-    .unwrap_err();
-    assert!(foreign_err.contains("polish"));
-
-    let today_no_org = run_tool(
-        &f,
-        &f.today,
-        false,
-        json!({"text":"원문입니다."}),
-        &mut |_| Ok(json!({"text":"nope"})),
-    )
-    .unwrap_err();
-    assert!(today_no_org.contains("org"));
-
+fn chat_polishes_through_the_polish_row_and_names_the_model_used() {
+    let f = fixture();
+    let seen = RefCell::new(None);
     let res = run_tool(
         &f,
-        &f.thread,
         false,
         json!({"text":"수요일 오후에 검토를 진행합니다.","style":"humanize","goal":"clarity"}),
-        &mut |c| {
-            crate::artifacts::run_with_transport(&root, c, |plan| {
-                let rules = plan
-                    .body
-                    .as_ref()
-                    .and_then(|b| b.pointer("/systemInstruction/parts/0/text"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned();
-                seen_prompts.borrow_mut().push(rules);
-                Ok(json!({
-                    "candidates": [{
-                        "finishReason": "STOP",
-                        "content": {
-                            "parts": [
-                                {"thought": true, "text": "internal"},
-                                {"text": "수요일 오후에 글을 살펴봅니다."}
-                            ]
-                        }
-                    }],
-                    "usageMetadata": {"totalTokenCount": 42}
-                }))
-            })
+        |ctx, options| {
+            *seen.borrow_mut() = Some((ctx.prompt, options.runner, options.model().to_owned()));
+            Ok(("수요일 오후에 글을 살펴봅니다.".into(), String::new()))
         },
     )
     .unwrap();
-
+    let (prompt, runner, model) = seen.into_inner().unwrap();
+    assert_eq!(runner, crate::onboarding::RunnerId::Gemini);
+    assert_eq!(model, "gemini-polish");
+    assert!(prompt.contains("noun-heavy phrases"));
+    assert!(prompt.ends_with("수요일 오후에 검토를 진행합니다."));
     assert_eq!(res["text"], "수요일 오후에 글을 살펴봅니다.");
-    assert_eq!(res["model"], "gemini-3.8-flash");
-    assert_eq!(res["tokens"], 42);
+    assert_eq!(res["runner"], "gemini");
+    assert_eq!(res["model"], "gemini-polish");
     assert_eq!(res["humanize"], true);
     assert_eq!(res["style"], "humanize");
     assert_eq!(res["goal"], "clarity");
-    assert_eq!(res["org"], "personal");
-    assert_eq!(seen_prompts.borrow().len(), 1);
-    assert!(seen_prompts.borrow()[0].contains("noun-heavy phrases"));
-    assert_eq!(std::fs::read_dir(f.folders[0].path()).unwrap().count(), 0);
-
-    let via_today = run_tool(
-        &f,
-        &f.today,
-        false,
-        json!({"org":"personal","text":"짧은 문장입니다."}),
-        &mut |c| {
-            crate::artifacts::run_with_transport(&root, c, |_| {
-                Ok(json!({
-                    "candidates": [{
-                        "finishReason": "STOP",
-                        "content": {"parts": [{"text": "간결한 문장입니다."}]}
-                    }],
-                    "usageMetadata": {"totalTokenCount": 12}
-                }))
-            })
-        },
-    )
-    .unwrap();
-    assert_eq!(via_today["text"], "간결한 문장입니다.");
 }
 
 #[test]
-fn redacts_secrets_from_responses_and_errors() {
-    let f = fixture(true);
-    let root = ProfileRoot(f.profile.path().to_path_buf());
-    root.write(
-        "organizations",
-        &json!({
-            "organizations": [{"id": "personal", "name": "Personal"}],
-            "accounts": [{
-                "id": "acc-1",
-                "label": "Gemini",
-                "scope": ["personal"],
-                "service": "gemini",
-                "secretRef": "vault-ref-99887766"
-            }],
-            "defaults": [],
-            "connectorBindings": []
-        }),
-    )
-    .unwrap();
+fn redacts_secrets_from_the_text_sent_the_reply_and_errors() {
+    let f = fixture();
+    ProfileRoot(f.profile.path().to_path_buf())
+        .write(
+            "organizations",
+            &json!({
+                "organizations": [{"id": "personal", "name": "Personal"}],
+                "accounts": [{
+                    "id": "acc-1",
+                    "label": "Writer",
+                    "scope": ["personal"],
+                    "service": "openai",
+                    "secretRef": "vault-ref-99887766"
+                }],
+                "defaults": [],
+                "connectorBindings": []
+            }),
+        )
+        .unwrap();
 
-    let sent_text = RefCell::new(String::new());
+    let sent = RefCell::new(String::new());
     let res = run_tool(
         &f,
-        &f.thread,
         false,
         json!({"text":"Send sk-inputSecret1234567890 and vault-ref-99887766"}),
-        &mut |req| {
-            *sent_text.borrow_mut() = req["body"]["text"].as_str().unwrap_or("").to_owned();
-            Ok(json!({
-                "text": "Token AIzaSyntheticSecret1234567890 and sk-synthetic1234567890 and Bearer my-secret-token and vault-ref-99887766"
-            }))
+        |ctx, _| {
+            *sent.borrow_mut() = ctx.prompt;
+            Ok((
+                "Token AIzaSyntheticSecret1234567890 and sk-synthetic1234567890 and Bearer my-secret-token and vault-ref-99887766".into(),
+                String::new(),
+            ))
         },
     )
     .unwrap();
-    assert!(!sent_text.borrow().contains("sk-inputSecret1234567890"));
-    assert!(!sent_text.borrow().contains("vault-ref-99887766"));
-    assert!(sent_text.borrow().contains("[REDACTED]"));
+    assert!(!sent.borrow().contains("sk-inputSecret1234567890"));
+    assert!(!sent.borrow().contains("vault-ref-99887766"));
+    assert!(sent.borrow().contains("[REDACTED]"));
     let polished = res["text"].as_str().unwrap();
-    assert!(!polished.contains("AIzaSyntheticSecret1234567890"));
-    assert!(!polished.contains("sk-synthetic1234567890"));
-    assert!(!polished.contains("my-secret-token"));
-    assert!(!polished.contains("vault-ref-99887766"));
+    for secret in [
+        "AIzaSyntheticSecret1234567890",
+        "sk-synthetic1234567890",
+        "my-secret-token",
+        "vault-ref-99887766",
+    ] {
+        assert!(!polished.contains(secret), "{secret}");
+    }
     assert!(polished.contains("[REDACTED]"));
 
-    let err = run_tool(
-        &f,
-        &f.thread,
-        false,
-        json!({"text":"Check error"}),
-        &mut |_| Err("Failed with ghp_syntheticToken1234567890 and vault-ref-99887766".into()),
-    )
+    let err = run_tool(&f, false, json!({"text":"Check error"}), |_, _| {
+        Err("Failed with ghp_syntheticToken1234567890 and vault-ref-99887766".into())
+    })
     .unwrap_err();
     assert!(!err.contains("ghp_syntheticToken1234567890"));
     assert!(!err.contains("vault-ref-99887766"));

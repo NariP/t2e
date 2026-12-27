@@ -434,3 +434,35 @@ fn fallback_design_checks_readiness_in_order_and_keeps_bot_when_none_are_ready()
         assert_eq!(options.model(), model);
     }
 }
+
+#[test]
+fn a_one_shot_reply_names_the_model_the_runner_reported_or_nothing_when_it_did_not() {
+    let root = tempdir().unwrap();
+    let fake = root.path().join("runner");
+    fs::write(&fake, "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"assistant\",\"message\":{\"model\":\"claude-haiku-9-1\",\"usage\":{}}}' '{\"type\":\"result\",\"is_error\":false,\"result\":\"Edited\"}'\n").unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
+    let silent = root.path().join("silent");
+    fs::write(&silent, "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"result\",\"is_error\":false,\"result\":\"Edited\"}'\n").unwrap();
+    fs::set_permissions(&silent, fs::Permissions::from_mode(0o700)).unwrap();
+    for (program, reported) in [(fake, "claude-haiku-9-1"), (silent, "")] {
+        let mut cmd = Command::new(program);
+        cmd.env_clear();
+        let reply = execute_stream_reporting(
+            root.path(),
+            RunContext {
+                prompt: "test".into(),
+                cwd: None,
+                agent: None,
+            },
+            Options {
+                model: "haiku".into(),
+                ..Options::builtin(RunnerId::Claude)
+            },
+            cmd,
+            None,
+            |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(reply, ("Edited".to_owned(), reported.to_owned()));
+    }
+}

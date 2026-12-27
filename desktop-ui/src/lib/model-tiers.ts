@@ -1,4 +1,5 @@
 import type { Text } from "@/features/organizations/language";
+import { DEFAULT_TIER_PRESET } from "../features/organizations/tier-presets.ts";
 import type { Provider } from "./providers";
 import type { Session } from "./workspace";
 export type TierCell = { model: string; effort: string; fallback?: string };
@@ -9,8 +10,8 @@ export type TierRow = {
   gemini: TierCell;
 };
 export type TierTable = Record<TierKey, TierRow>;
-export type TierKey = "lead" | "design" | "review" | "build" | "light";
-export const TIER_KEYS: TierKey[] = ["lead", "design", "review", "build", "light"];
+export type TierKey = "lead" | "design" | "review" | "build" | "light" | "polish";
+export const TIER_KEYS: TierKey[] = ["lead", "design", "review", "build", "light", "polish"];
 export function tiers(t: Text): { key: TierKey; label: string; use: string }[] {
   return [
     {
@@ -50,8 +51,19 @@ export function tiers(t: Text): { key: TierKey; label: string; use: string }[] {
         "알림 거르기 · 보고 문장 · 이름 짓기",
       ),
     },
+    {
+      key: "polish",
+      label: t("Polish", "윤문"),
+      use: t(
+        "Polish writing — keep the meaning, fix only the sentences",
+        "글 다듬기 — 뜻은 그대로 두고 문장만 고치기",
+      ),
+    },
   ];
 }
+export const botTiers = (t: Text) => tiers(t).filter((tier) => tier.key !== "polish");
+export const presetTiers = (t: Text, preset: string) =>
+  preset === DEFAULT_TIER_PRESET ? tiers(t) : botTiers(t);
 export const tierLabel = (t: Text, key?: string) =>
   tiers(t).find((tier) => tier.key === key)?.label;
 

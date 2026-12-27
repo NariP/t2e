@@ -82,6 +82,10 @@ pub fn replace_retired(
     store::replace_retired(root, templates)
 }
 
+pub fn remove_withdrawn(root: &std::path::Path) -> Result<usize, String> {
+    store::remove_withdrawn(root)
+}
+
 pub fn declare_credential_headers(root: &std::path::Path) -> Result<usize, String> {
     store::declare_credential_headers(root)
 }

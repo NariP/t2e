@@ -192,7 +192,7 @@ const panelRenderers: Record<RenderedPanelId, PanelRender> = {
       onAccountTagChange={p.onBrowserAccountTag}
     />
   ),
-  polish: (p) => <PolishPanel key={p.org} org={p.org} onVault={() => p.navigate("providers")} />,
+  polish: () => <PolishPanel />,
   skills: (p) => <SkillManager org={p.org} />,
   bot: (p) => (
     <BotSidePanel

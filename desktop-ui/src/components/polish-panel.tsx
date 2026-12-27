@@ -1,67 +1,71 @@
 import { CopyButton } from "@/components/copy-button";
 import { ErrorLine } from "@/components/ui/error-line";
-import { useText } from "@/features/organizations/language";
+import { type Text, useText } from "@/features/organizations/language";
 import { errorMessage } from "@/lib/error-text";
 import { formatNumber } from "@/lib/format";
+import type { PolishRoute, Polished } from "@/lib/ipc.generated";
 import { useKept } from "@/lib/kept-state";
+import { modelLabel } from "@/lib/model-tiers";
+import { providerName } from "@/lib/providers";
+import { signals } from "@/lib/signals";
 import { useAction } from "@/lib/use-action";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { useEffect, useState } from "react";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import { Textarea } from "./ui/input";
-import { Select } from "./ui/select";
-type Result = {
-  text: string;
-  model: string;
-  usage: {
-    promptTokenCount?: number;
-    candidatesTokenCount?: number;
-    totalTokenCount?: number | null;
-  };
-};
-export function PolishPanel({ org, onVault }: { org: string; onVault: () => void }) {
+
+function modelName(t: Text, choice: Pick<PolishRoute, "runner" | "model">) {
+  if (choice.model) return modelLabel(choice.model, t);
+  return t("{provider} default model", "{provider} 기본 모델", {
+    provider: providerName(choice.runner),
+  });
+}
+
+function loadRoute(show: (route: PolishRoute | null) => void) {
+  if (!nativeWorkspace) return;
+  void call("polish_route", {})
+    .then(show)
+    .catch(() => show(null));
+}
+
+function NextModel() {
   const t = useText();
-  const [accounts, setAccounts] = useState<{ id: string; label: string; org: string }[]>([]);
-  const [account, setAccount] = useState("");
+  const [route, setRoute] = useState<PolishRoute | null>(null);
+  useEffect(() => loadRoute(setRoute), []);
+  signals.modelTiersChange.useOn(() => loadRoute(setRoute));
+  return (
+    <div className="tool-controls">
+      <small>
+        {route
+          ? t("Model: {model} · Polish row of the tier table", "모델: {model} · 등급표의 윤문", {
+              model: modelName(t, route),
+            })
+          : t("Model: polish row of the tier table", "모델: 등급표의 윤문")}
+      </small>
+      <Button
+        type="button"
+        variant="link"
+        size="xs"
+        className="underline underline-offset-4"
+        onClick={() => signals.settingsTab.send("agents")}
+      >
+        {t("Change in the tier table", "등급표에서 바꾸기")}
+      </Button>
+    </div>
+  );
+}
+
+export function PolishPanel() {
+  const t = useText();
   const { busy, error, run: execute, setError } = useAction("");
-  const [text, setText] = useKept(`polish-draft:${org}`, "");
-  const [humanize, setHumanize] = useKept(`polish-humanize:${org}`, false);
-  const [result, setResult] = useKept<Result | null>(`polish-result:${org}`, null);
-  const [accountsFor, setAccountsFor] = useState(org);
-  if (accountsFor !== org) {
-    setAccountsFor(org);
-    setAccounts([]);
-    setAccount("");
-  }
-  useEffect(() => {
-    let alive = true;
-    if (nativeWorkspace)
-      void call("vault_accounts", { org })
-        .then((rows) => {
-          if (alive) {
-            const items = rows.filter((a) => a.service === "gemini" && !a.archived && a.hasSecret);
-            setAccounts(items);
-            setAccount(items[0]?.id || "");
-          }
-        })
-        .catch((e) => {
-          if (alive)
-            setError(
-              errorMessage(e, {
-                en: "Could not load the polish accounts.",
-                ko: "다듬기 목록을 불러오지 못했어요.",
-              }),
-            );
-        });
-    return () => {
-      alive = false;
-    };
-  }, [setError, org]);
+  const [text, setText] = useKept("polish-draft", "");
+  const [humanize, setHumanize] = useKept("polish-humanize", false);
+  const [result, setResult] = useKept<Polished | null>("polish-result", null);
   async function run() {
     await execute(
       async () => {
-        setResult(await call("polish_text", { org, accountId: account, text, humanize }));
+        setResult(await call("polish_text", { text, humanize }));
       },
       (e) => errorMessage(e, t("Could not finish polishing.", "다듬기 작업을 마치지 못했어요.")),
     );
@@ -71,23 +75,11 @@ export function PolishPanel({ org, onVault }: { org: string; onVault: () => void
       <h2>{t("Polish", "윤문")}</h2>
       <p>
         {t(
-          "Gemini Flash · Polishes sentences while keeping the facts and tone.",
-          "Gemini Flash · 사실과 말투를 유지하면서 문장을 다듬어요.",
+          "Polishes sentences while keeping the facts and tone.",
+          "사실과 말투를 유지하면서 문장을 다듬어요.",
         )}
       </p>
-      {!accounts.length ? (
-        <Button variant="outline" onClick={onVault}>
-          {t("Connect a Gemini key from the Vault", "Vault에서 Gemini 키 연결")}
-        </Button>
-      ) : (
-        <Select
-          label={t("Account for polishing", "윤문에 사용할 계정")}
-          value={account}
-          disabled={busy}
-          onValueChange={setAccount}
-          options={accounts.map((a) => ({ value: a.id, label: `${a.label} · ${a.org}` }))}
-        />
-      )}
+      <NextModel />
       <label className="tool-field">
         {t("Original", "원문")}
         <Textarea
@@ -106,24 +98,13 @@ export function PolishPanel({ org, onVault }: { org: string; onVault: () => void
       </div>
       <small>
         {t(
-          "When on, the installed humanize-korean skill and rulebook are sent along.",
-          "선택하면 설치된 humanize-korean 스킬과 룰북을 함께 전달합니다.",
+          "When on, rules for natural phrasing are sent along.",
+          "선택하면 자연스러운 문장을 위한 규칙을 함께 보내요.",
         )}
       </small>
-      <Button
-        disabled={busy || !account || !text.trim() || org === "all"}
-        onClick={() => void run()}
-      >
-        {busy ? t("Polishing…", "다듬는 중…") : t("Polish with Flash", "Flash로 윤문")}
+      <Button disabled={busy || !text.trim()} onClick={() => void run()}>
+        {busy ? t("Polishing…", "다듬는 중…") : t("Polish", "윤문하기")}
       </Button>
-      {org === "all" && (
-        <p>
-          {t(
-            "Choose an organization or Shared in the sidebar.",
-            "사이드바에서 조직 또는 공용을 선택하세요.",
-          )}
-        </p>
-      )}
       <ErrorLine>{error}</ErrorLine>
       {result && (
         <section>
@@ -150,11 +131,7 @@ export function PolishPanel({ org, onVault }: { org: string; onVault: () => void
             {t("Copy", "복사")}
           </CopyButton>
           <p className="muted">
-            {result.model} ·{" "}
-            {result.usage?.totalTokenCount == null
-              ? "—"
-              : formatNumber(result.usage.totalTokenCount)}{" "}
-            tokens
+            {t("Model used: {model}", "사용한 모델: {model}", { model: modelName(t, result) })}
           </p>
         </section>
       )}

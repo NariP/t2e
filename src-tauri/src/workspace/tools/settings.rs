@@ -5,7 +5,7 @@ use crate::profile::ProfileRoot;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
-const TIERS: [&str; 5] = ["lead", "design", "review", "build", "light"];
+const TIERS: [&str; 6] = ["lead", "design", "review", "build", "light", "polish"];
 const EFFORTS: [&str; 9] = [
     "", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
 ];

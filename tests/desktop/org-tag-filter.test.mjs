@@ -74,21 +74,16 @@ test("each screen keeps its own organization filter and a work panel opened from
     () => view.doc.querySelector('textarea[aria-label="T2E에게 요청"]'),
     "composer",
   );
-  h.type(composer, "/polish");
+  h.type(composer, "/gmail");
   await view.click("요청 보내기");
-  await view.find(() => h.tabs().includes("윤문"), "polish tab");
-  const panelAccount = () =>
-    h.activeBody()?.querySelector('[role="combobox"][aria-label="윤문에 사용할 계정"]')
-      ?.textContent;
+  await view.find(() => h.tabs().includes("Gmail 연결"), "Gmail panel tab");
   await view.find(
     () => tagValue(view, "계정 태그") === "Personal",
     "panel defaults to first organization",
   );
-  await view.find(() => panelAccount()?.includes("Home writer"), "personal writer in panel");
   await choose(view, h, "계정 태그", "Atelier");
-  await view.find(() => panelAccount()?.includes("Studio writer"), "atelier writer in panel");
   await settledRender(view, ask(app, { kind: "rendererIndex" }));
-  assert.ok(!panelAccount().includes("Home writer"));
+  assert.equal(tagValue(view, "계정 태그"), "Atelier");
 });
 
 test("API service usage card shows all visible organizations with badges, multi-select popover filter, and collapsible manual form", async (t) => {

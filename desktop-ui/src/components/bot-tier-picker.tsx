@@ -2,7 +2,7 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { useText } from "@/features/organizations/language";
 import { DEFAULT_TIER_PRESET, type TierPresetList } from "@/features/organizations/tier-presets";
 import { errorMessage } from "@/lib/error-text";
-import { type TierKey, type TierTable, modelLabel, tiers } from "@/lib/model-tiers";
+import { type TierKey, type TierTable, botTiers, modelLabel } from "@/lib/model-tiers";
 import { type Provider, providerName } from "@/lib/providers";
 import { signals } from "@/lib/signals";
 import { call, remoteWorkspace } from "@/lib/workspace";
@@ -110,7 +110,7 @@ export function BotTierPicker({
       )}
       {table && (
         <ul>
-          {tiers(t).map((tier) => (
+          {botTiers(t).map((tier) => (
             <TierRow
               key={tier.key}
               name={tier.label}

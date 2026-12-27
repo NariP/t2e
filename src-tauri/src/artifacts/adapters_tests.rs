@@ -42,56 +42,6 @@ fn record(
     })
 }
 
-fn polish_cases() -> Vec<Value> {
-    let base = "https://generativelanguage.googleapis.com";
-    let path = "/v1beta/models/gemini-3.8-flash:generateContent";
-    let done = json!({"candidates":[{"finishReason":"STOP","content":{"parts":[
-        {"text":"생각","thought":true},{"text":"다듬은 첫 줄"},{"text":"둘째 줄"}]}}],
-        "usageMetadata":{"totalTokenCount":42}});
-    let mut out = vec![];
-    for (name, body, reply) in [
-        (
-            "polish plain",
-            json!({"text":"원문 문장입니다.","humanize":false}),
-            done.clone(),
-        ),
-        (
-            "polish humanize",
-            json!({"text":"원문\n둘째","humanize":true}),
-            done,
-        ),
-        (
-            "polish incomplete",
-            json!({"text":"원문","humanize":false}),
-            json!({"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[{"text":"x"}]}}]}),
-        ),
-        (
-            "polish empty",
-            json!({"text":"원문","humanize":false}),
-            json!({"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"  ","thought":false}]}}]}),
-        ),
-        (
-            "polish blank input",
-            json!({"text":"   ","humanize":false}),
-            Value::Null,
-        ),
-        (
-            "polish unknown field",
-            json!({"text":"a","humanize":false,"x":1}),
-            Value::Null,
-        ),
-    ] {
-        out.push(record(name, vec![reply], |send| {
-            super::polish::run(
-                &super::manifest::Provider::GeminiText,
-                plan(base, path, "POST", Some(body)),
-                send,
-            )
-        }));
-    }
-    out
-}
-
 type Case = (
     &'static str,
     &'static str,
@@ -461,29 +411,10 @@ fn generation_cases() -> Vec<Value> {
 }
 
 #[test]
-fn the_text_editor_is_told_to_keep_the_language_the_text_is_written_in() {
-    let rules = |case: &Value| -> String {
-        let body: Value = serde_json::from_str(case["sent"][0]["body"].as_str().unwrap()).unwrap();
-        body["systemInstruction"]["parts"][0]["text"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    let cases = polish_cases();
-    let (plain, natural) = (rules(&cases[0]), rules(&cases[1]));
-    for text in [&plain, &natural] {
-        assert!(text.is_ascii(), "{text}");
-        assert!(text.contains("Edit the text in the language it is written in."));
-        assert!(text.contains("Reply with the edited text only."));
-    }
-    assert!(!plain.contains("read naturally") && natural.contains("read naturally"));
-}
-
-#[test]
-fn text_and_generation_adapters_send_and_parse_exactly_the_recorded_bytes() {
-    let actual = json!({"polish": polish_cases(), "generation": generation_cases()});
+fn generation_adapters_send_and_parse_exactly_the_recorded_bytes() {
+    let actual = json!({"generation": generation_cases()});
     let golden: Value = serde_json::from_str(include_str!("adapters_golden.json")).unwrap();
-    for kind in ["polish", "generation"] {
+    for kind in ["generation"] {
         let (a, g) = (
             actual[kind].as_array().unwrap(),
             golden[kind].as_array().unwrap(),

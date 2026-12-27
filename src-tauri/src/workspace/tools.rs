@@ -306,7 +306,7 @@ dispatch! { ctx, scope, action, args;
     "preview_share" => previews::call(ctx, scope, args),
     "project_outputs" => deliverables::call(ctx, scope, args),
     "mutual_review" => review::call(ctx, scope, args),
-    "polish_text" => polish::call(ctx, scope, args),
+    "polish_text" => polish::call(ctx, args),
     "app_update" => releases::call(ctx, args),
     "desktop_pet" => pet::call(ctx, args),
     "overlay_settings" => overlay::call(ctx, args),

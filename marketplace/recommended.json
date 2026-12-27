@@ -17,13 +17,6 @@
       "path": "packages/minimax-creative"
     },
     {
-      "packageId": "490aa469-bd82-4dfa-9ec8-7942e6c208d5",
-      "name": "Gemini text editing",
-      "repository": "https://github.com/NariP/t2e-registry",
-      "commit": "80fff4c4892685cb80c75b75694864e1909ce325",
-      "path": "packages/gemini-polish"
-    },
-    {
       "packageId": "adf954f0-d67e-55db-b81c-e6b3b78ea021",
       "name": "Mureka music",
       "repository": "https://github.com/NariP/t2e-registry",

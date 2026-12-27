@@ -7,7 +7,7 @@ import { openApp } from "./app.mjs";
 const ASK = "지금 설정 값 전부 알려줘";
 const CHANGE = "설정 이렇게 바꿔줘";
 const RUNNERS = ["claude", "codex", "gemini"];
-const TIERS = ["lead", "design", "review", "build", "light"];
+const TIERS = ["lead", "design", "review", "build", "light", "polish"];
 const changes = {
   "ui.theme": "dark",
   "sidebar.collapsed": "on",

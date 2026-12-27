@@ -1019,6 +1019,19 @@ fn rust_ipc_types_match_the_generated_typescript() {
         }),
     );
     commands.insert(
+        "polish_route",
+        direct(
+            &mut bindings,
+            || crate::text_polish::polish_route(missing()),
+        ),
+    );
+    commands.insert(
+        "polish_text",
+        direct(&mut bindings, || {
+            crate::text_polish::polish_text(missing(), missing(), missing())
+        }),
+    );
+    commands.insert(
         "weather_places",
         direct(&mut bindings, || {
             crate::weather_location::weather_places(missing(), missing())
