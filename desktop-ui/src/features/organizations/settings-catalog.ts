@@ -1,5 +1,10 @@
 import { type RunnerId, runnerChoices } from "../onboarding/model.ts";
 import {
+  defaultReviewer,
+  isDefaultReviewer,
+  providerById,
+} from "../onboarding/runner-definitions.ts";
+import {
   type Preferences,
   type Tier,
   effortChoices,
@@ -50,7 +55,7 @@ function slot(key: string) {
   return { runner: a as RunnerId, tier: null, field: prefix as "effort" | "model" };
 }
 function otherReviewer(reviewer: Preferences["firstReviewer"]) {
-  return reviewer === "codex" ? "claude" : "codex";
+  return providerById[reviewer].reviewer;
 }
 
 export function preferenceValue(s: Preferences, key: string): string {
@@ -69,7 +74,7 @@ export function preferenceValue(s: Preferences, key: string): string {
       return otherReviewer(s.firstReviewer);
   }
   const preferred = preferredTier(key);
-  if (preferred) return s.tierRunners?.[preferred] ?? runnerChoices[0].id;
+  if (preferred) return s.tierRunners?.[preferred] ?? defaultReviewer;
   const { runner, tier, field } = slot(key);
   if (tier) return s.tiers[tier]?.[runner]?.[field] || "default";
   const values = field === "model" ? s.models : s.efforts;
@@ -90,7 +95,7 @@ export function setPreferenceValue(s: Preferences, key: string, raw: string): Pr
       throw Error("Choose 0–3650 days.");
     case "review.first":
     case "review.second":
-      if (raw === "claude" || raw === "codex")
+      if (isDefaultReviewer(raw))
         return {
           ...s,
           firstReviewer: key === "review.first" ? raw : otherReviewer(raw),

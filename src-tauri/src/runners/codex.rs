@@ -22,12 +22,6 @@ impl RunnerAdapter for Codex {
     fn id(&self) -> RunnerId {
         RunnerId::Codex
     }
-    fn name(&self) -> &'static str {
-        "codex"
-    }
-    fn label(&self) -> &'static str {
-        "Codex"
-    }
     fn auth(&self) -> &'static dyn RunnerAuthAdapter {
         &CodexAuthAdapter
     }

@@ -3,11 +3,8 @@ import { DEFAULT_TIER_PRESET } from "../features/organizations/tier-presets.ts";
 import type { Provider } from "./providers";
 import type { Session } from "./workspace";
 export type TierCell = { model: string; effort: string; fallback?: string };
-export type TierRow = {
-  preferred?: Provider | "";
-  claude: TierCell;
-  codex: TierCell;
-  gemini: TierCell;
+export type TierRow = { preferred?: Provider | "" } & {
+  [key in Provider]: TierCell;
 };
 export type TierTable = Record<TierKey, TierRow>;
 export type TierKey = "lead" | "design" | "review" | "build" | "light" | "polish";

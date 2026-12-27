@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { botAction } from "../features/bots/controls";
 import { visibleOrganizations, workspaceSnapshot } from "./host-workspace";
+import { PROVIDERS } from "./providers";
 import { textError } from "./translation.ts";
 
 type Args = Record<string, unknown>;
@@ -73,7 +74,7 @@ export async function council(args: Args) {
   return { council: true, sessionId: thread };
 }
 export async function review(args: Args) {
-  const runners = ["claude", "codex", "gemini"];
+  const runners: readonly string[] = PROVIDERS;
   if (
     !runners.includes(String(args.first)) ||
     !runners.includes(String(args.second)) ||

@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { PROVIDERS } from "@/lib/providers";
 import type { RunnerId } from "./model";
 
 type InstallInfo = {
@@ -39,7 +40,7 @@ export function CliInstallGuide({
   disabled: boolean;
 }) {
   const t = (en: string, koText: string) => (ko ? koText : en);
-  const targets: RunnerId[] = runner ? [runner] : ["claude", "codex", "gemini"];
+  const targets: RunnerId[] = runner ? [runner] : PROVIDERS;
   if (!runner && !allMissing) return null;
   return (
     <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-secondary/40 p-3 text-[13px]">

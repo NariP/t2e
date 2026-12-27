@@ -81,7 +81,9 @@ fn gemini_hint_from_output(output: &str) -> Option<String> {
 
 pub trait RunnerAuthAdapter: Sync {
     fn runner(&self) -> RunnerId;
-    fn program(&self) -> &'static str;
+    fn program(&self) -> &'static str {
+        self.runner().definition().program
+    }
     fn bundles(&self) -> &'static [&'static str] {
         &[]
     }
@@ -110,7 +112,9 @@ pub trait RunnerAuthAdapter: Sync {
         profile_dir: &Path,
         real_home: Option<&Path>,
     ) -> Result<(), String>;
-    fn login_arguments(&self) -> &'static [&'static str];
+    fn login_arguments(&self) -> &'static [&'static str] {
+        &self.runner().definition().login
+    }
     fn code_prompts(&self) -> &'static [&'static str] {
         &[]
     }
@@ -197,9 +201,6 @@ impl RunnerAuthAdapter for ClaudeAuthAdapter {
     fn runner(&self) -> RunnerId {
         RunnerId::Claude
     }
-    fn program(&self) -> &'static str {
-        "claude"
-    }
     fn prepare_profile_dir(
         &self,
         profile_dir: &Path,
@@ -253,9 +254,6 @@ impl RunnerAuthAdapter for ClaudeAuthAdapter {
         }
         Ok(())
     }
-    fn login_arguments(&self) -> &'static [&'static str] {
-        &["auth", "login"]
-    }
     fn code_prompts(&self) -> &'static [&'static str] {
         &["paste code"]
     }
@@ -264,9 +262,6 @@ impl RunnerAuthAdapter for ClaudeAuthAdapter {
 impl RunnerAuthAdapter for CodexAuthAdapter {
     fn runner(&self) -> RunnerId {
         RunnerId::Codex
-    }
-    fn program(&self) -> &'static str {
-        "codex"
     }
     fn bundles(&self) -> &'static [&'static str] {
         &[
@@ -333,17 +328,11 @@ impl RunnerAuthAdapter for CodexAuthAdapter {
         }
         Ok(())
     }
-    fn login_arguments(&self) -> &'static [&'static str] {
-        &["login"]
-    }
 }
 
 impl RunnerAuthAdapter for GeminiAuthAdapter {
     fn runner(&self) -> RunnerId {
         RunnerId::Gemini
-    }
-    fn program(&self) -> &'static str {
-        "agy"
     }
     fn prepare_profile_dir(
         &self,
@@ -416,9 +405,6 @@ impl RunnerAuthAdapter for GeminiAuthAdapter {
             let _ = fs::remove_dir_all(agy_cli);
         }
         Ok(())
-    }
-    fn login_arguments(&self) -> &'static [&'static str] {
-        &["login"]
     }
     fn code_prompts(&self) -> &'static [&'static str] {
         &["authorization code"]

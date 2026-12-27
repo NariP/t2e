@@ -1,6 +1,6 @@
 import type { Text } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
-import { PROVIDERS } from "@/lib/providers";
+import { PROVIDERS, providerName } from "@/lib/providers";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { readProfileSection } from "../features/bridge/profile";
 import { optionalRead, setDisplayLanguage } from "./error-text.ts";
@@ -14,12 +14,7 @@ export type Preference = { key: string; value: string };
 const keys = [
   "my-agent.theme",
   "my-agent.sidebar-collapsed",
-  "my-agent.model.claude",
-  "my-agent.effort.claude",
-  "my-agent.model.codex",
-  "my-agent.effort.codex",
-  "my-agent.model.gemini",
-  "my-agent.effort.gemini",
+  ...PROVIDERS.flatMap((id) => [`my-agent.model.${id}`, `my-agent.effort.${id}`]),
   "t2e.review.first",
   "t2e.review.second",
   "t2e.run-records.days",
@@ -31,12 +26,18 @@ function labels(t: Text): Record<string, string> {
   return {
     "my-agent.theme": t("Theme", "테마"),
     "my-agent.sidebar-collapsed": t("Collapse sidebar", "사이드바 접기"),
-    "my-agent.model.claude": t("Claude default model", "Claude 기본 모델"),
-    "my-agent.effort.claude": t("Claude default effort", "Claude 기본 에포트"),
-    "my-agent.model.codex": t("Codex default model", "Codex 기본 모델"),
-    "my-agent.effort.codex": t("Codex default effort", "Codex 기본 에포트"),
-    "my-agent.model.gemini": t("Gemini default model", "Gemini 기본 모델"),
-    "my-agent.effort.gemini": t("Gemini default effort", "Gemini 기본 에포트"),
+    ...Object.fromEntries(
+      PROVIDERS.flatMap((id) => {
+        const runner = providerName(id);
+        return [
+          [`my-agent.model.${id}`, t("{runner} default model", "{runner} 기본 모델", { runner })],
+          [
+            `my-agent.effort.${id}`,
+            t("{runner} default effort", "{runner} 기본 에포트", { runner }),
+          ],
+        ];
+      }),
+    ),
     "t2e.review.first": t("First review runner", "첫 리뷰 실행기"),
     "t2e.review.second": t("Cross-check runner", "교차 검증 실행기"),
     "t2e.run-records.days": t("Days to keep run records", "실행 기록 보관 일수"),

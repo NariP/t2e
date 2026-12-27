@@ -38,8 +38,12 @@ pub(crate) struct JobSeats {
 
 pub(crate) trait RunnerAdapter: Sync {
     fn id(&self) -> RunnerId;
-    fn name(&self) -> &'static str;
-    fn label(&self) -> &'static str;
+    fn name(&self) -> &'static str {
+        self.id().name()
+    }
+    fn label(&self) -> &'static str {
+        self.id().definition().label
+    }
     fn auth(&self) -> &'static dyn RunnerAuthAdapter;
     fn print_arguments(&self) -> &'static [&'static str];
     fn writes_reply_file(&self) -> bool;
@@ -88,13 +92,35 @@ pub(crate) fn runner(id: RunnerId) -> &'static dyn RunnerAdapter {
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RunnerDefinition<'a> {
+    pub id: &'a str,
+    pub label: &'a str,
+    pub program: &'a str,
+    pub login: Vec<&'a str>,
+    pub reviewer: RunnerId,
+    pub first_reviewer: RunnerId,
+    pub tiers: Value,
+}
+
+static DEFINITIONS: std::sync::LazyLock<Vec<RunnerDefinition<'static>>> =
+    std::sync::LazyLock::new(|| {
+        serde_json::from_str(include_str!("../declarations/runners.json"))
+            .expect("Invalid runner definitions.")
+    });
+
 impl RunnerId {
+    pub(crate) fn definition(self) -> &'static RunnerDefinition<'static> {
+        &DEFINITIONS[self.index()]
+    }
+
     pub(crate) const ALL: [RunnerId; 3] = [RunnerId::Claude, RunnerId::Codex, RunnerId::Gemini];
     pub(crate) fn adapter(self) -> &'static dyn RunnerAdapter {
         runner(self)
     }
     pub(crate) fn name(self) -> &'static str {
-        runner(self).name()
+        self.definition().id
     }
     pub(crate) fn index(self) -> usize {
         Self::ALL.iter().position(|id| *id == self).unwrap_or(0)
@@ -106,9 +132,7 @@ impl FromStr for RunnerId {
     fn from_str(name: &str) -> Result<Self> {
         Self::ALL
             .into_iter()
-            .map(runner)
-            .find(|adapter| adapter.name() == name)
-            .map(|adapter| adapter.id())
+            .find(|id| id.name() == name)
             .ok_or_else(|| "Unknown runner.".into())
     }
 }

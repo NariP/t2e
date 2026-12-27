@@ -1,12 +1,13 @@
 use super::{approval, error, Context, Result};
 use crate::artifacts::manifest::{Content, SettingKind};
 use crate::language::Language;
+use crate::onboarding::RunnerId;
 use crate::profile::ProfileRoot;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
 const TIERS: [&str; 6] = ["lead", "design", "review", "build", "light", "polish"];
-const RUNNERS: [&str; 3] = ["claude", "codex", "gemini"];
+
 const EFFORTS: [&str; 9] = [
     "", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
 ];
@@ -172,6 +173,9 @@ fn installed_addon_fields(root: &std::path::Path) -> Result<Vec<AddonField>> {
     Ok(fields)
 }
 
+static RUNNER_CHOICES: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| RunnerId::ALL.map(RunnerId::name).join(" | "));
+
 fn catalog(
     language: Language,
     pet: bool,
@@ -197,15 +201,15 @@ fn catalog(
         item(
             "review.first",
             text("First review runner", "첫 리뷰 실행기"),
-            "claude | codex | gemini",
+            &RUNNER_CHOICES,
         ),
         item(
             "review.second",
             text("Cross-review runner", "교차 리뷰 실행기"),
-            "claude | codex | gemini",
+            &RUNNER_CHOICES,
         ),
     ];
-    for runner_id in crate::onboarding::RunnerId::ALL {
+    for runner_id in RunnerId::ALL {
         let adapter = runner_id.adapter();
         let (id, name) = (adapter.name(), adapter.label());
         items.push(Item {
@@ -237,9 +241,9 @@ fn catalog(
                 format!("{tier} tier preferred AI"),
                 format!("{tier} 등급 우선 AI"),
             ),
-            choices: "claude | codex | gemini",
+            choices: &RUNNER_CHOICES,
         });
-        for runner_id in crate::onboarding::RunnerId::ALL {
+        for runner_id in RunnerId::ALL {
             let adapter = runner_id.adapter();
             let (id, name) = (adapter.name(), adapter.label());
             items.push(Item {
@@ -459,10 +463,14 @@ fn alias(key: &str) -> String {
 }
 
 fn defaults() -> Value {
+    let empty: Map<String, Value> = RunnerId::ALL
+        .into_iter()
+        .map(|id| (id.name().into(), json!("")))
+        .collect();
     json!({
-        "theme":"system","botMotion":true,"runHistoryDays":30,"firstReviewer":"claude","tiers":{},
-        "sidebarCollapsed":false,"models":{"claude":"","codex":"","gemini":""},
-        "efforts":{"claude":"","codex":"","gemini":""},"debug":false,
+        "theme":"system","botMotion":true,"runHistoryDays":30,"firstReviewer":RunnerId::ALL[0],"tiers":{},
+        "sidebarCollapsed":false,"models":empty,
+        "efforts":empty,"debug":false,
         "privacy":{"enabled":false,"organizations":[],"bots":[],"shared":true}
     })
 }
@@ -510,16 +518,19 @@ fn default_text(value: &Value) -> String {
     }
 }
 fn preferred_text(value: &Value) -> String {
-    match value.as_str() {
-        Some(runner) if RUNNERS.contains(&runner) => runner.into(),
-        _ => RUNNERS[0].into(),
-    }
+    value
+        .as_str()
+        .and_then(|raw| raw.parse::<RunnerId>().ok())
+        .unwrap_or(RunnerId::ALL[0])
+        .name()
+        .into()
+}
+fn parse_runner(raw: &str) -> Result<RunnerId> {
+    raw.parse::<RunnerId>()
+        .map_err(|_| "Use claude, codex or gemini.".into())
 }
 fn preferred_runner(raw: &str) -> Result<&'static str> {
-    RUNNERS
-        .into_iter()
-        .find(|runner| *runner == raw)
-        .ok_or_else(|| "Use claude, codex or gemini.".into())
+    parse_runner(raw).map(RunnerId::name)
 }
 fn list_text(value: &Value) -> String {
     let rows: Vec<&str> = value
@@ -618,13 +629,8 @@ fn account_key(key: &str) -> Option<&str> {
     (!id.is_empty()).then_some(id)
 }
 
-fn profile_key(key: &str) -> Option<crate::onboarding::RunnerId> {
-    match key.strip_prefix("profile.")? {
-        "claude" => Some(crate::onboarding::RunnerId::Claude),
-        "codex" => Some(crate::onboarding::RunnerId::Codex),
-        "gemini" => Some(crate::onboarding::RunnerId::Gemini),
-        _ => None,
-    }
+fn profile_key(key: &str) -> Option<RunnerId> {
+    key.strip_prefix("profile.")?.parse().ok()
 }
 
 struct Store<'a, F, G>
@@ -786,13 +792,17 @@ where
             "history.days" => p["runHistoryDays"].to_string(),
             "review.first" => default_text(&p["firstReviewer"]),
             "review.second" => {
-                let first = p["firstReviewer"].as_str().unwrap_or("claude");
-                match p["secondReviewer"].as_str() {
-                    Some(second @ ("claude" | "codex" | "gemini")) if second != first => second,
-                    _ if first == "codex" => "claude",
-                    _ => "codex",
-                }
-                .into()
+                let first = p["firstReviewer"]
+                    .as_str()
+                    .and_then(|s| s.parse::<RunnerId>().ok())
+                    .unwrap_or(RunnerId::ALL[0]);
+                p["secondReviewer"]
+                    .as_str()
+                    .and_then(|s| s.parse::<RunnerId>().ok())
+                    .filter(|second| *second != first)
+                    .unwrap_or(first.definition().reviewer)
+                    .name()
+                    .into()
             }
             "debug.stalls" => on(p["debug"] == true),
             "tasks.stale-hours" => crate::workspace::model::stale_tasks::hours(p).to_string(),
@@ -1048,21 +1058,20 @@ where
                 _ => return Err("Use a number of days from 0 to 3650.".into()),
             },
             "review.first" => {
-                if !matches!(raw, "claude" | "codex" | "gemini") {
-                    return Err("Use claude, codex or gemini.".into());
-                }
+                let id = parse_runner(raw)?;
                 p["firstReviewer"] = json!(raw);
                 if p["secondReviewer"].as_str() == Some(raw) {
-                    p["secondReviewer"] = json!(if raw == "claude" { "codex" } else { "claude" });
+                    p["secondReviewer"] = json!(id.definition().first_reviewer);
                 }
             }
             "review.second" => {
-                if !matches!(raw, "claude" | "codex" | "gemini") {
-                    return Err("Use claude, codex or gemini.".into());
-                }
-                let current_first = p["firstReviewer"].as_str().unwrap_or("claude").to_owned();
+                let id = parse_runner(raw)?;
+                let current_first = p["firstReviewer"]
+                    .as_str()
+                    .unwrap_or(RunnerId::ALL[0].name())
+                    .to_owned();
                 if current_first == raw {
-                    p["firstReviewer"] = json!(if raw == "claude" { "codex" } else { "claude" });
+                    p["firstReviewer"] = json!(id.definition().first_reviewer);
                 }
                 p["secondReviewer"] = json!(raw);
             }

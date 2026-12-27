@@ -372,14 +372,11 @@ impl Options {
     }
     fn apply_cell(mut self, preferences: &serde_json::Value, tier: &str) -> Self {
         let runner = self.runner.name();
-        let defaults: serde_json::Value =
-            serde_json::from_str(include_str!("../../desktop-ui/src/lib/tier-defaults.json"))
-                .unwrap_or_default();
         let saved = &preferences["tiers"][tier][runner];
         let cell = if saved.is_object() {
             saved
         } else {
-            &defaults[tier][runner]
+            &self.runner.definition().tiers[tier]
         };
         let text =
             |value: &serde_json::Value| value.as_str().map(str::trim).unwrap_or("").to_owned();

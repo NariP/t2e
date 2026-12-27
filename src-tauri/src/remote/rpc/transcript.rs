@@ -238,10 +238,7 @@ impl Rpc<'_> {
         self.tier_presets()
     }
     pub(super) fn tiers(&self, args: &Value) -> Result<Value> {
-        let mut defaults: Value = serde_json::from_str(include_str!(
-            "../../../../desktop-ui/src/lib/tier-defaults.json"
-        ))
-        .map_err(|e| e.to_string())?;
+        let mut defaults = crate::workspace::tiers::defaults();
         let prefs = self.preferences()?;
         let text = |key: &str| args[key].as_str().filter(|value| !value.is_empty());
         let chosen = match text("bot") {

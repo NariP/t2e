@@ -4,7 +4,6 @@ use serde_json::{json, Value};
 
 type Result<T> = std::result::Result<T, String>;
 const TIERS: [&str; 5] = ["lead", "design", "review", "build", "light"];
-const RUNNERS: [&str; 3] = ["claude", "codex", "gemini"];
 const DEFAULT: &str = "default";
 const KOREAN_DEFAULT_NAME: &str = "기본";
 pub(super) const HOW: &str = "set a cell with tier-preset.<name>.<lead|design|review|build|light>.<claude|codex|gemini>.<model|effort> or a row's preferred AI with tier-preset.<name>.<tier>.preferred (an unknown name copies the default preset into a new one) | delete on tier-preset.<name>";
@@ -48,7 +47,7 @@ pub(super) fn parse(key: &str) -> Option<Key<'_>> {
         [name, tier, runner, field]
             if !name.trim().is_empty()
                 && TIERS.contains(tier)
-                && RUNNERS.contains(runner)
+                && runner.parse::<crate::onboarding::RunnerId>().is_ok()
                 && matches!(*field, "model" | "effort") =>
         {
             Some(Key::Cell {

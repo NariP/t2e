@@ -78,13 +78,14 @@ pub fn read(root: &Path) -> Result<Value, String> {
         let path = personal.then(|| id.executable().ok()).flatten();
         Ok(status(id, path.as_deref(), &profile))
     };
-    Ok(json!({
+    let mut result = json!({
         "nodeFound": node.is_some(),
         "nodeNotice": node.as_ref().and_then(|choice| choice.notice(root)),
-        "claude": runner(RunnerId::Claude)?,
-        "codex": runner(RunnerId::Codex)?,
-        "gemini": runner(RunnerId::Gemini)?
-    }))
+    });
+    for id in RunnerId::ALL {
+        result[id.name()] = runner(id)?;
+    }
+    Ok(result)
 }
 
 #[cfg(test)]

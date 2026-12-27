@@ -1,11 +1,8 @@
 import type { Text } from "@/features/organizations/language";
 import { TIER_KEYS, type TierTable, modelLabel } from "./model-tiers";
-import { PROVIDERS } from "./providers";
-import tierDefaults from "./tier-defaults.json";
+import { PROVIDERS, tierDefaults } from "./providers";
 import type { ModelChoice } from "./workspace";
 
-export const CLAUDE_EFFORTS = ["", "low", "medium", "high", "xhigh", "max"];
-export const CODEX_EFFORTS = ["low", "medium", "high", "xhigh"];
 export const effortOptions = (list: string[], t: Text) =>
   list.map((v) => ({ value: v, label: v || t("Default", "기본") }));
 export function families(models: ModelChoice[] | null, t: Text) {
@@ -18,7 +15,7 @@ export function families(models: ModelChoice[] | null, t: Text) {
 }
 
 export const defaultTiers = Object.fromEntries(
-  TIER_KEYS.map((key) => [key, { preferred: PROVIDERS[0], ...tierDefaults[key] }]),
+  TIER_KEYS.map((key) => [key, { preferred: PROVIDERS[0], ...tierDefaults(key) }]),
 ) as TierTable;
 export const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 const canonical = (value: unknown) =>

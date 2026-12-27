@@ -4,16 +4,15 @@ import { DEFAULT_TIER_PRESET, type TierPresetList } from "@/features/organizatio
 import { attempt } from "@/lib/attempt";
 import { useBots } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
-import {
-  CLAUDE_EFFORTS,
-  CODEX_EFFORTS,
-  defaultTiers,
-  effortOptions,
-  families,
-  same,
-} from "@/lib/model-tier-options";
+import { defaultTiers, effortOptions, families, same } from "@/lib/model-tier-options";
 import { type TierKey, type TierTable, modelLabel, presetTiers } from "@/lib/model-tiers";
-import { PROVIDERS, type Provider, isProvider, providerName } from "@/lib/providers";
+import {
+  PROVIDERS,
+  type Provider,
+  isProvider,
+  providerName,
+  runnerDefinitions,
+} from "@/lib/providers";
 import { currentText } from "@/lib/translation";
 import { type ModelChoice, call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { useEffect, useMemo, useState } from "react";
@@ -39,15 +38,7 @@ export function ModelTierSettings() {
   const t = useText();
   const [saved, setSaved] = useState<TierTable | null>(() => cachedTierTable);
   const [table, setTable] = useState<TierTable | null>(() => cachedTierTable);
-  const [claude, setClaude] = useState<ModelChoice[] | null>(
-    () => cachedTierCatalogs.get("claude") ?? null,
-  );
-  const [codex, setCodex] = useState<ModelChoice[] | null>(
-    () => cachedTierCatalogs.get("codex") ?? null,
-  );
-  const [gemini, setGemini] = useState<ModelChoice[] | null>(
-    () => cachedTierCatalogs.get("gemini") ?? null,
-  );
+  const [catalogs, setCatalogs] = useState(() => new Map(cachedTierCatalogs));
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [preset, setPreset] = useState(DEFAULT_TIER_PRESET);
@@ -100,39 +91,33 @@ export function ModelTierSettings() {
         setTable(next);
       })
       .catch((e) => setError(errorMessage(e, failedLoad)));
-    void call("model_catalog", { provider: "claude" })
-      .then((list) => {
-        cachedTierCatalogs.set("claude", list);
-        setClaude(list);
-      })
-      .catch(() => setClaude((prev) => prev ?? []));
-    void call("model_catalog", { provider: "codex" })
-      .then((list) => {
-        cachedTierCatalogs.set("codex", list);
-        setCodex(list);
-      })
-      .catch(() => setCodex((prev) => prev ?? []));
-    void call("model_catalog", { provider: "gemini" })
-      .then((list) => {
-        cachedTierCatalogs.set("gemini", list);
-        setGemini(list);
-      })
-      .catch(() => setGemini((prev) => prev ?? []));
+    for (const provider of PROVIDERS) {
+      void call("model_catalog", { provider })
+        .then((models) => {
+          cachedTierCatalogs.set(provider, models);
+          setCatalogs((previous) => new Map(previous).set(provider, models));
+        })
+        .catch(() =>
+          setCatalogs((previous) =>
+            previous.has(provider) ? previous : new Map(previous).set(provider, []),
+          ),
+        );
+    }
   }, [usable]);
-  const claudeOptions = useMemo(() => families(claude, t), [claude, t]);
-  const geminiOptions = useMemo(
-    () => [
-      { value: "", label: t("Default model", "기본 모델") },
-      ...(gemini ?? []).map((m) => ({ value: m.id, label: m.name || m.id })),
-    ],
-    [gemini, t],
-  );
-  const codexOptions = useMemo(
-    () => [
-      { value: "", label: t("Default model", "기본 모델") },
-      ...(codex ?? []).map((m) => ({ value: m.id, label: m.name || m.id })),
-    ],
-    [codex, t],
+  const columns = useMemo(
+    () =>
+      runnerDefinitions.map(({ id, label, efforts }) => {
+        const models = catalogs.get(id) ?? [];
+        const options =
+          id === "claude"
+            ? families(models, t)
+            : [
+                { value: "", label: t("Default model", "기본 모델") },
+                ...models.map((m) => ({ value: m.id, label: m.name || m.id })),
+              ];
+        return { id, label, options, efforts: effortOptions(efforts, t) };
+      }),
+    [catalogs, t],
   );
   const changed = !same(saved, table);
   async function save() {
@@ -226,9 +211,11 @@ export function ModelTierSettings() {
                 <tr className="model-tier-head">
                   <th scope="col">{t("Tier", "등급")}</th>
                   <th scope="col">{t("Preferred AI", "우선 AI")}</th>
-                  <th scope="col">Claude Code</th>
-                  <th scope="col">Codex</th>
-                  <th scope="col">Gemini</th>
+                  {runnerOptions.map(({ value, label }) => (
+                    <th key={value} scope="col">
+                      {label}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
@@ -250,85 +237,47 @@ export function ModelTierSettings() {
                           options={runnerOptions}
                         />
                       </td>
-                      <td className="model-tier-cell">
-                        <Select
-                          compact
-                          label={t("{tier} Claude model", "{tier} Claude 모델", {
-                            tier: tier.label,
-                          })}
-                          disabled={saving}
-                          value={row.claude.model}
-                          onValueChange={(v) => changeCell(tier.key, "claude", "model", v)}
-                          options={withCurrent(claudeOptions, row.claude.model)}
-                        />
-                        <Select
-                          compact
-                          label={t("{tier} Claude effort", "{tier} Claude 에포트", {
-                            tier: tier.label,
-                          })}
-                          disabled={saving}
-                          value={row.claude.effort}
-                          onValueChange={(v) => changeCell(tier.key, "claude", "effort", v)}
-                          options={effortOptions(CLAUDE_EFFORTS, t)}
-                        />
-                        {row.claude.fallback !== undefined && (
-                          <small className="model-tier-fallback">
-                            {t("If missing or at the limit →", "없거나 한도면 →")}{" "}
-                            <Select
-                              compact
-                              label={t("{tier} fallback model", "{tier} 대체 모델", {
-                                tier: tier.label,
-                              })}
-                              disabled={saving}
-                              value={row.claude.fallback}
-                              onValueChange={(v) => changeCell(tier.key, "claude", "fallback", v)}
-                              options={withCurrent(claudeOptions, row.claude.fallback)}
-                            />
-                          </small>
-                        )}
-                      </td>
-                      <td className="model-tier-cell">
-                        <Select
-                          compact
-                          label={t("{tier} Codex model", "{tier} Codex 모델", { tier: tier.label })}
-                          disabled={saving}
-                          value={row.codex.model}
-                          onValueChange={(v) => changeCell(tier.key, "codex", "model", v)}
-                          options={withCurrent(codexOptions, row.codex.model)}
-                        />
-                        <Select
-                          compact
-                          label={t("{tier} Codex effort", "{tier} Codex 에포트", {
-                            tier: tier.label,
-                          })}
-                          disabled={saving}
-                          value={row.codex.effort}
-                          onValueChange={(v) => changeCell(tier.key, "codex", "effort", v)}
-                          options={effortOptions(CODEX_EFFORTS, t)}
-                        />
-                      </td>
-                      <td className="model-tier-cell">
-                        <Select
-                          compact
-                          label={t("{tier} Gemini model", "{tier} Gemini 모델", {
-                            tier: tier.label,
-                          })}
-                          disabled={saving}
-                          value={row.gemini.model}
-                          onValueChange={(v) => changeCell(tier.key, "gemini", "model", v)}
-                          options={withCurrent(geminiOptions, row.gemini.model)}
-                        />
-                        <Select
-                          compact
-                          label={t("{tier} Gemini effort", "{tier} Gemini 에포트", {
-                            tier: tier.label,
-                          })}
-                          disabled={saving}
-                          value={row.gemini.effort}
-                          onValueChange={(v) => changeCell(tier.key, "gemini", "effort", v)}
-                          options={effortOptions(CODEX_EFFORTS, t)}
-                        />
-                      </td>
+                      {columns.map(({ id, label, options, efforts }) => (
+                        <td key={id} className="model-tier-cell">
+                          <Select
+                            compact
+                            label={t("{tier} {runner} model", "{tier} {runner} 모델", {
+                              tier: tier.label,
+                              runner: label,
+                            })}
+                            disabled={saving}
+                            value={row[id].model}
+                            onValueChange={(v) => changeCell(tier.key, id, "model", v)}
+                            options={withCurrent(options, row[id].model)}
+                          />
+                          <Select
+                            compact
+                            label={t("{tier} {runner} effort", "{tier} {runner} 에포트", {
+                              tier: tier.label,
+                              runner: label,
+                            })}
+                            disabled={saving}
+                            value={row[id].effort}
+                            onValueChange={(v) => changeCell(tier.key, id, "effort", v)}
+                            options={efforts}
+                          />
+                          {row[id].fallback !== undefined && (
+                            <small className="model-tier-fallback">
+                              {t("If missing or at the limit →", "없거나 한도면 →")}{" "}
+                              <Select
+                                compact
+                                label={t("{tier} fallback model", "{tier} 대체 모델", {
+                                  tier: tier.label,
+                                })}
+                                disabled={saving}
+                                value={row[id].fallback}
+                                onValueChange={(v) => changeCell(tier.key, id, "fallback", v)}
+                                options={withCurrent(options, row[id].fallback)}
+                              />
+                            </small>
+                          )}
+                        </td>
+                      ))}
                     </tr>
                   );
                 })}

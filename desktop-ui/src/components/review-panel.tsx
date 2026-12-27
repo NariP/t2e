@@ -2,7 +2,15 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { useText } from "@/features/organizations/language";
 import { errorMessage } from "@/lib/error-text";
 import { useKept } from "@/lib/kept-state";
-import type { Provider } from "@/lib/providers";
+import {
+  PROVIDERS,
+  type Provider,
+  crossReviewer,
+  defaultReviewer,
+  isProvider,
+  providerById,
+  providerName,
+} from "@/lib/providers";
 import { readStored, writeStored } from "@/lib/stored";
 import { useAction } from "@/lib/use-action";
 import { useOrgSessionRows, useWorkspaceProjects } from "@/lib/use-workspace";
@@ -14,6 +22,9 @@ import { Button } from "./ui/button";
 import { Textarea } from "./ui/input";
 import { Item } from "./ui/rows";
 import { Select } from "./ui/select";
+
+const reviewOrder = [crossReviewer, ...PROVIDERS.filter((id) => id !== crossReviewer)];
+
 export function ReviewPanel({
   org,
   onProject,
@@ -32,8 +43,8 @@ export function ReviewPanel({
       : undefined,
   );
   const [projectId, setProject] = useState("");
-  const [first, setFirst] = useState(() => readStored("t2e.review.first") || "codex");
-  const [second, setSecond] = useState(() => readStored("t2e.review.second") || "claude");
+  const [first, setFirst] = useState(() => readStored("t2e.review.first") || crossReviewer);
+  const [second, setSecond] = useState(() => readStored("t2e.review.second") || defaultReviewer);
   const [edited, setPrompt] = useKept<string | null>("review-draft", null);
   const prompt =
     edited ??
@@ -65,14 +76,9 @@ export function ReviewPanel({
       (e) => errorMessage(e, t("Could not start the review.", "리뷰를 시작하지 못했어요.")),
     );
   }
-  const options = [
-    { value: "codex", label: "Codex" },
-    { value: "claude", label: "Claude Code" },
-    { value: "gemini", label: "Gemini" },
-  ];
+  const options = reviewOrder.map((value) => ({ value, label: providerName(value, true) }));
   const fallbackPeer = (chosen: string) => {
-    const alt = options.find((o) => o.value !== chosen)?.value;
-    return alt || "claude";
+    return isProvider(chosen) ? providerById[chosen].reviewer : crossReviewer;
   };
   return (
     <div className="tool-pane">

@@ -434,16 +434,12 @@ fn alternate(path: &Path, options: &Options) -> Option<Options> {
     use crate::workspace::tiers;
     let tier = options.tier.as_deref()?;
     let preferences = options.tier_table(path);
-    let defaults: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../desktop-ui/src/lib/tier-defaults.json"
-    ))
-    .ok()?;
     let runner = options.runner;
     let saved = &preferences["tiers"][tier][runner.name()];
     let cell = if saved.is_object() {
         saved
     } else {
-        &defaults[tier][runner.name()]
+        &runner.definition().tiers[tier]
     };
     let fallback = cell["fallback"].as_str()?;
     let primary = cell["model"].as_str()?;

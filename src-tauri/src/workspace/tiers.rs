@@ -103,3 +103,13 @@ pub(crate) fn assigned(preferences: &serde_json::Value, bot: &str) -> Option<Str
         .any(|saved| saved["id"] == id)
         .then(|| id.to_owned())
 }
+
+pub(crate) fn defaults() -> serde_json::Value {
+    let mut table = serde_json::json!({});
+    for id in RunnerId::ALL {
+        for (tier, cell) in id.definition().tiers.as_object().unwrap() {
+            table[tier][id.name()] = cell.clone();
+        }
+    }
+    table
+}

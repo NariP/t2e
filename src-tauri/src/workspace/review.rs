@@ -131,28 +131,16 @@ pub fn run(
             (Some(first), _) => first,
             (None, Some(second)) => match parse_pref("firstReviewer") {
                 Some(pref) if pref != second => pref,
-                _ => {
-                    if second == RunnerId::Claude {
-                        RunnerId::Codex
-                    } else {
-                        RunnerId::Claude
-                    }
-                }
+                _ => second.definition().first_reviewer,
             },
-            (None, None) => parse_pref("firstReviewer").unwrap_or(RunnerId::Claude),
+            (None, None) => parse_pref("firstReviewer").unwrap_or(RunnerId::ALL[0]),
         };
         let peer_id = match r.second {
             Some(second) if second != initial_id => second,
             Some(_) => return Err("First and second reviewer must be different.".into()),
             None => match parse_pref("secondReviewer") {
                 Some(pref) if pref != initial_id => pref,
-                _ => {
-                    if initial_id == RunnerId::Codex {
-                        RunnerId::Claude
-                    } else {
-                        RunnerId::Codex
-                    }
-                }
+                _ => initial_id.definition().reviewer,
             },
         };
         let tx = db

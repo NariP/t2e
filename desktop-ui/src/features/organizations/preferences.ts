@@ -1,4 +1,5 @@
 import type { RunnerId } from "../onboarding/model.ts";
+import { PROVIDERS, defaultReviewer, isDefaultReviewer } from "../onboarding/runner-definitions.ts";
 import type { Directory } from "./policy.ts";
 import type { Grades, TierPreset } from "./tier-presets.ts";
 
@@ -35,24 +36,27 @@ export interface Preferences {
   theme: Theme;
   botMotion: boolean;
   runHistoryDays: number;
-  firstReviewer: "claude" | "codex";
+  firstReviewer: RunnerId;
   sidebarCollapsed: boolean;
   models: Record<RunnerId, string>;
   efforts: Record<RunnerId, string>;
   debug: boolean;
   privacy: Privacy;
 }
+function emptySettings() {
+  return Object.fromEntries(PROVIDERS.map((id) => [id, ""])) as Record<RunnerId, string>;
+}
 export function defaults(): Preferences {
   return {
     theme: "system",
     botMotion: true,
     runHistoryDays: 30,
-    firstReviewer: "claude",
+    firstReviewer: defaultReviewer,
     tiers: {},
     tierRunners: {},
     sidebarCollapsed: false,
-    models: { claude: "", codex: "", gemini: "" },
-    efforts: { claude: "", codex: "", gemini: "" },
+    models: emptySettings(),
+    efforts: emptySettings(),
     debug: false,
     privacy: { enabled: false, organizations: [], bots: [] },
   };
@@ -128,7 +132,7 @@ export function readPreferences(input: unknown): Preferences {
     !keys.every((key) =>
       effortChoices.some((e) => e === (defined.efforts as Record<string, unknown>)[key]),
     ) ||
-    !["claude", "codex"].includes(defined.firstReviewer) ||
+    !isDefaultReviewer(defined.firstReviewer) ||
     !record(defined.models) ||
     !keys.every((k) => typeof (defined.models as Record<string, unknown>)[k] === "string") ||
     !record(p) ||

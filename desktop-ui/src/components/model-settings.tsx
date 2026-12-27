@@ -6,7 +6,7 @@ import { useHide } from "@/lib/hide-mode";
 import { lastChatModel } from "@/lib/host-chat";
 import { useHostEvent } from "@/lib/host-events";
 import { type ProviderProfile, type RegisteredProvider, p2, p2Available } from "@/lib/p2-commands";
-import { type Provider, providerName } from "@/lib/providers";
+import { type Provider, providerName, runnerDefinitions } from "@/lib/providers";
 import { runnerProfileSelection, useRunnerProfiles } from "@/lib/runner-profiles";
 import { signals } from "@/lib/signals";
 import { readStored, writeStored } from "@/lib/stored";
@@ -185,11 +185,9 @@ function CustomProfiles({
   );
 }
 
-export const defaultModelSelection: Record<Provider, ModelSelection> = {
-  claude: { model: "opus", effort: "" },
-  codex: { model: "gpt-6-astra", effort: "high" },
-  gemini: { model: "gemini-4-neon", effort: "high" },
-};
+export const defaultModelSelection = Object.fromEntries(
+  runnerDefinitions.map(({ id, chat }) => [id, chat]),
+) as Record<Provider, ModelSelection>;
 export function savedModelSelection(provider: Provider): ModelSelection {
   const revision = "opus-astra-high-v1";
   if (readStored(`my-agent.defaults.${provider}`) !== revision) {

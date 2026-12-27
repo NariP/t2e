@@ -147,15 +147,13 @@ fn start(
     };
     let mut first = parse_reviewer("first")?;
     let second = parse_reviewer("second")?;
-    if first.is_none() && second.is_some() {
+    if let (None, Some(peer)) = (first, second) {
         let current = ctx.options.runner.name();
         first = Some(
-            if Some(current) != second && ctx.options.runner.adapter().supports_peer_review() {
+            if current != peer && ctx.options.runner.adapter().supports_peer_review() {
                 current
-            } else if second == Some("claude") {
-                "codex"
             } else {
-                "claude"
+                RunnerId::from_str(peer)?.definition().first_reviewer.name()
             },
         );
     }

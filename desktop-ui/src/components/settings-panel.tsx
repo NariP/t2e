@@ -4,7 +4,7 @@ import { useText } from "@/features/organizations/language";
 import { attemptSync } from "@/lib/attempt";
 import { useDebug } from "@/lib/debug";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
-import type { Provider } from "@/lib/providers";
+import { PROVIDERS, type Provider } from "@/lib/providers";
 import { type Preference, applyPreferences, settingLabel } from "@/lib/settings";
 import { signals } from "@/lib/signals";
 import { readStored, writeStored } from "@/lib/stored";
@@ -30,6 +30,13 @@ import "./settings-sections.css";
 const failed = { en: "Could not change the setting.", ko: "설정을 바꾸지 못했어요." };
 const readMotion = () => (readStored("t2e.bot-motion") === "off" ? "off" : "on");
 let requestedTab = "";
+function savedSelections() {
+  return Object.fromEntries(PROVIDERS.map((id) => [id, savedModelSelection(id)])) as Record<
+    Provider,
+    ReturnType<typeof savedModelSelection>
+  >;
+}
+
 export function requestSettingsTab(tab: string) {
   requestedTab = tab;
   signals.settingsTab.send(tab);
@@ -56,11 +63,7 @@ export function SettingsPanel({
   const [tab, setTab] = useState(() => takeRequestedTab() || initialTab);
   const [theme, setTheme] = useState(readStored("my-agent.theme") || "light");
   const [collapsed, setCollapsed] = useState(readStored("my-agent.sidebar-collapsed") || "false");
-  const [models, setModels] = useState(() => ({
-    claude: savedModelSelection("claude"),
-    codex: savedModelSelection("codex"),
-    gemini: savedModelSelection("gemini"),
-  }));
+  const [models, setModels] = useState(savedSelections);
   const [recordDays, setRecordDays] = useState(readStored("t2e.run-records.days") || "30");
   const firstTab = useRef(initialTab);
   useEffect(() => {
@@ -82,11 +85,7 @@ export function SettingsPanel({
     setTheme(readStored("my-agent.theme") || "light");
     setCollapsed(readStored("my-agent.sidebar-collapsed") || "false");
     setRecordDays(readStored("t2e.run-records.days") || "30");
-    setModels({
-      claude: savedModelSelection("claude"),
-      codex: savedModelSelection("codex"),
-      gemini: savedModelSelection("gemini"),
-    });
+    setModels(savedSelections());
     if (nativeWorkspace && !remoteWorkspace)
       ignoreOptional(call("desktop_pet_state").then((v) => setPet(v.enabled)));
   });

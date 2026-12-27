@@ -35,12 +35,6 @@ impl RunnerAdapter for Claude {
     fn id(&self) -> RunnerId {
         RunnerId::Claude
     }
-    fn name(&self) -> &'static str {
-        "claude"
-    }
-    fn label(&self) -> &'static str {
-        "Claude"
-    }
     fn auth(&self) -> &'static dyn RunnerAuthAdapter {
         &ClaudeAuthAdapter
     }

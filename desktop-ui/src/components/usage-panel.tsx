@@ -5,7 +5,7 @@ import { type Text, useText } from "@/features/organizations/language";
 import { useDirectory } from "@/features/organizations/store";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { hidesOrg, useHide } from "@/lib/hide-mode";
-import { providerName } from "@/lib/providers";
+import { PROVIDERS, providerName } from "@/lib/providers";
 import {
   type Provider,
   type UsageReport,
@@ -167,20 +167,12 @@ export function UsageOverview({
                   ` · ${t("Priced models only", "가격 확인 모델만")}`}
               </span>
               <div className="chart-legend">
-                <span>
-                  <i className="legend-claude" />
-                  Claude Code
-                </span>
-                <span>
-                  <i className="legend-codex" />
-                  Codex
-                </span>
-                {hasGemini && (
-                  <span>
-                    <i className="legend-gemini" />
-                    Gemini
+                {PROVIDERS.filter((id) => id !== "gemini" || hasGemini).map((id) => (
+                  <span key={id}>
+                    <i className={`legend-${id}`} />
+                    {providerName(id, true)}
                   </span>
-                )}
+                ))}
               </div>
             </div>
             <UsageChart report={report} rows={rows} />

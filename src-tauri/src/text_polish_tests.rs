@@ -115,8 +115,7 @@ fn only_the_default_preset_decides_polishing_even_for_a_bot_preset() {
 
 #[test]
 fn an_empty_profile_uses_the_polish_defaults_which_match_the_light_row() {
-    let defaults: Value =
-        serde_json::from_str(include_str!("../../desktop-ui/src/lib/tier-defaults.json")).unwrap();
+    let defaults = crate::workspace::tiers::defaults();
     assert_eq!(defaults["polish"], defaults["light"]);
     let home = profile(json!({}));
     let (runner, model, _) = chosen_route(home.path());

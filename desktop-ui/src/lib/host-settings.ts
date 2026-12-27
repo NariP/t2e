@@ -21,8 +21,7 @@ import {
   withGrades,
 } from "../features/organizations/tier-presets";
 import type { TierTable } from "./model-tiers";
-import { PROVIDERS } from "./providers";
-import tierDefaults from "./tier-defaults.json";
+import { PROVIDERS, providerById } from "./providers";
 import { type Text, textError } from "./translation.ts";
 
 const keys = new Map(
@@ -111,7 +110,7 @@ function tierTable(state: Preferences, preset: string) {
         ...Object.fromEntries(
           PROVIDERS.map((runner) => [
             runner,
-            grades.tiers[tier]?.[runner] ?? tierDefaults[tier][runner],
+            grades.tiers[tier]?.[runner] ?? providerById[runner].tiers[tier],
           ]),
         ),
       },

@@ -1,11 +1,11 @@
 import type { RunnerProfilesStatus } from "@/lib/runner-profiles";
+import { type Provider, runnerDefinitions } from "./runner-definitions.ts";
 
-export const runnerChoices = [
-  { id: "claude", name: "Claude Code" },
-  { id: "codex", name: "Codex" },
-  { id: "gemini", name: "Gemini (Antigravity)" },
-] as const;
-export type RunnerId = (typeof runnerChoices)[number]["id"];
+export const runnerChoices = runnerDefinitions.map(({ id, onboardingName }) => ({
+  id,
+  name: onboardingName,
+}));
+export type RunnerId = Provider;
 export type Language = "en" | "ko";
 export type ChromeProfile = { id: string; name: string; account?: string };
 export type PairStatus = "paired" | "waiting" | "paused" | "disconnected";
