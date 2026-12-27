@@ -422,6 +422,12 @@ fn fallback_design_checks_readiness_in_order_and_keeps_bot_when_none_are_ready()
             }),
         )
         .unwrap();
+    let unset = Options::builtin(Codex).with_tier_with_readiness(
+        home.path(),
+        "build",
+        &Ready(&[Claude, Codex, Gemini]),
+    );
+    assert_eq!(unset.runner, Codex);
     for (ready, runner, model) in [
         (Ready(&[Claude, Codex, Gemini]), Gemini, "gemini-design"),
         (Ready(&[Claude, Codex]), Claude, "haiku"),

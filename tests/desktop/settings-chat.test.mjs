@@ -162,7 +162,8 @@ test("chat reports every user setting, changes each one, and the settings screen
   assert.equal(before["sleep.during-work"], "on");
   assert.equal(before["sleep.window"], "off");
   assert.equal(before["jobs.stall-minutes"], "30");
-  for (const tier of TIERS) assert.equal(before[`tier.${tier}.preferred`], "claude", tier);
+  for (const tier of TIERS)
+    assert.equal(before[`tier.${tier}.preferred`], "지정 안 함 (대화의 AI 그대로)", tier);
 
   await send(view, CHANGE);
   const after = await reported(view, "바꾼 설정", keys.length);

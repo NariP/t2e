@@ -177,6 +177,8 @@ fn installed_addon_fields(root: &std::path::Path) -> Result<Vec<AddonField>> {
 
 static RUNNER_CHOICES: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| RunnerId::ALL.map(RunnerId::name).join(" | "));
+static PREFERRED_CHOICES: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| format!("{} | unset", *RUNNER_CHOICES));
 
 fn catalog(
     language: Language,
@@ -243,7 +245,7 @@ fn catalog(
                 format!("{tier} tier preferred AI"),
                 format!("{tier} 등급 우선 AI"),
             ),
-            choices: &RUNNER_CHOICES,
+            choices: &PREFERRED_CHOICES,
         });
         for runner_id in RunnerId::ALL {
             let adapter = runner_id.adapter();
@@ -519,20 +521,34 @@ fn default_text(value: &Value) -> String {
         v => v.into(),
     }
 }
-fn preferred_text(value: &Value) -> String {
-    value
-        .as_str()
-        .and_then(|raw| raw.parse::<RunnerId>().ok())
-        .unwrap_or(RunnerId::ALL[0])
-        .name()
-        .into()
+fn preferred_text(value: &Value, language: Language) -> String {
+    match value.as_str().and_then(|raw| raw.parse::<RunnerId>().ok()) {
+        Some(runner) => runner.name().into(),
+        None => language
+            .text(
+                "Not set (keeps the conversation's AI)",
+                "지정 안 함 (대화의 AI 그대로)",
+            )
+            .into(),
+    }
 }
 fn parse_runner(raw: &str) -> Result<RunnerId> {
     raw.parse::<RunnerId>()
         .map_err(|_| "Use claude, codex or gemini.".into())
 }
-fn preferred_runner(raw: &str) -> Result<&'static str> {
-    parse_runner(raw).map(RunnerId::name)
+fn set_preferred(runners: &mut Value, tier: &str, raw: &str) -> Result<()> {
+    if raw == "unset" {
+        if let Some(rows) = runners.as_object_mut() {
+            rows.remove(tier);
+        }
+    } else {
+        let runner = parse_runner(raw)?;
+        if !runners.is_object() {
+            *runners = json!({});
+        }
+        runners[tier] = json!(runner.name());
+    }
+    Ok(())
 }
 fn list_text(value: &Value) -> String {
     let rows: Vec<&str> = value
@@ -853,7 +869,9 @@ where
                 match parts.as_slice() {
                     ["model", runner] => default_text(&p["models"][*runner]),
                     ["effort", runner] => default_text(&p["efforts"][*runner]),
-                    ["tier", tier, "preferred"] => preferred_text(&p["tierRunners"][*tier]),
+                    ["tier", tier, "preferred"] => {
+                        preferred_text(&p["tierRunners"][*tier], self.language)
+                    }
                     ["tier", tier, runner, field] => {
                         default_text(&p["tiers"][*tier][*runner][*field])
                     }
@@ -1194,11 +1212,7 @@ where
                     if !TIERS.contains(tier) {
                         return Err(format!("Unknown setting: {key}"));
                     }
-                    let runner = preferred_runner(raw)?;
-                    if !p["tierRunners"].is_object() {
-                        p["tierRunners"] = json!({});
-                    }
-                    p["tierRunners"][*tier] = json!(runner);
+                    set_preferred(&mut p["tierRunners"], tier, raw)?;
                     return Ok(Applied::Screen);
                 }
                 let value = if matches!(raw, "default" | "자동" | "기본값") {
@@ -1354,7 +1368,7 @@ pub(super) fn call_with_remote(
     };
     let bots = store.bots.clone();
     let language = store.language;
-    let items = catalog(
+    let mut items = catalog(
         language,
         installed,
         &store.organizations,
@@ -1362,6 +1376,15 @@ pub(super) fn call_with_remote(
         &hidden_orgs,
         &bots,
     );
+    if let Some(key) = args["key"].as_str() {
+        if let Some(preset @ presets::Key::Preferred { .. }) = presets::parse(key) {
+            items.push(item(
+                key,
+                presets::label(&preset, &bots, language),
+                "claude | codex | gemini | unset",
+            ));
+        }
+    }
     let label = |key: &str| {
         let listed = items.iter().find(|i| i.key == key).map(|i| i.label.clone());
         listed

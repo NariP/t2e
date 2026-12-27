@@ -832,13 +832,16 @@ fn chat_lists_and_changes_the_preferred_ai_of_every_row_where_the_tier_table_kee
             .iter()
             .find(|row| row["key"] == key.as_str())
             .unwrap_or_else(|| panic!("{key} listed"));
-        assert_eq!(row["value"], "claude", "{row}");
-        assert_eq!(row["choices"], "claude | codex | gemini", "{row}");
+        assert_eq!(
+            row["value"], "Not set (keeps the conversation's AI)",
+            "{row}"
+        );
+        assert_eq!(row["choices"], "claude | codex | gemini | unset", "{row}");
         assert_eq!(row["label"], format!("{tier} tier preferred AI"));
     }
     let show = listed["show"].as_str().unwrap();
     assert!(
-        show.contains("- polish tier preferred AI (tier.polish.preferred): claude"),
+        show.contains("- polish tier preferred AI (tier.polish.preferred): Not set (keeps the conversation's AI)"),
         "{show}"
     );
 
@@ -852,7 +855,7 @@ fn chat_lists_and_changes_the_preferred_ai_of_every_row_where_the_tier_table_kee
     assert!(changed["error"].is_null(), "{changed}");
     let show = changed["show"].as_str().unwrap();
     assert!(
-        show.contains("- polish tier preferred AI (tier.polish.preferred): claude → gemini · Applies to the app screen right away"),
+        show.contains("- polish tier preferred AI (tier.polish.preferred): Not set (keeps the conversation's AI) → gemini · Applies to the app screen right away"),
         "{show}"
     );
     assert_eq!(value(dir.path(), "tier.polish.preferred"), "gemini");
@@ -868,6 +871,15 @@ fn chat_lists_and_changes_the_preferred_ai_of_every_row_where_the_tier_table_kee
         json!({"polish":"gemini","light":"codex"})
     );
 
+    let cleared = run(
+        dir.path(),
+        json!({"changes":[{"key":"tier.light.preferred","value":"unset"}]}),
+    );
+    assert_eq!(
+        cleared["values"]["tier.light.preferred"],
+        "Not set (keeps the conversation's AI)"
+    );
+    assert_eq!(saved()["tierRunners"], json!({"polish":"gemini"}));
     for refused in ["default", "", "openai", "Claude Code"] {
         let result = run(
             dir.path(),
@@ -881,10 +893,7 @@ fn chat_lists_and_changes_the_preferred_ai_of_every_row_where_the_tier_table_kee
             "{refused}"
         );
     }
-    assert_eq!(
-        saved()["tierRunners"],
-        json!({"polish":"gemini","light":"codex"})
-    );
+    assert_eq!(saved()["tierRunners"], json!({"polish":"gemini"}));
 
     choose_language(dir.path(), "ko");
     let korean = run(dir.path(), json!({"key":"tier.polish.preferred"}));
@@ -907,7 +916,10 @@ fn chat_changes_the_preferred_ai_of_a_bot_preset_row_but_not_its_polish_row() {
         changed["values"]["tier-preset.Lean.build.preferred"],
         "codex"
     );
-    assert_eq!(changed["changed"][1]["before"], "claude");
+    assert_eq!(
+        changed["changed"][1]["before"],
+        "Not set (keeps the conversation's AI)"
+    );
     assert_eq!(
         changed["changed"][1]["label"],
         "Lean preset build tier preferred AI"
@@ -920,6 +932,19 @@ fn chat_changes_the_preferred_ai_of_a_bot_preset_row_but_not_its_polish_row() {
     assert_eq!(
         saved["tierPresets"][0]["tierRunners"],
         json!({"design":"gemini","build":"codex"})
+    );
+    choose_language(dir.path(), "ko");
+    let key = "tier-preset.Lean.build.preferred";
+    let cleared = run(dir.path(), json!({"changes":[{"key":key,"value":"unset"}]}));
+    assert!(cleared["error"].is_null(), "{cleared}");
+    assert_eq!(value(dir.path(), key), "지정 안 함 (대화의 AI 그대로)");
+    let after = crate::profile::ProfileRoot(dir.path().into())
+        .read("preferences")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        after["tierPresets"][0]["tierRunners"],
+        json!({"design":"gemini"})
     );
     for refused in [
         json!({"key":"tier-preset.Lean.build.preferred","value":"default"}),

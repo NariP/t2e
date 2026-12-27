@@ -159,7 +159,7 @@ pub(super) fn get(p: &Value, key: &Key, bots: &[(String, String)], language: Lan
                 Some(preset) => &preset["tierRunners"],
                 None => &p["tierRunners"],
             };
-            super::preferred_text(&runners[*tier])
+            super::preferred_text(&runners[*tier], language)
         }
         Key::Cell {
             name,
@@ -255,13 +255,8 @@ pub(super) fn set(p: &mut Value, key: &Key, raw: &str, efforts: &[&str]) -> Resu
         Key::Bot(id) => assign(p, id, raw),
         Key::Whole(name) => remove(p, name, raw),
         Key::Preferred { name, tier } => {
-            let runner = super::preferred_runner(raw)?;
             let at = ensure(p, name)?;
-            let runners = &mut p["tierPresets"][at]["tierRunners"];
-            if !runners.is_object() {
-                *runners = json!({});
-            }
-            runners[*tier] = json!(runner);
+            super::set_preferred(&mut p["tierPresets"][at]["tierRunners"], tier, raw)?;
             Ok(Applied::NextReply)
         }
         Key::Cell {

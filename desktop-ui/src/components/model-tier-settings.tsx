@@ -5,7 +5,13 @@ import { attempt } from "@/lib/attempt";
 import { useBots } from "@/lib/bots";
 import { errorMessage } from "@/lib/error-text";
 import { defaultTiers, effortOptions, families, same } from "@/lib/model-tier-options";
-import { type TierKey, type TierTable, modelLabel, presetTiers } from "@/lib/model-tiers";
+import {
+  type TierKey,
+  type TierTable,
+  modelLabel,
+  presetTiers,
+  unsetPreferredLabel,
+} from "@/lib/model-tiers";
 import {
   PROVIDERS,
   type Provider,
@@ -227,14 +233,14 @@ export function ModelTierSettings() {
                         <strong>{tier.label}</strong>
                         <small>{tier.use}</small>
                       </td>
-                      <td className="model-tier-cell">
+                      <td className="model-tier-cell [&_.select-value]:whitespace-normal">
                         <Select
                           compact
                           label={t("{tier} preferred AI", "{tier} 우선 AI", { tier: tier.label })}
-                          value={row.preferred || PROVIDERS[0]}
+                          value={row.preferred ?? ""}
                           disabled={saving}
                           onValueChange={(v) => changeRunner(tier.key, v)}
-                          options={runnerOptions}
+                          options={[{ value: "", label: unsetPreferredLabel(t) }, ...runnerOptions]}
                         />
                       </td>
                       {columns.map(({ id, label, options, efforts }) => (

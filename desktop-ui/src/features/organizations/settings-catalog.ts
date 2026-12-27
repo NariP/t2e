@@ -74,7 +74,7 @@ export function preferenceValue(s: Preferences, key: string): string {
       return otherReviewer(s.firstReviewer);
   }
   const preferred = preferredTier(key);
-  if (preferred) return s.tierRunners?.[preferred] ?? defaultReviewer;
+  if (preferred) return s.tierRunners?.[preferred] ?? "unset";
   const { runner, tier, field } = slot(key);
   if (tier) return s.tiers[tier]?.[runner]?.[field] || "default";
   const values = field === "model" ? s.models : s.efforts;
@@ -104,6 +104,7 @@ export function setPreferenceValue(s: Preferences, key: string, raw: string): Pr
   }
   const preferred = preferredTier(key);
   if (preferred) {
+    if (raw === "unset") return setTierRunner(s, preferred, "");
     const choice = runnerChoices.find((r) => r.id === raw);
     if (!choice) throw Error("Choose claude, codex or gemini.");
     return setTierRunner(s, preferred, choice.id);

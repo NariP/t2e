@@ -47,7 +47,10 @@ test("the typed profile catalog round-trips every cell in saved profiles", () =>
   for (const tier of ["lead", "design", "review", "build", "light", "polish"])
     assert.ok(preferenceNames().includes(`tier.${tier}.preferred`), tier);
   assert.equal(p.tierRunners.polish, "gemini");
-  assert.equal(preferenceValue(defaults(), "tier.polish.preferred"), "claude");
+  assert.equal(preferenceValue(defaults(), "tier.polish.preferred"), "unset");
+  const cleared = setPreferenceValue(p, "tier.polish.preferred", "unset");
+  assert.equal(Object.hasOwn(cleared.tierRunners, "polish"), false);
+  assert.equal(cleared.tierRunners.design, "gemini");
   for (const refused of ["default", "", "openai"])
     assert.throws(() => setPreferenceValue(p, "tier.lead.preferred", refused), refused);
 });

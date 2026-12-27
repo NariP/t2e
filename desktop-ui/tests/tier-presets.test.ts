@@ -186,6 +186,12 @@ test("settings make a preset, change only its table, move bots to it and remove 
   assert.deepEqual(state.tierPresets?.[0]?.tierRunners, { design: "gemini" });
   assert.deepEqual(state.tierRunners, {}, "the default table did not change");
 
+  const unset = "지정 안 함 (대화의 AI 그대로)";
+  await choose("설계 우선 AI", unset);
+  await find(() => labelled("설계 우선 AI").textContent === unset, "preset draft");
+  await view.click("저장");
+  await find(() => !doc.body.textContent.includes("저장하지 않은 변경이 있어요"), "preset cleared");
+  assert.deepEqual(state.tierPresets?.[0]?.tierRunners, {});
   await choose("Writer 프리셋", "Lean");
   await find(() => state.botTierPresets?.writer === made?.id, "one bot moved");
   assert.equal(state.botTierPresets?.editor, undefined);

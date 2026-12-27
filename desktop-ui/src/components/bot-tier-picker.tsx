@@ -6,7 +6,13 @@ import {
   presetName,
 } from "@/features/organizations/tier-presets";
 import { errorMessage } from "@/lib/error-text";
-import { type TierKey, type TierTable, botTiers, modelLabel } from "@/lib/model-tiers";
+import {
+  type TierKey,
+  type TierTable,
+  botTiers,
+  modelLabel,
+  unsetPreferredLabel,
+} from "@/lib/model-tiers";
 import { type Provider, providerName } from "@/lib/providers";
 import { signals } from "@/lib/signals";
 import { call, remoteWorkspace } from "@/lib/workspace";
@@ -28,8 +34,12 @@ function TierRow({
   return (
     <li>
       <span>{name}</span>
-      <AgentMark provider={runner} />
-      <span>
+      {table[tier].preferred ? (
+        <AgentMark provider={runner} />
+      ) : (
+        <span className="col-span-3 text-xs text-muted-foreground">{unsetPreferredLabel(t)}</span>
+      )}
+      <span className="col-start-3">
         {model
           ? modelLabel(model, t)
           : t("{provider} default model", "{provider} 기본 모델", {

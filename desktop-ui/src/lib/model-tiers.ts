@@ -2,6 +2,9 @@ import type { Text } from "@/features/organizations/language";
 import { DEFAULT_TIER_PRESET } from "../features/organizations/tier-presets.ts";
 import type { Provider } from "./providers";
 import type { Session } from "./workspace";
+export const unsetPreferredLabel = (t: Text) =>
+  t("Not set (keeps the conversation's AI)", "지정 안 함 (대화의 AI 그대로)");
+
 export type TierCell = { model: string; effort: string; fallback?: string };
 export type TierRow = { preferred?: Provider | "" } & {
   [key in Provider]: TierCell;
