@@ -91,3 +91,10 @@ test("every add-on shipped with the app has a Korean name", () => {
     assert.notEqual(manifest.names?.ko, manifest.name, folder.name);
   }
 });
+
+test("the desktop pet add-on is called by the Korean name the owner chose", () => {
+  const manifest = JSON.parse(
+    readFileSync(new URL("../../addons/desktop-pet/artifact.json", import.meta.url), "utf8"),
+  ) as Bundle["manifest"];
+  assert.equal(manifest.names?.ko, "데스크톱 펫");
+});
