@@ -28,7 +28,6 @@ export const slashCommands = [
   { name: "review", panel: "review" },
   { name: "skills", panel: "skills" },
   { name: "insights", panel: "insights" },
-  { name: "polish", panel: "polish" },
   { name: "weather", panel: "weather" },
   { name: "settings", panel: "settings" },
   { name: "projects", page: "projects" },
@@ -159,7 +158,6 @@ function copies(t: Text): Partial<Record<BuiltinSlash["name"], SlashCopy>> {
         "로컬 세션·토큰·캐시 히트율 분석",
       ),
     },
-    polish: { label: t("Polish", "윤문"), description: t("Polish your writing", "글 다듬기") },
     weather: { label: t("Weather", "날씨"), description: t("Check the weather", "날씨 확인") },
     settings: { label: t("Settings", "설정"), description: t("Open app settings", "앱 설정 열기") },
     projects: {

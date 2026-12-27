@@ -11,7 +11,6 @@ import {
   Paperclip,
   Plus,
   Puzzle,
-  WandSparkles,
 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "./ui/button";
@@ -27,7 +26,6 @@ const tools = (t: Text) =>
     ["create", t("Creation status", "생성 현황"), Image],
     ["memory", t("Memory", "메모리"), Brain],
     ["review", t("Cross-review", "상호 리뷰"), GitCompare],
-    ["polish", t("Polish", "윤문"), WandSparkles],
     ["weather", t("Weather", "날씨"), CloudSun],
   ] as const;
 

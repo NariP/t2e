@@ -1063,6 +1063,96 @@ fn an_installed_gemini_text_editing_connector_from_before_the_upgrade_is_removed
     );
 }
 
+fn shipped_text_editor() -> Value {
+    json!({
+        "manifest":{"schemaVersion":1,"packageId":"32cae65e-7163-439c-9694-09ec6b4b0ef1","kind":"addon",
+            "name":"Text editor","names":{"ko":"텍스트 편집기"},"version":"1.0.0",
+            "panels":[{"id":"editor","title":"Text editor","titles":{"ko":"텍스트 편집기"},"entry":"panels/edit.json"}],
+            "headers":[],"scripts":[]},
+        "files":{"panels/edit.json":{"type":"list","items":["Review a draft with Gemini and edit the result."]}}
+    })
+}
+
+#[test]
+fn startup_removes_installed_copies_of_the_shipped_text_editor_and_leaves_changed_or_authored_ones()
+{
+    let named = shipped_text_editor();
+    let mut before_names = named.clone();
+    before_names["manifest"]
+        .as_object_mut()
+        .unwrap()
+        .remove("names");
+    before_names["manifest"]["panels"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("titles");
+    let mut retitled = named.clone();
+    retitled["manifest"]["panels"][0]["title"] = json!("My editor");
+    let mut renamed = named.clone();
+    renamed["manifest"]["names"] = json!({"ko": "내 편집기"});
+    let mut new_text = before_names.clone();
+    new_text["files"]["panels/edit.json"]["items"] = json!(["My own notes."]);
+    let mut other_package = named.clone();
+    other_package["manifest"]["packageId"] = json!("my-text-editor");
+    for (form, stored, removed) in [
+        ("shipped before per-language names", &before_names, true),
+        ("shipped with per-language names", &named, true),
+        ("panel title changed", &retitled, false),
+        ("Korean name changed", &renamed, false),
+        ("panel text changed", &new_text, false),
+        (
+            "another package with the same content",
+            &other_package,
+            false,
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let installed = request(
+            dir.path(),
+            json!({"op":"install","origin":"local:bundled/text-editor","bundle":stored,"context":null}),
+        )
+        .unwrap();
+        let authored = request(
+            dir.path(),
+            json!({"op":"create","requestId":Uuid::new_v4(),"bundle":named,"context":null}),
+        )
+        .unwrap();
+        let kept = request(
+            dir.path(),
+            json!({"op":"install","origin":"local:reports","bundle":bundle("addon","Reports"),"context":null}),
+        )
+        .unwrap();
+        assert_eq!(
+            remove_withdrawn(dir.path()).unwrap(),
+            usize::from(removed),
+            "{form}"
+        );
+        assert_eq!(remove_withdrawn(dir.path()).unwrap(), 0, "{form}");
+        let listed = request(dir.path(), json!({"op":"list","context":null})).unwrap();
+        let mut ids: Vec<&Value> = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| &i["id"])
+            .collect();
+        ids.sort_by_key(|id| id.to_string());
+        let mut expected = vec![&authored["id"], &kept["id"]];
+        if !removed {
+            expected.push(&installed["id"]);
+        }
+        expected.sort_by_key(|id| id.to_string());
+        assert_eq!(ids, expected, "{form}");
+    }
+    let older_profile = tempfile::tempdir().unwrap();
+    request(
+        older_profile.path(),
+        json!({"op":"install","origin":"local:bundled/text-editor","bundle":named,"context":null}),
+    )
+    .unwrap();
+    fs::remove_dir_all(older_profile.path().join("studio")).unwrap();
+    assert_eq!(remove_withdrawn(older_profile.path()).unwrap(), 1);
+}
+
 #[test]
 fn script_stops_on_failure_and_rejects_stale_review_and_out_of_scope_targets() {
     let dir = tempfile::tempdir().unwrap();

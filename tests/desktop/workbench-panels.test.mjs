@@ -38,7 +38,7 @@ test("panels open as tabs beside each conversation, each conversation keeps its 
       .all('[role="tabpanel"]', panel())
       .map((el) => el.querySelector(".vault-org-badge")?.textContent.trim())
       .find(Boolean);
-  const draft = () => body()?.querySelector('textarea[aria-label="윤문 원문"]');
+  const draft = () => body()?.querySelector('textarea[aria-label="리뷰 요청"]');
   const open = async (command, tab, ready) => {
     const box = await ui.composer();
     ui.type(box, `/${command}`);
@@ -53,7 +53,7 @@ test("panels open as tabs beside each conversation, each conversation keeps its 
     await until(() => tabs().includes(tab) && ready(), `${tab} tab`);
   };
   const key = () => open("key", "키 등록", account);
-  const polish = () => open("polish", "윤문", draft);
+  const review = () => open("review", "상호 리뷰", draft);
 
   await ui.openProjects();
   await ui.openSession("Garden plan");
@@ -64,21 +64,26 @@ test("panels open as tabs beside each conversation, each conversation keeps its 
   assert.ok(view.doc.querySelector(".workbench-main").textContent.includes("Garden plan ready"));
   await until(() => account() === "Personal", "Personal account in the Personal conversation");
   assert.ok(!body().querySelector('[aria-label="계정 태그"]'));
-  await polish();
+  await review();
+  const blank = draft().value;
+  assert.ok(blank);
   ui.type(draft(), "Herb notes to tidy");
 
   await ui.openSession("Studio launch");
   await ui.shows("Studio launch ready");
-  await until(() => !tabs().includes("윤문"), "the other conversation starts without that tab");
+  await until(
+    () => !tabs().includes("상호 리뷰"),
+    "the other conversation starts without that tab",
+  );
   await key();
   await until(() => account() === "Company", "company account in the Company conversation");
-  await polish();
-  assert.equal(draft().value, "");
+  await review();
+  assert.equal(draft().value, blank);
   ui.type(draft(), "Poster copy");
 
   await ui.openSession("Garden plan");
   await until(() => draft()?.value === "Herb notes to tidy", "first conversation's draft kept");
-  assert.deepEqual(tabs(), ["키 등록", "윤문"]);
+  assert.deepEqual(tabs(), ["키 등록", "상호 리뷰"]);
   const showKey = () =>
     ui
       .all('[role="tab"]', panel())

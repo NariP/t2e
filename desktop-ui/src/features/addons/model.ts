@@ -11,8 +11,6 @@ import petPanel from "../../../../addons/desktop-pet/panels/pet.json";
 import { nativeAddons } from "../../../../addons/native.ts";
 import simulatorManifest from "../../../../addons/simulator/artifact.json";
 import simulatorPanel from "../../../../addons/simulator/panels/devices.json";
-import editorManifest from "../../../../addons/text-editor/artifact.json";
-import editorPanel from "../../../../addons/text-editor/panels/edit.json";
 import type { Artifact } from "../artifacts/author";
 import { library } from "../artifacts/client";
 import { reviewedAddon } from "../artifacts/reviewed";
@@ -20,9 +18,8 @@ import type { Language } from "../organizations/language";
 import { addonTitle } from "./names";
 import type { NativeAddon } from "./native-types";
 
-export type BuiltinPanel = "simulator" | "deployments" | "polish" | "usage" | "pet";
+export type BuiltinPanel = "simulator" | "deployments" | "usage" | "pet";
 const builtins: [BuiltinPanel, (item: Artifact) => boolean][] = [
-  ["polish", reviewedAddon(editorManifest, { "panels/edit.json": editorPanel })],
   ["usage", reviewedAddon(billingManifest, { "panels/balance.json": billingPanel })],
   ["pet", reviewedAddon(petManifest, { "panels/pet.json": petPanel })],
   ["simulator", reviewedAddon(simulatorManifest, { "panels/devices.json": simulatorPanel })],

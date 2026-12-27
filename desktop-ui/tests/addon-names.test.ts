@@ -82,7 +82,7 @@ test("a draft card shows titles in the display language and notes changed per-la
 test("every add-on shipped with the app has a Korean name", () => {
   const root = new URL("../../addons/", import.meta.url);
   const folders = readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory());
-  assert.ok(folders.length >= 7);
+  assert.ok(folders.length >= 6);
   for (const folder of folders) {
     const manifest = JSON.parse(
       readFileSync(new URL(`${folder.name}/artifact.json`, root), "utf8"),

@@ -158,7 +158,7 @@ fn main() {
             );
             let templates = app.path().resource_dir()?.join("connector-templates");
             if let Err(e) = t2e::artifacts::remove_withdrawn(&root.0) {
-                eprintln!("withdrawn connectors: {e}");
+                eprintln!("withdrawn packages: {e}");
             }
             if let Err(e) = t2e::artifacts::replace_retired(&root.0, &templates) {
                 eprintln!("connector templates: {e}");
@@ -398,8 +398,6 @@ fn main() {
                 t2e::weather_location::weather_location,
                 t2e::weather_location::weather_places,
                 t2e::weather_location::weather_forecast,
-                t2e::text_polish::polish_route,
-                t2e::text_polish::polish_text,
                 storage::creative::creative_index,
                 storage::creative::creative_action,
                 t2e::desktop_pet::pet_set,

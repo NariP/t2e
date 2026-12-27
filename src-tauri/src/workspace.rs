@@ -226,6 +226,7 @@ impl Options {
     pub(crate) fn model(&self) -> &str {
         &self.model
     }
+    #[cfg(test)]
     pub(crate) fn effort_name(&self) -> Option<&'static str> {
         self.effort.map(Effort::arg)
     }

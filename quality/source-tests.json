@@ -2567,7 +2567,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/creative-polish.test.mjs",
-    "name": "the polish panel shows the AI and model of the tier table's polish row, polishes once with them and names the model used",
+    "name": "asked in chat, polish_text polishes once with the AI and model of the tier table's polish row and names the model used",
     "ids": [
       "F03-10",
       "F09-07"
@@ -2887,6 +2887,15 @@
     "name": "every registered work panel opens as a tab with its registered name, renders without a render failure, and account-tag panels show the chooser in the All scope",
     "ids": [
       "F15-06"
+    ]
+  },
+  {
+    "suite": "node",
+    "file": "tests/desktop/panel-registry.test.mjs",
+    "name": "a saved layout whose open panel no longer exists opens with the other saved tabs and no error",
+    "ids": [
+      "F15-06",
+      "F09-07"
     ]
   },
   {
@@ -4385,6 +4394,14 @@
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
     "name": "text_polish::tests::an_empty_or_failed_reply_is_an_error_and_not_a_result",
+    "ids": [
+      "F09-07"
+    ]
+  },
+  {
+    "suite": "rust",
+    "file": "src-tauri/src/lib.rs",
+    "name": "artifacts::store::tests::startup_removes_installed_copies_of_the_shipped_text_editor_and_leaves_changed_or_authored_ones",
     "ids": [
       "F09-07"
     ]

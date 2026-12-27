@@ -58,3 +58,29 @@ test("every registered work panel opens as a tab with its registered name, rende
     [],
   );
 });
+
+test("a saved layout whose open panel no longer exists opens with the other saved tabs and no error", async (t) => {
+  const saved = {
+    tabs: ["polish", "weather", "memory"],
+    active: "polish",
+    lastActive: "polish",
+    orgs: { polish: "personal" },
+    width: 440,
+  };
+  const app = await conversationApp(
+    t,
+    {},
+    { path: "/#usage", storage: { "t2e.panels": JSON.stringify({ "all:usage": saved }) } },
+  );
+  const view = app.view;
+  const ui = dom(view);
+  const panel = () => view.doc.getElementById("workbench-panel");
+  const tabs = () =>
+    (panel() ? ui.all('.workbench-tabs [role="tab"]', panel()) : []).map((el) =>
+      el.textContent.trim(),
+    );
+  await until(() => tabs().length > 0, "the saved tabs");
+  assert.deepEqual(tabs(), [title("weather"), title("memory")]);
+  assert.ok(!view.doc.querySelector(".error-screen"));
+  assert.deepEqual(problems(app), []);
+});

@@ -21,7 +21,7 @@ import { AddonSettingsSection } from "./AddonSettingsSection";
 import { addonPanelId, builtinOf, useInstalledAddons } from "./model";
 import { addonName, addonTitle } from "./names";
 
-const panelBuiltins: string[] = ["simulator", "deployments", "polish", "usage"];
+const panelBuiltins: string[] = ["simulator", "deployments", "usage"];
 function openTargets(item: Artifact, language: Language): { id: PanelId; title: string }[] {
   const m = item.bundle.manifest;
   const builtin = builtinOf(item);

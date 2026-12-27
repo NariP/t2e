@@ -11,6 +11,20 @@ fn profile(preferences: Value) -> tempfile::TempDir {
     home
 }
 
+fn chosen_route(root: &Path) -> (RunnerId, String, Option<String>) {
+    let mut chosen = None;
+    polish_with(root, "Text.", false, |_, options| {
+        chosen = Some((
+            options.runner,
+            options.model().to_owned(),
+            options.effort_name().map(str::to_owned),
+        ));
+        Ok(("Text.".into(), String::new()))
+    })
+    .unwrap();
+    chosen.unwrap()
+}
+
 #[test]
 fn polishing_runs_once_with_the_ai_and_model_of_the_polish_row() {
     let home = profile(json!({
@@ -88,10 +102,15 @@ fn only_the_default_preset_decides_polishing_even_for_a_bot_preset() {
             "tiers":{"polish":{"gemini":{"model":"bot-polish","effort":"low"}}}}],
         "botTierPresets":{"writer":"lean"}
     }));
-    let route = route(home.path()).unwrap();
-    assert_eq!(route.runner, RunnerId::Claude);
-    assert_eq!(route.model, "sonnet");
-    assert_eq!(route.effort.as_deref(), Some("low"));
+    let chosen = chosen_route(home.path());
+    assert_eq!(
+        chosen,
+        (
+            RunnerId::Claude,
+            "sonnet".to_owned(),
+            Some("low".to_owned())
+        )
+    );
 }
 
 #[test]
@@ -100,16 +119,9 @@ fn an_empty_profile_uses_the_polish_defaults_which_match_the_light_row() {
         serde_json::from_str(include_str!("../../desktop-ui/src/lib/tier-defaults.json")).unwrap();
     assert_eq!(defaults["polish"], defaults["light"]);
     let home = profile(json!({}));
-    let route = route(home.path()).unwrap();
-    assert_eq!(route.runner, RunnerId::Claude);
-    assert_eq!(route.model, "haiku");
-    let mut chosen = String::new();
-    polish_with(home.path(), "Text.", false, |_, options| {
-        chosen = options.model().to_owned();
-        Ok(("Text.".into(), String::new()))
-    })
-    .unwrap();
-    assert_eq!(chosen, route.model);
+    let (runner, model, _) = chosen_route(home.path());
+    assert_eq!(runner, RunnerId::Claude);
+    assert_eq!(model, "haiku");
 }
 
 #[test]

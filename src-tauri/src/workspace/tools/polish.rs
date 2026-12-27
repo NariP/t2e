@@ -98,7 +98,7 @@ fn redact_secrets(input: &str, secret_refs: &[String]) -> String {
     redact_bearer(&out)
 }
 
-pub(super) fn call_with(
+pub fn call_with(
     ctx: &Context,
     args: &Value,
     run: impl FnOnce(RunContext, Options) -> Result<(String, String)>,

@@ -34,6 +34,7 @@ mod overlay;
 mod panels;
 mod pet;
 mod polish;
+pub use polish::call_with as polish_text_with;
 mod previews;
 pub mod projects;
 mod reads;

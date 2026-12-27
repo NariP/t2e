@@ -476,11 +476,40 @@ pub fn replace_retired(root: &Path, templates: &Path) -> Result<usize, String> {
 }
 
 const WITHDRAWN_PROVIDERS: [&str; 1] = ["geminiText"];
+const WITHDRAWN_ADDONS: &str = include_str!("../../declarations/withdrawn-addons.json");
+
+fn withdrawn_addon_forms() -> Result<Vec<Value>, String> {
+    let shipped: Vec<Bundle> = serde_json::from_str(WITHDRAWN_ADDONS).map_err(|e| e.to_string())?;
+    let mut forms = vec![];
+    for bundle in shipped {
+        bundle.validate()?;
+        let form = serde_json::to_value(bundle).map_err(|e| e.to_string())?;
+        forms.push(super::without_per_language_names(&form));
+        forms.push(form);
+    }
+    Ok(forms)
+}
+
+fn is_shipped_withdrawn_addon(record: &Record, raw: &Value, forms: &[Value]) -> bool {
+    record.meta.origin.is_some()
+        && raw["kind"] == "addon"
+        && forms
+            .iter()
+            .any(|form| form["manifest"]["packageId"] == raw["packageId"])
+        && read_bundle(&record.path)
+            .ok()
+            .and_then(|bundle| serde_json::to_value(bundle).ok())
+            .is_some_and(|stored| forms.contains(&stored))
+}
 
 pub fn remove_withdrawn(root: &Path) -> Result<usize, String> {
-    if !root.join("studio").exists() && !root.join("connectors").exists() {
+    if !["studio", "connectors", "addons"]
+        .iter()
+        .any(|folder| root.join(folder).exists())
+    {
         return Ok(0);
     }
+    let forms = withdrawn_addon_forms()?;
     let folder = dirs(root, Path::new("studio"), true)?;
     let lock = fs::File::open(folder).map_err(|e| e.to_string())?;
     flock(&lock, FlockOperation::LockExclusive).map_err(|e| e.to_string())?;
@@ -491,7 +520,7 @@ pub fn remove_withdrawn(root: &Path) -> Result<usize, String> {
             && raw["provider"]
                 .as_str()
                 .is_some_and(|provider| WITHDRAWN_PROVIDERS.contains(&provider));
-        if withdrawn {
+        if withdrawn || is_shipped_withdrawn_addon(&record, &raw, &forms) {
             fs::remove_dir_all(&record.path).map_err(|e| e.to_string())?;
             removed += 1;
         }

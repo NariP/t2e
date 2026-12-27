@@ -213,8 +213,6 @@ export type PetStatus = { working: number, waiting: Array<WaitingConversation>, 
 export type Place = "query" | "path";
 export type Placement = "button" | "menu";
 export type Planned = { key: string, title: string, date: string, lines: number, };
-export type PolishRoute = { runner: RunnerId, model: string, effort: string | null, };
-export type Polished = { text: string, runner: RunnerId, model: string, };
 export type PowerView = { settings: SleepSettings, manual: SleepMode, active: SleepMode, localJobs: number, error: string | null, };
 export type Precheck = { command: string, timeoutSecs: number, };
 export type PreparedBuildDecision = { ticket: string, expiresAt: number, decision: string, build: Build, account: DeploymentAccount, org: string, };
@@ -464,8 +462,6 @@ export type NativeCommandReplies = {
   overlay_window_forget: OverlaySettings;
   pet_set: boolean;
   pet_status: PetStatus;
-  polish_route: PolishRoute;
-  polish_text: Polished;
   preview_create: PreviewInfo;
   preview_list: Array<PreviewInfo>;
   preview_open: OpenPreview;

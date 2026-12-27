@@ -63,6 +63,7 @@ fn every_screen_panel_opens_for_this_conversations_account_tag() {
         );
     }
     for unknown in [
+        "polish",
         "storage",
         "agents",
         "media",

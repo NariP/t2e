@@ -388,7 +388,7 @@
     "name": "Gemini",
     "url": "https://aistudio.google.com/",
     "adapter": "api-key",
-    "capabilities": ["윤문 실행", "키 보관"],
+    "capabilities": ["키 보관"],
     "schemaVersion": 1
   },
   {

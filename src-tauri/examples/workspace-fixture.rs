@@ -36,35 +36,39 @@ fn runner_tools(
         let action = item["action"]
             .as_str()
             .ok_or("Fixture tool action required")?;
-        let result = t2e::workspace::tools::call(
-            &t2e::workspace::tools::Context {
-                db: &db,
-                root,
-                thread,
-                options,
-                notify: &|effect| {
-                    if let t2e::workspace::tools::Effect::Start {
-                        thread,
-                        request,
-                        text,
+        let ctx = t2e::workspace::tools::Context {
+            db: &db,
+            root,
+            thread,
+            options,
+            notify: &|effect| {
+                if let t2e::workspace::tools::Effect::Start {
+                    thread,
+                    request,
+                    text,
+                    options,
+                } = effect
+                {
+                    started.borrow_mut().push((
+                        model::Turn {
+                            id: thread.to_owned(),
+                            request: request.to_owned(),
+                            text: text.to_owned(),
+                        },
                         options,
-                    } = effect
-                    {
-                        started.borrow_mut().push((
-                            model::Turn {
-                                id: thread.to_owned(),
-                                request: request.to_owned(),
-                                text: text.to_owned(),
-                            },
-                            options,
-                        ));
-                    }
-                },
-                read_only: false,
+                    ));
+                }
             },
-            action,
-            &item["args"],
-        );
+            read_only: false,
+        };
+        let result = if action == "polish_text" {
+            t2e::workspace::tools::polish_text_with(&ctx, &item["args"], |run, chosen| {
+                polish_double(root, run, chosen)
+            })
+            .unwrap_or_else(|error| json!({"error": error}))
+        } else {
+            t2e::workspace::tools::call(&ctx, action, &item["args"])
+        };
         if result["panel"].is_string() {
             let id = uuid::Uuid::new_v4().to_string();
             let detail = json!({
@@ -117,6 +121,24 @@ fn runner_tools(
         }
     }
     Ok((results, shown))
+}
+fn polish_double(
+    root: &std::path::Path,
+    run: model::RunContext,
+    chosen: t2e::workspace::Options,
+) -> Result<(String, String), String> {
+    let chosen = serde_json::to_value(&chosen).map_err(|e| e.to_string())?;
+    let call = json!({"prompt":run.prompt,"runner":chosen["runner"],"model":chosen["model"],"effort":chosen["effort"],"tools":run.agent.is_some()});
+    let mut ledger = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(root.join("fixture-polish-calls.jsonl"))
+        .map_err(|e| e.to_string())?;
+    writeln!(ledger, "{call}").map_err(|e| e.to_string())?;
+    Ok((
+        "수요일 오후에 글을 살펴봅니다.".into(),
+        format!("{}-0815", chosen["model"].as_str().unwrap_or_default()),
+    ))
 }
 fn fixture_decision(
     db: &rusqlite::Connection,
@@ -1039,14 +1061,6 @@ fn main() -> Result<(), String> {
                     pet_open = enabled;
                     Ok(json!(enabled))
                 }
-                "polish_route" => t2e::text_polish::route(&root.0).and_then(|route| serde_json::to_value(route).map_err(|e| e.to_string())),
-                "polish_text" => t2e::text_polish::polish_with(&root.0, args["text"].as_str().unwrap_or_default(), args["humanize"] == true, |ctx, options| {
-                    let chosen = serde_json::to_value(&options).map_err(|e| e.to_string())?;
-                    let call = json!({"prompt":ctx.prompt,"runner":chosen["runner"],"model":chosen["model"],"effort":chosen["effort"],"tools":ctx.agent.is_some()});
-                    let mut ledger = std::fs::OpenOptions::new().create(true).append(true).open(root.0.join("fixture-polish-calls.jsonl")).map_err(|e| e.to_string())?;
-                    writeln!(ledger, "{call}").map_err(|e| e.to_string())?;
-                    Ok(("수요일 오후에 글을 살펴봅니다.".into(), format!("{}-0815", chosen["model"].as_str().unwrap_or_default())))
-                }).and_then(|done| serde_json::to_value(done).map_err(|e| e.to_string())),
                 "weather_places" => t2e::artifacts::weather::request("places", json!({"query":args["query"],"language":args["language"]}), |call| weather_double(&root, call)),
                 "weather_forecast" => t2e::artifacts::weather::request("forecast", json!({"latitude":args["latitude"],"longitude":args["longitude"]}), |call| weather_double(&root, call)),
                 "weather_location"=>{

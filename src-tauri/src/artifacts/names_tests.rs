@@ -138,7 +138,7 @@ fn every_addon_shipped_with_the_app_is_valid_and_has_a_korean_name() {
         );
         checked += 1;
     }
-    assert!(checked >= 7, "{checked}");
+    assert!(checked >= 6, "{checked}");
 }
 
 #[test]

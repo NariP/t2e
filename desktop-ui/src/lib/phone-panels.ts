@@ -44,7 +44,6 @@ export const phonePanels = {
   "remote-control": MAC_ONLY,
   browser: MAC_ONLY,
   usage: MAC_ONLY,
-  polish: MAC_ONLY,
   skills: MAC_ONLY,
   review: MAC_ONLY,
   weather: MAC_ONLY,

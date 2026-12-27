@@ -11,7 +11,6 @@ import {
   GoogleConnect,
   InsightsPanel,
   McpPanel,
-  PolishPanel,
   ProjectContextPanel,
   ProviderBalances,
   ReviewPanel,
@@ -192,7 +191,6 @@ const panelRenderers: Record<RenderedPanelId, PanelRender> = {
       onAccountTagChange={p.onBrowserAccountTag}
     />
   ),
-  polish: () => <PolishPanel />,
   skills: (p) => <SkillManager org={p.org} />,
   bot: (p) => (
     <BotSidePanel

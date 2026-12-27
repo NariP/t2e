@@ -86,37 +86,6 @@ const cases: Case[] = [
     },
   },
   {
-    name: "polish panel",
-    setup: 'import { PolishPanel } from "./components/polish-panel";',
-    component: "<PolishPanel />",
-    invoke: (command) =>
-      command === "polish_route" ? { runner: "claude", model: "haiku", effort: null } : null,
-    en: {
-      text: [
-        "Polish",
-        "Polishes sentences while keeping the facts and tone.",
-        "Model: Haiku · Polish row of the tier table",
-        "Change in the tier table",
-        "Original",
-        "Apply AI humanizer",
-        "When on, rules for natural phrasing are sent along.",
-      ],
-      labels: ["Text to polish"],
-    },
-    ko: {
-      text: [
-        "윤문",
-        "사실과 말투를 유지하면서 문장을 다듬어요.",
-        "모델: Haiku · 등급표의 윤문",
-        "등급표에서 바꾸기",
-        "원문",
-        "AI 휴머니저 적용",
-        "윤문하기",
-      ],
-      labels: ["윤문 원문"],
-    },
-  },
-  {
     name: "cross-review panel",
     setup: 'import { ReviewPanel } from "./components/review-panel";',
     component: '<ReviewPanel org="personal" onProject={() => {}} />',
