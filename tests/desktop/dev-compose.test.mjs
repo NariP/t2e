@@ -81,7 +81,7 @@ test("Compose recipes linked on the cloud server with link-compose are listed on
   );
   const ui = dom(view);
   ui.w.location.hash = "deployments";
-  await ui.shows("배포 상황판");
+  await ui.shows("배포 대시보드");
   await ui.click("Compose 클라우드 서버");
   await ui.choose("클라우드 서버 레시피", "jobs-stack");
   const options = () => {
@@ -181,7 +181,7 @@ if (args.includes("config")) {
 
   const ui = dom(view);
   ui.w.location.hash = "deployments";
-  await ui.shows("배포 상황판");
+  await ui.shows("배포 대시보드");
   await ui.click("Compose 클라우드 서버");
   await ui.button("Compose 배포 미리보기");
   await ui.click("Compose 배포 미리보기");

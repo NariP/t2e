@@ -20,7 +20,7 @@
   "desktop-ui/src/components/connector-import.tsx": 11,
   "desktop-ui/src/components/connector-panel.tsx": 35,
   "desktop-ui/src/components/deployment-confirmation.tsx": 2,
-  "desktop-ui/src/components/deployment-dashboard.tsx": 82,
+  "desktop-ui/src/components/deployment-dashboard.tsx": 79,
   "desktop-ui/src/components/figma-connection.tsx": 15,
   "desktop-ui/src/components/github-actions.tsx": 67,
   "desktop-ui/src/components/journal-panel.tsx": 2,

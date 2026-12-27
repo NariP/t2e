@@ -1,3 +1,4 @@
+import type { Text } from "@/features/organizations/language";
 import type { DashboardInventory, DashboardOverview } from "@/lib/ipc.generated";
 import { z } from "zod";
 
@@ -57,3 +58,12 @@ export type Snapshot = {
   stale: boolean;
 } & z.infer<typeof inventory>;
 export type Overview = Pick<DashboardOverview, "org"> & { accounts: Snapshot[] };
+
+export const moreInDashboard = (t: Text, count: number) =>
+  count === 1
+    ? t("1 more connection is in the dashboard.", "나머지 1개 연결은 대시보드에서 확인하세요.")
+    : t(
+        "{count} more connections are in the dashboard.",
+        "나머지 {count}개 연결은 대시보드에서 확인하세요.",
+        { count },
+      );

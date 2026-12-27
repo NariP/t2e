@@ -70,7 +70,7 @@ const cases: Case[] = [
     en: {
       text: ["Attach files", "Deployment dashboard", "Output", "Creation status", "Cross-review"],
     },
-    ko: { text: ["파일 첨부", "배포 상황판", "결과물", "생성 현황", "상호 리뷰"] },
+    ko: { text: ["파일 첨부", "배포 대시보드", "결과물", "생성 현황", "상호 리뷰"] },
   },
   {
     name: "answer feedback",

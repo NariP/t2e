@@ -15,7 +15,7 @@ import {
 const panels = {
   simulator: "시뮬레이터",
   mcp: "MCP 연결",
-  deployments: "배포 상황판",
+  deployments: "배포 대시보드",
   terminal: "터미널",
   chrome: "기존 Chrome 연결",
   gmail: "Gmail 연결",

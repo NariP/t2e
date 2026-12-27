@@ -54,7 +54,7 @@ export function navItems(t: Text): NavItem[] {
     { id: "journal", label: t("Journal & To-dos", "일지·투두"), icon: ClipboardList },
     { id: "tasks", label: t("My work", "나의 작업"), icon: MessageSquare },
     { id: "inbox", label: t("Inbox", "알림함"), icon: Mail },
-    { id: "deployments", label: t("Deployment dashboard", "배포 상황판"), icon: Cloud },
+    { id: "deployments", label: t("Deployment dashboard", "배포 대시보드"), icon: Cloud },
     { id: "routines", label: t("Routines", "루틴"), icon: RefreshCw },
     { id: "skills", label: t("Manage skills", "스킬 관리"), icon: Sparkles },
     { id: "usage", label: t("Usage", "사용량"), icon: ChartPie },

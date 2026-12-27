@@ -21,7 +21,7 @@ import { type PanelId, useWorkbench } from "./workbench";
 
 const tools = (t: Text) =>
   [
-    ["deployments", t("Deployment dashboard", "배포 상황판"), Cloud],
+    ["deployments", t("Deployment dashboard", "배포 대시보드"), Cloud],
     ["browser", t("Browser", "브라우저"), Globe],
     ["artifacts", t("Output", "결과물"), FileText],
     ["create", t("Creation status", "생성 현황"), Image],

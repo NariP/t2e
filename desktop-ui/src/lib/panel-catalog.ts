@@ -54,7 +54,7 @@ function titles(t: Text): Partial<Record<BuiltinPanelId, string>> {
   return {
     simulator: t("Simulator", "시뮬레이터"),
     mcp: t("MCP connections", "MCP 연결"),
-    deployments: t("Deployment dashboard", "배포 상황판"),
+    deployments: t("Deployment dashboard", "배포 대시보드"),
     terminal: t("Terminal", "터미널"),
     chrome: t("Existing Chrome connection", "기존 Chrome 연결"),
     "vault-add": t("Add a key", "키 등록"),

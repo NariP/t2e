@@ -61,7 +61,7 @@ pub async fn deployment_dashboard(
         )
     })
     .await
-    .map_err(|_| "배포 상황판 조회 실패")??;
+    .map_err(|_| "배포 대시보드 조회 실패")??;
     serde_json::from_value(value).map_err(crate::err)
 }
 pub type Probe<'a> = &'a dyn Fn(&Value, &str) -> Result<Value, String>;

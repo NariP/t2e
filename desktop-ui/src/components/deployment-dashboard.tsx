@@ -27,6 +27,7 @@ import {
   type Overview,
   type Resource,
   type Snapshot,
+  moreInDashboard,
   readSnapshot,
 } from "./deployment-dashboard-policy";
 import { Button } from "./ui/button";
@@ -502,10 +503,10 @@ export function DeploymentDashboard({
     if (gen === generation.current) setBatch(false);
   };
   return (
-    <section className="deployment-dashboard" aria-label="배포 상황판">
+    <section className="deployment-dashboard" aria-label="배포 대시보드">
       <header className="deployment-heading">
         <div>
-          <h2>배포 상황판</h2>
+          <h2>배포 대시보드</h2>
         </div>
         <Button
           variant="outline"
@@ -741,6 +742,7 @@ export function DeploymentChatCard({
   canExecute = true,
   onOpen,
 }: { session?: Session; canExecute?: boolean; onOpen?: () => void }) {
+  const t = useText();
   const { open } = useWorkbench();
   const projects = useSyncedProjects();
   const context = { project: projects.find((p) => p.id === session?.projectId), session };
@@ -787,14 +789,17 @@ export function DeploymentChatCard({
   );
   if (!items.length) return null;
   return (
-    <aside className="deployment-chat" aria-label="채팅 배포 상황판">
+    <aside
+      className="deployment-chat"
+      aria-label={t("Deployment dashboard in chat", "채팅 배포 대시보드")}
+    >
       <header>
         <span>
           <Cloud size={17} />
           배포 상황
         </span>
         <Button size="sm" variant="ghost" onClick={() => (onOpen ? onOpen() : open("deployments"))}>
-          상황판 열기
+          {t("Open dashboard", "대시보드 열기")}
           <ChevronRight size={14} aria-hidden="true" />
         </Button>
       </header>
@@ -815,7 +820,7 @@ export function DeploymentChatCard({
         </div>
       ))}
       {items.length > 3 && (
-        <p className="deployment-note">나머지 {items.length - 3}개 연결은 상황판에서 확인하세요.</p>
+        <p className="deployment-note">{moreInDashboard(t, items.length - 3)}</p>
       )}
       <p className="deployment-note">최근 도구 조회 결과 · 실시간 모니터링이 아니에요.</p>
     </aside>

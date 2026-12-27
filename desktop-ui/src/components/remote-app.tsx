@@ -1043,7 +1043,7 @@ export default function RemoteApp() {
               <p>
                 {t(
                   "The deployment board works on devices connected per organization. Choose an organization in the Mac's remote access settings and connect again.",
-                  "배포 상황판은 조직 단위로 연결한 기기에서 사용할 수 있어요. Mac의 원격 연결 설정에서 조직을 선택해 다시 연결해 주세요.",
+                  "배포 대시보드은 조직 단위로 연결한 기기에서 사용할 수 있어요. Mac의 원격 연결 설정에서 조직을 선택해 다시 연결해 주세요.",
                 )}
               </p>
             )}

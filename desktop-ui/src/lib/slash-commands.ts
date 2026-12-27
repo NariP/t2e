@@ -68,7 +68,7 @@ function copies(t: Text): Partial<Record<BuiltinSlash["name"], SlashCopy>> {
         "Claude Code 연결 확인·로그인",
       ),
     },
-    deployments: { label: t("Deployment dashboard", "배포 상황판") },
+    deployments: { label: t("Deployment dashboard", "배포 대시보드") },
     terminal: {
       label: t("Terminal", "터미널"),
       description: t("Open the project terminal", "프로젝트 터미널 열기"),

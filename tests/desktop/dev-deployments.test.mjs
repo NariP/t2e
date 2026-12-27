@@ -74,7 +74,7 @@ async function dashboard(app) {
   const view = await app.restart();
   const ui = dom(view);
   ui.w.location.hash = "deployments";
-  await ui.shows("배포 상황판");
+  await ui.shows("배포 대시보드");
   return { view, ui };
 }
 const gcloud = (rest, out) => ({ cli: "gcloud", args: rest, out });

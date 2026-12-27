@@ -531,7 +531,7 @@ both([
     [
       "시뮬레이터",
       "MCP 연결",
-      "배포 상황판",
+      "배포 대시보드",
       "터미널",
       "기존 Chrome 연결",
       "Gmail 연결",
@@ -728,7 +728,7 @@ both([
     [
       "simulator: 시뮬레이터 — iOS·Android 기기 조작과 에이전트 인계",
       "mcp: MCP 연결 — Claude Code 연결 확인·로그인",
-      "deployments: 배포 상황판 — GCP·Vercel·Oracle 배포와 서버 상태",
+      "deployments: 배포 대시보드 — GCP·Vercel·Oracle 배포와 서버 상태",
       "terminal: 터미널 — 프로젝트 터미널 열기",
       "chrome: 기존 Chrome 연결 — 프로젝트 태그의 기존 Chrome 프로필 설정",
       "gmail: Gmail 연결 — Google 로그인으로 메일 읽기 연결",
