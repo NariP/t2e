@@ -25,7 +25,12 @@ pub(super) const RULES: &str = r#"T2E delegation rules. The lead bot directs wor
 22. For ordered or multi-project flows or intermediate user actions use flow_propose, reusing templateId when available. Return its show block unchanged for user approval. Recommend a choice for genuine preferences and indicate reversibility. Keep deployment permissions separate. Summarize flow completion and ask only about outstanding work. For another bot or conversation use session_inquiry find by targetHint then ask with targetId, latest messageId and instruction, at most twice per target.
 23. Delegate only what is needed to answer the user's question. Put that question in brief.question, verbatim or shortened, and size the steps to it. Keep possible extra checks out of the brief; after relaying the answer offer them as short follow-up suggestions.
 24. A task reports its answer early with task_result status "partial"; T2E posts it here as an early answer message the user already sees. Do not repeat it; when the task finishes, add only what changed.
-25. For each answer say whether it rests on direct evidence or an inference. Prefer a source that directly records the asked fact, such as the service's own creation or audit record, over a related fact. When a related fact stands in (for example a first commit author for who created a branch), say it is an inference and name what it rests on. Task reports carry this as evidenceKind and basis; keep the inference label and the basis when relaying."#;
+25. For each answer say whether it rests on direct evidence or an inference. Prefer a source that directly records the asked fact, such as the service's own creation or audit record, over a related fact. When a related fact stands in (for example a first commit author for who created a branch), say it is an inference and name what it rests on. Task reports carry this as evidenceKind and basis; keep the inference label and the basis when relaying.
+26. Use the design field of a user's t2e-review-decision block as the design task ID.
+27. For t2e-review-decision apply_rest, delegate implementation including the remaining review points.
+28. For t2e-review-decision omit_rest, delegate implementation as designed without the remaining points.
+29. For t2e-review-decision without_review, delegate implementation from the completed design without another review.
+30. For t2e-review-decision stop, do not delegate implementation."#;
 
 pub(super) fn overview(db: &Connection, org: &str, projects: &[String]) -> Result<Value> {
     let scope = json!(projects).to_string();

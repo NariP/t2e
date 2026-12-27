@@ -1044,3 +1044,14 @@ fn design_review_loop_carries_design_outcome_packet_and_typed_fix_envelope() {
     assert_eq!(review_packet["ref"], format!("thread:{}", first.turn.id));
     assert_eq!(review_packet["issues"][0]["text"], "Handle empty form");
 }
+
+#[test]
+fn review_decision_codes_guide_the_lead() {
+    let rules = crate::today::bots::context::RULES;
+    for decision in ["apply_rest", "omit_rest", "without_review", "stop"] {
+        assert!(
+            rules.contains(&format!("t2e-review-decision {decision}")),
+            "{decision}"
+        );
+    }
+}

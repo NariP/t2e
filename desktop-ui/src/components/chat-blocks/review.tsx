@@ -7,6 +7,7 @@ import { ChatNext } from "./next";
 import type { Option } from "./next-actions";
 import "../bots.css";
 import { withKeys } from "@/lib/keys";
+import { reviewDecision } from "./review-decision";
 
 export const reviewSchema = z.object({
   verdict: z.enum(["pass", "fix", "unclear"]),
@@ -40,22 +41,14 @@ function reviewChoices(t: Text, review: Review): Option[] {
   const stop: Option = {
     type: "reply",
     label: t("Stop here", "여기서 멈추기"),
-    prompt: t(
-      "Stop this design here. Do not assign implementation. (Design task {id})",
-      "이 설계는 여기서 멈춰 줘. 구현은 맡기지 마. (설계 작업 {id})",
-      { id: review.design },
-    ),
+    prompt: reviewDecision(review.design, "stop"),
   };
   if (review.verdict === "unclear" && review.state === "unclear") {
     return [
       {
         type: "reply",
         label: t("Continue without review", "점검 없이 진행"),
-        prompt: t(
-          "Proceed without a review this time. Assign implementation based on the completed design. (Design task {id})",
-          "이번 설계는 점검 없이 진행해 줘. 완성된 설계에 따라 구현을 맡겨 줘. (설계 작업 {id})",
-          { id: review.design },
-        ),
+        prompt: reviewDecision(review.design, "without_review"),
       },
       stop,
     ];
@@ -65,20 +58,12 @@ function reviewChoices(t: Text, review: Review): Option[] {
     {
       type: "reply",
       label: t("Continue with the rest applied", "남은 것도 반영해서 진행"),
-      prompt: t(
-        "Include the remaining design review feedback and assign implementation. (Design task {id})",
-        "설계 점검에서 남은 것도 반영해서 구현을 맡겨 줘. (설계 작업 {id})",
-        { id: review.design },
-      ),
+      prompt: reviewDecision(review.design, "apply_rest"),
     },
     {
       type: "reply",
       label: t("Continue without them this time", "이번엔 빼고 진행"),
-      prompt: t(
-        "Skip the remaining design review feedback this time and assign implementation as designed. (Design task {id})",
-        "설계 점검에서 남은 것은 이번엔 빼고 설계대로 구현을 맡겨 줘. (설계 작업 {id})",
-        { id: review.design },
-      ),
+      prompt: reviewDecision(review.design, "omit_rest"),
     },
     stop,
   ];

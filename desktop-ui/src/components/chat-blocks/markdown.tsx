@@ -19,6 +19,7 @@ import { Pressable } from "../ui/rows";
 import { useWorkbench } from "../workbench";
 import { type BlockContext, type DrawCard, chatCard } from "./cards";
 import { EarlyAnswerCard } from "./early-answer";
+import { reviewDecisionText } from "./review-decision";
 import "./styles.css";
 function BlockFailed() {
   const t = useText();
@@ -235,6 +236,8 @@ export function ChatMarkdown({
     }),
     [assistant, projectId, sessionId, messageId, canExecute, filePath, openFile, target, t],
   );
+  const decision = !assistant && !filePath && reviewDecisionText(t, text);
+  if (decision) return <p>{decision}</p>;
   const early = assistant ? parseEarlyAnswer(text) : null;
   if (early) {
     return <EarlyAnswerCard data={early} />;

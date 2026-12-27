@@ -280,33 +280,37 @@ for (const item of cases)
     });
 
 for (const language of ["en", "ko"] as const)
-  test(`the design review sends the visible choice in ${language}`, async (t) => {
-    const card = cases.find((item) => item.name === "design review card");
-    assert.ok(card);
-    let sent: unknown;
-    const { view } = await render(
-      t,
-      {
-        ...card,
-        invoke: (command, args) => {
-          if (
-            command === "workspace_mutate" &&
-            typeof args.request === "object" &&
-            args.request &&
-            "text" in args.request
-          )
-            sent = args.request.text;
-          return null;
-        },
-      },
+  test(`review replies use the display language (${language})`, async (t) => {
+    const legacy = "이 설계는 여기서 멈춰 줘. 구현은 맡기지 마. (설계 작업 d42)";
+    const decisions = ["apply_rest", "omit_rest", "without_review", "stop"];
+    const messages = decisions.map((decision) => {
+      const payload = JSON.stringify({ design: "d42", decision });
+      return `\`\`\`t2e-review-decision\n${payload}\n\`\`\``;
+    });
+    const view = await renderComponent(t, {
+      setup: `import { ChatMarkdown } from "./components/chat-blocks/markdown";
+        const messages = ${JSON.stringify([...messages, legacy])};`,
+      component:
+        '<div>{messages.map(text => <section key={text}><ChatMarkdown text={text} projectId="p" assistant={false} canExecute /></section>)}</div>',
       language,
-    );
-    await view.user.click(view.screen.getByRole("button", { name: card[language].text[2] }));
-    await view.find(() => sent !== undefined, "design review follow-up");
-    assert.equal(
-      sent,
+      invoke: () => null,
+    });
+    const lines = [...view.doc.querySelectorAll("section")].map((node) => node.textContent);
+    assert.equal(lines[4], legacy);
+    assert.deepEqual(
+      lines.slice(0, 4),
       language === "en"
-        ? "Include the remaining design review feedback and assign implementation. (Design task d)"
-        : "설계 점검에서 남은 것도 반영해서 구현을 맡겨 줘. (설계 작업 d)",
+        ? [
+            "Apply the remaining review points and delegate implementation. (Design task d42)",
+            "Leave out the remaining review points this time and delegate implementation as designed. (Design task d42)",
+            "Skip the review this time and delegate implementation based on the completed design. (Design task d42)",
+            "Stop here. Do not delegate implementation. (Design task d42)",
+          ]
+        : [
+            "설계 점검에서 남은 것도 반영해서 구현을 맡겨 줘. (설계 작업 d42)",
+            "설계 점검에서 남은 것은 이번엔 빼고 설계대로 구현을 맡겨 줘. (설계 작업 d42)",
+            "이번 설계는 점검 없이 진행해 줘. 완성된 설계에 따라 구현을 맡겨 줘. (설계 작업 d42)",
+            legacy,
+          ],
     );
   });

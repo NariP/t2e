@@ -172,7 +172,18 @@ const task = (label, sessionId) => ({
   projectId: "p",
   sessionId,
 });
-async function nextCard(t, block, storage = {}, respond = () => ({}), path = "/remote") {
+function nextCard(t, block, storage, respond, path) {
+  return actionCard(t, "t2e-next", block, storage, respond, path);
+}
+
+async function actionCard(
+  t,
+  language,
+  block,
+  storage = {},
+  respond = () => ({}),
+  path = "/remote",
+) {
   const ui = mountDesktop(await fixture, { invoke: async () => ({}) }, { path, storage });
   t.after(ui.close);
   const w = ui.doc.defaultView;
@@ -204,7 +215,7 @@ async function nextCard(t, block, storage = {}, respond = () => ({}), path = "/r
       },
     ],
   });
-  const render = () => w.renderReply(fence("t2e-next", json(block)));
+  const render = () => w.renderReply(fence(language, json(block)));
   render();
   const get = (label) =>
     [...ui.doc.querySelectorAll(".chat-next button")].find((el) => el.textContent.trim() === label);
@@ -338,3 +349,20 @@ test("F01-20 independent assignments stay separate and only failures can be retr
   );
   assert.ok(ui.get("two").disabled);
 });
+
+for (const [verdict, state, label, decision] of [
+  ["fix", "decide", "남은 것도 반영해서 진행", "apply_rest"],
+  ["fix", "decide", "이번엔 빼고 진행", "omit_rest"],
+  ["unclear", "unclear", "점검 없이 진행", "without_review"],
+  ["fix", "decide", "여기서 멈추기", "stop"],
+  ["unclear", "unclear", "여기서 멈추기", "stop"],
+]) {
+  test(`review ${state} sends ${decision} for the design`, async (t) => {
+    const card = { verdict, state, design: "d42", review: "r1" };
+    const ui = await actionCard(t, "t2e-review", card);
+    await ui.click(label);
+    assert.equal(ui.calls[0][0], "submit_followup");
+    const payload = JSON.stringify({ design: "d42", decision });
+    assert.equal(ui.calls[0][1].prompt, `\`\`\`t2e-review-decision\n${payload}\n\`\`\``);
+  });
+}

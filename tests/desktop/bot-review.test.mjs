@@ -163,7 +163,17 @@ for (const proceed of [true, false]) {
     button.click();
     await until(async () => (await replies()).length === 1, "explicit review reply", 5000);
     const [sent] = await replies();
-    assert.match(sent.text, proceed ? /점검 없이/ : /맡기지 마/);
+    assert.deepEqual(JSON.parse(sent.text.split("\n")[1]), {
+      design: id,
+      decision: proceed ? "without_review" : "stop",
+    });
+    await until(
+      () =>
+        s
+          .all(".bot-chat-pane .work-message.user")
+          .some((el) => el.textContent.includes(proceed ? "점검 없이" : "맡기지 마")),
+      "translated decision",
+    );
     assert.equal(await tick("Unexpected automatic work"), null);
     assert.equal((await replies()).length, 1);
     assert.deepEqual(noErrors(app), []);
