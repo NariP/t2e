@@ -74,16 +74,24 @@ test("each screen keeps its own organization filter and a work panel opened from
     () => view.doc.querySelector('textarea[aria-label="T2E에게 요청"]'),
     "composer",
   );
-  h.type(composer, "/gmail");
+  h.type(composer, "/key");
   await view.click("요청 보내기");
-  await view.find(() => h.tabs().includes("Gmail 연결"), "Gmail panel tab");
+  await view.find(() => h.tabs().includes("키 등록"), "key panel tab");
   await view.find(
-    () => tagValue(view, "계정 태그") === "Personal",
+    () => tagValue(view, "키 계정 태그") === "Personal",
     "panel defaults to first organization",
   );
-  await choose(view, h, "계정 태그", "Atelier");
+  const panelOrganizations = () =>
+    Array.from(h.activeBody()?.querySelectorAll(".vault-org-badge") ?? [], (badge) =>
+      badge.textContent.trim(),
+    );
+  await view.find(() => panelOrganizations().includes("Personal"), "Personal badge in key panel");
+  assert.deepEqual(panelOrganizations(), ["Personal"]);
+  await choose(view, h, "키 계정 태그", "Atelier");
+  await view.find(() => panelOrganizations().includes("Atelier"), "Atelier badge in key panel");
   await settledRender(view, ask(app, { kind: "rendererIndex" }));
-  assert.equal(tagValue(view, "계정 태그"), "Atelier");
+  assert.equal(tagValue(view, "키 계정 태그"), "Atelier");
+  assert.deepEqual(panelOrganizations(), ["Atelier"]);
 });
 
 test("API service usage card shows all visible organizations with badges, multi-select popover filter, and collapsible manual form", async (t) => {
