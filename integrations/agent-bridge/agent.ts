@@ -1,4 +1,3 @@
-import {answerInquiry} from './session-inquiry.ts';
 import {uiCatalog} from './agent-ui.ts';
 import {recoveryAdvice} from './adaptive-work.ts';
 import type {ApprovalPresentation} from './approval-shape.ts';
@@ -9,7 +8,6 @@ import {taskOutcome} from './task-outcome.ts';
 import {createOutcomeVerifier} from './outcome-verifier.ts';
 import {OutputGuard} from './output-guard.ts';
 import type {AskReply, BridgeEvent, Finish, RunConfig, TaskOutcome} from './types.ts';
-const claudeQuery = query as unknown as Parameters<typeof answerInquiry>[2];
 const errorText = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
 import {waitForRecheck,newWaitBudget} from './task-wait.ts';
@@ -27,14 +25,11 @@ import {runClaude} from './run-claude.ts';
 import {runCodex} from './run-codex.ts';
 import {runGemini} from './run-gemini.ts';
 import {runApi} from './run-api.ts';
-import {answerLight} from './light.ts';
 import {showIn,text} from './language.ts';
 import {OFFLINE_FAILURE,endpoint,reachable,watchNetwork} from './network-watch.ts';
 import type {NetworkWatch} from './network-watch.ts';
-import {externalSessions} from './external-sessions.ts';
 import {composeFullContext} from './context.ts';
 import {botChatActions, isMutatingAppTool, needsAppToolApproval, quietSelfEdits, memoryActivity, browserEnvironmentError, isAction, helpReader, HELP_ALREADY_GIVEN, sharedTodoAction, offer} from './app-tools.ts';
-import { query } from "@anthropic-ai/claude-agent-sdk";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 let helpOnce=helpReader();
@@ -161,21 +156,15 @@ function ask(kind: 'permission' | 'question', title: string, details?: string | 
 input.on("line", async (line) => {
   try {
     const message: Inbound = JSON.parse(line);
-    if (!config && ["start", "catalog", "capabilities", "limits", "external_sessions", "session_inquiry", "light"].includes(message.type)) {
+    if (!config && message.type === "start") {
       config = message as RunConfig;
       showIn(config.language);
       verifier.configure(config);
       offer(config.actions, config.tools, Boolean(config.botChat), config.overlay);
       helpOnce=helpReader(config.givenHelp??{},(action,digest)=>emit({type:"help_given",action,digest}));
       runApprovals.configure({emit, task: config.task, planFirst: !config.readOnly&&!config.botChat&&config.permissionMode!=='bypass'});
-      if(message.type==="light"){try{emit({type:"light",data:await answerLight(config as Parameters<typeof answerLight>[0],cleanEnv(),claudeQuery)})}catch(error){emit({type:"light",data:{error:errorText(error),code:(error as {code?: string}).code||null}})}finish("completed");return;}
-      if(message.type==="session_inquiry"){emit({type:"session_inquiry",data:await answerInquiry(config,cleanEnv(),claudeQuery)});finish("completed");return;}
-      if(message.type==="external_sessions"){emit({type:"external_sessions",data:await externalSessions(config)});finish("completed");return;}
-      config.catalog = message.type === "catalog";
-      config.capabilities = message.type === "capabilities";
-      config.limits = message.type === "limits";
-      if(message.type==="start")startNetworkWatch();
-      await (message.type === "start" ? adapter() : adapters[config.provider as Provider]).start(host);
+      startNetworkWatch();
+      await adapter().start(host);
     } else if (message.type === "steer") {
       if(!config||finished||stopped)steerAck(message.id,"defer");
       else try{outcome=null;verifier.resetForSteer(typeof message.prompt==='string'?message.prompt:undefined);await adapter().steer(host,message)}catch{steerAck(message.id,"uncertain")}

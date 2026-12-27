@@ -13,7 +13,6 @@ import {classifyClaudeTool} from './risk.ts';
 import {grant} from './risk.ts';
 import {approvalStep, runApprovals} from './run-grants.ts';
 import {contextPrompt,skillNote} from "./context.ts";
-import {claudeLimits} from './limits.ts';
 import {claudeTools} from './app-tools.ts';
 import {claudeContent} from "./attachments.ts";
 import { query } from "@anthropic-ai/claude-agent-sdk";
@@ -65,64 +64,6 @@ export async function runClaude(host: RunHost) {
   const controller = new AbortController();
   host.stopAgent = () => controller.abort();
   host.cleanup = () => controller.abort();
-  if (config.limits) {
-    async function* idle(){await new Promise(()=>{});}
-    const q=query({prompt:idle(),options:{cwd:config.cwd,pathToClaudeCodeExecutable:config.claudePath,env,abortController:controller,settingSources:[],permissionMode:"default",canUseTool:async()=>({behavior:"deny",message:"Only the usage lookup runs here."})}});
-    try{const method=q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;if(typeof method!=="function")throw new Error(t("This Claude Code version can't look up subscription limits. Update it, then check again.","이 Claude Code 버전은 구독 한도 조회를 제공하지 않습니다. 업데이트 후 다시 확인하세요."));emit({type:"limits",data:claudeLimits(await method.call(q,{skipBehaviors:true}) as Parameters<typeof claudeLimits>[0])});}finally{q.close();}
-    finish("completed");return;
-  }
-  if (config.capabilities) {
-    async function* idle() { await new Promise(() => {}); }
-    const session = query({ prompt: idle(), options: {
-      cwd: config.cwd, pathToClaudeCodeExecutable: config.claudePath, env,
-      abortController: controller, settingSources: ["user", "project", "local"], extraArgs:{"no-chrome":null},
-      permissionMode: "default", canUseTool: async () => ({ behavior: "deny", message: "Tools do not run during a list lookup." }),
-    }});
-    try {
-      const [commands, agents, servers] = await Promise.all([
-        session.supportedCommands(), session.supportedAgents(), session.mcpServerStatus(),
-      ]);
-      emit({ type: "capabilities", data: {
-        provider: "claude", fetchedAt: new Date().toISOString(),
-        commands: commands.map(c => ({ name: c.name, description: c.description || "", insert: `/${c.name} `, kind: c.builtin ? "command" : "skill", enabled: true })),
-        agents: agents.map(a => ({ name: a.name, description: a.description || "" })),
-        servers: servers.map(server => ({ name: server.name, status: server.status, canAuthenticate: server.status === "needs-auth" || ["http", "sse", "claudeai-proxy"].includes(server.config?.type ?? ""), tools: (server.tools || []).map(t => ({ name: t.name, description: t.description || "" })) })),
-        note: t("This list comes from the project settings. Running a tool still follows the existing permissions and approvals.", "프로젝트 설정에서 발견한 목록입니다. 도구 실행에는 기존 권한과 승인이 적용됩니다."),
-      }});
-    } finally { session.close(); }
-    finish("completed"); return;
-  }
-  if (config.catalog) {
-    async function* idle() {
-      await new Promise(() => {});
-    }
-    const catalogQuery = query({
-      prompt: idle(),
-      options: {
-        pathToClaudeCodeExecutable: config.claudePath,
-        env,
-        abortController: controller,
-        settingSources: [],
-        permissionMode: "default",
-      },
-    });
-    try {
-      const models = await catalogQuery.supportedModels();
-      emit({
-        type: "catalog",
-        models: models.map((m) => ({
-          id: m.value,
-          name: m.displayName,
-          efforts: m.supportedEffortLevels || [],
-          description: m.description,
-        })),
-      });
-    } finally {
-      catalogQuery.close();
-    }
-    finish("completed");
-    return;
-  }
   if(config.enableCodeMode===true&&!config.readOnly&&!config.botChat)env[CODE_MODE]='1';
   emit({type:"context_policy",revision:config.contextRevision,injectedChars:(config.contextUpdate||"").length});
   const initialInputId=randomUUID();

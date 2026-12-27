@@ -10,8 +10,6 @@ export interface Runner {
   behavioralHint: string;
   compaction: {env(env: Env): Record<string, string>; args(): string[]};
   profileEnv(env: Env, dir: string, realHome: string | undefined, active: boolean): void;
-  oneShot: boolean;
-  externalHistory: boolean;
   toolListFrozen: boolean;
   toolResultFormat: 'content' | 'input';
 }
@@ -33,7 +31,7 @@ export const runners: Record<Provider, Runner> = {
     profileEnv: (env, dir) => {
       env.CLAUDE_CONFIG_DIR = dir;
     },
-    oneShot: true, externalHistory: true, toolListFrozen: false, toolResultFormat: 'content',
+    toolListFrozen: false, toolResultFormat: 'content',
   },
   codex: {
     name: 'Codex',
@@ -44,7 +42,7 @@ export const runners: Record<Provider, Runner> = {
     profileEnv: (env, dir) => {
       env.CODEX_HOME = dir;
     },
-    oneShot: true, externalHistory: true, toolListFrozen: true, toolResultFormat: 'input',
+    toolListFrozen: true, toolResultFormat: 'input',
   },
   gemini: {
     name: 'Gemini',
@@ -67,7 +65,7 @@ export const runners: Record<Provider, Runner> = {
       env.HOME = dir;
       env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1';
     },
-    oneShot: false, externalHistory: false, toolListFrozen: false, toolResultFormat: 'content',
+    toolListFrozen: false, toolResultFormat: 'content',
   },
 };
 export const isProvider = (value: unknown): value is Provider => PROVIDERS.includes(value as Provider);

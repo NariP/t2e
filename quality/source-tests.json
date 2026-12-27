@@ -3806,14 +3806,6 @@
   },
   {
     "suite": "node",
-    "file": "tests/bridge/runner-profiles.test.mjs",
-    "name": "externalSessions does not let isolated runnerProfileDir override personal external Codex lookup",
-    "ids": [
-      "F01-11"
-    ]
-  },
-  {
-    "suite": "node",
     "file": "tests/desktop/runner-profiles.test.mjs",
     "name": "input-bar switcher shows active profile, switches manually, invalidates model catalog, and opens AI · 프로필 settings",
     "ids": [

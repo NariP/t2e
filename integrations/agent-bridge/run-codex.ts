@@ -266,55 +266,6 @@ export async function runCodex(host: RunHost) {
       t("Sign in to Codex with a ChatGPT subscription. T2E doesn't run with an API key.", "Codex에서 ChatGPT 구독으로 로그인해 주세요. API 키로는 실행하지 않습니다."),
     );
   }
-  if (config.limits) {
-    const data = await request("account/rateLimits/read", {});
-    emit({type:"limits",data});finish("completed");return;
-  }
-  if (config.capabilities) {
-    const skills = await request("skills/list", { cwds: [config.cwd], forceReload: true });
-    const servers = [];
-    const notes = [];
-    let cursor = null;
-    try {
-      do {
-        const page = await request("mcpServerStatus/list", { cursor, limit: 100, detail: "toolsAndAuthOnly" });
-        servers.push(...page.data.map((server: EngineMessage) => ({ name: server.name, status: server.authStatus || "unknown", tools: Object.values(server.tools || {}).map((t: EngineMessage) => ({ name: t.name, description: t.description || "" })) })));
-        cursor = page.nextCursor;
-      } while (cursor);
-    } catch { notes.push(t("Couldn't load the MCP list. Only skills are shown.", "MCP 목록 조회에 실패했습니다. 스킬 목록만 표시합니다.")); }
-    const entries = skills.data.flatMap((row: EngineMessage) => row.skills || []);
-    emit({ type: "capabilities", data: {
-      provider: "codex", fetchedAt: new Date().toISOString(),
-      commands: entries.map((skill: EngineMessage) => ({ name: skill.name, description: skill.description || "", insert: `$${skill.name} `, kind: "skill", enabled: skill.enabled !== false })),
-      servers, agents: [], note: [t("Use a Codex skill as $name. CLI-only /commands don't run from this input.", "Codex 스킬은 $이름으로 사용합니다. CLI 전용 /명령은 이 입력창에서 실행하지 않습니다."), ...notes].join(" "),
-    }});
-    finish("completed"); return;
-  }
-  if (config.catalog) {
-    let models = [],
-      cursor = null;
-    do {
-      const list = await request("model/list", {
-        limit: 100,
-        includeHidden: false,
-        cursor,
-      });
-      models.push(...list.data);
-      cursor = list.nextCursor;
-    } while (cursor);
-    emit({
-      type: "catalog",
-      models: models.map((m) => ({
-        id: m.model,
-        name: m.displayName,
-        efforts: m.supportedReasoningEfforts.map((e: EngineMessage) => e.reasoningEffort),
-        description: m.description,
-      })),
-    });
-    finish("completed");
-    child.kill();
-    return;
-  }
   const prompt = config.prompt ?? "";
   const compact = prompt.trim() === "/compact";
   if (compact && !config.resume) throw new Error(t("Choose an existing chat to compact.", "압축할 기존 대화를 선택하세요."));

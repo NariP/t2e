@@ -58,16 +58,12 @@ export interface RunConfig {
   language?: string;
   claudePath?: string;
   codexPath?: string;
-  packet?: unknown;
   codexStorageRoot?: string;
   runnerProfileId?: string;
   runnerProfileDir?: string;
   runnerProfileDirs?: Partial<Record<'claude' | 'codex' | 'gemini', string>>;
   allowActions?: string[];
   workDirs?: string[];
-  catalog?: boolean;
-  limits?: boolean;
-  capabilities?: boolean;
   contextRevision?: unknown;
   contextUpdate?: string;
   foundFiles?: { name: string; path: string; kind: string }[];
@@ -130,16 +126,6 @@ export interface Attachment {
   path: string;
   mime: string;
 }
-export interface LimitWindow {
-  usedPercent: number;
-  windowDurationMins: number;
-  resetsAt: number | null;
-}
-export interface LimitBucket {
-  limitName: string;
-  primary: LimitWindow | null;
-  secondary?: LimitWindow | null;
-}
 
 export interface AskReply {
   allow: boolean;
@@ -150,13 +136,6 @@ export interface AskReply {
 export type Ask = (kind: 'permission' | 'question', title: string, details?: string | ApprovalPresentation, questions?: unknown[], id?: string, signal?: AbortSignal) => Promise<AskReply>;
 
 export type AppRequest = (action: string, input: unknown, timeoutMs?: number) => Promise<unknown>;
-
-export interface HistoryMessage {
-  id: string;
-  role: string;
-  text: string;
-  attachments: unknown[];
-}
 
 export interface ToolEvent {
   tool_name: string;

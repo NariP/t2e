@@ -81,6 +81,7 @@ function launch(
     permissionMode = "ask",
     workDirs,
     language,
+    before = [],
   } = {},
 ) {
   const dirs = profile();
@@ -112,6 +113,16 @@ function launch(
   });
   const exited = new Promise((resolve) => child.on("exit", (code) => resolve(code)));
   const send = (value) => child.stdin.write(`${JSON.stringify(value)}\n`);
+  for (const type of before)
+    send({
+      type,
+      provider: kind,
+      action: "list",
+      cwd: dirs.work,
+      claudePath: join(dirs.bin, "claude"),
+      codexPath: join(dirs.bin, "codex"),
+      agyPath: join(dirs.bin, "gemini"),
+    });
   send({
     type: "start",
     provider: kind,
@@ -308,6 +319,29 @@ const stillWorking = (run) => {
   );
 };
 const interruptions = (run) => run.records().filter((entry) => entry.interrupted);
+
+const NOT_START = [
+  "catalog",
+  "capabilities",
+  "limits",
+  "external_sessions",
+  "session_inquiry",
+  "light",
+];
+
+for (const type of NOT_START)
+  test(`a first message of type ${type} is ignored and the next start message runs normally`, async (t) => {
+    const run = launch("gemini", { before: [type] });
+    t.after(run.kill);
+    const done = await run.wait((event) => event.type === "done", "done");
+    assert.equal(done.status, "completed", JSON.stringify(run.events));
+    assert.ok(run.events.some((event) => event.type === "message" && event.text === "fake reply"));
+    assert.deepEqual(
+      run.events.filter((event) => NOT_START.includes(event.type)),
+      [],
+    );
+    assert.equal(run.events.filter((event) => event.type === "done").length, 1);
+  });
 
 test("gemini: a message sent during the run continues the same conversation as one run", async (t) => {
   const run = launch("gemini", { hold: true });

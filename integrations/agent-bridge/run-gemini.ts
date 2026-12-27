@@ -3,7 +3,7 @@ import {spawn} from 'node:child_process';
 import type {ChildProcess} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {createInterface} from 'node:readline';
-import {commandDenied, deniedTool, geminiArgs, geminiEvents, geminiInfo, softDenied} from './gemini.ts';
+import {commandDenied, deniedTool, geminiArgs, geminiEvents, softDenied} from './gemini.ts';
 import type {GeminiState} from './gemini.ts';
 import {ensureGeminiProxy, startGeminiTools} from './gemini-tools.ts';
 import {contextPrompt,rulesDigest,rulesUpdate,skillNote} from './context.ts';
@@ -16,7 +16,6 @@ export async function runGemini(host: RunHost) {
   const {emit, appTool, finish, ask, fullContext, cleanEnv} = host;
   const config = host.config;
   const env = cleanEnv();
-  if (config.catalog || config.limits || config.capabilities) return geminiInfo({config, emit, finish, env});
   const profileDir = config.runnerProfileDirs?.gemini ?? config.runnerProfileDir;
   const offersTools = config.appTools && !config.readOnly && ensureGeminiProxy({profileDir});
   const context = fullContext();
