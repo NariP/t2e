@@ -5,16 +5,11 @@ import { attempt } from "@/lib/attempt";
 import { errorMessage, optionalRead } from "@/lib/error-text";
 import catalog from "@/lib/feedback-catalog.json";
 import { call } from "@/lib/workspace";
-import {
-  normalizeFeedback,
-  selectedReactions,
-  toggleReaction,
-} from "@agent-kit/chat-core/feedback";
-import { Check, Copy, SmilePlus } from "lucide-react";
+import { normalizeFeedback, scoreReactions, toggleReaction } from "@agent-kit/chat-core/feedback";
+import { Check, Copy } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
-import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "./ui/popover";
 import "./message-feedback.css";
 export type Feedback = {
   messageId: string;
@@ -41,7 +36,11 @@ export function MessageFeedback({
   actions?: ReactNode;
 }) {
   const t = useText();
-  const [open, setOpen] = useState(false);
+  const choices = catalog
+    .filter(({ key }) => key === "good" || key === "bad")
+    .map((r) => ({ ...r, label: r.good ? t("Good", "좋아요") : t("Not good", "별로예요") }));
+  const score = scoreReactions(catalog, feedback?.keys || []);
+  const selected = choices.filter((r) => (r.good ? 1 : -1) === score).map((r) => r.key);
   const [editing, setEditing] = useState(false);
   const [note, setNote] = useState(feedback?.note || "");
   const [busy, setBusy] = useState(false);
@@ -58,7 +57,7 @@ export function MessageFeedback({
     setError("");
     return await attempt(
       async () => {
-        const value = normalizeFeedback(catalog, { keys, note: body });
+        const value = normalizeFeedback(choices, { keys, note: body });
         onUpdate(
           await call("message_feedback", {
             sessionId,
@@ -82,7 +81,7 @@ export function MessageFeedback({
     );
   }
   async function toggle(key: string) {
-    const next = toggleReaction(catalog, feedback?.keys || [], key);
+    const next = toggleReaction(choices, selected.includes(key) ? selected : [], key);
     if (await save(next.keys, note)) {
       if (next.askForCorrection) setEditing(true);
     }
@@ -90,70 +89,24 @@ export function MessageFeedback({
   return (
     <div className="message-feedback">
       <div className="message-feedback-actions">
-        {selectedReactions(catalog, feedback?.keys || []).map((r) => (
+        {choices.map(({ key, emoji, label }) => (
           <Button
-            key={r.key}
-            variant="outline"
-            size="sm"
+            key={key}
+            variant={selected.includes(key) ? "secondary" : "ghost"}
+            size="icon-xs"
             disabled={disabled || busy}
-            aria-label={t("Remove {label}", "{label} 취소", { label: r.label })}
-            title={r.label}
-            onClick={() => void toggle(r.key)}
+            aria-label={label}
+            title={label}
+            aria-pressed={selected.includes(key)}
+            onClick={() => void toggle(key)}
           >
-            {r.emoji}
-            <span>1</span>
+            {emoji}
           </Button>
         ))}
-        {!disabled && (
-          <Popover open={open} onOpenChange={setOpen}>
-            <PopoverTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={t("Rate answer", "답변 평가")}
-                title={t("Rate answer", "답변 평가")}
-              >
-                <SmilePlus />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent
-              className="message-feedback-popover"
-              sideOffset={6}
-              collisionPadding={12}
-              align="start"
-              aria-label={t("Choose reactions", "여러 반응 선택")}
-            >
-              <div className="message-feedback-options">
-                {catalog.map((r) => (
-                  <Button
-                    key={r.key}
-                    variant={feedback?.keys.includes(r.key) ? "secondary" : "ghost"}
-                    size="sm"
-                    aria-pressed={feedback?.keys.includes(r.key) || false}
-                    disabled={busy}
-                    onClick={() => void toggle(r.key)}
-                  >
-                    {r.emoji} {r.label}
-                  </Button>
-                ))}
-              </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setEditing(true);
-                  setOpen(false);
-                }}
-              >
-                {t("Leave feedback", "의견 남기기")}
-              </Button>
-              <PopoverClose asChild>
-                <Button variant="outline" size="sm">
-                  {t("Close", "닫기")}
-                </Button>
-              </PopoverClose>
-            </PopoverContent>
-          </Popover>
+        {!disabled && !editing && !feedback?.note && (
+          <Button variant="ghost" size="xs" disabled={busy} onClick={() => setEditing(true)}>
+            {t("Leave feedback", "의견 남기기")}
+          </Button>
         )}
         <CopyButton
           variant="ghost"
@@ -185,7 +138,7 @@ export function MessageFeedback({
           className="message-feedback-form"
           onSubmit={async (e) => {
             e.preventDefault();
-            if (await save(feedback?.keys || [], note)) setEditing(false);
+            if (await save(selected, note)) setEditing(false);
           }}
         >
           <Input

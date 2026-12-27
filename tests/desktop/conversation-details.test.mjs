@@ -120,9 +120,11 @@ test("a reply is rated, given a note and copied, and the rating stays after reop
   await ui.click("답변 복사");
   await ui.button("복사됨");
   assert.deepEqual(copied, ["Local runner response"]);
-  await ui.click("답변 평가");
-  await ui.click("👍 좋아");
-  await ui.button("좋아 취소");
+  await ui.click("좋아요");
+  await until(
+    () => view.doc.querySelector('button[aria-label="좋아요"][aria-pressed="true"]'),
+    "positive vote",
+  );
   await ui.click("의견 남기기");
   ui.type(
     await until(() => view.doc.querySelector('input[aria-label="답변 수정 의견"]'), "note"),
@@ -142,9 +144,12 @@ test("a reply is rated, given a note and copied, and the rating stays after reop
   ui = dom(view);
   await ui.openProjects();
   await ui.openSession("Write the summary");
-  await ui.button("좋아 취소");
+  await until(
+    () => view.doc.querySelector('button[aria-label="좋아요"][aria-pressed="true"]'),
+    "positive vote",
+  );
   await ui.shows("✍️ Add the totals");
-  await ui.click("좋아 취소");
+  await ui.click("좋아요");
   await until(async () => {
     const rows = await app.backend.invoke("message_feedback", { sessionId: thread.id });
     return rows.length === 1 && rows[0].keys.length === 0;
@@ -152,7 +157,7 @@ test("a reply is rated, given a note and copied, and the rating stays after reop
   assert.deepEqual(problems(app), []);
 });
 
-test("a second reaction on a rated reply asks what to fix, a rating changed in another window is refused in plain words and the saved one is shown, and rating never starts a run", async (t) => {
+test("switching to a negative rating on a rated reply asks what to fix, a rating changed in another window is refused in plain words and the saved one is shown, and rating never starts a run", async (t) => {
   const app = await conversationApp(t);
   await projectWith(app);
   const { view, ui } = await openProject(app);
@@ -163,12 +168,17 @@ test("a second reaction on a rated reply asks what to fix, a rating changed in a
       .sessionId;
     return app.backend.invoke("message_feedback", { sessionId, ...extra });
   };
-  await ui.click("답변 평가");
-  await ui.click("👍 좋아");
-  await ui.button("좋아 취소");
+  await ui.click("좋아요");
+  await until(
+    () => view.doc.querySelector('button[aria-label="좋아요"][aria-pressed="true"]'),
+    "positive vote",
+  );
   assert.ok(!view.doc.querySelector('input[aria-label="답변 수정 의견"]'));
-  await ui.click("❌ 틀렸어");
-  await ui.button("틀렸어 취소");
+  await ui.click("별로예요");
+  await until(
+    () => view.doc.querySelector('button[aria-label="별로예요"][aria-pressed="true"]'),
+    "negative vote",
+  );
   ui.type(
     await until(() => view.doc.querySelector('input[aria-label="답변 수정 의견"]'), "note"),
     "Totals are off",
@@ -176,28 +186,41 @@ test("a second reaction on a rated reply asks what to fix, a rating changed in a
   await ui.click("저장");
   await ui.shows("✍️ Totals are off");
   const [mine] = await feedback();
-  assert.deepEqual([mine.keys, mine.note, mine.score], [["good", "wrong"], "Totals are off", -1]);
+  assert.deepEqual([mine.keys, mine.note, mine.score], [["bad"], "Totals are off", -1]);
 
   await feedback({
     messageId: mine.messageId,
     value: { keys: ["useful"], note: "From the other window" },
     expected: mine,
   });
-  await ui.click("좋아 취소");
+  await ui.click("좋아요");
   const alert = await until(
     () => view.doc.querySelector('.message-feedback [role="alert"]'),
     "conflict message",
   );
   assert.equal(alert.textContent, "다른 창에서 평가가 바뀌었어요. 다시 열어 주세요.");
-  await ui.button("도움 됐어 취소");
+  await until(
+    () => view.doc.querySelector('button[aria-label="좋아요"][aria-pressed="true"]'),
+    "positive vote",
+  );
   await ui.shows("✍️ From the other window");
   assert.equal(
-    ui.all("button").some((b) => /^(좋아|틀렸어) 취소$/.test(ui.label(b))),
-    false,
+    (await ui.button("별로예요")).getAttribute("aria-pressed"),
+    "false",
     "the stale rating is replaced by the saved one",
   );
   const [kept] = await feedback();
   assert.deepEqual([kept.keys, kept.note, kept.score], [["useful"], "From the other window", 1]);
+  await ui.click("별로예요");
+  await until(async () => {
+    const [changed] = await feedback();
+    return (
+      changed.keys.length === 1 &&
+      changed.keys[0] === "bad" &&
+      changed.score === -1 &&
+      changed.note === "From the other window"
+    );
+  }, "legacy vote replaced");
   assert.equal((await runs(app)).length, 1, "rating never starts a run");
   assert.deepEqual(
     problems(app).map(([command]) => command),

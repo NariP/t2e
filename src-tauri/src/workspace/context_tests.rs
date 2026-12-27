@@ -111,7 +111,7 @@ fn parity_feedback_is_bounded_and_scoped() {
             "INSERT INTO renderer_feedback VALUES(?,?)",
             params![
                 db.last_insert_rowid(),
-                json!({"keys":["sharp"],"note":note,"excerpt":"example"}).to_string()
+                json!({"keys":[match note { "vote-11" => "bad", "vote-10" => "good", _ => "sharp" }],"note":note,"excerpt":"example"}).to_string()
             ],
         )
         .unwrap();
@@ -135,6 +135,10 @@ fn parity_feedback_is_bounded_and_scoped() {
         serde_json::from_str::<Value>(rated).unwrap(),
         json!({"rating":["sharp"],"comment":"vote-12","ratedAnswer":"example"})
     );
+    for (note, key) in [("vote-11", "bad"), ("vote-10", "good")] {
+        let line = data.lines().find(|line| line.contains(note)).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(line).unwrap()["rating"], json!([key]));
+    }
     f.thread = "assigned".into();
     let next = capture(&f, RunnerId::Claude, "next", "request", RECEIVED);
     let data = next["contextUpdate"].as_str().unwrap();
