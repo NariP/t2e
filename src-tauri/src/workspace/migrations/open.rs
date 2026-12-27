@@ -16,11 +16,22 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) const WAIT: Duration = if cfg!(test) {
-    Duration::from_millis(400)
-} else {
-    Duration::from_secs(10)
-};
+pub(super) const WAIT: Duration = Duration::from_secs(10);
+#[cfg(test)]
+thread_local! {
+    pub(super) static WAIT_IN_THIS_TEST: std::cell::Cell<Duration> =
+        const { std::cell::Cell::new(Duration::from_millis(400)) };
+}
+fn wait_for_others() -> Duration {
+    #[cfg(test)]
+    {
+        WAIT_IN_THIS_TEST.get()
+    }
+    #[cfg(not(test))]
+    {
+        WAIT
+    }
+}
 const UPGRADE_LIMIT: Duration = Duration::from_secs(120);
 fn behind(language: Language) -> String {
     language
@@ -74,7 +85,11 @@ fn attach(
     may_upgrade: bool,
 ) -> Result<Connection> {
     profile.ready = None;
-    let wait = if profile.waited { Duration::ZERO } else { WAIT };
+    let wait = if profile.waited {
+        Duration::ZERO
+    } else {
+        wait_for_others()
+    };
     let limit = Instant::now() + UPGRADE_LIMIT;
     let mut deadline = Instant::now() + wait;
     loop {
@@ -93,7 +108,7 @@ fn attach(
             }
         } else {
             super::progress::report(super::progress::Event::Waiting);
-            deadline = (Instant::now() + WAIT).min(limit);
+            deadline = (Instant::now() + wait_for_others()).min(limit);
         }
         profile.presence = None;
         if let Some(_gate) = barrier::exclusive(root)? {
@@ -102,7 +117,7 @@ fn attach(
                 if !bootstrap_empty(&mut db, root)? {
                     apply(&mut db, root, MIGRATIONS)?;
                 }
-                deadline = Instant::now() + WAIT;
+                deadline = Instant::now() + wait_for_others();
                 continue;
             }
         }
@@ -344,7 +359,7 @@ pub(super) fn restore_with(
             .into());
     }
     profile.presence = None;
-    let _gate = barrier::until(&root, WAIT, || {
+    let _gate = barrier::until(&root, wait_for_others(), || {
         let Some(gate) = barrier::exclusive(&root)? else {
             return Ok(None);
         };

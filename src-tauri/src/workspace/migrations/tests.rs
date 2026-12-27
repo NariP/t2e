@@ -517,6 +517,7 @@ fn opens_the_workspace_for_another_test_process() {
         return;
     };
     let _ = std::io::stdin().read(&mut [0]).unwrap();
+    open::WAIT_IN_THIS_TEST.set(open::WAIT);
     let found = model::database(Path::new(&root)).and_then(|db| version(&db));
     println!("\nopened {found:?}");
     std::io::stdout().flush().unwrap();
@@ -996,9 +997,14 @@ fn an_upgrade_waits_for_a_process_that_still_has_the_workspace_open() {
     assert!(reason.contains("background work"), "{reason}");
     assert_eq!(version(&Connection::open(file(&root)).unwrap()).unwrap(), 0);
     assert!(saved(&root).is_empty());
+    let a_second_wait_would_take = Duration::from_secs(20);
+    open::WAIT_IN_THIS_TEST.set(a_second_wait_would_take);
     let again = Instant::now();
     assert!(model::database(root.path()).is_err());
-    assert!(again.elapsed() < open::WAIT, "waits only once");
+    assert!(
+        again.elapsed() < a_second_wait_would_take / 2,
+        "waits only once"
+    );
     drop(other);
     let db = crate::test_support::until("the upgrade after the other process left", || {
         model::database(root.path()).ok()
