@@ -44,6 +44,7 @@ fn ocid(v: &str, kind: &str) -> bool {
     segment(v) && v.starts_with(&format!("ocid1.{kind}."))
 }
 fn validate(a: &Account, action: &Action) -> Result<(), String> {
+    let language = a.language;
     let valid = match action {
         Action::VercelRedeploy { deployment, .. } | Action::VercelPromote { deployment } => {
             super::cloud_services::uses_api_key(&a.service)
@@ -69,12 +70,17 @@ fn validate(a: &Account, action: &Action) -> Result<(), String> {
         }
     };
     if a.archived || !valid {
-        return Err("등록된 계정과 배포 대상을 확인해 주세요. Vercel 실행에는 금고의 API 키 연결이 필요해요.".into());
+        return Err(language.text("Check the registered account and deployment target and connect a Vercel API key in the Vault before running the deployment.", "등록된 계정과 배포 대상을 확인해 주세요. Vercel 실행에는 금고의 API 키 연결이 필요해요.").into());
     }
     if a.service == OCI
         && (!segment(&a.identity) || !(ocid(&a.scope, "tenancy") || ocid(&a.scope, "compartment")))
     {
-        return Err("Oracle 프로필과 컴파트먼트 범위를 확인해 주세요.".into());
+        return Err(language
+            .text(
+                "Check the profile and compartment scope.",
+                "Oracle 프로필과 컴파트먼트 범위를 확인해 주세요.",
+            )
+            .into());
     }
     Ok(())
 }
@@ -132,13 +138,19 @@ impl<'a> Provider<'a> {
         Self::with_base(a, token, vercel_base())
     }
     fn with_base(a: &'a Account, token: String, base: impl Into<String>) -> Result<Self, String> {
+        let language = a.language;
         if a.archived
             || !matches!(
                 (a.service.as_str(), a.kind.as_str()),
                 ("vercel", "api-key") | ("oci", "cli")
             )
         {
-            return Err("Vercel API 키 또는 Oracle CLI 계정을 선택해 주세요.".into());
+            return Err(language
+                .text(
+                    "Choose an API key for web deployment or a CLI account for pipeline deployment.",
+                    "Vercel API 키 또는 Oracle CLI 계정을 선택해 주세요.",
+                )
+                .into());
         }
         let mut p = Self {
             account: a,
@@ -149,7 +161,12 @@ impl<'a> Provider<'a> {
                 .timeout(Duration::from_secs(20))
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
-                .map_err(|_| "연결 초기화 실패")?,
+                .map_err(|_| {
+                    language.text(
+                        "The connection could not be initialized.",
+                        "연결 초기화 실패",
+                    )
+                })?,
         };
         if super::cloud_services::uses_api_key(&a.service)
             && !a.scope.is_empty()
@@ -157,7 +174,9 @@ impl<'a> Provider<'a> {
         {
             p.team = Some(if a.scope.starts_with("team_") {
                 if !segment(&a.scope) {
-                    return Err("팀 ID 오류".into());
+                    return Err(language
+                        .text("The team ID is invalid.", "팀 ID 오류")
+                        .into());
                 }
                 a.scope.clone()
             } else {
@@ -170,7 +189,7 @@ impl<'a> Provider<'a> {
                     .collect();
                 if found.len() != 1 || !segment(s(found[0], "id")) {
                     return Err(
-                        "등록한 Vercel 팀을 확인하지 못했어요. 범위를 넓혀 실행하지 않습니다."
+                        language.text("The registered team could not be verified, so the scope will not be expanded.", "등록한 Vercel 팀을 확인하지 못했어요. 범위를 넓혀 실행하지 않습니다.")
                             .into(),
                     );
                 }
@@ -180,8 +199,9 @@ impl<'a> Provider<'a> {
         Ok(p)
     }
     fn request(&self, path: &str, body: Option<Value>) -> Result<Value, String> {
-        let mut url =
-            reqwest::Url::parse(&format!("{}{path}", self.base)).map_err(|_| "Vercel 경로 오류")?;
+        let language = self.account.language;
+        let mut url = reqwest::Url::parse(&format!("{}{path}", self.base))
+            .map_err(|_| language.text("The request path is invalid.", "Vercel 경로 오류"))?;
         if let Some(t) = &self.team {
             url.query_pairs_mut().append_pair("teamId", t);
         }
@@ -197,22 +217,39 @@ impl<'a> Provider<'a> {
             2_000_000,
         )
         .map_err(|failure| match failure {
-            super::http::Failure::Send => "Vercel 응답을 확인하지 못했어요. 전송 후에는 재시도하지 말고 배포 목록을 확인해 주세요.",
-            super::http::Failure::Read => "응답 읽기 실패",
-            super::http::Failure::TooLarge => "응답 크기 초과",
+            super::http::Failure::Send => language.text("Check the deployment list before retrying because the request may already have been sent.", "Vercel 응답을 확인하지 못했어요. 전송 후에는 재시도하지 말고 배포 목록을 확인해 주세요."),
+            super::http::Failure::Read => language.text("The response could not be read.", "응답 읽기 실패"),
+            super::http::Failure::TooLarge => language.text("The response is too large.", "응답 크기 초과"),
         })?;
         let code = reply.status;
         if !(200..300).contains(&code) {
             return Err(match code {
-                401 | 403 => "Vercel 토큰 만료 또는 배포 권한을 확인해 주세요.".into(),
-                409 | 412 => "배포 상태가 바뀌었어요. 다시 조회해 주세요.".into(),
-                _ => format!("Vercel 요청 실패 (HTTP {code})"),
+                401 | 403 => language
+                    .text(
+                        "Check whether the token expired or deployment permissions are missing.",
+                        "Vercel 토큰 만료 또는 배포 권한을 확인해 주세요.",
+                    )
+                    .into(),
+                409 | 412 => language
+                    .text(
+                        "Refresh the list because the deployment status changed.",
+                        "배포 상태가 바뀌었어요. 다시 조회해 주세요.",
+                    )
+                    .into(),
+                _ => language.text(
+                    format!("The request failed with HTTP {code}."),
+                    format!("Vercel 요청 실패 (HTTP {code})"),
+                ),
             });
         }
         if reply.body.is_empty() {
             Ok(json!({}))
         } else {
-            serde_json::from_slice(&reply.body).map_err(|_| "Vercel 응답 형식 오류".into())
+            serde_json::from_slice(&reply.body).map_err(|_| {
+                language
+                    .text("The response format is invalid.", "Vercel 응답 형식 오류")
+                    .into()
+            })
         }
     }
 }
@@ -224,6 +261,7 @@ impl Api for Provider<'_> {
         self.request(path, Some(body))
     }
     fn oci(&self, args: &[&str]) -> Result<Value, String> {
+        let language = self.account.language;
         let a = self.account;
         let auth = if connectors::oci_security_session(&a.identity) {
             "security_token"
@@ -244,11 +282,15 @@ impl Api for Provider<'_> {
             "--read-timeout",
             "15",
         ]);
-        let out=connectors::run("oci",&command,None).map_err(|_|if auth=="security_token"{"Oracle 세션 만료 또는 권한 오류예요. Mac에서 해당 프로필의 2차 인증을 갱신해 주세요. 반복 로그인을 줄이려면 API 서명 키 프로필로 연결할 수 있어요.".to_string()}else{"Oracle API 서명 키·프로필·IAM 권한을 확인해 주세요.".to_string()})?;
+        let out=connectors::run("oci",&command,None).map_err(|_|if auth=="security_token"{language.text("Renew two-factor authentication for the Oracle profile on your Mac or connect a signing key profile to reduce repeated logins if your session expired or access was denied.", "Oracle 세션 만료 또는 권한 오류예요. Mac에서 해당 프로필의 2차 인증을 갱신해 주세요. 반복 로그인을 줄이려면 API 서명 키 프로필로 연결할 수 있어요.").to_string()}else{language.text("Check your API signing key, profile and IAM permissions.", "Oracle API 서명 키·프로필·IAM 권한을 확인해 주세요.").to_string()})?;
         if out.trim().is_empty() {
             Ok(json!({}))
         } else {
-            serde_json::from_str(&out).map_err(|_| "Oracle 응답 형식 오류".into())
+            serde_json::from_str(&out).map_err(|_| {
+                language
+                    .text("The response format is invalid.", "Oracle 응답 형식 오류")
+                    .into()
+            })
         }
     }
 }
@@ -262,8 +304,14 @@ fn stages(v: &Value) -> Vec<Value> {
     v.pointer("/deployment-execution-progress/deploy-stage-execution-progress").and_then(Value::as_object).into_iter().flat_map(|m|m.values()).filter(|p|s(p,"deploy-stage-type")=="MANUAL_APPROVAL"&&s(p,"status")=="IN_PROGRESS").map(|p|json!({"id":p["deploy-stage-id"],"name":p["deploy-stage-display-name"],"state":p["status"]})).collect()
 }
 fn compartment(v: &Value, a: &Account) -> Result<(), String> {
+    let language = a.language;
     if s(v, "compartment-id") != a.scope {
-        return Err("등록한 Oracle 컴파트먼트 밖의 대상이에요.".into());
+        return Err(language
+            .text(
+                "The target is outside the registered compartment.",
+                "등록한 Oracle 컴파트먼트 밖의 대상이에요.",
+            )
+            .into());
     }
     Ok(())
 }
@@ -274,49 +322,81 @@ fn oracle_get(
     flag: &str,
     id: &str,
 ) -> Result<Value, String> {
+    let language = a.language;
     let result = api.oci(&["devops", kind, "get", flag, id])?;
     let v = result["data"].clone();
     if s(&v, "id") != id {
-        return Err("Oracle 대상 ID가 일치하지 않아요.".into());
+        return Err(language
+            .text(
+                "The target ID does not match.",
+                "Oracle 대상 ID가 일치하지 않아요.",
+            )
+            .into());
     }
     compartment(&v, a)?;
     Ok(v)
 }
 fn inspect(api: &impl Api, a: &Account, action: &Action) -> Result<(Value, String), String> {
+    let language = a.language;
     validate(a, action)?;
     match action {
         Action::VercelRedeploy { deployment, .. } | Action::VercelPromote { deployment } => {
             let v = api.get(&format!("/v13/deployments/{deployment}"))?;
             let row = vercel_row(&v);
             if s(&row, "id") != deployment || !segment(s(&row, "project")) {
-                return Err("배포와 프로젝트 정보를 확인하지 못했어요.".into());
+                return Err(language
+                    .text(
+                        "The deployment and project could not be verified.",
+                        "배포와 프로젝트 정보를 확인하지 못했어요.",
+                    )
+                    .into());
             }
             if !["READY", "ERROR", "CANCELED"].contains(&s(&row, "state")) {
-                return Err("진행 중인 배포는 완료된 뒤 다시 선택해 주세요.".into());
+                return Err(language
+                    .text(
+                        "Choose this deployment again after it finishes.",
+                        "진행 중인 배포는 완료된 뒤 다시 선택해 주세요.",
+                    )
+                    .into());
             }
             if matches!(action, Action::VercelPromote { .. }) && s(&row, "state") != "READY" {
-                return Err("준비가 완료된 배포만 운영에 반영할 수 있어요.".into());
+                return Err(language
+                    .text(
+                        "Only ready deployments can go to production.",
+                        "준비가 완료된 배포만 운영에 반영할 수 있어요.",
+                    )
+                    .into());
             }
             let project = api.get(&format!("/v9/projects/{}", s(&row, "project")))?;
             if s(&project, "id") != s(&row, "project") {
-                return Err("프로젝트 응답 불일치".into());
+                return Err(language
+                    .text(
+                        "The project response does not match.",
+                        "프로젝트 응답 불일치",
+                    )
+                    .into());
             }
             let latest = matches!(action, Action::VercelRedeploy { latest: true, .. });
             if latest && s(&row, "branch").is_empty() {
-                return Err("브랜치 정보가 없는 배포예요. 같은 소스로 재배포하거나 콘솔에서 소스를 지정해 주세요.".into());
+                return Err(language.text("Redeploy from the same source or specify a source in the console because this deployment has no branch information.", "브랜치 정보가 없는 배포예요. 같은 소스로 재배포하거나 콘솔에서 소스를 지정해 주세요.").into());
             }
             let mut displayed = row.clone();
             if latest {
                 displayed["commit"] = Value::Null;
             }
-            let summary = json!({"deployment":displayed,"sourceMode":if latest{"선택한 브랜치의 실행 시점 최신 커밋"}else{"선택한 기존 배포의 소스"},"operation":if matches!(action,Action::VercelPromote{..}){"운영 반영 승인"}else{"재배포"},"environment":match action{Action::VercelRedeploy{production:false,..}=>"preview",_=>"production"},"rebuild":!matches!(action,Action::VercelPromote{..})||s(&row,"target")!="production","note":if latest{"확인 후에도 브랜치가 바뀔 수 있으며, 전송 시점의 최신 커밋을 빌드합니다. 운영 배포는 도메인 트래픽을 변경할 수 있어요."}else{"선택한 배포의 소스를 사용합니다. 운영 반영은 도메인 트래픽을 변경할 수 있어요."}});
+            let summary = json!({"deployment":displayed,"sourceMode":if latest{language.text("Latest commit on the selected branch at run time", "선택한 브랜치의 실행 시점 최신 커밋")}else{language.text("Source of the selected existing deployment", "선택한 기존 배포의 소스")},"operation":if matches!(action,Action::VercelPromote{..}){language.text("Approve promotion to production", "운영 반영 승인")}else{language.text("Redeploy", "재배포")},"environment":match action{Action::VercelRedeploy{production:false,..}=>"preview",_=>"production"},"rebuild":!matches!(action,Action::VercelPromote{..})||s(&row,"target")!="production","note":if latest{language.text("The branch can change after confirmation. The build uses the latest commit when sent. A production deployment can redirect domain traffic.", "확인 후에도 브랜치가 바뀔 수 있으며, 전송 시점의 최신 커밋을 빌드합니다. 운영 배포는 도메인 트래픽을 변경할 수 있어요.")}else{language.text("This uses the selected deployment’s source. Promotion to production can redirect domain traffic.", "선택한 배포의 소스를 사용합니다. 운영 반영은 도메인 트래픽을 변경할 수 있어요.")}});
             let fingerprint = crate::sha256_hex(json!([row, project]).to_string());
             Ok((summary, fingerprint))
         }
         Action::OracleRun { pipeline } => {
             let p = oracle_get(api, a, "deploy-pipeline", "--pipeline-id", pipeline)?;
             if s(&p, "lifecycle-state") != "ACTIVE" {
-                return Err("활성 Oracle 배포 파이프라인만 실행할 수 있어요.".into());
+                return Err(language
+                    .text(
+                        "Only active deployment pipelines can run.",
+                        "활성 Oracle 배포 파이프라인만 실행할 수 있어요.",
+                    )
+                    .into());
             }
             let st = api.oci(&[
                 "devops",
@@ -328,9 +408,14 @@ fn inspect(api: &impl Api, a: &Account, action: &Action) -> Result<(Value, Strin
                 "100",
             ])?;
             if st["opc-next-page"].is_string() {
-                return Err("단계가 100개를 초과해 전체 확인할 수 없어요.".into());
+                return Err(language
+                    .text(
+                        "There are more than 100 stages, so the full list could not be verified.",
+                        "단계가 100개를 초과해 전체 확인할 수 없어요.",
+                    )
+                    .into());
             }
-            let summary = json!({"pipeline":oracle_row(&p),"operation":"파이프라인 실행","note":"Oracle에 등록된 아티팩트와 기본 인자로 실행합니다. 서버·트래픽이 변경될 수 있어요.","stages":st["data"]["items"].as_array().into_iter().flatten().map(|v|json!({"name":v["display-name"],"type":v["deploy-stage-type"]})).collect::<Vec<_>>()});
+            let summary = json!({"pipeline":oracle_row(&p),"operation":language.text("Run pipeline", "파이프라인 실행"),"note":language.text("This uses the artifacts and default arguments registered in Oracle. It may change servers and traffic.", "Oracle에 등록된 아티팩트와 기본 인자로 실행합니다. 서버·트래픽이 변경될 수 있어요."),"stages":st["data"]["items"].as_array().into_iter().flatten().map(|v|json!({"name":v["display-name"],"type":v["deploy-stage-type"]})).collect::<Vec<_>>()});
             Ok((summary, crate::sha256_hex(json!([p, st]).to_string())))
         }
         Action::OracleApprove {
@@ -344,15 +429,25 @@ fn inspect(api: &impl Api, a: &Account, action: &Action) -> Result<(Value, Strin
             if s(&v, "lifecycle-state") != "IN_PROGRESS"
                 || !pending.iter().any(|p| s(p, "id") == stage)
             {
-                return Err("이 단계는 더 이상 수동 승인 대기가 아니에요.".into());
+                return Err(language
+                    .text(
+                        "This stage is no longer waiting for manual approval.",
+                        "이 단계는 더 이상 수동 승인 대기가 아니에요.",
+                    )
+                    .into());
             }
             let st = oracle_get(api, a, "deploy-stage", "--stage-id", stage)?;
             if st["deploy-pipeline-id"] != v["deploy-pipeline-id"]
                 || s(&st, "deploy-stage-type") != "MANUAL_APPROVAL"
             {
-                return Err("승인 단계가 배포 파이프라인과 일치하지 않아요.".into());
+                return Err(language
+                    .text(
+                        "The approval stage does not match the deployment pipeline.",
+                        "승인 단계가 배포 파이프라인과 일치하지 않아요.",
+                    )
+                    .into());
             }
-            let summary = json!({"deployment":oracle_row(&v),"stage":stage,"reason":reason,"operation":if *approve{"배포 승인"}else{"배포 거절"}});
+            let summary = json!({"deployment":oracle_row(&v),"stage":stage,"reason":reason,"operation":if *approve{language.text("Approve deployment", "배포 승인")}else{language.text("Deny deployment", "배포 거절")}});
             Ok((summary, crate::sha256_hex(json!([v, st]).to_string())))
         }
     }
@@ -428,9 +523,12 @@ fn list_api(
     org: &str,
     deployment: Option<&str>,
 ) -> Result<Value, String> {
+    let language = a.language;
     if let Some(id) = deployment {
         if a.service != OCI || !ocid(id, "devopsdeployment") {
-            return Err("Oracle 배포 ID 오류".into());
+            return Err(language
+                .text("The deployment ID is invalid.", "Oracle 배포 ID 오류")
+                .into());
         }
         let v = oracle_get(api, a, "deployment", "--deployment-id", id)?;
         let mut row = oracle_row(&v);
@@ -441,14 +539,22 @@ fn list_api(
         let v = api.get("/v6/deployments?limit=30")?;
         let rows = v["deployments"]
             .as_array()
-            .ok_or("Vercel 배포 목록 형식 오류")?
+            .ok_or(language.text(
+                "The deployment list is invalid.",
+                "Vercel 배포 목록 형식 오류",
+            ))?
             .iter()
             .map(vercel_row)
             .collect::<Vec<_>>();
         (rows, vec![], "api_key", v["pagination"]["next"].is_number())
     } else {
         if !segment(&a.identity) || !(ocid(&a.scope, "tenancy") || ocid(&a.scope, "compartment")) {
-            return Err("Oracle 프로필·컴파트먼트를 확인해 주세요.".into());
+            return Err(language
+                .text(
+                    "Check your profile and compartment.",
+                    "Oracle 프로필·컴파트먼트를 확인해 주세요.",
+                )
+                .into());
         }
         let p = api.oci(&[
             "devops",
@@ -547,10 +653,11 @@ impl Decisions {
         org: &str,
         action: Action,
     ) -> Result<Value, String> {
+        let language = a.language;
         let (summary, fingerprint) = inspect(api, a, &action)?;
         let prior = data.read(&audit_key(a, &action))?;
         if blocks(&prior, &action) {
-            return Err("이 대상은 이미 실행을 요청했어요. 새 배포를 선택하거나 콘솔에서 결과를 확인해 주세요.".into());
+            return Err(language.text("Choose another deployment or check the console for the result because a run was already requested for this target.", "이 대상은 이미 실행을 요청했어요. 새 배포를 선택하거나 콘솔에서 결과를 확인해 주세요.").into());
         }
         let ticket = Ticket {
             action,
@@ -570,14 +677,25 @@ impl Decisions {
         org: &str,
         id: &str,
     ) -> Result<Value, String> {
+        let language = a.language;
         let (t, _lock) = self.tickets.take(a, org, id)?;
         let key = audit_key(a, &t.action);
         if blocks(&data.read(&key)?, &t.action) {
-            return Err("이미 처리 시도한 요청이에요. 중복 전송하지 않습니다.".into());
+            return Err(language
+                .text(
+                    "This request was already attempted and will not be sent again.",
+                    "이미 처리 시도한 요청이에요. 중복 전송하지 않습니다.",
+                )
+                .into());
         }
         let (_, current) = inspect(api, a, &t.action)?;
         if current != t.fingerprint {
-            return Err("확인 후 대상이 바뀌었어요. 새 상태를 검토해 주세요.".into());
+            return Err(language
+                .text(
+                    "Review the new status because the target changed after confirmation.",
+                    "확인 후 대상이 바뀌었어요. 새 상태를 검토해 주세요.",
+                )
+                .into());
         }
         let mut audit = json!({"org":org,"accountId":a.id,"state":"unconfirmed","at":chrono::Utc::now().to_rfc3339(),"summary":t.summary});
         data.write(&key, audit.clone())?;
@@ -590,7 +708,7 @@ impl Decisions {
         }
         let saved = data.write(&key, audit).is_ok();
         Ok(
-            json!({"accepted":accepted,"result":result,"auditSaved":saved,"error":sent.err(),"message":if accepted{"서비스가 요청을 접수했어요. 배포·운영 반영 완료는 목록에서 확인해 주세요."}else{"전송 결과를 확인하지 못했어요. 자동 재전송하지 않습니다. 콘솔에서 상태를 확인해 주세요."}}),
+            json!({"accepted":accepted,"result":result,"auditSaved":saved,"error":sent.err(),"message":if accepted{language.text("The service accepted the request, so check the list to see whether deployment and promotion finished.", "서비스가 요청을 접수했어요. 배포·운영 반영 완료는 목록에서 확인해 주세요.")}else{language.text("Check the console for the unconfirmed result because the request will not be resent automatically.", "전송 결과를 확인하지 못했어요. 자동 재전송하지 않습니다. 콘솔에서 상태를 확인해 주세요.")}}),
         )
     }
 }

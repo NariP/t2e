@@ -4,6 +4,7 @@ use super::{
     tickets::Tickets,
     vault::{Account, Vault},
 };
+use crate::language::Language;
 use serde_json::{json, Value};
 use std::{sync::OnceLock, time::Duration};
 
@@ -25,12 +26,23 @@ fn segment(s: &str, max: usize) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
 }
 fn validate(a: &Account, project: &str, region: &str) -> Result<(), String> {
+    let language = a.language;
     if a.archived || a.service != SERVICE || a.kind != "cli" {
-        return Err("활성 GCP CLI 계정을 선택해 주세요.".into());
+        return Err(language
+            .text(
+                "Choose an active CLI account for the build project.",
+                "활성 GCP CLI 계정을 선택해 주세요.",
+            )
+            .into());
     }
     if !segment(project, 63) || !segment(region, 40) || (!a.scope.is_empty() && a.scope != project)
     {
-        return Err("등록 계정의 프로젝트·리전 범위를 확인해 주세요.".into());
+        return Err(language
+            .text(
+                "Check the project and region scope of the registered account.",
+                "등록 계정의 프로젝트·리전 범위를 확인해 주세요.",
+            )
+            .into());
     }
     Ok(())
 }
@@ -45,16 +57,20 @@ fn account(
     validate(&a, project, region)?;
     Ok(a)
 }
-fn build_id(id: &str) -> Result<(), String> {
-    uuid::Uuid::parse_str(id)
-        .map(|_| ())
-        .map_err(|_| "빌드 ID 형식 오류".into())
+fn build_id(language: Language, id: &str) -> Result<(), String> {
+    uuid::Uuid::parse_str(id).map(|_| ()).map_err(|_| {
+        language
+            .text("The build ID is invalid.", "빌드 ID 형식 오류")
+            .into()
+    })
 }
-fn decision(value: &str) -> Result<(), String> {
+fn decision(language: Language, value: &str) -> Result<(), String> {
     if ["APPROVED", "REJECTED"].contains(&value) {
         Ok(())
     } else {
-        Err("승인 또는 거절을 선택해 주세요.".into())
+        Err(language
+            .text("Choose Approve or Deny.", "승인 또는 거절을 선택해 주세요.")
+            .into())
     }
 }
 fn key(project: &str, region: &str, id: &str) -> String {
@@ -74,11 +90,16 @@ fn normalized(v: &Value, project: &str, region: &str) -> Value {
     url.query_pairs_mut().append_pair("project", project);
     json!({"id":id,"project":project,"region":region,"status":string(v,"/status"),"approvalState":string(v,"/approval/state"),"createdAt":string(v,"/createTime"),"trigger":string(v,"/buildTriggerId"),"repository":string(v,"/substitutions/REPO_NAME"),"branch":string(v,"/substitutions/BRANCH_NAME"),"tag":string(v,"/substitutions/TAG_NAME"),"commit":v.pointer("/sourceProvenance/resolvedRepoSource/commitSha").or_else(||v.pointer("/sourceProvenance/resolvedGitSource/revision")).or_else(||v.pointer("/substitutions/COMMIT_SHA")).and_then(Value::as_str).unwrap_or("").chars().take(100).collect::<String>(),"url":url.to_string(),"decision":string(v,"/approval/result/decision")})
 }
-fn pending(v: &Value) -> Result<(), String> {
+fn pending(language: Language, v: &Value) -> Result<(), String> {
     if v.pointer("/approval/state").and_then(Value::as_str) != Some("PENDING")
         || v["status"] != "PENDING"
     {
-        Err("더 이상 승인 대기 중인 빌드가 아니에요. 목록을 새로고침해 주세요.".into())
+        Err(language
+            .text(
+                "Refresh the list because this build is no longer waiting for approval.",
+                "더 이상 승인 대기 중인 빌드가 아니에요. 목록을 새로고침해 주세요.",
+            )
+            .into())
     } else {
         Ok(())
     }
@@ -90,11 +111,13 @@ trait Api {
     fn submit(&self, project: &str, region: &str, id: &str, decision: &str) -> Result<(), String>;
 }
 struct Google {
+    language: Language,
     client: reqwest::blocking::Client,
     token: zeroize::Zeroizing<String>,
 }
 impl Google {
     fn new(a: &Account) -> Result<Self, String> {
+        let language = a.language;
         let token = zeroize::Zeroizing::new(
             connectors::run(
                 "gcloud",
@@ -111,14 +134,25 @@ impl Google {
             .to_owned(),
         );
         if token.is_empty() {
-            return Err("Google 로그인 갱신이 필요해요.".into());
+            return Err(language
+                .text(
+                    "Sign in again to refresh the connection.",
+                    "Google 로그인 갱신이 필요해요.",
+                )
+                .into());
         }
         Ok(Self {
+            language: a.language,
             client: reqwest::blocking::Client::builder()
                 .timeout(Duration::from_secs(20))
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
-                .map_err(|_| "Google 연결 초기화 실패")?,
+                .map_err(|_| {
+                    language.text(
+                        "The connection could not be initialized.",
+                        "Google 연결 초기화 실패",
+                    )
+                })?,
             token,
         })
     }
@@ -129,8 +163,9 @@ impl Google {
         params: &[(&str, &str)],
         body: Option<Value>,
     ) -> Result<Value, String> {
+        let language = self.language;
         let mut url = reqwest::Url::parse(&format!("https://{host}{path}"))
-            .map_err(|_| "Google 경로 오류")?;
+            .map_err(|_| language.text("The request path is invalid.", "Google 경로 오류"))?;
         url.query_pairs_mut().extend_pairs(params.iter().copied());
         let reply = super::http::send(
             &self.client,
@@ -145,18 +180,19 @@ impl Google {
         )
         .map_err(|failure| match failure {
             super::http::Failure::Send => {
-                "Google 응답을 확인하지 못했어요. 전송 후에는 재시도하지 말고 상태를 조회해 주세요."
+                language.text("Check the build status before taking further action because the request was not confirmed and resending it could duplicate it.", "Google 응답을 확인하지 못했어요. 전송 후에는 재시도하지 말고 상태를 조회해 주세요.")
             }
-            super::http::Failure::Read => "Google 응답 읽기 실패",
-            super::http::Failure::TooLarge => "Google 응답 크기 초과",
+            super::http::Failure::Read => language.text("The response could not be read.", "Google 응답 읽기 실패"),
+            super::http::Failure::TooLarge => language.text("The response is too large.", "Google 응답 크기 초과"),
         })?;
         let status = reply.status;
         if !(200..300).contains(&status) {
-            return Err(match status{401=>"Google 로그인이 만료됐어요. 계정·금고에서 다시 연결해 주세요.".into(),403=>"Google 권한 또는 Cloud Build API 활성 상태를 확인해 주세요. 승인에는 cloudbuild.builds.approve 권한이 필요해요.".into(),404=>"빌드 또는 프로젝트·리전을 찾지 못했어요.".into(),409=>"빌드 상태가 변경됐어요. 상태를 다시 조회해 주세요.".into(),429=>"Google 요청 한도에 도달했어요.".into(),_=>format!("Google 요청 실패 (HTTP {status}). 콘솔에서 결과를 확인해 주세요.")});
+            return Err(match status{401=>language.text("Reconnect in Accounts & Vault because your sign-in expired.", "Google 로그인이 만료됐어요. 계정·금고에서 다시 연결해 주세요.").into(),403=>language.text("Check Google permissions and whether the Cloud Build API is enabled because approval requires the Cloud Build Approver role.", "Google 권한 또는 Cloud Build API 활성 상태를 확인해 주세요. 승인에는 cloudbuild.builds.approve 권한이 필요해요.").into(),404=>language.text("The build, project or region could not be found.", "빌드 또는 프로젝트·리전을 찾지 못했어요.").into(),409=>language.text("Check the status again because the build changed.", "빌드 상태가 변경됐어요. 상태를 다시 조회해 주세요.").into(),429=>language.text("You reached the request limit.", "Google 요청 한도에 도달했어요.").into(),_=>language.text(format!("Check the console for the result of the request that failed with HTTP {status}."), format!("Google 요청 실패 (HTTP {status}). 콘솔에서 결과를 확인해 주세요."))});
         }
         let bytes = reply.body;
-        let mut value: Value =
-            serde_json::from_slice(&bytes).map_err(|_| "Google 응답 형식 오류")?;
+        let mut value: Value = serde_json::from_slice(&bytes).map_err(|_| {
+            language.text("The response format is invalid.", "Google 응답 형식 오류")
+        })?;
         fn strip(v: &mut Value) {
             if let Some(map) = v.get_mut("substitutions").and_then(Value::as_object_mut) {
                 map.retain(|k, _| {
@@ -194,6 +230,7 @@ impl Api for Google {
             .is_some_and(|a| a.iter().any(|p| p == "cloudbuild.builds.approve")))
     }
     fn submit(&self, p: &str, r: &str, id: &str, d: &str) -> Result<(), String> {
+        let language = self.language;
         self.request(
             "cloudbuild.googleapis.com",
             &format!("/v1/projects/{p}/locations/{r}/builds/{id}:approve"),
@@ -202,7 +239,12 @@ impl Api for Google {
         )
         .and_then(|v| {
             if v.get("error").is_some() {
-                Err("Google이 승인 처리 오류를 반환했어요. 콘솔에서 상태를 확인해 주세요.".into())
+                Err(language
+                    .text(
+                        "Check the status in the console because the approval returned an error.",
+                        "Google이 승인 처리 오류를 반환했어요. 콘솔에서 상태를 확인해 주세요.",
+                    )
+                    .into())
             } else {
                 Ok(())
             }
@@ -211,9 +253,13 @@ impl Api for Google {
 }
 pub fn regions(vault: &Vault, org: &str, id: &str, project: &str) -> Result<Value, String> {
     let a = account(vault, org, id, project, "global")?;
+    let language = a.language;
     let api = Google::new(&a)?;
     let mut rows = std::collections::BTreeMap::new();
-    rows.insert("global".to_owned(), "공용 · global".to_owned());
+    rows.insert(
+        "global".to_owned(),
+        language.text("Global · global", "공용 · global").to_owned(),
+    );
     let mut token = String::new();
     for _ in 0..10 {
         let v = api.request(
@@ -244,7 +290,12 @@ pub fn regions(vault: &Vault, org: &str, id: &str, project: &str) -> Result<Valu
         }
     }
     if !token.is_empty() {
-        return Err("리전 목록을 모두 읽지 못했어요. 다시 시도해 주세요.".into());
+        return Err(language
+            .text(
+                "Try again because the complete region list could not be read.",
+                "리전 목록을 모두 읽지 못했어요. 다시 시도해 주세요.",
+            )
+            .into());
     }
     let options = rows
         .into_iter()
@@ -280,7 +331,7 @@ pub fn list(
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|b| pending(b).is_ok())
+        .filter(|b| pending(a.language, b).is_ok())
     {
         let mut row = normalized(b, project, region);
         row["attempt"] = data.read(&key(project, region, row["id"].as_str().unwrap_or("")))?;
@@ -313,6 +364,7 @@ impl Decisions {
         org: &str,
         req: BuildDecision,
     ) -> Result<Value, String> {
+        let language = a.language;
         let BuildDecision {
             project: p,
             region: r,
@@ -320,22 +372,27 @@ impl Decisions {
             decision: d,
         } = req;
         validate(a, p, r)?;
-        build_id(id)?;
-        decision(d)?;
+        build_id(a.language, id)?;
+        decision(a.language, d)?;
         let v = api.build(p, r, id)?;
         if v["id"] != id {
-            return Err("빌드 응답 ID가 일치하지 않아요.".into());
+            return Err(language
+                .text(
+                    "The build ID in the response does not match.",
+                    "빌드 응답 ID가 일치하지 않아요.",
+                )
+                .into());
         }
-        pending(&v)?;
+        pending(a.language, &v)?;
         if !api.permitted(p)? {
             return Err(
-                "이 계정에는 빌드 승인 권한이 없어요. Cloud Build Approver 권한을 확인해 주세요."
+                language.text("Check the Cloud Build Approver role because this account cannot approve builds.", "이 계정에는 빌드 승인 권한이 없어요. Cloud Build Approver 권한을 확인해 주세요.")
                     .into(),
             );
         }
         if !data.read(&key(p, r, id))?.is_null() {
             return Err(
-                "이미 처리 시도한 빌드예요. 중복 전송하지 않도록 콘솔에서 결과를 확인해 주세요."
+                language.text("Check the result in the console before resending because this build was already submitted.", "이미 처리 시도한 빌드예요. 중복 전송하지 않도록 콘솔에서 결과를 확인해 주세요.")
                     .into(),
             );
         }
@@ -359,18 +416,34 @@ impl Decisions {
         org: &str,
         ticket: &str,
     ) -> Result<Value, String> {
+        let language = a.language;
         let (t, _serial) = self.tickets.take(a, org, ticket)?;
         validate(a, &t.project, &t.region)?;
         if !data.read(&key(&t.project, &t.region, &t.id))?.is_null() {
-            return Err("이미 처리 시도한 빌드예요. 콘솔에서 결과를 확인해 주세요.".into());
+            return Err(language
+                .text(
+                    "Check the console for the result of the earlier attempt on this build.",
+                    "이미 처리 시도한 빌드예요. 콘솔에서 결과를 확인해 주세요.",
+                )
+                .into());
         }
         let before = api.build(&t.project, &t.region, &t.id)?;
-        pending(&before)?;
+        pending(a.language, &before)?;
         if fingerprint(&before) != t.fingerprint {
-            return Err("확인 후 빌드 정보가 바뀌었어요. 새 내용을 확인해 주세요.".into());
+            return Err(language
+                .text(
+                    "Review the new details because the build changed after confirmation.",
+                    "확인 후 빌드 정보가 바뀌었어요. 새 내용을 확인해 주세요.",
+                )
+                .into());
         }
         if !api.permitted(&t.project)? {
-            return Err("빌드 승인 권한이 없어요.".into());
+            return Err(language
+                .text(
+                    "You do not have permission to approve builds.",
+                    "빌드 승인 권한이 없어요.",
+                )
+                .into());
         }
         let mut audit = json!({"decision":t.decision,"state":"unconfirmed","at":chrono::Utc::now().to_rfc3339(),"accountId":a.id,"org":org});
         data.write(&key(&t.project, &t.region, &t.id), audit.clone())?;
@@ -391,7 +464,7 @@ impl Decisions {
             .write(&key(&t.project, &t.region, &t.id), audit.clone())
             .is_ok();
         Ok(
-            json!({"confirmed":confirmed,"decision":t.decision,"build":after.as_ref().map(|v|normalized(v,&t.project,&t.region)).unwrap_or_else(|_|normalized(&before,&t.project,&t.region)),"attempt":audit,"message":if confirmed {if t.decision=="APPROVED"{"승인이 반영됐어요. 빌드·배포 완료를 뜻하지는 않아요."}else{"거절이 반영됐어요."}}else{"처리 결과가 아직 확인되지 않았어요. 자동 재전송하지 않습니다. 콘솔에서 확인해 주세요."},"error":submitted.err().or_else(||after.err()),"auditSaved":persisted}),
+            json!({"confirmed":confirmed,"decision":t.decision,"build":after.as_ref().map(|v|normalized(v,&t.project,&t.region)).unwrap_or_else(|_|normalized(&before,&t.project,&t.region)),"attempt":audit,"message":if confirmed {if t.decision=="APPROVED"{language.text("Approval took effect, which does not mean the build or deployment finished.", "승인이 반영됐어요. 빌드·배포 완료를 뜻하지는 않아요.")}else{language.text("The build was denied.", "거절이 반영됐어요.")}}else{language.text("Check the console for the pending result because the request will not be sent again automatically.", "처리 결과가 아직 확인되지 않았어요. 자동 재전송하지 않습니다. 콘솔에서 확인해 주세요.")},"error":submitted.err().or_else(||after.err()),"auditSaved":persisted}),
         )
     }
 }
@@ -421,8 +494,11 @@ pub fn commit(
     ticket: &str,
 ) -> Result<Value, String> {
     let a = vault.account(org, id)?;
+    let language = a.language;
     if a.service != SERVICE || a.kind != "cli" {
-        return Err("GCP 계정을 선택해 주세요.".into());
+        return Err(language
+            .text("Choose a GCP account.", "GCP 계정을 선택해 주세요.")
+            .into());
     }
     DECISIONS
         .get_or_init(Default::default)
@@ -588,8 +664,8 @@ mod tests {
         assert_eq!(api.sent.get(), 1);
         assert!(validate(&a, "other-project", "global").is_err());
         assert!(validate(&a, "test-project", "../global").is_err());
-        assert!(build_id("x:approve").is_err());
-        assert!(decision("RUN").is_err());
+        assert!(build_id(Language::English, "x:approve").is_err());
+        assert!(decision(Language::English, "RUN").is_err());
     }
     #[test]
     fn normalized_metadata_excludes_secrets() {

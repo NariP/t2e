@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { useNow } from "@/lib/use-now";
@@ -10,7 +11,7 @@ type ConfirmationProps = {
   busy: boolean;
   disabled: boolean;
   confirmLabel: string;
-  countdown: string;
+  countdown: (time: string) => string;
   keepCloseButton?: boolean;
   expiredLabel?: string;
   onCancel: () => void;
@@ -25,11 +26,18 @@ export function DeploymentConfirmation({
   confirmLabel,
   countdown,
   keepCloseButton,
-  expiredLabel = "확인 시간이 지났어요. 닫고 다시 검토해 주세요.",
+  expiredLabel,
   onCancel,
   onConfirm,
   children,
 }: ConfirmationProps) {
+  const t = useText();
+  const expired =
+    expiredLabel ??
+    t(
+      "Time is up. Close this dialog and review again.",
+      "확인 시간이 지났어요. 닫고 다시 검토해 주세요.",
+    );
   const clock = useNow(1000, expiresAt != null);
   const remaining = Math.max(0, Math.ceil(((expiresAt ?? 0) - clock) / 1000));
   const time = `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, "0")}`;
@@ -50,12 +58,10 @@ export function DeploymentConfirmation({
         onInteractOutside={preventBusyClose}
       >
         {children}
-        <p className="build-approval-note">
-          {remaining || !expiredLabel ? `${time} ${countdown}` : expiredLabel}
-        </p>
+        <p className="build-approval-note">{remaining || !expired ? countdown(time) : expired}</p>
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={onCancel}>
-            취소
+            {t("Cancel", "취소")}
           </Button>
           <Button
             disabled={busy || disabled || !remaining}

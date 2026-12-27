@@ -32,3 +32,21 @@ fn an_injected_wrapping_key_opens_the_deployment_vault_even_in_an_isolated_profi
         b"synthetic-deploy-key"
     );
 }
+
+#[test]
+fn deployment_messages_follow_the_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = ProfileRoot(dir.path().to_owned());
+    let vault = Vault {
+        root: root.0.clone(),
+        organization: "personal".into(),
+    };
+    for (locale, expected) in [
+        ("ko", "작업을 실행할 조직을 선택해 주세요."),
+        ("en", "Choose an organization to run this task."),
+    ] {
+        root.write("onboarding", &json!({"language":locale}))
+            .unwrap();
+        assert_eq!(vault.account("all", "missing").unwrap_err(), expected);
+    }
+}

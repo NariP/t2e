@@ -76,6 +76,7 @@ test("deployment confirmation preserves cancel order, expiry and locking", async
     "<Panel/>",
     undefined,
     `
+ import { textFor } from "./lib/translation";
  import { DeploymentConfirmation } from "./components/deployment-confirmation";
  import { DialogTitle,DialogDescription } from "./components/ui/dialog";
  import {useState} from "react";
@@ -83,7 +84,7 @@ test("deployment confirmation preserves cancel order, expiry and locking", async
    const [busy,setBusy]=useState(false);
    const [expiresAt,setExpiry]=useState(()=>Date.now()+61000);
    return <DeploymentConfirmation expiresAt={expiresAt} busy={busy} disabled={false}
-    confirmLabel="승인" countdown="안에 확인 · 한 번만 처리" onCancel={()=>setExpiry(0)}
+    confirmLabel="승인" countdown={(time)=>textFor("ko")("{time} to confirm · Processed once","{time} 안에 확인 · 한 번만 처리",{time})} onCancel={()=>setExpiry(0)}
     onConfirm={()=>setBusy(true)}>
      <DialogTitle>확인</DialogTitle><DialogDescription>대상</DialogDescription>
      <button onClick={()=>setExpiry(Date.now()-2000)}>만료</button>

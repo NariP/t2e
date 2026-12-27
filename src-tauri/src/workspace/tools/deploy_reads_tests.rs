@@ -134,7 +134,7 @@ fn reads_refuse_other_organizations_wrong_services_and_missing_arguments_before_
     let f = fixture(true);
     let fake = Fake::default();
     for (action, args, expected) in [
-        ("cloud_releases", json!({"accountId":"site-b"}), "계정"),
+        ("cloud_releases", json!({"accountId":"site-b"}), "account"),
         (
             "github_actions",
             json!({"accountId":"site-a","repo":"owner/app"}),

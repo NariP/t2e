@@ -1,4 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
+import { type Text, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, optionalSync } from "@/lib/error-text";
 import { formatDateTime } from "@/lib/format";
@@ -10,9 +11,26 @@ import type {
   PreparedBuildDecision,
 } from "@/lib/ipc.generated";
 import { OrganizationName } from "@/lib/orgs";
+import { currentText } from "@/lib/translation";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { ArrowUpRight, Check, RefreshCw, ShieldCheck, TriangleAlert, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  approvalError,
+  auditFailure,
+  checking,
+  denyWarning,
+  desktopOnly,
+  empty,
+  limit,
+  loadError,
+  permission,
+  processed,
+  regionLoadError,
+  scope,
+  warning,
+} from "./cloud-build-approvals-text-policy";
+import { regionNames } from "./cloud-build-approvals-text-policy";
 import { DeploymentConfirmation, commitDeployment } from "./deployment-confirmation";
 import { Button } from "./ui/button";
 import { DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
@@ -25,6 +43,7 @@ type Prepared = PreparedBuildDecision;
 type Outcome = BuildDecisionReceipt;
 
 function ConsoleLink({ build }: { build: Build }) {
+  const t = useText();
   let href: string | undefined;
   optionalSync(() => {
     const u = new URL(build.url);
@@ -38,55 +57,48 @@ function ConsoleLink({ build }: { build: Build }) {
   });
   return href ? (
     <a href={href} target="_blank" rel="noopener noreferrer">
-      콘솔·변경 내용
+      {t("Console and changes", "콘솔·변경 내용")}
       <ArrowUpRight size={13} />
     </a>
   ) : null;
 }
 function BuildDetails({ build }: { build: Build }) {
+  const t = useText();
   return (
     <dl className="build-approval-details">
       <div>
-        <dt>빌드</dt>
+        <dt>{t("Build", "빌드")}</dt>
         <dd>{build.id}</dd>
       </div>
       <div>
-        <dt>프로젝트 · 리전</dt>
+        <dt>{t("Project · Region", "프로젝트 · 리전")}</dt>
         <dd>
           {build.project} · {build.region}
         </dd>
       </div>
       <div>
-        <dt>저장소</dt>
-        <dd>{build.repository || "제공되지 않음"}</dd>
+        <dt>{t("Repository", "저장소")}</dt>
+        <dd>{build.repository || t("Not provided", "제공되지 않음")}</dd>
       </div>
       <div>
-        <dt>브랜치·태그</dt>
-        <dd>{build.branch || build.tag || "제공되지 않음"}</dd>
+        <dt>{t("Branch or tag", "브랜치·태그")}</dt>
+        <dd>{build.branch || build.tag || t("Not provided", "제공되지 않음")}</dd>
       </div>
       <div>
-        <dt>커밋</dt>
-        <dd>{build.commit || "제공되지 않음 — 콘솔에서 확인해 주세요"}</dd>
+        <dt>{t("Commit", "커밋")}</dt>
+        <dd>
+          {build.commit ||
+            t("Not provided — check the console", "제공되지 않음 — 콘솔에서 확인해 주세요")}
+        </dd>
       </div>
       <div>
-        <dt>트리거</dt>
-        <dd>{build.trigger || "제공되지 않음"}</dd>
+        <dt>{t("Trigger", "트리거")}</dt>
+        <dd>{build.trigger || t("Not provided", "제공되지 않음")}</dd>
       </div>
     </dl>
   );
 }
-const regionNames: Record<string, string> = {
-  global: "공용",
-  "asia-northeast3": "서울",
-  "asia-northeast1": "도쿄",
-  "asia-northeast2": "오사카",
-  "asia-east1": "대만",
-  "asia-east2": "홍콩",
-  "asia-southeast1": "싱가포르",
-  "us-central1": "아이오와",
-  "us-west1": "오리건",
-  "europe-west1": "벨기에",
-};
+
 type RegionOption = { value: string; label: string };
 function compareRegions(a: RegionOption, b: RegionOption) {
   if (a.value === "global") return -1;
@@ -94,17 +106,19 @@ function compareRegions(a: RegionOption, b: RegionOption) {
   return a.value.localeCompare(b.value);
 }
 
-const regionOptions = (options: RegionOption[]) =>
+const regionOptions = (t: Text, options: RegionOption[]) =>
   options
     .map((o) => ({
       ...o,
-      label: regionNames[o.value] ? `${regionNames[o.value]} · ${o.value}` : o.label,
+      label: regionNames(t)[o.value] ? `${regionNames(t)[o.value]} · ${o.value}` : o.label,
     }))
     .sort(compareRegions);
 
-function confirmationLabel(pending: string, decision?: Prepared["decision"]) {
-  if (pending === "commit") return "처리 확인 중…";
-  return decision === "APPROVED" ? "승인하고 빌드 시작" : "이 빌드 거절";
+function confirmationLabel(t: Text, pending: string, decision?: Prepared["decision"]) {
+  if (pending === "commit") return t("Checking the result…", "처리 확인 중…");
+  return decision === "APPROVED"
+    ? t("Approve and start build", "승인하고 빌드 시작")
+    : t("Deny this build", "이 빌드 거절");
 }
 export function CloudBuildApprovals({
   org,
@@ -119,6 +133,7 @@ export function CloudBuildApprovals({
   initial?: BuildQueue;
   canExecute?: boolean;
 }) {
+  const t = useText();
   const [region, setRegion] = useState(initial?.region || "global");
   const [queue, setQueue] = useState<BuildQueue | null>(initial || null);
   const [loading, setLoading] = useState(false);
@@ -126,9 +141,10 @@ export function CloudBuildApprovals({
   const [prepared, setPrepared] = useState<Prepared | null>(null);
   const [pending, setPending] = useState("");
   const [outcome, setOutcome] = useState<Outcome | null>(null);
-  const [regions, setRegions] = useState<{ value: string; label: string }[]>([
-    { value: "global", label: "공용 · global" },
+  const [regionData, setRegionData] = useState<RegionOption[]>([
+    { value: "global", label: "global" },
   ]);
+  const regions = regionOptions(t, regionData);
   const [regionError, setRegionError] = useState("");
   const [regionLoading, setRegionLoading] = useState(false);
   const version = useRef(0);
@@ -145,7 +161,7 @@ export function CloudBuildApprovals({
             project,
           }),
         (e) => {
-          throw new Error(errorMessage(e, "Cloud Build 지역 목록을 불러오지 못했어요."));
+          throw new Error(errorMessage(e, regionLoadError(currentText(), "Cloud Build")));
         },
       ),
     [org, accountId, project],
@@ -170,7 +186,7 @@ export function CloudBuildApprovals({
       },
       (e) => {
         if (gen === version.current) {
-          setError(errorMessage(e, "Cloud Build 승인을 처리하지 못했어요."));
+          setError(errorMessage(e, approvalError(currentText(), "Cloud Build")));
           setQueue(null);
         }
       },
@@ -187,11 +203,11 @@ export function CloudBuildApprovals({
   };
   const regionScope = `${org}\n${accountId}\n${project}`;
   const queueScope = `${regionScope}\n${region}`;
-  const [regionsFor, setRegionsFor] = useState<string | null>(null);
+  const [regionsFor, setRegionDataFor] = useState<string | null>(null);
   const [queueFor, setQueueFor] = useState<string | null>(null);
   if (regionsFor !== regionScope) {
-    setRegionsFor(regionScope);
-    setRegions([{ value: "global", label: "공용 · global" }]);
+    setRegionDataFor(regionScope);
+    setRegionData([{ value: "global", label: "global" }]);
     if (usable) {
       setRegionLoading(true);
       setRegionError("");
@@ -210,10 +226,10 @@ export function CloudBuildApprovals({
     let live = true;
     void fetchRegions()
       .then((r) => {
-        if (live) setRegions(regionOptions(r.options));
+        if (live) setRegionData(r.options);
       })
       .catch((e) => {
-        if (live) setRegionError(errorMessage(e, "Cloud Build 정보를 불러오지 못했어요."));
+        if (live) setRegionError(errorMessage(e, loadError(currentText(), "Cloud Build")));
       })
       .finally(() => {
         if (live) setRegionLoading(false);
@@ -251,7 +267,7 @@ export function CloudBuildApprovals({
       },
       (e) => {
         if (gen === version.current)
-          setError(errorMessage(e, "Cloud Build 정보를 불러오지 못했어요."));
+          setError(errorMessage(e, loadError(currentText(), "Cloud Build")));
       },
       () => {
         preparing.current = false;
@@ -269,18 +285,21 @@ export function CloudBuildApprovals({
       setWorking: (v) => setPending(v ? "commit" : ""),
       close: () => setPrepared(null),
       report: setError,
-      failure: "Cloud Build 승인을 처리하지 못했어요.",
+      failure: approvalError(t, "Cloud Build"),
       reload: load,
     });
   };
   const canReview = canExecute && queue?.canApprove && !pending;
   return (
-    <section className="build-approvals" aria-label="Cloud Build 승인 대기">
+    <section
+      className="build-approvals"
+      aria-label={t("Cloud Build approvals", "Cloud Build 승인 대기")}
+    >
       <header>
         <div>
           <h3>
             <ShieldCheck size={16} />
-            빌드 승인 대기
+            {t("Builds waiting for approval", "빌드 승인 대기")}
           </h3>
           <p>
             {project} · {queue?.account.label || "GCP"} · Cloud Build
@@ -289,7 +308,7 @@ export function CloudBuildApprovals({
         <Button
           variant="ghost"
           size="icon-sm"
-          aria-label="빌드 승인 목록 새로고침"
+          aria-label={t("Refresh build approvals", "빌드 승인 목록 새로고침")}
           disabled={!usable || loading || !!pending}
           onClick={() => void load()}
         >
@@ -297,15 +316,19 @@ export function CloudBuildApprovals({
         </Button>
       </header>
       {!usable ? (
-        <p className="build-approval-note">승인·거절은 Mac 티투이의 확인창에서 처리할 수 있어요.</p>
+        <p className="build-approval-note">{desktopOnly(t)}</p>
       ) : (
         <>
-          {!canExecute && <p className="build-approval-note">이 기기는 조회 전용이에요.</p>}
+          {!canExecute && (
+            <p className="build-approval-note">
+              {t("This device is read-only.", "이 기기는 조회 전용이에요.")}
+            </p>
+          )}
           <div className="build-region">
             <label>
-              빌드 리전
+              {t("Build region", "빌드 리전")}
               <Select
-                label="Cloud Build 리전"
+                label={t("Cloud Build region", "Cloud Build 리전")}
                 value={region}
                 options={
                   regions.some((r) => r.value === region)
@@ -316,7 +339,9 @@ export function CloudBuildApprovals({
                 disabled={!!pending || regionLoading}
               />
             </label>
-            {regionLoading && <output data-inline="span">리전 불러오는 중…</output>}
+            {regionLoading && (
+              <output data-inline="span">{t("Loading regions…", "리전 불러오는 중…")}</output>
+            )}
             {regionError && (
               <Button
                 variant="outline"
@@ -324,27 +349,29 @@ export function CloudBuildApprovals({
                 onClick={() => {
                   void loadRegions()
                     .then((r) => {
-                      if (r) setRegions(regionOptions(r.options));
+                      if (r) setRegionData(r.options);
                     })
                     .catch((e) =>
-                      setRegionError(errorMessage(e, "Cloud Build 승인을 처리하지 못했어요.")),
+                      setRegionError(errorMessage(e, approvalError(currentText(), "Cloud Build"))),
                     )
                     .finally(() => setRegionLoading(false));
                 }}
               >
-                리전 다시 불러오기
+                {t("Reload regions", "리전 다시 불러오기")}
               </Button>
             )}
           </div>
           {regionError && (
-            <p className="build-approval-warning">리전 목록을 가져오지 못했어요. {regionError}</p>
+            <p className="build-approval-warning">
+              {t(
+                "Could not load the region list. {error}",
+                "리전 목록을 가져오지 못했어요. {error}",
+                { error: regionError },
+              )}
+            </p>
           )}
-          <p className="build-approval-note">
-            선택한 리전만 조회해요. 승인하면 설정된 빌드·배포가 실행되고 비용이 발생할 수 있어요.
-          </p>
-          {loading && (
-            <output className="build-approval-note">대기 빌드와 계정 권한 확인 중…</output>
-          )}
+          <p className="build-approval-note">{scope(t)}</p>
+          {loading && <output className="build-approval-note">{checking(t)}</output>}
           {error && (
             <ErrorLine>
               <TriangleAlert size={15} />
@@ -359,32 +386,36 @@ export function CloudBuildApprovals({
               <strong>{outcome.message}</strong>
               <span>{outcome.build.id}</span>
               {outcome.error && !outcome.confirmed && <ErrorLine>{outcome.error}</ErrorLine>}
-              {!outcome.auditSaved && (
-                <p>결과 기록 저장을 완료하지 못했어요. 재전송하지 말고 콘솔을 확인해 주세요.</p>
-              )}
+              {!outcome.auditSaved && <p>{auditFailure(t)}</p>}
               <ConsoleLink build={outcome.build} />
             </output>
           )}
           {queue && !loading && (
             <>
               <p className="build-approval-note">
-                {formatDateTime(queue.checkedAt)} 확인 · {queue.region} · {queue.rows.length}
-                {queue.limited ? "+" : ""}개 대기
+                {t(
+                  "Checked {date} · {region} · {count} waiting",
+                  "{date} 확인 · {region} · {count}개 대기",
+                  {
+                    date: formatDateTime(queue.checkedAt),
+                    region: queue.region,
+                    count: queue.rows.length + (queue.limited ? "+" : ""),
+                  },
+                )}
               </p>
               {!queue.canApprove && (
                 <p className="build-approval-warning">
-                  {queue.permissionError ||
-                    "현재 계정에는 승인 권한이 없어요. Cloud Build Approver 권한을 확인해 주세요."}
+                  {queue.permissionError || permission(t, "Cloud Build")}
                 </p>
               )}
-              {!queue.rows.length && (
-                <p className="build-approval-empty">이 리전에 승인 대기 중인 빌드가 없어요.</p>
-              )}
+              {!queue.rows.length && <p className="build-approval-empty">{empty(t)}</p>}
               {queue.rows.map((build) => (
                 <article className="build-approval-row" key={build.id}>
                   <div className="build-approval-title">
                     <strong>{build.repository || build.trigger || build.id.slice(0, 8)}</strong>
-                    <StatusBadge tone="warning">승인 대기</StatusBadge>
+                    <StatusBadge tone="warning">
+                      {t("Waiting for approval", "승인 대기")}
+                    </StatusBadge>
                   </div>
                   <BuildDetails build={build} />
                   <div className="build-approval-actions">
@@ -397,7 +428,7 @@ export function CloudBuildApprovals({
                         onClick={() => void review(build, "REJECTED")}
                       >
                         <X size={14} />
-                        거절
+                        {t("Deny", "거절")}
                       </Button>
                       <Button
                         variant="outline"
@@ -406,24 +437,17 @@ export function CloudBuildApprovals({
                         onClick={() => void review(build, "APPROVED")}
                       >
                         <Check size={14} />
-                        승인
+                        {t("Approve", "승인")}
                       </Button>
                     </div>
                   </div>
-                  {pending === build.id && <output>최신 상태 확인 중…</output>}
-                  {build.attempt && (
-                    <p className="build-approval-warning">
-                      이 빌드는 이미 처리 시도했어요. 중복 전송하지 않도록 콘솔에서 결과를 확인해
-                      주세요.
-                    </p>
+                  {pending === build.id && (
+                    <output>{t("Checking the latest status…", "최신 상태 확인 중…")}</output>
                   )}
+                  {build.attempt && <p className="build-approval-warning">{processed(t)}</p>}
                 </article>
               ))}
-              {queue.limited && (
-                <p className="build-approval-note">
-                  최대 50개를 표시했어요. 나머지는 Google Cloud 콘솔에서 확인해 주세요.
-                </p>
-              )}
+              {queue.limited && <p className="build-approval-note">{limit(t, "Google Cloud")}</p>}
             </>
           )}
         </>
@@ -432,19 +456,21 @@ export function CloudBuildApprovals({
         expiresAt={prepared?.expiresAt}
         busy={!!pending}
         disabled={!canExecute}
-        confirmLabel={confirmationLabel(pending, prepared?.decision)}
-        countdown="안에 확인 · 한 번만 처리"
+        confirmLabel={confirmationLabel(t, pending, prepared?.decision)}
+        countdown={(time) =>
+          t("{time} to confirm · Processed only once", "{time} 안에 확인 · 한 번만 처리", { time })
+        }
         onCancel={() => setPrepared(null)}
         onConfirm={confirm}
       >
         <DialogHeader>
           <DialogTitle>
-            {prepared?.decision === "APPROVED" ? "이 빌드를 승인할까요?" : "이 빌드를 거절할까요?"}
+            {prepared?.decision === "APPROVED"
+              ? t("Approve this build?", "이 빌드를 승인할까요?")
+              : t("Deny this build?", "이 빌드를 거절할까요?")}
           </DialogTitle>
           <DialogDescription>
-            {prepared?.decision === "APPROVED"
-              ? "설정된 빌드·배포가 시작될 수 있어요. 프로젝트와 커밋을 확인해 주세요."
-              : "이 빌드는 실행되지 않아요. 되돌리려면 새 빌드가 필요할 수 있어요."}
+            {prepared?.decision === "APPROVED" ? warning(t) : denyWarning(t)}
           </DialogDescription>
         </DialogHeader>
         {prepared && (

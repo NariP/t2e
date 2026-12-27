@@ -42,11 +42,22 @@ impl<T> Default for Tickets<T> {
 
 impl<T> Tickets<T> {
     pub(super) fn hold(&self, a: &Account, org: &str, item: T) -> Result<(String, i64), String> {
+        let language = a.language;
         let now = chrono::Utc::now().timestamp_millis();
-        let mut open = self.open.lock().map_err(|_| "확인창 상태 오류")?;
+        let mut open = self.open.lock().map_err(|_| {
+            language.text(
+                "The confirmation state could not be accessed.",
+                "확인창 상태 오류",
+            )
+        })?;
         open.retain(|_, t| t.expires > now);
         if open.len() >= LIMIT {
-            return Err("열린 확인 요청이 너무 많아요.".into());
+            return Err(language
+                .text(
+                    "Too many confirmation requests are open.",
+                    "열린 확인 요청이 너무 많아요.",
+                )
+                .into());
         }
         let ticket = uuid::Uuid::new_v4().to_string();
         let expires = now + LIFETIME_MS;
@@ -70,16 +81,35 @@ impl<T> Tickets<T> {
         org: &str,
         ticket: &str,
     ) -> Result<(T, MutexGuard<'_, ()>), String> {
+        let language = a.language;
         let held = self
             .open
             .lock()
-            .map_err(|_| "확인창 상태 오류")?
+            .map_err(|_| {
+                language.text(
+                    "The confirmation state could not be accessed.",
+                    "확인창 상태 오류",
+                )
+            })?
             .remove(ticket)
-            .ok_or("이미 사용했거나 만료된 확인창이에요. 다시 열어 주세요.")?;
+            .ok_or(language.text(
+                "Reopen the confirmation because it was already used or has expired.",
+                "이미 사용했거나 만료된 확인창이에요. 다시 열어 주세요.",
+            ))?;
         if !held.binds(a, org, chrono::Utc::now().timestamp_millis()) {
-            return Err("계정·권한 범위가 바뀌었거나 확인 시간이 지났어요.".into());
+            return Err(language
+                .text(
+                    "The account or permissions changed or the confirmation expired.",
+                    "계정·권한 범위가 바뀌었거나 확인 시간이 지났어요.",
+                )
+                .into());
         }
-        let serial = self.serial.lock().map_err(|_| "실행 잠금 오류")?;
+        let serial = self.serial.lock().map_err(|_| {
+            language.text(
+                "The execution lock could not be acquired.",
+                "실행 잠금 오류",
+            )
+        })?;
         Ok((held.item, serial))
     }
 

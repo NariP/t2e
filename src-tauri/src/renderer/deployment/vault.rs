@@ -1,3 +1,4 @@
+use crate::language::Language;
 use crate::{organizations::vault, profile::ProfileRoot};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -28,6 +29,8 @@ impl vault::WrappingKey for ProfileKey {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Account {
+    #[serde(skip, default = "Language::system")]
+    pub(super) language: Language,
     pub id: String,
     pub org: String,
     pub service: String,
@@ -43,6 +46,10 @@ pub struct Vault {
     organization: String,
 }
 impl Vault {
+    pub(super) fn language(&self) -> Language {
+        Language::read(&self.root)
+    }
+
     fn require_add_on(root: &ProfileRoot) -> Result<(), String> {
         let manifest: Value = serde_json::from_str(include_str!(
             "../../../../addons/deployment-dashboard/artifact.json"
@@ -81,9 +88,15 @@ impl Vault {
             .map(Option::unwrap_or_default)
     }
     pub fn accounts(&self, org: &str) -> Result<Vec<Account>, String> {
+        let language = self.language();
         let dir = self.directory()?;
         if org != self.organization {
-            return Err("배포 조직이 변경됐어요.".into());
+            return Err(language
+                .text(
+                    "The deployment organization changed.",
+                    "배포 조직이 변경됐어요.",
+                )
+                .into());
         }
         let visible = |id: &str| {
             crate::today::dialogue::privacy(&self.root, id).is_ok()
@@ -92,7 +105,12 @@ impl Vault {
                     .is_some_and(|rows| rows.iter().any(|o| o["id"] == id))
         };
         if org != "all" && !(org == "personal" && dir.is_null()) && !visible(org) {
-            return Err("사용 가능한 배포 조직을 선택해 주세요.".into());
+            return Err(language
+                .text(
+                    "Choose an available deployment organization.",
+                    "사용 가능한 배포 조직을 선택해 주세요.",
+                )
+                .into());
         }
         Ok(dir["accounts"]
             .as_array()
@@ -112,6 +130,7 @@ impl Vault {
                     return None;
                 }
                 Some(Account {
+                    language,
                     id: row["id"].as_str()?.into(),
                     org: if org == "all" { owner } else { org }.into(),
                     service: row["service"].as_str()?.into(),
@@ -130,13 +149,23 @@ impl Vault {
             .collect())
     }
     pub fn account(&self, org: &str, id: &str) -> Result<Account, String> {
+        let language = self.language();
         if org == "all" {
-            return Err("작업을 실행할 조직을 선택해 주세요.".into());
+            return Err(language
+                .text(
+                    "Choose an organization to run this task.",
+                    "작업을 실행할 조직을 선택해 주세요.",
+                )
+                .into());
         }
-        self.accounts(org)?
-            .into_iter()
-            .find(|a| a.id == id)
-            .ok_or("이 조직에서 사용할 수 없는 계정입니다.".into())
+        self.accounts(org)?.into_iter().find(|a| a.id == id).ok_or(
+            language
+                .text(
+                    "This account is unavailable in this organization.",
+                    "이 조직에서 사용할 수 없는 계정입니다.",
+                )
+                .into(),
+        )
     }
     pub fn api_key_for_collection(
         &self,
@@ -145,9 +174,15 @@ impl Vault {
         service: &str,
         _interactive: bool,
     ) -> Result<String, String> {
+        let language = self.language();
         let account = self.account(org, id)?;
         if service != "vercel" || account.service != service || account.kind != "api-key" {
-            return Err("배포 계정의 서비스 또는 인증 방식이 변경됐어요.".into());
+            return Err(language
+                .text(
+                    "The deployment account’s service or authentication method changed.",
+                    "배포 계정의 서비스 또는 인증 방식이 변경됐어요.",
+                )
+                .into());
         }
         let dir = self.directory()?;
         let entries = crate::artifacts::handle(
@@ -181,11 +216,19 @@ impl Vault {
                 .flatten()
             })
             .next()
-            .ok_or("배포 커넥터에서 이 조직의 Vercel 계정을 먼저 연결해 주세요.")?;
+            .ok_or(language.text(
+                "Connect this organization’s account in the deployment connector first.",
+                "배포 커넥터에서 이 조직의 Vercel 계정을 먼저 연결해 주세요.",
+            ))?;
         let bytes = self.secret(&reference)?;
-        std::str::from_utf8(&bytes)
-            .map(str::to_owned)
-            .map_err(|_| "유효한 배포 서비스 키를 연결해 주세요.".into())
+        std::str::from_utf8(&bytes).map(str::to_owned).map_err(|_| {
+            language
+                .text(
+                    "Connect a valid deployment service key.",
+                    "유효한 배포 서비스 키를 연결해 주세요.",
+                )
+                .into()
+        })
     }
 }
 

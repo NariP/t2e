@@ -220,24 +220,27 @@ fn uncertain_dispatch_survives_restart_and_second_panel() {
 }
 #[test]
 fn schemas_validate_dispatch_and_typed_inputs() {
-    let inputs = yaml_inputs(YAML.as_bytes()).unwrap();
+    let inputs = yaml_inputs(Language::English, YAML.as_bytes()).unwrap();
     let schema = json!({"inputs":inputs});
-    assert!(validated_inputs(&schema, &json!({"target":"unknown"})).is_err());
-    assert!(validated_inputs(&schema, &json!({"enabled":"false"})).is_err());
-    assert!(validated_inputs(&schema, &json!({"count":"2"})).is_err());
-    assert!(validated_inputs(&schema, &json!({"unknown":"x"})).is_err());
+    assert!(validated_inputs(Language::English, &schema, &json!({"target":"unknown"})).is_err());
+    assert!(validated_inputs(Language::English, &schema, &json!({"enabled":"false"})).is_err());
+    assert!(validated_inputs(Language::English, &schema, &json!({"count":"2"})).is_err());
+    assert!(validated_inputs(Language::English, &schema, &json!({"unknown":"x"})).is_err());
     assert_eq!(
-        validated_inputs(&schema, &json!({})).unwrap()["enabled"],
+        validated_inputs(Language::English, &schema, &json!({})).unwrap()["enabled"],
         false
     );
-    assert!(yaml_inputs(b"on: [push, pull_request]").is_err());
-    assert_eq!(yaml_inputs(b"on: workflow_dispatch").unwrap(), json!([]));
+    assert!(yaml_inputs(Language::English, b"on: [push, pull_request]").is_err());
     assert_eq!(
-        yaml_inputs(b"on: [push, workflow_dispatch]").unwrap(),
+        yaml_inputs(Language::English, b"on: workflow_dispatch").unwrap(),
         json!([])
     );
     assert_eq!(
-        yaml_inputs(b"'on':\n  workflow_dispatch:").unwrap(),
+        yaml_inputs(Language::English, b"on: [push, workflow_dispatch]").unwrap(),
+        json!([])
+    );
+    assert_eq!(
+        yaml_inputs(Language::English, b"'on':\n  workflow_dispatch:").unwrap(),
         json!([])
     );
 }
@@ -249,8 +252,8 @@ fn scope_and_paths_are_not_arbitrary() {
     }
     assert!(validate(&a, "owner/app").is_ok());
     for r in ["--force", "main?x=y", "../../main", "main\n"] {
-        assert!(ref_checked(r).is_err())
+        assert!(ref_checked(Language::English, r).is_err())
     }
-    assert!(ref_checked("feature/test").is_ok());
-    assert!(number(0).is_err());
+    assert!(ref_checked(Language::English, "feature/test").is_ok());
+    assert!(number(Language::English, 0).is_err());
 }
