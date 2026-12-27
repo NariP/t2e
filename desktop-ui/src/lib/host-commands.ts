@@ -198,12 +198,10 @@ export async function hostCommand(command: string, args: Record<string, unknown>
       });
       return result.subscription;
     }
-    case "delete_archived_sessions": {
-      const review = await invoke<{ ticket: string }>("archived_preview", {
-        selected: args.sessionIds,
-      });
-      return invoke("archived_clean", { ticket: review.ticket });
-    }
+    case "preview_archived_sessions":
+      return invoke("archived_preview", { selected: args.sessionIds });
+    case "delete_archived_sessions":
+      return invoke("archived_clean", { ticket: args.ticket });
     case "edit_followup":
     case "hold_followup":
     case "delete_followup":

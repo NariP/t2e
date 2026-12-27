@@ -346,14 +346,16 @@ fn diff_place(cwd: &Path, rel: &str) -> Result<(PathBuf, String)> {
 }
 const FINDER_NOTES: &str = ".DS_Store";
 
+fn pending_changes(dir: &Path) -> Result<Vec<u8>> {
+    command(
+        dir,
+        &["status", "--porcelain", "--untracked-files=normal"],
+        4 * 1024 * 1024,
+    )
+}
 fn removable(tree: &Path) -> Result<bool> {
     let clean = |dir: &Path| -> Result<bool> {
-        Ok(command(
-            dir,
-            &["status", "--porcelain", "--untracked-files=normal"],
-            4 * 1024 * 1024,
-        )?
-        .is_empty()
+        Ok(pending_changes(dir)?.is_empty()
             && !line(
                 dir,
                 &[
@@ -386,30 +388,27 @@ fn removable(tree: &Path) -> Result<bool> {
     Ok(true)
 }
 fn remove_tree(source: &Path, tree: &Path) -> Result<()> {
+    remove_checkout(source, tree, false)
+}
+fn remove_checkout(source: &Path, tree: &Path, confirmed: bool) -> Result<()> {
+    let remove = |repo: &Path, dir: &Path| -> Result<()> {
+        let path = dir.to_str().ok_or("Invalid worktree path.")?;
+        let mut args = vec!["worktree", "remove"];
+        if confirmed {
+            args.push("--force");
+        }
+        args.extend(["--", path]);
+        command(repo, &args, 16384)?;
+        Ok(())
+    };
     if is_repository(tree) {
-        command(
-            source,
-            &[
-                "worktree",
-                "remove",
-                "--",
-                tree.to_str().ok_or("Invalid worktree path.")?,
-            ],
-            16384,
-        )?;
-        return Ok(());
+        return remove(source, tree);
     }
     for (name, dir) in tree_members(tree)? {
-        command(
-            &source.join(name),
-            &[
-                "worktree",
-                "remove",
-                "--",
-                dir.to_str().ok_or("Invalid worktree path.")?,
-            ],
-            16384,
-        )?;
+        remove(&source.join(name), &dir)?
+    }
+    if confirmed {
+        return fs::remove_dir_all(tree).map_err(err);
     }
     let _ = fs::remove_file(tree.join(FINDER_NOTES));
     fs::remove_dir(tree).map_err(err)
@@ -493,13 +492,17 @@ fn directory_state(db: &Connection, thread: &str, tree: &Path, source: &Path) ->
     };
     Ok(json!({"active":active,"path":path}))
 }
-fn tree_lock(parent: &Path, thread: &str) -> Result<File> {
+fn open_tree_lock(parent: &Path, thread: &str) -> Result<File> {
     let lock = OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
         .open(parent.join(format!("{thread}.lock")))
         .map_err(err)?;
+    Ok(lock)
+}
+fn tree_lock(parent: &Path, thread: &str) -> Result<File> {
+    let lock = open_tree_lock(parent, thread)?;
     flock(&lock, FlockOperation::LockExclusive).map_err(err)?;
     Ok(lock)
 }
@@ -1423,6 +1426,7 @@ pub async fn project_git(
 
 #[path = "project_git_parked.rs"]
 mod parked;
+pub(crate) use parked::{cleanup, Cleanup};
 pub use parked::{park_after_archive, park_archived, park_archived_in_background, revive_for_run};
 
 #[cfg(test)]

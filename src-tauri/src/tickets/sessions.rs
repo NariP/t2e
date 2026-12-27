@@ -232,6 +232,9 @@ fn draft(
                     language.text(format!("{attachments}"), format!("{attachments}개")),
                 ));
             }
+            if let Some(losses) = review["warnings"].as_array() {
+                warnings.extend(losses.iter().filter_map(Value::as_str).map(str::to_owned));
+            }
             payload["review"] = review;
             warnings.push(
                 language

@@ -256,7 +256,9 @@ test("renderer passes the reviewed archive ticket and the exact queue edit preco
     {
       async invoke(command, args) {
         calls.push([command, args]);
-        if (command === "archived_preview") return { ticket: "review-1" };
+        if (command === "archived_preview") {
+          return { ticket: "review-1", warnings: ["local files"] };
+        }
         if (command === "archived_clean" || command === "workspace_mutate") return null;
         throw Error(`Unexpected native command: ${command}`);
       },
@@ -265,7 +267,13 @@ test("renderer passes the reviewed archive ticket and the exact queue edit preco
   );
   t.after(ui.close);
   const host = ui.doc.defaultView.testHost;
-  await host("delete_archived_sessions", { sessionIds: ["archived-a"] });
+  const preview = await host("preview_archived_sessions", { sessionIds: ["archived-a"] });
+  assert.deepEqual(Array.from(preview.warnings), ["local files"]);
+  assert.equal(
+    calls.some(([command]) => command === "archived_clean"),
+    false,
+  );
+  await host("delete_archived_sessions", { sessionIds: ["archived-a"], ticket: preview.ticket });
   await host("edit_followup", {
     sessionId: "chat-b",
     messageId: "12",

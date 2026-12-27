@@ -913,10 +913,16 @@ pub(super) fn mutate_data(db: &mut Connection, m: Mutation) -> Result<super::Mut
             Reply::Empty
         }
         Mutation::DeleteThread { id } => {
+            let cleanup =
+                crate::organizations::project_git::cleanup(&tx, std::slice::from_ref(&id))?;
+            if !cleanup.warnings.is_empty() {
+                return Err(cleanup.warnings.join("\n"));
+            }
             changed(
                 tx.execute("DELETE FROM threads WHERE id=? AND archived=1", [id])
                     .map_err(error)?,
             )?;
+            cleanup.execute()?;
             Reply::Empty
         }
         Mutation::LocalExchange { id, text, answer } => {

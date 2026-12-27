@@ -175,6 +175,7 @@ pub struct ArchiveReview {
     ticket: String,
     sessions: Vec<media::Session>,
     attachments: Vec<media::Media>,
+    warnings: Vec<String>,
 }
 #[tauri::command(async)]
 pub fn archived_preview(
@@ -193,6 +194,7 @@ pub fn archived_preview(
         ticket,
         sessions: review.sessions,
         attachments: review.attachments,
+        warnings: review.warnings,
     })
 }
 #[tauri::command(async)]

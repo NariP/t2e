@@ -448,3 +448,108 @@ fn an_unconfirmed_run_is_recorded_in_the_display_language() {
         "확인되지 않은 실행: 실행 도중 앱이 꺼져 결과를 확인하지 못했어요. 대상의 상태를 직접 확인해 주세요."
     );
 }
+
+fn deletion_fixture() -> (Fixture, std::path::PathBuf) {
+    let f = fixture();
+    crate::organizations::project_git::tests::repository(f._folders[0].path());
+    crate::organizations::project_git::isolate_for_task(f.profile.path(), &f.db, &f.sibling)
+        .unwrap();
+    let tree = f.profile.path().join("worktrees").join(&f.sibling);
+    f.db.execute("UPDATE threads SET archived=1 WHERE id=?", [&f.sibling])
+        .unwrap();
+    (f, tree)
+}
+
+#[test]
+fn deletion_work_clean() {
+    let (f, tree) = deletion_fixture();
+    let ticket = prepare(&f, "delete", &[&f.sibling]);
+    let result = commit(f.profile.path(), &ticket).unwrap();
+    assert_eq!(result["state"], "done", "{result}");
+    assert!(!tree.exists());
+    assert!(!tree.with_extension("kept").exists());
+    assert!(f._folders[0].path().join("example").exists());
+    assert!(!f._folders[0]
+        .path()
+        .join(".git/refs/heads/bot")
+        .join(&f.sibling[..8])
+        .exists());
+}
+
+#[test]
+fn deletion_work_dirty() {
+    let (mut f, tree) = deletion_fixture();
+    let before =
+        crate::storage::media::plan_sessions(&f.db, std::slice::from_ref(&f.sibling)).unwrap();
+    assert!(before.warnings.is_empty());
+    std::fs::write(tree.join("example"), "edit").unwrap();
+    assert!(crate::storage::media::erase(&mut f.db, &before).is_err());
+    assert_eq!(
+        std::fs::read_to_string(tree.join("example")).unwrap(),
+        "edit"
+    );
+    assert!(model::mutate(
+        &mut f.db,
+        serde_json::from_value(json!({"kind":"deleteThread","id":f.sibling})).unwrap()
+    )
+    .is_err());
+    verify_loss(&f, &tree, "uncommitted");
+}
+
+fn verify_loss(f: &Fixture, tree: &Path, warning: &str) {
+    speak(f, "en");
+    let root = f.profile.path();
+    let ticket = prepare(f, "delete", &[&f.sibling]);
+    assert!(review(root, &ticket).unwrap()["warnings"]
+        .to_string()
+        .contains(warning));
+    cancel(root, &ticket).unwrap();
+    assert_eq!(archived(f, &f.sibling), Some(true));
+    assert!(tree.exists());
+    let next = prepare(f, "delete", &[&f.sibling]);
+    assert_eq!(commit(root, &next).unwrap()["state"], "done");
+    assert!(!tree.exists());
+    assert_eq!(archived(f, &f.sibling), None);
+}
+
+#[test]
+fn deletion_work_kept() {
+    let (f, tree) = deletion_fixture();
+    let shelf = tree.with_extension("kept");
+    std::fs::create_dir(&shelf).unwrap();
+    std::fs::write(shelf.join("local"), "saved").unwrap();
+    verify_loss(&f, &shelf, "local");
+    assert!(!tree.exists());
+}
+
+#[test]
+fn deletion_work_commit() {
+    let (f, tree) = deletion_fixture();
+    assert!(std::process::Command::new("git")
+        .current_dir(&tree)
+        .args([
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=a@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "unique"
+        ])
+        .status()
+        .unwrap()
+        .success());
+    crate::organizations::project_git::park_archived(f.profile.path()).unwrap();
+    assert!(!tree.exists());
+    let branch = f._folders[0]
+        .path()
+        .join(".git/refs/heads/bot")
+        .join(&f.sibling[..8]);
+    verify_loss(&f, &branch, "only");
+    assert!(!f._folders[0]
+        .path()
+        .join(".git/refs/heads/bot")
+        .join(&f.sibling[..8])
+        .exists());
+}

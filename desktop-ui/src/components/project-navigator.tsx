@@ -19,10 +19,10 @@ import { workspaceLoaded, workspaceStore } from "@/lib/workspace-store";
 import { FolderPlus, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { pickFolder } from "../features/workspace/api";
+import { ArchiveDeletion } from "./archive-deletion";
 import { OrganizationTagSelect } from "./organization-tag-select";
 import { ProjectNavItem } from "./project-nav-item";
 import { type NavRow, NavSessionRow } from "./project-nav-row";
-import { deleteQuestion } from "./project-navigator-text";
 import type { WorkSeed } from "./project-workspace";
 import { SideNavigator } from "./side-navigator";
 import { Button } from "./ui/button";
@@ -162,14 +162,14 @@ export function ProjectNavigator({
   const groups = groupByOrg(listedProjects, ({ project }) => project.org, t, organizations);
   const selectSession = (id: string, on: boolean) =>
     setSelected((old) => (on ? [...old, id] : old.filter((x) => x !== id)));
-  async function deleteSelected() {
+  async function deleteSelected(ticket: string) {
     if (!selectedRows.length) return;
     setDeleting(true);
     setError("");
     const ids = selectedRows.map((s) => s.id);
     await attempt(
       async () => {
-        await call("delete_archived_sessions", { sessionIds: ids });
+        await call("delete_archived_sessions", { sessionIds: ids, ticket });
         setSelected([]);
         setDeleteOpen(false);
         await workspaceStore.refresh();
@@ -232,36 +232,14 @@ export function ProjectNavigator({
       }
       after={
         <>
-          <Dialog
+          <ArchiveDeletion
             open={deleteOpen}
-            onOpenChange={(v) => {
-              if (!deleting) setDeleteOpen(v);
-            }}
-          >
-            <DialogContent>
-              <DialogTitle>{t("Delete archived chats", "보관한 대화 삭제")}</DialogTitle>
-              <DialogDescription>{deleteQuestion(t, selectedRows.length)}</DialogDescription>
-              <ul className="archive-delete-list">
-                {selectedRows.map((s) => (
-                  <li key={s.id}>{s.title}</li>
-                ))}
-              </ul>
-              <ErrorLine>{error}</ErrorLine>
-              <div className="project-remove-actions">
-                <Button variant="outline" disabled={deleting} onClick={() => setDeleteOpen(false)}>
-                  {t("Cancel", "취소")}
-                </Button>
-                <Button
-                  disabled={deleting || !selectedRows.length}
-                  onClick={() => void deleteSelected()}
-                >
-                  {deleting
-                    ? t("Deleting…", "삭제 중…")
-                    : t("Delete {count}", "{count}개 삭제", { count: selectedRows.length })}
-                </Button>
-              </div>
-            </DialogContent>
-          </Dialog>
+            setOpen={setDeleteOpen}
+            rows={selectedRows}
+            deleting={deleting}
+            onDelete={deleteSelected}
+            error={error}
+          />
           <Dialog
             open={!!removing}
             onOpenChange={(v) => {

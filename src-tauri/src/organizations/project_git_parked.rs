@@ -423,6 +423,10 @@ fn record(db: &Connection, thread: &str, state: &str, branches: &KeptBranches) -
     Ok(())
 }
 
+#[path = "project_git_delete.rs"]
+mod deletion;
+pub(crate) use deletion::{cleanup, Cleanup};
+
 fn park(root: &Path, db: &mut Connection, thread: &str) -> Result<Outcome> {
     usable_thread(thread)?;
     let sharers = sharing(db, thread)?;

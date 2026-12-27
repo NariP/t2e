@@ -49,6 +49,8 @@ pub struct Session {
 pub struct Review {
     pub sessions: Vec<Session>,
     pub attachments: Vec<Media>,
+    pub warnings: Vec<String>,
+    pub revisions: Vec<String>,
 }
 pub fn validate_name(name: &str) -> Result<()> {
     if name.is_empty()
@@ -223,6 +225,14 @@ pub(super) fn archived(db: &Connection) -> Result<Vec<Session>> {
     rows.collect::<rusqlite::Result<_>>().map_err(error)
 }
 pub fn plan_sessions(db: &Connection, selected: &[String]) -> Result<Review> {
+    let cleanup = crate::organizations::project_git::cleanup(db, selected)?;
+    review_sessions(db, selected, &cleanup)
+}
+fn review_sessions(
+    db: &Connection,
+    selected: &[String],
+    cleanup: &crate::organizations::project_git::Cleanup,
+) -> Result<Review> {
     let ids: BTreeSet<_> = selected.iter().collect();
     let sessions: Vec<_> = archived(db)?
         .into_iter()
@@ -252,6 +262,8 @@ pub fn plan_sessions(db: &Connection, selected: &[String]) -> Result<Review> {
         }
     }
     Ok(Review {
+        warnings: cleanup.warnings.clone(),
+        revisions: cleanup.revisions.clone(),
         sessions,
         attachments,
     })
@@ -265,13 +277,15 @@ pub fn erase(db: &mut Connection, review: &Review) -> Result<()> {
         .iter()
         .map(|s| s.id.clone())
         .collect::<Vec<_>>();
-    if plan_sessions(&tx, &selected)? != *review {
+    let cleanup = crate::organizations::project_git::cleanup(&tx, &selected)?;
+    if review_sessions(&tx, &selected, &cleanup)? != *review {
         return Err("Session references changed. Review cleanup again.".into());
     }
     for id in &selected {
         tx.execute("DELETE FROM threads WHERE id=? AND archived=1", [id])
             .map_err(error)?;
     }
+    cleanup.execute()?;
     tx.commit().map_err(error)?;
     for id in selected {
         crate::agent_desktop::clear_thread(db.path(), &id);
