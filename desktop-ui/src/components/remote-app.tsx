@@ -956,7 +956,7 @@ export default function RemoteApp() {
                   <article className="tool-card" key={a.id}>
                     <h3>{a.title}</h3>
                     <p>{a.details}</p>
-                    <p>GitHub 연결은 Mac에서 진행해 주세요.</p>
+                    <p>{t("Connect GitHub on the Mac.", "GitHub 연결은 Mac에서 진행해 주세요.")}</p>
                   </article>
                 );
               return <ApprovalCard key={a.id} approval={a} disabled={disabled} onAnswer={answer} />;

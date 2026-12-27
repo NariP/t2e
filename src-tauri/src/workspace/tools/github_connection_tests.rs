@@ -3,7 +3,7 @@ use crate::workspace::{
     model::{database, decisions},
     tools::{call, login_code_tests::no_secret},
 };
-fn setup() -> tempfile::TempDir {
+pub(super) fn setup() -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();
     let db = database(root.path()).unwrap();
     db.execute_batch("INSERT INTO spaces(id,name,kind,org,path,connected) VALUES('sp','Project','project','mint','',1);INSERT INTO threads(id,space_id,title) VALUES('one','sp','First'),('two','sp','Second');").unwrap();

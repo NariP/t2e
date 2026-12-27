@@ -39,6 +39,7 @@ const weatherReply = z.object({
 type Place = z.infer<typeof placeReply>;
 type Weather = z.infer<typeof weatherReply>;
 
+const weatherSource = "Open-Meteo";
 export function WeatherPanel() {
   const t = useText();
   const hostLocationAvailable = nativeWorkspace && !remoteWorkspace;
@@ -163,8 +164,11 @@ export function WeatherPanel() {
           : t("Use current Mac location", "현재 Mac 위치 사용")}
       </Button>
       <p>
-        한 번 허용하면 오전 브리핑에서도 현재 Mac 위치로 조회해요. 위치 이력은 저장하지 않으며, 약
-        1km 단위의 좌표로 Open-Meteo 날씨를 확인해요.
+        {t(
+          "Once you allow access, the morning briefing also uses this Mac's current location. Location history isn't saved. {source} receives coordinates rounded to about 1 km.",
+          "한 번 허용하면 오전 브리핑에서도 현재 Mac 위치로 조회해요. 위치 이력은 저장하지 않으며, 약 1km 단위의 좌표로 {source} 날씨를 확인해요.",
+          { source: weatherSource },
+        )}
       </p>
       {remoteWorkspace && (
         <p>
@@ -223,7 +227,7 @@ export function WeatherPanel() {
         </>
       )}
       <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">
-        Weather data by Open-Meteo
+        Weather data by {weatherSource}
       </a>
     </div>
   );

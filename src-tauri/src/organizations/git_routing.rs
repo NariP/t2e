@@ -175,7 +175,8 @@ fn with_pinned_gh(root: &Path, login: Option<&str>, mut routing: Routing) -> Rou
         return routing;
     };
     let added = (|| -> Result<()> {
-        let (host, key) = super::gh_accounts::host_token(login)?;
+        let (host, key) =
+            super::gh_accounts::host_token(crate::language::Language::read(root), login)?;
         let host = host
             .host_str()
             .ok_or("Unsupported GitHub host.")?

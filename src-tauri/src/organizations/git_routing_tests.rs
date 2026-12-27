@@ -699,7 +699,10 @@ esac
     .unwrap();
     fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
     FAKE.set(Some((gh, f.server.origin.clone())));
-    assert_eq!(accounts().unwrap(), ["active", "chosen"]);
+    assert_eq!(
+        accounts(crate::language::Language::English).unwrap(),
+        ["active", "chosen"]
+    );
     let profile = ProfileRoot(f.root.clone());
     let mut doc = profile.read("organizations").unwrap().unwrap();
     doc["accounts"] = json!([]);
@@ -769,10 +772,21 @@ git push origin HEAD:main > "$OUT/push" 2>&1; printf '%s' "$?" > "$OUT/status""#
     doc["git"]["profiles"][1]["cliLogin"] = json!("revoked");
     profile.write("organizations", &doc).unwrap();
     let requests = f.server.seen.lock().unwrap().requests;
+    profile
+        .write("onboarding", &json!({"language":"ko"}))
+        .unwrap();
     let failed = run_in(&f, &second, &push);
     assert_ne!(failed.files["status"], "0");
     assert!(failed.files["push"].contains("다시 연결"));
     assert!(!failed.files["push"].contains(OTHER_TOKEN));
+    profile
+        .write("onboarding", &json!({"language":"en"}))
+        .unwrap();
+    let english = run_in(&f, &second, &push);
+    assert_ne!(english.files["status"], "0");
+    assert!(english.files["push"]
+        .contains("Reconnect the selected GitHub account to verify its credentials."));
+    assert!(!english.files["push"].contains(OTHER_TOKEN));
     assert_eq!(requests, f.server.seen.lock().unwrap().requests);
     FAKE.set(None);
 }

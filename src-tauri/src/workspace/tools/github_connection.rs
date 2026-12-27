@@ -9,7 +9,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::Path;
 
-pub(crate) const TITLE: &str = "GitHub 연결";
+pub(crate) fn title(db: &Connection) -> &'static str {
+    crate::language::Language::for_database(db).text("Connect GitHub", "GitHub 연결")
+}
 pub(crate) fn requested(text: &str) -> bool {
     let normalized = text
         .trim_end_matches(['.', '!', '?'])
@@ -126,11 +128,18 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
             "This conversation is read-only. Choose an organization to check GitHub status.".into(),
         );
     }
+    let language = crate::language::Language::for_database(ctx.db);
     let title = match action {
-        "connect" | "status" => TITLE,
-        "bind" => "GitHub 저장소별 계정 지정",
-        "unbind" => "GitHub 저장소별 지정 해제",
-        "disconnect" => "GitHub 연결 해제",
+        "connect" | "status" => title(ctx.db),
+        "bind" => language.text(
+            "Assign an account per repository",
+            "GitHub 저장소별 계정 지정",
+        ),
+        "unbind" => language.text(
+            "Clear the account for this repository",
+            "GitHub 저장소별 지정 해제",
+        ),
+        "disconnect" => language.text("Disconnect GitHub", "GitHub 연결 해제"),
         _ => return Err("Unknown GitHub connection action.".into()),
     };
     let run: String = ctx
@@ -185,12 +194,33 @@ pub(crate) fn transcript<'a>(
         return Ok(text.into());
     }
     let result: Value = serde_json::from_str(text).map_err(error)?;
+    let language = crate::language::Language::for_database(db);
     Ok(match result["account"].as_str() {
-        Some(login) => format!("연결됨 · @{login}").into(),
-        None => "GitHub 연결 해제됨".into(),
+        Some(login) => format!("{} · @{login}", language.text("Connected", "연결됨")).into(),
+        None => language
+            .text("GitHub disconnected", "GitHub 연결 해제됨")
+            .into(),
     })
 }
 
 #[cfg(test)]
 #[path = "github_connection_tests.rs"]
 mod tests;
+
+#[test]
+fn remaining_copy_github_card() {
+    use crate::language::{pretend_system_language, Language};
+    for (lang, expected) in [
+        (Language::English, "Connect GitHub"),
+        (Language::Korean, "GitHub 연결"),
+    ] {
+        pretend_system_language(lang);
+        let temp = tests::setup();
+        let db = crate::workspace::model::database(temp.path()).unwrap();
+        let opts =
+            serde_json::from_value(json!({"runner":"codex","model":"","effort":null})).unwrap();
+        show(&db, "one", "id", title(&db), &opts).unwrap();
+        let card = decisions::pending(&db, None, Some("one")).unwrap();
+        assert_eq!(card[0]["prompt"], expected);
+    }
+}

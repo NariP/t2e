@@ -1,9 +1,6 @@
+import type { Text } from "../../lib/translation.ts";
 import { type RunnerId, runnerChoices } from "../onboarding/model.ts";
-import {
-  defaultReviewer,
-  isDefaultReviewer,
-  providerById,
-} from "../onboarding/runner-definitions.ts";
+import { isDefaultReviewer, providerById } from "../onboarding/runner-definitions.ts";
 import {
   type Preferences,
   type Tier,
@@ -38,10 +35,10 @@ export function preferenceNames() {
     ]),
   ];
 }
-export function truth(raw: string) {
+export function truth(t: Text, raw: string) {
   if (/^(true|on|yes|켜기|켜|켬)$/iu.test(raw)) return true;
   if (/^(false|off|no|끄기|꺼|끔)$/iu.test(raw)) return false;
-  throw Error("Choose true or false (켜기 / 끄기).");
+  throw Error(t("Choose true or false.", "Choose true or false (켜기 / 끄기)."));
 }
 const booleans = {
   "sidebar.collapsed": "sidebarCollapsed",
@@ -80,12 +77,12 @@ export function preferenceValue(s: Preferences, key: string): string {
   const values = field === "model" ? s.models : s.efforts;
   return values[runner] || "default";
 }
-export function setPreferenceValue(s: Preferences, key: string, raw: string): Preferences {
+export function setPreferenceValue(t: Text, s: Preferences, key: string, raw: string): Preferences {
   if (!preferenceNames().includes(key)) throw Error("Unknown preference.");
-  if (key in booleans) return { ...s, [booleans[key as keyof typeof booleans]]: truth(raw) };
+  if (key in booleans) return { ...s, [booleans[key as keyof typeof booleans]]: truth(t, raw) };
   switch (key) {
     case "privacy.enabled":
-      return { ...s, privacy: { ...s.privacy, enabled: truth(raw) } };
+      return { ...s, privacy: { ...s.privacy, enabled: truth(t, raw) } };
     case "ui.theme":
       if (raw === "system" || raw === "light" || raw === "dark") return { ...s, theme: raw };
       throw Error("Choose system, light or dark.");

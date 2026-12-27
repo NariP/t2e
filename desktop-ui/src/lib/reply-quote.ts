@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { currentText } from "./translation.ts";
 export type Quote = { messageId: string; author: string; text: string; task?: string };
 const useQuotes = create<Record<string, Quote>>(() => ({}));
 export function setQuote(sessionId: string, quote: Quote | null) {
@@ -19,9 +20,10 @@ export function quoteText(message: string, selected: string) {
 }
 export function withQuote(prompt: string, quote: Quote | undefined) {
   if (!quote) return prompt;
+  const t = currentText();
   const about = quote.task
     ? `${quote.author} (sessionId: ${quote.task})`
-    : `${quote.author}의 메시지에 답글`;
+    : t("Reply to {author}’s message", "{author}의 메시지에 답글", { author: quote.author });
   return `> ${about}:\n${quote.text
     .split("\n")
     .map((line) => `> ${line}`)

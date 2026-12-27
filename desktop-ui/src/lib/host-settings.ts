@@ -22,7 +22,7 @@ import {
 } from "../features/organizations/tier-presets";
 import type { TierTable } from "./model-tiers";
 import { PROVIDERS, providerById } from "./providers";
-import { type Text, textError } from "./translation.ts";
+import { type Text, currentText, textError } from "./translation.ts";
 
 const keys = new Map(
   Object.entries({
@@ -93,7 +93,7 @@ export async function rendererSettings(items?: unknown) {
         const key = keys.get(row.key);
         if (!key || typeof row.value !== "string")
           throw textError((t) => t("This setting isn't supported.", "지원하지 않는 설정입니다."));
-        return setPreferenceValue(next, key, row.value);
+        return setPreferenceValue(currentText(), next, key, row.value);
       }, previous),
     ),
   );

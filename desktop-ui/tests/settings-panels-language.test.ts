@@ -495,3 +495,74 @@ test("the organization tag picker follows the display language", async (t) => {
     expected: { en: ["Organization tag"], ko: ["조직 태그"] },
   });
 });
+
+for (const [name, component, en, ko] of [
+  [
+    "ConnectorPanel",
+    '<ConnectorPanel org="all" onOpenBrowser={() => {}} onAccounts={() => {}} />',
+    ["Search connectors", "Accounts & vault", "All connections"],
+    ["커넥터 검색", "계정·금고", "모든 연결"],
+  ],
+  [
+    "ChatConnectorDraft",
+    '<ChatConnectorDraft id="demo" canExecute={false} />',
+    ["Connector preview"],
+    ["커넥터 미리보기"],
+  ],
+  [
+    "ConnectorImport",
+    "<ConnectorImport onImported={() => {}} />",
+    ["Import definitions"],
+    ["정의 가져오기"],
+  ],
+  [
+    "ConnectorAccount",
+    '<ConnectorAccount service="telegram" org="all" />',
+    ["Choose an organization before connecting an account."],
+    ["연결할 조직을 선택한 뒤 계정을 연결해 주세요."],
+  ],
+  [
+    "LocalConnector",
+    '<><LocalConnector service="git-profiles" org="all"/><LocalConnector service="system" org="all"/></>',
+    ["Git profiles", "System status", "Check status"],
+    ["Git 프로필", "시스템 상태", "상태 확인"],
+  ],
+  [
+    "FigmaConnectionPanel",
+    "<FigmaConnectionPanel />",
+    ["Agent connection", "Check connection", "Sign in"],
+    ["에이전트 연결", "연결 상태 확인", "로그인"],
+  ],
+  [
+    "ChatTelegram",
+    '<ChatTelegram org="personal" canExecute={false} />',
+    ["You can connect Telegram in a chat in the Mac app."],
+    ["텔레그램 연결은 Mac 앱의 대화에서 할 수 있어요."],
+  ],
+] as const) {
+  test(`remaining copy in ${name} follows the display language`, async (t) => {
+    const path = name
+      .replace(/([a-z])([A-Z])/gu, "$1-$2")
+      .toLowerCase()
+      .replace("-panel", name === "FigmaConnectionPanel" ? "" : "-panel")
+      .replace("chat-", "chat-blocks/");
+    await bothLanguages(t, {
+      setup: `import { ${name} } from "./components/${path}";`,
+      component,
+      replies: {
+        connector_catalog: () => [
+          {
+            id: "gh",
+            name: "GitHub",
+            adapter: "browser",
+            url: "https://example.test",
+            capabilities: [],
+          },
+        ],
+        artifact_list: () => [],
+      },
+      ready: { en: en[0], ko: ko[0] },
+      expected: { en: [...en], ko: [...ko] },
+    });
+  });
+}

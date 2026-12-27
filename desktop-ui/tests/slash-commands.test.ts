@@ -25,8 +25,8 @@ test("launcher searches command names and Korean labels", () => {
   assert.equal(new Set(slashCommands.map((c) => c.name)).size, slashCommands.length);
 });
 test("/storage and /memory-reset turn into requests while panel commands send nothing", () => {
-  assert.equal(slashRequest(" /storage "), STORAGE_REQUEST);
-  assert.equal(slashRequest(" /memory-reset "), MEMORY_RESET_REQUEST);
+  assert.equal(slashRequest(" /storage "), STORAGE_REQUEST(textFor("ko")));
+  assert.equal(slashRequest(" /memory-reset "), MEMORY_RESET_REQUEST(textFor("ko")));
   assert.equal(slashRequest("/usage"), null);
   assert.equal(slashRequest("/storage now"), null);
   assert.ok(filterSlash("/저장", textFor("ko")).some((c) => c.name === "storage"));

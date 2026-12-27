@@ -634,3 +634,20 @@ test("errors and notes that only the model reads stay English in a Korean displa
     assert.doesNotMatch(line, /[가-힣]/u, line);
   }
 });
+
+test("GitHub risk reasons follow the display language", (t) => {
+  const cases = [
+    ["gh repo delete", "Deletes from GitHub.", "GitHub에서 지워요"],
+    ["gh secret set", "Changes a GitHub secret.", "GitHub 비밀 값을 바꿔요"],
+    ["gh release create", "Applies changes to GitHub.", "GitHub에 반영해요"],
+  ];
+  const { en, ko } = both(t, () => cases.map(([command]) => classifyShell(command).reason));
+  assert.deepEqual(
+    ko,
+    cases.map((row) => row[2]),
+  );
+  assert.deepEqual(
+    en,
+    cases.map((row) => row[1]),
+  );
+});

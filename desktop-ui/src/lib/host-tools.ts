@@ -105,7 +105,12 @@ export async function connectorResources(args: Args) {
       checkedAt: new Date().toISOString(),
     };
   }
-  throw Error("이 조직의 리소스 조회 커넥터에 선택한 계정을 연결해 주세요.");
+  throw textError((t) =>
+    t(
+      "Link the chosen account to this organization's resource lookup connector.",
+      "이 조직의 리소스 조회 커넥터에 선택한 계정을 연결해 주세요.",
+    ),
+  );
 }
 
 export async function sessionServers(args: Args) {

@@ -316,7 +316,9 @@ export function ProjectWorkspace({
   const [sessionName, setSessionName] = useState("");
   const [handoff, setHandoff] = useState(false);
   const [recipient, setRecipient] = useState("");
-  const [handoffText, setHandoffText] = useState("전달된 결과를 검토하고 이어서 진행해 주세요.");
+  const [handoffText, setHandoffText] = useState(() =>
+    t("Review the handoff and continue the work.", "전달된 결과를 검토하고 이어서 진행해 주세요."),
+  );
   useUiRequest(projectId, sessionId, setPrompt);
   const draftKey = `t2e.draft:${projectId}:${sessionId || `new-${paneId}`}`;
   const attachment = useComposerAttachments(draftKey);
@@ -1036,10 +1038,13 @@ export function ProjectWorkspace({
                               suggestion={visibleSkillPromo}
                               onPromote={(suggestion) => {
                                 dismissSkillPromo(suggestion.id);
+                                const instruction = t(
+                                  'Save this recurring instruction as the "{title}" skill ({orgScope}):\n{promptPattern}',
+                                  '다음 반복 지시를 "{title}" ({orgScope}) 스킬로 저장해 줘:\n{promptPattern}',
+                                  suggestion,
+                                );
                                 setPrompt((draft) =>
-                                  draft.trim()
-                                    ? `${draft}\n\n다음 반복 지시를 "${suggestion.title}" (${suggestion.orgScope}) 스킬로 저장해 줘:\n${suggestion.promptPattern}`
-                                    : `다음 반복 지시를 "${suggestion.title}" (${suggestion.orgScope}) 스킬로 저장해 줘:\n${suggestion.promptPattern}`,
+                                  draft.trim() ? [draft, instruction].join("\n\n") : instruction,
                                 );
                                 openPanel("skills");
                               }}

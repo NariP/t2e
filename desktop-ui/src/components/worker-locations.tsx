@@ -27,9 +27,13 @@ import "./worker-locations.css";
 type Binding = NonNullable<WorkerState["addons"]>[number];
 type State = WorkerState;
 type EventAddon = { id: string; name: string; revision: number; entry: string };
+const accountService = "GitHub";
 const operations = (t: Text): [Operation, string][] => [
   ["record", t("Journal entry", "일지 기록")],
-  ["githubAccount", "GitHub 계정 확인"],
+  [
+    "githubAccount",
+    t("Check the {service} account", "{service} 계정 확인", { service: accountService }),
+  ],
   ["browserSite", t("Look up the current browser site", "현재 브라우저 사이트 조회")],
 ];
 
@@ -258,8 +262,16 @@ export function WorkerLocations({ org }: { org: string }) {
         {!possible.length && operation === "githubAccount" && (
           <p className="worker-note">
             {remote
-              ? "클라우드 서버에서 GitHub 계정을 연결한 뒤 결과를 새로고침하세요."
-              : "GitHub 계정을 연결한 뒤 다시 보내세요."}
+              ? t(
+                  "Connect a {service} account on the cloud server and refresh the results.",
+                  "클라우드 서버에서 {service} 계정을 연결한 뒤 결과를 새로고침하세요.",
+                  { service: accountService },
+                )
+              : t(
+                  "Connect a {service} account and try sending again.",
+                  "{service} 계정을 연결한 뒤 다시 보내세요.",
+                  { service: accountService },
+                )}
           </p>
         )}
         <Button type="submit" disabled={busy || !selected}>

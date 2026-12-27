@@ -276,10 +276,10 @@ export function NotificationInbox({
             )}
           </p>
           <p>
-            서울 시간 기준 오늘의 Slack 멘션·DM은 종류별 최신 100건, Gmail은 광고·소셜을 제외한 최신
-            100건을 가져옵니다. Notion은 지정 페이지·블록의 미해결 댓글(최대 1,000건 중 오늘
-            작성분), Figma는 지정 파일의 오늘 댓글을 가져옵니다. 캘린더는 구독 목록 중 선택된
-            캘린더의 오늘 일정을 모읍니다.
+            {t(
+              "For today in Seoul, Slack collects the latest 100 mentions and 100 direct messages. Gmail collects the latest 100 emails excluding promotions and social messages. Notion collects today's unresolved comments from up to 1,000 comments on specified pages and blocks. Figma collects today's comments on specified files. Calendar collects today's events from selected subscriptions.",
+              "서울 시간 기준 오늘의 Slack 멘션·DM은 종류별 최신 100건, Gmail은 광고·소셜을 제외한 최신 100건을 가져옵니다. Notion은 지정 페이지·블록의 미해결 댓글(최대 1,000건 중 오늘 작성분), Figma는 지정 파일의 오늘 댓글을 가져옵니다. 캘린더는 구독 목록 중 선택된 캘린더의 오늘 일정을 모읍니다.",
+            )}
           </p>
           {orgSources.map((s) => (
             <article className="tool-card" key={s.id}>
@@ -351,10 +351,10 @@ export function NotificationInbox({
               {t("Permissions needed to connect accounts", "계정 연결에 필요한 권한")}
             </summary>
             <p>
-              계정·금고에서 API 키 방식으로 저장해 주세요. Slack: search:read 사용자 토큰. Figma:
-              file_comments:read 권한의 개인 토큰. Notion: 댓글 읽기 권한과 해당 페이지 연결. Gmail:
-              gmail.readonly OAuth 액세스 토큰 또는 client_id, client_secret, refresh_token을 가진
-              JSON을 저장하면 자동 갱신합니다.
+              {t(
+                "Save API keys in Accounts & vault. Slack requires a user token with search:read. Figma requires a personal token with file_comments:read. Notion needs permission to read comments and a connection to the page. For Gmail, save a gmail.readonly OAuth access token or a JSON file with client_id, client_secret and refresh_token for automatic renewal.",
+                "계정·금고에서 API 키 방식으로 저장해 주세요. Slack: search:read 사용자 토큰. Figma: file_comments:read 권한의 개인 토큰. Notion: 댓글 읽기 권한과 해당 페이지 연결. Gmail: gmail.readonly OAuth 액세스 토큰 또는 client_id, client_secret, refresh_token을 가진 JSON을 저장하면 자동 갱신합니다.",
+              )}
             </p>
             <p>
               {t(

@@ -32,10 +32,11 @@ function threadPermission(mode: unknown) {
 
 export async function startConversation(assistant: boolean, args: Record<string, unknown>) {
   const runner = args.provider;
+  const t = currentText();
   const files = Array.isArray(args.attachments) && args.attachments.length > 0;
   const text =
     typeof args.prompt === "string" && !args.prompt.trim() && files
-      ? "첨부 파일을 확인해 주세요."
+      ? t("Check the attachments.", "첨부 파일을 확인해 주세요.")
       : args.prompt;
   const request = args.clientMessageId;
   if (
@@ -156,7 +157,7 @@ async function selectedFiles(id: string, files: unknown) {
         typeof attachment.dataUrl !== "string" ||
         !/^data:[^,]*;base64,/.test(attachment.dataUrl)
       )
-        throw textError((t) => t("Check the attached files.", "첨부 파일을 확인해 주세요."));
+        throw textError((t) => t("Check the attachments.", "첨부 파일을 확인해 주세요."));
       const bytes = Uint8Array.from(
         atob(attachment.dataUrl.slice(attachment.dataUrl.indexOf(",") + 1)),
         (character) => character.charCodeAt(0),

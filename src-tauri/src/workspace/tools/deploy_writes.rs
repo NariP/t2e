@@ -10,19 +10,30 @@ pub(super) fn call(ctx: &Context, scope: &Scope, action: &str, args: &Value) -> 
     call_with(ctx, scope, action, args, &chat_prepare, &chat_commit)
 }
 
-fn label(action: &str, request: &Value) -> (String, &'static str) {
+fn label(
+    language: crate::language::Language,
+    action: &str,
+    request: &Value,
+) -> (String, &'static str) {
     let word = |key: &str| request[key].as_str().unwrap_or("").to_owned();
+    let deploy = language.text("Deploy", "배포");
     match action {
         "github_actions" => (
-            format!("배포 · GitHub Actions {}", word("action")),
+            format!("{deploy} · GitHub Actions {}", word("action")),
             if request["action"] == "dispatch" {
                 "create"
             } else {
                 "update"
             },
         ),
-        "cloud_builds" => (format!("배포 · Cloud Build {}", word("decision")), "update"),
-        _ => (format!("배포 · 릴리스 {}", word("action")), "update"),
+        "cloud_builds" => (
+            format!("{deploy} · Cloud Build {}", word("decision")),
+            "update",
+        ),
+        _ => {
+            let release = language.text("Release", "릴리스");
+            (format!("{deploy} · {release} {}", word("action")), "update")
+        }
     }
 }
 
@@ -63,7 +74,7 @@ pub(super) fn call_with(
     if let Some(fields) = preview.as_object_mut() {
         fields.remove("ticket");
     }
-    let (title, operation) = label(action, request);
+    let (title, operation) = label(crate::language::Language::read(ctx.root), action, request);
     let details: String = serde_json::to_string_pretty(&preview)
         .map_err(error)?
         .chars()
@@ -82,3 +93,20 @@ pub(super) fn call_with(
 #[cfg(test)]
 #[path = "deploy_writes_tests.rs"]
 mod tests;
+
+#[test]
+fn remaining_copy_deployment_titles() {
+    use crate::language::Language;
+    for (lang, prefix) in [(Language::English, "Deploy"), (Language::Korean, "배포")] {
+        for (key, service) in [
+            ("github_actions", "GitHub Actions"),
+            ("cloud_builds", "Cloud Build"),
+            ("release", lang.text("Release", "릴리스")),
+        ] {
+            assert_eq!(
+                label(lang, key, &json!({"action":"run","decision":"run"})).0,
+                format!("{prefix} · {service} run")
+            );
+        }
+    }
+}

@@ -67,7 +67,7 @@ export function StorageNotice({ onCleanup }: { onCleanup: (request: string) => v
           variant="outline"
           onClick={() => {
             close();
-            onCleanup(STORAGE_REQUEST);
+            onCleanup(STORAGE_REQUEST(t));
           }}
         >
           {t("Clean up in a chat", "대화로 정리하기")}

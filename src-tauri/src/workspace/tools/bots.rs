@@ -128,7 +128,7 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
     }
     let request = args["requestId"].as_str().unwrap_or("");
     let project = args["projectId"].as_str().unwrap_or("");
-    let brief = task_brief::read(args)?;
+    let brief = task_brief::read(args, crate::language::Language::for_database(ctx.db))?;
     let prompt = brief.text.as_str();
     super::write_paths::check(ctx.db, project, prompt)?;
     let tier = args["tier"].as_str().unwrap_or("build");

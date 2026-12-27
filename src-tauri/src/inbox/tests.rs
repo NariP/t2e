@@ -437,6 +437,7 @@ fn feedback_expires_and_the_same_positive_signal_never_counts_twice_per_notice()
 
 #[test]
 fn telegram_groups_unread_server_errors_per_day_and_separates_accounts_and_peers() {
+    crate::language::pretend_system_language(crate::language::Language::Korean);
     let (_dir, mut db) = profile();
     let org = "personal";
     let src = action(
@@ -469,6 +470,9 @@ fn telegram_groups_unread_server_errors_per_day_and_separates_accounts_and_peers
         .iter()
         .any(|r| r["sender"] == "Kim" && r["bucket"] == "reply"));
     assert!(rows.iter().all(|r| r["canReply"] == false));
+    crate::language::pretend_system_language(crate::language::Language::English);
+    ingest(&mut db, org, id, &page).unwrap();
+    assert!(notices(&mut db,org).iter().any(|row|row["body"]=="Environment: prod\nException: Timeout\nCause: delayed\nLocation: queue\nSame error 2 times"));
 }
 
 #[test]

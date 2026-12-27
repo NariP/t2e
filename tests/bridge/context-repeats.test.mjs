@@ -267,3 +267,24 @@ test("a tool that needs an add-on names the next route instead of forbidding it"
     assert.match(description, /not installed.*CLI in the terminal/, name);
   }
 });
+
+test("fixed work and tool instructions use English even with the Korean interface", async () => {
+  const { fullDescription, fixedRules } = await import(
+    "../../integrations/agent-bridge/app-tools.ts"
+  );
+  const { showIn } = await import("../../integrations/agent-bridge/language.ts");
+  try {
+    for (const language of ["ko", "en"]) {
+      showIn(language);
+      for (const prompt of [
+        adaptiveWorkInstructions,
+        fullDescription,
+        fixedRules({ provider: "codex" }),
+      ]) {
+        assert.doesNotMatch(prompt, /[가-힣]/u);
+      }
+    }
+  } finally {
+    showIn(undefined);
+  }
+});

@@ -11,8 +11,11 @@ function labels(t: Text): Record<string, string> {
   };
 }
 export const interruptedLabel = (t: Text) => t("Interrupted", "중단됨");
-export const HAND_BACK_PROMPT =
-  "중단된 작업이에요. 대화 기록과 파일 상태를 확인해서 끝난 부분은 반복하지 말고 남은 일만 이어서 해 주세요. 외부 전송처럼 결과가 불분명한 동작은 다시 실행하지 말고 먼저 확인해 주세요.";
+export const HAND_BACK_PROMPT = (t: Text) =>
+  t(
+    "This task was interrupted. Check the chat history and files and resume only the unfinished steps. Verify uncertain actions such as external sends before trying them again.",
+    "중단된 작업이에요. 대화 기록과 파일 상태를 확인해서 끝난 부분은 반복하지 말고 남은 일만 이어서 해 주세요. 외부 전송처럼 결과가 불분명한 동작은 다시 실행하지 말고 먼저 확인해 주세요.",
+  );
 export function isInterrupted(session: Pick<Session, "status" | "interrupted">): boolean {
   return session.status === "failed" && session.interrupted === true;
 }

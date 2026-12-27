@@ -1541,13 +1541,13 @@ pub fn turn_with_options(
     };
     link_attachments(&tx, &request.id, sent, &options.attachments, true)?;
     tx.commit().map_err(error)?;
-    use super::tools::github_connection;
+    use super::tools::github_connection::{requested, show_in_tx, title};
     let git_card = agent.as_ref().is_some_and(|a| !a.read_only && !a.overlay)
         && options.attachments.is_empty()
-        && github_connection::requested(text);
+        && requested(text);
     super::cancel::take_end();
     let response = if git_card {
-        Ok(github_connection::TITLE.to_owned())
+        Ok(title(db).to_owned())
     } else {
         run(RunContext { prompt, cwd, agent })
     };
@@ -1647,7 +1647,7 @@ pub fn turn_with_options(
         .map(|r| r.body.as_str())
         .unwrap_or(body);
     if git_card {
-        github_connection::show_in_tx(&tx, &request.id, &root, github_connection::TITLE, options)?;
+        show_in_tx(&tx, &request.id, &root, title(&tx), options)?;
     }
     let awaiting_git:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM thread_decisions WHERE thread_id=? AND root=? AND kind='gitConnection' AND state='pending')",params![request.id,root],|r|r.get(0)).map_err(error)?;
     let pending = if awaiting_git || memory_reply.as_ref().is_some_and(|r| r.pending) {

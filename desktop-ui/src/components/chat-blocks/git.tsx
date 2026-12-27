@@ -198,7 +198,11 @@ export function ChatGit({
         clientMessageId: crypto.randomUUID(),
         attachments: [],
         immediate: false,
-        prompt: `rebase가 conflict로 멈췄어요. 아래 파일의 conflict를 resolve하고 git add 한 뒤 git 도구로 continue 해 주세요. 양쪽 의도를 모두 살리고, 판단이 필요한 곳은 알려 주세요.\n${(card.state.conflicts || []).map((f) => `- ${f}`).join("\n")}`,
+        prompt: t(
+          "Rebase stopped at a conflict. Resolve the conflicts in the files below, run git add, then continue with the Git tool. Preserve both sides’ intent and flag any decisions I need to make.\n{files}",
+          "rebase가 conflict로 멈췄어요. 아래 파일의 conflict를 resolve하고 git add 한 뒤 git 도구로 continue 해 주세요. 양쪽 의도를 모두 살리고, 판단이 필요한 곳은 알려 주세요.\n{files}",
+          { files: (card.state.conflicts || []).map((f) => `- ${f}`).join("\n") },
+        ),
       }),
     );
   const live = canExecute && !!sessionId && !used;

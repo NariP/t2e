@@ -10,8 +10,6 @@ import { StatusBadge } from "../ui/status-badge";
 import { reviewBadge, useReviewCard } from "./use-review-card";
 import "./storage.css";
 
-const REVIEW_AGAIN = "정리할 저장 공간 항목을 다시 확인해서 새 미리보기 카드로 보여 줘.";
-
 function Rows({ items, label }: { items: StorageItem[]; label: string }) {
   const t = useText();
   return (
@@ -78,7 +76,10 @@ export function ChatStorage({
           clientMessageId: crypto.randomUUID(),
           attachments: [],
           immediate: false,
-          prompt: REVIEW_AGAIN,
+          prompt: t(
+            "Check the storage items to clean up again and show me a new preview card.",
+            "정리할 저장 공간 항목을 다시 확인해서 새 미리보기 카드로 보여 줘.",
+          ),
         });
       },
       (e) => {

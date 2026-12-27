@@ -86,7 +86,11 @@ export function ChatPlan({
     ...openPrs.map((g) => ({
       type: "reply" as const,
       label: t("Merge PR #{number}", "PR #{number} 머지", { number: g.pr.number }),
-      prompt: `${g.repo}의 PR #${g.pr.number}(${g.branch} → ${g.pr.base})을 머지해 줘. 머지 전에 검사가 통과했는지 확인해.`,
+      prompt: t(
+        "In {repo}, merge PR #{number} ({branch} → {base}) after checking that the checks passed.",
+        "{repo}의 PR #{number}({branch} → {base})을 머지해 줘. 머지 전에 검사가 통과했는지 확인해.",
+        { repo: g.repo, number: g.pr.number, branch: g.branch, base: g.pr.base },
+      ),
     })),
     ...(ready > 0
       ? [
@@ -98,7 +102,11 @@ export function ChatPlan({
                 : t("Assign the next {count} tasks", "다음 task {count}개 맡기기", {
                     count: ready,
                   }),
-            prompt: `계획 "${plan.title}"에서 앞 task가 끝나 시작할 수 있는 task를 지금 한 번에 맡겨 줘.`,
+            prompt: t(
+              "Assign all tasks in the plan “{title}” whose dependencies are complete now.",
+              '계획 "{title}"에서 앞 task가 끝나 시작할 수 있는 task를 지금 한 번에 맡겨 줘.',
+              { title: plan.title },
+            ),
           },
         ]
       : []),

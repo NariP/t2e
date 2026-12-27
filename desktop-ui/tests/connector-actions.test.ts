@@ -62,3 +62,43 @@ test("a missing or closed connector draft is explained in the reader's language"
     /닫은 초안이에요/,
   );
 });
+
+test("connector summaries, actions and sources follow the display language", async () => {
+  const { setDisplayLanguage } = await import("../src/lib/error-text.ts");
+  const { draftDetails, OPERATIONS } = await import("../src/lib/connector-actions.ts");
+  try {
+    for (const language of ["ko", "en"] as const) {
+      setDisplayLanguage(language);
+      const ko = language === "ko";
+      assert.deepEqual(
+        Object.values(OPERATIONS).map((item) => item.label),
+        ko ? ["생성", "조회", "수정", "삭제"] : ["Create", "Read", "Edit", "Delete"],
+      );
+      assert.equal(connectorSource(null), ko ? "직접 만듦" : "Made here");
+      assert.equal(connectorSource("local:abc"), ko ? "폴더 · abc" : "Folder · abc");
+      assert.deepEqual(
+        draftDetails({
+          origin: "https://a.test",
+          changes: undefined,
+          requiresAuth: true,
+          engine: { makes: [{ references: 1 }], workflow: true, paid: true, ownServer: true },
+        }),
+        ko
+          ? [
+              "주소 https://a.test",
+              "보내는 것: 설명, 고른 참고 파일, 저장한 워크플로, 연결한 계정의 키",
+              "비용이 들 수 있어 만들 때마다 확인해요.",
+              "내 서버로 등록해요.",
+            ]
+          : [
+              "Address https://a.test",
+              "Sent: Description, chosen reference files, saved workflow, connected account key",
+              "You confirm each time because generation may cost money.",
+              "This is registered as your own server.",
+            ],
+      );
+    }
+  } finally {
+    setDisplayLanguage("ko");
+  }
+});

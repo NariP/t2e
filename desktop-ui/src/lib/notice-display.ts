@@ -1,6 +1,7 @@
 import type { Text } from "@/features/organizations/language";
 import type { Notice } from "./inbox-store";
 import { talkRank } from "./notice-policy.ts";
+import { currentText } from "./translation.ts";
 
 const internalId = /\b[UWDCGB][A-Z0-9]{8,}\b/g;
 const readable = (value: string) =>
@@ -11,7 +12,10 @@ const readable = (value: string) =>
 
 function slackTitle(title: string, sender?: string) {
   if (!/\b[UWDCGB][A-Z0-9]{8,}\b/.test(title)) return title;
-  return sender ? `${sender} 메시지` : "Slack 새 메시지";
+  const t = currentText();
+  return sender
+    ? t("Message from {sender}", "{sender} 메시지", { sender })
+    : t("New Slack message", "Slack 새 메시지");
 }
 
 function slackContext(context: Notice["context"]) {
@@ -24,6 +28,7 @@ function slackContext(context: Notice["context"]) {
 }
 
 export function noticeDisplay(notice: Notice) {
+  const t = currentText();
   if (notice.service !== "slack")
     return { title: notice.title, body: notice.body, context: notice.context };
   const context = slackContext(notice.context);
@@ -33,11 +38,16 @@ export function noticeDisplay(notice: Notice) {
       name ? ` @${name} ` : "",
     )
     .replace(/<#[CGB][A-Z0-9]{8,}(?:\|([^>]+))?>/g, (_match, name: string | undefined) =>
-      name ? `#${name}` : "대화방",
+      name ? `#${name}` : t("Channel", "대화방"),
     );
   return {
     title,
-    body: body.trim() || "메시지 내용을 가져오지 못했어요. 원문 보기에서 확인해 주세요.",
+    body:
+      body.trim() ||
+      t(
+        "Open the original message to read the content that couldn't be loaded.",
+        "메시지 내용을 가져오지 못했어요. 원문 보기에서 확인해 주세요.",
+      ),
     context,
   };
 }

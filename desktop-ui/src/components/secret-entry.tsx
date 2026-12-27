@@ -182,19 +182,32 @@ export function SecretEntry({ org: contextOrg, active }: { org: string; active: 
               <>
                 <label>
                   {service === "sentry"
-                    ? "Sentry 조직/프로젝트 (선택)"
-                    : "Clarity 프로젝트 ID (계정 구분용)"}
+                    ? t("Sentry organization/project (optional)", "Sentry 조직/프로젝트 (선택)")
+                    : t(
+                        "Clarity project ID (to distinguish accounts)",
+                        "Clarity 프로젝트 ID (계정 구분용)",
+                      )}
                   <Input
                     value={scope}
                     disabled={busy}
                     onChange={(e) => setScope(e.target.value)}
-                    placeholder={service === "sentry" ? "organization/project-slug" : "프로젝트 ID"}
+                    placeholder={
+                      service === "sentry"
+                        ? "organization/project-slug"
+                        : t("Project ID", "프로젝트 ID")
+                    }
                   />
                 </label>
                 <p className="muted">
                   {service === "sentry"
-                    ? "오류 조회용 토큰을 입력하세요. DSN은 수집 주소라 조회에 사용할 수 없어요. 범위를 비우면 프로젝트 목록을 조회해요."
-                    : "프로젝트 설정 → 데이터 내보내기의 API 토큰을 입력하세요. 최근 24시간 지표를 조회하며, 3시간 이내 조회는 저장된 결과를 사용해요."}
+                    ? t(
+                        "Enter a token for reading errors. A DSN is a collection address and cannot read errors. Leave the scope blank to list projects.",
+                        "오류 조회용 토큰을 입력하세요. DSN은 수집 주소라 조회에 사용할 수 없어요. 범위를 비우면 프로젝트 목록을 조회해요.",
+                      )
+                    : t(
+                        "Enter the API token from Project settings → Data export. Metrics cover the last 24 hours. Requests within three hours use saved results.",
+                        "프로젝트 설정 → 데이터 내보내기의 API 토큰을 입력하세요. 최근 24시간 지표를 조회하며, 3시간 이내 조회는 저장된 결과를 사용해요.",
+                      )}
                 </p>
               </>
             )}

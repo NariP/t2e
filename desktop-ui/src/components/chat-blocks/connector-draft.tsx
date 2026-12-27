@@ -1,3 +1,4 @@
+import { useText } from "@/features/organizations/language";
 import { draftDetails, isOperation } from "@/lib/connector-actions";
 import { signals } from "@/lib/signals";
 import { call } from "@/lib/workspace";
@@ -11,15 +12,15 @@ import { useWorkbench } from "../workbench";
 import { reviewBadge, useReviewCard } from "./use-review-card";
 import "./connector-draft.css";
 
-const STATES: Partial<Record<string, { tone: StatusTone; label: string }>> = {
-  draft: { tone: "warning", label: "등록 전" },
-  registered: { tone: "success", label: "등록함" },
-  discarded: { tone: "neutral", label: "닫음" },
-};
-
 const readDraft = (id: string) => call("connector_draft_review", { id });
 
 export function ChatConnectorDraft({ id, canExecute }: { id: string; canExecute: boolean }) {
+  const t = useText();
+  const STATES: Partial<Record<string, { tone: StatusTone; label: string }>> = {
+    draft: { tone: "warning", label: t("Not registered yet", "등록 전") },
+    registered: { tone: "success", label: t("Registered", "등록함") },
+    discarded: { tone: "neutral", label: t("Closed", "닫음") },
+  };
   const { open } = useWorkbench();
   const { review, loadError, failure, busy, update, run } = useReviewCard(readDraft, id, {
     reloadOn: signals.vaultChange,
@@ -48,21 +49,30 @@ export function ChatConnectorDraft({ id, canExecute }: { id: string; canExecute:
   const chosen = review?.accounts.some((a) => a.id === account) ? account : "";
   const badge = reviewBadge(failed != null, review ? (STATES[review.state] ?? null) : null);
   return (
-    <section className="chat-block connector-draft-card" aria-label="커넥터 미리보기">
+    <section
+      className="chat-block connector-draft-card"
+      aria-label={t("Connector preview", "커넥터 미리보기")}
+    >
       <header className="connector-draft-title">
-        <strong>{manifest?.name ?? "커넥터"}</strong>
+        <strong>{manifest?.name ?? t("Connector", "커넥터")}</strong>
         {badge && <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>}
       </header>
-      {!review && !loadError && <output>커넥터 내용을 확인하는 중…</output>}
+      {!review && !loadError && (
+        <output>{t("Checking the connector…", "커넥터 내용을 확인하는 중…")}</output>
+      )}
       {review && manifest && (
         <>
-          {review.region && <p className="connector-draft-line">지역 {review.region}</p>}
+          {review.region && (
+            <p className="connector-draft-line">
+              {t("Region {region}", "지역 {region}", { region: review.region })}
+            </p>
+          )}
           {draftDetails(review).map((line) => (
             <p key={line} className="connector-draft-line">
               {line}
             </p>
           ))}
-          <ul className="connector-draft-actions" aria-label="동작">
+          <ul className="connector-draft-actions" aria-label={t("Actions", "동작")}>
             {(manifest.kind === "connector" ? manifest.actions : []).map((action) => (
               <li key={action.id}>
                 <span>{action.title}</span>
@@ -75,7 +85,7 @@ export function ChatConnectorDraft({ id, canExecute }: { id: string; canExecute:
               {review.authHint && <p className="connector-draft-line">{review.authHint}</p>}
               {accounts.length > 0 ? (
                 <Select
-                  label="쓸 계정"
+                  label={t("Account to use", "쓸 계정")}
                   required
                   compact
                   disabled={!canExecute || busy}
@@ -85,21 +95,33 @@ export function ChatConnectorDraft({ id, canExecute }: { id: string; canExecute:
                 />
               ) : (
                 <>
-                  <p className="connector-draft-line">이 조직에 연결할 계정이 없어요.</p>
+                  <p className="connector-draft-line">
+                    {t(
+                      "There are no accounts to connect in this organization.",
+                      "이 조직에 연결할 계정이 없어요.",
+                    )}
+                  </p>
                   {canExecute && (
                     <Button
                       size="sm"
                       variant="outline"
                       onClick={() => open("vault-add", review.context.org)}
                     >
-                      키 등록 열기
+                      {t("Open key registration", "키 등록 열기")}
                     </Button>
                   )}
                 </>
               )}
             </div>
           )}
-          {drafting && <small>등록하기 전에는 이 서비스에 아무것도 보내지 않아요.</small>}
+          {drafting && (
+            <small>
+              {t(
+                "Nothing is sent to this service before registration.",
+                "등록하기 전에는 이 서비스에 아무것도 보내지 않아요.",
+              )}
+            </small>
+          )}
         </>
       )}
       {drafting && canExecute && (
@@ -109,7 +131,7 @@ export function ChatConnectorDraft({ id, canExecute }: { id: string; canExecute:
             disabled={busy || (review.requiresAuth && !chosen)}
             onClick={() => void decide("register")}
           >
-            등록
+            {t("Register", "등록")}
           </Button>
           <Button
             size="sm"
@@ -117,21 +139,33 @@ export function ChatConnectorDraft({ id, canExecute }: { id: string; canExecute:
             disabled={busy}
             onClick={() => void decide("discard")}
           >
-            닫기
+            {t("Close", "닫기")}
           </Button>
         </div>
       )}
       {review?.state === "registered" && (
-        <output data-inline="small">등록했어요. 이제 대화에서 이 커넥터를 쓸 수 있어요.</output>
+        <output data-inline="small">
+          {t(
+            "Registered. You can now use this connector in chat.",
+            "등록했어요. 이제 대화에서 이 커넥터를 쓸 수 있어요.",
+          )}
+        </output>
       )}
       {review?.state === "discarded" && (
-        <output data-inline="small">닫았어요. 등록하지 않았어요.</output>
+        <output data-inline="small">
+          {t("Closed without registering.", "닫았어요. 등록하지 않았어요.")}
+        </output>
       )}
       {failed != null && (
         <ErrorLine
           error={failed}
           failed={
-            loadError ? "커넥터 미리보기를 불러오지 못했어요." : "커넥터를 등록하지 못했어요."
+            loadError
+              ? t(
+                  "The connector preview couldn't be loaded.",
+                  "커넥터 미리보기를 불러오지 못했어요.",
+                )
+              : t("The connector couldn't be registered.", "커넥터를 등록하지 못했어요.")
           }
         />
       )}

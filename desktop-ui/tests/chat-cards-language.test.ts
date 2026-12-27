@@ -278,3 +278,35 @@ for (const item of cases)
       );
       for (const label of words.labels ?? []) assert.ok(labels.includes(label), label);
     });
+
+for (const language of ["en", "ko"] as const)
+  test(`the design review sends the visible choice in ${language}`, async (t) => {
+    const card = cases.find((item) => item.name === "design review card");
+    assert.ok(card);
+    let sent: unknown;
+    const { view } = await render(
+      t,
+      {
+        ...card,
+        invoke: (command, args) => {
+          if (
+            command === "workspace_mutate" &&
+            typeof args.request === "object" &&
+            args.request &&
+            "text" in args.request
+          )
+            sent = args.request.text;
+          return null;
+        },
+      },
+      language,
+    );
+    await view.user.click(view.screen.getByRole("button", { name: card[language].text[2] }));
+    await view.find(() => sent !== undefined, "design review follow-up");
+    assert.equal(
+      sent,
+      language === "en"
+        ? "Include the remaining design review feedback and assign implementation. (Design task d)"
+        : "설계 점검에서 남은 것도 반영해서 구현을 맡겨 줘. (설계 작업 d)",
+    );
+  });

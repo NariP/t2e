@@ -53,7 +53,7 @@ export function outcomeText(record: DecisionRecord, t: Text) {
     case "loginCode":
       return loginReceipt(t, record.state);
     case "gitConnection":
-      return "✓ GitHub 연결됨";
+      return t("✓ GitHub connected", "✓ GitHub 연결됨");
   }
   if (record.plan) return t("✓ Plan approved", "✓ 계획 승인");
   if (record.answer === "approve_run")

@@ -1,17 +1,26 @@
 import type { Text } from "@/features/organizations/language";
 import type { AddonSlash } from "../features/addons/model";
+import { panelTitle } from "./panel-catalog.ts";
+import { currentText } from "./translation.ts";
 
-export const STORAGE_REQUEST =
-  "저장 공간을 유형별로 확인해 줘. 정리할 항목을 고르면 미리보기 카드로 보여 주고, 내가 카드에서 승인하기 전에는 아무것도 지우지 마.";
-export const MEMORY_RESET_REQUEST =
-  "이 봇의 기억을 bot_memory_reset 도구로 먼저 dryRun: true 미리보기해 줘. 지울 일회성 항목과 남길 영구 원칙을 보여 준 뒤 내가 확인하면 스마트 세척(smart_clean)을 실행해 줘.";
+export const STORAGE_REQUEST = (t: Text) =>
+  t(
+    "Check storage by type. When I choose what to clean up, show me a preview card and keep everything until I approve it on the card.",
+    "저장 공간을 유형별로 확인해 줘. 정리할 항목을 고르면 미리보기 카드로 보여 주고, 내가 카드에서 승인하기 전에는 아무것도 지우지 마.",
+  );
+export const MEMORY_RESET_REQUEST = (t: Text) =>
+  t(
+    "Preview this bot's memory with bot_memory_reset using dryRun: true. Show the one-time items to delete and the permanent rules to keep. Run smart_clean only after I confirm.",
+    "이 봇의 기억을 bot_memory_reset 도구로 먼저 dryRun: true 미리보기해 줘. 지울 일회성 항목과 남길 영구 원칙을 보여 준 뒤 내가 확인하면 스마트 세척(smart_clean)을 실행해 줘.",
+  );
+const mail = { name: "gmail", panel: "gmail", provider: "Google" } as const;
 export const slashCommands = [
   { name: "simulator", panel: "simulator" },
   { name: "mcp", panel: "mcp" },
   { name: "deployments", panel: "deployments" },
   { name: "terminal", panel: "terminal" },
   { name: "chrome", panel: "chrome" },
-  { name: "gmail", panel: "gmail" },
+  mail,
   { name: "key", panel: "vault-add" },
   { name: "rename", panel: "rename" },
   { name: "resume", panel: "resume" },
@@ -37,8 +46,18 @@ export const slashCommands = [
   { name: "connectors", page: "connectors" },
   { name: "routines", page: "routines" },
   { name: "inbox", page: "inbox" },
-  { name: "storage", prompt: STORAGE_REQUEST },
-  { name: "memory-reset", prompt: MEMORY_RESET_REQUEST },
+  {
+    name: "storage",
+    get prompt() {
+      return STORAGE_REQUEST(currentText());
+    },
+  },
+  {
+    name: "memory-reset",
+    get prompt() {
+      return MEMORY_RESET_REQUEST(currentText());
+    },
+  },
   { name: "new", action: "new" },
   { name: "model", action: "model" },
   { name: "effort", action: "model" },
@@ -47,10 +66,6 @@ export const slashCommands = [
 ] as const;
 type BuiltinSlash = (typeof slashCommands)[number];
 type SlashCopy = { label?: string; description?: string };
-const fixedCopies: Partial<Record<BuiltinSlash["name"], SlashCopy>> = {
-  deployments: { description: "GCP·Vercel·Oracle 배포와 서버 상태" },
-  gmail: { label: "Gmail 연결", description: "Google 로그인으로 메일 읽기 연결" },
-};
 function copies(t: Text): Partial<Record<BuiltinSlash["name"], SlashCopy>> {
   return {
     simulator: {
@@ -67,7 +82,20 @@ function copies(t: Text): Partial<Record<BuiltinSlash["name"], SlashCopy>> {
         "Claude Code 연결 확인·로그인",
       ),
     },
-    deployments: { label: t("Deployment dashboard", "배포 대시보드") },
+    [mail.name]: {
+      label: panelTitle(t, mail.panel),
+      description: t(
+        "Connect {provider} sign-in to read mail",
+        "{provider} 로그인으로 메일 읽기 연결",
+        { provider: mail.provider },
+      ),
+    },
+    deployments: {
+      description: t("{services} deployments and server status", "{services} 배포와 서버 상태", {
+        services: t("GCP, Vercel and Oracle", "GCP·Vercel·Oracle"),
+      }),
+      label: t("Deployment dashboard", "배포 대시보드"),
+    },
     terminal: {
       label: t("Terminal", "터미널"),
       description: t("Open the project terminal", "프로젝트 터미널 열기"),
@@ -232,11 +260,11 @@ export function listedSlashCommands(t: Text) {
   const known = copies(t);
   return slashCommands.map((command) => {
     const copy = known[command.name] ?? {};
-    const fixed = fixedCopies[command.name] ?? {};
+
     return {
       ...command,
-      label: copy.label ?? fixed.label ?? command.name,
-      description: copy.description ?? fixed.description ?? "",
+      label: copy.label ?? command.name,
+      description: copy.description ?? "",
     };
   });
 }

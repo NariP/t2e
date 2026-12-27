@@ -60,23 +60,39 @@ const NO_CONNECTOR: Connector = {
   capabilities: [],
 };
 const kinds = (t: Text) => [
-  { value: "oauth", label: "Google 로그인" },
+  { value: "oauth", label: t("Sign in with Google", "Google 로그인") },
   { value: "password", label: t("Saved password", "저장 비밀번호") },
   { value: "cli", label: t("CLI sign-in on this Mac", "이 Mac의 CLI 로그인") },
   { value: "api-key", label: t("Stored API key", "API 키 보관") },
   { value: "browser", label: t("Browser account", "브라우저 계정") },
   { value: "subscription", label: t("Subscription sign-in on this Mac", "이 Mac의 구독 로그인") },
 ];
-const serviceLabels: Record<string, { identity?: string; scope: string }> = {
-  sentry: { identity: "Sentry 조직/프로젝트 (선택)", scope: "Sentry 조직/프로젝트 (선택)" },
-  clarity: {
-    identity: "Clarity 프로젝트 ID (계정 구분용)",
-    scope: "Clarity 프로젝트 ID (계정 구분용)",
+const defaultService = { id: "github", name: "GitHub", example: "username@github.com" };
+const serviceLabels = (
+  t: Text,
+): Record<string, { identity?: string; placeholder?: string; scope: string }> => ({
+  sentry: {
+    identity: t("Sentry organization/project (optional)", "Sentry 조직/프로젝트 (선택)"),
+    scope: t("Sentry organization/project (optional)", "Sentry 조직/프로젝트 (선택)"),
   },
-  oci: { identity: "OCI 프로필", scope: "테넌시 또는 컴파트먼트 OCID" },
-  github: { identity: "GitHub 사용자@호스트", scope: "저장소 소유자 / 조직 (선택)" },
-  gcp: { scope: "프로젝트 ID (선택)" },
-};
+  clarity: {
+    identity: t(
+      "Clarity project ID (to distinguish accounts)",
+      "Clarity 프로젝트 ID (계정 구분용)",
+    ),
+    scope: t("Clarity project ID (to distinguish accounts)", "Clarity 프로젝트 ID (계정 구분용)"),
+  },
+  oci: {
+    identity: t("OCI profile", "OCI 프로필"),
+    scope: t("Tenancy or compartment OCID", "테넌시 또는 컴파트먼트 OCID"),
+  },
+  [defaultService.id]: {
+    identity: t("{name} user@host", "{name} 사용자@호스트", { name: defaultService.name }),
+    placeholder: defaultService.example,
+    scope: t("Repository owner / organization (optional)", "저장소 소유자 / 조직 (선택)"),
+  },
+  gcp: { scope: t("Project ID (optional)", "프로젝트 ID (선택)") },
+});
 
 function defaultKind(mode: VaultMode, service: string, adapter?: string) {
   if (mode === "secrets") return service === "saved-password" ? "password" : "api-key";
@@ -102,7 +118,7 @@ export function VaultPanel({
   const [connectors, setConnectors] = useState<Connector[]>(builtin as Connector[]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [service, setService] = useState(
-    initialService || (mode === "secrets" ? "minimax" : "github"),
+    initialService || (mode === "secrets" ? "minimax" : defaultService.id),
   );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -127,7 +143,8 @@ export function VaultPanel({
       setManaging(true);
     }
   }
-  if (!available.some((c) => c.id === wantedService)) wantedService = available[0]?.id || "github";
+  if (!available.some((c) => c.id === wantedService))
+    wantedService = available[0]?.id || defaultService.id;
   if (wantedService !== service) setService(wantedService);
   const found = connectors.find((c) => c.id === service) || connectors[0];
   const selected = found || NO_CONNECTOR;
@@ -430,7 +447,7 @@ export function VaultPanel({
     </div>
   );
   const draftOrg = draft?.id ? accounts.find((a) => a.id === draft.id)?.org : org;
-  const labels = serviceLabels[service];
+  const labels = serviceLabels(t)[service];
   const accountHint = t("Account identifier", "계정 구분 정보");
   return (
     <section className="vault-panel">
@@ -619,7 +636,7 @@ export function VaultPanel({
                 {labels?.identity ?? t("Email or account ID", "이메일 또는 계정 ID")}
                 <Input
                   value={draft.identity}
-                  placeholder={service === "github" ? "username@github.com" : accountHint}
+                  placeholder={labels?.placeholder ?? accountHint}
                   onChange={(e) => setDraft({ ...draft, identity: e.target.value })}
                 />
               </label>

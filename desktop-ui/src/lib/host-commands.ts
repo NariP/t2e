@@ -16,7 +16,7 @@ import { noticeLink } from "./inbox-notice-map";
 import { ORGS } from "./orgs";
 import type { ProviderProfile } from "./provider-profile";
 import { gitConfirmText } from "./session-git-format.ts";
-import { textError } from "./translation.ts";
+import { currentText, textError } from "./translation.ts";
 import type { Memory } from "./workspace";
 import type { SyncRequest } from "./workspace-sync";
 
@@ -51,6 +51,7 @@ function followupOperation(command: string, args: Record<string, unknown>) {
 }
 
 export async function hostCommand(command: string, args: Record<string, unknown> = {}) {
+  const t = currentText();
   switch (command) {
     case "bot_suggestions":
       return suggestions(args);
@@ -237,7 +238,9 @@ export async function hostCommand(command: string, args: Record<string, unknown>
         source: args.sourceId,
         target: args.targetId,
         action: "forward",
-        instruction: args.instruction || "마지막 응답을 이어서 확인해 주세요.",
+        instruction:
+          args.instruction ||
+          t("Continue checking the last response.", "마지막 응답을 이어서 확인해 주세요."),
         request: crypto.randomUUID(),
         options,
       });
@@ -401,7 +404,12 @@ export async function hostCommand(command: string, args: Record<string, unknown>
     case "login_figma": {
       if (command === "login_figma") {
         if (!["codex", "claude"].includes(String(args.provider)))
-          throw Error("Figma MCP 로그인은 Claude Code와 Codex에서 지원합니다.");
+          throw textError((t) =>
+            t(
+              "Use Claude Code or Codex to sign in.",
+              "Figma MCP 로그인은 Claude Code와 Codex에서 지원합니다.",
+            ),
+          );
         await invoke("mcp_connections", {
           runner: args.provider,
           operation: { kind: "figmaLogin" },

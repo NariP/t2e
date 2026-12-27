@@ -22,6 +22,7 @@ import {
   shouldShowTodayStatus,
 } from "@/lib/session-status";
 import { signals } from "@/lib/signals";
+import { textFor } from "@/lib/translation";
 import { useUiRequest } from "@/lib/use-ui-request";
 import { ChatComposer } from "./chat-composer";
 import { ChatLoading } from "./chat-loading";
@@ -385,8 +386,12 @@ export function TodayWorkspace({
   const { open, setScope } = useWorkbench();
   const [prompt, setPrompt] = useState(() => {
     const draft = readDraft(draftKey) || "";
-    const prefix = "봇 만들어 줘: ";
-    if (!composeBot || draft.split("\n\n").at(-1)?.startsWith(prefix)) return draft;
+    const botPrefix = (text: Text) => text("Create a bot: ", "봇 만들어 줘: ");
+    if (!composeBot) return draft;
+    const last = draft.split("\n\n").at(-1) ?? "";
+    if (last.startsWith(botPrefix(textFor("ko"))) || last.startsWith(botPrefix(textFor("en"))))
+      return draft;
+    const prefix = botPrefix(t);
     return draft.trim() ? `${draft}\n\n${prefix}` : prefix;
   });
   useEffect(() => {

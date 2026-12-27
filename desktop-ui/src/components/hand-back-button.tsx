@@ -27,7 +27,7 @@ export function HandBackButton({
             id: botId,
             sessionId,
             projectId,
-            prompt: HAND_BACK_PROMPT,
+            prompt: HAND_BACK_PROMPT(t),
             requestId: crypto.randomUUID(),
           },
         });

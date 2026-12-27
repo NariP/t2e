@@ -60,12 +60,12 @@ fn discover(service: &str, language: Language) -> Result<Discovery, String> {
     let identities=match service {
         "github"=>{
             let value=parsed("gh",&["auth","status","--json","hosts"],language)?;let mut ids=Vec::new();
-            if let Some(hosts)=value["hosts"].as_object(){for (host,accounts) in hosts {for a in accounts.as_array().into_iter().flatten(){let login=string(a,"login");if !login.is_empty(){ids.push(Identity{identity:format!("{login}@{host}"),label:login,scope:String::new(),status:if string(a,"state")=="success"{"로그인 확인"}else{"로그인 필요"}.into()});}}}}
+            if let Some(hosts)=value["hosts"].as_object(){for (host,accounts) in hosts {for a in accounts.as_array().into_iter().flatten(){let login=string(a,"login");if !login.is_empty(){ids.push(Identity{identity:format!("{login}@{host}"),label:login,scope:String::new(),status:if string(a,"state")=="success"{language.text("Signed in","로그인 확인")}else{language.text("Sign-in needed","로그인 필요")}.into()});}}}}
             ids
         },
-        "gcp"=>parsed("gcloud",&["auth","list","--format=json(account)"],language)?.as_array().into_iter().flatten().map(|a|{let email=string(a,"account");Identity{identity:email.clone(),label:email,scope:String::new(),status:"저장된 로그인 · 조회 시 검증".into()}}).collect(),
-        "vercel"=>{let user=run("vercel",&["whoami"])?.trim().to_string();vec![Identity{identity:user.clone(),label:user,scope:String::new(),status:"로그인 확인".into()}]},
-        "oci"=>oci_profiles(),
+        "gcp"=>parsed("gcloud",&["auth","list","--format=json(account)"],language)?.as_array().into_iter().flatten().map(|a|{let email=string(a,"account");Identity{identity:email.clone(),label:email,scope:String::new(),status:language.text("Saved sign-in · Verified on lookup","저장된 로그인 · 조회 시 검증").into()}}).collect(),
+        "vercel"=>{let user=run("vercel",&["whoami"])?.trim().to_string();vec![Identity{identity:user.clone(),label:user,scope:String::new(),status:language.text("Signed in","로그인 확인").into()}]},
+        "oci"=>local_profiles(language),
         _=>return Ok(Discovery{identities:vec![],message:language.text("Add the account for this service yourself. The app doesn't check browser sign-ins automatically.","이 서비스는 계정을 직접 등록해 주세요. 브라우저 로그인은 앱에서 자동으로 확인하지 않습니다.").into()}),
     };
     Ok(Discovery {
@@ -84,12 +84,15 @@ fn discover(service: &str, language: Language) -> Result<Discovery, String> {
         identities,
     })
 }
-fn oci_profiles() -> Vec<Identity> {
+fn local_profiles(language: Language) -> Vec<Identity> {
     let path =
         std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".oci/config");
     let Ok(text) = std::fs::read_to_string(path) else {
         return vec![];
     };
+    parse_config_profiles(&text, language)
+}
+fn parse_config_profiles(text: &str, language: Language) -> Vec<Identity> {
     let mut result = Vec::new();
     let mut name = String::new();
     let mut tenancy = String::new();
@@ -101,7 +104,12 @@ fn oci_profiles() -> Vec<Identity> {
                     identity: name.clone(),
                     label: name.clone(),
                     scope: tenancy.clone(),
-                    status: "설정 발견 · 인증 확인 필요".into(),
+                    status: language
+                        .text(
+                            "Configuration found · Authentication check needed",
+                            "설정 발견 · 인증 확인 필요",
+                        )
+                        .into(),
                 });
             }
             name = line[1..line.len() - 1].into();
@@ -118,6 +126,21 @@ fn oci_profiles() -> Vec<Identity> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remaining_copy_discovery_profiles() {
+        for lang in [Language::English, Language::Korean] {
+            let ids = parse_config_profiles("[test]\ntenancy=account", lang);
+            assert_eq!(
+                ids[0].status,
+                lang.text(
+                    "Configuration found · Authentication check needed",
+                    "설정 발견 · 인증 확인 필요"
+                )
+            );
+        }
+    }
+
     #[test]
     fn the_manual_account_hint_follows_the_display_language() {
         assert_eq!(

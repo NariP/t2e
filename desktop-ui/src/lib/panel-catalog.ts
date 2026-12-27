@@ -2,23 +2,25 @@ import type { Text } from "@/features/organizations/language";
 
 export type PanelAccountTag = "toolbar" | "own";
 export type PanelMeta = {
-  title?: string;
+  title?: string | ((t: Text) => string);
   agent: boolean;
   accountTag?: PanelAccountTag;
 };
 
+const toolbar = (title: (t: Text) => string) =>
+  ({ agent: true, accountTag: "toolbar", title }) as const;
 export const panelCatalog = {
   simulator: { agent: true },
   mcp: { agent: true },
   deployments: { agent: true },
   terminal: { agent: true },
   chrome: { agent: true, accountTag: "toolbar" },
-  gmail: { title: "Gmail 연결", agent: true, accountTag: "toolbar" },
-  "google-calendar": { title: "Google 캘린더 연결", agent: true, accountTag: "toolbar" },
+  gmail: toolbar((t) => t("Connect Gmail", "Gmail 연결")),
+  "google-calendar": toolbar((t) => t("Connect Google Calendar", "Google 캘린더 연결")),
   "vault-add": { agent: true },
   "vault-import": { agent: true, accountTag: "toolbar" },
   "vault-transfer": { agent: true, accountTag: "toolbar" },
-  "figma-login": { title: "Figma 로그인", agent: true },
+  "figma-login": { agent: true, title: (t: Text) => t("Sign in to Figma", "Figma 로그인") },
   rename: { agent: false },
   resume: { agent: false },
   status: { agent: true },
@@ -85,5 +87,6 @@ function titles(t: Text): Partial<Record<BuiltinPanelId, string>> {
 
 export function panelTitle(t: Text, id: BuiltinPanelId): string {
   const meta: PanelMeta = panelCatalog[id];
+  if (typeof meta.title === "function") return meta.title(t);
   return titles(t)[id] ?? meta.title ?? id;
 }

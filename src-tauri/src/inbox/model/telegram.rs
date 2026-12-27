@@ -53,6 +53,7 @@ fn parse_error(body: &str) -> Option<ErrorGroup> {
     })
 }
 pub(super) fn unread(tx: &Transaction, source: &str, input: &Value) -> Result<Vec<Event>> {
+    let language = crate::language::Language::for_database(tx);
     let rows = input["items"]
         .as_array()
         .filter(|r| r.len() <= 1000)
@@ -86,7 +87,7 @@ pub(super) fn unread(tx: &Transaction, source: &str, input: &Value) -> Result<Ve
             errors.insert(id, (group, place));
         } else {
             let body = if e.text.is_empty() && e.has_media {
-                "(사진·파일)".into()
+                language.text("(Photo or file)", "(사진·파일)").into()
             } else {
                 e.text.chars().take(60000).collect::<String>()
             };
@@ -131,9 +132,15 @@ pub(super) fn unread(tx: &Transaction, source: &str, input: &Value) -> Result<Ve
                 .chars()
                 .take(250)
                 .collect(),
-            body: format!(
-                "환경: {}\n예외: {}\n원인: {}\n위치: {}\n같은 오류 {}번",
-                group.environment, group.exception, group.cause, group.location, count
+            body: language.text(
+                format!(
+                    "Environment: {}\nException: {}\nCause: {}\nLocation: {}\nSame error {} times",
+                    group.environment, group.exception, group.cause, group.location, count
+                ),
+                format!(
+                    "환경: {}\n예외: {}\n원인: {}\n위치: {}\n같은 오류 {}번",
+                    group.environment, group.exception, group.cause, group.location, count
+                ),
             ),
             sender: group.app,
             place,
@@ -148,4 +155,22 @@ pub(super) fn unread(tx: &Transaction, source: &str, input: &Value) -> Result<Ve
         });
     }
     Ok(notices)
+}
+
+#[test]
+fn remaining_copy_media_placeholder() {
+    use crate::language::{pretend_system_language, Language};
+    let mut db = rusqlite::Connection::open_in_memory().unwrap();
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    for (lang, expected) in [
+        (Language::English, "(Photo or file)"),
+        (Language::Korean, "(사진·파일)"),
+    ] {
+        pretend_system_language(lang);
+        let input = serde_json::json!({"items":[{"id":1,"peer":"dm","title":"A","text":"","date":"2026-12-01T09:00:00Z","kind":"dm","hasMedia":true}]});
+        let rows = unread(&tx, "test", &input).unwrap();
+        assert_eq!(rows[0].body, expected);
+    }
 }
