@@ -6,6 +6,7 @@ pub mod changes;
 pub mod chrome;
 pub mod clock;
 pub mod dev;
+mod file_lock;
 pub mod flows;
 mod git_pool;
 pub mod heavy_gate;

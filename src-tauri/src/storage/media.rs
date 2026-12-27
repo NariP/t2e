@@ -76,7 +76,7 @@ pub fn active(db: &Connection, id: &str) -> Result<()> {
     Ok(())
 }
 pub(crate) struct ObjectWrites {
-    _guard: std::fs::File,
+    _guard: crate::file_lock::FileLock,
     db: Connection,
 }
 

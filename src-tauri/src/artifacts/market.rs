@@ -161,7 +161,7 @@ pub fn review_file(
         .truncate(false)
         .open(lock_path)
         .map_err(|e| e.to_string())?;
-    lock.try_lock()
+    let _lock = crate::file_lock::FileLock::try_exclusive(lock)
         .map_err(|_| "Another reviewer is updating the catalog.")?;
     let raw = match std::fs::read(output) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| "Invalid existing catalog")?,

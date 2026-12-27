@@ -21,9 +21,6 @@ function native(command, args = {}) {
     process.stdout.write(`${JSON.stringify({ id, command, ...args })}\n`);
   });
 }
-const timer = setTimeout(() => {
-  throw Error("Timed out driving the isolated phone");
-}, 120000);
 const remote = (action) => native("remote_control", { action });
 let phone;
 try {
@@ -193,13 +190,15 @@ try {
     paired.map((device) => [device.name, device.organization, device.writable]),
     [["Synthetic phone", "work", false]],
   );
+  const revoked = replies.length;
   const after = await remote({ kind: "revoke", id: paired[0].id });
   assert.deepEqual(after.devices, []);
-  const revoked = replies.length;
   w.dispatchEvent(new w.Event("online"));
   await find(() => pairForm(), "pairing form after revoke");
   assert.ok(
-    replies.slice(revoked).some((reply) => reply.path === "/api/command" && reply.status === 401),
+    replies
+      .slice(revoked)
+      .some((reply) => ["/api/command", "/api/rpc"].includes(reply.path) && reply.status === 401),
   );
   assert.ok(!doc.querySelector(composerSelector));
   assert.doesNotMatch(text(), /Atelier forecast|Selected organization body|Synthetic response/);
@@ -208,5 +207,4 @@ try {
   phone?.close();
   input.close();
   process.stdin.unref();
-  clearTimeout(timer);
 }

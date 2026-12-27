@@ -124,9 +124,9 @@ pub(crate) fn sweep(root: &Path, db: &Connection) -> Result<Vec<String>> {
         let Ok(lock) = crate::workspace::thread_lock(root, &thread) else {
             continue;
         };
-        if lock.try_lock().is_err() {
+        let Ok(_lock) = crate::file_lock::FileLock::try_exclusive(lock) else {
             continue;
-        }
+        };
         match recover_locked(db, &thread) {
             Ok(true) => recovered.push(thread),
             Ok(false) => (),

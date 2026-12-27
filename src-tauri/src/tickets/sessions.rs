@@ -144,7 +144,7 @@ fn target(db: &Connection, origin: &Origin, id: &str) -> Result<Option<Target>> 
 }
 
 fn replying(root: &Path, id: &str) -> Result<bool> {
-    Ok(crate::workspace::thread_lock(root, id)?.try_lock().is_err())
+    Ok(crate::file_lock::is_held(&crate::workspace::thread_lock(root, id)?).unwrap_or(true))
 }
 
 fn plan(db: &Connection, ids: &[String]) -> Result<Value> {
@@ -310,8 +310,10 @@ fn commit(
         Action::Archive => {
             let mut held = vec![];
             for id in &ids {
-                let lock = crate::workspace::thread_lock(env.root, id)?;
-                lock.try_lock().map_err(|_| {
+                let lock = crate::file_lock::FileLock::try_exclusive(
+                    crate::workspace::thread_lock(env.root, id)?,
+                )
+                .map_err(|_| {
                     language
                         .text(
                             "A chat is replying, so nothing was archived.",

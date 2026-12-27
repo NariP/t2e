@@ -101,10 +101,11 @@ pub fn workspace_mutate(
 ) -> Result<MutationResponse, String> {
     let mut db = database(&profile.0)?;
     if let Mutation::ArchiveThread { id, archived: true } = &request {
-        let lock = thread_lock(&profile.0, id)?;
-        lock.try_lock().map_err(|_| {
-            "This conversation is running. Finish the current reply before archiving it.".to_owned()
-        })?;
+        let _lock = crate::file_lock::FileLock::try_exclusive(thread_lock(&profile.0, id)?)
+            .map_err(|_| {
+                "This conversation is running. Finish the current reply before archiving it."
+                    .to_owned()
+            })?;
         model::recover_interrupted(&mut db, id)?;
         return model::mutate_data(&mut db, request);
     }
@@ -815,14 +816,15 @@ pub async fn workspace_run<R: TurnRuntime>(
         .map_err(|_| "The conversation worker stopped before starting.".to_owned())?
 }
 type Started = Option<tokio::sync::oneshot::Sender<Result<(), String>>>;
-fn reserve_thread<R: TurnRuntime>(root: &Path, id: &str) -> Result<std::fs::File, String> {
+fn reserve_thread<R: TurnRuntime>(
+    root: &Path,
+    id: &str,
+) -> Result<crate::file_lock::FileLock, String> {
     if !R::enabled() {
         return Err("Personal AI is disabled in isolated profiles.".into());
     }
-    let lock = thread_lock(root, id)?;
-    lock.try_lock()
-        .map_err(|_| "This conversation is already running.".to_owned())?;
-    Ok(lock)
+    crate::file_lock::FileLock::try_exclusive(thread_lock(root, id)?)
+        .map_err(|_| "This conversation is already running.".to_owned())
 }
 pub(crate) fn run_locally<R: TurnRuntime>(
     app: &tauri::AppHandle<R>,
@@ -973,7 +975,7 @@ pub async fn workspace_drain<R: TurnRuntime>(
             if let Some(tx) = ready.take() {
                 let _ = tx.send(Ok(()));
             }
-            lock.lock().map_err(|e| e.to_string())?;
+            let _lock = crate::file_lock::FileLock::exclusive(lock).map_err(|e| e.to_string())?;
             let _maintenance = crate::storage::maintenance::execution(&root, &id)?;
             model::followups::recover(&db, &id)?;
             loop {

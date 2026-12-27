@@ -242,15 +242,28 @@ fn device_login_expires_without_exposing_diagnostics() {
     let program = fake(tmp.path(), "sleep 10");
     let session = register("team-expiry", "github.com").unwrap();
     let dir = tempfile::tempdir().unwrap();
+    static CODE_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    fn time_passes_once_the_code_is_shown() -> Instant {
+        let now = Instant::now();
+        if CODE_SHOWN.load(std::sync::atomic::Ordering::SeqCst) {
+            now + Duration::from_secs(3600)
+        } else {
+            now
+        }
+    }
     let cli = Cli {
         session: &session,
         dir: dir.path(),
         program: &program,
-        deadline: Instant::now() + Duration::from_millis(600),
+        deadline: Instant::now() + Duration::from_secs(600),
+        now: time_passes_once_the_code_is_shown,
     };
     let mut displayed = false;
     let failure = cli
-        .login(|_, code| displayed = code == "ABCD-1234")
+        .login(|_, code| {
+            displayed = code == "ABCD-1234";
+            CODE_SHOWN.store(true, std::sync::atomic::Ordering::SeqCst);
+        })
         .unwrap_err();
     assert!(displayed);
     assert!(failure.contains("만료"));

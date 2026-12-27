@@ -121,6 +121,17 @@ fn a_slot_is_exclusive_until_its_holder_lets_go() {
 }
 
 #[test]
+fn a_released_slot_is_free_while_a_child_started_meanwhile_still_has_its_handle() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = try_acquire(dir.path(), 1).unwrap().expect("free slot");
+    let inherited_by_a_starting_child = first._file.try_clone().unwrap();
+    drop(first);
+    assert_eq!(busy(dir.path(), 1), 0);
+    drop(try_acquire(dir.path(), 1).unwrap().expect("released slot"));
+    drop(inherited_by_a_starting_child);
+}
+
+#[test]
 fn acquire_reports_the_wait_once_and_leaves_a_marker_for_the_thread() {
     let dir = tempfile::tempdir().unwrap();
     let held = try_acquire(dir.path(), 1).unwrap().unwrap();

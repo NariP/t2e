@@ -1064,7 +1064,7 @@ done
     let emitted_watch = Arc::clone(&emitted);
     let thread_id = fixture.thread.clone();
     let stopper = std::thread::spawn(move || {
-        started_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        crate::test_support::until("the slow tool to start", || started_rx.try_recv().ok());
         crate::test_support::until_true("a message while the tool is blocked", || {
             emitted_watch
                 .lock()
@@ -1075,9 +1075,10 @@ done
         crate::workspace::cancel::stop_work(thread_id).unwrap();
     });
 
-    let start_at = Instant::now();
     let agent = agent("risky");
     let emitted_cb = Arc::clone(&emitted);
+    let tool_returned = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let tool_returned_cb = Arc::clone(&tool_returned);
     let outcome = run_with_tool(
         cmd,
         &request(&fixture, &agent, RunnerId::Claude),
@@ -1089,11 +1090,13 @@ done
             let _ = release_rx
                 .lock()
                 .unwrap()
-                .recv_timeout(Duration::from_secs(5));
+                .recv_timeout(Duration::from_secs(120));
+            tool_returned_cb.store(true, std::sync::atomic::Ordering::SeqCst);
             json!({"ok": true})
         }),
     );
-    let elapsed = start_at.elapsed();
+    let stopped_while_the_tool_was_still_blocked =
+        !tool_returned.load(std::sync::atomic::Ordering::SeqCst);
     let _ = release_tx.send(());
     stopper.join().unwrap();
     assert_eq!(outcome.err().as_deref(), Some("The user stopped the task."));
@@ -1101,7 +1104,7 @@ done
         crate::workspace::cancel::take_end(),
         Some(crate::workspace::cancel::RunEnd::Stopped)
     );
-    assert!(elapsed < Duration::from_secs(2), "took {:?}", elapsed);
+    assert!(stopped_while_the_tool_was_still_blocked);
     assert!(fs::read_to_string(out.path().join("stopped"))
         .unwrap()
         .contains("stop"));
@@ -1474,7 +1477,8 @@ fn an_image_the_runner_made_opens_from_the_reply_after_the_profile_is_gone() {
 #[test]
 fn interrupted_bridge_or_runner_preserves_partial_reply_and_closes_both_records() {
     let runner_exit = r#"sh -c 'exit 7' || printf '%s\n' '{"type":"done","status":"failed","code":"execution_interrupted"}'"#;
-    for script in ["sleep 20 & exit 1", runner_exit] {
+    let orphan_holding_the_output = r#"(i=0; while [ ! -e "$OUT/release" ] && [ $i -lt 1200 ]; do sleep 0.1; i=$((i+1)); done; touch "$OUT/orphan-ended") & exit 1"#;
+    for script in [orphan_holding_the_output, runner_exit] {
         let f = fixture();
         let root = f.profile.path();
         crate::profile::ProfileRoot(root.to_path_buf())
@@ -1490,7 +1494,6 @@ fn interrupted_bridge_or_runner_preserves_partial_reply_and_closes_both_records(
         };
         let cmd=fake(root,&format!("IFS= read -r start\nprintf '%s\\n' '{{\"type\":\"message\",\"text\":\"partial\"}}'\n{script}"));
         let mut db = database(root).unwrap();
-        let start = Instant::now();
         let result = crate::jobs::with_options(root, &turn, &f.options, false, || {
             model::turn_with_options(&mut db, &turn, &f.options, |_| {
                 model::followups::add(&database(root)?, &turn.id, "queued", f.options.clone())?;
@@ -1507,7 +1510,8 @@ fn interrupted_bridge_or_runner_preserves_partial_reply_and_closes_both_records(
                 "execution_interrupted".into()
             )
         );
-        assert!(start.elapsed() < Duration::from_secs(10));
+        assert!(!root.join("orphan-ended").exists());
+        fs::write(root.join("release"), "").unwrap();
         let text: String = db
             .query_row(
                 "SELECT group_concat(body) FROM messages WHERE thread_id=?",

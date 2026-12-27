@@ -154,11 +154,11 @@ pub(super) fn tick(
         .write(true)
         .open(root.0.join("creative-queue.lock"))
         .map_err(err)?;
-    match lock.try_lock() {
-        Ok(()) => {}
+    let _lock = match crate::file_lock::FileLock::try_exclusive(lock) {
+        Ok(held) => held,
         Err(std::fs::TryLockError::WouldBlock) => return Ok(0),
         Err(e) => return Err(err(e)),
-    }
+    };
     let mut changed = 0;
     for id in queue::due(&db, now)? {
         let (state, raw, remote, outputs, attempts): (String, String, String, String, u32) = db

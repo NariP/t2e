@@ -86,8 +86,7 @@ pub fn run(
     if r.request.is_empty() || r.request.len() > 128 {
         return Err("Invalid review request.".into());
     }
-    let lock = thread_lock(root, &r.thread)?;
-    lock.try_lock()
+    let _lock = crate::file_lock::FileLock::try_exclusive(thread_lock(root, &r.thread)?)
         .map_err(|_| "The conversation is running. Wait before starting the review.".to_owned())?;
     let mut db = database(root)?;
     let active:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND t.archived=0 AND s.connected=1 AND s.kind='project')",[&r.thread],|v|v.get(0)).map_err(error)?;

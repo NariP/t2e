@@ -430,7 +430,7 @@ pub fn start(app: &AppHandle, root: &Path) {
             .truncate(false)
             .open(root.join("routines.lock"));
         if let Ok(lock) = ownership {
-            if lock.try_lock().is_ok() {
+            if let Ok(_lock) = crate::file_lock::FileLock::try_exclusive(lock) {
                 let mut first = opening(&root);
                 loop {
                     let due = cycle(&app, &root, first);

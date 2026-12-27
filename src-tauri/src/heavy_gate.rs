@@ -315,7 +315,7 @@ pub fn apply(cmd: &mut Command, root: &Path, thread: &str) {
 }
 
 pub struct Slot {
-    _file: File,
+    _file: crate::file_lock::FileLock,
 }
 
 fn slot_file(dir: &Path, index: usize) -> io::Result<File> {
@@ -330,12 +330,11 @@ fn slot_file(dir: &Path, index: usize) -> io::Result<File> {
 pub fn try_acquire(dir: &Path, slots: usize) -> io::Result<Option<Slot>> {
     fs::create_dir_all(dir)?;
     for index in 0..slots.min(MAX_SLOTS) {
-        let mut file = slot_file(dir, index)?;
-        match file.try_lock() {
-            Ok(()) => {
-                file.set_len(0)?;
-                write!(file, "{}", std::process::id())?;
-                return Ok(Some(Slot { _file: file }));
+        match crate::file_lock::FileLock::try_exclusive(slot_file(dir, index)?) {
+            Ok(held) => {
+                held.set_len(0)?;
+                write!(&*held, "{}", std::process::id())?;
+                return Ok(Some(Slot { _file: held }));
             }
             Err(TryLockError::WouldBlock) => continue,
             Err(TryLockError::Error(error)) => return Err(error),
@@ -348,7 +347,8 @@ pub fn busy(dir: &Path, slots: usize) -> usize {
     (0..slots.min(MAX_SLOTS))
         .filter(|index| {
             slot_file(dir, *index)
-                .is_ok_and(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
+                .and_then(|file| crate::file_lock::is_held(&file))
+                .unwrap_or(false)
         })
         .count()
 }
@@ -368,12 +368,13 @@ pub fn acquire(
             return Ok(slot);
         }
         if marker.is_none() {
+            let busy_when_it_started_waiting = busy(dir, slots);
             let waiting = dir.join("waiting");
             fs::create_dir_all(&waiting)?;
             let path = waiting.join(std::process::id().to_string());
             fs::write(&path, thread.unwrap_or(""))?;
             marker = Some(path);
-            on_wait(busy(dir, slots));
+            on_wait(busy_when_it_started_waiting);
         }
         std::thread::sleep(POLL);
     }

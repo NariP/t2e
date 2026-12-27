@@ -227,8 +227,10 @@ fn cancelled_tickets_never_run_and_interrupted_runs_become_unconfirmed_failures(
 fn a_replying_conversation_is_warned_about_and_kept_until_it_finishes() {
     let f = fixture();
     let root = f.profile.path();
-    let lock = crate::workspace::thread_lock(root, &f.sibling).unwrap();
-    lock.try_lock().unwrap();
+    let lock = crate::file_lock::FileLock::try_exclusive(
+        crate::workspace::thread_lock(root, &f.sibling).unwrap(),
+    )
+    .unwrap();
     let ticket = prepare(&f, "archive", &[&f.sibling, &f.third]);
     let card = review(root, &ticket).unwrap();
     assert!(
@@ -343,8 +345,10 @@ fn session_cards_and_outcomes_follow_the_display_language() {
         commit(&root, &deleting).unwrap_err(),
         "The chats have changed. Check again."
     );
-    let lock = crate::workspace::thread_lock(&root, &f.sibling).unwrap();
-    lock.try_lock().unwrap();
+    let _lock = crate::file_lock::FileLock::try_exclusive(
+        crate::workspace::thread_lock(&root, &f.sibling).unwrap(),
+    )
+    .unwrap();
     let busy = prepare(&f, "archive", &[&f.sibling]);
     let card = review(&root, &busy).unwrap();
     assert_eq!(card["title"], "Archive 1 chat");

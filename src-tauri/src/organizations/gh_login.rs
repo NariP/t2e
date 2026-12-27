@@ -255,6 +255,7 @@ struct Cli<'a> {
     program: &'a Path,
     dir: &'a Path,
     deadline: Instant,
+    now: fn() -> Instant,
 }
 impl Cli<'_> {
     fn login(&self, mut waiting: impl FnMut(&str, &str)) -> Result<(), String> {
@@ -358,7 +359,7 @@ impl Cli<'_> {
         let mut output = [Zeroizing::new(Vec::new()), Zeroizing::new(Vec::new())];
         loop {
             self.session.check()?;
-            if Instant::now() > deadline {
+            if (self.now)() > deadline {
                 return Err("GitHub 로그인 시간이 만료됐어요.".into());
             }
             match rx.recv_timeout(Duration::from_millis(40)) {
@@ -411,6 +412,7 @@ fn execute(
             program,
             dir: tmp.path(),
             deadline: Instant::now() + TIMEOUT,
+            now: Instant::now,
         };
         cli.login(|url, code| {
             emit(json!({

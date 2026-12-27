@@ -36,7 +36,7 @@ static UPGRADES_FORBIDDEN: AtomicBool = AtomicBool::new(false);
 #[derive(Default)]
 struct Profile {
     ready: Option<(u64, u64)>,
-    presence: Option<File>,
+    presence: Option<crate::file_lock::FileLock>,
     waited: bool,
     opened: bool,
 }

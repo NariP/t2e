@@ -380,9 +380,10 @@ fn drive_flow(
             .truncate(false)
             .open(root.join(format!("flow-{id}.lock")))
             .map_err(err)?;
-        file.try_lock()
-            .map_err(|_| "This flow is already running.")?;
-        Some(file)
+        Some(
+            crate::file_lock::FileLock::try_exclusive(file)
+                .map_err(|_| "This flow is already running.")?,
+        )
     } else {
         None
     };

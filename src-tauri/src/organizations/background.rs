@@ -298,7 +298,7 @@ pub(crate) fn refill(root: &Path, db: &Connection, app: &tauri::AppHandle) -> Re
 const STARTS: &str = "background-starts.lock";
 
 pub(crate) struct StartsHeld {
-    _gate: fs::File,
+    _gate: crate::file_lock::FileLock,
 }
 
 pub(crate) fn hold_starts(root: &Path) -> Result<StartsHeld> {

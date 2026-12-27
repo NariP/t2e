@@ -1,7 +1,6 @@
 use crate::{clock, err, profile::ProfileRoot, workspace::migrations};
 use rusqlite::{params, Connection, OpenFlags, TransactionBehavior};
 use std::{
-    fs::File,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -91,7 +90,7 @@ pub(crate) fn verify_references(db: &Connection) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn keep_objects(root: &Path) -> Result<File> {
+pub(crate) fn keep_objects(root: &Path) -> Result<crate::file_lock::FileLock> {
     migrations::until(root, Duration::from_secs(10), || {
         migrations::share_file(root, "media-objects.lock")
     })

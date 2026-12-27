@@ -1061,6 +1061,25 @@ fn an_upgrade_waits_for_a_live_worker_that_holds_no_lock() {
 }
 
 #[test]
+fn an_upgrade_right_after_a_released_hold_does_not_see_a_copy_a_starting_child_still_has() {
+    let root = tempdir().unwrap();
+    let held = barrier::share(root.path()).unwrap().unwrap();
+    let inherited_by_a_starting_child = held.try_clone().unwrap();
+    drop(held);
+    assert!(barrier::exclusive(root.path()).unwrap().is_some());
+    let starts = exclusive_file(root.path(), "background-starts.lock")
+        .unwrap()
+        .unwrap();
+    let inherited_by_a_starting_child =
+        (inherited_by_a_starting_child, starts.try_clone().unwrap());
+    drop(starts);
+    assert!(share_file(root.path(), "background-starts.lock")
+        .unwrap()
+        .is_some());
+    drop(inherited_by_a_starting_child);
+}
+
+#[test]
 fn an_open_workspace_still_allows_cleanup_but_blocks_another_upgrade() {
     let root = tempdir().unwrap();
     let _db = model::database(root.path()).unwrap();

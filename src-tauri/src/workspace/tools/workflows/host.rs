@@ -634,10 +634,10 @@ pub fn start(app: &AppHandle, root: &Path) {
         .create(true)
         .truncate(false)
         .open(root.join("workflows.lock"));
-    let Ok(lease) = file else { return };
-    if lease.try_lock().is_err() {
+    let Ok(file) = file else { return };
+    let Ok(lease) = crate::file_lock::FileLock::try_exclusive(file) else {
         return;
-    }
+    };
     let (app, root) = (app.clone(), root.to_owned());
     std::thread::spawn(move || {
         let mut pause = 200;

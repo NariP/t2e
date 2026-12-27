@@ -1,5 +1,5 @@
 use super::{Language, Result};
-use crate::{err, organizations::background};
+use crate::{err, file_lock::FileLock, organizations::background};
 use rusqlite::Connection;
 use std::{
     fs::{File, OpenOptions, TryLockError},
@@ -46,30 +46,28 @@ pub(crate) fn until<T>(
     }
 }
 
-fn taken(result: std::result::Result<(), TryLockError>) -> Result<bool> {
+fn taken(result: std::result::Result<FileLock, TryLockError>) -> Result<Option<FileLock>> {
     match result {
-        Ok(()) => Ok(true),
-        Err(TryLockError::WouldBlock) => Ok(false),
+        Ok(held) => Ok(Some(held)),
+        Err(TryLockError::WouldBlock) => Ok(None),
         Err(TryLockError::Error(e)) => Err(err(e)),
     }
 }
 
-pub(super) fn share(root: &Path) -> Result<Option<File>> {
+pub(super) fn share(root: &Path) -> Result<Option<FileLock>> {
     share_file(root, SCHEMA)
 }
 
-pub(super) fn exclusive(root: &Path) -> Result<Option<File>> {
+pub(super) fn exclusive(root: &Path) -> Result<Option<FileLock>> {
     exclusive_file(root, SCHEMA)
 }
 
-pub(crate) fn share_file(root: &Path, name: &str) -> Result<Option<File>> {
-    let file = open(root, name)?;
-    Ok(taken(file.try_lock_shared())?.then_some(file))
+pub(crate) fn share_file(root: &Path, name: &str) -> Result<Option<FileLock>> {
+    taken(FileLock::try_shared(open(root, name)?))
 }
 
-pub(crate) fn exclusive_file(root: &Path, name: &str) -> Result<Option<File>> {
-    let file = open(root, name)?;
-    Ok(taken(file.try_lock())?.then_some(file))
+pub(crate) fn exclusive_file(root: &Path, name: &str) -> Result<Option<FileLock>> {
+    taken(FileLock::try_exclusive(open(root, name)?))
 }
 
 pub(crate) fn live_workers(db: &Connection) -> Result<bool> {
