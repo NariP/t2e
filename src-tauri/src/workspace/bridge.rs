@@ -482,6 +482,15 @@ fn start(request: &Request, resume: Option<&str>, memory: Option<&str>, bot_task
     start
 }
 
+fn save_event(
+    db: &Connection,
+    write: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<(), String>,
+) -> Result<(), String> {
+    let tx = super::model::run_transaction(db)?;
+    write(&tx)?;
+    tx.commit().map_err(crate::err)
+}
+
 fn ran_with(db: &Connection, request: &Request, event: &Value) -> Result<(), String> {
     let Some(model) = event["model"]
         .as_str()
@@ -489,13 +498,15 @@ fn ran_with(db: &Connection, request: &Request, event: &Value) -> Result<(), Str
     else {
         return Ok(());
     };
-    db.execute(
-        "INSERT INTO run_models(run,thread_id,model) VALUES(?,?,?)
+    save_event(db, |db| {
+        db.execute(
+            "INSERT INTO run_models(run,thread_id,model) VALUES(?,?,?)
          ON CONFLICT(run) DO UPDATE SET model=excluded.model WHERE model<>excluded.model",
-        params![request.request, request.thread, model],
-    )
-    .map(|_| ())
-    .map_err(|e| e.to_string())
+            params![request.request, request.thread, model],
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    })
 }
 
 fn bot_folder(db: &Connection, root: &Path, thread: &str) -> Result<Vec<PathBuf>, String> {
@@ -716,7 +727,7 @@ fn ask(db: &Connection, request: &Request, event: &Value) -> Result<(), String> 
     if let Some(card) = presentation {
         options["presentation"] = card.clone();
     }
-    immediate(db, |tx| {
+    save_event(db, |tx| {
         decisions::open(
             tx,
             Opening::Live,
@@ -741,7 +752,7 @@ fn ask(db: &Connection, request: &Request, event: &Value) -> Result<(), String> 
 }
 
 fn resolved(db: &Connection, id: &str) -> Result<(), String> {
-    immediate(db, |tx| {
+    save_event(db, |tx| {
         decisions::settle(tx, Settlement::ExpireLiveCard, [id])?;
         tx.execute("DELETE FROM live_decisions WHERE decision_id=?", [id])
             .map_err(crate::err)?;
@@ -925,6 +936,20 @@ fn note_fields(
     text: &str,
     detail: &str,
 ) -> Result<(), String> {
+    let Some(tx) = super::model::activity_transaction(db)? else {
+        return Ok(());
+    };
+    insert_activity(&tx, thread, request_id, text, detail)?;
+    tx.commit().map_err(crate::err)
+}
+
+fn insert_activity(
+    db: &Connection,
+    thread: &str,
+    request_id: &str,
+    text: &str,
+    detail: &str,
+) -> Result<(), String> {
     let text: String = text.chars().take(200).collect();
     if text.trim().is_empty() {
         return Ok(());
@@ -949,30 +974,35 @@ fn note(
     commands: &mut std::collections::HashMap<String, i64>,
 ) -> Result<(), String> {
     let command = event["commandId"].as_str().filter(|id| !id.is_empty());
-    if let Some(id) = command.and_then(|id| commands.remove(id)) {
+    let previous = command.and_then(|id| commands.remove(id));
+    let Some(tx) = super::model::activity_transaction(db)? else {
+        return Ok(());
+    };
+    if let Some(id) = previous {
         let detail = event["detail"]
             .as_str()
             .unwrap_or("")
             .chars()
             .take(2000)
             .collect::<String>();
-        let updated = db
+        let updated = tx
             .execute(
                 "UPDATE run_activities SET detail=? WHERE id=? AND thread_id=? AND request=?",
                 params![detail, id, request.thread, request.request],
             )
             .map_err(|e| e.to_string())?;
         if updated == 1 {
-            return Ok(());
+            return tx.commit().map_err(crate::err);
         }
     }
-    note_fields(
-        db,
+    insert_activity(
+        &tx,
         request.thread,
         request.request,
         event["text"].as_str().unwrap_or(""),
         event["detail"].as_str().unwrap_or(""),
     )?;
+    tx.commit().map_err(crate::err)?;
     if let Some(id) = command.filter(|_| {
         matches!(
             event["detail"].as_str(),
@@ -1071,13 +1101,11 @@ fn steer_ack(db: &Connection, thread: &str, event: &Value) -> Result<(), String>
         .chars()
         .filter(|c| *c != '-')
         .collect();
-    match event["status"].as_str() {
-        Some("received") => {
-            let tx =
-                rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
-                    .map_err(|e| e.to_string())?;
-            let client = super::model::followups::client_request(&tx, thread, &request)?;
-            let taken: Option<(String, String)> = tx
+    save_event(db, |tx| {
+        match event["status"].as_str() {
+            Some("received") => {
+                let client = super::model::followups::client_request(tx, thread, &request)?;
+                let taken: Option<(String, String)> = tx
                 .query_row(
                     "DELETE FROM followups WHERE thread_id=? AND request=? AND state='sending' RETURNING text,options",
                     params![thread, request],
@@ -1085,43 +1113,43 @@ fn steer_ack(db: &Connection, thread: &str, event: &Value) -> Result<(), String>
                 )
                 .optional()
                 .map_err(|e| e.to_string())?;
-            if let Some((text, options)) = taken {
-                let message = super::messages::append_with(
-                    &tx,
-                    thread,
-                    "user",
-                    &text,
-                    super::messages::Fields {
-                        request: Some(&client),
-                        ..Default::default()
-                    },
-                )
-                .map_err(|e| e.to_string())?;
-                if client != request {
-                    crate::today::proposals::note(&tx, message, chrono::Utc::now().timestamp())?;
-                }
-                if let Ok(options) = serde_json::from_str::<super::Options>(&options) {
-                    super::model::link_attachments(
-                        &tx,
+                if let Some((text, options)) = taken {
+                    let message = super::messages::append_with(
+                        tx,
                         thread,
-                        Some(message),
-                        &options.attachments,
-                        false,
-                    )?;
+                        "user",
+                        &text,
+                        super::messages::Fields {
+                            request: Some(&client),
+                            ..Default::default()
+                        },
+                    )
+                    .map_err(|e| e.to_string())?;
+                    if client != request {
+                        crate::today::proposals::note(tx, message, chrono::Utc::now().timestamp())?;
+                    }
+                    if let Ok(options) = serde_json::from_str::<super::Options>(&options) {
+                        super::model::link_attachments(
+                            tx,
+                            thread,
+                            Some(message),
+                            &options.attachments,
+                            false,
+                        )?;
+                    }
                 }
             }
-            tx.commit().map_err(|e| e.to_string())?;
-        }
-        Some("defer") => {
-            db.execute(
+            Some("defer") => {
+                tx.execute(
                 "UPDATE followups SET state='ready' WHERE thread_id=? AND request=? AND state='sending'",
                 params![thread, request],
             )
             .map_err(|e| e.to_string())?;
+            }
+            _ => steer_failed(tx, thread, &request, unconfirmed(db))?,
         }
-        _ => steer_failed(db, thread, &request, unconfirmed(db))?,
-    }
-    Ok(())
+        Ok(())
+    })
 }
 enum OwnedEffect {
     Drain(String),
@@ -1385,7 +1413,9 @@ pub(crate) fn run_with_tool(
             "session" if !custom => {
                 if let Some(remote) = event["id"].as_str().filter(|id| !id.is_empty()) {
                     media = made_media(remote);
-                    db.execute("INSERT INTO thread_sessions(thread_id,runner,remote,profile_id) VALUES(?,?,?,?) ON CONFLICT(thread_id) DO UPDATE SET runner=excluded.runner,remote=excluded.remote,profile_id=excluded.profile_id",params![request.thread,name(request.runner),remote,&profile_id]).map_err(|e| e.to_string())?;
+                    save_event(&db, |db| {
+                        db.execute("INSERT INTO thread_sessions(thread_id,runner,remote,profile_id) VALUES(?,?,?,?) ON CONFLICT(thread_id) DO UPDATE SET runner=excluded.runner,remote=excluded.remote,profile_id=excluded.profile_id",params![request.thread,name(request.runner),remote,&profile_id]).map(|_| ()).map_err(crate::err)
+                    })?;
                 }
             }
             "message" => {
@@ -1429,32 +1459,37 @@ pub(crate) fn run_with_tool(
                 if let (Some(action), Some(digest)) =
                     (event["action"].as_str(), event["digest"].as_str())
                 {
-                    if update.reset && !std::mem::replace(&mut update.helped, true) {
-                        db.execute(
-                            "DELETE FROM thread_context_sections WHERE thread_id=? AND section LIKE 'help:%'",
-                            [request.thread],
-                        )
-                        .map_err(|e| e.to_string())?;
-                    }
-                    db.execute("INSERT INTO thread_context_sections(thread_id,runner,section,digest) VALUES(?,?,?,?) ON CONFLICT(thread_id,runner,section) DO UPDATE SET digest=excluded.digest",
+                    save_event(&db, |db| {
+                        if update.reset && !std::mem::replace(&mut update.helped, true) {
+                            db.execute(
+                                "DELETE FROM thread_context_sections WHERE thread_id=? AND section LIKE 'help:%'",
+                                [request.thread],
+                            ).map_err(crate::err)?;
+                        }
+                        db.execute("INSERT INTO thread_context_sections(thread_id,runner,section,digest) VALUES(?,?,?,?) ON CONFLICT(thread_id,runner,section) DO UPDATE SET digest=excluded.digest",
                     params![request.thread,name(request.runner),format!("help:{action}"),digest]).map_err(|e|e.to_string())?;
+                        Ok(())
+                    })?;
                 }
             }
             "compaction" => {
                 handoff = None;
                 update.digests.clear();
                 update.reset = false;
-                super::model::history::mark_compacted(&db, request.thread)?;
+                save_event(&db, |db| {
+                    super::model::history::mark_compacted(db, request.thread)?;
+                    db.execute(
+                        "DELETE FROM thread_context_sections WHERE thread_id=?",
+                        [request.thread],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    Ok(())
+                })?;
                 usage = Meter::default();
-                db.execute(
-                    "DELETE FROM thread_context_sections WHERE thread_id=?",
-                    [request.thread],
-                )
-                .map_err(|e| e.to_string())?;
             }
-            "task_answer" => {
-                super::model::delegation::answer(&db, request.thread, &event["outcome"])?
-            }
+            "task_answer" => save_event(&db, |db| {
+                super::model::delegation::answer(db, request.thread, &event["outcome"])
+            })?,
             "activity" => note(&db, request, &event, &mut commands)?,
             "app_tool" => {
                 let tool_root = request.root.to_path_buf();

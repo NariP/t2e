@@ -199,17 +199,42 @@ pub(crate) fn completion_transaction<'a>(
     db: &'a Connection,
     item: Saving,
 ) -> Result<rusqlite::Transaction<'a>> {
-    let begin =
-        || rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate);
-    match begin() {
-        Err(e) if write_locked(&e) => begin().map_err(|e| {
-            if write_locked(&e) {
-                item.blocked(crate::language::Language::for_database(db))
-            } else {
-                error(e)
-            }
-        }),
-        result => result.map_err(error),
+    begin_write(db, 2).map_err(|e| {
+        if write_locked(&e) {
+            item.blocked(crate::language::Language::for_database(db))
+        } else {
+            error(e)
+        }
+    })
+}
+
+fn begin_write(db: &Connection, attempts: usize) -> rusqlite::Result<rusqlite::Transaction<'_>> {
+    let mut remaining = attempts;
+    loop {
+        match rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate) {
+            Err(e) if write_locked(&e) && remaining > 1 => remaining -= 1,
+            result => return result,
+        }
+    }
+}
+
+pub(super) fn run_transaction(db: &Connection) -> Result<rusqlite::Transaction<'_>> {
+    begin_write(db, 3).map_err(|e| {
+        if write_locked(&e) {
+            crate::language::Language::for_database(db).text(
+                "Another task was saving and run progress couldn't be saved, so check the chat and task history before trying again.",
+                "다른 작업이 저장 중이라 실행 상태를 저장하지 못했으니 대화와 작업 내역을 확인한 뒤 다시 시도해 주세요.",
+            ).into()
+        } else {
+            error(e)
+        }
+    })
+}
+
+pub(super) fn activity_transaction(db: &Connection) -> Result<Option<rusqlite::Transaction<'_>>> {
+    match begin_write(db, 2) {
+        Err(e) if write_locked(&e) => Ok(None),
+        result => result.map(Some).map_err(error),
     }
 }
 

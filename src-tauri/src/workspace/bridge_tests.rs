@@ -1860,3 +1860,49 @@ fn an_approval_keeps_a_known_purpose_code_for_the_screen() {
     assert_eq!(options("other"), json!({}));
     assert_eq!(options("asked"), json!({}));
 }
+
+#[test]
+fn busy_store_skips_activity_and_records_the_next_event() {
+    let f = fixture();
+    let db = database(f.profile.path()).unwrap();
+    let writer = database(f.profile.path()).unwrap();
+    db.busy_timeout(Duration::ZERO).unwrap();
+    let agent = agent("allow");
+    let req = request(&f, &agent, RunnerId::Claude);
+    let mut commands = Default::default();
+    let lock = rusqlite::Transaction::new_unchecked(&writer, rusqlite::TransactionBehavior::Immediate).unwrap();
+    note(&db, &req, &json!({"type":"activity","text":"Read"}), &mut commands).unwrap();
+    lock.rollback().unwrap();
+    note(&db, &req, &json!({"type":"activity","text":"Bash"}), &mut commands).unwrap();
+    let saved: String = db.query_row("SELECT group_concat(text) FROM run_activities WHERE thread_id=?", [&f.thread], |r| r.get(0)).unwrap();
+    assert_eq!(saved, "Bash");
+}
+
+#[test]
+fn busy_store_retries_configuration_after_the_writer_releases() {
+    thread_local! {
+        static WRITER: std::cell::RefCell<Option<Connection>> = const { std::cell::RefCell::new(None) };
+    }
+    let f = fixture();
+    let db = database(f.profile.path()).unwrap();
+    let writer = database(f.profile.path()).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    db.busy_timeout(Duration::ZERO).unwrap();
+    let agent = agent("allow");
+    let req = request(&f, &agent, RunnerId::Claude);
+    let event = json!({"type":"configuration","model":"sample"});
+    let reason = ran_with(&db, &req, &event).unwrap_err();
+    assert_eq!(reason, crate::language::Language::for_database(&db).text(
+        "Another task was saving and run progress couldn't be saved, so check the chat and task history before trying again.",
+        "다른 작업이 저장 중이라 실행 상태를 저장하지 못했으니 대화와 작업 내역을 확인한 뒤 다시 시도해 주세요.",
+    ));
+    WRITER.set(Some(writer));
+    db.busy_handler(Some(|_| {
+        WRITER.take();
+        false
+    })).unwrap();
+    ran_with(&db, &req, &event).unwrap();
+    assert!(WRITER.take().is_none());
+    let model: String = db.query_row("SELECT model FROM run_models WHERE run=?", [req.request], |r| r.get(0)).unwrap();
+    assert_eq!(model, "sample");
+}
