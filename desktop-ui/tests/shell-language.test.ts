@@ -51,7 +51,7 @@ const english = {
     "Add-ons",
     "Tii Overlay",
   ],
-  general: ["Display & behavior", "Theme", "Records & diagnostics"],
+  general: ["Display & behavior", "Theme", "Desktop pet", "Records & diagnostics"],
 };
 const korean = {
   menu: "주 메뉴",
@@ -64,7 +64,7 @@ const korean = {
   more: "더 보기",
   settings: "연결 및 설정",
   tabs: ["일반", "조직", "AI · 프로필", "원격 연결", "클라우드 서버", "애드온", "티이 오버레이"],
-  general: ["화면 및 동작", "테마", "기록 및 진단"],
+  general: ["화면 및 동작", "테마", "데스크톱 펫", "기록 및 진단"],
 };
 
 for (const [language, words] of [

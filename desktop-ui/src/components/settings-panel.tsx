@@ -111,7 +111,7 @@ export function SettingsPanel({
                 <p className="settings-hint">
                   {t(
                     "Choose the app colors, the default layout and whether the desktop pet shows.",
-                    "앱 화면 배색과 기본 레이아웃, 바탕화면 펫 표시를 정합니다.",
+                    "앱 화면 배색과 기본 레이아웃, 데스크톱 펫 표시를 정합니다.",
                   )}
                 </p>
               </div>
@@ -208,7 +208,7 @@ export function SettingsPanel({
               {nativeWorkspace && !remoteWorkspace && (
                 <div className="settings-row">
                   <span className="settings-label">
-                    {t("Desktop pet", "바탕화면 펫")}
+                    {t("Desktop pet", "데스크톱 펫")}
                     <small>
                       {t(
                         "Floats on the desktop and shows work status and items waiting for you.",
