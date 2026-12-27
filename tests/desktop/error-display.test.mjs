@@ -25,6 +25,7 @@ const toasts = (doc, type) => [
 test("a failed external conversation refresh shows one error toast in plain words that stays until closed and is not raised again for the same cause", async (t) => {
   const clock = uiClock({ dates: true });
   let syncs = 0;
+  let failure = RAW_SYNC;
   let lastSync = Promise.resolve();
   let linked = "";
   const withRemote = (rows) => {
@@ -41,7 +42,7 @@ test("a failed external conversation refresh shows one error toast in plain word
       },
       sync_external_session: () => {
         syncs++;
-        const failed = Promise.reject(RAW_SYNC);
+        const failed = Promise.reject(failure);
         lastSync = failed.catch(() => {});
         return failed;
       },
@@ -88,6 +89,15 @@ test("a failed external conversation refresh shows one error toast in plain word
   await view.find(() => syncs > second, "a third refresh attempt");
   await settledRender(view, lastSync);
   assert.equal(toasts(view.doc, "error").length, 0, "a closed cause is not raised again");
+  for (failure of ["t2e:external:unlinked", RAW_SYNC]) {
+    const before = syncs;
+    await clock.advance(3200);
+    view.doc.defaultView.dispatchEvent(new view.doc.defaultView.Event("focus"));
+    await view.find(() => syncs > before, "another refresh attempt");
+    await settledRender(view, lastSync);
+    await clock.advance(1500);
+    assert.equal(toasts(view.doc, "error").length, failure === RAW_SYNC ? 1 : 0);
+  }
   assert.equal(toasts(view.doc, "success").length, 0);
 });
 

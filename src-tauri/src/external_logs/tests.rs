@@ -87,6 +87,24 @@ fn selected_same_repo_imports_claude_and_codex_continues_once_after_restart_only
         json!({"type":"session_meta","payload":{"id":uuid::Uuid::new_v4(),"cwd":tmp.path()}}),
     );
     assert!(attach(&root, "p", &bad).is_err());
+    std::fs::write(&src, "").unwrap();
+    line(
+        &src,
+        json!({"type":"user","sessionId":uuid::Uuid::new_v4(),"cwd":repo,"uuid":"other","message":{"role":"user","content":"Different conversation"}}),
+    );
+    assert_eq!(
+        sync_one(&root, &thread).unwrap_err(),
+        "t2e:external:unlinked"
+    );
+    sync_all(&root).unwrap();
+    assert_eq!(
+        list(&root, "p")
+            .unwrap()
+            .iter()
+            .find(|row| row["thread"] == thread)
+            .unwrap()["error"],
+        "t2e:external:unlinked"
+    );
     stop(&root, "p", &thread).unwrap();
     line(
         &src,

@@ -1,5 +1,9 @@
 import { type Text, useText } from "@/features/organizations/language";
-import { DEFAULT_TIER_PRESET, type TierPresetList } from "@/features/organizations/tier-presets";
+import {
+  DEFAULT_TIER_PRESET,
+  type TierPresetList,
+  presetName,
+} from "@/features/organizations/tier-presets";
 import { Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "./ui/button";
@@ -17,9 +21,6 @@ export type PresetChange =
   | { operation: "create"; name: string; from?: string }
   | { operation: "rename"; id: string; name: string }
   | { operation: "remove"; id: string };
-
-const presetName = (t: Text, item: { id: string; name: string }) =>
-  item.id === DEFAULT_TIER_PRESET ? t("Default", "기본") : item.name;
 
 function usage(t: Text, list: TierPresetList, preset: string, bots: number) {
   const elsewhere = Object.keys(list.bots).length;

@@ -1,6 +1,10 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { useText } from "@/features/organizations/language";
-import { DEFAULT_TIER_PRESET, type TierPresetList } from "@/features/organizations/tier-presets";
+import {
+  DEFAULT_TIER_PRESET,
+  type TierPresetList,
+  presetName,
+} from "@/features/organizations/tier-presets";
 import { errorMessage } from "@/lib/error-text";
 import { type TierKey, type TierTable, botTiers, modelLabel } from "@/lib/model-tiers";
 import { type Provider, providerName } from "@/lib/providers";
@@ -104,7 +108,7 @@ export function BotTierPicker({
             value={presetOf(list, botId)}
             disabled={disabled}
             onValueChange={pick}
-            options={presets.map((item) => ({ value: item.id, label: item.name }))}
+            options={presets.map((item) => ({ value: item.id, label: presetName(t, item) }))}
           />
         </div>
       )}

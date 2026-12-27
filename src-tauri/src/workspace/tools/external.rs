@@ -10,7 +10,12 @@ pub(super) fn call(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> 
     }
     match word(args, "action").as_str() {
         "" | "list" => {
-            let sessions = crate::external_logs::list(ctx.root, &scope.space)?;
+            let mut sessions = crate::external_logs::list(ctx.root, &scope.space)?;
+            for session in &mut sessions {
+                if let Some(Value::String(error)) = session.get_mut("error") {
+                    *error = crate::external_logs::tool_error(std::mem::take(error));
+                }
+            }
             Ok(json!({
                 "projectId": scope.space,
                 "sessions": sessions,
@@ -175,7 +180,8 @@ fn sync(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
         .filter(|s| !s.is_empty())
         .ok_or("Specify sessionId (or thread) to sync.")?;
     ensure_project_external_thread(ctx, scope, thread)?;
-    let result = crate::external_logs::sync_one(ctx.root, thread)?;
+    let result = crate::external_logs::sync_one(ctx.root, thread)
+        .map_err(crate::external_logs::tool_error)?;
     Ok(json!({
         "projectId": scope.space,
         "thread": thread,

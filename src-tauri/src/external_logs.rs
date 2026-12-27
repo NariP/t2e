@@ -9,6 +9,16 @@ pub mod skills;
 mod tests;
 type Result<T> = std::result::Result<T, String>;
 
+const UNLINKED: &str = "t2e:external:unlinked";
+
+pub(crate) fn tool_error(error: String) -> String {
+    if error == UNLINKED {
+        "The source file no longer contains the linked conversation.".into()
+    } else {
+        error
+    }
+}
+
 fn open(root: &Path) -> Result<Connection> {
     model::database(root)
 }
@@ -42,7 +52,7 @@ fn store(
         .optional()
         .map_err(|e| e.to_string())?;
     if expected.is_some_and(|id| old.as_ref().is_none_or(|(existing, _)| existing != id)) {
-        return Err("The source file no longer contains the linked conversation.".into());
+        return Err(UNLINKED.into());
     }
     let id = if let Some((id, owner)) = old {
         if owner != project {

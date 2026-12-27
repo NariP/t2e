@@ -1,8 +1,19 @@
+import type { Text } from "../../lib/translation.ts";
 import type { Preferences } from "./preferences.ts";
 
 export const DEFAULT_TIER_PRESET = "default";
-export const DEFAULT_TIER_PRESET_NAME = "기본";
+const LEGACY_DEFAULT_NAME = "기본";
 const NAME_LIMIT = 40;
+
+export class TierPresetError extends Error {
+  readonly code: "missing" | "duplicate" | "invalidName" | "renameDefault" | "removeDefault";
+  readonly limit = NAME_LIMIT;
+
+  constructor(code: TierPresetError["code"]) {
+    super(code);
+    this.code = code;
+  }
+}
 
 export type Grades = Pick<Preferences, "tiers" | "tierRunners">;
 export interface TierPreset extends Grades {
@@ -13,6 +24,9 @@ export interface TierPresetList {
   presets: { id: string; name: string }[];
   bots: Record<string, string>;
 }
+
+export const presetName = (t: Text, item: { id: string; name: string }) =>
+  item.id === DEFAULT_TIER_PRESET ? t("Default", "기본") : item.name;
 
 const saved = (p: Preferences) => p.tierPresets ?? [];
 const known = (p: Preferences, id: string) =>
@@ -39,7 +53,7 @@ export function listTierPresets(p: Preferences): TierPresetList {
     .filter(([, preset]) => preset !== DEFAULT_TIER_PRESET);
   return {
     presets: [
-      { id: DEFAULT_TIER_PRESET, name: DEFAULT_TIER_PRESET_NAME },
+      { id: DEFAULT_TIER_PRESET, name: "Default" },
       ...saved(p).map(({ id, name }) => ({ id, name })),
     ],
     bots: Object.fromEntries(bots),
@@ -52,7 +66,7 @@ export function withGrades(
   change: (grades: Grades) => Grades,
 ): Preferences {
   if (!preset || preset === DEFAULT_TIER_PRESET) return { ...p, ...change(gradesOf(p)) };
-  if (!known(p, preset)) throw Error("프리셋을 찾을 수 없어요.");
+  if (!known(p, preset)) throw new TierPresetError("missing");
   return {
     ...p,
     tierPresets: saved(p).map((item) =>
@@ -66,20 +80,20 @@ function freeName(p: Preferences, raw: string, except?: string) {
   const taken = listTierPresets(p).presets.some(
     (preset) => preset.id !== except && preset.name.toLowerCase() === name.toLowerCase(),
   );
-  if (!name || name.length > NAME_LIMIT || taken)
-    throw Error(`프리셋 이름은 다른 프리셋과 겹치지 않게 1~${NAME_LIMIT}자로 적어 주세요.`);
+  if (!name || name.length > NAME_LIMIT || name === LEGACY_DEFAULT_NAME || taken)
+    throw new TierPresetError("invalidName");
   return name;
 }
 
 export function addTierPreset(p: Preferences, id: string, name: string, from?: string) {
-  if (known(p, id)) throw Error("이미 있는 프리셋이에요.");
+  if (known(p, id)) throw new TierPresetError("duplicate");
   const preset: TierPreset = { id, name: freeName(p, name), ...copy(gradesOf(p, from)) };
   return { ...p, tierPresets: [...saved(p), preset] };
 }
 
 export function renameTierPreset(p: Preferences, id: string, name: string): Preferences {
-  if (id === DEFAULT_TIER_PRESET) throw Error("기본 프리셋의 이름은 바꿀 수 없어요.");
-  if (!known(p, id)) throw Error("프리셋을 찾을 수 없어요.");
+  if (id === DEFAULT_TIER_PRESET) throw new TierPresetError("renameDefault");
+  if (!known(p, id)) throw new TierPresetError("missing");
   const next = freeName(p, name, id);
   return {
     ...p,
@@ -88,7 +102,7 @@ export function renameTierPreset(p: Preferences, id: string, name: string): Pref
 }
 
 export function assignTierPreset(p: Preferences, bots: string[], preset: string): Preferences {
-  if (!known(p, preset)) throw Error("프리셋을 찾을 수 없어요.");
+  if (!known(p, preset)) throw new TierPresetError("missing");
   const assigned = { ...p.botTierPresets };
   for (const bot of bots) {
     if (preset === DEFAULT_TIER_PRESET) delete assigned[bot];
@@ -98,7 +112,7 @@ export function assignTierPreset(p: Preferences, bots: string[], preset: string)
 }
 
 export function removeTierPreset(p: Preferences, id: string): Preferences {
-  if (id === DEFAULT_TIER_PRESET) throw Error("기본 프리셋은 지울 수 없어요.");
+  if (id === DEFAULT_TIER_PRESET) throw new TierPresetError("removeDefault");
   const kept = Object.entries(p.botTierPresets ?? {}).filter(([, preset]) => preset !== id);
   return {
     ...p,

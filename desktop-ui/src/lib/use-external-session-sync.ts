@@ -1,17 +1,16 @@
 import { clearFailure, notifyFailure } from "@/components/ui/toast";
 import { attempt } from "@/lib/attempt";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
-import { errorMessage, ignoreOptional } from "./error-text.ts";
+import { ignoreOptional, isExternalSessionUnlinked } from "./error-text.ts";
 import { useHostEvent } from "./host-events";
 import type { ExternalSync } from "./ipc.generated";
 import { useDocumentEvent, useInterval, useWindowEvent } from "./use-event";
 import { type Session, call, nativeWorkspace } from "./workspace";
 
 const pending = new Map<string, Promise<ExternalSync>>();
-const UNLINKED = "외부 대화와 이어지는 지점을 찾지 못했어요. 기존 기록은 유지했어요.";
 function report(id: string, error?: unknown) {
   const key = `external-sync:${id}`;
-  if (error === undefined || errorMessage(error, "", "ko") === UNLINKED) clearFailure(key);
+  if (error === undefined || isExternalSessionUnlinked(error)) clearFailure(key);
   else
     notifyFailure(key, error, {
       ko: "외부 대화를 갱신하지 못했어요.",

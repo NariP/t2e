@@ -316,11 +316,24 @@ function withHint(lead: string, hint: Copy, lang: Language) {
   return `${lead} ${copy(hint, lang)}`;
 }
 
+const UNLINKED_COPY = {
+  en: "The source file no longer contains the linked conversation.",
+  ko: "외부 대화와 이어지는 지점을 찾지 못했어요. 기존 기록은 유지했어요.",
+};
+
+export function isExternalSessionUnlinked(error: unknown) {
+  const raw = rawMessage(unwrapError(error));
+  if (raw === "t2e:external:unlinked") return true;
+  const legacy = stripPrefix(raw);
+  return legacy === UNLINKED_COPY.ko || legacy === UNLINKED_COPY.en;
+}
+
 export function errorText(
   error: unknown,
   failed: Copy = FAILED,
   lang: Language = displayLanguage(),
 ): ErrorText {
+  if (isExternalSessionUnlinked(error)) return { text: copy(UNLINKED_COPY, lang) };
   if (isErrorText(error)) return error;
   const unwrapped = unwrapError(error);
   const record =

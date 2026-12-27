@@ -2,15 +2,23 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as prefs from "../src/features/organizations/preferences.ts";
 import * as presets from "../src/features/organizations/tier-presets.ts";
+import { textFor } from "../src/lib/translation.ts";
 
 const cell = (model: string) => ({ model, effort: "low" });
 
 test("saved profiles keep working and malformed presets are refused", () => {
   const plain = prefs.readPreferences({ tiers: {} });
   assert.deepEqual(presets.listTierPresets(plain), {
-    presets: [{ id: "default", name: "기본" }],
+    presets: [{ id: "default", name: "Default" }],
     bots: {},
   });
+  const standard = presets.listTierPresets(plain).presets[0];
+  assert.equal(presets.presetName(textFor("ko"), standard), "기본");
+  assert.equal(presets.presetName(textFor("en"), { ...standard, name: "기본" }), "Default");
+  const legacy = prefs.readPreferences({
+    tierPresets: [{ id: "old", name: "Default", tiers: {} }],
+  });
+  assert.equal(presets.listTierPresets(legacy).presets[1].name, "Default");
   const saved = prefs.readPreferences({
     tierPresets: [{ id: "a", name: "Thrifty", tiers: { build: { codex: cell("small") } } }],
     botTierPresets: { writer: "a" },
@@ -52,7 +60,7 @@ test("a preset is a copy that changes on its own, and a bot follows the preset i
   state = presets.renameTierPreset(state, "a", "  Lean  ");
   assert.deepEqual(
     presets.listTierPresets(state).presets.map((p) => p.name),
-    ["기본", "Lean", "Careful"],
+    ["Default", "Lean", "Careful"],
   );
   state = presets.removeTierPreset(state, "a");
   assert.equal(presets.presetOfBot(state, "writer"), "default", "its bots go back to default");
@@ -61,13 +69,19 @@ test("a preset is a copy that changes on its own, and a bot follows the preset i
 
 test("preset names must be present, short and unique, and the default preset stays", () => {
   const state = presets.addTierPreset(prefs.defaults(), "a", "Thrifty");
-  for (const name of ["", "   ", "기본", "thrifty", "x".repeat(41)]) {
-    assert.throws(() => presets.addTierPreset(state, "b", name), /이름/, name);
+  for (const name of ["", "   ", "기본", "Default", "dEfAuLt", "thrifty", "x".repeat(41)]) {
+    assert.throws(
+      () => presets.addTierPreset(state, "b", name),
+      { code: "invalidName", limit: 40 },
+      name,
+    );
   }
-  assert.throws(() => presets.renameTierPreset(state, "default", "Other"), /기본/);
-  assert.throws(() => presets.removeTierPreset(state, "default"), /기본/);
-  assert.throws(() => presets.assignTierPreset(state, ["writer"], "missing"), /프리셋/);
-  assert.throws(() => presets.addTierPreset(state, "a", "Again"), /프리셋/);
+  assert.throws(() => presets.renameTierPreset(state, "default", "Other"), {
+    code: "renameDefault",
+  });
+  assert.throws(() => presets.removeTierPreset(state, "default"), { code: "removeDefault" });
+  assert.throws(() => presets.assignTierPreset(state, ["writer"], "missing"), { code: "missing" });
+  assert.throws(() => presets.addTierPreset(state, "a", "Again"), { code: "duplicate" });
 });
 
 test("settings make a preset, change only its table, move bots to it and remove it", async (t) => {
@@ -93,6 +107,7 @@ test("settings make a preset, change only its table, move bots to it and remove 
             resolveDir: src,
             contents: `
             import { rendererTierPresets, rendererTiers } from "./lib/host-settings";
+            window.changePreset = rendererTierPresets;
             export const nativeWorkspace = true, remoteWorkspace = false;
             export async function call(name, args) {
               if (name === "model_catalog") return [];
@@ -151,6 +166,7 @@ test("settings make a preset, change only its table, move bots to it and remove 
   assert.ok(labelled("윤문 우선 AI"), "the default table has the polish row");
   assert.ok(!doc.querySelector("select, input[type=checkbox]"), "only the shared controls");
 
+  assert.equal(labelled("Writer 프리셋").textContent, "기본");
   await view.click("새 프리셋");
   const name = await find(() => labelled("프리셋 이름"), "name field");
   Object.getOwnPropertyDescriptor(Object.getPrototypeOf(name), "value")?.set?.call(name, "Lean");
@@ -181,4 +197,27 @@ test("settings make a preset, change only its table, move bots to it and remove 
   await find(() => labelled("고칠 프리셋").textContent === "기본", "back to the default preset");
   assert.deepEqual(state.tierPresets, []);
   assert.deepEqual(state.botTierPresets, {});
+  doc.documentElement.lang = "en";
+  await assert.rejects(w.changePreset({ operation: "create", id: "new", name: "기본" }), {
+    message: "Enter a unique preset name between 1 and 40 characters long.",
+  });
+  await assert.rejects(w.changePreset({ operation: "remove", id: "default" }), {
+    message: "You can't delete the default preset.",
+  });
+  doc.documentElement.lang = "ko";
+  await view.click("새 프리셋");
+  const reserved = await find(() => labelled("프리셋 이름"), "reserved name");
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(reserved), "value")?.set?.call(
+    reserved,
+    "Default",
+  );
+  reserved.dispatchEvent(new w.Event("input", { bubbles: true }));
+  await view.click("추가");
+  await find(
+    () =>
+      doc.body.textContent.includes(
+        "프리셋 이름은 다른 프리셋과 겹치지 않게 1~40자로 적어 주세요.",
+      ),
+    "localized validation",
+  );
 });

@@ -9,6 +9,7 @@ import { preferenceValue, setPreferenceValue } from "../features/organizations/s
 import {
   DEFAULT_TIER_PRESET,
   type Grades,
+  TierPresetError,
   type TierPresetList,
   addTierPreset,
   assignTierPreset,
@@ -22,7 +23,7 @@ import {
 import type { TierTable } from "./model-tiers";
 import { PROVIDERS } from "./providers";
 import tierDefaults from "./tier-defaults.json";
-import { textError } from "./translation.ts";
+import { type Text, textError } from "./translation.ts";
 
 const keys = new Map(
   Object.entries({
@@ -130,15 +131,43 @@ function savedGrades(grades: Grades, cells: TierTable) {
   }
   return next;
 }
+function presetFailure(t: Text, error: TierPresetError) {
+  switch (error.code) {
+    case "missing":
+      return t("The preset could not be found.", "프리셋을 찾을 수 없어요.");
+    case "duplicate":
+      return t("This preset already exists.", "이미 있는 프리셋이에요.");
+    case "invalidName":
+      return t(
+        "Enter a unique preset name between 1 and {limit} characters long.",
+        "프리셋 이름은 다른 프리셋과 겹치지 않게 1~{limit}자로 적어 주세요.",
+        { limit: error.limit },
+      );
+    case "renameDefault":
+      return t("You can't rename the default preset.", "기본 프리셋의 이름은 바꿀 수 없어요.");
+    case "removeDefault":
+      return t("You can't delete the default preset.", "기본 프리셋은 지울 수 없어요.");
+  }
+}
+
+async function updateTiers(change: (state: Preferences) => Preferences) {
+  try {
+    return await updatePreferences(change);
+  } catch (error) {
+    if (error instanceof TierPresetError) throw textError((t) => presetFailure(t, error));
+    throw error;
+  }
+}
+
 export async function rendererTiers(operation: unknown, input: unknown, scope: TierScope = {}) {
   const chosen = text(scope.preset) || DEFAULT_TIER_PRESET;
   const empty = (): Grades => ({ tiers: {}, tierRunners: {} });
   let state: Preferences;
   if (operation === "get") state = await loadPreferences();
   else if (operation === "reset")
-    state = await updatePreferences((previous) => withGrades(previous, chosen, empty));
+    state = await updateTiers((previous) => withGrades(previous, chosen, empty));
   else if (operation === "save")
-    state = await updatePreferences((previous) =>
+    state = await updateTiers((previous) =>
       withGrades(previous, chosen, (grades) => savedGrades(grades, input as TierTable)),
     );
   else
@@ -165,5 +194,5 @@ export async function rendererTierPresets(args: Record<string, unknown>): Promis
     throw textError((t) =>
       t("This preset action isn't supported.", "지원하지 않는 프리셋 작업입니다."),
     );
-  return listTierPresets(await updatePreferences(change));
+  return listTierPresets(await updateTiers(change));
 }

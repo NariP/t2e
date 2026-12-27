@@ -1,5 +1,9 @@
 import { useText } from "@/features/organizations/language";
-import { DEFAULT_TIER_PRESET, type TierPresetList } from "@/features/organizations/tier-presets";
+import {
+  DEFAULT_TIER_PRESET,
+  type TierPresetList,
+  presetName,
+} from "@/features/organizations/tier-presets";
 import { useBots } from "@/lib/bots";
 import { Select } from "./ui/select";
 
@@ -17,7 +21,7 @@ export function BotTierPresets({
   const t = useText();
   const bots = useBots();
   if (!bots.length) return null;
-  const options = list.presets.map((item) => ({ value: item.id, label: item.name }));
+  const options = list.presets.map((item) => ({ value: item.id, label: presetName(t, item) }));
   const chosen = (bot: string) => list.bots[bot] ?? DEFAULT_TIER_PRESET;
   const first = chosen(bots[0]?.id ?? "");
   const shared = bots.every((bot) => chosen(bot.id) === first) ? first : MIXED;
