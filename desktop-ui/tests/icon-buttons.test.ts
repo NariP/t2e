@@ -65,7 +65,7 @@ test("the phone composer keeps its tools on one row with tighter cells and a sma
   );
   assert.match(
     style.textContent,
-    /\.remote-app \.message-feedback-actions\s*\{[^}]*--icon-small-cell: var\(--icon-phone-cell\);[^}]*--icon-small-inset:/u,
+    /\.remote-app :is\(\.message-feedback-actions, \.notice-card-actions\)\s*\{[^}]*--icon-small-cell: var\(--icon-phone-cell\);[^}]*--icon-small-inset:/u,
   );
   const phone = read("components/remote.css");
   assert.match(
@@ -75,6 +75,10 @@ test("the phone composer keeps its tools on one row with tighter cells and a sma
   assert.match(
     phone,
     /\.remote-compose-dock \.compact-composebar > \.composer-model-group\s*\{[^}]*min-width: 0/u,
+  );
+  assert.match(
+    phone,
+    /\.remote-drawer footer > :is\(small, \[data-inline="small"\]\)\s*\{[^}]*white-space: nowrap;[^}]*text-overflow: ellipsis/u,
   );
 });
 

@@ -555,6 +555,17 @@ main.remote-app {
 .remote-drawer footer {
   padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
 }
+.remote-drawer footer > :is(small, [data-inline="small"]) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.remote-drawer footer > .ui-menu-button {
+  flex: none;
+  width: auto;
+}
 .remote-compose-dock {
   flex: none;
   min-width: 0;
