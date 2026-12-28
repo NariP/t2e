@@ -12,11 +12,11 @@ import { displayLanguage, errorMessage, ignoreOptional, optionalRead } from "@/l
 import { onKeptDrop, useKept } from "@/lib/kept-state";
 import { tagLabel } from "@/lib/orgs";
 import { currentText, textError } from "@/lib/translation";
+import { useConnectorCatalog } from "@/lib/use-connector-catalog";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { listen } from "@tauri-apps/api/event";
 import { ArrowUpRight, Download, Globe, KeyRound, Plus, UserRoundPen, X } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import connectors from "../../connectors/registry.json";
 import { BrowserAutofill } from "./browser-autofill";
 import { BrowserExtensionPanel } from "./browser-extension-panel";
 import { BrowserPageButtons } from "./browser-page-buttons";
@@ -88,6 +88,7 @@ export function BrowserWorkspace({
   onSelection?: (tab: { id: string; url: string }) => void;
 }) {
   const t = useText();
+  const connectors = useConnectorCatalog();
   const words = browserWords(t);
   const [login, setLogin] = useState<BrowserLoginState>({ selected: org, spaces: [] });
   const [catalog, setCatalog] = useState<ReturnType<typeof browserLoginOptions>>([]);

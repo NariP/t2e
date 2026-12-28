@@ -3,6 +3,7 @@ import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { ALL, ORGS, PERSONAL, currentOrg, isShared, tagLabel } from "@/lib/orgs";
 import { currentText } from "@/lib/translation";
+import { useConnectorCatalog } from "@/lib/use-connector-catalog";
 import { GoogleConnect } from "./google-connect";
 import { Input } from "./ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
@@ -40,6 +41,7 @@ export function SecretEntry({ org: contextOrg, active }: { org: string; active: 
   );
   const org = contextOrg === "all" ? tag : contextOrg;
   const [catalog, setCatalog] = useState<Connector[]>([]);
+  const displayed = useConnectorCatalog(catalog);
   const [service, setService] = useState("");
   const [label, setLabel] = useState("");
   const [scope, setScope] = useState("");
@@ -156,7 +158,7 @@ export function SecretEntry({ org: contextOrg, active }: { org: string; active: 
             label={t("Key service", "키 서비스")}
             value={service}
             disabled={busy}
-            options={catalog.map((c) => ({ value: c.id, label: c.name }))}
+            options={displayed.map((c) => ({ value: c.id, label: c.name }))}
             onValueChange={(v) => {
               setService(v);
               setSecret("");

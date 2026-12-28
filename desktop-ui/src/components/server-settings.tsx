@@ -21,21 +21,21 @@ import {
 } from "@/features/jobs/worker-policy";
 import { useText } from "@/features/organizations/language";
 import type { Connector } from "@/lib/connector-spec";
+import { builtinConnectors } from "@/lib/connector-text";
 import { errorMessage, ignoreOptional } from "@/lib/error-text";
 import { ALL, currentOrg, useOrganizations } from "@/lib/orgs";
 import { signals } from "@/lib/signals";
 import { useAction } from "@/lib/use-action";
+import { useConnectorCatalog } from "@/lib/use-connector-catalog";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import builtin from "../../connectors/registry.json";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
 
-const builtinConnectors = builtin as Connector[];
-
 function useWorkerSources(org: string) {
-  const [catalog, setCatalog] = useState<Connector[]>(builtinConnectors);
+  const [rawCatalog, setCatalog] = useState<Connector[]>(builtinConnectors);
+  const catalog = useConnectorCatalog(rawCatalog);
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
   const [accounts, setAccounts] = useState<WorkerAccount[]>([]);
   const refresh = useCallback(() => {

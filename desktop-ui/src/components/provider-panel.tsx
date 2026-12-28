@@ -2,15 +2,16 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { type Text, useText } from "@/features/organizations/language";
 import { attemptSync } from "@/lib/attempt";
 import { type Connector, connectorVisible } from "@/lib/connector-spec";
+import { builtinConnectors } from "@/lib/connector-text";
 import { errorMessage } from "@/lib/error-text";
 import { isShared, visibleIn } from "@/lib/orgs";
 import type { ProviderProfile as Provider } from "@/lib/provider-profile";
 import { preferredProviderId } from "@/lib/provider-selection";
 import { readRecords } from "@/lib/records";
 import { useAction } from "@/lib/use-action";
+import { useConnectorCatalog } from "@/lib/use-connector-catalog";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { useEffect, useState } from "react";
-import builtin from "../../connectors/registry.json";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
@@ -39,7 +40,8 @@ export function ProviderPanel({ org, onVault }: { org: string; onVault: () => vo
   const t = useText();
   const [providers, setProviders] = useState<Provider[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
-  const [catalog, setCatalog] = useState<Connector[]>(builtin as Connector[]);
+  const [rawCatalog, setCatalog] = useState<Connector[]>(builtinConnectors);
+  const catalog = useConnectorCatalog(rawCatalog);
   const [selected, setSelected] = useState("");
   const [draft, setDraft] = useState<Provider | null>(null);
   const { busy, error, run: execute, setError } = useAction("");
@@ -56,7 +58,7 @@ export function ProviderPanel({ org, onVault }: { org: string; onVault: () => vo
     void Promise.all([
       readRecords<Provider[]>("providers", []),
       nativeWorkspace ? call("vault_accounts", { org }) : Promise.resolve([]),
-      nativeWorkspace ? call("connector_catalog") : Promise.resolve(builtin as Connector[]),
+      nativeWorkspace ? call("connector_catalog") : Promise.resolve(builtinConnectors),
     ])
       .then(([p, a, c]) => {
         if (live) {

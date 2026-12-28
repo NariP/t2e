@@ -12,10 +12,10 @@ import { type Text, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
+import { useConnectorCatalog } from "@/lib/use-connector-catalog";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { ArrowUpRight, ChevronRight, KeyRound, Plus, RefreshCw, Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import builtin from "../../connectors/registry.json";
 import { EnvImport } from "./env-import";
 import { FigmaConnectionPanel } from "./figma-connection";
 import { GoogleConnect } from "./google-connect";
@@ -115,7 +115,8 @@ export function VaultPanel({
   const vt = vaultText(t, mode);
   const notes = vaultNotes(t);
   const orgName = (value?: string) => vaultOrgName(t, value);
-  const [connectors, setConnectors] = useState<Connector[]>(builtin as Connector[]);
+  const [rawCatalog, setConnectors] = useState<Connector[]>();
+  const connectors = useConnectorCatalog(rawCatalog);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [service, setService] = useState(
     initialService || (mode === "secrets" ? "minimax" : defaultService.id),

@@ -6,16 +6,17 @@ import { type Text, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { connectorSource } from "@/lib/connector-actions";
 import { type Connector, connectorVisible } from "@/lib/connector-spec";
+import { builtinConnectors } from "@/lib/connector-text";
 import { errorMessage } from "@/lib/error-text";
 import { ORGS } from "@/lib/orgs";
 import { visibleIn } from "@/lib/orgs";
 import { readRecords } from "@/lib/records";
 import { signals } from "@/lib/signals";
 import { useAction } from "@/lib/use-action";
+import { useConnectorCatalog } from "@/lib/use-connector-catalog";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { ArrowUpRight, Plus, Search } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import builtin from "../../connectors/registry.json";
 import { ConnectorImport, exportConnectors } from "./connector-import";
 import { TelegramConnect } from "./telegram-connect";
 import { Button } from "./ui/button";
@@ -66,7 +67,8 @@ export function ConnectorPanel({
 }) {
   const t = useText();
   const [telegramOpen, setTelegramOpen] = useState(false);
-  const [items, setItems] = useState<Connector[]>(builtin as Connector[]);
+  const [items, setItems] = useState<Connector[]>(builtinConnectors);
+  const displayed = useConnectorCatalog(items);
   const [search, setSearch] = useState("");
   const [type, setType] = useState("all");
   const [adding, setAdding] = useState(false);
@@ -166,7 +168,7 @@ export function ConnectorPanel({
       `${c.name} ${c.org || ""}`.toLowerCase().includes(query)
     );
   }
-  const visible = items.filter(matchesFilters);
+  const visible = displayed.filter(matchesFilters);
   const canConfigureTelegram = nativeWorkspace && org !== "all";
   return (
     <section className="tool-pane">

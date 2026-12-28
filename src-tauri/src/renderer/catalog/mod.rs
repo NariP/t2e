@@ -51,10 +51,21 @@ pub fn validated_url(value: &str, language: Language) -> Result<String, String> 
 }
 
 fn builtins() -> Vec<Connector> {
-    serde_json::from_str(include_str!(
+    #[derive(Deserialize)]
+    struct Builtin {
+        #[serde(default, rename = "translations")]
+        _translations: serde::de::IgnoredAny,
+        #[serde(flatten)]
+        connector: Connector,
+    }
+
+    serde_json::from_str::<Vec<Builtin>>(include_str!(
         "../../../../desktop-ui/connectors/registry.json"
     ))
     .expect("bundled connector definitions")
+    .into_iter()
+    .map(|entry| entry.connector)
+    .collect()
 }
 fn db(root: &ProfileRoot) -> Result<rusqlite::Connection, String> {
     crate::workspace::model::database(&root.0)
