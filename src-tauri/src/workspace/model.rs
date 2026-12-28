@@ -87,7 +87,7 @@ pub(crate) fn configure_connection(db: &Connection) -> Result<()> {
         .map_err(error)
 }
 
-fn write_locked(e: &rusqlite::Error) -> bool {
+pub(crate) fn write_locked(e: &rusqlite::Error) -> bool {
     matches!(
         e.sqlite_error_code(),
         Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)

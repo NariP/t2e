@@ -265,9 +265,11 @@ fn close_left(db: &Connection, state: &str) -> Result<()> {
     Ok(())
 }
 pub(super) fn admit(db: &mut Connection, id: &str, time: i64) -> Result<Option<Job>> {
-    let tx = db
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(err)?;
+    let tx = match db.transaction_with_behavior(TransactionBehavior::Immediate) {
+        Ok(tx) => tx,
+        Err(busy) if crate::workspace::model::write_locked(&busy) => return Ok(None),
+        Err(other) => return Err(err(other)),
+    };
     let job = load(&tx, id)?;
     if job.state != State::Queued {
         return Err("Job is no longer queued".into());
@@ -336,13 +338,28 @@ fn execute_bound(
         _ => return Err("Request already has a recorded execution. Check its status.".into()),
     }
     if let Some(options) = options.filter(|_| delegated) {
-        keep_request(&db, turn, options)?;
+        if let Err(reason) = keep_request(&db, turn, options) {
+            close_job_that_never_started(&mut db, &turn.request);
+            return Err(reason);
+        }
     }
     let _stop =
-        crate::workspace::cancel::Run::begin(&turn.id, crate::language::Language::read(root))?;
+        match crate::workspace::cancel::Run::begin(&turn.id, crate::language::Language::read(root))
+        {
+            Ok(stop) => stop,
+            Err(reason) => {
+                close_job_that_never_started(&mut db, &turn.request);
+                return Err(reason);
+            }
+        };
     let claimed = loop {
-        if let Some(job) = admit(&mut db, &turn.request, now())? {
-            break job;
+        match admit(&mut db, &turn.request, now()) {
+            Ok(Some(job)) => break job,
+            Ok(None) => (),
+            Err(reason) => {
+                close_job_that_never_started(&mut db, &turn.request);
+                return Err(reason);
+            }
         }
         if let Err(stopped) = crate::workspace::cancel::check() {
             cancel(&mut db, &turn.request)?;
@@ -1236,6 +1253,14 @@ pub(super) fn list(db: &Connection) -> Result<Value> {
         data.push(json!({"queuedAt":queued_at,"id":id,"thread":thread,"title":title,"org":org,"spaceId":space,"kind":job.kind,"lane":lanes.get(&id),"runner":job.payload["runner"],"state":job.state,"started":started,"stalled":job.state==State::Running&&at-active>=stall*60,"result":job.result}));
     }
     Ok(json!({"jobs":data,"stallMinutes":stall}))
+}
+pub(super) fn close_job_that_never_started(db: &mut Connection, id: &str) {
+    for _ in 0..3 {
+        if cancel(db, id).is_ok() {
+            CHANGED.1.notify_all();
+            return;
+        }
+    }
 }
 pub(super) fn cancel(db: &mut Connection, id: &str) -> Result<()> {
     let tx = db

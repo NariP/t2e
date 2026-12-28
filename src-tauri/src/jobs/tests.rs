@@ -702,6 +702,46 @@ fn a_run_waiting_for_the_user_gives_its_seat_to_the_next_task() {
 }
 
 #[test]
+fn a_queued_job_keeps_waiting_while_the_store_is_busy_and_starts_once_it_is_free() {
+    let root = tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    let other = crate::workspace::model::database(root.path()).unwrap();
+    let thread = crate::test_support::conversation(&mut db, "today", "Waiting task");
+    let turn = Turn {
+        id: thread,
+        request: "waiting".into(),
+        text: "Task".into(),
+    };
+    enroll(&mut db, &turn, Codex, true, 100).unwrap();
+    db.busy_timeout(std::time::Duration::ZERO).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+    assert!(admit(&mut db, "waiting", 100).unwrap().is_none());
+
+    other.execute_batch("ROLLBACK").unwrap();
+    assert!(admit(&mut db, "waiting", 100).unwrap().is_some());
+}
+
+#[test]
+fn a_job_that_leaves_before_it_starts_is_not_left_queued() {
+    let root = tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    let thread = crate::test_support::conversation(&mut db, "today", "Gave up waiting");
+    let turn = Turn {
+        id: thread,
+        request: "gave-up".into(),
+        text: "Task".into(),
+    };
+    enroll(&mut db, &turn, Codex, true, 100).unwrap();
+    assert_eq!(left_queued(&db).unwrap().len(), 1);
+
+    close_job_that_never_started(&mut db, "gave-up");
+
+    assert!(left_queued(&db).unwrap().is_empty());
+    assert_eq!(list(&db).unwrap()["jobs"][0]["state"], "cancelled");
+}
+
+#[test]
 fn reopening_the_app_closes_runs_left_from_the_last_session() {
     let root = tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
