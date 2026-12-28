@@ -80,6 +80,14 @@ test("the phone composer keeps its tools on one row with tighter cells and a sma
     phone,
     /\.remote-drawer footer > :is\(small, \[data-inline="small"\]\)\s*\{[^}]*white-space: nowrap;[^}]*text-overflow: ellipsis/u,
   );
+  assert.match(
+    style.textContent,
+    /\.remote-app \.capture-shortcuts\s*\{[^}]*--icon-button-size: var\(--icon-phone-cell\)/u,
+  );
+  assert.match(
+    phone,
+    /\.remote-app \.capture-shortcuts \[data-slot="button"\]:not\(\[data-icon-button\]\)\s*\{[^}]*padding-inline: 8px/u,
+  );
 });
 
 test("history and date are separated by one group gap without resizing the composer drawers", () => {

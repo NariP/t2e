@@ -32,6 +32,9 @@
   --icon-small-glyph: var(--icon-glyph);
   --icon-small-inset: calc((var(--icon-phone-cell) - var(--icon-glyph)) / 2);
 }
+:root .remote-app .capture-shortcuts {
+  --icon-button-size: var(--icon-phone-cell);
+}
 :root .remote-compose-dock .compact-composebar [data-icon-primary] {
   --icon-button-size: var(--icon-phone-primary);
   --icon-art-size: 16px;

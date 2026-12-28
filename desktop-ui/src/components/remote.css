@@ -566,6 +566,9 @@ main.remote-app {
   flex: none;
   width: auto;
 }
+.remote-app .capture-shortcuts [data-slot="button"]:not([data-icon-button]) {
+  padding-inline: 8px;
+}
 .remote-compose-dock {
   flex: none;
   min-width: 0;
