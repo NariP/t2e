@@ -80,14 +80,8 @@ const cases: Case[] = [
         <MessageFeedback sessionId="s" messageId="m" text="hi" onUpdate={() => {}} />
         <AttachmentChip name="a.txt" remove={() => {}} />
       </section>`,
-    en: {
-      text: ["Leave feedback"],
-      labels: ["Good", "Not good", "Copy answer", "Remove attachment a.txt"],
-    },
-    ko: {
-      text: ["의견 남기기"],
-      labels: ["좋아요", "별로예요", "답변 복사", "a.txt 첨부 제거"],
-    },
+    en: { text: [], labels: ["Rate answer", "Copy answer", "Remove attachment a.txt"] },
+    ko: { text: [], labels: ["답변 평가", "답변 복사", "a.txt 첨부 제거"] },
   },
   {
     name: "confirmation card",
@@ -176,16 +170,20 @@ for (const [keys, positive] of [
       invoke: () => null,
       language: "en",
     });
-    const buttons = view.doc.querySelectorAll(".message-feedback-actions button[aria-pressed]");
+    const chips = view.doc.querySelectorAll(
+      '.message-feedback-actions button[aria-label^="Remove"]',
+    );
     assert.deepEqual(
-      Array.from(buttons, (b) => [
-        b.textContent,
-        b.getAttribute("title"),
-        b.getAttribute("aria-pressed"),
-      ]),
+      Array.from(chips, (b) => [b.textContent, b.getAttribute("title")]),
+      [positive ? ["👍1", "Good"] : ["👎1", "Not good"]],
+    );
+    await view.user.click(view.screen.getByRole("button", { name: "Rate answer" }));
+    const choices = view.doc.querySelectorAll(".message-feedback-options button");
+    assert.deepEqual(
+      Array.from(choices, (b) => [b.textContent, b.getAttribute("aria-pressed")]),
       [
-        ["👍", "Good", String(positive)],
-        ["👎", "Not good", String(!positive)],
+        ["👍 Good", String(positive)],
+        ["👎 Not good", String(!positive)],
       ],
     );
   });

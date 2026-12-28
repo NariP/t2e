@@ -6,10 +6,11 @@ import { errorMessage, optionalRead } from "@/lib/error-text";
 import catalog from "@/lib/feedback-catalog.json";
 import { call } from "@/lib/workspace";
 import { normalizeFeedback, scoreReactions, toggleReaction } from "@agent-kit/chat-core/feedback";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, SmilePlus } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "./ui/popover";
 import "./message-feedback.css";
 export type Feedback = {
   messageId: string;
@@ -41,6 +42,7 @@ export function MessageFeedback({
     .map((r) => ({ ...r, label: r.good ? t("Good", "좋아요") : t("Not good", "별로예요") }));
   const score = scoreReactions(catalog, feedback?.keys || []);
   const selected = choices.filter((r) => (r.good ? 1 : -1) === score).map((r) => r.key);
+  const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [note, setNote] = useState(feedback?.note || "");
   const [busy, setBusy] = useState(false);
@@ -89,24 +91,72 @@ export function MessageFeedback({
   return (
     <div className="message-feedback">
       <div className="message-feedback-actions">
-        {choices.map(({ key, emoji, label }) => (
-          <Button
-            key={key}
-            variant={selected.includes(key) ? "secondary" : "ghost"}
-            size="icon-xs"
-            disabled={disabled || busy}
-            aria-label={label}
-            title={label}
-            aria-pressed={selected.includes(key)}
-            onClick={() => void toggle(key)}
-          >
-            {emoji}
-          </Button>
-        ))}
-        {!disabled && !editing && !feedback?.note && (
-          <Button variant="ghost" size="xs" disabled={busy} onClick={() => setEditing(true)}>
-            {t("Leave feedback", "의견 남기기")}
-          </Button>
+        {choices
+          .filter((r) => selected.includes(r.key))
+          .map((r) => (
+            <Button
+              key={r.key}
+              variant="outline"
+              size="sm"
+              disabled={disabled || busy}
+              aria-label={t("Remove {label}", "{label} 취소", { label: r.label })}
+              title={r.label}
+              onClick={() => void toggle(r.key)}
+            >
+              {r.emoji}
+              <span>1</span>
+            </Button>
+          ))}
+        {!disabled && (
+          <Popover open={open} onOpenChange={setOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={t("Rate answer", "답변 평가")}
+                title={t("Rate answer", "답변 평가")}
+              >
+                <SmilePlus />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent
+              className="message-feedback-popover"
+              sideOffset={6}
+              collisionPadding={12}
+              align="start"
+              aria-label={t("Choose a rating", "평가 선택")}
+            >
+              <div className="message-feedback-options">
+                {choices.map((r) => (
+                  <Button
+                    key={r.key}
+                    variant={selected.includes(r.key) ? "secondary" : "ghost"}
+                    size="sm"
+                    aria-pressed={selected.includes(r.key)}
+                    disabled={busy}
+                    onClick={() => void toggle(r.key)}
+                  >
+                    {r.emoji} {r.label}
+                  </Button>
+                ))}
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setEditing(true);
+                  setOpen(false);
+                }}
+              >
+                {t("Leave feedback", "의견 남기기")}
+              </Button>
+              <PopoverClose asChild>
+                <Button variant="outline" size="sm">
+                  {t("Close", "닫기")}
+                </Button>
+              </PopoverClose>
+            </PopoverContent>
+          </Popover>
         )}
         <CopyButton
           variant="ghost"
