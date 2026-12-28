@@ -273,6 +273,11 @@ test("fixed work and tool instructions use English even with the Korean interfac
     "../../integrations/agent-bridge/app-tools.ts"
   );
   const { showIn } = await import("../../integrations/agent-bridge/language.ts");
+  const { quoted } = await import("../../integrations/agent-bridge/recognition.ts");
+  const whatAPersonMightType = [
+    quoted("suggestion_phrases"),
+    quoted("suggestion_phrases_with_checks"),
+  ];
   try {
     for (const language of ["ko", "en"]) {
       showIn(language);
@@ -281,9 +286,17 @@ test("fixed work and tool instructions use English even with the Korean interfac
         fullDescription,
         fixedRules({ provider: "codex" }),
       ]) {
-        assert.doesNotMatch(prompt, /[가-힣]/u);
+        const ownWords = whatAPersonMightType.reduce(
+          (rest, examples) => rest.replace(examples, ""),
+          prompt,
+        );
+        assert.doesNotMatch(ownWords, /[가-힣]/u);
       }
     }
+    assert.match(
+      adaptiveWorkInstructions,
+      /"~하자", "~하자 ㅇㅋ\?", "~해줄래\?", "let's", "shall we"/u,
+    );
   } finally {
     showIn(undefined);
   }

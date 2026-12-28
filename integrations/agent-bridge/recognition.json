@@ -172,5 +172,25 @@
       "guess",
       "estimated"
     ]
+  },
+  "suggestion_phrases": {
+    "ko": [
+      "~하자",
+      "~해줄래?"
+    ],
+    "en": [
+      "shall we"
+    ]
+  },
+  "suggestion_phrases_with_checks": {
+    "ko": [
+      "~하자",
+      "~하자 ㅇㅋ?",
+      "~해줄래?"
+    ],
+    "en": [
+      "let's",
+      "shall we"
+    ]
   }
 }
