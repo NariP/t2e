@@ -6,10 +6,18 @@ import { chromium } from "playwright-core";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
 import { buildUi as build } from "../../tests/support/ui.mjs";
 import { withQuote } from "../src/lib/reply-quote.ts";
-import { sessionStatusLabel } from "../src/lib/session-status.ts";
-import { taskRows } from "../src/lib/task-list.ts";
+import { interruptedLabel, sessionStatusLabel } from "../src/lib/session-status.ts";
+import {
+  type TaskRow,
+  dayBucketLabel,
+  nowLine,
+  rowTitle,
+  stateLabel,
+  taskRows,
+  trail,
+} from "../src/lib/task-list.ts";
 import { activityText, failureReason, progressLine } from "../src/lib/task-now.ts";
-import { textFor } from "../src/lib/translation.ts";
+import { type Text, textFor } from "../src/lib/translation.ts";
 import type { Session } from "../src/lib/workspace.ts";
 
 const src = resolve(import.meta.dirname, "../src");
@@ -441,4 +449,209 @@ test("a task started by another task is marked interrupted but cannot be handed 
   );
   const marks = Object.fromEntries(failed.map((r) => [r.id, [r.interrupted, r.canHandBack]]));
   assert.deepEqual(marks, { top: [true, true], nested: [true, false] });
+});
+
+const session = (over: Partial<Session>) =>
+  ({ id: "s", projectId: "p", title: "Fix login", status: "running", ...over }) as Session;
+
+test("session status labels", () => {
+  const run = (t: Text) => {
+    const outcome = (status: string, extra = {}) =>
+      session({
+        status: "completed",
+        runId: "r",
+        settingsHistory: [
+          { event: "task_outcome", runId: "r", outcome: { status, ...extra } },
+        ] as never,
+      });
+    return [
+      ...["queued", "sleeping", "running", "waiting", "failed", "stopped", "odd"].map((status) =>
+        sessionStatusLabel(session({ status: status as never }), t),
+      ),
+      sessionStatusLabel(session({ status: "failed", interrupted: true }), t),
+      sessionStatusLabel(outcome("incomplete"), t),
+      sessionStatusLabel(outcome("needs_input"), t),
+      sessionStatusLabel(
+        outcome("completed", { source: "agent_report", evidence: ["e"], remaining: [] }),
+        t,
+      ),
+      sessionStatusLabel(outcome("completed"), t),
+      interruptedLabel(t),
+    ];
+  };
+  assert.deepEqual(run(textFor("ko")), [
+    "대기 중",
+    "기다리는 중",
+    "실행 중",
+    "확인 필요",
+    "실패",
+    "중단",
+    "odd",
+    "중단됨",
+    "미완료",
+    "확인 필요",
+    "완료 보고",
+    "응답 종료 · 완료 미확인",
+    "중단됨",
+  ]);
+  assert.deepEqual(run(textFor("en")), [
+    "Waiting",
+    "Waiting to continue",
+    "Running",
+    "Needs attention",
+    "Failed",
+    "Stopped",
+    "odd",
+    "Interrupted",
+    "Incomplete",
+    "Needs attention",
+    "Reported done",
+    "Reply ended · not confirmed done",
+    "Interrupted",
+  ]);
+});
+
+test("task states, day groups and what a task is doing", () => {
+  const run = (t: Text) => [
+    (["warn", "analyze", "review", "run", "fix", "wait", "fail", "stopped", "done"] as const).map(
+      (s) => stateLabel(t, s),
+    ),
+    (["today", "yesterday", "week", "earlier"] as const).map((d) => dayBucketLabel(t, d)),
+    nowLine(session({ approvals: [{ kind: "loginCode" }] as never }), t),
+    nowLine(session({ approvals: [{ kind: "command", title: "Push" }] as never }), t),
+    nowLine(session({ approvals: [{ kind: "command" }] as never }), t),
+    nowLine(session({ status: "failed" }), t),
+    nowLine(session({ status: "completed" }), t),
+    nowLine(session({ status: "sleeping" }), t),
+    nowLine(session({ status: "queued" }), t),
+    nowLine(session({ activities: [] }), t),
+    rowTitle(session({ title: "[]", messages: [] }), t),
+  ];
+  assert.deepEqual(run(textFor("ko")), [
+    ["확인 필요", "분석 중", "점검 중", "진행 중", "수정 중", "대기", "실패", "멈춤", "완료"],
+    ["오늘", "어제", "이번 주", "이전"],
+    "입력 기다림",
+    "확인 요청: Push",
+    "확인 요청: 승인이 필요해요",
+    "실패했어요.",
+    "끝났어요. 결과는 봇이 보고해요.",
+    "기다리던 일이 끝나면 이어서 해요",
+    "차례를 기다리는 중",
+    "시작하는 중",
+    "작업",
+  ]);
+  assert.deepEqual(run(textFor("en")), [
+    [
+      "Needs attention",
+      "Analyzing",
+      "Reviewing",
+      "In progress",
+      "Fixing",
+      "Waiting",
+      "Failed",
+      "Stopped",
+      "Done",
+    ],
+    ["Today", "Yesterday", "This week", "Earlier"],
+    "Waiting for input",
+    "Review requested: Push",
+    "Review requested: Approval needed",
+    "It failed.",
+    "Done. The bot reports the result.",
+    "Continues when the work it waits for ends",
+    "Waiting for its turn",
+    "Starting…",
+    "Task",
+  ]);
+});
+
+test("planned steps and a reviewed design in the task trail", () => {
+  const run = (t: Text) => {
+    const sessions = [
+      session({ id: "d", status: "completed", updatedAt: "2" }),
+      session({ id: "r", status: "running", updatedAt: "3" }),
+    ];
+    const rows = taskRows(
+      {
+        sessionIds: ["d", "r"],
+        taskInfo: {
+          d: { createdAt: "1", tier: "design" },
+          r: { createdAt: "2", tier: "review", parent: "d" },
+        },
+        plans: [
+          {
+            id: "p",
+            steps: [
+              { id: "one", title: "Draft", after: [], sessionId: "d" },
+              { id: "two", title: "Ship", after: ["one"] },
+              { id: "three", title: "Tell", after: [] },
+            ],
+          },
+        ] as never,
+      },
+      sessions,
+      t,
+    );
+    const all: TaskRow[] = [...rows.open, ...rows.done];
+    const review = all.find((row) => row.id === "r");
+    const ship = all.find((row) => row.id === "plan:p:two");
+    return [review?.stage, ship?.stage, ship?.now, review && trail(review, all, t)];
+  };
+  assert.deepEqual(run(textFor("ko")), [
+    "설계 점검",
+    "Draft 끝나면 시작",
+    "앞 task(Draft)가 끝나면 시작해요.",
+    "설계 ✓ → 점검 ◐",
+  ]);
+  assert.deepEqual(run(textFor("en")), [
+    "Design review",
+    "Starts after Draft",
+    "Starts when the earlier task (Draft) ends.",
+    "Design ✓ → Review ◐",
+  ]);
+});
+
+test("a running task described in words", () => {
+  const run = (t: Text) => [
+    activityText(t, "/bin/zsh -lc 'pnpm test'"),
+    activityText(t, "/bin/zsh -lc 'echo hi'"),
+    activityText(t, "Read", '{"file_path":"/w/PLAN.md"}'),
+    activityText(t, "WebSearch"),
+    activityText(t, "T2E · journal_save"),
+    activityText(t, "call_mcp_tool", '{"action":"todo_update"}'),
+    activityText(t, "Bash", '{"command":"git status"}'),
+    progressLine(t, { text: "TodoWrite", steps: 1 }),
+    failureReason(t, "empty reply"),
+    failureReason(t, "database is locked"),
+    failureReason(t, "Run was interrupted"),
+    failureReason(t, ""),
+  ];
+  assert.deepEqual(run(textFor("ko")), [
+    "테스트 실행",
+    "명령 실행",
+    "파일 읽기 · PLAN.md",
+    "웹 검색",
+    "티투이 도구 journal_save",
+    "티투이 도구 · todo_update",
+    "변경 내용 확인",
+    "할 일 정리",
+    "답이 비어 있었어요.",
+    "저장이 잠시 막혀 멈췄어요.",
+    "실행이 중간에 끊겼어요.",
+    "실패했어요.",
+  ]);
+  assert.deepEqual(run(textFor("en")), [
+    "Run tests",
+    "Run a command",
+    "Read a file · PLAN.md",
+    "Search the web",
+    "T2E tool journal_save",
+    "T2E tool · todo_update",
+    "Review changes",
+    "Update to-dos",
+    "The reply was empty.",
+    "Saving was briefly blocked, so it stopped.",
+    "The run was cut off partway.",
+    "It failed.",
+  ]);
 });

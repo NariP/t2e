@@ -17,6 +17,7 @@ import type { Connector } from "../src/lib/connector-spec.ts";
 import { textFor } from "../src/lib/translation.ts";
 
 const connectors = builtin as Connector[];
+const en = textFor("en");
 const ko = textFor("ko");
 const direct = { value: "direct", label: "직접 연결" };
 const base = { organization: "personal", alias: "dev", name: "Dev server" };
@@ -34,6 +35,7 @@ test("only opted-in cloud CLIs are worker sources, with direct SSH first", () =>
     { value: "aws", label: "AWS" },
   ]);
   assert.deepEqual(workerConnectorOptions(ko, []), [direct]);
+  assert.equal(workerConnectorOptions(en, [])[0]?.label, "Direct connection");
   const custom = { ...connectors[0]!, id: "custom", workerSource: true };
   assert.deepEqual(cloudWorkerConnectors([custom, { ...custom, workerSource: false }]), [custom]);
 });
@@ -41,6 +43,10 @@ test("only opted-in cloud CLIs are worker sources, with direct SSH first", () =>
 test("detected host labels fall back to the alias and end with advanced manual entry", () => {
   assert.equal(MANUAL_HOST_OPTION, "__manual__");
   assert.deepEqual(discoveredHostOptions(ko, []), []);
+  assert.equal(
+    discoveredHostOptions(en, [{ alias: "box" }]).at(-1)?.label,
+    "Enter manually (advanced)",
+  );
   assert.deepEqual(
     discoveredHostOptions(ko, [
       { alias: "dev", label: "Development" },
@@ -55,6 +61,8 @@ test("detected host labels fall back to the alias and end with advanced manual e
 });
 
 test("worker labels show the source and optional account without losing unknown connector IDs", () => {
+  assert.equal(formatWorkerSource(en, {}, []), "Direct connection");
+  assert.equal(formatWorkerSource(ko, {}, []), "직접 연결");
   assert.equal(formatWorkerSource(ko, {}, connectors), "직접 연결");
   assert.equal(
     formatWorkerSource(ko, { connectorId: null, accountId: null }, connectors),

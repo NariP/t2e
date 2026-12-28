@@ -36,7 +36,7 @@ test("model tier cells reset the dashboard borders and header background", async
   }
 });
 
-test("the profile name and organization edit action is labeled 편집", async () => {
+test("the profile name and organization edit action is labeled Edit in Korean", async () => {
   const profiles = await readFile(resolve(src, "components/runner-profiles-section.tsx"), "utf8");
   assert.match(profiles, /\{t\("Edit", "편집"\)\}\s*<\/Button>/u);
   assert.doesNotMatch(profiles, /이름 변경/u);

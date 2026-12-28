@@ -10,7 +10,7 @@ import {
   outcomeText,
   placeDecisions,
 } from "../src/lib/decision-timeline.ts";
-import { textFor } from "../src/lib/translation.ts";
+import { type Text, textFor } from "../src/lib/translation.ts";
 import type { Approval, DecisionRecord } from "../src/lib/workspace.ts";
 
 const src = resolve(import.meta.dirname, "../src");
@@ -393,3 +393,49 @@ test("the waiting line breathes, and holds still for readers who reduce motion",
   await page.emulateMedia({ reducedMotion: "no-preference" });
   assert.equal(await motion(), "t2e-breathe");
 });
+
+const receipt = (over: object) =>
+  ({ id: "d", kind: "command", state: "answered", prompt: "Run it", answer: "", ...over }) as never;
+
+test("decision receipts", () => {
+  const run = (t: Text) => [
+    outcomeText(receipt({ state: "expired" }), t),
+    outcomeText(receipt({ answer: "deny" }), t),
+    outcomeText(receipt({ kind: "question", answer: '{"a":"Blue"}' }), t),
+    outcomeText(receipt({ kind: "loginCode", state: "filled" }), t),
+    outcomeText(receipt({ kind: "loginCode", state: "changed" }), t),
+    outcomeText(receipt({ plan: {} }), t),
+    outcomeText(receipt({ answer: "approve_run" }), t),
+    outcomeText(receipt({ answer: "approve" }), t),
+  ];
+  assert.deepEqual(run(textFor("ko")), [
+    "만료됨",
+    "✕ 거절됨",
+    "답변: Blue",
+    "✓ 입력됨",
+    "입력칸이 바뀜",
+    "✓ 계획 승인",
+    "✓ 실행됨 · 이 작업 동안 허용",
+    "✓ 실행됨 · 이번만 허용",
+  ]);
+  assert.deepEqual(run(textFor("en")), [
+    "Expired",
+    "✕ Denied",
+    "Answer: Blue",
+    "✓ Entered",
+    "Input field changed",
+    "✓ Plan approved",
+    "✓ Ran · allowed for this task",
+    "✓ Ran · allowed this once",
+  ]);
+});
+
+for (const lang of ["en", "ko"] as const) {
+  test(`an accepted Git connection shows the result in ${lang}`, () => {
+    const t = textFor(lang);
+    assert.equal(
+      outcomeText(record({ kind: "gitConnection", state: "accepted", answer: "" }), t),
+      t("✓ GitHub connected", "✓ GitHub 연결됨"),
+    );
+  });
+}

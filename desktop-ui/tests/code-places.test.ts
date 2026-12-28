@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
 import { buildUi as build } from "../../tests/support/ui.mjs";
 import { codePlaces } from "../src/lib/code-places.ts";
-import { textFor } from "../src/lib/translation.ts";
+import { type Text, textFor } from "../src/lib/translation.ts";
 import type { Workspace } from "../src/lib/workspace.ts";
 
 const task = (id: string, updatedAt: string, projectId = "web") => ({
@@ -183,4 +183,20 @@ test("a plain folder hides changes, notes truncation and offers Finder for binar
   button("Finder에서 보기")?.click();
   await view.find(() => revealed.length > 0, "reveal");
   assert.deepEqual(revealed, [["chat", "blob.bin"]]);
+});
+
+test("a chat's own code folder", () => {
+  const run = (t: Text) =>
+    codePlaces(
+      {
+        projects: [{ id: "today", name: "Today", org: "all", assistant: true }],
+        sessions: [{ id: "day", projectId: "today", title: "Day", kind: "", updatedAt: "4" }],
+        bots: [],
+      } as unknown as Workspace,
+      "today",
+      "day",
+      t,
+    ).places[0]?.label;
+  assert.deepEqual(run(textFor("ko")), "이 대화 폴더");
+  assert.deepEqual(run(textFor("en")), "This chat's folder");
 });

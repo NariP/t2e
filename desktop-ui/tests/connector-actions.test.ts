@@ -26,7 +26,7 @@ test("an approval's classification comes from its options and its details stay a
   );
 });
 
-test("an approval stored with the legacy 분류 line keeps its classification and other approvals stay as they are", () => {
+test("an approval stored with the legacy classification line keeps its classification and other approvals stay as they are", () => {
   const prompt = 'Orders · Add order\n분류: create\n입력: {"name":"pen"}\n계정: key-1';
   assert.deepEqual(classifiedPrompt(prompt, { operation: "create" }), {
     title: "Orders · Add order",

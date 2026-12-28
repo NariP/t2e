@@ -3,7 +3,7 @@ import test from "node:test";
 import { phoneRoute } from "../src/lib/phone-panels.ts";
 import { phoneCommand, phoneCommands } from "../src/lib/remote-slash.ts";
 import { listedSlashCommands, slashCommands } from "../src/lib/slash-commands.ts";
-import { textFor } from "../src/lib/translation.ts";
+import { type Text, textFor } from "../src/lib/translation.ts";
 
 test("phone commands reuse the desktop names, labels and descriptions", () => {
   const ko = textFor("ko");
@@ -52,4 +52,19 @@ test("a typed phone command resolves by its first word only", () => {
   assert.equal(phoneCommand("/terminal", textFor("ko")), undefined);
   assert.equal(phoneCommand("rename", textFor("ko")), undefined);
   assert.ok(phoneCommand("/storage", textFor("ko"))?.prompt);
+});
+
+test("phone-only commands", () => {
+  const run = (t: Text) =>
+    phoneCommands(t)
+      .filter((c) => ["archive", "handoff"].includes(c.name))
+      .map((c) => [c.label, c.description]);
+  assert.deepEqual(run(textFor("ko")), [
+    ["대화 보관", "이 대화를 보관함으로 옮기기"],
+    ["결과 전달", "다른 프로젝트에 결과 전달"],
+  ]);
+  assert.deepEqual(run(textFor("en")), [
+    ["Archive the chat", "Move this chat to the archive"],
+    ["Hand off results", "Send results to another project"],
+  ]);
 });

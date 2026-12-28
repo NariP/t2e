@@ -7,7 +7,7 @@ import {
   progress,
   stepState,
 } from "../src/lib/plan-view.ts";
-import { textFor } from "../src/lib/translation.ts";
+import { type Text, textFor } from "../src/lib/translation.ts";
 const steps: PlanStep[] = [
   { id: "s1", title: "목록", after: [], sessionId: "a" },
   { id: "s2", title: "상세", after: [], sessionId: "b" },
@@ -70,4 +70,34 @@ test("branch stack follows PR targets and warns on deep or orphaned stacks", () 
   );
   assert.ok(c.warnings.some((w) => w.includes("3단")));
   assert.equal(a.warnings.length, 0);
+});
+
+test("branch plan warnings", () => {
+  const run = (t: Text) => {
+    const g = (branch: string, base: string, state = "OPEN") => ({
+      repo: "r",
+      branch,
+      mergeInto: base,
+      pr: { number: 1, state, base },
+      changed: 0,
+    });
+    const tree = branchTree(
+      [g("a", "", "MERGED"), g("b", "a"), g("c", "b"), g("d", "c")] as never,
+      t,
+    );
+    const a = tree[0]?.children[0];
+    const b = a?.children[0];
+    const c = b?.children[0];
+    return [tree[0]?.branch, b?.warnings, c?.warnings];
+  };
+  assert.deepEqual(run(textFor("ko")), [
+    "(대상 없음)",
+    ["대상 브랜치 a가 이미 머지됨 · 대상을 바꿔야 해요"],
+    ["3단으로 쌓인 브랜치"],
+  ]);
+  assert.deepEqual(run(textFor("en")), [
+    "(no target)",
+    ["Target branch a is already merged · change the target"],
+    ["Branch stacked 3 levels deep"],
+  ]);
 });

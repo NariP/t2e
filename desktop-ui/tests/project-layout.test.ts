@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setDisplayLanguage } from "../src/lib/error-text.ts";
+import { newPane } from "../src/lib/project-layout.ts";
 import * as l from "../src/lib/project-layout.ts";
 const opened = () => l.openProject(l.fresh(), "a", "Project A");
 test("removing a project closes only its panels, including split sessions", () => {
@@ -125,4 +127,13 @@ test("visibleDesk hides selected projects from display while keeping full desk i
   const allHidden = l.visibleDesk(d, new Set(["a", "b"]));
   assert.equal(allHidden.tabs.length, 1);
   assert.equal(l.projectId(l.currentTab(allHidden)), undefined);
+});
+
+test("the title of a new pane", (t) => {
+  t.after(() => setDisplayLanguage("ko"));
+  const run = () => newPane().title;
+  setDisplayLanguage("ko");
+  assert.deepEqual(run(), "새 대화");
+  setDisplayLanguage("en");
+  assert.deepEqual(run(), "New chat");
 });

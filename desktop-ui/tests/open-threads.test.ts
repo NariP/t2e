@@ -6,6 +6,8 @@ import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { JSDOM } from "jsdom";
 import { buildUi as build } from "../../tests/support/ui.mjs";
+import { openThreadDueMeta, openThreadSourceLabel } from "../src/lib/open-threads.ts";
+import { type Text, textFor } from "../src/lib/translation.ts";
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -159,4 +161,19 @@ test("OpenThreadsCard renders due badges, source/routine navigation, and complet
   } finally {
     mounted.close();
   }
+});
+
+test("open thread sources and due dates", () => {
+  const run = (t: Text) => [
+    ["journal", "notice", "routine", "mail"].map((k) => openThreadSourceLabel(t, k)),
+    (["overdue", "soon", "scheduled"] as const).map((s) => openThreadDueMeta(t, s).label),
+  ];
+  assert.deepEqual(run(textFor("ko")), [
+    ["할 일", "답장 필요", "리마인더", undefined],
+    ["마감 지남", "마감 임박", "예정"],
+  ]);
+  assert.deepEqual(run(textFor("en")), [
+    ["To-do", "Needs a reply", "Reminder", undefined],
+    ["Overdue", "Due soon", "Scheduled"],
+  ]);
 });

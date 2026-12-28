@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { cleanEarlyDashes, parseEarlyAnswer } from "../src/lib/early-answer.ts";
+import {
+  cleanEarlyDashes,
+  evidenceBadge,
+  parseEarlyAnswer,
+  planLabel,
+} from "../src/lib/early-answer.ts";
+import { type Text, textFor } from "../src/lib/translation.ts";
 
 const fenced = (heading: string, payload: object) =>
   `${heading}\n\`\`\`t2e-early-answer\n${JSON.stringify(payload)}\n\`\`\``;
@@ -120,4 +126,42 @@ describe("early-answer parser", () => {
     assert.equal(parseEarlyAnswer("일반 응답입니다."), null);
     assert.equal(cleanEarlyDashes("하나 — 둘 -- 셋"), "하나 - 둘 - 셋");
   });
+});
+
+it("an early answer's remaining checks", () => {
+  const run = (t: Text) => {
+    const block = (planKind: string) =>
+      parseEarlyAnswer(
+        `먼저 답 · Task\n\`\`\`t2e-early-answer\n${JSON.stringify({ lead: "Lead", plan: "Do it", planKind })}\n\`\`\``,
+      );
+    const remaining = block("remaining");
+    const plain = block("fix");
+    return [remaining && planLabel(t, remaining), plain && planLabel(t, plain)];
+  };
+  assert.deepEqual(run(textFor("ko")), ["남은 확인", undefined]);
+  assert.deepEqual(run(textFor("en")), ["Still to check", undefined]);
+});
+
+it("an early answer's evidence badge, from the code and from stored Korean words", () => {
+  const run = (t: Text) =>
+    ["direct", "inferred", "직접 확인", "추정", "Hunch"].map((confidence) => {
+      const answer = parseEarlyAnswer(
+        `Early answer · Task\n\`\`\`t2e-early-answer\n${JSON.stringify({ lead: "Lead", confidence })}\n\`\`\``,
+      );
+      return answer && evidenceBadge(t, answer);
+    });
+  assert.deepEqual(run(textFor("ko")), [
+    { label: "직접 확인", isDirect: true },
+    { label: "추정", isDirect: false },
+    { label: "직접 확인", isDirect: true },
+    { label: "추정", isDirect: false },
+    { label: "Hunch", isDirect: false },
+  ]);
+  assert.deepEqual(run(textFor("en")), [
+    { label: "Checked directly", isDirect: true },
+    { label: "Inferred", isDirect: false },
+    { label: "Checked directly", isDirect: true },
+    { label: "Inferred", isDirect: false },
+    { label: "Hunch", isDirect: false },
+  ]);
 });

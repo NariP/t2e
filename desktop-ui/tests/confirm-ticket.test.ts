@@ -6,7 +6,7 @@ import {
   confirmStates,
   confirmTicketId,
 } from "../src/lib/confirm-ticket.ts";
-import { textFor } from "../src/lib/translation.ts";
+import { type Text, textFor } from "../src/lib/translation.ts";
 
 test("a confirm block opens a card only when it carries strictly a non-empty ticket id", () => {
   assert.equal(confirmTicketId('{"ticket":"t-1"}'), "t-1");
@@ -58,4 +58,24 @@ test("applying a ticket outcome updates state, message and error without keeping
   assert.equal(failed.state, "failed");
   assert.equal(failed.message, undefined);
   assert.equal(failed.error, "실행에 실패했어요.");
+});
+
+test("confirm ticket states", () => {
+  const run = (t: Text) => Object.values(confirmStates(t)).map((s) => s.label);
+  assert.deepEqual(run(textFor("ko")), [
+    "확인 대기",
+    "실행 중",
+    "완료",
+    "실패",
+    "취소됨",
+    "만료됨",
+  ]);
+  assert.deepEqual(run(textFor("en")), [
+    "Waiting for review",
+    "Running",
+    "Done",
+    "Failed",
+    "Canceled",
+    "Expired",
+  ]);
 });

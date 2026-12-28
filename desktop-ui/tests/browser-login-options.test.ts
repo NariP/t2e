@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { browserLoginOptions, browserTags } from "../src/lib/browser-login-options.ts";
 import { setOrganizations } from "../src/lib/orgs.ts";
-import { textFor } from "../src/lib/translation.ts";
+import { type Text, textFor } from "../src/lib/translation.ts";
 test("lists configured organizations and a multiply selected account once", () => {
   setOrganizations([
     { id: "personal", name: "Personal" },
@@ -38,4 +38,15 @@ test("preserves private login IDs and owning tags", () => {
       ["youtube-work", "acme"],
     ],
   );
+});
+
+test("the default browser sign-in", () => {
+  const run = (t: Text) => {
+    setOrganizations([{ id: "acme", name: "Acme" }]);
+    return browserLoginOptions([{ org: "acme", spaces: [{ id: "acme", label: "x" }] }], t).map(
+      (o) => o.label,
+    );
+  };
+  assert.deepEqual(run(textFor("ko")), ["Acme · 기본 로그인"]);
+  assert.deepEqual(run(textFor("en")), ["Acme · Default sign-in"]);
 });

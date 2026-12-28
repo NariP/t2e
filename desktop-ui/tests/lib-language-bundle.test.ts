@@ -23,18 +23,10 @@ const bundle = build({
       import { speechFallback } from "./lib/speech-input";
       import { setDisplayLanguage } from "./lib/error-text";
       import { textFor } from "./lib/translation";
-      import { panelTitle } from "./lib/panel-catalog";
-      import { listedSlashCommands, slashRequest } from "./lib/slash-commands";
-      import { noticeDisplay } from "./lib/notice-display";
-      import { outcomeText } from "./lib/decision-timeline";
-      import { withQuote } from "./lib/reply-quote";
-      import { HAND_BACK_PROMPT } from "./lib/session-status";
       import { hostCommand } from "./lib/host-commands";
 
       window.lib = {
-        resume: HAND_BACK_PROMPT,
         hostCommand,
-        panelTitle, listedSlashCommands, slashRequest, noticeDisplay, outcomeText, withQuote,
         autonomyOptions, botAskOptions, botState, botStatusLabel, duration, relativeTime, taskStatusLabel,
         displayProfileMeta, applyPreferences, settingLabel, estimateLabel, parseAgentUi,
         speechFallback, setDisplayLanguage, textFor,
@@ -403,81 +395,21 @@ test("errors from settings, screens and checks are written in the display langua
     "Check the date.",
     "Choose the chat to connect the device to.",
   ]);
-  assert.equal(textFor("en")("x", "y"), "x");
 });
 
-for (const lang of ["en", "ko"]) {
-  for (const area of ["resume", "figma", "panels", "notices", "decisions", "quotes", "slash"]) {
-    test(`remaining copy in ${area} follows ${lang}`, async (ctx) => {
-      const api = await lib(ctx);
-      api.setDisplayLanguage(lang);
-      const t = textFor(lang);
-      switch (area) {
-        case "resume":
-          assert.equal(
-            api.resume(t),
-            t(
-              "This task was interrupted. Check the chat history and files and resume only the unfinished steps. Verify uncertain actions such as external sends before trying them again.",
-              "중단된 작업이에요. 대화 기록과 파일 상태를 확인해서 끝난 부분은 반복하지 말고 남은 일만 이어서 해 주세요. 외부 전송처럼 결과가 불분명한 동작은 다시 실행하지 말고 먼저 확인해 주세요.",
-            ),
-          );
-          break;
-        case "figma":
-          await assert.rejects(
-            Promise.resolve(
-              api.hostCommand("login_mcp_preset", { id: "figma", provider: "unknown" }),
-            ),
-            {
-              message: t(
-                "Use Claude Code or Codex to sign in.",
-                "Figma MCP 로그인은 Claude Code와 Codex에서 지원합니다.",
-              ),
-            },
-          );
-          break;
-        case "panels":
-          assert.equal(api.panelTitle(t, "gmail"), t("Connect Gmail", "Gmail 연결"));
-          assert.equal(
-            api.panelTitle(t, "google-calendar"),
-            t("Connect Google Calendar", "Google 캘린더 연결"),
-          );
-          assert.equal(api.panelTitle(t, "figma-login"), t("Sign in to Figma", "Figma 로그인"));
-          break;
-        case "notices": {
-          const notice = api.noticeDisplay({
-            service: "slack",
-            title: "U123456789",
-            body: "<#C123456789>",
-          }) as { title: string; body: string };
-          assert.equal(notice.title, t("New Slack message", "Slack 새 메시지"));
-          assert.equal(notice.body, t("Channel", "대화방"));
-          break;
-        }
-        case "decisions":
-          assert.equal(
-            api.outcomeText({ kind: "gitConnection", state: "accepted" }, t),
-            t("✓ GitHub connected", "✓ GitHub 연결됨"),
-          );
-          break;
-        case "quotes":
-          assert.equal(
-            api.withQuote("OK", { author: "A", text: "Hi" }),
-            t("> Reply to A’s message:\n> Hi\n\nOK", "> A의 메시지에 답글:\n> Hi\n\nOK"),
-          );
-          break;
-        case "slash": {
-          const rows = api.listedSlashCommands(t) as { name: string; label: string }[];
-          assert.equal(
-            rows.find((row) => row.name === "gmail")?.label,
-            t("Connect Gmail", "Gmail 연결"),
-          );
-          assert.ok(
-            String(api.slashRequest("/storage")).startsWith(t("Check storage", "저장 공간을")),
-          );
-          assert.ok(String(api.slashRequest("/memory-reset")).includes("dryRun: true"));
-          break;
-        }
-      }
-    });
-  }
+for (const lang of ["en", "ko"] as const) {
+  test(`an unsupported Figma provider explains how to sign using ${lang}`, async (ctx) => {
+    const api = await lib(ctx);
+    api.setDisplayLanguage(lang);
+    const t = textFor(lang);
+    await assert.rejects(
+      Promise.resolve(api.hostCommand("login_mcp_preset", { id: "figma", provider: "unknown" })),
+      {
+        message: t(
+          "Use Claude Code or Codex to sign in.",
+          "Figma MCP 로그인은 Claude Code와 Codex에서 지원합니다.",
+        ),
+      },
+    );
+  });
 }

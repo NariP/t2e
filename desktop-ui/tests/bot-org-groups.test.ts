@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { botOrg, botScopeLabel, groupByOrg } from "../src/lib/bot-org.ts";
-import { setOrganizations } from "../src/lib/orgs.ts";
-import { textFor } from "../src/lib/translation.ts";
+import { organizationName, setOrganizations } from "../src/lib/orgs.ts";
+import { type Text, textFor } from "../src/lib/translation.ts";
 setOrganizations(["hobby", "globex", "acme"].map((id) => ({ id, name: id })));
 const projects = [
   { id: "hb", org: "acme" },
@@ -72,4 +72,34 @@ test("a bot's scope badge shows organization names, never their ids", () => {
     "전체 프로젝트",
   );
   assert.equal(botScopeLabel({ projectId: "gone" }, own, textFor("ko"), orgs), "프로젝트 없음");
+});
+
+test("organization names and a bot's scope", () => {
+  const run = (t: Text) => {
+    setOrganizations([{ id: "acme", name: "Acme" }]);
+    return [
+      organizationName("all", t),
+      organizationName("shared", t),
+      organizationName("gone", t),
+      botScopeLabel({ scope: { kind: "all" }, projectId: "" }, [], t),
+      botScopeLabel({ projectId: "missing" }, [], t),
+      groupByOrg([{ o: "shared" }], (r) => r.o, t).map((g) => g.label),
+    ];
+  };
+  assert.deepEqual(run(textFor("ko")), [
+    "전체",
+    "공유",
+    "알 수 없는 조직",
+    "전체 프로젝트",
+    "프로젝트 없음",
+    ["공유"],
+  ]);
+  assert.deepEqual(run(textFor("en")), [
+    "All",
+    "Shared",
+    "Unknown organization",
+    "All projects",
+    "No projects",
+    ["Shared"],
+  ]);
 });
