@@ -706,6 +706,37 @@ fn link_selection_survives_legacy_state_and_never_substitutes_another_account() 
 }
 
 #[test]
+fn a_profile_id_that_was_never_paired_is_named_as_unknown_with_the_paired_ids() {
+    use t2e_chrome_host::{open_links_with, set_link_default};
+    let root = TestProfile(std::env::temp_dir().join(random_string(8).unwrap()));
+    root.pair("mint", "Default");
+    root.pair("mint", "Profile 3");
+    let urls = ["https://example.invalid/".to_owned()];
+    let open = |org: &str, profile: Option<&str>| {
+        open_links_with(&root.0, Some(org), profile, &urls, |_, _, _| Ok(()))
+    };
+    assert_eq!(
+        open("mint", Some("weekend")).unwrap_err(),
+        "No Chrome profile with that ID is paired in this organization (paired profile IDs: Default, Profile 3)."
+    );
+    assert_eq!(
+        open("rose", Some("weekend")).unwrap_err(),
+        "Pair a Chrome profile in this organization first"
+    );
+    assert_eq!(
+        open("mint", Some("Profile 3")).unwrap()["profileId"],
+        "Profile 3"
+    );
+    set_link_default(&root.0, "organization", "mint", "Profile 3").unwrap();
+    revoke(&root.0, "mint", "Profile 3").unwrap();
+    assert_eq!(
+        open("mint", None).unwrap_err(),
+        "Selected Chrome profile was disconnected"
+    );
+    revoke(&root.0, "mint", "Default").unwrap();
+}
+
+#[test]
 fn batch_validates_before_launch_and_skips_paused_automatic_profiles() {
     use t2e_chrome_host::open_links_with;
     let root = TestProfile(std::env::temp_dir().join(random_string(8).unwrap()));
@@ -826,11 +857,7 @@ fn f07_07_a_request_is_answered_once_and_a_lost_connection_is_never_resent() {
     let lost = std::thread::spawn(move || asking.request("closeGroup"));
     read_frame(&mut paired.stream).unwrap();
     drop(paired.stream);
-    assert!(lost
-        .join()
-        .unwrap()
-        .unwrap_err()
-        .contains("Do not retry"));
+    assert!(lost.join().unwrap().unwrap_err().contains("Do not retry"));
     let Err(reason) = reach(&root, "mint", "one") else {
         panic!("a closed connection was reused");
     };

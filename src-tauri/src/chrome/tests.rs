@@ -164,6 +164,11 @@ fn link_open_guidance_follows_the_display_language() {
             "The default Chrome profile was disconnected. Connect it again or choose another profile.",
             "기본 Chrome 프로필의 연결이 해제됐어요. 다시 연결하거나 다른 프로필을 골라 주세요.",
         ),
+        (
+            "No Chrome profile with that ID is paired in this organization (paired profile IDs: Default).",
+            "No Chrome profile with that ID is connected to this organization. Choose one of the connected profiles.",
+            "이 조직에 그 ID의 Chrome 프로필이 연결돼 있지 않아요. 연결된 프로필 중에서 골라 주세요.",
+        ),
     ];
     let shown = |error: &str| match open_error(root, error.to_owned()) {
         ChromeOpenError::Profile(prompt) => {

@@ -371,7 +371,7 @@ where
             }
             std::thread::sleep(remaining.min(Duration::from_millis(100)));
         }
-        if super::links::destination(root, organization, Some(&selected_profile))?.0 != digest {
+        if super::links::digest_of_chosen(root, organization, &selected_profile)? != digest {
             return Err("Chrome pairing changed. Choose the profile again.".into());
         }
     };

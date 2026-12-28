@@ -456,7 +456,7 @@ fn chrome_profile_status_enriches_metadata_and_open_links_routes_profile_id() {
     assert_eq!(res["opened"], 0);
     assert_eq!(
         res["reason"],
-        "The default Chrome profile was disconnected. Connect it again or choose another profile.",
-        "expected disconnected profile guidance in English for the AI, got {res:?}"
+        "No Chrome profile with that ID is connected to this organization. Choose one of the connected profiles.",
+        "expected unknown profile guidance in English for the AI, got {res:?}"
     );
 }

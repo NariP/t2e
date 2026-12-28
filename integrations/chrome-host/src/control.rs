@@ -292,11 +292,12 @@ pub fn session_with(
         }
         if Instant::now() >= deadline {
             return Err(
-                "The Chrome extension is disconnected. Check the profile and extension connection.".into(),
+                "The Chrome extension is disconnected. Check the profile and extension connection."
+                    .into(),
             );
         }
         std::thread::sleep(Duration::from_millis(100));
-        if links::destination(root, organization, Some(&selected))?.0 != key.1 {
+        if links::digest_of_chosen(root, organization, &selected)? != key.1 {
             return Err("Chrome pairing changed. Choose the profile again.".into());
         }
     }

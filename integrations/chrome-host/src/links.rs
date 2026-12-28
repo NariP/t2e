@@ -50,7 +50,40 @@ pub fn set_link_default(root: &Path, scope: &str, org: &str, profile: &str) -> R
     })
 }
 
+pub const UNKNOWN_PROFILE: &str = "No Chrome profile with that ID is paired in this organization";
+
+fn missing(s: &State, org: &str, asked: Option<&str>, chosen: Option<&str>) -> String {
+    let paired: Vec<&str> = s
+        .profiles
+        .iter()
+        .filter(|p| p.organization == org)
+        .map(|p| p.profile.as_str())
+        .collect();
+    match (asked, chosen) {
+        (Some(_), _) if !paired.is_empty() => format!(
+            "{UNKNOWN_PROFILE} (paired profile IDs: {}).",
+            paired.join(", ")
+        ),
+        (None, Some(_)) => "Selected Chrome profile was disconnected".into(),
+        _ => "Pair a Chrome profile in this organization first".into(),
+    }
+}
+
 fn select<'a>(s: &'a State, org: Option<&str>, profile: Option<&str>) -> Result<&'a Profile> {
+    choose(s, org, profile, false)
+}
+
+fn choose<'a>(
+    s: &'a State,
+    org: Option<&str>,
+    profile: Option<&str>,
+    chosen_before: bool,
+) -> Result<&'a Profile> {
+    let asked = if chosen_before {
+        None
+    } else {
+        org.and(profile)
+    };
     let (org, profile) = match org {
         Some(org) => (
             org,
@@ -73,11 +106,9 @@ fn select<'a>(s: &'a State, org: Option<&str>, profile: Option<&str>) -> Result<
         .profiles
         .iter()
         .filter(|p| p.organization == org && profile.is_none_or(|id| p.profile == id));
-    let selected = matches.next().ok_or(if profile.is_some() {
-        "Selected Chrome profile was disconnected"
-    } else {
-        "Pair a Chrome profile in this organization first"
-    })?;
+    let Some(selected) = matches.next() else {
+        return Err(missing(s, org, asked, profile));
+    };
     if matches.next().is_some() {
         return Err("Choose the Chrome profile to open this URL".into());
     }
@@ -95,6 +126,13 @@ pub(super) fn destination(
     with_state(root, |s| {
         let selected = select(s, Some(org), profile)?;
         Ok(((selected.digest.clone(), selected.profile.clone()), false))
+    })
+}
+
+pub(super) fn digest_of_chosen(root: &Path, org: &str, profile: &str) -> Result<String> {
+    with_state(root, |s| {
+        let selected = choose(s, Some(org), Some(profile), true)?;
+        Ok((selected.digest.clone(), false))
     })
 }
 
