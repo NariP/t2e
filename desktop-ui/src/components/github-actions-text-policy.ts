@@ -1,4 +1,14 @@
 import type { Text } from "@/features/organizations/language";
+import declaration from "../../../src-tauri/declarations/workflow-providers.json" with {
+  type: "json",
+};
+
+export const {
+  title: workflows,
+  providerName: provider,
+  consoleHost,
+} = declaration.workflowProvider;
+
 export const labels = (t: Text): Record<string, string> => ({
   queued: t("Waiting", "대기"),
   in_progress: t("Running", "실행 중"),

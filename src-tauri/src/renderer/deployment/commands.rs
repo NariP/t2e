@@ -1,5 +1,7 @@
+pub(crate) use super::github_actions::{channel, required_param};
 use super::{
-    cloud_builds, cloud_releases, deployments, github_actions, local_data::LocalData, vault::Vault,
+    cloud_builds, cloud_releases, deployments, github_actions as workflows, local_data::LocalData,
+    vault::Vault,
 };
 use crate::language::Language;
 use crate::profile::ProfileRoot;
@@ -285,16 +287,10 @@ pub async fn github_actions_list(
 ) -> Result<wire::GitHubWorkflows, String> {
     let language = Language::read(&root.0);
     let v = Vault::deployments(&root, &org)?;
-    let reply = tauri::async_runtime::spawn_blocking(move || {
-        github_actions::list(&v, &org, &account_id, &repo)
-    })
-    .await
-    .map_err(|_| {
-        language.text(
-            "The workflow and run information could not be loaded.",
-            "GitHub 조회 실패",
-        )
-    })??;
+    let reply =
+        tauri::async_runtime::spawn_blocking(move || workflows::list(&v, &org, &account_id, &repo))
+            .await
+            .map_err(|_| workflows::message(language, "listFailed"))??;
     wire::decode(reply)
 }
 #[tauri::command]
@@ -309,10 +305,10 @@ pub async fn github_actions_schema(
     let language = Language::read(&root.0);
     let v = Vault::deployments(&root, &org)?;
     let reply = tauri::async_runtime::spawn_blocking(move || {
-        github_actions::schema(&v, &org, &account_id, &repo, workflow_id, &reference)
+        workflows::schema(&v, &org, &account_id, &repo, workflow_id, &reference)
     })
     .await
-    .map_err(|_| language.text("The workflow could not be loaded.", "워크플로 조회 실패"))??;
+    .map_err(|_| workflows::message(language, "schemaFailed"))??;
     wire::decode(reply)
 }
 #[tauri::command]
@@ -321,29 +317,19 @@ pub async fn github_actions_prepare<R: tauri::Runtime>(
     root: tauri::State<'_, ProfileRoot>,
     org: String,
     account_id: String,
-    request: github_actions::Action,
+    request: workflows::Action,
 ) -> Result<wire::PreparedGitHubAction, String> {
     let language = Language::read(&root.0);
     if window.label() != "main" {
-        return Err(language
-            .text(
-                "Use the confirmation dialog in the T2E Mac app.",
-                "티투이 Mac 앱 확인창에서 실행해 주세요.",
-            )
-            .into());
+        return Err(workflows::message(language, "confirm").into());
     }
     let d = LocalData::profile(&root.0);
     let v = Vault::deployments(&root, &org)?;
     let reply = tauri::async_runtime::spawn_blocking(move || {
-        github_actions::prepare(&d, &v, &org, &account_id, request)
+        workflows::prepare(&d, &v, &org, &account_id, request)
     })
     .await
-    .map_err(|_| {
-        language.text(
-            "The confirmation dialog could not be opened.",
-            "확인창 준비 실패",
-        )
-    })??;
+    .map_err(|_| workflows::message(language, "prepareFailed"))??;
     wire::decode(reply)
 }
 #[tauri::command]
@@ -356,25 +342,15 @@ pub async fn github_actions_commit<R: tauri::Runtime>(
 ) -> Result<wire::GitHubActionReceipt, String> {
     let language = Language::read(&root.0);
     if window.label() != "main" {
-        return Err(language
-            .text(
-                "Use the confirmation dialog in the T2E Mac app.",
-                "티투이 Mac 앱 확인창에서 실행해 주세요.",
-            )
-            .into());
+        return Err(workflows::message(language, "confirm").into());
     }
     let d = LocalData::profile(&root.0);
     let v = Vault::deployments(&root, &org)?;
     let reply = tauri::async_runtime::spawn_blocking(move || {
-        github_actions::commit(&d, &v, &org, &account_id, &ticket)
+        workflows::commit(&d, &v, &org, &account_id, &ticket)
     })
     .await
-    .map_err(|_| {
-        language.text(
-            "Check the run list without sending the request again because the result is uncertain.",
-            "전송 결과 불명확. 재시도하지 말고 GitHub에서 확인해 주세요.",
-        )
-    })??;
+    .map_err(|_| workflows::message(language, "commitFailed"))??;
     wire::decode(reply)
 }
 pub enum ChatRead<'a> {
@@ -392,7 +368,10 @@ pub fn chat_read(
     let v = Vault::deployments(root, org)?;
     let a = v.account(org, account_id)?;
     let (services, label): (&[&str], _) = match &request {
-        ChatRead::Actions { repo } => (&["github"], format!("github_actions {repo}")),
+        ChatRead::Actions { repo } => (
+            &[workflows::provider().id.as_str()],
+            format!("github_actions {repo}"),
+        ),
         ChatRead::Builds { project, region } => {
             (&["gcp"], format!("cloud_builds {project} {region}"))
         }
@@ -409,7 +388,7 @@ pub fn chat_read(
         return probe(&deployments::account_info(&a), &label);
     }
     match request {
-        ChatRead::Actions { repo } => github_actions::list(&v, org, account_id, repo),
+        ChatRead::Actions { repo } => workflows::list(&v, org, account_id, repo),
         ChatRead::Builds { project, region } => {
             let d = LocalData::profile(&root.0);
             cloud_builds::list(&d, &v, org, account_id, project, region)
@@ -431,7 +410,7 @@ pub fn chat_prepare(
     let (d, v) = chat_vault(root, org)?;
     let text = |key: &str| request[key].as_str().unwrap_or("");
     match service {
-        "github_actions" => github_actions::prepare(
+        "github_actions" => workflows::prepare(
             &d,
             &v,
             org,
@@ -473,7 +452,7 @@ pub fn chat_commit(
 ) -> Result<Value, String> {
     let (d, v) = chat_vault(root, org)?;
     match service {
-        "github_actions" => github_actions::commit(&d, &v, org, account, ticket),
+        "github_actions" => workflows::commit(&d, &v, org, account, ticket),
         "cloud_builds" => cloud_builds::commit(&d, &v, org, account, ticket),
         "cloud_releases" => cloud_releases::commit(&d, &v, org, account, ticket),
         _ => Err(format!("{service} has no deployment change.")),

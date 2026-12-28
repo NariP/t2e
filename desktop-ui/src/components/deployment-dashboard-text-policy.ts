@@ -1,5 +1,8 @@
 import type { Text } from "@/features/organizations/language";
 import { formatDateTime } from "@/lib/format";
+import deployment from "../../../src-tauri/declarations/deployment-services.json" with {
+  type: "json",
+};
 import type { Snapshot } from "./deployment-dashboard-policy";
 import type { StatusTone } from "./ui/status-badge";
 export const states = (t: Text): Record<string, string> => ({
@@ -32,13 +35,11 @@ export const lastResults = (t: Text) =>
   t("Last tool results · No live monitoring", "최근 도구 조회 결과 · 실시간 모니터링이 아니에요.");
 export const emptyChat = (t: Text) =>
   t("No deployments are linked to this chat.", "현재 대화와 연결된 배포 항목이 없어요.");
-export const providers = (
-  t: Text,
-  provider: string,
-  cloud: string,
-  vendor: string,
-  platform: string,
-) =>
+const providerName = (id: string) =>
+  deployment.services.find((s) => s.id === id)?.ui.provider ?? id;
+const [provider = "", cloud = "", vendor = ""] = deployment.ui.cliServices.map(providerName);
+const platform = providerName(deployment.ui.tokenService);
+export const providers = (t: Text) =>
   t(
     "Use a {provider}, {cloud} or {vendor} CLI account or a {platform} token from Accounts & Vault.",
     "계정·금고의 {provider}·{cloud}·{vendor} CLI 계정이나 {platform} 토큰을 사용해요.",

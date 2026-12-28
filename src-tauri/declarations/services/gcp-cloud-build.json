@@ -1,0 +1,125 @@
+{
+  "id": "gcp-cloud-build",
+  "legacyProvider": "deployment",
+  "names": {
+    "en": "Cloud Build approvals",
+    "ko": "Cloud Build 승인"
+  },
+  "origins": [
+    "https://cloudbuild.googleapis.com"
+  ],
+  "auth": {
+    "kind": "bearer"
+  },
+  "does": {
+    "deployment": {
+      "path": [
+        "v1",
+        "projects",
+        "_",
+        "locations",
+        "_",
+        "builds"
+      ],
+      "status": [
+        {
+          "path": "{{path}}",
+          "query": [
+            [
+              "filter",
+              "status=PENDING"
+            ],
+            [
+              "pageSize",
+              "100"
+            ]
+          ],
+          "each": "/builds",
+          "when": {
+            "/approval/state": "PENDING"
+          },
+          "row": {
+            "text": {
+              "id": "/id",
+              "title": "/id",
+              "state": "/status"
+            },
+            "copy": {
+              "version": "/createTime"
+            }
+          },
+          "actions": [
+            "approve",
+            "reject"
+          ]
+        }
+      ],
+      "actions": {
+        "approve": {
+          "inputs": {
+            "version": {
+              "kind": "exact"
+            }
+          },
+          "review": [
+            {
+              "path": "{{path}}/{{id}}",
+              "checks": [
+                {
+                  "fields": {
+                    "/id": "{{id}}",
+                    "/approval/state": "PENDING",
+                    "/createTime": "{{version}}"
+                  },
+                  "error": "The build is no longer awaiting this decision."
+                }
+              ]
+            }
+          ],
+          "send": [
+            {
+              "path": "{{path}}/{{id}}:approve",
+              "body": {
+                "approvalResult": {
+                  "decision": "APPROVED"
+                }
+              }
+            }
+          ]
+        },
+        "reject": {
+          "inputs": {
+            "version": {
+              "kind": "exact"
+            }
+          },
+          "review": [
+            {
+              "path": "{{path}}/{{id}}",
+              "checks": [
+                {
+                  "fields": {
+                    "/id": "{{id}}",
+                    "/approval/state": "PENDING",
+                    "/createTime": "{{version}}"
+                  },
+                  "error": "The build is no longer awaiting this decision."
+                }
+              ]
+            }
+          ],
+          "send": [
+            {
+              "path": "{{path}}/{{id}}:approve",
+              "body": {
+                "approvalResult": {
+                  "decision": "REJECTED"
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

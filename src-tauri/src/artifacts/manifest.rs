@@ -112,10 +112,8 @@ fn valid_calls(steps: &[String], calls: &[ToolStep]) -> bool {
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Provider {
-    CloudResources,
     RecordLookup,
     Generation,
-    Deployment,
     GithubPulls,
 }
 
@@ -130,10 +128,8 @@ impl<'de> Deserialize<'de> for Content {
         use serde::de::Error;
         let mut fields = Map::<String, Value>::deserialize(deserializer)?;
         if fields.get("kind").and_then(Value::as_str) == Some("connector") {
-            if let Some(id) = fields
-                .get("provider")
-                .and_then(Value::as_str)
-                .and_then(crate::artifacts::services::legacy_id)
+            if let Some(id) =
+                crate::artifacts::services::resolve_legacy(&fields).map_err(D::Error::custom)?
             {
                 if fields.contains_key("service") {
                     return Err(D::Error::custom("Choose one service"));
@@ -612,11 +608,9 @@ impl Manifest {
                         Provider::RecordLookup => {
                             a.id == "lookup" && a.operation == Operation::Read
                         }
-                        Provider::CloudResources => super::resources::allowed(base_url, a),
                         Provider::Generation => {
                             super::engine::allowed(base_url, engine.as_deref(), a)
                         }
-                        Provider::Deployment => super::deployment::allowed(base_url, a),
                         Provider::GithubPulls => super::github::allowed(base_url, a),
                     };
                     if (engine.is_none() && !*requires_auth) || !actions.iter().all(allowed) {

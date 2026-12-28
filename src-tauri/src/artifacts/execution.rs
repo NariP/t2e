@@ -210,8 +210,7 @@ pub fn execute(
         .map_err(|e| e.to_string())?;
     let mut plan = HttpAction {
         own_server: false,
-        oracle_cli: matches!(&provider, Some(Provider::Deployment))
-            && super::deployment::uses_cli(&url),
+        oracle_cli: service.is_some_and(|s| s.uses_regional_cli()),
         public_no_credentials: service.is_some_and(|s| !s.requires_auth()),
         url,
         organization: call.context.org,
@@ -235,11 +234,9 @@ pub fn execute(
             plan.url.query_pairs_mut().append_pair("reference", key);
             send(&plan)
         }
-        Some(Provider::CloudResources) => super::resources::run(plan, &action.id, &mut send),
         Some(Provider::Generation) => {
             super::generation::run(engine.as_deref(), plan, &action.id, &mut send)
         }
-        Some(Provider::Deployment) => super::deployment::run(plan, &action.id, &mut send),
         Some(Provider::GithubPulls) => {
             let args = plan.body.take().unwrap_or(Value::Null);
             super::github::run(&plan, &action.id, &args, &mut send)

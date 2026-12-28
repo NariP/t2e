@@ -1,5 +1,5 @@
 #[path = "deployment.rs"]
-mod deployment;
+pub(super) mod deployment;
 #[path = "engine.rs"]
 pub mod engine;
 #[path = "execution.rs"]
@@ -830,6 +830,9 @@ pub fn dispatch(root: &Path, request: Request) -> Result<Value, String> {
 #[cfg(test)]
 #[path = "adapters_tests.rs"]
 mod adapters_tests;
+#[cfg(test)]
+#[path = "cloud_tests.rs"]
+mod cloud_tests;
 #[cfg(test)]
 #[path = "credentials_tests.rs"]
 mod credentials_tests;

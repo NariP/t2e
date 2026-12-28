@@ -1,0 +1,57 @@
+{
+  "id": "github-resources",
+  "legacyProvider": "cloudResources",
+  "packageId": "resources-github",
+  "names": {
+    "en": "GitHub repositories",
+    "ko": "GitHub 저장소"
+  },
+  "origins": [
+    "https://api.github.com"
+  ],
+  "auth": {
+    "kind": "bearer"
+  },
+  "actions": [
+    {
+      "id": "github",
+      "title": "List resources",
+      "operation": "read",
+      "path": "/user/repos"
+    }
+  ],
+  "does": {
+    "resources": {
+      "cli": {
+        "method": "CLI-GITHUB",
+        "program": "gh",
+        "args": [
+          "api",
+          "--hostname",
+          "github.com",
+          "user/repos?per_page=50&sort=updated"
+        ],
+        "token": {
+          "env": "GH_TOKEN",
+          "with": {
+            "GH_PROMPT_DISABLED": "1"
+          }
+        },
+        "queued": true
+      },
+      "scope": {
+        "keep": "owner"
+      },
+      "each": "",
+      "row": {
+        "id": "/full_name",
+        "name": "/full_name",
+        "status": {
+          "at": "/private",
+          "whenTrue": "Private",
+          "otherwise": "Public"
+        }
+      }
+    }
+  }
+}

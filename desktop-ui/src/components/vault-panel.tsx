@@ -10,12 +10,16 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { Select } from "@/components/ui/select";
 import { type Text, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
+import { displayLanguage } from "@/lib/error-text";
 import { errorMessage } from "@/lib/error-text";
 import { signals } from "@/lib/signals";
 import { useConnectorCatalog } from "@/lib/use-connector-catalog";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { ArrowUpRight, ChevronRight, KeyRound, Plus, RefreshCw, Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import deployment from "../../../src-tauri/declarations/deployment-services.json" with {
+  type: "json",
+};
 import { EnvImport } from "./env-import";
 import { FigmaConnectionPanel } from "./figma-connection";
 import { GoogleConnect } from "./google-connect";
@@ -62,41 +66,35 @@ const NO_CONNECTOR: Connector = {
 const kinds = (t: Text) => [
   { value: "oauth", label: t("Sign in with Google", "Google 로그인") },
   { value: "password", label: t("Saved password", "저장 비밀번호") },
-  { value: "cli", label: t("CLI sign-in on this Mac", "이 Mac의 CLI 로그인") },
+  { value: cliKind, label: t("CLI sign-in on this Mac", "이 Mac의 CLI 로그인") },
   { value: "api-key", label: t("Stored API key", "API 키 보관") },
   { value: "browser", label: t("Browser account", "브라우저 계정") },
   { value: "subscription", label: t("Subscription sign-in on this Mac", "이 Mac의 구독 로그인") },
 ];
-const defaultService = { id: "github", name: "GitHub", example: "username@github.com" };
-const serviceLabels = (
-  t: Text,
-): Record<string, { identity?: string; placeholder?: string; scope: string }> => ({
-  sentry: {
-    identity: t("Sentry organization/project (optional)", "Sentry 조직/프로젝트 (선택)"),
-    scope: t("Sentry organization/project (optional)", "Sentry 조직/프로젝트 (선택)"),
-  },
-  clarity: {
-    identity: t(
+const { defaultService, cliKind } = deployment.ui;
+type AccountLabels = { identity?: string; placeholder?: string; scope: string };
+const serviceLabels = (t: Text, service: string): AccountLabels | undefined => {
+  const ui = deployment.services.find((s) => s.id === service)?.ui;
+  if (ui?.scope) {
+    const language = displayLanguage();
+    const identity = ui.identity?.[language];
+    return { identity, scope: ui.scope[language], placeholder: ui.example };
+  }
+  if (service === "sentry") {
+    const scope = t("Sentry organization/project (optional)", "Sentry 조직/프로젝트 (선택)");
+    return { identity: scope, scope };
+  }
+  if (service === "clarity") {
+    const scope = t(
       "Clarity project ID (to distinguish accounts)",
       "Clarity 프로젝트 ID (계정 구분용)",
-    ),
-    scope: t("Clarity project ID (to distinguish accounts)", "Clarity 프로젝트 ID (계정 구분용)"),
-  },
-  oci: {
-    identity: t("OCI profile", "OCI 프로필"),
-    scope: t("Tenancy or compartment OCID", "테넌시 또는 컴파트먼트 OCID"),
-  },
-  [defaultService.id]: {
-    identity: t("{name} user@host", "{name} 사용자@호스트", { name: defaultService.name }),
-    placeholder: defaultService.example,
-    scope: t("Repository owner / organization (optional)", "저장소 소유자 / 조직 (선택)"),
-  },
-  gcp: { scope: t("Project ID (optional)", "프로젝트 ID (선택)") },
-});
-
+    );
+    return { identity: scope, scope };
+  }
+};
 function defaultKind(mode: VaultMode, service: string, adapter?: string) {
   if (mode === "secrets") return service === "saved-password" ? "password" : "api-key";
-  if (adapter === "cli" || adapter === "subscription") return adapter;
+  if (adapter === cliKind || adapter === "subscription") return adapter;
   return "browser";
 }
 
@@ -119,7 +117,7 @@ export function VaultPanel({
   const connectors = useConnectorCatalog(rawCatalog);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [service, setService] = useState(
-    initialService || (mode === "secrets" ? "minimax" : defaultService.id),
+    initialService || (mode === "secrets" ? "minimax" : defaultService),
   );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -145,7 +143,7 @@ export function VaultPanel({
     }
   }
   if (!available.some((c) => c.id === wantedService))
-    wantedService = available[0]?.id || defaultService.id;
+    wantedService = available[0]?.id || defaultService;
   if (wantedService !== service) setService(wantedService);
   const found = connectors.find((c) => c.id === service) || connectors[0];
   const selected = found || NO_CONNECTOR;
@@ -342,7 +340,7 @@ export function VaultPanel({
                 {t("Open browser", "브라우저 열기")}
                 <ArrowUpRight size={15} />
               </Button>
-              {selected.adapter === "cli" && (
+              {selected.adapter === cliKind && (
                 <Button
                   variant="outline"
                   disabled={!nativeWorkspace || busy}
@@ -421,7 +419,7 @@ export function VaultPanel({
                   ? t("No archived accounts.", "보관한 계정이 없습니다.")
                   : t("No accounts yet.", "등록된 계정이 없습니다.")}
               </p>
-              <span>{selected.adapter === "cli" ? notes.findSignIns : notes.nameAccounts}</span>
+              <span>{selected.adapter === cliKind ? notes.findSignIns : notes.nameAccounts}</span>
             </div>
           )}
           <div className="vault-accounts">
@@ -433,7 +431,7 @@ export function VaultPanel({
                 error={accountErrors[account.id]}
                 busy={busy}
                 canQuery={
-                  (account.kind === "cli" && selected.adapter === "cli") ||
+                  (account.kind === cliKind && selected.adapter === cliKind) ||
                   (account.kind === "api-key" && !!selected.api?.resources)
                 }
                 onEdit={() => setDraft({ ...account, secret: "" })}
@@ -448,7 +446,7 @@ export function VaultPanel({
     </div>
   );
   const draftOrg = draft?.id ? accounts.find((a) => a.id === draft.id)?.org : org;
-  const labels = serviceLabels(t)[service];
+  const labels = serviceLabels(t, service);
   const accountHint = t("Account identifier", "계정 구분 정보");
   return (
     <section className="vault-panel">

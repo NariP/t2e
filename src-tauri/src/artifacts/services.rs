@@ -162,6 +162,8 @@ struct Capabilities {
     schedule: Option<super::store::schedule::Schedule>,
     rows: Option<String>,
     weather: Option<Weather>,
+    resources: Option<super::store::resources::Resources>,
+    deployment: Option<super::store::deployment::Deployment>,
     notifications: Option<Feed>,
     reply: Option<Reply>,
 }
@@ -339,13 +341,19 @@ pub(super) fn parse(data: &Value) -> Result<Service, String> {
         }
     } else if service.does.mime.is_some()
         || service.does.schedule.is_some()
-        || has_actions
+        || (has_actions && service.does.resources.is_none())
         || service.does.rows.is_some()
     {
         return Err("Expected loopback authentication".into());
     }
     service.validate_notifications()?;
+    service.validate_cloud()?;
     for origin in &service.origins {
+        let origin = &if service.uses_regional_cli() {
+            origin.replace(REGION, "example-1")
+        } else {
+            origin.clone()
+        };
         if https(origin)?.origin().ascii_serialization() != *origin {
             return Err("Invalid service origin".into());
         }
@@ -390,11 +398,79 @@ fn built_ins() -> &'static [Service] {
     })
 }
 
-pub(crate) fn legacy_id(provider: &str) -> Option<&'static str> {
+fn legacy(provider: &str) -> Vec<&'static Service> {
     built_ins()
         .iter()
-        .find(|s| s.legacy_provider.as_deref() == Some(provider))
-        .map(|s| s.id.as_str())
+        .filter(|s| s.legacy_provider.as_deref() == Some(provider))
+        .collect()
+}
+
+pub(crate) fn legacy_id(provider: &str) -> Option<&'static str> {
+    match legacy(provider).as_slice() {
+        [only] => Some(&only.id),
+        _ => None,
+    }
+}
+
+pub(super) fn resolve_legacy(
+    fields: &serde_json::Map<String, Value>,
+) -> Result<Option<&'static str>, String> {
+    let Some(provider) = fields.get("provider").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let candidates = legacy(provider);
+    if candidates.len() < 2 {
+        return Ok(candidates.first().map(|s| s.id.as_str()));
+    }
+    let base = fields.get("baseUrl").and_then(Value::as_str);
+    let actions: Vec<Action> = fields
+        .get("actions")
+        .and_then(|a| serde_json::from_value(a.clone()).ok())
+        .unwrap_or_default();
+    candidates
+        .into_iter()
+        .find(|s| {
+            !actions.is_empty()
+                && base.is_some_and(|base| actions.iter().all(|a| s.allowed(base, a)))
+        })
+        .map(|s| Some(s.id.as_str()))
+        .ok_or_else(|| "Invalid service endpoint or action".into())
+}
+
+const REGION: &str = "{region}";
+
+fn region<'a>(origin: &'a str, pattern: &str) -> Option<&'a str> {
+    let (prefix, suffix) = pattern.split_once(REGION)?;
+    origin
+        .strip_prefix(prefix)?
+        .strip_suffix(suffix)
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() < 50
+                && s.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b == b'-' || b.is_ascii_digit())
+        })
+}
+
+pub(super) fn regional_cli(
+    url: &Url,
+) -> Option<(&'static super::store::deployment::RegionalCli, &str, &str)> {
+    let host = &url[..url::Position::BeforePath];
+    built_ins().iter().find_map(|s| {
+        let deployment = s.does.deployment.as_ref()?;
+        Some((
+            deployment.cli.as_ref()?,
+            region(host, &s.origins[0])?,
+            deployment.target(url.path())?,
+        ))
+    })
+}
+
+pub(super) fn resource_cli(method: &str) -> Option<&'static super::store::resources::Cli> {
+    built_ins()
+        .iter()
+        .filter_map(|s| s.does.resources.as_ref()?.cli.as_ref())
+        .find(|cli| cli.method == method)
 }
 
 pub(super) fn by_id(id: &str) -> Result<&'static Service, String> {
@@ -444,7 +520,50 @@ impl Service {
         Ok(url)
     }
 
+    pub(super) fn uses_regional_cli(&self) -> bool {
+        self.does
+            .deployment
+            .as_ref()
+            .is_some_and(|d| d.cli.is_some())
+    }
+
+    fn at_origin(&self, base: &str) -> bool {
+        let origin = &self.origins[0];
+        (base == origin && !origin.contains(REGION))
+            || (self.uses_regional_cli() && region(base, origin).is_some())
+    }
+
+    fn validate_cloud(&self) -> Result<(), String> {
+        let does = &self.does;
+        if does.resources.is_none() && does.deployment.is_none() {
+            return Ok(());
+        }
+        let shape = matches!(self.auth, Auth::Bearer)
+            && self.origins.len() == 1
+            && does.weather.is_none()
+            && does.notifications.is_none();
+        let regional = self.origins[0].contains(REGION) == self.uses_regional_cli();
+        let valid = match (&does.resources, &does.deployment) {
+            (Some(resources), None) => {
+                resources.validate()?;
+                matches!(self.actions.as_slice(), [only] if only.operation == Operation::Read)
+            }
+            (None, Some(deployment)) => {
+                deployment.validate()?;
+                self.actions.is_empty()
+            }
+            _ => false,
+        };
+        if !shape || !regional || !valid {
+            return Err("Invalid cloud service declaration".into());
+        }
+        Ok(())
+    }
+
     pub fn allowed(&self, base: &str, a: &Action) -> bool {
+        if let Some(deployment) = &self.does.deployment {
+            return self.at_origin(base) && deployment.allowed(a);
+        }
         if !self.actions.is_empty() {
             return base == self.origins[0]
                 && self.actions.iter().any(|item| {
@@ -489,7 +608,7 @@ fn project(source: &Value, fields: &Fields, index: Option<usize>) -> Value {
 pub(super) fn run(
     profile: &std::path::Path,
     request_id: uuid::Uuid,
-    service: &Service,
+    service: &'static Service,
     mut call: HttpAction,
     id: &str,
     mut send: impl FnMut(&HttpAction) -> Result<Value, String>,
@@ -500,6 +619,15 @@ pub(super) fn run(
             return Err("Invalid authenticated capability request".into());
         }
         call.url = url;
+    }
+    if let Some(resources) = &service.does.resources {
+        return resources.run(call, &mut send);
+    }
+    if let Some(deployment) = &service.does.deployment {
+        if !call.requires_auth || !service.at_origin(&call.url.origin().ascii_serialization()) {
+            return Err("Invalid authenticated deployment request".into());
+        }
+        return deployment.run(call, id, send);
     }
     if let Some(mime) = &service.does.mime {
         let args = call.body.take().unwrap_or(Value::Null);

@@ -21,19 +21,23 @@ import { z } from "zod";
 import { DeploymentConfirmation, commitDeployment } from "./deployment-confirmation";
 import {
   auditFailure,
+  confirmations,
+  consoleHost,
   desktopOnly,
   incomplete,
+  labels,
   limits,
   loadError,
   manualRuns,
   noApprovals,
   noPermission,
+  provider,
   readOnly,
   reviewAccess,
   targets,
   taskError,
+  workflows,
 } from "./github-actions-text-policy";
-import { confirmations, labels } from "./github-actions-text-policy";
 import { Button } from "./ui/button";
 import { DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Input } from "./ui/input";
@@ -42,8 +46,6 @@ import { StatusBadge, type StatusTone } from "./ui/status-badge";
 import "./cloud-build-approvals.css";
 import "./github-actions.css";
 type Run = Omit<GitHubRun, "id" | "attempt"> & { id: number; attempt: number | null };
-const workflows = "GitHub Actions";
-const provider = "GitHub";
 const workflowId = z.looseObject({ id: z.number() });
 const env = z.looseObject({
   id: z.number(),
@@ -107,7 +109,7 @@ function Link({ url, children }: { url: string; children: React.ReactNode }) {
   let href = "";
   optionalSync(() => {
     const u = new URL(url);
-    if (u.protocol === "https:" && u.hostname === "github.com" && !u.username && !u.password)
+    if (u.protocol === "https:" && u.hostname === consoleHost && !u.username && !u.password)
       href = u.href;
   });
   return href ? (
@@ -183,7 +185,9 @@ function WorkflowInput({
       aria-label={field.name}
       type={isNumber ? "number" : "text"}
       placeholder={
-        field.type === "environment" ? t("GitHub environment name", "GitHub 환경 이름") : ""
+        field.type === "environment"
+          ? t("{provider} environment name", "{provider} 환경 이름", { provider })
+          : ""
       }
       value={String(value ?? "")}
       disabled={disabled}
@@ -400,16 +404,16 @@ export function GitHubActions({
   return (
     <section
       className="github-actions build-approvals"
-      aria-label={t("GitHub Actions deployments", "GitHub Actions 배포")}
+      aria-label={t("{workflows} deployments", "{workflows} 배포", { workflows })}
     >
       <header>
         <div>
           <h3>
             <GitBranch size={16} />
-            GitHub Actions
+            {workflows}
           </h3>
           <p>
-            {repo} · {data?.account.label || "GitHub"}
+            {repo} · {data?.account.label || provider}
           </p>
         </div>
         <Button
@@ -417,7 +421,7 @@ export function GitHubActions({
           size="icon-sm"
           disabled={!usable || !!busy}
           onClick={() => void load()}
-          aria-label={t("Refresh GitHub Actions", "GitHub Actions 새로고침")}
+          aria-label={t("Refresh {workflows}", "{workflows} 새로고침", { workflows })}
         >
           <RefreshCw />
         </Button>
@@ -430,8 +434,10 @@ export function GitHubActions({
           {busy && (
             <output className="build-approval-note">
               {busy === "commit"
-                ? t("Checking the result on GitHub…", "GitHub 처리 결과 확인 중…")
-                : t("Checking GitHub…", "GitHub 확인 중…")}
+                ? t("Checking the result on {provider}…", "{provider} 처리 결과 확인 중…", {
+                    provider,
+                  })
+                : t("Checking {provider}…", "{provider} 확인 중…", { provider })}
             </output>
           )}
           <ErrorLine>{error}</ErrorLine>
@@ -615,7 +621,9 @@ export function GitHubActions({
                         </div>
                       </div>
                     ))}
-                    <Link url={run.url}>{t("View on GitHub", "GitHub에서 확인")}</Link>
+                    <Link url={run.url}>
+                      {t("View on {provider}", "{provider}에서 확인", { provider })}
+                    </Link>
                   </div>
                 ))}
               </section>
@@ -707,7 +715,7 @@ export function GitHubActions({
               ))}
             </dl>
             <Link url={prepared.preview.schema?.url || prepared.preview.run?.url || ""}>
-              {t("Review on GitHub", "GitHub에서 내용 확인")}
+              {t("Review on {provider}", "{provider}에서 내용 확인", { provider })}
             </Link>
           </>
         )}

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { z } from "zod";
+import { resourceServiceIds } from "#notification-declarations";
 import { library } from "../features/artifacts/client";
 import { selectConnectorKey } from "../features/organizations/connector-keys";
 import { readDirectory } from "../features/organizations/store";
@@ -79,7 +80,7 @@ export async function connectorResources(args: Args) {
   for (const item of items) {
     const manifest = item.bundle.manifest;
     if (
-      manifest.provider !== "cloudResources" ||
+      !resourceServiceIds.includes(manifest.service ?? "") ||
       !manifest.baseUrl ||
       !manifest.actions?.some((a) => a.id === action)
     )

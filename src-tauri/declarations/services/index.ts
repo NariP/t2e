@@ -1,3 +1,9 @@
+import githubResources from "./github-resources.json" with { type: "json" };
+import gcpResources from "./gcp-resources.json" with { type: "json" };
+import vercelResources from "./vercel-resources.json" with { type: "json" };
+import oracleResources from "./oracle-resources.json" with { type: "json" };
+import sentryResources from "./sentry-resources.json" with { type: "json" };
+import clarityResources from "./clarity-resources.json" with { type: "json" };
 import figma from "./figma.json" with { type: "json" };
 import schedule from "./google-calendar.json" with { type: "json" };
 import mail from "./google-gmail.json" with { type: "json" };
@@ -13,5 +19,13 @@ export const notificationDeclarations = {
   telegram,
   notion,
   figma,
+};
+export const resourceDeclarations = {
+  githubResources,
+  gcpResources,
+  vercelResources,
+  oracleResources,
+  sentryResources,
+  clarityResources,
 };
 export const services = [weather];

@@ -1,0 +1,51 @@
+{
+  "id": "vercel-resources",
+  "legacyProvider": "cloudResources",
+  "packageId": "resources-vercel",
+  "names": {
+    "en": "Vercel projects",
+    "ko": "Vercel 프로젝트"
+  },
+  "origins": [
+    "https://api.vercel.com"
+  ],
+  "auth": {
+    "kind": "bearer"
+  },
+  "actions": [
+    {
+      "id": "vercel",
+      "title": "List resources",
+      "operation": "read",
+      "path": "/v9/projects"
+    }
+  ],
+  "does": {
+    "resources": {
+      "cli": {
+        "method": "CLI-VERCEL",
+        "program": "vercel",
+        "identity": {
+          "args": [
+            "whoami"
+          ],
+          "error": "Vercel is signed in with a different account."
+        },
+        "args": [
+          "project",
+          "ls",
+          "--json",
+          "--scope",
+          "{{scopeOrAccount}}"
+        ]
+      },
+      "each": "/projects",
+      "orRoot": true,
+      "row": {
+        "id": "/id",
+        "name": "/name",
+        "status": "/framework"
+      }
+    }
+  }
+}

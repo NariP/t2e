@@ -1,5 +1,6 @@
 use super::{approval, error, organization, Context, Result, Scope};
 use crate::profile::ProfileRoot;
+use crate::renderer::deployment::commands::{channel, required_param};
 use serde_json::{json, Value};
 
 pub(super) type Prepare<'a> = &'a dyn Fn(&ProfileRoot, &str, &str, &str, &Value) -> Result<Value>;
@@ -15,26 +16,20 @@ fn label(
     action: &str,
     request: &Value,
 ) -> (String, &'static str) {
-    let word = |key: &str| request[key].as_str().unwrap_or("").to_owned();
     let deploy = language.text("Deploy", "배포");
-    match action {
-        "github_actions" => (
-            format!("{deploy} · GitHub Actions {}", word("action")),
-            if request["action"] == "dispatch" {
-                "create"
-            } else {
-                "update"
-            },
-        ),
-        "cloud_builds" => (
-            format!("{deploy} · Cloud Build {}", word("decision")),
-            "update",
-        ),
-        _ => {
-            let release = language.text("Release", "릴리스");
-            (format!("{deploy} · {release} {}", word("action")), "update")
-        }
-    }
+    let channel =
+        channel(action).unwrap_or_else(|| channel("cloud_releases").expect("release channel"));
+    let label = channel
+        .action_label
+        .as_ref()
+        .map_or(channel.title.as_str(), |label| label.get(language));
+    let suffix = request[&channel.action_suffix].as_str().unwrap_or_default();
+    let operation = if action == "github_actions" && suffix == "dispatch" {
+        "create"
+    } else {
+        "update"
+    };
+    (format!("{deploy} · {label} {suffix}"), operation)
 }
 
 pub(super) fn call_with(
@@ -53,11 +48,11 @@ pub(super) fn call_with(
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .ok_or("Name the accountId. deployments:{} lists the saved accounts.")?;
+        .ok_or_else(|| required_param(action, "accountId"))?;
     let request = args
         .get("request")
         .filter(|r| r.is_object())
-        .ok_or("Give the change as a request object.")?;
+        .ok_or_else(|| required_param(action, "request"))?;
     let root = ProfileRoot(ctx.root.to_path_buf());
     let key =
         json!({"service": action, "org": org, "account": account, "request": request}).to_string();

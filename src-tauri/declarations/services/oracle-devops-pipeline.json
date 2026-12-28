@@ -1,0 +1,114 @@
+{
+  "id": "oracle-devops-pipeline",
+  "legacyProvider": "deployment",
+  "names": {
+    "en": "Oracle DevOps pipeline",
+    "ko": "Oracle DevOps 파이프라인"
+  },
+  "origins": [
+    "https://devops.{region}.oci.oraclecloud.com"
+  ],
+  "auth": {
+    "kind": "bearer"
+  },
+  "does": {
+    "deployment": {
+      "path": [
+        "20210630",
+        "deployPipelines",
+        "_"
+      ],
+      "cli": {
+        "program": "oci",
+        "label": "Oracle",
+        "read": [
+          "devops",
+          "deploy-pipeline",
+          "get",
+          "--pipeline-id",
+          "{{target}}"
+        ],
+        "write": {
+          "args": [
+            "devops",
+            "deployment",
+            "create-pipeline-deployment",
+            "--pipeline-id",
+            "{{target}}"
+          ],
+          "targetField": "pipelineId"
+        },
+        "options": [
+          "--profile",
+          "{{profile}}",
+          "--region",
+          "{{region}}",
+          "--output",
+          "json",
+          "--connection-timeout",
+          "10",
+          "--read-timeout",
+          "30",
+          "--no-retry"
+        ]
+      },
+      "status": [
+        {
+          "path": "{{path}}",
+          "checks": [
+            {
+              "fields": {
+                "/data/id": "{{target}}"
+              },
+              "error": "Oracle pipeline is unavailable."
+            }
+          ],
+          "each": "/data",
+          "single": true,
+          "row": {
+            "text": {
+              "id": "/id",
+              "title": "/display-name",
+              "state": "/lifecycle-state"
+            }
+          },
+          "actions": [
+            "release"
+          ]
+        }
+      ],
+      "actions": {
+        "release": {
+          "review": [
+            {
+              "path": "{{path}}",
+              "checks": [
+                {
+                  "fields": {
+                    "/data/id": "{{target}}"
+                  },
+                  "error": "Oracle pipeline is unavailable."
+                },
+                {
+                  "fields": {
+                    "/data/id": "{{id}}",
+                    "/data/lifecycle-state": "ACTIVE"
+                  },
+                  "error": "Oracle pipeline is not active."
+                }
+              ]
+            }
+          ],
+          "send": [
+            {
+              "path": "{{path}}",
+              "body": {
+                "pipelineId": "{{id}}"
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

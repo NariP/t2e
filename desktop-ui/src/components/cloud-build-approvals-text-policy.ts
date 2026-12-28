@@ -1,16 +1,23 @@
-import type { Text } from "@/features/organizations/language";
-export const regionNames = (t: Text): Record<string, string> => ({
-  global: t("Global", "공용"),
-  "asia-northeast3": t("Seoul", "서울"),
-  "asia-northeast1": t("Tokyo", "도쿄"),
-  "asia-northeast2": t("Osaka", "오사카"),
-  "asia-east1": t("Taiwan", "대만"),
-  "asia-east2": t("Hong Kong", "홍콩"),
-  "asia-southeast1": t("Singapore", "싱가포르"),
-  "us-central1": t("Iowa", "아이오와"),
-  "us-west1": t("Oregon", "오리건"),
-  "europe-west1": t("Belgium", "벨기에"),
-});
+import type { Language, Text } from "@/features/organizations/language";
+import pipelines from "../../../src-tauri/declarations/release-pipelines.json" with {
+  type: "json",
+};
+
+export const approvals = pipelines.buildApprovals;
+const regionNames: Partial<Record<string, Record<Language, string>>> = approvals.regions;
+
+export type RegionOption = { value: string; label: string };
+
+export function regionLabel({ value, label }: RegionOption, language: Language) {
+  const name = regionNames[value]?.[language];
+  return name ? `${name} · ${value}` : label;
+}
+
+export function isBuildConsole(address: URL) {
+  const hasSignIn = !!address.username || !!address.password;
+  return address.protocol === "https:" && address.hostname === approvals.consoleHost && !hasSignIn;
+}
+
 export const denyWarning = (t: Text) =>
   t(
     "This build will not run and you may need a new build to reverse this decision.",

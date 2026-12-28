@@ -1,0 +1,62 @@
+{
+  "id": "oracle-compute",
+  "legacyProvider": "deployment",
+  "names": {
+    "en": "Oracle compute instances",
+    "ko": "Oracle 컴퓨트 인스턴스"
+  },
+  "origins": [
+    "https://iaas.{region}.oraclecloud.com"
+  ],
+  "auth": {
+    "kind": "bearer"
+  },
+  "does": {
+    "deployment": {
+      "path": [
+        "20160918",
+        "instances",
+        "_"
+      ],
+      "cli": {
+        "program": "oci",
+        "label": "Oracle",
+        "read": [
+          "compute",
+          "instance",
+          "list",
+          "--compartment-id",
+          "{{target}}",
+          "--limit",
+          "50"
+        ],
+        "options": [
+          "--profile",
+          "{{profile}}",
+          "--region",
+          "{{region}}",
+          "--output",
+          "json",
+          "--connection-timeout",
+          "10",
+          "--read-timeout",
+          "30",
+          "--no-retry"
+        ]
+      },
+      "status": [
+        {
+          "path": "{{path}}",
+          "each": "/data",
+          "row": {
+            "text": {
+              "id": "/id",
+              "title": "/display-name",
+              "state": "/lifecycle-state"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

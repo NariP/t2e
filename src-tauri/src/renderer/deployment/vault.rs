@@ -1,3 +1,4 @@
+use super::cloud_services::message;
 use crate::language::Language;
 use crate::{organizations::vault, profile::ProfileRoot};
 use serde::{Deserialize, Serialize};
@@ -176,32 +177,27 @@ impl Vault {
     ) -> Result<String, String> {
         let language = self.language();
         let account = self.account(org, id)?;
-        if service != "vercel" || account.service != service || account.kind != "api-key" {
+        let Some(api) = collection_key(service, &account.service, &account.kind) else {
             return Err(language
                 .text(
                     "The deployment account’s service or authentication method changed.",
                     "배포 계정의 서비스 또는 인증 방식이 변경됐어요.",
                 )
                 .into());
-        }
+        };
         let dir = self.directory()?;
         let entries = crate::artifacts::handle(
             &self.root,
             json!({"op":"list","context":{"organization":org}}),
         )?;
-        let origin = url::Url::parse("https://api.vercel.com").map_err(|e| e.to_string())?;
+        let origin = url::Url::parse(&api.origin).map_err(|e| e.to_string())?;
         let reference = entries
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(|item| {
                 let m = &item["bundle"]["manifest"];
-                if m["baseUrl"] != "https://api.vercel.com"
-                    || !matches!(
-                        m["provider"].as_str(),
-                        Some("deployment" | "cloudResources")
-                    )
-                {
+                if !api.accepts(m) {
                     return None;
                 }
                 crate::organizations::connector::authorize_reference(
@@ -216,10 +212,7 @@ impl Vault {
                 .flatten()
             })
             .next()
-            .ok_or(language.text(
-                "Connect this organization’s account in the deployment connector first.",
-                "배포 커넥터에서 이 조직의 Vercel 계정을 먼저 연결해 주세요.",
-            ))?;
+            .ok_or(message(&api.missing, language))?;
         let bytes = self.secret(&reference)?;
         std::str::from_utf8(&bytes).map(str::to_owned).map_err(|_| {
             language
@@ -230,6 +223,17 @@ impl Vault {
                 .into()
         })
     }
+}
+
+fn collection_key(
+    service: &str,
+    account_service: &str,
+    kind: &str,
+) -> Option<&'static super::cloud_services::ApiKey> {
+    if service != account_service || kind != "api-key" {
+        return None;
+    }
+    super::cloud_services::service(service)?.api_key.as_ref()
 }
 
 #[cfg(test)]

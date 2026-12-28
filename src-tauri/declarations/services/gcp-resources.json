@@ -1,0 +1,48 @@
+{
+  "id": "gcp-resources",
+  "legacyProvider": "cloudResources",
+  "packageId": "resources-gcp",
+  "names": {
+    "en": "GCP projects",
+    "ko": "GCP 프로젝트"
+  },
+  "origins": [
+    "https://cloudresourcemanager.googleapis.com"
+  ],
+  "auth": {
+    "kind": "bearer"
+  },
+  "actions": [
+    {
+      "id": "gcp",
+      "title": "List resources",
+      "operation": "read",
+      "path": "/v1/projects"
+    }
+  ],
+  "does": {
+    "resources": {
+      "cli": {
+        "method": "CLI-GCP",
+        "program": "gcloud",
+        "args": [
+          "projects",
+          "list",
+          "--account",
+          "{{account}}",
+          "--limit=50",
+          "--format=json(projectId,name,lifecycleState)"
+        ]
+      },
+      "scope": {
+        "keep": "exact"
+      },
+      "each": "",
+      "row": {
+        "id": "/projectId",
+        "name": "/name",
+        "status": "/lifecycleState"
+      }
+    }
+  }
+}

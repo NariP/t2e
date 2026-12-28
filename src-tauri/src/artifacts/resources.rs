@@ -1,36 +1,100 @@
-use super::{
-    execution::HttpAction,
-    manifest::{Action, Operation},
-};
+use super::execution::HttpAction;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
+    collections::BTreeMap,
     io::{Read, Seek},
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
-const SERVICES: [(&str, &str, &str); 6] = [
-    ("github", "https://api.github.com", "/user/repos"),
-    (
-        "gcp",
-        "https://cloudresourcemanager.googleapis.com",
-        "/v1/projects",
-    ),
-    ("vercel", "https://api.vercel.com", "/v9/projects"),
-    ("oracle", "https://cloud.oracle.com", "/compartments"),
-    ("sentry", "https://sentry.io", "/api/0/organizations"),
-    (
-        "clarity",
-        "https://www.clarity.ms",
-        "/export-data/api/v1/project-live-insights",
-    ),
-];
-pub(super) fn allowed(origin: &str, a: &Action) -> bool {
-    a.operation == Operation::Read
-        && SERVICES
-            .iter()
-            .any(|(id, h, path)| a.id == *id && origin == *h && a.path == *path)
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Resources {
+    pub cli: Option<Cli>,
+    #[serde(default)]
+    scope: ScopeRule,
+    #[serde(default)]
+    query: Vec<(String, String)>,
+    each: String,
+    #[serde(default)]
+    or_root: bool,
+    row: Option<Row>,
+    metrics: Option<Metrics>,
 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Cli {
+    pub method: String,
+    program: String,
+    args: Vec<String>,
+    identity: Option<Identity>,
+    token: Option<Token>,
+    #[serde(default)]
+    queued: bool,
+    empty_output: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Identity {
+    args: Vec<String>,
+    error: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Token {
+    env: String,
+    with: BTreeMap<String, String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct ScopeRule {
+    keep: Option<Keep>,
+    prefixes: Vec<String>,
+    path: Option<String>,
+    error: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Keep {
+    Exact,
+    Owner,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Row {
+    id: String,
+    name: String,
+    status: Status,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields, rename_all_fields = "camelCase")]
+enum Status {
+    At(String),
+    Flag {
+        at: String,
+        when_true: String,
+        otherwise: String,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Metrics {
+    name: String,
+    items: String,
+}
+
+const MAX_ITEMS: usize = 50;
+const MAX_METRICS: usize = 200;
+
 fn token(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 180
@@ -38,134 +102,141 @@ fn token(s: &str) -> bool {
         && s.bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"-_@.+".contains(&c))
 }
-fn text(v: &Value) -> String {
+fn text(v: Option<&Value>) -> String {
     match v {
-        Value::String(s) => s.chars().take(300).collect(),
-        Value::Number(n) => n.to_string(),
+        Some(Value::String(s)) => s.chars().take(300).collect(),
+        Some(Value::Number(n)) => n.to_string(),
         _ => String::new(),
     }
 }
-fn rows(service: &str, data: Value) -> Result<Vec<Value>, String> {
-    let list = match service {
-        "vercel" => data.get("projects").unwrap_or(&data),
-        "oracle" => &data["data"],
-        _ => &data,
+
+impl Status {
+    fn read(&self, item: &Value) -> String {
+        match self {
+            Self::At(at) => text(item.pointer(at)),
+            Self::Flag {
+                at,
+                when_true,
+                otherwise,
+            } => if item.pointer(at) == Some(&Value::Bool(true)) {
+                when_true
+            } else {
+                otherwise
+            }
+            .clone(),
+        }
     }
-    .as_array()
-    .ok_or("Unexpected resource list from this service.")?;
-    let mut rows = Vec::new();
-    for r in list.iter().take(50) {
-        let (id, name, status) = match service {
-            "github" => (
-                text(&r["full_name"]),
-                text(&r["full_name"]),
-                if r["private"] == true {
-                    "Private".into()
-                } else {
-                    "Public".into()
-                },
-            ),
-            "gcp" => (
-                text(&r["projectId"]),
-                text(&r["name"]),
-                text(&r["lifecycleState"]),
-            ),
-            "vercel" => (text(&r["id"]), text(&r["name"]), text(&r["framework"])),
-            "oracle" => (
-                text(&r["id"]),
-                text(&r["name"]),
-                text(&r["lifecycle-state"]),
-            ),
-            "sentry" => (text(&r["id"]), text(&r["name"]), text(&r["platform"])),
-            "clarity" => {
-                let metric = text(&r["metricName"]);
-                for (i, info) in r["information"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .take(20)
-                    .enumerate()
-                {
-                    for (field, v) in info.as_object().into_iter().flatten() {
-                        if (v.is_number()
-                            || v.as_str()
-                                .is_some_and(|s| s.parse::<f64>().is_ok_and(f64::is_finite)))
-                            && rows.len() < 200
-                        {
-                            rows.push(json!({"id":format!("{metric}/{i}/{field}"),"name":format!("{metric} · {field}"),"status":text(v)}));
-                        }
-                    }
+}
+
+impl Metrics {
+    fn read(&self, item: &Value, rows: &mut Vec<Value>) {
+        let metric = text(item.pointer(&self.name));
+        let list = item.pointer(&self.items).and_then(Value::as_array);
+        for (i, info) in list.into_iter().flatten().take(20).enumerate() {
+            for (field, v) in info.as_object().into_iter().flatten() {
+                let finite = v.is_number()
+                    || v.as_str()
+                        .is_some_and(|s| s.parse::<f64>().is_ok_and(f64::is_finite));
+                if finite && rows.len() < MAX_METRICS {
+                    rows.push(json!({"id":format!("{metric}/{i}/{field}"),"name":format!("{metric} · {field}"),"status":text(Some(v))}));
                 }
-                continue;
             }
-            _ => return Err("Unknown resource provider".into()),
-        };
-        if !id.is_empty() && !name.is_empty() {
-            rows.push(json!({"id":id,"name":name,"status":status}));
         }
     }
-    Ok(rows)
 }
-pub(super) fn run(
-    mut call: HttpAction,
-    service: &str,
-    send: &mut impl FnMut(&HttpAction) -> Result<Value, String>,
-) -> Result<Value, String> {
-    let args = call.body.take().unwrap_or(Value::Null);
-    let scope = args
-        .get("scope")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
-    if !scope.is_empty() && !token(scope) {
-        return Err("Invalid resource scope.".into());
-    }
-    match service {
-        "github" => call.method = "CLI-GITHUB",
-        "gcp" => call.method = "CLI-GCP",
-        "vercel" => call.method = "CLI-VERCEL",
-        "oracle" => {
-            if !scope.starts_with("ocid1.tenancy.") && !scope.starts_with("ocid1.compartment.") {
-                return Err("Choose a tenancy or compartment OCID.".into());
-            }
-            call.method = "CLI-ORACLE";
+
+impl ScopeRule {
+    fn check(&self, scope: &str) -> Result<(), String> {
+        if !scope.is_empty() && !token(scope) {
+            return Err("Invalid resource scope.".into());
         }
-        "sentry" => {
-            if scope.is_empty()
-                || !scope
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-            {
-                return Err("Enter the Sentry organization slug as the resource scope.".into());
-            }
-            call.url
-                .set_path(&format!("/api/0/organizations/{scope}/projects/"));
+        let prefixed =
+            self.prefixes.is_empty() || self.prefixes.iter().any(|p| scope.starts_with(p));
+        let slug = !scope.is_empty()
+            && scope
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        if !prefixed || (self.path.is_some() && !slug) {
+            return Err(self.error.clone());
         }
-        "clarity" => {
-            call.url.query_pairs_mut().append_pair("numOfDays", "1");
+        Ok(())
+    }
+
+    fn keeps(&self, scope: &str, row: &Value) -> bool {
+        let id = row["id"].as_str().unwrap_or_default();
+        match &self.keep {
+            Some(Keep::Exact) if !scope.is_empty() => id == scope,
+            Some(Keep::Owner) if !scope.is_empty() => id
+                .split('/')
+                .next()
+                .is_some_and(|owner| owner.eq_ignore_ascii_case(scope)),
+            _ => true,
         }
-        _ => return Err("Unknown resource connector".into()),
     }
-    if call.method.starts_with("CLI-") {
-        call.body = Some(json!({"scope":scope}));
-    }
-    let mut items = rows(service, send(&call)?)?;
-    if !scope.is_empty() && service == "gcp" {
-        items.retain(|r| r["id"] == scope);
-    }
-    if !scope.is_empty() && service == "github" {
-        items.retain(|r| {
-            r["id"].as_str().is_some_and(|v| {
-                v.split('/')
-                    .next()
-                    .is_some_and(|org| org.eq_ignore_ascii_case(scope))
-            })
-        });
-    }
-    Ok(json!({"rows":items}))
 }
-fn invoke(program: &str, args: &[&str], gh_token: Option<&str>) -> Result<String, String> {
-    let exe = crate::onboarding::find_program(program, &[])?;
+
+impl Resources {
+    pub fn validate(&self) -> Result<(), String> {
+        let method = self
+            .cli
+            .as_ref()
+            .is_none_or(|cli| cli.method.starts_with("CLI-"));
+        if self.row.is_some() == self.metrics.is_some() || !method {
+            return Err("Invalid resource declaration".into());
+        }
+        Ok(())
+    }
+
+    fn rows(&self, data: &Value) -> Result<Vec<Value>, String> {
+        let list = data
+            .pointer(&self.each)
+            .or(self.or_root.then_some(data))
+            .and_then(Value::as_array)
+            .ok_or("Unexpected resource list from this service.")?;
+        let mut rows = Vec::new();
+        for item in list.iter().take(MAX_ITEMS) {
+            if let Some(metrics) = &self.metrics {
+                metrics.read(item, &mut rows);
+            }
+            if let Some(row) = &self.row {
+                let (id, name) = (text(item.pointer(&row.id)), text(item.pointer(&row.name)));
+                if !id.is_empty() && !name.is_empty() {
+                    rows.push(json!({"id":id,"name":name,"status":row.status.read(item)}));
+                }
+            }
+        }
+        Ok(rows)
+    }
+
+    pub fn run(
+        &'static self,
+        mut call: HttpAction,
+        send: &mut impl FnMut(&HttpAction) -> Result<Value, String>,
+    ) -> Result<Value, String> {
+        let args = call.body.take().unwrap_or(Value::Null);
+        let scope = args
+            .get("scope")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        self.scope.check(scope)?;
+        if let Some(path) = &self.scope.path {
+            call.url.set_path(&path.replace("{{scope}}", scope));
+        }
+        if !self.query.is_empty() {
+            call.url.query_pairs_mut().extend_pairs(&self.query);
+        }
+        if let Some(cli) = &self.cli {
+            call.method = &cli.method;
+            call.body = Some(json!({"scope":scope}));
+        }
+        let mut items = self.rows(&send(&call)?)?;
+        items.retain(|row| self.scope.keeps(scope, row));
+        Ok(json!({"rows":items}))
+    }
+}
+fn invoke(cli: &Cli, args: &[&str], secret: Option<&str>) -> Result<String, String> {
+    let exe = crate::onboarding::find_program(&cli.program, &[])?;
     let temp = tempfile::tempdir().map_err(|_| "Cannot prepare CLI working folder.")?;
     let mut output = tempfile::tempfile().map_err(|_| "Cannot prepare CLI output.")?;
     let mut cmd = Command::new(exe);
@@ -183,10 +254,10 @@ fn invoke(program: &str, args: &[&str], gh_token: Option<&str>) -> Result<String
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .stdout(output.try_clone().map_err(|e| e.to_string())?);
-    if let Some(value) = gh_token {
-        cmd.env("GH_TOKEN", value).env("GH_PROMPT_DISABLED", "1");
+    if let Some((token, value)) = cli.token.as_ref().zip(secret) {
+        cmd.env(&token.env, value).envs(&token.with);
     }
-    if program == "gh" {
+    if cli.queued {
         return crate::git_pool::query(&mut cmd);
     }
     let mut child = cmd
@@ -224,12 +295,15 @@ fn invoke(program: &str, args: &[&str], gh_token: Option<&str>) -> Result<String
     Ok(text)
 }
 pub fn cli(r: &HttpAction, credential: &[u8]) -> Result<Value, String> {
-    cli_with(r, credential, invoke)
+    let cli = crate::artifacts::services::resource_cli(r.method)
+        .ok_or("Unknown local resource query.")?;
+    cli_with(cli, r, credential, invoke)
 }
 fn cli_with(
+    cli: &Cli,
     r: &HttpAction,
     credential: &[u8],
-    mut exec: impl FnMut(&str, &[&str], Option<&str>) -> Result<String, String>,
+    mut exec: impl FnMut(&Cli, &[&str], Option<&str>) -> Result<String, String>,
 ) -> Result<Value, String> {
     let key = std::str::from_utf8(credential)
         .map_err(|_| "Invalid resource account.")?
@@ -242,71 +316,34 @@ fn cli_with(
     if key.is_empty()
         || key.len() > 2048
         || key.chars().any(char::is_control)
-        || r.method != "CLI-GITHUB" && !token(key)
+        || cli.token.is_none() && !token(key)
     {
         return Err("Choose a valid local CLI account or profile.".into());
     }
-    let result = match r.method {
-        "CLI-GITHUB" => exec(
-            "gh",
-            &[
-                "api",
-                "--hostname",
-                "github.com",
-                "user/repos?per_page=50&sort=updated",
-            ],
-            Some(key),
-        )?,
-        "CLI-GCP" => exec(
-            "gcloud",
-            &[
-                "projects",
-                "list",
-                "--account",
-                key,
-                "--limit=50",
-                "--format=json(projectId,name,lifecycleState)",
-            ],
-            None,
-        )?,
-        "CLI-VERCEL" => {
-            let identity = exec("vercel", &["whoami"], None)?;
-            if identity.trim() != key {
-                return Err("Vercel is signed in with a different account.".into());
-            }
-            exec(
-                "vercel",
-                &[
-                    "project",
-                    "ls",
-                    "--json",
-                    "--scope",
-                    if scope.is_empty() { key } else { scope },
-                ],
-                None,
-            )?
+    if let Some(identity) = &cli.identity {
+        let args: Vec<&str> = identity.args.iter().map(String::as_str).collect();
+        if exec(cli, &args, None)?.trim() != key {
+            return Err(identity.error.clone());
         }
-        "CLI-ORACLE" => exec(
-            "oci",
-            &[
-                "iam",
-                "compartment",
-                "list",
-                "--profile",
-                key,
-                "--compartment-id",
-                scope,
-                "--limit",
-                "50",
-                "--output",
-                "json",
-            ],
-            None,
-        )?,
-        _ => return Err("Unknown local resource query.".into()),
-    };
-    if r.method == "CLI-ORACLE" && result.trim().is_empty() {
-        return Ok(json!({"data":[]}));
+    }
+    let args: Vec<&str> = cli
+        .args
+        .iter()
+        .map(|arg| match arg.as_str() {
+            "{{account}}" => key,
+            "{{scope}}" => scope,
+            "{{scopeOrAccount}}" if scope.is_empty() => key,
+            "{{scopeOrAccount}}" => scope,
+            _ => arg,
+        })
+        .collect();
+    let result = exec(cli, &args, cli.token.is_some().then_some(key))?;
+    if let Some(empty) = cli
+        .empty_output
+        .as_ref()
+        .filter(|_| result.trim().is_empty())
+    {
+        return Ok(empty.clone());
     }
     serde_json::from_str(&result).map_err(|_| "Service CLI did not return valid JSON.".into())
 }
@@ -350,7 +387,16 @@ mod tests {
                 "Oracle compartment",
             ),
         ] {
-            let (_, host, path) = SERVICES.iter().find(|(s, ..)| *s == service).unwrap();
+            let declared =
+                crate::artifacts::services::by_id(&format!("{service}-resources")).unwrap();
+            let host = match service {
+                "github" => "https://api.github.com",
+                "gcp" => "https://cloudresourcemanager.googleapis.com",
+                "vercel" => "https://api.vercel.com",
+                _ => "https://cloud.oracle.com",
+            };
+            let path = declared.path(service).unwrap();
+            let cli = crate::artifacts::services::resource_cli(method).unwrap();
             let call = HttpAction {
                 auth: Default::default(),
                 response: Default::default(),
@@ -367,7 +413,8 @@ mod tests {
                 headers: vec![],
                 body: Some(json!({"scope":scope})),
             };
-            let raw = cli_with(&call, credential.as_bytes(), |program, args, secret| {
+            let raw = cli_with(cli, &call, credential.as_bytes(), |cli, args, secret| {
+                let program = cli.program.as_str();
                 if program == "vercel" && args == ["whoami"] {
                     return Ok("dev\n".into());
                 }
@@ -418,18 +465,46 @@ mod tests {
                 Ok(result.into())
             })
             .unwrap();
-            let projected = rows(service, raw).unwrap();
+            let answer = crate::artifacts::services::run(
+                std::path::Path::new("."),
+                uuid::Uuid::nil(),
+                declared,
+                call.clone(),
+                service,
+                |sent| {
+                    assert_eq!((sent.method, &sent.body), (method, &call.body));
+                    Ok(raw.clone())
+                },
+            )
+            .unwrap();
+            let projected = &answer["rows"];
             assert_eq!(projected[0]["name"], expected);
             assert_eq!(projected[0].as_object().unwrap().len(), 3);
             if method == "CLI-VERCEL" {
                 let mut count = 0;
-                assert!(cli_with(&call, b"other", |_, _, _| {
+                assert!(cli_with(cli, &call, b"other", |_, _, _| {
                     count += 1;
                     Ok("dev".into())
                 })
                 .is_err());
                 assert_eq!(count, 1);
             }
+            let empty = cli_with(cli, &call, credential.as_bytes(), |_, args, _| {
+                Ok(if args == ["whoami"] { "dev" } else { " " }.into())
+            });
+            assert_eq!(
+                empty.ok(),
+                (method == "CLI-ORACLE").then(|| json!({"data":[]}))
+            );
+            for bad in [&b""[..], b"a\nb", b"\xff"] {
+                assert!(
+                    cli_with(cli, &call, bad, |_, _, _| panic!("ran with a bad account")).is_err()
+                );
+            }
+            assert_eq!(
+                cli_with(cli, &call, b"--flag", |_, _, _| Ok("[]".into())).is_ok(),
+                method == "CLI-GITHUB"
+            );
         }
     }
 }

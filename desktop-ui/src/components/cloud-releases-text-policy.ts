@@ -1,18 +1,47 @@
-import type { Text } from "@/features/organizations/language";
+import type { Language, Text } from "@/features/organizations/language";
+import pipelines from "../../../src-tauri/declarations/release-pipelines.json" with {
+  type: "json",
+};
 import type { StatusTone } from "./ui/status-badge";
-export const releaseStates = (t: Text): Record<string, { label: string; tone: StatusTone }> => ({
-  READY: { label: t("Ready", "준비됨"), tone: "success" },
-  ERROR: { label: t("Failed", "실패"), tone: "error" },
-  CANCELED: { label: t("Canceled", "취소됨"), tone: "neutral" },
-  BUILDING: { label: t("Building", "빌드 중"), tone: "info" },
-  QUEUED: { label: t("Waiting", "대기 중"), tone: "info" },
-  INITIALIZING: { label: t("Preparing", "준비 중"), tone: "info" },
-  ACTIVE: { label: t("Active", "활성"), tone: "success" },
-  IN_PROGRESS: { label: t("In progress", "진행 중"), tone: "info" },
-  SUCCEEDED: { label: t("Success", "성공"), tone: "success" },
-  FAILED: { label: t("Failed", "실패"), tone: "error" },
-  ACCEPTED: { label: t("Accepted", "접수됨"), tone: "info" },
-});
+
+type Copy = Record<Language, string>;
+type Confirmation = { title: Copy; confirm: Copy };
+type State = { label: Copy; tone: StatusTone };
+type Release = {
+  kind: string;
+  providerLabel: string;
+  accountLabel: string;
+  workflowsLabel?: string;
+  maxReasonLength?: number;
+};
+type ReleaseRequest = { action: keyof typeof pipelines.actions; approve?: boolean };
+
+const services: Partial<Record<string, Release>> = pipelines.releases;
+const states = pipelines.states as Partial<Record<string, State>>;
+const confirmations: Record<
+  ReleaseRequest["action"],
+  Confirmation | { approve: Confirmation; deny: Confirmation }
+> = pipelines.actions;
+
+export const releaseService = (id: string) => services[id];
+
+export function releaseConfirmation(request: ReleaseRequest, language: Language) {
+  const declared = confirmations[request.action];
+  const decision = request.approve ? "approve" : "deny";
+  const copy = "title" in declared ? declared : declared[decision];
+  return { title: copy.title[language], confirm: copy.confirm[language] };
+}
+
+export function releaseState(
+  value: string | null,
+  language: Language,
+): { label: string | null; tone: StatusTone } {
+  const state = states[value ?? ""];
+  return state
+    ? { label: state.label[language], tone: state.tone }
+    : { label: value, tone: "neutral" };
+}
+
 export const readOnly = (t: Text) =>
   t(
     "This connection is read-only. Approve on a device with permission to run deployments.",

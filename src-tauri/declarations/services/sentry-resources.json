@@ -1,0 +1,37 @@
+{
+  "id": "sentry-resources",
+  "legacyProvider": "cloudResources",
+  "packageId": "resources-sentry",
+  "names": {
+    "en": "Sentry projects",
+    "ko": "Sentry 프로젝트"
+  },
+  "origins": [
+    "https://sentry.io"
+  ],
+  "auth": {
+    "kind": "bearer"
+  },
+  "actions": [
+    {
+      "id": "sentry",
+      "title": "List resources",
+      "operation": "read",
+      "path": "/api/0/organizations"
+    }
+  ],
+  "does": {
+    "resources": {
+      "scope": {
+        "path": "/api/0/organizations/{{scope}}/projects/",
+        "error": "Enter the Sentry organization slug as the resource scope."
+      },
+      "each": "",
+      "row": {
+        "id": "/id",
+        "name": "/name",
+        "status": "/platform"
+      }
+    }
+  }
+}

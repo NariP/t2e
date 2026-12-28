@@ -1,5 +1,10 @@
 import { ErrorLine } from "@/components/ui/error-line";
-import { type Text, useText } from "@/features/organizations/language";
+import {
+  type Language,
+  type Text,
+  useDisplayLanguage,
+  useText,
+} from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { errorMessage, optionalSync } from "@/lib/error-text";
 import { formatDateTime } from "@/lib/format";
@@ -16,21 +21,24 @@ import { call, nativeWorkspace } from "@/lib/workspace";
 import { ArrowUpRight, Check, RefreshCw, ShieldCheck, TriangleAlert, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  type RegionOption,
   approvalError,
+  approvals,
   auditFailure,
   checking,
   denyWarning,
   desktopOnly,
   empty,
+  isBuildConsole,
   limit,
   loadError,
   permission,
   processed,
+  regionLabel,
   regionLoadError,
   scope,
   warning,
 } from "./cloud-build-approvals-text-policy";
-import { regionNames } from "./cloud-build-approvals-text-policy";
 import { DeploymentConfirmation, commitDeployment } from "./deployment-confirmation";
 import { Button } from "./ui/button";
 import { DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
@@ -42,18 +50,14 @@ export type BuildQueue = Omit<CloudBuildQueue, "kind"> & { kind: "cloud-builds" 
 type Prepared = PreparedBuildDecision;
 type Outcome = BuildDecisionReceipt;
 
+const service = approvals.systemLabel;
+
 function ConsoleLink({ build }: { build: Build }) {
   const t = useText();
   let href: string | undefined;
   optionalSync(() => {
     const u = new URL(build.url);
-    if (
-      u.protocol === "https:" &&
-      u.hostname === "console.cloud.google.com" &&
-      !u.username &&
-      !u.password
-    )
-      href = u.href;
+    if (isBuildConsole(u)) href = u.href;
   });
   return href ? (
     <a href={href} target="_blank" rel="noopener noreferrer">
@@ -99,20 +103,14 @@ function BuildDetails({ build }: { build: Build }) {
   );
 }
 
-type RegionOption = { value: string; label: string };
 function compareRegions(a: RegionOption, b: RegionOption) {
   if (a.value === "global") return -1;
   if (b.value === "global") return 1;
   return a.value.localeCompare(b.value);
 }
 
-const regionOptions = (t: Text, options: RegionOption[]) =>
-  options
-    .map((o) => ({
-      ...o,
-      label: regionNames(t)[o.value] ? `${regionNames(t)[o.value]} · ${o.value}` : o.label,
-    }))
-    .sort(compareRegions);
+const regionOptions = (language: Language, options: RegionOption[]) =>
+  options.map((o) => ({ ...o, label: regionLabel(o, language) })).sort(compareRegions);
 
 function confirmationLabel(t: Text, pending: string, decision?: Prepared["decision"]) {
   if (pending === "commit") return t("Checking the result…", "처리 확인 중…");
@@ -144,7 +142,7 @@ export function CloudBuildApprovals({
   const [regionData, setRegionData] = useState<RegionOption[]>([
     { value: "global", label: "global" },
   ]);
-  const regions = regionOptions(t, regionData);
+  const regions = regionOptions(useDisplayLanguage(), regionData);
   const [regionError, setRegionError] = useState("");
   const [regionLoading, setRegionLoading] = useState(false);
   const version = useRef(0);
@@ -161,7 +159,7 @@ export function CloudBuildApprovals({
             project,
           }),
         (e) => {
-          throw new Error(errorMessage(e, regionLoadError(currentText(), "Cloud Build")));
+          throw new Error(errorMessage(e, regionLoadError(currentText(), service)));
         },
       ),
     [org, accountId, project],
@@ -186,7 +184,7 @@ export function CloudBuildApprovals({
       },
       (e) => {
         if (gen === version.current) {
-          setError(errorMessage(e, approvalError(currentText(), "Cloud Build")));
+          setError(errorMessage(e, approvalError(currentText(), service)));
           setQueue(null);
         }
       },
@@ -229,7 +227,7 @@ export function CloudBuildApprovals({
         if (live) setRegionData(r.options);
       })
       .catch((e) => {
-        if (live) setRegionError(errorMessage(e, loadError(currentText(), "Cloud Build")));
+        if (live) setRegionError(errorMessage(e, loadError(currentText(), service)));
       })
       .finally(() => {
         if (live) setRegionLoading(false);
@@ -266,8 +264,7 @@ export function CloudBuildApprovals({
         if (gen === version.current) setPrepared(value);
       },
       (e) => {
-        if (gen === version.current)
-          setError(errorMessage(e, loadError(currentText(), "Cloud Build")));
+        if (gen === version.current) setError(errorMessage(e, loadError(currentText(), service)));
       },
       () => {
         preparing.current = false;
@@ -285,7 +282,7 @@ export function CloudBuildApprovals({
       setWorking: (v) => setPending(v ? "commit" : ""),
       close: () => setPrepared(null),
       report: setError,
-      failure: approvalError(t, "Cloud Build"),
+      failure: approvalError(t, service),
       reload: load,
     });
   };
@@ -293,7 +290,7 @@ export function CloudBuildApprovals({
   return (
     <section
       className="build-approvals"
-      aria-label={t("Cloud Build approvals", "Cloud Build 승인 대기")}
+      aria-label={t("{service} approvals", "{service} 승인 대기", { service })}
     >
       <header>
         <div>
@@ -302,7 +299,7 @@ export function CloudBuildApprovals({
             {t("Builds waiting for approval", "빌드 승인 대기")}
           </h3>
           <p>
-            {project} · {queue?.account.label || "GCP"} · Cloud Build
+            {project} · {queue?.account.label || approvals.providerLabel} · {service}
           </p>
         </div>
         <Button
@@ -328,7 +325,7 @@ export function CloudBuildApprovals({
             <label>
               {t("Build region", "빌드 리전")}
               <Select
-                label={t("Cloud Build region", "Cloud Build 리전")}
+                label={t("{service} region", "{service} 리전", { service })}
                 value={region}
                 options={
                   regions.some((r) => r.value === region)
@@ -352,7 +349,7 @@ export function CloudBuildApprovals({
                       if (r) setRegionData(r.options);
                     })
                     .catch((e) =>
-                      setRegionError(errorMessage(e, approvalError(currentText(), "Cloud Build"))),
+                      setRegionError(errorMessage(e, approvalError(currentText(), service))),
                     )
                     .finally(() => setRegionLoading(false));
                 }}
@@ -405,7 +402,7 @@ export function CloudBuildApprovals({
               </p>
               {!queue.canApprove && (
                 <p className="build-approval-warning">
-                  {queue.permissionError || permission(t, "Cloud Build")}
+                  {queue.permissionError || permission(t, service)}
                 </p>
               )}
               {!queue.rows.length && <p className="build-approval-empty">{empty(t)}</p>}
@@ -447,7 +444,9 @@ export function CloudBuildApprovals({
                   {build.attempt && <p className="build-approval-warning">{processed(t)}</p>}
                 </article>
               ))}
-              {queue.limited && <p className="build-approval-note">{limit(t, "Google Cloud")}</p>}
+              {queue.limited && (
+                <p className="build-approval-note">{limit(t, approvals.cloudLabel)}</p>
+              )}
             </>
           )}
         </>

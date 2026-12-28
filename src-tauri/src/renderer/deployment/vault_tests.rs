@@ -50,3 +50,27 @@ fn deployment_messages_follow_the_profile() {
         assert_eq!(vault.account("all", "missing").unwrap_err(), expected);
     }
 }
+
+#[test]
+fn collection_requires_exact_origin_registration_and_account() {
+    let api = super::super::cloud_services::service("vercel")
+        .unwrap()
+        .api_key
+        .as_ref()
+        .unwrap();
+    for manifest in [
+        json!({"provider":"deployment"}),
+        json!({"provider":"cloudResources"}),
+        json!({"service":"vercel-deploy"}),
+        json!({"service":"vercel-resources"}),
+    ] {
+        let mut m = manifest;
+        m["baseUrl"] = json!("https://api.vercel.com");
+        assert!(api.accepts(&m));
+        m["baseUrl"] = json!("https://api.vercel.com.invalid");
+        assert!(!api.accepts(&m));
+    }
+    assert!(!api.accepts(&json!({"baseUrl":api.origin,"service":"other"})));
+    assert!(collection_key("vercel", "github", "api-key").is_none());
+    assert!(collection_key("vercel", "vercel", "cli").is_none());
+}

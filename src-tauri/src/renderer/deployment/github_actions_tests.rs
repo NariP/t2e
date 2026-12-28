@@ -257,3 +257,62 @@ fn scope_and_paths_are_not_arbitrary() {
     assert!(ref_checked(Language::English, "feature/test").is_ok());
     assert!(number(Language::English, 0).is_err());
 }
+
+#[test]
+fn declared_workflows_keep_origins_channels_and_account_guards() {
+    let spec: Value = serde_json::from_str(include_str!(
+        "../../../declarations/workflow-providers.json"
+    ))
+    .unwrap();
+    let provider = &spec["workflowProvider"];
+    assert_eq!(
+        provider["identitySuffix"],
+        format!("@{}", provider["host"].as_str().unwrap())
+    );
+    assert_eq!(provider["cliBinary"], "gh");
+    assert_eq!(
+        provider["cliTokenArgs"],
+        json!([
+            "auth",
+            "token",
+            "--hostname",
+            provider["host"],
+            "--user",
+            "{login}"
+        ])
+    );
+    assert_eq!(provider["verifyPath"], "/user");
+    assert_eq!(
+        provider["reviewComment"],
+        "Reviewed and explicitly confirmed in T2E"
+    );
+    assert_eq!(
+        provider["title"],
+        spec["deploymentChannels"]["github_actions"]["title"]
+    );
+    for key in ["apiOrigin", "consoleOrigin"] {
+        let url = reqwest::Url::parse(provider[key].as_str().unwrap()).unwrap();
+        assert_eq!(url.scheme(), "https");
+        assert_eq!(url.origin().ascii_serialization(), provider[key]);
+        if key == "consoleOrigin" {
+            assert_eq!(url.host_str().unwrap(), provider["consoleHost"]);
+        }
+    }
+    for channel in ["github_actions", "cloud_builds", "cloud_releases"] {
+        assert!(spec["deploymentChannels"][channel]["title"].is_string());
+    }
+    let mut account = a();
+    account.language = Language::Korean;
+    account.identity = "owner@github.com.invalid".into();
+    assert_eq!(
+        validate(&account, "owner/app").unwrap_err(),
+        "등록된 github.com CLI 계정을 선택해 주세요."
+    );
+    account.identity = "owner@github.com".into();
+    account.kind = "api-key".into();
+    assert!(validate(&account, "owner/app").is_err());
+    assert_eq!(
+        run_row(&json!({"id":99}), "owner/app")["url"],
+        "https://github.com/owner/app/actions/runs/99"
+    );
+}

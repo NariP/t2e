@@ -1,5 +1,5 @@
 import { ErrorLine } from "@/components/ui/error-line";
-import { type Text, useText } from "@/features/organizations/language";
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { useSession, useSyncedProjects } from "@/lib/bots";
 import { isDeploymentActivity } from "@/lib/deployment-activity";
@@ -27,8 +27,15 @@ import {
   type Overview,
   type Resource,
   type Snapshot,
+  allowedHosts,
+  dashboardUi,
+  hasReleases,
+  isWorkflowService,
+  kindLabel,
   moreInDashboard,
   readSnapshot,
+  serviceTabs,
+  workflowTarget,
 } from "./deployment-dashboard-policy";
 import {
   healthTones,
@@ -57,33 +64,25 @@ import { useWorkbench } from "./workbench";
 import "./deployment-dashboard.css";
 import { type BuildQueue, CloudBuildApprovals } from "./cloud-build-approvals";
 import { CloudReleaseDisclosure, CloudReleases, type ReleaseQueue } from "./cloud-releases";
-import { type ActionsData, GitHubActions } from "./github-actions";
+import { type ActionsData, GitHubActions as WorkflowRuns } from "./github-actions";
 import { ServerDeployment } from "./server-deployment";
+
+function isWorkflowResult(
+  result: Snapshot | Overview | BuildQueue | ActionsData | ReleaseQueue,
+): result is ActionsData {
+  return "kind" in result && result.kind === dashboardUi.workflowKind;
+}
 
 function safeConsole(url: string) {
   try {
     const u = new URL(url);
-    return u.protocol === "https:" &&
-      ["console.cloud.google.com", "cloud.oracle.com", "vercel.com", "github.com"].includes(
-        u.hostname,
-      ) &&
-      !u.username &&
-      !u.password
+    return u.protocol === "https:" && allowedHosts.has(u.hostname) && !u.username && !u.password
       ? u.href
       : undefined;
   } catch {
     return undefined;
   }
 }
-const kinds = (t: Text): Record<string, string> => ({
-  repository: t("Repository", "저장소"),
-  project: t("Project", "프로젝트"),
-  services: "Cloud Run",
-  jobs: t("Cloud Run jobs", "Cloud Run 작업"),
-  instances: "Compute VM",
-  instance: "Compute VM",
-  deployment: t("Deployment", "배포"),
-});
 function State({ row }: { row: Resource }) {
   const t = useText();
   return (
@@ -96,7 +95,7 @@ function Counts({ items }: { items: Snapshot[] }) {
   const t = useText();
   const resources = items
     .flatMap((s) => s.rows || [])
-    .filter((r) => !["project", "repository"].includes(r.kind));
+    .filter((r) => !dashboardUi.parents.includes(r.kind));
   return (
     <div className="deployment-counts">
       <span>
@@ -127,7 +126,7 @@ function Rows({
         {visible.map((r) => (
           <div className="deployment-row" key={r.id}>
             <div className="deployment-row-main">
-              {["project", "repository"].includes(r.kind) && onProject ? (
+              {dashboardUi.parents.includes(r.kind) && onProject ? (
                 <Button
                   variant="link"
                   size="sm"
@@ -141,10 +140,10 @@ function Rows({
                 <strong>{r.name || r.id}</strong>
               )}
               <span>
-                {kinds(t)[r.kind] || r.kind}
+                {kindLabel(r.kind) || r.kind}
                 {r.region && ` · ${r.region}`}
               </span>
-              {r.detail && !["project", "repository"].includes(r.kind) && <small>{r.detail}</small>}
+              {r.detail && !dashboardUi.parents.includes(r.kind) && <small>{r.detail}</small>}
             </div>
             <div className="deployment-row-end">
               <State row={r} />
@@ -213,7 +212,7 @@ function SnapshotBody({
           <ErrorLine key={g.kind}>
             <TriangleAlert size={14} />
             <span>
-              {kinds(t)[g.kind] || g.kind}: {g.error}
+              {kindLabel(g.kind) || g.kind}: {g.error}
             </span>
           </ErrorLine>
         ))}
@@ -237,8 +236,11 @@ function ServerDeployments({
   const t = useText();
   const [opened, setOpened] = useState("");
   if (!snapshot.deploymentLinks?.length) return null;
-  function renderDeploymentAction(target: DeploymentLink) {
-    if (target.github) {
+  function renderDeploymentAction(
+    target: DeploymentLink,
+    workflow: ReturnType<typeof workflowTarget>,
+  ) {
+    if (workflow) {
       const isOpen = opened === target.id;
       return (
         <Button
@@ -267,39 +269,42 @@ function ServerDeployments({
   return (
     <div className="server-deployments">
       <h4>{t("Deploy server apps", "서버 앱 배포")}</h4>
-      {snapshot.deploymentLinks.map((target) => (
-        <section key={target.id} className="server-deployment">
-          <header>
-            <div>
-              <strong>{target.label}</strong>
-              <small>
-                {target.host}
-                {target.github && ` · ${target.github.reference}`}
-              </small>
-            </div>
-            {renderDeploymentAction(target)}
-          </header>
-          <details className="deployment-explanation">
-            <summary>{t("Deployment method", "배포 방식")}</summary>
-            <p>{target.note}</p>
-          </details>
-          {opened === target.id && target.github && (
-            <GitHubActions
-              key={`${org}:${target.id}`}
-              org={org}
-              accountId={target.github.accountId}
-              repo={target.github.repo}
-              preset={{
-                workflowId: target.github.workflowId,
-                reference: target.github.reference,
-                host: target.host,
-                label: target.label,
-              }}
-              canExecute={canExecute}
-            />
-          )}
-        </section>
-      ))}
+      {snapshot.deploymentLinks.map((target) => {
+        const workflow = workflowTarget(target);
+        return (
+          <section key={target.id} className="server-deployment">
+            <header>
+              <div>
+                <strong>{target.label}</strong>
+                <small>
+                  {target.host}
+                  {workflow && ` · ${workflow.reference}`}
+                </small>
+              </div>
+              {renderDeploymentAction(target, workflow)}
+            </header>
+            <details className="deployment-explanation">
+              <summary>{t("Deployment method", "배포 방식")}</summary>
+              <p>{target.note}</p>
+            </details>
+            {opened === target.id && workflow && (
+              <WorkflowRuns
+                key={`${org}:${target.id}`}
+                org={org}
+                accountId={workflow.accountId}
+                repo={workflow.repo}
+                preset={{
+                  workflowId: workflow.workflowId,
+                  reference: workflow.reference,
+                  host: target.host,
+                  label: target.label,
+                }}
+                canExecute={canExecute}
+              />
+            )}
+          </section>
+        );
+      })}
     </div>
   );
 }
@@ -419,7 +424,7 @@ export function DeploymentDashboard({
     );
   };
   const project = async (s: Snapshot, id: string) => {
-    if (s.account.service === "github") {
+    if (isWorkflowService(s.account.service)) {
       setDetail({ ...s, target: id });
       return;
     }
@@ -516,15 +521,7 @@ export function DeploymentDashboard({
               value={filter}
               onValueChange={(v) => setFilter(v as typeof filter)}
               label={t("Deployment service", "배포 서비스")}
-              items={(
-                [
-                  ["all", t("All", "전체")],
-                  ["gcp", "GCP"],
-                  ["github", "GitHub Actions"],
-                  ["vercel", "Vercel"],
-                  ["oci", "Oracle"],
-                ] as const
-              ).map(([id, label]) => ({ id, label }))}
+              items={[{ id: "all", label: t("All", "전체") }, ...serviceTabs()]}
             />
             <label className="deployment-search">
               <Search size={15} />
@@ -564,7 +561,7 @@ export function DeploymentDashboard({
                   {t("List", "목록")}
                 </Button>
                 <strong>{detail.target}</strong>
-                {detail.account.service !== "github" && (
+                {!isWorkflowService(detail.account.service) && (
                   <Button
                     variant="ghost"
                     size="icon-sm"
@@ -579,8 +576,8 @@ export function DeploymentDashboard({
               {busy.has(`${detail.account.id}:${detail.target}`) && (
                 <output>{t("Checking services, jobs and VMs…", "서비스·작업·VM 조회 중…")}</output>
               )}
-              {detail.account.service === "github" ? (
-                <GitHubActions
+              {isWorkflowService(detail.account.service) ? (
+                <WorkflowRuns
                   canExecute={canExecute}
                   key={`${org}:${detail.account.id}:${detail.target}`}
                   org={org}
@@ -626,7 +623,7 @@ export function DeploymentDashboard({
                     </Button>
                   </header>
                   {busy.has(`${s.account.id}:`) && <output>{t("Checking…", "조회 중…")}</output>}
-                  {!context && s.account.service === "github" && (
+                  {!context && isWorkflowService(s.account.service) && (
                     <form
                       className="build-region"
                       onSubmit={(e) => {
@@ -661,7 +658,7 @@ export function DeploymentDashboard({
                     org={org}
                     canExecute={canExecute}
                   />
-                  {!context && ["vercel", "oci"].includes(s.account.service) && (
+                  {!context && hasReleases(s.account.service) && (
                     <CloudReleaseDisclosure
                       key={`${org}:${s.account.id}`}
                       org={org}
@@ -684,7 +681,7 @@ export function DeploymentDashboard({
             <div className="deployment-empty">
               <Cloud size={24} />
               <strong>{t("Connect a deployment account", "배포 계정을 연결해 주세요")}</strong>
-              <p>{providers(t, "GitHub", "GCP", "Oracle", "Vercel")}</p>
+              <p>{providers(t)}</p>
               {onAccounts && (
                 <Button variant="outline" size="sm" onClick={onAccounts}>
                   {t("Open Accounts & Vault", "계정·금고 열기")}
@@ -753,9 +750,9 @@ export function DeploymentChatCard({
         context={context}
       />
     );
-  if ("kind" in result && result.kind === "github-actions")
+  if (isWorkflowResult(result))
     return (
-      <GitHubActions
+      <WorkflowRuns
         canExecute={canExecute}
         key={`${result.org}:${result.account.id}:${result.repo}`}
         org={result.org}

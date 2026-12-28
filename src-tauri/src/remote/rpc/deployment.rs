@@ -88,12 +88,13 @@ fn change(
         "github_actions_prepare" | "github_actions_commit" => "github_actions",
         _ => return Err("Unsupported deployment command".into()),
     };
+    let channel = commands::channel(service).ok_or("Unsupported deployment command")?;
     let review = super::review::Review::new(device, org, service, account);
     if cmd.ends_with("_commit") {
         let ticket = review.take(field(args, "ticket")?)?;
         return perform(org, account, service, &Value::Null, Some(&ticket));
     }
-    let request = if service == "cloud_builds" {
+    let request = if channel.top_level_request {
         args
     } else {
         &args["request"]

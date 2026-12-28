@@ -1,0 +1,60 @@
+{
+  "id": "oracle-resources",
+  "legacyProvider": "cloudResources",
+  "packageId": "resources-oracle",
+  "names": {
+    "en": "Oracle compartments",
+    "ko": "Oracle 구획"
+  },
+  "origins": [
+    "https://cloud.oracle.com"
+  ],
+  "auth": {
+    "kind": "bearer"
+  },
+  "actions": [
+    {
+      "id": "oracle",
+      "title": "List resources",
+      "operation": "read",
+      "path": "/compartments"
+    }
+  ],
+  "does": {
+    "resources": {
+      "cli": {
+        "method": "CLI-ORACLE",
+        "program": "oci",
+        "args": [
+          "iam",
+          "compartment",
+          "list",
+          "--profile",
+          "{{account}}",
+          "--compartment-id",
+          "{{scope}}",
+          "--limit",
+          "50",
+          "--output",
+          "json"
+        ],
+        "emptyOutput": {
+          "data": []
+        }
+      },
+      "scope": {
+        "prefixes": [
+          "ocid1.tenancy.",
+          "ocid1.compartment."
+        ],
+        "error": "Choose a tenancy or compartment OCID."
+      },
+      "each": "/data",
+      "row": {
+        "id": "/id",
+        "name": "/name",
+        "status": "/lifecycle-state"
+      }
+    }
+  }
+}

@@ -1,6 +1,10 @@
 import type { Text } from "@/features/organizations/language";
 import type { DashboardInventory, DashboardOverview } from "@/lib/ipc.generated";
 import { z } from "zod";
+import deployment from "../../../src-tauri/declarations/deployment-services.json" with {
+  type: "json",
+};
+import { displayLanguage } from "../lib/error-text.ts";
 
 const resource = z.looseObject({
   id: z.string(),
@@ -13,21 +17,35 @@ const resource = z.looseObject({
   url: z.string(),
   detail: z.string(),
 });
+export const dashboardUi = deployment.ui;
+export const allowedHosts = new Set(deployment.services.flatMap((s) => s.consoleHosts));
+export const serviceTabs = () =>
+  deployment.services.map((s) => ({ id: s.id, label: s.names[displayLanguage()] }));
+export const isWorkflowService = (id: string) =>
+  deployment.services.some((s) => s.id === id && s.inventory.strategy === "workflows");
+export const hasReleases = (id: string) =>
+  deployment.services.some((s) => s.id === id && s.ui.releases);
+const labels: Record<string, { en: string; ko: string }> = dashboardUi.kinds;
+export const kindLabel = (kind: string) => labels[kind]?.[displayLanguage()];
+
+const workflow = z.looseObject({
+  accountId: z.string(),
+  repo: z.string(),
+  workflowId: z.number(),
+  reference: z.string(),
+});
 const deploymentLink = z.looseObject({
   id: z.string(),
   host: z.string(),
   label: z.string(),
   note: z.string(),
   server: z.string().nullish(),
-  github: z
-    .looseObject({
-      accountId: z.string(),
-      repo: z.string(),
-      workflowId: z.number(),
-      reference: z.string(),
-    })
-    .nullable(),
+  ...Object.fromEntries([[dashboardUi.linkKey, workflow.nullable()]]),
 });
+export function workflowTarget(target: DeploymentLink) {
+  const value = workflow.safeParse(target[dashboardUi.linkKey]);
+  return value.success ? value.data : undefined;
+}
 const inventory = z.object({
   rows: z.array(resource).default([]),
   deploymentLinks: z.array(deploymentLink).optional(),

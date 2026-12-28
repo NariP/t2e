@@ -1,5 +1,9 @@
 import type { Context as NativeArtifactContext } from "@/lib/ipc.generated";
-import { notificationDeclarations, notifications } from "#notification-declarations";
+import {
+  notificationDeclarations,
+  notifications,
+  resourceDeclarations,
+} from "#notification-declarations";
 import type { Names } from "../addons/names";
 
 export type Kind = "connector" | "addon" | "workflow" | "script";
@@ -55,7 +59,7 @@ export type Manifest = {
   engine?: unknown;
   auth?: "basic" | { header: string };
   service?: string;
-  provider?: "recordLookup" | "deployment" | "githubPulls" | "cloudResources" | "generation";
+  provider?: "recordLookup" | "githubPulls" | "generation";
   actions?: Action[];
   steps?: (string | FlowStep)[];
   calls?: ToolStep[];
@@ -82,34 +86,16 @@ export type Artifact = {
   folder: string;
   bundle: Bundle;
 };
-const resourceServices = {
-  githubResources: ["github", "GitHub repositories", "https://api.github.com", "/user/repos"],
-  gcpResources: [
-    "gcp",
-    "GCP projects",
-    "https://cloudresourcemanager.googleapis.com",
-    "/v1/projects",
-  ],
-  vercelResources: ["vercel", "Vercel projects", "https://api.vercel.com", "/v9/projects"],
-  oracleResources: ["oracle", "Oracle compartments", "https://cloud.oracle.com", "/compartments"],
-  sentryResources: ["sentry", "Sentry projects", "https://sentry.io", "/api/0/organizations"],
-  clarityResources: [
-    "clarity",
-    "Clarity insights",
-    "https://www.clarity.ms",
-    "/export-data/api/v1/project-live-insights",
-  ],
-} as const;
-function isResource(id: string): id is keyof typeof resourceServices {
-  return Object.hasOwn(resourceServices, id);
+function isResource(id: string): id is keyof typeof resourceDeclarations {
+  return Object.hasOwn(resourceDeclarations, id);
 }
 export const serviceNames = {
-  githubResources: resourceServices.githubResources[1],
-  gcpResources: resourceServices.gcpResources[1],
-  vercelResources: resourceServices.vercelResources[1],
-  oracleResources: resourceServices.oracleResources[1],
-  sentryResources: resourceServices.sentryResources[1],
-  clarityResources: resourceServices.clarityResources[1],
+  githubResources: resourceDeclarations.githubResources.names.en,
+  gcpResources: resourceDeclarations.gcpResources.names.en,
+  vercelResources: resourceDeclarations.vercelResources.names.en,
+  oracleResources: resourceDeclarations.oracleResources.names.en,
+  sentryResources: resourceDeclarations.sentryResources.names.en,
+  clarityResources: resourceDeclarations.clarityResources.names.en,
   ...(Object.fromEntries(notifications.map((spec) => [spec.id, spec.names.en])) as Record<
     keyof typeof notificationDeclarations,
     string
@@ -118,19 +104,19 @@ export const serviceNames = {
 export type ServiceId = keyof typeof serviceNames;
 export function serviceBundle(id: ServiceId): Bundle {
   if (isResource(id)) {
-    const [service, name, baseUrl, path] = resourceServices[id];
+    const { id: service, packageId, names, origins, actions } = resourceDeclarations[id];
     return {
       files: {},
       manifest: {
         schemaVersion: 1,
         kind: "connector",
-        packageId: `resources-${service}`,
-        name,
+        packageId,
+        name: names.en,
         version: "1.0.0",
         requiresAuth: true,
-        provider: "cloudResources",
-        baseUrl,
-        actions: [{ id: service, title: "List resources", operation: "read", path }],
+        service,
+        baseUrl: origins[0],
+        actions: actions.map((a) => ({ ...a, operation: "read" as const })),
       },
     };
   }
