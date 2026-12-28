@@ -566,7 +566,7 @@ main.remote-app {
 }
 .remote-compose-dock .today-composer > .today-composebar.compact-composebar {
   flex-wrap: nowrap;
-  margin-inline: calc((var(--icon-dock-glyph) - var(--icon-dock-cell)) / 2) 0;
+  margin-inline: calc((var(--icon-phone-glyph) - var(--icon-phone-cell)) / 2) 0;
 }
 .remote-compose-dock .compact-composebar > .composer-model-group {
   min-width: 0;

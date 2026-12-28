@@ -44,9 +44,9 @@ test("the phone composer keeps its tools on one row with tighter cells and a sma
   doc.document.head.append(style);
   const tokens = doc.getComputedStyle(doc.document.documentElement);
   for (const [key, value] of Object.entries({
-    "dock-cell": "32px",
-    "dock-glyph": "18px",
-    "dock-primary": "28px",
+    "phone-cell": "32px",
+    "phone-glyph": "18px",
+    "phone-primary": "28px",
   })) {
     assert.equal(tokens.getPropertyValue(`--icon-${key}`).trim(), value, key);
   }
@@ -54,14 +54,18 @@ test("the phone composer keeps its tools on one row with tighter cells and a sma
   const dock = /\.remote-compose-dock \.compact-composebar/u.source;
   assert.match(
     style.textContent,
-    new RegExp(`${dock}\\s*\\{[^}]*--icon-button-size: var\\(--icon-dock-cell\\)`, "u"),
+    new RegExp(`${dock}\\s*\\{[^}]*--icon-button-size: var\\(--icon-phone-cell\\)`, "u"),
   );
   assert.match(
     style.textContent,
     new RegExp(
-      `${dock} \\[data-icon-primary\\]\\s*\\{[^}]*--icon-button-size: var\\(--icon-dock-primary\\)`,
+      `${dock} \\[data-icon-primary\\]\\s*\\{[^}]*--icon-button-size: var\\(--icon-phone-primary\\)`,
       "u",
     ),
+  );
+  assert.match(
+    style.textContent,
+    /\.remote-app \.message-feedback-actions\s*\{[^}]*--icon-small-cell: var\(--icon-phone-cell\);[^}]*--icon-small-inset:/u,
   );
   const phone = read("components/remote.css");
   assert.match(

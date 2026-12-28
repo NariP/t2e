@@ -4,9 +4,9 @@
   --icon-small-cell: 24px;
   --icon-small-glyph: 14px;
   --icon-touch: 44px;
-  --icon-dock-cell: 32px;
-  --icon-dock-glyph: 18px;
-  --icon-dock-primary: 28px;
+  --icon-phone-cell: 32px;
+  --icon-phone-glyph: 18px;
+  --icon-phone-primary: 28px;
   --icon-button-size: var(--icon-cell);
   --icon-art-size: var(--icon-glyph);
   --icon-stroke: 1.75;
@@ -20,15 +20,20 @@
   --icon-small-cell: var(--icon-touch);
 }
 :root .remote-compose-dock .compact-composebar {
-  --icon-cell: var(--icon-dock-cell);
-  --icon-glyph: var(--icon-dock-glyph);
-  --icon-small-cell: var(--icon-dock-cell);
-  --icon-small-glyph: var(--icon-dock-glyph);
-  --icon-button-size: var(--icon-dock-cell);
-  --icon-art-size: var(--icon-dock-glyph);
+  --icon-cell: var(--icon-phone-cell);
+  --icon-glyph: var(--icon-phone-glyph);
+  --icon-small-cell: var(--icon-phone-cell);
+  --icon-small-glyph: var(--icon-phone-glyph);
+  --icon-button-size: var(--icon-phone-cell);
+  --icon-art-size: var(--icon-phone-glyph);
+}
+:root .remote-app .message-feedback-actions {
+  --icon-small-cell: var(--icon-phone-cell);
+  --icon-small-glyph: var(--icon-glyph);
+  --icon-small-inset: calc((var(--icon-phone-cell) - var(--icon-glyph)) / 2);
 }
 :root .remote-compose-dock .compact-composebar [data-icon-primary] {
-  --icon-button-size: var(--icon-dock-primary);
+  --icon-button-size: var(--icon-phone-primary);
   --icon-art-size: 16px;
 }
 :root
