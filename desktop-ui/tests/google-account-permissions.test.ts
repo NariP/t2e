@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
 import { buildUi as build } from "../../tests/support/ui.mjs";
-import { calendarBundle, gmailBundle } from "../src/features/artifacts/author.ts";
+import { serviceBundle } from "../src/features/artifacts/author.ts";
 
 const src = resolve(import.meta.dirname, "../src");
 const bundle = build({
@@ -77,3 +77,16 @@ for (const [connector, edit, label, read, readLabel] of [
     assert.deepEqual(requested, [edit, read]);
   });
 }
+
+function gmailBundle() {
+  return serviceBundle("google-gmail");
+}
+function calendarBundle() {
+  return serviceBundle("google-calendar");
+}
+test("mail and schedule use service manifests", () => {
+  for (const bundle of [gmailBundle(), calendarBundle()]) {
+    assert.equal(bundle.manifest.service, bundle.manifest.packageId);
+    assert.equal(bundle.manifest.provider, undefined);
+  }
+});

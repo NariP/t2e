@@ -1,16 +1,5 @@
 use super::{Result, Source};
 use serde_json::{json, Value};
-use std::sync::LazyLock;
-
-#[derive(serde::Deserialize)]
-struct NoticeLinks {
-    gmail: String,
-}
-
-static LINKS: LazyLock<NoticeLinks> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../../../connectors/notice-links.json"))
-        .expect("invalid connector notice link prefixes")
-});
 
 pub(super) struct Event {
     pub id: String,
@@ -64,14 +53,10 @@ pub(super) fn normalize(src: &Source, v: &Value, zone: chrono_tz::Tz) -> Result<
     let declared = crate::artifacts::services::notification(&src.service);
     let data = if let Some(service) = declared {
         service.rows(v)?
+    } else if src.service == "generic" {
+        &v["items"]
     } else {
-        match src.service.as_str() {
-            "slack" if v["messages"]["matches"].is_array() => &v["messages"]["matches"],
-            "gmail" | "slack" => &v["messages"],
-            "calendar" => &v["events"],
-            "generic" => &v["items"],
-            _ => return Err("Unknown notification format".into()),
-        }
+        return Err("Unknown notification format".into());
     };
     let rows = data
         .as_array()
@@ -99,7 +84,7 @@ pub(super) fn normalize(src: &Source, v: &Value, zone: chrono_tz::Tz) -> Result<
             url: ["url", "permalink"].iter().find_map(|k| link(&raw[*k])),
         };
         match src.service.as_str() {
-            "calendar" => {
+            _ if declared.is_some_and(|service| service.is_schedule()) => {
                 let fields = crate::inbox::calendar::fields(raw, zone)?;
                 e.id = fields.external;
                 e.title = fields.title;
@@ -110,11 +95,14 @@ pub(super) fn normalize(src: &Source, v: &Value, zone: chrono_tz::Tz) -> Result<
                 e.all_day = fields.all_day;
                 e.at = (fields.starts > 0).then_some(fields.starts);
             }
-            "gmail" => {
-                e.sender = string(raw, "from");
-                e.title = string(raw, "subject");
+            _ if declared.and_then(|s| s.mail_fields()).is_some() => {
+                let mapping = declared
+                    .and_then(|s| s.mail_fields())
+                    .ok_or("Missing mail mapping")?;
+                e.sender = string(raw, &mapping.sender);
+                e.title = string(raw, &mapping.title);
                 if e.body.trim().is_empty() {
-                    e.body = string(raw, "snippet");
+                    e.body = string(raw, &mapping.fallback);
                 }
                 let can_build_link = e.url.is_none()
                     && !e.id.is_empty()
@@ -122,49 +110,7 @@ pub(super) fn normalize(src: &Source, v: &Value, zone: chrono_tz::Tz) -> Result<
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
                 if can_build_link {
-                    e.url = Some(format!("{}{}", LINKS.gmail, e.id));
-                }
-            }
-            "slack" => {
-                if raw["channel"]["id"]
-                    .as_str()
-                    .is_some_and(|id| !src.target.is_empty() && id != src.target)
-                {
-                    continue;
-                }
-                e.id = string(raw, "ts");
-                e.sender = [
-                    &raw["senderName"],
-                    &raw["username"],
-                    &raw["bot_profile"]["name"],
-                    &raw["user"],
-                ]
-                .into_iter()
-                .filter_map(Value::as_str)
-                .map(str::trim)
-                .find(|name| !name.is_empty())
-                .unwrap_or_default()
-                .to_owned();
-                e.body = string(raw, "text");
-                e.title = cut(&e.body, 150);
-                e.target = raw["thread_ts"].as_str().unwrap_or(&e.id).to_owned();
-                if src.target.is_empty() {
-                    let channel = raw["channel"]["id"]
-                        .as_str()
-                        .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_alphanumeric()))
-                        .ok_or("Slack notification missing its originating channel")?;
-                    if e.id.is_empty() {
-                        return Err("Missing Slack timestamp".into());
-                    }
-                    e.target = format!("{channel}:{}", e.target);
-                    e.id = if raw["discussion"] == true {
-                        format!("{}:talk", e.target)
-                    } else {
-                        format!("{channel}:{}", e.id)
-                    };
-                }
-                if let Some(name) = raw["channel"]["name"].as_str() {
-                    e.place = name.into();
+                    e.url = Some(mapping.url_template.replace("{{id}}", &e.id));
                 }
             }
             _ => {
@@ -177,6 +123,9 @@ pub(super) fn normalize(src: &Source, v: &Value, zone: chrono_tz::Tz) -> Result<
                     e.body = string(&row, "body");
                     e.title = string(&row, "title");
                     e.target = string(&row, "target");
+                    if let Some(place) = row["place"].as_str() {
+                        e.place = place.into();
+                    }
                     e.at = epoch(&row["at"]).or(e.at);
                     e.url = e.url.or_else(|| link(&row["url"]));
                 } else {
@@ -213,14 +162,6 @@ pub(super) fn reply(src: &Source, target: &str, body: &str) -> Result<Value> {
         return service.reply(&src.target, target, body);
     }
     match src.service.as_str() {
-        "slack" => {
-            let (channel, thread) = if src.target.is_empty() {
-                target.split_once(':').ok_or("Slack reply target missing")?
-            } else {
-                (src.target.as_str(), target)
-            };
-            Ok(json!({"channel":channel,"thread_ts":thread,"text":body}))
-        }
         "generic" => Ok(json!({"target":target,"text":body})),
         _ => Err("This source does not support replies".into()),
     }

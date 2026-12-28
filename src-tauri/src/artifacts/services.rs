@@ -9,6 +9,116 @@ use url::Url;
 
 include!("../../declarations/services/index.rs");
 
+#[path = "collectors/mod.rs"]
+mod collectors;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Collector {
+    PersonalFeed,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Transport {
+    MtprotoPhone,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ErrorGrouping {
+    pub header_prefix: String,
+    pub header_suffix: String,
+    pub environment: String,
+    pub exception: String,
+    pub location: String,
+    pub cause: String,
+    pub media: Localized,
+    pub summary: Localized,
+}
+#[derive(Deserialize)]
+pub struct Localized {
+    pub en: String,
+    pub ko: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(super) struct OAuthConfig {
+    pub(super) authorize_url: String,
+    pub(super) token_url: String,
+    pub(super) client_id_suffix: String,
+    pub(super) pkce: String,
+    pub(super) scope_sets: BTreeMap<String, String>,
+    allowed_origins: Vec<String>,
+    allowed_path_prefixes: Vec<String>,
+    allowed_methods: BTreeMap<String, Vec<String>>,
+    pub(super) legacy_capsule_kind: String,
+    pub(super) authorize_params: BTreeMap<String, String>,
+}
+impl OAuthConfig {
+    pub(super) fn validate(&self, origins: &[String]) -> Result<(), String> {
+        for address in [&self.authorize_url, &self.token_url] {
+            let url = Url::parse(address).map_err(|e| e.to_string())?;
+            if url.scheme() != "https"
+                || url.host_str().is_none()
+                || !url.username().is_empty()
+                || url.password().is_some()
+                || url.fragment().is_some()
+                || url.query().is_some()
+            {
+                return Err("Invalid OAuth endpoint".into());
+            }
+        }
+        if self
+            .allowed_origins
+            .iter()
+            .any(|origin| https(origin).is_err())
+            || self.client_id_suffix.is_empty()
+            || self.pkce != "S256"
+            || self.legacy_capsule_kind.is_empty()
+            || self.allowed_origins.is_empty()
+            || self.allowed_origins.iter().any(|o| !origins.contains(o))
+            || self.allowed_path_prefixes.is_empty()
+            || self
+                .allowed_path_prefixes
+                .iter()
+                .any(|p| !p.starts_with('/') || !p.ends_with('/'))
+            || self.scope_sets.is_empty()
+            || self.scope_sets.iter().any(|(id, scope)| {
+                id.is_empty()
+                    || scope.trim().is_empty()
+                    || self.allowed_methods.get(id).is_none_or(Vec::is_empty)
+            })
+            || self.authorize_params.keys().any(|k| {
+                matches!(
+                    k.as_str(),
+                    "scope"
+                        | "state"
+                        | "client_id"
+                        | "redirect_uri"
+                        | "response_type"
+                        | "code_challenge"
+                        | "code_challenge_method"
+                )
+            })
+        {
+            return Err("Invalid OAuth permissions or PKCE settings".into());
+        }
+        Ok(())
+    }
+    pub(super) fn allows(&self, key: &str, url: &Url, method: &str) -> bool {
+        self.allowed_origins
+            .contains(&url.origin().ascii_serialization())
+            && self
+                .allowed_path_prefixes
+                .iter()
+                .any(|p| url.path().starts_with(p))
+            && self
+                .allowed_methods
+                .get(key)
+                .is_some_and(|ms| ms.iter().any(|m| m == method))
+    }
+}
+
 type Fields = BTreeMap<String, String>;
 
 #[derive(Deserialize)]
@@ -21,8 +131,10 @@ enum Auth {
         header: String,
     },
     #[serde(rename = "oauth2Loopback")]
-    OAuth2Loopback,
-    Interactive,
+    OAuth2Loopback(OAuthConfig),
+    Interactive {
+        flow: Option<Transport>,
+    },
     #[serde(rename = "poppy")]
     Discovery,
 }
@@ -35,6 +147,8 @@ pub struct Service {
     origins: Vec<String>,
     auth: Auth,
     does: Capabilities,
+    #[serde(default)]
+    actions: Vec<Action>,
     inbox_service: Option<String>,
     #[serde(default)]
     ask: Vec<Prompt>,
@@ -44,6 +158,9 @@ pub struct Service {
 
 #[derive(Deserialize)]
 struct Capabilities {
+    mime: Option<super::store::mime::Mime>,
+    schedule: Option<super::store::schedule::Schedule>,
+    rows: Option<String>,
     weather: Option<Weather>,
     notifications: Option<Feed>,
     reply: Option<Reply>,
@@ -195,6 +312,38 @@ pub(super) fn parse(data: &Value) -> Result<Service, String> {
                 .ok_or("Missing attribution URL")?,
         )?;
     }
+    let has_actions = !service.actions.is_empty();
+    if let Some(config) = service
+        .loopback()
+        .filter(|cfg| has_actions || !cfg.authorize_url.is_empty())
+    {
+        config.validate(&service.origins)?;
+        if service.does.mime.is_some() == service.does.schedule.is_some()
+            || !has_actions
+            || service.does.rows.is_none()
+            || service.inbox_service.is_none()
+        {
+            return Err("Invalid loopback capability".into());
+        }
+        for action in &service.actions {
+            let url = https(&format!("{}{}", service.origins[0], action.path))?;
+            if !action.path.starts_with('/')
+                || url.path() != action.path
+                || !config
+                    .allowed_path_prefixes
+                    .iter()
+                    .any(|p| action.path.starts_with(p))
+            {
+                return Err("Invalid capability endpoint".into());
+            }
+        }
+    } else if service.does.mime.is_some()
+        || service.does.schedule.is_some()
+        || has_actions
+        || service.does.rows.is_some()
+    {
+        return Err("Expected loopback authentication".into());
+    }
     service.validate_notifications()?;
     for origin in &service.origins {
         if https(origin)?.origin().ascii_serialization() != *origin {
@@ -241,7 +390,7 @@ fn built_ins() -> &'static [Service] {
     })
 }
 
-pub(super) fn legacy_id(provider: &str) -> Option<&'static str> {
+pub(crate) fn legacy_id(provider: &str) -> Option<&'static str> {
     built_ins()
         .iter()
         .find(|s| s.legacy_provider.as_deref() == Some(provider))
@@ -296,6 +445,12 @@ impl Service {
     }
 
     pub fn allowed(&self, base: &str, a: &Action) -> bool {
+        if !self.actions.is_empty() {
+            return base == self.origins[0]
+                && self.actions.iter().any(|item| {
+                    item.id == a.id && item.path == a.path && item.operation == a.operation
+                });
+        }
         if let Some((endpoint, op)) = self.action(&a.id) {
             return a.operation == op && base == self.origins[0] && a.path == endpoint.path;
         }
@@ -312,7 +467,7 @@ impl Service {
         send: impl FnMut(&HttpAction) -> Result<Value, String>,
     ) -> Result<Value, String> {
         let call = super::weather::public_request(self.url(self.endpoint(id)?)?, body);
-        run(self, call, id, send)
+        run_public(self, call, id, send)
     }
 }
 
@@ -332,14 +487,42 @@ fn project(source: &Value, fields: &Fields, index: Option<usize>) -> Value {
 }
 
 pub(super) fn run(
+    profile: &std::path::Path,
+    request_id: uuid::Uuid,
     service: &Service,
     mut call: HttpAction,
     id: &str,
     mut send: impl FnMut(&HttpAction) -> Result<Value, String>,
 ) -> Result<Value, String> {
+    if !service.actions.is_empty() {
+        let url = https(&format!("{}{}", service.origins[0], service.path(id)?))?;
+        if !call.requires_auth || call.url.origin() != url.origin() {
+            return Err("Invalid authenticated capability request".into());
+        }
+        call.url = url;
+    }
+    if let Some(mime) = &service.does.mime {
+        let args = call.body.take().unwrap_or(Value::Null);
+        return super::store::mime::run_for_profile(mime, profile, &call, id, &args, &mut send);
+    }
+    if let Some(schedule) = &service.does.schedule {
+        let args = call.body.take().unwrap_or(Value::Null);
+        return super::store::schedule::run(
+            schedule, service, &call, id, &args, request_id, &mut send,
+        );
+    }
     if service.does.notifications.is_some() {
         return service.execute(call, id, crate::clock::now(), send);
     }
+    run_public(service, call, id, send)
+}
+
+fn run_public(
+    service: &Service,
+    mut call: HttpAction,
+    id: &str,
+    mut send: impl FnMut(&HttpAction) -> Result<Value, String>,
+) -> Result<Value, String> {
     let e = service.endpoint(id)?;
     if service.requires_auth()
         || call.account.is_some()
@@ -424,15 +607,36 @@ struct Request {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct NameRule {
+    first: char,
+    last: char,
+    suffix: String,
+    omit_first_at: usize,
+}
+
+#[derive(Deserialize)]
+struct LocalizedSuffix {
+    ko: NameRule,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Feed {
     #[serde(flatten)]
     request: Request,
     each: String,
+    collector: Option<Collector>,
+    transport: Option<Transport>,
+    search_suffixes: Option<LocalizedSuffix>,
+    error_grouping: Option<ErrorGrouping>,
     pagination: Option<Pages>,
     #[serde(default)]
     skip: Vec<Skip>,
+    #[serde(default)]
     take: BTreeMap<String, Extract>,
+    #[serde(default)]
     title_chars: usize,
+    #[serde(default)]
     url_template: String,
 }
 
@@ -644,20 +848,90 @@ fn expand(template: &str, target: &str, id: &str) -> Result<Url, String> {
     Ok(url)
 }
 
+pub(super) fn oauth(key: &str) -> Option<(&'static str, &'static str, &'static OAuthConfig)> {
+    let mut matches = built_ins().iter().filter_map(|service| {
+        let config = service.loopback()?;
+        let (key, _) = config.scope_sets.get_key_value(key)?;
+        Some((key.as_str(), service.id.as_str(), config))
+    });
+    let found = matches.next()?;
+    matches.next().is_none().then_some(found)
+}
+
+pub(super) fn desktop_oauth() -> impl Iterator<Item = &'static OAuthConfig> {
+    built_ins().iter().filter_map(Service::loopback)
+}
+
 pub fn inbox_service(id: &str) -> Option<&'static str> {
     let service = by_id(id).ok()?;
-    service.does.notifications.as_ref()?;
+    if !service.has_feed() {
+        return None;
+    }
     service.inbox_service.as_deref()
 }
 
 pub fn notification(id: &str) -> Option<&'static Service> {
     built_ins()
         .iter()
-        .find(|s| s.inbox_service.as_deref() == Some(id) && s.does.notifications.is_some())
+        .find(|s| s.inbox_service.as_deref() == Some(id) && s.has_feed())
+}
+
+pub fn phone_account(manifest: &Value) -> bool {
+    manifest["service"]
+        .as_str()
+        .or_else(|| manifest["provider"].as_str())
+        .and_then(notification)
+        .is_some_and(|s| {
+            matches!(
+                &s.auth,
+                Auth::Interactive {
+                    flow: Some(Transport::MtprotoPhone)
+                }
+            )
+        })
 }
 
 impl Service {
+    fn loopback(&self) -> Option<&OAuthConfig> {
+        match &self.auth {
+            Auth::OAuth2Loopback(config) => Some(config),
+            _ => None,
+        }
+    }
+
+    fn has_feed(&self) -> bool {
+        self.does.notifications.is_some() || self.does.rows.is_some()
+    }
+
+    pub fn is_schedule(&self) -> bool {
+        self.does.schedule.is_some()
+    }
+
+    pub(crate) fn mail_fields(&self) -> Option<&super::store::mime::Mime> {
+        self.does.mime.as_ref()
+    }
+
+    pub(super) fn path(&self, id: &str) -> Result<&str, String> {
+        self.actions
+            .iter()
+            .find(|a| a.id == id)
+            .map(|a| a.path.as_str())
+            .ok_or_else(|| "Unknown service action".into())
+    }
+
+    pub fn error_grouping(&self) -> Option<&ErrorGrouping> {
+        self.does.notifications.as_ref()?.error_grouping.as_ref()
+    }
+
     pub fn rows<'a>(&self, raw: &'a Value) -> Result<&'a Value, String> {
+        if let Some(path) = &self.does.rows {
+            return raw
+                .pointer(path)
+                .ok_or_else(|| "Missing notification rows".into());
+        }
+        if self.personal_feed().is_some() {
+            return collectors::rows(raw);
+        }
         raw.pointer(
             &self
                 .does
@@ -669,20 +943,45 @@ impl Service {
         .ok_or_else(|| "Missing notification rows".into())
     }
 
+    fn personal_feed(&self) -> Option<&LocalizedSuffix> {
+        let feed = self.does.notifications.as_ref()?;
+        feed.collector.as_ref()?;
+        feed.search_suffixes.as_ref()
+    }
+
     pub fn asks_target(&self) -> bool {
         self.ask.iter().any(|a| a.key == "target")
+            || self
+                .does
+                .notifications
+                .as_ref()
+                .is_some_and(|f| f.transport.is_some())
     }
 
     pub fn accepts(&self, auth: &super::manifest::Auth) -> bool {
         use super::manifest::Auth as Credential;
         match (&self.auth, auth) {
             (Auth::Header { header }, Credential::Header { header: name }) => header == name,
-            (Auth::None | Auth::Bearer | Auth::Header { .. }, Credential::Bearer) => true,
+            (
+                Auth::None
+                | Auth::Bearer
+                | Auth::OAuth2Loopback(_)
+                | Auth::Interactive { .. }
+                | Auth::Header { .. },
+                Credential::Bearer,
+            ) => true,
             _ => false,
         }
     }
 
-    pub fn remembered_send_permission(&self) -> bool {
+    pub fn remembers_send(&self, action: &str) -> bool {
+        if let Some(config) = &self.does.mime {
+            return config.remembered_send_permission && action == "send";
+        }
+        action == "reply" && self.remembered_send_permission()
+    }
+
+    fn remembered_send_permission(&self) -> bool {
         self.does
             .reply
             .as_ref()
@@ -704,6 +1003,53 @@ impl Service {
             }
             return Ok(());
         };
+        if feed.collector.is_some()
+            || feed.transport.is_some()
+            || feed.error_grouping.is_some()
+            || feed.search_suffixes.is_some()
+        {
+            if !feed.take.is_empty()
+                || !feed.skip.is_empty()
+                || feed.pagination.is_some()
+                || !self.headers.is_empty()
+                || feed.request.endpoint.is_some()
+                || !feed.request.query.is_empty()
+            {
+                return Err("Choose either a request template or an isolated handler".into());
+            }
+            let valid = match (&feed.collector, &feed.transport, &self.auth) {
+                (Some(Collector::PersonalFeed), None, Auth::Bearer) => {
+                    collectors::allowed(
+                        &feed.request.path,
+                        self.does
+                            .reply
+                            .as_ref()
+                            .map(|r| (r.request.path.as_str(), r.request.method.as_str())),
+                    ) && self.personal_feed().is_some()
+                        && feed.error_grouping.is_none()
+                }
+                (
+                    None,
+                    Some(Transport::MtprotoPhone),
+                    Auth::Interactive {
+                        flow: Some(Transport::MtprotoPhone),
+                    },
+                ) => {
+                    self.does.reply.is_none()
+                        && feed.search_suffixes.is_none()
+                        && self.error_grouping().is_some()
+                        && super::phone_transport::endpoint(&self.origins[0], &feed.request.path)
+                }
+                _ => false,
+            };
+            if !valid
+                || feed.request.method != "GET"
+                || self.inbox_service.as_deref() != Some(self.id.as_str())
+            {
+                return Err("Invalid isolated notification handler".into());
+            }
+            return Ok(());
+        }
         let invalid = !(1..=250).contains(&feed.title_chars)
             || self.ask.iter().filter(|q| q.key == "target").count() != 1
             || self
@@ -772,6 +1118,9 @@ impl Service {
             .notifications
             .as_ref()
             .ok_or("Missing notifications")?;
+        if self.personal_feed().is_some() {
+            return collectors::normalize(source, raw);
+        }
         if feed.skip.iter().any(|rule| rule.excludes(raw, None)) {
             return Ok(None);
         }
@@ -797,12 +1146,13 @@ impl Service {
     }
 
     pub fn reply(&self, source: &str, target: &str, text: &str) -> Result<Value, String> {
-        Ok(self
-            .does
-            .reply
-            .as_ref()
-            .ok_or("Replies unavailable")?
-            .arguments(source, target, text))
+        let reply = self.does.reply.as_ref().ok_or("Replies unavailable")?;
+        let (source, target) = if self.personal_feed().is_some() {
+            collectors::destination(source, target)?
+        } else {
+            (source, target)
+        };
+        Ok(reply.arguments(source, target, text))
     }
 
     pub(super) fn execute(
@@ -819,6 +1169,18 @@ impl Service {
             || call.url.as_str() != format!("{}{}", self.origins[0], request.path)
         {
             return Err("Invalid authenticated request".into());
+        }
+        if let Some(Transport::MtprotoPhone) = self
+            .does
+            .notifications
+            .as_ref()
+            .and_then(|f| f.transport.as_ref())
+        {
+            return super::phone_transport::request(call, send);
+        }
+        if let Some(suffix) = self.personal_feed() {
+            let args = call.body.take().unwrap_or(Value::Null);
+            return collectors::run(&suffix.ko, &call, id, &args, &mut send);
         }
         let args = call.body.take().ok_or("Missing service inputs")?;
         let write = op == Operation::Create;

@@ -143,9 +143,7 @@ pub fn execute(
     let confirm = match effective_mode {
         Mode::Ask => true,
         Mode::Risky => {
-            let send_reply = (matches!(&provider, Some(Provider::Slack | Provider::GoogleGmail))
-                || service.is_some_and(|s| s.remembered_send_permission()))
-                && action.id == "reply"
+            let send_reply = service.is_some_and(|s| s.remembers_send(&action.id))
                 && action.operation == Operation::Create;
             let remembered = if let Some((db, _, thread)) = &originating {
                 send_reply && crate::today::bots::may_skip_ask(db, thread, "send")?
@@ -247,27 +245,16 @@ pub fn execute(
             super::github::run(&plan, &action.id, &args, &mut send)
         }
         None => match service {
-            Some(declaration) => {
-                crate::artifacts::services::run(declaration, plan, &action.id, &mut send)
-            }
+            Some(declaration) => crate::artifacts::services::run(
+                root,
+                call.request_id,
+                declaration,
+                plan,
+                &action.id,
+                &mut send,
+            ),
             None => send(&plan),
         },
-        Some(Provider::Telegram) => {
-            plan.method = "MTPROTO";
-            send(&plan)
-        }
-        Some(Provider::GoogleCalendar) => {
-            let args = plan.body.take().unwrap_or(Value::Null);
-            super::calendar::run(&plan, &action.id, &args, call.request_id, &mut send)
-        }
-        Some(Provider::GoogleGmail) => {
-            let args = plan.body.take().unwrap_or(Value::Null);
-            super::gmail::run_for_profile(root, &plan, &action.id, &args, &mut send)
-        }
-        Some(adapter @ Provider::Slack) => {
-            let args = plan.body.take().unwrap_or(Value::Null);
-            super::comments::run(&adapter, &plan, &action.id, &args, &mut send)
-        }
     };
     let state = if result.is_ok() {
         "complete"

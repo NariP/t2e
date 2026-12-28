@@ -96,7 +96,7 @@ impl Logins {
             root,
             json!({"op":"get","id":connector,"context":{"organization":org}}),
         )?;
-        if row["bundle"]["manifest"]["provider"] != "telegram" {
+        if !super::services::phone_account(&row["bundle"]["manifest"]) {
             return Err("Select the Telegram connector in this organization".into());
         }
         let mut sessions = self
@@ -216,6 +216,17 @@ fn limit_consent(consent: &Value, target: Option<&str>) -> Result<Value, String>
         _ => Err("This conversation is outside the Telegram account's allowed scope.".into()),
     }
 }
+pub(super) fn request(
+    mut call: HttpAction,
+    mut send: impl FnMut(&HttpAction) -> Result<Value, String>,
+) -> Result<Value, String> {
+    call.method = "MTPROTO";
+    send(&call)
+}
+const UNREAD_ENDPOINT: &str = "https://telegram.org/unread";
+pub(super) fn endpoint(origin: &str, path: &str) -> bool {
+    format!("{origin}{path}") == UNREAD_ENDPOINT
+}
 pub fn collect(bytes: &[u8], action: &HttpAction) -> Result<Value, String> {
     collect_with(bytes, action, |cap| transport::run("unread", cap, ""))
 }
@@ -224,7 +235,7 @@ pub fn collect_with(
     action: &HttpAction,
     read: impl FnOnce(&Value) -> Result<Value, String>,
 ) -> Result<Value, String> {
-    if action.url.as_str() != "https://telegram.org/unread" || action.method != "MTPROTO" {
+    if action.url.as_str() != UNREAD_ENDPOINT || action.method != "MTPROTO" {
         return Err("Telegram account cannot be used for this endpoint.".into());
     }
     let mut cap: Value =

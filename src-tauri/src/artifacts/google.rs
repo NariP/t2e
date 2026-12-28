@@ -1,3 +1,4 @@
+use super::services::OAuthConfig;
 use crate::{
     organizations::vault::{self, Keychain},
     profile::ProfileRoot,
@@ -24,38 +25,46 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 const CLIENT_REF: &str = "cfd5e01b-b8f9-494d-922a-9209c9d70dd1";
-const CAPSULE: &str = "t2e.google-oauth.v1";
 #[derive(Clone, Deserialize, Serialize)]
 struct Client {
     client_id: String,
     #[serde(default)]
     client_secret: String,
 }
-#[derive(Clone, Copy, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Service {
-    CalendarRead,
-    CalendarEdit,
-    Gmail,
-    GmailEdit,
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(transparent)]
+pub struct Service {
+    key: &'static str,
+    #[serde(skip)]
+    id: &'static str,
+    #[serde(skip)]
+    config: &'static OAuthConfig,
+}
+
+impl<'de> Deserialize<'de> for Service {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Self::try_from(String::deserialize(d)?).map_err(serde::de::Error::custom)
+    }
+}
+
+impl TryFrom<String> for Service {
+    type Error = String;
+    fn try_from(key: String) -> Result<Self, String> {
+        let (key, id, config) = super::services::oauth(&key).ok_or("Unknown account permission")?;
+        Ok(Self { key, id, config })
+    }
 }
 impl Service {
     fn scopes(self) -> &'static str {
-        match self {
-            Self::CalendarRead => "https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events.readonly",
-            Self::CalendarEdit => "https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events",
-            Self::Gmail => "https://www.googleapis.com/auth/gmail.readonly",
-            Self::GmailEdit => "https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.send",
-        }
+        &self.config.scope_sets[self.key]
     }
     fn name(self) -> &'static str {
-        match self {
-            Self::Gmail | Self::GmailEdit => "google-gmail",
-            _ => "google-calendar",
-        }
+        self.id
     }
 }
-fn parse_client(bytes: &[u8]) -> Result<Client, String> {
+
+fn parse_client(config: &OAuthConfig, bytes: &[u8]) -> Result<Client, String> {
     #[derive(Deserialize)]
     struct File {
         installed: Client,
@@ -64,12 +73,9 @@ fn parse_client(bytes: &[u8]) -> Result<Client, String> {
         return Err("Desktop client settings exceed 64 KB".into());
     }
     let file: File = serde_json::from_slice(bytes)
-        .map_err(|_| "Choose the JSON settings of a Google Desktop app client")?;
+        .map_err(|_| "Choose the JSON settings of an OAuth Desktop app client")?;
     if file.installed.client_id.len() > 256
-        || !file
-            .installed
-            .client_id
-            .ends_with(".apps.googleusercontent.com")
+        || !file.installed.client_id.ends_with(&config.client_id_suffix)
         || !file
             .installed
             .client_id
@@ -77,7 +83,7 @@ fn parse_client(bytes: &[u8]) -> Result<Client, String> {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'))
         || file.installed.client_secret.len() > 512
     {
-        return Err("Invalid Google desktop client ID or secret".into());
+        return Err("Invalid OAuth desktop client ID or secret".into());
     }
     Ok(file.installed)
 }
@@ -92,23 +98,34 @@ struct Authorization {
     verifier: Zeroizing<String>,
 }
 impl Authorization {
-    fn new(client: &Client, redirect: &str, service: Service) -> Result<Self, String> {
+    fn new(
+        client: &Client,
+        redirect: &str,
+        config: &OAuthConfig,
+        key: &str,
+    ) -> Result<Self, String> {
+        if !client.client_id.ends_with(&config.client_id_suffix) || config.pkce != "S256" {
+            return Err("Invalid desktop client or PKCE method".into());
+        }
+        let scopes = config
+            .scope_sets
+            .get(key)
+            .ok_or("Unknown account permission")?;
         let state = random()?;
         let verifier = Zeroizing::new(random()?);
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-        let mut url = Url::parse("https://accounts.google.com/o/oauth2/v2/auth")
-            .map_err(|e| e.to_string())?;
-        url.query_pairs_mut().extend_pairs([
-            ("client_id", client.client_id.as_str()),
-            ("redirect_uri", redirect),
-            ("response_type", "code"),
-            ("scope", service.scopes()),
-            ("state", &state),
-            ("code_challenge_method", "S256"),
-            ("code_challenge", &challenge),
-            ("access_type", "offline"),
-            ("prompt", "consent"),
-        ]);
+        let mut url = Url::parse(&config.authorize_url).map_err(|e| e.to_string())?;
+        url.query_pairs_mut()
+            .extend_pairs([
+                ("client_id", client.client_id.as_str()),
+                ("redirect_uri", redirect),
+                ("response_type", "code"),
+                ("scope", scopes.as_str()),
+                ("state", &state),
+                ("code_challenge_method", config.pkce.as_str()),
+                ("code_challenge", &challenge),
+            ])
+            .extend_pairs(&config.authorize_params);
         Ok(Self {
             url,
             state,
@@ -117,7 +134,7 @@ impl Authorization {
     }
     fn callback(&self, target: &str) -> Result<String, String> {
         if !target.starts_with("/callback?") {
-            return Err("Wrong Google callback path".into());
+            return Err("Wrong OAuth callback path".into());
         }
         let url =
             Url::parse(&format!("http://127.0.0.1{target}")).map_err(|_| "Invalid callback")?;
@@ -131,7 +148,7 @@ impl Authorization {
             return Err("Incorrect OAuth state".into());
         }
         if fields.contains_key("error") {
-            return Err("Google sign-in was declined".into());
+            return Err("Sign-in was declined".into());
         }
         fields
             .get("code")
@@ -149,7 +166,7 @@ fn token_form(client: &Client, fields: &[(&str, &str)]) -> Zeroizing<String> {
     data.extend_pairs(fields.iter().copied());
     Zeroizing::new(data.finish())
 }
-fn post_form(form: &str) -> Result<Value, String> {
+fn post_form(config: &OAuthConfig, form: &str) -> Result<Value, String> {
     let mut child = crate::process_guard::ChildGuard::new(
         Command::new("/usr/bin/curl")
             .args([
@@ -170,14 +187,14 @@ fn post_form(form: &str) -> Result<Value, String> {
                 "--data-binary",
                 "@-",
                 "--url",
-                "https://oauth2.googleapis.com/token",
+                config.token_url.as_str(),
             ])
             .process_group(0)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|_| "Could not contact Google's token service")?,
+            .map_err(|_| "Could not contact OAuth token service")?,
     );
     let mut input = child
         .stdin
@@ -185,7 +202,7 @@ fn post_form(form: &str) -> Result<Value, String> {
         .ok_or("Token request input unavailable")?;
     if input.write_all(form.as_bytes()).is_err() {
         drop(input);
-        return Err("Google token exchange failed".into());
+        return Err("OAuth token exchange failed".into());
     }
     drop(input);
     let mut bytes = Zeroizing::new(Vec::new());
@@ -196,14 +213,14 @@ fn post_form(form: &str) -> Result<Value, String> {
         .take(65537)
         .read_to_end(&mut bytes);
     if read.is_err() || bytes.len() > 65536 {
-        return Err("Google token response unavailable".into());
+        return Err("OAuth token response unavailable".into());
     }
     let status = child.wait().map_err(|e| e.to_string())?;
     let _ = child.disarm();
     if !status.success() {
-        return Err("Google rejected the token request. Reconnect the account.".into());
+        return Err("OAuth rejected the token request. Reconnect the account.".into());
     }
-    serde_json::from_slice(&bytes).map_err(|_| "Google returned an invalid token response".into())
+    serde_json::from_slice(&bytes).map_err(|_| "OAuth returned an invalid token response".into())
 }
 #[derive(Serialize, Deserialize)]
 struct Capsule {
@@ -218,11 +235,11 @@ fn access(data: &Value, now: i64) -> Result<(String, i64), String> {
     let token = data["access_token"]
         .as_str()
         .filter(|s| !s.is_empty() && s.len() <= 16384)
-        .ok_or("Google returned no access token")?;
+        .ok_or("OAuth returned no access token")?;
     let lifetime = data["expires_in"]
         .as_i64()
         .filter(|n| (1..=2_592_000).contains(n))
-        .ok_or("Invalid Google token lifetime")?;
+        .ok_or("Invalid OAuth token lifetime")?;
     if !data["token_type"]
         .as_str()
         .is_some_and(|v| v.eq_ignore_ascii_case("bearer"))
@@ -241,15 +258,15 @@ impl Capsule {
     fn issue(client: Client, service: Service, data: Value, now: i64) -> Result<Self, String> {
         let (access, expires_at) = access(&data, now)?;
         if !grant_ok(data["scope"].as_str().unwrap_or(""), service) {
-            return Err("Google did not grant the requested permissions".into());
+            return Err("OAuth did not grant the requested permissions".into());
         }
         let refresh = data["refresh_token"]
             .as_str()
             .filter(|s| !s.is_empty() && s.len() <= 16384)
-            .ok_or("Google did not grant offline access")?
+            .ok_or("OAuth did not grant offline access")?
             .into();
         Ok(Self {
-            kind: CAPSULE.into(),
+            kind: service.config.legacy_capsule_kind.clone(),
             client,
             service,
             access,
@@ -258,23 +275,8 @@ impl Capsule {
         })
     }
     fn allows(&self, url: &Url, method: &str) -> bool {
-        if self.kind != CAPSULE
-            || url.origin().ascii_serialization() != "https://www.googleapis.com"
-        {
-            return false;
-        }
-        match self.service {
-            Service::CalendarRead => method == "GET" && url.path().starts_with("/calendar/v3/"),
-            Service::CalendarEdit => {
-                matches!(method, "GET" | "POST" | "PATCH" | "DELETE")
-                    && url.path().starts_with("/calendar/v3/")
-            }
-            Service::Gmail => method == "GET" && url.path().starts_with("/gmail/v1/users/me/"),
-            Service::GmailEdit => {
-                matches!(method, "GET" | "POST" | "DELETE")
-                    && url.path().starts_with("/gmail/v1/users/me/")
-            }
-        }
+        let config = self.service.config;
+        self.kind == config.legacy_capsule_kind && config.allows(self.service.key, url, method)
     }
     fn refresh_if_needed(
         &mut self,
@@ -296,7 +298,7 @@ impl Capsule {
             .as_str()
             .is_some_and(|s| !grant_ok(s, self.service))
         {
-            return Err("The account's Google permissions have changed".into());
+            return Err("The account's OAuth permissions have changed".into());
         }
         (self.access, self.expires_at) = access(&data, now)?;
         if let Some(rotated) = data["refresh_token"].as_str().filter(|s| !s.is_empty()) {
@@ -307,7 +309,7 @@ impl Capsule {
 }
 fn save_capsule(root: &Path, id: &str, cap: &Capsule) -> Result<(), String> {
     let bytes =
-        Zeroizing::new(serde_json::to_vec(cap).map_err(|_| "Could not encode Google account")?);
+        Zeroizing::new(serde_json::to_vec(cap).map_err(|_| "Could not encode OAuth account")?);
     vault::write_secret(root, &Keychain, id, &bytes)
 }
 pub fn resolve(
@@ -318,24 +320,27 @@ pub fn resolve(
     method: &str,
 ) -> Result<Zeroizing<String>, String> {
     let parse = |bytes: &[u8]| {
-        serde_json::from_slice::<Capsule>(bytes).map_err(|_| "Invalid Google account credential")
+        serde_json::from_slice::<Capsule>(bytes).map_err(|_| "Invalid OAuth account credential")
     };
     let mut cap = parse(bytes)?;
     if !cap.allows(url, method) {
-        return Err("This Google account is not authorized for that API and operation".into());
+        return Err("This OAuth account is not authorized for that API and operation".into());
     }
     let now = chrono::Utc::now().timestamp();
     if cap.expires_at <= now + 30 {
         static REFRESH: Mutex<()> = Mutex::new(());
         let _lock = REFRESH
             .lock()
-            .map_err(|_| "Google credential storage busy")?;
+            .map_err(|_| "OAuth credential storage busy")?;
         let fresh = vault::read_secret(root, &Keychain, id)?;
         cap = parse(&fresh)?;
         if !cap.allows(url, method) {
-            return Err("The Google account permissions changed".into());
+            return Err("The OAuth account permissions changed".into());
         }
-        if cap.refresh_if_needed(chrono::Utc::now().timestamp(), post_form)? {
+        let config = cap.service.config;
+        if cap.refresh_if_needed(chrono::Utc::now().timestamp(), |form| {
+            post_form(config, form)
+        })? {
             save_capsule(root, id, &cap)?;
         }
     }
@@ -387,7 +392,7 @@ fn read_callback(
 }
 fn interactive(root: &Path, id: Uuid, service: Service, stop: &AtomicBool) -> Result<(), String> {
     let client: Client = serde_json::from_slice(&vault::read_secret(root, &Keychain, CLIENT_REF)?)
-        .map_err(|_| "Import your Google desktop client JSON first")?;
+        .map_err(|_| "Import your OAuth desktop client JSON first")?;
     let server = TcpListener::bind(("127.0.0.1", 0))
         .map_err(|_| "Could not open a loopback sign-in callback")?;
     server.set_nonblocking(true).map_err(|e| e.to_string())?;
@@ -408,10 +413,10 @@ fn interactive(root: &Path, id: Uuid, service: Service, stop: &AtomicBool) -> Re
             let deadline = Instant::now() + Duration::from_secs(180);
             let code = loop {
                 if stop.load(Ordering::Acquire) {
-                    return Err("Google sign-in canceled".into());
+                    return Err("OAuth sign-in canceled".into());
                 }
                 if Instant::now() >= deadline {
-                    return Err("Google sign-in expired".into());
+                    return Err("OAuth sign-in expired".into());
                 }
                 match server.accept() {
                     Ok((mut stream, addr)) if addr.ip().is_loopback() => {
@@ -424,9 +429,7 @@ fn interactive(root: &Path, id: Uuid, service: Service, stop: &AtomicBool) -> Re
                         let _ = write!(stream, "HTTP/1.1 {msg}");
                         match result {
                             Ok(code) => break Zeroizing::new(code),
-                            Err(reason) if reason == "Google sign-in was declined" => {
-                                return Err(reason)
-                            }
+                            Err(reason) if reason == "Sign-in was declined" => return Err(reason),
                             _ => (),
                         }
                     }
@@ -439,7 +442,7 @@ fn interactive(root: &Path, id: Uuid, service: Service, stop: &AtomicBool) -> Re
             };
             Ok(code)
         },
-        post_form,
+        |form| post_form(service.config, form),
     )?;
     save_capsule(root, &id.to_string(), &cap)
 }
@@ -452,13 +455,13 @@ fn sign_in(
     exchange: impl FnOnce(&str) -> Result<Value, String>,
 ) -> Result<Capsule, String> {
     if stop.load(Ordering::Acquire) {
-        return Err("Google sign-in canceled".into());
+        return Err("OAuth sign-in canceled".into());
     }
     let redirect = format!("http://{host}/callback");
-    let auth = Authorization::new(&client, &redirect, service)?;
+    let auth = Authorization::new(&client, &redirect, service.config, service.key)?;
     let code = browser(&auth)?;
     if stop.load(Ordering::Acquire) {
-        return Err("Google sign-in canceled".into());
+        return Err("OAuth sign-in canceled".into());
     }
     let payload = token_form(
         &client,
@@ -476,7 +479,7 @@ fn sign_in(
         chrono::Utc::now().timestamp(),
     )?;
     if stop.load(Ordering::Acquire) {
-        return Err("Google sign-in canceled".into());
+        return Err("OAuth sign-in canceled".into());
     }
     Ok(cap)
 }
@@ -484,8 +487,8 @@ fn sign_in(
 #[tauri::command]
 pub async fn google_import_client(root: tauri::State<'_, ProfileRoot>) -> Result<bool, String> {
     let Some(file) = rfd::AsyncFileDialog::new()
-        .set_title("Choose Google Desktop app client JSON")
-        .add_filter("Google OAuth Desktop client", &["json"])
+        .set_title("Choose OAuth Desktop app client JSON")
+        .add_filter("OAuth Desktop client", &["json"])
         .pick_file()
         .await
     else {
@@ -500,7 +503,9 @@ pub async fn google_import_client(root: tauri::State<'_, ProfileRoot>) -> Result
             .take(65537)
             .read_to_end(&mut bytes)
             .map_err(|e| e.to_string())?;
-        let client = parse_client(&bytes)?;
+        let client = super::services::desktop_oauth()
+            .find_map(|config| parse_client(config, &bytes).ok())
+            .ok_or("Choose a supported desktop OAuth client file.")?;
         vault::write_secret(
             &root,
             &Keychain,
@@ -616,7 +621,7 @@ pub async fn google_authorize(
     {
         let mut flows = active().lock().map_err(|_| "Sign-in unavailable")?;
         if flows.contains_key(&session) {
-            return Err("Google sign-in already active".into());
+            return Err("OAuth sign-in already active".into());
         }
         flows.insert(session, stop.clone());
     }

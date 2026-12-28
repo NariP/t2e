@@ -454,6 +454,8 @@ fn legacy_notification_manifests_resolve_without_rewriting() {
     let file = folder.path().join("artifact.json");
     for (id, base, path) in [
         ("figma", "https://api.figma.com", "/v1/files"),
+        ("slack", "https://slack.com", "/api/conversations.history"),
+        ("telegram", "https://telegram.org", "/unread"),
         ("notion", "https://api.notion.com", "/v1/comments"),
     ] {
         let raw = json!({"schemaVersion":1,"packageId":id,"name":"Comments","version":"1.0.0","kind":"connector","provider":id,"baseUrl":base,"requiresAuth":true,"actions":[{"id":"collect","title":"Read","operation":"read","path":path}]});

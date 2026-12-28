@@ -1,32 +1,13 @@
-#[path = "comments/personal.rs"]
 mod personal;
-use super::{
-    execution::HttpAction,
-    manifest::{Action, Operation, Provider},
-};
+use super::HttpAction;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use url::Url;
 
-fn base(provider: &Provider) -> Result<&'static str, String> {
-    match provider {
-        Provider::Slack => Ok("https://slack.com"),
-        _ => Err("Unknown comment provider".into()),
-    }
+pub(super) fn allowed(read: &str, write: Option<(&str, &str)>) -> bool {
+    read == "/api/conversations.history" && write == Some(("/api/chat.postMessage", "POST"))
 }
-pub fn allowed(provider: &Provider, url: &str, a: &Action) -> bool {
-    let expected = match provider {
-        Provider::Slack if a.id == "reply" => "/api/chat.postMessage",
-        Provider::Slack => "/api/conversations.history",
-        _ => return false,
-    };
-    a.path == expected
-        && base(provider).ok() == Some(url)
-        && matches!(
-            (a.id.as_str(), &a.operation),
-            ("collect", Operation::Read) | ("reply", Operation::Create)
-        )
-}
+
 fn token(data: &Value, key: &str) -> Result<String, String> {
     let s = data[key]
         .as_str()
@@ -46,27 +27,25 @@ fn message(s: Option<&str>) -> Result<&str, String> {
     s.filter(|v| !v.trim().is_empty() && v.len() <= 16000)
         .ok_or_else(|| "Enter a reply of up to 16 KB".into())
 }
-fn endpoint(url: &str, path: &str) -> Result<Url, String> {
-    Url::parse(url)
-        .and_then(|u| u.join(path))
+fn endpoint(url: &Url, path: &str) -> Result<Url, String> {
+    url.join(path)
         .map_err(|_| "Invalid provider endpoint".into())
 }
 fn response(
-    provider: &Provider,
     call: &HttpAction,
     send: &mut impl FnMut(&HttpAction) -> Result<Value, String>,
 ) -> Result<Value, String> {
     let value = send(call)?;
-    if matches!(provider, Provider::Slack) && value["ok"] != true {
+    if value["ok"] != true {
         let code = value["error"]
             .as_str()
             .filter(|s| s.len() < 120 && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
             .unwrap_or("invalid_response");
-        return Err(format!("Slack returned {code}"));
+        return Err(format!("The messaging service returned {code}"));
     }
     Ok(value)
 }
-fn slack_search(
+fn search(
     plan: &HttpAction,
     phrase: &str,
     send: &mut impl FnMut(&HttpAction) -> Result<Value, String>,
@@ -74,7 +53,7 @@ fn slack_search(
     let mut rows = vec![];
     for page in 1..=20 {
         let mut call = plan.clone();
-        call.url = endpoint("https://slack.com", "/api/search.messages")?;
+        call.url = endpoint(&plan.url, "/api/search.messages")?;
         call.url
             .query_pairs_mut()
             .append_pair("query", phrase)
@@ -82,11 +61,11 @@ fn slack_search(
             .append_pair("sort", "timestamp")
             .append_pair("sort_dir", "desc")
             .append_pair("page", &page.to_string());
-        let result = response(&Provider::Slack, &call, send)?;
+        let result = response(&call, send)?;
         rows.extend(
             result["messages"]["matches"]
                 .as_array()
-                .ok_or("Slack returned invalid search results")?
+                .ok_or("The messaging service returned invalid search results")?
                 .iter()
                 .cloned(),
         );
@@ -98,9 +77,12 @@ fn slack_search(
             return Ok(rows);
         }
     }
-    Err("Slack search returned too many pages; restrict the source to a channel".into())
+    Err(
+        "The messaging service search returned too many pages; restrict the source to a channel"
+            .into(),
+    )
 }
-fn slack_history(
+fn history(
     plan: &HttpAction,
     send: &mut impl FnMut(&HttpAction) -> Result<Value, String>,
 ) -> Result<Vec<Value>, String> {
@@ -112,11 +94,11 @@ fn slack_history(
         if !cursor.is_empty() {
             call.url.query_pairs_mut().append_pair("cursor", &cursor);
         }
-        let result = response(&Provider::Slack, &call, send)?;
+        let result = response(&call, send)?;
         rows.extend(
             result["messages"]
                 .as_array()
-                .ok_or("Slack returned an invalid history")?
+                .ok_or("The messaging service returned an invalid history")?
                 .iter()
                 .cloned(),
         );
@@ -128,29 +110,27 @@ fn slack_history(
             return Ok(rows);
         }
         if !seen.insert(cursor.clone()) {
-            return Err("Slack repeated a page cursor".into());
+            return Err("The messaging service repeated a page cursor".into());
         }
     }
-    Err("Slack history is too large; narrow the selected interval".into())
+    Err("The messaging service history is too large; narrow the selected interval".into())
 }
-pub fn run(
-    provider: &Provider,
+pub(super) fn run(
+    rule: &super::NameRule,
     plan: &HttpAction,
     action: &str,
     args: &Value,
     send: &mut impl FnMut(&HttpAction) -> Result<Value, String>,
 ) -> Result<Value, String> {
-    let root = base(provider)?;
     let mut call = plan.clone();
     call.body = None;
-    match (provider, action) {
-        (Provider::Slack, "collect") => {
+    match action {
+        "collect" => {
             call.method = "GET";
             if args["target"].as_str().unwrap_or("").is_empty() {
-                return personal::collect(&call, send);
+                return personal::collect(rule, &call, send);
             }
             let channel = token(args, "target")?;
-            call.url = endpoint(root, "/api/conversations.history")?;
             let oldest = (chrono::Utc::now() - chrono::Duration::days(2))
                 .timestamp()
                 .to_string();
@@ -159,21 +139,90 @@ pub fn run(
                 .append_pair("channel", &channel)
                 .append_pair("limit", "100")
                 .append_pair("oldest", &oldest);
-            let mut rows = slack_history(&call, send)?;
+            let mut rows = history(&call, send)?;
             for r in &mut rows {
                 r["channel"] = json!({"id":channel});
             }
-            personal::enrich_slack_rows(&call, &mut rows, Default::default(), send);
+            personal::enrich_rows(&call, &mut rows, Default::default(), send);
             Ok(json!({"messages":rows}))
         }
-        (Provider::Slack, "reply") => {
+        "reply" => {
             call.method = "POST";
-            call.url = endpoint(root, "/api/chat.postMessage")?;
             call.body = Some(
                 json!({"channel":token(args,"channel")?,"thread_ts":token(args,"thread_ts")?,"text":message(args["text"].as_str())?}),
             );
-            response(provider, &call, send)
+            response(&call, send)
         }
         _ => Err("Unknown comment connector action".into()),
+    }
+}
+
+pub(super) fn rows(input: &Value) -> Result<&Value, String> {
+    let messages = &input["messages"];
+    let rows = if messages["matches"].is_array() {
+        &messages["matches"]
+    } else {
+        messages
+    };
+    if !rows.is_array() {
+        return Err("Missing notification rows".into());
+    }
+    Ok(rows)
+}
+
+pub(super) fn normalize(source: &str, raw: &Value) -> Result<Option<Value>, String> {
+    let field = |key: &str| raw[key].as_str().unwrap_or_default().to_owned();
+
+    if raw["channel"]["id"]
+        .as_str()
+        .is_some_and(|id| !source.is_empty() && id != source)
+    {
+        return Ok(None);
+    }
+    let mut id = field("ts");
+    let sender = [
+        &raw["senderName"],
+        &raw["username"],
+        &raw["bot_profile"]["name"],
+        &raw["user"],
+    ]
+    .into_iter()
+    .filter_map(Value::as_str)
+    .map(str::trim)
+    .find(|name| !name.is_empty())
+    .unwrap_or_default()
+    .to_owned();
+    let body = field("text");
+    let title: String = body.chars().take(150).collect();
+    let mut target = raw["thread_ts"].as_str().unwrap_or(&id).to_owned();
+    if source.is_empty() {
+        let channel = raw["channel"]["id"]
+            .as_str()
+            .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_alphanumeric()))
+            .ok_or("Feed notification missing its originating channel")?;
+        if id.is_empty() {
+            return Err("Missing notification timestamp".into());
+        }
+        target = format!("{channel}:{}", target);
+        id = if raw["discussion"] == true {
+            format!("{}:talk", target)
+        } else {
+            format!("{channel}:{}", id)
+        };
+    }
+    Ok(Some(
+        json!({"id":id,"sender":sender,"body":body,"title":title,"target":target,"place":raw["channel"]["name"]}),
+    ))
+}
+pub(super) fn destination<'a>(
+    source: &'a str,
+    target: &'a str,
+) -> Result<(&'a str, &'a str), String> {
+    if source.is_empty() {
+        target
+            .split_once(':')
+            .ok_or_else(|| "Missing reply target.".into())
+    } else {
+        Ok((source, target))
     }
 }

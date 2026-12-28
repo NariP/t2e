@@ -55,16 +55,7 @@ export type Manifest = {
   engine?: unknown;
   auth?: "basic" | { header: string };
   service?: string;
-  provider?:
-    | "recordLookup"
-    | "telegram"
-    | "deployment"
-    | "githubPulls"
-    | "cloudResources"
-    | "generation"
-    | "googleCalendar"
-    | "googleGmail"
-    | "slack";
+  provider?: "recordLookup" | "deployment" | "githubPulls" | "cloudResources" | "generation";
   actions?: Action[];
   steps?: (string | FlowStep)[];
   calls?: ToolStep[];
@@ -91,90 +82,6 @@ export type Artifact = {
   folder: string;
   bundle: Bundle;
 };
-export function calendarBundle(): Bundle {
-  return {
-    files: {},
-    manifest: {
-      schemaVersion: 1,
-      packageId: "google-calendar",
-      name: "Google Calendar",
-      version: "1.0.0",
-      kind: "connector",
-      provider: "googleCalendar",
-      baseUrl: "https://www.googleapis.com",
-      requiresAuth: true,
-      actions: [
-        {
-          id: "today",
-          title: "Today's calendar",
-          operation: "read",
-          path: "/calendar/v3/users/me/calendarList",
-        },
-        { id: "list", title: "List events", operation: "read", path: "/calendar/v3/calendars" },
-        { id: "get", title: "Get event", operation: "read", path: "/calendar/v3/calendars" },
-        {
-          id: "create",
-          title: "Create event",
-          operation: "create",
-          path: "/calendar/v3/calendars",
-        },
-        {
-          id: "update",
-          title: "Update event",
-          operation: "update",
-          path: "/calendar/v3/calendars",
-        },
-        {
-          id: "delete",
-          title: "Delete event",
-          operation: "delete",
-          path: "/calendar/v3/calendars",
-        },
-      ],
-    },
-  };
-}
-export function gmailBundle(): Bundle {
-  return {
-    files: {},
-    manifest: {
-      schemaVersion: 1,
-      packageId: "google-gmail",
-      name: "Gmail",
-      version: "1.0.0",
-      kind: "connector",
-      provider: "googleGmail",
-      baseUrl: "https://www.googleapis.com",
-      requiresAuth: true,
-      actions: [
-        {
-          id: "unread",
-          title: "Unread mail",
-          operation: "read",
-          path: "/gmail/v1/users/me/messages",
-        },
-        {
-          id: "important",
-          title: "Important unread mail",
-          operation: "read",
-          path: "/gmail/v1/users/me/messages",
-        },
-        {
-          id: "send",
-          title: "Send mail",
-          operation: "create",
-          path: "/gmail/v1/users/me/messages/send",
-        },
-        {
-          id: "delete",
-          title: "Delete mail",
-          operation: "delete",
-          path: "/gmail/v1/users/me/messages",
-        },
-      ],
-    },
-  };
-}
 const resourceServices = {
   githubResources: ["github", "GitHub repositories", "https://api.github.com", "/user/repos"],
   gcpResources: [
@@ -203,10 +110,6 @@ export const serviceNames = {
   oracleResources: resourceServices.oracleResources[1],
   sentryResources: resourceServices.sentryResources[1],
   clarityResources: resourceServices.clarityResources[1],
-  telegram: "Telegram",
-  googleCalendar: "Google Calendar",
-  googleGmail: "Gmail",
-  slack: "Slack",
   ...(Object.fromEntries(notifications.map((spec) => [spec.id, spec.names.en])) as Record<
     keyof typeof notificationDeclarations,
     string
@@ -231,74 +134,47 @@ export function serviceBundle(id: ServiceId): Bundle {
       },
     };
   }
-  if (id === "telegram")
-    return {
-      files: {},
-      manifest: {
-        schemaVersion: 1,
-        packageId: "telegram",
-        name: "Telegram",
-        version: "1.0.0",
-        kind: "connector",
-        provider: "telegram",
-        baseUrl: "https://telegram.org",
-        requiresAuth: true,
-        actions: [
-          { id: "collect", title: "Unread Telegram messages", operation: "read", path: "/unread" },
-        ],
-      },
-    };
-
-  if (id === "googleCalendar") return calendarBundle();
-  if (id === "googleGmail") return gmailBundle();
-  if (id !== "slack") {
-    const declaration = notificationDeclarations[id];
-    const { notifications, reply } = declaration.does;
-    const header = "header" in declaration.auth ? declaration.auth.header : undefined;
-    return {
-      files: {},
-      manifest: {
-        schemaVersion: 1,
-        packageId: declaration.id,
-        name: declaration.names.en,
-        version: "1.0.0",
-        kind: "connector",
-        service: declaration.id,
-        baseUrl: declaration.origins[0],
-        requiresAuth: declaration.auth.kind !== "none",
-        ...(header ? { auth: { header } } : {}),
-        actions: [
-          {
-            id: "collect",
-            title: "Read notifications",
-            operation: "read",
-            path: notifications.path,
-          },
-          { id: "reply", title: "Reply", operation: "create", path: reply.path },
-        ],
-      },
-    };
-  }
+  const declaration = notificationDeclarations[id];
+  const header = "header" in declaration.auth ? declaration.auth.header : undefined;
+  const actions: Action[] =
+    "actions" in declaration
+      ? declaration.actions.map((a) => ({
+          ...a,
+          operation: a.operation as Action["operation"],
+        }))
+      : (() => {
+          const feed =
+            "notifications" in declaration.does ? declaration.does.notifications : undefined;
+          const reply = "reply" in declaration.does ? declaration.does.reply : undefined;
+          return [
+            ...(feed
+              ? [
+                  {
+                    id: "collect",
+                    title: "title" in feed ? feed.title : "Read notifications",
+                    operation: "read" as const,
+                    path: feed.path,
+                  },
+                ]
+              : []),
+            ...(reply
+              ? [{ id: "reply", title: "Reply", operation: "create" as const, path: reply.path }]
+              : []),
+          ];
+        })();
   return {
     files: {},
     manifest: {
       schemaVersion: 1,
-      packageId: id,
-      name: serviceNames[id],
+      packageId: declaration.id,
+      name: declaration.names.en,
       version: "1.0.0",
       kind: "connector",
-      provider: id,
-      baseUrl: "https://slack.com",
-      requiresAuth: true,
-      actions: [
-        {
-          id: "collect",
-          title: "Read notifications",
-          operation: "read",
-          path: "/api/conversations.history",
-        },
-        { id: "reply", title: "Reply", operation: "create", path: "/api/chat.postMessage" },
-      ],
+      service: declaration.id,
+      baseUrl: declaration.origins[0],
+      requiresAuth: declaration.auth.kind !== "none",
+      ...(header ? { auth: { header } } : {}),
+      actions,
     },
   };
 }

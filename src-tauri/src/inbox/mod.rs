@@ -19,15 +19,7 @@ pub(crate) fn database(root: &Path) -> Result<rusqlite::Connection> {
     workspace::model::database(root)
 }
 pub(crate) fn provider_service(provider: &str) -> Option<&str> {
-    if let Some(format) = artifacts::services::inbox_service(provider) {
-        return Some(format);
-    }
-    match provider {
-        "googleGmail" => Some("gmail"),
-        "googleCalendar" => Some("calendar"),
-        "slack" | "telegram" => Some(provider),
-        _ => None,
-    }
+    artifacts::services::inbox_service(artifacts::services::legacy_id(provider).unwrap_or(provider))
 }
 
 fn validate_connector(root: &Path, org: &str, src: &Source) -> Result<Value> {
@@ -138,15 +130,14 @@ fn collect_source(
     let zone = crate::clock::user_zone(&root.0);
     let requested_day = crate::clock::today(&root.0);
     let snapshot = (|| {
-        let manifest = validate_connector(&root.0, org, &src)?;
-        let input = match (manifest["provider"].as_str(), src.service.as_str()) {
-            (_, kind)
-                if artifacts::services::notification(kind).is_some_and(|s| s.asks_target()) =>
-            {
+        validate_connector(&root.0, org, &src)?;
+        let input = match src.service.as_str() {
+            kind if artifacts::services::notification(kind).is_some_and(|s| s.asks_target()) => {
                 Some(json!({"target":src.target}))
             }
-            (Some("googleCalendar"), "calendar") => Some(calendar::bounds(requested_day, zone)?),
-            (Some(_), "slack" | "telegram") => Some(json!({"target":src.target})),
+            kind if artifacts::services::notification(kind).is_some_and(|s| s.is_schedule()) => {
+                Some(calendar::bounds(requested_day, zone)?)
+            }
             _ => None,
         };
         let call = model::connector_call(

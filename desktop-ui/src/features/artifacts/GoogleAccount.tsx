@@ -7,8 +7,9 @@ import { attempt } from "@/lib/attempt";
 import type { NativeCommandReplies } from "@/lib/ipc.generated";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
+import { loopbackService } from "#notification-declarations";
 import { bindConnector } from "../organizations/connector-policy";
-import { useText } from "../organizations/language";
+import { useDisplayLanguage, useText } from "../organizations/language";
 import { saveAccount } from "../organizations/policy";
 import { updateDirectory } from "../organizations/store";
 import type { Artifact } from "./author";
@@ -22,21 +23,16 @@ export function GoogleAccount(props: GoogleAccountProps) {
 
 function GoogleAccountForm({ item, organization, onConnected }: GoogleAccountProps) {
   const t = useText();
-  const [label, setLabel] = useState(item.bundle.manifest.name);
-  const isMail = item.bundle.manifest.provider === "googleGmail";
-  const permissionLabel = isMail
-    ? t("Gmail permissions", "Gmail 권한")
-    : t("Calendar permissions", "캘린더 권한");
-  const permissions = isMail
-    ? [
-        { value: "gmailEdit", label: t("Read, send, and delete mail", "메일 보기·발송·삭제") },
-        { value: "gmail", label: t("Read mail only", "메일 보기만") },
-      ]
-    : [
-        { value: "calendarEdit", label: t("Read and edit events", "일정 보기와 편집") },
-        { value: "calendarRead", label: t("Read events", "일정 보기") },
-      ];
-  const [service, setService] = useState(isMail ? "gmailEdit" : "calendarEdit");
+  const language = useDisplayLanguage();
+  const { manifest } = item.bundle;
+  const declaration = loopbackService(manifest.service ?? manifest.provider);
+
+  const [label, setLabel] = useState(manifest.name || declaration?.names[language] || "");
+  const permissionLabel = declaration?.auth.permissionLabel[language] ?? "";
+  const permissions =
+    declaration?.auth.permissions.map(({ value, label }) => ({ value, label: label[language] })) ??
+    [];
+  const [service, setService] = useState(permissions[0]?.value ?? "");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState<unknown>(null);
   const [session, setSession] = useState<string | null>(null);
@@ -161,7 +157,7 @@ function GoogleAccountForm({ item, organization, onConnected }: GoogleAccountPro
           options={permissions}
         />
       </Label>
-      <Button disabled={!label.trim() || !!session} onClick={() => void signIn()}>
+      <Button disabled={!service || !label.trim() || !!session} onClick={() => void signIn()}>
         {t("Sign in with Google", "Google로 로그인")}
       </Button>
       {session && (

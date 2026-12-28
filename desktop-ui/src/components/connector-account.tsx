@@ -2,6 +2,12 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { useText } from "@/features/organizations/language";
 import { errorMessage } from "@/lib/error-text";
 import { useEffect, useState } from "react";
+import {
+  type loopbackIds,
+  loopbackService,
+  notificationDeclarations,
+  notificationIds,
+} from "#notification-declarations";
 import { GoogleAccount } from "../features/artifacts/GoogleAccount";
 import { TelegramAccount } from "../features/artifacts/TelegramAccount";
 import { type Artifact, serviceBundle } from "../features/artifacts/author";
@@ -10,7 +16,12 @@ import { attempt } from "../lib/attempt";
 import { nativeWorkspace, remoteWorkspace } from "../lib/workspace";
 import { Button } from "./ui/button";
 
-type Service = "googleGmail" | "googleCalendar" | "telegram";
+type Service = (typeof loopbackIds)[number] | (typeof notificationIds)[number];
+
+export const phoneService = notificationIds.find((id) => {
+  const { auth } = notificationDeclarations[id];
+  return "flow" in auth && auth.flow === "mtproto-phone";
+});
 
 export function ConnectorAccount({
   org,
@@ -32,7 +43,14 @@ export function ConnectorAccount({
     library
       .list({ org })
       .then((rows) => {
-        if (live) setItem(rows.find((row) => row.bundle.manifest.provider === service));
+        if (live)
+          setItem(
+            rows.find(({ bundle: { manifest } }) => {
+              const id =
+                manifest.service ?? loopbackService(manifest.provider)?.id ?? manifest.provider;
+              return id === service;
+            }),
+          );
       })
       .catch((e) => {
         if (live)
@@ -61,7 +79,7 @@ export function ConnectorAccount({
       </p>
     );
   if (item)
-    return service === "telegram" ? (
+    return service === phoneService ? (
       <TelegramAccount item={item} organization={org} onConnected={onConnected} />
     ) : (
       <GoogleAccount item={item} organization={org} onConnected={onConnected} />

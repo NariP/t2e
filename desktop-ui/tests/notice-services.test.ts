@@ -25,13 +25,25 @@ test("notice declarations preserve homes, icons, display kind and connector pref
     Object.fromEntries(rows.filter((row) => row[key]).map((row) => [row.id, row[key]]));
   assert.deepEqual(field("brandIcon"), icons);
   assert.equal(field("displayKind").gmail, "mail");
-  const prefixes = read("../../connectors/notice-links.json");
+  const prefixes: Record<string, string> = {};
   const { notificationDeclarations } = await import(
     "../../src-tauri/declarations/services/index.ts"
   );
   for (const declaration of Object.values(notificationDeclarations)) {
-    const template = declaration.does.notifications.urlTemplate;
-    prefixes[declaration.inboxService] = template.split("{{")[0];
+    if (
+      "schedule" in declaration.does ||
+      ("collector" in declaration.does && declaration.does.collector)
+    )
+      continue;
+    if ("mime" in declaration.does) {
+      prefixes[declaration.inboxService] = declaration.does.mime.urlTemplate.split("{{")[0];
+      continue;
+    }
+    if ("urlTemplate" in declaration.does.notifications) {
+      const template = declaration.does.notifications.urlTemplate;
+      if (template) prefixes[declaration.inboxService] = template.split("{{")[0];
+      else assert.equal(field("noticeLinkPrefix")[declaration.inboxService], undefined);
+    }
   }
   assert.deepEqual(field("noticeLinkPrefix"), prefixes);
 });

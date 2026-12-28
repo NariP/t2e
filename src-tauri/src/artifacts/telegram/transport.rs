@@ -25,6 +25,9 @@ fn bridge() -> Result<PathBuf, String> {
     Err("The Telegram service component is missing.".into())
 }
 pub fn run(operation: &str, connection: &Value, answer: &str) -> Result<Value, String> {
+    if cfg!(test) || std::env::var_os("T2E_PROFILE_ROOT").is_some() {
+        return Err("External transport is blocked in isolated profiles.".into());
+    }
     let node = crate::onboarding::find_program("node", &[])?;
     let input = Zeroizing::new(
         serde_json::to_vec(&json!({"operation":operation,"connection":connection,"answer":answer}))

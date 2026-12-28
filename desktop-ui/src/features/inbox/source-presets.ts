@@ -1,24 +1,19 @@
-import { notificationIds, notifications } from "#notification-declarations";
+import {
+  loopbackService,
+  loopbackServices,
+  notificationIds,
+  notifications,
+} from "#notification-declarations";
 import { type Artifact, type ServiceId, serviceBundle } from "../artifacts/author.ts";
 import type { Account } from "../organizations/policy.ts";
 
-export const notificationServices = [
-  "slack",
-  "googleGmail",
-  "googleCalendar",
-  "telegram",
-  ...notificationIds,
-] as const satisfies readonly ServiceId[];
+export const notificationServices = [...notificationIds] as const satisfies readonly ServiceId[];
 
 type Provider = (typeof notificationServices)[number];
 
-export const providerServices: Record<string, string> = {
-  googleCalendar: "calendar",
-  googleGmail: "gmail",
-  slack: "slack",
-  ...Object.fromEntries(notifications.map((d) => [d.id, d.inboxService])),
-  telegram: "telegram",
-};
+export const providerServices: Record<string, string> = Object.fromEntries(
+  notifications.map((d) => [d.id, d.inboxService]),
+);
 
 export const PRESET_ID_PREFIX = "preset:";
 export type PresetArtifact = Pick<Artifact, "bundle"> & {
@@ -33,13 +28,14 @@ export function presetServiceId(id: string) {
 
 function connectorId(item: SourceConnectorOption) {
   const m = item.bundle.manifest;
-  return m.service ?? m.provider;
+  return m.service ?? loopbackService(m.provider)?.id ?? m.provider;
 }
 
 export function buildNotificationConnectorOptions(installed: Artifact[]): SourceConnectorOption[] {
-  const connectors = installed.filter(({ bundle: { manifest } }) => {
+  const connectors = installed.filter((item) => {
+    const { manifest } = item.bundle;
     if (manifest.kind !== "connector") return false;
-    const id = manifest.service ?? manifest.provider;
+    const id = connectorId(item);
     return !id || Object.hasOwn(providerServices, id);
   });
   const options: SourceConnectorOption[] = [];
@@ -80,11 +76,6 @@ export function sourceActions(item: SourceConnectorOption | undefined) {
 }
 
 const targets: Record<string, { placeholder: string; ko: string; en: string }> = {
-  slack: {
-    placeholder: "C01234567",
-    ko: "채널 ID를 입력하거나 비워 두면 멘션과 DM을 모아요.",
-    en: "Enter a channel ID or leave it blank for mentions and direct messages.",
-  },
   ...Object.fromEntries(
     notifications.flatMap((d) =>
       d.ask
@@ -94,22 +85,27 @@ const targets: Record<string, { placeholder: string; ko: string; en: string }> =
   ),
 };
 
+const optionalTargets = new Set(
+  notifications
+    .filter((d) => d.ask.some((q) => "optional" in q && q.optional))
+    .map((d) => d.inboxService),
+);
+
 export function serviceRequiresTarget(service: string) {
-  return Object.hasOwn(targets, service);
+  return Object.hasOwn(targets, service) && !optionalTargets.has(service);
 }
 
 export function targetGuide(service: string) {
-  return serviceRequiresTarget(service) ? targets[service] : undefined;
+  return Object.hasOwn(targets, service) ? targets[service] : undefined;
 }
 
-const aliases: Record<string, string[]> = {
-  gmail: ["gmail", "google-gmail"],
-  calendar: ["calendar", "google-calendar"],
-};
+const aliases: Record<string, string[]> = Object.fromEntries(
+  loopbackServices.map((d) => [d.inboxService, [d.inboxService, d.id]]),
+);
 
 function matchesService(account: Account, org: string, provider: string) {
   if (account.archived || !account.scope.includes(org)) return false;
-  const service = providerServices[provider] ?? provider;
+  const service = providerServices[provider] ?? loopbackService(provider)?.inboxService ?? provider;
   return aliases[service]?.includes(account.service) ?? account.service === service;
 }
 
@@ -139,8 +135,7 @@ export function accountGuide(
   service: string,
   language: "en" | "ko",
 ) {
-  if (!serviceRequiresTarget(service) || hasActiveAccountForService(accounts, org, service))
-    return "";
+  if (!targetGuide(service) || hasActiveAccountForService(accounts, org, service)) return "";
   if (hasReconnectAccountForService(accounts, org, service)) {
     return language === "ko"
       ? "이관된 계정이 있어요. 계정·금고에서 키를 다시 입력하면 바로 연결할 수 있어요."

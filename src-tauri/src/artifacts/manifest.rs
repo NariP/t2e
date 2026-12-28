@@ -116,11 +116,7 @@ pub enum Provider {
     RecordLookup,
     Generation,
     Deployment,
-    Telegram,
     GithubPulls,
-    GoogleCalendar,
-    GoogleGmail,
-    Slack,
 }
 
 impl Serialize for Content {
@@ -621,43 +617,7 @@ impl Manifest {
                             super::engine::allowed(base_url, engine.as_deref(), a)
                         }
                         Provider::Deployment => super::deployment::allowed(base_url, a),
-                        Provider::Telegram => {
-                            base_url == "https://telegram.org"
-                                && a.id == "collect"
-                                && a.operation == Operation::Read
-                                && a.path == "/unread"
-                        }
-
                         Provider::GithubPulls => super::github::allowed(base_url, a),
-                        Provider::Slack => super::comments::allowed(adapter, base_url, a),
-                        Provider::GoogleCalendar => {
-                            super::calendar::allowed(base_url, &a.id, &a.operation)
-                                && a.path
-                                    == if a.id == "today" {
-                                        "/calendar/v3/users/me/calendarList"
-                                    } else {
-                                        "/calendar/v3/calendars"
-                                    }
-                        }
-                        Provider::GoogleGmail => {
-                            base_url == "https://www.googleapis.com"
-                                && matches!(
-                                    (a.id.as_str(), &a.operation, a.path.as_str()),
-                                    (
-                                        "unread" | "important",
-                                        Operation::Read,
-                                        "/gmail/v1/users/me/messages"
-                                    ) | (
-                                        "send",
-                                        Operation::Create,
-                                        "/gmail/v1/users/me/messages/send"
-                                    ) | (
-                                        "delete",
-                                        Operation::Delete,
-                                        "/gmail/v1/users/me/messages"
-                                    )
-                                )
-                        }
                     };
                     if (engine.is_none() && !*requires_auth) || !actions.iter().all(allowed) {
                         return Err("Invalid service endpoint or action".into());

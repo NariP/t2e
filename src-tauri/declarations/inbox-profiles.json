@@ -122,7 +122,7 @@
         }
       ]
     },
-    "quickConnect": "googleGmail",
+    "quickConnect": "google-gmail",
     "screenId": "gmail",
     "collectionHelp": {
       "en": "Gmail collects the latest 100 emails excluding promotions and social messages.",
@@ -281,7 +281,7 @@
       "emptyTargetScoreThreshold": null
     },
     "requiredReadAction": "today",
-    "quickConnect": "googleCalendar",
+    "quickConnect": "google-calendar",
     "screenId": "google-calendar",
     "validationMessage": "Calendar notifications require the read-only today action.",
     "collectionHelp": {

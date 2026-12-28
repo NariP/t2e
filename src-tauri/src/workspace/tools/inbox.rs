@@ -451,7 +451,7 @@ fn telegram(
         .ok_or("Choose the account tag (org) for this request.")?;
     let connections: Vec<Value> = connectors::installed(ctx, &context)?
         .into_iter()
-        .filter(|item| item["bundle"]["manifest"]["provider"] == "telegram")
+        .filter(|item| crate::artifacts::services::phone_account(&item["bundle"]["manifest"]))
         .collect();
     let chosen = match args["connectorId"].as_str() {
         Some(id) => connections

@@ -43,8 +43,8 @@ test("installed services replace their presets, retaining custom connectors and 
     options.map((o) => o.id),
     [
       slack.id,
-      "preset:googleGmail",
-      "preset:googleCalendar",
+      "preset:google-gmail",
+      "preset:google-calendar",
       "preset:telegram",
       "preset:notion",
       "preset:figma",
@@ -71,6 +71,8 @@ test("service account hints separate active, migrated, archived and out-of-scope
   for (const [provider, service] of [
     ["googleGmail", "gmail"],
     ["googleCalendar", "calendar"],
+    ["google-gmail", "gmail"],
+    ["google-calendar", "calendar"],
   ]) {
     assert.ok(hasActiveAccountForService([{ ...key, service }], "team", provider));
     assert.ok(
@@ -112,5 +114,14 @@ test("declared notification sources supply both guides and connector paths", asy
     assert.deepEqual(JSON.parse(JSON.stringify(selected?.bundle)), serviceBundle(id));
     assert.equal(manifest.actions?.[0].path, spec.does.notifications.path);
     assert.equal(manifest.actions?.[1].path, spec.does.reply.path);
+  }
+});
+
+test("isolated feeds use declarations and only writable feeds offer replies", () => {
+  for (const id of ["slack", "telegram"] as const) {
+    const manifest = serviceBundle(id).manifest;
+    assert.equal(manifest.service, id);
+    assert.equal(manifest.provider, undefined);
+    assert.equal(manifest.actions?.length, id === "telegram" ? 1 : 2);
   }
 });

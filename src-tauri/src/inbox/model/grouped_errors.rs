@@ -1,4 +1,5 @@
 use super::{error, normalize::Event, Result};
+use crate::artifacts::services::ErrorGrouping;
 use chrono::DateTime;
 use rusqlite::{params, Transaction};
 use serde::Deserialize;
@@ -26,13 +27,31 @@ struct ErrorGroup {
     location: String,
     cause: String,
 }
-fn parse_error(body: &str) -> Option<ErrorGroup> {
+fn summary(template: &str, group: &ErrorGroup, count: u32) -> String {
+    let count = count.to_string();
+    let fields = [
+        &group.environment,
+        &group.exception,
+        &group.cause,
+        &group.location,
+        &count,
+    ];
+    let mut parts = template.split("{}");
+    let mut body = parts.next().unwrap_or_default().to_owned();
+    for (value, part) in fields.iter().zip(parts) {
+        body.push_str(value);
+        body.push_str(part);
+    }
+    body
+}
+
+fn parse_error(body: &str, rules: &ErrorGrouping) -> Option<ErrorGroup> {
     let app = body
         .lines()
         .next()?
         .trim()
-        .strip_prefix('[')?
-        .strip_suffix("] 서버 오류")?
+        .strip_prefix(&rules.header_prefix)?
+        .strip_suffix(&rules.header_suffix)?
         .trim();
     let value = |key: &str| {
         body.lines()
@@ -40,24 +59,29 @@ fn parse_error(body: &str) -> Option<ErrorGroup> {
             .map(|s| s.trim().chars().take(500).collect::<String>())
             .unwrap_or_default()
     };
-    let exception = value("예외:");
+    let exception = value(&rules.exception);
     if app.is_empty() || exception.is_empty() {
         return None;
     }
     Some(ErrorGroup {
         app: app.chars().take(120).collect(),
-        environment: value("환경:"),
+        environment: value(&rules.environment),
         exception,
-        location: value("위치:"),
-        cause: value("원인:"),
+        location: value(&rules.location),
+        cause: value(&rules.cause),
     })
 }
-pub(super) fn unread(tx: &Transaction, source: &str, input: &Value) -> Result<Vec<Event>> {
+pub(super) fn unread(
+    rules: &ErrorGrouping,
+    tx: &Transaction,
+    source: &str,
+    input: &Value,
+) -> Result<Vec<Event>> {
     let language = crate::language::Language::for_database(tx);
     let rows = input["items"]
         .as_array()
         .filter(|r| r.len() <= 1000)
-        .ok_or("Expected up to 1,000 Telegram unread messages")?;
+        .ok_or("Expected up to 1,000 unread messages")?;
     let mut notices = vec![];
     let mut errors = BTreeMap::new();
     for raw in rows {
@@ -66,12 +90,12 @@ pub(super) fn unread(tx: &Transaction, source: &str, input: &Value) -> Result<Ve
             continue;
         }
         if e.id <= 0 || e.peer.is_empty() || e.peer.len() > 240 {
-            return Err("Telegram message has no stable peer or message ID".into());
+            return Err("Unread message has no stable peer or message ID".into());
         }
         let place: String = e.title.chars().take(250).collect();
-        if let Some(group) = parse_error(&e.text) {
+        if let Some(group) = parse_error(&e.text, rules) {
             let day = DateTime::parse_from_rfc3339(&e.date)
-                .map_err(|_| "Telegram message date is invalid")?
+                .map_err(|_| "Unread message date is invalid")?
                 .with_timezone(&crate::clock::zone_for(tx))
                 .date_naive();
             let key = serde_json::to_vec(&[
@@ -87,7 +111,7 @@ pub(super) fn unread(tx: &Transaction, source: &str, input: &Value) -> Result<Ve
             errors.insert(id, (group, place));
         } else {
             let body = if e.text.is_empty() && e.has_media {
-                language.text("(Photo or file)", "(사진·파일)").into()
+                language.text(&rules.media.en, &rules.media.ko).to_owned()
             } else {
                 e.text.chars().take(60000).collect::<String>()
             };
@@ -132,15 +156,10 @@ pub(super) fn unread(tx: &Transaction, source: &str, input: &Value) -> Result<Ve
                 .chars()
                 .take(250)
                 .collect(),
-            body: language.text(
-                format!(
-                    "Environment: {}\nException: {}\nCause: {}\nLocation: {}\nSame error {} times",
-                    group.environment, group.exception, group.cause, group.location, count
-                ),
-                format!(
-                    "환경: {}\n예외: {}\n원인: {}\n위치: {}\n같은 오류 {}번",
-                    group.environment, group.exception, group.cause, group.location, count
-                ),
+            body: summary(
+                language.text(&rules.summary.en, &rules.summary.ko),
+                &group,
+                count,
             ),
             sender: group.app,
             place,
@@ -157,20 +176,6 @@ pub(super) fn unread(tx: &Transaction, source: &str, input: &Value) -> Result<Ve
     Ok(notices)
 }
 
-#[test]
-fn remaining_copy_media_placeholder() {
-    use crate::language::{pretend_system_language, Language};
-    let mut db = rusqlite::Connection::open_in_memory().unwrap();
-    let tx = db
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .unwrap();
-    for (lang, expected) in [
-        (Language::English, "(Photo or file)"),
-        (Language::Korean, "(사진·파일)"),
-    ] {
-        pretend_system_language(lang);
-        let input = serde_json::json!({"items":[{"id":1,"peer":"dm","title":"A","text":"","date":"2026-12-01T09:00:00Z","kind":"dm","hasMedia":true}]});
-        let rows = unread(&tx, "test", &input).unwrap();
-        assert_eq!(rows[0].body, expected);
-    }
-}
+#[cfg(test)]
+#[path = "grouped_errors_tests.rs"]
+mod tests;

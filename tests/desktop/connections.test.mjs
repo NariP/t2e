@@ -587,7 +587,7 @@ async function connectGmail(t, expectedService) {
     await app.backend.invoke("artifact_library", {
       request: { op: "list", context: { organization: "company-a" } },
     })
-  ).filter((row) => row.bundle.manifest.provider === "googleGmail");
+  ).filter((row) => row.bundle.manifest.service === "google-gmail");
   const [authorize] = calls(app, "google_authorize");
   assert.deepEqual(
     { ...authorize.args, session: typeof authorize.args.session },
@@ -654,7 +654,7 @@ test("F08-11 Google Calendar defaults to editing and requests the edit scope aft
     await app.backend.invoke("artifact_library", {
       request: { op: "list", context: { organization: "company-a" } },
     })
-  ).filter((row) => row.bundle.manifest.provider === "googleCalendar");
+  ).filter((row) => row.bundle.manifest.service === "google-calendar");
   const [authorize] = calls(app, "google_authorize");
   assert.deepEqual(
     { ...authorize.args, session: typeof authorize.args.session },

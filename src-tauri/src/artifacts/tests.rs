@@ -406,7 +406,7 @@ fn calendar_today_visits_selected_pages_and_conditional_crud_uses_stable_request
     let request_id = Uuid::new_v4();
     let inputs =
         json!({"timeMin":"2026-03-08T00:00:00-05:00","timeMax":"2026-03-09T00:00:00-04:00"});
-    let value=super::calendar::run(&base,"today",&inputs,request_id,&mut |plan|{
+    let value=run_schedule(&base,"today",&inputs,request_id,&mut |plan|{
         urls.push(plan.url.clone());
         if plan.url.path().ends_with("calendarList"){
             return Ok(json!({"items":[{"id":"team@example.invalid","summary":"Team","selected":true},{"id":"ignore","selected":false}]}));
@@ -422,9 +422,22 @@ fn calendar_today_visits_selected_pages_and_conditional_crud_uses_stable_request
         .query_pairs()
         .any(|(key, value)| key == "timeMax" && value == "2026-03-09T00:00:00-04:00"));
     assert!(!urls.iter().any(|url| url.path().contains("ignore")));
+    let event_args = json!({"calendarId":"owner","eventId":"test","timeMin":inputs["timeMin"],"timeMax":inputs["timeMax"]});
+    let listed=run_schedule(&base,"list",&event_args,request_id,&mut |plan|{
+        assert!(plan.url.path().ends_with("owner/events"));
+        Ok(json!({"items":[{"id":"omit","attendees":[{"self":true,"responseStatus":"declined"}]},{"id":"keep","attendees":[{"self":false,"responseStatus":"declined"}]}]}))
+    }).unwrap();
+    assert_eq!(listed["events"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["events"][0]["eventId"], "keep");
+    run_schedule(&base, "get", &event_args, request_id, &mut |plan| {
+        assert!(plan.url.path().ends_with("/owner/events/test"));
+        assert_eq!(plan.method, "GET");
+        Ok(json!({"id":"test"}))
+    })
+    .unwrap();
     let create =
         json!({"calendarId":"a/b","summary":"Workshop","start":"2026-03-08","end":"2026-03-09"});
-    super::calendar::run(&base, "create", &create, request_id, &mut |plan| {
+    run_schedule(&base, "create", &create, request_id, &mut |plan| {
         assert!(plan.url.path().ends_with("a%2Fb/events"));
         assert_eq!(plan.method, "POST");
         assert_eq!(
@@ -438,11 +451,10 @@ fn calendar_today_visits_selected_pages_and_conditional_crud_uses_stable_request
     for (verb, method) in [("update", "PATCH"), ("delete", "DELETE")] {
         let bad = json!({"calendarId":"owner","eventId":"evt","summary":"Moved"});
         assert!(
-            super::calendar::run(&base, verb, &bad, request_id, &mut |_| panic!("unexpected"))
-                .is_err()
+            run_schedule(&base, verb, &bad, request_id, &mut |_| panic!("unexpected")).is_err()
         );
         let good = json!({"calendarId":"owner","eventId":"evt","etag":"\"one\"","summary":"Moved"});
-        super::calendar::run(&base, verb, &good, request_id, &mut |plan| {
+        run_schedule(&base, verb, &good, request_id, &mut |plan| {
             assert_eq!(plan.method, method);
             assert_eq!(plan.etag.as_deref(), Some("\"one\""));
             Ok(json!({"id":"evt"}))
@@ -522,7 +534,7 @@ fn gmail_send_posts_utf8_mime_and_reply_metadata() {
         "to":"user@example.invalid", "subject":"보고서 확인", "body":"안녕하세요!\r\n두 번째 줄",
         "threadId":"thread-1", "inReplyTo":"<b@example.invalid>", "references":"<a@example.invalid> <b@example.invalid>"
     });
-    let response = super::gmail::run(&gmail_base(), "send", &args, &mut |call| {
+    let response = run_mail(&gmail_base(), "send", &args, &mut |call| {
         assert_eq!(call.method, "POST");
         assert_eq!(
             call.url.as_str(),
@@ -557,7 +569,7 @@ fn gmail_send_posts_utf8_mime_and_reply_metadata() {
     .unwrap();
     assert_eq!(response, json!({"id":"sent"}));
     let minimal = json!({"to":"a@example.invalid","body":"hello","threadId":""});
-    super::gmail::run(&gmail_base(), "send", &minimal, &mut |call| {
+    run_mail(&gmail_base(), "send", &minimal, &mut |call| {
         let body = call.body.as_ref().unwrap();
         assert!(body.get("threadId").is_none());
         let mime = String::from_utf8(
@@ -581,7 +593,7 @@ fn gmail_subject_folds_on_utf8_boundaries() {
     };
     let subject = "새 메시지 📮".repeat(20);
     let args = json!({"to":"user@example.invalid", "subject":subject, "body":"hello"});
-    super::gmail::run(&gmail_base(), "send", &args, &mut |call| {
+    run_mail(&gmail_base(), "send", &args, &mut |call| {
         let body = call.body.as_ref().unwrap();
         let mime = String::from_utf8(
             URL_SAFE_NO_PAD
@@ -618,12 +630,10 @@ fn gmail_send_rejects_invalid_fields_before_transport() {
     let reject = |key: &str, value: Value| {
         let mut invalid = valid.clone();
         invalid[key] = value;
-        assert!(
-            super::gmail::run(&gmail_base(), "send", &invalid, &mut |_| panic!(
-                "unexpected send"
-            ))
-            .is_err()
-        );
+        assert!(run_mail(&gmail_base(), "send", &invalid, &mut |_| panic!(
+            "unexpected send"
+        ))
+        .is_err());
     };
     for key in ["to", "subject", "inReplyTo", "references"] {
         for separator in ["\r", "\n", "\r\n", "\0"] {
@@ -646,12 +656,10 @@ fn gmail_send_rejects_invalid_fields_before_transport() {
         json!({"to":"user@example.invalid"}),
         json!(["user@example.invalid", "hello"]),
     ] {
-        assert!(
-            super::gmail::run(&gmail_base(), "send", &args, &mut |_| panic!(
-                "unexpected send"
-            ))
-            .is_err()
-        );
+        assert!(run_mail(&gmail_base(), "send", &args, &mut |_| panic!(
+            "unexpected send"
+        ))
+        .is_err());
     }
 }
 
@@ -666,7 +674,7 @@ fn gmail_delete_posts_only_to_trash_for_valid_message_ids() {
         "가",
         &"x".repeat(256),
     ] {
-        assert!(super::gmail::run(
+        assert!(run_mail(
             &gmail_base(),
             "delete",
             &json!({"messageId":id}),
@@ -674,7 +682,7 @@ fn gmail_delete_posts_only_to_trash_for_valid_message_ids() {
         )
         .is_err());
     }
-    let result = super::gmail::run(
+    let result = run_mail(
         &gmail_base(),
         "delete",
         &json!({"messageId":"ab-_23"}),
@@ -729,7 +737,7 @@ fn gmail_writes_require_confirmation_once_in_risky_mode() {
 fn gmail_normalizes_unread_and_important_messages_from_selected_account() {
     let base = gmail_base();
     let mut calls = 0;
-    let response=super::gmail::run(&base,"important", &json!({}), &mut |call|{
+    let response=run_mail(&base,"important", &json!({}), &mut |call|{
         calls+=1;assert_eq!(call.account.as_deref(),Some("account-b"));
         assert_eq!(call.method,"GET");
         if call.url.path().ends_with("/messages"){
@@ -771,12 +779,11 @@ pub(super) fn comment_call(
     args: &Value,
     send: &mut impl FnMut(&super::execution::HttpAction) -> Result<Value, String>,
 ) -> Result<Value, String> {
-    if id == "slack" {
-        return super::comments::run(&super::manifest::Provider::Slack, plan, action, args, send);
-    }
     let service = crate::artifacts::services::by_id(id)?;
     let mut call = plan.clone();
     call.url = url::Url::parse(match id {
+        "slack" if action == "reply" => "https://slack.com/api/chat.postMessage",
+        "slack" => "https://slack.com/api/conversations.history",
         "figma" => "https://api.figma.com/v1/files",
         _ => "https://api.notion.com/v1/comments",
     })
@@ -1263,7 +1270,7 @@ fn gmail_reads_today_s_inbox_without_promotions_or_social() {
     let base = gmail_base();
     let mut query = String::new();
     let mut size = String::new();
-    super::gmail::run(&base, "unread", &json!({}), &mut |call| {
+    run_mail(&base, "unread", &json!({}), &mut |call| {
         for (k, v) in call.url.query_pairs() {
             match k.as_ref() {
                 "q" => query = v.into_owned(),
@@ -1628,8 +1635,8 @@ fn registry_subpaths_are_bounded_relative_git_paths() {
 
 fn collect_slack(target: &str, mut send: impl FnMut(&str, &str) -> Result<Value, String>) -> Value {
     let plan = comment_plan();
-    super::comments::run(
-        &super::manifest::Provider::Slack,
+    comment_call(
+        "slack",
         &plan,
         "collect",
         &json!({"target":target}),
@@ -1804,7 +1811,7 @@ fn gmail_reads_full_mime_and_includes_starred_and_recruiting_candidates() {
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
     let mut query = String::new();
     let mut formats = vec![];
-    let data=super::gmail::run(&gmail_base(),"unread",&json!({}),&mut |call|{
+    let data=run_mail(&gmail_base(),"unread",&json!({}),&mut |call|{
         if call.url.path().ends_with("messages") {
             query=call.url.query_pairs().find(|(k,_)|k=="q").unwrap().1.into_owned();
             return Ok(json!({"messages":[{"id":"a"},{"id":"b"}]}));
@@ -1815,7 +1822,7 @@ fn gmail_reads_full_mime_and_includes_starred_and_recruiting_candidates() {
         if call.url.path().ends_with("/a") {
             return Ok(json!({"id":"a","snippet":"short","labelIds":["STARRED"],"payload":{"parts":[html,{"parts":[{"mimeType":"text/plain","body":{"data":text("전체 내용 금요일까지")}}]},{"filename":"private.txt","mimeType":"text/plain","body":{"data":text("attachment")}}]}}));
         }
-        Ok(json!({"id":"b","payload":html}))
+        Ok(json!({"id":"b","payload":{"parts":[{"mimeType":"text/plain","body":{"data":text("HTML 지원")}},html]}}))
     }).unwrap();
     assert_eq!(formats, ["full", "full"]);
     assert!(query.contains("채용") && query.contains("recruiter") && query.contains("is:starred"));
@@ -1934,4 +1941,82 @@ fn synthetic_weather_maps_both_endpoints() {
         forecast,
         json!({"current":{"temperature":17,"apparentTemperature":null,"windSpeed":null,"conditionCode":null},"daily":[{"date":"2026-12-09","minTemperature":null,"maxTemperature":null,"precipitationProbability":null}]})
     );
+}
+
+#[test]
+fn isolated_feeds_block_external_network() {
+    for (id, endpoint) in [
+        ("slack", "https://slack.com/api/conversations.history"),
+        ("telegram", "https://telegram.org/unread"),
+    ] {
+        let mut plan = comment_plan();
+        plan.url = url::Url::parse(endpoint).unwrap();
+        plan.body = Some(json!({"target":"C123"}));
+        let result = crate::artifacts::services::by_id(id).unwrap().execute(
+            plan,
+            "collect",
+            1700000000,
+            |call| {
+                if id == "telegram" {
+                    assert_eq!(call.method,"MTPROTO");
+                    return crate::artifacts::telegram::collect(
+                       br#"{"type":"t2e.telegram.v1","session":"fixture","consent":{"direct":false,"peers":["C123"]}}"#,call);
+                }
+                super::execution::send_http(call, None)
+            },
+        );
+        assert!(result.unwrap_err().contains("blocked"));
+    }
+}
+
+#[test]
+fn legacy_mail_and_schedule_use_declared_actions() {
+    for (provider, id) in [
+        ("googleGmail", "google-gmail"),
+        ("googleCalendar", "google-calendar"),
+    ] {
+        let mut input = gmail_bundle();
+        input["manifest"]["provider"] = json!(provider);
+        let parsed: manifest::Bundle = serde_json::from_value(input.clone()).unwrap();
+        let output = serde_json::to_value(parsed).unwrap();
+        assert_eq!(output["manifest"]["service"], id);
+        assert!(output["manifest"]["provider"].is_null());
+        let spec = crate::artifacts::services::by_id(id).unwrap();
+        assert_eq!(crate::artifacts::services::legacy_id(provider), Some(id));
+        assert!(spec.accepts(&manifest::Auth::Bearer));
+        assert_eq!(input["manifest"]["provider"], provider);
+    }
+}
+
+fn run_capability(
+    id: &str,
+    base: &super::execution::HttpAction,
+    action: &str,
+    args: &Value,
+    request_id: Uuid,
+    send: &mut impl FnMut(&super::execution::HttpAction) -> Result<Value, String>,
+) -> Result<Value, String> {
+    let service = crate::artifacts::services::by_id(id)?;
+    let mut plan = base.clone();
+    plan.body = Some(args.clone());
+    crate::artifacts::services::run(Path::new("."), request_id, service, plan, action, send)
+}
+
+fn run_mail(
+    base: &super::execution::HttpAction,
+    action: &str,
+    args: &Value,
+    send: &mut impl FnMut(&super::execution::HttpAction) -> Result<Value, String>,
+) -> Result<Value, String> {
+    run_capability("google-gmail", base, action, args, Uuid::nil(), send)
+}
+
+fn run_schedule(
+    base: &super::execution::HttpAction,
+    action: &str,
+    args: &Value,
+    request_id: Uuid,
+    send: &mut impl FnMut(&super::execution::HttpAction) -> Result<Value, String>,
+) -> Result<Value, String> {
+    run_capability("google-calendar", base, action, args, request_id, send)
 }

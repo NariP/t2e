@@ -3,10 +3,10 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
+mod grouped_errors;
 mod normalize;
 #[path = "profiles.rs"]
 pub(super) mod profiles;
-mod telegram;
 pub(crate) mod watches;
 use normalize::normalize;
 pub type Result<T> = std::result::Result<T, String>;
@@ -327,8 +327,10 @@ pub fn ingest_on(
         .map_err(error)?;
     let src = source(&tx, org, id)?;
     let profile = profiles::get(&src.service);
-    let events = if profile.legacy_unread {
-        telegram::unread(&tx, id, data)?
+    let events = if let Some(rules) =
+        crate::artifacts::services::notification(&src.service).and_then(|s| s.error_grouping())
+    {
+        grouped_errors::unread(rules, &tx, id, data)?
     } else {
         normalize(&src, data, crate::clock::zone_for(&tx))?
     };

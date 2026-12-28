@@ -1,8 +1,9 @@
-import { useText } from "@/features/organizations/language";
+import { useDisplayLanguage, useText } from "@/features/organizations/language";
+import { notificationDeclarations } from "#notification-declarations";
 import { TelegramConnect } from "../telegram-connect";
 export function ChatTelegram({ org, canExecute }: { org: string; canExecute: boolean }) {
   const t = useText();
-  const service = t("Telegram", "텔레그램");
+  const service = notificationDeclarations.telegram.names[useDisplayLanguage()];
   if (!canExecute)
     return (
       <div className="chat-block">

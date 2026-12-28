@@ -1,7 +1,3 @@
-#[path = "calendar.rs"]
-mod calendar;
-#[path = "comments.rs"]
-mod comments;
 #[path = "deployment.rs"]
 mod deployment;
 #[path = "engine.rs"]
@@ -14,14 +10,16 @@ mod generation;
 pub mod git;
 #[path = "github.rs"]
 mod github;
-#[path = "gmail.rs"]
-mod gmail;
 #[path = "manifest.rs"]
 pub mod manifest;
 #[path = "market.rs"]
 pub mod market;
+#[path = "gmail.rs"]
+pub(super) mod mime;
 #[path = "resources.rs"]
 pub mod resources;
+#[path = "calendar.rs"]
+pub(super) mod schedule;
 #[path = "script.rs"]
 pub mod script;
 #[path = "weather.rs"]

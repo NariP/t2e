@@ -1,5 +1,5 @@
 use super::execution::HttpAction;
-use crate::language::words;
+
 use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD},
     Engine,
@@ -7,7 +7,6 @@ use base64::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
-use url::Url;
 
 fn valid_id(id: &str) -> bool {
     !id.is_empty()
@@ -49,16 +48,16 @@ struct Mail<'a> {
 
 fn send_payload(args: &Value) -> Result<Value, String> {
     if !args.is_object() {
-        return Err("Provide Gmail message fields by name".into());
+        return Err("Provide mail message fields by name".into());
     }
     let mail = Mail::deserialize(args)
-        .map_err(|_| "Provide Gmail recipient, body and optional headers as text")?;
+        .map_err(|_| "Provide mail recipient, body and optional headers as text")?;
     if mail.to.trim().is_empty() || mail.body.trim().is_empty() {
-        return Err("Gmail requires a recipient and a message body".into());
+        return Err("Mail requires a recipient and a message body".into());
     }
     for header in [mail.to, mail.subject, mail.in_reply_to, mail.references] {
         if header.contains(['\r', '\n', '\0']) {
-            return Err("Invalid Gmail header".into());
+            return Err("Invalid mail header".into());
         }
     }
     for (prefix, value) in [
@@ -67,11 +66,11 @@ fn send_payload(args: &Value) -> Result<Value, String> {
         ("References: ", mail.references),
     ] {
         if prefix.len() + value.len() > 998 {
-            return Err("Gmail address or reply header is too long".into());
+            return Err("Mail address or reply header is too long".into());
         }
     }
     if !mail.thread_id.is_empty() && !valid_id(mail.thread_id) {
-        return Err("Invalid Gmail thread ID".into());
+        return Err("Invalid mail thread ID".into());
     }
     let mut mime = format!(
         "To: {}\r\nSubject: {}\r\n",
@@ -129,16 +128,40 @@ fn body_parts(part: &Value, depth: usize, plain: &mut String, html: &mut String)
     }
 }
 
-fn mail_body(message: &Value) -> String {
+#[derive(Deserialize)]
+struct Dictionary {
+    en: Vec<String>,
+    ko: Vec<String>,
+}
+impl Dictionary {
+    fn all(&self) -> impl Iterator<Item = &String> {
+        self.en.iter().chain(&self.ko)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Mime {
+    pub remembered_send_permission: bool,
+    trash_path: String,
+    query: String,
+    important_suffix: String,
+    placeholders: Dictionary,
+    terms: Dictionary,
+    pub sender: String,
+    pub title: String,
+    pub fallback: String,
+    pub url_template: String,
+}
+
+fn mail_body(config: &Mime, message: &Value) -> String {
     let mut plain = String::new();
     let mut html = String::new();
     body_parts(&message["payload"], 0, &mut plain, &mut html);
     let text = plain.trim();
     let lower = text.to_lowercase();
-    let placeholder = text.len() < 1200
-        && words("html_placeholders")
-            .iter()
-            .any(|hint| lower.contains(hint));
+    let placeholder =
+        text.len() < 1200 && config.placeholders.all().any(|hint| lower.contains(hint));
     if (text.is_empty() || placeholder) && !html.is_empty() {
         let doc = dom_query::Document::from(html.as_str());
         doc.select("head,script,style,noscript,template,[hidden]")
@@ -156,17 +179,8 @@ fn mail_body(message: &Value) -> String {
     body.chars().take(60_000).collect()
 }
 
-#[cfg(test)]
-pub fn run(
-    base: &HttpAction,
-    action: &str,
-    args: &Value,
-    send: &mut impl FnMut(&HttpAction) -> Result<Value, String>,
-) -> Result<Value, String> {
-    run_for_profile(std::path::Path::new("."), base, action, args, send)
-}
-
 pub fn run_for_profile(
+    config: &Mime,
     profile: &std::path::Path,
     base: &HttpAction,
     action: &str,
@@ -174,16 +188,9 @@ pub fn run_for_profile(
     send: &mut impl FnMut(&HttpAction) -> Result<Value, String>,
 ) -> Result<Value, String> {
     let mut request = base.clone();
-    let root = Url::parse("https://www.googleapis.com/gmail/v1/users/me/messages")
-        .map_err(|e| e.to_string())?;
+    let root = base.url.clone();
     if action == "send" {
         request.method = "POST";
-        request.url = root;
-        request
-            .url
-            .path_segments_mut()
-            .map_err(|()| "Invalid Gmail endpoint")?
-            .push("send");
         request.body = Some(send_payload(args)?);
         return send(&request);
     }
@@ -191,22 +198,23 @@ pub fn run_for_profile(
         let id = args["messageId"]
             .as_str()
             .filter(|id| valid_id(id))
-            .ok_or("Invalid Gmail message ID")?;
+            .ok_or("Invalid mail message ID")?;
         request.method = "POST";
         request.url = root;
         request
             .url
             .path_segments_mut()
-            .map_err(|()| "Invalid Gmail endpoint")?
-            .extend([id, "trash"]);
+            .map_err(|()| "Invalid mail endpoint")?
+            .extend([id, config.trash_path.as_str()]);
         request.body = None;
         return send(&request);
     }
     let zone = crate::clock::user_zone(profile);
     let day = chrono::Utc::now().with_timezone(&zone).date_naive();
     let since = crate::clock::stamp(day, chrono::NaiveTime::MIN, zone)?;
-    let recruiting = words("recruiting_terms")
-        .iter()
+    let recruiting = config
+        .terms
+        .all()
         .map(|term| {
             if term.contains(' ') {
                 format!(r#""{term}""#)
@@ -216,13 +224,14 @@ pub fn run_for_profile(
         })
         .collect::<Vec<_>>()
         .join(" ");
-    let inbox = format!(
-        r#"in:inbox after:{since} ((-category:promotions -category:social) OR is:starred OR ({{category:promotions category:social}} {{{recruiting}}}))"#
-    );
+    let inbox = config
+        .query
+        .replace("{since}", &since.to_string())
+        .replace("{recruiting}", &recruiting);
     let query = match action {
         "unread" => inbox,
-        "important" => format!("{inbox} is:important"),
-        _ => return Err("Unknown Gmail action".into()),
+        "important" => format!("{inbox}{}", config.important_suffix),
+        _ => return Err("Unknown mail action".into()),
     };
     request.url = root.clone();
     request.method = "GET";
@@ -247,16 +256,16 @@ pub fn run_for_profile(
     let messages = match &result["messages"] {
         Value::Array(rows) => rows.as_slice(),
         Value::Null => &[],
-        _ => return Err("Gmail returned an invalid message list".into()),
+        _ => return Err("Mail returned an invalid message list".into()),
     };
     if messages.len() > 100 {
-        return Err("Gmail exceeded the requested page size".into());
+        return Err("Mail exceeded the requested page size".into());
     }
     for item in messages {
         let id = item["id"]
             .as_str()
             .filter(|id| valid_id(id))
-            .ok_or("Gmail returned an invalid message ID")?;
+            .ok_or("Mail returned an invalid message ID")?;
         if !seen.insert(id) {
             continue;
         }
@@ -264,7 +273,7 @@ pub fn run_for_profile(
         request
             .url
             .path_segments_mut()
-            .map_err(|()| "Invalid Gmail endpoint")?
+            .map_err(|()| "Invalid mail endpoint")?
             .push(id);
         request.url.query_pairs_mut().append_pair("format", "full");
         let m = send(&request)?;
@@ -286,7 +295,7 @@ pub fn run_for_profile(
                 .as_array()
                 .is_some_and(|labels| labels.iter().any(|l| l == target))
         };
-        rows.push(json!({"id":id,"threadId":m["threadId"],"subject":header("Subject"),"from":header("From"),"date":header("Date"),"snippet":m["snippet"],"body":mail_body(&m),"unread":label("UNREAD"),"starred":label("STARRED"),"important":label("IMPORTANT") || label("STARRED")}));
+        rows.push(json!({"id":id,"threadId":m["threadId"],"subject":header("Subject"),"from":header("From"),"date":header("Date"),"snippet":m["snippet"],"body":mail_body(config,&m),"unread":label("UNREAD"),"starred":label("STARRED"),"important":label("IMPORTANT") || label("STARRED")}));
     }
     Ok(json!({"messages":rows,"nextPageToken":result["nextPageToken"]}))
 }

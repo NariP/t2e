@@ -4,6 +4,7 @@ pub mod oci;
 pub mod services;
 mod store;
 pub mod telegram;
+pub(super) use telegram as phone_transport;
 pub mod templates;
 pub use store::execution::{
     public_host, send_http, unconfirmed, HttpAction, NEEDS_CONFIRMATION, UNCONFIRMED,
@@ -176,7 +177,7 @@ pub fn run_local_action(
             return store::execution::send_authenticated(action, Some(&encoded), &[&secret]);
         }
         if action.method == "MTPROTO" {
-            let (_, bytes) = credential.ok_or("Connect a Telegram account first.")?;
+            let (_, bytes) = credential.ok_or("Connect the messaging account first.")?;
             return telegram::collect(&bytes, action);
         }
         if action.oracle_cli {

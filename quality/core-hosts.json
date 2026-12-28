@@ -1,13 +1,4 @@
 {
-  "src-tauri/src/artifacts/calendar.rs": [
-    "www.googleapis.com"
-  ],
-  "src-tauri/src/artifacts/comments.rs": [
-    "slack.com"
-  ],
-  "src-tauri/src/artifacts/comments/personal.rs": [
-    "slack.com"
-  ],
   "src-tauri/src/artifacts/deployment.rs": [
     "api.github.com",
     "api.vercel.com",
@@ -17,15 +8,6 @@
   ],
   "src-tauri/src/artifacts/github.rs": [
     "api.github.com"
-  ],
-  "src-tauri/src/artifacts/google.rs": [
-    "accounts.google.com",
-    "oauth2.googleapis.com",
-    "www.googleapis.com"
-  ],
-  "src-tauri/src/artifacts/manifest.rs": [
-    "telegram.org",
-    "www.googleapis.com"
   ],
   "src-tauri/src/artifacts/resources.rs": [
     "api.github.com",

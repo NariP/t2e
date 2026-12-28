@@ -1,4 +1,4 @@
-use super::{endpoint, response, slack_search, HttpAction, Provider};
+use super::{endpoint, response, search, HttpAction};
 use chrono::{Duration, Utc};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -6,7 +6,7 @@ use std::time::{Duration as StdDuration, Instant};
 use url::Url;
 
 const PROFILE_BUDGET: StdDuration = StdDuration::from_secs(15);
-const PROFILE_TIMEOUT: &str = "Slack profile lookup budget exhausted";
+const PROFILE_TIMEOUT: &str = "User profile lookup budget exhausted";
 
 fn field<'a>(row: &'a Value, k: &str) -> &'a str {
     row[k].as_str().unwrap_or("")
@@ -17,7 +17,7 @@ fn channel(row: &Value) -> &str {
 fn valid_id(s: &str) -> bool {
     !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric())
 }
-fn is_slack_id(s: &str) -> bool {
+fn is_user_id(s: &str) -> bool {
     s.len() >= 8
         && s.starts_with(['U', 'W'])
         && s.bytes()
@@ -25,8 +25,7 @@ fn is_slack_id(s: &str) -> bool {
 }
 fn readable_name(s: &str) -> Option<&str> {
     let s = s.trim();
-    (!s.is_empty() && s.len() < 120 && !s.contains(char::is_control) && !is_slack_id(s))
-        .then_some(s)
+    (!s.is_empty() && s.len() < 120 && !s.contains(char::is_control) && !is_user_id(s)).then_some(s)
 }
 fn profile_name(user: &Value) -> String {
     [
@@ -44,7 +43,7 @@ fn profile_name(user: &Value) -> String {
 fn mention(part: &str) -> Option<(&str, &str, &str)> {
     let (prefix, token) = part.strip_suffix('>')?.rsplit_once("<@")?;
     let (id, label) = token.split_once('|').unwrap_or((token, ""));
-    (is_slack_id(id) && !label.contains('<')).then_some((prefix, id, label))
+    (is_user_id(id) && !label.contains('<')).then_some((prefix, id, label))
 }
 fn mentioned_users(text: &str) -> Vec<String> {
     text.split_inclusive('>')
@@ -78,9 +77,9 @@ fn user_info(
 ) -> Result<Value, String> {
     let mut call = plan.clone();
     call.method = "GET";
-    call.url = endpoint("https://slack.com", "/api/users.info")?;
+    call.url = endpoint(&plan.url, "/api/users.info")?;
     call.url.query_pairs_mut().append_pair("user", id);
-    response(&Provider::Slack, &call, send)
+    response(&call, send)
 }
 fn apply_names(rows: &mut [Value], names: &HashMap<String, String>) {
     for row in rows {
@@ -97,7 +96,7 @@ fn apply_names(rows: &mut [Value], names: &HashMap<String, String>) {
         }
     }
 }
-pub(super) fn enrich_slack_rows(
+pub(super) fn enrich_rows(
     plan: &HttpAction,
     rows: &mut [Value],
     seed: HashMap<String, String>,
@@ -111,7 +110,7 @@ pub(super) fn enrich_slack_rows(
             if names.len() >= 40 || start.elapsed() >= PROFILE_BUDGET {
                 break 'lookup;
             }
-            if !is_slack_id(&id) || names.contains_key(&id) {
+            if !is_user_id(&id) || names.contains_key(&id) {
                 continue;
             }
             let name = match user_info(plan, &id, send) {
@@ -146,7 +145,7 @@ fn parent(row: &Value) -> String {
         })
         .unwrap_or_else(|| field(row, "ts").into())
 }
-fn names(profile: &Value) -> Vec<String> {
+fn names(profile: &Value, rule: &super::super::NameRule) -> Vec<String> {
     let mut terms = Vec::new();
     for raw in [
         &profile["profile"]["display_name"],
@@ -160,14 +159,18 @@ fn names(profile: &Value) -> Vec<String> {
         else {
             continue;
         };
-        let korean = name.chars().all(|c| ('가'..='힣').contains(&c));
-        let mut forms = vec![if korean {
-            format!("{name}님")
+        let suffix = &rule.suffix;
+        let matches = name.chars().all(|c| (rule.first..=rule.last).contains(&c));
+        let mut forms = vec![if matches {
+            format!("{name}{suffix}")
         } else {
             name.into()
         }];
-        if korean && name.chars().count() == 3 {
-            forms.push(format!("{}님", name.chars().skip(1).collect::<String>()));
+        if matches && name.chars().count() == rule.omit_first_at {
+            forms.push(format!(
+                "{}{suffix}",
+                name.chars().skip(1).collect::<String>()
+            ));
         }
         for n in forms {
             if !terms.contains(&n) && terms.len() < 3 {
@@ -235,16 +238,17 @@ impl Feed<'_> {
     }
 }
 pub(super) fn collect(
+    rule: &super::super::NameRule,
     plan: &HttpAction,
     send: &mut impl FnMut(&HttpAction) -> Result<Value, String>,
 ) -> Result<Value, String> {
     let mut call = plan.clone();
     call.method = "POST";
-    call.url = endpoint("https://slack.com", "/api/auth.test")?;
-    let identity = response(&Provider::Slack, &call, send)?;
+    call.url = endpoint(&plan.url, "/api/auth.test")?;
+    let identity = response(&call, send)?;
     let user = field(&identity, "user_id");
     if !valid_id(user) {
-        return Err("Invalid Slack user ID".into());
+        return Err("Invalid messaging user ID".into());
     }
     let now = Utc::now();
     let recent = now - Duration::days(2);
@@ -259,7 +263,7 @@ pub(super) fn collect(
         format!("<@{user}> after:{date}"),
         format!("to:me after:{date}"),
     ] {
-        result.direct(slack_search(plan, &q, send)?);
+        result.direct(search(plan, &q, send)?);
     }
     let started = Instant::now();
     let profile = user_info(plan, user, send);
@@ -270,8 +274,8 @@ pub(super) fn collect(
         .is_err_and(|err| err.contains("missing_scope"));
     let self_name = match profile {
         Ok(profile) => {
-            for n in names(&profile["user"]) {
-                match slack_search(plan, &format!("\"{n}\" -from:me after:{date}"), send) {
+            for n in names(&profile["user"], rule) {
+                match search(plan, &format!("\"{n}\" -from:me after:{date}"), send) {
                     Ok(rows) => result.direct(rows),
                     Err(_) => partial = true,
                 }
@@ -283,7 +287,7 @@ pub(super) fn collect(
     let seed = HashMap::from([(user.to_owned(), self_name)]);
     let week = (now - Duration::days(7)).format("%Y-%m-%d");
     let mut replies = Vec::new();
-    match slack_search(plan, &format!("from:me after:{week}"), send) {
+    match search(plan, &format!("from:me after:{week}"), send) {
         Ok(posts) => {
             let mut channels = Vec::new();
             let mut mine = BTreeSet::new();
@@ -307,7 +311,7 @@ pub(super) fn collect(
                 }
             }
             for id in channels {
-                match slack_search(plan, &format!("in:<#{id}> -from:me after:{date}"), send) {
+                match search(plan, &format!("in:<#{id}> -from:me after:{date}"), send) {
                     Ok(rows) => result.recent(id, rows, &mine),
                     Err(_) => partial = true,
                 }
@@ -319,7 +323,7 @@ pub(super) fn collect(
         apply_names(&mut result.rows, &seed);
     } else {
         let deadline = Instant::now() + remaining;
-        enrich_slack_rows(plan, &mut result.rows, seed, &mut |request| {
+        enrich_rows(plan, &mut result.rows, seed, &mut |request| {
             if Instant::now() >= deadline {
                 return Err(PROFILE_TIMEOUT.into());
             }

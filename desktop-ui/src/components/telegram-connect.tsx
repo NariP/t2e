@@ -1,4 +1,5 @@
-import { ConnectorAccount } from "./connector-account";
+import { ConnectorAccount, phoneService } from "./connector-account";
 export function TelegramConnect({ org, onConnected }: { org: string; onConnected?: () => void }) {
-  return <ConnectorAccount key={org} org={org} service="telegram" onConnected={onConnected} />;
+  if (!phoneService) return null;
+  return <ConnectorAccount key={org} org={org} service={phoneService} onConnected={onConnected} />;
 }
