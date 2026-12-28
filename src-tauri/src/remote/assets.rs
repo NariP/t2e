@@ -55,15 +55,33 @@ fn mime(path: &str) -> Option<&'static str> {
 }
 const PAGE_OPENING: &str = r#"<html lang="en">"#;
 
-fn in_display_language(page: Vec<u8>, language: Language) -> Vec<u8> {
+fn in_display_language(path: &str, page: Vec<u8>, language: Language) -> Vec<u8> {
     let page = match String::from_utf8(page) {
         Ok(page) => page,
         Err(not_text) => return not_text.into_bytes(),
     };
     let code = language.code();
+    let name = language.text("T2E", "티투이");
+    if path.ends_with(".webmanifest") {
+        return page
+            .replacen(r#""name": "T2E""#, &format!(r#""name": "{name}""#), 1)
+            .replacen(
+                r#""short_name": "T2E""#,
+                &format!(r#""short_name": "{name}""#),
+                1,
+            )
+            .replacen(r#""lang": "en""#, &format!(r#""lang": "{code}""#), 1)
+            .into_bytes();
+    }
     page.replacen(
         PAGE_OPENING,
         &format!(r#"<html lang="{code}" data-display-language="{code}">"#),
+        1,
+    )
+    .replacen("<title>T2E</title>", &format!("<title>{name}</title>"), 1)
+    .replacen(
+        r#"name="apple-mobile-web-app-title" content="T2E""#,
+        &format!(r#"name="apple-mobile-web-app-title" content="{name}""#),
         1,
     )
     .into_bytes()
@@ -101,8 +119,11 @@ pub(super) fn serve(load: &Loader, uri: &str, language: Language) -> Option<Resp
         "sw.js" => Some(include_bytes!("../../../integrations/mobile/sw.js").to_vec()),
         _ => None,
     })?;
-    let bytes = if path == "remote/index.html" {
-        in_display_language(bytes, language)
+    let bytes = if matches!(
+        path,
+        "remote/index.html" | "manifest.webmanifest" | "brand/t2e.webmanifest"
+    ) {
+        in_display_language(path, bytes, language)
     } else {
         bytes
     };

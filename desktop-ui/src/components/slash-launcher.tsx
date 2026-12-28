@@ -3,6 +3,7 @@ import { addonSlashCommands, useInstalledAddons } from "@/features/addons/model"
 import { type Text, useText } from "@/features/organizations/language";
 import { matchMentionBots } from "@/lib/bot-mentions";
 import { mentionOf, useBots } from "@/lib/bots";
+import { asksForCreationStatus } from "@/lib/creation-status";
 import { cachedSkills } from "@/lib/engine-command-cache";
 import {
   type EngineCommand,
@@ -220,7 +221,7 @@ export function useSlashLauncher({
     run(command);
   }
   function execute(text: string) {
-    if (/^지금\s*만드는\s*거\s*보여\s*줘[.!?]?$/u.test(text.trim())) {
+    if (asksForCreationStatus(text)) {
       onChange("");
       open("create");
       return true;

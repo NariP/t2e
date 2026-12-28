@@ -114,9 +114,15 @@ async fn the_phone_page_starts_in_the_language_chosen_on_the_mac() {
         dir.path().into(),
         ORIGIN.into(),
         Default::default(),
-        std::sync::Arc::new(|path| {
-            (path == "remote/index.html")
-                .then(|| include_bytes!("../../../desktop-ui/remote/index.html").to_vec())
+        std::sync::Arc::new(|path| match path {
+            "remote/index.html" => {
+                Some(include_bytes!("../../../desktop-ui/remote/index.html").to_vec())
+            }
+            "brand/t2e.webmanifest" => {
+                Some(include_bytes!("../../../public/brand/t2e.webmanifest").to_vec())
+            }
+            "assets/plain.html" => Some(b"<title>Other</title>T2E".to_vec()),
+            _ => None,
         }),
         super::Host {
             answer: None,
@@ -124,7 +130,7 @@ async fn the_phone_page_starts_in_the_language_chosen_on_the_mac() {
             app: None,
         },
     );
-    for language in ["ko", "en"] {
+    for language in ["en", "ko"] {
         choose_language(dir.path(), language);
         let res = send(&router, "/remote", "", Value::Null).await;
         assert_eq!(res.status(), 200);
@@ -138,6 +144,24 @@ async fn the_phone_page_starts_in_the_language_chosen_on_the_mac() {
             page.lines().nth(1).unwrap_or_default()
         );
         assert!(page.contains(r#"<div id="root"></div>"#), "{language}");
+        let name = if language == "en" { "T2E" } else { "티투이" };
+        assert!(page.contains(&format!("<title>{name}</title>")));
+        assert!(page.contains(&format!(
+            r#"name="apple-mobile-web-app-title" content="{name}""#
+        )));
+        for path in ["/brand/t2e.webmanifest", "/manifest.webmanifest"] {
+            let res = send(&router, path, "", Value::Null).await;
+            let manifest: Value =
+                serde_json::from_slice(&to_bytes(res.into_body(), 65536).await.unwrap()).unwrap();
+            assert_eq!(manifest["name"], name);
+            assert_eq!(manifest["short_name"], name);
+            assert_eq!(manifest["lang"], language);
+        }
+        let plain = send(&router, "/assets/plain.html", "", Value::Null).await;
+        assert_eq!(
+            to_bytes(plain.into_body(), 65536).await.unwrap(),
+            "<title>Other</title>T2E"
+        );
     }
 }
 
@@ -147,7 +171,7 @@ async fn a_paired_phone_is_told_the_language_chosen_on_the_mac() {
     let mut db = database(dir.path()).unwrap();
     let token = phone(&mut db, true);
     let router = http::router(dir.path().into(), ORIGIN.into());
-    for language in ["ko", "en"] {
+    for language in ["en", "ko"] {
         choose_language(dir.path(), language);
         let res = send(&router, "/api/command", &token, json!({"kind":"identity"})).await;
         assert_eq!(res.status(), 200);
@@ -1798,5 +1822,6 @@ async fn a_record_changed_elsewhere_is_explained_on_the_phone_in_the_display_lan
         let body: Value =
             serde_json::from_slice(&to_bytes(again.into_body(), 100000).await.unwrap()).unwrap();
         assert_eq!(body["error"], said);
+        assert_eq!(body["language"], language);
     }
 }

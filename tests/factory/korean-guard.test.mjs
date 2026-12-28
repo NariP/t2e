@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { test } from "node:test";
-import { compare, inspect } from "../../scripts/korean-guard.mjs";
+import { compare, inspect, scan } from "../../scripts/korean-guard.mjs";
 
 test("Korean in a screen counts unless it is the Korean side of a translation", () => {
   const code = [
@@ -138,4 +140,27 @@ test("Swift speechText accepts only fixed pairs with Korean confined to the last
     inspect("src-tauri/native/Example.swift", code),
     [5, 6, 7, 8, 9, 10, 11, 12, 13],
   );
+});
+
+test("the default scan checks both app pages and skips public examples", async () => {
+  const cwd = process.cwd();
+  const dir = await mkdtemp(join(cwd, ".phone-guard-"));
+  try {
+    process.chdir(dir);
+    await mkdir("desktop-ui/remote", { recursive: true });
+    await mkdir("public");
+    for (const path of [
+      "desktop-ui/remote/index.html",
+      "desktop-ui/index.html",
+      "public/upgrade-notice.html",
+    ])
+      await writeFile(path, "<title>티투이</title>");
+    assert.deepEqual(await scan(), {
+      "desktop-ui/remote/index.html": [1],
+      "desktop-ui/index.html": [1],
+    });
+  } finally {
+    process.chdir(cwd);
+    await rm(dir, { recursive: true, force: true });
+  }
 });

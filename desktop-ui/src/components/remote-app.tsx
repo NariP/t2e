@@ -5,6 +5,7 @@ import { useBotRoute } from "@/lib/bot-route";
 import { earlierChatIds, publishRemoteWorkspace } from "@/lib/bots";
 import { captureSourceTarget, openCapture } from "@/lib/capture-records";
 import { revealCodeView, showInCodeView } from "@/lib/code-view";
+import { asksForCreationStatus } from "@/lib/creation-status";
 import { filterEngineCommands, resolveEngineCommand } from "@/lib/engine-commands";
 import { errorMessage } from "@/lib/error-text";
 import { setOrganizations } from "@/lib/orgs";
@@ -646,7 +647,7 @@ export default function RemoteApp() {
   }
   function submit() {
     if (busy || !identity?.execute || !projectId || attachment.loading || session?.archived) return;
-    if (/^지금\s*만드는\s*거\s*보여\s*줘[.!?]?$/u.test(text)) {
+    if (asksForCreationStatus(text)) {
       setDialog("create");
       setPrompt("");
       return;
@@ -681,7 +682,6 @@ export default function RemoteApp() {
     if (botChat) return session?.title ?? "";
     return project?.assistant ? t("T2E", "티투이") : providerName(currentProvider, true);
   };
-
   const renderHandoff = () => {
     if (!session || !manage) return null;
     const canHandoff = !busy && identity.execute && !!target && !!handoff.trim();

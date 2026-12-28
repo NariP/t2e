@@ -34,6 +34,10 @@ const bundle = build({
       import {openCaptureSource} from "./lib/capture-records";
       window.openBotPage=openBotPage;
       window.openCaptureSource=openCaptureSource;
+      import {phoneError} from "./lib/remote-pairing";
+      import {remoteCall} from "./lib/workspace";
+      window.phoneError = phoneError;
+      window.remoteCall = remoteCall;
       import RemoteApp from "./components/remote-app";
       import {QRCodeSVG} from "qrcode.react";
       import {renderToStaticMarkup} from "react-dom/server";
@@ -422,6 +426,7 @@ async function paired(
         ok: false,
         status: syncError,
         json: async () => ({
+          language: "en",
           error:
             syncError === 400
               ? "Choose a pending suggestion."
@@ -1703,5 +1708,77 @@ test("a wrong or expired code on the phone says so in the display language", asy
     (await view.button(connect)).click();
     const alert = await view.find(() => view.doc.querySelector('[role="alert"]'), "refused code");
     assert.equal(alert.textContent, message);
+  }
+});
+
+for (const language of ["en", "ko"]) {
+  for (const [variant, prompt] of [
+    ["English", "Show me what you're making now"],
+    ["English typed with a phone keyboard apostrophe", "Show me what you\u2019re making now"],
+    ["Korean", "지금 만드는 거 보여 줘"],
+    ["compact Korean", "지금만드는거보여줘?"],
+  ] as const) {
+    test(`phone opens creation status for ${variant} input in ${language}`, async (t) => {
+      const view = await paired(t, true, true, false, true);
+      const w = view.doc.defaultView;
+      const mac = w.fetch;
+      w.fetch = async (url: string, init: RequestInit) => {
+        const reply = await mac(url, init);
+        if (url !== "/api/command") return reply;
+        const identity = await reply.json();
+        return { ...reply, json: async () => ({ ...identity, language }) };
+      };
+      const label = language === "ko" ? "원격 작업 요청" : "Remote task request";
+      const input = await view.find(
+        () => view.doc.querySelector(`textarea[aria-label="${label}"]`),
+        "composer",
+      );
+      Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype, "value")?.set?.call(
+        input,
+        prompt,
+      );
+      input.dispatchEvent(new w.Event("input", { bubbles: true }));
+      await view.click(language === "ko" ? "전송" : "Send");
+      await view.find(
+        () => view.doc.querySelector(".generation-panel") || view.sent.length,
+        "submission",
+      );
+      assert.equal(view.sent.length, 0);
+      assert.ok(view.doc.querySelector(".generation-panel"));
+    });
+  }
+}
+
+test("phone sends a near miss as an ordinary message", async (t) => {
+  const view = await paired(t, true, true, false, true);
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  const w = view.doc.defaultView;
+  const input = view.doc.querySelector(".remote-compose-dock textarea");
+  const prompt = "Show me what you're making now please";
+  Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype, "value")?.set?.call(
+    input,
+    prompt,
+  );
+  input.dispatchEvent(new w.Event("input", { bubbles: true }));
+  await view.click("전송");
+  await view.find(() => view.sent.length, "normal message");
+  assert.equal(view.sent[0].prompt, prompt);
+});
+
+test("phone errors use the reported language and default to the display language", async (t) => {
+  const view = await paired(t, true, true);
+  const w = view.doc.defaultView;
+  await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
+  for (const [error, language, visible] of [
+    ["요청을 처리하지 못했어요.", "en", false],
+    ["요청을 처리하지 못했어요.", "ko", true],
+    ["Choose a pending suggestion.", "en", true],
+    ["Choose a pending suggestion.", undefined, false],
+  ] as const) {
+    w.fetch = async () => ({ ok: false, status: 400, json: async () => ({ error, language }) });
+    await assert.rejects(w.remoteCall("workspace_sync"), (cause) => {
+      assert.equal(w.phoneError(cause, "Failed.") === error, visible);
+      return true;
+    });
   }
 });

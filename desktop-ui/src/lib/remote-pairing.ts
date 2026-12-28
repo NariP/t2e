@@ -77,7 +77,7 @@ export async function deviceIdentity(): Promise<Identity> {
 
 export function phoneError(error: unknown, fallback: string) {
   if (error instanceof RemoteRpcError && error.status === 400) {
-    return errorMessage(error, fallback, /[가-힣]/u.test(error.message) ? "ko" : "en");
+    return errorMessage(error, fallback, error.language);
   }
   return errorMessage(error, fallback);
 }

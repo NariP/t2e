@@ -159,14 +159,18 @@ async fn c11_safe_validation_reaches_phone_and_internal_errors_are_masked() {
     assert!(!text.contains("private") && !text.contains("token-123") && !text.contains("/tmp"));
     assert_eq!(
         text,
-        json!({"error":"The Mac couldn't handle the request."}).to_string()
+        json!({"error":"The Mac couldn't handle the request.","language":"en"}).to_string()
     );
     crate::profile::ProfileRoot(f.dir.path().to_path_buf())
         .write("onboarding", &json!({"language": "ko"}))
         .unwrap();
+    let reply = rename().await;
+    let validation: Value =
+        serde_json::from_slice(&to_bytes(reply.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(validation["language"], "en");
     assert_eq!(
         masked().await,
-        json!({"error":"요청을 처리하지 못했어요."}).to_string()
+        json!({"error":"요청을 처리하지 못했어요.","language":"ko"}).to_string()
     );
 }
 #[tokio::test]
@@ -465,4 +469,45 @@ async fn workflow_card_uses_the_paired_device_scope_and_write_permission() {
     let toggle = json!({"thread":"work","request":{"action":"auto","runId":run,"enabled":true}});
     rpc(&f.router, &f.reader, "workflow_card", toggle.clone(), 403).await;
     assert_eq!(f.send("workflow_card", toggle).await["auto"], true);
+}
+
+#[test]
+fn phone_today_commands_match_only_complete_phrases() {
+    use crate::language::words;
+    for label in ["open suggestion", "제안 보기"] {
+        assert!(words("open_suggestion").contains(&label));
+    }
+    assert!(!words("open_suggestion").contains(&"open suggestions"));
+    for prompt in ["daily briefing", "오늘 브리핑", "데일리 브리핑"] {
+        assert!(words("daily_briefing").contains(&prompt));
+    }
+    assert!(!words("daily_briefing").contains(&"daily briefings"));
+}
+
+#[tokio::test]
+async fn phone_routes_english_today_commands_and_leaves_near_misses_to_chat() {
+    let f = Phone::new();
+    f.db.execute_batch("INSERT INTO today_proposals VALUES(5,'personal','Plan','pending')")
+        .unwrap();
+    let args = |prompt: &str| json!({"projectId":"today","sessionId":"home","prompt":prompt,"clientMessageId":prompt,"provider":"codex"});
+    for prompt in ["open suggestions #5", "daily briefings"] {
+        let mut input = args(prompt);
+        input["provider"] = Value::Null;
+        rpc(&f.router, &f.writer, "start_work", input, 400).await;
+    }
+    assert_eq!(
+        f.send("start_work", args("Open suggestion #5")).await,
+        "home"
+    );
+    assert_eq!(
+        f.db.query_row(
+            "SELECT proposal_id FROM proposal_card WHERE thread_id='home'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        5
+    );
+    assert_eq!(f.send("start_work", args("Daily briefing")).await, "home");
+    f.finished("Daily briefing").await;
 }

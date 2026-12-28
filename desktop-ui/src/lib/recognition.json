@@ -1,4 +1,8 @@
 {
+  "creation_status": {
+    "ko": ["지금 만드는 거 보여 줘"],
+    "en": ["show me what you're making now"]
+  },
   "title_modifiers": {
     "ko": [
       "묻지 말고",

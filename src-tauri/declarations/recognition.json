@@ -1,4 +1,12 @@
 {
+  "open_suggestion": {
+    "ko": ["제안 보기"],
+    "en": ["open suggestion"]
+  },
+  "daily_briefing": {
+    "ko": ["오늘 브리핑", "데일리 브리핑"],
+    "en": ["daily briefing"]
+  },
   "rule_markers": {
     "ko": [
       "금지",

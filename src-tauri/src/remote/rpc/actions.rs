@@ -1,5 +1,6 @@
 use super::{field, model, number, parse, previews, Query, Result, Rpc};
 use crate::{
+    language::{english_words, words},
     today,
     workspace::{
         self,
@@ -313,7 +314,7 @@ impl Rpc<'_> {
     ) -> Result<bool> {
         let prompt = text.trim().to_ascii_lowercase();
         if let Some((label, number)) = prompt.split_once('#') {
-            if matches!(label.trim_end(), "제안 보기" | "open suggestion")
+            if words("open_suggestion").contains(&label.trim_end())
                 && !number.is_empty()
                 && number.bytes().all(|b| b.is_ascii_digit())
             {
@@ -334,10 +335,7 @@ impl Rpc<'_> {
         if args["customProviderId"]
             .as_str()
             .is_some_and(|s| !s.is_empty())
-            || !matches!(
-                prompt.as_str(),
-                "오늘 브리핑" | "데일리 브리핑" | "/briefing" | "daily briefing"
-            )
+            || (prompt != "/briefing" && !words("daily_briefing").contains(&prompt.as_str()))
         {
             return Ok(false);
         }
@@ -346,7 +344,7 @@ impl Rpc<'_> {
             thread: id.into(),
             organization: "all".into(),
             request: request.into(),
-            language: if prompt == "daily briefing" {
+            language: if english_words("daily_briefing").contains(&prompt.as_str()) {
                 "en"
             } else {
                 "ko"

@@ -102,22 +102,43 @@ struct Expressions<'a> {
     en: Vec<&'a str>,
 }
 
-pub(crate) fn words(name: &str) -> &'static [&'static str] {
+struct WordList {
+    all: Vec<&'static str>,
+    english_count: usize,
+}
+
+fn word_list(name: &str) -> &'static WordList {
     use std::collections::HashMap;
     use std::sync::LazyLock;
-    static LISTS: LazyLock<HashMap<&str, Vec<&str>>> = LazyLock::new(|| {
+    static LISTS: LazyLock<HashMap<&str, WordList>> = LazyLock::new(|| {
         let data: HashMap<&str, Expressions> =
             serde_json::from_str(include_str!("../declarations/recognition.json"))
                 .expect("Invalid recognition lists");
         data.into_iter()
             .map(|(key, mut terms)| {
+                let english_count = terms.en.len();
                 terms.en.extend(terms.ko);
                 assert!(!terms.en.is_empty(), "Empty recognition list: {key}");
-                (key, terms.en)
+                (
+                    key,
+                    WordList {
+                        all: terms.en,
+                        english_count,
+                    },
+                )
             })
             .collect()
     });
     &LISTS[name]
+}
+
+pub(crate) fn words(name: &str) -> &'static [&'static str] {
+    &word_list(name).all
+}
+
+pub(crate) fn english_words(name: &str) -> &'static [&'static str] {
+    let list = word_list(name);
+    &list.all[..list.english_count]
 }
 
 #[cfg(test)]

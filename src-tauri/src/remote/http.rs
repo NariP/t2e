@@ -233,6 +233,13 @@ fn plain_english_sentence(error: &str) -> bool {
         && error.ends_with(['.', '!', '?'])
         && !technical
 }
+fn bad_request(error: &str, language: Language) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({"error":error,"language":language.code()})),
+    )
+        .into_response()
+}
 fn rpc_failure(error: &str, language: Language) -> Response {
     match error {
         "Read-only device"
@@ -281,13 +288,13 @@ fn rpc_failure(error: &str, language: Language) -> Response {
         | "Choose a regular file of at most 8 MiB"
         | "Preview limit reached. Revoke an active link or wait for expiry"
         | "Desktop unavailable"
-        | "Enter between 1 and 256 characters." => deny(StatusCode::BAD_REQUEST, error),
-        _ => deny(
-            StatusCode::BAD_REQUEST,
+        | "Enter between 1 and 256 characters." => bad_request(error, Language::English),
+        _ => bad_request(
             phone_reason(error, language).unwrap_or(language.text(
                 "The Mac couldn't handle the request.",
                 "요청을 처리하지 못했어요.",
             )),
+            language,
         ),
     }
 }

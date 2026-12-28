@@ -8,6 +8,8 @@ import { split } from "./rust-test-code.mjs";
 const BASELINE = fileURLToPath(new URL("./korean-guard-baseline.json", import.meta.url));
 const ROOTS = [
   "desktop-ui/src",
+  "desktop-ui/remote",
+  "desktop-ui/index.html",
   "src-tauri/src",
   "src-tauri/native",
   "integrations",
@@ -241,6 +243,7 @@ export function inspect(file, source) {
 
 async function walk(dir, out = []) {
   if (!existsSync(dir)) return out;
+  if (dir.endsWith(".html")) return [dir];
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
     if (SKIPPED.test(`${path}/`)) continue;

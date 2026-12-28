@@ -3,6 +3,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import type { ApprovalPresentation } from "../../../integrations/agent-bridge/approval-shape";
 import type { BotRow, Suggestion } from "./bots";
 import type { Operation } from "./connector-actions";
+import type { Language } from "./error-text";
 import { useHide, withoutHiddenOrgs } from "./hide-mode";
 import { hostCommand } from "./host-commands";
 import type { CommandReply } from "./host-replies";
@@ -150,9 +151,11 @@ export type PermissionMode = "bypass" | "guarded" | "ask";
 export type Engines = EnginesStatus;
 export class RemoteRpcError extends Error {
   readonly status: number;
-  constructor(message: string, status: number) {
+  readonly language?: Language;
+  constructor(message: string, status: number, language?: Language) {
     super(message);
     this.status = status;
+    this.language = language;
   }
 }
 export function remoteFetch(url: string, init: RequestInit, timeoutMs = 20000): Promise<Response> {
@@ -172,7 +175,10 @@ export function remoteCall<T>(command: string, args?: Record<string, unknown>): 
     body: JSON.stringify({ command, args: args || {} }),
   }).then(async (response) => {
     const body = await response.json();
-    if (!response.ok) throw new RemoteRpcError(body.error || remoteFailure(), response.status);
+    if (!response.ok) {
+      const language = body.language === "en" || body.language === "ko" ? body.language : undefined;
+      throw new RemoteRpcError(body.error || remoteFailure(), response.status, language);
+    }
     return body.result as T;
   });
 }
