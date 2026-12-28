@@ -187,6 +187,35 @@ test("browser controls use the installed host contract and the selected organiza
   assert.equal((await host("browser_login_spaces", { org })).selected, org);
 });
 
+test("a profile pack translates an open desktop and can be removed without restarting", async (t) => {
+  const state = { runner: "codex", language: "en", guideFinished: true, chrome: {} };
+  const ui = mountDesktop(
+    await bundle,
+    {
+      async invoke(command, args) {
+        if (command === "read_profile_section" && args.section === "onboarding") return state;
+        if (command === "read_language_pack")
+          return { code: "ja", name: "日本語", entries: { "Create bot": "作成", Close: "閉じる" } };
+        return null;
+      },
+    },
+    { path: "/#bots" },
+  );
+  t.after(ui.close);
+  const win = ui.doc.defaultView;
+  const sync = () =>
+    win.dispatchEvent(new win.StorageEvent("storage", { key: "t2e.profile.onboarding" }));
+  await ui.button("Create bot");
+  state.languagePack = "ja";
+  sync();
+  await ui.button("作成");
+  win.dispatchEvent(new win.Event("t2e:open-guide"));
+  await ui.button("閉じる");
+  state.languagePack = null;
+  sync();
+  await ui.button("Close");
+});
+
 test("an open guide reloads the language saved in a second settings tab", async (t) => {
   let language = "en";
   const ui = mountDesktop(

@@ -1,0 +1,57 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import test from "node:test";
+
+const script = resolve("scripts/translation-catalog.mjs");
+const file = "desktop-ui/src/lib/translation-catalog.generated.json";
+const run = (cwd, ...args) =>
+  spawnSync(process.execPath, [script, ...args], { cwd, encoding: "utf8" });
+
+test("catalog collects fixed translator calls once by area and checks freshness", (t) => {
+  const dir = mkdtempSync(resolve(".catalog-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  function source(path, code) {
+    const target = resolve(dir, path);
+    mkdirSync(resolve(target, ".."), { recursive: true });
+    writeFileSync(target, code);
+  }
+  source(
+    "desktop-ui/src/lib/a.ts",
+    `
+    import {useText, currentText} from "./translation";
+    const say = useText();
+    t("Save","저장"); say("{n} of {total}", "{total} 중 {n}",{n,total});
+    currentText()("Close","닫기"); const label = currentText(); label("Open","열기");
+  `,
+  );
+  source("addons/a.ts", 't("Save","저장"); t("Add","추가")');
+  source("integrations/alias.ts", 'import {text as say} from "./language"; say("Start","시작");');
+  source("integrations/a.ts", 'text("Run","실행")');
+  source(
+    "src-tauri/src/a.rs",
+    'const LABEL: &str = "Ready"; lang.text(LABEL,"준비"); lang.text("Done","완료"); lang.text(\n"Go",\n"이동",\n); lang.text(format!("Hello {name}"), format!("안녕 {name}")); #[cfg(test)] mod tests { x.text("Skip","제외"); }',
+  );
+  source("src-tauri/src/a_tests.rs", 'x.text("Skip","제외")');
+  source("desktop-ui/src/a.test.ts", 't("Skip","제외")');
+  const write = run(dir, "--write");
+  assert.equal(write.status, 0, write.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(resolve(dir, file), "utf8")), {
+    screens: { Add: [], Close: [], Open: [], Save: [], "{n} of {total}": ["n", "total"] },
+    bridge: { Run: [], Start: [] },
+    core: { Ready: [], Done: [], Go: [], "Hello {name}": ["name"] },
+  });
+  assert.equal(run(dir).status, 0);
+  source("addons/a.ts", 't("Edit","수정")');
+  const stale = run(dir, "--check");
+  assert.equal(stale.status, 1);
+  assert.match(stale.stderr, /--write/u);
+  assert.equal(run(dir, "--write").status, 0);
+  assert.equal(run(dir, "--check").status, 0);
+});
+
+test("the checked-in catalog matches product sources", () => {
+  const result = run(process.cwd(), "--check");
+  assert.equal(result.status, 0, result.stderr);
+});

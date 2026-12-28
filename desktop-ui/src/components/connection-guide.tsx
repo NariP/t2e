@@ -1,10 +1,11 @@
 import { appToast, notifyFailure } from "@/components/ui/toast";
 import { guide } from "@/features/onboarding/bridge";
 import { type Language, runnerChoices } from "@/features/onboarding/model";
+import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
-import { ignoreOptional, setDisplayLanguage } from "@/lib/error-text";
+import { ignoreOptional } from "@/lib/error-text";
+import { applyProfileLanguage } from "@/lib/profile-language";
 import { systemLanguage } from "@/lib/system-language";
-import { textFor } from "@/lib/translation";
 import { isTauri } from "@tauri-apps/api/core";
 import {
   type ReactNode,
@@ -67,7 +68,8 @@ export function ConnectionGuide({ children }: { children?: ReactNode }) {
       const current = revision;
       const state = await guide.load();
       if (current !== revision) return;
-      if (state.language) setDisplayLanguage(state.language);
+      await applyProfileLanguage(state);
+      if (current !== revision) return;
       setLanguage(state.language ?? defaultLanguage());
       const finished = state?.guideFinished === true;
       setGuideFinished(finished);
@@ -113,7 +115,7 @@ export function ConnectionGuide({ children }: { children?: ReactNode }) {
       },
     );
   }
-  const t = textFor(language);
+  const t = useText();
   const title = t("T2E connection guide", "티투이 연결 가이드");
   return (
     <Title.Provider value={title}>

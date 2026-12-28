@@ -1,9 +1,10 @@
 import { CommandBarPanel } from "@/components/command-bar-panel";
 import { attempt } from "@/lib/attempt";
 import { usePrefetch } from "@/lib/command-bar-prefetch";
-import { errorMessage, setDisplayLanguage } from "@/lib/error-text";
+import { errorMessage } from "@/lib/error-text";
 import { onChangeEventsReady, useHostEvent } from "@/lib/host-events";
 import type { BarStatus } from "@/lib/ipc.generated";
+import { applyProfileLanguage } from "@/lib/profile-language";
 import { invoke } from "@tauri-apps/api/core";
 import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 
@@ -51,9 +52,10 @@ export default function CommandBar() {
   const composition = usePrefetch(text, mode === "input" && !answering && !sending, prefetchError);
 
   const language = state?.language;
+  const languagePack = state?.languagePack;
   useEffect(() => {
-    if (language) setDisplayLanguage(language === "ko" ? "ko" : "en");
-  }, [language]);
+    if (language) void applyProfileLanguage({ language, languagePack });
+  }, [language, languagePack]);
 
   const refresh = useCallback(async () => {
     if (refreshing.current) {

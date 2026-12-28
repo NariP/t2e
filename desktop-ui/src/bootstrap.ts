@@ -1,6 +1,7 @@
-import { errorMessage, setDisplayLanguage } from "@/lib/error-text";
+import { errorMessage } from "@/lib/error-text";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { PERSONAL, setOrganizations } from "./lib/orgs";
+import { applyProfileLanguage } from "./lib/profile-language";
 import { startInSystemLanguage } from "./lib/system-language";
 import { applyWindowChrome, isMacDesktopOverlay } from "./lib/window-chrome";
 
@@ -23,10 +24,11 @@ async function mount() {
         "read_profile_section",
         { section: "preferences" },
       ),
-      invoke<{ language?: string } | null>("read_profile_section", { section: "onboarding" }),
+      invoke<{ language?: string; languagePack?: string } | null>("read_profile_section", {
+        section: "onboarding",
+      }),
     ]);
-    if (onboarding?.language === "en" || onboarding?.language === "ko")
-      setDisplayLanguage(onboarding.language);
+    await applyProfileLanguage(onboarding);
     const hidden = preferences?.privacy?.enabled ? preferences.privacy : undefined;
     const rows = directory?.organizations ?? [{ id: PERSONAL, name: "Personal" }];
     setOrganizations(

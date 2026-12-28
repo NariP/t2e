@@ -60,6 +60,12 @@ fn rust_ipc_types_match_the_generated_typescript() {
     }
 
     commands.insert(
+        "read_language_pack",
+        direct(&mut bindings, || {
+            crate::language::read_language_pack(missing())
+        }),
+    );
+    commands.insert(
         "command_bar_state",
         direct(&mut bindings, || {
             crate::command_bar::command_bar_state(missing(), missing(), missing(), missing())

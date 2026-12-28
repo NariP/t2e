@@ -100,6 +100,7 @@ pub fn permits(command: &str) -> bool {
             | "read_app_data"
             | "save_app_data"
             | "mutate_app_record"
+            | "read_language_pack"
             | "read_profile_section"
             | "write_profile_section"
             | "workspace_query"
@@ -175,6 +176,7 @@ mod tests {
         for action in [
             "workspace_query",
             "workspace_mutate",
+            "read_language_pack",
             "read_profile_section",
             "write_profile_section",
             "media_chunk",

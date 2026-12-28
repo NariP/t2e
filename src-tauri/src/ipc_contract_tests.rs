@@ -146,7 +146,7 @@ fn presentation_replies_keep_distinct_ids_and_optional_payloads() {
     use crate::{desktop_pet, external_logs, flows, renderer, storage, today, workspace};
     same_reply::<desktop_pet::PetStatus>(
         "pet_status",
-        json!({"working":0,"waiting":[{"id":"fixture","space":"today","org":"personal","title":"Fixture"}],"motion":null,"enabled":true,"language":"en"}),
+        json!({"working":0,"waiting":[{"id":"fixture","space":"today","org":"personal","title":"Fixture"}],"motion":null,"enabled":true,"language":"en","languagePack":null}),
     );
     same_reply::<Vec<external_logs::ExternalSource>>(
         "external_sources",

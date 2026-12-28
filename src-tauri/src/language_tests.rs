@@ -95,3 +95,45 @@ fn typed_input_lists_include_both_languages_before_a_display_is_chosen() {
         assert!(words(key).contains(&sample), "{key}");
     }
 }
+
+#[test]
+fn language_pack_reads_the_selected_profile_and_defaults_to_english() {
+    let dir = profile(None);
+    let root = ProfileRoot(dir.path().to_owned());
+    pretend_system_language(Language::Korean);
+    root.write("onboarding", &json!({"languagePack":"ja"}))
+        .unwrap();
+    assert_eq!(root.read("onboarding").unwrap().unwrap()["language"], "en");
+    let packs = dir.path().join("language-packs");
+    std::fs::create_dir(&packs).unwrap();
+    let data = json!({"code":"ja","name":"日本語","entries":{"Save":"保存"}});
+    std::fs::write(packs.join("ja.json"), data.to_string()).unwrap();
+    assert_eq!(Language::read(dir.path()), Language::English);
+    assert_eq!(serde_json::to_value(active_pack(&root)).unwrap(), data);
+}
+
+#[test]
+fn language_pack_rejects_unsafe_missing_and_invalid_files() {
+    let dir = profile(None);
+    let root = ProfileRoot(dir.path().to_owned());
+    let packs = dir.path().join("language-packs");
+    std::fs::create_dir(&packs).unwrap();
+    std::fs::write(
+        dir.path().join("escape.json"),
+        r#"{"code":"../escape","name":"Test","entries":{}}"#,
+    )
+    .unwrap();
+    for code in ["../escape", "missing", "ja"] {
+        root.write("onboarding", &json!({"language":"en","languagePack":code}))
+            .unwrap();
+        for invalid in [
+            r#"{"code":"ja","name":"Test","entries":{"Save":1}}"#,
+            r#"{"code":"fr","name":"Test","entries":{}}"#,
+            "{",
+        ] {
+            std::fs::write(packs.join("ja.json"), invalid).unwrap();
+            assert!(active_pack(&root).is_none());
+            assert_eq!(Language::read(dir.path()), Language::English);
+        }
+    }
+}

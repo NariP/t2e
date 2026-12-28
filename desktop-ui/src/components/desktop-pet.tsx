@@ -1,9 +1,10 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { type Text, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
-import { errorMessage, setDisplayLanguage } from "@/lib/error-text";
+import { errorMessage } from "@/lib/error-text";
 import { useHide } from "@/lib/hide-mode";
 import { useLiveInterval } from "@/lib/host-events";
+import { applyProfileLanguage } from "@/lib/profile-language";
 import { readStored, watchStored } from "@/lib/stored";
 import { type TiiMood, drawTiiPet } from "@/lib/tii-pet";
 import { call } from "@/lib/workspace";
@@ -84,7 +85,7 @@ export function DesktopPet() {
     void attempt(
       async () => {
         const state = await call("desktop_pet_state");
-        if (state.language === "en" || state.language === "ko") setDisplayLanguage(state.language);
+        await applyProfileLanguage(state);
         setMotion(state.motion ?? "idle");
         setWorking(state.working);
         setWaiting(state.waiting ?? []);

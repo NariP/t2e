@@ -20,6 +20,7 @@
       "**/target/**",
       "**/.out/**",
       "desktop-ui/src/lib/ipc.generated.ts",
+      "desktop-ui/src/lib/translation-catalog.generated.json",
       "integrations/agent-bridge/*.ts",
       "integrations/agent-bridge/*.json"
     ]

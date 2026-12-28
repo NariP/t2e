@@ -1,3 +1,6 @@
+import type { LanguagePack } from "./ipc.generated.ts";
+import { packEntries } from "./pack-entries.ts";
+
 export type Language = "ko" | "en";
 export type Copy = string | { ko: string; en: string };
 export type ErrorText = { text: string; detail?: string };
@@ -85,6 +88,10 @@ function unwrapError(error: unknown): unknown {
 }
 
 let chosen: Language | undefined;
+let entries: Map<string, string> | undefined;
+let packCode: string | undefined;
+export const displayPackCode = () => packCode;
+export const displayEntries = () => entries;
 export const displayLanguage = (): Language =>
   chosen ??
   (typeof document !== "undefined" && document.documentElement.lang.startsWith("en") ? "en" : "ko");
@@ -93,9 +100,11 @@ export function watchDisplayLanguage(changed: () => void) {
   languageWatchers.add(changed);
   return () => void languageWatchers.delete(changed);
 }
-export function setDisplayLanguage(next: Language) {
-  chosen = next;
-  if (typeof document !== "undefined") document.documentElement.dataset.displayLanguage = next;
+export function setDisplayLanguage(next: Language, pack?: LanguagePack | null) {
+  packCode = pack?.code;
+  entries = pack ? packEntries(pack.entries) : undefined;
+  chosen = pack ? "en" : next;
+  if (typeof document !== "undefined") document.documentElement.dataset.displayLanguage = chosen;
   for (const changed of languageWatchers) changed();
 }
 

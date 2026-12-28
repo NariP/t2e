@@ -15,7 +15,12 @@ pub fn permits(label: &str, command: &str, url: &url::Url, development: bool) ->
             || label == LABEL
                 && matches!(
                     command,
-                    "pet_status" | "pet_drag" | "pet_open" | "pet_close" | "change_events_active"
+                    "read_language_pack"
+                        | "pet_status"
+                        | "pet_drag"
+                        | "pet_open"
+                        | "pet_close"
+                        | "change_events_active"
                 ))
 }
 pub fn spec() -> Result<Value> {
@@ -55,8 +60,9 @@ pub fn snapshot(root: &ProfileRoot) -> Result<Value> {
     };
     let mut stmt=db.prepare(&format!("SELECT t.id,s.id,s.org,t.title FROM threads t JOIN spaces s ON s.id=t.space_id WHERE {VISIBLE} AND EXISTS(SELECT 1 FROM thread_decisions d WHERE d.thread_id=t.id AND d.state='pending') ORDER BY t.id")).map_err(err)?;
     let waiting=stmt.query_map(params![privacy],|r|Ok(json!({"id":r.get::<_,String>(0)?,"space":r.get::<_,String>(1)?,"org":r.get::<_,String>(2)?,"title":r.get::<_,String>(3)?}))).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
+    let (language, language_pack) = crate::language::window_language(root);
     Ok(
-        json!({"working":working,"waiting":waiting,"language":crate::language::Language::read(&root.0).code()}),
+        json!({"working":working,"waiting":waiting,"language":language.code(),"languagePack":language_pack}),
     )
 }
 pub fn target(root: &ProfileRoot, id: &str) -> Result<Value> {
@@ -133,6 +139,8 @@ pub struct PetStatus {
     motion: Option<String>,
     enabled: bool,
     language: String,
+    #[serde(rename = "languagePack")]
+    language_pack: Option<String>,
 }
 
 #[tauri::command(async)]

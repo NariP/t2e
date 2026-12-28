@@ -1165,6 +1165,9 @@ where
             "language" => match raw {
                 "en" | "ko" => {
                     self.onboarding["language"] = json!(raw);
+                    if let Some(settings) = self.onboarding.as_object_mut() {
+                        settings.remove("languagePack");
+                    }
                     return Ok(Applied::GuideAndMenu);
                 }
                 _ => return Err("Use en or ko.".into()),

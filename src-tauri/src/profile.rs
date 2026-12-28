@@ -62,7 +62,13 @@ impl ProfileRoot {
         let dir = self.0.join("settings");
         fs::create_dir_all(&dir)?;
         let mut pending = tempfile::NamedTempFile::new_in(&dir)?;
-        serde_json::to_writer(&mut pending, value)?;
+        if section == "onboarding" && crate::language::pack_code(value).is_some() {
+            let mut settings = value.clone();
+            settings["language"] = Value::from("en");
+            serde_json::to_writer(&mut pending, &settings)?;
+        } else {
+            serde_json::to_writer(&mut pending, value)?;
+        }
         pending.flush()?;
         pending.as_file().sync_all()?;
         pending.persist(path)?;

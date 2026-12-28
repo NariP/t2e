@@ -55,6 +55,7 @@ fn command_bar_permits_only_its_commands_on_the_shell_origin() {
     let remote = url::Url::parse("https://example.test/index.html?bar=1").unwrap();
     let commands = [
         "command_bar_state",
+        "read_language_pack",
         "command_bar_submit",
         "command_bar_decide",
         "command_bar_stop",

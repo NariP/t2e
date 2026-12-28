@@ -6,8 +6,8 @@ import { parseSync, traverse } from "@babel/core";
 
 const ROOTS = ["desktop-ui/src", "addons", "integrations/agent-bridge"];
 const SKIPPED = /(?:^|\/)(?:node_modules|target|dist|gen|build|vendor|fixtures|\.out)\//u;
-const TEST = /(?:\.(?:test|spec)\.[a-z]+$|(?:^|\/)(?:tests|__tests__)\/)/u;
-const GENERATED = /(?:\.generated\.ts|\.d\.mts|\.d\.ts)$/u;
+export const TEST = /(?:\.(?:test|spec)\.[a-z]+$|(?:^|\/)(?:tests|__tests__)\/)/u;
+export const GENERATED = /(?:\.generated\.ts|\.d\.mts|\.d\.ts)$/u;
 const SCRIPT = /\.tsx?$/u;
 const CONVENTIONAL = ["t", "text"];
 const TRANSLATION_TYPE = "Text";
@@ -25,12 +25,13 @@ function isTextType(annotation) {
   );
 }
 
-function isFixedText(node) {
+export function isFixedText(node) {
   if (node.type === "StringLiteral") return true;
   return node.type === "TemplateLiteral" && node.expressions.length === 0;
 }
 
 function translatorsOf(ast) {
+  const factories = new Set(["useText", "currentText", "textFor"]);
   const names = new Set();
   const typed = new Set();
   let knowsTranslation = false;
@@ -38,7 +39,9 @@ function translatorsOf(ast) {
     ImportSpecifier({ node, parent }) {
       const imported = node.imported.name ?? node.imported.value;
       const isBridgeTranslator = imported === "text" && LANGUAGE_MODULE.test(parent.source.value);
-      if (imported === "useText" || imported === TRANSLATION_TYPE || isBridgeTranslator)
+      if (isBridgeTranslator) names.add(node.local.name);
+      if (factories.has(imported)) factories.add(node.local.name);
+      if (factories.has(imported) || imported === TRANSLATION_TYPE || isBridgeTranslator)
         knowsTranslation = true;
     },
     VariableDeclarator({ node }) {
@@ -46,7 +49,7 @@ function translatorsOf(ast) {
         node.id.type === "Identifier" &&
         node.init?.type === "CallExpression" &&
         node.init.callee.type === "Identifier" &&
-        node.init.callee.name === "useText";
+        factories.has(node.init.callee.name);
       if (isFromUseText) names.add(node.id.name);
     },
     TSTypeAliasDeclaration({ node }) {
@@ -61,7 +64,7 @@ function translatorsOf(ast) {
     },
   });
   if (knowsTranslation) for (const name of [...CONVENTIONAL, ...typed]) names.add(name);
-  return names;
+  return { names, factories };
 }
 
 function parse(file, code) {
@@ -78,23 +81,31 @@ function parse(file, code) {
   });
 }
 
-export function inspect(file, code) {
+export function visitTranslations(file, code, visit, direct = []) {
   const ast = parse(file, code);
-  const translators = translatorsOf(ast);
-  const problems = [];
+  const { names, factories } = translatorsOf(ast);
+  for (const name of direct) names.add(name);
   const check = ({ node }) => {
-    if (node.callee.type !== "Identifier" || !translators.has(node.callee.name)) return;
+    const { callee } = node;
+    if (callee.type === "Identifier" && names.has(callee.name)) visit(node);
+    else if (callee.type === "CallExpression" && factories.has(callee.callee.name)) visit(node);
+  };
+  traverse(ast, { CallExpression: check, OptionalCallExpression: check });
+}
+
+export function inspect(file, code) {
+  const problems = [];
+  visitTranslations(file, code, (node) => {
     const [first, second] = node.arguments;
     const isSpread = first?.type === "SpreadElement" || second?.type === "SpreadElement";
     if (!isSpread && node.arguments.length < 2) return;
     if (isSpread || !isFixedText(first) || !isFixedText(second))
       problems.push({ line: node.loc.start.line });
-  };
-  traverse(ast, { CallExpression: check, OptionalCallExpression: check });
+  });
   return problems;
 }
 
-async function walk(dir, out = []) {
+export async function walk(dir, out = []) {
   if (!existsSync(dir)) return out;
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);

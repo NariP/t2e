@@ -3,7 +3,8 @@ import { attempt } from "@/lib/attempt";
 import { PROVIDERS, providerName } from "@/lib/providers";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { readProfileSection } from "../features/bridge/profile";
-import { optionalRead, setDisplayLanguage } from "./error-text.ts";
+import { optionalRead } from "./error-text.ts";
+import { applyProfileLanguage } from "./profile-language";
 import { type Key, terms } from "./recognition.ts";
 import { signals } from "./signals";
 import { readStored, watchStored, writeStored } from "./stored";
@@ -227,7 +228,7 @@ export function usePersistentPreferences() {
     };
   }, [on]);
   signals.settingsChange.useOn(save, on);
-  signals.language.useOn(setDisplayLanguage);
+  signals.language.useOn((language) => void applyProfileLanguage({ language }));
   useWindowEvent("focus", () => void load(), { on });
   const changed = useEffectEvent(() => {
     if (applying.current) return;
@@ -270,11 +271,12 @@ function applyStored(applying: { current: boolean }, map: Record<string, string>
 async function followProfile() {
   const shown = await optionalRead(call("desktop_pet_state"), null);
   const [guide, pet] = await Promise.all([
-    readProfileSection<{ language?: string }>("onboarding"),
+    readProfileSection<{ language?: string; languagePack?: string }>("onboarding"),
     readProfileSection<{ enabled?: boolean }>("desktop-pet"),
   ]);
-  if (guide?.language === "en" || guide?.language === "ko") {
-    setDisplayLanguage(guide.language);
+  if (guide?.languagePack) await applyProfileLanguage(guide);
+  else if (guide?.language === "en" || guide?.language === "ko") {
+    await applyProfileLanguage(guide);
     signals.language.send(guide.language);
   }
   const wanted = pet?.enabled === true;

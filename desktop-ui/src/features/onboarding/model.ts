@@ -45,6 +45,7 @@ export type EnginesStatus = {
 export type GuideState = {
   runner: RunnerId | null;
   language: Language | null;
+  languagePack?: string;
   guideFinished: boolean;
   chrome: Record<string, ChromeProfile[]>;
 };
@@ -113,7 +114,8 @@ export function createGuide(host: GuideHost) {
     language(language: Language) {
       return update((state) => {
         if (!state.runner) throw new Error("Connect an AI subscription first.");
-        return { ...state, language };
+        const { languagePack: _pack, ...base } = state;
+        return { ...base, language };
       });
     },
     finish() {

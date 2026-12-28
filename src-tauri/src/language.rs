@@ -12,7 +12,7 @@ pub enum Language {
 
 impl Language {
     pub fn read(root: &Path) -> Self {
-        saved(root).unwrap_or_else(Self::system)
+        window_language(&ProfileRoot(root.to_owned())).0
     }
 
     pub fn for_database(db: &Connection) -> Self {
@@ -53,13 +53,74 @@ impl Language {
     }
 }
 
-fn saved(root: &Path) -> Option<Language> {
-    let settings = ProfileRoot(root.to_owned()).read("onboarding").ok()??;
-    match settings["language"].as_str()? {
-        "en" => Some(Language::English),
-        "ko" => Some(Language::Korean),
-        _ => None,
+pub(crate) fn pack_code(settings: &serde_json::Value) -> Option<&str> {
+    settings["languagePack"]
+        .as_str()
+        .filter(|code| !code.is_empty())
+}
+
+fn preference(root: &ProfileRoot) -> (Option<Language>, Option<String>) {
+    let Ok(Some(settings)) = root.read("onboarding") else {
+        return (None, None);
+    };
+    if let Some(code) = pack_code(&settings) {
+        return (Some(Language::English), Some(code.to_owned()));
     }
+    let language = match settings["language"].as_str() {
+        Some("en") => Some(Language::English),
+        Some("ko") => Some(Language::Korean),
+        _ => None,
+    };
+    (language, None)
+}
+
+pub(crate) fn window_language(root: &ProfileRoot) -> (Language, Option<String>) {
+    let (language, code) = preference(root);
+    (language.unwrap_or_else(Language::system), code)
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct LanguagePack {
+    code: String,
+    name: String,
+    entries: std::collections::BTreeMap<String, String>,
+}
+
+fn load_pack(root: &Path, code: &str) -> Result<LanguagePack, String> {
+    let mut parts = code.split('-');
+    let tag = parts.next().unwrap_or_default();
+    if code.len() > 35
+        || !(2..=8).contains(&tag.len())
+        || !tag.bytes().all(|c| c.is_ascii_alphabetic())
+        || !parts.all(|part| {
+            (1..=8).contains(&part.len()) && part.bytes().all(|c| c.is_ascii_alphanumeric())
+        })
+    {
+        return Err("Invalid language tag".into());
+    }
+    let file = std::fs::File::open(root.join("language-packs").join(format!("{code}.json")))
+        .map_err(|e| e.to_string())?;
+    let pack: LanguagePack = serde_json::from_reader(file).map_err(|e| e.to_string())?;
+    if pack.code != code || pack.name.trim().is_empty() {
+        return Err("Invalid pack identity".into());
+    }
+    Ok(pack)
+}
+
+fn active_pack(root: &ProfileRoot) -> Option<LanguagePack> {
+    let (_, code) = preference(root);
+    load_pack(&root.0, &code?)
+        .map_err(|error| eprintln!("Could not load the language pack: {error}"))
+        .ok()
+}
+
+#[tauri::command(async)]
+pub fn read_language_pack(
+    root: tauri::State<'_, ProfileRoot>,
+) -> Result<Option<LanguagePack>, String> {
+    Ok(active_pack(&root))
 }
 
 #[cfg(not(test))]

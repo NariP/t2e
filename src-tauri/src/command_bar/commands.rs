@@ -101,6 +101,7 @@ pub fn command_bar_state(
         }
         let status = status.or_else(|| bar.task.failure().is_some().then(|| "error".to_owned()));
         let status_is_live = status.as_deref().is_some_and(|status| !terminal(status));
+        let (language, language_pack) = crate::language::window_language(&root);
         BarStatus {
             mode: bar.mode,
             settings: preferences,
@@ -122,7 +123,8 @@ pub fn command_bar_state(
             remembered: bar.task.opened_at_once().is_some(),
             beside: bar.beside.clone(),
             offer: offer::shown(bar.session_id.as_deref()),
-            language: Language::read(&root.0).code(),
+            language: language.code(),
+            language_pack,
         }
     }))
 }

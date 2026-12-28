@@ -457,6 +457,7 @@ fn main() {
                 t2e::command_bar::command_bar_set,
                 t2e::speech_input::speech_input_start,
                 t2e::speech_input::speech_input_stop,
+                t2e::language::read_language_pack,
                 profile::read_profile_section,
                 profile::write_profile_section
             ];

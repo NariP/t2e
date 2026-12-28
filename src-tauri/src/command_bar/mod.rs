@@ -34,6 +34,7 @@ pub fn window_permits(label: &str, command: &str, url: &url::Url, development: b
         && matches!(
             command,
             "command_bar_state"
+                | "read_language_pack"
                 | "command_bar_submit"
                 | "command_bar_decide"
                 | "command_bar_offer"
@@ -266,6 +267,7 @@ pub struct BarStatus {
     beside: Option<Beside>,
     offer: Option<offer::RunOffer>,
     language: &'static str,
+    language_pack: Option<String>,
 }
 
 struct Card {
