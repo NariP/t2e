@@ -94,6 +94,32 @@ pub(crate) fn pretend_system_language(language: Language) {
     PRETENDED_SYSTEM.with(|pretended| pretended.set(language));
 }
 
+#[derive(serde::Deserialize)]
+struct Expressions<'a> {
+    #[serde(borrow)]
+    ko: Vec<&'a str>,
+    #[serde(borrow)]
+    en: Vec<&'a str>,
+}
+
+pub(crate) fn words(name: &str) -> &'static [&'static str] {
+    use std::collections::HashMap;
+    use std::sync::LazyLock;
+    static LISTS: LazyLock<HashMap<&str, Vec<&str>>> = LazyLock::new(|| {
+        let data: HashMap<&str, Expressions> =
+            serde_json::from_str(include_str!("../declarations/recognition.json"))
+                .expect("Invalid recognition lists");
+        data.into_iter()
+            .map(|(key, mut terms)| {
+                terms.en.extend(terms.ko);
+                assert!(!terms.en.is_empty(), "Empty recognition list: {key}");
+                (key, terms.en)
+            })
+            .collect()
+    });
+    &LISTS[name]
+}
+
 #[cfg(test)]
 #[path = "language_tests.rs"]
 mod tests;

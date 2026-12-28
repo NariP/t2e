@@ -98,3 +98,9 @@ test("a title that starts with a path keeps the file name its particle belongs t
   ];
   for (const [prompt, title] of titles) assert.equal(promptTitle(prompt), title);
 });
+
+test("title cleanup use both languages on an English screen", () => {
+  assert.equal(textFor("en")("Task", "작업"), "Task");
+  assert.equal(taskTitle("코드 수정 금지, inspect checkout tier:"), "inspect checkout");
+  assert.equal(taskTitle("inspect checkout tiered"), "inspect checkout tiered");
+});

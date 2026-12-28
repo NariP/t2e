@@ -2,6 +2,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { JSDOM } from "jsdom";
+import { loginCode } from "../../integrations/browser-engine/src/login-code.mjs";
+import labels from "../../integrations/chrome-extension/recognition.json" with { type: "json" };
+
+const buttons = JSON.stringify(
+  Object.fromEntries(Object.entries(labels).map(([key, { ko, en }]) => [key, [...ko, ...en]])),
+);
+
 test("selected page actions list visible same-origin links, update only a reviewed search field and never capture inputs", async () => {
   const fn = (await readFile("integrations/chrome-extension/page-actions.mjs", "utf8"))
     .trim()
@@ -13,7 +20,7 @@ test("selected page actions list visible same-origin links, update only a review
   dom.window.HTMLElement.prototype.getClientRects = () => [{ width: 100, height: 25 }];
   const run = (call) =>
     dom.window.eval(
-      `(${fn})(${JSON.stringify({ url: "https://site.example.test/one", ...call })})`,
+      `(${fn})(${JSON.stringify({ url: "https://site.example.test/one", ...call })}, ${buttons})`,
     );
   const page = run({ kind: "inspect" });
   assert.equal(page.title, "");
@@ -85,6 +92,7 @@ test("Chrome actions need an explicit popup grant and stay on the reviewed activ
   allowed = true;
   const review = await inspectTab(chrome);
   assert.equal(calls[0].world, "ISOLATED");
+  assert.deepEqual(calls[0].args[1], JSON.parse(buttons));
   await applyTab(chrome, review, { kind: "scroll", direction: "down" });
   assert.deepEqual(calls[1].target, { tabId: 4, frameIds: [0] });
   await assert.rejects(
@@ -104,7 +112,8 @@ test("attachment and publish require the native picker and a new, same-site, sin
   );
   const w = dom.window;
   w.HTMLElement.prototype.getClientRects = () => [{ width: 120, height: 30 }];
-  const run = (call) => w.eval(`(${src})(${JSON.stringify({ url: w.location.href, ...call })})`);
+  const run = (call) =>
+    w.eval(`(${src})(${JSON.stringify({ url: w.location.href, ...call })}, ${buttons})`);
   let picked = 0;
   let posts = 0;
   let clicked = 0;
@@ -303,7 +312,7 @@ test("popup saves a reviewable recipe and one redacted receipt after a deliberat
 test("embedded login inspection identifies the challenge, never the code or a reflected heading", async () => {
   const source = async (path) => (await readFile(path, "utf8")).trim().replace(/^export /, "");
   const page = await source("integrations/chrome-extension/page-actions.mjs");
-  const fill = await source("integrations/browser-engine/src/login-code.mjs");
+  const fill = loginCode.toString();
   const url = "https://fixture.test/sign-in";
   const dom = new JSDOM('<h1>Login</h1><input autocomplete="one-time-code">', {
     url,
@@ -312,7 +321,7 @@ test("embedded login inspection identifies the challenge, never the code or a re
   try {
     const w = dom.window;
     w.HTMLElement.prototype.getClientRects = () => [{ width: 100, height: 25 }];
-    const run = (fn, request) => w.eval(`(${fn})(${JSON.stringify(request)})`);
+    const run = (fn, request) => w.eval(`(${fn})(${JSON.stringify(request)}, ${buttons})`);
     const inspect = () => run(page, { kind: "inspect", url });
     assert.equal(inspect().loginCode, true);
     const ticket = "single";

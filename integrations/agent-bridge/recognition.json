@@ -1,0 +1,176 @@
+{
+  "access_errors": {
+    "ko": [
+      "인증",
+      "권한",
+      "승인"
+    ],
+    "en": [
+      "captcha",
+      "cloudflare",
+      "bot.?fight",
+      "permission",
+      "denied",
+      "allow dialog"
+    ]
+  },
+  "connection_errors": {
+    "ko": [
+      "연결",
+      "프로필"
+    ],
+    "en": [
+      "profile",
+      "connection"
+    ]
+  },
+  "observation_errors": {
+    "ko": [
+      "페이지.*변경"
+    ],
+    "en": [
+      "expired",
+      "revision",
+      "snapshot",
+      "observed",
+      "Target changed"
+    ]
+  },
+  "discovery_errors": {
+    "ko": [
+      "찾",
+      "스크롤",
+      "행",
+      "표"
+    ],
+    "en": [
+      "scroll",
+      "virtual",
+      "row",
+      "table",
+      "match",
+      "selector",
+      "target",
+      "element",
+      "not found"
+    ]
+  },
+  "rate_limits": {
+    "ko": [
+      "사용량 제한",
+      "호출 한도"
+    ],
+    "en": [
+      "rate.?limit",
+      "\\b429\\b",
+      "quota",
+      "too many requests"
+    ]
+  },
+  "negative_headings": {
+    "ko": [
+      "하지\\s*말\\s*것"
+    ],
+    "en": [
+      "do\\s+not"
+    ]
+  },
+  "visual_limits": {
+    "ko": [
+      "정지\\s*이미지까지만",
+      "렌더\\s*금지",
+      "설계\\s*문서만",
+      "조회만",
+      "읽기\\s*전용"
+    ],
+    "en": []
+  },
+  "visual_requests": {
+    "ko": [],
+    "en": [
+      "do\\s+not\\s+render",
+      "design\\s+doc\\s+only",
+      "read[- ]only"
+    ]
+  },
+  "visual_topics": {
+    "ko": [
+      "렌더",
+      "브라우저",
+      "화면",
+      "서버"
+    ],
+    "en": [
+      "render",
+      "browser",
+      "preview",
+      "server"
+    ]
+  },
+  "readback_limits": {
+    "ko": [
+      "심사까지만",
+      "재조회\\s*단계는\\s*빼",
+      "재조회\\s*생략",
+      "조회만",
+      "읽기\\s*전용"
+    ],
+    "en": [
+      "skip\\s+re-?check"
+    ]
+  },
+  "readback_topics": {
+    "ko": [
+      "재조회",
+      "확인\\s*호출"
+    ],
+    "en": [
+      "re-?check",
+      "verify"
+    ]
+  },
+  "estimate_units": {
+    "ko": [
+      "초",
+      "분",
+      "시간",
+      "배"
+    ],
+    "en": [
+      "ms",
+      "s",
+      "sec",
+      "seconds?",
+      "mins?",
+      "minutes?",
+      "x",
+      "%"
+    ]
+  },
+  "estimate_prefixes": {
+    "ko": [
+      "예상",
+      "약",
+      "대략",
+      "추측",
+      "짐작"
+    ],
+    "en": [
+      "approx",
+      "estimated",
+      "guess",
+      "~"
+    ]
+  },
+  "estimate_words": {
+    "ko": [
+      "예상",
+      "추측",
+      "짐작"
+    ],
+    "en": [
+      "guess",
+      "estimated"
+    ]
+  }
+}

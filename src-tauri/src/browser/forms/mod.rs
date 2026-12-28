@@ -202,11 +202,12 @@ fn book() -> Result<std::sync::MutexGuard<'static, Book>, String> {
         .map_err(|_| "Form review unavailable".into())
 }
 fn evaluate(view: &Webview, payload: Value) -> Result<Value, String> {
+    let lists = include_str!("../../../../integrations/webview/recognition.json");
     let script = include_str!("../../../../integrations/webview/contact-form.js")
         .trim()
         .trim_end_matches(';');
     let (tx, rx) = mpsc::sync_channel(1);
-    view.eval_with_callback(format!("({script})({payload})"), move |s| {
+    view.eval_with_callback(format!("({script})({payload}, {lists})"), move |s| {
         let _ = tx.send(s);
     })
     .map_err(|_| "Could not reach this browser tab")?;

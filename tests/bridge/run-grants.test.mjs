@@ -469,3 +469,15 @@ test("an approved plan registers optional probe and fallback steps together", as
   }
   assert.equal(h.asked.length, 1);
 });
+
+test("estimate checks recognize both languages on an English screen", (t) => {
+  showIn("en");
+  t.after(() => showIn(undefined));
+  const plan = { summary: "Inspect", chosen: "inspect", steps: [] };
+  for (const reason of ["예상 5분", "약 3", "estimated 5 minutes", "approx 2"]) {
+    assert.throws(() => planPresentation({ ...plan, reason }, {}), /Do not compare/);
+  }
+  for (const reason of ["3시간-long", "2ms-old", "10 files", "파일 10개"]) {
+    assert.throws(() => planPresentation({ ...plan, reason }, {}), /steps must hold/);
+  }
+});

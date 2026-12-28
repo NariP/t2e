@@ -1,4 +1,5 @@
 use super::{error, Result};
+use crate::language::words;
 use rusqlite::Connection;
 use std::path::{Component, Path};
 
@@ -32,72 +33,26 @@ fn writing(before: &str, after: &str) -> bool {
     if matches!(args.next(), Some("cp" | "mv" | "install")) {
         return args.any(|arg| !arg.starts_with('-'));
     }
-    let outputs = [
-        "write",
-        "save",
-        "output",
-        "export",
-        "create",
-        "render",
-        "generate",
-        "edit",
-        "modify",
-        "mkdir",
-        "touch",
-        "copy to",
-        "move to",
-        " >",
-        "-o ",
-        "저장",
-        "출력",
-        "제작",
-        "결과",
-        "생성",
-        "만들",
-        "작성",
-        "수정",
-        "내보",
-        "옮겨",
-        "작업 폴더",
-        "작업 경로",
-    ];
-    let inputs = [
-        "read",
-        "input",
-        "reference",
-        "from ",
-        "inspect",
-        "참고",
-        "참조",
-        "읽",
-        "입력",
-        "원본",
-        "확인",
-        "분석",
-        "비교",
-        "analy",
-        "compare",
-    ];
+    let outputs = words("output_words");
+    let inputs = words("input_words");
     let last = |words: &[&str]| words.iter().filter_map(|w| before.rfind(w)).max();
     let next = |words: &[&str]| words.iter().filter_map(|w| after.find(w)).min();
-    if let Some(i) = next(&inputs) {
-        if next(&outputs).is_none_or(|o| i < o) && (after.trim_start().starts_with("as ") || i <= 6)
+    if let Some(i) = next(inputs) {
+        if next(outputs).is_none_or(|o| i < o) && (after.trim_start().starts_with("as ") || i <= 6)
         {
             return false;
         }
     }
-    if let Some(o) = next(&outputs) {
-        if next(&inputs).is_none_or(|i| o < i)
-            && (after.starts_with('에')
-                || after.starts_with("로")
-                || after.starts_with("으로")
-                || after.starts_with('을')
-                || after.starts_with('를'))
+    if let Some(o) = next(outputs) {
+        if next(inputs).is_none_or(|i| o < i)
+            && words("destination_particles")
+                .iter()
+                .any(|particle| after.starts_with(particle))
         {
             return true;
         }
     }
-    last(&outputs) > last(&inputs) || before.trim_end().ends_with(" to") && before.contains("copy ")
+    last(outputs) > last(inputs) || before.trim_end().ends_with(" to") && before.contains("copy ")
 }
 
 fn invalid(folder: &Path, line: &str) -> Option<String> {
@@ -137,7 +92,7 @@ fn invalid(folder: &Path, line: &str) -> Option<String> {
         let mut path = &rest[..length];
         if !quoted {
             path = path.trim_end_matches(['.', ':']);
-            for suffix in ["에서", "으로", "에", "로", "을", "를", "은", "는"] {
+            for &suffix in words("path_particles") {
                 if let Some(base) = path.strip_suffix(suffix) {
                     path = base;
                     break;

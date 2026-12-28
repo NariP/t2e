@@ -123,7 +123,7 @@
     "src-tauri/src/workspace/tools/connector_drafts.rs": 1,
     "src-tauri/src/workspace/tools/deploy_reads.rs": 2,
     "src-tauri/src/workspace/tools/deploy_writes.rs": 2,
-    "src-tauri/src/workspace/tools/github_connection.rs": 13,
+    "src-tauri/src/workspace/tools/github_connection.rs": 10,
     "src-tauri/src/workspace/tools/inbox.rs": 6,
     "src-tauri/src/workspace/tools/panels.rs": 3,
     "src-tauri/src/workspace/tools/polish.rs": 1

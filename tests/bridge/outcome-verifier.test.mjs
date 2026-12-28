@@ -149,3 +149,31 @@ test("agent bridge enforces one verification nudge and records caveat on retry",
   const taskCalls = run.records().filter((row) => row.app === "task_result");
   assert.equal(taskCalls.length, 2);
 });
+
+test("English display still honors Korean scope and quota notices", (t) => {
+  t.after(() => showIn(undefined));
+  showIn("en");
+  for (const prompt of ["렌더 금지", "## Do not\n브라우저", "do not render"]) {
+    const check = createOutcomeVerifier();
+    check.configure({ botTask: true, prompt });
+    check.observeEvent({ type: "app_tool", action: "dev_servers", args: { action: "start" } });
+    assert.equal(check.verify(taskOutcome(validCompleted)).ok, true);
+  }
+  for (const prompt of ["재조회 생략", "## Do not\n확인 호출", "skip recheck"]) {
+    const check = createOutcomeVerifier();
+    check.configure({ botTask: true, prompt });
+    check.observeEvent({ type: "app_tool", action: "git", args: { operation: "push" } });
+    assert.equal(check.verify(taskOutcome(validCompleted)).ok, true);
+  }
+  for (const error of ["호출 한도", "quota"]) {
+    const check = createOutcomeVerifier();
+    check.configure({ botTask: true, prompt: "Deploy" });
+    check.observeEvent({ type: "app_tool", action: "deployments", args: { action: "request" } });
+    check.observeToolResult({ error });
+    const result = check.verify(taskOutcome(validCompleted));
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.outcome.caveats, [
+      "Skipped the recheck after the change because of a rate limit.",
+    ]);
+  }
+});

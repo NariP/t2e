@@ -1,4 +1,5 @@
 use super::{action::Action, session::NamespaceData};
+use crate::language::words;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -9,22 +10,6 @@ const MAX_GET_CHARS: u64 = 8_000;
 const UNKNOWN: &str = "Unsupported Mac app control action.";
 pub(super) const BLOCKED: &str =
     "This app is blocked from control. The user can unblock it in the Tii Overlay tab of Settings.";
-
-const SECRET_APPS: &[&str] = &[
-    "securityagent",
-    "keychain access",
-    "passwords",
-    "키체인 접근",
-    "암호",
-    "com.apple.securityagent",
-    "com.apple.keychainaccess",
-    "com.apple.passwords",
-];
-
-const OWN_APPS: &[(&str, &[&str])] = &[
-    ("app.t2e.desktop", &["t2e", "티투이"]),
-    ("app.t2e.desktop.dev", &["t2e.dev"]),
-];
 
 static SECRETS_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static SELF_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -38,12 +23,18 @@ pub(crate) fn permit(secrets: bool, itself: bool) {
 pub(super) fn blocked_for(own_id: &str, secrets: bool, itself: bool) -> Vec<&'static str> {
     let mut blocked = Vec::new();
     if !secrets {
-        blocked.extend(SECRET_APPS);
+        blocked.extend(words("secret_apps"));
+        blocked.extend(words("secret_bundle_ids"));
     }
     if !itself {
-        for (id, names) in OWN_APPS.iter().filter(|(id, _)| *id == own_id) {
-            blocked.push(*id);
-            blocked.extend(*names);
+        for (id, names) in [
+            ("app.t2e.desktop", "own_apps"),
+            ("app.t2e.desktop.dev", "development_apps"),
+        ] {
+            if own_id == id {
+                blocked.push(id);
+                blocked.extend(words(names));
+            }
         }
     }
     blocked

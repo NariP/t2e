@@ -1,46 +1,7 @@
+use crate::language::words;
 use chrono::NaiveDate;
 
 const ARROWS: [&str; 2] = ["→", "=>"];
-const RULE_MARKERS: [&str; 16] = [
-    "금지",
-    "지 말",
-    "말 것",
-    "않는다",
-    "항상",
-    "반드시",
-    "절대",
-    "제한",
-    "규칙",
-    "원칙",
-    "교훈",
-    "주의",
-    "안 한다",
-    "않기",
-    "무조건",
-    "다음부터",
-];
-const TEMPLATE_MARKERS: [&str; 5] = ["형식", "템플릿", "예시", "양식", "서식"];
-const SOFT_MARKERS: [&str; 6] = ["말기", "선호", "피드백", "싫어", "원한다", "기본값"];
-const RULE_WORDS: [&str; 10] = [
-    "never", "always", "must", "lesson", "lessons", "rule", "rules", "template", "example",
-    "format",
-];
-const RULE_PHRASES: [&str; 2] = ["do not", "don't"];
-const COMPLETION_MARKERS: [&str; 12] = [
-    "완료",
-    "머지됨",
-    "배포됨",
-    "반영됨",
-    "끝남",
-    "진행 중",
-    "진행중",
-    "대기 중",
-    "대기중",
-    "보류",
-    "in progress",
-    "blocked",
-];
-const COMPLETION_WORDS: [&str; 5] = ["done", "merged", "shipped", "deployed", "blocked"];
 const BRANCH_PREFIXES: [&str; 8] = [
     "feat/",
     "feature/",
@@ -52,43 +13,6 @@ const BRANCH_PREFIXES: [&str; 8] = [
     "release/",
 ];
 const LEADING: usize = 20;
-const STRONG_MARKERS: [&str; 10] = [
-    "완료",
-    "머지",
-    "배포",
-    "발송",
-    "제출",
-    "끝냄",
-    "출시",
-    "진행 중",
-    "진행중",
-    "미완",
-];
-const WEAK_MARKERS: [&str; 8] = [
-    "확인", "저장", "보고", "대기", "확정", "반영", "종료", "마감",
-];
-const STATUS_WORDS: [&str; 12] = [
-    "done",
-    "merged",
-    "deployed",
-    "shipped",
-    "released",
-    "completed",
-    "finished",
-    "submitted",
-    "reported",
-    "pending",
-    "fixed",
-    "verified",
-];
-const STATUS_STARTS: [&str; 6] = [
-    "남은 일",
-    "미완",
-    "결정 대기",
-    "진행 중",
-    "다음 할 일",
-    "todo",
-];
 
 fn bare(line: &str) -> &str {
     let s = line.trim();
@@ -144,6 +68,10 @@ fn iso_date(s: &str) -> Option<NaiveDate> {
     })
 }
 
+fn date_unit(name: &str, unit: &char) -> bool {
+    words(name).iter().any(|word| word.chars().eq([*unit]))
+}
+
 fn month_day(s: &str) -> Option<(u32, u32)> {
     let chars: Vec<char> = s.chars().collect();
     (0..chars.len()).find_map(|i| {
@@ -156,14 +84,17 @@ fn month_day(s: &str) -> Option<(u32, u32)> {
                 let (d, b) = digits_at(&chars, a + 1, 1, 2)?;
                 boundary(chars.get(b)).then_some(d)?
             }
-            Some('월') => {
+            Some(unit) if date_unit("month_units", unit) => {
                 let start = if chars.get(a + 1) == Some(&' ') {
                     a + 2
                 } else {
                     a + 1
                 };
                 let (d, b) = digits_at(&chars, start, 1, 2)?;
-                (chars.get(b) == Some(&'일')).then_some(d)?
+                chars
+                    .get(b)
+                    .is_some_and(|unit| date_unit("day_units", unit))
+                    .then_some(d)?
             }
             _ => return None,
         };
@@ -209,41 +140,43 @@ fn has_any(text: &str, markers: &[&str]) -> Option<String> {
 
 fn rule_marker(text: &str) -> Option<String> {
     let lower = text.to_lowercase();
-    has_any(text, &RULE_MARKERS)
-        .or_else(|| has_any(text, &TEMPLATE_MARKERS))
-        .or_else(|| has_any(&lower, &RULE_PHRASES))
+    has_any(text, words("rule_markers"))
+        .or_else(|| has_any(text, words("template_markers")))
+        .or_else(|| has_any(&lower, words("rule_phrases")))
         .or_else(|| {
-            let words = ascii_words(text);
-            RULE_WORDS
+            let tokens = ascii_words(text);
+            words("rule_words")
                 .iter()
-                .find(|w| words.iter().any(|x| x == *w))
+                .find(|w| tokens.iter().any(|x| x == *w))
                 .map(|w| (*w).to_owned())
         })
 }
 
 fn soft_marker(text: &str) -> Option<(String, bool)> {
-    let found = has_any(text, &SOFT_MARKERS)?;
+    let found = has_any(text, words("soft_markers"))?;
     let lead: String = text.chars().take(LEADING).collect();
     let leading = lead.contains(&found);
     Some((found, leading))
 }
 
 fn strong_status(text: &str) -> bool {
-    let words = ascii_words(text);
-    has_any(text, &STRONG_MARKERS).is_some()
-        || STATUS_WORDS.iter().any(|w| words.iter().any(|x| x == w))
+    let tokens = ascii_words(text);
+    has_any(text, words("strong_markers")).is_some()
+        || words("status_words")
+            .iter()
+            .any(|w| tokens.iter().any(|x| x == w))
 }
 
 fn completion(text: &str) -> bool {
-    let words = ascii_words(text);
-    has_any(&text.to_lowercase(), &COMPLETION_MARKERS).is_some()
-        || COMPLETION_WORDS
+    let tokens = ascii_words(text);
+    has_any(&text.to_lowercase(), words("completion_markers")).is_some()
+        || words("completion_words")
             .iter()
-            .any(|w| words.iter().any(|x| x == w))
+            .any(|w| tokens.iter().any(|x| x == w))
 }
 
 fn any_status(text: &str) -> bool {
-    strong_status(text) || completion(text) || has_any(text, &WEAK_MARKERS).is_some()
+    strong_status(text) || completion(text) || has_any(text, words("weak_markers")).is_some()
 }
 
 fn dated(text: &str) -> bool {
@@ -259,7 +192,7 @@ fn label_instruction(text: &str) -> bool {
     let lower = label.to_lowercase();
     let is_named = (1..=20).contains(&size) && label.chars().any(char::is_alphabetic);
     let is_plain_label = !dated(label) && !version(label) && !task_id(label) && !ticket(label);
-    let is_status_label = STATUS_STARTS.iter().any(|p| lower.starts_with(p));
+    let is_status_label = words("status_starts").iter().any(|p| lower.starts_with(p));
     is_named && is_plain_label && !is_status_label && !rest.trim().is_empty() && !any_status(text)
 }
 
@@ -371,12 +304,12 @@ pub(crate) fn classify(line: &str) -> (bool, String) {
     }
     let marker = soft_marker(text);
     let lower = text.to_lowercase();
-    if STATUS_STARTS.iter().any(|p| lower.starts_with(p)) {
+    if words("status_starts").iter().any(|p| lower.starts_with(p)) {
         return (true, "status line".into());
     }
     let date = dated(text);
     let strong = strong_status(text);
-    let weak = has_any(text, &WEAK_MARKERS).is_some();
+    let weak = has_any(text, words("weak_markers")).is_some();
     let object = concrete(text);
     let finished = completion(text) && object.is_some();
     let signals = [

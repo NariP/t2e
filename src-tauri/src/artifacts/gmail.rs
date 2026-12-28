@@ -1,4 +1,5 @@
 use super::execution::HttpAction;
+use crate::language::words;
 use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD},
     Engine,
@@ -133,18 +134,11 @@ fn mail_body(message: &Value) -> String {
     let mut html = String::new();
     body_parts(&message["payload"], 0, &mut plain, &mut html);
     let text = plain.trim();
+    let lower = text.to_lowercase();
     let placeholder = text.len() < 1200
-        && [
-            "supports html",
-            "html version",
-            "html only",
-            "html-formatted",
-            "html rendering",
-            "html 지원",
-            "html 형식",
-        ]
-        .iter()
-        .any(|hint| text.to_lowercase().contains(hint));
+        && words("html_placeholders")
+            .iter()
+            .any(|hint| lower.contains(hint));
     if (text.is_empty() || placeholder) && !html.is_empty() {
         let doc = dom_query::Document::from(html.as_str());
         doc.select("head,script,style,noscript,template,[hidden]")
@@ -211,8 +205,19 @@ pub fn run_for_profile(
     let zone = crate::clock::user_zone(profile);
     let day = chrono::Utc::now().with_timezone(&zone).date_naive();
     let since = crate::clock::stamp(day, chrono::NaiveTime::MIN, zone)?;
+    let recruiting = words("recruiting_terms")
+        .iter()
+        .map(|term| {
+            if term.contains(' ') {
+                format!(r#""{term}""#)
+            } else {
+                term.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
     let inbox = format!(
-        r#"in:inbox after:{since} ((-category:promotions -category:social) OR is:starred OR ({{category:promotions category:social}} {{채용 구인 공고 포지션 리크루터 면접 지원서 hiring recruiter "job alert" "job opening" "job offer"}}))"#
+        r#"in:inbox after:{since} ((-category:promotions -category:social) OR is:starred OR ({{category:promotions category:social}} {{{recruiting}}}))"#
     );
     let query = match action {
         "unread" => inbox,

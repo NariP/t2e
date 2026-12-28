@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { Script } from "node:vm";
 import { JSDOM } from "jsdom";
+const lists = await readFile("integrations/webview/recognition.json", "utf8");
 test("contact form review returns field names only, binds the exact document and fills only confirmed fields", async (t) => {
   const script = await readFile(
     new URL("../../integrations/webview/contact-form.js", import.meta.url),
@@ -20,7 +21,7 @@ test("contact form review returns field names only, binds the exact document and
   function run(input) {
     return JSON.parse(
       JSON.stringify(
-        new Script(`(${script})(${JSON.stringify(input)})`).runInContext(
+        new Script(`(${script})(${JSON.stringify(input)}, ${lists})`).runInContext(
           dom.getInternalVMContext(),
         ),
       ),
@@ -59,7 +60,7 @@ test("contact review matches names and labels and fills through the native sette
   t.after(() => dom.window.close());
   const { document, HTMLElement } = dom.window;
   HTMLElement.prototype.getClientRects = () => [{ width: 100, height: 24 }];
-  const run = dom.window.eval(`(${code})`);
+  const run = dom.window.eval(`(request) => (${code})(request, ${lists})`);
   const preview = run({ kind: "preview", url });
   assert.deepEqual(
     Array.from(preview.fields, (field) => field.key),

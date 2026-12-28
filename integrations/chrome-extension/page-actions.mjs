@@ -1,4 +1,4 @@
-export function selectedPage(call) {
+export function selectedPage(call, labels) {
   const fail = { ok: false };
   if (window !== window.top || location.protocol !== "https:" || location.href !== call.url)
     return fail;
@@ -25,9 +25,7 @@ export function selectedPage(call) {
     .map((button) => ({ button, label: button.textContent.trim() }))
     .filter(
       ({ button, label }) =>
-        visible(button) &&
-        !button.disabled &&
-        ["Show details", "Next", "More details", "자세히", "다음"].includes(label),
+        visible(button) && !button.disabled && labels.detail_buttons.includes(label),
     );
   const forms = [];
   for (const form of Array.from(document.forms).slice(0, 40)) {
@@ -55,7 +53,7 @@ export function selectedPage(call) {
         !el.hasAttribute("formaction") &&
         !el.hasAttribute("formtarget") &&
         !el.hasAttribute("formmethod") &&
-        ["Publish", "Post", "게시"].includes(el.textContent.trim()),
+        labels.publish_buttons.includes(el.textContent.trim()),
     );
     if (file.length === 1 && submit.length === 1)
       forms.push({ form, file: file[0], submit: submit[0], dest: destination.href });

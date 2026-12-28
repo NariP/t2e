@@ -1,0 +1,94 @@
+{
+  "publish_buttons": {
+    "ko": [
+      "송금",
+      "송금하기",
+      "이체",
+      "이체하기",
+      "게시",
+      "게시하기",
+      "발행",
+      "발행하기",
+      "보내기",
+      "전송",
+      "전송하기",
+      "결제",
+      "결제하기",
+      "구매",
+      "구매하기",
+      "주문하기"
+    ],
+    "en": [
+      "publish",
+      "post",
+      "send",
+      "submit order",
+      "place order",
+      "pay",
+      "payment",
+      "transfer",
+      "send money",
+      "confirm payment",
+      "confirm transfer",
+      "purchase",
+      "buy"
+    ]
+  },
+  "publish_modifiers": {
+    "ko": [],
+    "en": ["now", "all", "changes", "selected"]
+  },
+  "count_units": {
+    "ko": ["개", "건"],
+    "en": []
+  },
+  "failure_messages": {
+    "ko": [],
+    "en": ["not published", "publish(?:ing)? failed", "not sent", "send failed", "payment failed"]
+  },
+  "failed_actions": {
+    "ko": ["게시", "발행", "전송", "결제"],
+    "en": []
+  },
+  "failure_suffixes": {
+    "ko": ["실패", "되지 않"],
+    "en": []
+  },
+  "pending_messages": {
+    "ko": ["대기", "확인 중", "처리 중", "예약", "초안"],
+    "en": ["pending", "unknown", "scheduled", "processing", "in review", "draft"]
+  },
+  "pin_labels": {
+    "ko": ["핀번호", "간편"],
+    "en": ["\\bpin\\b"]
+  },
+  "code_labels": {
+    "ko": ["인증\\s*(번호|코드)"],
+    "en": ["verification code", "one-time (code|password)", "\\botp\\b"]
+  },
+  "card_labels": {
+    "ko": ["카드\\s*번호"],
+    "en": ["card number", "\\bcv[cv]\\b", "security code"]
+  },
+  "identity_labels": {
+    "ko": ["주민(등록)?\\s*번호", "계좌\\s*번호"],
+    "en": ["\\bssn\\b", "account number"]
+  },
+  "risky_actions": {
+    "ko": ["결제", "송금", "이체", "구매", "게시", "발행", "주문"],
+    "en": ["pay", "payment", "transfer", "purchase", "publish", "post", "buy", "send"]
+  },
+  "verification_buttons": {
+    "ko": ["확인", "인증(하기)?", "인증번호 확인", "로그인", "계속", "다음", "제출", "완료"],
+    "en": [
+      "verify( code)?",
+      "confirm( code)?",
+      "submit( code)?",
+      "continue",
+      "next",
+      "done",
+      "sign in",
+      "log in"
+    ]
+  }
+}

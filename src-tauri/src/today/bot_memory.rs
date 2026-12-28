@@ -1,4 +1,5 @@
 use super::*;
+use crate::language::words;
 use crate::today::memory_sections::{
     line, Lesson, Memory, Slot, LESSONS_MAX, LESSONS_MAX_CHARS, LINES_MAX_CHARS,
 };
@@ -387,23 +388,17 @@ fn is_stale_other_line(line: &str) -> bool {
         return true;
     }
     let lower = line.to_ascii_lowercase();
-    line.contains("남음:")
-        || line.contains("남은 일:")
-        || line.contains("로컬 미커밋")
-        || line.contains("기존 실패 테스트")
-        || lower.contains("pr #")
+    words("stale_markers")
+        .iter()
+        .any(|word| lower.contains(word))
         || has_uuid_pair(line)
 }
 
 fn is_prohibition_line(line: &str) -> bool {
     let lower = line.to_ascii_lowercase();
-    line.contains("금지")
-        || line.contains("말 것")
-        || line.contains("하지 말")
-        || line.contains("않는다")
-        || lower.contains("don't")
-        || lower.contains("never ")
-        || lower.starts_with("never ")
+    words("prohibitions")
+        .iter()
+        .any(|word| lower.contains(word))
 }
 
 fn chunk_text_for_log(text: &str, max_chars: usize) -> Vec<String> {

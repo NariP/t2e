@@ -1,3 +1,4 @@
+import { terms } from "./recognition.ts";
 import {existsSync, readdirSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import type {BridgeEvent, RunConfig, TaskOutcome} from './types.ts';
@@ -33,7 +34,7 @@ const READ_ACTIVITIES = new Set([
 const DEV_SERVER_CMD = /\b(?:vite|next\s+dev|pnpm\s+(?:run\s+)?dev|npm\s+run\s+dev|storybook\s+dev|cargo\s+tauri\s+dev|python3?\s+-m\s+http\.server)\b/iu;
 const VISUAL_CMD = /\b(?:playwright|agent-browser|screencapture)\b/iu;
 const EXTERNAL_WRITE_CMD = /\b(?:git\s+push|gh\s+(?:pr|issue|release)\s+(?:create|merge|edit|close|comment)|vercel\s+(?:deploy|--prod)|gcloud\s+\S+\s+deploy|wrangler\s+deploy|flyctl\s+deploy|npm\s+publish|cargo\s+publish)\b/iu;
-const RATE_LIMIT_TEXT = /rate.?limit|\b429\b|quota|too many requests|사용량 제한|호출 한도/iu;
+const RATE_LIMIT_TEXT = new RegExp(terms("rate_limits"), "iu");
 const TIMELINE_FILES = ['timeline.json', 'cuts.json', 'cut_timeline.json', 'project.json', 'render_plan.json', 'scenes.json'];
 const SKIP_DIRS = new Set(['node_modules', '.git', '.out', 'target']);
 
@@ -43,12 +44,19 @@ interface ScopeExclusions {
   skipAudioCutCheck: boolean;
 }
 
+const NEGATIVE_HEADINGS = new RegExp(String.raw`^#{1,3}\s+(?:${terms("negative_headings")})\b`, "iu");
+const VISUAL_EXCLUSIONS = new RegExp([terms("visual_limits"),terms("visual_requests")].join("|"), "iu");
+const VISUAL_TOPICS = new RegExp(terms("visual_topics"), "iu");
+const READBACK_LIMITS = new RegExp(terms("readback_limits"), "iu");
+const READBACK_TOPICS = new RegExp(terms("readback_topics"), "iu");
+const VISUAL_LIMITS = new RegExp(terms("visual_limits"), "iu");
+
 function doNotSectionText(raw: string): string {
   const lines = raw.split(/\r?\n/u);
   const collected: string[] = [];
   let inSection = false;
   for (const line of lines) {
-    if (/^#{1,3}\s+(?:하지\s*말\s*것|do\s+not)\b/iu.test(line.trim())) {
+    if (NEGATIVE_HEADINGS.test(line.trim())) {
       inSection = true;
       continue;
     }
@@ -62,11 +70,11 @@ function doNotSectionText(raw: string): string {
 
 function detectExclusions(text: string): ScopeExclusions {
   const doNot = doNotSectionText(text);
-  const visualDirect = /정지\s*이미지까지만|렌더\s*금지|설계\s*문서만|조회만|읽기\s*전용|do\s+not\s+render|design\s+doc\s+only|read[- ]only/iu.test(text);
-  const visualSection = /렌더|브라우저|화면|서버|render|browser|preview|server/iu.test(doNot);
-  const readbackDirect = /심사까지만|재조회\s*단계는\s*빼|재조회\s*생략|조회만|읽기\s*전용|skip\s+re-?check/iu.test(text);
-  const readbackSection = /재조회|확인\s*호출|re-?check|verify/iu.test(doNot);
-  const audioDirect = /정지\s*이미지까지만|렌더\s*금지|설계\s*문서만|조회만|읽기\s*전용/iu.test(text);
+  const visualDirect = VISUAL_EXCLUSIONS.test(text);
+  const visualSection = VISUAL_TOPICS.test(doNot);
+  const readbackDirect = READBACK_LIMITS.test(text);
+  const readbackSection = READBACK_TOPICS.test(doNot);
+  const audioDirect = VISUAL_LIMITS.test(text);
   return {
     skipVisualOrRender: visualDirect || visualSection,
     skipReadback: readbackDirect || readbackSection,

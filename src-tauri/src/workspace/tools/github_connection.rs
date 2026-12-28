@@ -1,4 +1,5 @@
 use super::{error, organization, scope as thread_scope, Context, Effect, Result, Scope};
+use crate::language::words;
 use crate::workspace::model::decisions::Opening;
 use crate::{
     organizations::gh_accounts::valid_login,
@@ -17,16 +18,7 @@ pub(crate) fn requested(text: &str) -> bool {
         .trim_end_matches(['.', '!', '?'])
         .to_ascii_lowercase()
         .replace(' ', "");
-    matches!(
-        normalized.as_str(),
-        "깃허브연결해줘"
-            | "github연결해줘"
-            | "깃허브연결"
-            | "github연결"
-            | "connectgithub"
-            | "깃허브연결해주세요"
-            | "github연결해주세요"
-    )
+    words("connection_requests").contains(&normalized.as_str())
 }
 
 fn rows(value: &Value) -> impl Iterator<Item = &Value> {

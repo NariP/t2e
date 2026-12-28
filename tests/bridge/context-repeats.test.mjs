@@ -288,3 +288,20 @@ test("fixed work and tool instructions use English even with the Korean interfac
     showIn(undefined);
   }
 });
+
+test("recovery recognizes Korean and English failures in English", async (t) => {
+  const { showIn } = await import("../../integrations/agent-bridge/language.ts");
+  showIn("en");
+  t.after(() => showIn(undefined));
+  for (const [kind, ...messages] of [
+    ["access", "권한", "Permission denied"],
+    ["connection", "프로필", "connection"],
+    ["observation", "페이지가 변경됨", "Target changed"],
+    ["discovery", "스크롤", "not found"],
+    ["alternative", "페이지 로딩", "other"],
+  ]) {
+    for (const error of messages) {
+      assert.equal(recoveryAdvice("browser_control", {}, { error }).recoveryAdvice.kind, kind);
+    }
+  }
+});

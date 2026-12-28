@@ -1,3 +1,4 @@
+use crate::language::words;
 mod code;
 pub mod driver;
 mod host;
@@ -352,11 +353,11 @@ fn compact(text: &str) -> String {
 }
 
 fn auto_words(text: &str, enabled: bool) -> bool {
-    let words = compact(text);
-    let has = |list: &[&str]| list.iter().any(|word| words.contains(word));
-    let named = has(&["오토모드", "자동모드", "automode"]);
-    let refuses = has(&["끄", "꺼", "해제", "말고", "하지마", "off", "don't", "?"]);
-    let asks = has(&["켜", "해줘", "로해", "바꿔", "돌려", "turnon", "enable"]);
+    let normalized = compact(text);
+    let has = |list: &[&str]| list.iter().any(|word| normalized.contains(word));
+    let named = has(words("auto_names"));
+    let refuses = has(words("auto_refusals"));
+    let asks = has(words("auto_requests"));
     named && (!enabled || (asks && !refuses))
 }
 

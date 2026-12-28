@@ -1,4 +1,10 @@
 import { selectedPage } from "./page-actions.mjs";
+import lists from "./recognition.mjs";
+
+const labels = Object.fromEntries(
+  Object.entries(lists).map(([key, { ko, en }]) => [key, [...ko, ...en]]),
+);
+
 async function active(api) {
   const [tab] = await api.tabs.query({ active: true, currentWindow: true });
   if (!Number.isSafeInteger(tab?.id) || !tab?.url?.startsWith("https://"))
@@ -10,7 +16,7 @@ async function run(api, tab, action) {
     target: { tabId: tab.id, frameIds: [0] },
     world: "ISOLATED",
     func: selectedPage,
-    args: [{ ...action, url: tab.url }],
+    args: [{ ...action, url: tab.url }, labels],
   });
   const result = values[0]?.result;
   if (!result?.ok) throw Error("Review this tab again.");

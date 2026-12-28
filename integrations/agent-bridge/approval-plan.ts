@@ -1,3 +1,4 @@
+import { terms } from "./recognition.ts";
 import type { ApprovalPresentation, PlanStep } from "./approval-shape.ts";
 import { stepSummary } from "./approval-presentation.ts";
 import { classifyAppTool, classifyFileWrite, shellRisk } from "./risk.ts";
@@ -8,8 +9,8 @@ import { text as t } from "./language.ts";
 const MAX_STEPS = 30;
 const MAX_TEXT = 200;
 const MAX_OPTIONS = 5;
-const UNGROUNDED_NUMBER_RE = /\b\d+(?:\.\d+)?\s*(?:ms|초|분|시간|s|sec|seconds?|mins?|minutes?|배|x|%)(?![\w-])|(?:예상|약|대략|추측|짐작|approx|estimated|guess|~)\s*\d+/iu;
-const UNGROUNDED_WORD_RE = /(?:예상|추측|짐작|guess|estimated)/iu;
+const UNGROUNDED_NUMBER_RE = new RegExp(String.raw`\b\d+(?:\.\d+)?\s*(?:${terms("estimate_units")})(?![\w-])|(?:${terms("estimate_prefixes")})\s*\d+`, "iu");
+const UNGROUNDED_WORD_RE = new RegExp(String.raw`(?:${terms("estimate_words")})`, "iu");
 function outward(tool: string): string | undefined {
   switch (tool) {
     case "send_session":

@@ -98,3 +98,14 @@ fn undated_status_lines_with_a_concrete_object_move_and_bare_status_lines_stay()
         assert!(!log, "{line} should stay: {reason}");
     }
 }
+
+#[test]
+fn recognition_words_work_on_an_english_screen() {
+    crate::language::pretend_system_language(crate::language::Language::English);
+    assert!(super::classify("12월 5일 배포").0);
+    assert!(super::classify("12/05 shipped").0);
+    assert!(!super::classify("12월 5일 배포 금지").0);
+    assert!(!super::classify("12/05 never deploy").0);
+    assert!(!super::classify("12월 5일자").0);
+    assert!(!super::classify("12/05 shipping").0);
+}

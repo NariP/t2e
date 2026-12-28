@@ -52,6 +52,8 @@ export async function buildExtension(output = join(root, ".out")) {
       "popup.html",
     ])
       await copyFile(join(source, file), join(folder, file));
+    const lists = JSON.parse(await readFile(join(source, "recognition.json"), "utf8"));
+    await writeFile(join(folder, "recognition.mjs"), `export default ${JSON.stringify(lists)};\n`);
     await writeFile(join(folder, "identity.mjs"), `export default ${JSON.stringify(identity)};\n`);
     const billing = JSON.parse(
       await readFile(join(root, "addons/billing-console/artifact.json"), "utf8"),

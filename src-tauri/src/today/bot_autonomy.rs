@@ -1,4 +1,5 @@
 use super::*;
+use crate::language::words;
 use crate::{
     organizations::project_git,
     profile::ProfileRoot,
@@ -172,7 +173,11 @@ pub fn finished(
         return Ok(true);
     }
     let phase = tier.as_deref().unwrap_or_else(|| {
-        if prompt.to_lowercase().contains("design") || prompt.contains("설계") {
+        let lower = prompt.to_lowercase();
+        if words("design_requests")
+            .iter()
+            .any(|word| lower.contains(word))
+        {
             "design"
         } else {
             "review"
