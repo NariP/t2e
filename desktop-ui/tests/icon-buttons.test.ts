@@ -37,6 +37,43 @@ test("icon buttons share exactly two scales and phone targets keep the same glyp
   doc.close();
 });
 
+test("the phone composer keeps its tools on one row with tighter cells and a smaller send button", () => {
+  const doc = new JSDOM("<!doctype html><html><body></body></html>").window;
+  const style = doc.document.createElement("style");
+  style.textContent = read("components/ui/icon-buttons.css");
+  doc.document.head.append(style);
+  const tokens = doc.getComputedStyle(doc.document.documentElement);
+  for (const [key, value] of Object.entries({
+    "dock-cell": "32px",
+    "dock-glyph": "18px",
+    "dock-primary": "28px",
+  })) {
+    assert.equal(tokens.getPropertyValue(`--icon-${key}`).trim(), value, key);
+  }
+  doc.close();
+  const dock = /\.remote-compose-dock \.compact-composebar/u.source;
+  assert.match(
+    style.textContent,
+    new RegExp(`${dock}\\s*\\{[^}]*--icon-button-size: var\\(--icon-dock-cell\\)`, "u"),
+  );
+  assert.match(
+    style.textContent,
+    new RegExp(
+      `${dock} \\[data-icon-primary\\]\\s*\\{[^}]*--icon-button-size: var\\(--icon-dock-primary\\)`,
+      "u",
+    ),
+  );
+  const phone = read("components/remote.css");
+  assert.match(
+    phone,
+    /\.remote-compose-dock \.today-composer > \.today-composebar\.compact-composebar\s*\{[^}]*flex-wrap: nowrap/u,
+  );
+  assert.match(
+    phone,
+    /\.remote-compose-dock \.compact-composebar > \.composer-model-group\s*\{[^}]*min-width: 0/u,
+  );
+});
+
 test("history and date are separated by one group gap without resizing the composer drawers", () => {
   assert.match(
     read("shell-layout.css"),

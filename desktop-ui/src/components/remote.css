@@ -564,6 +564,23 @@ main.remote-app {
 .remote-compose-dock .today-composer {
   width: 100%;
 }
+.remote-compose-dock .today-composer > .today-composebar.compact-composebar {
+  flex-wrap: nowrap;
+  margin-inline: calc((var(--icon-dock-glyph) - var(--icon-dock-cell)) / 2) 0;
+}
+.remote-compose-dock .compact-composebar > .composer-model-group {
+  min-width: 0;
+  margin-right: 0;
+  gap: 0;
+}
+.remote-compose-dock .compact-composebar .composer-model-group > .composer-model-trigger {
+  padding-inline: 2px;
+  gap: 3px;
+}
+.remote-compose-dock .compact-composebar > [data-icon-primary],
+.remote-compose-dock .compact-composebar > .composer-send-actions {
+  margin-left: 2px;
+}
 .remote-app[data-keyboard-open="true"] .remote-compose-dock {
   padding-bottom: 12px;
 }

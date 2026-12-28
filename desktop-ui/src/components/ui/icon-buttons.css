@@ -4,6 +4,9 @@
   --icon-small-cell: 24px;
   --icon-small-glyph: 14px;
   --icon-touch: 44px;
+  --icon-dock-cell: 32px;
+  --icon-dock-glyph: 18px;
+  --icon-dock-primary: 28px;
   --icon-button-size: var(--icon-cell);
   --icon-art-size: var(--icon-glyph);
   --icon-stroke: 1.75;
@@ -15,6 +18,18 @@
 :root:has(.remote-app) {
   --icon-cell: var(--icon-touch);
   --icon-small-cell: var(--icon-touch);
+}
+:root .remote-compose-dock .compact-composebar {
+  --icon-cell: var(--icon-dock-cell);
+  --icon-glyph: var(--icon-dock-glyph);
+  --icon-small-cell: var(--icon-dock-cell);
+  --icon-small-glyph: var(--icon-dock-glyph);
+  --icon-button-size: var(--icon-dock-cell);
+  --icon-art-size: var(--icon-dock-glyph);
+}
+:root .remote-compose-dock .compact-composebar [data-icon-primary] {
+  --icon-button-size: var(--icon-dock-primary);
+  --icon-art-size: 16px;
 }
 :root
   :is(
