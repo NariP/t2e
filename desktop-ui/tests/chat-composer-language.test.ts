@@ -178,13 +178,29 @@ for (const [keys, positive] of [
       [positive ? ["👍1", "Good"] : ["👎1", "Not good"]],
     );
     await view.user.click(view.screen.getByRole("button", { name: "Rate answer" }));
-    const choices = view.doc.querySelectorAll(".message-feedback-options button");
+    const panel = view.screen.getByRole("dialog", { name: "Choose a rating" });
     assert.deepEqual(
-      Array.from(choices, (b) => [b.textContent, b.getAttribute("aria-pressed")]),
+      Array.from(panel.querySelectorAll("button[aria-pressed]"), (b) => [
+        b.textContent,
+        b.getAttribute("aria-label"),
+        b.getAttribute("aria-pressed"),
+      ]),
       [
-        ["👍 Good", String(positive)],
-        ["👎 Not good", String(!positive)],
+        ["👍", "Good", String(positive)],
+        ["👎", "Not good", String(!positive)],
       ],
     );
+    assert.equal(
+      panel.querySelector("input")?.getAttribute("placeholder"),
+      "How should it be fixed?",
+    );
+    const saveLook = () =>
+      Array.from(panel.querySelectorAll("button:not([aria-pressed])"), (b) => [
+        b.textContent,
+        b.getAttribute("data-variant"),
+      ]);
+    assert.deepEqual(saveLook(), [["Save", "ghost"]]);
+    await view.user.type(view.screen.getByPlaceholderText("How should it be fixed?"), "x");
+    assert.deepEqual(saveLook(), [["Save", "secondary"]]);
   });
 }

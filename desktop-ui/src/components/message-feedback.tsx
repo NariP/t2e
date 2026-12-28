@@ -7,10 +7,10 @@ import catalog from "@/lib/feedback-catalog.json";
 import { call } from "@/lib/workspace";
 import { normalizeFeedback, scoreReactions, toggleReaction } from "@agent-kit/chat-core/feedback";
 import { Check, Copy, SmilePlus } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
-import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "./ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import "./message-feedback.css";
 export type Feedback = {
   messageId: string;
@@ -43,7 +43,7 @@ export function MessageFeedback({
   const score = scoreReactions(catalog, feedback?.keys || []);
   const selected = choices.filter((r) => (r.good ? 1 : -1) === score).map((r) => r.key);
   const [open, setOpen] = useState(false);
-  const [editing, setEditing] = useState(false);
+  const noteField = useRef<HTMLInputElement>(null);
   const [note, setNote] = useState(feedback?.note || "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -54,6 +54,7 @@ export function MessageFeedback({
     setSeenNote(savedNote);
     setNote(savedNote || "");
   }
+  const isNoteChanged = note.trim() !== (feedback?.note || "");
   async function save(keys: string[], body: string) {
     setBusy(true);
     setError("");
@@ -85,7 +86,7 @@ export function MessageFeedback({
   async function toggle(key: string) {
     const next = toggleReaction(choices, selected.includes(key) ? selected : [], key);
     if (await save(next.keys, note)) {
-      if (next.askForCorrection) setEditing(true);
+      if (next.askForCorrection) noteField.current?.focus();
     }
   }
   return (
@@ -126,35 +127,47 @@ export function MessageFeedback({
               align="start"
               aria-label={t("Choose a rating", "평가 선택")}
             >
-              <div className="message-feedback-options">
+              <form
+                className="message-feedback-quick"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!isNoteChanged || (await save(selected, note))) setOpen(false);
+                }}
+              >
                 {choices.map((r) => (
                   <Button
                     key={r.key}
+                    type="button"
                     variant={selected.includes(r.key) ? "secondary" : "ghost"}
                     size="sm"
+                    aria-label={r.label}
+                    title={r.label}
                     aria-pressed={selected.includes(r.key)}
                     disabled={busy}
                     onClick={() => void toggle(r.key)}
                   >
-                    {r.emoji} {r.label}
+                    {r.emoji}
                   </Button>
                 ))}
-              </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setEditing(true);
-                  setOpen(false);
-                }}
-              >
-                {t("Leave feedback", "의견 남기기")}
-              </Button>
-              <PopoverClose asChild>
-                <Button variant="outline" size="sm">
-                  {t("Close", "닫기")}
+                <Input
+                  ref={noteField}
+                  bare
+                  size="sm"
+                  aria-label={t("Feedback on how to fix the answer", "답변 수정 의견")}
+                  value={note}
+                  maxLength={2000}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder={t("How should it be fixed?", "어떻게 고치면 좋을까요?")}
+                />
+                <Button
+                  variant={isNoteChanged ? "secondary" : "ghost"}
+                  size="xs"
+                  className={isNoteChanged ? undefined : "text-muted-foreground"}
+                  disabled={busy}
+                >
+                  {t("Save", "저장")}
                 </Button>
-              </PopoverClose>
+              </form>
             </PopoverContent>
           </Popover>
         )}
@@ -171,49 +184,17 @@ export function MessageFeedback({
         </CopyButton>
         {actions}
       </div>
-      {feedback?.note && !editing && (
+      {feedback?.note && (
         <Button
           variant="ghost"
           size="xs"
           type="button"
           className="message-feedback-note"
           disabled={disabled}
-          onClick={() => setEditing(true)}
+          onClick={() => setOpen(true)}
         >
           ✍️ {feedback.note}
         </Button>
-      )}
-      {editing && !disabled && (
-        <form
-          className="message-feedback-form"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (await save(selected, note)) setEditing(false);
-          }}
-        >
-          <Input
-            size="sm"
-            aria-label={t("Feedback on how to fix the answer", "답변 수정 의견")}
-            value={note}
-            maxLength={2000}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder={t("How should it be fixed?", "어떻게 고치면 좋을까요?")}
-          />
-          <Button size="sm" disabled={busy}>
-            {t("Save", "저장")}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              setEditing(false);
-              setNote(feedback?.note || "");
-            }}
-          >
-            {t("Cancel", "취소")}
-          </Button>
-        </form>
       )}
       <ErrorLine>{error}</ErrorLine>
     </div>

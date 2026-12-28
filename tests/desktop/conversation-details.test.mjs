@@ -121,9 +121,8 @@ test("a reply is rated, given a note and copied, and the rating stays after reop
   await ui.button("복사됨");
   assert.deepEqual(copied, ["Local runner response"]);
   await ui.click("답변 평가");
-  await ui.click("👍 좋아요");
+  await ui.click("좋아요");
   await ui.button("좋아요 취소");
-  await ui.click("의견 남기기");
   ui.type(
     await until(() => view.doc.querySelector('input[aria-label="답변 수정 의견"]'), "note"),
     "Add the totals",
@@ -163,12 +162,15 @@ test("switching to a negative rating on a rated reply asks what to fix, a rating
       .sessionId;
     return app.backend.invoke("message_feedback", { sessionId, ...extra });
   };
+  const asksWhatToFix = () =>
+    view.doc.activeElement?.getAttribute("aria-label") === "답변 수정 의견";
   await ui.click("답변 평가");
-  await ui.click("👍 좋아요");
+  await ui.click("좋아요");
   await ui.button("좋아요 취소");
-  assert.ok(!view.doc.querySelector('input[aria-label="답변 수정 의견"]'));
-  await ui.click("👎 별로예요");
+  assert.equal(asksWhatToFix(), false);
+  await ui.click("별로예요");
   await ui.button("별로예요 취소");
+  await until(asksWhatToFix, "the note field takes the cursor after a negative rating");
   ui.type(
     await until(() => view.doc.querySelector('input[aria-label="답변 수정 의견"]'), "note"),
     "Totals are off",
@@ -183,7 +185,8 @@ test("switching to a negative rating on a rated reply asks what to fix, a rating
     value: { keys: ["useful"], note: "From the other window" },
     expected: mine,
   });
-  await ui.click("👍 좋아요");
+  await ui.click("답변 평가");
+  await ui.click("좋아요");
   const alert = await until(
     () => view.doc.querySelector('.message-feedback [role="alert"]'),
     "conflict message",
@@ -198,7 +201,7 @@ test("switching to a negative rating on a rated reply asks what to fix, a rating
   );
   const [kept] = await feedback();
   assert.deepEqual([kept.keys, kept.note, kept.score], [["useful"], "From the other window", 1]);
-  await ui.click("👎 별로예요");
+  await ui.click("별로예요");
   await until(async () => {
     const [changed] = await feedback();
     return (
