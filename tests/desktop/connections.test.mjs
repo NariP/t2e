@@ -235,11 +235,11 @@ test("F08-12 the Figma account page checks each runner's Figma MCP sign-in, sign
   );
   const ops = calls(app, "mcp_connections")
     .slice(before)
-    .map((c) => [c.args.runner, c.args.operation.kind]);
+    .map((c) => [c.args.runner, c.args.operation.kind, c.args.operation.id]);
   assert.deepEqual(ops, [
-    ["codex", "figmaLogin"],
-    ["claude", "figmaStatus"],
-    ["codex", "figmaStatus"],
+    ["codex", "presetLogin", "figma"],
+    ["claude", "presetStatus", "figma"],
+    ["codex", "presetStatus", "figma"],
   ]);
   const mark = calls(app, "mcp_connections").length;
   const claude = [...box.querySelectorAll(".figma-provider")].find((r) =>
@@ -251,11 +251,11 @@ test("F08-12 the Figma account page checks each runner's Figma MCP sign-in, sign
   assert.deepEqual(
     calls(app, "mcp_connections")
       .slice(mark)
-      .map((c) => [c.args.runner, c.args.operation.kind]),
+      .map((c) => [c.args.runner, c.args.operation.kind, c.args.operation.id]),
     [
-      ["claude", "figmaLogin"],
-      ["claude", "figmaStatus"],
-      ["codex", "figmaStatus"],
+      ["claude", "presetLogin", "figma"],
+      ["claude", "presetStatus", "figma"],
+      ["codex", "presetStatus", "figma"],
     ],
   );
   const settings = JSON.parse(await readFile(join(app.root, "fixture-claude.json"), "utf8"));

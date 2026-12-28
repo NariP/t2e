@@ -1,36 +1,39 @@
 import { ErrorLine } from "@/components/ui/error-line";
-import { useText } from "@/features/organizations/language";
+import { useDisplayLanguage, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { formatTime } from "@/lib/format";
 import { call, nativeWorkspace, remoteWorkspace } from "@/lib/workspace";
 import { useEffect, useState } from "react";
 import { z } from "zod";
+import { services } from "../../../src-tauri/declarations/services/index";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 const placeReply = z.object({
   id: z.number(),
   name: z.string(),
   country: z.string().nullish(),
-  admin1: z.string().nullish(),
+  admin: z.string().nullish(),
   latitude: z.number(),
   longitude: z.number(),
 });
-const placesReply = z.object({ results: z.array(placeReply).nullish() });
+const placesReply = z.object({ places: z.array(placeReply).nullish() });
 const weatherReply = z.object({
   forecast: z.object({
     current: z.object({
-      temperature_2m: z.number().nullable(),
-      apparent_temperature: z.number().nullable(),
-      wind_speed_10m: z.number().nullable(),
-      weather_code: z.number().nullable(),
+      temperature: z.number().nullable(),
+      apparentTemperature: z.number().nullable(),
+      windSpeed: z.number().nullable(),
+      conditionCode: z.number().nullable(),
     }),
-    daily: z.object({
-      time: z.array(z.string()),
-      temperature_2m_max: z.array(z.number().nullable()),
-      temperature_2m_min: z.array(z.number().nullable()),
-      precipitation_probability_max: z.array(z.number().nullable()),
-    }),
+    daily: z.array(
+      z.object({
+        date: z.string(),
+        maxTemperature: z.number().nullable(),
+        minTemperature: z.number().nullable(),
+        precipitationProbability: z.number().nullable(),
+      }),
+    ),
   }),
   checkedAt: z.string(),
   location: z.object({ label: z.string() }).nullish(),
@@ -39,8 +42,11 @@ const weatherReply = z.object({
 type Place = z.infer<typeof placeReply>;
 type Weather = z.infer<typeof weatherReply>;
 
-const weatherSource = "Open-Meteo";
-export function WeatherPanel() {
+const weatherSource = services.find((service) => service.does.weather);
+type Source = Pick<(typeof services)[number], "attribution" | "privacyNote">;
+
+export function WeatherPanel({ source = weatherSource }: { source?: Source }) {
+  const language = useDisplayLanguage();
   const t = useText();
   const hostLocationAvailable = nativeWorkspace && !remoteWorkspace;
   const [query, setQuery] = useState("");
@@ -102,8 +108,8 @@ export function WeatherPanel() {
     await attempt(
       async () => {
         const value = placesReply.parse(await call("weather_places", { query }));
-        setPlaces(value.results || []);
-        if (!value.results?.length)
+        setPlaces(value.places || []);
+        if (!value.places?.length)
           setError(
             t(
               "No matching place. Try the English name too.",
@@ -163,13 +169,7 @@ export function WeatherPanel() {
           ? t("Checking the weather…", "날씨 확인 중…")
           : t("Use current Mac location", "현재 Mac 위치 사용")}
       </Button>
-      <p>
-        {t(
-          "Once you allow access, the morning briefing also uses this Mac's current location. Location history isn't saved. {source} receives coordinates rounded to about 1 km.",
-          "한 번 허용하면 오전 브리핑에서도 현재 Mac 위치로 조회해요. 위치 이력은 저장하지 않으며, 약 1km 단위의 좌표로 {source} 날씨를 확인해요.",
-          { source: weatherSource },
-        )}
-      </p>
+      <p>{source?.privacyNote[language]}</p>
       {remoteWorkspace && (
         <p>
           {t(
@@ -198,27 +198,27 @@ export function WeatherPanel() {
       <ErrorLine>{error}</ErrorLine>
       {places.map((p) => (
         <Button variant="outline" key={p.id} onClick={() => void choose(p)}>
-          {p.name} · {p.admin1} · {p.country}
+          {p.name} · {p.admin} · {p.country}
         </Button>
       ))}
       {data && (
         <>
           <h3>{data.location?.label || place?.name}</h3>
-          <strong className="weather-temperature">{data.forecast.current.temperature_2m}°</strong>
+          <strong className="weather-temperature">{data.forecast.current.temperature}°</strong>
           <p>
             {t("Feels like {apparent}° · Wind {wind} km/h", "체감 {apparent}° · 바람 {wind} km/h", {
-              apparent: data.forecast.current.apparent_temperature ?? "",
-              wind: data.forecast.current.wind_speed_10m ?? "",
+              apparent: data.forecast.current.apparentTemperature ?? "",
+              wind: data.forecast.current.windSpeed ?? "",
             })}
           </p>
-          {data.forecast.daily.time.map((time, i) => (
-            <div className="tool-card" key={time}>
-              {time}
+          {data.forecast.daily.map((day) => (
+            <div className="tool-card" key={day.date}>
+              {day.date}
               <p>
                 {t("{min}° ~ {max}° · Rain {rain}%", "{min}° ~ {max}° · 강수 {rain}%", {
-                  min: data.forecast.daily.temperature_2m_min[i] ?? "",
-                  max: data.forecast.daily.temperature_2m_max[i] ?? "",
-                  rain: data.forecast.daily.precipitation_probability_max[i] ?? "",
+                  min: day.minTemperature ?? "",
+                  max: day.maxTemperature ?? "",
+                  rain: day.precipitationProbability ?? "",
                 })}
               </p>
             </div>
@@ -226,9 +226,11 @@ export function WeatherPanel() {
           <small>{t("Checked {time}", "조회 {time}", { time: formatTime(data.checkedAt) })}</small>
         </>
       )}
-      <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">
-        Weather data by {weatherSource}
-      </a>
+      {source && (
+        <a href={source.attribution.url} target="_blank" rel="noreferrer">
+          {source.attribution.label[language]}
+        </a>
+      )}
     </div>
   );
 }

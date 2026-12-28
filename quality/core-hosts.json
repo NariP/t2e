@@ -29,9 +29,6 @@
     "telegram.org",
     "www.googleapis.com"
   ],
-  "src-tauri/src/artifacts/mcp.rs": [
-    "mcp.figma.com"
-  ],
   "src-tauri/src/artifacts/resources.rs": [
     "api.github.com",
     "api.vercel.com",
@@ -42,10 +39,6 @@
   ],
   "src-tauri/src/artifacts/telegram.rs": [
     "telegram.org"
-  ],
-  "src-tauri/src/artifacts/weather.rs": [
-    "api.open-meteo.com",
-    "geocoding-api.open-meteo.com"
   ],
   "src-tauri/src/organizations/github_cli.rs": [
     "github.com"

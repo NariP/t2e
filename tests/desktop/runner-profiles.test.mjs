@@ -563,7 +563,7 @@ test("hide mode masks hidden-org profiles and MCP / Figma panels show active pro
         }
         if (command === "runner_skills" || command === "runner_commands") return [];
         if (command === "mcp_connections") {
-          if (args?.operation?.kind === "figmaStatus") {
+          if (args?.operation?.kind === "presetStatus") {
             figmaQueries += 1;
             return [
               {

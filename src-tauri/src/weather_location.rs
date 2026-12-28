@@ -2,7 +2,7 @@ use serde_json::{json, Value};
 
 #[tauri::command(async)]
 pub fn weather_places(query: String, language: String) -> Result<Value, String> {
-    crate::artifacts::weather::request(
+    crate::artifacts::services::weather(
         "places",
         json!({"query":query,"language":language}),
         |call| crate::artifacts::send_http(call, None),
@@ -10,7 +10,7 @@ pub fn weather_places(query: String, language: String) -> Result<Value, String> 
 }
 #[tauri::command(async)]
 pub fn weather_forecast(latitude: f64, longitude: f64) -> Result<Value, String> {
-    crate::artifacts::weather::request(
+    crate::artifacts::services::weather(
         "forecast",
         json!({"latitude":latitude,"longitude":longitude}),
         |call| crate::artifacts::send_http(call, None),

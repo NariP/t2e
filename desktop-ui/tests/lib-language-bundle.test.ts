@@ -424,7 +424,9 @@ for (const lang of ["en", "ko"]) {
           break;
         case "figma":
           await assert.rejects(
-            Promise.resolve(api.hostCommand("login_figma", { provider: "unknown" })),
+            Promise.resolve(
+              api.hostCommand("login_mcp_preset", { id: "figma", provider: "unknown" }),
+            ),
             {
               message: t(
                 "Use Claude Code or Codex to sign in.",

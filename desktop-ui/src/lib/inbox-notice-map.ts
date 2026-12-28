@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { InboxNotice } from "./ipc.generated";
+import { noticeService } from "./notice-services.ts";
 const summaryView = z.object({
   status: z.enum(["ready", "failed"]),
   request: z.string(),
@@ -32,24 +33,14 @@ export function mapInboxNoticeMeta(service: string, row: InboxNotice) {
     context: {
       sender: row.sender,
       location: row.place,
-      kind: service === "gmail" ? "mail" : service,
+      kind: noticeService(service)?.displayKind ?? service,
       mentionedYou: null,
     },
   };
 }
 
-const serviceHomes = new Map([
-  ["slack", "https://app.slack.com/"],
-  ["gmail", "https://mail.google.com/"],
-  ["notion", "https://www.notion.so/"],
-  ["figma", "https://www.figma.com/files/"],
-  ["telegram", "https://web.telegram.org/"],
-  ["calendar", "https://calendar.google.com/"],
-  ["google-calendar", "https://calendar.google.com/"],
-]);
-
 export function noticeLink(service: string, raw: string | null) {
-  if (!raw) return serviceHomes.get(service);
+  if (!raw) return noticeService(service)?.homeUrl;
   if (!/^https?:\/\//iu.test(raw) || !URL.canParse(raw)) return undefined;
   const url = new URL(raw);
   if (url.username || url.password) return undefined;

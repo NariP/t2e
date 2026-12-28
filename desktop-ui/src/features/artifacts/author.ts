@@ -53,6 +53,7 @@ export type Manifest = {
   workerSource?: boolean;
   engine?: unknown;
   auth?: "basic" | { header: string };
+  service?: string;
   provider?:
     | "recordLookup"
     | "telegram"
@@ -60,7 +61,6 @@ export type Manifest = {
     | "githubPulls"
     | "cloudResources"
     | "generation"
-    | "openMeteo"
     | "googleCalendar"
     | "googleGmail"
     | "slack"

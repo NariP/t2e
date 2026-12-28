@@ -1,0 +1,106 @@
+{
+  "id": "open-meteo",
+  "legacyProvider": "openMeteo",
+  "names": {
+    "en": "Open-Meteo",
+    "ko": "Open-Meteo"
+  },
+  "origins": [
+    "https://geocoding-api.open-meteo.com",
+    "https://api.open-meteo.com"
+  ],
+  "auth": {
+    "kind": "none"
+  },
+  "attribution": {
+    "label": {
+      "en": "Weather data by Open-Meteo",
+      "ko": "Weather data by Open-Meteo"
+    },
+    "url": "https://open-meteo.com/"
+  },
+  "privacyNote": {
+    "en": "Once you allow access, the morning briefing also uses this Mac's current location. Location history isn't saved. Open-Meteo receives coordinates rounded to about 1 km.",
+    "ko": "한 번 허용하면 오전 브리핑에서도 현재 Mac 위치로 조회해요. 위치 이력은 저장하지 않으며, 약 1km 단위의 좌표로 Open-Meteo 날씨를 확인해요."
+  },
+  "does": {
+    "weather": {
+      "places": {
+        "origin": 0,
+        "path": "/v1/search",
+        "method": "GET",
+        "inputs": {
+          "query": {
+            "param": "name",
+            "minLength": 2,
+            "maxLength": 120
+          },
+          "language": {
+            "param": "language",
+            "choices": [
+              "ko",
+              "en"
+            ]
+          }
+        },
+        "fixed": {
+          "count": "5"
+        },
+        "each": "/results",
+        "fields": {
+          "id": "/id",
+          "name": "/name",
+          "country": "/country",
+          "admin": "/admin1",
+          "latitude": "/latitude",
+          "longitude": "/longitude"
+        },
+        "order": [
+          "query",
+          "language"
+        ]
+      },
+      "forecast": {
+        "origin": 1,
+        "path": "/v1/forecast",
+        "method": "GET",
+        "inputs": {
+          "latitude": {
+            "param": "latitude",
+            "min": -90,
+            "max": 90,
+            "round": 2
+          },
+          "longitude": {
+            "param": "longitude",
+            "min": -180,
+            "max": 180,
+            "round": 2
+          }
+        },
+        "fixed": {
+          "current": "temperature_2m,apparent_temperature,weather_code,wind_speed_10m",
+          "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+          "forecast_days": "3",
+          "timezone": "auto"
+        },
+        "current": {
+          "temperature": "/current/temperature_2m",
+          "apparentTemperature": "/current/apparent_temperature",
+          "windSpeed": "/current/wind_speed_10m",
+          "conditionCode": "/current/weather_code"
+        },
+        "daily": {
+          "date": "/daily/time",
+          "minTemperature": "/daily/temperature_2m_min",
+          "maxTemperature": "/daily/temperature_2m_max",
+          "precipitationProbability": "/daily/precipitation_probability_max"
+        },
+        "order": [
+          "latitude",
+          "longitude"
+        ]
+      }
+    }
+  }
+}

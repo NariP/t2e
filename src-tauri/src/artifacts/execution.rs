@@ -107,6 +107,7 @@ pub fn execute(
         actions,
         requires_auth,
         provider,
+        service,
         auth,
         engine,
         ..
@@ -155,7 +156,12 @@ pub fn execute(
     if confirm && !call.confirmed {
         return Err(NEEDS_CONFIRMATION.into());
     }
-    if provider.is_none()
+    let service = service
+        .as_deref()
+        .map(crate::artifacts::services::by_id)
+        .transpose()?;
+    let generic = provider.is_none() && service.is_none();
+    if generic
         && action.inputs.is_empty()
         && action.operation == Operation::Read
         && call.body.is_some()
@@ -172,7 +178,7 @@ pub fn execute(
             return Err("The request body exceeds this connector’s size limit".into());
         }
     }
-    let (url, body) = if provider.is_none() {
+    let (url, body) = if generic {
         endpoint(&base_url, action, call.body)?
     } else {
         (
@@ -209,7 +215,7 @@ pub fn execute(
         own_server: false,
         oracle_cli: matches!(&provider, Some(Provider::Deployment))
             && super::deployment::uses_cli(&url),
-        public_no_credentials: matches!(&provider, Some(Provider::OpenMeteo)),
+        public_no_credentials: service.is_some_and(|s| !s.requires_auth()),
         url,
         organization: call.context.org,
         connector_id: call.id.to_string(),
@@ -241,7 +247,12 @@ pub fn execute(
             let args = plan.body.take().unwrap_or(Value::Null);
             super::github::run(&plan, &action.id, &args, &mut send)
         }
-        Some(Provider::OpenMeteo) => super::weather::run(plan, &action.id, &mut send),
+        None => match service {
+            Some(declaration) => {
+                crate::artifacts::services::run(declaration, plan, &action.id, &mut send)
+            }
+            None => send(&plan),
+        },
         Some(Provider::Telegram) => {
             plan.method = "MTPROTO";
             send(&plan)
@@ -258,7 +269,6 @@ pub fn execute(
             let args = plan.body.take().unwrap_or(Value::Null);
             super::comments::run(&adapter, &plan, &action.id, &args, &mut send)
         }
-        None => send(&plan),
     };
     let state = if result.is_ok() {
         "complete"

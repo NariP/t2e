@@ -62,11 +62,8 @@ fn coordinates_give_current_weather_and_a_three_day_forecast() {
         &no_location,
     )
     .unwrap();
-    assert_eq!(read["forecast"]["current"]["temperature_2m"], 15);
-    assert_eq!(
-        read["forecast"]["daily"]["time"].as_array().unwrap().len(),
-        3
-    );
+    assert_eq!(read["forecast"]["current"]["temperature"], 15);
+    assert_eq!(read["forecast"]["daily"].as_array().unwrap().len(), 3);
     assert_eq!(
         read["location"],
         json!({"source":"coordinates","latitude":37.57,"longitude":126.98,"name":"Seoul"})

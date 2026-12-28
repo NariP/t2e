@@ -96,7 +96,7 @@ type RustCommandsThroughHost = {
     waiting: (PetStatus["waiting"][number] & { sessionId: string })[];
   };
   engine_capabilities: Awaited<ReturnType<typeof engineCapabilities>>;
-  figma_connection_status: Record<string, string>;
+  mcp_preset_status: Record<string, string>;
   import_external_session: Session;
   inbox_state: InboxState;
   inbox_todo: LinkedTodo | null;
@@ -112,7 +112,7 @@ type RustCommandsThroughHost = {
   read_skill: Awaited<ReturnType<typeof readSkill>>;
   local_vault_status: VaultView;
   local_vault_action: VaultView;
-  login_figma: Record<string, string>;
+  login_mcp_preset: Record<string, string>;
   mobile_frame: ArrayBuffer;
   model_tiers: TierTable;
   tier_presets: TierPresetList;

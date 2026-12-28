@@ -36,6 +36,7 @@ pub struct Manifest {
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(
+    remote = "Self",
     tag = "kind",
     rename_all = "camelCase",
     rename_all_fields = "camelCase",
@@ -50,6 +51,9 @@ pub enum Content {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(test, ts(optional))]
         provider: Option<Provider>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        service: Option<String>,
         #[serde(default, skip_serializing_if = "Auth::is_bearer")]
         auth: Auth,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -114,12 +118,38 @@ pub enum Provider {
     Deployment,
     Telegram,
     GithubPulls,
-    OpenMeteo,
     GoogleCalendar,
     GoogleGmail,
     Slack,
     Notion,
     Figma,
+}
+
+impl Serialize for Content {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Content::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Content {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let mut fields = Map::<String, Value>::deserialize(deserializer)?;
+        if fields.get("kind").and_then(Value::as_str) == Some("connector") {
+            if let Some(id) = fields
+                .get("provider")
+                .and_then(Value::as_str)
+                .and_then(crate::artifacts::services::legacy_id)
+            {
+                if fields.contains_key("service") {
+                    return Err(D::Error::custom("Choose one service"));
+                }
+                fields.remove("provider");
+                fields.insert("service".into(), Value::from(id));
+            }
+        }
+        Content::deserialize(Value::Object(fields)).map_err(D::Error::custom)
+    }
 }
 
 impl Provider {
@@ -534,6 +564,7 @@ impl Manifest {
                 base_url,
                 actions,
                 provider,
+                service,
                 requires_auth,
                 auth,
                 engine,
@@ -557,17 +588,30 @@ impl Manifest {
                         );
                     }
                 }
-                if provider.as_ref().is_some_and(|p| {
-                    (engine.is_none() && !p.accepts(auth))
+                if let Some(id) = service {
+                    let declared = crate::artifacts::services::by_id(id)?;
+                    if provider.is_some()
+                        || *requires_auth != declared.requires_auth()
+                        || !auth.is_bearer()
+                        || !actions.iter().all(|a| declared.allowed(base_url, a))
+                    {
+                        return Err("Invalid declared service endpoint or authentication".into());
+                    }
+                }
+                if provider.is_some() || service.is_some() {
+                    if provider
+                        .as_ref()
+                        .is_some_and(|p| engine.is_none() && !p.accepts(auth))
                         || actions.iter().any(|a| {
                             !a.inputs.is_empty()
                                 || a.span.is_some()
                                 || a.response != ResponseFormat::Json
                         })
-                }) {
-                    return Err(
-                        "A service adapter defines its own inputs and authentication".into(),
-                    );
+                    {
+                        return Err(
+                            "A service adapter defines its own inputs and authentication".into(),
+                        );
+                    }
                 }
                 if let Some(adapter) = provider {
                     let allowed = |a: &Action| match adapter {
@@ -587,7 +631,6 @@ impl Manifest {
                         }
 
                         Provider::GithubPulls => super::github::allowed(base_url, a),
-                        Provider::OpenMeteo => super::weather::allowed(base_url, a),
                         Provider::Slack | Provider::Notion | Provider::Figma => {
                             super::comments::allowed(adapter, base_url, a)
                         }
@@ -620,8 +663,7 @@ impl Manifest {
                                 )
                         }
                     };
-                    let fixed_auth = *requires_auth == matches!(adapter, Provider::OpenMeteo);
-                    if (engine.is_none() && fixed_auth) || !actions.iter().all(allowed) {
+                    if (engine.is_none() && !*requires_auth) || !actions.iter().all(allowed) {
                         return Err("Invalid service endpoint or action".into());
                     }
                 }

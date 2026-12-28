@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
+import presets from "../../../src-tauri/declarations/mcp-presets.json" with { type: "json" };
 import { formatDecisionAnswer } from "./decision-format.ts";
-import { ignoreOptional } from "./error-text.ts";
+import { displayLanguage, ignoreOptional } from "./error-text.ts";
 import { accountCommand } from "./host-accounts";
 import { queueConversation, startConversation } from "./host-chat";
 import { council, review, suggestions } from "./host-collaboration";
@@ -398,26 +399,24 @@ export async function hostCommand(command: string, args: Record<string, unknown>
       return invoke("inbox_action", {
         request: { kind: "removeSource", organization: args.org, id: args.id },
       });
-    case "figma_connection_status":
-    case "login_figma": {
-      if (command === "login_figma") {
-        if (!["codex", "claude"].includes(String(args.provider)))
-          throw textError((t) =>
-            t(
-              "Use Claude Code or Codex to sign in.",
-              "Figma MCP 로그인은 Claude Code와 Codex에서 지원합니다.",
-            ),
-          );
+    case "mcp_preset_status":
+    case "login_mcp_preset": {
+      const preset = presets.find((item) => item.id === args.id);
+      if (!preset)
+        throw textError((t) => t("Choose an MCP preset.", "MCP 프리셋을 선택해 주세요."));
+      if (command === "login_mcp_preset") {
+        if (typeof args.provider !== "string" || !preset.runners.includes(args.provider))
+          throw new Error(preset.unsupportedRunner[displayLanguage()]);
         await invoke("mcp_connections", {
           runner: args.provider,
-          operation: { kind: "figmaLogin" },
+          operation: { kind: "presetLogin", id: preset.id },
         });
       }
       const results = await Promise.all(
-        ["claude", "codex"].map(async (runner) => {
+        preset.runners.map(async (runner) => {
           const rows = await invoke<{ status: string }[]>("mcp_connections", {
             runner,
-            operation: { kind: "figmaStatus" },
+            operation: { kind: "presetStatus", id: preset.id },
           });
           return [runner, (rows[0]?.status ?? "missing").replace(" ", "_")];
         }),

@@ -1,6 +1,7 @@
 pub mod google;
 pub mod mcp;
 pub mod oci;
+pub mod services;
 mod store;
 pub mod telegram;
 pub mod templates;

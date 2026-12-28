@@ -1,6 +1,8 @@
 import type { Text } from "@/features/organizations/language";
+import { displayLanguage } from "./error-text.ts";
 import type { Notice } from "./inbox-store";
 import { talkRank } from "./notice-policy.ts";
+import { noticeService } from "./notice-services.ts";
 import { currentText } from "./translation.ts";
 
 const internalId = /\b[UWDCGB][A-Z0-9]{8,}\b/g;
@@ -10,15 +12,15 @@ const readable = (value: string) =>
     .replace(/\s*·\s*$/, "")
     .trim();
 
-function slackTitle(title: string, sender?: string) {
+function messageTitle(service: string, title: string, sender?: string) {
   if (!/\b[UWDCGB][A-Z0-9]{8,}\b/.test(title)) return title;
   const t = currentText();
   return sender
     ? t("Message from {sender}", "{sender} 메시지", { sender })
-    : t("New Slack message", "Slack 새 메시지");
+    : t("New {service} message", "{service} 새 메시지", { service });
 }
 
-function slackContext(context: Notice["context"]) {
+function messageContext(context: Notice["context"]) {
   if (!context) return undefined;
   return {
     ...context,
@@ -29,10 +31,11 @@ function slackContext(context: Notice["context"]) {
 
 export function noticeDisplay(notice: Notice) {
   const t = currentText();
-  if (notice.service !== "slack")
+  const service = noticeService(notice.service);
+  if (!service?.channelMessages)
     return { title: notice.title, body: notice.body, context: notice.context };
-  const context = slackContext(notice.context);
-  const title = slackTitle(notice.title, context?.sender);
+  const context = messageContext(notice.context);
+  const title = messageTitle(service.names[displayLanguage()], notice.title, context?.sender);
   const body = notice.body
     .replace(/<@[UW][A-Z0-9]{8,}(?:\|([^>]+))?>/g, (_match, name: string | undefined) =>
       name ? ` @${name} ` : "",
@@ -54,7 +57,7 @@ export function noticeDisplay(notice: Notice) {
 
 export function noticeCardDisplay(notice: Notice, t: Text) {
   const display = noticeDisplay(notice);
-  if (notice.service === "google-calendar")
+  if (noticeService(notice.service)?.calendar)
     return { ...display, action: null, summaryState: "calendar" as const };
   if (notice.classification && ["promotion", "spam"].includes(notice.classification.label))
     return {

@@ -1,7 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ErrorLine } from "@/components/ui/error-line";
-import { useText } from "@/features/organizations/language";
+import { useDisplayLanguage, useText } from "@/features/organizations/language";
 import { errorMessage } from "@/lib/error-text";
 import { useHide } from "@/lib/hide-mode";
 import { useHostEvent } from "@/lib/host-events";
@@ -11,12 +11,14 @@ import { signals } from "@/lib/signals";
 import { useAction } from "@/lib/use-action";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { useEffectEvent, useState } from "react";
+import presets from "../../../src-tauri/declarations/mcp-presets.json" with { type: "json" };
 
-const supportedProviders = PROVIDERS.filter((provider) => provider !== "gemini");
+const preset = presets.find((item) => item.id === "figma");
+const supportedProviders = PROVIDERS.filter((provider) => preset?.runners.includes(provider));
 
 export function FigmaConnectionPanel() {
   const t = useText();
-  const service = "Figma";
+  const language = useDisplayLanguage();
   const labels: Record<string, string> = {
     connected: t("Connected", "연결 확인"),
     authenticated: t("Signed in · Tool calls unverified", "로그인 확인 · 도구 호출 미검증"),
@@ -36,7 +38,7 @@ export function FigmaConnectionPanel() {
     );
   }
   const refresh = async () => {
-    setStatus(await call("figma_connection_status"));
+    setStatus(await call("mcp_preset_status", { id: preset?.id }));
   };
   const onProfileChange = useEffectEvent(() => {
     if (status !== null && nativeWorkspace && !busy) {
@@ -51,6 +53,8 @@ export function FigmaConnectionPanel() {
       group?.profiles?.find((item) => item.id === group.activeProfileId || item.isActive) ?? null;
     return active ? displayProfileMeta(active, hide, t).label : null;
   };
+  if (!preset) return null;
+  const service = preset.names[language];
   return (
     <div className="figma-connection">
       <h3>{t("Agent connection", "에이전트 연결")}</h3>
@@ -88,7 +92,8 @@ export function FigmaConnectionPanel() {
               onClick={() =>
                 void run(async () => {
                   setStatus(
-                    await call("login_figma", {
+                    await call("login_mcp_preset", {
+                      id: preset.id,
                       provider,
                     }),
                   );

@@ -873,12 +873,33 @@ fn weather_connector_enforces_public_read_endpoints_and_rejects_invalid_coordina
     let manifest = json!({"schemaVersion":1,"kind":"connector","packageId":"fixture-weather",
         "name":"Forecast fixture","version":"1.0.0","provider":"openMeteo","baseUrl":"https://api.open-meteo.com",
         "actions":[{"id":"forecast","title":"Read forecast","operation":"read","path":"/v1/forecast"}]});
+    let parsed: super::manifest::Manifest = serde_json::from_value(manifest.clone()).unwrap();
+    let normalized = serde_json::to_value(parsed).unwrap();
+    assert_eq!(normalized["service"], "open-meteo");
+    assert!(normalized.get("provider").is_none());
     let make = |m| {
         crate::artifacts::handle(
             &profile.0,
             json!({"op":"create","requestId":Uuid::new_v4(),"context":{"organization":"work"},"bundle":{"manifest":m,"files":{}}}),
         )
     };
+    let mut bad = manifest.clone();
+    bad["provider"] = json!("bogus");
+    assert!(make(bad).is_err());
+    let mut search = manifest.clone();
+    search["baseUrl"] = json!("https://geocoding-api.open-meteo.com");
+    search["actions"][0] =
+        json!({"id":"places","title":"Search","operation":"read","path":"/v1/search"});
+    let entry = make(search).unwrap();
+    let lookup = json!({"id":entry["id"],"revision":entry["revision"],"context":{"organization":"work"},"requestId":Uuid::new_v4(),"action":"places","mode":"ask","confirmed":true,"account":null,"body":{"query":"Seoul","language":"ko"}});
+    crate::artifacts::run_with_transport(&profile, lookup, |r| {
+        assert_eq!(
+            r.url.as_str(),
+            "https://geocoding-api.open-meteo.com/v1/search?name=Seoul&language=ko&count=5"
+        );
+        Ok(json!({}))
+    })
+    .unwrap();
     let x = make(manifest.clone()).unwrap();
     let call = |lat: f64| json!({"id":x["id"],"revision":x["revision"],"context":{"organization":"work"},"requestId":Uuid::new_v4(),"action":"forecast","mode":"ask","confirmed":true,"account":null,"body":{"latitude":lat,"longitude":120.11111}});
     assert!(
@@ -1242,30 +1263,36 @@ fn gmail_reads_today_s_inbox_without_promotions_or_social() {
 #[test]
 fn core_weather_requests_open_meteo_without_any_connector() {
     let mut seen = vec![];
-    let send = |call: &super::execution::HttpAction| -> Result<Value, String> {
+    let mut send = |call: &super::execution::HttpAction| -> Result<Value, String> {
         assert!(call.account.is_none() && !call.requires_auth && call.body.is_none());
-        Ok(json!({"url": call.url.as_str()}))
+        seen.push(call.url.to_string());
+        Ok(json!({}))
     };
-    let places =
-        super::weather::request("places", json!({"query":"Seoul","language":"ko"}), send).unwrap();
-    seen.push(places["url"].as_str().unwrap().to_owned());
-    let forecast = super::weather::request(
-        "forecast",
-        json!({"latitude":37.566,"longitude":126.978}),
-        send,
+    crate::artifacts::services::weather(
+        "places",
+        json!({"query":"Seoul","language":"ko"}),
+        &mut send,
     )
     .unwrap();
-    seen.push(forecast["url"].as_str().unwrap().to_owned());
+    crate::artifacts::services::weather(
+        "forecast",
+        json!({"latitude":37.566,"longitude":126.978}),
+        &mut send,
+    )
+    .unwrap();
+    assert!(crate::artifacts::services::weather("radar", json!({}), &mut send).is_err());
+    assert!(crate::artifacts::services::weather(
+        "forecast",
+        json!({"latitude":91.0,"longitude":0.0}),
+        &mut send
+    )
+    .is_err());
+    assert_eq!(seen.len(), 2);
     assert!(seen[0].starts_with(
         "https://geocoding-api.open-meteo.com/v1/search?name=Seoul&language=ko&count=5"
     ));
     assert!(seen[1]
         .starts_with("https://api.open-meteo.com/v1/forecast?latitude=37.57&longitude=126.98"));
-    assert!(super::weather::request("radar", json!({}), send).is_err());
-    assert!(
-        super::weather::request("forecast", json!({"latitude":91.0,"longitude":0.0}), send)
-            .is_err()
-    );
 }
 
 #[test]
@@ -1822,4 +1849,69 @@ fn workflow_definition_validates_tools_and_previous_step_ids() {
         assert!(error.contains("other") || error.contains("read"), "{error}");
     }
     assert!(preview(bundle("workflow", "Legacy")).is_ok());
+}
+
+#[test]
+fn weather_declaration_validates_origins_and_auth() {
+    let load = |v: &Value| crate::artifacts::services::parse(v);
+    let mut data: Value =
+        serde_json::from_str(include_str!("../../declarations/services/open-meteo.json")).unwrap();
+    assert!(load(&data).is_ok());
+    for kind in ["bearer", "basic", "oauth2Loopback", "interactive", "poppy"] {
+        data["auth"] = json!({"kind":kind});
+        let parsed = load(&data).unwrap();
+        assert!(parsed.requires_auth());
+        assert!(parsed
+            .request(
+                "places",
+                json!({"query":"Seoul","language":"en"}),
+                |_| panic!("sent credentials")
+            )
+            .is_err());
+    }
+    data["auth"] = json!({"kind":"header"});
+    assert!(load(&data).is_err());
+    data["auth"]["header"] = json!("X-Token");
+    assert!(load(&data).is_ok());
+    data["auth"] = json!({"kind":"unknown"});
+    assert!(load(&data).is_err());
+    data["auth"]["kind"] = json!("none");
+    let mut broken = data.clone();
+    broken["does"]["weather"]["forecast"]["inputs"]["latitude"]["min"] = json!(91);
+    assert!(load(&broken).is_err());
+    data["origins"][1] = json!("http://unsafe.example");
+    assert!(load(&data).is_err());
+}
+
+#[test]
+fn synthetic_weather_maps_both_endpoints() {
+    let mut data: Value =
+        serde_json::from_str(include_str!("../../declarations/services/open-meteo.json")).unwrap();
+    data["origins"] = json!(["https://cities.example", "https://sky.example"]);
+    let w = &mut data["does"]["weather"];
+    w["places"]["each"] = json!("/cities");
+    w["places"]["fields"]["name"] = json!("/town");
+    w["forecast"]["current"]["temperature"] = json!("/now/c");
+    w["forecast"]["daily"]["date"] = json!("/days");
+    let service = crate::artifacts::services::parse(&data).unwrap();
+    let places = service
+        .request("places", json!({"query":"Town","language":"en"}), |r| {
+            assert_eq!(r.url.host_str(), Some("cities.example"));
+            Ok(json!({"cities":[{"town":"Town","latitude":1,"longitude":2,"id":3}]}))
+        })
+        .unwrap();
+    assert_eq!(
+        places,
+        json!({"places":[{"name":"Town","latitude":1,"longitude":2,"id":3,"country":null,"admin":null}]})
+    );
+    let forecast = service
+        .request("forecast", json!({"latitude":1,"longitude":2}), |r| {
+            assert_eq!(r.url.host_str(), Some("sky.example"));
+            Ok(json!({"now":{"c":17},"days":["2026-12-09"]}))
+        })
+        .unwrap();
+    assert_eq!(
+        forecast,
+        json!({"current":{"temperature":17,"apparentTemperature":null,"windSpeed":null,"conditionCode":null},"daily":[{"date":"2026-12-09","minTemperature":null,"maxTemperature":null,"precipitationProbability":null}]})
+    );
 }

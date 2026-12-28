@@ -1,6 +1,7 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { useText } from "@/features/organizations/language";
 import type { Notice } from "@/lib/inbox-store";
+import { noticeService } from "@/lib/notice-services";
 import { BotNoticeChip } from "./bot-notice-chip";
 import { NoticeActions } from "./notice-actions";
 import { NoticeReply } from "./notice-reply";
@@ -11,7 +12,7 @@ import { StatusBadge } from "./ui/status-badge";
 
 function noticeLocation(n: Notice, location: string | undefined, kind: string | undefined) {
   if (!location) return "";
-  const prefix = n.service === "slack" && kind !== "dm" ? "#" : "";
+  const prefix = noticeService(n.service)?.channelMessages && kind !== "dm" ? "#" : "";
   return `${prefix}${location.replace(/^#/, "")}`;
 }
 
@@ -22,7 +23,7 @@ export function NoticeCompactCard({
   const t = useText();
   const card = useNoticeCard(n);
   const { context, title, body, action, summaryState, badge, relation, time } = card;
-  const calendar = n.service === "google-calendar";
+  const calendar = summaryState === "calendar";
   const location = noticeLocation(n, context?.location, context?.kind);
   return (
     <article
