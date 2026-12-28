@@ -14,5 +14,206 @@
       "배포 금지"
     ],
     "en": ["tier:"]
+  },
+  "settings_command": {
+    "ko": ["설정"],
+    "en": ["settings"]
+  },
+  "app_name": {
+    "ko": ["티투이"],
+    "en": ["t2e"]
+  },
+  "dark": {
+    "ko": ["다크"],
+    "en": ["dark"]
+  },
+  "light": {
+    "ko": ["라이트"],
+    "en": ["light"]
+  },
+  "mode": {
+    "ko": ["모드"],
+    "en": ["mode"]
+  },
+  "brighter": {
+    "ko": ["밝게"],
+    "en": ["brighter"]
+  },
+  "sidebar": {
+    "ko": ["사이드바"],
+    "en": ["sidebar"]
+  },
+  "collapse": {
+    "ko": ["접"],
+    "en": ["collapse"]
+  },
+  "expand": {
+    "ko": ["펼"],
+    "en": ["expand"]
+  },
+  "claude": {
+    "ko": ["클로드"],
+    "en": ["claude"]
+  },
+  "codex": {
+    "ko": ["코덱스"],
+    "en": ["codex"]
+  },
+  "provider_default": {
+    "ko": ["기본"],
+    "en": ["default"]
+  },
+  "model": {
+    "ko": ["모델"],
+    "en": ["model"]
+  },
+  "effort": {
+    "ko": ["에포트"],
+    "en": ["effort"]
+  },
+  "opus": {
+    "ko": ["오푸스"],
+    "en": ["opus"]
+  },
+  "automatic": {
+    "ko": ["자동"],
+    "en": ["auto"]
+  },
+  "review": {
+    "ko": ["리뷰"],
+    "en": ["review"]
+  },
+  "enabled": {
+    "ko": ["켜기", "켜", "켬"],
+    "en": ["true", "on", "yes"]
+  },
+  "disabled": {
+    "ko": ["끄기", "꺼", "끔"],
+    "en": ["false", "off", "no"]
+  },
+  "defaults": {
+    "ko": ["자동", "기본값"],
+    "en": ["default"]
+  },
+  "task_headers": {
+    "ko": [
+      "저장소",
+      "범위",
+      "근거",
+      "배경",
+      "주의",
+      "참고",
+      "목표",
+      "맥락",
+      "조건",
+      "규칙",
+      "모델"
+    ],
+    "en": [
+      "repository",
+      "scope",
+      "evidence",
+      "background",
+      "caution",
+      "reference",
+      "goal",
+      "context",
+      "conditions",
+      "rules",
+      "model",
+      "tier"
+    ]
+  },
+  "task_user": {
+    "ko": ["사용자"],
+    "en": ["user"]
+  },
+  "task_user_labels": {
+    "ko": ["지시", "제보", "요구", "지적", "요청", "말", "승인"],
+    "en": ["instruction", "report", "requirement", "feedback", "request", "words", "approval"]
+  },
+  "task_leads": {
+    "ko": ["요청", "지시"],
+    "en": ["request", "instruction"]
+  },
+  "task_todo": {
+    "ko": ["할 일"],
+    "en": ["to-do"]
+  },
+  "task_prohibitions": {
+    "ko": ["하지 마", "않는다", "말 것"],
+    "en": ["do not", "does not", "must not"]
+  },
+  "task_only": {
+    "ko": ["만"],
+    "en": ["only"]
+  },
+  "task_limits": {
+    "ko": ["만 한다", "만 해", "만 해 줘", "말고"],
+    "en": ["only do", "just do", "just do it", "instead of"]
+  },
+  "task_stages": {
+    "ko": ["구현", "설계", "점검", "분석", "리뷰"],
+    "en": ["implementation", "design", "check", "analysis", "review"]
+  },
+  "task_as": {
+    "ko": ["대로"],
+    "en": ["as directed"]
+  },
+  "task_qualifiers": {
+    "ko": ["묻지 말고", "끝까지", "코드 수정 금지", "읽기 전용"],
+    "en": ["without asking", "to the end", "no code changes", "read only"]
+  },
+  "progress": {
+    "ko": ["진행 중"],
+    "en": ["in progress"]
+  },
+  "key_prefixes": {
+    "ko": ["새", "신규", "미니맥스", "제미나이", "시댄스"],
+    "en": ["api", "API", "MiniMax", "Gemini", "Seedance", "new"]
+  },
+  "key_nouns": {
+    "ko": ["키", "키를", "키를 좀", "키 좀"],
+    "en": ["key"]
+  },
+  "key_verbs": {
+    "ko": ["등록", "추가", "넣고", "저장"],
+    "en": ["register", "add", "enter", "save"]
+  },
+  "weather": {
+    "ko": ["날씨"],
+    "en": ["weather"]
+  },
+  "show": {
+    "ko": ["보여"],
+    "en": ["show"]
+  },
+  "shared_suffix": {
+    "ko": ["공용"],
+    "en": ["Shared"]
+  },
+  "model_alias": {
+    "ko": ["아스트라"],
+    "en": ["astra"]
+  },
+  "detail_buttons": {
+    "ko": ["자세히", "다음"],
+    "en": ["Show details", "Next", "More details"]
+  },
+  "suggestions": {
+    "ko": ["제안 보기"],
+    "en": ["open suggestion"]
+  },
+  "briefings": {
+    "ko": ["오늘 브리핑", "데일리 브리핑"],
+    "en": ["daily briefing", "/briefing"]
+  },
+  "task_ban": {
+    "en": ["prohibited"],
+    "ko": ["금지"]
+  },
+  "claude_short": {
+    "ko": ["클코"],
+    "en": []
   }
 }

@@ -561,3 +561,20 @@ fn s5_proposals_remain_claimed_after_a_westward_date_change() {
         .unwrap();
     assert_eq!(last, "2026-12-09");
 }
+
+#[test]
+fn intent_strips_particles_only_after_a_long_enough_stem() {
+    assert_eq!(
+        intent(&[
+            "프로젝트에서".into(),
+            "프로젝트를".into(),
+            "집에".into(),
+            "status".into()
+        ]),
+        BTreeSet::from([
+            "프로젝트".to_string(),
+            "집에".to_string(),
+            "status".to_string()
+        ])
+    );
+}

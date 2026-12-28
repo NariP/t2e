@@ -104,3 +104,30 @@ test("title cleanup use both languages on an English screen", () => {
   assert.equal(taskTitle("코드 수정 금지, inspect checkout tier:"), "inspect checkout");
   assert.equal(taskTitle("inspect checkout tiered"), "inspect checkout tiered");
 });
+
+import { setDisplayLanguage } from "../src/lib/error-text.ts";
+for (const language of ["en", "ko"] as const) {
+  test(`Task titles ignore instructions and scope in both languages on ${language}`, (ctx) => {
+    ctx.after(() => setDisplayLanguage("ko"));
+    setDisplayLanguage(language);
+    const target = "Refresh the reports";
+    for (const input of [
+      "저장소: docs\n사용자 요청: 분석: 읽기 전용 ",
+      "Repository: docs\nUser request: Analysis: Read only ",
+      "Scope (web): docs\nTo-do: Review: ",
+      "[Audit only] ",
+      "Do not push. Request: ",
+      "코드 수정 금지. 요청: ",
+      "Request: without asking ",
+      "User approval: Implementation: ",
+    ])
+      assert.equal(promptTitle(input + target), target);
+    for (const ordinary of [
+      "Repository tools",
+      "Someone requested a review",
+      "A lonely project",
+      "요청서 작성하기",
+    ])
+      assert.equal(promptTitle(ordinary), ordinary);
+  });
+}

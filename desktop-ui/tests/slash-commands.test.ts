@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setDisplayLanguage } from "../src/lib/error-text.ts";
+import { asksForKey, asksForWeather } from "../src/lib/slash-commands.ts";
 import {
   MEMORY_RESET_REQUEST,
   STORAGE_REQUEST,
@@ -127,5 +128,27 @@ for (const lang of ["en", "ko"] as const) {
     const t = textFor(lang);
     assert.ok(String(slashRequest("/storage")).startsWith(t("Check storage", "저장 공간을")));
     assert.ok(String(slashRequest("/memory-reset")).includes("dryRun: true"));
+  });
+}
+
+for (const lang of ["en", "ko"] as const) {
+  test(`Keys and weather use the input language in ${lang}`, (ctx) => {
+    ctx.after(() => setDisplayLanguage("ko"));
+    setDisplayLanguage(lang);
+    for (const input of [
+      "새 API 키 등록",
+      "키를 좀 추가",
+      "add new API key",
+      "save key",
+      "enter Gemini key",
+      "register MiniMax key",
+    ])
+      assert.ok(asksForKey(input));
+    for (const input of ["키워드 추가", "api keys", "add keyboard", "register a user", "store key"])
+      assert.ok(!asksForKey(input));
+    for (const input of ["날씨", "서울 날씨 보여 줘", "weather", "show Seoul weather"])
+      assert.ok(asksForWeather(input));
+    for (const input of ["discuss weather", "weathering", "서울 날씨"])
+      assert.ok(!asksForWeather(input));
   });
 }

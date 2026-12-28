@@ -16,7 +16,12 @@ const bundle = build({
       import * as remote from "./components/remote-settings-policy";
       import { profileFailed } from "./components/runner-profiles-text";
       import { emptyAccountMessage, vaultText } from "./components/vault-text";
-      window.lib = { validateCustomProvider, ...remote, profileFailed, emptyAccountMessage, vaultText };
+      import { settingRequest } from "./lib/settings";
+import { defaults } from "./features/organizations/preferences";
+import { truth, setPreferenceValue } from "./features/organizations/settings-catalog";
+import { setDisplayLanguage } from "./lib/error-text";
+import { parseBrowserRequest } from "./features/browser/request";
+window.lib = { defaults, parseBrowserRequest, settingRequest, truth, setPreferenceValue, setDisplayLanguage, validateCustomProvider, ...remote, profileFailed, emptyAccountMessage, vaultText };
     `,
   },
   alias: { "@": src },
@@ -27,7 +32,15 @@ const bundle = build({
   define: { "process.env.NODE_ENV": '"production"' },
 });
 
-type Lib = typeof import("../src/components/remote-settings-policy.ts") &
+type Lib = Pick<typeof import("../src/features/organizations/preferences.ts"), "defaults"> &
+  Pick<typeof import("../src/features/browser/request.ts"), "parseBrowserRequest"> &
+  Pick<typeof import("../src/lib/settings.ts"), "settingRequest"> &
+  Pick<
+    typeof import("../src/features/organizations/settings-catalog.ts"),
+    "truth" | "setPreferenceValue"
+  > &
+  Pick<typeof import("../src/lib/error-text.ts"), "setDisplayLanguage"> &
+  typeof import("../src/components/remote-settings-policy.ts") &
   typeof import("../src/components/vault-text.ts") &
   typeof import("../src/components/runner-profiles-text.ts") &
   Pick<typeof import("../src/components/custom-provider-policy.ts"), "validateCustomProvider">;
@@ -161,5 +174,84 @@ test("runner profile failures carry both languages", async (t) => {
   for (const failure of Object.values(profileFailed)) {
     assert.match(failure.en, /^Could not /u);
     assert.match(failure.ko, /못했어요\.$/u);
+  }
+});
+
+for (const language of ["ko", "en"] as const) {
+  test(`Typed settings use both languages on a ${language} screen`, async (t) => {
+    const api = await lib(t);
+    api.setDisplayLanguage(language);
+    const parse = api.settingRequest;
+    for (const [english, korean, value] of [
+      ["dark mode", "다크 모드", "dark"],
+      ["light mode", "라이트모드", "light"],
+      ["sidebar collapse", "사이드바 접", "true"],
+      ["sidebar expand", "사이드바펼", "false"],
+      ["Claude default Opus", "클로드 기본 오푸스", "opus"],
+      ["Codex model: test-1", "코덱스 모델: test-1", "test-1"],
+      ["Claude effort auto", "클코 에포트 자동", ""],
+      ["/settings brighter", "/설정 밝게", "light"],
+      ["t2e dark settings", "티투이 다크 설정", "dark"],
+    ] as const) {
+      assert.equal(parse(korean)?.[0]?.value, value, english);
+      assert.equal(parse(english)?.[0]?.value, value, english);
+    }
+    assert.deepEqual(
+      Array.from(parse("/settings review Codex Claude") ?? [], (x) => x.value),
+      ["codex", "claude"],
+    );
+    assert.deepEqual(
+      Array.from(parse("/설정 리뷰 코덱스 클로드") ?? [], (x) => x.value),
+      ["codex", "claude"],
+    );
+    assert.deepEqual(
+      Array.from(parse("/settings review Codex " + "클코") ?? [], (p) => p.value),
+      [],
+    );
+    for (const miss of [
+      "dark model",
+      "my dark mode",
+      "sidebar collapsed yesterday",
+      "Claude modeling",
+      "/settingsx dark",
+      "Dark mode is broken in the code panel",
+      "Light mode please fix the contrast",
+      "Codex model list looks wrong",
+      "Sidebar collapse does not work",
+      "다크 테마",
+      "/설정값",
+    ])
+      assert.equal(parse(miss), null);
+  });
+  test(`Boolean settings reject partial words on a ${language} screen`, async (t) => {
+    const api = await lib(t);
+    api.setDisplayLanguage(language);
+    for (const raw of ["on", "YES", "켜기", "켬"])
+      assert.equal(api.truth(textFor(language), raw), true);
+    for (const raw of ["off", "NO", "끄기", "끔"])
+      assert.equal(api.truth(textFor(language), raw), false);
+    assert.throws(() => api.truth(textFor(language), "only"));
+    for (const raw of ["default", "자동", "기본값"]) {
+      const changed = api.setPreferenceValue(
+        textFor(language),
+        api.defaults(),
+        "model.claude",
+        raw,
+      );
+      assert.equal(changed.models.claude, "");
+    }
+  });
+}
+
+test("Browser button requests only accept declared detail labels", async (t) => {
+  const { parseBrowserRequest } = await lib(t);
+  for (const label of ["자세히", "다음", "Show details", "More details", "Next", "Next item"]) {
+    const result = parseBrowserRequest(
+      JSON.stringify({ action: "button", url: "https://example.test", label }),
+    );
+    assert.equal(
+      result?.action === "button" ? result.label : null,
+      label === "Next item" ? null : label,
+    );
   }
 });

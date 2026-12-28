@@ -50,3 +50,14 @@ test("the default browser sign-in", () => {
   assert.deepEqual(run(textFor("ko")), ["Acme · 기본 로그인"]);
   assert.deepEqual(run(textFor("en")), ["Acme · Default sign-in"]);
 });
+
+test("Stored shared labels in either language do not gain an organization suffix", () => {
+  for (const lang of ["ko", "en"] as const)
+    for (const label of ["Mail · 공용", "Mail · Shared", "Mail · Shared space"]) {
+      const [option] = browserLoginOptions(
+        [{ org: "work", spaces: [{ id: "other", label }] }],
+        textFor(lang),
+      );
+      assert.equal(option?.label, label.endsWith("space") ? `${label} · work` : label);
+    }
+});

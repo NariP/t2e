@@ -1,11 +1,20 @@
 {
   "open_suggestion": {
-    "ko": ["제안 보기"],
-    "en": ["open suggestion"]
+    "ko": [
+      "제안 보기"
+    ],
+    "en": [
+      "open suggestion"
+    ]
   },
   "daily_briefing": {
-    "ko": ["오늘 브리핑", "데일리 브리핑"],
-    "en": ["daily briefing"]
+    "ko": [
+      "오늘 브리핑",
+      "데일리 브리핑"
+    ],
+    "en": [
+      "daily briefing"
+    ]
   },
   "rule_markers": {
     "ko": [
@@ -420,6 +429,85 @@
     "ko": [],
     "en": [
       "t2e.dev"
+    ]
+  },
+  "setting_on": {
+    "ko": [
+      "켜기",
+      "켜",
+      "켬",
+      "켜짐"
+    ],
+    "en": [
+      "on",
+      "true",
+      "yes"
+    ]
+  },
+  "setting_off": {
+    "ko": [
+      "끄기",
+      "꺼",
+      "끔",
+      "꺼짐"
+    ],
+    "en": [
+      "off",
+      "false",
+      "no"
+    ]
+  },
+  "setting_none": {
+    "ko": [
+      "없음"
+    ],
+    "en": [
+      "none"
+    ]
+  },
+  "sleep_off": {
+    "ko": [
+      "끄기",
+      "없음"
+    ],
+    "en": [
+      "off"
+    ]
+  },
+  "preset_delete": {
+    "ko": [
+      "삭제"
+    ],
+    "en": [
+      "delete"
+    ]
+  },
+  "intent_particles": {
+    "ko": [
+      "에서",
+      "으로",
+      "에게",
+      "까지",
+      "부터",
+      "을",
+      "를",
+      "이",
+      "가",
+      "은",
+      "는",
+      "로",
+      "에",
+      "도"
+    ],
+    "en": []
+  },
+  "setting_auto": {
+    "ko": [
+      "자동",
+      "기본값"
+    ],
+    "en": [
+      "default"
     ]
   }
 }

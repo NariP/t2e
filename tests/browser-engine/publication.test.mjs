@@ -117,3 +117,16 @@ test("the engine ships no site address, label or table rule", () => {
     assert.doesNotMatch(text, /\b(?:ads?manager|campaign|adset|facebook|instagram)\b/i, name);
   }
 });
+
+for (const [index, unit] of ["건", "개", ""].entries()) {
+  browserTest(
+    `A reviewed button with a count suffix of ${unit ? "a Korean unit" : "no unit"} ${index}`,
+    async (f, t) => {
+      const snap = await open(f, review().replace("Publish (1)", `Publish (1${unit})`));
+      t.after(() => rmSync(f.req.publicationRoot, { recursive: true, force: true }));
+      const result = await publish(f, snap, { selectedCount: 1 });
+      assert.equal(result.results[0].state, "attempted_unverified");
+      assert.equal(await clicks(f), 1);
+    },
+  );
+}

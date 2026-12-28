@@ -1014,3 +1014,31 @@ fn git_authors_stay_in_the_conversation_organization_across_chats() {
         json!([])
     );
 }
+
+#[test]
+fn typed_settings_use_both_languages_and_reject_similar_values() {
+    for lang in ["ko", "en"] {
+        let root = tempfile::tempdir().unwrap();
+        choose_language(root.path(), lang);
+        for (raw, expected) in [("켜짐", true), ("ON", true), ("꺼짐", false), ("no", false)] {
+            assert_eq!(super::truth(raw).unwrap(), expected);
+        }
+        assert!(super::truth("only").is_err());
+        for (key, input) in [
+            ("privacy.organizations", "없음"),
+            ("privacy.bots", "none"),
+            ("sleep.window", "끄기"),
+            ("runs.heavy-commands", "자동"),
+            ("sleep.window", "없음"),
+            ("sleep.window", "off"),
+            ("runs.heavy-commands", "기본값"),
+            ("runs.heavy-commands", "default"),
+            ("tier-preset.Small.build.claude.effort", "자동"),
+            ("tier-preset.Small.build.claude.effort", "default"),
+            ("tier-preset.Small", "삭제"),
+        ] {
+            let result = run(root.path(), json!({"changes":[{"key":key,"value":input}]}));
+            assert!(result["error"].is_null(), "{result}");
+        }
+    }
+}

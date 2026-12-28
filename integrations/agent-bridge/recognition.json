@@ -192,5 +192,89 @@
       "let's",
       "shall we"
     ]
+  },
+  "private_fields": {
+    "ko": [
+      "비밀번호",
+      "인증번호",
+      "보안코드",
+      "카드번호"
+    ],
+    "en": [
+      "password",
+      "passwd",
+      "passphrase",
+      "secret",
+      "token",
+      "authorization",
+      "cookie",
+      "api.?key",
+      "private.?key",
+      "credential",
+      "login",
+      "otp",
+      "auth.?code",
+      "verification.?code",
+      "card.?number",
+      "security.?code",
+      "^pin$",
+      "^cvv$",
+      "^cvc$",
+      "^env$",
+      "^headers$",
+      "user.?name",
+      "one.?time",
+      "cc-number",
+      "cc-csc",
+      "cc-exp"
+    ]
+  },
+  "yes_answers": {
+    "ko": [
+      "예",
+      "네"
+    ],
+    "en": [
+      "true",
+      "yes",
+      "y"
+    ]
+  },
+  "usage_limits": {
+    "ko": [
+      "사용한도",
+      "사용 한도",
+      "사용량한도",
+      "사용량 한도"
+    ],
+    "en": [
+      "usage limit",
+      "weekly limit",
+      "rate[ _.-]?limit",
+      "hit your [\\w\\s-]*limit",
+      "limit reached",
+      "quota (exceeded|reached)",
+      "exceeded your (current )?quota"
+    ]
+  },
+  "limit_particles": {
+    "ko": [
+      "에",
+      "를"
+    ],
+    "en": []
+  },
+  "limit_actions": {
+    "ko": [
+      "도달",
+      "초과"
+    ],
+    "en": []
+  },
+  "limit_noun": {
+    "ko": [
+      "한도"
+    ],
+    "en": []
   }
 }

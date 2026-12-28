@@ -1,3 +1,4 @@
+import { terms } from "./recognition.ts";
 import { approvalRule } from "./risk.ts";
 import { text as t } from "./language.ts";
 import type { AppRequest } from "./types.ts";
@@ -15,7 +16,7 @@ const fields = (v: unknown): Fields =>
 const text = (v: unknown) => (typeof v === "string" ? v : "");
 const hidden = () => t("[hidden]", "[가림]");
 const sensitive =
-  /(password|passwd|passphrase|secret|token|authorization|cookie|api.?key|private.?key|credential|login|otp|auth.?code|verification.?code|card.?number|security.?code|^pin$|^cvv$|^cvc$|^env$|^headers$|user.?name|one.?time|cc-(number|csc|exp)|비밀번호|인증번호|보안코드|카드번호)/i;
+  new RegExp(terms("private_fields"),"i");
 function safeText(value: string) {
   return value
     .replace(/(https?:\/\/)[^/\s@]+@/gi, `$1${hidden()}@`)

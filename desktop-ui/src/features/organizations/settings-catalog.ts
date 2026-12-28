@@ -1,3 +1,4 @@
+import { terms } from "@/lib/recognition";
 import type { Text } from "../../lib/translation.ts";
 import { type RunnerId, runnerChoices } from "../onboarding/model.ts";
 import { isDefaultReviewer, providerById } from "../onboarding/runner-definitions.ts";
@@ -35,9 +36,13 @@ export function preferenceNames() {
     ]),
   ];
 }
+const enabled = new RegExp(String.raw`^${terms("enabled")}$`, "iu");
+const disabled = new RegExp(String.raw`^${terms("disabled")}$`, "iu");
+const defaults = new RegExp(String.raw`^${terms("defaults")}$`, "iu");
+
 export function truth(t: Text, raw: string) {
-  if (/^(true|on|yes|켜기|켜|켬)$/iu.test(raw)) return true;
-  if (/^(false|off|no|끄기|꺼|끔)$/iu.test(raw)) return false;
+  if (enabled.test(raw)) return true;
+  if (disabled.test(raw)) return false;
   throw Error(t("Choose true or false.", "Choose true or false (켜기 / 끄기)."));
 }
 const booleans = {
@@ -107,7 +112,7 @@ export function setPreferenceValue(t: Text, s: Preferences, key: string, raw: st
     return setTierRunner(s, preferred, choice.id);
   }
   const { runner, tier, field } = slot(key);
-  const value = /^(?:default|자동|기본값)$/iu.test(raw) ? "" : raw;
+  const value = defaults.test(raw) ? "" : raw;
   if (field === "effort" && !effortChoices.some((e) => e === value)) throw Error("Unknown effort.");
   if (field === "model" && value && !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/u.test(value))
     throw Error("Invalid model identifier.");

@@ -1,5 +1,6 @@
 import type { Text } from "@/features/organizations/language";
 import { optionalSync } from "./error-text.ts";
+import { terms } from "./recognition.ts";
 
 export type Progress = {
   said?: string | null;
@@ -134,11 +135,16 @@ export function activityText(t: Text, text: string, detail = ""): string {
   return (target ? `${tool} · ${target}` : tool).slice(0, 120);
 }
 
+const progressPrefix = new RegExp(
+  String.raw`^(?:${terms("progress", "ko").replaceAll(" ", "\\s*")}|${terms("progress", "en")})\s*[:：]\s*`,
+  "iu",
+);
+
 const plain = (text: string) =>
   text
     .replace(/\[([^\]\n]+)\]\([^)\n]+\)/g, "$1")
     .replace(/\[([^\]\n]+)\]\([^)\n]*$/g, "$1")
-    .replace(/^(?:진행\s*중|진행중)\s*[:：]\s*/u, "")
+    .replace(progressPrefix, "")
     .replaceAll(" — ", " - ")
     .replaceAll("—", "-")
     .replaceAll(" -- ", " - ")

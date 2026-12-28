@@ -1,4 +1,8 @@
-const pattern = /usage limit|weekly limit|rate[ _.-]?limit|hit your [\w\s-]*limit|limit reached|quota (exceeded|reached)|exceeded your (current )?quota|사용(량)? ?한도|한도(에|를) (도달|초과)/i;
+import { terms } from "./recognition.ts";
+const pattern = new RegExp(
+  String.raw`${terms("usage_limits")}|(?:${terms("limit_noun")})(?:${terms("limit_particles")}) (?:${terms("limit_actions")})`,
+  "i",
+);
 export function isUsageLimit(text: unknown): boolean {
   return typeof text === 'string' && pattern.test(text);
 }

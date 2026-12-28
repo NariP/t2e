@@ -31,7 +31,7 @@ const FINAL = new RegExp(
   `^(?:${WORDS})(?: (?:${terms("publish_modifiers")}))?(?:\\s*\\(?\\d+\\)?(?:${terms("count_units")})?)?$`,
   "i",
 );
-const REVIEW = `(g,a)=>(${inspectReview})(g,a,${shows})`;
+const REVIEW = `(g,a)=>(${inspectReview})(g,a,${shows},${JSON.stringify(terms("count_units"))})`;
 const VIEW = `scope=>{
   const nodes=scope?document.querySelectorAll(scope):[document.body];
   if(nodes.length!==1||!nodes[0].getClientRects().length)throw new Error("Expected one visible result. Call snapshot and choose one result row.");

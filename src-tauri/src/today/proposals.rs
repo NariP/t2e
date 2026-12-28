@@ -80,16 +80,14 @@ struct Work {
 }
 const LONG_PROMPT_WORDS: usize = 12;
 const INTENT_WORDS: usize = 12;
-const PARTICLES: [&str; 14] = [
-    "에서", "으로", "에게", "까지", "부터", "을", "를", "이", "가", "은", "는", "로", "에", "도",
-];
 fn intent(words: &[String]) -> BTreeSet<String> {
+    let particles = crate::language::words("intent_particles");
     let mut seen = BTreeSet::new();
     for word in words {
-        let stem = PARTICLES
+        let stem = particles
             .iter()
             .find_map(|p| {
-                word.strip_suffix(p)
+                word.strip_suffix(*p)
                     .filter(|rest| rest.chars().count() >= 2)
             })
             .unwrap_or(word);

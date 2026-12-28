@@ -3,7 +3,18 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const areas = {
+  "scripts/recognition": { claim_verbs: "발송|sent", claim_endings: "했" },
   "src-tauri/declarations/recognition": {
+    daily_briefing: "오늘 브리핑|daily briefing",
+    open_suggestion: "제안 보기|open suggestion",
+    setting_on: "켜기|on",
+    setting_off: "끄기|off",
+    setting_none: "없음|none",
+    sleep_off: "끄기|off",
+    preset_delete: "삭제|delete",
+    intent_particles: "에서",
+    setting_auto: "자동|default",
+
     rule_markers: "금지",
     template_markers: "템플릿",
     soft_markers: "선호",
@@ -38,7 +49,54 @@ const areas = {
     secret_apps: "키체인 접근|passwords",
     own_apps: "티투이|t2e",
   },
-  "desktop-ui/src/lib/recognition": { title_modifiers: "코드 수정 금지|tier:" },
+  "desktop-ui/src/lib/recognition": {
+    creation_status: "지금 만드는 거 보여 줘|show me what you're making now",
+    briefings: "오늘 브리핑|daily briefing",
+    suggestions: "제안 보기|open suggestion",
+    settings_command: "설정|settings",
+    app_name: "티투이|t2e",
+    dark: "다크|dark",
+    light: "라이트|light",
+    mode: "모드|mode",
+    brighter: "밝게|brighter",
+    sidebar: "사이드바|sidebar",
+    collapse: "접|collapse",
+    expand: "펼|expand",
+    claude_short: "클코",
+    claude: "클로드|claude",
+    codex: "코덱스|codex",
+    provider_default: "기본|default",
+    model: "모델|model",
+    effort: "에포트|effort",
+    opus: "오푸스|opus",
+    automatic: "자동|auto",
+    review: "리뷰|review",
+    enabled: "켜기|true",
+    disabled: "끄기|false",
+    defaults: "자동|default",
+    task_headers: "저장소|repository",
+    task_user: "사용자|user",
+    task_user_labels: "지시|instruction",
+    task_leads: "요청|request",
+    task_todo: "할 일|to-do",
+    task_ban: "금지|prohibited",
+    task_prohibitions: "하지 마|do not",
+    task_only: "만|only",
+    task_limits: "만 한다|only do",
+    task_stages: "구현|implementation",
+    task_as: "대로|as directed",
+    task_qualifiers: "묻지 말고|without asking",
+    progress: "진행 중|in progress",
+    key_prefixes: "새|api",
+    key_nouns: "키|key",
+    key_verbs: "등록|register",
+    weather: "날씨|weather",
+    show: "보여|show",
+    shared_suffix: "공용|Shared",
+    model_alias: "아스트라|astra",
+    detail_buttons: "자세히|Show details",
+    title_modifiers: "코드 수정 금지|tier:",
+  },
   "addons/youtube-player/ui/recognition": {
     wake_names: "티투이",
     player_names: "유튜브|youtube",
@@ -52,6 +110,15 @@ const areas = {
     autoplay_words: "재생",
   },
   "integrations/agent-bridge/recognition": {
+    suggestion_phrases_with_checks: "~하자|let's",
+    suggestion_phrases: "~하자|shall we",
+    private_fields: "비밀번호",
+    yes_answers: "예|true",
+    usage_limits: "사용량 한도|usage limit",
+    limit_particles: "에",
+    limit_actions: "도달",
+    limit_noun: "한도",
+
     rate_limits: "호출 한도|429",
     negative_headings: "하지 말 것|do not",
     visual_limits: "렌더 금지",
@@ -70,7 +137,7 @@ const areas = {
   "integrations/browser-engine/src/recognition": {
     publish_buttons: "게시하기|submit order",
     publish_modifiers: "selected",
-    count_units: "건",
+    count_units: "건|개",
     failed_actions: "게시",
     failure_suffixes: "되지 않",
     failure_messages: "payment failed",
@@ -107,6 +174,7 @@ function validate(area, examples, data) {
   for (const [name, cases] of Object.entries(examples)) {
     const { ko, en } = data[name];
     const terms = [...ko, ...en];
+    assert.ok(terms.length > 0, name);
     assert.ok(terms.every((term) => typeof term === "string" && term.length > 0));
     const pattern = literal ? null : new RegExp(`^(?:${terms.join("|")})$`, "u");
     const matches = (input) => (pattern ? pattern.test(input) : terms.includes(input));
@@ -122,6 +190,9 @@ for (const [area, examples] of Object.entries(areas)) {
     for (const key of Object.keys(examples)) {
       const incomplete = { ...data };
       delete incomplete[key];
+      assert.throws(() => validate(area, examples, { ...data, [key]: { ko: [], en: [] } }), {
+        code: "ERR_ASSERTION",
+      });
       assert.throws(() => validate(area, examples, incomplete), { code: "ERR_ASSERTION" });
     }
   });

@@ -655,3 +655,14 @@ test("a running task described in words", () => {
     "It failed.",
   ]);
 });
+
+test("Progress prefixes require a separator in both languages", () => {
+  for (const lang of ["en", "ko"] as const) {
+    for (const input of ["진행중: Build", "진행 중：Build", "In progress: Build"])
+      assert.equal(progressLine(textFor(lang), { text: "Read", steps: 1, said: input }), "Build");
+    assert.equal(
+      progressLine(textFor(lang), { text: "Read", steps: 1, said: "In progress today" }),
+      "In progress today",
+    );
+  }
+});

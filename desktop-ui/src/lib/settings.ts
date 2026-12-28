@@ -4,6 +4,7 @@ import { PROVIDERS, providerName } from "@/lib/providers";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { readProfileSection } from "../features/bridge/profile";
 import { optionalRead, setDisplayLanguage } from "./error-text.ts";
+import { type Key, terms } from "./recognition.ts";
 import { signals } from "./signals";
 import { readStored, watchStored, writeStored } from "./stored";
 import { currentText } from "./translation.ts";
@@ -98,44 +99,71 @@ function readHide(text: string) {
     return false;
   }
 }
+const settings = terms("settings_command");
+function sentences(language: "en" | "ko") {
+  const word = (key: Key) => terms(key, language);
+  return {
+    theme: String.raw`(?:${word("dark")}|${word("light")})\s*${word("mode")}`,
+    sidebar: String.raw`${word("sidebar")}\s*(?:${word("collapse")}|${word("expand")})`,
+    runner: String.raw`(?:${word("claude")}|${word("claude_short")}|${word("codex")})\s*(?:${word("provider_default")}|${word("model")}|${word("effort")})`,
+  };
+}
+const korean = sentences("ko");
+const english = sentences("en");
+const settingStart = new RegExp(
+  String.raw`^(?:/${settings}\s|${terms("app_name")}\s.*${settings}|${korean.theme}|${korean.sidebar}|${korean.runner})`,
+  "iu",
+);
+const wholeEnglishSetting = new RegExp(
+  String.raw`^(?:${english.theme}|${english.sidebar}|${english.runner}(?:[\s:=]+[\w.-]+)?)[.!]?$`,
+  "iu",
+);
+const codexName = new RegExp(terms("codex"), "iu");
+const claudeAlias = new RegExp(terms("claude_short"), "iu");
+const claudeName = new RegExp(terms("claude"), "iu");
+const darkTheme = new RegExp(terms("dark"), "iu");
+const lightTheme = new RegExp(String.raw`${terms("light")}|${terms("brighter")}`, "iu");
+const collapseSidebar = new RegExp(String.raw`${terms("sidebar")}.*${terms("collapse")}`, "iu");
+const expandSidebar = new RegExp(String.raw`${terms("sidebar")}.*${terms("expand")}`, "iu");
+const opusName = new RegExp(terms("opus"), "iu");
+const modelAlias = new RegExp(terms("model_alias"), "iu");
+const specificModel = new RegExp(String.raw`${terms("model")}\s*[:=]?\s*([a-z][a-z0-9.-]+)`, "iu");
+const automaticEffort = new RegExp(String.raw`${terms("effort")}.*${terms("automatic")}`, "iu");
+const reviewer = `(${terms("codex")}|${terms("claude")})`;
+const reviewOrder = new RegExp(`${terms("review")}.*${reviewer}.*?${reviewer}`, "iu");
+
 function requestedProvider(raw: string) {
-  if (/코덱스|codex/i.test(raw)) return "codex";
-  if (/클로드|클코|claude/i.test(raw)) return "claude";
+  if (codexName.test(raw)) return "codex";
+  if (claudeName.test(raw) || claudeAlias.test(raw)) return "claude";
   return null;
 }
 
 export function settingRequest(text: string): Preference[] | null {
   const raw = text.trim();
-  if (
-    !/^(\/설정\s|티투이\s.*설정|다크\s*모드|라이트\s*모드|사이드바\s*(접|펼)|(?:클로드|클코|코덱스)\s*(?:기본|모델|에포트))/.test(
-      raw,
-    )
-  )
-    return null;
+  if (!settingStart.test(raw) && !wholeEnglishSetting.test(raw)) return null;
   const result: Preference[] = [];
   const put = (key: string, value: string) => result.push({ key, value });
-  if (/다크/.test(raw)) put("my-agent.theme", "dark");
-  else if (/라이트|밝게/.test(raw)) put("my-agent.theme", "light");
-  if (/사이드바.*접/.test(raw)) put("my-agent.sidebar-collapsed", "true");
-  if (/사이드바.*펼/.test(raw)) put("my-agent.sidebar-collapsed", "false");
+  if (darkTheme.test(raw)) put("my-agent.theme", "dark");
+  else if (lightTheme.test(raw)) put("my-agent.theme", "light");
+  if (collapseSidebar.test(raw)) put("my-agent.sidebar-collapsed", "true");
+  if (expandSidebar.test(raw)) put("my-agent.sidebar-collapsed", "false");
   const provider = requestedProvider(raw);
   if (provider) {
-    if (provider === "claude" && /오푸스|opus/i.test(raw))
-      put(`my-agent.model.${provider}`, "opus");
-    else if (provider === "codex" && /아스트라|astra/i.test(raw))
+    if (provider === "claude" && opusName.test(raw)) put(`my-agent.model.${provider}`, "opus");
+    else if (provider === "codex" && modelAlias.test(raw))
       put(`my-agent.model.${provider}`, "gpt-6-astra");
     else {
-      const m = raw.match(/(?:모델\s*[:=]?\s*)([a-z][a-z0-9.-]+)/i);
+      const m = raw.match(specificModel);
       if (m?.[1]) put(`my-agent.model.${provider}`, m[1]);
     }
     const effort = raw.match(/\b(none|minimal|low|medium|high|xhigh|max|ultra)\b/i);
     if (effort?.[1]) put(`my-agent.effort.${provider}`, effort[1].toLowerCase());
-    if (/에포트.*자동/.test(raw)) put(`my-agent.effort.${provider}`, "");
+    if (automaticEffort.test(raw)) put(`my-agent.effort.${provider}`, "");
   }
-  const review = raw.match(/리뷰.*(코덱스|클로드).*?(코덱스|클로드)/);
+  const review = raw.match(reviewOrder);
   if (review) {
-    put("t2e.review.first", review[1] === "코덱스" ? "codex" : "claude");
-    put("t2e.review.second", review[2] === "코덱스" ? "codex" : "claude");
+    put("t2e.review.first", codexName.test(review[1] ?? "") ? "codex" : "claude");
+    put("t2e.review.second", codexName.test(review[2] ?? "") ? "codex" : "claude");
   }
   return result;
 }

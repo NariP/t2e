@@ -1,4 +1,5 @@
 import { attemptSync } from "@/lib/attempt";
+import { words } from "@/lib/recognition";
 import { z } from "zod";
 
 export const browserSteps = {
@@ -34,7 +35,7 @@ const request = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("button"),
     url,
-    label: z.enum(["Show details", "More details", "Next", "자세히", "다음"]).optional(),
+    label: z.enum(words("detail_buttons")).optional(),
   }),
   z.strictObject({ action: z.literal("chooseFile"), url }),
   z.strictObject({ action: z.literal("publish"), url }),

@@ -503,3 +503,19 @@ for (const [protocol, reply] of [
     const roles = requests[2].body.messages.map((message) => message.role);
     assert.equal(roles.at(-1), "user");
   });
+
+test("Usage limits require a matching phrase in either language", async () => {
+  const { isUsageLimit } = await import("../../integrations/agent-bridge/limit-detect.ts");
+  for (const word of [
+    "사용한도",
+    "사용량 한도",
+    "한도에 도달",
+    "한도를 초과",
+    "usage limit",
+    "quota reached",
+    "rate_limit",
+  ])
+    assert.equal(isUsageLimit(word), true, word);
+  for (const word of ["한도를 확인", "한도를 변경", "quota available", null])
+    assert.equal(isUsageLimit(word), false);
+});

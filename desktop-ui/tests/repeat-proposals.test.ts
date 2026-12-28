@@ -76,19 +76,24 @@ window.show=()=>createRoot(document.getElementById("root")).render(<>{show("41")
   win.addEventListener("t2e-open-routine", (e: CustomEvent) => {
     seed = e.detail;
   });
-  await win.send("오늘 브리핑");
-  await win.send("제안 보기 #7");
-  assert.deepEqual(calls, ["briefing", "selectSuggestion"]);
+  for (const lang of ["ko", "en"]) {
+    win.document.documentElement.lang = lang;
+    for (const [briefing, choice] of [
+      ["daily briefing", "open suggestion #7"],
+      ["오늘 브리핑", "제안 보기 #7"],
+    ]) {
+      await win.send(briefing);
+      await win.send(choice);
+      assert.deepEqual(calls, ["briefing", "selectSuggestion"]);
+      calls.length = 0;
+    }
+  }
+  win.document.documentElement.lang = "ko";
   win.show();
   await view.button("루틴 작성");
   assert.equal(seed, undefined);
   assert.equal(view.doc.querySelectorAll(".suggestion-card").length, 1);
-  assert.deepEqual(calls, [
-    "briefing",
-    "selectSuggestion",
-    "selectedSuggestion",
-    "selectedSuggestion",
-  ]);
+  assert.deepEqual(calls, ["selectedSuggestion", "selectedSuggestion"]);
   await view.click("루틴 작성");
   await view.find(() => seed, "routine editor");
   await view.find(() => !view.doc.querySelector(".suggestion-card"), "approved card closes");

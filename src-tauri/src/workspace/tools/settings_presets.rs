@@ -1,4 +1,5 @@
 use super::Applied;
+use crate::language::words;
 use crate::language::Language;
 use serde_json::{json, Value};
 
@@ -204,7 +205,7 @@ fn assign(p: &mut Value, bot: &str, raw: &str) -> Result<Applied> {
 }
 
 fn remove(p: &mut Value, name: &str, raw: &str) -> Result<Applied> {
-    if !matches!(raw, "delete" | "삭제") {
+    if !words("preset_delete").contains(&raw) {
         return Err("To delete the preset, set it to delete. Change a cell with tier-preset.<name>.<tier>.<runner>.<model|effort>.".into());
     }
     let id = find(p, name)
@@ -265,9 +266,10 @@ pub(super) fn set(p: &mut Value, key: &Key, raw: &str, efforts: &[&str]) -> Resu
             runner,
             field,
         } => {
-            let value = match raw {
-                "default" | "자동" | "기본값" => "",
-                other => other,
+            let value = if words("setting_auto").contains(&raw) {
+                ""
+            } else {
+                raw
             };
             if *field == "effort" && !efforts.contains(&value) {
                 return Err(

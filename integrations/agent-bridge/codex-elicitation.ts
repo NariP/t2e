@@ -1,3 +1,4 @@
+import { terms } from "./recognition.ts";
 import { text as t } from "./language.ts";
 type Reply = { allow?: boolean; answers?: Record<string, string> };
 type Ask = (
@@ -24,8 +25,10 @@ function choices(field: Field): string[] {
   return (field.oneOf ?? []).map((option) => String(option.const ?? option.title ?? ""));
 }
 
+const affirmative = new RegExp(`^(?:${terms("yes_answers")})$`, "i");
+
 function typed(field: Field, answer: string): unknown {
-  if (field.type === "boolean") return /^(true|yes|y|예|네)$/i.test(answer.trim());
+  if (field.type === "boolean") return affirmative.test(answer.trim());
   if (field.type === "number" || field.type === "integer") {
     const value = Number(answer);
     return Number.isFinite(value) ? value : answer;

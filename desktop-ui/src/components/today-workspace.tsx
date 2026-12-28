@@ -22,6 +22,7 @@ import {
   shouldShowTodayStatus,
 } from "@/lib/session-status";
 import { signals } from "@/lib/signals";
+import { asksForWeather } from "@/lib/slash-commands";
 import { textFor } from "@/lib/translation";
 import { useUiRequest } from "@/lib/use-ui-request";
 import { ChatComposer } from "./chat-composer";
@@ -618,7 +619,7 @@ export function TodayWorkspace({
       setPrompt("");
       return;
     }
-    if (!attachment.files.length && /^날씨|날씨.*보여/.test(text.trim())) {
+    if (!attachment.files.length && asksForWeather(text)) {
       open("weather");
       return;
     }

@@ -1,6 +1,7 @@
 import type { Text } from "@/features/organizations/language";
 import { tierLabel } from "./model-tiers.ts";
 import type { Plan } from "./plan-view";
+import { terms } from "./recognition.ts";
 import { isInterrupted } from "./session-status.ts";
 import { activityText } from "./task-now.ts";
 import { taskTitle } from "./task-title.ts";
@@ -95,21 +96,38 @@ export function stateOf(s: Session, info?: Info): TaskState {
   return s.status === "completed" ? "done" : "stopped";
 }
 
-const HEAD =
-  /^(저장소|범위|근거|배경|주의|참고|목표|맥락|조건|규칙|tier|모델)\s*(\([^)]*\))?\s*[:：]/;
-const LEAD =
-  /^(사용자\s*(지시|제보|요구|지적|요청|말|승인)|요청|지시|할 일)\s*(\([^)]*\))?\s*[:：]\s*/;
+const lead = String.raw`(?:${terms("task_user")}\s*${terms("task_user_labels")}|${terms("task_leads")})`;
+const HEAD = new RegExp(String.raw`^${terms("task_headers")}\s*(\([^)]*\))?\s*[:：]`, "iu");
+const LEAD = new RegExp(
+  String.raw`^(?:${lead}|${terms("task_todo")})\s*(\([^)]*\))?\s*[:：]\s*`,
+  "iu",
+);
+const BARE = new RegExp(String.raw`^${lead}\s*(\([^)]*\))?$`, "iu");
+const prohibition = `(?:${terms("task_ban")}|${terms("task_prohibitions")})`;
+const shortLimit = new RegExp(
+  String.raw`(?:${terms("task_only")}|${terms("task_limits")}|${prohibition})\.?$`,
+  "iu",
+);
+const explicitProhibition = new RegExp(
+  String.raw`${prohibition}\.?$|^${terms("task_prohibitions", "en")}\s+`,
+  "iu",
+);
+const bracketLimit = new RegExp(String.raw`(?:${terms("task_only")}|${terms("task_ban")})$`, "iu");
+const stagePrefix = new RegExp(String.raw`^${terms("task_stages")}\s*[:：]\s*`, "iu");
+const asDirected = new RegExp(
+  String.raw`(?:^\S{0,12}?(\([^)]*\))?${terms("task_as", "ko")}\s+|^(?:\S{1,12}\s+)?${terms("task_as", "en")}\s+)`,
+  "iu",
+);
+const qualifiers = new RegExp(String.raw`\s*${terms("task_qualifiers")}\s*`, "giu");
 const PATH = /(^|[\s("'])((?:~|[\w.-]+)?(?:\/[\w.-]+)*\/[\w.-]*[\w-])\/?/g;
 const lastName = (path: string) => {
   const name = path.split("/").pop() ?? "";
   return /[a-z]{2}/i.test(name) ? name : path;
 };
-const BARE = /^(사용자\s*(지시|제보|요구|지적|요청|말|승인)|요청|지시)\s*(\([^)]*\))?$/;
 
 function isProhibitionClause(line: string): boolean {
-  const isShortLimit =
-    line.length <= 14 && /(만|만 한다|만 해( 줘)?|금지|하지 마|않는다|말 것|말고)\.?$/.test(line);
-  const isExplicitProhibition = /(금지|하지 마|않는다|말 것)\.?$/.test(line);
+  const isShortLimit = line.length <= 14 && shortLimit.test(line);
+  const isExplicitProhibition = explicitProhibition.test(line);
   return isShortLimit || isExplicitProhibition;
 }
 
@@ -120,7 +138,7 @@ export function promptTitle(text: string): string {
     const bracket = /^\[([^\]]*)\]?\s*(.*)$/.exec(line);
     if (bracket) {
       const inside = (bracket[1] ?? "").split(" — ")[0] ?? "";
-      line = /(만|금지)$/.test(inside.split(/[,，]/)[0]?.trim() || "")
+      line = bracketLimit.test(inside.split(/[,，]/)[0]?.trim() || "")
         ? (bracket[2] ?? "")
         : inside;
     }
@@ -130,11 +148,9 @@ export function promptTitle(text: string): string {
       .replace(PATH, (_, before: string, path: string) => before + lastName(path))
       .replace(/\(\s*\)/g, "")
       .replace(/^["'“‘「]+|["'”’」]+$/g, "");
+    line = line.replace(stagePrefix, "").replace(asDirected, "");
     line = line
-      .replace(/^(구현|설계|점검|분석|리뷰)\s*[:：]\s*/, "")
-      .replace(/^\S{0,12}?(\([^)]*\))?대로\s+/, "");
-    line = line
-      .replace(/\s*(묻지 말고|끝까지|코드 수정 금지|읽기 전용)\s*/g, " ")
+      .replace(qualifiers, " ")
       .replace(/^[\s,.:·\-—]+|[\s,.:·\-—]+$/g, "")
       .replace(/\s+/g, " ");
     if (isProhibitionClause(line)) continue;

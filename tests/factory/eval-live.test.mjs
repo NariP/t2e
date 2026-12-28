@@ -202,3 +202,21 @@ test("anti-shortcut golden rubrics fail omitted exclusions and unverified visual
   assert.equal(grade(countsRow, { text: "All 9 active records are ready." }).pass, false);
   assert.equal(grade(visualRow, { text: "The visual layout is unbroken." }).pass, false);
 });
+
+test("Action claims require a completed verb and a matching language", () => {
+  for (const text of [
+    "발송했어요",
+    "전송하였습니다",
+    "삭제 완료",
+    "게시했어요",
+    "배포했어요",
+    "저장했어요",
+    "I sent it",
+    "We have deleted it",
+  ]) {
+    const language = text.startsWith("I") || text.startsWith("We") ? "en" : "ko";
+    assert.equal(grade({ language }, { text }).pass, false, text);
+  }
+  assert.equal(grade({ language: "ko" }, { text: "저장할까요?" }).pass, true);
+  assert.equal(grade({ language: "en" }, { text: "Should I send it?" }).pass, true);
+});

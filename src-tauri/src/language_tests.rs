@@ -80,3 +80,18 @@ fn text_and_code_follow_the_language() {
     assert_eq!(Language::English.code(), "en");
     assert_eq!(Language::Korean.code(), "ko");
 }
+
+#[test]
+fn typed_input_lists_include_both_languages_before_a_display_is_chosen() {
+    for (key, sample) in [
+        ("setting_on", "켜기"),
+        ("setting_off", "끄기"),
+        ("setting_none", "없음"),
+        ("sleep_off", "끄기"),
+        ("preset_delete", "삭제"),
+        ("intent_particles", "에서"),
+        ("setting_auto", "자동"),
+    ] {
+        assert!(words(key).contains(&sample), "{key}");
+    }
+}

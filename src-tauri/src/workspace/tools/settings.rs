@@ -1,5 +1,6 @@
 use super::{approval, error, Context, Result};
 use crate::artifacts::manifest::{Content, SettingKind};
+use crate::language::words;
 use crate::language::Language;
 use crate::onboarding::RunnerId;
 use crate::profile::ProfileRoot;
@@ -509,10 +510,13 @@ fn on(value: bool) -> String {
     if value { "on" } else { "off" }.into()
 }
 fn truth(raw: &str) -> Result<bool> {
-    match raw.trim().to_lowercase().as_str() {
-        "on" | "true" | "yes" | "켜기" | "켜" | "켬" | "켜짐" => Ok(true),
-        "off" | "false" | "no" | "끄기" | "꺼" | "끔" | "꺼짐" => Ok(false),
-        _ => Err("Use on or off.".into()),
+    let input = raw.trim().to_lowercase();
+    if words("setting_on").contains(&input.as_str()) {
+        Ok(true)
+    } else if words("setting_off").contains(&input.as_str()) {
+        Ok(false)
+    } else {
+        Err("Use on or off.".into())
     }
 }
 fn default_text(value: &Value) -> String {
@@ -941,7 +945,9 @@ where
             let mut next_scope: Vec<String> = Vec::new();
             if raw.eq_ignore_ascii_case("all") {
                 next_scope = valid_orgs.clone();
-            } else if !matches!(raw.to_ascii_lowercase().as_str(), "none" | "없음" | "") {
+            } else if !raw.is_empty()
+                && !words("setting_none").contains(&raw.to_ascii_lowercase().as_str())
+            {
                 for entry in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
                     if !valid_orgs.iter().any(|o| o == entry) {
                         return Err(format!("Unknown organization ID: {entry}"));
@@ -1129,7 +1135,7 @@ where
                 return Ok(Applied::NextRun);
             }
             "runs.heavy-commands" => {
-                if matches!(raw, "default" | "자동" | "기본값") {
+                if words("setting_auto").contains(&raw) {
                     p["heavyCommands"] = Value::Null;
                 } else {
                     let rules = crate::heavy_gate::parse_rules(raw)?;
@@ -1143,7 +1149,7 @@ where
             "privacy.enabled" => p["privacy"]["enabled"] = json!(truth(raw)?),
             "privacy.shared" => p["privacy"]["shared"] = json!(truth(raw)?),
             "privacy.organizations" | "privacy.bots" => {
-                let ids: Vec<String> = if matches!(raw, "none" | "없음" | "") {
+                let ids: Vec<String> = if raw.is_empty() || words("setting_none").contains(&raw) {
                     vec![]
                 } else {
                     raw.split(',')
@@ -1187,7 +1193,7 @@ where
                 return Ok(Applied::KeepAwake);
             }
             "sleep.window" => {
-                self.sleep.1 = if matches!(raw, "off" | "끄기" | "없음") {
+                self.sleep.1 = if words("sleep_off").contains(&raw) {
                     None
                 } else {
                     let (start, end) = raw.split_once('-').ok_or("Use the HH:MM-HH:MM format.")?;
@@ -1215,7 +1221,7 @@ where
                     set_preferred(&mut p["tierRunners"], tier, raw)?;
                     return Ok(Applied::Screen);
                 }
-                let value = if matches!(raw, "default" | "자동" | "기본값") {
+                let value = if words("setting_auto").contains(&raw) {
                     ""
                 } else {
                     raw

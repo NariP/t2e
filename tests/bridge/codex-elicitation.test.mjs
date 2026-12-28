@@ -126,3 +126,21 @@ test("a connector request with a link shows the address before it is accepted", 
   assert.match(JSON.stringify(cards[0]), /tracker\.example\/verify/);
   assert.deepEqual(results, [{ action: "accept", content: null, _meta: null }]);
 });
+
+test("Boolean replies match a complete affirmative word in either language", async (t) => {
+  const { answerElicitation } = await import(
+    "../../integrations/agent-bridge/codex-elicitation.ts"
+  );
+  const { showIn } = await import("../../integrations/agent-bridge/language.ts");
+  t.after(() => showIn("en"));
+  for (const lang of ["ko", "en"]) {
+    showIn(lang);
+    for (const answer of ["예", "네", " YES ", "y", "true", "네이버", "yesterday", "no"]) {
+      const response = await answerElicitation(
+        async () => ({ allow: true, answers: { ok: answer } }),
+        { requestedSchema: { properties: { ok: { type: "boolean" } } } },
+      );
+      assert.equal(response.content.ok, ["예", "네", " YES ", "y", "true"].includes(answer));
+    }
+  }
+});

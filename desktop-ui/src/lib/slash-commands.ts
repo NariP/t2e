@@ -1,6 +1,7 @@
 import type { Text } from "@/features/organizations/language";
 import type { AddonSlash } from "../features/addons/model";
 import { panelTitle } from "./panel-catalog.ts";
+import { terms } from "./recognition.ts";
 import { currentText } from "./translation.ts";
 
 export const STORAGE_REQUEST = (t: Text) =>
@@ -292,4 +293,25 @@ export function filterSlash(
   return [...listedSlashCommands(t), ...extra].filter(
     (c) => c.name.includes(q) || c.label.includes(q) || c.description.includes(q),
   );
+}
+
+const prefixes = terms("key_prefixes");
+const nouns = terms("key_nouns");
+const verbs = terms("key_verbs");
+const keyFirst = new RegExp(String.raw`^(?:${prefixes}\s*)*${nouns}\s*${verbs}`, "u");
+const verbFirst = new RegExp(
+  String.raw`^${terms("key_verbs", "en")}\s+(?:${terms("key_prefixes")}\s+)*${terms("key_nouns", "en")}`,
+  "iu",
+);
+const weather = terms("weather");
+const weatherRequest = new RegExp(
+  `^${weather}|${weather}.*${terms("show")}|^${terms("show", "en")} .*${terms("weather", "en")}`,
+  "iu",
+);
+
+export function asksForKey(text: string) {
+  return text.length < 120 && (keyFirst.test(text.trim()) || verbFirst.test(text.trim()));
+}
+export function asksForWeather(text: string) {
+  return weatherRequest.test(text.trim());
 }

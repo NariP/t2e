@@ -3,9 +3,15 @@ import { cachedSkills } from "./engine-command-cache";
 import { errorText } from "./error-text";
 import { ORGS } from "./orgs";
 import { isProvider } from "./providers";
+import lists from "./recognition.json" with { type: "json" };
+import { terms } from "./recognition.ts";
 import { publishOnSuccess, signals } from "./signals";
 import { taggedSkills } from "./skill-tags";
 import { currentText, textError } from "./translation.ts";
+const suggestion = new RegExp(String.raw`^${terms("suggestions")}\s*#(\d+)$`, "iu");
+const briefing = new RegExp(`^${terms("briefings")}$`, "iu");
+const englishBriefings = lists.briefings.en;
+
 export async function lastChatModel(id: string) {
   const { lastRun } = await invoke<{
     lastRun?: {
@@ -61,7 +67,7 @@ export async function startConversation(assistant: boolean, args: Record<string,
         ).id;
   if (assistant && !files) {
     const prompt = text.trim();
-    const choice = /^(?:제안 보기|open suggestion)\s*#(\d+)$/i.exec(prompt);
+    const choice = suggestion.exec(prompt);
     if (choice) {
       const selection = {
         organization: args.org,
@@ -70,16 +76,16 @@ export async function startConversation(assistant: boolean, args: Record<string,
       await publishOnSuccess("today_control", selection, invoke("today_control", selection));
       return id;
     }
-    if (
-      !args.customProviderId &&
-      /^(?:오늘 브리핑|데일리 브리핑|\/briefing|daily briefing)$/i.test(prompt)
-    ) {
+    if (!args.customProviderId && briefing.test(prompt)) {
       await invoke("today_dialogue", {
         request: {
           thread: id,
           organization: args.org,
           request,
-          language: prompt.toLowerCase() === "daily briefing" ? "en" : "ko",
+          language:
+            !prompt.startsWith("/") && englishBriefings.includes(prompt.toLowerCase())
+              ? "en"
+              : "ko",
           kind: "briefing",
           text,
         },

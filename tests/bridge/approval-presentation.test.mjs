@@ -148,3 +148,24 @@ test("without its own description an approval shows the agent's latest progress 
     undefined,
   );
 });
+
+test("Private labels are hidden independently of the display language", (t) => {
+  t.after(() => showIn("en"));
+  for (const lang of ["ko", "en"]) {
+    showIn(lang);
+    for (const label of [
+      "비밀번호",
+      "인증번호",
+      "보안코드",
+      "카드번호",
+      "password",
+      "verification code",
+    ]) {
+      const card = presentApproval("browser_control", {
+        action: "execute",
+        steps: [{ op: "type", label, text: "private-fixture" }],
+      });
+      assert.doesNotMatch(JSON.stringify(card), /private-fixture/);
+    }
+  }
+});
