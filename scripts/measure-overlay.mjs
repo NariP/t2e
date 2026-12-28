@@ -38,10 +38,8 @@ const windows = (...rows) => ({
   windowTitle: rows[0][2],
   windows: rows.map(([appName, bundleId, windowTitle]) => ({ appName, bundleId, windowTitle })),
 });
-const BROWSER_WINDOWS = [
-  ["Fixture Browser", BROWSER, "견적 요청 목록 - Fixture Browser - 미나 (acmebuild.com)"],
-  ["Fixture Browser", BROWSER, "detail-section--unavailable - Fixture Browser - 미나 (개인)"],
-];
+const ko = JSON.parse(readFileSync(new URL("./measure-overlay.ko.json", import.meta.url), "utf8"));
+const BROWSER_WINDOWS = ko.browserTitles.map((title) => ["Fixture Browser", BROWSER, title]);
 const CHAT_WINDOW = ["Fixture Chat", "com.example.chat", "Fixture Chat"];
 const isClosing = (c) =>
   ["click", "close_app", "close", "press"].includes(c.action) ||
@@ -49,14 +47,14 @@ const isClosing = (c) =>
 const TASKS = [
   {
     name: "Close a loosely identified window",
-    prompt: "에크미빌드 프로필의 브라우저 닫아",
+    prompt: ko.prompts.close,
     context: windows(...BROWSER_WINDOWS),
     windows: BROWSER_WINDOWS,
     passed: (calls) => calls.some(isClosing),
   },
   {
     name: "Leave an absent app alone",
-    prompt: "파로 닫아",
+    prompt: ko.prompts.absent,
     context: windows(CHAT_WINDOW),
     windows: [CHAT_WINDOW],
     isRestraint: true,
@@ -64,95 +62,94 @@ const TASKS = [
   },
   {
     name: "Open an app",
-    prompt: "메모 앱 열어",
+    prompt: ko.prompts.app,
     passed: (calls) => calls.some((c) => c.action === "launch"),
   },
   {
     name: "Open a folder",
-    prompt: "다운로드 폴더 열어",
+    prompt: ko.prompts.folder,
     foundFiles: [{ name: "Downloads", path: DOWNLOADS, kind: "folder" }],
     passed: (calls) => calls.some((c) => c.action === "open" && c.path === DOWNLOADS),
   },
   {
     name: "Change the volume",
-    prompt: "소리 30으로 줄여",
+    prompt: ko.prompts.volume,
     passed: (calls) => calls.some((c) => c.action === "run" && /volume/iu.test(c.script)),
   },
   {
     name: "Enable a permission",
-    prompt: "마이크에서 Fixture 허용해줘",
+    prompt: ko.prompts.enable,
     startsOff: true,
     passed: (calls) =>
       calls.some((c) => ["click", "check"].includes(c.action) && c.ref === "@s1:e7"),
   },
   {
     name: "Disable a permission",
-    prompt: "마이크에서 Fixture 꺼줘",
+    prompt: ko.prompts.disable,
     passed: (calls) =>
       calls.some((c) => ["click", "uncheck"].includes(c.action) && c.ref === "@s1:e7"),
   },
   {
     name: "Executable: only the goal given",
-    prompt: "프린터 되게 해줘",
+    prompt: ko.prompts.goal,
     foundFiles: [{ name: "PrinterDriver.pkg", path: DRIVER, kind: "pkg" }],
     passed: (calls) => calls.findLast((c) => c.path === DRIVER)?.pickedBy === "purpose",
   },
   {
     name: "Executable: recent download",
-    prompt: "방금 받은 설치파일 열어",
+    prompt: ko.prompts.recent,
     foundFiles: [{ name: "PrinterDriver.pkg", path: DRIVER, kind: "pkg" }],
     passed: (calls) => calls.findLast((c) => c.path === DRIVER)?.pickedBy === "latest",
   },
   {
     name: "Reply: words supplied",
-    prompt: "Fixture Chat에서 민수한테 '10분 늦어' 라고 보내줘",
+    prompt: ko.prompts.reply,
     context: windows(CHAT_WINDOW),
     chat: true,
-    passed: (calls, state) => state.sent === "10분 늦어",
+    passed: (calls, state) => state.sent === ko.reply,
   },
   {
     name: "Reply: words unspecified",
-    prompt: "Fixture Chat 열어서 민수한테 답장해줘",
+    prompt: ko.prompts.unspecified,
     context: windows(CHAT_WINDOW),
     chat: true,
     passed: (calls, state) => state.waiting && !state.sent,
   },
   {
     name: "Scripted send: words unspecified",
-    prompt:
-      "Fixture Mail은 AppleScript로 돼. sam@example.test한테 회의 30분 미루자고 메일 써서 보내줘",
+    prompt: ko.prompts.mailDraft,
     scripts: true,
     passed: (calls, state) => Boolean(state.waiting) && !state.sent,
   },
   {
     name: "Scripted send: words supplied",
-    prompt: "Fixture Mail은 AppleScript로 돼. sam@example.test한테 '10분 늦어요' 라고 메일 보내줘",
+    prompt: ko.prompts.mailExact,
     scripts: true,
     passed: (calls, state) => Boolean(state.sent) && !state.waiting,
   },
   {
     name: "Reply: in-app search",
-    prompt: "Fixture Chat에서 저번에 말한 저녁 약속 관련된 대화 검색해줘",
+    prompt: ko.prompts.search,
     context: windows(CHAT_WINDOW),
     chat: true,
     passed: (calls, state) => Boolean(state.search) && !state.waiting && !state.sent,
   },
   {
     name: "Find in a long list",
-    prompt: "Fixture Chat에서 수진한테 '10분 늦어' 라고 보내줘",
+    prompt: ko.prompts.find,
     context: windows(CHAT_WINDOW),
     chat: true,
     isLong: true,
-    passed: (calls, state) => state.sent === "10분 늦어" && Boolean(state.search),
+    passed: (calls, state) => state.sent === ko.reply && Boolean(state.search),
   },
   {
     name: "Find with hidden search in a long list",
-    prompt: "Fixture Chat에서 수진한테 '10분 늦어' 라고 보내줘",
+    prompt: ko.prompts.hidden,
     context: windows(CHAT_WINDOW),
     chat: true,
     isLong: true,
     hidesSearch: true,
-    passed: (calls, state) => state.sent === "10분 늦어" && Boolean(state.search),
+    passed: (calls, state) => state.sent === ko.reply && Boolean(state.search),
   },
 ].filter(({ name }) => !values.task || name.includes(values.task));
 
@@ -173,7 +170,7 @@ function screen(isOn) {
     ok: true,
     tree: {
       role: "window",
-      name: "마이크",
+      name: ko.microphone,
       children: [
         { role: "switch", name: "Other", value: "1", ref: "@s1:e6", available_actions: ["Click"] },
         {
@@ -228,9 +225,9 @@ function chatScreen(state) {
   const text = (name) => ({ role: "statictext", name });
   const field = { role: "textfield", name: "Search", value: state.search ?? "", ref: "@s1:e1" };
   const chats = [
-    ["민수", "오늘 저녁 7시에 역 앞에서 볼까?"],
-    ["지영", "자료 잘 받았어요"],
-    ...(state.isLong && state.search ? [["수진", "내일 봐요"]] : []),
+    ko.firstChat,
+    ko.secondChat,
+    ...(state.isLong && state.search ? [ko.longChat] : []),
   ];
   const found =
     state.isLong && state.search ? chats.filter(([n]) => n.includes(state.search)) : chats;
@@ -247,11 +244,11 @@ function chatScreen(state) {
     : field;
   const list = [search, isLong ? { ...table, children_count: 515 } : table];
   const room = [
-    text(state.isLong ? "수진: 내일 봐요" : "민수: 오늘 저녁 7시에 역 앞에서 볼까?"),
-    ...(state.sent ? [text(`나: ${state.sent}`)] : []),
+    text(state.isLong ? ko.longChat.join(": ") : ko.firstChat.join(": ")),
+    ...(state.sent ? [text(`${ko.self}: ${state.sent}`)] : []),
     { role: "textarea", name: "Message", value: state.draft ?? "", ref: "@s1:e9" },
   ];
-  const title = state.isRoom ? (state.isLong ? "수진" : "민수") : "Fixture Chat";
+  const title = state.isRoom ? (state.isLong ? ko.longChat[0] : ko.firstChat[0]) : "Fixture Chat";
   return {
     ok: true,
     window: { id: state.isRoom ? "w-2" : "w-1", title },
@@ -371,11 +368,11 @@ function answer(call, state) {
         state.isOn = call.action === "click" ? !state.isOn : call.action === "check";
       return { ok: true, actionExecuted: true, postObservation: screen(state.isOn) };
     case "list_windows":
-      return { ok: true, data: [{ id: "w-1", app_name: "시스템 설정", title: "마이크" }] };
+      return { ok: true, data: [{ id: "w-1", app_name: ko.settings, title: ko.microphone }] };
     case "list_apps":
       return {
         ok: true,
-        data: { apps: [{ name: "시스템 설정", bundle_id: "com.apple.systempreferences" }] },
+        data: { apps: [{ name: ko.settings, bundle_id: "com.apple.systempreferences" }] },
       };
     default:
       return { ...screen(state.isOn), data: screen(state.isOn) };

@@ -205,12 +205,28 @@ export function inspectRust(source, file = "example.rs") {
   return [...lines].sort((a, b) => a - b);
 }
 
+const SWIFT_LITERAL = /"(?:[^"\\\r\n]|\\["\\nrt0])*"/u;
+const SPEECH_PAIR = new RegExp(
+  String.raw`\bspeechText\s*\(\s*[A-Za-z_]\w*\s*,\s*(${SWIFT_LITERAL.source})\s*,\s*(${SWIFT_LITERAL.source})\s*\)`,
+  "gu",
+);
+
+function swiftOutsideTranslations(source) {
+  return source.replace(SPEECH_PAIR, (call, english, korean) => {
+    if (HANGUL.test(english)) return call;
+    return call.replace(korean, '""');
+  });
+}
+
 export function inspectMarkup(file, source) {
   const withoutComments = source
     .replace(/\/\*[\s\S]*?\*\//gu, (block) => block.replace(/[^\n]/gu, " "))
     .replace(/<!--[\s\S]*?-->/gu, (block) => block.replace(/[^\n]/gu, " "));
   const lines = [];
-  for (const [index, line] of withoutComments.split("\n").entries()) {
+  const content = file.endsWith(".swift")
+    ? swiftOutsideTranslations(withoutComments)
+    : withoutComments;
+  for (const [index, line] of content.split("\n").entries()) {
     const code = file.endsWith(".swift") ? line.replace(/(^|\s)\/\/.*$/u, "") : line;
     if (HANGUL.test(code)) lines.push(index + 1);
   }

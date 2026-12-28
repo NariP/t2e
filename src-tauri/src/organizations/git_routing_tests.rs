@@ -409,12 +409,46 @@ fn run_in(f: &Fixture, cwd: &Path, script: &str) -> Outcome {
 
 const COMMIT: &str = "cd \"$PWD\" && git commit -q --allow-empty -m routed && git log -1 --format='%an|%ae|%cn|%ce' > \"$OUT/identity\"";
 
+#[test]
+fn localized_shape_git_notice() {
+    let f = fixture();
+    let profile = ProfileRoot(f.root.clone());
+    let db = model::database(&f.root).unwrap();
+    for (code, expected) in [
+        ("en", "This organization has no Git profile."),
+        ("ko", "이 조직의 Git 프로필이 없어요"),
+    ] {
+        profile
+            .write("onboarding", &json!({"language":code}))
+            .unwrap();
+        notify(&f.root, THREAD).unwrap();
+        let body: String = db
+            .query_row(
+                "SELECT body FROM messages WHERE thread_id=?1 AND role='system'",
+                [THREAD],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(body, expected);
+        profile
+            .write("onboarding", &json!({"language":"ko"}))
+            .unwrap();
+        notify(&f.root, THREAD).unwrap();
+        assert_eq!(notices(&f), 1);
+        db.execute(
+            "DELETE FROM messages WHERE thread_id=?1 AND role='system'",
+            [THREAD],
+        )
+        .unwrap();
+    }
+}
+
 fn notices(f: &Fixture) -> i64 {
     model::database(&f.root)
         .unwrap()
         .query_row(
-            "SELECT count(*) FROM messages WHERE thread_id=?1 AND role='system' AND body=?2",
-            params![THREAD, NOTICE],
+            "SELECT count(*) FROM messages WHERE thread_id=?1 AND role='system' AND body IN (?2,?3)",
+            params![THREAD, "This organization has no Git profile.", "이 조직의 Git 프로필이 없어요"],
             |r| r.get(0),
         )
         .unwrap()

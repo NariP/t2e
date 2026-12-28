@@ -145,22 +145,7 @@ pub fn add_connector(
     url: String,
 ) -> Result<Connector, String> {
     let language = Language::read(&root.0);
-    if name.trim().is_empty() || name.len() > 80 {
-        return Err(language
-            .text("Enter the service name.", "서비스 이름을 입력해 주세요.")
-            .into());
-    }
-    let c = Connector {
-        schema_version: 1,
-        worker_source: None,
-        id: format!("custom-{}", Uuid::new_v4()),
-        name: name.trim().into(),
-        adapter: "browser".into(),
-        url: validated_url(&url, language)?,
-        capabilities: vec!["브라우저 열기".into()],
-        org: None,
-        api: None,
-    };
+    let c = custom_connector(&name, &url, language)?;
     db(&root)?
         .execute(
             "INSERT INTO renderer_connectors(id,body) VALUES(?,?)",
@@ -168,4 +153,39 @@ pub fn add_connector(
         )
         .map_err(err)?;
     Ok(c)
+}
+
+fn custom_connector(name: &str, url: &str, language: Language) -> Result<Connector, String> {
+    if name.trim().is_empty() || name.len() > 80 {
+        return Err(language
+            .text("Enter the service name.", "서비스 이름을 입력해 주세요.")
+            .into());
+    }
+    Ok(Connector {
+        schema_version: 1,
+        worker_source: None,
+        id: format!("custom-{}", Uuid::new_v4()),
+        name: name.trim().into(),
+        adapter: "browser".into(),
+        url: validated_url(url, language)?,
+        capabilities: vec![language.text("Open browser", "브라우저 열기").into()],
+        org: None,
+        api: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn localized_shape_browser_capability() {
+        for (language, expected) in [
+            (Language::English, "Open browser"),
+            (Language::Korean, "브라우저 열기"),
+        ] {
+            let connector = custom_connector("Wiki", "https://example.test", language).unwrap();
+            assert_eq!(connector.capabilities, [expected]);
+        }
+    }
 }

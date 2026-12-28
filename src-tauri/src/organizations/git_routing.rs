@@ -20,7 +20,13 @@ type Result<T> = std::result::Result<T, String>;
 pub type Secret<'a> = &'a dyn Fn(&str) -> Result<Zeroizing<Vec<u8>>>;
 pub type Base<'a> = &'a dyn Fn(&str) -> Option<OsString>;
 
-pub const NOTICE: &str = "이 조직의 Git 프로필이 없어요";
+fn profile_notice(language: crate::language::Language) -> &'static str {
+    language.text(
+        "This organization has no Git profile.",
+        "이 조직의 Git 프로필이 없어요",
+    )
+}
+
 const FOLDER_DEPTH: usize = 2;
 const FOLDER_REPOSITORIES: usize = 32;
 const TOKEN_VARIABLES: [&str; 4] = [
@@ -331,10 +337,20 @@ pub fn clear_stale(root: &Path) -> std::io::Result<()> {
 }
 
 fn notify(root: &Path, thread: &str) -> Result<()> {
+    use crate::language::Language;
     let db = model::database(root)?;
+    let language = Language::read(root);
+    let other = match language {
+        Language::English => Language::Korean,
+        Language::Korean => Language::English,
+    };
     db.execute(
-        "INSERT INTO messages(thread_id,role,body) SELECT ?1,'system',?2 WHERE NOT EXISTS(SELECT 1 FROM messages WHERE thread_id=?1 AND role='system' AND body=?2)",
-        params![thread, NOTICE],
+        "INSERT INTO messages(thread_id,role,body) SELECT ?1,'system',?2 WHERE NOT EXISTS(SELECT 1 FROM messages WHERE thread_id=?1 AND role='system' AND body IN (?2,?3))",
+        params![
+            thread,
+            profile_notice(language),
+            profile_notice(other),
+        ],
     )
     .map_err(err)?;
     Ok(())

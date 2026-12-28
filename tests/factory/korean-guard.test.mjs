@@ -117,3 +117,25 @@ test("a file may hold fewer Korean lines than its ceiling but never more", () =>
   );
   assert.deepEqual(under.map((item) => item.file).sort(), ["b.rs", "gone.ts"]);
 });
+
+test("Swift speechText accepts only fixed pairs with Korean confined to the last argument", () => {
+  const code = [
+    'finish(speechText(locale, "Say \\"yes\\"", "말하세요"))',
+    "speechText(",
+    '  locale, "Try again.",',
+    '  "다시 시도하세요.")',
+    'speechText(locale, "영어", "한국어")',
+    'speechText("언어", "Open", "열기")',
+    'speechText(locale, label, "열기")',
+    'speechText(locale, "Open", "열기" + suffix)',
+    'speechText(locale, "Open", "열기 \\(name)")',
+    'speechText(locale, "Open", "열기"); log("로그")',
+    'let example = "speechText(locale, \\"Open\\", \\"열기\\")"',
+    'otherSpeechText(locale, "Open", "열기")',
+    'speechText(locale, "Open", "열기", "추가")',
+  ].join("\n");
+  assert.deepEqual(
+    inspect("src-tauri/native/Example.swift", code),
+    [5, 6, 7, 8, 9, 10, 11, 12, 13],
+  );
+});
