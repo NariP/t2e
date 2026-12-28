@@ -7,7 +7,10 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { attempt } from "@/lib/attempt";
 import { localDateKey } from "@/lib/format";
+import { inboxProfile } from "@/lib/notice-policy";
+import { noticeService } from "@/lib/notice-services";
 import { publishOnSuccess } from "@/lib/signals";
+import { textFor } from "@/lib/translation";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Artifact } from "../artifacts/author";
@@ -68,7 +71,7 @@ export function Sources({
   onVault?: () => void;
 }) {
   const { directory } = useDirectory();
-  const t = (en: string, ko: string) => (language === "ko" ? ko : en);
+  const t = textFor(language);
   const [items, setItems] = useState<Artifact[]>([]);
   const [loadedVersion, setLoadedVersion] = useState<number>();
   const [id, idSet] = useState("");
@@ -113,10 +116,14 @@ export function Sources({
     if (!found) return;
     const m = found.bundle.manifest;
     setError("");
-    setService(providerServices[m.provider ?? ""] ?? "generic");
+    const selectedService = providerServices[m.provider ?? ""] ?? "generic";
+    const selectedProfile = inboxProfile(selectedService);
+    setService(selectedService);
     const next = sourceActions(found);
-    setRead(m.provider === "googleCalendar" ? "today" : (next.reads[0]?.value ?? ""));
-    setReply(next.replies.some((a) => a.value === "reply") ? "reply" : "");
+    setRead(selectedProfile.requiredReadAction ?? next.reads[0]?.value ?? "");
+    setReply(
+      !selectedProfile.readOnly && next.replies.some((a) => a.value === "reply") ? "reply" : "",
+    );
     setName(m.name);
     setAccount("");
     setTarget("");
@@ -202,7 +209,7 @@ export function Sources({
               {t("Read action", "조회 동작")}
               <Select
                 label={t("Read action", "조회 동작")}
-                disabled={service === "calendar"}
+                disabled={!!inboxProfile(service).requiredReadAction}
                 value={read}
                 onValueChange={setRead}
                 options={reads}
@@ -212,7 +219,7 @@ export function Sources({
               {t("Reply action", "답장 동작")}
               <Select
                 label={t("Reply action", "답장 동작")}
-                disabled={service === "calendar"}
+                disabled={inboxProfile(service).readOnly}
                 value={reply}
                 onValueChange={setReply}
                 options={[{ value: "", label: t("Read only", "읽기 전용") }, ...replies]}
@@ -264,7 +271,7 @@ function OrganizationInbox({
   language,
   accounts,
 }: { org: string; language: Language; accounts: Account[] }) {
-  const t = (en: string, ko: string) => (language === "ko" ? ko : en);
+  const t = textFor(language);
   const [sources, setSources] = useState<Source[]>([]);
   const [notices, setNotices] = useState<Notice[]>([]);
   const [rules, setRules] = useState<RuleRow[]>([]);
@@ -346,6 +353,7 @@ function OrganizationInbox({
     ["normal", t("For information", "알아둘 것")],
     ["hide", t("Hidden by rule", "규칙으로 숨김")],
   ] as const;
+  const partialSource = sources.find((s) => s.partialSearch);
   async function cancel() {
     if (draft) {
       await local("cancelReply", { ticket: draft.ticket });
@@ -492,11 +500,15 @@ function OrganizationInbox({
           {t("Sync", "동기화")} · {s.name}
         </Button>
       ))}
-      {sources.some((s) => s.partialSearch) && (
+      {partialSource && (
         <output className="text-[13px] text-muted-foreground">
           {t(
-            "Some Slack searches were unavailable. Check the account’s search access and sync again.",
-            "일부 Slack 검색 결과를 가져오지 못했어요. 계정 검색 권한을 확인하고 다시 동기화하세요.",
+            "Some {service} searches were unavailable. Check the account’s search access and sync again.",
+            "일부 {service} 검색 결과를 가져오지 못했어요. 계정 검색 권한을 확인하고 다시 동기화하세요.",
+            {
+              service:
+                noticeService(partialSource.service)?.names[language] ?? partialSource.service,
+            },
           )}
         </output>
       )}

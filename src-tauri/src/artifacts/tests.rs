@@ -764,13 +764,34 @@ fn comment_plan() -> super::execution::HttpAction {
     }
 }
 
+pub(super) fn comment_call(
+    id: &str,
+    plan: &super::execution::HttpAction,
+    action: &str,
+    args: &Value,
+    send: &mut impl FnMut(&super::execution::HttpAction) -> Result<Value, String>,
+) -> Result<Value, String> {
+    if id == "slack" {
+        return super::comments::run(&super::manifest::Provider::Slack, plan, action, args, send);
+    }
+    let service = crate::artifacts::services::by_id(id)?;
+    let mut call = plan.clone();
+    call.url = url::Url::parse(match id {
+        "figma" => "https://api.figma.com/v1/files",
+        _ => "https://api.notion.com/v1/comments",
+    })
+    .unwrap();
+    call.body = Some(args.clone());
+    service.execute(call, action, 1700000000, send)
+}
+
 #[test]
 fn figma_collection_excludes_resolved_and_older_than_seven_days() {
-    let now = chrono::Utc::now();
+    let now = chrono::DateTime::from_timestamp(1700000000, 0).unwrap();
     let recent = (now - chrono::Duration::days(6)).to_rfc3339();
     let old = (now - chrono::Duration::days(10)).to_rfc3339();
-    let response = super::comments::run(
-        &super::manifest::Provider::Figma,
+    let response = comment_call(
+        "figma",
         &comment_plan(),
         "collect",
         &json!({"target":"Design123"}),
@@ -796,16 +817,15 @@ fn figma_collection_excludes_resolved_and_older_than_seven_days() {
 
 #[test]
 fn comment_adapters_read_the_selected_target_and_post_only_the_reviewed_reply() {
-    use super::manifest::Provider;
     let plan = comment_plan();
     let page = "8288c24c-fb91-44bb-a637-c055110f74b5";
     for (provider, target, host) in [
-        (Provider::Slack, "C123", "slack.com"),
-        (Provider::Notion, page, "api.notion.com"),
-        (Provider::Figma, "Design123", "api.figma.com"),
+        ("slack", "C123", "slack.com"),
+        ("notion", page, "api.notion.com"),
+        ("figma", "Design123", "api.figma.com"),
     ] {
-        let result = super::comments::run(
-            &provider,
+        let result = comment_call(
+            provider,
             &plan,
             "collect",
             &json!({"target":target}),
@@ -813,8 +833,8 @@ fn comment_adapters_read_the_selected_target_and_post_only_the_reviewed_reply() 
                 assert_eq!(call.method, "GET");
                 assert_eq!(call.url.host_str(), Some(host));
                 Ok(match provider {
-                    Provider::Slack => json!({"ok":true,"messages":[{"ts":"1.2","text":"Test"}]}),
-                    Provider::Notion => json!({"results":[{"id":"message"}],"has_more":false}),
+                    "slack" => json!({"ok":true,"messages":[{"ts":"1.2","text":"Test"}]}),
+                    "notion" => json!({"results":[{"id":"message"}],"has_more":false}),
                     _ => json!({"comments":[{"id":"comment"}]}),
                 })
             },
@@ -828,24 +848,24 @@ fn comment_adapters_read_the_selected_target_and_post_only_the_reviewed_reply() 
     }
     for (provider, params) in [
         (
-            Provider::Slack,
+            "slack",
             json!({"channel":"C123","thread_ts":"1.2","text":"Reply"}),
         ),
         (
-            Provider::Notion,
+            "notion",
             json!({"discussion_id":page,"rich_text":[{"type":"text","text":{"content":"Reply"}}]}),
         ),
         (
-            Provider::Figma,
+            "figma",
             json!({"fileKey":"Design123","comment_id":"123","message":"Reply"}),
         ),
     ] {
         let mut calls = 0;
-        super::comments::run(&provider, &plan, "reply", &params, &mut |call| {
+        comment_call(provider, &plan, "reply", &params, &mut |call| {
             calls += 1;
             assert_eq!(call.method, "POST");
             assert!(call.body.as_ref().unwrap().get("fileKey").is_none());
-            Ok(if matches!(provider, Provider::Slack) {
+            Ok(if matches!(provider, "slack") {
                 json!({"ok":true,"ts":"reply"})
             } else {
                 json!({"id":"reply"})
@@ -854,8 +874,8 @@ fn comment_adapters_read_the_selected_target_and_post_only_the_reviewed_reply() 
         .unwrap();
         assert_eq!(calls, 1);
     }
-    assert!(super::comments::run(
-        &Provider::Notion,
+    assert!(comment_call(
+        "notion",
         &plan,
         "collect",
         &json!({"target":".."}),

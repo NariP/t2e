@@ -447,3 +447,231 @@ fn vendor_adapters_do_not_leak_sibling_vendor_response_shapes() {
     .unwrap();
     assert_eq!(ok, json!({"verified": true}));
 }
+
+#[test]
+fn legacy_notification_manifests_resolve_without_rewriting() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("artifact.json");
+    for (id, base, path) in [
+        ("figma", "https://api.figma.com", "/v1/files"),
+        ("notion", "https://api.notion.com", "/v1/comments"),
+    ] {
+        let raw = json!({"schemaVersion":1,"packageId":id,"name":"Comments","version":"1.0.0","kind":"connector","provider":id,"baseUrl":base,"requiresAuth":true,"actions":[{"id":"collect","title":"Read","operation":"read","path":path}]});
+        let bytes = serde_json::to_vec(&raw).unwrap();
+        std::fs::write(&file, &bytes).unwrap();
+        let m: super::manifest::Manifest =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        m.validate().unwrap();
+        let parsed = serde_json::to_value(m).unwrap();
+        assert_eq!(parsed["service"], id);
+        assert!(parsed.get("provider").is_none());
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn synthetic_notification_declaration() {
+    let data = json!({
+        "id": "demo",
+        "origins": [
+            "https://notes.example"
+        ],
+        "names": {
+            "en": "Demo",
+            "ko": "Demo"
+        },
+        "auth": {
+            "kind": "header",
+            "header": "X-Key"
+        },
+        "inboxService": "demo",
+        "ask": [
+            {
+                "key": "target",
+                "pattern": "token"
+            }
+        ],
+        "does": {
+            "notifications": {
+                "path": "/feed",
+                "method": "GET",
+                "each": "/items",
+                "skip": [
+                    {
+                        "present": "/done"
+                    }
+                ],
+                "take": {
+                    "id": [
+                        "/key"
+                    ],
+                    "sender": [
+                        "/by"
+                    ],
+                    "body": {
+                        "join": "/parts",
+                        "paths": [
+                            "/value"
+                        ],
+                        "limit": 100
+                    },
+                    "at": [
+                        "/when"
+                    ],
+                    "target": [
+                        "/key"
+                    ]
+                },
+                "titleChars": 150,
+                "urlTemplate": "https://notes.example/{{target}}?id={{id}}",
+                "pagination": {
+                    "cursorParam": "after",
+                    "hasMoreAt": "/more",
+                    "nextCursorAt": "/next",
+                    "maxPages": 2
+                }
+            },
+            "reply": {
+                "method": "POST",
+                "path": "/feed",
+                "body": {
+                    "key": "{{replyTarget}}",
+                    "content": "{{text}}"
+                },
+                "rememberedSendPermission": true,
+                "targetField": "key",
+                "targetPattern": "token",
+                "textField": "content"
+            }
+        }
+    });
+    let mut malformed = data.clone();
+    malformed["does"]["notifications"]["pagination"]["cursorParam"] = json!("");
+    assert!(crate::artifacts::services::parse(&malformed).is_err());
+    let mut unsafe_header = data.clone();
+    unsafe_header["headers"] = json!({"X-Demo":"v1\r\nAuthorization: secret"});
+    assert!(crate::artifacts::services::parse(&unsafe_header).is_err());
+    let service = crate::artifacts::services::parse(&data).unwrap();
+    let mut plan = plan(
+        "https://notes.example",
+        "/feed",
+        "GET",
+        Some(json!({"target":"abc"})),
+    );
+    plan.auth = super::manifest::Auth::Header {
+        header: "X-Key".into(),
+    };
+    let mut urls = vec![];
+    let result = service
+        .execute(plan.clone(), "collect", 1234, |call| {
+            urls.push(call.url.to_string());
+            assert!(call.body.is_none());
+            Ok(if urls.len() == 1 {
+                json!({"items":[{"done":"yes"}],"more":true,"next":"a&b"})
+            } else {
+                json!({"items":[{"key":"a/b","by":"Ted","parts":[{"value":"hi"},{"value":"!"}]}]})
+            })
+        })
+        .unwrap();
+    assert_eq!(
+        urls,
+        [
+            "https://notes.example/feed",
+            "https://notes.example/feed?after=a%26b"
+        ]
+    );
+    assert_eq!(result["items"].as_array().unwrap().len(), 1);
+    let row = service
+        .normalize("abc", &result["items"][0])
+        .unwrap()
+        .unwrap();
+    assert_eq!(row["body"], "hi!");
+    assert_eq!(row["sender"], "Ted");
+    assert_eq!(row["url"], "https://notes.example/abc?id=a%2Fb");
+    assert!(service
+        .execute(plan.clone(), "collect", 1234, |_| Ok(
+            json!({"items":[],"more":true,"next":"same"})
+        ))
+        .unwrap_err()
+        .contains("cursor"));
+    plan.body = Some(service.reply("abc", "key", "ok").unwrap());
+    service
+        .execute(plan, "reply", 1234, |call| {
+            assert_eq!(call.body, Some(json!({"key":"key","content":"ok"})));
+            Ok(json!({}))
+        })
+        .unwrap();
+}
+
+#[test]
+fn notification_requests_match_the_recorded_contract() {
+    let page = "8288c24c-fb91-44bb-a637-c055110f74b5";
+    let first_page = format!("https://api.notion.com/v1/comments?block_id={page}&page_size=100");
+    let second_page = format!("{first_page}&start_cursor=next");
+    let comments = "https://api.figma.com/v1/files/Design123/comments";
+    let cases = [
+        (
+            "notion",
+            "https://api.notion.com",
+            "/v1/comments",
+            page,
+            page,
+            vec![
+                first_page.as_str(),
+                second_page.as_str(),
+                "https://api.notion.com/v1/comments",
+            ],
+            vec![("Notion-Version".to_owned(), "2022-06-28".to_owned())],
+            json!({"discussion_id":page,"rich_text":[{"type":"text","text":{"content":"Reply"}}]}),
+            vec![
+                json!({"results":[{"id":1}],"has_more":true,"next_cursor":"next"}),
+                json!({"results":[{"id":2}],"has_more":false}),
+            ],
+            json!({"results":[{"id":1},{"id":2}]}),
+        ),
+        (
+            "figma",
+            "https://api.figma.com",
+            "/v1/files",
+            "Design123",
+            "123",
+            vec![comments, comments],
+            vec![],
+            json!({"comment_id":"123","message":"Reply"}),
+            vec![json!({"comments":[{"id":"1"}]})],
+            json!({"comments":[{"id":"1"}]}),
+        ),
+    ];
+    for (id, origin, path, target, reply_target, urls, headers, body, pages, output) in cases {
+        let service = crate::artifacts::services::by_id(id).unwrap();
+        let mut sent = Vec::new();
+        let mut pages = pages.into_iter();
+        let read = plan(origin, path, "GET", Some(json!({"target":target})));
+        let result = service
+            .execute(read, "collect", 0, |request| {
+                assert_eq!(request.method, "GET");
+                assert_eq!(request.headers, headers);
+                assert!(request.body.is_none());
+                sent.push(request.url.to_string());
+                Ok(pages.next().unwrap())
+            })
+            .unwrap();
+        assert!(pages.next().is_none());
+        assert_eq!(result, output);
+        let args = service.reply(target, reply_target, "Reply").unwrap();
+        let write = plan(origin, path, "POST", Some(args));
+        service
+            .execute(write, "reply", 0, |request| {
+                assert_eq!(request.headers, headers);
+                assert_eq!(request.method, "POST");
+                assert_eq!(
+                    serde_json::to_vec(request.body.as_ref().unwrap()).unwrap(),
+                    serde_json::to_vec(&body).unwrap()
+                );
+                sent.push(request.url.to_string());
+                Ok(json!({"id":"done"}))
+            })
+            .unwrap();
+        assert_eq!(sent, urls);
+    }
+}

@@ -1,5 +1,5 @@
 import { readFile, readdir } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { constants, DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { inspectBindings } from "./schema-guard-bindings.mjs";
@@ -693,7 +693,17 @@ async function rustFiles(root) {
     .map((row) => relative(base, join(row.parentPath, row.name)))
     .sort();
   return Promise.all(
-    names.map(async (name) => ({ name, text: await readFile(join(base, name), "utf8") })),
+    names.map(async (name) => {
+      const path = join(base, name);
+      let text = await readFile(path, "utf8");
+      for (const [literal, file] of text.matchAll(/include_str!\("([^"]+\.json)"\)/gu)) {
+        const json = resolve(dirname(path), file);
+        if (!json.startsWith(resolve(root, "src-tauri/declarations") + sep)) continue;
+        const raw = await readFile(json, "utf8");
+        text = text.replaceAll(literal, () => JSON.stringify(raw));
+      }
+      return { name, text };
+    }),
   );
 }
 

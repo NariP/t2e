@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { renderComponent } from "../../tests/support/ui.mjs";
 import { noticeLink } from "../src/lib/inbox-notice-map.ts";
 
-test("notice declarations preserve homes, icons, display kind and connector prefixes", () => {
+test("notice declarations preserve homes, icons, display kind and connector prefixes", async () => {
   const homes = {
     slack: "https://app.slack.com/",
     gmail: "https://mail.google.com/",
@@ -22,7 +22,15 @@ test("notice declarations preserve homes, icons, display kind and connector pref
     Object.fromEntries(rows.filter((row) => row[key]).map((row) => [row.id, row[key]]));
   assert.deepEqual(field("brandIcon"), icons);
   assert.equal(field("displayKind").gmail, "mail");
-  assert.deepEqual(field("noticeLinkPrefix"), read("../../connectors/notice-links.json"));
+  const prefixes = read("../../connectors/notice-links.json");
+  const { notificationDeclarations } = await import(
+    "../../src-tauri/declarations/services/index.ts"
+  );
+  for (const declaration of Object.values(notificationDeclarations)) {
+    const template = declaration.does.notifications.urlTemplate;
+    prefixes[declaration.inboxService] = template.split("{{")[0];
+  }
+  assert.deepEqual(field("noticeLinkPrefix"), prefixes);
 });
 
 test("a synthetic notice service supplies the rendered brand and fallback link", async (t) => {

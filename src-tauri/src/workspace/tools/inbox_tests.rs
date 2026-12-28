@@ -485,6 +485,8 @@ fn today_feed(f: &Fixture) -> String {
 
 #[test]
 fn notification_sources_candidates_list_only_org_connectors_and_non_secret_accounts() {
+    assert_eq!(super::service(&json!({"service":"notion"})), "notion");
+    assert_eq!(super::service(&json!({"service":"figma"})), "figma");
     let f = fixture();
     let feed = today_feed(&f);
     let other = install_telegram(&f, "company");

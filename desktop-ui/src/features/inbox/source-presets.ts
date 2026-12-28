@@ -1,3 +1,4 @@
+import { notificationIds, notifications } from "#notification-declarations";
 import { type Artifact, type ServiceId, serviceBundle } from "../artifacts/author.ts";
 import type { Account } from "../organizations/policy.ts";
 
@@ -6,8 +7,7 @@ export const notificationServices = [
   "googleGmail",
   "googleCalendar",
   "telegram",
-  "notion",
-  "figma",
+  ...notificationIds,
 ] as const satisfies readonly ServiceId[];
 
 type Provider = (typeof notificationServices)[number];
@@ -16,8 +16,7 @@ export const providerServices: Record<string, string> = {
   googleCalendar: "calendar",
   googleGmail: "gmail",
   slack: "slack",
-  notion: "notion",
-  figma: "figma",
+  ...Object.fromEntries(notifications.map((d) => [d.id, d.inboxService])),
   telegram: "telegram",
 };
 
@@ -32,14 +31,20 @@ export function presetServiceId(id: string) {
   return notificationServices.find((provider) => id === PRESET_ID_PREFIX + provider);
 }
 
+function connectorId(item: SourceConnectorOption) {
+  const m = item.bundle.manifest;
+  return m.service ?? m.provider;
+}
+
 export function buildNotificationConnectorOptions(installed: Artifact[]): SourceConnectorOption[] {
   const connectors = installed.filter(({ bundle: { manifest } }) => {
     if (manifest.kind !== "connector") return false;
-    return !manifest.provider || Object.hasOwn(providerServices, manifest.provider);
+    const id = manifest.service ?? manifest.provider;
+    return !id || Object.hasOwn(providerServices, id);
   });
   const options: SourceConnectorOption[] = [];
   for (const provider of notificationServices) {
-    const matches = connectors.filter((item) => item.bundle.manifest.provider === provider);
+    const matches = connectors.filter((item) => connectorId(item) === provider);
     if (matches.length) options.push(...matches);
     else
       options.push({
@@ -48,13 +53,18 @@ export function buildNotificationConnectorOptions(installed: Artifact[]): Source
         bundle: serviceBundle(provider),
       } satisfies PresetArtifact);
   }
-  return options.concat(connectors.filter((item) => !item.bundle.manifest.provider));
+  return options.concat(connectors.filter((item) => !connectorId(item)));
 }
 
 export function selectedConnector(options: SourceConnectorOption[], id: string) {
   const provider = presetServiceId(id);
-  if (provider) return options.find((item) => item.bundle.manifest.provider === provider);
-  return options.find((item) => item.id === id);
+  const item = options.find((option) =>
+    provider ? connectorId(option) === provider : option.id === id,
+  );
+  if (!item?.bundle.manifest.service) return item;
+  const manifest = { ...item.bundle.manifest };
+  Object.defineProperty(manifest, "provider", { value: manifest.service, enumerable: false });
+  return { ...item, bundle: { ...item.bundle, manifest } };
 }
 
 export const serviceOptions = ["generic", ...Object.values(providerServices)].map((value) => ({
@@ -75,16 +85,13 @@ const targets: Record<string, { placeholder: string; ko: string; en: string }> =
     ko: "채널 ID를 입력하거나 비워 두면 멘션과 DM을 모아요.",
     en: "Enter a channel ID or leave it blank for mentions and direct messages.",
   },
-  notion: {
-    placeholder: "8288c24c-fb91-44bb-a637-c055110f74b5",
-    ko: "댓글을 가져올 Notion 페이지 또는 블록 ID를 입력해 주세요.",
-    en: "Enter the Notion page or block ID for comments.",
-  },
-  figma: {
-    placeholder: "AbCdEf123456",
-    ko: "댓글을 가져올 Figma 파일 키를 입력해 주세요.",
-    en: "Enter the Figma file key for comments.",
-  },
+  ...Object.fromEntries(
+    notifications.flatMap((d) =>
+      d.ask
+        .filter((field) => field.key === "target")
+        .map((field) => [d.inboxService, { placeholder: field.placeholder, ...field.guide }]),
+    ),
+  ),
 };
 
 export function serviceRequiresTarget(service: string) {

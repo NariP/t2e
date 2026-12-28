@@ -206,8 +206,9 @@ fn action_ids<'a>(manifest: &'a Value, operation: &str) -> Vec<&'a str> {
 }
 
 fn service(manifest: &Value) -> &str {
-    manifest["provider"]
+    manifest["service"]
         .as_str()
+        .or_else(|| manifest["provider"].as_str())
         .and_then(inbox::provider_service)
         .unwrap_or("generic")
 }

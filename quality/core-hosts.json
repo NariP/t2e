@@ -3,8 +3,6 @@
     "www.googleapis.com"
   ],
   "src-tauri/src/artifacts/comments.rs": [
-    "api.figma.com",
-    "api.notion.com",
     "slack.com"
   ],
   "src-tauri/src/artifacts/comments/personal.rs": [

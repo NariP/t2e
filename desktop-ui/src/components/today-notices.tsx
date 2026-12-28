@@ -1,11 +1,13 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { type Text, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
+import { displayLanguage } from "@/lib/error-text";
 import { errorMessage } from "@/lib/error-text";
 import { formatDateTime } from "@/lib/format";
 import { type Notice, isTodayUnread, useInbox } from "@/lib/inbox-store";
 import { type NoticeGroup, groupNotices, noticeCardDisplay } from "@/lib/notice-display";
-import { type TalkBucket, talkBucket } from "@/lib/notice-policy";
+import { type TalkBucket, inboxProfile, talkBucket } from "@/lib/notice-policy";
+import { noticeService } from "@/lib/notice-services";
 import { currentText } from "@/lib/translation";
 import { useAction } from "@/lib/use-action";
 import { useNow } from "@/lib/use-now";
@@ -22,13 +24,6 @@ import { StatusBadge, type StatusTone } from "./ui/status-badge";
 import "./today-notices.css";
 import { calendarAgenda } from "@/lib/calendar-agenda";
 
-const serviceNames = (t: Text): Record<string, string> => ({
-  slack: "Slack",
-  gmail: "Gmail",
-  notion: "Notion",
-  figma: "Figma",
-  "google-calendar": t("Calendar", "캘린더"),
-});
 export function ImportantNoticeBadge() {
   const t = useText();
   const { error } = useInbox("all");
@@ -57,7 +52,7 @@ export function useTodayNotices() {
     () =>
       [
         ...state.items.filter(
-          (n) => n.service !== "google-calendar" && isTodayUnread(n, state.sources),
+          (n) => !inboxProfile(n.service).calendarSnapshot && isTodayUnread(n, state.sources),
         ),
         ...calendarAgenda(state).events,
       ].sort((a, b) => a.timestamp.localeCompare(b.timestamp)),
@@ -112,14 +107,15 @@ function getRelation(t: Text, n: Notice, context: Notice["context"]) {
     case "mail":
       return mailRelation(t, n);
     default:
-      return n.service === "google-calendar"
+      return inboxProfile(n.service).calendarSnapshot
         ? t("Event", "일정")
         : t("New notification", "새 알림");
   }
 }
 
 export function noticeServiceLabel(service: string, t: Text = currentText()) {
-  return serviceNames(t)[service] || service;
+  if (inboxProfile(service).calendarSnapshot) return t("Calendar", "캘린더");
+  return noticeService(service)?.names[displayLanguage()] ?? service;
 }
 
 export function useNoticeCard(n: Notice) {
@@ -207,7 +203,7 @@ export function NoticeChatCard({
         <div className="notice-source-meta">
           {!grouped && <NoticeService service={n.service} label={serviceLabel} />}
           <NoticeAccount org={n.org} />
-          {n.service !== "google-calendar" && <BotNoticeChip notice={n} />}
+          {!inboxProfile(n.service).calendarSnapshot && <BotNoticeChip notice={n} />}
         </div>
         <time className="notice-chat-time" dateTime={time.dateTime} title={time.title}>
           {time.label}
@@ -221,7 +217,7 @@ export function NoticeChatCard({
           onOpen={onOpen}
         />
       </header>
-      {n.service !== "google-calendar" && (
+      {!inboxProfile(n.service).calendarSnapshot && (
         <div className="notice-chat-context">
           <strong>{context?.sender || t("Sender unknown", "보낸 사람 확인 안 됨")}</strong>
           <span className="notice-relation">{relation}</span>
@@ -237,7 +233,7 @@ export function NoticeChatCard({
       )}
       {context?.location && (
         <p className="notice-location">
-          {n.service === "slack" && context.kind !== "dm" ? "#" : ""}
+          {noticeService(n.service)?.channelMessages && context.kind !== "dm" ? "#" : ""}
           {context.location.replace(/^#/, "")}
         </p>
       )}
@@ -292,7 +288,7 @@ export function NoticePlatformGroup({
   showOriginalLabel?: boolean;
 }) {
   const t = useText();
-  const services = serviceNames(t);
+  const serviceLabel = noticeServiceLabel(group.service, t);
   const [expanded, setExpanded] = useState(false);
   const rows = getVisibleNotices(group.notices, expanded, chronological);
   const hidden = group.notices.length - 5;
@@ -300,14 +296,12 @@ export function NoticePlatformGroup({
     <section
       className="notice-platform-group"
       aria-label={t("{service} notification group", "{service} 알림 묶음", {
-        service: services[group.service] || group.service,
+        service: serviceLabel,
       })}
     >
       <div className="notice-platform-heading">
-        <NoticeService service={group.service} label={services[group.service] || group.service} />
-        {["slack", "notion", "figma"].includes(group.service) && (
-          <strong>{services[group.service]}</strong>
-        )}
+        <NoticeService service={group.service} label={serviceLabel} />
+        {noticeService(group.service)?.brandIcon && <strong>{serviceLabel}</strong>}
         <span>{noticeCount(t, group.notices.length)}</span>
       </div>
       {rows.map((n) => (

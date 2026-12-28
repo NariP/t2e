@@ -1,4 +1,5 @@
 import type { Context as NativeArtifactContext } from "@/lib/ipc.generated";
+import { notificationDeclarations, notifications } from "#notification-declarations";
 import type { Names } from "../addons/names";
 
 export type Kind = "connector" | "addon" | "workflow" | "script";
@@ -63,9 +64,7 @@ export type Manifest = {
     | "generation"
     | "googleCalendar"
     | "googleGmail"
-    | "slack"
-    | "notion"
-    | "figma";
+    | "slack";
   actions?: Action[];
   steps?: (string | FlowStep)[];
   calls?: ToolStep[];
@@ -208,8 +207,10 @@ export const serviceNames = {
   googleCalendar: "Google Calendar",
   googleGmail: "Gmail",
   slack: "Slack",
-  notion: "Notion",
-  figma: "Figma",
+  ...(Object.fromEntries(notifications.map((spec) => [spec.id, spec.names.en])) as Record<
+    keyof typeof notificationDeclarations,
+    string
+  >),
 } as const;
 export type ServiceId = keyof typeof serviceNames;
 export function serviceBundle(id: ServiceId): Bundle {
@@ -250,14 +251,34 @@ export function serviceBundle(id: ServiceId): Bundle {
 
   if (id === "googleCalendar") return calendarBundle();
   if (id === "googleGmail") return gmailBundle();
-  const source = (
-    {
-      slack: ["https://slack.com", "/api/conversations.history", "/api/chat.postMessage"],
-      notion: ["https://api.notion.com", "/v1/comments", "/v1/comments"],
-      figma: ["https://api.figma.com", "/v1/files", "/v1/files", "X-Figma-Token"],
-    } as const
-  )[id];
-  const header = source[3];
+  if (id !== "slack") {
+    const declaration = notificationDeclarations[id];
+    const { notifications, reply } = declaration.does;
+    const header = "header" in declaration.auth ? declaration.auth.header : undefined;
+    return {
+      files: {},
+      manifest: {
+        schemaVersion: 1,
+        packageId: declaration.id,
+        name: declaration.names.en,
+        version: "1.0.0",
+        kind: "connector",
+        service: declaration.id,
+        baseUrl: declaration.origins[0],
+        requiresAuth: declaration.auth.kind !== "none",
+        ...(header ? { auth: { header } } : {}),
+        actions: [
+          {
+            id: "collect",
+            title: "Read notifications",
+            operation: "read",
+            path: notifications.path,
+          },
+          { id: "reply", title: "Reply", operation: "create", path: reply.path },
+        ],
+      },
+    };
+  }
   return {
     files: {},
     manifest: {
@@ -267,12 +288,16 @@ export function serviceBundle(id: ServiceId): Bundle {
       version: "1.0.0",
       kind: "connector",
       provider: id,
-      baseUrl: source[0],
+      baseUrl: "https://slack.com",
       requiresAuth: true,
-      ...(header ? { auth: { header } } : {}),
       actions: [
-        { id: "collect", title: "Read notifications", operation: "read", path: source[1] },
-        { id: "reply", title: "Reply", operation: "create", path: source[2] },
+        {
+          id: "collect",
+          title: "Read notifications",
+          operation: "read",
+          path: "/api/conversations.history",
+        },
+        { id: "reply", title: "Reply", operation: "create", path: "/api/chat.postMessage" },
       ],
     },
   };

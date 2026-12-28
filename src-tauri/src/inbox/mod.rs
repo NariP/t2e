@@ -19,10 +19,13 @@ pub(crate) fn database(root: &Path) -> Result<rusqlite::Connection> {
     workspace::model::database(root)
 }
 pub(crate) fn provider_service(provider: &str) -> Option<&str> {
+    if let Some(format) = artifacts::services::inbox_service(provider) {
+        return Some(format);
+    }
     match provider {
         "googleGmail" => Some("gmail"),
         "googleCalendar" => Some("calendar"),
-        "slack" | "notion" | "figma" | "telegram" => Some(provider),
+        "slack" | "telegram" => Some(provider),
         _ => None,
     }
 }
@@ -36,8 +39,9 @@ fn validate_connector(root: &Path, org: &str, src: &Source) -> Result<Value> {
         return Err("Source connector changed. Reconnect it.".into());
     }
     let manifest = &entry["bundle"]["manifest"];
-    let format = manifest["provider"]
+    let format = manifest["service"]
         .as_str()
+        .or_else(|| manifest["provider"].as_str())
         .map(|provider| {
             provider_service(provider).ok_or("This connector does not provide notifications")
         })
@@ -136,10 +140,13 @@ fn collect_source(
     let snapshot = (|| {
         let manifest = validate_connector(&root.0, org, &src)?;
         let input = match (manifest["provider"].as_str(), src.service.as_str()) {
-            (Some("googleCalendar"), "calendar") => Some(calendar::bounds(requested_day, zone)?),
-            (Some(_), "slack" | "notion" | "figma" | "telegram") => {
+            (_, kind)
+                if artifacts::services::notification(kind).is_some_and(|s| s.asks_target()) =>
+            {
                 Some(json!({"target":src.target}))
             }
+            (Some("googleCalendar"), "calendar") => Some(calendar::bounds(requested_day, zone)?),
+            (Some(_), "slack" | "telegram") => Some(json!({"target":src.target})),
             _ => None,
         };
         let call = model::connector_call(

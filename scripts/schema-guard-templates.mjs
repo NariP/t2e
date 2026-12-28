@@ -113,6 +113,11 @@ export function expandSqlTemplates(files, source) {
     )) {
       const start = definition.index + definition[0].length;
       const literal = [...text.slice(start).matchAll(LITERAL)][0];
+      if (text.startsWith("concat!(", start)) {
+        const { args, end } = argumentsAt(text, start + "concat!(".length);
+        declarations.set(`${definition[1]}!()`, [{ file, start, end, kind: "concat!", args }]);
+        continue;
+      }
       if (literal?.index !== 0) continue;
       declarations.set(`${definition[1]}!()`, [
         { file, start, end: start + literal[0].length, args: [literal[0]] },

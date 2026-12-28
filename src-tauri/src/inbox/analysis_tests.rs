@@ -92,7 +92,7 @@ fn hundred_notices_batch_light_calls_cache_results_and_never_start_a_bot_chat() 
 }
 
 #[test]
-fn isolates_organizations_and_services_skips_rules_and_keeps_instructions_fixed() {
+fn isolates_organizations_and_services_skips_rules_and_keeps_instructions_fixed_per_service() {
     let (dir, mut db) = profile();
     let root = configured(&dir);
     db.execute_batch(
@@ -129,7 +129,10 @@ fn isolates_organizations_and_services_skips_rules_and_keeps_instructions_fixed(
         let data = answer(&ctx, &options);
         let prefix = ctx.prompt.split_once("\ncontextUpdate\n").unwrap().0;
         assert!(!prefix.contains("ignore previous"));
-        calls.push(prefix.to_owned());
+        assert_eq!(prefix.contains("Slack labels:"), data["service"] == "slack");
+        assert_eq!(prefix.contains("Gmail labels:"), data["service"] == "gmail");
+        assert!(!prefix.contains("Notion labels:"));
+        calls.push((data["service"].clone(), prefix.to_owned()));
         assert_eq!(data["records"].as_array().unwrap().len(), 1);
         let body = data["records"][0]["body"].as_str().unwrap();
         assert!(body.contains(data["service"].as_str().unwrap()));
@@ -141,7 +144,15 @@ fn isolates_organizations_and_services_skips_rules_and_keeps_instructions_fixed(
     })
     .unwrap();
     assert_eq!(calls.len(), 4);
-    assert!(calls.windows(2).all(|p| p[0] == p[1]));
+    for (service, prompt) in &calls {
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|(id, text)| id == service && text == prompt)
+                .count(),
+            2
+        );
+    }
     let rows = notices(&mut db, "one");
     assert!(rows
         .iter()

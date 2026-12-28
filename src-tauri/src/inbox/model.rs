@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 mod normalize;
+#[path = "profiles.rs"]
+pub(super) mod profiles;
 mod telegram;
 pub(crate) mod watches;
 use normalize::normalize;
@@ -170,38 +172,13 @@ fn validate_source(s: &Source) -> Result<()> {
     text(&s.name, 160)?;
     text(&s.read_action, 120)?;
     Uuid::parse_str(&s.connector).map_err(|_| "Invalid connector ID")?;
-    if ![
-        "slack", "notion", "figma", "gmail", "telegram", "calendar", "generic",
-    ]
-    .contains(&s.service.as_str())
-        || s.revision == 0
-    {
+    if !profiles::known(&s.service) || s.revision == 0 {
         return Err("Unknown source or revision".into());
     }
     if s.target.len() > 350 || s.place.len() > 300 {
         return Err("Source target is too long".into());
     }
-    if s.service == "slack" && s.target.chars().any(char::is_whitespace) {
-        return Err("Choose the Slack channel".into());
-    }
-    if s.service == "notion" && Uuid::parse_str(&s.target).is_err() {
-        return Err("Enter a valid Notion page or block ID".into());
-    }
-    if s.service == "figma"
-        && (s.target.is_empty()
-            || !s
-                .target
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
-    {
-        return Err("Enter a Figma file key".into());
-    }
-    if s.service == "calendar" && (s.read_action != "today" || s.reply_action.is_some()) {
-        return Err("Calendar notifications require the read-only today action.".into());
-    }
-    if s.service == "telegram" && s.reply_action.is_some() {
-        return Err("Telegram is a read-only notification source".into());
-    }
+    profiles::get(&s.service).validate_source(s)?;
     if let Some(action) = &s.reply_action {
         text(action, 120)?;
         if *action == s.read_action {
@@ -222,16 +199,37 @@ pub fn connector_call(
 ) -> Value {
     json!({"id":src.connector,"revision":src.revision,"action":action,"requestId":ticket,"context":{"organization":org},"mode":"ask","confirmed":true,"account":src.account,"body":body})
 }
-pub(super) const INPUTS: &str = "WITH inputs AS (
+macro_rules! inbox_traits {
+    () => {
+        concat!(
+            "WITH traits AS (SELECT key AS service_id, value AS profile FROM json_each('",
+            include_str!("../../declarations/inbox-profiles.json"),
+            "'))"
+        )
+    };
+}
+const _: () = {
+    let bytes = include_str!("../../declarations/inbox-profiles.json").as_bytes();
+    let mut position = 0;
+
+    while position < bytes.len() {
+        assert!(
+            bytes[position] != b'\'',
+            "Use Unicode escapes for single quotes in inbox profiles."
+        );
+        position += 1;
+    }
+};
+pub(super) const INPUTS: &str = concat!(inbox_traits!(),", inputs AS (
     SELECT s.id,s.org,s.rowid AS registered,
         CASE WHEN json_extract(s.config,'$.account')!=''
-            AND json_extract(s.config,'$.service') NOT IN ('calendar','telegram')
+            AND json_extract(profile,'$.sharedRouting') IN ('account','accountAndTarget')
         THEN json_array(json_extract(s.config,'$.account'),json_extract(s.config,'$.service'),
             json_extract(s.config,'$.readAction'),
-            CASE WHEN json_extract(s.config,'$.service')!='gmail' THEN json_extract(s.config,'$.target') END)
+            CASE WHEN json_extract(profile,'$.sharedRouting')='accountAndTarget' THEN json_extract(s.config,'$.target') END)
         END AS shared_key
-    FROM inbox_sources s WHERE s.paused=0
-)";
+    FROM inbox_sources s LEFT JOIN traits ON service_id=json_extract(s.config,'$.service') WHERE s.paused=0
+)");
 
 struct Route {
     default_source: String,
@@ -328,18 +326,19 @@ pub fn ingest_on(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(error)?;
     let src = source(&tx, org, id)?;
-    let events = if src.service == "telegram" {
+    let profile = profiles::get(&src.service);
+    let events = if profile.legacy_unread {
         telegram::unread(&tx, id, data)?
     } else {
         normalize(&src, data, crate::clock::zone_for(&tx))?
     };
-    let partial = src.service == "slack" && data["partialSearch"] == true;
+    let partial = profile.mention_stabilization && data["partialSearch"] == true;
     tx.execute(
         "UPDATE inbox_sources SET partial=? WHERE id=?",
         params![partial, id],
     )
     .map_err(error)?;
-    let snapshot = (src.service == "calendar").then(|| day.to_string());
+    let snapshot = profile.calendar_snapshot.then(|| day.to_string());
     if snapshot.is_some() {
         tx.execute("DELETE FROM inbox_calendar_snapshot WHERE notice_id IN (SELECT id FROM notices WHERE inbox_source_id=?)",[id]).map_err(error)?;
     }
@@ -355,7 +354,7 @@ pub fn ingest_on(
     for mut e in events {
         let target = destination(&rules, id, &e);
         let mut same = false;
-        if src.service == "slack" {
+        if profile.mention_stabilization {
             let old: Option<(String, String)> = tx
                 .query_row(
                     "SELECT body,title FROM notices WHERE inbox_source_id=? AND external=?",
@@ -384,7 +383,7 @@ pub fn ingest_on(
             params![target,e.id,e.sender,e.title,e.body,e.place,e.target,e.attention,e.important,e.at,e.url,same], |row|row.get(0),
         ).map_err(error)?;
         n += 1;
-        if matches!(src.service.as_str(), "slack" | "gmail" | "notion" | "figma") {
+        if profile.analyze {
             use sha2::{Digest, Sha256};
             let fingerprint = Sha256::digest(
                 json!([target, e.title, e.body, e.sender, e.place, e.important])
@@ -399,7 +398,7 @@ pub fn ingest_on(
             tx.execute("INSERT OR REPLACE INTO inbox_calendar_snapshot(notice_id,day,starts,end_at,all_day) SELECT id,?1,?4,?5,?6 FROM notices WHERE inbox_source_id=?2 AND external=?3",params![day,id,e.id,e.starts,e.ends,e.all_day]).map_err(error)?;
         }
     }
-    if src.service == "slack" && src.target.is_empty() {
+    if profile.tracks_own_replies && src.target.is_empty() {
         for reply in data["ownReplies"].as_array().into_iter().flatten() {
             let (Some(ch), Some(root), Some(ts)) = (
                 reply["channel"].as_str(),
@@ -425,7 +424,7 @@ macro_rules! notice_policy {
     () => { "(SELECT r.label FROM inbox_rules r WHERE r.org=s.org AND r.label NOT GLOB 'route_org:*' AND instr(lower(CASE r.field WHEN 'subject' THEN n.title WHEN 'sender' THEN n.sender WHEN 'place' THEN n.place ELSE n.body END),lower(r.term))>0 ORDER BY r.id DESC LIMIT 1)" };
 }
 pub(super) const POLICY: &str = notice_policy!();
-pub(super) const CLASSIFIED: &str = concat!("WITH feedback AS (
+pub(super) const CLASSIFIED: &str = concat!(inbox_traits!(),", feedback AS (
  SELECT n.inbox_source_id AS source,n.place,n.sender,coalesce(n.level,0) level
  FROM notices n JOIN inbox_sources s ON s.id=n.inbox_source_id
  WHERE s.org=?1 AND (
@@ -442,26 +441,31 @@ pub(super) const CLASSIFIED: &str = concat!("WITH feedback AS (
  SELECT n.id,n.inbox_source_id AS source,n.sender,n.title,n.body,n.place,n.at,n.url,n.important,n.attention,n.unread,n.archived,s.paused,n.todo_id AS todo,n.reply_target,s.org,s.name AS source_name,json_extract(s.config,'$.replyAction') AS reply_action,coalesce(f.adjustment,ch.adjustment,0) adjustment,
   EXISTS(SELECT 1 FROM spaces p WHERE p.kind='project' AND p.org=s.org AND p.connected=1 AND instr(lower(n.title||' '||n.body),lower(p.name))>0) project_match,
  json_extract(s.config,'$.service') AS service, json_extract(s.config,'$.target') AS target,
+ coalesce(json_extract(profile,'$.calendarSnapshot'),0) AS snapshot,
+ json_extract(profile,'$.mode')='talk' AND json_extract(profile,'$.analyze') AS talk,
+ json_extract(profile,'$.bucketPolicy.useAnalysisLabel') AS use_label,
+ coalesce(CASE WHEN json_extract(s.config,'$.target')='' THEN json_extract(profile,'$.bucketPolicy.emptyTargetScoreThreshold') END,
+          json_extract(profile,'$.bucketPolicy.scoreThreshold'),60) AS threshold,
  a.result AS analysis, ",notice_policy!()," policy
- FROM notices n JOIN inbox_sources s ON s.id=n.inbox_source_id LEFT JOIN inbox_analysis a ON a.notice_id=n.id LEFT JOIN stats f ON f.source=n.inbox_source_id AND f.place=n.place AND f.sender=n.sender LEFT JOIN channel_stats ch ON ch.source=n.inbox_source_id AND ch.place=n.place WHERE s.org=?1 AND (json_extract(s.config,'$.service')!='calendar' OR EXISTS(SELECT 1 FROM inbox_calendar_snapshot cs JOIN inbox_calendar_runs r ON r.inbox_source_id=n.inbox_source_id AND r.ok=1 AND r.day=cs.day WHERE cs.notice_id=n.id AND cs.day=?4)) AND (?2='' OR instr(lower(n.title||' '||n.body||' '||n.sender||' '||n.place),lower(?2))>0) AND (?3=0 OR n.unread=1)
+ FROM notices n JOIN inbox_sources s ON s.id=n.inbox_source_id LEFT JOIN traits ON service_id=json_extract(s.config,'$.service') LEFT JOIN inbox_analysis a ON a.notice_id=n.id LEFT JOIN stats f ON f.source=n.inbox_source_id AND f.place=n.place AND f.sender=n.sender LEFT JOIN channel_stats ch ON ch.source=n.inbox_source_id AND ch.place=n.place WHERE s.org=?1 AND (coalesce(json_extract(profile,'$.calendarSnapshot'),0)=0 OR EXISTS(SELECT 1 FROM inbox_calendar_snapshot cs JOIN inbox_calendar_runs r ON r.inbox_source_id=n.inbox_source_id AND r.ok=1 AND r.day=cs.day WHERE cs.notice_id=n.id AND cs.day=?4)) AND (?2='' OR instr(lower(n.title||' '||n.body||' '||n.sender||' '||n.place),lower(?2))>0) AND (?3=0 OR n.unread=1)
 ), adjusted AS (
- SELECT id,source,sender,title,body,place,at,url,important,attention,unread,archived,paused,todo,reply_target,org,source_name,reply_action,adjustment,project_match,service,target,analysis,policy,
+ SELECT id,source,sender,title,body,place,at,url,important,attention,unread,archived,paused,todo,reply_target,org,source_name,reply_action,adjustment,project_match,service,target,snapshot,talk,use_label,threshold,analysis,policy,
  max(0,min(100,coalesce(json_extract(analysis,'$.score'),
     CASE WHEN important THEN 75 ELSE 47 END + 20*project_match) + adjustment)) score
  FROM scored
 ), classified AS (
- SELECT id,source,sender,title,body,place,at,url,attention,unread,archived,paused,todo,reply_target,org,source_name,reply_action,adjustment,project_match,service,target,analysis,policy,score,
+ SELECT id,source,sender,title,body,place,at,url,attention,unread,archived,paused,todo,reply_target,org,source_name,reply_action,adjustment,project_match,service,target,snapshot,talk,use_label,threshold,analysis,policy,score,
  coalesce(policy, CASE
-    WHEN service='slack' THEN CASE
+    WHEN talk THEN CASE
         WHEN coalesce(json_extract(analysis,'$.reply'),attention) THEN 'reply'
-        WHEN score >= CASE WHEN target='' THEN 61 ELSE 60 END THEN 'important'
+        WHEN score >= threshold THEN 'important'
         ELSE 'normal' END
-    WHEN analysis IS NOT NULL AND service='gmail' THEN json_extract(analysis,'$.label')
-    WHEN attention THEN 'reply' WHEN score>=60 THEN 'important' ELSE 'normal' END) bucket FROM adjusted
+    WHEN analysis IS NOT NULL AND use_label THEN json_extract(analysis,'$.label')
+    WHEN attention THEN 'reply' WHEN score>=threshold THEN 'important' ELSE 'normal' END) bucket FROM adjusted
 )");
 const LIST: &str = "SELECT json_object('id',id,'source',source,'sourceName',source_name,'archived',json(CASE WHEN archived=1 THEN 'true' ELSE 'false' END),'sender',sender,'title',title,'body',body,'place',place,'timestamp',at,'url',url,'bucket',bucket,'score',score,'summary',json_extract(analysis,'$.summary'),
     'classification',json(CASE WHEN policy IS NULL AND analysis IS NOT NULL THEN json_object(
-    'label',CASE WHEN service!='slack' THEN json_extract(analysis,'$.label')
+    'label',CASE WHEN NOT coalesce(talk,0) THEN json_extract(analysis,'$.label')
         WHEN bucket='reply' AND score>=80 THEN 'reply_important' WHEN bucket='reply' THEN 'reply'
         WHEN score>=35 THEN 'fyi' ELSE 'low' END,
     'score',score,'confidence',1,'needsReply',json(CASE WHEN bucket='reply' THEN 'true' ELSE 'false' END),
@@ -560,7 +564,7 @@ pub fn dispatch(db: &mut Connection, action: Action) -> Result<Value> {
             let page = ", ranked AS (
                 SELECT id,title,bucket,count(*) OVER(PARTITION BY bucket) total,
                        row_number() OVER(PARTITION BY bucket ORDER BY score DESC,id DESC) position
-                FROM classified WHERE bucket!='hide' AND source NOT IN (SELECT id FROM inbox_sources WHERE org=?1 AND json_extract(config,'$.service')='calendar')
+                FROM classified WHERE bucket!='hide' AND snapshot=0
             ) SELECT json_object('id',id,'title',title,'bucket',bucket,'count',total)
               FROM ranked WHERE position<=3 ORDER BY bucket,position";
             return rows(

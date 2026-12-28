@@ -1,12 +1,14 @@
 import type { Text } from "@/features/organizations/language";
 import type { InboxState, Notice } from "./inbox-store";
+import { inboxProfile } from "./notice-policy.ts";
 
 import { localDateKey as localDay } from "./format.ts";
 export { localDay };
 
 export function calendarAgenda(state: InboxState, tag = "all", today = localDay()) {
   const sources = state.sources.filter(
-    (s) => s.service === "google-calendar" && s.enabled && (tag === "all" || s.org === tag),
+    (s) =>
+      inboxProfile(s.service).calendarSnapshot && s.enabled && (tag === "all" || s.org === tag),
   );
   const current = new Set(
     sources
@@ -16,7 +18,8 @@ export function calendarAgenda(state: InboxState, tag = "all", today = localDay(
   const seen = new Set<string>();
   const events = state.items
     .filter((n) => {
-      if (n.service !== "google-calendar" || !current.has(n.sourceId) || n.archived) return false;
+      if (!inboxProfile(n.service).calendarSnapshot || !current.has(n.sourceId) || n.archived)
+        return false;
       const key = n.url || n.id;
       if (seen.has(key)) return false;
       seen.add(key);

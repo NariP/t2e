@@ -7,34 +7,17 @@ use super::{
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use url::Url;
-use uuid::Uuid;
 
 fn base(provider: &Provider) -> Result<&'static str, String> {
     match provider {
         Provider::Slack => Ok("https://slack.com"),
-        Provider::Notion => Ok("https://api.notion.com"),
-        Provider::Figma => Ok("https://api.figma.com"),
         _ => Err("Unknown comment provider".into()),
-    }
-}
-fn headers(provider: &Provider) -> &'static [(&'static str, &'static str)] {
-    match provider {
-        Provider::Notion => &[("Notion-Version", "2022-06-28")],
-        _ => &[],
-    }
-}
-pub fn credential_header(provider: &Provider) -> Option<&'static str> {
-    match provider {
-        Provider::Figma => Some("X-Figma-Token"),
-        _ => None,
     }
 }
 pub fn allowed(provider: &Provider, url: &str, a: &Action) -> bool {
     let expected = match provider {
         Provider::Slack if a.id == "reply" => "/api/chat.postMessage",
         Provider::Slack => "/api/conversations.history",
-        Provider::Notion => "/v1/comments",
-        Provider::Figma => "/v1/files",
         _ => return false,
     };
     a.path == expected
@@ -160,7 +143,6 @@ pub fn run(
     let root = base(provider)?;
     let mut call = plan.clone();
     call.body = None;
-    call.headers.extend_from_slice(headers(provider));
     match (provider, action) {
         (Provider::Slack, "collect") => {
             call.method = "GET";
@@ -191,99 +173,6 @@ pub fn run(
                 json!({"channel":token(args,"channel")?,"thread_ts":token(args,"thread_ts")?,"text":message(args["text"].as_str())?}),
             );
             response(provider, &call, send)
-        }
-        (Provider::Notion, "collect") => {
-            let target = Uuid::parse_str(&token(args, "target")?)
-                .map_err(|_| "Enter a Notion page or block ID")?;
-            let url = endpoint(root, "/v1/comments")?;
-            let mut rows = vec![];
-            let mut cursor = String::new();
-            let mut seen = BTreeSet::new();
-            for _ in 0..100 {
-                call.url = url.clone();
-                call.method = "GET";
-                call.url
-                    .query_pairs_mut()
-                    .append_pair("block_id", &target.to_string())
-                    .append_pair("page_size", "100");
-                if !cursor.is_empty() {
-                    call.url
-                        .query_pairs_mut()
-                        .append_pair("start_cursor", &cursor);
-                }
-                let result = response(provider, &call, send)?;
-                rows.extend(
-                    result["results"]
-                        .as_array()
-                        .ok_or("Notion returned an invalid comment list")?
-                        .iter()
-                        .cloned(),
-                );
-                if result["has_more"] != true {
-                    return Ok(json!({"results":rows}));
-                }
-                cursor = token(&result, "next_cursor")?;
-                if !seen.insert(cursor.clone()) {
-                    return Err("Notion repeated a page cursor".into());
-                }
-            }
-            Err("Notion returned too many pages".into())
-        }
-        (Provider::Notion, "reply") => {
-            let discussion = Uuid::parse_str(&token(args, "discussion_id")?)
-                .map_err(|_| "Enter a Notion discussion ID")?;
-            let items = args["rich_text"]
-                .as_array()
-                .filter(|xs| !xs.is_empty() && xs.len() <= 8)
-                .ok_or("Enter the reply text")?;
-            let mut rich = vec![];
-            for item in items {
-                let text = message(item["text"]["content"].as_str())?;
-                if text.chars().count() > 2000 {
-                    return Err("Each Notion text block is limited to 2,000 characters".into());
-                }
-                rich.push(json!({"type":"text","text":{"content":text}}));
-            }
-            call.method = "POST";
-            call.url = endpoint(root, "/v1/comments")?;
-            call.body = Some(json!({"discussion_id":discussion,"rich_text":rich}));
-            response(provider, &call, send)
-        }
-        (Provider::Figma, "collect" | "reply") => {
-            let write = action == "reply";
-            let key = token(args, if write { "fileKey" } else { "target" })?;
-            call.url = endpoint(root, "/v1/files/")?;
-            call.url
-                .path_segments_mut()
-                .map_err(|()| "Invalid file endpoint")?
-                .pop_if_empty()
-                .push(&key)
-                .push("comments");
-            call.method = if write { "POST" } else { "GET" };
-            if write {
-                call.body = Some(
-                    json!({"comment_id":token(args,"comment_id")?,"message":message(args["message"].as_str())?}),
-                );
-            }
-            let mut result = response(provider, &call, send)?;
-            if !write {
-                let comments = result
-                    .get_mut("comments")
-                    .and_then(Value::as_array_mut)
-                    .ok_or("Figma returned an invalid comment list")?;
-                let cutoff = chrono::Utc::now() - chrono::Duration::days(7);
-                comments.retain(|comment| {
-                    let resolved = comment["resolved_at"]
-                        .as_str()
-                        .is_some_and(|s| !s.trim().is_empty());
-                    let too_old = comment["created_at"]
-                        .as_str()
-                        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-                        .is_some_and(|created| created < cutoff);
-                    !resolved && !too_old
-                });
-            }
-            Ok(result)
         }
         _ => Err("Unknown comment connector action".into()),
     }

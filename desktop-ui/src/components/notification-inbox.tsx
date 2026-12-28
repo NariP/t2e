@@ -5,13 +5,14 @@ import { perWorkspace, useWorkspaceSelect } from "@/lib/bots";
 import { displayLanguage, errorMessage, watchDisplayLanguage } from "@/lib/error-text";
 import { formatDateTime } from "@/lib/format";
 import { type Notice, useInbox } from "@/lib/inbox-store";
+import { inboxProfile, inboxProfiles } from "@/lib/notice-policy";
+import { noticeService } from "@/lib/notice-services";
 import { OrganizationName } from "@/lib/orgs";
-import { useState, useSyncExternalStore } from "react";
+import { type ComponentProps, useState, useSyncExternalStore } from "react";
 import { Collector } from "../features/inbox/Collector";
 import { Sources } from "../features/inbox/InboxPanel";
 import { useDirectory } from "../features/organizations/store";
-import { GoogleConnect } from "./google-connect";
-import { TelegramConnect } from "./telegram-connect";
+import { ConnectorAccount } from "./connector-account";
 import { NoticeGroups } from "./today-notices";
 export { useInbox } from "@/lib/inbox-store";
 export type { NotificationSource, InboxState } from "@/lib/inbox-store";
@@ -23,14 +24,14 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
 import "./notifications.css";
-const serviceNames = (t: Text): Record<string, string> => ({
-  slack: "Slack",
-  gmail: "Gmail",
-  notion: "Notion",
-  figma: "Figma",
-  telegram: "Telegram",
-  "google-calendar": t("Calendar", "캘린더"),
-});
+const collectionHelp = inboxProfiles.filter((p) => "collectionHelp" in p);
+const accessHelp = inboxProfiles
+  .filter((p) => "accessHelp" in p)
+  .sort((a, b) => a.accessOrder - b.accessOrder);
+const quickConnections = inboxProfiles
+  .filter((p) => "quickConnect" in p)
+  .sort((a, b) => a.connectOrder - b.connectOrder)
+  .map((p) => p.quickConnect as ComponentProps<typeof ConnectorAccount>["service"]);
 const noticeCount = (t: Text, count: number) =>
   count === 1 ? t("1 notification", "1개") : t("{count} notifications", "{count}개", { count });
 function resolveSettingsOrg(org: string, picked: string, organizations: { id: string }[]): string {
@@ -40,7 +41,8 @@ function resolveSettingsOrg(org: string, picked: string, organizations: { id: st
 }
 
 const lowPriorityMail = (n: Notice) =>
-  n.service === "gmail" && ["promotion", "spam"].includes(n.classification?.label || "");
+  inboxProfile(n.service).mode === "mail" &&
+  ["promotion", "spam"].includes(n.classification?.label || "");
 function matchesFilter(n: Notice, filter: string) {
   if (filter === "archived") return n.archived;
   if (n.archived) return false;
@@ -92,7 +94,12 @@ export function NotificationInbox({
 }) {
   const t = useText();
   const language = useSyncExternalStore(watchDisplayLanguage, displayLanguage, displayLanguage);
-  const names = serviceNames(t);
+  const names: Record<string, string> = {};
+  for (const profile of inboxProfiles) {
+    if (!("screenId" in profile)) continue;
+    const id = profile.screenId;
+    names[id] = noticeService(id)?.names[language] ?? id;
+  }
   const cards = useWorkspaceSelect(secretCards, sameCards).filter(
     (card) => org === "all" || card.org === org,
   );
@@ -237,13 +244,14 @@ export function NotificationInbox({
           )}
           {activeSettingsOrg && (
             <div className="flex flex-wrap items-start gap-2">
-              <GoogleConnect org={activeSettingsOrg} onConnected={handleConnected} />
-              <GoogleConnect
-                org={activeSettingsOrg}
-                service="google-calendar"
-                onConnected={handleConnected}
-              />
-              <TelegramConnect org={activeSettingsOrg} onConnected={handleConnected} />
+              {quickConnections.map((provider) => (
+                <ConnectorAccount
+                  key={activeSettingsOrg + provider}
+                  org={activeSettingsOrg}
+                  service={provider}
+                  onConnected={handleConnected}
+                />
+              ))}
             </div>
           )}
           {hasOrgSources && (
@@ -275,12 +283,7 @@ export function NotificationInbox({
               "Mac에 로그인되어 있으면 앱을 완전히 종료해도 3분 간격으로 수집해요. Mac 전원이 꺼져 있거나 잠자기 중이면 수집을 쉬어요. 같은 서비스의 계정도 여러 개 추가할 수 있어요. 읽음·보관은 T2E 안에서만 적용됩니다.",
             )}
           </p>
-          <p>
-            {t(
-              "For today in Seoul, Slack collects the latest 100 mentions and 100 direct messages. Gmail collects the latest 100 emails excluding promotions and social messages. Notion collects today's unresolved comments from up to 1,000 comments on specified pages and blocks. Figma collects today's comments on specified files. Calendar collects today's events from selected subscriptions.",
-              "서울 시간 기준 오늘의 Slack 멘션·DM은 종류별 최신 100건, Gmail은 광고·소셜을 제외한 최신 100건을 가져옵니다. Notion은 지정 페이지·블록의 미해결 댓글(최대 1,000건 중 오늘 작성분), Figma는 지정 파일의 오늘 댓글을 가져옵니다. 캘린더는 구독 목록 중 선택된 캘린더의 오늘 일정을 모읍니다.",
-            )}
-          </p>
+          <p>{collectionHelp.map((p) => p.collectionHelp[language]).join(" ")}</p>
           {orgSources.map((s) => (
             <article className="tool-card" key={s.id}>
               <strong>
@@ -350,12 +353,7 @@ export function NotificationInbox({
             <summary>
               {t("Permissions needed to connect accounts", "계정 연결에 필요한 권한")}
             </summary>
-            <p>
-              {t(
-                "Save API keys in Accounts & vault. Slack requires a user token with search:read. Figma requires a personal token with file_comments:read. Notion needs permission to read comments and a connection to the page. For Gmail, save a gmail.readonly OAuth access token or a JSON file with client_id, client_secret and refresh_token for automatic renewal.",
-                "계정·금고에서 API 키 방식으로 저장해 주세요. Slack: search:read 사용자 토큰. Figma: file_comments:read 권한의 개인 토큰. Notion: 댓글 읽기 권한과 해당 페이지 연결. Gmail: gmail.readonly OAuth 액세스 토큰 또는 client_id, client_secret, refresh_token을 가진 JSON을 저장하면 자동 갱신합니다.",
-              )}
-            </p>
+            <p>{accessHelp.map((p) => p.accessHelp[language]).join(" ")}</p>
             <p>
               {t(
                 "Signing in through the browser alone doesn't grant API collection access.",

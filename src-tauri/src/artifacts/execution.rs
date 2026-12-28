@@ -82,7 +82,7 @@ pub struct HttpAction {
     pub body: Option<Value>,
     pub auth: Auth,
     pub response: ResponseFormat,
-    pub headers: Vec<(&'static str, &'static str)>,
+    pub headers: Vec<(String, String)>,
 }
 
 pub fn execute(
@@ -136,13 +136,16 @@ pub fn execute(
     } else {
         call.mode
     };
+    let service = service
+        .as_deref()
+        .map(crate::artifacts::services::by_id)
+        .transpose()?;
     let confirm = match effective_mode {
         Mode::Ask => true,
         Mode::Risky => {
-            let send_reply = matches!(
-                &provider,
-                Some(Provider::Slack | Provider::Notion | Provider::Figma | Provider::GoogleGmail)
-            ) && action.id == "reply"
+            let send_reply = (matches!(&provider, Some(Provider::Slack | Provider::GoogleGmail))
+                || service.is_some_and(|s| s.remembered_send_permission()))
+                && action.id == "reply"
                 && action.operation == Operation::Create;
             let remembered = if let Some((db, _, thread)) = &originating {
                 send_reply && crate::today::bots::may_skip_ask(db, thread, "send")?
@@ -156,10 +159,6 @@ pub fn execute(
     if confirm && !call.confirmed {
         return Err(NEEDS_CONFIRMATION.into());
     }
-    let service = service
-        .as_deref()
-        .map(crate::artifacts::services::by_id)
-        .transpose()?;
     let generic = provider.is_none() && service.is_none();
     if generic
         && action.inputs.is_empty()
@@ -265,7 +264,7 @@ pub fn execute(
             let args = plan.body.take().unwrap_or(Value::Null);
             super::gmail::run_for_profile(root, &plan, &action.id, &args, &mut send)
         }
-        Some(adapter @ (Provider::Slack | Provider::Notion | Provider::Figma)) => {
+        Some(adapter @ Provider::Slack) => {
             let args = plan.body.take().unwrap_or(Value::Null);
             super::comments::run(&adapter, &plan, &action.id, &args, &mut send)
         }

@@ -105,7 +105,6 @@ fn a_service_adapter_accepts_only_bearer_or_its_own_credential_header() {
 
 #[test]
 fn notion_comment_calls_carry_the_adapter_version_header_and_figma_calls_none() {
-    use manifest::Provider;
     let plan = execution::HttpAction {
         auth: Default::default(),
         response: Default::default(),
@@ -124,16 +123,16 @@ fn notion_comment_calls_carry_the_adapter_version_header_and_figma_calls_none() 
     };
     for (provider, target, reply, headers) in [
         (
-            Provider::Notion,
+            "notion",
             "8288c24c-fb91-44bb-a637-c055110f74b5",
             json!({"results":[],"has_more":false}),
-            vec![("Notion-Version", "2022-06-28")],
+            vec![("Notion-Version".to_string(), "2022-06-28".to_string())],
         ),
-        (Provider::Figma, "Design123", json!({"comments":[]}), vec![]),
+        ("figma", "Design123", json!({"comments":[]}), vec![]),
     ] {
         let mut seen = vec![];
-        comments::run(
-            &provider,
+        super::tests::comment_call(
+            provider,
             &plan,
             "collect",
             &json!({"target":target}),
@@ -172,7 +171,7 @@ fn manifest_file(root: &Path, id: &Value) -> PathBuf {
 }
 
 #[test]
-fn installed_figma_connectors_gain_their_credential_header_exactly_once() {
+fn declared_connectors_load_without_migrating_legacy_files() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     assert_eq!(declare_credential_headers(root).unwrap(), 0);
@@ -191,39 +190,31 @@ fn installed_figma_connectors_gain_their_credential_header_exactly_once() {
         (create(root, &plain), false),
         (create(root, &declared), false),
     ];
+    for (item, legacy) in &items {
+        if *legacy {
+            let file = manifest_file(root, &item["id"]);
+            std::fs::write(file, serde_json::to_vec(&without_auth(figma())).unwrap()).unwrap();
+        }
+    }
+    let modes: Vec<_> = items
+        .iter()
+        .map(|(item, _)| {
+            fs::metadata(manifest_file(root, &item["id"]))
+                .unwrap()
+                .permissions()
+        })
+        .collect();
     let before = snapshot(root);
-    let mode = |id: &Value| fs::metadata(manifest_file(root, id)).unwrap().permissions();
-    let modes: Vec<_> = items.iter().map(|(item, _)| mode(&item["id"])).collect();
-    assert_eq!(declare_credential_headers(root).unwrap(), 2);
-    for ((item, _), before) in items.iter().zip(&modes) {
-        assert_eq!(&mode(&item["id"]), before);
-    }
-    let after = snapshot(root);
-    assert_eq!(
-        before.keys().collect::<Vec<_>>(),
-        after.keys().collect::<Vec<_>>()
-    );
-    let mut migrated = vec![];
-    for (item, changes) in &items {
-        let file = manifest_file(root, &item["id"]);
-        let old: Value = serde_json::from_slice(&before[&file]).unwrap();
-        let new: Value = serde_json::from_slice(&after[&file]).unwrap();
-        if *changes {
-            let mut expected = old.clone();
-            assert_eq!(old["provider"], "figma");
-            expected["auth"] = json!({ "header": "X-Figma-Token" });
-            assert_eq!(new, expected);
-            migrated.push(file);
-        } else {
-            assert_eq!(before[&file], after[&file]);
-        }
-    }
-    for (path, bytes) in &before {
-        if !migrated.contains(path) {
-            assert_eq!(&after[path], bytes, "{}", path.display());
-        }
-    }
-    for (item, _) in &items {
+    let mut legacy_items = vec![];
+    assert_eq!(declare_credential_headers(root).unwrap(), 0);
+    assert_eq!(snapshot(root), before);
+    for ((item, legacy), mode) in items.iter().zip(modes) {
+        assert_eq!(
+            fs::metadata(manifest_file(root, &item["id"]))
+                .unwrap()
+                .permissions(),
+            mode
+        );
         let read = dispatch(
             root,
             serde_json::from_value(json!({"op":"get","id":item["id"],"context":context()}))
@@ -231,7 +222,26 @@ fn installed_figma_connectors_gain_their_credential_header_exactly_once() {
         )
         .unwrap();
         assert_eq!(read["revision"], item["revision"]);
+        if *legacy {
+            assert_eq!(read["bundle"]["manifest"]["service"], "figma");
+            assert!(read["bundle"]["manifest"].get("provider").is_none());
+            legacy_items.push(read);
+        }
     }
     assert_eq!(declare_credential_headers(root).unwrap(), 0);
-    assert_eq!(snapshot(root), after);
+    assert_eq!(snapshot(root), before);
+    for item in legacy_items {
+        let path = manifest_file(root, &item["id"]);
+        assert_eq!(
+            credential_line(
+                root,
+                &item,
+                "collect",
+                json!({"target":"Design123"}),
+                json!({"comments":[]})
+            ),
+            "header = \"Authorization: Bearer tok-123\""
+        );
+        assert_eq!(&fs::read(&path).unwrap(), &before[&path]);
+    }
 }

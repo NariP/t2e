@@ -1110,3 +1110,174 @@ fn s5_calendar_time_uses_instants_and_keeps_all_day_dates() {
     assert_eq!(all_day.all_day.as_deref(), Some("2026-03-08"));
     assert_eq!(all_day.ends, None);
 }
+
+#[test]
+fn declared_inbox_modes_and_labels_match_screen_contract() {
+    let data: Value = serde_json::from_str(
+        &std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/declarations/inbox-profiles.json"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(std::ptr::eq(
+        profiles::get("unknown"),
+        profiles::get("generic")
+    ));
+    for (id, mode, labels) in [
+        (
+            "slack",
+            "talk",
+            vec![
+                ("reply_urgent", 95, true),
+                ("reply", 65, true),
+                ("fyi_important", 75, false),
+                ("fyi", 40, false),
+                ("noise", 5, false),
+            ],
+        ),
+        (
+            "gmail",
+            "mail",
+            vec![
+                ("important", 85, false),
+                ("service_impact", 85, false),
+                ("recruiting", 47, false),
+                ("normal", 47, false),
+                ("promotion", 5, false),
+                ("spam", 5, false),
+            ],
+        ),
+        (
+            "notion",
+            "comment",
+            vec![
+                ("engineering", 47, false),
+                ("design", 47, false),
+                ("marketing", 47, false),
+                ("operations", 47, false),
+                ("people", 47, false),
+                ("other", 47, false),
+            ],
+        ),
+        ("figma", "comment", vec![("other", 47, false)]),
+        ("calendar", "schedule", vec![]),
+        ("telegram", "talk", vec![]),
+        ("generic", "alert", vec![]),
+    ] {
+        let entry = &data[id];
+        assert_eq!(entry["mode"], mode);
+        assert_eq!(entry["analyze"], !labels.is_empty());
+        let table = &entry["classification"]["labels"];
+        assert_eq!(table.as_array().map_or(0, Vec::len), labels.len());
+        for (label, score, reply) in labels {
+            let row = table
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|l| l["id"] == label)
+                .unwrap();
+            assert_eq!(row["score"], score);
+            assert_eq!(row["reply"], reply);
+            assert_eq!(row["skipSummary"], matches!(label, "promotion" | "spam"));
+        }
+    }
+}
+
+#[test]
+fn routing_profile_keys_and_score_boundaries() {
+    let (_dir, mut db) = profile();
+    for (service, first, second, shares) in [
+        ("generic", "a", "a", false),
+        ("telegram", "a", "a", false),
+        ("gmail", "a", "b", true),
+        ("slack", "a", "b", false),
+        ("slack", "a", "a", true),
+        ("figma", "a", "b", false),
+        (
+            "notion",
+            "97ab1d5c-5ca9-40d5-822b-217768365e3b",
+            "97ab1d5c-5ca9-40d5-822b-217768365e3b",
+            true,
+        ),
+    ] {
+        let a = shared_source(&mut db, "a", service, "account", first);
+        let b = shared_source(&mut db, "b", service, "account", second);
+        let matched:bool=db.query_row(&format!("{INPUTS} SELECT EXISTS(SELECT 1 FROM inputs a JOIN inputs b ON a.shared_key=b.shared_key WHERE a.id=?1 AND b.id=?2)"),params![a,b],|r|r.get(0)).unwrap();
+        assert_eq!(matched, shares, "{service}");
+    }
+    let calendar = action(
+        &mut db,
+        json!({"kind":"saveSource","organization":"a","name":"Agenda","service":"calendar","connector":"fd86508a-e822-4106-a473-5dc073f47777","revision":1,"readAction":"today","account":"account","target":"","place":""}),
+    );
+    let id = calendar["id"].as_str().unwrap();
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
+    ingest_on(&mut db,"a",id,&json!({"events":[{"calendarId":"a","eventId":"meeting","summary":"Event","start":{"date":day.to_string()}}]}),day).unwrap();
+    let row:(bool,bool)=db.query_row(&format!("{INPUTS} SELECT shared_key IS NULL, EXISTS(SELECT 1 FROM inbox_calendar_snapshot WHERE day=?2) FROM inputs WHERE id=?1"),params![id,day.to_string()],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+    assert_eq!(row, (true, true));
+    let snapshot: bool = db
+        .query_row(
+            &format!("{CLASSIFIED} SELECT snapshot FROM classified WHERE source=?5"),
+            params!["a", "", true, day.to_string(), id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(snapshot);
+    assert_eq!(
+        action(&mut db, json!({"kind":"summary","organization":"a"})),
+        json!([])
+    );
+    for (i, (service, target, score, bucket)) in [
+        ("slack", "", 60, "normal"),
+        ("slack", "", 61, "important"),
+        ("slack", "room", 60, "important"),
+        ("slack", "room", 59, "normal"),
+        ("gmail", "", 85, "service_impact"),
+        ("generic", "", 60, "important"),
+        ("telegram", "", 59, "normal"),
+        ("figma", "file", 60, "important"),
+        (
+            "notion",
+            "97ab1d5c-5ca9-40d5-822b-217768365e3b",
+            59,
+            "normal",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let org = format!("org{i}");
+        let id = shared_source(&mut db, &org, service, "account", target);
+        db.execute("INSERT INTO notices(inbox_source_id,external,sender,title,body,place,reply_target,attention,important) VALUES(?,'one','','Title','','','',0,0)",[id]).unwrap();
+        db.execute(
+            "INSERT INTO inbox_analysis(notice_id,fingerprint,result) VALUES(?,?,?)",
+            params![
+                db.last_insert_rowid(),
+                "item",
+                json!({"score":score,"label":"service_impact","reply":false}).to_string()
+            ],
+        )
+        .unwrap();
+        assert_eq!(notices(&mut db, &org)[0]["bucket"], bucket);
+    }
+}
+
+#[test]
+fn only_registered_sources_use_default_traits_and_do_not_share_by_default() {
+    let (_dir, mut db) = profile();
+    let save = |service: &str| json!({"kind":"saveSource","organization":"org","name":"Example","service":service,"connector":"fd86508a-e822-4106-a473-5dc073f47777","revision":1,"readAction":"read","target":"","place":""});
+    assert!(dispatch(
+        &mut db,
+        serde_json::from_value(save("missing-service")).unwrap()
+    )
+    .is_err());
+    let id = action(&mut db, save("open-meteo"))["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        super::model::source(&db, "org", &id).unwrap().service,
+        "open-meteo"
+    );
+}

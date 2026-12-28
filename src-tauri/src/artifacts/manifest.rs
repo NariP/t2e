@@ -121,8 +121,6 @@ pub enum Provider {
     GoogleCalendar,
     GoogleGmail,
     Slack,
-    Notion,
-    Figma,
 }
 
 impl Serialize for Content {
@@ -154,7 +152,7 @@ impl<'de> Deserialize<'de> for Content {
 
 impl Provider {
     pub fn credential_header(&self) -> Option<&'static str> {
-        super::comments::credential_header(self)
+        None
     }
     fn accepts(&self, auth: &Auth) -> bool {
         match auth {
@@ -592,7 +590,7 @@ impl Manifest {
                     let declared = crate::artifacts::services::by_id(id)?;
                     if provider.is_some()
                         || *requires_auth != declared.requires_auth()
-                        || !auth.is_bearer()
+                        || !declared.accepts(auth)
                         || !actions.iter().all(|a| declared.allowed(base_url, a))
                     {
                         return Err("Invalid declared service endpoint or authentication".into());
@@ -631,9 +629,7 @@ impl Manifest {
                         }
 
                         Provider::GithubPulls => super::github::allowed(base_url, a),
-                        Provider::Slack | Provider::Notion | Provider::Figma => {
-                            super::comments::allowed(adapter, base_url, a)
-                        }
+                        Provider::Slack => super::comments::allowed(adapter, base_url, a),
                         Provider::GoogleCalendar => {
                             super::calendar::allowed(base_url, &a.id, &a.operation)
                                 && a.path

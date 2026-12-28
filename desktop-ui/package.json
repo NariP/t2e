@@ -1,6 +1,9 @@
 {
   "name": "@t2e/desktop-ui",
   "private": true,
+  "imports": {
+    "#notification-declarations": "./notification-declarations.ts"
+  },
   "type": "module",
   "version": "0.1.0",
   "license": "Apache-2.0",
