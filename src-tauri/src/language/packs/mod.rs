@@ -529,20 +529,6 @@ impl Manager {
     }
 }
 
-fn placeholders(text: &str) -> BTreeSet<&str> {
-    text.split('{')
-        .skip(1)
-        .filter_map(|part| part.split_once('}'))
-        .map(|(key, _)| key)
-        .filter(|key| {
-            !key.is_empty()
-                && key
-                    .bytes()
-                    .all(|ch| ch.is_ascii_alphanumeric() || ch == b'_')
-        })
-        .collect()
-}
-
 fn translate(
     root: &ProfileRoot,
     options: &Options,
@@ -609,7 +595,8 @@ impl Manager {
             for source in batch {
                 draft.processed.insert(source.clone());
                 if let Some(text) = results.get(source).and_then(Value::as_str).filter(|text| {
-                    !text.trim().is_empty() && placeholders(text) == placeholders(source)
+                    !text.trim().is_empty()
+                        && super::placeholders(text) == super::placeholders(source)
                 }) {
                     draft.pack.entries.insert(source.clone(), text.to_string());
                 }

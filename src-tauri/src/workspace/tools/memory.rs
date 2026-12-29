@@ -298,7 +298,6 @@ pub(super) fn memory_list(ctx: &Context, scope: &Scope, args: &Value) -> Result<
         AND (?8 OR m.archived=0)";
     const LIST_COLUMNS: &str = "m.id,m.scope_kind,m.namespace,m.certainty,m.category,m.source_ref,
         substr(coalesce(nullif(m.excerpt,''),m.body),1,120),m.archived,m.revision";
-    let search_filter = format!("WHERE {VISIBLE}{notice_scope} {FILTERS}");
     let filter = format!("WHERE {candidates}{VISIBLE}{notice_scope} {FILTERS}");
     let archived = f.include_archived.unwrap_or(false);
     let mut bindings = params![
@@ -318,7 +317,7 @@ pub(super) fn memory_list(ctx: &Context, scope: &Scope, args: &Value) -> Result<
     let tx = Transaction::new_unchecked(ctx.db, TransactionBehavior::Deferred).map_err(error)?;
     let total: i64 = if f.id.is_none() {
         let count = if query.short() {
-            format!("SELECT count(*) {FROM_MEMORIES} {SHORT} {search_filter}")
+            format!("SELECT count(*) {FROM_MEMORIES} {SHORT} {filter}")
         } else if query.terms.is_empty() {
             format!("SELECT count(*) {FROM_MEMORIES} {filter}")
         } else {
@@ -333,7 +332,7 @@ pub(super) fn memory_list(ctx: &Context, scope: &Scope, args: &Value) -> Result<
         format!("SELECT {LIST_COLUMNS},m.body {FROM_MEMORIES} {filter}")
     } else if query.short() {
         bindings.extend(params![limit, offset]);
-        format!("SELECT {LIST_COLUMNS},NULL AS body {FROM_MEMORIES} {SHORT} {search_filter} ORDER BY m.id DESC LIMIT ?12 OFFSET ?13")
+        format!("SELECT {LIST_COLUMNS},NULL AS body {FROM_MEMORIES} {SHORT} {filter} ORDER BY m.id DESC LIMIT ?12 OFFSET ?13")
     } else if query.terms.is_empty() {
         bindings.extend(params![limit, offset]);
         format!(
