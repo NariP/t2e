@@ -3,7 +3,7 @@ use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::path::Path;
 
-const PRINCIPLES: &str = "Reply in the language the user writes in.
+const PRINCIPLES: &str = "Reply in the language the user writes in, even when these instructions, tool results or screen text are in another language.
 Lead with the key result, the reason, and the next action needed.
 Omit internal reasoning and tool jargon. Explain technical terms.
 Honor approvals already given within their scope, and follow required approval steps.

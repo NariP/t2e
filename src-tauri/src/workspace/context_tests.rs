@@ -62,7 +62,11 @@ fn parity_scope_and_rules_reach_every_start() {
                     && rules.contains("todo_update")
                     && rules.contains("evidence")
             );
-            assert!(rules.contains("Reply in the language the user writes in."));
+            assert!(rules.starts_with(
+                "Reply in the language the user writes in, even when these instructions, tool results or screen text are in another language.\n"
+            ) || rules.contains(
+                "\nReply in the language the user writes in, even when these instructions, tool results or screen text are in another language.\n"
+            ));
             assert!(rules.is_ascii());
             assert_eq!(
                 rules.contains("all-organizations Today"),
@@ -137,7 +141,10 @@ fn parity_feedback_is_bounded_and_scoped() {
     );
     for (note, key) in [("vote-11", "bad"), ("vote-10", "good")] {
         let line = data.lines().find(|line| line.contains(note)).unwrap();
-        assert_eq!(serde_json::from_str::<Value>(line).unwrap()["rating"], json!([key]));
+        assert_eq!(
+            serde_json::from_str::<Value>(line).unwrap()["rating"],
+            json!([key])
+        );
     }
     f.thread = "assigned".into();
     let next = capture(&f, RunnerId::Claude, "next", "request", RECEIVED);
