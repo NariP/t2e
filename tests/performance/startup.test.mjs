@@ -149,7 +149,8 @@ test("cold start and rapid searches keep 528 conversations, journals, outputs an
     for (const org of orgs) {
       const spaces = [];
       for (const kind of ["project", "project", "project", "bot", "bot", "today"]) {
-        const id = kind === "today" ? `today:${org}` : `${org}-${kind}-${spaces.length}`;
+        const isShared = kind === "today";
+        const id = isShared ? "today" : `${org}-${kind}-${spaces.length}`;
         let path = null;
         if (kind === "project") {
           const folder = join(root, id);
@@ -164,7 +165,7 @@ test("cold start and rapid searches keep 528 conversations, journals, outputs an
           id,
           kind,
           id,
-          org,
+          isShared ? "" : org,
           path,
         );
         spaces.push(id);
@@ -238,7 +239,8 @@ test("cold start and rapid searches keep 528 conversations, journals, outputs an
       items.items.map((item) => item.name),
       [`needle-${org}.png`],
     );
-    assert.equal(items.threads.length, 132);
+    assert.equal(items.threads.length, 110);
+    assert.ok(items.threads.every((row) => row.space !== "today"));
     assert.ok(items.threads.every((row) => row.title.startsWith(`needle-thread-${org}-`)));
     const threads = await query({
       kind: "threads",
