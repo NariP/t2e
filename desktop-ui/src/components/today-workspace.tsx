@@ -420,7 +420,9 @@ export function TodayWorkspace({
   const [permission, setPermission] = useState<PermissionMode>("guarded");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const globalProject = data.assistantProjects.find((p) => p.org === org);
+  const globalProject =
+    data.assistantProjects.find((p) => p.org === org) ??
+    data.assistantProjects.find((p) => p.org === "all");
   const current = currentToday(data.assistantSessions, globalProject?.id);
   const history = data.assistantSessions.find((s) => s.id === historyId);
   const assistant = history ?? current;
