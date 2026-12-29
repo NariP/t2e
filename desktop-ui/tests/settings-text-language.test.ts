@@ -95,8 +95,8 @@ test("remote access help reads in the display language", async (t) => {
     ],
     [
       (text: Text) => pairingHelp(text, status({ enabled: false }), false, true),
-      "Turn on remote access first.",
-      "먼저 원격 연결을 켜 주세요.",
+      "Turn on remote access or external connection first.",
+      "먼저 원격 연결이나 외부 연결을 켜 주세요.",
     ],
     [
       (text: Text) => pairingHelp(text, status(), true, true),
