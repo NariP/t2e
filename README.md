@@ -17,9 +17,9 @@ https://github.com/user-attachments/assets/b1c0bf07-1cc1-453d-8628-684403cb6b80
 Download the signed and notarized `.dmg` from [GitHub Releases](https://github.com/NariP/t2e/releases), drag `t2e.app` into `/Applications`, and open it. The connection guide has four steps.
 
 1. **Connect AI**\
-   Check the profile avatars and connection status for Claude Code, Codex, and Gemini. Select a connected CLI runner and click **Continue**, or sign in with a new isolated profile. To switch profiles during a chat, open the AI runner picker on the left of the composer and select a profile by its avatar.
+   Check the profile avatars and connection status for Claude Code, Codex, and Gemini. Select a connected CLI runner and click **Continue**, or sign in with a new isolated profile. If a CLI is not installed, the guide shows its install command and setup guide; install it and click **Check again**. To switch profiles during a chat, open the AI runner picker on the left of the composer and select a profile by its avatar.
 2. **Display language**\
-   Choose 한국어 or English, or click **Continue** to keep the system language. Change it later under **Connections and settings → General → Display language**.
+   Choose 한국어 or English, or click **Continue** to keep the system language. Change it later under **Connections and settings → General → Display language**, where you can also create a language pack for another language.
 3. **Connect Chrome (optional)**\
    Install the T2E extension to let the AI automate tasks in Chrome or use the current page as context. Choose **Skip** to set it up later.
 
@@ -35,7 +35,7 @@ Open **Connections and settings** at the bottom of the sidebar to switch to the 
 
 To use a custom model, register a provider under **Connections and settings → AI · Profiles**, then choose the provider and model in the composer's **Model settings**.
 
-For native desktop controls, grant t2e access under **System Settings → Privacy & Security → Accessibility**. In-app updates use `tauri-plugin-updater` to verify the release signature before installation.
+For native desktop controls, grant t2e access under **System Settings → Privacy & Security → Accessibility**. If the permission is missing when the AI tries to control an app, the chat shows a card with **Open Accessibility Settings**. In-app updates use `tauri-plugin-updater` to verify the release signature before installation.
 
 ### Install optional connectors
 
@@ -85,6 +85,10 @@ pnpm dev:profile
   An approval card appears where the request was made and shows the reason, the real target, and the content or command first. Approve a run of steps at once with **Allow for this task**; final buttons such as publish, send, and pay always ask. Credentials stay in a local Vault protected by macOS Keychain and scoped by organization.
 - **One composer**\
   Type `/` to open panels, screens, and skills, and `@` to call a bot. Messages sent during a run wait in order. Switch runner profiles from the composer and pick models from a tier table by role (`lead`, `design`, `review`, `build`, `light`). When a runner hits its usage limit, the next one continues the work.
+- **Meetings in a chat**\
+  In Today or a project chat, mention bots and connected outside agents with `@`. With two or more, they answer the same round at once without seeing each other's replies, and the chat then posts a summary. What an outside agent says is treated as an outside opinion, not as an instruction.
+- **More languages**\
+  The app ships in English and Korean. For another language, pick or type it under **Display language** and the connected AI translates the app's sentences into a language pack; when it finishes, the screens, cards, errors, and the phone screen switch to it. Only the app's own sentences are sent for translation. You can also change the language or manage packs from a chat.
 - **Workflows and routines**\
   Save recurring work as a workflow from a chat. Workflows support conditions, loops, questions, and code steps, and show progress as a flowchart. Routines run at a set time or interval and can check a condition first, so the AI wakes only when needed.
 - **Browser and device control**\
@@ -98,7 +102,7 @@ pnpm dev:profile
 - **Parallel agents**\
   Use `/board` to coordinate sessions and hand work between agents. Manage journal entries and to-dos in the same workbench.
 - **Project memory and usage**\
-  Search facts, preferences, and constraints with SQLite FTS5. Send context changes incrementally and inspect token use and cache hit rates with `/insights`.
+  Search facts, preferences, and constraints with SQLite FTS5, including partial matches for short and Korean phrases. Agents can search the text of past conversations, map a project's code structure, and see what a change to a symbol touches. Send context changes incrementally and inspect token use and cache hit rates with `/insights`.
 - **Cloud workers**\
   Run scheduled routines and always-on add-ons with `t2e-worker` on GCP, OCI, AWS, or a custom SSH host while your Mac sleeps.
 
