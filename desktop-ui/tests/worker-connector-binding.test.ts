@@ -79,6 +79,15 @@ test("worker labels show the source and optional account without losing unknown 
     "Google Cloud · team:dev",
   );
   assert.equal(formatWorkerSource(ko, { connectorId: "previous" }, connectors), "previous");
+  const accounts = [{ id: "acc-1", service: "gcp", label: "Ops GCP" }];
+  assert.equal(
+    formatWorkerSource(ko, { connectorId: "gcp", accountId: "acc-1" }, connectors, accounts),
+    "Google Cloud · Ops GCP",
+  );
+  assert.equal(
+    formatWorkerSource(ko, { connectorId: "gcp", accountId: "missing" }, connectors, accounts),
+    "Google Cloud · missing",
+  );
 });
 
 test("direct worker requests retain the old IPC shape and discard stale accounts", () => {
@@ -137,7 +146,7 @@ test("mergeWorkerSourceConnectors includes opted-in artifact connectors without 
   assert.deepEqual(ids, ["gcp", "oci", "aws", "private-cloud"]);
 });
 
-test("the account picker offers only accounts the core accepts: neither archived nor waiting for reconnection", () => {
+test("the account picker offers only this connector's accounts that are neither archived nor waiting for reconnection", () => {
   const saved = (id: string, extra: Partial<Account> = {}): Account => ({
     id,
     label: id,
@@ -150,6 +159,7 @@ test("the account picker offers only accounts the core accepts: neither archived
     saved("ready"),
     saved("archived", { archived: true }),
     saved("reconnect", { needsReconnect: true }),
+    saved("other", { service: "oci" }),
   ].map((account) => vaultAccountView(account));
   assert.deepEqual(
     listed.map(({ id, archived, needsReconnect }) => ({ id, archived, needsReconnect })),
@@ -157,30 +167,11 @@ test("the account picker offers only accounts the core accepts: neither archived
       { id: "ready", archived: false, needsReconnect: false },
       { id: "archived", archived: true, needsReconnect: false },
       { id: "reconnect", archived: false, needsReconnect: true },
+      { id: "other", archived: false, needsReconnect: false },
     ],
   );
   assert.deepEqual(workerAccountOptions(listed, "gcp", "None"), [
     { value: "", label: "None" },
     { value: "ready", label: "ready" },
   ]);
-});
-
-test("workerAccountOptions filters active matching connector accounts and formatWorkerSource shows labels", () => {
-  const accounts = [
-    { id: "acc-1", service: "gcp", label: "Ops GCP", archived: false },
-    { id: "acc-2", service: "gcp", label: "Old GCP", archived: true },
-    { id: "acc-3", service: "oci", label: "Ops OCI", archived: false },
-  ];
-  assert.deepEqual(workerAccountOptions(accounts, "gcp", "선택 안 함"), [
-    { value: "", label: "선택 안 함" },
-    { value: "acc-1", label: "Ops GCP" },
-  ]);
-  assert.equal(
-    formatWorkerSource(ko, { connectorId: "gcp", accountId: "acc-1" }, connectors, accounts),
-    "Google Cloud · Ops GCP",
-  );
-  assert.equal(
-    formatWorkerSource(ko, { connectorId: "gcp", accountId: "missing" }, connectors, accounts),
-    "Google Cloud · missing",
-  );
 });

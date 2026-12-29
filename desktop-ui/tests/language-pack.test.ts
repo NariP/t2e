@@ -74,3 +74,54 @@ test("a mounted screen follows pack changes even when the base stays English", a
   assert.equal(screen(), "Save|Close|2 files|2 results|Save|Save|Save");
   assert.equal(reads, 2);
 });
+
+test("the guide previews a language choice and a mounted button follows pack changes", async (t) => {
+  const src = resolve(import.meta.dirname, "../src");
+  const bundle = await buildUi({
+    stdin: {
+      resolveDir: src,
+      loader: "tsx",
+      contents: `
+        import {createRoot} from "react-dom/client";
+        import {flushSync} from "react-dom";
+        import {setDisplayLanguage} from "./lib/error-text";
+        import {GuideStepper} from "./features/onboarding/GuideStepper";
+        import {LatestMessageButton} from "./components/latest-message-button";
+        const root = createRoot(document.getElementById("root"));
+        window.show = (choice, base, pack) => {
+          flushSync(() => setDisplayLanguage(base, pack));
+          flushSync(() => root.render(<><GuideStepper step={2} language={choice}/><LatestMessageButton onClick={() => {}}/></>));
+        };
+      `,
+    },
+    alias: { "@": src },
+    bundle: true,
+    loader: { ".css": "empty" },
+    write: false,
+    jsx: "automatic",
+    define: { "process.env.NODE_ENV": '"production"' },
+  });
+  const ui = mountDesktop(bundle.outputFiles[0].text, {});
+  t.after(() => ui.close());
+  const { show } = ui.doc.defaultView as unknown as {
+    show: (choice: string, base: string, pack?: unknown) => void;
+  };
+  const check = (title: string, label: string) => {
+    assert.equal(ui.doc.querySelector("h3")?.textContent, title);
+    const button = ui.doc.querySelector(".latest-message-button button");
+    assert.equal(button?.getAttribute("aria-label"), label);
+  };
+  show("en", "en");
+  check("Display language", "Go to the latest message");
+  show("ko", "ko");
+  check("표시 언어", "최신 메시지로 이동");
+  const pack = {
+    code: "ja",
+    name: "日本語",
+    entries: { "Display language": "表示言語", "Go to the latest message": "最新へ" },
+  };
+  show("en", "en", pack);
+  check("表示言語", "最新へ");
+  show("ko", "en", pack);
+  check("표시 언어", "最新へ");
+});

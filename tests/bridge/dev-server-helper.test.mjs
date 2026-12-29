@@ -90,9 +90,9 @@ test("a server started from a run tells the helper the run's display language", 
   assert.equal(JSON.parse(Buffer.from(encoded, "base64").toString()).language, "ko");
 });
 
-test("a run passes its translations to the server helper", async () => {
+test("a run passes only the helper's own sentences to the server helper", async () => {
   const { managedServerHook } = await import("../../integrations/agent-bridge/dev-servers.ts");
-  const languagePack = { "Dev server": "開発サーバー" };
+  const languagePack = { "Dev server": "開発サーバー", unrelated: "extra" };
   const hook = managedServerHook(
     {
       cwd: scratch,
@@ -105,20 +105,7 @@ test("a run passes its translations to the server helper", async () => {
   );
   const out = await hook({ tool_name: "Bash", tool_input: { command: "vite" }, cwd: scratch });
   const encoded = out.hookSpecificOutput.updatedInput.command.split(" ").at(-1).replaceAll("'", "");
-  assert.deepEqual(
-    JSON.parse(Buffer.from(encoded, "base64").toString()).languagePack,
-    languagePack,
-  );
-});
-
-test("server hook only carries helper translations", async () => {
-  const { managedServerHook } = await import("../../integrations/agent-bridge/dev-servers.ts");
-  const languagePack = { "Dev server": "Serveur", unrelated: "extra" };
-  const result = await managedServerHook(
-    { devServerRoot: scratch, sessionId: "a", cwd: scratch, languagePack },
-    helper,
-  )({ tool_name: "Bash", tool_input: { command: "vite" } });
-  const command = result.hookSpecificOutput.updatedInput.command;
-  const request = JSON.parse(Buffer.from(command.split("'").at(-2), "base64").toString());
-  assert.deepEqual(request.languagePack, { "Dev server": "Serveur" });
+  assert.deepEqual(JSON.parse(Buffer.from(encoded, "base64").toString()).languagePack, {
+    "Dev server": "開発サーバー",
+  });
 });

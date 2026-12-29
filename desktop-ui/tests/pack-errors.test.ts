@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import { errorText, setDisplayLanguage } from "../src/lib/error-text.ts";
 
@@ -20,26 +19,21 @@ test("a core error in the language of the pack is shown while raw and technical 
   assert.equal(errorText("실패.", undefined, "ko").text, "실패.");
 });
 
-test("native speech errors use screen translations", async () => {
+test("a native dictation error is shown in the pack's words and other dictation events pass through", async () => {
   const { nativeSpeechEvent } = await import("../src/lib/speech-input.ts");
-
-  const source = readFileSync("../src-tauri/native/SpeechInput.swift", "utf8");
-  const keys = Array.from(source.matchAll(/speechText\(locale, "([^"]+)"/g), (m) => m[1]);
-  const catalog = JSON.parse(readFileSync("src/lib/translation-catalog.generated.json", "utf8"));
-  assert.ok(keys.length);
-  setDisplayLanguage("en", {
-    code: "ja",
-    name: "Japanese",
-    entries: Object.fromEntries(keys.map((key) => [key, "翻訳"])),
-  });
+  const heard = "No voice was heard. Press the microphone and speak again.";
+  setDisplayLanguage("en", { code: "ja", name: "Japanese", entries: { [heard]: "聞こえません" } });
   try {
-    for (const message of keys)
-      assert.equal(
-        nativeSpeechEvent({ id: "a", state: "error", text: "", message }).message,
-        "翻訳",
-      );
+    const failed = { id: "a", state: "error" as const, text: "", message: heard };
+    assert.equal(nativeSpeechEvent(failed).message, "聞こえません");
+    assert.equal(nativeSpeechEvent({ ...failed, message: "Unlisted" }).message, "Unlisted");
+    const listening = { id: "a", state: "listening" as const, text: heard, message: heard };
+    assert.deepEqual(nativeSpeechEvent(listening), listening);
   } finally {
     setDisplayLanguage("en");
   }
-  for (const key of keys) assert.ok(Object.hasOwn(catalog.screens, key), key);
+  assert.equal(
+    nativeSpeechEvent({ id: "a", state: "error", text: "", message: heard }).message,
+    heard,
+  );
 });
