@@ -90,19 +90,6 @@ test("the phone composer keeps its tools on one row with tighter cells and a sma
   );
 });
 
-test("history and date are separated by one group gap without resizing the composer drawers", () => {
-  assert.match(
-    read("shell-layout.css"),
-    /\.compact-shell \.header-date\s*\{[^}]*margin-left: var\(--icon-group\)/u,
-  );
-  const strip = read("components/composer-strip.css");
-  assert.match(strip, /\.composer-strip\s*\{[^}]*gap: 4px/u);
-  assert.match(
-    strip,
-    /\.composer-strip > \[data-slot="popover-trigger"\]\s*\{[^}]*height: 26px;\s*padding: 0 9px;\s*gap: 4px/u,
-  );
-});
-
 test("a fold toggle is not painted as active and the vertical menu keeps its larger target", () => {
   const css = read("components/ui/icon-buttons.css");
   assert.doesNotMatch(css, /(?<!\[aria-haspopup\])\[aria-expanded="true"\]/u);

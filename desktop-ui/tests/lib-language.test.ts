@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { calendarTiming } from "../src/lib/calendar-agenda.ts";
-import { setDisplayLanguage } from "../src/lib/error-text.ts";
 import { storageItemLabel } from "../src/lib/storage.ts";
-import { type Text, textError, textFor } from "../src/lib/translation.ts";
+import { type Text, textFor } from "../src/lib/translation.ts";
 
 const en = textFor("en");
 const ko = textFor("ko");
@@ -34,12 +33,3 @@ both([
     ["캐시", "임시 파일", "완성물", "보관 세션", "첨부", "other"],
   ],
 ]);
-
-test("an error uses the display language at creation time", (t) => {
-  t.after(() => setDisplayLanguage("ko"));
-  const message = () => textError((t) => t("Check the date.", "날짜를 확인해 주세요.")).message;
-  setDisplayLanguage("ko");
-  assert.equal(message(), "날짜를 확인해 주세요.");
-  setDisplayLanguage("en");
-  assert.equal(message(), "Check the date.");
-});

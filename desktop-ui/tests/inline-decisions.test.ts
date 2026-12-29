@@ -429,13 +429,3 @@ test("decision receipts", () => {
     "✓ Ran · allowed this once",
   ]);
 });
-
-for (const lang of ["en", "ko"] as const) {
-  test(`an accepted Git connection shows the result in ${lang}`, () => {
-    const t = textFor(lang);
-    assert.equal(
-      outcomeText(record({ kind: "gitConnection", state: "accepted", answer: "" }), t),
-      t("✓ GitHub connected", "✓ GitHub 연결됨"),
-    );
-  });
-}

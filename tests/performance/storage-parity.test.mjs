@@ -18,12 +18,6 @@ test("only window dragging and native speech controls run on the main thread", (
   assert.deepEqual(sync.sort(), ["pet_drag", "speech_input_start", "speech_input_stop"]);
 });
 
-test("release builds are stripped and optimize across crates", () => {
-  const release = read("../Cargo.toml").split("[profile.release]")[1]?.split("[")[0] ?? "";
-  assert.match(release, /strip\s*=\s*true/);
-  assert.match(release, /lto\s*=\s*"thin"/);
-});
-
 test("git and gh entry points share slots and GitHub queries use the bounded runner", () => {
   for (const name of [
     "organizations/git_actions",

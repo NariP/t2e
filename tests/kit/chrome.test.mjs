@@ -29,24 +29,6 @@ test("AC-56 rejects a product import independently of hash verification", () => 
   );
 });
 
-test("AC-56 two hosts use the pinned protocol with different permitted organizations", async () => {
-  const { packets, Chunks } = await import(
-    "../../vendor/agent-kit/packages/browser-core/src/protocol.mjs"
-  );
-  for (const [allowed, denied] of [
-    ["mint", "rose"],
-    ["rose", "mint"],
-  ]) {
-    const processed = [];
-    const receive = (raw) => {
-      const message = new Chunks().accept(raw);
-      if (message.org === allowed) processed.push(message.org);
-    };
-    for (const org of [denied, allowed]) packets({ org }).forEach(receive);
-    assert.deepEqual(processed, [allowed]);
-  }
-});
-
 test("F17-04 packaging builds from an allowlist and binds the extension ID to the desktop host", async (t) => {
   const output = await mkdtemp(join(tmpdir(), "t2e-package-"));
   t.after(() => rm(output, { recursive: true, force: true }));

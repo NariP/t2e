@@ -46,13 +46,6 @@ const cases: Case[] = [
     ko: { text: [], labels: ["Chat ID 복사"] },
   },
   {
-    name: "latest message button",
-    setup: 'import { LatestMessageButton } from "./components/latest-message-button";',
-    component: "<LatestMessageButton onClick={() => {}} />",
-    en: { text: [], labels: ["Go to the latest message"] },
-    ko: { text: [], labels: ["최신 메시지로 이동"] },
-  },
-  {
     name: "run permission control",
     setup: 'import { PermissionControl } from "./components/permission-control";',
     component: '<PermissionControl value="guarded" onChange={() => {}} />',

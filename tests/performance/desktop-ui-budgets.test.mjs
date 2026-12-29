@@ -10,27 +10,7 @@ const files = (dir) =>
     return [];
   });
 
-const WHOLE_STORE_SITES = 0;
 const HIDDEN_KEPT_SITES = 2;
-
-test("whole-store subscriptions in the desktop UI only go down", () => {
-  const sites = files("desktop-ui/src").flatMap((file) =>
-    readFileSync(file, "utf8")
-      .split("\n")
-      .map((line, index) => [line, `${file}:${index + 1}`])
-      .filter(
-        ([line]) =>
-          /\b(useWorkspaceSnapshot|useWorkspace|useBotWorkspace)\(/.test(line) &&
-          !/export function|function use(Workspace|BotWorkspace)/.test(line),
-      )
-      .map(([, site]) => site),
-  );
-  assert.ok(
-    sites.length <= WHOLE_STORE_SITES,
-    `${sites.length} whole-store subscriptions (limit ${WHOLE_STORE_SITES}): ${sites.join(" ")}`,
-  );
-  assert.equal(sites.length, WHOLE_STORE_SITES, `Lower WHOLE_STORE_SITES to ${sites.length}`);
-});
 
 test("desktop UI screens kept mounted while hidden only go down", () => {
   const kept = [

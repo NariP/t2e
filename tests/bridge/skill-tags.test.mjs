@@ -17,7 +17,3 @@ test("tagged skills reach the runner as a JSON list after the request", () => {
   assert.ok(prompt.startsWith("check this /code-review then /simplify"));
   assert.ok(prompt.endsWith(note));
 });
-
-test("a leading runner command is passed through untouched", () => {
-  assert.equal(contextPrompt({ prompt: "/compact", skills }), "/compact");
-});

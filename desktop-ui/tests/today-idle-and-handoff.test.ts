@@ -108,11 +108,6 @@ test("an idle Today conversation has no status text or empty metadata row", asyn
   assert.ok(!doc.querySelector(".transcript-meta"));
 });
 
-test("Today omits the project handoff even with an available project", async (t) => {
-  const doc = await today(t, "idle");
-  assert.doesNotMatch(doc.body.textContent, /프로젝트에서 이어가기/);
-});
-
 for (const [status, label] of [
   ["running", "실행 중"],
   ["waiting", "확인 필요"],

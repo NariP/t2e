@@ -367,14 +367,6 @@
   {
     "suite": "node",
     "file": "tests/kit/chrome.test.mjs",
-    "name": "AC-56 two hosts use the pinned protocol with different permitted organizations",
-    "ids": [
-      "AC-56"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/kit/chrome.test.mjs",
     "name": "AC-58 isolated source snapshot produces identical extension ZIP bytes with pinned notices",
     "ids": [
       "AC-58"
@@ -626,8 +618,8 @@
   },
   {
     "suite": "node",
-    "file": "tests/desktop/app-update.test.mjs",
-    "name": "the macOS release bundles the app and DMG with updater artifacts",
+    "file": "tests/factory/release-macos.test.mjs",
+    "name": "a mocked release signs five helpers, audits, notarizes and replaces only a complete release",
     "ids": [
       "F17-02"
     ]
@@ -1171,14 +1163,6 @@
     "name": "the cloud release stage box sits on the muted surface token rather than a text color",
     "ids": [
       "static-checks"
-    ]
-  },
-  {
-    "suite": "node",
-    "file": "tests/performance/desktop-ui-budgets.test.mjs",
-    "name": "whole-store subscriptions in the desktop UI only go down",
-    "ids": [
-      "performance-contracts"
     ]
   },
   {

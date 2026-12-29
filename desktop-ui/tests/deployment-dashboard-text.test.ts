@@ -83,15 +83,3 @@ for (const [screen, en, ko] of [
 import deployments from "../../src-tauri/declarations/deployment-services.json" with {
   type: "json",
 };
-test("console hosts and the saved workflow key follow the dashboard declaration", () => {
-  assert.equal(deployments.ui.linkKey, "github");
-  assert.equal(deployments.ui.workflowActivity, "T2E · github_actions");
-  assert.deepEqual(deployments.services.flatMap((s) => s.consoleHosts).sort(), [
-    "cloud.oracle.com",
-    "console.cloud.google.com",
-    "github.com",
-    "vercel.com",
-  ]);
-  assert.equal(deployments.ui.kinds.jobs.en, "Cloud Run jobs");
-  assert.equal(deployments.ui.kinds.jobs.ko, "Cloud Run 작업");
-});

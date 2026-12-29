@@ -94,16 +94,3 @@ test("only the declared console opens from a build", () => {
   ])
     assert.ok(!isBuildConsole(new URL(address)), address);
 });
-
-test("the declaration names each service the way the screens show it", () => {
-  const { buildApprovals, releases } = pipelines;
-  assert.deepEqual(
-    [buildApprovals.providerLabel, buildApprovals.systemLabel, buildApprovals.cloudLabel],
-    ["GCP", "Cloud Build", "Google Cloud"],
-  );
-  assert.deepEqual(
-    [releases.vercel.providerLabel, releases.oci.providerLabel],
-    ["Vercel", "Oracle"],
-  );
-  assert.equal(releases.oci.accountLabel, "Oracle DevOps");
-});

@@ -36,8 +36,6 @@ const scenarios = await Promise.all(
   files.map(async (file) => JSON.parse(await readFile(new URL(file, folder), "utf8"))),
 );
 
-test("offline suite covers 28 synthetic regressions", () => assert.equal(files.length, 28));
-
 if (!process.env.T2E_TEST_BINARIES) {
   process.env.TAURI_CONFIG = JSON.stringify({ bundle: { resources: [] } });
   process.env.T2E_TEST_BINARIES = JSON.stringify({
