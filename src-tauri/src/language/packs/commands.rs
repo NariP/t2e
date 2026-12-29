@@ -16,7 +16,7 @@ pub fn language_pack_status(
     root: State<'_, ProfileRoot>,
     jobs: State<'_, Arc<Manager>>,
 ) -> Result<PackStatus, String> {
-    jobs.status(&root, &SCREENS, connected(&root))
+    jobs.status(&root, &SENTENCES, connected(&root))
 }
 
 #[tauri::command(async)]
@@ -26,12 +26,12 @@ pub fn start_language_pack(
     jobs: State<'_, Arc<Manager>>,
     request: Request,
 ) -> Result<(), String> {
-    let work = jobs.begin(&root, &SCREENS, request, connected(&root))?;
+    let work = jobs.begin(&root, &SENTENCES, request, connected(&root))?;
     let job = PackJob {
         code: work.checkpoint.pack.code.clone(),
         name: work.checkpoint.pack.name.clone(),
         done: work.checkpoint.processed.len(),
-        total: SCREENS.len(),
+        total: SENTENCES.len(),
         running: true,
     };
     let root = ProfileRoot(root.0.clone());

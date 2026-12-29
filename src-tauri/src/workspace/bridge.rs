@@ -430,6 +430,7 @@ fn start(request: &Request, resume: Option<&str>, memory: Option<&str>, bot_task
         "skills":request.options.skill_tags(),
         "devServerRoot":request.root.join("dev-servers"),
     });
+    crate::language::packs::attach_bridge_pack(request.root, &mut start);
     if let Some(context) = &request.options.untrusted_context {
         start["untrustedContext"] = json!(context);
     }
@@ -1757,6 +1758,18 @@ mod tests {
             req.model = "";
             req.effort = None;
             let payload = start_payload(&db, &req, None, None, false, &FixtureKey).unwrap();
+            assert!(payload.get("languagePack").is_none());
+            let profile = crate::profile::ProfileRoot(f.profile.path().to_owned());
+            profile
+                .write("onboarding", &json!({"languagePack":"ja"}))
+                .unwrap();
+            let dir = f.profile.path().join("language-packs");
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("ja.json"),json!({"name":"Japanese","code":"ja","entries":{"Needs your review":"確認","Other":"別"}}).to_string()).unwrap();
+            assert_eq!(
+                start(&req, None, None, false)["languagePack"],
+                json!({"Needs your review":"確認"})
+            );
             assert_eq!(
                 payload["api"],
                 json!({"protocol":"openai-compatible","baseUrl":"http://127.0.0.1:11434/v1","model":"default-model"})

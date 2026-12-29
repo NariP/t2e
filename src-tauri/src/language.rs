@@ -45,6 +45,13 @@ impl Language {
         }
     }
 
+    pub(crate) fn stored_text<T>(self, english: T, korean: T) -> T {
+        match self {
+            Self::English => english,
+            Self::Korean => korean,
+        }
+    }
+
     pub fn text<T>(self, english: T, korean: T) -> T {
         match self {
             Self::English => english,

@@ -89,3 +89,24 @@ test("a server started from a run tells the helper the run's display language", 
   const encoded = out.hookSpecificOutput.updatedInput.command.split(" ").at(-1).replaceAll("'", "");
   assert.equal(JSON.parse(Buffer.from(encoded, "base64").toString()).language, "ko");
 });
+
+test("a run passes its translations to the server helper", async () => {
+  const { managedServerHook } = await import("../../integrations/agent-bridge/dev-servers.ts");
+  const languagePack = { "Dev server": "開発サーバー" };
+  const hook = managedServerHook(
+    {
+      cwd: scratch,
+      sessionId: "s",
+      devServerRoot: join(scratch, "hooked"),
+      language: "en",
+      languagePack,
+    },
+    helper,
+  );
+  const out = await hook({ tool_name: "Bash", tool_input: { command: "vite" }, cwd: scratch });
+  const encoded = out.hookSpecificOutput.updatedInput.command.split(" ").at(-1).replaceAll("'", "");
+  assert.deepEqual(
+    JSON.parse(Buffer.from(encoded, "base64").toString()).languagePack,
+    languagePack,
+  );
+});

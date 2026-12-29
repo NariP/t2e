@@ -27,3 +27,12 @@ test("named values fill both languages and an unknown name is left as written", 
     "{total}개 중 2개 남음",
   );
 });
+
+test("a pack reorders values and falls back to English until reset", (t) => {
+  t.after(() => showIn(undefined));
+  showIn("en", { "{a} then {b}": "{b} / {a}" });
+  assert.equal(text("{a} then {b}", "{a} 다음 {b}", { a: 1, b: 2 }), "2 / 1");
+  assert.equal(text("Missing", "없음"), "Missing");
+  showIn("en");
+  assert.equal(text("{a} then {b}", "{a} 다음 {b}", { a: 1, b: 2 }), "1 then 2");
+});

@@ -27,6 +27,7 @@ interface ServerRequest {
   cwd: string;
   callerCwd?: boolean;
   language?: string;
+  languagePack?: Record<string, string>;
 }
 
 const self=fileURLToPath(import.meta.url);
@@ -74,7 +75,7 @@ export function managedServerHook(config: RunConfig,helper: string){
   const args=input.tool_input;
   if(config.readOnly||input.tool_name!=='Bash'||!args)return {};
   const launch=serverLaunch(args.command,input.cwd||config.cwd||process.cwd());if(!launch)return {};
-  const request={action:'start',root:config.devServerRoot,sessionId:config.sessionId,cwd:input.cwd||config.cwd,command:launch.command,callerCwd:Boolean(launch.prefix),language:config.language};
+  const request={action:'start',root:config.devServerRoot,sessionId:config.sessionId,cwd:input.cwd||config.cwd,command:launch.command,callerCwd:Boolean(launch.prefix),language:config.language,languagePack:config.languagePack};
   if(!request.root||!request.sessionId)return {};
   return {hookSpecificOutput:{hookEventName:'PreToolUse',updatedInput:{...args,command:`${launch.prefix} ${quote(process.execPath)} ${quote(helper)} ${quote(Buffer.from(JSON.stringify(request)).toString('base64'))}`.trim(),run_in_background:false},additionalContext:'T2E manages this development server separately. A running server does not keep the conversation running. Use dev_servers to list or stop it.'}};
  };
@@ -103,7 +104,7 @@ export async function manageServers(a: ServerRequest){
  try{
   const existing=records(a.root,a.sessionId).find(r=>r.key===key&&live(r));if(existing)return {...view(existing),reused:true};
   const id=randomUUID();const log=join(a.root,id+'.log');const fd=openSync(log,'a',0o600);
-  let child: ChildProcess;try{child=spawn(process.execPath,[self,Buffer.from(JSON.stringify({action:'serve',root:a.root,id,command:a.command,cwd:a.cwd})).toString('base64')],{cwd:a.cwd,detached:true,stdio:['ignore',fd,fd]});}finally{closeSync(fd);}
+  let child: ChildProcess;try{child=spawn(process.execPath,[self,Buffer.from(JSON.stringify({action:'serve',language:a.language,languagePack:a.languagePack,root:a.root,id,command:a.command,cwd:a.cwd})).toString('base64')],{cwd:a.cwd,detached:true,stdio:['ignore',fd,fd]});}finally{closeSync(fd);}
   await new Promise((ok,fail)=>{child.once('spawn',ok);child.once('error',fail)});child.unref();
   const r: ServerRecord={id,key,sessionId:a.sessionId,label:parsed.label,cwd:parsed.cwd,pid:child.pid,identity:fingerprint(child.pid),startedAt:new Date().toISOString()};save(a.root,r);
   await sleep(250);return view(r);
@@ -117,4 +118,4 @@ async function serve(a: ServerRequest){
   process.exit(code??1);
  });
 }
-if(process.argv[2]&&startedAsHelper(process.argv[1])){try{const a=JSON.parse(Buffer.from(process.argv[2]||'','base64').toString());showIn(a.language);if(a.callerCwd)a.cwd=process.cwd();if(a.action==='serve')await serve(a);else process.stdout.write(JSON.stringify(await manageServers(a))+'\n');}catch(e){process.stderr.write((e instanceof Error?e.message:String(e))+'\n');process.exitCode=1;}}
+if(process.argv[2]&&startedAsHelper(process.argv[1])){try{const a=JSON.parse(Buffer.from(process.argv[2]||'','base64').toString());showIn(a.language,a.languagePack);if(a.callerCwd)a.cwd=process.cwd();if(a.action==='serve')await serve(a);else process.stdout.write(JSON.stringify(await manageServers(a))+'\n');}catch(e){process.stderr.write((e instanceof Error?e.message:String(e))+'\n');process.exitCode=1;}}

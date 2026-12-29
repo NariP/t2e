@@ -626,7 +626,7 @@ pub fn answer(db: &Connection, child: &str, outcome: &Value) -> Result<()> {
         }
     }
     let encoded = serde_json::to_string(&payload).map_err(error)?;
-    let heading = crate::language::Language::for_database(db).text(
+    let heading = crate::language::Language::for_database(db).stored_text(
         format!("Early answer · {task_title}"),
         format!("먼저 답 · {task_title}"),
     );

@@ -337,3 +337,82 @@ fn unsafe_or_right_to_left_targets_are_declined_before_a_file_is_created() {
         assert!(!unfinished(&root).exists());
     }
 }
+
+#[test]
+fn screen_pack_updates_once_per_new_sentence_and_filters_bridge_messages() {
+    let (_dir, root, manager) = setup();
+    let mut start = json!({});
+    attach_bridge_pack(&root.0, &mut start);
+    assert!(start.get("languagePack").is_none());
+    let screens = data(1);
+    let work = manager
+        .begin(&root, &screens, request("create"), true)
+        .unwrap();
+    manager
+        .process(
+            &root,
+            work,
+            |_, _| Ok(json!({"File 0 {count}":"{count}個"}).to_string()),
+            |_| {},
+        )
+        .unwrap();
+    let catalog = Source {
+        screens,
+        bridge: data(2),
+        core: data(3),
+    }
+    .combined();
+    assert_eq!(list(&root, &catalog).unwrap()[0].missing, 2);
+    let work = manager
+        .begin(&root, &catalog, request("update"), true)
+        .unwrap();
+    manager
+        .process(
+            &root,
+            work,
+            |ctx, opts| {
+                let payload: Value =
+                    serde_json::from_str(ctx.prompt.lines().last().unwrap()).unwrap();
+                assert_eq!(
+                    payload["sentences"],
+                    json!(["File 1 {count}", "File 2 {count}"])
+                );
+                reply(ctx, opts)
+            },
+            |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        active_pack(&root).unwrap().entries["File 0 {count}"],
+        "{count}個"
+    );
+    assert_eq!(list(&root, &catalog).unwrap()[0].missing, 0);
+    attach_bridge_pack(&root.0, &mut start);
+    assert_eq!(start["languagePack"], json!({}));
+    let mut pack = active_pack(&root).unwrap();
+    pack.entries
+        .insert("Needs your review".into(), "確認".into());
+    pack.entries
+        .insert("Deploys.".into(), "不正 {extra}".into());
+    atomic(&root.0.join("language-packs/ja.json"), &pack).unwrap();
+    attach_bridge_pack(&root.0, &mut start);
+    assert_eq!(start["languagePack"], json!({"Needs your review":"確認"}));
+}
+
+#[test]
+fn stored_markers_are_absent_from_all_areas() {
+    for sentence in SENTENCES.keys() {
+        assert!(
+            ![
+                "Early answer ·",
+                "{HANDOFF}",
+                "[Assigned notification]",
+                "[Bot report]",
+                "[Wake]"
+            ]
+            .iter()
+            .any(|prefix| sentence.starts_with(prefix)),
+            "{sentence}"
+        );
+    }
+}

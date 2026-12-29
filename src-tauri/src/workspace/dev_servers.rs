@@ -92,7 +92,7 @@ fn request(
             .text("Choose the chat again.", "대화를 다시 선택해 주세요.")
             .into());
     }
-    let request = json!({
+    let mut request = json!({
         "action": action,
         "root": root.join("dev-servers"),
         "sessionId": thread,
@@ -101,6 +101,7 @@ fn request(
         "cwd": cwd,
         "language": crate::language::Language::read(root).code(),
     });
+    crate::language::packs::attach_bridge_pack(root, &mut request);
     let node = crate::onboarding::find_program("node", &[])?;
     let out = Command::new(node)
         .arg(helper)

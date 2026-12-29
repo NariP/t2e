@@ -158,7 +158,7 @@ input.on("line", async (line) => {
     const message: Inbound = JSON.parse(line);
     if (!config && message.type === "start") {
       config = message as RunConfig;
-      showIn(config.language);
+      showIn(config.language, config.languagePack);
       verifier.configure(config);
       offer(config.actions, config.tools, Boolean(config.botChat), config.overlay);
       helpOnce=helpReader(config.givenHelp??{},(action,digest)=>emit({type:"help_given",action,digest}));

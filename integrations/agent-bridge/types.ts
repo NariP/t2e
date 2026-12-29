@@ -56,6 +56,7 @@ export interface RunConfig {
   org?: string;
   allOrganizations?: boolean;
   language?: string;
+  languagePack?: Record<string, string>;
   claudePath?: string;
   codexPath?: string;
   codexStorageRoot?: string;
