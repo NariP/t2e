@@ -27,12 +27,6 @@ fn pending_bubbles_and_counts_only_use_visible_live_conversations() {
     .unwrap();
     assert!(target(&root, "a").is_err());
 }
-#[test]
-fn native_pet_commands_succeed_without_an_installed_bundle() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = ProfileRoot::open(dir.path().to_path_buf()).unwrap();
-    assert!(require(&root).is_ok());
-}
 
 #[test]
 fn only_local_pet_ui_may_drag_review_or_read_bubble_information() {

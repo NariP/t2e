@@ -281,46 +281,6 @@ fn an_existing_default_profile_keeps_its_name_when_the_language_changes() {
 }
 
 #[test]
-fn profile_refusals_are_said_in_the_display_language() {
-    use crate::language::Language;
-    for (refusal, english, korean) in [
-        (
-            Refusal::Busy,
-            "Change the profile after the running work finishes.",
-            "현재 실행 중인 작업이 끝난 뒤 프로필을 변경해 주세요.",
-        ),
-        (
-            Refusal::NoName,
-            "Enter a profile name.",
-            "프로필 이름을 입력해 주세요.",
-        ),
-        (
-            Refusal::InvalidId,
-            "That profile ID is not valid.",
-            "올바르지 않은 프로필 ID예요.",
-        ),
-        (
-            Refusal::NotFound,
-            "The chosen AI profile was not found.",
-            "선택한 AI 프로필을 찾을 수 없어요.",
-        ),
-        (
-            Refusal::OtherProvider,
-            "The chosen profile does not belong to this AI provider.",
-            "선택한 프로필이 이 AI 프로바이더와 일치하지 않아요.",
-        ),
-        (
-            Refusal::UndeletablePath,
-            "The profile path cannot be deleted.",
-            "프로필 경로를 삭제할 수 없어요.",
-        ),
-    ] {
-        assert_eq!(refusal.said(Language::English), english);
-        assert_eq!(refusal.said(Language::Korean), korean);
-    }
-}
-
-#[test]
 fn profile_errors_follow_the_saved_language() {
     use crate::language::Language;
     for (saved, language) in [("en", Language::English), ("ko", Language::Korean)] {

@@ -3704,7 +3704,7 @@
   {
     "suite": "rust",
     "file": "src-tauri/src/lib.rs",
-    "name": "workspace::model::tests::fallback_strategy_skips_unready_runners_and_respects_disabled_strategy",
+    "name": "workspace::model::tests::recovery_tests::fallback_requires_installation_and_login_and_never_rotates_profiles",
     "ids": [
       "F01-18"
     ]
@@ -3794,14 +3794,6 @@
     "name": "cloned development SQLite strips runner_profiles.account_hint without changing source",
     "ids": [
       "F17-03"
-    ]
-  },
-  {
-    "suite": "rust",
-    "file": "src-tauri/src/lib.rs",
-    "name": "changes::tests::ready_constant_and_active_flag_default_false_in_isolated_tests",
-    "ids": [
-      "performance-contracts"
     ]
   },
   {

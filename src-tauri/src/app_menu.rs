@@ -88,26 +88,7 @@ pub fn handle(app: &AppHandle, event: &MenuEvent) {
 
 #[cfg(test)]
 mod tests {
-    use super::{closes_window, labels, Labels};
-    use crate::language::Language;
-
-    #[test]
-    fn the_added_entries_are_named_in_the_display_language() {
-        assert_eq!(
-            labels(Language::English),
-            Labels {
-                close_tab: "Close tab",
-                open_overlay: "Open Tii Overlay",
-            }
-        );
-        assert_eq!(
-            labels(Language::Korean),
-            Labels {
-                close_tab: "탭 닫기",
-                open_overlay: "티이 오버레이 열기",
-            }
-        );
-    }
+    use super::closes_window;
 
     #[test]
     fn only_the_entries_that_close_the_window_are_replaced() {

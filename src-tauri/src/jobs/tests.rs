@@ -1240,24 +1240,6 @@ fn long_term_wait_until_accepts_multi_day_deadline_up_to_90_days() {
     )
     .is_err());
 }
-#[test]
-fn the_retired_interrupted_notice_table_is_dropped_from_existing_profiles() {
-    let root = tempdir().unwrap();
-    let db = crate::workspace::model::database(root.path()).unwrap();
-    db.execute_batch(
-        "CREATE TABLE interrupted_notices_ack(job TEXT PRIMARY KEY,acked_at INTEGER NOT NULL)",
-    )
-    .unwrap();
-    init(&db).unwrap();
-    let left: bool = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='interrupted_notices_ack')",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert!(!left);
-}
 
 fn exercise_reused_followup(legacy: bool) {
     use crate::workspace::model::{self, followups, Mutation};

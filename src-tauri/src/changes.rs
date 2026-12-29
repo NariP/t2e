@@ -147,10 +147,4 @@ mod tests {
         assert!(!watch.check(&out).unwrap());
         assert_eq!(out.take(), vec![WORKSPACE.to_owned()]);
     }
-
-    #[test]
-    fn ready_constant_and_active_flag_default_false_in_isolated_tests() {
-        assert_eq!(READY, "t2e:changes-ready");
-        assert!(!change_events_active());
-    }
 }

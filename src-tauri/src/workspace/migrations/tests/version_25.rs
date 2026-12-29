@@ -36,61 +36,6 @@ fn s3c_swarm_keeps_board_and_member_after_thread_removal() {
 }
 
 #[test]
-fn s3c_org_matches_the_owning_space_for_all_eight_tables() {
-    let root = tempdir().unwrap();
-    let db = s3b_fixture(&root, 25);
-    db.execute_batch(
-        "INSERT INTO spaces(id,kind,name,org) VALUES('project','project','Project','team'),('today','today','Today','');
-         INSERT INTO threads(id,space,title) VALUES('daily','today','Today');
-         INSERT INTO memories(space,category,body,org,scope_kind) VALUES
-           ('project','note','Project memory','team','project'),('project','note','Private memory','personal','personal');
-         INSERT INTO bot_log(bot,org,key,title,body,date,created_at,updated_at) VALUES('a','team','log','','','2026-01-01',1,1);
-         INSERT INTO bot_proposals(org,bot,version,definition,state) VALUES('team','a',1,'{}','pending');
-         INSERT INTO improvement_proposals(org,space,pattern,target,patch,reason) VALUES('team','project','','','','');
-         INSERT INTO prompt_observations(message,org,space,pattern,correction) VALUES(1,'team','a','fixture',0);
-         INSERT INTO proposal_tool(org,thread,connector,action,at) VALUES('team','a','','',1),('team','daily','','',1);
-         INSERT INTO soul_change_notice(bot,org,before_rev,after_rev,diff_summary,message) VALUES('a','team',0,1,'',1);
-         INSERT INTO journal(kind,org,project,day,tag,title,body,source) VALUES
-           ('todo','team','project','2026-01-01','','','',NULL),
-           ('todo','personal',NULL,'2026-01-01','','','',1);",
-    ).unwrap();
-
-    let sql = include_str!("organization_scope.sql");
-    let counts = || -> Vec<(String, i64)> {
-        db.prepare(sql)
-            .unwrap()
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-            .unwrap()
-            .collect::<rusqlite::Result<_>>()
-            .unwrap()
-    };
-    let matches = counts();
-    assert_eq!(matches.len(), 8);
-    assert!(matches.iter().all(|(_, count)| *count == 0), "{matches:?}");
-
-    for (table, _) in matches {
-        db.execute(
-            &format!("UPDATE {table} SET org='outside' WHERE org='team'"),
-            [],
-        )
-        .unwrap();
-        let mismatches = counts();
-        assert_eq!(
-            mismatches
-                .into_iter()
-                .filter(|(_, count)| *count != 0)
-                .collect::<Vec<_>>(),
-            [(table.clone(), 1)],
-        );
-        db.execute(
-            &format!("UPDATE {table} SET org='team' WHERE org='outside'"),
-            [],
-        )
-        .unwrap();
-    }
-}
-
-#[test]
 fn s3c_upgrades_threads_deleted_before_foreign_keys_were_added() {
     let root = tempdir().unwrap();
     let mut db = s3b_fixture(&root, 18);

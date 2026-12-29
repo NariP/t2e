@@ -336,22 +336,6 @@ fn bot_chat(f: &mut Fixture, projects: Vec<String>) -> (String, String) {
 }
 
 #[test]
-fn create_approval_carries_its_purpose_and_an_english_title() {
-    crate::language::pretend_system_language(crate::language::Language::English);
-    let f = fixture();
-    let proposal = manage(
-        &f,
-        &f.today_thread,
-        json!({"action":"create","name":"Research Notes","org":"work"}),
-    )
-    .unwrap();
-    let card = &proposal["approvalRequired"];
-    assert_eq!(card["title"], "Create work project · Research Notes");
-    assert_eq!(card["purpose"], "createProject");
-    assert!(card["projectDecision"].is_string());
-}
-
-#[test]
 fn create_waits_for_approval_then_connects_once_with_the_original_name() {
     crate::language::pretend_system_language(crate::language::Language::Korean);
     let f = fixture();

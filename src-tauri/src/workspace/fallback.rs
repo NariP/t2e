@@ -123,14 +123,6 @@ impl<R: RunnerReadiness> FallbackStrategy for ActiveProfileCrossRunnerStrategy<R
     }
 }
 
-pub struct DisabledFallbackStrategy;
-
-impl FallbackStrategy for DisabledFallbackStrategy {
-    fn select_next(&self, _: &FallbackContext<'_>) -> Option<RunnerId> {
-        None
-    }
-}
-
 #[cfg(test)]
 pub(crate) struct TestDefaultReadiness;
 
