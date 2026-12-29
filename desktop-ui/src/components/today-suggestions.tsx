@@ -1,4 +1,5 @@
 import { useText } from "@/features/organizations/language";
+import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import type { PendingProposal } from "@/lib/ipc.generated";
 import { tagLabel } from "@/lib/orgs";
@@ -49,31 +50,32 @@ export function TodaySuggestionsSection({
   const visible = expanded ? items : items.slice(0, initialCount);
   const labels = suggestionKindLabels(t);
   const busy = busyId !== null;
+  async function perform(item: PendingProposal, operation: "open" | "hide") {
+    if (operation === "hide") {
+      const args = { organization: "all", action: { kind: "dismissSuggestion", id: item.id } };
+      await publishOnSuccess("today_control", args, invoke("today_control", args));
+      onRefresh();
+      return;
+    }
+    const thread = sessionId || (await todayThread(item.title));
+    const selection = {
+      organization: "all",
+      action: { kind: "selectSuggestion", thread, selector: `#${item.id}` },
+    };
+    await publishOnSuccess("today_control", selection, invoke("today_control", selection));
+    void workspaceStore.refresh();
+    onRefresh();
+    onOpened?.(thread);
+  }
   async function run(item: PendingProposal, operation: "open" | "hide") {
     if (busy || readOnly) return;
     setBusyId(item.id);
     setError("");
-    try {
-      if (operation === "hide") {
-        const args = { organization: "all", action: { kind: "dismissSuggestion", id: item.id } };
-        await publishOnSuccess("today_control", args, invoke("today_control", args));
-        onRefresh();
-        return;
-      }
-      const thread = sessionId || (await todayThread(item.title));
-      const selection = {
-        organization: "all",
-        action: { kind: "selectSuggestion", thread, selector: `#${item.id}` },
-      };
-      await publishOnSuccess("today_control", selection, invoke("today_control", selection));
-      void workspaceStore.refresh();
-      onRefresh();
-      onOpened?.(thread);
-    } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      setBusyId(null);
-    }
+    await attempt(
+      () => perform(item, operation),
+      (cause) => setError(errorMessage(cause)),
+      () => setBusyId(null),
+    );
   }
   return (
     <section className="brief-section" aria-label={t("Suggestions", "제안")}>

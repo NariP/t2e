@@ -109,9 +109,8 @@ export function SkillImprovementsSection({
           ko: "스킬 개선 내역을 변경하지 못했어요.",
         }),
       );
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   }
   if (!items.length && !error) return null;
   return (
