@@ -4653,7 +4653,7 @@
     "File changes in the work folder": [],
     "File contents": [],
     "Folder": [],
-    "Gemini /commands aren't supported here.": [],
+    "Gemini can't run /commands or skills. Remove the slash, or switch to a runner that has the skill.": [],
     "Gemini couldn't run an action that needs approval. Switch to Claude or Codex and try again.": [],
     "Gemini stopped because it lacks the {tool} permission. Assign the task again with files inside the work folder, or switch to Claude or Codex.": [
       "tool"

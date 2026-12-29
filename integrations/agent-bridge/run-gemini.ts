@@ -25,7 +25,7 @@ export async function runGemini(host: RunHost) {
   const prompt = attachmentText((config.resume || !context ? '' : context + '\n\n') + (update?.text ?? '') + contextPrompt(config), config.attachments);
   const {agyPath} = config;
   if (!agyPath) throw new Error(t("Couldn't find the Gemini runner (agy). Install agy in a terminal, then run it once to sign in.", 'Gemini 실행기(agy)를 찾지 못했어요. 터미널에서 agy를 설치하고 한 번 실행해 로그인해 주세요.'));
-  if (prompt.trim().startsWith('/')) throw new Error(t("Gemini /commands aren't supported here.", 'Gemini의 /명령은 여기서 지원하지 않습니다.'));
+  if ((config.prompt ?? '').trim().startsWith('/')) throw new Error(t("Gemini can't run /commands or skills. Remove the slash, or switch to a runner that has the skill.", 'Gemini는 /명령과 스킬을 쓸 수 없어요. /를 빼고 요청하거나, 그 스킬이 있는 실행기로 바꿔 주세요.'));
   emit({type: 'context_policy', revision: config.contextRevision, injectedChars: (config.contextUpdate || '').length});
   const waiting: Inbound[] = [];
   const runningSteps = new Set<unknown>();
