@@ -6,6 +6,7 @@ import { ignoreOptional } from "./error-text";
 import { useVisibleInterval } from "./use-event";
 
 export type HostEvents = {
+  "t2e:language-packs": import("./language-packs").PackChange | null;
   "t2e:jobs": null;
   "t2e:command-bar": null;
   "t2e:overlay-settings": null;

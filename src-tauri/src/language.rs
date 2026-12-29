@@ -79,7 +79,7 @@ pub(crate) fn window_language(root: &ProfileRoot) -> (Language, Option<String>) 
     (language.unwrap_or_else(Language::system), code)
 }
 
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(deny_unknown_fields)]
 pub struct LanguagePack {
@@ -88,16 +88,19 @@ pub struct LanguagePack {
     entries: std::collections::BTreeMap<String, String>,
 }
 
-fn load_pack(root: &Path, code: &str) -> Result<LanguagePack, String> {
+fn valid_code(code: &str) -> bool {
     let mut parts = code.split('-');
     let tag = parts.next().unwrap_or_default();
-    if code.len() > 35
+    !(code.len() > 35
         || !(2..=8).contains(&tag.len())
         || !tag.bytes().all(|c| c.is_ascii_alphabetic())
         || !parts.all(|part| {
             (1..=8).contains(&part.len()) && part.bytes().all(|c| c.is_ascii_alphanumeric())
-        })
-    {
+        }))
+}
+
+fn load_pack(root: &Path, code: &str) -> Result<LanguagePack, String> {
+    if !valid_code(code) {
         return Err("Invalid language tag".into());
     }
     let file = std::fs::File::open(root.join("language-packs").join(format!("{code}.json")))
@@ -205,3 +208,5 @@ pub(crate) fn english_words(name: &str) -> &'static [&'static str] {
 #[cfg(test)]
 #[path = "language_tests.rs"]
 mod tests;
+
+pub mod packs;

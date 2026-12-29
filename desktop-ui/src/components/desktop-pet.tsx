@@ -4,6 +4,7 @@ import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { useHide } from "@/lib/hide-mode";
 import { useLiveInterval } from "@/lib/host-events";
+import { usePackSwitch } from "@/lib/language-packs";
 import { applyProfileLanguage } from "@/lib/profile-language";
 import { readStored, watchStored } from "@/lib/stored";
 import { type TiiMood, drawTiiPet } from "@/lib/tii-pet";
@@ -44,6 +45,7 @@ function readReducedMotion(): boolean {
 }
 
 export function DesktopPet() {
+  usePackSwitch(true);
   const t = useText();
   const [motion, setMotion] = useState("idle");
   const [working, setWorking] = useState(0);

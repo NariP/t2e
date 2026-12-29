@@ -1,3 +1,4 @@
+import { PackRow } from "@/components/language-pack-controls";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ErrorLine } from "@/components/ui/error-line";
@@ -9,6 +10,7 @@ import { attempt } from "@/lib/attempt";
 import { ignoreOptional } from "@/lib/error-text";
 import { useHide } from "@/lib/hide-mode";
 import { useHostEvent } from "@/lib/host-events";
+import { usePacks } from "@/lib/language-packs";
 import type { RunnerProfilesStatus } from "@/lib/runner-profiles";
 import { signals } from "@/lib/signals";
 import { textFor } from "@/lib/translation";
@@ -147,6 +149,7 @@ export function Onboarding({
   const [gitOrg, setGitOrg] = useState("");
   const [gitDraft, setGitDraft] = useState<GitDraft>({ open: false, org: "", name: "", email: "" });
   const [missingRunner, setMissingRunner] = useState<RunnerId | null>(null);
+  const packs = usePacks();
   const [step, setStep] = useState<GuideStep | null>(null);
   const [selectedRunner, setSelectedRunner] = useState<RunnerId | null>(null);
   const afterAI = state?.language ? 3 : 2;
@@ -284,9 +287,10 @@ export function Onboarding({
     setCode("");
   };
   const language = async (value: Language) => {
-    await guide.language(value);
-    setStep(null);
-    signals.language.send(value);
+    if (packs.status) await packs.choose(value);
+    else await guide.language(value);
+    setStep(packs.status && !state.guideFinished ? 3 : null);
+    if (!packs.status) signals.language.send(value);
   };
   async function finish() {
     await guide.finish();
@@ -409,15 +413,30 @@ export function Onboarding({
                   key={value}
                   variant="outline"
                   disabled={task.busy}
-                  aria-pressed={(state.language ?? displayLanguage) === value}
+                  aria-pressed={
+                    !state.languagePack && (state.language ?? displayLanguage) === value
+                  }
                   onClick={() => task.run(() => language(value))}
                 >
                   {LANGUAGE_NAMES[value]}
                 </Action>
               ))}
+              {packs.status?.packs.map((pack) => (
+                <Action
+                  key={pack.code}
+                  variant="outline"
+                  disabled={task.busy || packs.busy}
+                  aria-pressed={packs.active === pack.code}
+                  onClick={() => task.run(() => packs.choose(pack.code))}
+                >
+                  {pack.name}
+                </Action>
+              ))}
             </div>
+            <PackRow controls={packs} guide />
           </>
         )}
+        {!finished && currentStep > 2 && <PackRow controls={packs} guide later />}
         {!finished && currentStep === 3 && (
           <ScopedChrome state={state} onPaired={(org) => setGitOrg(org)} />
         )}
@@ -451,7 +470,10 @@ export function Onboarding({
           go={setStep}
           connect={() => selected && task.run(() => completeLogin(selected))}
           onContinueLanguage={() =>
-            void task.run(() => language(state.language ?? displayLanguage))
+            void task.run(async () => {
+              if (!state.language) await guide.language(displayLanguage);
+              setStep(3);
+            })
           }
           finish={() => task.run(finish)}
         />

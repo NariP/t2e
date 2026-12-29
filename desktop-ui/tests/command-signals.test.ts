@@ -147,6 +147,8 @@ const uiOnlyTopics = new Set([
 const notAfterCommand: Record<string, string> = {
   "features/onboarding/bridge.ts guideChange":
     "guide.write tells the guide screens after its own profile write in both browser and app modes",
+  "lib/language-packs.ts guideChange":
+    "choosing a language changes the guide's profile section in the core; this tells the guide screens, as guide.write does",
   "lib/settings.ts profileSync": "profile sync finished after reads; no command changed data",
   "components/followup-composer.tsx workspaceChange":
     "refreshes after a failed hold so the queue drops its optimistic state",

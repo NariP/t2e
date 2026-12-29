@@ -107,6 +107,7 @@ fn main() {
         .manage(storage::Maintenance::default())
         .manage(t2e::simulator::Simulator::shared().clone())
         .manage(t2e::external_logs::Monitor::default())
+        .manage(std::sync::Arc::new(t2e::language::packs::Manager::default()))
         .manage(t2e::desktop_pet::Pet::default())
         .manage(t2e::command_bar::CommandBar::default())
         .manage(remote::Remote::shared().clone())
@@ -458,6 +459,11 @@ fn main() {
                 t2e::speech_input::speech_input_start,
                 t2e::speech_input::speech_input_stop,
                 t2e::language::read_language_pack,
+                t2e::language::packs::language_pack_status,
+                t2e::language::packs::start_language_pack,
+                t2e::language::packs::cancel_language_pack,
+                t2e::language::packs::delete_language_pack,
+                t2e::language::packs::choose_language,
                 profile::read_profile_section,
                 profile::write_profile_section
             ];

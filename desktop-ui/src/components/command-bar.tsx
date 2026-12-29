@@ -4,6 +4,7 @@ import { usePrefetch } from "@/lib/command-bar-prefetch";
 import { errorMessage } from "@/lib/error-text";
 import { onChangeEventsReady, useHostEvent } from "@/lib/host-events";
 import type { BarStatus } from "@/lib/ipc.generated";
+import { usePackSwitch } from "@/lib/language-packs";
 import { applyProfileLanguage } from "@/lib/profile-language";
 import { invoke } from "@tauri-apps/api/core";
 import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
@@ -22,6 +23,7 @@ const FAILED = {
 };
 
 export default function CommandBar() {
+  usePackSwitch(true);
   const [state, setState] = useState<BarStatus | null>(null);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -77,6 +79,9 @@ export default function CommandBar() {
     );
   }, []);
 
+  useHostEvent("t2e:language-packs", (change) => {
+    if (change?.kind === "choice" || change?.kind === "ready") void refresh();
+  });
   useHostEvent(["t2e:jobs", "t2e:workspace-changed", "t2e:command-bar"], () => void refresh());
   useEffect(() => {
     void refresh();

@@ -10,8 +10,10 @@ import {
   ignoreOptional,
   setDisplayLanguage,
 } from "@/lib/error-text";
+import { usePacks } from "@/lib/language-packs";
 import { signals } from "@/lib/signals";
 import { useEffect, useState } from "react";
+import { PackRow } from "./language-pack-controls";
 
 const LANGUAGE_NAMES: Record<Language, string> = { ko: "한국어", en: "English" };
 const options = (Object.keys(LANGUAGE_NAMES) as Language[]).map((value) => ({
@@ -21,6 +23,11 @@ const options = (Object.keys(LANGUAGE_NAMES) as Language[]).map((value) => ({
 
 export function DisplayLanguageSettings() {
   const t = useText();
+  const packs = usePacks();
+  const choices = [
+    ...options,
+    ...(packs.status?.packs ?? []).map((pack) => ({ value: pack.code, label: pack.name })),
+  ];
   const [language, setLanguage] = useState<Language>(displayLanguage);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -36,7 +43,13 @@ export function DisplayLanguageSettings() {
     };
   }, []);
   signals.language.useOn(setLanguage);
-  const change = (next: Language) => {
+  const change = (next: string) => {
+    if (packs.status) {
+      if (next !== packs.active || packs.status.job?.running)
+        void packs.act(() => packs.choose(next));
+      return;
+    }
+    if (next !== "en" && next !== "ko") return;
     if (next === language || busy) return;
     setBusy(true);
     setError("");
@@ -59,44 +72,47 @@ export function DisplayLanguageSettings() {
     );
   };
   return (
-    <div className="settings-row">
-      <span className="settings-label">
-        {t("Display language", "표시 언어")}
-        <small>
-          {t(
-            "Choose the language used in menus, guides, and notices.",
-            "안내 화면과 알림에서 사용할 기본 언어를 정합니다.",
-          )}
-        </small>
-        <ErrorLine>{error}</ErrorLine>
-      </span>
-      <fieldset
-        data-block="div"
-        className="m-0 inline-flex gap-0.5 rounded-[10px] border border-border bg-secondary p-[3px]"
-        aria-label={t("Display language", "표시 언어")}
-      >
-        {options.map((option) => {
-          const active = language === option.value;
-          return (
-            <Button
-              key={option.value}
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={busy}
-              aria-pressed={active}
-              className={
-                active
-                  ? "h-auto rounded-[7px] bg-card px-3 py-1.5 text-[12.5px] font-semibold text-foreground shadow-[0_1px_2px_var(--shadow-row)] hover:bg-card"
-                  : "h-auto rounded-[7px] px-3 py-1.5 text-[12.5px] font-medium text-muted-foreground hover:text-foreground"
-              }
-              onClick={() => change(option.value)}
-            >
-              {option.label}
-            </Button>
-          );
-        })}
-      </fieldset>
-    </div>
+    <>
+      <div className="settings-row">
+        <span className="settings-label">
+          {t("Display language", "표시 언어")}
+          <small>
+            {t(
+              "Choose the language used in menus, guides, and notices.",
+              "안내 화면과 알림에서 사용할 기본 언어를 정합니다.",
+            )}
+          </small>
+          <ErrorLine>{error}</ErrorLine>
+        </span>
+        <fieldset
+          data-block="div"
+          className="m-0 inline-flex max-w-full flex-wrap gap-0.5 rounded-[10px] border border-border bg-secondary p-[3px]"
+          aria-label={t("Display language", "표시 언어")}
+        >
+          {choices.map((option) => {
+            const active = (packs.status?.active ?? language) === option.value;
+            return (
+              <Button
+                key={option.value}
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={busy || packs.busy}
+                aria-pressed={active}
+                className={
+                  active
+                    ? "h-auto rounded-[7px] bg-card px-3 py-1.5 text-[12.5px] font-semibold text-foreground shadow-[0_1px_2px_var(--shadow-row)] hover:bg-card"
+                    : "h-auto rounded-[7px] px-3 py-1.5 text-[12.5px] font-medium text-muted-foreground hover:text-foreground"
+                }
+                onClick={() => change(option.value)}
+              >
+                {option.label}
+              </Button>
+            );
+          })}
+        </fieldset>
+      </div>
+      <PackRow controls={packs} />
+    </>
   );
 }

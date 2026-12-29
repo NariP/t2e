@@ -60,6 +60,36 @@ fn rust_ipc_types_match_the_generated_typescript() {
     }
 
     commands.insert(
+        "language_pack_status",
+        direct(&mut bindings, || {
+            crate::language::packs::language_pack_status(missing(), missing())
+        }),
+    );
+    commands.insert(
+        "start_language_pack",
+        direct(&mut bindings, || {
+            crate::language::packs::start_language_pack(missing(), missing(), missing(), missing())
+        }),
+    );
+    commands.insert(
+        "cancel_language_pack",
+        direct(&mut bindings, || {
+            crate::language::packs::cancel_language_pack(missing())
+        }),
+    );
+    commands.insert(
+        "delete_language_pack",
+        direct(&mut bindings, || {
+            crate::language::packs::delete_language_pack(missing(), missing(), missing(), missing())
+        }),
+    );
+    commands.insert(
+        "choose_language",
+        direct(&mut bindings, || {
+            crate::language::packs::choose_language(missing(), missing(), missing(), missing())
+        }),
+    );
+    commands.insert(
         "read_language_pack",
         direct(&mut bindings, || {
             crate::language::read_language_pack(missing())

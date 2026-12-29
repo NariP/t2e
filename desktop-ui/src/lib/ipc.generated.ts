@@ -201,6 +201,9 @@ export type OracleApprovalStage = { id: string | null, name: string | null, stat
 export type OriginalNotice = { service: string, url: string | null, };
 export type Output = { name: string, kind: string, bytes: number, version: string, };
 export type OverlaySettings = { settings: Settings, remembered: Array<Remembered>, };
+export type PackJob = { code: string, name: string, done: number, total: number, running: boolean, };
+export type PackStatus = { packs: Array<PackSummary>, job: PackJob | null, connected: boolean, active: string, total: number, error: string | null, };
+export type PackSummary = { code: string, name: string, translated: number, missing: number, };
 export type Package = { packageId: string, name: string, repository: string, commit: string, path?: string, };
 export type Page = { service: string, host: string, paths: Array<string>, };
 export type PageLink = { url: string, };
@@ -396,6 +399,8 @@ export type NativeCommandReplies = {
   browser_chrome_import: ChromeImportReply;
   browser_form: BrowserFormReply;
   browser_login: BrowserLoginReply;
+  cancel_language_pack: null;
+  choose_language: null;
   choose_vault_transfer: VaultTransferReview | null;
   chrome_link_settings: ChromeLinkSettings;
   chrome_open_url: ChromeOpened;
@@ -431,6 +436,7 @@ export type NativeCommandReplies = {
   connector_draft_review: ConnectorDraftReply;
   creative_action: CreativeReply;
   creative_index: CreativeIndex;
+  delete_language_pack: null;
   deployment_dashboard: DeploymentDashboard;
   discover_connector: Discovery;
   engines_status: EnginesStatus;
@@ -446,6 +452,7 @@ export type NativeCommandReplies = {
   import_connectors: Array<Connector>;
   inbox_action: InboxResponse;
   jobs_control: JobReply;
+  language_pack_status: PackStatus;
   mcp_connections: Array<Server>;
   mcp_login: string;
   media_download: string;
@@ -483,6 +490,7 @@ export type NativeCommandReplies = {
   skill_improvement_verify: VerificationMetrics;
   sleep_manual: PowerView;
   sleep_settings: PowerView;
+  start_language_pack: null;
   storage_notice: number | null;
   storage_review: StorageReview;
   swarm_board_status: BoardStatus;

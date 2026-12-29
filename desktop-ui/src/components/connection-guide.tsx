@@ -1,11 +1,12 @@
 import { appToast, notifyFailure } from "@/components/ui/toast";
 import { guide } from "@/features/onboarding/bridge";
 import { type Language, runnerChoices } from "@/features/onboarding/model";
-import { useText } from "@/features/organizations/language";
+import { useDisplayLanguage, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { ignoreOptional } from "@/lib/error-text";
+import { usePackSwitch } from "@/lib/language-packs";
 import { applyProfileLanguage } from "@/lib/profile-language";
-import { systemLanguage } from "@/lib/system-language";
+import { startingLanguage } from "@/lib/system-language";
 import { isTauri } from "@tauri-apps/api/core";
 import {
   type ReactNode,
@@ -26,7 +27,7 @@ import "./connection-guide.css";
 
 const Guide = lazy(() => import("../../onboarding.mjs"));
 function defaultLanguage(): Language {
-  return systemLanguage(navigator.language);
+  return startingLanguage(document.documentElement.dataset.displayLanguage, navigator.language);
 }
 
 async function finishIfConnected(language: Language) {
@@ -51,15 +52,15 @@ export function useGuideFinished() {
   return useContext(Finished);
 }
 export function ConnectionGuide({ children }: { children?: ReactNode }) {
+  usePackSwitch();
   const [open, setOpen] = useState(false);
   const [guideFinished, setGuideFinished] = useState(false);
-  const [language, setLanguage] = useState<Language>(defaultLanguage);
+  const language = useDisplayLanguage();
   const sync = () => signals.guideChange.send();
   useWindowEvent("storage", (event) => {
     if (event.key === null || event.key === "t2e.profile.onboarding") sync();
   });
   useWindowEvent("focus", sync);
-  signals.language.useOn(setLanguage);
   useEffect(() => {
     let revision = 0;
     let previousFinished: boolean | undefined;
@@ -68,14 +69,15 @@ export function ConnectionGuide({ children }: { children?: ReactNode }) {
       const current = revision;
       const state = await guide.load();
       if (current !== revision) return;
-      await applyProfileLanguage(state);
+      const startup =
+        isTauri() && (!location.hash || location.hash === "#today") && !state.guideFinished;
+      const isFirstRun = reason === "startup" && startup && !state.language && !state.languagePack;
+      await applyProfileLanguage(isFirstRun ? { language: defaultLanguage() } : state);
       if (current !== revision) return;
-      setLanguage(state.language ?? defaultLanguage());
       const finished = state?.guideFinished === true;
       setGuideFinished(finished);
       if (reason === "manual") setOpen(true);
-      else if (reason === "startup")
-        setOpen(isTauri() && (!location.hash || location.hash === "#today") && !finished);
+      else if (reason === "startup") setOpen(startup);
       else if (finished && previousFinished === false) {
         setOpen(false);
         appToast.success(

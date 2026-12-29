@@ -5,7 +5,7 @@ import type { LanguagePack } from "./ipc.generated";
 type Choice = { language?: string | null; languagePack?: string | null };
 let pending: { code: string; done: Promise<void> } | undefined;
 
-export async function applyProfileLanguage(choice?: Choice | null) {
+export async function applyProfileLanguage(choice?: Choice | null, force = false) {
   const code = choice?.languagePack;
   if (!code) {
     pending = undefined;
@@ -14,7 +14,7 @@ export async function applyProfileLanguage(choice?: Choice | null) {
   }
   if (pending?.code === code) return pending.done;
   pending = undefined;
-  if (displayPackCode() === code) return;
+  if (!force && displayPackCode() === code) return;
   const done = optionalRead(invoke<LanguagePack | null>("read_language_pack"), null).then(
     (pack) => {
       if (pending?.done !== done) return;

@@ -228,6 +228,9 @@
     "Analyze local sessions, tokens and cache hit rate": [],
     "Analyzing": [],
     "Another chat": [],
+    "Another language? A light AI model translates {n} sentences in a few minutes.": [
+      "n"
+    ],
     "Answer": [],
     "Answer from {author}": [
       "author"
@@ -669,6 +672,7 @@
     "Choose a detected SSH host or enter an alias to add it as the organization's worker.": [],
     "Choose a device": [],
     "Choose a file": [],
+    "Choose a language": [],
     "Choose a playlist": [],
     "Choose a preset for each bot. It applies from that bot's next reply and newly assigned tasks.": [],
     "Choose a profile available in this organization.": [],
@@ -902,6 +906,7 @@
       "service"
     ],
     "Connect account": [],
+    "Connect an AI first.": [],
     "Connect an account in collection settings.": [],
     "Connect and run projects in the installed T2E Mac app.": [],
     "Connect cloud server": [],
@@ -1032,6 +1037,7 @@
     "Correction rate": [],
     "Could not archive the open thread.": [],
     "Could not change the display language.": [],
+    "Could not change the language pack.": [],
     "Could not change the profile.": [],
     "Could not change the weather location.": [],
     "Could not change this routine.": [],
@@ -1052,6 +1058,7 @@
     "Could not load add-on settings.": [],
     "Could not load balances.": [],
     "Could not load flows.": [],
+    "Could not load language packs.": [],
     "Could not load organizations.": [],
     "Could not load routines.": [],
     "Could not load the file.": [],
@@ -1172,11 +1179,15 @@
     "Create as is": [],
     "Create board": [],
     "Create bot": [],
+    "Create language pack": [],
     "Create organization": [],
     "Create task": [],
     "Create · Change presets": [],
     "Creating": [],
     "Creating it doesn't start or schedule any work. It starts when you give it a task.": [],
+    "Creating the {name} language pack…": [
+      "name"
+    ],
     "Creation": [],
     "Creation progress": [],
     "Creation status": [],
@@ -1798,6 +1809,7 @@
     "Key to inject": [],
     "Keys and passwords are saved in the T2E encrypted vault on this Mac.": [],
     "Keys are saved in the T2E encrypted vault on this Mac.": [],
+    "Language name": [],
     "Last 7 days": [],
     "Last answer": [],
     "Last attempt {date}": [
@@ -1906,7 +1918,11 @@
     "Main menu": [],
     "Make a code for a new device": [],
     "Make a scheduled routine": [],
+    "Make again": [],
     "Make default for links": [],
+    "Make {name} again": [
+      "name"
+    ],
     "Manage accounts and connection status for each service.": [],
     "Manage bots": [],
     "Manage deployments": [],
@@ -2089,6 +2105,9 @@
     "New task": [],
     "New tasks and the next scheduled run are blocked. Stop a task that is already running in its chat.": [],
     "New terminal": [],
+    "New text in {n} places is shown in English.": [
+      "n"
+    ],
     "New {service} message": [
       "service"
     ],
@@ -2412,6 +2431,7 @@
     "Other": [],
     "Other bots": [],
     "Other elements can't go inside this element.": [],
+    "Other languages": [],
     "Outbound quota {used}/{max} · Max concurrent {concurrent} · Depth {depth}": [
       "concurrent",
       "depth",
@@ -3473,6 +3493,13 @@
     "The {name} add-on is not installed, so the block is not shown.": [
       "name"
     ],
+    "The {name} language pack is ready.": [
+      "name"
+    ],
+    "The {name} language pack is unfinished. Saved {n} sentences.": [
+      "n",
+      "name"
+    ],
     "The {service} approval could not be processed.": [
       "service"
     ],
@@ -3597,6 +3624,9 @@
     ],
     "Totals each session's current context, cache hit rate and pending follow-ups on this device, without sending anything out.": [],
     "Transfer from a T2E profile…": [],
+    "Translate {n}": [
+      "n"
+    ],
     "Trash": [],
     "Trigger": [],
     "Try again": [],
@@ -3674,6 +3704,9 @@
     "Usage by model": [],
     "Usage by profile": [],
     "Usage trend": [],
+    "Use AI to create a language pack. {n} sentences take a few minutes.": [
+      "n"
+    ],
     "Use Add routine to schedule work.": [],
     "Use Tii Overlay": [],
     "Use a version 1 JSON file. Keep keys and passwords out of it. Connect a vault account separately after registration.": [],
@@ -4262,6 +4295,10 @@
     ],
     "{name} · {mood}": [
       "mood",
+      "name"
+    ],
+    "{name} · {n} sentences": [
+      "n",
       "name"
     ],
     "{name}'s task": [
@@ -4967,6 +5004,7 @@
     "Choose a Git author from this organization.": [],
     "Choose a browser or API connection.": [],
     "Choose a file.": [],
+    "Choose a language written from left to right.": [],
     "Choose a project.": [],
     "Choose a real folder, not a link.": [],
     "Choose a reply to rate.": [],
@@ -5009,6 +5047,7 @@
     "Connect GitHub": [],
     "Connect a Chrome profile first to open links.": [],
     "Connect a valid deployment service key.": [],
+    "Connect an AI first.": [],
     "Connect project · {display_name}": [
       "display_name"
     ],
@@ -5030,6 +5069,7 @@
     "Could not confirm the result of the app control batch.": [],
     "Could not open t2e": [],
     "Could not open the saved records. Reason:": [],
+    "Could not read or save the language pack.": [],
     "Could not restore the backup. The current file was kept. Reason:": [],
     "Could not run the script.": [],
     "Couldn't find the Downloads folder.": [],
@@ -5108,6 +5148,7 @@
       "instruction",
       "second"
     ],
+    "Finish or delete the current language pack first.": [],
     "First review runner": [],
     "Generate": [],
     "Generate with ‘{service}’": [
@@ -5551,6 +5592,7 @@
     ],
     "Today": [],
     "Too many confirmation requests are open.": [],
+    "Translation failed twice. Continue to try again.": [],
     "Trim the shared instructions in the first turn and load project memory and tool descriptions only when needed.": [],
     "Try again because the complete region list could not be read.": [],
     "Try signing in again.": [],

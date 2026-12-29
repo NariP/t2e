@@ -1247,6 +1247,20 @@ fn main() -> Result<(), String> {
                     model::fallback::continue_if_needed(&mut db,&turn,result,|db,next,options|model::turn_with_options(db,next,&options,|ctx|{conversation_fixture::record(&root.0,&next.id,&next.text,&ctx,&options);if root.0.join("fixture-alternate-limited").is_file(){return Err(t2e::workspace::USAGE_LIMIT.into())}Ok("Alternate runner finished".into())}))?;
                     Ok(Value::Null)
                 }
+                "language_pack_status" => {
+                    let settings = root.read("onboarding").map_err(|e| e.to_string())?.unwrap_or_default();
+                    Ok(json!({"connected":false,"total":0,"packs":[],"active":settings["language"].as_str().unwrap_or("en"),"job":null,"error":null}))
+                }
+                "choose_language" => {
+                    let code = args["code"].as_str().ok_or("Missing language")?;
+                    if !matches!(code, "en" | "ko") {
+                        return Err("Unsupported fixture language".into());
+                    }
+                    let mut state = root.read("onboarding").map_err(|e| e.to_string())?.unwrap_or(json!({}));
+                    state["language"] = json!(code);
+                    root.write("onboarding",&state).map_err(|e|e.to_string())?;
+                    Ok(Value::Null)
+                }
                 "read_profile_section" => Ok(root
                     .read(args["section"].as_str().ok_or("Section required")?)
                     .map_err(|e| e.to_string())?

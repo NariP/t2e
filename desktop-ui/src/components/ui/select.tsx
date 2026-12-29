@@ -13,6 +13,7 @@ export function Select({
   label,
   disabled,
   compact = false,
+  small = false,
   iconOnly = false,
   id,
   name,
@@ -26,6 +27,7 @@ export function Select({
   label: string;
   disabled?: boolean;
   compact?: boolean;
+  small?: boolean;
   iconOnly?: boolean;
   id?: string;
   name?: string;
@@ -46,7 +48,7 @@ export function Select({
         id={id}
         aria-label={iconOnly ? `${label}: ${selected?.label || ""}` : label}
         title={iconOnly ? selected?.label : undefined}
-        className={`select-trigger${compact ? " select-compact" : ""}${iconOnly ? " select-icon-only" : ""}`}
+        className={`select-trigger${compact ? " select-compact" : ""}${small ? " select-small" : ""}${iconOnly ? " select-icon-only" : ""}`}
       >
         <SelectPrimitive.Value>
           <span className="select-value">
