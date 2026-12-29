@@ -94,7 +94,7 @@ export function RoutinePrecheckFields<T extends RoutineSchedule>({
         )}
         <Textarea
           rows={2}
-          placeholder="git status --short | grep -q ."
+          placeholder={"git status --short | grep -q ." as const}
           value={draft.precheckCommand || ""}
           onChange={(e) => setDraft({ ...draft, precheckCommand: e.target.value })}
         />

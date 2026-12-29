@@ -556,7 +556,7 @@ export function BrowserWorkspace({
             <DialogTitle>{words.chrome}</DialogTitle>
             <DialogDescription>{words.chromeHelp}</DialogDescription>
           </DialogHeader>
-          <ChromeImport org={org} ko={displayLanguage() === "ko"} />
+          <ChromeImport org={org} language={displayLanguage()} />
           <BrowserExtensionPanel tag={org} />
         </DialogContent>
       </Dialog>

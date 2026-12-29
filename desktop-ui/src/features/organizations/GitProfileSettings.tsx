@@ -100,21 +100,21 @@ export type GitDraft = { open: boolean; org: string; name: string; email: string
 export type GitStatus = { ready: boolean; busy: boolean };
 type Props = {
   initialOrg?: string;
-  ko?: boolean;
+  language?: "ko" | "en";
   draft?: GitDraft;
   onDraftChange?: (draft: GitDraft) => void;
   onStatus?: (status: GitStatus) => void;
 };
 export function GitProfileSettings({
-  ko: chosenKorean,
+  language: selected,
   initialOrg = "",
   draft,
   onDraftChange,
   onStatus,
 }: Props) {
   const shown = useSyncExternalStore(watchDisplayLanguage, displayLanguage, displayLanguage);
-  const ko = chosenKorean ?? shown === "ko";
-  const t = textFor(ko ? "ko" : "en");
+  const language = selected ?? shown;
+  const t = textFor(language);
   const { directory, error } = useDirectory();
   const [selection, setSelection] = useState(draft?.org || initialOrg);
   const [expandedOrg, setExpandedOrg] = useState("");
@@ -182,7 +182,13 @@ export function GitProfileSettings({
               </span>
             )}
             <div className="flex flex-wrap items-start gap-2">
-              <GitHubLogin key={targetOrg} org={targetOrg} ko={ko} busy={busy} onBusy={setBusy} />
+              <GitHubLogin
+                key={targetOrg}
+                org={targetOrg}
+                language={language}
+                busy={busy}
+                onBusy={setBusy}
+              />
               <Button
                 variant="outline"
                 size={quick ? "default" : "sm"}
@@ -205,7 +211,7 @@ export function GitProfileSettings({
               {...targetScope}
               editing={editing}
               close={close}
-              ko={ko}
+              language={language}
               quick={quick}
               initialName={draft?.name}
               initialEmail={draft?.email}
@@ -369,7 +375,7 @@ export function GitProfileSettings({
       <div className="settings-card overflow-hidden">
         <GitOrgSummaryRows
           directory={directory}
-          ko={ko}
+          language={language}
           expandedOrg={expandedOrg}
           busy={busy}
           onOpenOrg={(nextOrg) => {

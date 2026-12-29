@@ -9,8 +9,8 @@ function segmentState(number: GuideStep, step: GuideStep) {
   return number < step ? "done" : "upcoming";
 }
 
-export function GuideStepper({ step, ko }: { step: GuideStep; ko: boolean }) {
-  const t = textFor(ko ? "ko" : "en");
+export function GuideStepper({ step, language }: { step: GuideStep; language: "en" | "ko" }) {
+  const t = textFor(language);
   const titles = [
     t("Connect AI", "AI 연결"),
     t("Display language", "표시 언어"),
@@ -52,7 +52,7 @@ export function GuideStepper({ step, ko }: { step: GuideStep; ko: boolean }) {
 export function GuideActions({
   button: Action,
   step,
-  ko,
+  language,
   busy,
   disabled,
   paired,
@@ -64,7 +64,7 @@ export function GuideActions({
 }: {
   button: typeof Button;
   step: GuideStep;
-  ko: boolean;
+  language: "en" | "ko";
   busy: boolean;
   disabled: boolean;
   paired: boolean;
@@ -74,7 +74,7 @@ export function GuideActions({
   onContinueLanguage: () => void;
   finish: () => void;
 }) {
-  const t = textFor(ko ? "ko" : "en");
+  const t = textFor(language);
   const previous = { 1: 1, 2: 1, 3: 2, 4: 3 } as const;
   const next = t("Continue", "계속하기");
   const skip = t("Skip", "건너뛰기");

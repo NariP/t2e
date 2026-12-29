@@ -65,7 +65,7 @@ export function ProviderBalances({
             <ReadConsole
               key={consoleOrg}
               org={consoleOrg}
-              ko={language === "ko"}
+              language={language}
               services={services}
             />
           </>

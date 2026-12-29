@@ -215,7 +215,7 @@ export function SkillManager({ org }: { org: string }) {
           {creating && (
             <Input
               aria-label={t("Skill name", "스킬 이름")}
-              placeholder="my-skill"
+              placeholder={"my-skill" as const}
               value={name}
               onChange={(e) => {
                 setName(e.target.value);

@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { clearFailure, notifyFailure } from "@/components/ui/toast";
 import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
+import { displayLanguage } from "@/lib/error-text";
 import { ignoreOptional } from "@/lib/error-text";
 import { useHide } from "@/lib/hide-mode";
 import { useHostEvent } from "@/lib/host-events";
@@ -105,13 +106,15 @@ export function BrowserConnections({ organization }: { organization?: string } =
         }}
       />
     );
-  if (!state) return <output className="text-[13px] text-muted-foreground">Loading…</output>;
+  const t = textFor(state?.language ?? displayLanguage());
+  if (!state)
+    return (
+      <output className="text-[13px] text-muted-foreground">{t("Loading…", "불러오는 중…")}</output>
+    );
   return (
     <Card className="gap-4 rounded-[14px] py-5 shadow-none">
       <CardHeader className="px-5">
-        <CardTitle className="text-[15px]">
-          {state.language === "ko" ? "Chrome 프로필" : "Chrome profiles"}
-        </CardTitle>
+        <CardTitle className="text-[15px]">{t("Chrome profiles", "Chrome 프로필")}</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col items-start gap-3 px-5">
         {organization ? (
@@ -227,25 +230,20 @@ export function Onboarding({
     if (activeLoginRef.current?.id === payload.id) applyLoginEvent(payload);
   });
 
+  const selectedLanguage = state?.language ?? displayLanguage;
+  const t = textFor(selectedLanguage);
   if (error != null)
     return (
       <ErrorLine
         error={error}
-        failed={
-          displayLanguage === "ko"
-            ? "연결 상태를 불러오지 못했어요."
-            : "Could not load connection settings."
-        }
+        failed={t("Could not load connection settings.", "연결 상태를 불러오지 못했어요.")}
       />
     );
   if (!state)
     return (
-      <output className="text-[13px] text-muted-foreground">
-        {displayLanguage === "ko" ? "불러오는 중…" : "Loading…"}
-      </output>
+      <output className="text-[13px] text-muted-foreground">{t("Loading…", "불러오는 중…")}</output>
     );
-  const ko = (state.language ?? displayLanguage) === "ko";
-  const t = textFor(ko ? "ko" : "en");
+
   const runnerName = runnerChoices.find((item) => item.id === state.runner)?.name;
   const startSignIn = async (runner: RunnerId) => {
     setLoginError(null);
@@ -286,7 +284,7 @@ export function Onboarding({
     setLogin(null);
     setCode("");
   };
-  const language = async (value: Language) => {
+  const chooseLanguage = async (value: Language) => {
     if (packs.status) await packs.choose(value);
     else await guide.language(value);
     setStep(packs.status && !state.guideFinished ? 3 : null);
@@ -315,7 +313,7 @@ export function Onboarding({
   };
   const body = (
     <>
-      {!finished && <GuideStepper step={currentStep} ko={ko} />}
+      {!finished && <GuideStepper step={currentStep} language={selectedLanguage} />}
       <div className="guide-body">
         {shouldShowRunner && (
           <output className="text-[13px] text-muted-foreground">
@@ -329,7 +327,7 @@ export function Onboarding({
               choices={providers.choices}
               button={Action}
               providerIcon={ProviderIcon}
-              ko={ko}
+              language={selectedLanguage}
               selected={selected}
               disabled={task.busy || !!login}
               onSelect={(choice) => {
@@ -344,7 +342,7 @@ export function Onboarding({
               }}
             />
             <CliInstallGuide
-              ko={ko}
+              language={selectedLanguage}
               runner={missingRunner}
               allMissing={allMissing}
               disabled={task.busy || !!login}
@@ -416,7 +414,7 @@ export function Onboarding({
                   aria-pressed={
                     !state.languagePack && (state.language ?? displayLanguage) === value
                   }
-                  onClick={() => task.run(() => language(value))}
+                  onClick={() => task.run(() => chooseLanguage(value))}
                 >
                   {LANGUAGE_NAMES[value]}
                 </Action>
@@ -442,7 +440,7 @@ export function Onboarding({
         )}
         {!finished && currentStep === 4 && (
           <GitStep
-            ko={ko}
+            language={selectedLanguage}
             organization={gitOrg}
             draft={gitDraft}
             onDraftChange={setGitDraft}
@@ -455,14 +453,17 @@ export function Onboarding({
           </output>
         )}
         {(task.error != null || loginError != null) && (
-          <ErrorLine error={loginError ?? task.error} failed={ko ? failure.ko : failure.en} />
+          <ErrorLine
+            error={loginError ?? task.error}
+            failed={t("Could not complete the connection step.", "연결 작업을 마치지 못했어요.")}
+          />
         )}
       </div>
       {!finished && (
         <GuideActions
           button={Action}
           step={currentStep}
-          ko={ko}
+          language={selectedLanguage}
           busy={task.busy || git.busy}
           disabled={isContinueDisabled}
           paired={paired}

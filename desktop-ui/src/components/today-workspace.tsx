@@ -117,7 +117,7 @@ export function OpenThreadsCard({
   return (
     <section className="open-threads-card" aria-label={t("Open threads", "미결 과제")}>
       <div className="open-threads-head">
-        <h2>Active Open Threads</h2>
+        <h2>{t("Active Open Threads", "진행 중인 대화")}</h2>
         <StatusBadge tone={items.length ? "info" : "neutral"}>
           {t("{count}", "{count}개", { count: items.length })}
         </StatusBadge>

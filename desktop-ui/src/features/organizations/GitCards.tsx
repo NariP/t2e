@@ -47,21 +47,13 @@ const names = (t: Text): Record<Operation, string> => ({
   pull: t("pull", "풀"),
   restack: t("restack", "스택 재정렬"),
 });
-const gitLabels: Record<Language, { conflict: string; push: string; base: string }> = {
-  ko: {
-    conflict: "충돌이 발생했어요. 파일을 해결하고 계속하거나 작업을 취소하세요.",
-    push: "현재 원격 커밋이 다음 값이면 교체",
-    base: "이전 기준 커밋",
-  },
-  en: {
-    conflict: "Resolve conflicting files and continue, or abort the rebase.",
-    push: "Replace remote head only if it still equals",
-    base: "Prior base commit",
-  },
-};
 function receiptText(language: Language, operation: Operation, conflict: boolean) {
-  if (conflict) return gitLabels[language].conflict;
   const t = textFor(language);
+  if (conflict)
+    return t(
+      "Resolve conflicting files and continue, or abort the rebase.",
+      "충돌이 발생했어요. 파일을 해결하고 계속하거나 작업을 취소하세요.",
+    );
   return t("Completed {name}", "{name} 완료", { name: names(t)[operation] });
 }
 function invokeGit<T>(thread: string, action: Record<string, unknown>) {
@@ -81,7 +73,6 @@ export function GitCards({ thread, language }: { thread: string; language: Langu
   );
 }
 function Operations({ thread, language }: { thread: string; language: Language }) {
-  const ko = language === "ko";
   const t = textFor(language);
   const operationNames = names(t);
   const [state, update] = useState<GitState | null>(null);
@@ -189,7 +180,7 @@ function Operations({ thread, language }: { thread: string; language: Language }
             ))}
           </>
         )}
-        {state && <PullStack state={state} ko={ko} done={done} review={preview} />}
+        {state && <PullStack state={state} language={language} done={done} review={preview} />}
         {card && (
           <fieldset className="flex flex-col items-start gap-3 self-stretch rounded-lg border border-border p-3">
             <legend className="px-1 text-[13px] font-medium">
@@ -213,8 +204,13 @@ function Operations({ thread, language }: { thread: string; language: Language }
             )}
             {card.subject.upstream && (
               <p className="text-[13px] leading-relaxed text-muted-foreground">
-                {gitLabels[language][card.subject.operation === "push" ? "push" : "base"]} ·{" "}
-                {card.subject.upstream}
+                {card.subject.operation === "push"
+                  ? t(
+                      "Replace remote head only if it still equals",
+                      "현재 원격 커밋이 다음 값이면 교체",
+                    )
+                  : t("Prior base commit", "이전 기준 커밋")}{" "}
+                · {card.subject.upstream}
               </p>
             )}
             {card.subject.message && (

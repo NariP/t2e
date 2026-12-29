@@ -329,7 +329,7 @@ function SessionCommand({
           )}
           {engines && (
             <p>
-              Claude {loginLine(t, engines.claude.subscription)} · Codex{" "}
+              {"Claude" as const} {loginLine(t, engines.claude.subscription)} {"· Codex" as const}{" "}
               {loginLine(t, engines.codex.subscription)}
             </p>
           )}

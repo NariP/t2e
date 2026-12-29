@@ -10,6 +10,7 @@ import { Select } from "@/components/ui/select";
 import { clearFailure, notifyFailure } from "@/components/ui/toast";
 import { attempt } from "@/lib/attempt";
 import { hidesOrg, useHide } from "@/lib/hide-mode";
+import { textFor } from "@/lib/translation";
 import { invoke } from "@tauri-apps/api/core";
 import { Filter } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -52,8 +53,7 @@ const call = (organization: string, action: Record<string, unknown>) =>
   invoke<Balance[]>("usage_balances", { organization, action });
 
 export function Balances({ org = "all", language }: { org?: string; language: Language }) {
-  const ko = language === "ko";
-  const t = (en: string, kr: string) => (ko ? kr : en);
+  const t = textFor(language);
   const { directory } = useDirectory();
   const hide = useHide();
   const visibleOrgs = useMemo(
@@ -270,7 +270,7 @@ export function Balances({ org = "all", language }: { org?: string; language: La
                   </span>
                 </div>{" "}
                 <Button variant="outline" disabled={busy} onClick={() => void choose(entry)}>
-                  {t(`Connect ${r.service}`, `${r.service} 연결`)}
+                  {t("Connect {service}", "{service} 연결", { service: r.service })}
                 </Button>
                 {r.binding && (
                   <>

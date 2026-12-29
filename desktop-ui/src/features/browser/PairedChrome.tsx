@@ -12,9 +12,9 @@ export function PairedChrome({
   url,
   thread,
   label,
-  ko,
-}: { org: string; url: string; thread?: string; label: string; ko: boolean }) {
-  const t = textFor(ko ? "ko" : "en");
+  language,
+}: { org: string; url: string; thread?: string; label: string; language: "en" | "ko" }) {
+  const t = textFor(language);
   const [choose, setChoose] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, show] = useState("");

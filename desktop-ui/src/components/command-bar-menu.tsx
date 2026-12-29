@@ -148,7 +148,7 @@ export function CommandBarMenu({
               <X />
             </Lead>
             <span className="flex-1">{closeName}</span>
-            <span className="text-xs text-muted-foreground">Esc</span>
+            <span className="text-xs text-muted-foreground">{"Esc" as const}</span>
           </span>
         </Pressable>
       </PopoverContent>

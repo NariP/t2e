@@ -297,7 +297,11 @@ export function CustomProviderRegistry({
                   </div>
                   <div className="custom-provider-meta">
                     <span>{item.baseUrl}</span>
-                    {item.apiKeyVaultAlias && <span>Vault: {item.apiKeyVaultAlias}</span>}
+                    {item.apiKeyVaultAlias && (
+                      <span>
+                        {"Vault:" as const} {item.apiKeyVaultAlias}
+                      </span>
+                    )}
                   </div>
                   <div className="custom-provider-caps">
                     {item.capabilities.map((cap) => {
@@ -360,10 +364,10 @@ export function CustomProviderRegistry({
               />
             </div>
             <label className="custom-provider-field">
-              <span>Base URL</span>
+              <span>{"Base URL" as const}</span>
               <Input
                 value={baseUrl}
-                placeholder="https://api.example.invalid/v1"
+                placeholder={"https://api.example.invalid/v1" as const}
                 onChange={(e) => setBaseUrl(e.target.value)}
               />
             </label>

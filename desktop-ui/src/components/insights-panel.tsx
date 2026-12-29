@@ -95,7 +95,9 @@ export function InsightsPanel({
         <div className="insights-kpi">
           <span>{t("Current context total", "현재 컨텍스트 합계")}</span>
           <strong>{shortNumber(computed.totalTokens)}</strong>
-          <small>{formatNumber(computed.totalTokens)} tok</small>
+          <small>
+            {formatNumber(computed.totalTokens)} {"tok" as const}
+          </small>
         </div>
         <div className="insights-kpi">
           <span>{t("Average cache hit rate", "평균 캐시 히트율")}</span>
@@ -161,7 +163,9 @@ export function InsightsPanel({
                   </div>
                 </div>
                 <div className="insights-hotspot-stats">
-                  <span>{shortNumber(item.tokens)} tok</span>
+                  <span>
+                    {shortNumber(item.tokens)} {"tok" as const}
+                  </span>
                   <span>
                     {t("Cache {rate}", "캐시 {rate}", {
                       rate: item.cacheHitRate === null ? "—" : `${item.cacheHitRate}%`,
@@ -250,7 +254,9 @@ export function InsightsPanel({
                   <StatusBadge tone="warning">{t("Turn-1 bloat", "Turn-1 비대화")}</StatusBadge>{" "}
                   {alert.botId ?? alert.runner} ({alert.sessionId})
                 </span>
-                <small>{shortNumber(alert.totalInputTokens)} tok</small>
+                <small>
+                  {shortNumber(alert.totalInputTokens)} {"tok" as const}
+                </small>
               </li>
             ))}
             {cacheAlerts.slice(0, 4).map((alert) => {

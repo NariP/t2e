@@ -28,7 +28,7 @@ export function RemotePairing(props: PairingProps) {
   return (
     <main className="remote-login">
       <img src="/brand/t2e-face-128.webp" alt={t("T2E", "티투이")} width={64} height={64} />
-      <h1>T2E</h1>
+      <h1>{"T2E" as const}</h1>
       <p>
         {t("Enter the pairing code made on your Mac.", "Mac에서 만든 연결 코드를 입력해 주세요.")}
       </p>

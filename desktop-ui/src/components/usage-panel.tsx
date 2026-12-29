@@ -264,7 +264,9 @@ export function UsageOverview({
               <div className="panel token-stat" key={label}>
                 <span>{label}</span>
                 <strong>{shortNumber(Number(value))}</strong>
-                <small>{formatNumber(Number(value))} tokens</small>
+                <small>
+                  {t("{count} tokens", "{count} 토큰", { count: formatNumber(Number(value)) })}
+                </small>
               </div>
             ))}
           </div>

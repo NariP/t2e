@@ -79,7 +79,7 @@ export function ScheduleTimeZoneSettings() {
             aria-label={t("IANA time zone", "IANA 시간대")}
             value={zone}
             onChange={(event) => setZone(event.target.value)}
-            placeholder="America/New_York"
+            placeholder={"America/New_York" as const}
           />
           <Button type="submit" disabled={saving || !selected || !zone.trim()}>
             {t("Change all", "일괄 변경")}

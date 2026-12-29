@@ -3,6 +3,7 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { attempt } from "@/lib/attempt";
+import { textFor } from "@/lib/translation";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { useDirectory } from "../organizations/store";
@@ -12,7 +13,7 @@ type Listing = { profiles: Profile[]; remembered: string | null };
 type Imported = { imported: number; sites: number; skipped: number };
 type Action = { kind: "profiles" } | { kind: "chooseFolder" } | { kind: "import"; profile: string };
 
-export function ChromeImport({ org, ko }: { org: string; ko: boolean }) {
+export function ChromeImport({ org, language }: { org: string; language: "en" | "ko" }) {
   const { directory } = useDirectory();
   const [listing, setListing] = useState<Listing | null>(null);
   const [selected, select] = useState("");
@@ -20,7 +21,7 @@ export function ChromeImport({ org, ko }: { org: string; ko: boolean }) {
   const [error, fail] = useState<unknown>(null);
   const [folder, offerFolder] = useState(false);
   const [result, show] = useState<Imported | null>(null);
-  const t = (en: string, kr: string) => (ko ? kr : en);
+  const t = textFor(language);
   const name = directory?.organizations.find((o) => o.id === org)?.name ?? org;
   const act = <T,>(action: Action) => invoke<T>("browser_chrome_import", { org, action });
   async function run(work: () => Promise<void>, onError?: () => void) {
@@ -49,22 +50,30 @@ export function ChromeImport({ org, ko }: { org: string; ko: boolean }) {
     );
   }
   function summary(r: Imported) {
-    const skipped = r.skipped
-      ? t(
-          ` Skipped ${r.skipped} expired or unsupported.`,
-          ` 만료됐거나 옮길 수 없는 ${r.skipped}개는 뺐어요.`,
-        )
-      : "";
-    return (
-      t(
-        `Imported ${r.imported} cookies for ${r.sites} ${r.sites === 1 ? "site" : "sites"}.`,
-        `사이트 ${r.sites}곳의 쿠키 ${r.imported}개를 가져왔어요.`,
-      ) +
-      skipped +
-      t(
-        " Reload open tabs and check each site's sign-in.",
-        " 열린 탭을 새로고침하고 사이트마다 로그인 상태를 확인하세요.",
-      )
+    const values = { imported: r.imported, sites: r.sites, skipped: r.skipped };
+    if (r.skipped) {
+      if (r.sites === 1)
+        return t(
+          "Imported {imported} cookies for {sites} site. Skipped {skipped} expired or unsupported. Reload open tabs and check each site's sign-in.",
+          "사이트 {sites}곳의 쿠키 {imported}개를 가져왔어요. 만료됐거나 옮길 수 없는 {skipped}개는 뺐어요. 열린 탭을 새로고침하고 사이트마다 로그인 상태를 확인하세요.",
+          values,
+        );
+      return t(
+        "Imported {imported} cookies for {sites} sites. Skipped {skipped} expired or unsupported. Reload open tabs and check each site's sign-in.",
+        "사이트 {sites}곳의 쿠키 {imported}개를 가져왔어요. 만료됐거나 옮길 수 없는 {skipped}개는 뺐어요. 열린 탭을 새로고침하고 사이트마다 로그인 상태를 확인하세요.",
+        values,
+      );
+    }
+    if (r.sites === 1)
+      return t(
+        "Imported {imported} cookies for {sites} site. Reload open tabs and check each site's sign-in.",
+        "사이트 {sites}곳의 쿠키 {imported}개를 가져왔어요. 열린 탭을 새로고침하고 사이트마다 로그인 상태를 확인하세요.",
+        values,
+      );
+    return t(
+      "Imported {imported} cookies for {sites} sites. Reload open tabs and check each site's sign-in.",
+      "사이트 {sites}곳의 쿠키 {imported}개를 가져왔어요. 열린 탭을 새로고침하고 사이트마다 로그인 상태를 확인하세요.",
+      values,
     );
   }
   return (

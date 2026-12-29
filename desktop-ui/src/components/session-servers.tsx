@@ -122,7 +122,8 @@ export function SessionServers({
                     </small>
                   ) : (
                     <ChatLink key={port} projectId={projectId} href={`http://localhost:${port}`}>
-                      localhost:{port}
+                      {"localhost:" as const}
+                      {port}
                       <ExternalLink size={12} />
                     </ChatLink>
                   ),

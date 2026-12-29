@@ -52,8 +52,8 @@ export function providerChoices(
 
 type Choice = ReturnType<typeof providerChoices>[number];
 
-function missingAccountLabel(installed: boolean, ko: boolean) {
-  const t = (en: string, koText: string) => (ko ? koText : en);
+function missingAccountLabel(installed: boolean, language: "en" | "ko") {
+  const t = textFor(language);
   if (!installed) return t("Install CLI", "설치 필요");
   return t("Sign in", "로그인 필요");
 }
@@ -61,15 +61,15 @@ function missingAccountLabel(installed: boolean, ko: boolean) {
 function ProfileStatus({
   accounts,
   installed,
-  ko,
+  language,
   id,
-}: { accounts: Account[]; installed: boolean; ko: boolean; id: string }) {
-  const t = textFor(ko ? "ko" : "en");
+}: { accounts: Account[]; installed: boolean; language: "en" | "ko"; id: string }) {
+  const t = textFor(language);
   const [first] = accounts;
   if (!first) {
     return (
       <span id={id} className="guide-provider-status">
-        {missingAccountLabel(installed, ko)}
+        {missingAccountLabel(installed, language)}
       </span>
     );
   }
@@ -95,7 +95,7 @@ type Props = {
   choices: Choice[];
   selected: RunnerId | null;
   disabled: boolean;
-  ko: boolean;
+  language: "en" | "ko";
   button: typeof Button;
   providerIcon?: ComponentType<{ provider: RunnerId }>;
   onSelect: (choice: Choice) => void;
@@ -105,12 +105,12 @@ export function ProviderCards({
   choices,
   selected,
   disabled,
-  ko,
+  language,
   button: Action,
   providerIcon: ProviderIcon,
   onSelect,
 }: Props) {
-  const t = (en: string, koText: string) => (ko ? koText : en);
+  const t = textFor(language);
   const prefix = useId();
   if (!choices.length) return <output>{t("Loading…", "불러오는 중…")}</output>;
   return (
@@ -132,7 +132,7 @@ export function ProviderCards({
             <ProfileStatus
               accounts={choice.accounts}
               installed={choice.installed}
-              ko={ko}
+              language={language}
               id={statusId}
             />
           </Action>

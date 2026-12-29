@@ -126,3 +126,48 @@ test("a function that happens to be called text is not checked without the langu
   const code = ["import { text } from './format.ts';", "const a = text(value, other);"].join("\n");
   assert.deepEqual(lines("integrations/agent-bridge/format.ts", code), []);
 });
+
+test("screen words need translation or an explicit invariant literal", () => {
+  for (const sample of ["<p>Open</p>", '<button title="Open"/>', '<input aria-label={"Open"}/>']) {
+    assert.deepEqual(lines("desktop-ui/src/example.tsx", sample), [1]);
+  }
+  for (const sample of [
+    '<p>{t("Open","열기")}</p>',
+    '<code>{"Esc" as const}</code>',
+    '<input placeholder={"example" as const}/>',
+  ]) {
+    assert.deepEqual(lines("desktop-ui/src/example.tsx", sample), []);
+  }
+});
+
+test("language branches cannot choose display strings", () => {
+  assert.deepEqual(
+    lines("desktop-ui/src/example.tsx", 'const name = language === "en" ? "Save" : "저장";'),
+    [1],
+  );
+});
+
+test("a local translator cannot switch on a language flag", () => {
+  assert.deepEqual(
+    lines(
+      "desktop-ui/src/example.tsx",
+      'const ko = language === "ko"; const t = (a,b) => ko ? b : a;',
+    ),
+    [1],
+  );
+});
+
+test("a translator cannot use an early return or a language flag parameter", () => {
+  for (const source of [
+    'function label(a,b) { if (language === "ko") return b; return a; }',
+    "const select = (a,b,korean) => korean ? b : a;",
+  ]) {
+    assert.deepEqual(lines("desktop-ui/src/example.tsx", source), [1]);
+  }
+});
+
+test("static template children and values cast to string still need translation", () => {
+  for (const source of ["<p>{`Hello`}</p>", '<img alt={"Hello" as string}/>']) {
+    assert.deepEqual(lines("desktop-ui/src/example.tsx", source), [1]);
+  }
+});

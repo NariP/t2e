@@ -185,7 +185,7 @@ export function ChatPrStack({
                 disabled={!!busy}
                 onClick={() => void run("abort", () => gitOp(sessionId, "abort"))}
               >
-                abort
+                {"abort" as const}
               </Button>
               <Button size="sm" disabled={!!busy} onClick={() => void fix()}>
                 {t("Bot fixes and continues", "봇이 고치고 continue")}
@@ -245,7 +245,7 @@ export function ChatPrStack({
   return (
     <div className="chat-block pr-stack" data-tone={headTone}>
       <div className="pr-stack-head">
-        <strong>PR stack</strong>
+        <strong>{"PR stack" as const}</strong>
         {card.repo && <code>{card.repo}</code>}
         <span className="pr-stack-space" />
         <StatusBadge tone={headTone}>{headLabel}</StatusBadge>
@@ -257,7 +257,7 @@ export function ChatPrStack({
           </span>
           <span className="pr-stack-text">
             <b>{card.root}</b>
-            <small>base</small>
+            <small>{"base" as const}</small>
           </span>
         </li>
         {card.prs.map((p) => {

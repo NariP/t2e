@@ -306,16 +306,17 @@ function CodeBrowser({
           <Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)}>
             <TabsList aria-label={t("View", "보기")}>
               <TabsTrigger value="changes">
-                Changes{changes ? ` ${changes.files.length}` : ""}
+                {"Changes" as const}
+                {changes ? ` ${changes.files.length}` : ""}
               </TabsTrigger>
-              <TabsTrigger value="files">Files</TabsTrigger>
+              <TabsTrigger value="files">{"Files" as const}</TabsTrigger>
             </TabsList>
           </Tabs>
         )}
         {tab === "changes" ? (
           <>
             <p className="code-view-meta">
-              base <code>{changes?.base || "HEAD"}</code>
+              {"base" as const} <code>{changes?.base || "HEAD"}</code>
               <Button
                 variant="ghost"
                 size="icon-xs"

@@ -209,14 +209,14 @@ export const CHAT_CARDS: readonly ChatCard[] = [
   ),
   card("t2e-addon", asText, (source) => <ChatAddonBlock source={source} />),
   card("t2e-chrome-import", asText, (_, { projectId, canExecute }) =>
-    canExecute ? <ChromeImport org={botOwner(projectId)} ko={displayLanguage() === "ko"} /> : null,
+    canExecute ? <ChromeImport org={botOwner(projectId)} language={displayLanguage()} /> : null,
   ),
   card("t2e-browser-request", asText, (source, { projectId, sessionId, canExecute }) =>
     canExecute ? (
       <BrowserRequestCard
         source={source}
         org={botOwner(projectId)}
-        ko={displayLanguage() === "ko"}
+        language={displayLanguage()}
         projectId={projectId}
         sessionId={sessionId}
       />

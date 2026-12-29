@@ -481,7 +481,7 @@ function DesktopApp() {
                 <img
                   className="brand-lockup"
                   src="/brand/t2e-logo.webp"
-                  alt="T2E"
+                  alt={"T2E" as const}
                   width={120}
                   height={42}
                 />
@@ -572,7 +572,7 @@ function DesktopApp() {
                 >
                   <SidebarIcon icon={Search} />
                   <span>{t("Quick find", "빠르게 찾기")}</span>
-                  <kbd>⌘ K</kbd>
+                  <kbd>{"⌘ K" as const}</kbd>
                 </MenuButton>
               </SidebarTooltip>
               <DropdownMenu

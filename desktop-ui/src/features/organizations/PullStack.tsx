@@ -25,14 +25,14 @@ export interface Completed {
 }
 type Props = {
   state: GitState;
-  ko: boolean;
+  language: "en" | "ko";
   done: Completed | null;
   review: (op: "restack" | "push", target: string, upstream: string) => Promise<void>;
 };
 export function PullStack(props: Props) {
   const repo = repositoryFromOrigin(props.state.remote);
   const [opened, open] = useState(false);
-  const t = textFor(props.ko ? "ko" : "en");
+  const t = textFor(props.language);
   if (!repo) return null;
   return (
     <>
@@ -43,8 +43,8 @@ export function PullStack(props: Props) {
     </>
   );
 }
-function Review({ state, ko, done, review, repo }: Props & { repo: string }) {
-  const t = textFor(ko ? "ko" : "en");
+function Review({ state, language, done, review, repo }: Props & { repo: string }) {
+  const t = textFor(language);
   const [options, setOptions] = useState<Artifact[]>([]);
   const [id, choose] = useState("");
   const item = options.find((a) => a.id === id);

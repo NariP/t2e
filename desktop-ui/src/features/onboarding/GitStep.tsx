@@ -6,23 +6,23 @@ import {
 } from "../organizations/GitProfileSettings";
 
 export function GitStep({
-  ko,
+  language,
   organization,
   draft,
   onDraftChange,
   onStatus,
 }: {
-  ko: boolean;
+  language: "en" | "ko";
   organization: string;
   draft: GitDraft;
   onDraftChange: (draft: GitDraft) => void;
   onStatus: (status: GitStatus) => void;
 }) {
-  const t = textFor(ko ? "ko" : "en");
+  const t = textFor(language);
   return (
     <div className="guide-git">
       <GitProfileSettings
-        ko={ko}
+        language={language}
         initialOrg={organization}
         draft={draft}
         onDraftChange={onDraftChange}

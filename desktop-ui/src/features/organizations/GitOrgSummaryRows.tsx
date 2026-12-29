@@ -23,7 +23,7 @@ export function AuthorEditor({
   save,
   editing,
   close,
-  ko,
+  language,
   quick,
   initialName,
   initialEmail,
@@ -31,13 +31,13 @@ export function AuthorEditor({
 }: GitScope & {
   editing: GitProfile | null;
   close: () => void;
-  ko: boolean;
+  language: "en" | "ko";
   quick: boolean;
   initialName?: string;
   initialEmail?: string;
   onDraftFields?: (fields: { name: string; email: string }) => void;
 }) {
-  const t = textFor(ko ? "ko" : "en");
+  const t = textFor(language);
   const [name, setName] = useState(editing?.name ?? initialName ?? "");
   const [email, setEmail] = useState(editing?.email ?? initialEmail ?? "");
   const cli = editing?.cliLogin;
@@ -118,7 +118,7 @@ export function AuthorEditor({
 
 export function GitOrgSummaryRows({
   directory,
-  ko,
+  language,
   expandedOrg,
   busy,
   onOpenOrg,
@@ -126,14 +126,14 @@ export function GitOrgSummaryRows({
   renderPanel,
 }: {
   directory: Directory;
-  ko: boolean;
+  language: "en" | "ko";
   expandedOrg: string;
   busy: boolean;
   onOpenOrg: (orgId: string) => void;
   onRequestUnlink: (orgId: string, profile: GitProfile) => void;
   renderPanel: (orgId: string) => ReactNode;
 }) {
-  const t = textFor(ko ? "ko" : "en");
+  const t = textFor(language);
   return (
     <>
       {directory.organizations.map((orgRow) => {

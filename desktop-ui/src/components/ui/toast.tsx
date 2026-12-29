@@ -1,6 +1,7 @@
 import { type Copy, displayLanguage, errorText } from "@/lib/error-text";
 import { useHostEvent } from "@/lib/host-events";
 import { signals } from "@/lib/signals";
+import { textFor } from "@/lib/translation";
 import { useEffect } from "react";
 import { Toaster as Sonner, toast } from "sonner";
 import { ErrorDetail } from "./error-line";
@@ -8,10 +9,11 @@ import "./toast.css";
 
 export function Toaster() {
   useHostEvent("t2e:storage-check-failed", () => {
-    const message =
-      displayLanguage() === "ko"
-        ? "저장소 검사에 실패했어요. 기존 백업을 보관했고 새 백업은 검사에 통과한 뒤 만들어요."
-        : "The storage check failed. Existing backups were kept. New backups will resume after a successful check.";
+    const t = textFor(displayLanguage());
+    const message = t(
+      "The storage check failed. Existing backups were kept. New backups will resume after a successful check.",
+      "저장소 검사에 실패했어요. 기존 백업을 보관했고 새 백업은 검사에 통과한 뒤 만들어요.",
+    );
     notify(message, { kind: "error", id: "storage-check-failed" });
   });
   signals.warning.useOn(({ message, detail }) => appToast.warning(message, { detail }));

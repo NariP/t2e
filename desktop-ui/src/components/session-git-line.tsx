@@ -41,7 +41,7 @@ export function SessionGitLine({
           className="sg-item sg-warn"
           title={t("Commits behind {base}", "{base}보다 뒤처진 commit", { base: String(git.base) })}
         >
-          {git.behind} behind
+          {git.behind} {"behind" as const}
         </span>
       )}
       {!!git.ahead && (
@@ -49,7 +49,7 @@ export function SessionGitLine({
           className="sg-item"
           title={t("Commits ahead of {base}", "{base}보다 앞선 commit", { base: String(git.base) })}
         >
-          {git.ahead} ahead
+          {git.ahead} {"ahead" as const}
         </span>
       )}
       {git.behind === 0 && !!git.base && !git.inProgress && (
@@ -57,7 +57,7 @@ export function SessionGitLine({
           className="sg-item sg-ok"
           title={t("Compared with {base}", "{base} 기준", { base: git.base })}
         >
-          up to date
+          {"up to date" as const}
         </span>
       )}
       {git.worktree && (

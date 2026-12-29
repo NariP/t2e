@@ -84,7 +84,11 @@ export function resolveWorktreeBuildLock(session: SessionRuntimeMeta): WorktreeB
 
 export function SubagentBadge({ count }: { count: number }) {
   if (count <= 0) return null;
-  return <StatusBadge tone="info">Subagent {count}</StatusBadge>;
+  return (
+    <StatusBadge tone="info">
+      {"Subagent" as const} {count}
+    </StatusBadge>
+  );
 }
 
 export function WorktreeLockChip({ lock }: { lock: WorktreeBuildLockInfo }) {

@@ -30,23 +30,12 @@ export const ADVICE =
 const calleeName = (node) => node.name ?? (node.computed ? null : node.property?.name) ?? null;
 const keyName = (node) => node.name ?? node.value ?? null;
 
-function mentionsKorean(path) {
-  let found = false;
-  path.traverse({
-    StringLiteral({ node }) {
-      if (node.value === "ko") found = true;
-    },
-  });
-  return found;
-}
-
 function isTranslation(path, translators) {
   let child = path;
   for (let parent = path.parentPath; parent; parent = parent.parentPath) {
     if (parent.isCallExpression() && translators.has(calleeName(parent.node.callee)))
       return child.listKey !== "arguments" || child.key !== 0;
     if (parent.isObjectProperty() && keyName(parent.node.key) === "ko") return true;
-    if (parent.isConditionalExpression() && mentionsKorean(parent.get("test"))) return true;
     child = parent;
   }
   return false;

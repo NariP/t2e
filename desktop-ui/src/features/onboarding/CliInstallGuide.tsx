@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { PROVIDERS } from "@/lib/providers";
+import { textFor } from "@/lib/translation";
 import type { RunnerId } from "./model";
 
 type InstallInfo = {
@@ -27,19 +28,19 @@ const INSTALL_INFO: Record<RunnerId, InstallInfo> = {
 };
 
 export function CliInstallGuide({
-  ko,
+  language,
   runner,
   allMissing,
   onRecheck,
   disabled,
 }: {
-  ko: boolean;
+  language: "en" | "ko";
   runner: RunnerId | null;
   allMissing: boolean;
   onRecheck: () => void;
   disabled: boolean;
 }) {
-  const t = (en: string, koText: string) => (ko ? koText : en);
+  const t = textFor(language);
   const targets: RunnerId[] = runner ? [runner] : PROVIDERS;
   if (!runner && !allMissing) return null;
   return (

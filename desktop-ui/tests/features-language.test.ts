@@ -273,7 +273,7 @@ test("the GitHub sign-in buttons follow the language they are given", async (t) 
       t,
       {
         setup: `import { GitHubLogin } from "./features/organizations/GitHubLogin";`,
-        component: `<GitHubLogin org="work" ko={${language === "ko"}} busy={false} onBusy={() => {}} onConnected={async () => {}} />`,
+        component: `<GitHubLogin org="work" language="${language}" busy={false} onBusy={() => {}} onConnected={async () => {}} />`,
         replies: { gh_accounts: () => ["octo"] },
         ready: { en: "Connect @octo", ko: "@octo 연결" },
         expected: { en: [], ko: [] },
@@ -330,7 +330,6 @@ test("the Git actions card follows the language it is given", async (t) => {
 
 test("the connection guide steps follow the guide language", async (t) => {
   for (const language of ["en", "ko"] as const) {
-    const ko = language === "ko";
     const { pool } = await render(
       t,
       {
@@ -339,25 +338,26 @@ test("the connection guide steps follow the guide language", async (t) => {
           import { Button } from "./components/ui/button";
           window.Button = Button;
         `,
-        component: `<><GuideStepper step={4} ko={${ko}} /><GuideActions button={window.Button} step={4} ko={${ko}} busy={false} disabled={false} paired={false} ready={false} go={() => {}} connect={() => {}} onContinueLanguage={() => {}} finish={() => {}} /></>`,
+        component: `<><GuideStepper step={4} language="${language}" /><GuideActions button={window.Button} step={4} language="${language}" busy={false} disabled={false} paired={false} ready={false} go={() => {}} connect={() => {}} onContinueLanguage={() => {}} finish={() => {}} /></>`,
         ready: { en: "Git profile (optional)", ko: "Git 프로필 (선택)" },
         expected: { en: [], ko: [] },
       },
       language,
     );
-    const expected = ko
-      ? [
-          "Git 프로필 (선택)",
-          "GitHub에 로그인하거나 이 조직에서 쓸 Git 작성자를 추가하세요.",
-          "이전",
-          "나중에 연결",
-        ]
-      : [
-          "Git profile (optional)",
-          "Sign in to GitHub or add a Git author for this organization.",
-          "Back",
-          "Maybe later",
-        ];
+    const expected =
+      language === "ko"
+        ? [
+            "Git 프로필 (선택)",
+            "GitHub에 로그인하거나 이 조직에서 쓸 Git 작성자를 추가하세요.",
+            "이전",
+            "나중에 연결",
+          ]
+        : [
+            "Git profile (optional)",
+            "Sign in to GitHub or add a Git author for this organization.",
+            "Back",
+            "Maybe later",
+          ];
     for (const text of expected) assert.ok(pool().includes(text), `${language}: ${text}`);
   }
 });

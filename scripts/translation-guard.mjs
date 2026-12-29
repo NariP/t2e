@@ -91,17 +91,101 @@ export function visitTranslations(file, code, visit, direct = []) {
     else if (callee.type === "CallExpression" && factories.has(callee.callee.name)) visit(node);
   };
   traverse(ast, { CallExpression: check, OptionalCallExpression: check });
+  return ast;
+}
+
+const visible = new Set([
+  "aria-label",
+  "aria-description",
+  "aria-valuetext",
+  "title",
+  "placeholder",
+  "alt",
+  "label",
+  "description",
+]);
+
+function languageTest(path) {
+  const node = path.node;
+  if (path.isBinaryExpression() && ["==", "===", "!=", "!=="].includes(node.operator)) {
+    return [node.left, node.right].some((side) => ["ko", "en"].includes(side.value));
+  }
+  if (path.isIdentifier()) {
+    if (/^(?:ko|isKorean|isEnglish|isKo|isEn)$/iu.test(node.name)) return true;
+    const binding = path.scope.getBinding(node.name);
+    if (binding?.path.isVariableDeclarator() && binding.path.get("init").isBinaryExpression())
+      return languageTest(binding.path.get("init"));
+  }
+  return path.isMemberExpression() && node.property.name === "ko";
+}
+
+function inspectScreen(ast, problems) {
+  const check = (node) => {
+    if (node && /\p{L}/u.test(node.value.cooked ?? node.value))
+      problems.push({ line: node.loc.start.line });
+  };
+  const checkLiteral = (node) => {
+    if (node?.type === "StringLiteral") check(node);
+    if (node?.type === "TemplateLiteral" && !node.expressions.length) check(node.quasis[0]);
+    if (node?.type === "TSAsExpression" && node.typeAnnotation.typeName?.name !== "const")
+      checkLiteral(node.expression);
+  };
+  const checkChoice = (path, left, right) => {
+    if (!left || !right) return;
+    const params = path.getFunctionParent()?.node.params ?? [];
+    const forwardsParameters =
+      params.length >= 2 &&
+      [left, right].every(
+        (arm) => arm.type === "Identifier" && params.some((param) => param.name === arm.name),
+      );
+    const flag = path.get("test");
+    const localFlag =
+      flag.isIdentifier() && /^(?:is)?(?:korean|english|ko|en)$/iu.test(flag.node.name);
+    if (!languageTest(flag) && !(localFlag && forwardsParameters)) return;
+    if (isFixedText(left) && isFixedText(right)) {
+      if ([left, right].every((arm) => /^[a-z]{2}-[A-Z]{2}$/u.test(arm.value))) return;
+    } else if (!forwardsParameters) return;
+    problems.push({ line: path.node.loc.start.line });
+  };
+  const returned = (node) => {
+    const statement = node?.type === "BlockStatement" ? node.body[0] : node;
+    return statement?.type === "ReturnStatement" ? statement.argument : undefined;
+  };
+  traverse(ast, {
+    JSXText({ node }) {
+      check(node);
+    },
+    JSXAttribute({ node }) {
+      if (!visible.has(node.name.name)) return;
+      const value = node.value;
+      const literal = value?.type === "JSXExpressionContainer" ? value.expression : value;
+      checkLiteral(literal);
+    },
+    JSXExpressionContainer({ node, parent }) {
+      if (parent.type !== "JSXAttribute") checkLiteral(node.expression);
+    },
+    ConditionalExpression(path) {
+      checkChoice(path, path.node.consequent, path.node.alternate);
+    },
+    IfStatement(path) {
+      const other = path.node.alternate ?? path.getNextSibling()?.node;
+      checkChoice(path, returned(path.node.consequent), returned(other));
+    },
+  });
 }
 
 export function inspect(file, code) {
   const problems = [];
-  visitTranslations(file, code, (node) => {
+  const ast = visitTranslations(file, code, (node) => {
     const [first, second] = node.arguments;
     const isSpread = first?.type === "SpreadElement" || second?.type === "SpreadElement";
     if (!isSpread && node.arguments.length < 2) return;
     if (isSpread || !isFixedText(first) || !isFixedText(second))
       problems.push({ line: node.loc.start.line });
   });
+  if (file.startsWith("desktop-ui/src/") && !file.endsWith("/lib/translation.ts")) {
+    inspectScreen(ast, problems);
+  }
   return problems;
 }
 

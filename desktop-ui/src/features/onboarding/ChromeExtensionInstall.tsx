@@ -1,20 +1,21 @@
 import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
+import { textFor } from "@/lib/translation";
 import { useState } from "react";
 import { revealChromeExtension } from "./bridge";
 
 export function ChromeExtensionInstall({
-  ko,
+  language,
   packagePath,
   disabled,
   onError,
 }: {
-  ko: boolean;
+  language: "en" | "ko";
   packagePath: string;
   disabled: boolean;
   onError: (cause: unknown) => void;
 }) {
-  const t = (en: string, koText: string) => (ko ? koText : en);
+  const t = textFor(language);
   const [copied, setCopied] = useState(false);
   const openFinder = async () => {
     try {

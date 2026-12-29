@@ -4,6 +4,7 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { clearFailure, notifyFailure } from "@/components/ui/toast";
 import { type Copy, errorMessage } from "@/lib/error-text";
+import { textFor } from "@/lib/translation";
 import { useAction } from "@/lib/use-action";
 import { useCallback, useEffect, useState } from "react";
 import { useDirectory } from "../organizations/store";
@@ -44,8 +45,8 @@ export function ChromePicker({
   autoOpen?: boolean;
   onPaired?: (org: string) => void;
 }) {
-  const ko = state.language === "ko";
-  const t = (en: string, koText: string) => (ko ? koText : en);
+  const language = state.language ?? "en";
+  const t = textFor(language);
   const [candidates, setCandidates] = useState<ChromeProfile[] | null>(null);
   const [pending, setPending] = useState<PendingPair | null>(null);
   const [notice, setNotice] = useState("");
@@ -158,19 +159,19 @@ export function ChromePicker({
         <div>
           <p className="text-[13px] leading-relaxed text-muted-foreground">
             {t(
-              `Open the T2E extension in ${pending.profile.name} and enter this code.`,
-              `${pending.profile.name}에서 티투이 확장을 열고 코드를 입력하세요.`,
+              "Open the T2E extension in {profile} and enter this code.",
+              "{profile}에서 티투이 확장을 열고 코드를 입력하세요.",
+              { profile: pending.profile.name },
             )}
           </p>
           <output className="text-[13px] text-muted-foreground">{pending.ticket.code}</output>
           <p className="text-[13px] leading-relaxed text-muted-foreground">
-            {t(
-              `Valid for ${pending.ticket.expiresInSeconds} seconds.`,
-              `유효 시간 ${pending.ticket.expiresInSeconds}초`,
-            )}
+            {t("Valid for {seconds} seconds.", "유효 시간 {seconds}초", {
+              seconds: pending.ticket.expiresInSeconds,
+            })}
           </p>
           <ChromeExtensionInstall
-            ko={ko}
+            language={language}
             packagePath={pending.ticket.packagePath}
             disabled={task.busy}
             onError={(cause) =>
@@ -244,8 +245,8 @@ export function ScopedChrome({
 }: { state: GuideState; autoOpen?: boolean; onPaired?: (org: string) => void }) {
   const { directory, error } = useDirectory();
   const [selection, setSelection] = useState("");
-  const ko = state.language === "ko";
-  const t = (en: string, koText: string) => (ko ? koText : en);
+  const language = state.language ?? "en";
+  const t = textFor(language);
   if (error)
     return (
       <ErrorLine

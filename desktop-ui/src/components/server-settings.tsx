@@ -316,7 +316,7 @@ function OrganizationServers({
                 disabled={busy}
                 maxLength={80}
                 value={name}
-                placeholder="tokyo-worker-01"
+                placeholder={"tokyo-worker-01" as const}
                 onChange={(e) => setCustomName(e.target.value)}
               />
             </label>
@@ -336,7 +336,7 @@ function OrganizationServers({
                   disabled={busy}
                   maxLength={128}
                   value={manualAlias}
-                  placeholder="prod-tokyo"
+                  placeholder={"prod-tokyo" as const}
                   onChange={(e) => setManualAlias(e.target.value)}
                 />
               </label>

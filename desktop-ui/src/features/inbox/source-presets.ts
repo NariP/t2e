@@ -4,6 +4,7 @@ import {
   notificationIds,
   notifications,
 } from "#notification-declarations";
+import type { Text } from "../../lib/translation.ts";
 import { type Artifact, type ServiceId, serviceBundle } from "../artifacts/author.ts";
 import type { Account } from "../organizations/policy.ts";
 
@@ -129,19 +130,16 @@ export function sourceAccounts(
   });
 }
 
-export function accountGuide(
-  accounts: Account[],
-  org: string,
-  service: string,
-  language: "en" | "ko",
-) {
+export function accountGuide(accounts: Account[], org: string, service: string, t: Text) {
   if (!targetGuide(service) || hasActiveAccountForService(accounts, org, service)) return "";
   if (hasReconnectAccountForService(accounts, org, service)) {
-    return language === "ko"
-      ? "이관된 계정이 있어요. 계정·금고에서 키를 다시 입력하면 바로 연결할 수 있어요."
-      : "Re-enter the migrated account key in Accounts & Vault to reconnect.";
+    return t(
+      "Re-enter the migrated account key in Accounts & Vault to reconnect.",
+      "이관된 계정이 있어요. 계정·금고에서 키를 다시 입력하면 바로 연결할 수 있어요.",
+    );
   }
-  return language === "ko"
-    ? "계정·금고에 이 서비스의 API 키를 등록해 주세요."
-    : "Add an API key for this service in Accounts & Vault.";
+  return t(
+    "Add an API key for this service in Accounts & Vault.",
+    "계정·금고에 이 서비스의 API 키를 등록해 주세요.",
+  );
 }

@@ -7,6 +7,7 @@ import { ignoreOptional } from "@/lib/error-text";
 import { usePackSwitch } from "@/lib/language-packs";
 import { applyProfileLanguage } from "@/lib/profile-language";
 import { startingLanguage } from "@/lib/system-language";
+import { textFor } from "@/lib/translation";
 import { isTauri } from "@tauri-apps/api/core";
 import {
   type ReactNode,
@@ -80,12 +81,10 @@ export function ConnectionGuide({ children }: { children?: ReactNode }) {
       else if (reason === "startup") setOpen(startup);
       else if (finished && previousFinished === false) {
         setOpen(false);
-        appToast.success(
-          (state.language ?? defaultLanguage()) === "ko"
-            ? "연결 가이드를 마쳤어요."
-            : "Setup complete.",
-          { id: "onboarding-complete" },
-        );
+        const t = textFor(state.language ?? defaultLanguage());
+        appToast.success(t("Setup complete.", "연결 가이드를 마쳤어요."), {
+          id: "onboarding-complete",
+        });
       }
       previousFinished = finished;
     }

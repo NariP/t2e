@@ -241,23 +241,23 @@ export function ChatGit({
                 disabled={!!busy}
                 onClick={() => void op("continue")}
               >
-                continue
+                {"continue" as const}
               </Button>
               <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void op("abort")}>
-                abort
+                {"abort" as const}
               </Button>
             </>
           )}
           {rewritten && (
             <>
               <Button size="sm" disabled={!!busy} onClick={() => void op("push")}>
-                push --force-with-lease
+                {"push --force-with-lease" as const}
               </Button>
               <Button size="sm" variant="outline" disabled={!!busy} onClick={() => view()}>
                 {t("View in code", "코드에서 보기")}
               </Button>
               <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void op("reset")}>
-                reset
+                {"reset" as const}
               </Button>
             </>
           )}

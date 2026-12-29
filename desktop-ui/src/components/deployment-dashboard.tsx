@@ -642,7 +642,7 @@ export function DeploymentDashboard({
                             "{account} 저장소 주소",
                             { account: s.account.label },
                           )}
-                          placeholder="owner/repository"
+                          placeholder={"owner/repository" as const}
                           required
                         />
                       </label>

@@ -944,7 +944,7 @@ export function ProjectWorkspace({
               {engines?.nodeNotice && <output>{engines.nodeNotice}</output>}
               <div className="engine-status">
                 <span className={engines?.claude.subscription ? "ready" : ""}>
-                  Claude Code ·{" "}
+                  {"Claude Code ·" as const}{" "}
                   {engineStatus(
                     engines?.claude,
                     t("Subscription sign-in needed", "구독 로그인 필요"),
@@ -952,7 +952,7 @@ export function ProjectWorkspace({
                   )}
                 </span>
                 <span className={engines?.codex.subscription ? "ready" : ""}>
-                  Codex ·{" "}
+                  {"Codex ·" as const}{" "}
                   {engineStatus(
                     engines?.codex,
                     t("ChatGPT sign-in needed", "ChatGPT 로그인 필요"),
@@ -1060,7 +1060,7 @@ export function ProjectWorkspace({
                           <img
                             className="project-greeting-avatar"
                             src="/brand/t2e-face-128.webp"
-                            alt="T2E"
+                            alt={"T2E" as const}
                           />
                           <h3>
                             {t("What should we do in {name}?", "{name}에서 무엇을 할까요?", {

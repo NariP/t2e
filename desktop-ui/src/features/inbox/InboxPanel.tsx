@@ -108,7 +108,7 @@ export function Sources({
   )?.keyId;
   const available = sourceAccounts(accounts, org, service, boundId);
   const guide = targetGuide(service);
-  const hint = accountGuide(accounts, org, service, language);
+  const hint = accountGuide(accounts, org, service, t);
   const { reads, replies } = sourceActions(item);
   function pick(value: string) {
     const found = selectedConnector(options, value);
@@ -141,7 +141,7 @@ export function Sources({
           account,
           accounts: available,
           boundId,
-          language,
+          t,
           onInstall: (installed) => {
             setItems((rows) => [...rows, installed]);
             idSet(installed.id);
@@ -684,6 +684,7 @@ function OrganizationInbox({
   );
 }
 export default function InboxPanel({ language = "en" }: { language?: Language }) {
+  const t = textFor(language);
   const { directory, error } = useDirectory();
   const [chosen, setChosen] = useState("");
   const org =
@@ -692,22 +693,23 @@ export default function InboxPanel({ language = "en" }: { language?: Language })
     <section className="notification-inbox tool-pane">
       <div className="inbox-heading">
         <div>
-          <h2>{language === "ko" ? "알림함" : "Inbox"}</h2>
+          <h2>{t("Inbox", "알림함")}</h2>
           <p className="text-[13px] leading-relaxed text-muted-foreground">
-            {language === "ko"
-              ? "멘션, 메일, 댓글을 플랫폼별로 모았어요."
-              : "Mentions, mail and comments by platform."}
+            {t(
+              "Mentions, mail and comments by platform.",
+              "멘션, 메일, 댓글을 플랫폼별로 모았어요.",
+            )}
           </p>
         </div>
         <div className="tool-controls">
           <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
-            {language === "ko" ? "알림 조직" : "Inbox organization"}
+            {t("Inbox organization", "알림 조직")}
             <Select
-              label={language === "ko" ? "알림 조직" : "Inbox organization"}
+              label={t("Inbox organization", "알림 조직")}
               value={org}
               onValueChange={setChosen}
               options={[
-                { value: "", label: language === "ko" ? "조직 선택" : "Select an organization" },
+                { value: "", label: t("Choose an organization", "조직 선택") },
                 ...(directory?.organizations.map((v) => ({ value: v.id, label: v.name })) ?? []),
               ]}
             />

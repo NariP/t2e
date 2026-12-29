@@ -19,7 +19,7 @@ test("Korean in a screen counts unless it is the Korean side of a translation", 
     ");",
     "const note = `총 ${n}개`;",
   ].join("\n");
-  assert.deepEqual(inspect("desktop-ui/src/example.tsx", code), [2, 6, 7, 12]);
+  assert.deepEqual(inspect("desktop-ui/src/example.tsx", code), [2, 5, 6, 7, 12]);
 });
 
 test("the English side of a translation may not hold Korean, and a renamed translator still counts as one", () => {

@@ -46,7 +46,9 @@ export function ChatBotTasks({ id, sessionId: chatId }: { id: string; sessionId:
     <section className="chat-block bot-tasks-block" aria-label={`${bot.name} task`}>
       <div className="bot-tasks-summary">
         <BotAvatar spec={normalizeAvatar(bot.avatar, bot.id)} mood="idle" size={22} />
-        <strong>{bot.name} · task</strong>
+        <strong>
+          {bot.name} {"· task" as const}
+        </strong>
         <span>
           {botTaskSummary({ ...counts, today: 0 })}
           {open.length > 0 &&

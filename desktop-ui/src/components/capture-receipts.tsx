@@ -153,7 +153,7 @@ export function CaptureReceipts({
             {r.afterRoutine
               ? t("After the preceding task is done", "선행 작업 완료 후")
               : formatDateTime(r.nextRun)}{" "}
-            · Mac
+            {"· Mac" as const}
           </span>
           <small>
             {t("Runs while the Mac and T2E are on", "Mac과 티투이가 켜져 있을 때 실행")}

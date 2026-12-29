@@ -23,7 +23,7 @@ const cancel = (id: string) => invoke<void>("gh_login_cancel", { id });
 
 export function GitHubLogin({
   org,
-  ko,
+  language,
   busy,
   onBusy,
   repository,
@@ -32,11 +32,11 @@ export function GitHubLogin({
   repository?: string | null;
   onConnected?: () => Promise<void>;
   org: string;
-  ko: boolean;
+  language: "en" | "ko";
   busy: boolean;
   onBusy: (busy: boolean) => void;
 }) {
-  const t = textFor(ko ? "ko" : "en");
+  const t = textFor(language);
   const [accounts, setAccounts] = useState<string[] | null>(null);
   const [manual, setManual] = useState(false);
   useEffect(() => {
@@ -71,9 +71,13 @@ export function GitHubLogin({
     const fallback = t("Could not connect to GitHub.", "GitHub에 연결하지 못했어요.");
     if (typeof cause === "string" && cause.includes("brew install gh")) {
       setError(
-        ko ? cause : "Install GitHub CLI with brew install gh or add a PAT in Accounts & Vault.",
+        t(
+          "Install {cli} with brew install gh or add a PAT in Accounts & Vault.",
+          "{cli}가 필요해요. brew install gh로 설치하거나 계정·금고에서 PAT를 등록하세요.",
+          { cli: "GitHub CLI" },
+        ),
       );
-    } else setError(errorMessage(cause, fallback, ko ? "ko" : "en"));
+    } else setError(errorMessage(cause, fallback, language));
   };
   async function choose(login: string) {
     onBusy(true);

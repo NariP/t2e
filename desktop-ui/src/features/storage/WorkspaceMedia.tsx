@@ -3,6 +3,7 @@ import { ErrorLine } from "@/components/ui/error-line";
 import { FileButton } from "@/components/ui/file-button";
 import { attempt } from "@/lib/attempt";
 import { formatBytes } from "@/lib/format";
+import { textFor } from "@/lib/translation";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { readMediaChunk } from "./media-chunk";
@@ -46,6 +47,7 @@ export function Preview({
   zoom,
   language,
 }: { asset: Asset; thread: string; zoom: number; language: Language }) {
+  const t = textFor(language);
   const [src, setSrc] = useState("");
   const [error, setError] = useState("");
   const type = contentType(asset.name);
@@ -75,9 +77,7 @@ export function Preview({
   if (error) return <ErrorLine>{error}</ErrorLine>;
   if (!src)
     return (
-      <output className="text-[13px] text-muted-foreground">
-        {language === "ko" ? "여는 중…" : "Opening…"}
-      </output>
+      <output className="text-[13px] text-muted-foreground">{t("Opening…", "여는 중…")}</output>
     );
   if (type.startsWith("image/"))
     return (
@@ -106,7 +106,7 @@ export function Preview({
     );
   return (
     <a href={src} download={asset.name}>
-      {language === "ko" ? "파일 저장" : "Save file"} · {asset.name}
+      {t("Save file", "파일 저장")} · {asset.name}
     </a>
   );
 }
@@ -129,7 +129,7 @@ export function Gallery({
 }) {
   const modal = useRef<HTMLDialogElement>(null);
   const [zoom, setZoom] = useState(100);
-  const t = (en: string, ko: string) => (language === "ko" ? ko : en);
+  const t = textFor(language);
   useEffect(() => {
     modal.current?.showModal();
   }, []);
@@ -207,7 +207,7 @@ export function WorkspaceMedia({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const active = useRef(false);
-  const t = (en: string, ko: string) => (language === "ko" ? ko : en);
+  const t = textFor(language);
   useEffect(() => {
     current.current = threadId;
     let live = true;

@@ -311,7 +311,7 @@ export function AddonsManager() {
                 <span className="sr-only">{t("Git address", "Git 주소")}</span>
                 <Input
                   value={url}
-                  placeholder="https://github.com/..."
+                  placeholder={"https://github.com/..." as const}
                   onChange={(e) => setUrl(e.target.value)}
                 />
               </label>

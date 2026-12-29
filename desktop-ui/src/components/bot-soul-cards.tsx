@@ -78,7 +78,9 @@ export function SoulChangeNoticeBanner({
       <div className="soul-change-head">
         <strong>{t("The bot edited its SOUL", "봇이 SOUL을 수정했습니다")}</strong>
         <StatusBadge tone="info">
-          v{notice.beforeRev} → v{notice.afterRev}
+          {"v" as const}
+          {notice.beforeRev} {"→ v" as const}
+          {notice.afterRev}
         </StatusBadge>
         <div className="soul-change-actions">
           <Button

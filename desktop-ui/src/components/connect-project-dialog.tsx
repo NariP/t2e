@@ -70,7 +70,7 @@ export function ConnectProjectDialog({
             {t("Project folder", "프로젝트 폴더")}
             <Input
               value={path}
-              placeholder="/Users/…/my-project"
+              placeholder={"/Users/…/my-project" as const}
               onChange={(e) => setPath(e.target.value)}
             />
           </label>

@@ -3,7 +3,6 @@
     " (instead of {model})": [
       "model"
     ],
-    " Reload open tabs and check each site's sign-in.": [],
     " are available after connecting a project.": [],
     " attempts": [],
     " · 1 tool": [],
@@ -110,6 +109,7 @@
     "Actions from other add-ons or unregistered actions do not run.": [],
     "Actions the bot must never take, and the limits it keeps.": [],
     "Active": [],
+    "Active Open Threads": [],
     "Actual field": [],
     "Actual local records": [],
     "Actual spending on video and music APIs is counted separately once connected.": [],
@@ -118,6 +118,7 @@
     "Add a key": [],
     "Add a to-do from the notification": [],
     "Add account": [],
+    "Add an API key for this service in Accounts & Vault.": [],
     "Add an account space for playback first.": [],
     "Add another key": [],
     "Add author": [],
@@ -665,6 +666,7 @@
     "Choose a T2E playlist to add to": [],
     "Choose a board": [],
     "Choose a bot on the Bots page to see its work here.": [],
+    "Choose a bound account for this source.": [],
     "Choose a chat linked to this project.": [],
     "Choose a chat that finished running in its original app. It continues in the same session and work folder.": [],
     "Choose a command": [],
@@ -753,6 +755,7 @@
     "Chrome extension connection": [],
     "Chrome login import": [],
     "Chrome profile": [],
+    "Chrome profiles": [],
     "Chrome profiles (by organization)": [],
     "Chrome tab opened. Review this page's actions in the extension popup.": [],
     "City": [],
@@ -934,6 +937,9 @@
     "Connect {provider} sign-in to read mail": [
       "provider"
     ],
+    "Connect {service}": [
+      "service"
+    ],
     "Connect {service} notifications": [
       "service"
     ],
@@ -1047,6 +1053,7 @@
     "Could not check for event updates.": [],
     "Could not clear the tasks.": [],
     "Could not complete Chrome pairing.": [],
+    "Could not complete the connection step.": [],
     "Could not complete the open thread.": [],
     "Could not connect to GitHub.": [],
     "Could not copy.": [],
@@ -1059,6 +1066,7 @@
     "Could not hand it back.": [],
     "Could not load add-on settings.": [],
     "Could not load balances.": [],
+    "Could not load connection settings.": [],
     "Could not load flows.": [],
     "Could not load language packs.": [],
     "Could not load organizations.": [],
@@ -1726,6 +1734,24 @@
     "Imported {count}.": [
       "count"
     ],
+    "Imported {imported} cookies for {sites} site. Reload open tabs and check each site's sign-in.": [
+      "imported",
+      "sites"
+    ],
+    "Imported {imported} cookies for {sites} site. Skipped {skipped} expired or unsupported. Reload open tabs and check each site's sign-in.": [
+      "imported",
+      "sites",
+      "skipped"
+    ],
+    "Imported {imported} cookies for {sites} sites. Reload open tabs and check each site's sign-in.": [
+      "imported",
+      "sites"
+    ],
+    "Imported {imported} cookies for {sites} sites. Skipped {skipped} expired or unsupported. Reload open tabs and check each site's sign-in.": [
+      "imported",
+      "sites",
+      "skipped"
+    ],
     "Importing…": [],
     "In Today or a project chat, say “Create a bot to take on this work.” T2E shows a bot proposal card.": [],
     "In progress": [],
@@ -1739,6 +1765,7 @@
     ],
     "Inactive": [],
     "Inbox": [],
+    "Inbox organization": [],
     "Include direct messages and mentions": [],
     "Include hidden": [],
     "Includes HTML, CSS, images and local scripts. Outside APIs and sign-ins don't run in this preview.": [],
@@ -1760,6 +1787,9 @@
     "Install guide": [],
     "Install the extension": [],
     "Install the selected CLI first, then check again.": [],
+    "Install {cli} with brew install gh or add a PAT in Accounts & Vault.": [
+      "cli"
+    ],
     "Installed add-ons": [],
     "Installed skills can be managed in the Mac app.": [],
     "Installed {name}.": [
@@ -1988,6 +2018,7 @@
     ],
     "Mentioned you": [],
     "Mentions": [],
+    "Mentions, mail and comments by platform.": [],
     "Mentions, mail and comments, gathered by platform.": [],
     "Menu": [],
     "Menu · Drag to move": [],
@@ -2356,6 +2387,9 @@
     "Open terminal": [],
     "Open terminals": [],
     "Open the HTTPS remote address shown in T2E settings.": [],
+    "Open the T2E extension in {profile} and enter this code.": [
+      "profile"
+    ],
     "Open the browser panel": [],
     "Open the collaboration board from an active project chat.": [],
     "Open the console for {name}": [
@@ -2398,6 +2432,7 @@
     "Opening the browser does not guarantee being signed in or automated control. Adding an account does not switch the account agents run with.": [],
     "Opening the chat…": [],
     "Opening the page…": [],
+    "Opening…": [],
     "Optimizing the chat · This may take a few minutes": [],
     "Optional · One path per line": [],
     "Orange": [],
@@ -2564,6 +2599,7 @@
       "files",
       "pricing"
     ],
+    "Prior base commit": [],
     "Privacy mode": [],
     "Process video and images": [],
     "Production": [],
@@ -2623,6 +2659,7 @@
       "name"
     ],
     "Rate answer": [],
+    "Re-enter the migrated account key in Accounts & Vault to reconnect.": [],
     "Read": [],
     "Read a file": [],
     "Read a web page": [],
@@ -2792,6 +2829,7 @@
     "Repeated {count} times": [
       "count"
     ],
+    "Replace remote head only if it still equals": [],
     "Replies to the original thread as {account}. Nothing is sent until you press send.": [
       "account"
     ],
@@ -2842,6 +2880,7 @@
     "Resize panel {number}": [
       "number"
     ],
+    "Resolve conflicting files and continue, or abort the rebase.": [],
     "Resolve the files below, git add them, then continue. Abort returns to where you started.": [],
     "Responsibility": [],
     "Restack done": [],
@@ -2974,6 +3013,7 @@
     "Save choices": [],
     "Save credential binding": [],
     "Save edit": [],
+    "Save file": [],
     "Save flow": [],
     "Save flow template": [],
     "Save in vault": [],
@@ -3091,6 +3131,9 @@
     "Select a GitHub account for this repository.": [],
     "Select a connector": [],
     "Select a profile": [],
+    "Select one currency amount on a billing page this add-on declares: {services}.": [
+      "services"
+    ],
     "Send": [],
     "Send a message or open an existing chat to get a link to it.": [],
     "Send again": [],
@@ -3489,6 +3532,7 @@
     "The speech recognition service isn't responding. {fallback}": [
       "fallback"
     ],
+    "The storage check failed. Existing backups were kept. New backups will resume after a successful check.": [],
     "The tab names and tab contents don't match in number.": [],
     "The task is done. Summarizing the results…": [],
     "The task is waiting for your answer. Answer in the task, then continue.": [],
@@ -3746,6 +3790,9 @@
     "Uses the project's connections and tools · Asks permission per task": [],
     "Using its own sign-in home": [],
     "Using repository permissions": [],
+    "Valid for {seconds} seconds.": [
+      "seconds"
+    ],
     "Value": [],
     "Vault key alias (optional for local)": [],
     "Verification code": [],
@@ -3954,7 +4001,6 @@
     "e.g. Personal MiniMax": [],
     "e.g. qwen2.5-coder:32b": [],
     "e.g. team.model": [],
-    "en": [],
     "localhost:{port} on the Mac": [
       "port"
     ],
@@ -4095,6 +4141,9 @@
     "{count} times · {date}": [
       "count",
       "date"
+    ],
+    "{count} tokens": [
+      "count"
     ],
     "{count} turns": [
       "count"

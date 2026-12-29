@@ -73,7 +73,7 @@ type ConnectionProps = Pick<Props, "onAnswer"> & {
 };
 function Connection({ directory, projectPath, org, busy, setBusy, onAnswer }: ConnectionProps) {
   const t = useText();
-  const ko = useSyncExternalStore(watchDisplayLanguage, displayLanguage, displayLanguage) === "ko";
+  const language = useSyncExternalStore(watchDisplayLanguage, displayLanguage, displayLanguage);
   const { paths, error, bindings } = useRepositories(directory, org);
   const [path, setPath] = useState(
     () => bindings.find((b) => b.repository === projectPath)?.repository ?? "",
@@ -167,7 +167,7 @@ function Connection({ directory, projectPath, org, busy, setBusy, onAnswer }: Co
           <GitHubLogin
             key={path}
             org={org}
-            ko={ko}
+            language={language}
             busy={busy}
             onBusy={setBusy}
             repository={repository}
