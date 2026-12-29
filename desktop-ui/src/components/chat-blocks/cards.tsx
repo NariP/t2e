@@ -30,6 +30,7 @@ import { ChatFlow } from "./flow";
 import { ChatGit, gitCardSchema } from "./git";
 import { ChatHandoff } from "./handoff";
 import { ChatNext, nextSchema } from "./next";
+import { ChatPermission, permissionSchema } from "./permission";
 import { ChatPlan } from "./plan";
 import { ChatPrStack, prStackSchema } from "./pr-stack";
 import { RepeatSuggestion } from "./repeat-suggestion";
@@ -249,6 +250,11 @@ export const CHAT_CARDS: readonly ChatCard[] = [
   card("t2e-addon-draft", addonDraftId, (id, { canExecute }) => (
     <ChatAddonDraft id={id} canExecute={canExecute} />
   )),
+  card(
+    "t2e-permission",
+    (source) => parseBlock(permissionSchema, source),
+    () => <ChatPermission />,
+  ),
 ];
 
 const byLanguage = new Map(CHAT_CARDS.map((entry) => [entry.language, entry]));

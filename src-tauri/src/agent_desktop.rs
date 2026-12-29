@@ -131,9 +131,16 @@ fn unknown_result() -> Value {
     }})
 }
 
+fn is_denied(value: &Value) -> bool {
+    value["ok"] == false && value["error"]["code"] == "PERM_DENIED"
+}
+
+pub(crate) fn permission_denied(value: &Value) -> bool {
+    is_denied(value) || value.get("postObservation").is_some_and(permission_denied)
+}
+
 fn enrich_permission_error(value: &mut Value) {
-    let is_denied = value["ok"] == false && value["error"]["code"] == "PERM_DENIED";
-    if is_denied {
+    if is_denied(value) {
         if let Some(error) = value.get_mut("error").and_then(Value::as_object_mut) {
             error.insert("settingsUrl".into(), json!(ACCESSIBILITY_SETTINGS_URL));
             error.insert("guidance".into(), json!(ACCESSIBILITY_GUIDANCE));

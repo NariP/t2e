@@ -342,6 +342,48 @@ test("a message Tii wrote is shown whole and is sent from its own line", async (
   }
 });
 
+test("a refused Accessibility permission adds a line above the result that opens the setting", async () => {
+  const opened = [];
+  const state = {
+    work: WORK,
+    status: "done",
+    detail: "Could not control Notes",
+    needsAccessibility: true,
+    language: "en",
+  };
+  const app = await mountOverlay(() => state, {
+    open_accessibility_settings: () => {
+      opened.push("settings");
+    },
+  });
+  try {
+    const line = () => app.doc.querySelector("[data-permission]");
+    await app.find(line, "permission line");
+    assert.equal(line().textContent, "Accessibility permission neededOpen Settings");
+    assert.ok(!KOREAN.test(line().outerHTML));
+    const result = app.doc.querySelector("[data-activity-text]");
+    assert.equal(result.textContent, "Could not control Notes");
+    assert.ok(
+      line().compareDocumentPosition(result) & app.win.Node.DOCUMENT_POSITION_FOLLOWING,
+      "the line sits above the result",
+    );
+    line().querySelector('button[aria-label="Open Accessibility Settings"]').click();
+    await app.find(() => opened.length === 1, "settings opened");
+    state.language = "ko";
+    app.changed();
+    await app.find(
+      () => line()?.textContent === "손쉬운 사용 권한이 필요해요설정 열기",
+      "Korean line",
+    );
+    state.needsAccessibility = false;
+    app.changed();
+    await app.find(() => !line(), "line gone");
+    assert.ok(app.says("Could not control Notes"));
+  } finally {
+    app.close();
+  }
+});
+
 test("a lost connection is named while waiting and after the run stops", async () => {
   const offline = { said: "earlier words", text: "x", detail: "t2e:network:offline", steps: 1 };
   const waiting = { status: "running", progress: offline };

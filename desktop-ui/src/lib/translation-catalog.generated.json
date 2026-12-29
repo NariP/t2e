@@ -85,6 +85,7 @@
     "API service usage": [],
     "API-price equivalent": [],
     "About referenced files": [],
+    "Accessibility permission needed": [],
     "Accessible": [],
     "Account": [],
     "Account (optional)": [],
@@ -2357,6 +2358,7 @@
     "Open Accessibility Settings": [],
     "Open Accounts & Vault": [],
     "Open PR": [],
+    "Open Settings": [],
     "Open T2E": [],
     "Open YouTube": [],
     "Open a chat or choose a project first": [],
@@ -3705,6 +3707,7 @@
     "Turn off “{name}”? Work that is already running keeps going.": [
       "name"
     ],
+    "Turn on T2E in System Settings → Privacy & Security → Accessibility so it can control Mac apps for you.": [],
     "Turn on collection": [],
     "Turn on external connection": [],
     "Turn on remote access": [],
@@ -3969,6 +3972,7 @@
       "number"
     ],
     "You can only open boards that belong to the current organization and repository.": [],
+    "You can open this setting in the Mac app.": [],
     "You can rename it whatever the runner.": [],
     "You can run this once the task in progress finishes.": [],
     "You can't delete the default preset.": [],

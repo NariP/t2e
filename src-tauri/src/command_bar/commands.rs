@@ -1,6 +1,7 @@
 use super::{
-    apply_bar, change_bar, conversation, hide, midrun, offer, owner, settings, shortcuts, window,
-    BarStatus, Beside, CommandBar, Current, Mode, Settings, Shortcut, Work, LABEL,
+    apply_bar, change_bar, conversation, hide, midrun, offer, owner, permission, settings,
+    shortcuts, window, BarStatus, Beside, CommandBar, Current, Mode, Settings, Shortcut, Work,
+    LABEL,
 };
 use crate::{language::Language, profile::ProfileRoot, workspace};
 use std::time::Instant;
@@ -123,6 +124,7 @@ pub fn command_bar_state(
             remembered: bar.task.opened_at_once().is_some(),
             beside: bar.beside.clone(),
             offer: offer::shown(bar.session_id.as_deref()),
+            needs_accessibility: permission::shown(bar.session_id.as_deref()),
             language: language.code(),
             language_pack,
         }
@@ -171,6 +173,7 @@ pub async fn command_bar_submit(
         bar.mode = Mode::Input;
         let previous = bar.task.send();
         offer::clear();
+        permission::clear();
         bar.generation = bar.generation.wrapping_add(1);
         let source = bar.source.clone().filter(|_| attach_context);
         Ok((source, bar.session_id.clone(), previous))
@@ -428,6 +431,7 @@ pub fn command_bar_clear(
             shortcuts::forget(&workspace::model::database(&root.0)?, Some(text))?;
         }
         offer::clear();
+        permission::clear();
         bar.clear();
         Ok(())
     })
@@ -509,6 +513,7 @@ pub fn command_bar_reset(
             conversation::archive(&root, session)?;
         }
         offer::clear();
+        permission::clear();
         *bar = Current {
             mode: Mode::Input,
             source: bar.source.take(),

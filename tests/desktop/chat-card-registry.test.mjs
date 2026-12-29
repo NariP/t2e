@@ -118,6 +118,10 @@ const SAMPLES = {
     valid: id("draft-1"),
     invalid: [json({ id: "draft-1", name: "x" }), "code"],
   },
+  "t2e-permission": {
+    valid: json({ permission: "accessibility" }),
+    invalid: [json({ permission: "camera" }), "unreadable"],
+  },
 };
 
 const fence = (language, source) => `Here it is.\n\n\`\`\`${language}\n${source}\n\`\`\``;
@@ -366,3 +370,35 @@ for (const [verdict, state, label, decision] of [
     assert.equal(ui.calls[0][1].prompt, `\`\`\`t2e-review-decision\n${payload}\n\`\`\``);
   });
 }
+
+test("a permission card opens the Accessibility settings in the Mac app and only explains on the phone", async (t) => {
+  const block = fence("t2e-permission", json({ permission: "accessibility" }));
+  const opens = [];
+  let refuse = false;
+  const mac = mountDesktop(await fixture, {
+    invoke: async (command) => {
+      if (command !== "open_accessibility_settings") return {};
+      opens.push(command);
+      if (refuse) throw Error("System Settings is disabled in isolated profiles");
+      return null;
+    },
+  });
+  t.after(mac.close);
+  mac.doc.defaultView.renderReply(block);
+  const says = (ui, text) => ui.doc.getElementById("root").textContent.includes(text);
+  await mac.find(() => says(mac, "손쉬운 사용 권한이 필요해요"), "card title");
+  assert.ok(says(mac, "시스템 설정 → 개인정보 보호 및 보안 → 손쉬운 사용에서 티투이를 켜면"));
+  await mac.click("손쉬운 사용 설정 열기");
+  await mac.find(() => opens.length === 1, "settings opened");
+  assert.ok(!mac.doc.querySelector('[role="alert"]'));
+  refuse = true;
+  await mac.click("손쉬운 사용 설정 열기");
+  await mac.find(() => says(mac, "손쉬운 사용 설정을 열지 못했어요."), "failure shown");
+
+  const phone = mountDesktop(await fixture, { invoke: async () => ({}) }, { path: "/remote" });
+  t.after(phone.close);
+  phone.doc.defaultView.renderReply(block);
+  await phone.find(() => says(phone, "손쉬운 사용 권한이 필요해요"), "card title on the phone");
+  assert.ok(says(phone, "이 설정은 Mac 앱에서 열 수 있어요."));
+  assert.equal(phone.doc.getElementById("root").querySelectorAll("button").length, 0);
+});

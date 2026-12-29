@@ -73,6 +73,7 @@ fn command_bar_permits_only_its_commands_on_the_shell_origin() {
         "change_events_active",
         "speech_input_start",
         "speech_input_stop",
+        "open_accessibility_settings",
     ];
     for command in commands {
         assert!(window_permits(LABEL, command, &local, false));

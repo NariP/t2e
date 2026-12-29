@@ -211,6 +211,7 @@ export default function CommandBar() {
         if (decisionId) void run(() => invoke("command_bar_decide", { id: decisionId, answer }));
       }}
       onOffer={(id, isRun) => void run(() => invoke("command_bar_offer", { id, run: isRun }))}
+      onAccessibility={() => void run(() => invoke("open_accessibility_settings"))}
       onSettings={(enabled, shortcut, attachFrontmostWindow) =>
         void run(() => invoke("command_bar_set", { enabled, shortcut, attachFrontmostWindow }))
       }

@@ -1,6 +1,7 @@
 import { CommandBarDecision } from "@/components/command-bar-decision";
 import { CommandBarOffer } from "@/components/command-bar-offer";
 import { RoundButton } from "@/components/command-bar-parts";
+import { CommandBarPermission } from "@/components/command-bar-permission";
 import { Button } from "@/components/ui/button";
 import { type Text, useText } from "@/features/organizations/language";
 import { displayLanguage } from "@/lib/error-text";
@@ -155,6 +156,7 @@ export function CommandBarActivity({
   onAnswerInput,
   onAnswer,
   onOffer,
+  onAccessibility,
 }: {
   state: BarStatus;
   activity: Activity;
@@ -165,6 +167,7 @@ export function CommandBarActivity({
   onAnswerInput: () => void;
   onAnswer: (answer: string) => void;
   onOffer: (id: string, run: boolean) => void;
+  onAccessibility: () => void;
 }) {
   const text = useText();
   const clearName = state.remembered
@@ -192,6 +195,7 @@ export function CommandBarActivity({
           onClear={onClear}
         />
       )}
+      {state.needsAccessibility && <CommandBarPermission busy={busy} onOpen={onAccessibility} />}
       {!offerStandsAlone && (
         <div className="flex min-h-7 items-start gap-1 px-1">
           <div className="flex h-7 items-center">

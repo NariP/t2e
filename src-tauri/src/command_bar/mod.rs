@@ -7,6 +7,7 @@ pub(crate) mod offer;
 pub(crate) use conversation::latest_requests;
 pub use manage::*;
 pub use offer::*;
+pub(crate) mod permission;
 mod prefetch;
 pub(crate) mod shortcuts;
 pub use prefetch::*;
@@ -52,6 +53,7 @@ pub fn window_permits(label: &str, command: &str, url: &url::Url, development: b
                 | "change_events_active"
                 | "speech_input_start"
                 | "speech_input_stop"
+                | "open_accessibility_settings"
         )
 }
 
@@ -266,6 +268,7 @@ pub struct BarStatus {
     remembered: bool,
     beside: Option<Beside>,
     offer: Option<offer::RunOffer>,
+    needs_accessibility: bool,
     language: &'static str,
     language_pack: Option<String>,
 }

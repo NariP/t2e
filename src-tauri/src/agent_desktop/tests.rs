@@ -328,6 +328,22 @@ fn permission_denied_adds_accessibility_guidance_and_settings_url() {
 }
 
 #[test]
+fn a_refused_permission_is_recognized_at_the_top_and_in_the_observation_after_an_action() {
+    let denied = json!({"ok":false,"error":{"code":"PERM_DENIED","message":"denied"}});
+    assert!(permission_denied(&denied));
+    assert!(permission_denied(
+        &json!({"ok":true,"actionExecuted":true,"postObservation":denied})
+    ));
+    for other in [
+        json!({"ok":false,"error":{"code":"NOT_FOUND"}}),
+        json!({"ok":true,"error":{"code":"PERM_DENIED"}}),
+        json!({"ok":true}),
+    ] {
+        assert!(!permission_denied(&other), "{other}");
+    }
+}
+
+#[test]
 fn missing_action_result_distinguishes_not_started_and_unknown_delivery() {
     for (stopped, keep_ref) in [
         (json!({"reason":"deadline","after_index":0}), true),

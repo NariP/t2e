@@ -329,10 +329,23 @@ fn desktop(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
             Some(&said),
         );
         crate::command_bar::offer::observe(&scope.org, ctx.thread, &result);
+        crate::command_bar::permission::observe(ctx.thread, &result);
         crate::command_bar::shortcuts::observe(ctx.thread, args, &result);
         return result;
     }
     crate::agent_desktop::run(ctx.root, &scope.org, ctx.thread, ctx.read_only, args)
+        .map(with_permission_card)
+}
+
+const PERMISSION_CARD: &str = "```t2e-permission\n{\"permission\":\"accessibility\"}\n```";
+const PERMISSION_CARD_INSTRUCTION: &str = "Put the card block in your reply exactly as given.\nThe user opens the Accessibility settings from the card.\nSay what you could not do.\nDo not retry until the user says the permission is on.";
+
+fn with_permission_card(mut result: Value) -> Value {
+    if crate::agent_desktop::permission_denied(&result) {
+        result["card"] = json!(PERMISSION_CARD);
+        result["instruction"] = json!(PERMISSION_CARD_INSTRUCTION);
+    }
+    result
 }
 pub fn call(ctx: &Context, action: &str, args: &Value) -> Value {
     let outcome = scope(ctx.db, ctx.thread).and_then(|scope| {

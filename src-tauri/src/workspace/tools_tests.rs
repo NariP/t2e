@@ -979,6 +979,9 @@ while IFS= read -r request; do
   id=${request#*'"id":'}
   id=${id%%,*}
   case "$request" in
+    *'--app=Refused"'*)
+      result='{"ok":false,"error":{"code":"PERM_DENIED","message":"denied"}}'
+      ;;
     *'"argv":["snapshot"'*)
       result='{"ok":true,"data":{"app":{"name":"Fixture","bundle_id":"example.fixture"},"snapshot_id":"s1","ref_count":1,"tree":{"role":"window","children":[{"role":"button","name":"Go","ref_id":"@s1:e1"}]}}}'
       ;;
@@ -1002,6 +1005,39 @@ done
         crate::agent_desktop::use_binary(path);
     });
     ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[test]
+fn a_mac_control_call_refused_for_accessibility_gives_a_chat_its_card_and_the_overlay_its_line() {
+    let _one = fake_desktop();
+    let mut f = fixture();
+    let refused = json!({"action":"snapshot","app":"Refused"});
+    let chat = call(&f.db, &f.thread, "desktop", &refused);
+    assert_eq!(chat["error"]["code"], "PERM_DENIED", "{chat}");
+    assert_eq!(
+        chat["card"],
+        "```t2e-permission\n{\"permission\":\"accessibility\"}\n```"
+    );
+    assert!(chat["instruction"]
+        .as_str()
+        .unwrap()
+        .starts_with("Put the card block in your reply exactly as given."));
+    assert!(!crate::command_bar::permission::shown(Some(&f.thread)));
+    let fine = call(&f.db, &f.thread, "desktop", &json!({"action":"status"}));
+    assert_eq!(fine["ok"], true, "{fine}");
+    assert!(fine.get("card").is_none() && fine.get("instruction").is_none());
+
+    let overlay = conversation(&mut f.db, crate::workspace::model::OVERLAY_SPACE, "Overlay");
+    f.db.execute(
+        "INSERT INTO messages(thread_id,role,body) VALUES(?,'user','Open the fixture')",
+        [&overlay],
+    )
+    .unwrap();
+    let line = call(&f.db, &overlay, "desktop", &refused);
+    assert_eq!(line["error"]["code"], "PERM_DENIED", "{line}");
+    assert!(line.get("card").is_none() && line.get("instruction").is_none());
+    assert!(crate::command_bar::permission::shown(Some(&overlay)));
+    crate::command_bar::permission::clear();
 }
 
 #[test]
