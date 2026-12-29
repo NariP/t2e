@@ -10,6 +10,7 @@ import { ScreenFallback } from "./components/ui/error-line";
 import { Toaster } from "./components/ui/toast";
 import { debugOn, setDebug, watchDebug } from "./lib/debug";
 import { startJankProbe } from "./lib/jank-probe";
+import { restorePhonePack } from "./lib/phone-pack";
 import { recoverPhone, reloadPhone } from "./lib/remote-visit";
 import { startInSystemLanguage } from "./lib/system-language";
 import { remoteWorkspace } from "./lib/workspace";
@@ -24,6 +25,7 @@ const DesktopPet = lazy(() =>
 const CommandBar = lazy(() => import("./components/command-bar"));
 const RemoteApp = lazy(() => import("./components/remote-app"));
 
+if (remoteWorkspace) restorePhonePack();
 startInSystemLanguage();
 const query = new URLSearchParams(location.search);
 const isPetWindow = query.has("pet");

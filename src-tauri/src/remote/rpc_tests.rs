@@ -1825,3 +1825,70 @@ async fn a_record_changed_elsewhere_is_explained_on_the_phone_in_the_display_lan
         assert_eq!(body["language"], language);
     }
 }
+
+#[tokio::test]
+async fn a_paired_phone_gets_the_pack_for_its_screens_and_pack_language_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = database(dir.path()).unwrap();
+    let token = phone(&mut db, false);
+    let router = http::router(dir.path().into(), ORIGIN.into());
+    let folder = dir.path().join("language-packs");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("ja.json"),json!({"code":"ja","name":"Japanese","entries":{"Settings":"設定","Unknown private key":"hidden","Failed.":"失敗しました。"}}).to_string()).unwrap();
+    crate::profile::ProfileRoot(dir.path().into())
+        .write("onboarding", &json!({"language":"en","languagePack":"ja"}))
+        .unwrap();
+    let lang = crate::language::Language::read(dir.path());
+    assert_eq!(
+        http::phone_reason("失敗しました。", lang),
+        Some("失敗しました。")
+    );
+    for error in [
+        "失敗 /private/file。",
+        "失敗 abcdefghijklmnop。",
+        "SQLITE_ERROR: 失敗。",
+    ] {
+        assert_eq!(http::phone_reason(error, lang), None);
+    }
+    let assets = http::with_assets(
+        dir.path().into(),
+        ORIGIN.into(),
+        Default::default(),
+        std::sync::Arc::new(|_| Some(br#"<html lang="en">"#.to_vec())),
+        super::Host {
+            answer: None,
+            resume: std::sync::Arc::new(|_| {}),
+            app: None,
+        },
+    );
+    let page = to_bytes(
+        send(&assets, "/remote", "", Value::Null).await.into_body(),
+        65536,
+    )
+    .await
+    .unwrap();
+    assert!(String::from_utf8_lossy(&page)
+        .contains(r#"lang="ja" data-display-language="en" data-pack-digest="#));
+    let read = |kind: &'static str| send(&router, "/api/command", &token, json!({"kind":kind}));
+    let identity: Value = serde_json::from_slice(
+        &to_bytes(read("identity").await.into_body(), 65536)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(identity["pack"]["digest"].is_string());
+    assert_ne!(
+        send(&router, "/api/command", "", json!({"kind":"screenPack"}))
+            .await
+            .status(),
+        200
+    );
+    let pack: Value = serde_json::from_slice(
+        &to_bytes(read("screenPack").await.into_body(), 65536)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(pack["digest"], identity["pack"]["digest"]);
+    assert_eq!(pack["entries"], json!({"Settings":"設定"}));
+}

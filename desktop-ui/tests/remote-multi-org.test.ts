@@ -35,6 +35,9 @@ const bundle = build({
       window.openBotPage=openBotPage;
       window.openCaptureSource=openCaptureSource;
       import {phoneError} from "./lib/remote-pairing";
+      import * as packs from "./lib/phone-pack";
+      import {currentText} from "./lib/translation";
+      window.packs=packs; window.currentText=currentText;
       import {remoteCall} from "./lib/workspace";
       window.phoneError = phoneError;
       window.remoteCall = remoteCall;
@@ -1146,17 +1149,31 @@ test("an open phone switches to the language the Mac reports", async (t) => {
   const w = view.doc.defaultView;
   const mac = w.fetch;
   let chosen = "ko";
+  let pack: { code: string; digest: string } | undefined;
+  let downloads = 0;
   w.fetch = async (url: string, init: RequestInit) => {
+    if (url === "/api/command" && JSON.parse(String(init.body)).kind === "screenPack") {
+      downloads++;
+      return {
+        ok: true,
+        json: async () => ({ ...pack, entries: { "Remote task request": "依頼" } }),
+      };
+    }
     const reply = await mac(url, init);
     if (url !== "/api/command") return reply;
     const identity = await reply.json();
-    return { ...reply, json: async () => ({ ...identity, language: chosen }) };
+    return { ...reply, json: async () => ({ ...identity, language: chosen, pack }) };
   };
   const composer = (label: string) => view.doc.querySelector(`textarea[aria-label="${label}"]`);
   await view.find(() => composer("원격 작업 요청"), "Korean composer");
   chosen = "en";
   w.dispatchEvent(new w.Event("online"));
   await view.find(() => composer("Remote task request"), "English composer");
+  pack = { code: "ja", digest: "first" };
+  w.dispatchEvent(new w.Event("online"));
+  await view.find(() => composer("依頼"), "Japanese composer");
+  assert.equal(downloads, 1);
+  pack = undefined;
   chosen = "ko";
   w.dispatchEvent(new w.Event("online"));
   await view.find(() => composer("원격 작업 요청"), "Korean composer again");
@@ -1769,16 +1786,54 @@ test("phone errors use the reported language and default to the display language
   const view = await paired(t, true, true);
   const w = view.doc.defaultView;
   await view.find(() => view.doc.body.textContent.includes("From desktop"), "today");
-  for (const [error, language, visible] of [
+  for (const [error, language, visible, pack] of [
     ["요청을 처리하지 못했어요.", "en", false],
     ["요청을 처리하지 못했어요.", "ko", true],
     ["Choose a pending suggestion.", "en", true],
     ["Choose a pending suggestion.", undefined, false],
+    ["失敗しました。", "en", true, { code: "ja" }],
   ] as const) {
-    w.fetch = async () => ({ ok: false, status: 400, json: async () => ({ error, language }) });
+    w.fetch = async () => ({
+      ok: false,
+      status: 400,
+      json: async () => ({ error, language, pack }),
+    });
     await assert.rejects(w.remoteCall("workspace_sync"), (cause) => {
       assert.equal(w.phoneError(cause, "Failed.") === error, visible);
       return true;
     });
   }
+});
+
+test("phone restores screen translations and fetches only changed content", async (t) => {
+  const view = await setup(t);
+  const w = view.doc.defaultView;
+  let calls = 0;
+  const info = { code: "ja", digest: "a" };
+  const fetchPack = async () => {
+    calls++;
+    return { ...info, entries: { Settings: "設定" } };
+  };
+  const sync = async (language, pack?) => {
+    const loaded = await w.packs.loadPhonePack(pack, fetchPack);
+    w.packs.applyPhoneLanguage(language, loaded);
+  };
+  await sync("en");
+  assert.equal(calls, 0);
+  await sync("en", info);
+  assert.equal(w.currentText()("Settings", ""), "設定");
+  assert.equal(w.currentText()("Missing", ""), "Missing");
+  await sync("en", info);
+  assert.equal(calls, 1);
+  await sync("en");
+  assert.equal(w.currentText()("Settings", ""), "Settings");
+  view.doc.documentElement.dataset.packDigest = "a";
+  view.doc.documentElement.lang = "ja";
+  w.packs.restorePhonePack();
+  assert.equal(w.currentText()("Settings", ""), "設定");
+  info.digest = "b";
+  await sync("en", info);
+  assert.equal(calls, 2);
+  await sync("ko");
+  assert.equal(w.currentText()("Settings", "설정"), "설정");
 });

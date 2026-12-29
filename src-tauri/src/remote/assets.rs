@@ -73,18 +73,23 @@ fn in_display_language(path: &str, page: Vec<u8>, language: Language) -> Vec<u8>
             .replacen(r#""lang": "en""#, &format!(r#""lang": "{code}""#), 1)
             .into_bytes();
     }
-    page.replacen(
-        PAGE_OPENING,
-        &format!(r#"<html lang="{code}" data-display-language="{code}">"#),
-        1,
-    )
-    .replacen("<title>T2E</title>", &format!("<title>{name}</title>"), 1)
-    .replacen(
-        r#"name="apple-mobile-web-app-title" content="T2E""#,
-        &format!(r#"name="apple-mobile-web-app-title" content="{name}""#),
-        1,
-    )
-    .into_bytes()
+    let opening = if let Some(info) = language.phone_pack(false) {
+        format!(
+            r#"<html lang="{}" data-display-language="{code}" data-pack-digest="{}">"#,
+            info["code"].as_str().unwrap(),
+            info["digest"].as_str().unwrap()
+        )
+    } else {
+        format!(r#"<html lang="{code}" data-display-language="{code}">"#)
+    };
+    page.replacen(PAGE_OPENING, &opening, 1)
+        .replacen("<title>T2E</title>", &format!("<title>{name}</title>"), 1)
+        .replacen(
+            r#"name="apple-mobile-web-app-title" content="T2E""#,
+            &format!(r#"name="apple-mobile-web-app-title" content="{name}""#),
+            1,
+        )
+        .into_bytes()
 }
 
 pub(super) fn serve(load: &Loader, uri: &str, language: Language) -> Option<Response> {

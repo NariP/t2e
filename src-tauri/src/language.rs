@@ -12,6 +12,34 @@ pub enum Language {
 }
 
 impl Language {
+    pub(crate) fn phone_pack(self, include_entries: bool) -> Option<serde_json::Value> {
+        use serde_json::json;
+        use std::sync::Mutex;
+        let Self::Pack(pack) = self else { return None };
+        static LAST: Mutex<Option<(&'static LanguagePack, String)>> = Mutex::new(None);
+        let mut last = LAST.lock().unwrap();
+        let screens = || {
+            pack.entries
+                .iter()
+                .filter(|(key, _)| packs::is_screen_sentence(key))
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        if !last
+            .as_ref()
+            .is_some_and(|(previous, _)| std::ptr::eq(*previous, pack))
+        {
+            *last = Some((
+                pack,
+                crate::sha256_hex(&serde_json::to_vec(&screens()).unwrap()),
+            ));
+        }
+        let mut info = json!({"code":pack.code,"digest":last.as_ref()?.1});
+        if include_entries {
+            info["entries"] = json!(screens());
+        }
+        Some(info)
+    }
+
     pub fn read(root: &Path) -> Self {
         let (language, code) = window_language(&ProfileRoot(root.to_owned()));
         code.as_deref()

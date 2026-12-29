@@ -189,6 +189,7 @@ pub enum Command {
         request_id: Uuid,
     },
     Identity,
+    ScreenPack,
     Today {
         day: String,
     },
@@ -290,8 +291,16 @@ pub fn access(db: &mut Connection, token: &str, command: Command, time: i64) -> 
             request_id,
             text,
         } => super::clients::incoming(&tx, &orgs, &device, &thread_id, request_id, &text, time)?,
+        Command::ScreenPack => crate::language::Language::for_database(&tx)
+            .phone_pack(true)
+            .unwrap_or(Value::Null),
         Command::Identity => {
-            json!({"organization":orgs.first(),"organizations":orgs,"writable":writable,"language":crate::language::Language::for_database(&tx).code()})
+            let language = crate::language::Language::for_database(&tx);
+            let mut row = json!({"organization":orgs.first(),"organizations":orgs,"writable":writable,"language":language.code()});
+            if let Some(pack) = language.phone_pack(false) {
+                row["pack"] = pack;
+            }
+            row
         }
         Command::Today { day } => {
             json!({"writable":writable,"items":super::dashboard::today(&tx,&orgs,&day)?})

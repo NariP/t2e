@@ -152,8 +152,10 @@ export type Engines = EnginesStatus;
 export class RemoteRpcError extends Error {
   readonly status: number;
   readonly language?: Language;
-  constructor(message: string, status: number, language?: Language) {
+  readonly pack: boolean;
+  constructor(message: string, status: number, language?: Language, pack = false) {
     super(message);
+    this.pack = pack;
     this.status = status;
     this.language = language;
   }
@@ -177,7 +179,12 @@ export function remoteCall<T>(command: string, args?: Record<string, unknown>): 
     const body = await response.json();
     if (!response.ok) {
       const language = body.language === "en" || body.language === "ko" ? body.language : undefined;
-      throw new RemoteRpcError(body.error || remoteFailure(), response.status, language);
+      throw new RemoteRpcError(
+        body.error || remoteFailure(),
+        response.status,
+        language,
+        !!body.pack,
+      );
     }
     return body.result as T;
   });

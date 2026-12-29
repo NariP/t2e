@@ -1,7 +1,8 @@
 import { useLayoutEffect, useState } from "react";
-import { displayLanguage, errorMessage, setDisplayLanguage } from "./error-text";
+import { displayLanguage, errorMessage } from "./error-text";
 import { normalizeRemoteOrganizations } from "./host-commands";
 import { organizationName } from "./orgs";
+import { loadPhonePack } from "./phone-pack";
 import { currentText } from "./translation.ts";
 import { RemoteRpcError, remoteCall, remoteFetch } from "./workspace";
 
@@ -34,10 +35,8 @@ export type Identity = {
   expires: number;
   organizations: string[];
   language?: "en" | "ko";
+  pack?: Awaited<ReturnType<typeof loadPhonePack>>;
 };
-export function followMacLanguage(language: Identity["language"]) {
-  if (language && language !== displayLanguage()) setDisplayLanguage(language);
-}
 export async function deviceIdentity(): Promise<Identity> {
   const [response, rows] = await Promise.all([
     remoteFetch(
@@ -60,6 +59,15 @@ export async function deviceIdentity(): Promise<Identity> {
     );
   }
   const row = await response.json();
+  const pack = await loadPhonePack(row.pack, async () => {
+    const reply = await remoteFetch("/api/command", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "screenPack" }),
+    });
+    return reply.ok ? reply.json() : null;
+  });
   const organizations = normalizeRemoteOrganizations(row);
   const directory = organizations.map((id) => ({
     id,
@@ -67,6 +75,7 @@ export async function deviceIdentity(): Promise<Identity> {
   }));
   return {
     directory,
+    pack,
     name: row.name || directory.map((row) => row.name).join(", "),
     execute: row.writable === true,
     expires: row.expires,
@@ -77,6 +86,7 @@ export async function deviceIdentity(): Promise<Identity> {
 
 export function phoneError(error: unknown, fallback: string) {
   if (error instanceof RemoteRpcError && error.status === 400) {
+    if (error.pack && error.message) return error.message;
     return errorMessage(error, fallback, error.language);
   }
   return errorMessage(error, fallback);

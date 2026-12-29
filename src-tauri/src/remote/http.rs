@@ -222,21 +222,34 @@ pub(super) fn phone_reason(error: &str, language: Language) -> Option<&str> {
             .any(|word| word.len() >= 16);
     let is_sentence = match language {
         Language::Korean => korean,
-        Language::English | Language::Pack(_) => !korean && plain_english_sentence(error),
+        Language::Pack(_) => {
+            plain_english_sentence(error)
+                || (!error.is_ascii()
+                    && !technical_text(error)
+                    && error.ends_with(['.', '!', '?', '。', '！', '？', '…', '।', '؟']))
+        }
+        Language::English => !korean && plain_english_sentence(error),
     };
     (is_sentence && !private && error.chars().count() <= 200).then_some(error)
 }
+fn technical_text(error: &str) -> bool {
+    error.contains(['_', '[', ']', '{', '}', '(', ')', '`', '<', '>']) || error.contains("::")
+}
 fn plain_english_sentence(error: &str) -> bool {
-    let technical =
-        error.contains(['_', '[', ']', '{', '}', '(', ')', '`', '<', '>']) || error.contains("::");
     error.starts_with(|c: char| c.is_ascii_uppercase())
         && error.ends_with(['.', '!', '?'])
-        && !technical
+        && !technical_text(error)
 }
 fn bad_request(error: &str, language: Language) -> Response {
     (
         StatusCode::BAD_REQUEST,
-        Json(json!({"error":error,"language":language.code()})),
+        Json({
+            let mut body = json!({"error":error,"language":language.code()});
+            if let Some(pack) = language.phone_pack(false) {
+                body["pack"] = pack;
+            }
+            body
+        }),
     )
         .into_response()
 }

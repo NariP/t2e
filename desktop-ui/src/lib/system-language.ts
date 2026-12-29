@@ -11,5 +11,6 @@ export function startInSystemLanguage() {
   if (started || typeof document === "undefined") return;
   started = true;
   const page = document.documentElement;
+  if (page.dataset.packDigest) return;
   page.lang = startingLanguage(page.dataset.displayLanguage, navigator.language);
 }

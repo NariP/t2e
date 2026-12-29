@@ -51,6 +51,10 @@ static SOURCE: LazyLock<Source> = LazyLock::new(|| {
 });
 static SENTENCES: LazyLock<Catalog> = LazyLock::new(|| SOURCE.clone().combined());
 
+pub(super) fn is_screen_sentence(sentence: &str) -> bool {
+    SOURCE.screens.contains_key(sentence)
+}
+
 pub(crate) fn attach_bridge_pack(path: &Path, message: &mut Value) {
     attach_pack(path, message, |key| SOURCE.bridge.contains_key(key));
 }

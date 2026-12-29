@@ -9,13 +9,13 @@ import { asksForCreationStatus } from "@/lib/creation-status";
 import { filterEngineCommands, resolveEngineCommand } from "@/lib/engine-commands";
 import { errorMessage } from "@/lib/error-text";
 import { setOrganizations } from "@/lib/orgs";
+import { applyPhoneLanguage } from "@/lib/phone-pack";
 import { type PhoneRoute, openPhonePanel } from "@/lib/phone-panels";
 import { PROVIDERS, type Provider, providerName } from "@/lib/providers";
 import {
   type Identity,
   actionError,
   deviceIdentity,
-  followMacLanguage,
   pairingError,
   phoneError,
   usePairingCode,
@@ -189,7 +189,7 @@ export default function RemoteApp() {
         syncFailures.current = 0;
         setSyncNotice("");
         setReady(true);
-        followMacLanguage(device.language);
+        applyPhoneLanguage(device.language, device.pack);
         setOrganizations(device.directory);
         setIdentity(device);
         const orgs = device.organizations;
