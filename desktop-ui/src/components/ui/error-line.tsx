@@ -1,27 +1,9 @@
 import { useText } from "@/features/organizations/language";
-import { type Copy, errorText, ignoreOptional, needsAccessibility } from "@/lib/error-text";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { type Copy, errorText } from "@/lib/error-text";
 import { cn } from "cn";
 import { Component, type ReactNode } from "react";
 import { Button } from "./button";
 import "./error-line.css";
-
-function AccessibilityButton() {
-  const t = useText();
-  if (!isTauri()) return null;
-  return (
-    <Button
-      type="button"
-      variant="outline"
-      size="xs"
-      onClick={() => {
-        ignoreOptional(invoke("open_accessibility_settings"));
-      }}
-    >
-      {t("Open Accessibility Settings", "손쉬운 사용 설정 열기")}
-    </Button>
-  );
-}
 
 export function ErrorDetail({ detail }: { detail?: string }) {
   const t = useText();
@@ -58,18 +40,14 @@ export function ErrorLine({
     );
   if (error == null || error === "" || error === false) return null;
   const { text, detail } = errorText(error, failed);
-  const showAccessibility = needsAccessibility(error) || needsAccessibility(text);
   return (
     <div className={cn("error-line", className)}>
       <p role="alert">{text}</p>
-      {(onRetry || showAccessibility) && (
+      {onRetry && (
         <div className="flex flex-wrap items-center gap-2">
-          {onRetry && (
-            <Button type="button" variant="outline" size="xs" onClick={onRetry}>
-              {retryLabel ?? t("Try again", "다시 시도")}
-            </Button>
-          )}
-          {showAccessibility && <AccessibilityButton />}
+          <Button type="button" variant="outline" size="xs" onClick={onRetry}>
+            {retryLabel ?? t("Try again", "다시 시도")}
+          </Button>
         </div>
       )}
       <ErrorDetail detail={detail} />

@@ -184,11 +184,6 @@ function readable(line: string, lang: Language) {
 
 const ACCESSIBILITY =
   /PERM_DENIED|Privacy_Accessibility|Accessibility.*permission|System Settings.*Accessibility/iu;
-export function needsAccessibility(error: unknown) {
-  if (typeof error === "string") return ACCESSIBILITY.test(error);
-  if (error instanceof Error) return ACCESSIBILITY.test(error.message);
-  return typeof error === "object" && error !== null && ACCESSIBILITY.test(JSON.stringify(error));
-}
 const HINTS: [RegExp, Copy][] = [
   [
     /Enable conversation tab groups in the T2E Chrome extension popup/iu,
