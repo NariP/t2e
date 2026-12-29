@@ -11,7 +11,7 @@ use std::{
 const SCHEMA: &str = "schema.lock";
 pub(super) const RETRY: Duration = Duration::from_millis(100);
 pub(super) fn busy(language: Language) -> &'static str {
-    language.base().text(
+    language.text(
         "The workspace could not be upgraded while background work is running. Try again when it finishes.",
         "진행 중인 백그라운드 작업이 있어 저장소를 새 형식으로 바꾸지 못했어요. 작업이 끝난 뒤 다시 시도해 주세요.",
     )

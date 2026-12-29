@@ -176,7 +176,10 @@ function readable(line: string, lang: Language) {
   if (!line || line.length > 200 || TECHNICAL.test(line)) return false;
   const hangul = /[가-힣]/u.test(line);
   if (lang === "ko") return hangul && !ENGLISH_RUN.test(line);
-  return !hangul && /^[A-Z]/u.test(line) && /[.!?]$/u.test(line);
+  if (hangul) return false;
+  const isEnglishSentence = /^[A-Z]/u.test(line) && /[.!?]$/u.test(line);
+  const isPackSentence = Boolean(packCode) && /[^\p{ASCII}]/u.test(line) && /\p{L}/u.test(line);
+  return isEnglishSentence || isPackSentence;
 }
 
 const ACCESSIBILITY =

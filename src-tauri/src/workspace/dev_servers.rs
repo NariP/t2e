@@ -101,7 +101,7 @@ fn request(
         "cwd": cwd,
         "language": crate::language::Language::read(root).code(),
     });
-    crate::language::packs::attach_bridge_pack(root, &mut request);
+    crate::language::packs::attach_server_pack(root, &mut request);
     let node = crate::onboarding::find_program("node", &[])?;
     let out = Command::new(node)
         .arg(helper)

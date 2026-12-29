@@ -1,7 +1,13 @@
 import type { Text } from "@/features/organizations/language";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { displayLanguage, ignoreOptional, optionalRead, optionalSync } from "./error-text.ts";
+import {
+  displayEntries,
+  displayLanguage,
+  ignoreOptional,
+  optionalRead,
+  optionalSync,
+} from "./error-text.ts";
 import { currentText, textError } from "./translation.ts";
 
 export type SpeechEvent = {
@@ -127,6 +133,11 @@ function micStartError() {
   });
 }
 
+export function nativeSpeechEvent(payload: SpeechEvent): SpeechEvent {
+  if (payload.state !== "error" || !payload.message) return payload;
+  return { ...payload, message: displayEntries()?.get(payload.message) ?? payload.message };
+}
+
 export const speechDriver: SpeechDriver = {
   available: () => isTauri() || (window.isSecureContext && !!browserRecognizer()),
   async start(id, emit, signal) {
@@ -135,7 +146,7 @@ export const speechDriver: SpeechDriver = {
     if (isTauri()) {
       const unlisten = await listen<SpeechEvent>("t2e:speech", ({ payload }) => {
         if (payload.id !== id) return;
-        emit(payload);
+        emit(nativeSpeechEvent(payload));
         if (["done", "cancelled", "error"].includes(payload.state)) unlisten();
       }).catch((error) => nativeStartFailure("listener", error));
       if (signal?.aborted) {

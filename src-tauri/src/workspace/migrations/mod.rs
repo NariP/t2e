@@ -133,15 +133,12 @@ pub fn version(db: &Connection) -> Result<i64> {
     t2e_worker::storage::version(db)
 }
 
+fn version_label(language: Language, version: i64) -> String {
+    language.fill("Version {version}", "{version}번", &[("version", &version)])
+}
+
 fn newer(language: Language, found: i64) -> String {
-    match language {
-        Language::English | Language::Pack(_) => format!(
-            "This workspace was written by a newer version of the app. Please update the app. (Workspace version {found}, this app supports version {LATEST}.)"
-        ),
-        Language::Korean => format!(
-            "더 새 버전의 앱이 쓴 저장소라 열 수 없어요. 앱을 업데이트해 주세요. (저장소 {found}번, 이 앱 {LATEST}번)"
-        ),
-    }
+    language.fill("This workspace was written by a newer version of the app. Please update the app. (Workspace version {found}, this app supports version {LATEST}.)","더 새 버전의 앱이 쓴 저장소라 열 수 없어요. 앱을 업데이트해 주세요. (저장소 {found}번, 이 앱 {LATEST}번)",&[("found",&found),("LATEST",&LATEST)])
 }
 
 pub(crate) fn enable_wal(db: &Connection) -> Result<()> {
@@ -314,10 +311,7 @@ fn apply_with_backup_format(
             "The workspace could not be upgraded and was not opened.",
             "저장소를 새 형식으로 바꾸지 못해 열지 않았어요.",
         );
-        let stage = match language {
-            Language::English | Language::Pack(_) => format!("Version {}", migration.version),
-            Language::Korean => format!("{}번", migration.version),
-        };
+        let stage = version_label(language, migration.version);
         let kept = saved.as_ref().map_or_else(String::new, |path| {
             let label = language.text("Backup before upgrade:", "바꾸기 전 백업:");
             format!(" {label} {}", path.display())

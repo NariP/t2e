@@ -308,14 +308,19 @@ fn execute(job: &Job, cancel: &AtomicBool) -> Result<Value> {
         }
         if Instant::now() >= deadline {
             let minutes = job.minutes;
-            return Err(display.fill(
-                "Stopped after {minutes} {unit}.",
-                "{minutes}분이 지나 멈췄어요.",
-                &[
-                    ("minutes", &minutes),
-                    ("unit", &if minutes == 1 { "minute" } else { "minutes" }),
-                ],
-            ));
+            return Err(if minutes == 1 {
+                display.fill(
+                    "Stopped after {minutes} minute.",
+                    "{minutes}분이 지나 멈췄어요.",
+                    &[("minutes", &minutes)],
+                )
+            } else {
+                display.fill(
+                    "Stopped after {minutes} minutes.",
+                    "{minutes}분이 지나 멈췄어요.",
+                    &[("minutes", &minutes)],
+                )
+            });
         }
         if fs::metadata(&log_path).is_ok_and(|m| m.len() > LOG) {
             return Err(display

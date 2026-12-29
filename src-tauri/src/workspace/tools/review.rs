@@ -219,14 +219,13 @@ fn start(
         approval::Ask {
             tool: "review",
             call: &call_key,
-            title: language.fill(
-"Start cross-review · {count} {unit}",
-"상호 리뷰 시작 · {count}개 파일",
-&[
+            title: if count == 1 { language.fill("Start cross-review · {count} file","상호 리뷰 시작 · {count}개 파일",&[
 ("count", &count),
-("unit", &if count == 1 { "file" } else { "files" }),
 ],
-),
+) } else { language.fill("Start cross-review · {count} files","상호 리뷰 시작 · {count}개 파일",&[
+("count", &count),
+],
+) },
             details: language.fill(
 "Files: {files}\nFirst reviewer: {first}\nSecond reviewer: {second}\nInstructions: {instruction}",
 "대상 파일: {files}\n첫 리뷰어: {first}\n두 번째 리뷰어: {second}\n지시사항: {instruction}",

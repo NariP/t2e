@@ -1,0 +1,12 @@
+[
+  "A start request for the same server is already in progress.",
+  "Dev server",
+  "HTTP preview",
+  "Only a single dev server start command is supported. Use a regular terminal for builds and tests.",
+  "Stop the dev servers before you delete the chat.",
+  "Stop the running server first.",
+  "The server didn't stop. Check its status and try again.",
+  "The server request is not valid.",
+  "This server doesn't belong to this chat.",
+  "{script} server"
+]

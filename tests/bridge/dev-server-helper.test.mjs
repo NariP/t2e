@@ -110,3 +110,15 @@ test("a run passes its translations to the server helper", async () => {
     languagePack,
   );
 });
+
+test("server hook only carries helper translations", async () => {
+  const { managedServerHook } = await import("../../integrations/agent-bridge/dev-servers.ts");
+  const languagePack = { "Dev server": "Serveur", unrelated: "extra" };
+  const result = await managedServerHook(
+    { devServerRoot: scratch, sessionId: "a", cwd: scratch, languagePack },
+    helper,
+  )({ tool_name: "Bash", tool_input: { command: "vite" } });
+  const command = result.hookSpecificOutput.updatedInput.command;
+  const request = JSON.parse(Buffer.from(command.split("'").at(-2), "base64").toString());
+  assert.deepEqual(request.languagePack, { "Dev server": "Serveur" });
+});

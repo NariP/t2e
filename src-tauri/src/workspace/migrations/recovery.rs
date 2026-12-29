@@ -50,13 +50,14 @@ pub fn explain(root: &Path, error: &std::io::Error) -> StartFailure {
     explain_in(root, error, Language::read(root))
 }
 
-fn explain_in(root: &Path, error: &std::io::Error, language: Language) -> StartFailure {
+pub(super) fn explain_in(root: &Path, error: &std::io::Error, language: Language) -> StartFailure {
     let is_workspace = error
         .get_ref()
         .is_some_and(|inner| inner.is::<Unavailable>());
     let reason = error.to_string();
-    let is_busy =
-        reason == barrier::busy(Language::English) || reason == barrier::busy(Language::Korean);
+    let is_busy = reason == barrier::busy(language)
+        || reason == barrier::busy(Language::English)
+        || reason == barrier::busy(Language::Korean);
     if is_workspace && is_busy {
         return StartFailure {
             message: language
@@ -92,16 +93,7 @@ fn explain_in(root: &Path, error: &std::io::Error, language: Language) -> StartF
                     .base()
                     .text("%Y-%m-%d %H:%M", "%Y년 %-m월 %-d일 %H:%M"),
             );
-        let instruction = match language {
-            Language::English | Language::Pack(_) => format!(
-                "\n\nYou can restore the backup created at {at}. Conversations and records saved after that time will no longer appear. The current file will be kept in the backup folder.\nBackup location: {}",
-                path.display()
-            ),
-            Language::Korean => format!(
-                "\n\n{at}에 만든 백업으로 되돌릴 수 있어요. 그 뒤의 대화와 기록은 보이지 않게 되고, 지금 파일은 백업 폴더에 남겨 둬요.\n백업 위치: {}",
-                path.display()
-            ),
-        };
+        let instruction = language.fill("\n\nYou can restore the backup created at {at}. Conversations and records saved after that time will no longer appear. The current file will be kept in the backup folder.\nBackup location: {path}","\n\n{at}에 만든 백업으로 되돌릴 수 있어요. 그 뒤의 대화와 기록은 보이지 않게 되고, 지금 파일은 백업 폴더에 남겨 둬요.\n백업 위치: {path}",&[("at",&at),("path",&path.display())]);
         message.push_str(&instruction);
     }
     StartFailure {

@@ -1762,3 +1762,24 @@ PRAGMA user_version=10;").unwrap();
         ["preexisting"]
     );
 }
+
+#[test]
+fn startup_and_upgrade_messages_follow_the_pack() {
+    let entries=[("This workspace was written by a newer version of the app. Please update the app. (Workspace version {found}, this app supports version {LATEST}.)","FR {found} {LATEST}"),("There is not enough space to back up the workspace before upgrading. Free {missing} MB and open the app again.","FR {missing}"),("The workspace could not be upgraded while background work is running. Try again when it finishes.","FR "),("\n\nYou can restore the backup created at {at}. Conversations and records saved after that time will no longer appear. The current file will be kept in the backup folder.\nBackup location: {path}","FR {at} {path}"),("Version {version}","FR {version}")].into_iter().collect::<std::collections::BTreeMap<_,_>>();
+    let pack =
+        serde_json::from_value(serde_json::json!({"code":"fr","name":"French","entries":entries}))
+            .unwrap();
+    let language = Language::Pack(Box::leak(Box::new(pack)));
+    let root = tempdir().unwrap();
+    let _saved = written_since_backup(&root);
+    let error = std::io::Error::other(Unavailable("disk".into()));
+    assert!(recovery::explain_in(root.path(), &error, language)
+        .message
+        .contains("FR "));
+    assert!(newer(language, 999).starts_with("FR 999"));
+    assert!(backup::ensure_room(1, 0, language)
+        .unwrap_err()
+        .starts_with("FR "));
+    assert_eq!(barrier::busy(language), "FR ");
+    assert_eq!(version_label(language, 3), "FR 3");
+}

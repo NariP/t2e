@@ -54,6 +54,10 @@ function entries(sentences) {
 }
 
 const screens = new Set();
+const speech = await readFile("src-tauri/native/SpeechInput.swift", "utf8");
+for (const [, sentence] of speech.matchAll(/speechText\(locale, "([^"]+)"/gu))
+  screens.add(sentence);
+const helper = new Set();
 const bridge = new Set();
 const core = new Set();
 for (const root of ["desktop-ui/src", "addons", "integrations", "src-tauri/src"]) {
@@ -69,12 +73,18 @@ for (const root of ["desktop-ui/src", "addons", "integrations", "src-tauri/src"]
         ({ arguments: args }) => {
           if (args.length < 2 || !isFixedText(args[0]) || !isFixedText(args[1])) return;
           sentences.add(literal(args[0]));
+          if (file.endsWith("/dev-servers.ts")) helper.add(literal(args[0]));
         },
         root === "integrations" ? ["text"] : ["t"],
       );
     }
   }
 }
+const subset = "integrations/agent-bridge/dev-servers.generated.json";
+const keys = `${JSON.stringify([...helper].sort(), null, 2)}\n`;
+if (process.argv.includes("--write")) await writeFile(subset, keys);
+else if ((await readFile(subset, "utf8")) !== keys)
+  throw new Error("Stale dev server translations");
 const json = `${JSON.stringify({ screens: entries(screens), bridge: entries(bridge), core: entries(core) }, null, 2)}\n`;
 if (process.argv.includes("--write")) await writeFile(target, json);
 else if ((await readFile(target, "utf8").catch(() => null)) !== json) {

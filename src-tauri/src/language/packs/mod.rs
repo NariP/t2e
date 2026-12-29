@@ -52,14 +52,24 @@ static SOURCE: LazyLock<Source> = LazyLock::new(|| {
 static SENTENCES: LazyLock<Catalog> = LazyLock::new(|| SOURCE.clone().combined());
 
 pub(crate) fn attach_bridge_pack(path: &Path, message: &mut Value) {
+    attach_pack(path, message, |key| SOURCE.bridge.contains_key(key));
+}
+
+pub(crate) fn attach_server_pack(path: &Path, message: &mut Value) {
+    static KEYS: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
+        serde_json::from_str(include_str!(
+            "../../../../integrations/agent-bridge/dev-servers.generated.json"
+        ))
+        .unwrap()
+    });
+    attach_pack(path, message, |key| KEYS.contains(key));
+}
+
+fn attach_pack(path: &Path, message: &mut Value, keep: impl Fn(&str) -> bool) {
     let Language::Pack(pack) = Language::read(path) else {
         return;
     };
-    let entries: BTreeMap<_, _> = pack
-        .entries
-        .iter()
-        .filter(|(key, _)| SOURCE.bridge.contains_key(*key))
-        .collect();
+    let entries: BTreeMap<_, _> = pack.entries.iter().filter(|(key, _)| keep(key)).collect();
     message["languagePack"] = json!(entries);
 }
 

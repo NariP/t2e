@@ -108,16 +108,19 @@ pub(super) fn create(
                 .collect::<Vec<_>>()
                 .join(", ");
             let (count, bytes) = (files.count, files.bytes);
-            details.push_str(&language.fill(
-                "\nCurrent files: {names} · {count} {unit} · {bytes} B",
-                "\n현재 파일: {names} · {count}개 · {bytes} B",
-                &[
-                    ("names", &names),
-                    ("count", &count),
-                    ("bytes", &bytes),
-                    ("unit", &if count == 1 { "item" } else { "items" }),
-                ],
-            ));
+            details.push_str(&if count == 1 {
+                language.fill(
+                    "\nCurrent files: {names} · {count} item · {bytes} B",
+                    "\n현재 파일: {names} · {count}개 · {bytes} B",
+                    &[("names", &names), ("count", &count), ("bytes", &bytes)],
+                )
+            } else {
+                language.fill(
+                    "\nCurrent files: {names} · {count} items · {bytes} B",
+                    "\n현재 파일: {names} · {count}개 · {bytes} B",
+                    &[("names", &names), ("count", &count), ("bytes", &bytes)],
+                )
+            });
         }
         if let Some(reason) = files.warning {
             details.push_str(&format!("\n{reason}"))

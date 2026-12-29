@@ -1,3 +1,4 @@
+import sentences from './dev-servers.generated.json' with {type:'json'};
 import {spawn,execFileSync} from 'node:child_process';
 import {mkdirSync,readFileSync,writeFileSync,readdirSync,renameSync,openSync,closeSync,rmSync,realpathSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -75,7 +76,7 @@ export function managedServerHook(config: RunConfig,helper: string){
   const args=input.tool_input;
   if(config.readOnly||input.tool_name!=='Bash'||!args)return {};
   const launch=serverLaunch(args.command,input.cwd||config.cwd||process.cwd());if(!launch)return {};
-  const request={action:'start',root:config.devServerRoot,sessionId:config.sessionId,cwd:input.cwd||config.cwd,command:launch.command,callerCwd:Boolean(launch.prefix),language:config.language,languagePack:config.languagePack};
+  const request={action:'start',root:config.devServerRoot,sessionId:config.sessionId,cwd:input.cwd||config.cwd,command:launch.command,callerCwd:Boolean(launch.prefix),language:config.language,languagePack:config.languagePack && Object.fromEntries(Object.entries(config.languagePack).filter(([key])=>sentences.includes(key)))};
   if(!request.root||!request.sessionId)return {};
   return {hookSpecificOutput:{hookEventName:'PreToolUse',updatedInput:{...args,command:`${launch.prefix} ${quote(process.execPath)} ${quote(helper)} ${quote(Buffer.from(JSON.stringify(request)).toString('base64'))}`.trim(),run_in_background:false},additionalContext:'T2E manages this development server separately. A running server does not keep the conversation running. Use dev_servers to list or stop it.'}};
  };

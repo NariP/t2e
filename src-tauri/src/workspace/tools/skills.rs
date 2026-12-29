@@ -204,19 +204,27 @@ fn add(
         package.bytes.div_ceil(1024),
         shown.join("\n"),
     );
-    let mut details = language.fill(
-"Copies the {name} skill from {source} to {target}. The original stays as it is.\n{count} {unit} · {kb}KB\n{list}",
-"{name} 스킬을 {source}에서 {target}로 복사해요. 원본은 그대로 둬요.\n파일 {count}개 · {kb}KB\n{list}",
-&[
+    let mut details = if count == 1 {
+        language.fill("Copies the {name} skill from {source} to {target}. The original stays as it is.\n{count} file · {kb}KB\n{list}","{name} 스킬을 {source}에서 {target}로 복사해요. 원본은 그대로 둬요.\n파일 {count}개 · {kb}KB\n{list}",&[
 ("name", &name),
 ("source", &source),
 ("target", &target),
 ("count", &count),
 ("kb", &kb),
 ("list", &list),
-("unit", &if count == 1 { "file" } else { "files" }),
 ],
-);
+)
+    } else {
+        language.fill("Copies the {name} skill from {source} to {target}. The original stays as it is.\n{count} files · {kb}KB\n{list}","{name} 스킬을 {source}에서 {target}로 복사해요. 원본은 그대로 둬요.\n파일 {count}개 · {kb}KB\n{list}",&[
+("name", &name),
+("source", &source),
+("target", &target),
+("count", &count),
+("kb", &kb),
+("list", &list),
+],
+)
+    };
     if more > 0 {
         details.push_str(&language.fill("\n{more} more", "\n외 {more}개", &[("more", &more)]));
     }
