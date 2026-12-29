@@ -132,6 +132,17 @@ test("the guide continues in the same dialog after the AI connects; choosing the
   await view.click("작성자 추가");
   await view.field("작성자 이름", "Team Author");
   await view.field("이메일", "team@example.test");
+  const stepTitle = () => dialog.querySelector(".guide-step-title").textContent;
+  await view.click("이전");
+  await view.find(() => stepTitle() === "크롬 연결 (선택)", "back on the Chrome step");
+  await view.click("계속하기");
+  await view.find(() => stepTitle() === "Git 프로필 (선택)", "Git step again");
+  const typed = (label) =>
+    [...dialog.querySelectorAll("label")].find(
+      (node) => node.firstChild?.textContent.trim() === label,
+    )?.control?.value;
+  await view.find(() => typed("작성자 이름") === "Team Author", "author name kept after Back");
+  assert.equal(typed("이메일"), "team@example.test");
   await view.click("저장");
   await view.button("지금 바로 시작하기");
   const directory = await app.backend.invoke("read_profile_section", { section: "organizations" });
@@ -141,6 +152,17 @@ test("the guide continues in the same dialog after the AI connects; choosing the
   ]);
   await view.click("지금 바로 시작하기");
   await view.find(() => !view.doc.querySelector(".connection-guide"), "guide closes after Git");
+  await view.find(
+    () =>
+      [...view.doc.querySelectorAll("[data-sonner-toast]")].some((toast) =>
+        toast.textContent.includes("연결 가이드를 마쳤어요."),
+      ),
+    "completion toast",
+  );
+  await view.find(
+    () => view.doc.querySelector('.provider-profile-trigger[aria-label="실행기: Codex"]'),
+    "the runner connected in the guide is preselected in the Today composer",
+  );
   assert.deepEqual(await app.backend.invoke("read_profile_section", { section: "onboarding" }), {
     runner: "codex",
     language: "ko",
