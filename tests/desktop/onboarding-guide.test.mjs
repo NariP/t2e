@@ -219,7 +219,7 @@ test("deferring Chrome and Git finishes the guide; the browser screen and the gu
     "cancelled",
   );
   assert.match(browserPicker.textContent, /연결된 Chrome 프로필이 없어요\./);
-  await view.click("Close");
+  await view.click("닫기");
   await writeFile(
     join(app.root, "fixture-runner-tools.json"),
     JSON.stringify({

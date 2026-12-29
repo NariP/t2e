@@ -1,4 +1,4 @@
-import { terms } from "@/lib/recognition";
+import { terms } from "../../lib/recognition.ts";
 import type { Text } from "../../lib/translation.ts";
 import { type RunnerId, runnerChoices } from "../onboarding/model.ts";
 import { isDefaultReviewer, providerById } from "../onboarding/runner-definitions.ts";
