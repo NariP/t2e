@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { compare, inspect, scan } from "../../scripts/korean-guard.mjs";
+import { compare, inspect, koreanTestNames, scan } from "../../scripts/korean-guard.mjs";
 
 test("Korean in a screen counts unless it is the Korean side of a translation", () => {
   const code = [
@@ -163,4 +163,16 @@ test("the default scan checks both app pages and skips public examples", async (
     process.chdir(cwd);
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("a test name may not hold Korean while the values it expects may", () => {
+  const code = [
+    'test("저장 makes one original", () => {',
+    '  assert.equal(label, "저장");',
+    "});",
+    "  it(`shows ${count}개`, () => {});",
+    'describe.only("화면", () => {});',
+    'test("saves once", () => assert.equal(title, "화면"));',
+  ].join("\n");
+  assert.deepEqual(koreanTestNames(code), [1, 4, 5]);
 });

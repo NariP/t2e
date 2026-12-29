@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { inTests, split } from "../../scripts/rust-test-code.mjs";
-import { calledOnlyByTests, judge, reachedOnlyByTests } from "../../scripts/test-only-guard.mjs";
+import {
+  calledOnlyByTests,
+  exportedOnlyForTests,
+  judge,
+  reachedOnlyByTests,
+} from "../../scripts/test-only-guard.mjs";
 
 const source = [
   "pub fn shipped() -> char { '{' }",
@@ -158,5 +163,34 @@ test("an exception needs a reason and ends when product code uses the thing agai
   assert.match(
     judge(found, { "src/git.rs::write_identity": reason, "src/git.rs::gone": reason })[0],
     /src\/git\.rs::gone is called by product code again or gone/u,
+  );
+});
+
+test("an export is reported when only tests use it or nothing does", () => {
+  const texts = new Map([
+    [
+      "desktop-ui/src/lib/a.ts",
+      [
+        "export function shown() {}",
+        "export function seam() {}",
+        "export const unused = 1;",
+        "export type Shape = { a: 1 };",
+        "export function inside() {}",
+        "inside();",
+      ].join("\n"),
+    ],
+    ["desktop-ui/src/lib/b.ts", 'import { shown } from "./a";\nshown();\n'],
+    ["addons/player/panel.html", "<script>window.started = start</script>"],
+    ["addons/player/start.ts", "export function start() {}\n"],
+    ["desktop-ui/tests/a.test.ts", 'import { seam } from "../src/lib/a.ts";\nseam();\n'],
+    ["scripts/tool.mjs", "export function helper() {}\n"],
+    ["integrations/kit/vendor/x.mjs", "export function vendored() {}\n"],
+  ]);
+  assert.deepEqual(
+    exportedOnlyForTests({ texts }).map(({ message }) => message),
+    [
+      "desktop-ui/src/lib/a.ts::seam is exported only for tests",
+      "desktop-ui/src/lib/a.ts::unused is exported but nothing uses it",
+    ],
   );
 });

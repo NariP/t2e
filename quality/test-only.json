@@ -1,4 +1,8 @@
 {
+  "addons/youtube-player/ui/state.ts::readNowPlayingYoutubePlayer": "The player screen reads this store through a React hook; the add-on's tests read the same store without mounting a screen.",
+  "addons/youtube-player/ui/state.ts::readYoutubePlayer": "The player screen reads this store through a React hook; the add-on's tests read the same store without mounting a screen.",
+  "addons/youtube-player/ui/state.ts::subscribeYoutubePlayer": "The player screen reads this store through a React hook; the add-on's tests watch the same store without mounting a screen.",
+  "integrations/agent-bridge/risk.ts::resetGrants": "Grants given during a run live for the life of one bridge process; the bridge tests share a process and clear them between cases.",
   "integrations/chrome-extension/diagnose.mjs": "A person runs it by hand to diagnose the Chrome connection.",
   "src-tauri/src/artifacts/market.rs::review_file": "A maintainer runs it by hand with cargo run --example review-market to review a package into the recommended marketplace catalog.",
   "src-tauri/src/organizations/clone.rs::bound_header_with": "The desktop test app checks the header a push would carry, reading the secret with its test vault key.",

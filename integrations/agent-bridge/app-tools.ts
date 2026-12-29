@@ -325,7 +325,6 @@ export function needsAppToolApproval(action: string, input: ToolInput): boolean 
   return decl?.mutating ?? mutating.has(action);
 }
 const dedicatedNames=['desktop'] as const;
-export const claudeToolNames=(): string[]=>['t2e',...dedicatedNames.filter(name=>offeredList.includes(name))];
 const dedicatedText: Record<(typeof dedicatedNames)[number],string>={
  desktop:'Native Mac app control through Accessibility. Use launch to open the requested localized app (activate defaults to true); other actions stay headless. Read T2E help desktop first; start with {"action":"status"}, then list_windows or snapshot. T2E permissions and fresh-ref checks apply.',
 };

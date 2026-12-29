@@ -82,9 +82,7 @@ test("service account hints separate active, migrated, archived and out-of-scope
 });
 
 test("declared notification sources supply both guides and connector paths", async () => {
-  const { targetGuide, serviceRequiresTarget } = await import(
-    "../src/features/inbox/source-presets.ts"
-  );
+  const { targetGuide } = await import("../src/features/inbox/source-presets.ts");
   for (const id of ["notion", "figma"] as const) {
     const { default: spec } = await import(`../../src-tauri/declarations/services/${id}.json`, {
       with: { type: "json" },
@@ -104,7 +102,6 @@ test("declared notification sources supply both guides and connector paths", asy
           };
     assert.deepEqual(targetGuide(id), expected);
     assert.deepEqual(targetGuide(id), { placeholder: input.placeholder, ...input.guide });
-    assert.ok(serviceRequiresTarget(id));
     const manifest = serviceBundle(id).manifest;
     assert.equal(manifest.service, id);
     const options = buildNotificationConnectorOptions([]);

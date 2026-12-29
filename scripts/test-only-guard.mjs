@@ -32,6 +32,11 @@ const ENDINGS = [
   "/index.mjs",
 ];
 const ALIASES = { "@/": "desktop-ui/src/" };
+const SCRIPT = /\.[cm]?[jt]sx?$/u;
+const EXPORTED =
+  /^export\s+(?:async\s+)?(?:function\*?|const|let|class|enum)\s+([A-Za-z_$][\w$]*)/gmu;
+const EXPORT_CHECKED = /^(?:desktop-ui\/src|integrations\/[^/]+|addons)\//u;
+const NOT_SOURCE = /(?:^|\/)(?:vendor|node_modules|dist)\/|\.generated\.|\.d\.m?ts$/u;
 const KEPT = "quality/test-only.json";
 
 function count(texts) {
@@ -175,6 +180,38 @@ export function reachedOnlyByTests({ texts, paths }) {
     });
 }
 
+export function exportedOnlyForTests({ texts }) {
+  const product = [];
+  const tests = [];
+  const defined = new Map();
+  for (const [path, text] of texts) {
+    const isScript = SCRIPT.test(path);
+    if ((!isScript && !path.endsWith(".html")) || NOT_SOURCE.test(path)) continue;
+    if (TEST_SIDE.test(path)) {
+      tests.push(text);
+      continue;
+    }
+    product.push(text);
+    if (!isScript || !EXPORT_CHECKED.test(path)) continue;
+    for (const [, name] of text.matchAll(EXPORTED))
+      defined.set(name, [...(defined.get(name) ?? []), path]);
+  }
+  const used = count(product);
+  const tested = count(tests);
+  const found = [];
+  for (const [name, files] of defined) {
+    if ((used.get(name) ?? 0) > files.length) continue;
+    for (const file of new Set(files)) {
+      const key = `${file}::${name}`;
+      const message = tested.has(name)
+        ? `${key} is exported only for tests`
+        : `${key} is exported but nothing uses it`;
+      found.push({ key, message });
+    }
+  }
+  return found.sort((a, b) => a.key.localeCompare(b.key));
+}
+
 export function judge(found, kept) {
   const problems = found.filter(({ key }) => !kept[key]).map(({ message }) => message);
   const keys = new Set(found.map(({ key }) => key));
@@ -220,6 +257,7 @@ async function main() {
         .map(([, text]) => text),
     }),
     ...reachedOnlyByTests({ texts, paths: present.sort() }),
+    ...exportedOnlyForTests({ texts }),
   ];
   const kept = JSON.parse(await readFile(resolve(root, KEPT), "utf8"));
   const problems = judge(found, kept);

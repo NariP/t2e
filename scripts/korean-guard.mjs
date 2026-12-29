@@ -23,6 +23,10 @@ const SCRIPT = /\.(?:mjs|cjs|js|ts|tsx)$/u;
 const MARKUP = /\.(?:swift|css|html)$/u;
 const HANGUL = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]/u;
 const TRANSLATORS = new Set(["t", "text"]);
+const TEST_ROOTS = ["tests", "desktop-ui/tests", "addons", "integrations"];
+const TEST_FILE = /\.test\.[cm]?[jt]sx?$/u;
+const TEST_TITLE =
+  /^[ \t]*(?:test|it|describe)(?:\.[a-z]+)?\(\s*(["'`])((?:\\.|(?!\1)[^\\])*)\1/gmu;
 
 export const ADVICE =
   "Korean text in code. Text the user sees goes through t(en, ko) in the UI or Language::text(en, ko) in Rust; text for the AI, names, errors and logs are written in English; Korean phrases to recognise belong in a language data file.";
@@ -255,6 +259,25 @@ export async function scan(roots = ROOTS) {
   return found;
 }
 
+export function koreanTestNames(code) {
+  const lines = [];
+  for (const found of code.matchAll(TEST_TITLE))
+    if (HANGUL.test(found[2])) lines.push(code.slice(0, found.index).split("\n").length);
+  return lines;
+}
+
+export async function scanTestNames(roots = TEST_ROOTS) {
+  const found = {};
+  for (const root of roots) {
+    for (const file of await walk(root)) {
+      if (!TEST_FILE.test(file)) continue;
+      const lines = koreanTestNames(await readFile(file, "utf8"));
+      if (lines.length) found[file] = lines;
+    }
+  }
+  return found;
+}
+
 export function compare(found, baseline) {
   const over = [];
   const under = [];
@@ -282,6 +305,15 @@ async function main() {
     await writeFile(BASELINE, `${JSON.stringify(counts, null, 2)}\n`);
     console.log(`Korean guard: recorded ${summary}.`);
     return;
+  }
+  const named = Object.entries(await scanTestNames());
+  if (named.length) {
+    for (const [file, lines] of named)
+      console.error(`${file}: Korean in a test name (lines ${lines.join(", ")})`);
+    console.error(
+      "Test names are written in English. Korean belongs only in the values a test expects.",
+    );
+    process.exit(1);
   }
   const baseline = JSON.parse(await readFile(BASELINE, "utf8"));
   const { over, under } = compare(found, baseline);

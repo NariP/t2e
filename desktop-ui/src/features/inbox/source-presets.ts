@@ -86,16 +86,6 @@ const targets: Record<string, { placeholder: string; ko: string; en: string }> =
   ),
 };
 
-const optionalTargets = new Set(
-  notifications
-    .filter((d) => d.ask.some((q) => "optional" in q && q.optional))
-    .map((d) => d.inboxService),
-);
-
-export function serviceRequiresTarget(service: string) {
-  return Object.hasOwn(targets, service) && !optionalTargets.has(service);
-}
-
 export function targetGuide(service: string) {
   return Object.hasOwn(targets, service) ? targets[service] : undefined;
 }

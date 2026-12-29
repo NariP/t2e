@@ -15,7 +15,6 @@ import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-  claudeToolNames,
   dedicatedDescriptions,
   description,
   fixedRules,
@@ -205,7 +204,7 @@ test("the tool list and system prompt depend on the conversation kind, not on wh
 
 test("a bot chat is offered only bot chat actions from its first turn", () => {
   offer([...names, "help"], declared, true);
-  assert.deepEqual(claudeToolNames(), ["t2e"]);
+  assert.deepEqual(Object.keys(dedicatedDescriptions()), []);
   assert.ok(isAction("bot_run") && isAction("help"));
   assert.ok(isAction("start_project"));
   assert.equal(needsAppToolApproval("start_project", { action: "create" }), false);

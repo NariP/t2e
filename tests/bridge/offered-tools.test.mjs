@@ -4,7 +4,7 @@ import { test } from "node:test";
 import {
   botChatActions,
   browserEnvironmentError,
-  claudeToolNames,
+  dedicatedDescriptions,
   description,
   dynamicTool,
   fixedRules,
@@ -36,12 +36,12 @@ test("the model is shown only the actions the app offers for this run", () => {
   const help = toolHelp("background_run").instructions;
   assert.match(help, /background_run/);
   assert.doesNotMatch(help, /background_stop|dev_servers/);
-  assert.deepEqual(claudeToolNames(), ["t2e"]);
+  assert.deepEqual(Object.keys(dedicatedDescriptions()), []);
 });
 
 test("dedicated tools and their instructions appear only when offered", () => {
   offer(["sessions", "desktop"]);
-  assert.deepEqual(claudeToolNames(), ["t2e", "desktop"]);
+  assert.deepEqual(Object.keys(dedicatedDescriptions()), ["desktop"]);
   assert.equal(
     onlyOffered("Use playwright_browser to open tabs. Read files freely."),
     "Read files freely.",
