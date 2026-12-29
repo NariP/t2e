@@ -1093,3 +1093,44 @@ fn project_cards_folder_warnings_and_refusals_follow_the_display_language() {
         assert_eq!(preview["warning"], link);
     }
 }
+
+#[test]
+fn code_graph_scopes_and_children() {
+    let mut f = fixture();
+    let ids = vec![f.proj_a_id.clone()];
+    let (bot_id, bot) = bot_chat(&mut f, ids);
+    for repo in ["repo-a", "repo-b"] {
+        let dir = f._proj_a.path().join(repo);
+        std::fs::create_dir(&dir).unwrap();
+        assert!(crate::git_pool::command()
+            .current_dir(&dir)
+            .arg("init")
+            .status()
+            .unwrap()
+            .success());
+        std::fs::write(dir.join("main.rs"), "fn main(){}").unwrap();
+    }
+    let run = |thread: &str, id: &str| {
+        super::super::tests::call_noting(
+            &f.db,
+            thread,
+            "code_map",
+            &json!({"projectId":id}),
+            &|_| {},
+        )
+    };
+    for thread in [&bot, &f.today_thread] {
+        let map = run(thread, &f.proj_a_id);
+        assert_eq!(map["repositoryCount"], 2, "{map}");
+        assert_eq!(map["files"][1]["path"], "repo-b/main.rs");
+        assert!(run(thread, &f.proj_hidden_id)["error"].is_string());
+    }
+    assert!(run(&bot, &f.proj_b_id)["error"].is_string());
+    ProfileRoot(f.dir.path().to_path_buf())
+        .write(
+            "preferences",
+            &json!({"privacy": {"enabled": true, "bots": [bot_id], "organizations": ["secret"]}}),
+        )
+        .unwrap();
+    assert!(run(&bot, &f.proj_a_id)["error"].is_string());
+}

@@ -411,6 +411,20 @@
     "botChat": true
   },
   {
+    "name": "code_map",
+    "batch": {"safety": "read_only"},
+    "mutating": false,
+    "botChat": true,
+    "description": "code_map:{projectId?:string,focusFiles?:string[],query?:string,maxFiles?:1..40}. Rank source files by local imports and symbol references. Prefer dirty files by default. Supply projectId in Today and bot chats."
+  },
+  {
+    "name": "symbol_impact",
+    "batch": {"safety": "read_only"},
+    "mutating": false,
+    "botChat": true,
+    "description": "symbol_impact:{symbol:string,file?:string,projectId?:string,depth?:1..3,includeTests?:boolean,limit?:1..60}. Estimate callers and related tests from structural references. Narrow duplicate names by file path. Supply projectId in Today and bot chats."
+  },
+  {
     "name": "git",
     "botChat": true,
     "readOnlyActions": ["state", "diff", "changes", "branches", "log"],

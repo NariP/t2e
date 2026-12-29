@@ -2220,3 +2220,169 @@ INSERT OR IGNORE INTO spaces(id,kind,name,org) VALUES('today','bot','Today','');
         1
     );
 }
+
+#[test]
+fn code_graph_languages() {
+    let f = fixture();
+    let dir = f._folders[0].path();
+    for (path, source) in [
+        (
+            "a.rs",
+            "/* /* ghost */ ghost */ use crate::lib;\npub fn run(){let _=('…','가'); real(); let x=r#\"ghost\"#;}",
+        ),
+        (
+            "b.tsx",
+            "import { real } from './lib'; // ghost\nexport function run(){real(); `ghost`;}",
+        ),
+        (
+            "c.py",
+            "from lib import real # ghost\ndef run():\n    \"\"\"ghost\"\"\"\n    real()",
+        ),
+        (
+            "d.go",
+            "import \"lib\"\nfunc run(){real(); println(`ghost`)}",
+        ),
+        (
+            "lib.ts",
+            "export function real(){} export function ghost(){}",
+        ),
+        ("lib.rs", "fn real(){} fn ghost(){}"),
+        ("lib.py", "def real(): pass\ndef ghost(): pass"),
+        ("lib/l.go", "func real(){} func ghost(){}"),
+    ] {
+        let file = dir.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, source).unwrap();
+    }
+    let map = call(&f.db, &f.thread, "code_map", &json!({}));
+    assert_eq!(map["indexedFiles"], 8, "{map}");
+    for file in map["files"].as_array().unwrap() {
+        if file["path"].as_str().unwrap().len() <= 5
+            && !file["path"].as_str().unwrap().starts_with("lib")
+        {
+            assert_eq!(file["symbols"][0]["line"], 2, "{file}");
+            assert!(!file["imports"].as_array().unwrap().is_empty(), "{file}");
+        }
+    }
+    let impact = |symbol: &str| call(&f.db, &f.thread, "symbol_impact", &json!({"symbol":symbol}));
+    assert_eq!(impact("ghost")["summary"]["affectedFiles"], 0);
+    assert_eq!(impact("real")["summary"]["affectedFiles"], 4);
+}
+
+#[test]
+fn code_graph_overlay() {
+    let f = fixture();
+    let dir = f._folders[0].path();
+    let git = |args: &[&str]| {
+        assert!(crate::git_pool::command()
+            .current_dir(dir)
+            .args(args)
+            .status()
+            .unwrap()
+            .success())
+    };
+    git(&["init", "-q"]);
+    for name in ["keep", "edit", "remove"] {
+        std::fs::write(dir.join(format!("{name}.rs")), format!("fn {name}(){{}}")).unwrap();
+    }
+    git(&["add", "."]);
+    git(&[
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-qm",
+        "base",
+    ]);
+    let map = || call(&f.db, &f.thread, "code_map", &json!({}));
+    assert_eq!(map()["indexedFiles"], 3);
+    let cache = f.profile.path().join("managed/cache");
+    let entry = std::fs::read_dir(cache)
+        .unwrap()
+        .flatten()
+        .find(|e| e.file_name().to_string_lossy().starts_with("code-graph-"))
+        .unwrap();
+    let original_inode = entry.metadata().unwrap().ino();
+    let linked = f._folders[1].path().join("linked");
+    git(&["worktree", "add", "--detach", linked.to_str().unwrap()]);
+    let other = || call(&f.db, &f.foreign, "code_map", &json!({}));
+    assert_eq!(other()["indexedFiles"], 3);
+    use std::os::unix::fs::MetadataExt;
+    assert_eq!(original_inode, entry.metadata().unwrap().ino());
+    assert!(crate::storage::report(f.profile.path())
+        .unwrap()
+        .items
+        .iter()
+        .any(|item| item.id == format!("cache/{}", entry.file_name().to_string_lossy())));
+    assert_eq!(
+        std::fs::read_dir(entry.path().parent().unwrap())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("code-graph-"))
+            .count(),
+        1
+    );
+    std::fs::remove_file(linked.join("remove.rs")).unwrap();
+    for n in ["edit", "new"] {
+        std::fs::write(linked.join(format!("{n}.rs")), "fn changed(){}").unwrap();
+    }
+    let delta = other();
+    assert_eq!(delta["dirtyOverlayFiles"], 2);
+    assert_eq!(delta["files"][0]["dirty"], true);
+    assert!(!delta.to_string().contains("remove.rs"));
+    assert!(delta.to_string().contains("changed"));
+    assert_eq!(map()["dirtyOverlayFiles"], 0);
+    assert_eq!(other()["repositoryCount"], 1);
+    std::fs::write(linked.join("edit.rs"), "fn another(){}").unwrap();
+    assert!(other().to_string().contains("another"));
+}
+
+#[test]
+fn code_graph_batch() {
+    let f = fixture();
+    for (name, body) in [
+        ("api", "export function api(){}"),
+        ("mid", "import {api} from './api'; function mid(){api()}"),
+        ("app", "import {mid} from './mid'; function app(){mid()}"),
+        ("alone", "function alone(){}"),
+        ("api.test", "api()"),
+    ] {
+        std::fs::write(f._folders[0].path().join(format!("{name}.ts")), body).unwrap();
+    }
+    let run = |tool, args: Value| call(&f.db, &f.thread, tool, &args);
+    assert!(run("code_map", json!({"projectId":f.other}))["error"].is_string());
+    assert!(run("code_map", json!({"projectId":null,"org":null}))["files"].is_array());
+    assert!(run("code_map", json!({"projectId":"","org":""}))["files"].is_array());
+    let map = run("code_map", json!({}));
+    assert_eq!(map["files"][0]["path"], "api.ts", "{map}");
+    assert_eq!(
+        run("code_map", json!({"focusFiles":["alone.ts"]}))["files"][0]["path"],
+        "alone.ts"
+    );
+    let impact = |args| run("symbol_impact", args);
+    let direct = impact(json!({"symbol":"api","depth":1,"includeTests":false}));
+    assert_eq!(direct["summary"]["affectedFiles"], 1);
+    assert_eq!(direct["summary"]["relatedTestFiles"], 0);
+    let result = run(
+        "codemode_batch",
+        json!({"steps":[{"id":"map","tool":"code_map","args":{}},{"id":"impact","tool":"symbol_impact","args":{"symbol":"api"}}]}),
+    );
+    assert!(
+        result.to_string().contains("\"affectedFiles\":2"),
+        "{result}"
+    );
+    assert!(result.to_string().contains("\"relatedTestFiles\":1"));
+    std::fs::write(
+        f._folders[0].path().join("other.ts"),
+        "export function api(){}",
+    )
+    .unwrap();
+    let isolated = impact(json!({"symbol":"api","file":"other.ts"}));
+    assert_eq!(isolated["summary"]["totalDefinitions"], 1);
+    assert_eq!(isolated["summary"]["affectedFiles"], 0);
+    assert_eq!(
+        impact(json!({"symbol":"api","file":"api.ts"}))["summary"]["affectedFiles"],
+        2
+    );
+}

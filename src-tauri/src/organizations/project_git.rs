@@ -526,7 +526,7 @@ pub struct WorktreeIsolation {
 const FOLDER_REPOSITORIES: usize = 16;
 const SCANNED_FOLDERS: usize = 512;
 
-pub(super) fn repositories(folder: &Path, depth: usize, limit: usize) -> Vec<PathBuf> {
+pub(crate) fn repositories(folder: &Path, depth: usize, limit: usize) -> Vec<PathBuf> {
     let mut found = vec![];
     let mut level = vec![folder.to_path_buf()];
     for _ in 0..depth {

@@ -13,6 +13,7 @@ mod briefing;
 mod browser;
 mod browser_control;
 mod chrome;
+mod code_graph;
 pub mod connector_drafts;
 mod connectors;
 mod conversations;
@@ -236,6 +237,7 @@ macro_rules! dispatch {
 }
 dispatch! { ctx, scope, action, args;
     "codemode_batch" => codemode_batch(ctx, args),
+    "code_map" | "symbol_impact" => code_graph::call(ctx, scope, action, args),
     "sessions" => conversations::sessions(ctx, scope, args),
     "message_search" => conversations::message_search(ctx,scope,args),
     "conversation_history" | "session_messages" => conversations::history(ctx, scope, args),
