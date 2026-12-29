@@ -142,7 +142,7 @@ export type If = { if: WorkflowCondition, then: Array<Step>, else?: Array<Step>,
 export type ImportProfiles = { profiles: Array<Profile>, remembered: string | null, };
 export type Imported = { imported: number, sites: number, skipped: number, };
 export type ImprovementObservation = { samples: number, proposal: ImprovementProposal | null, };
-export type ImprovementProposal = { id: number, target: string, patch: string, reason: string, org_scope: string, space: string, message_ids: Array<number>, verification: VerificationMetrics | null, state: string, };
+export type ImprovementProposal = { space_name?: string | null, applied_runner?: string | null, applied_skill?: string | null, applied_at?: number | null, id: number, target: string, patch: string, reason: string, org_scope: string, space: string, message_ids: Array<number>, verification: VerificationMetrics | null, state: string, };
 export type ImprovementProposals = { proposals: Array<ImprovementProposal>, };
 export type InboxDispatch = { sessionId: string, queued: boolean, };
 export type InboxHandoff = { thread: string, };
@@ -210,6 +210,7 @@ export type PageLink = { url: string, };
 export type PairingCode = { id: string, code: string, expires: number, };
 export type Panel = { id: string, title: string, titles?: Names, entry: string, };
 export type PendingDecision = { id: string, thread: string, org: string, kind: string, prompt: string, choices: Array<string>, options: JsonValue, questions: Array<JsonValue>, state: string, answer: string, };
+export type PendingProposal = { id: number, org: string, kind: string, title: string, };
 export type PetStatus = { working: number, waiting: Array<WaitingConversation>, motion: string | null, enabled: boolean, language: string, languagePack: string | null, };
 export type Place = "query" | "path";
 export type Placement = "button" | "menu";
@@ -345,7 +346,7 @@ export type TicketOutcome = { state: TicketState, message?: string, error?: stri
 export type TicketReview = { ticket: string, kind: string, expires: number, state: TicketState, title: string, rows: Array<ReviewRow>, confirmLabel: string, danger: boolean, summary?: string, warnings?: Array<string>, message?: string, error?: string, generationKey?: GenerationKey, } & ({ [key in string]: number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null });
 export type TicketState = "pending" | "running" | "done" | "failed" | "cancelled" | "expired";
 export type TodayCard = { thread: string, title: string, space: string, name: string, state: string, };
-export type TodayOverview = { projects: number, waiting: number, running: number, cards: Array<TodayCard>, openThreads: Array<OpenThreadItem>, openThreadBuckets: { [key in string]: Array<string> }, openThreadsSnapshot: string, suggestions: Array<string>, };
+export type TodayOverview = { projects: number, waiting: number, running: number, cards: Array<TodayCard>, openThreads: Array<OpenThreadItem>, openThreadBuckets: { [key in string]: Array<string> }, openThreadsSnapshot: string, suggestions: Array<string>, pendingProposals?: Array<PendingProposal>, };
 export type TodayResponse = SuggestionCard | null | Array<Draft> | Report | ProjectHandoff | Array<OpenThreadItem> | Snoozed | InboxDispatch | Array<BotSuggestion> | SuggestionDraft | SavedSuggestion | BotDetails | BotHandoff | null | MemoryView | BotLog | MemoryResetPreview | MemoryResetResult | OpenBotChat | BotCard | Array<BotProposal> | Array<Proposal> | Proposed | ProposalDecision | null;
 export type ToolSafetyClass = "read_only" | "write" | "external_send" | "approval_required" | "wait";
 export type ToolStep = { connector: string, revision: number, action: string, input?: string, };
@@ -484,6 +485,8 @@ export type NativeCommandReplies = {
   runner_skills: Array<RunnerSkill>;
   search_external_sessions: ExternalSearch;
   session_git: { [key in string]: SessionGitState | null };
+  skill_improvement_decide: ImprovementProposal;
+  skill_improvement_list_org: ImprovementProposals;
   skill_improvement_observe: ImprovementObservation;
   skill_improvement_proposals: ImprovementProposals;
   skill_improvement_score_candidates: RankedCandidates;

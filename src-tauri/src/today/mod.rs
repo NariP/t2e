@@ -27,6 +27,9 @@ pub enum Action {
     Bot {
         operation: Box<bots::Action>,
     },
+    DismissSuggestion {
+        id: i64,
+    },
     SelectSuggestion {
         thread: String,
         selector: String,
@@ -107,6 +110,7 @@ fn dispatch_visible(
         Action::SelectSuggestion { thread, selector } => {
             proposals::choose(db, org, &thread, &selector, hidden)
         }
+        Action::DismissSuggestion { id } => proposals::dismiss(db, org, id, hidden),
         Action::SelectedSuggestion { thread } => proposals::card(db, org, &thread, hidden),
         Action::DecideSuggestion {
             thread,
@@ -215,6 +219,19 @@ pub(crate) fn proposal_org(db: &Connection, org: String, action: &Action) -> Res
     }
     if org != "all" {
         return Ok(org);
+    }
+    if let Action::DismissSuggestion { id } = action {
+        return db
+            .query_row(
+                "SELECT org FROM today_proposals WHERE id=? AND state='pending'",
+                [id],
+                |row| row.get(0),
+            )
+            .map_err(|_| {
+                crate::language::Language::for_database(db)
+                    .text("Choose a visible suggestion.", "표시된 제안을 선택하세요.")
+                    .into()
+            });
     }
     let (thread, id) = match action {
         Action::SelectSuggestion { thread, selector } => (

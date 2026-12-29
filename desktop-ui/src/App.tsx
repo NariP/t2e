@@ -178,7 +178,7 @@ function DesktopApp() {
     },
   );
   const resumeToday = (id: string) => {
-    setTodaySession(todayHistoryId(pageTags.home ?? currentOrg, id));
+    setTodaySession(todayHistoryId("all", id));
     setPage("home");
   };
   signals.assistantResume.useOn((detail) =>
@@ -849,7 +849,6 @@ function DesktopApp() {
                   botId={botId}
                   onBot={setBotId}
                   onCreate={() => {
-                    setPageTags((tags) => ({ ...tags, home: org }));
                     setComposeBot(true);
                     navigate("home");
                   }}
@@ -865,6 +864,10 @@ function DesktopApp() {
                 org={org}
                 seed={routineSeed}
                 onProject={(seed) => {
+                  if (seed.projectId === "today") {
+                    resumeToday(seed.sessionId ?? "");
+                    return;
+                  }
                   setWorkSeed(seed);
                   navigate("projects");
                 }}

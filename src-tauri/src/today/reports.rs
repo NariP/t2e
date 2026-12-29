@@ -112,6 +112,10 @@ pub fn summarize_reports(
     Ok(())
 }
 pub fn report_tick(db: &mut Connection, at: i64) -> Result<Option<i64>> {
+    let root = db
+        .path()
+        .and_then(|path| std::path::Path::new(path).parent())
+        .map(std::path::Path::to_owned);
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(err)?;
@@ -154,7 +158,10 @@ pub fn report_tick(db: &mut Connection, at: i64) -> Result<Option<i64>> {
                 .collect::<rusqlite::Result<Vec<_>>>()
                 .map_err(err)?;
             drop(query);
-            if !work.is_empty() {
+            let visible = root.as_deref().is_none_or(|path| {
+                super::dialogue::privacy(path, &org).is_ok_and(|hidden| !hidden.contains(&bot))
+            });
+            if visible && !work.is_empty() {
                 let shown = stored(&language);
                 let line = |state: &str| {
                     let input = work
@@ -187,14 +194,14 @@ pub fn report_tick(db: &mut Connection, at: i64) -> Result<Option<i64>> {
                     format!("{name} · Completed — {done}\nBlocked — {stuck}\nNext — {next}"),
                     format!("{name} · 오늘 한 일 — {done}\n막힌 일 — {stuck}\n이어 할 일 — {next}"),
                 );
-                let space = format!("today:{org}");
+                let space = "today";
                 tx.execute(
-                    "INSERT OR IGNORE INTO spaces(id,kind,name,org) VALUES(?,'today','Today',?)",
-                    params![space, org],
+                    "INSERT OR IGNORE INTO spaces(id,kind,name,org) VALUES('today','today','Today','')",
+                    [],
                 )
                 .map_err(err)?;
                 let existing: Option<String> =
-                    crate::workspace::model::newest_active_thread(&tx, &space).map_err(err)?;
+                    crate::workspace::model::newest_active_thread(&tx, space).map_err(err)?;
                 let thread = match existing {
                     Some(v) => v,
                     None => tx

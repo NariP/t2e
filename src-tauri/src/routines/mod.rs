@@ -120,7 +120,7 @@ fn execute(
     db: &rusqlite::Connection,
     mut task: model::Dispatch,
 ) -> Result<()> {
-    let active:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM spaces s JOIN threads t ON t.space_id=s.id WHERE s.id=? AND s.org=? AND s.connected=1 AND t.id=? AND t.archived=0)",rusqlite::params![task.spec.space_id,task.org,task.turn.id],|r|r.get(0)).map_err(|e|e.to_string())?;
+    let active:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM spaces s JOIN threads t ON t.space_id=s.id WHERE s.id=? AND (s.org=? OR (s.id='today' AND s.kind='today' AND s.org='')) AND s.connected=1 AND t.id=? AND t.archived=0)",rusqlite::params![task.spec.space_id,task.org,task.turn.id],|r|r.get(0)).map_err(|e|e.to_string())?;
     if !active {
         return Err(model::INACTIVE_TARGET.into());
     }
@@ -193,7 +193,7 @@ fn run_precheck(
     };
     let project_path: Option<String> = db
         .query_row(
-            "SELECT path FROM spaces WHERE id=?1 AND org=?2",
+            "SELECT path FROM spaces WHERE id=?1 AND (org=?2 OR (id='today' AND kind='today' AND org=''))",
             rusqlite::params![task.spec.space_id, task.org],
             |r| r.get(0),
         )

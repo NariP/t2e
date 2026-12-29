@@ -65,9 +65,20 @@ export function RoutinesPanel({
   confirmRemoval?: boolean;
 }) {
   const t = useText();
-  const projects = useWorkspaceProjects(org).allProjects;
+  const { projects: connected, assistantProjects } = useWorkspaceProjects(org);
+  const includeToday = org === "all" || org === "personal";
+  const projects = [...connected, ...assistantProjects.filter((p) => p.id !== "today")];
+  if (includeToday) {
+    projects.push({
+      id: "today",
+      name: t("Today", "오늘"),
+      org: "personal",
+      assistant: true,
+      path: "",
+    });
+  }
   const sessions = useOrgSessionRows(
-    org,
+    includeToday ? "all" : org,
     (s) => ({
       id: s.id,
       projectId: s.projectId,
@@ -96,7 +107,7 @@ export function RoutinesPanel({
   const firstProjectId = projects[0]?.id;
   if (offeredFor !== offered) {
     setOfferedFor(offered);
-    const today = projects.find((p) => p.assistant && p.org === "all") || projects[0];
+    const today = projects.find((p) => p.id === "today") || projects[0];
     if (seed && today) setDraft(newRoutine(today.id, now, seed.title.slice(0, 80), seed.prompt));
   }
   const loadFirst = useEffectEvent(load);

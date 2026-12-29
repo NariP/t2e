@@ -3,6 +3,7 @@ import { type Text, useText } from "@/features/organizations/language";
 import { openCapture, useCaptureRecords } from "@/lib/capture-records";
 import { hidesOrg, useHide } from "@/lib/hide-mode";
 import { noticeLink } from "@/lib/inbox-notice-map";
+import type { PendingProposal } from "@/lib/ipc.generated";
 import { dateKey, inPeriod, periodRange } from "@/lib/journal-view";
 import type { OpenThreadItem } from "@/lib/open-threads";
 import { useNow } from "@/lib/use-now";
@@ -10,6 +11,7 @@ import { remoteWorkspace } from "@/lib/workspace";
 import { Plus } from "lucide-react";
 import { useMemo } from "react";
 import { CountBadge } from "./count-badge";
+import { TodaySuggestionsSection } from "./today-suggestions";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/rows";
 import { useThreadActions } from "./use-thread-actions";
@@ -77,6 +79,8 @@ export function useTodayTasks(openThreads: OpenThreadItem[]) {
 type TaskListProps = {
   tasks: ReturnType<typeof useTodayTasks>["tasks"];
   suggestions: string[];
+  pendingProposals?: PendingProposal[];
+  sessionId?: string;
   error: string;
   readOnly: boolean;
   refresh: () => void;
@@ -109,6 +113,8 @@ function TaskTitle({ item, open }: { item: OpenThreadItem; open: () => void }) {
 export function TodayBriefList({
   tasks,
   suggestions,
+  pendingProposals,
+  sessionId,
   error,
   readOnly,
   refresh,
@@ -192,7 +198,16 @@ export function TodayBriefList({
           })}
         </ul>
       </section>
-      {suggestions.length > 0 && (
+      {pendingProposals && (
+        <TodaySuggestionsSection
+          items={pendingProposals}
+          sessionId={sessionId}
+          readOnly={readOnly}
+          onRefresh={refresh}
+          onOpened={close}
+        />
+      )}
+      {!pendingProposals && suggestions.length > 0 && (
         <section className="brief-section" aria-label={t("Suggestions", "제안")}>
           <header>
             <h3>{t("Suggestions", "제안")}</h3>

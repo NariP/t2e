@@ -42,10 +42,11 @@ export function RoutineEditor({
   onClose: () => void;
 }) {
   const t = useText();
-  const orgOf = (spaceId: string) => projects.find((p) => p.id === spaceId)?.org;
-  const earlier = items.filter(
-    (r) => r.id !== draft.id && orgOf(r.spaceId) === orgOf(draft.spaceId),
-  );
+  const orgOf = (routine: Routine & { owner?: string }) => {
+    if (routine.spaceId === "today" && routine.owner) return routine.owner;
+    return projects.find((p) => p.id === routine.spaceId)?.org;
+  };
+  const earlier = items.filter((r) => r.id !== draft.id && orgOf(r) === orgOf(draft));
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="routine-dialog">

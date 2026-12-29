@@ -3,6 +3,7 @@ import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { errorMessage } from "@/lib/error-text";
 import { type Notice, useInbox } from "@/lib/inbox-store";
+import type { PendingProposal } from "@/lib/ipc.generated";
 import type { OpenThreadItem } from "@/lib/open-threads";
 import { call } from "@/lib/workspace";
 import { Bell, ListChecks } from "lucide-react";
@@ -76,6 +77,8 @@ function NoticeDrawer({ notices, readOnly }: { notices: Notice[]; readOnly: bool
 type Props = {
   openThreads: OpenThreadItem[];
   suggestions: string[];
+  pendingProposals?: PendingProposal[];
+  sessionId?: string;
   refresh: () => void;
   overviewError?: string;
   readOnly?: boolean;
@@ -84,6 +87,8 @@ type Props = {
 export function TodayBriefingPopover({
   openThreads,
   suggestions,
+  pendingProposals,
+  sessionId,
   refresh,
   overviewError,
   readOnly = false,
@@ -116,6 +121,8 @@ export function TodayBriefingPopover({
               tasks={tasks}
               error={overviewError || error}
               suggestions={suggestions}
+              pendingProposals={pendingProposals}
+              sessionId={sessionId}
               readOnly={readOnly}
               refresh={refresh}
               close={close}
@@ -137,6 +144,8 @@ export function RemoteTodayDrawers({
       readOnly={readOnly}
       openThreads={overview?.openThreads ?? []}
       suggestions={overview?.suggestions ?? []}
+      pendingProposals={overview?.pendingProposals}
+      sessionId={sessionId}
       overviewError={overviewError}
       refresh={refresh}
     />

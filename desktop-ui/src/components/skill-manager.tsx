@@ -9,6 +9,7 @@ import { useWorkspaceProjects } from "@/lib/use-workspace";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AgentMark } from "./agent-mark";
+import { SkillImprovementsSection } from "./skill-improvements-section";
 import { Button } from "./ui/button";
 import { Input, Textarea } from "./ui/input";
 import { Item } from "./ui/rows";
@@ -130,6 +131,7 @@ export function SkillManager({ org }: { org: string }) {
           "전역 스킬은 해당 실행기의 모든 프로젝트에 적용됩니다. 프로젝트 스킬은 선택한 폴더에만 적용돼요.",
         )}
       </p>
+      <SkillImprovementsSection key={org} org={org} onChanged={() => void loadSkills(true)} />
       <div className="tool-controls skill-filters">
         <Select
           label={t("Skill runner", "스킬 실행기")}

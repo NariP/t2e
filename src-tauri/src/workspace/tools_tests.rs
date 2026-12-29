@@ -1509,13 +1509,13 @@ fn the_all_today_chat_lists_and_resumes_a_routine_by_organization() {
 }
 
 #[test]
-fn a_today_chat_saves_a_routine_for_a_project_or_for_that_organizations_today() {
+fn a_today_chat_saves_a_routine_for_a_project_or_shared_today() {
     let mut f = fixture();
     crate::profile::ProfileRoot(f.profile.path().to_path_buf())
         .write(
             "organizations",
             &json!({
-                "organizations": [{"id": "personal", "name": "Personal", "color": "#487b69"}],
+                "organizations": [{"id": "personal", "name": "Personal", "color": "#487b69"},{"id":"work","name":"Work","color":"#224466"}],
                 "accounts": [],
                 "defaults": []
             }),
@@ -1553,7 +1553,26 @@ fn a_today_chat_saves_a_routine_for_a_project_or_for_that_organizations_today() 
     };
     let save = |args: Value| call(&f.db, &today, "routine_save", &args);
 
-    assert!(save(routine("No account", json!({})))["error"].is_string());
+    let defaulted = save(routine("Morning", json!({})));
+    assert_eq!(
+        home(defaulted["id"].as_str().expect("personal owner"))["spaceId"],
+        "today"
+    );
+    assert!(save(routine("No account", json!({"projectId":project})))["error"].is_string());
+    let mut scheduler = crate::workspace::model::database(f.profile.path()).unwrap();
+    let turn = crate::routines::model::claim(
+        &mut scheduler,
+        chrono::DateTime::parse_from_rfc3339("2030-01-02T08:00:00+09:00")
+            .unwrap()
+            .timestamp(),
+    )
+    .unwrap()
+    .unwrap()
+    .turn;
+    assert_eq!(
+        call(&f.db, &turn.id, "journal_list", &json!({"org":"work"}))["records"],
+        json!([])
+    );
     let placed = save(routine(
         "Project check",
         json!({"org":"personal","projectId":project}),
@@ -1563,9 +1582,19 @@ fn a_today_chat_saves_a_routine_for_a_project_or_for_that_organizations_today() 
         .expect("saved for the project")
         .to_owned();
     assert_eq!(home(&placed)["spaceId"], json!(project));
+    let shared: String=f.db.query_row("SELECT json_extract(definition,'$.spaceId') FROM routines WHERE org='personal' AND id=?",[defaulted["id"].as_str().unwrap()],|r|r.get(0)).unwrap();
+    assert_eq!(shared, "today");
+    assert!(!f
+        .db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM spaces WHERE org='personal' AND id='today:personal')",
+            [],
+            |r| r.get::<_, bool>(0)
+        )
+        .unwrap());
     let general = save(routine("Morning brief", json!({"org":"personal"})));
     let general = general["id"].as_str().expect("saved for Today").to_owned();
-    assert_eq!(home(&general)["spaceId"], "today:personal");
+    assert_eq!(home(&general)["spaceId"], "today");
 
     let renamed = save(json!({"id":placed,"org":"personal","name":"Renamed check"}));
     assert_eq!(renamed["saved"], true, "{renamed}");

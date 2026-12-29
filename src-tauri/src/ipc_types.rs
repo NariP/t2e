@@ -757,6 +757,18 @@ fn rust_ipc_types_match_the_generated_typescript() {
         }),
     );
     commands.insert(
+        "skill_improvement_list_org",
+        direct(&mut bindings, || {
+            crate::p2_commands::skill_improvement_list_org(missing(), missing())
+        }),
+    );
+    commands.insert(
+        "skill_improvement_decide",
+        direct(&mut bindings, || {
+            crate::p2_commands::skill_improvement_decide(missing(), missing(), missing(), missing())
+        }),
+    );
+    commands.insert(
         "skill_improvement_verify",
         direct(&mut bindings, || {
             crate::p2_commands::skill_improvement_verify(missing(), missing(), missing())

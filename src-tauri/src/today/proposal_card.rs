@@ -222,3 +222,59 @@ pub fn brief_items(
         .map_err(err)?;
     rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
 }
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PendingProposal {
+    pub id: i64,
+    pub org: String,
+    pub kind: String,
+    pub title: String,
+}
+
+pub fn pending_overview(
+    db: &Connection,
+    org: Option<&str>,
+    hidden_orgs: &[String],
+    hidden_bots: &[String],
+) -> Result<Vec<PendingProposal>> {
+    let mut query = db.prepare("SELECT p.id,p.org,p.title,coalesce(d.kind,'') FROM today_proposals p LEFT JOIN proposal_data d ON p.id=d.proposal_id WHERE p.state='pending' AND (?1 IS NULL OR p.org=?1) AND p.org NOT IN (SELECT value FROM json_each(?2)) AND NOT EXISTS(SELECT 1 FROM json_each(d.spaces) WHERE value IN (SELECT value FROM json_each(?3))) ORDER BY p.id DESC LIMIT 100").map_err(err)?;
+    let rows = query
+        .query_map(
+            params![
+                org,
+                json!(hidden_orgs).to_string(),
+                json!(hidden_bots).to_string()
+            ],
+            |row| {
+                Ok(PendingProposal {
+                    id: row.get(0)?,
+                    org: row.get(1)?,
+                    title: row.get(2)?,
+                    kind: row.get(3)?,
+                })
+            },
+        )
+        .map_err(err)?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+}
+
+pub fn dismiss(db: &mut Connection, org: &str, id: i64, hidden: &[String]) -> Result<Value> {
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let changed = tx.execute(
+        "UPDATE today_proposals SET state='dismissed' WHERE org=?1 AND id=?2 AND state='pending'
+         AND NOT EXISTS (SELECT 1 FROM proposal_data d, json_each(d.spaces) s
+         WHERE d.proposal_id=?2 AND s.value IN (SELECT value FROM json_each(?3)))",
+        params![org,id,json!(hidden).to_string()]
+    ).map_err(err)?;
+    if changed != 1 {
+        return Err(crate::language::Language::for_database(&tx)
+            .text("Choose a visible suggestion.", "표시된 제안을 선택하세요.")
+            .into());
+    }
+    tx.commit().map_err(err)?;
+    Ok(Value::Null)
+}

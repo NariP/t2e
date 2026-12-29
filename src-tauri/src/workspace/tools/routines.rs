@@ -89,8 +89,13 @@ fn schedule(args: &Value, kept: Option<&Value>) -> Result<Value> {
 fn given<'a>(args: &'a Value, kept: Option<&'a Value>, key: &str) -> Option<&'a Value> {
     args.get(key).or_else(|| kept.map(|spec| &spec[key]))
 }
-fn home(ctx: &Context, scope: &Scope, args: &Value, stored: Option<&Value>) -> Result<Scope> {
-    let org = super::organization(ctx.root, scope, args)?;
+fn home(
+    ctx: &Context,
+    scope: &Scope,
+    args: &Value,
+    stored: Option<&Value>,
+    org: String,
+) -> Result<Scope> {
     let wanted = args["projectId"]
         .as_str()
         .map(str::trim)
@@ -99,16 +104,7 @@ fn home(ctx: &Context, scope: &Scope, args: &Value, stored: Option<&Value>) -> R
     let space = match (scope.project, saved.or(wanted)) {
         (true, _) => scope.space.clone(),
         (false, Some(id)) => id.to_owned(),
-        (false, None) => {
-            let today = format!("today:{org}");
-            ctx.db
-                .execute(
-                    "INSERT OR IGNORE INTO spaces(id,kind,name,org) VALUES(?,'today','Today',?)",
-                    [&today, &org],
-                )
-                .map_err(error)?;
-            today
-        }
+        (false, None) => "today".to_owned(),
     };
     if [saved, wanted].into_iter().flatten().any(|id| id != space) {
         return Err("Choose a routine belonging to this project.".into());
@@ -116,7 +112,7 @@ fn home(ctx: &Context, scope: &Scope, args: &Value, stored: Option<&Value>) -> R
     let found: Option<(String, bool)> = ctx
         .db
         .query_row(
-            "SELECT name,kind='project' FROM spaces WHERE id=? AND org=? AND kind IN ('project','today') AND connected=1",
+            "SELECT name,kind='project' FROM spaces WHERE id=?1 AND ((id='today' AND kind='today' AND org='') OR (org=?2 AND kind IN ('project','today') AND connected=1))",
             [&space, &org],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -146,7 +142,17 @@ pub(super) fn save(ctx: &Context, here: &Scope, args: &Value) -> Result<Value> {
         return Err("Routines are saved from a project or Today conversation.".into());
     }
     let id = args["id"].as_str().filter(|id| !id.is_empty());
-    let org = super::organization(ctx.root, here, args)?;
+    let default_owner = here.org.is_empty()
+        && args["org"].is_null()
+        && args["projectId"]
+            .as_str()
+            .is_none_or(|id| id.trim().is_empty());
+    let org = if default_owner {
+        super::validate_org(ctx.root, "personal")?;
+        "personal".to_owned()
+    } else {
+        super::organization(ctx.root, here, args)?
+    };
     let before = control(ctx.root, &org, Action::List)?;
     let stored = id.and_then(|id| {
         before
@@ -155,7 +161,7 @@ pub(super) fn save(ctx: &Context, here: &Scope, args: &Value) -> Result<Value> {
             .flatten()
             .find(|row| row["id"] == id)
     });
-    let scope = &home(ctx, here, args, stored)?;
+    let scope = &home(ctx, here, args, stored, org)?;
     let kept = stored.map(|row| &row["spec"]);
     let trigger = schedule(args, kept.map(|spec| &spec["trigger"]))?;
     let saved_options = kept.map(|spec| &spec["options"]);

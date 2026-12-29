@@ -33,7 +33,7 @@ fn drafts_are_scoped_persisted_and_do_not_run() {
     );
 }
 #[test]
-fn reports_deliver_three_lines_once_at_bots_time_to_its_organization_today() {
+fn reports_deliver_three_lines_once_at_bots_time_to_shared_today() {
     let root = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
     install(&db).unwrap();
@@ -54,7 +54,14 @@ fn reports_deliver_three_lines_once_at_bots_time_to_its_organization_today() {
     );
     report_tick(&mut db, at).unwrap();
     report_tick(&mut db, at + 2).unwrap();
-    let msg:String=db.query_row("SELECT body FROM messages JOIN threads t ON t.id=messages.thread_id WHERE t.space_id='today:org'",[],|r|r.get(0)).unwrap();
+    let msg:String=db.query_row("SELECT body FROM messages JOIN threads t ON t.id=messages.thread_id WHERE t.space_id='today'",[],|r|r.get(0)).unwrap();
+    assert!(!db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM spaces WHERE org='org' AND id='today:org')",
+            [],
+            |r| r.get::<_, bool>(0)
+        )
+        .unwrap());
     assert_eq!(msg.lines().count(), 3);
     assert!(msg.contains("Finish report"));
     assert_eq!(
@@ -80,7 +87,7 @@ fn a_daily_report_is_summarized_by_the_model_and_keeps_the_list_when_that_fails(
     set_report(&db, "org", "a", "18:00", true, "en", None).unwrap();
     report_tick(&mut db, at).unwrap();
     let body = |db: &Connection| -> String {
-        db.query_row("SELECT body FROM messages JOIN threads t ON t.id=messages.thread_id WHERE t.space_id='today:org'",[],|r|r.get(0)).unwrap()
+        db.query_row("SELECT body FROM messages JOIN threads t ON t.id=messages.thread_id WHERE t.space_id='today'",[],|r|r.get(0)).unwrap()
     };
     let listed = body(&db);
     assert!(listed.lines().next().unwrap().contains("Finish report"));
@@ -109,7 +116,7 @@ fn meeting_responds_in_mention_order_with_second_round_and_replay_is_free() {
     let root = tempfile::tempdir().unwrap();
     let mut db = crate::workspace::model::database(root.path()).unwrap();
     install(&db).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org,memory) VALUES('b','bot','Writer','org','my-notes'),('r','bot','Review Lead','org','their-notes'),('x','bot','Else','other','private'),('today:org','today','Today','org','');INSERT INTO threads(id,space_id,title) VALUES('t','today:org','Meeting');").unwrap();
+    db.execute_batch("INSERT OR IGNORE INTO spaces(id,kind,name,org,memory) VALUES('b','bot','Writer','org','my-notes'),('r','bot','Review Lead','org','their-notes'),('x','bot','Else','other','private'),('today','today','Today','','');INSERT INTO threads(id,space_id,title) VALUES('t','today','Meeting');").unwrap();
     let input = || dialogue::Request {
         thread: "t".into(),
         request: "meeting-1".into(),
@@ -147,7 +154,7 @@ fn briefing_summarizes_scoped_balances_and_appends_pending_suggestions_as_plain_
     let root = tempfile::tempdir().unwrap();
     let mut db = database(root.path()).unwrap();
     install(&db).unwrap();
-    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','Alpha','org'),('today:org','today','Today','org');INSERT INTO threads(id,space_id,title) VALUES('t','today:org','Daily');INSERT INTO today_balances VALUES('org','Provider','1.25','USD'),('other','Confidential','99999','USD');INSERT INTO today_proposals(org,title,state) VALUES('org','Weekly exports','pending');").unwrap();
+    db.execute_batch("INSERT OR IGNORE INTO spaces(id,kind,name,org) VALUES('p','project','Alpha','org'),('today','today','Today','');INSERT INTO threads(id,space_id,title) VALUES('t','today','Daily');INSERT INTO today_balances VALUES('org','Provider','1.25','USD'),('other','Confidential','99999','USD');INSERT INTO today_proposals(org,title,state) VALUES('org','Weekly exports','pending');").unwrap();
     let request = dialogue::Request {
         thread: "t".into(),
         request: "brief-1".into(),
@@ -247,4 +254,45 @@ fn the_daily_report_instruction_is_english_and_names_the_headings_of_the_report_
     assert!(korean.starts_with("You write a bot's daily report.\n"));
     assert!(korean.contains("under these headings: '오늘 한 일', '막힌 일', '내일 할 일'."));
     assert!(korean.contains("Write '없음' for an empty part."));
+}
+
+#[test]
+fn hidden_reports_do_not_enter_today() {
+    let (dir, mut db) = crate::test_support::profile_database();
+    crate::profile::ProfileRoot(dir.path().into())
+        .write(
+            "preferences",
+            &json!({"privacy":{"enabled":true,"organizations":["private"],"bots":["b"]}}),
+        )
+        .unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('a','bot','Alpha','private'),('b','bot','Beta','org'),('p','project','Work','org'); INSERT INTO threads(id,space_id,title) VALUES('ta','a','A'),('tb','b','B'),('j1','p','One'),('j2','p','Two'); INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt,state) VALUES('a','ta','j1','Secret org','ready'),('b','tb','j2','Secret bot','ready');").unwrap();
+    for (org, bot) in [("private", "a"), ("org", "b")] {
+        set_report(&db, org, bot, "18:00", true, "en", Some("UTC")).unwrap();
+    }
+    report_tick(
+        &mut db,
+        chrono::DateTime::parse_from_rfc3339("2026-03-09T18:00:00Z")
+            .unwrap()
+            .timestamp(),
+    )
+    .unwrap();
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM messages", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn shared_today_hands_off_to_a_bot_in_the_chosen_org() {
+    let (_dir, mut db) = crate::test_support::profile_database();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('b','bot','Writer','org'); INSERT INTO bot_config(bot_id,definition,revision) VALUES('b','{\"name\":\"Writer\",\"duty\":\"Write notes\",\"skills\":[],\"projects\":[],\"runner\":null}',1); INSERT INTO threads(id,space_id,title) VALUES('t','today','Meeting');").unwrap();
+    let action = bots::Action::Handoff {
+        source: "t".into(),
+        request: "00000000-0000-4000-8000-000000000050".into(),
+        bot: Some("Writer".into()),
+        text: "Draft release notes".into(),
+    };
+    let result = bots::control(&mut db, "org", action, &[]).unwrap();
+    assert_eq!(result["bot"], "b");
 }

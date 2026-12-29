@@ -69,6 +69,19 @@ pub(super) fn approve(
             )
             .map_err(err)?;
             crate::external_logs::skills::handle(&profile, None, runner.into(), change)?;
+            let fingerprint: String = db
+                .query_row(
+                    "SELECT fingerprint FROM proposal_data WHERE proposal_id=? AND org=?",
+                    params![id, org],
+                    |row| row.get(0),
+                )
+                .map_err(err)?;
+            if let Some(improvement) = fingerprint
+                .strip_prefix("improvement:")
+                .and_then(|key| key.parse::<i64>().ok())
+            {
+                crate::skill_improvement::mark_applied(db, org, improvement, runner, &name)?;
+            }
         }
         Some("script") => {
             let context = json!({"organization":org});

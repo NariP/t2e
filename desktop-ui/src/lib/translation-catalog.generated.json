@@ -829,6 +829,7 @@
       "title"
     ],
     "Collect now": [],
+    "Collecting post-apply reactions (5 needed)": [],
     "Collecting…": [],
     "Collection accounts": [],
     "Collection settings": [],
@@ -2893,6 +2894,7 @@
     "Reviewing": [],
     "Right tail": [],
     "Risky only": [],
+    "Roll back skill": [],
     "Rollback advised · Worse results": [],
     "Round {round}": [
       "round"
@@ -3154,6 +3156,7 @@
     "Show code": [],
     "Show hidden proposals": [],
     "Show in Finder": [],
+    "Show less": [],
     "Show more": [],
     "Show more {name} chats": [
       "name"
@@ -3211,6 +3214,7 @@
     "Simulator": [],
     "Site to fill": [],
     "Skill": [],
+    "Skill improvements": [],
     "Skill instructions": [],
     "Skill name": [],
     "Skill project": [],
@@ -5005,6 +5009,7 @@
     "Choose a browser or API connection.": [],
     "Choose a file.": [],
     "Choose a language written from left to right.": [],
+    "Choose a pending improvement.": [],
     "Choose a project.": [],
     "Choose a real folder, not a link.": [],
     "Choose a reply to rate.": [],
@@ -5013,6 +5018,8 @@
     "Choose a supported API key header.": [],
     "Choose a supported deployment account.": [],
     "Choose a valid tab.": [],
+    "Choose a visible applied skill.": [],
+    "Choose a visible suggestion.": [],
     "Choose a work folder without spaces, other than your home or the app data folder.": [],
     "Choose an account to add. The organization follows the choice in the sidebar.": [],
     "Choose an approval card.": [],
@@ -5022,6 +5029,7 @@
     "Choose an organization first.": [],
     "Choose an organization to run this task.": [],
     "Choose another deployment or check the console for the result because a run was already requested for this target.": [],
+    "Choose rollback or dismiss.": [],
     "Choose the Chrome profile to open links from this organization. This choice will be remembered.": [],
     "Choose the bot's organization or projects in that organization.": [],
     "Choose the chat again.": [],

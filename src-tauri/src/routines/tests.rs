@@ -995,3 +995,37 @@ fn removing_an_unknown_routine_is_refused_in_the_display_language() {
     );
     assert_eq!(refusal("ko"), "이 조직에서 루틴을 찾을 수 없어요.");
 }
+
+#[test]
+fn shared_today_dispatches_across_organizations_but_projects_stay_scoped() {
+    let (root, mut db) = setup();
+    db.execute(
+        "INSERT OR IGNORE INTO spaces(id,kind,name,org) VALUES('today','today','Today','')",
+        [],
+    )
+    .unwrap();
+    let mut task = spec("Morning", clock(100));
+    task.thread_id = None;
+    for target in ["other", "missing"] {
+        task.space_id = target.into();
+        assert!(save(&mut db, "org", None, task.clone(), true).is_err());
+    }
+    task.space_id = "today".into();
+    save(&mut db, "org", None, task, true).unwrap();
+    let dispatch = claim(&mut db, 100).unwrap().unwrap();
+    super::execute(
+        |turn, _| {
+            let space: String = db
+                .query_row("SELECT space_id FROM threads WHERE id=?", [&turn.id], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(space, "today");
+            Ok(())
+        },
+        root.path(),
+        &db,
+        dispatch,
+    )
+    .unwrap();
+}

@@ -1,6 +1,36 @@
 use super::*;
 
 mod progress;
+
+#[test]
+fn version_9_keeps_only_the_latest_saved_skill_metrics() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = old(&root);
+    apply(&mut db, root.path(), &MIGRATIONS[..8]).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('s','project','Site','team');
+ INSERT INTO threads(id,space_id,title) VALUES('tt','s','Thread');
+ INSERT INTO messages(id,thread_id,role,body) VALUES(900,'tt','user','fix');
+ INSERT INTO prompt_observations VALUES(900,'team','s','fix',1);
+ INSERT INTO improvement_proposals(id,org,space_id,pattern,target,patch,reason) VALUES(1,'team','s','fix','skill','a','x'),(2,'team','s','other','skill','b','x');
+ INSERT INTO today_proposals VALUES(90,'team','Skill','saved');
+ INSERT INTO proposal_data VALUES(90,'team','skill','improvement:1','[]','[]');
+ INSERT INTO improvement_verifications(proposal_id,metrics) VALUES(1,'{}'),(2,'{}'),(1,'{ }');").unwrap();
+    apply(&mut db, root.path(), MIGRATIONS).unwrap();
+    assert_eq!(
+        strings(&db, "SELECT metrics FROM improvement_verifications"),
+        ["{ }"]
+    );
+    assert_eq!(strings(&db,"SELECT state||':'||applied_skill||':'||applied_seq FROM improvement_proposals WHERE org IS NOT NULL AND id=1"),["applied:repeat-90:900"]);
+    assert!(db
+        .execute(
+            "INSERT INTO improvement_verifications(proposal_id,metrics) VALUES(1,'{}')",
+            []
+        )
+        .is_err());
+    let fresh = tempfile::tempdir().unwrap();
+    assert_same(&shape(&db), &shape(&model::database(fresh.path()).unwrap()));
+}
+
 mod version_10;
 mod version_11;
 mod version_12;
@@ -1688,7 +1718,7 @@ fn version_8_drops_the_imported_project_marker_table_and_keeps_the_projects() {
     )
     .unwrap();
     apply(&mut db, root.path(), MIGRATIONS).unwrap();
-    assert_eq!(version(&db).unwrap(), 8);
+    assert_eq!(version(&db).unwrap(), LATEST);
     assert!(!model::table_exists(&db, "imported_project_folders").unwrap());
     assert_eq!(
         strings(

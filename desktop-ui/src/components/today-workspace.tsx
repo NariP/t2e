@@ -66,6 +66,7 @@ import { useSlashLauncher } from "./slash-launcher";
 import { TodayBriefingPopover } from "./today-briefing-popover";
 import { NoticeGroups, useTodayNotices } from "./today-notices";
 import { StorageNotice } from "./today-storage-notice";
+import { TodaySuggestionsSection } from "./today-suggestions";
 import { useFailureToast } from "./ui/toast";
 import { useTodayOverview } from "./use-today-overview";
 import { VirtualMessages, useTranscriptFollow } from "./virtual-messages";
@@ -184,7 +185,6 @@ export function OpenThreadsCard({
     </section>
   );
 }
-
 const activityKey = perWorkspace((data) =>
   data.sessions.map((s) => `${s.id}:${s.status}:${s.updatedAt}:${s.archived}`).join("|"),
 );
@@ -192,7 +192,7 @@ const stateLabels = (t: Text): Record<string, string> => ({
   waiting: t("Needs attention", "확인 필요"),
   running: t("Running", "실행 중"),
 });
-const useBriefing = () => {
+const useBriefing = (sessionId: string, onOpened: () => void) => {
   const t = useText();
   const local = useWorkspaceSelect(
     briefing,
@@ -202,30 +202,27 @@ const useBriefing = () => {
       a.running === b.running &&
       sameRows(a.cards, b.cards),
   );
-  const key = useWorkspaceSelect(activityKey, Object.is);
-  const { overview, refresh, overviewError } = useTodayOverview(key);
-  if (!overview)
-    return {
-      ...local,
-      cards: local.cards
-        .slice(0, 5)
-        .map((c) => ({ ...c, label: sessionStatusText(t, c.statusKind) })),
-      suggestions: [] as string[],
-      openThreads: [] as OpenThreadItem[],
-      refresh,
-      overviewError,
-    };
+  const { overview, ...status } = useTodayOverview(useWorkspaceSelect(activityKey, Object.is));
+  const shared = {
+    suggestions: overview?.suggestions ?? [],
+    pendingProposals: overview?.pendingProposals,
+    openThreads: overview?.openThreads ?? [],
+    ...status,
+    sessionId,
+    onOpened,
+  };
+  if (!overview) {
+    const cards = local.cards
+      .slice(0, 5)
+      .map((c) => ({ ...c, label: sessionStatusText(t, c.statusKind) }));
+    return { ...local, ...shared, cards };
+  }
   const state = new Map(overview.cards.map((c) => [c.thread, c.state]));
   const labels = stateLabels(t);
   const rank = (id: string) => ["waiting", "running"].indexOf(state.get(id) ?? "") + 1 || 3;
   return {
-    projects: overview.projects,
-    waiting: overview.waiting,
-    running: overview.running,
-    suggestions: overview.suggestions ?? [],
-    openThreads: overview.openThreads ?? [],
-    refresh,
-    overviewError,
+    ...overview,
+    ...shared,
     cards: local.cards
       .map((c) => {
         const known = state.get(c.id) ?? "";
@@ -298,7 +295,7 @@ function TodayBriefing({
   onOpen: Launch;
 }) {
   const t = useText();
-  const { projects, cards, openThreads, refresh } = summary;
+  const { projects, cards, openThreads, refresh, sessionId, onOpened } = summary;
   const { threadBusy, threadError, openSource, updateThread } = useThreadActions(refresh);
   return (
     <>
@@ -354,9 +351,12 @@ function TodayBriefing({
         onArchive={(item) => void updateThread(item, "archive")}
       />
       <JournalPanel org="all" compact />
-      {summary.suggestions.map((line) => (
-        <p key={line}>{line}</p>
-      ))}
+      <TodaySuggestionsSection
+        items={summary.pendingProposals ?? []}
+        sessionId={sessionId}
+        onRefresh={refresh}
+        onOpened={onOpened}
+      />
     </>
   );
 }
@@ -662,7 +662,7 @@ export function TodayWorkspace({
       nonce: Date.now(),
     });
   };
-  const summary = useBriefing();
+  const summary = useBriefing(current?.id || "", () => setHistoryId(""));
   const shouldShowStatus =
     assistant && shouldShowTodayStatus(assistant) && !submission.isPreviousFailure(assistant);
   const transcriptMeta = shouldShowStatus ? (

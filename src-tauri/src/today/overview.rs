@@ -11,6 +11,15 @@ pub fn summary(root: &ProfileRoot, org: Option<&str>) -> Result<Value> {
     localized_summary(root, org, true)
 }
 pub(super) fn localized_summary(root: &ProfileRoot, org: Option<&str>, ko: bool) -> Result<Value> {
+    build_summary(root, org, ko, false)
+}
+
+fn build_summary(
+    root: &ProfileRoot,
+    org: Option<&str>,
+    ko: bool,
+    include_pending: bool,
+) -> Result<Value> {
     let mut db = database(&root.0)?;
     let prefs = root
         .read("preferences")
@@ -55,6 +64,9 @@ pub(super) fn localized_summary(root: &ProfileRoot, org: Option<&str>, ko: bool)
         now.timestamp(),
     )?;
     let suggestions = super::proposals::brief_items(&tx, org, &hidden_orgs, &hidden_bots, ko)?;
+    let pending_proposals = include_pending
+        .then(|| super::proposals::pending_overview(&tx, org, &hidden_orgs, &hidden_bots))
+        .transpose()?;
     tx.commit().map_err(err)?;
     let groups = open_threads::group_by_due_bucket(&items, now);
     let snapshot = open_threads::render_groups(&groups, 1500);
@@ -62,10 +74,12 @@ pub(super) fn localized_summary(root: &ProfileRoot, org: Option<&str>, ko: bool)
         .iter()
         .map(|(key, items)| (key, items.iter().map(|i| &i.id).collect::<Vec<_>>()))
         .collect();
-    Ok(
-        json!({"projects":projects,"waiting":waiting,"running":running,"cards":cards,
-        "openThreads":items,"openThreadBuckets":ids,"openThreadsSnapshot":snapshot,"suggestions":suggestions}),
-    )
+    let mut result = json!({"projects":projects,"waiting":waiting,"running":running,"cards":cards,
+        "openThreads":items,"openThreadBuckets":ids,"openThreadsSnapshot":snapshot,"suggestions":suggestions});
+    if let Some(items) = pending_proposals {
+        result["pendingProposals"] = json!(items);
+    }
+    Ok(result)
 }
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -89,6 +103,9 @@ pub struct TodayOverview {
     open_thread_buckets: std::collections::BTreeMap<String, Vec<String>>,
     open_threads_snapshot: String,
     suggestions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pending_proposals: Option<Vec<super::proposals::PendingProposal>>,
 }
 
 #[tauri::command(async)]
@@ -96,7 +113,7 @@ pub fn today_overview(
     root: tauri::State<ProfileRoot>,
     organization: Option<String>,
 ) -> Result<TodayOverview> {
-    serde_json::from_value(summary(&root, organization.as_deref())?).map_err(err)
+    serde_json::from_value(build_summary(&root, organization.as_deref(), true, true)?).map_err(err)
 }
 #[cfg(test)]
 #[path = "overview_tests.rs"]

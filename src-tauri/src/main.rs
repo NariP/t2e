@@ -270,6 +270,8 @@ fn main() {
                 t2e::p2_commands::skill_improvement_score_candidates,
                 t2e::p2_commands::skill_improvement_observe,
                 t2e::p2_commands::skill_improvement_proposals,
+                t2e::p2_commands::skill_improvement_list_org,
+                t2e::p2_commands::skill_improvement_decide,
                 t2e::p2_commands::skill_improvement_verify,
                 t2e::p2_commands::swarm_board_create,
                 t2e::p2_commands::swarm_board_create_task,

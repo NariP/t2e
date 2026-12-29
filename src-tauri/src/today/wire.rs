@@ -311,7 +311,8 @@ fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
 pub(super) fn parser(action: &Action) -> fn(Value) -> Result<TodayResponse> {
     use TodayResponse as R;
     match action {
-        Action::SelectSuggestion { .. }
+        Action::DismissSuggestion { .. }
+        | Action::SelectSuggestion { .. }
         | Action::SelectedSuggestion { .. }
         | Action::DecideSuggestion { .. } => |v| Ok(R::Card(decode(v)?)),
         Action::Drafts | Action::SaveDraft { .. } | Action::DeleteDraft { .. } => {

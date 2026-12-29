@@ -128,10 +128,15 @@ fn known(db: &Connection, org: &str, item: &Candidate, key: &str) -> Result<bool
     Ok(false)
 }
 
-pub(super) fn remaining(db: &Connection, day: &str) -> Result<bool> {
+pub(super) const DAILY_LIMIT_PER_ORG: i64 = 3;
+pub(super) const IMPROVEMENT_LIMIT_PER_ORG: i64 = 2;
+
+pub(super) fn remaining_for_org(db: &Connection, org: &str, day: &str, limit: i64) -> Result<bool> {
     db.query_row(
-        "SELECT count(*)<3 FROM proposal_details WHERE day=?",
-        [day],
+        "SELECT count(*) < ?3 FROM proposal_details x
+         JOIN proposal_data d ON d.proposal_id=x.proposal_id
+         WHERE d.org=?1 AND x.day=?2",
+        params![org, day, limit],
         |r| r.get(0),
     )
     .map_err(err)
@@ -175,9 +180,12 @@ fn schedule(
     if orgs.is_empty() {
         return Ok(None);
     }
-    if time.hour() >= 4 && remaining(db, &day)? {
+    if time.hour() >= 4 {
         let mut due = vec![];
         for org in orgs {
+            if !remaining_for_org(db, &org, &day, DAILY_LIMIT_PER_ORG)? {
+                continue;
+            }
             let inserted=db.execute("INSERT INTO proposal_scan(org,day) VALUES(?,?) ON CONFLICT(org) DO UPDATE SET day=excluded.day WHERE proposal_scan.day<excluded.day",params![org,day]).map_err(err)?;
             if inserted == 1 {
                 due.push(org);
@@ -221,8 +229,8 @@ fn evaluate(
         let Ok(hidden) = super::super::dialogue::privacy(&path, &org) else {
             continue;
         };
-        if !remaining(db, &day)? {
-            break;
+        if !remaining_for_org(db, &org, &day, DAILY_LIMIT_PER_ORG)? {
+            continue;
         }
         for item in candidates(db, &org, since)? {
             if item.spaces.iter().any(|s| hidden.contains(s)) {
@@ -271,7 +279,7 @@ fn evaluate(
             let tx = db
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .map_err(err)?;
-            if !remaining(&tx, &day)? {
+            if !remaining_for_org(&tx, &org, &day, DAILY_LIMIT_PER_ORG)? {
                 break;
             }
             tx.execute(
@@ -298,7 +306,7 @@ fn evaluate(
             )
             .map_err(err)?;
             tx.commit().map_err(err)?;
-            if !remaining(db, &day)? {
+            if !remaining_for_org(db, &org, &day, DAILY_LIMIT_PER_ORG)? {
                 break;
             }
         }

@@ -28,7 +28,7 @@ export async function lastChatModel(id: string) {
 
 function conversationSpace(assistant: boolean, args: Record<string, unknown>) {
   if (!assistant) return args.projectId;
-  return args.org === "all" ? "today" : `today:${args.org}`;
+  return "today";
 }
 
 function threadPermission(mode: unknown) {

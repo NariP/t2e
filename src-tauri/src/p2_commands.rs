@@ -302,7 +302,16 @@ pub struct RankedCandidates {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct ImprovementProposal {
+pub struct ImprovementProposal {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    space_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    applied_runner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    applied_skill: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    applied_at: Option<i64>,
+
     id: i64,
     target: String,
     patch: String,
@@ -381,6 +390,110 @@ pub fn skill_improvement_proposals(
         true,
     )?;
     serde_json::from_value(reply).map_err(err)
+}
+
+fn visible_applications(
+    root: &ProfileRoot,
+    db: &Connection,
+    organization: &str,
+) -> Result<Vec<Value>> {
+    let prefs = root
+        .read("preferences")
+        .map_err(err)?
+        .unwrap_or(Value::Null);
+    let hidden = crate::today::dialogue::privacy_preferences(&prefs, organization)?;
+    let mut hidden_orgs = vec![];
+    if prefs["privacy"]["enabled"] == true {
+        hidden_orgs = prefs["privacy"]["organizations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|org| org.as_str().map(str::to_owned))
+            .collect();
+    }
+    crate::skill_improvement::list_for_org(db, organization, &hidden_orgs, &hidden)
+}
+
+#[tauri::command(async)]
+pub fn skill_improvement_list_org(
+    root: State<'_, ProfileRoot>,
+    organization: String,
+) -> Result<ImprovementProposals> {
+    let db = database(&root.0)?;
+    let proposals = visible_applications(&root, &db, &organization)?;
+    serde_json::from_value(json!({"proposals":proposals})).map_err(err)
+}
+
+fn disable_applied_skill(root: &ProfileRoot, runner: &str, name: &str) -> Result<()> {
+    use crate::external_logs::skills;
+    let rows = skills::list_for(root, None, runner.to_owned())?;
+    let Some(row) = rows
+        .iter()
+        .find(|s| s["scope"] == "User" && s["name"] == name && s["enabled"] == true)
+    else {
+        return Ok(());
+    };
+    let change = |op: &str, revision: &Value| -> Result<Value> {
+        let action = serde_json::from_value(
+            json!({"op":op,"scope":"User","folder":row["folder"],"revision":revision}),
+        )
+        .map_err(err)?;
+        skills::handle(root, None, runner.to_owned(), action)
+    };
+    let current = change("read", &json!(""))?;
+    change("disable", &current["revision"])?;
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn skill_improvement_decide(
+    root: State<'_, ProfileRoot>,
+    organization: String,
+    id: i64,
+    decision: String,
+) -> Result<ImprovementProposal> {
+    use crate::skill_improvement::{decide_state, decided_proposal, ProposalState};
+    let language = crate::language::Language::read(&root.0);
+    let state = match decision.as_str() {
+        "rollback" => ProposalState::RolledBack,
+        "dismiss" => ProposalState::Dismissed,
+        _ => {
+            return Err(language
+                .text(
+                    "Choose rollback or dismiss.",
+                    "되돌리기 또는 닫기를 선택해 주세요.",
+                )
+                .into())
+        }
+    };
+    crate::today::dialogue::privacy(&root.0, &organization)?;
+    let mut db = database(&root.0)?;
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let missing = language.text(
+        "Choose a visible applied skill.",
+        "표시된 적용 스킬을 선택해 주세요.",
+    );
+    let (org, runner, skill, space) =
+        decide_state(&tx, &organization, id, state)?.ok_or(missing)?;
+    let hidden = crate::today::dialogue::privacy(&root.0, &org)?;
+    if hidden.contains(&space) {
+        return Err(missing.into());
+    }
+    let result = decided_proposal(&tx, &org, &space, id)?.ok_or(missing)?;
+    let reply = serde_json::from_value(result).map_err(err)?;
+    if let (ProposalState::RolledBack, Some(skill)) = (state, skill) {
+        if let Some(runner) = runner {
+            disable_applied_skill(&root, &runner, &skill)?;
+        } else {
+            for runner in ["claude", "codex", "gemini"] {
+                disable_applied_skill(&root, runner, &skill)?;
+            }
+        }
+    }
+    tx.commit().map_err(err)?;
+    Ok(reply)
 }
 
 #[tauri::command(async)]
@@ -756,6 +869,8 @@ mod tests {
                     crate::p2_commands::skill_improvement_score_candidates,
                     crate::p2_commands::skill_improvement_observe,
                     crate::p2_commands::skill_improvement_proposals,
+                    crate::p2_commands::skill_improvement_list_org,
+                    crate::p2_commands::skill_improvement_decide,
                     crate::p2_commands::skill_improvement_verify,
                     crate::p2_commands::swarm_board_create,
                     crate::p2_commands::swarm_board_claim_task,
@@ -994,6 +1109,60 @@ mod tests {
     }
 
     #[test]
+    fn applied_skills_are_private_and_decisions_are_final() {
+        let f = Fixture::new();
+        let db = f.db();
+        db.execute_batch("INSERT INTO improvement_proposals(id,org,space_id,pattern,target,patch,reason,state) VALUES(1,'alpha','repo','fix','skill','a','x','applied'),(2,'beta','foreign','fix','skill','b','x','applied'),(3,'alpha','other','fix','skill','c','x','applied');
+      INSERT INTO improvement_verifications(proposal_id,metrics) VALUES(1,'null');").unwrap();
+        let profile = ProfileRoot(f.root.path().into());
+        let create=serde_json::from_value(json!({"op":"create","scope":"User","folder":"repeat-1","content":"---\nname: repeat-1\n---\nBody"})).unwrap();
+        crate::external_logs::skills::handle(&profile, None, "claude".into(), create).unwrap();
+        db.execute("UPDATE improvement_proposals SET applied_runner='claude',applied_skill='repeat-1' WHERE id=1",[]).unwrap();
+        let list = |org: &str| {
+            f.ok("skill_improvement_list_org", json!({"organization":org}))["proposals"]
+                .as_array()
+                .unwrap()
+                .len()
+        };
+        assert_eq!(list("alpha"), 2);
+        assert_eq!(list("all"), 3);
+        ProfileRoot(f.root.path().into())
+            .write(
+                "preferences",
+                &json!({"privacy":{"enabled":true,"organizations":["beta"],"bots":["other"]}}),
+            )
+            .unwrap();
+        assert_eq!(list("all"), 1);
+        let decide = |id, decision: &str| {
+            f.invoke(
+                "skill_improvement_decide",
+                json!({"organization":"all","id":id,"decision":decision}),
+            )
+        };
+        assert!(decide(2, "rollback").is_err());
+        assert!(decide(3, "dismiss").is_err());
+        assert!(decide(1, "accept").is_err());
+        assert_eq!(decide(1, "rollback").unwrap()["state"], "rolled_back");
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM improvement_verifications", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap(),
+            0
+        );
+        assert!(decide(1, "dismiss").is_err());
+        assert!(f
+            .root
+            .path()
+            .join("runner-home/.claude/skills/repeat-1/SKILL.disabled.md")
+            .exists());
+        ProfileRoot(f.root.path().into())
+            .write("preferences", &json!({}))
+            .unwrap();
+        assert_eq!(decide(3, "dismiss").unwrap()["state"], "dismissed");
+    }
+
+    #[test]
     fn routine_rejection_preserves_pending_approval_and_proposal_metrics_are_isolated() {
         use crate::routines::model::{agent_settled, claim_due, install, save};
         let f = Fixture::new();
@@ -1027,6 +1196,14 @@ mod tests {
         let metrics = f.ok("skill_improvement_verify", verify("owner"));
         assert_eq!(metrics["rollback_recommended"], true);
         assert_eq!(metrics["after_rate"], 0.4);
+        f.ok("skill_improvement_verify", verify("owner"));
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM improvement_verifications", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap(),
+            1
+        );
         let proposals =
             |thread: &str| f.ok("skill_improvement_proposals", json!({"thread":thread}));
         assert_eq!(proposals("peer")["proposals"][0]["verification"], metrics);

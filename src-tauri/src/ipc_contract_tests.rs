@@ -130,6 +130,14 @@ fn editing_and_execution_replies_keep_success_and_review_variants() {
         "skill_improvement_proposals",
         json!({"proposals":[{"id":1,"target":"skill","patch":"fixture","reason":"fixture","org_scope":"personal","space":"fixture","message_ids":[2],"verification":null,"state":"proposed"}]}),
     );
+    same_reply::<p2_commands::ImprovementProposals>(
+        "skill_improvement_list_org",
+        json!({"proposals":[]}),
+    );
+    same_reply::<p2_commands::ImprovementProposal>(
+        "skill_improvement_decide",
+        json!({"id":1,"target":"skill","patch":"fixture","reason":"fixture","org_scope":"personal","space":"fixture","space_name":"Site","message_ids":[2],"verification":null,"state":"rolled_back","applied_runner":"claude","applied_skill":"repeat-1","applied_at":1}),
+    );
     same_reply::<p2_commands::VerificationMetrics>(
         "skill_improvement_verify",
         json!({"before_samples":1,"after_samples":1,"before_successes":1,"after_successes":1,"before_rate":1.0,"after_rate":1.0,"before_correction_rate":0.0,"after_correction_rate":0.0,"rollback_recommended":false}),

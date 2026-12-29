@@ -261,7 +261,7 @@ pub use scan::{tick, tick_with};
 mod cards;
 #[cfg(test)]
 use cards::pending;
-pub use cards::{brief_items, card, choose, decide};
+pub use cards::{brief_items, card, choose, decide, dismiss, pending_overview, PendingProposal};
 
 #[cfg(test)]
 pub(crate) fn pending_for_tests(db: &Connection, org: &str) -> Vec<(String, String)> {
@@ -291,7 +291,7 @@ pub(crate) fn surface_improvement(db: &Connection, item: &Improvement) -> Result
             |r| r.get(0),
         )
         .map_err(err)?;
-    if known || !scan::remaining(db, item.day)? {
+    if known || !scan::remaining_for_org(db, item.org, item.day, scan::IMPROVEMENT_LIMIT_PER_ORG)? {
         return Ok(false);
     }
     db.execute(

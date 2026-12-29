@@ -234,6 +234,23 @@ fn low_scores_observe_and_teach_the_bot_while_high_scores_keep_the_methods_used(
             "Use the logged-in CLI instead of the vau".to_owned()
         )]
     );
+    db.execute_batch(
+        "INSERT INTO spaces(id,kind,name,org) VALUES('today:one','today','Today','one');
+        INSERT INTO threads(id,space_id,title) VALUES('day','today:one','Today');",
+    )
+    .unwrap();
+    let title = pending[0].1.clone();
+    crate::today::proposals::choose(&mut db, "one", "day", &title, &[]).unwrap();
+    let id = crate::today::proposals::card(&db, "one", "day", &[]).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    crate::today::proposals::decide(&mut db, "one", "day", id, "save", "claude", &[]).unwrap();
+    let item = crate::skill_improvement::list_for_org(&db, "one", &[], &[])
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq!(item["applied_skill"], format!("repeat-{id}"));
+    assert_eq!(item["applied_runner"], "claude");
 }
 
 #[test]
@@ -242,8 +259,9 @@ fn reactions_after_an_improvement_update_its_verification() {
     say(&db, "t", "assistant", "First answer", at(2, 8));
     say(&db, "t", "user", "다시 해 줘 이건 틀렸어요", at(2, 9));
     say(&db, "t", "assistant", "Second answer", at(2, 10));
+    let count_rows = "SELECT count(*) FROM improvement_verifications";
     let mut asked = vec![];
-    for hour in 11..17 {
+    for hour in 11..16 {
         asked.push(say(
             &db,
             "t",
@@ -261,6 +279,12 @@ fn reactions_after_an_improvement_update_its_verification() {
         Ok(json!({ "scores": scores }))
     })
     .unwrap();
+    assert_eq!(count(&db, count_rows), 0);
+    db.execute("UPDATE improvement_proposals SET state='applied',applied_seq=(SELECT min(message_id) FROM inferred_feedback)",[]).unwrap();
+    assert_eq!(
+        crate::skill_improvement::refresh_verifications(&db, "one", "p").unwrap(),
+        1
+    );
     let metrics: Value = serde_json::from_str(
         &db.query_row(
             "SELECT metrics FROM improvement_verifications ORDER BY id DESC LIMIT 1",
@@ -271,9 +295,87 @@ fn reactions_after_an_improvement_update_its_verification() {
     )
     .unwrap();
     assert_eq!(metrics["before_samples"], 1);
-    assert_eq!(metrics["after_samples"], 6);
+    assert_eq!(metrics["after_samples"], 5);
+    for hour in 16..18 {
+        let id = say(&db, "t", "user", "fine", at(3, hour));
+        db.execute("INSERT INTO inferred_feedback(message_id,reply,positivity,correction,source,at) VALUES(?,1,90,0,'model',1)",[id]).unwrap();
+        assert_eq!(
+            crate::skill_improvement::refresh_verifications(&db, "one", "p").unwrap(),
+            1
+        );
+        assert_eq!(count(&db, count_rows), 1);
+        assert_eq!(
+            count(
+                &db,
+                "SELECT json_extract(metrics,'$.after_samples') FROM improvement_verifications"
+            ),
+            i64::from(hour) - 10
+        );
+        assert_eq!(
+            crate::skill_improvement::refresh_verifications(&db, "one", "p").unwrap(),
+            0
+        );
+    }
     assert_eq!(metrics["after_correction_rate"], 0.0);
     assert_eq!(metrics["rollback_recommended"], false);
+}
+
+#[test]
+fn unified_today_correction_applies_lists_and_refreshes_under_personal() {
+    let (_home, mut db) = fixture();
+    db.execute_batch(
+        "INSERT OR IGNORE INTO spaces(id,kind,name,org) VALUES('today','today','Today','');
+        INSERT INTO threads(id,space_id,title) VALUES('day','today','Today');",
+    )
+    .unwrap();
+    say(&db, "day", "assistant", "First answer", at(2, 8));
+    let complaint = say(&db, "day", "user", "다시 해 줘 이건 틀렸어요", at(2, 9));
+    say(&db, "day", "assistant", "Second answer", at(2, 10));
+    let proposal = crate::skill_improvement::observe_correction(&db, "", "today", "day", complaint)
+        .unwrap()
+        .unwrap();
+    crate::today::proposals::surface_improvement(
+        &db,
+        &crate::today::proposals::Improvement {
+            org: "personal",
+            day: "2026-12-02",
+            id: proposal,
+            space: "today",
+            title: "Use concise replies",
+            procedure: "Keep replies concise.",
+            message: complaint,
+        },
+    )
+    .unwrap();
+    crate::today::proposals::choose(&mut db, "personal", "day", "Use concise replies", &[])
+        .unwrap();
+    let card_id = crate::today::proposals::card(&db, "personal", "day", &[]).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    crate::today::proposals::decide(&mut db, "personal", "day", card_id, "save", "claude", &[])
+        .unwrap();
+    let mut asked = vec![];
+    for hour in 11..16 {
+        say(&db, "day", "assistant", "Reply", at(2, hour) - 1);
+        asked.push(say(&db, "day", "user", "좋아 다음 단계 해 줘", at(2, hour)));
+    }
+    scan_with(&mut db, at(3, 5), LIMITS, |_| {
+        let scores: Vec<_> = asked
+            .iter()
+            .map(|id| json!({"id":id,"positivity":90,"correction":false}))
+            .collect();
+        Ok(json!({ "scores": scores }))
+    })
+    .unwrap();
+    let items = crate::skill_improvement::list_for_org(&db, "personal", &[], &[]).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["org_scope"], "personal");
+    assert_eq!(items[0]["applied_skill"], format!("repeat-{card_id}"));
+    assert_eq!(items[0]["verification"]["after_samples"], 5);
+    assert_eq!(
+        crate::skill_improvement::refresh_verifications(&db, "", "today").unwrap(),
+        0
+    );
 }
 
 #[test]

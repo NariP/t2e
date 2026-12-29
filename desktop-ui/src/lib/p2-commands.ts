@@ -79,7 +79,11 @@ export type Proposal = {
   space: string;
   message_ids: number[];
   verification: Metrics | null;
-  state: "proposed" | "verified";
+  state: "proposed" | "verified" | "applied" | "rolled_back" | "dismissed";
+  space_name?: string;
+  applied_runner?: string;
+  applied_skill?: string;
+  applied_at?: number;
 };
 export type Board = {
   id: string;
@@ -212,6 +216,10 @@ export const p2 = {
       thread,
       observation,
     }),
+  skillImprovementListOrg: (organization: string) =>
+    request<{ proposals: Proposal[] }>("skill_improvement_list_org", { organization }),
+  skillImprovementDecide: (organization: string, id: number, decision: "rollback" | "dismiss") =>
+    request<Proposal>("skill_improvement_decide", { organization, id, decision }),
   skillImprovementProposals: (thread: string) =>
     request<{ proposals: Proposal[] }>("skill_improvement_proposals", { thread }),
   skillImprovementVerify: (thread: string, record: Verification) =>

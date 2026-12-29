@@ -104,6 +104,13 @@ pub const MIGRATIONS: &[Migration] = &[
         rebuilds: false,
         up: Up::Sql(include_str!("drop_imported_project_folders.sql")),
     },
+    Migration {
+        version: 9,
+        name: "dedupe_improvement_verifications",
+        destructive: true,
+        rebuilds: false,
+        up: Up::Sql(include_str!("dedupe_improvement_verifications.sql")),
+    },
 ];
 
 pub const LATEST: i64 = MIGRATIONS[MIGRATIONS.len() - 1].version;

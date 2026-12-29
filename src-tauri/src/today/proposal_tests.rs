@@ -578,3 +578,116 @@ fn intent_strips_particles_only_after_a_long_enough_stem() {
         ])
     );
 }
+
+#[test]
+fn improvements_reserve_discovery_and_a_full_org_does_not_block_another() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','P','a'),('q','project','Q','b');
+    INSERT INTO threads(id,space_id,title) VALUES('t','p','T'),('u','q','U');").unwrap();
+    for day in 1..=3 {
+        for thread in ["t", "u"] {
+            seed(&db, thread, day, 9, "review duplicate database invoices");
+        }
+    }
+    for id in 1..=3 {
+        let item = Improvement {
+            org: "a",
+            day: "2026-12-04",
+            id,
+            space: "p",
+            title: "Improve",
+            procedure: "Check",
+            message: id + 100,
+        };
+        assert_eq!(surface_improvement(&db, &item).unwrap(), id <= 2);
+    }
+    scan_day(&mut db, at(4, 8)).unwrap();
+    assert_eq!(pending(&db, "a", &[]).unwrap().len(), 3);
+    assert_eq!(pending(&db, "b", &[]).unwrap().len(), 1);
+    db.execute("DELETE FROM proposal_scan WHERE org='a'", [])
+        .unwrap();
+    scan_day(&mut db, at(4, 9)).unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM proposal_scan WHERE org='a'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn full_daily_scan_in_one_org_leaves_the_next_org_available() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('p','project','P','a'),('q','project','Q','b');
+    INSERT INTO threads(id,space_id,title) VALUES('t','p','T'),('u','q','U');").unwrap();
+    for day in 1..=3 {
+        seed(&db, "u", day, 9, "review duplicate database invoices");
+        for request in [
+            "prepare daily finance summary",
+            "review duplicate database invoices",
+            "polish landing page introduction",
+        ] {
+            seed(&db, "t", day, 9, request);
+        }
+    }
+    scan_day(&mut db, at(4, 8)).unwrap();
+    assert_eq!(pending(&db, "a", &[]).unwrap().len(), 3);
+    assert_eq!(pending(&db, "b", &[]).unwrap().len(), 1);
+}
+
+#[test]
+fn overview_filters_before_paging_and_dismiss_requires_visible_pending_state() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = crate::workspace::model::database(root.path()).unwrap();
+    for id in 1..=9 {
+        let org = if id == 9 { "private" } else { "personal" };
+        let spaces = if id == 8 {
+            json!(["hidden"])
+        } else {
+            json!([])
+        };
+        db.execute(
+            "INSERT INTO today_proposals VALUES(?,?,?,'pending')",
+            params![id, org, format!("Report {id}")],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO proposal_data VALUES(?,?,'routine',?,?,'[]')",
+            params![id, org, id.to_string(), spaces.to_string()],
+        )
+        .unwrap();
+    }
+    let orgs = ["private".to_owned()];
+    let bots = ["hidden".to_owned()];
+    let items = pending_overview(&db, None, &orgs, &bots).unwrap();
+    assert_eq!(
+        items.iter().map(|item| item.id).collect::<Vec<_>>(),
+        vec![7, 6, 5, 4, 3, 2, 1]
+    );
+    assert_eq!(
+        brief_items(&db, None, &orgs, &bots, false).unwrap().len(),
+        5
+    );
+    let action = super::super::Action::DismissSuggestion { id: 7 };
+    let org = super::super::proposal_org(&db, "all".into(), &action).unwrap();
+    assert_eq!(org, "personal");
+    assert!(dismiss(&mut db, "private", 7, &[]).is_err());
+    assert!(dismiss(&mut db, &org, 8, &bots).is_err());
+    assert_eq!(
+        super::super::dispatch(&mut db, &org, action).unwrap(),
+        Value::Null
+    );
+    assert_eq!(
+        db.query_row("SELECT state FROM today_proposals WHERE id=7", [], |r| {
+            r.get::<_, String>(0)
+        })
+        .unwrap(),
+        "dismissed"
+    );
+    assert!(dismiss(&mut db, &org, 7, &[]).is_err());
+}

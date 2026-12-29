@@ -310,3 +310,22 @@ fn a_broken_entry_in_the_hidden_lists_does_not_empty_the_overview() {
         assert_eq!(shown, ["p", "shown"], "{lists}");
     }
 }
+
+#[test]
+fn localized_overview_has_structured_pending_proposals() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = ProfileRoot::open(tmp.path().to_owned()).unwrap();
+    let db = database(&root.0).unwrap();
+    db.execute_batch(
+        "INSERT INTO today_proposals VALUES(1,'a','Report','pending'),(2,'b','Other','pending');
+    INSERT INTO proposal_data VALUES(1,'a','routine','fp','[]','[]');",
+    )
+    .unwrap();
+    let value = build_summary(&root, Some("a"), false, true).unwrap();
+    assert_eq!(
+        value["pendingProposals"],
+        json!([{"id":1,"org":"a","kind":"routine","title":"Report"}])
+    );
+    let overview: TodayOverview = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(serde_json::to_value(overview).unwrap(), value);
+}

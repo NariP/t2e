@@ -57,7 +57,7 @@ export async function council(args: Args) {
       ),
     );
   const [organization] = organizations;
-  const space = `today:${organization}`;
+  const space = "today";
   const request = String(args.clientMessageId);
   const existing = sessions.find((s) => s.id === args.sessionId && s.projectId === space);
   const thread =

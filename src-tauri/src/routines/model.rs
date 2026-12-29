@@ -300,7 +300,7 @@ pub fn check(db: &Connection, id: &str, org: &str, spec: &Definition) -> Result<
     }
     let scoped: bool = db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM spaces WHERE id=? AND org=? AND (kind IN ('project','today') OR (kind='bot' AND ? IS NOT NULL)))",
+            "SELECT EXISTS(SELECT 1 FROM spaces WHERE id=?1 AND ((id='today' AND kind='today' AND org='') OR (org=?2 AND (kind='project' OR (kind='bot' AND ?3 IS NOT NULL)))))",
             params![spec.space_id, org, spec.thread_id],
             |r| r.get(0),
         )

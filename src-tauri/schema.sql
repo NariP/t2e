@@ -367,7 +367,7 @@ CREATE TABLE "improvement_proposals" (
     pattern TEXT NOT NULL,
     target TEXT NOT NULL,
     patch TEXT NOT NULL,
-    reason TEXT NOT NULL,
+    reason TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'proposed' CHECK(state IN ('proposed','applied','dismissed','rolled_back')), applied_at INTEGER, applied_seq INTEGER, applied_runner TEXT, applied_skill TEXT,
     UNIQUE(org,space_id,pattern,target)
 ) STRICT;
 CREATE TABLE "improvement_verifications" (
@@ -1174,6 +1174,7 @@ CREATE UNIQUE INDEX custom_provider_profiles_active_idx
     ON custom_provider_profiles(provider_id) WHERE is_active = 1;
 CREATE INDEX deliveries_by_thread ON deliveries(thread_id,state);
 CREATE INDEX followups_order ON followups(thread_id,state,rank,id);
+CREATE UNIQUE INDEX improvement_verifications_proposal ON improvement_verifications(proposal_id);
 CREATE INDEX inbox_analysis_pending ON inbox_analysis(due) WHERE result IS NULL AND attempts<3;
 CREATE INDEX inbox_errors_group ON inbox_error_members(inbox_source_id,group_id);
 CREATE INDEX inbox_feedback ON notices(inbox_source_id,place,sender,reacted);
@@ -1193,7 +1194,6 @@ CREATE INDEX peer_reviews_by_thread ON peer_reviews(thread_id);
 CREATE INDEX pending_by_thread ON thread_decisions(thread_id,state);
 CREATE INDEX proposal_activity_at ON proposal_activity(at);
 CREATE INDEX proposal_day ON proposal_details(day);
-CREATE INDEX proposal_metrics ON improvement_verifications(proposal_id,id);
 CREATE INDEX proposal_tool_at ON proposal_tool(at);
 CREATE INDEX repeated_prompts ON prompt_observations(org,space_id,pattern);
 CREATE INDEX restart_resume_links_root_thread ON restart_resume_links(root, thread_id);

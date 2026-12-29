@@ -29,11 +29,15 @@ export function isVerificationRegressed(data: PatchVerificationData): boolean {
 export function BeforeAfterVerificationCard({
   data,
   busy = false,
+  approveLabel,
+  dismissLabel,
   onApprove,
   onDismiss,
 }: {
   data: PatchVerificationData;
   busy?: boolean;
+  approveLabel?: string;
+  dismissLabel?: string;
   onApprove?: (data: PatchVerificationData) => void;
   onDismiss?: (data: PatchVerificationData) => void;
 }) {
@@ -90,7 +94,8 @@ export function BeforeAfterVerificationCard({
         <div className="before-after-actions">
           {onApprove && (
             <Button type="button" size="xs" disabled={busy} onClick={() => onApprove(data)}>
-              {regressed ? t("Apply anyway", "강제 적용") : t("Approve · Apply", "승인 · 적용")}
+              {approveLabel ??
+                (regressed ? t("Apply anyway", "강제 적용") : t("Approve · Apply", "승인 · 적용"))}
             </Button>
           )}
           {onDismiss && (
@@ -101,7 +106,7 @@ export function BeforeAfterVerificationCard({
               disabled={busy}
               onClick={() => onDismiss(data)}
             >
-              {t("Ignore", "무시")}
+              {dismissLabel ?? t("Ignore", "무시")}
             </Button>
           )}
         </div>

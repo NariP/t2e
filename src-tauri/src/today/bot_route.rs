@@ -16,7 +16,7 @@ pub(super) fn handoff(
 ) -> Result<Value> {
     let source_space: Option<(String, String)> = db
         .query_row(
-            "SELECT s.id,s.kind FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND s.kind IN ('today','project') AND s.org=? AND t.archived=0",
+            "SELECT s.id,s.kind FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND s.kind IN ('today','project') AND (s.org=? OR (s.id='today' AND s.kind='today' AND s.org='')) AND t.archived=0",
             params![source, org],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )

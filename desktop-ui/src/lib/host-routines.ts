@@ -22,7 +22,7 @@ export function setScheduleTimeZone(organization: string, tz: string, correctMig
     action: { kind: "setTimezone", tz, correctMigration },
   });
 }
-function display(row: Row) {
+function display(row: Row, owner: string) {
   const { spec } = row;
   const clock = spec.trigger.kind === "clock" ? spec.trigger : null;
   const interval = spec.trigger.kind === "interval" ? spec.trigger : null;
@@ -32,6 +32,7 @@ function display(row: Row) {
     spec.trigger.kind === "interval" || spec.trigger.kind === "cron" ? spec.trigger.kind : "clock";
   return {
     id: row.id,
+    owner,
     name: spec.name,
     spaceId: spec.spaceId,
     provider: spec.options.runner,
@@ -61,7 +62,7 @@ export async function listRoutines() {
   return (
     await Promise.all(
       visibleOrganizations().map(async (org) =>
-        (await action(org.id, { kind: "list" })).map(display),
+        (await action(org.id, { kind: "list" })).map((row) => display(row, org.id)),
       ),
     )
   ).flat();
@@ -69,7 +70,14 @@ export async function listRoutines() {
 export async function routineCommand(command: string, args: Record<string, unknown>) {
   if (command === "save_routine") {
     const item = args.item as SavedRoutine;
-    const org = botOwner(item.spaceId);
+    const org =
+      item.spaceId === "today" && item.id
+        ? (await listRoutines()).find((row) => row.id === item.id)?.owner
+        : botOwner(item.spaceId);
+    if (!org)
+      throw textError((t) =>
+        t("The routine can't be found in this organization.", "이 조직에서 루틴을 찾을 수 없어요."),
+      );
     const kind = String(item.scheduleKind || "clock");
     const anchor = Date.parse(item.nextRun);
     const anchorSec = Number.isFinite(anchor)
@@ -132,7 +140,7 @@ export async function routineCommand(command: string, args: Record<string, unkno
       t("The routine can't be found in this organization.", "이 조직에서 루틴을 찾을 수 없어요."),
     );
   if (command === "chat_routine") return item;
-  const org = botOwner(item.spaceId);
+  const org = item.owner;
   if (command === "remove_routine") return action(org, { kind: "remove", id: item.id });
   const rows = await action(org, {
     kind: "compareToggle",
@@ -142,5 +150,5 @@ export async function routineCommand(command: string, args: Record<string, unkno
   });
   const changed = rows.find((r) => r.id === item.id);
   if (!changed) throw textError((t) => t("Check the routine again.", "루틴을 다시 확인해 주세요."));
-  return display(changed);
+  return display(changed, org);
 }
