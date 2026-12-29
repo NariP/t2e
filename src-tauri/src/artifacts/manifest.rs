@@ -46,6 +46,9 @@ pub struct Manifest {
 pub enum Content {
     Connector {
         base_url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        transport: Option<PeerTransport>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         requires_auth: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -534,8 +537,17 @@ impl Manifest {
         {
             return Err("Invalid schema version, package ID, or display name".into());
         }
-        if self.names.is_some() && !matches!(self.content, Content::Addon { .. }) {
-            return Err("Only add-ons declare names per language".into());
+        if self.names.is_some()
+            && !matches!(
+                self.content,
+                Content::Addon { .. }
+                    | Content::Connector {
+                        transport: Some(_),
+                        ..
+                    }
+            )
+        {
+            return Err("Only add-ons and peers declare names per language".into());
         }
         if !Names::valid(self.names.as_ref(), 180) {
             return Err("Give each per-language name as text of at most 180 bytes".into());
@@ -552,6 +564,7 @@ impl Manifest {
         match &self.content {
             Content::Connector {
                 base_url,
+                transport,
                 actions,
                 provider,
                 service,
@@ -560,6 +573,22 @@ impl Manifest {
                 engine,
                 ..
             } => {
+                let local = if let Some(t) = transport {
+                    if provider.is_some()
+                        || service.is_some()
+                        || !matches!(auth, Auth::Bearer)
+                        || t.trust != "external_untrusted"
+                        || !actions.iter().any(|a| {
+                            a.id == "ask"
+                                && matches!(a.operation, Operation::Create | Operation::Read)
+                        })
+                    {
+                        return Err("Invalid peer declaration.".into());
+                    }
+                    t.driver.validate()? && base_url == "stdio://local"
+                } else {
+                    false
+                };
                 if engine.is_some() && *provider != Some(Provider::Generation) {
                     return Err("Only generation connectors declare an engine".into());
                 }
@@ -617,9 +646,14 @@ impl Manifest {
                         return Err("Invalid service endpoint or action".into());
                     }
                 }
-                let base = Url::parse(base_url).map_err(|_| "Invalid connector base URL")?;
+                let base = Url::parse(if local {
+                    "https://stdio.invalid"
+                } else {
+                    base_url
+                })
+                .map_err(|_| "Invalid connector base URL")?;
                 let own_server = engine.as_ref().is_some_and(|e| e.own_server);
-                if !(base.scheme() == "https" || own_server && base.scheme() == "http")
+                if !(local || base.scheme() == "https" || own_server && base.scheme() == "http")
                     || base.host_str().is_none()
                     || !base.username().is_empty()
                     || base.password().is_some()
@@ -946,4 +980,96 @@ fn inputs_fit(a: &Action) -> bool {
         && (a.inputs.is_empty()
             || a.operation == Operation::Read
             || a.inputs.iter().all(|i| i.place == Place::Path))
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerTransport {
+    #[serde(flatten)]
+    pub driver: PeerDriver,
+    pub trust: String,
+    pub capabilities: PeerCapabilities,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(tag = "driver", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum PeerDriver {
+    AcpStdio {
+        command: String,
+        #[serde(default)]
+        args: Vec<String>,
+    },
+    McpBridge {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        command: Option<String>,
+        #[serde(default)]
+        args: Vec<String>,
+        tool: String,
+    },
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PeerCapabilities {
+    pub can_join_meeting: bool,
+    pub supports_streaming: bool,
+}
+impl PeerDriver {
+    fn validate(&self) -> Result<bool, String> {
+        let (command, args) = match self {
+            Self::AcpStdio { command, args } => (Some(command), args),
+            Self::McpBridge {
+                command,
+                args,
+                tool,
+            } => {
+                if tool.is_empty()
+                    || tool.len() > 128
+                    || !tool
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+                {
+                    return Err("Invalid peer tool.".into());
+                }
+                (command.as_ref(), args)
+            }
+        };
+        if args.len() > 32
+            || args
+                .iter()
+                .any(|s| s.chars().count() > 512 || s.chars().any(char::is_control))
+        {
+            return Err("Invalid peer arguments.".into());
+        }
+        if let Some(cmd) = command {
+            let name = cmd
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if name.is_empty()
+                || cmd.len() > 240
+                || cmd.contains("..")
+                || !cmd
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_-./+".contains(&b))
+                || matches!(
+                    name.trim_end_matches(".exe"),
+                    "sh" | "bash"
+                        | "zsh"
+                        | "cmd"
+                        | "powershell"
+                        | "pwsh"
+                        | "dash"
+                        | "fish"
+                        | "ksh"
+                        | "env"
+                )
+            {
+                return Err("Invalid peer command.".into());
+            }
+        }
+        Ok(command.is_some())
+    }
 }

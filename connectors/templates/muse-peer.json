@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "packageId": "muse-peer",
+  "name": "Muse",
+  "names": {
+    "en": "Muse",
+    "ko": "뮤즈"
+  },
+  "version": "1.0.0",
+  "kind": "connector",
+  "baseUrl": "https://example.invalid",
+  "requiresAuth": true,
+  "auth": "bearer",
+  "transport": {
+    "driver": "mcp-bridge",
+    "tool": "ask",
+    "args": [],
+    "trust": "external_untrusted",
+    "capabilities": {
+      "canJoinMeeting": true,
+      "supportsStreaming": true
+    }
+  },
+  "actions": [
+    {
+      "id": "ask",
+      "title": "Ask peer",
+      "operation": "create",
+      "path": "/mcp"
+    }
+  ]
+}

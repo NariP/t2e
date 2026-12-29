@@ -104,6 +104,7 @@ pub fn execute(
         serde_json::from_value(entry["bundle"].clone()).map_err(|e| e.to_string())?;
     let Content::Connector {
         base_url,
+        transport,
         actions,
         requires_auth,
         provider,
@@ -158,7 +159,8 @@ pub fn execute(
         return Err(NEEDS_CONFIRMATION.into());
     }
     let generic = provider.is_none() && service.is_none();
-    if generic
+    if transport.is_none()
+        && generic
         && action.inputs.is_empty()
         && action.operation == Operation::Read
         && call.body.is_some()
@@ -175,7 +177,7 @@ pub fn execute(
             return Err("The request body exceeds this connector’s size limit".into());
         }
     }
-    let (url, body) = if generic {
+    let (url, body) = if transport.is_none() && generic {
         endpoint(&base_url, action, call.body)?
     } else {
         (
@@ -224,34 +226,45 @@ pub fn execute(
         response: action.response.clone(),
         headers: vec![],
     };
-    let result = match provider {
-        Some(Provider::RecordLookup) => {
-            let input = plan.body.take().ok_or("A record reference is required.")?;
-            let key = input["reference"]
-                .as_str()
-                .filter(|s| super::manifest::identifier(s))
-                .ok_or("Choose a valid record reference.")?;
-            plan.url.query_pairs_mut().append_pair("reference", key);
-            send(&plan)
+    let result = if transport.is_some() {
+        super::peer::execute_peer(
+            root,
+            call.context.project_id,
+            call.id,
+            call.revision,
+            &call.action,
+            &plan,
+        )
+    } else {
+        match provider {
+            Some(Provider::RecordLookup) => {
+                let input = plan.body.take().ok_or("A record reference is required.")?;
+                let key = input["reference"]
+                    .as_str()
+                    .filter(|s| super::manifest::identifier(s))
+                    .ok_or("Choose a valid record reference.")?;
+                plan.url.query_pairs_mut().append_pair("reference", key);
+                send(&plan)
+            }
+            Some(Provider::Generation) => {
+                super::generation::run(engine.as_deref(), plan, &action.id, &mut send)
+            }
+            Some(Provider::GithubPulls) => {
+                let args = plan.body.take().unwrap_or(Value::Null);
+                super::github::run(&plan, &action.id, &args, &mut send)
+            }
+            None => match service {
+                Some(declaration) => crate::artifacts::services::run(
+                    root,
+                    call.request_id,
+                    declaration,
+                    plan,
+                    &action.id,
+                    &mut send,
+                ),
+                None => send(&plan),
+            },
         }
-        Some(Provider::Generation) => {
-            super::generation::run(engine.as_deref(), plan, &action.id, &mut send)
-        }
-        Some(Provider::GithubPulls) => {
-            let args = plan.body.take().unwrap_or(Value::Null);
-            super::github::run(&plan, &action.id, &args, &mut send)
-        }
-        None => match service {
-            Some(declaration) => crate::artifacts::services::run(
-                root,
-                call.request_id,
-                declaration,
-                plan,
-                &action.id,
-                &mut send,
-            ),
-            None => send(&plan),
-        },
     };
     let state = if result.is_ok() {
         "complete"
@@ -640,11 +653,12 @@ pub fn send_authenticated(
         "20",
         "--max-filesize",
         "1000000",
-        "--header",
-        "Accept: application/json",
         "--request",
         action.method,
     ]);
+    if !action.headers.iter().any(|(name, _)| name == "Accept") {
+        cmd.args(["--header", "Accept: application/json"]);
+    }
     if host.parse::<IpAddr>().is_err() {
         cmd.args(["--resolve", &format!("{host}:{port}:{addr}")]);
     }
@@ -720,6 +734,13 @@ pub fn send_authenticated(
                 "The service echoed a credential; its response was discarded.",
             ));
         }
+    }
+    if action
+        .headers
+        .iter()
+        .any(|(k, v)| k == "Accept" && v.contains("text/event-stream"))
+    {
+        return Ok(Value::String(body.into()));
     }
     parse(&action.response, body).map_err(|error| unconfirmed(format!("{error}.")))
 }

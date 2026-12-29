@@ -16,6 +16,8 @@ pub mod manifest;
 pub mod market;
 #[path = "gmail.rs"]
 pub(super) mod mime;
+#[path = "peer.rs"]
+pub mod peer;
 #[path = "resources.rs"]
 pub mod resources;
 #[path = "calendar.rs"]
@@ -50,6 +52,17 @@ pub struct Context {
     project_id: Option<String>,
 }
 impl Context {
+    pub fn new(org: impl Into<String>, project_id: Option<String>) -> Self {
+        Self {
+            org: org.into(),
+            project_id,
+        }
+    }
+
+    pub fn org(&self) -> &str {
+        &self.org
+    }
+
     pub(crate) fn matches_scope(&self, org: &str, project_id: Option<&str>) -> bool {
         self.org == org && self.project_id.as_deref() == project_id
     }
@@ -80,6 +93,12 @@ impl Context {
 pub enum Request {
     Preview {
         bundle: Bundle,
+    },
+    ListPeers {
+        #[serde(default)]
+        orgs: Vec<String>,
+        #[serde(default)]
+        project_id: Option<String>,
     },
     List {
         context: Option<Context>,
@@ -630,6 +649,10 @@ pub fn declare_credential_headers(root: &Path) -> Result<usize, String> {
 }
 
 pub fn dispatch(root: &Path, request: Request) -> Result<Value, String> {
+    if let Request::ListPeers { orgs, project_id } = request {
+        return serde_json::to_value(peer::list_peers(root, &orgs, project_id.as_deref())?)
+            .map_err(crate::err);
+    }
     if let Request::Preview { bundle } = request {
         bundle.validate()?;
         return serde_json::to_value(bundle).map_err(|e| e.to_string());
@@ -645,7 +668,7 @@ pub fn dispatch(root: &Path, request: Request) -> Result<Value, String> {
         | Request::Install { context, .. }
         | Request::Copy { context, .. }
         | Request::Export { context, .. } => context.clone(),
-        Request::Preview { .. } => unreachable!(),
+        Request::Preview { .. } | Request::ListPeers { .. } => unreachable!(),
     };
     if let Some(ctx) = &context {
         ctx.validate()?;
@@ -824,7 +847,7 @@ pub fn dispatch(root: &Path, request: Request) -> Result<Value, String> {
             save(&path, &bundle, Some(&meta), None, false)?;
             Record { meta, path }.item(bundle)
         }
-        Request::Preview { .. } => unreachable!(),
+        Request::Preview { .. } | Request::ListPeers { .. } => unreachable!(),
     }
 }
 #[cfg(test)]

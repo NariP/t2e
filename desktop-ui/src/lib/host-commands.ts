@@ -56,6 +56,15 @@ export async function hostCommand(command: string, args: Record<string, unknown>
   switch (command) {
     case "bot_suggestions":
       return suggestions(args);
+    case "list_peers": {
+      const orgs = visibleOrganizations()
+        .map(({ id }) => id)
+        .filter((id) => args.org === "all" || args.org === id);
+      if (!orgs.length) return [];
+      return invoke<import("./bot-mentions").PeerMentionRow[]>("artifact_library", {
+        request: { op: "listPeers", orgs, projectId: args.projectId },
+      }).catch(() => []);
+    }
     case "today_council":
       return council(args);
     case "mutual_review":

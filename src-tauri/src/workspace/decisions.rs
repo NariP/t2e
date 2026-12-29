@@ -288,6 +288,27 @@ pub fn answer_in_tx(
     } else {
         required(input, 4000)?
     };
+    if id.starts_with("peer-live:") {
+        if !matches!(result, "approve" | "allow" | "deny") {
+            return Err("Invalid permission.".into());
+        }
+        let next_state = if result == "deny" {
+            "denied"
+        } else {
+            "answered"
+        };
+        let n = settle(
+            db,
+            Settlement::Answer,
+            params![next_state, result, None::<String>, id, thread],
+        )?;
+        if n != 1 {
+            return Err("Decision unavailable.".into());
+        }
+        db.execute("DELETE FROM live_decisions WHERE decision_id=?", [id])
+            .map_err(error)?;
+        return Ok(Resolution::Done(json!({"state":next_state})));
+    }
     match crate::workspace::bridge::answer(db, thread, id, result)? {
         crate::workspace::bridge::Answer::Done(done) => return Ok(Resolution::Done(done)),
         crate::workspace::bridge::Answer::Expired(message) => {
@@ -295,8 +316,12 @@ pub fn answer_in_tx(
         }
         crate::workspace::bridge::Answer::NotLive => {}
     }
-    let raw:String=db.query_row("SELECT json_object('state',d.state,'kind',d.kind,'answer',d.answer,'prompt',d.prompt,'choices',json(d.choices),'options',json_remove(d.options,'$.presentation'),'root',d.root) FROM thread_decisions d JOIN threads t ON t.id=d.thread_id JOIN spaces s ON s.id=t.space_id WHERE d.id=? AND t.id=? AND t.archived=0 AND s.connected=1",params![id,thread],|r|r.get(0)).optional().map_err(error)?.ok_or("Decision unavailable.")?;
+    let raw:String=db.query_row("SELECT json_object('state',d.state,'kind',d.kind,'answer',d.answer,'prompt',d.prompt,'choices',json(d.choices),'options',json_remove(d.options,'$.presentation','$.meeting'),'root',d.root) FROM thread_decisions d JOIN threads t ON t.id=d.thread_id JOIN spaces s ON s.id=t.space_id WHERE d.id=? AND t.id=? AND t.archived=0 AND s.connected=1",params![id,thread],|r|r.get(0)).optional().map_err(error)?.ok_or("Decision unavailable.")?;
     let card: Stored = serde_json::from_str(&raw).map_err(error)?;
+    if id.starts_with("meeting:") {
+        return crate::workspace::meeting::resolve(db, thread, id, result, card.options)
+            .map(Resolution::Done);
+    }
     if card.state != "pending" {
         return if card.answer == result {
             Ok(Resolution::Done(json!({"state":card.state})))

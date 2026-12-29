@@ -15,6 +15,7 @@ pub(crate) mod bridge;
 mod codex_stream;
 pub mod dev_servers;
 pub(crate) mod legacy_baseline;
+pub(crate) mod meeting;
 pub(crate) mod messages;
 pub mod migrations;
 pub mod model;
@@ -421,6 +422,23 @@ pub(crate) fn execute(
     turn: &Turn,
 ) -> Result<String, String> {
     use tauri::Emitter;
+    let send = |reset: bool, text: &str| {
+        crate::renderer::replies::update(app, &turn.id, &turn.request, reset, text, false);
+        let _=app.emit_to("main","t2e:reply",serde_json::json!({"thread":turn.id,"request":turn.request,"reset":reset,"text":text,"done":false}));
+    };
+    let reply = execute_with_updates(root, ctx, options, app, turn, send);
+    crate::renderer::replies::update(app, &turn.id, &turn.request, false, "", true);
+    let _=app.emit_to("main","t2e:reply",serde_json::json!({"thread":turn.id,"request":turn.request,"reset":false,"text":"","done":true}));
+    reply
+}
+pub(crate) fn execute_with_updates(
+    root: &Path,
+    ctx: RunContext,
+    options: Options,
+    app: &tauri::AppHandle,
+    turn: &Turn,
+    send: impl Fn(bool, &str) + Copy,
+) -> Result<String, String> {
     if std::env::var_os("T2E_PROFILE_ROOT").is_some() {
         return Err("Personal AI is disabled in isolated profiles.".into());
     }
@@ -428,37 +446,29 @@ pub(crate) fn execute(
     let custom = options.custom_provider_id.is_some();
     let _profile_run = (!custom).then(|| crate::onboarding::profiles::begin_run(options.runner));
     let executable = (!custom).then(|| options.runner.executable()).transpose()?;
-    let send = |reset: bool, text: &str| {
-        crate::renderer::replies::update(app, &turn.id, &turn.request, reset, text, false);
-        let _=app.emit_to("main","t2e:reply",serde_json::json!({"thread":turn.id,"request":turn.request,"reset":reset,"text":text,"done":false}));
-    };
-    let reply = (|| {
-        if !custom {
-            validate_model(&options.model)?;
+
+    if !custom {
+        validate_model(&options.model)?;
+    }
+    if let Some(agent) = ctx.agent.as_ref() {
+        return execute_agent(root, &ctx, agent, &options, app, turn, send);
+    }
+    let executable = executable.ok_or("This command requires a built-in runner.")?;
+    if options.runner.adapter().app_server() {
+        if let Some(reply) =
+            codex_stream::try_private(root, &executable, &ctx, &options, &turn.id, send)?
+        {
+            return Ok(reply);
         }
-        if let Some(agent) = ctx.agent.as_ref() {
-            return execute_agent(root, &ctx, agent, &options, app, turn, send);
-        }
-        let executable = executable.ok_or("This command requires a built-in runner.")?;
-        if options.runner.adapter().app_server() {
-            if let Some(reply) =
-                codex_stream::try_private(root, &executable, &ctx, &options, &turn.id, send)?
-            {
-                return Ok(reply);
-            }
-        }
-        cancel::check()?;
-        let mut cmd = Command::new(&executable);
-        let profile = crate::onboarding::profiles::active_profile(root, options.runner)?;
-        let real_home = crate::onboarding::profiles::personal_home();
-        let auth = options.runner.adapter().auth();
-        auth.prepare_profile_dir(&profile.dir, real_home.as_deref())?;
-        auth.apply_profile_env(&mut cmd, &profile.dir, real_home.as_deref());
-        execute_stream(root, ctx, options, cmd, Some(&turn.id), send)
-    })();
-    crate::renderer::replies::update(app, &turn.id, &turn.request, false, "", true);
-    let _=app.emit_to("main","t2e:reply",serde_json::json!({"thread":turn.id,"request":turn.request,"reset":false,"text":"","done":true}));
-    reply
+    }
+    cancel::check()?;
+    let mut cmd = Command::new(&executable);
+    let profile = crate::onboarding::profiles::active_profile(root, options.runner)?;
+    let real_home = crate::onboarding::profiles::personal_home();
+    let auth = options.runner.adapter().auth();
+    auth.prepare_profile_dir(&profile.dir, real_home.as_deref())?;
+    auth.apply_profile_env(&mut cmd, &profile.dir, real_home.as_deref());
+    execute_stream(root, ctx, options, cmd, Some(&turn.id), send)
 }
 fn execute_agent(
     root: &Path,
@@ -582,6 +592,14 @@ pub(crate) fn run_one_shot_reporting(
     ctx: RunContext,
     options: Options,
 ) -> Result<(String, String), String> {
+    one_shot_updates(root, ctx, options, |_, _| {})
+}
+fn one_shot_updates(
+    root: &Path,
+    ctx: RunContext,
+    options: Options,
+    emit: impl FnMut(bool, &str),
+) -> Result<(String, String), String> {
     if std::env::var_os("T2E_PROFILE_ROOT").is_some() {
         return Err("Personal AI is disabled in isolated profiles.".into());
     }
@@ -595,7 +613,7 @@ pub(crate) fn run_one_shot_reporting(
     let auth = options.runner.adapter().auth();
     auth.prepare_profile_dir(&profile.dir, real_home.as_deref())?;
     auth.apply_profile_env(&mut cmd, &profile.dir, real_home.as_deref());
-    execute_stream_reporting(root, ctx, options, cmd, None, |_, _| {})
+    execute_stream_reporting(root, ctx, options, cmd, None, emit)
 }
 fn execute_stream(
     root: &Path,
@@ -1020,3 +1038,6 @@ pub async fn workspace_drain<R: TurnRuntime>(
         .await
         .map_err(|_| "The queue worker stopped before starting.".to_owned())?
 }
+
+#[cfg(test)]
+mod meeting_tests;

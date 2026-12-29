@@ -6,6 +6,7 @@ import { answerWithRefresh } from "@/lib/decision-format";
 import { hasDeploymentActivity } from "@/lib/deployment-activity";
 import { clearDraft, flushDraft, readDraft, saveDraft } from "@/lib/draft-storage";
 import { errorMessage } from "@/lib/error-text";
+import { shouldRouteInlineMeeting } from "@/lib/meeting-routing";
 import {
   type OpenThreadItem,
   classifyOpenThreadDue,
@@ -13,6 +14,7 @@ import {
   openThreadSourceLabel,
 } from "@/lib/open-threads";
 import { tagLabel } from "@/lib/orgs";
+import { usePeerMentions } from "@/lib/peer-mentions";
 import type { Provider } from "@/lib/providers";
 import { setQuote, useQuote, withQuote } from "@/lib/reply-quote";
 import {
@@ -420,7 +422,7 @@ export function TodayWorkspace({
   const [error, setError] = useState("");
   const globalProject = data.assistantProjects.find((p) => p.org === org);
   const current = currentToday(data.assistantSessions, globalProject?.id);
-  const history = data.assistantSessions.find((s) => s.id === historyId && s.id !== current?.id);
+  const history = data.assistantSessions.find((s) => s.id === historyId);
   const assistant = history ?? current;
   useUiRequest(assistant?.projectId, assistant?.id, setPrompt);
   const assistantId = assistant?.id || "";
@@ -478,7 +480,7 @@ export function TodayWorkspace({
     onDraftOpened?.();
   }, [composeBot, onDraftOpened]);
   const bots = useBots();
-  const activeBots = bots.filter((b) => b.status === "active");
+  const peers = usePeerMentions(chatOrg);
   useAppToolEvents(assistant, true, open);
   const runError = useRunError(assistantId);
   const todayFailed = { en: "Could not finish today's task.", ko: "오늘 작업을 마치지 못했어요." };
@@ -528,16 +530,22 @@ export function TodayWorkspace({
       async () => {
         const attachments = draft.files.map(({ name, dataUrl }) => ({ name, dataUrl }));
         if (
-          !selection.customProviderId &&
-          !history &&
-          !draft.files.length &&
-          text.includes("@") &&
-          activeBots.length
+          shouldRouteInlineMeeting({
+            spaceKind: "today",
+            text,
+            bots,
+            peers,
+            org: chatOrg,
+            hasCustomProvider: !!selection.customProviderId,
+            isFollowup: !!history || active || !!assistant?.followUps?.length,
+            hasAttachments: !!attachments.length,
+          })
         ) {
           const council = await call("today_council", {
             prompt: text,
             clientMessageId,
-            org: assistantProject?.org || org,
+            org: chatOrg,
+            peers,
             sessionId: assistantId,
             provider: engine,
             model: settings[engine].model,
@@ -597,7 +605,7 @@ export function TodayWorkspace({
     session: assistant,
     value: prompt,
     onChange: setPrompt,
-    mention: { disabled: queueEdit.editing },
+    mention: { peers, org: chatOrg, disabled: queueEdit.editing },
     onAttach: attachment.pick,
     onModel: () => setModelRequest((v) => v + 1),
     onNew: newAssistant,

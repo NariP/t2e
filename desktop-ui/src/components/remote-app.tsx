@@ -9,6 +9,7 @@ import { asksForCreationStatus } from "@/lib/creation-status";
 import { filterEngineCommands, resolveEngineCommand } from "@/lib/engine-commands";
 import { errorMessage } from "@/lib/error-text";
 import { setOrganizations } from "@/lib/orgs";
+import { phoneMeeting, phoneMentions, usePeerMentions } from "@/lib/peer-mentions";
 import { applyPhoneLanguage } from "@/lib/phone-pack";
 import { type PhoneRoute, openPhonePanel } from "@/lib/phone-panels";
 import { PROVIDERS, type Provider, providerName } from "@/lib/providers";
@@ -329,6 +330,9 @@ export default function RemoteApp() {
     if (session) setProvider(session.provider);
   }
   const bot = useBotRoute(session);
+  const scope = project?.assistant ? undefined : projectId;
+  const peers = usePeerMentions(identity && !bot ? project?.org : undefined, scope);
+  const mentions = phoneMentions(data.bots ?? [], peers, prompt, org, scope, t);
   const currentProvider = bot?.provider ?? provider;
   const skillCatalog = useEngineCommands(
     currentProvider,
@@ -447,43 +451,22 @@ export default function RemoteApp() {
           effort,
           files,
         } = item;
-        const today = data.projects.find((p) => p.id === projectId);
-        if (
-          !item.delivery &&
-          !files.length &&
-          today?.assistant &&
-          prompt.includes("@") &&
-          data.bots?.some((b) => b.status === "active")
-        ) {
-          const council = await call("today_council", {
-            prompt,
+        const meeting = await phoneMeeting(item, data, peers);
+        const id =
+          meeting ||
+          (await call(item.delivery ? "submit_followup" : "start_work", {
+            immediate: item.delivery === "now",
             clientMessageId,
-            org: today.org,
-            sessionId,
+            projectId,
+            sessionId: sessionId || null,
             provider,
-            model,
-          });
-          if (council.council) {
-            const id = council.sessionId || sessionId;
-            update({ phase: "accepted", acceptedId: id });
-            setSessionId(id);
-            rememberVisit(projectId, id);
-            return;
-          }
-        }
-        const id = await call(item.delivery ? "submit_followup" : "start_work", {
-          immediate: item.delivery === "now",
-          clientMessageId,
-          projectId,
-          sessionId: sessionId || null,
-          provider,
-          permissionMode,
-          prompt,
-          manualRunner: item.manualRunner,
-          model: model || null,
-          effort: effort || null,
-          attachments: files.map(({ name, dataUrl }) => ({ name, dataUrl })),
-        });
+            permissionMode,
+            prompt,
+            manualRunner: item.manualRunner,
+            model: model || null,
+            effort: effort || null,
+            attachments: files.map(({ name, dataUrl }) => ({ name, dataUrl })),
+          }));
         update({ phase: "accepted", acceptedId: id });
         setSessionId(id);
         rememberVisit(projectId, id);
@@ -733,6 +716,18 @@ export default function RemoteApp() {
 
   const renderSlashMenu = () => {
     if (queueEdit.editing || !identity.execute) return null;
+    if (!bot && mentions.items.length)
+      return (
+        <InlineMenu
+          touch
+          label={t("Mentions", "멘션")}
+          items={mentions.items}
+          onPick={(index) => {
+            setPrompt(mentions.pick(index));
+            input.current?.focus();
+          }}
+        />
+      );
     const matches = text.startsWith("/") && !text.includes(" ") ? matchPhoneCommands(text, t) : [];
     const shouldShowCommands = matches.length > 0;
     if (shouldShowCommands)
@@ -856,6 +851,7 @@ export default function RemoteApp() {
           modifiedEnter
           readOnly={!identity.execute}
           ignoreDrop={!!inFlightOutgoing && !sessionId}
+          slash={{ ...mentions.slash, menu: <></> }}
           beforeFiles={renderSlashMenu()}
           tools={{
             attachmentOnly: true,

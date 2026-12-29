@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { botAction } from "../features/bots/controls";
+import type { PeerMentionRow } from "./bot-mentions";
 import { visibleOrganizations, workspaceSnapshot } from "./host-workspace";
+import { meetingContext } from "./meeting-routing";
 import { PROVIDERS } from "./providers";
 import { textError } from "./translation.ts";
 
@@ -29,35 +31,10 @@ export async function suggestions(args: Args) {
 export async function council(args: Args) {
   const text = String(args.prompt);
   const { bots, sessions } = await workspaceSnapshot();
-  const organizations = new Set(
-    bots
-      .filter(
-        (b) =>
-          b.status === "active" &&
-          [`@${b.name}`, `@{${b.name}}`].some((tag) =>
-            text
-              .split(tag)
-              .some(
-                (prefix, i, parts) =>
-                  i < parts.length - 1 &&
-                  (!prefix || /\s$/u.test(prefix)) &&
-                  !/^[\p{L}\p{N}_]/u.test(parts[i + 1] ?? ""),
-              ),
-          ),
-      )
-      .flatMap((b) => (b.scope.kind === "orgs" ? b.scope.orgs : []))
-      .filter((org) => args.org === "all" || org === args.org),
-  );
-  if (!organizations.size) return { council: false };
-  if (organizations.size !== 1)
-    throw textError((t) =>
-      t(
-        "Choose the organization of the bots joining the meeting.",
-        "회의에 참여할 봇의 조직을 선택해 주세요.",
-      ),
-    );
-  const [organization] = organizations;
-  const space = "today";
+  const peers = Array.isArray(args.peers) ? (args.peers as PeerMentionRow[]) : [];
+  const context = meetingContext(bots, peers, args);
+  if (!context) return { council: false };
+  const { organization, spaceId: space, language } = context;
   const request = String(args.clientMessageId);
   const existing = sessions.find((s) => s.id === args.sessionId && s.projectId === space);
   const thread =
@@ -68,7 +45,15 @@ export async function council(args: Args) {
       })
     ).id;
   await invoke("today_dialogue", {
-    request: { kind: "meeting", organization, thread, request, language: "ko", text },
+    request: {
+      kind: "meeting",
+      organization,
+      thread,
+      request,
+      language,
+      ...(args.spaceId ? { spaceId: space } : {}),
+      text,
+    },
     options: { runner: args.provider ?? "claude", model: args.model ?? "", effort: null },
   });
   return { council: true, sessionId: thread };

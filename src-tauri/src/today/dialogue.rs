@@ -1,4 +1,5 @@
 use super::*;
+use crate::workspace::meeting;
 use crate::workspace::{
     self,
     model::{RunContext, Turn},
@@ -21,18 +22,48 @@ pub struct Request {
     pub organization: String,
     pub request: String,
     pub kind: Kind,
+    #[serde(default)]
     pub language: String,
     pub text: String,
 }
-#[derive(Serialize)]
-struct Member {
-    id: String,
-    name: String,
+pub(crate) fn mention(text: &str, name: &str) -> Option<usize> {
+    [format!("@{{{}}}", name), format!("@{}", name)]
+        .into_iter()
+        .flat_map(|pattern| {
+            text.match_indices(&pattern)
+                .filter_map(|(i, _)| {
+                    let end = i + pattern.len();
+                    let starts = text[..i]
+                        .chars()
+                        .next_back()
+                        .is_none_or(char::is_whitespace);
+                    let ends = text[end..]
+                        .chars()
+                        .next()
+                        .is_none_or(|c| !c.is_alphanumeric() && c != '_');
+                    (starts && ends).then_some(i)
+                })
+                .collect::<Vec<_>>()
+        })
+        .min()
+}
+#[derive(Serialize, Deserialize, Clone)]
+pub(crate) struct Member {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
     memory: String,
+    #[serde(default)]
     responsibility: String,
+    #[serde(default)]
     recent_tasks: Vec<String>,
 }
-fn members(db: &Connection, org: &str, text: &str, hidden: &[String]) -> Result<Vec<Member>> {
+pub(crate) fn members(
+    db: &Connection,
+    org: &str,
+    text: &str,
+    hidden: &[String],
+) -> Result<Vec<Member>> {
     let active = crate::today::bots::active_members(db, org)?;
     let mut stmt=db.prepare("SELECT id,name,substr(memory,1,3000) FROM spaces WHERE kind='bot' AND connected=1 AND org=? ORDER BY id").map_err(err)?;
     let rows = stmt
@@ -52,25 +83,7 @@ fn members(db: &Connection, org: &str, text: &str, hidden: &[String]) -> Result<
         if hidden.contains(&bot.id) || !active.contains(&bot.id) {
             continue;
         }
-        let pos = [format!("@{{{}}}", bot.name), format!("@{}", bot.name)]
-            .into_iter()
-            .flat_map(|pattern| {
-                text.match_indices(&pattern)
-                    .filter_map(|(i, _)| {
-                        let end = i + pattern.len();
-                        let starts = text[..i]
-                            .chars()
-                            .next_back()
-                            .is_none_or(char::is_whitespace);
-                        let ends = text[end..]
-                            .chars()
-                            .next()
-                            .is_none_or(|c| !c.is_alphanumeric() && c != '_');
-                        (starts && ends).then_some(i)
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .min();
+        let pos = mention(text, &bot.name);
         if let Some(i) = pos {
             matched.push((i, bot))
         }
@@ -148,14 +161,14 @@ fn record_message(
     Ok(())
 }
 
-struct Guard {
-    fingerprint: String,
+pub(crate) struct Guard {
+    pub fingerprint: String,
 }
-fn begin(db: &mut Connection, input: &Request) -> Result<Option<Guard>> {
+pub(crate) fn begin(db: &mut Connection, input: &Request) -> Result<Option<Guard>> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
-    let found:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND s.kind='today' AND (s.org=? OR (s.id='today' AND s.org='')) AND t.archived=0)",params![input.thread,input.organization],|r|r.get(0)).map_err(err)?;
+    let found:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM threads t JOIN spaces s ON s.id=t.space_id WHERE t.id=? AND s.connected=1 AND ((s.kind='today' AND (s.org=? OR (s.id='today' AND s.org=''))) OR (s.kind='project' AND ? AND s.org=?)) AND t.archived=0)",params![input.thread,input.organization,input.kind==Kind::Meeting,input.organization],|r|r.get(0)).map_err(err)?;
     if !found {
         return Err(
             "Open Today in this organization before starting a meeting or briefing.".into(),
@@ -347,13 +360,25 @@ pub(crate) fn privacy_preferences(prefs: &Value, org: &str) -> Result<Vec<String
         .filter_map(|v| v.as_str().map(str::to_owned))
         .collect())
 }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DialogueInput {
+    #[serde(default)]
+    pub space_id: Option<String>,
+    #[serde(flatten)]
+    pub request: Request,
+}
 #[tauri::command]
 pub async fn today_dialogue(
     root: State<'_, ProfileRoot>,
     app: AppHandle,
-    request: Request,
+    request: DialogueInput,
     options: Options,
 ) -> Result<()> {
+    let DialogueInput { space_id, request } = request;
+    if let Some(space) = space_id {
+        meeting::check_space(&database(&root.0)?, &request.thread, &space)?;
+    }
     let path = root.0.clone();
     tauri::async_runtime::spawn_blocking(move || run_dialogue(path, app, request, options, || {}))
         .await
@@ -370,19 +395,32 @@ pub(crate) fn run_dialogue(
     if std::env::var_os("T2E_PROFILE_ROOT").is_some() || crate::dev::isolated() {
         return Err("Personal AI is disabled in isolated profiles.".into());
     }
+    let mut request = request;
+    if request.language.is_empty() {
+        request.language = crate::language::Language::read(&path).code().into()
+    }
     let options = options.with_tier(&path, "light");
     let hidden = privacy(&path, &request.organization)?;
     let mut db = database(&path)?;
-    respond_started(&mut db, &request, &hidden, started, |prompt| {
+    let options_for_card = options.clone();
+    let parallel = request.kind == Kind::Meeting;
+    let thread = request.thread.clone();
+    let runner_path = path.clone();
+    let answer = move |prompt: &str, emit: &(dyn Fn(bool, &str) + Sync)| {
+        let path = &runner_path;
         let sub = Turn {
-            id: request.thread.clone(),
+            id: if parallel {
+                uuid::Uuid::new_v4().to_string()
+            } else {
+                thread.clone()
+            },
             request: uuid::Uuid::new_v4().to_string(),
             text: "Today assistant response".into(),
         };
         let mut output = None;
         crate::jobs::with_slot(&path, &sub, options.runner, false, || {
             let _guard = crate::storage::local_work(&app);
-            output = Some(workspace::execute(
+            output = Some(workspace::execute_with_updates(
                 &path,
                 RunContext {
                     prompt: prompt.into(),
@@ -392,10 +430,25 @@ pub(crate) fn run_dialogue(
                 options.clone(),
                 &app,
                 &sub,
+                emit,
             )?);
             Ok(())
         })?;
         output.ok_or("No response was recorded.".into())
+    };
+    if request.kind == Kind::Meeting {
+        return meeting::start(
+            &mut db,
+            &path,
+            &request,
+            &hidden,
+            started,
+            meeting::Engine::new(std::sync::Arc::new(answer), meeting::backend()),
+            &options_for_card,
+        );
+    }
+    respond_started(&mut db, &request, &hidden, started, |p| {
+        answer(p, &|_, _| {})
     })
 }
 
@@ -506,16 +559,7 @@ pub fn build_continue_in_project_handoff(
     })
 }
 
-pub(crate) fn has_members(
-    db: &Connection,
-    org: &str,
-    text: &str,
-    hidden: &[String],
-) -> Result<bool> {
-    Ok(!members(db, org, text, hidden)?.is_empty())
-}
-
-fn shown(code: &str) -> crate::language::Language {
+pub(crate) fn shown(code: &str) -> crate::language::Language {
     if code == "ko" {
         crate::language::Language::Korean
     } else {

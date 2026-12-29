@@ -1,4 +1,5 @@
 use super::{field, model, number, parse, previews, Query, Result, Rpc};
+use crate::workspace::meeting;
 use crate::{
     language::{english_words, words},
     today,
@@ -217,6 +218,29 @@ impl Rpc<'_> {
             }
             "start_work" | "submit_followup" => return self.submit(args, cmd == "submit_followup"),
             "session_handoff" => return self.handoff(args),
+            "list_peers" => {
+                let project = args["projectId"]
+                    .as_str()
+                    .or_else(|| args["spaceId"].as_str())
+                    .filter(|s| !s.is_empty() && *s != "today");
+                let orgs = if let Some(id) = project {
+                    vec![self.space(id)?]
+                } else if let Some(org) = args["org"]
+                    .as_str()
+                    .filter(|o| !o.is_empty() && *o != "all")
+                {
+                    self.org(org)?;
+                    vec![org.to_owned()]
+                } else {
+                    self.device.orgs.clone()
+                };
+                return Ok(json!(meeting::visible(
+                    &self.root.0,
+                    &orgs,
+                    project,
+                    &*meeting::backend()
+                )?));
+            }
             "today_council" => return self.council(args),
             "import_external_session" => {
                 let id = field(args, "remoteId")?;
@@ -371,6 +395,20 @@ impl Rpc<'_> {
             #[cfg(test)]
             if let Some(answer) = host.answer {
                 let hidden = today::dialogue::privacy(&path, &input.organization)?;
+                if input.kind == today::dialogue::Kind::Meeting {
+                    return meeting::start(
+                        &mut model::database(&path)?,
+                        &path,
+                        &input,
+                        &hidden,
+                        notify,
+                        meeting::Engine::new(
+                            std::sync::Arc::new(move |s, _| answer(s)),
+                            meeting::backend(),
+                        ),
+                        &options,
+                    );
+                }
                 return today::dialogue::respond_started(
                     &mut model::database(&path)?,
                     &input,
@@ -389,29 +427,42 @@ impl Rpc<'_> {
         rx.recv().map_err(|_| "Desktop unavailable")?
     }
     fn council(&mut self, args: &Value) -> Result<Value> {
-        self.space("today")?;
-        let org = field(args, "org")?;
-        if org != "all" {
-            self.org(org)?;
-        }
-        let text = field(args, "prompt")?;
-        let mut matched = None;
-        for candidate in &self.device.orgs {
-            if (org == "all" || org == candidate)
-                && today::dialogue::has_members(self.db, candidate, text, &self.hidden)?
-            {
-                if matched.is_some() {
-                    return Err("Choose one organization".into());
-                }
-                matched = Some(candidate.clone());
-            }
-        }
         let existing = args["sessionId"].as_str().filter(|s| !s.is_empty());
         let space = existing.map(|id| self.session(id)).transpose()?;
-        let Some(organization) = matched else {
-            return Ok(json!({"council":false}));
+        let target = args["spaceId"]
+            .as_str()
+            .or(space.as_deref())
+            .unwrap_or("today");
+        let org = self.space(target)?;
+        if space.as_deref().is_some_and(|s| s != target) {
+            return Err("Wrong space.".into());
+        }
+        let organization = if target == "today" {
+            let scope = args["org"]
+                .as_str()
+                .filter(|v| !v.is_empty())
+                .unwrap_or("all");
+            if scope != "all" {
+                self.org(scope)?;
+            }
+            scope.to_owned()
+        } else {
+            org
         };
-        let target = "today";
+        let text = field(args, "prompt")?;
+        if meeting::participants(
+            self.db,
+            &self.root.0,
+            target,
+            &organization,
+            text,
+            &self.hidden,
+            &*meeting::backend(),
+        )?
+        .is_empty()
+        {
+            return Ok(json!({"council":false}));
+        }
         let request = field(args, "clientMessageId")?;
         let thread = match existing {
             Some(id) if space.as_deref() == Some(target) => id.to_owned(),
@@ -423,7 +474,7 @@ impl Rpc<'_> {
             thread: thread.clone(),
             organization,
             request: request.into(),
-            language: "ko".into(),
+            language: self.language().code().into(),
             text: text.into(),
         };
         let options = parse(
@@ -431,5 +482,42 @@ impl Rpc<'_> {
         )?;
         self.dialogue(input, options)?;
         Ok(json!({"council":true,"sessionId":thread}))
+    }
+}
+
+#[test]
+fn meeting_phone() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = model::database(dir.path()).unwrap();
+    let host = super::Host {
+        answer: Some(std::sync::Arc::new(|_| Ok("Reply".into()))),
+        resume: std::sync::Arc::new(|_| {}),
+        app: None,
+    };
+    let device = super::Device {
+        id: "phone".into(),
+        orgs: vec!["personal".into()],
+        writable: true,
+    };
+    let mut rpc = Rpc {
+        db: &mut db,
+        root: super::ProfileRoot(dir.path().into()),
+        device: &device,
+        host: &host,
+        previews: &Default::default(),
+        origin: "",
+        hidden: vec![],
+    };
+    assert_eq!(rpc.action("list_peers", &json!({})).unwrap(), json!([]));
+    rpc.db.execute_batch("INSERT OR IGNORE INTO spaces(id,kind,name,org) VALUES('p','project','Project','personal'),('b','bot','Writer','personal'),('x','project','Private','other');").unwrap();
+    for space in ["p", "today", "x"] {
+        let result = rpc.council(
+            &json!({"spaceId":space,"org":"all","prompt":"@Writer plan","clientMessageId":space}),
+        );
+        if space == "x" {
+            assert!(result.is_err())
+        } else {
+            assert_eq!(result.unwrap()["council"], true)
+        }
     }
 }

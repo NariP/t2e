@@ -128,6 +128,7 @@ type RustCommandsThroughHost = {
   start_work: string;
   submit_followup: string;
   subscription_limits: SubscriptionQuota;
+  list_peers: import("./bot-mentions").PeerMentionRow[];
   today_council: Awaited<ReturnType<typeof council>>;
   vault_accounts: VaultAccountView[];
   workspace_state: Workspace;

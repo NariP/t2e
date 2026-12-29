@@ -1,7 +1,7 @@
 import { ErrorLine } from "@/components/ui/error-line";
 import { addonSlashCommands, useInstalledAddons } from "@/features/addons/model";
 import { type Text, useText } from "@/features/organizations/language";
-import { matchMentionBots } from "@/lib/bot-mentions";
+import { type PeerMentionRow, matchMentionTargets, peerLabels } from "@/lib/bot-mentions";
 import { mentionOf, useBots } from "@/lib/bots";
 import { asksForCreationStatus } from "@/lib/creation-status";
 import { cachedSkills } from "@/lib/engine-command-cache";
@@ -96,7 +96,7 @@ export function useSlashLauncher({
 }: {
   provider: string;
   projectId?: string;
-  mention?: { org?: string; projectId?: string; disabled?: boolean };
+  mention?: { peers?: PeerMentionRow[]; org?: string; projectId?: string; disabled?: boolean };
   session?: Session;
   value: string;
   onChange: (v: string) => void;
@@ -141,6 +141,7 @@ export function useSlashLauncher({
   );
   const invocation = searching ? resolveEngineCommand(value, engineCommands) : null;
   const bots = useBots();
+  const targets = matchMentionTargets(bots, mention?.peers ?? [], value.slice(0, caret), mention);
   function replace(insert: string) {
     if (!trigger) return;
     const next = replaceTrigger(value, trigger, insert);
@@ -174,16 +175,27 @@ export function useSlashLauncher({
         }),
       );
     if (trigger?.char !== "@") return [];
-    return matchMentionBots(bots, value.slice(0, caret), mention).map((bot) => ({
-      item: {
-        key: `bot:${bot.id}`,
-        group: t("Bots", "봇"),
-        name: mentionOf(bot.name),
-        kind: t("Bot", "봇"),
-        description: (bot.responsibility.split("\n")[0] ?? "").slice(0, 120),
-      },
-      pick: () => replace(mentionOf(bot.name)),
-    }));
+    return [
+      ...targets.bots.map((bot) => ({
+        item: {
+          key: `bot:${bot.id}`,
+          group: t("Bots", "봇"),
+          name: mentionOf(bot.name),
+          kind: t("Bot", "봇"),
+          description: (bot.responsibility.split("\n")[0] ?? "").slice(0, 120),
+        },
+        pick: () => replace(mentionOf(bot.name)),
+      })),
+      ...targets.peers.map((peer) => ({
+        item: {
+          key: `peer:${peer.id}`,
+          ...peerLabels(t),
+          name: peer.displayName || peer.name,
+          description: peer.description || mentionOf(peer.name),
+        },
+        pick: () => replace(mentionOf(peer.name)),
+      })),
+    ];
   }
   const matches = entries();
   const visible = searching ? !dismissed && !invocation?.args : !dismissed && matches.length > 0;
@@ -334,7 +346,9 @@ export function useSlashLauncher({
     tags: tagRanges(
       value,
       cachedSkills(provider),
-      mention && !mention.disabled ? bots.map((bot) => mentionOf(bot.name)) : [],
+      mention && !mention.disabled
+        ? [...bots, ...(mention.peers ?? [])].map((row) => mentionOf(row.name))
+        : [],
     ),
     inputProps: {
       onSelect: (e: SyntheticEvent<HTMLTextAreaElement>) => {

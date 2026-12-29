@@ -10,6 +10,7 @@ import { clearDraft, flushDraft, readDraft, saveDraft } from "@/lib/draft-storag
 import { errorMessage } from "@/lib/error-text";
 import { formatTime } from "@/lib/format";
 import { tagLabel, visibleIn } from "@/lib/orgs";
+import { projectMeeting, usePeerMentions } from "@/lib/peer-mentions";
 import { type Provider, providerName } from "@/lib/providers";
 import { setQuote, useQuote, withQuote } from "@/lib/reply-quote";
 import { sessionStatusKind, sessionStatusLabel, sessionStatusText } from "@/lib/session-status";
@@ -49,6 +50,7 @@ import {
   sameList,
   sameRows,
   sessionIndex,
+  useBots,
   useWorkspaceSelect,
 } from "@/lib/bots";
 import { type Preference, settingRequest } from "@/lib/settings";
@@ -612,6 +614,8 @@ export function ProjectWorkspace({
     setPermission(session?.permissionMode || "guarded");
   }
   const [modelRequest, setModelRequest] = useState(0);
+  const bots = useBots();
+  const peers = usePeerMentions(bot ? undefined : project?.org, project?.id);
   const slash = useSlashLauncher({
     provider,
     projectId: project?.id,
@@ -621,7 +625,12 @@ export function ProjectWorkspace({
       setPrompt(v);
       saveDraft(draftKey, v);
     },
-    mention: { org: project?.org, projectId: project?.id, disabled: !!bot || queueEdit.editing },
+    mention: {
+      peers,
+      org: project?.org,
+      projectId: project?.id,
+      disabled: !!bot || queueEdit.editing,
+    },
     onAttach: attachment.pick,
     onModel: () => setModelRequest((v) => v + 1),
     onNew: () => newSession(),
@@ -688,20 +697,35 @@ export function ProjectWorkspace({
             attachments,
           });
         } else {
-          const sid = await call("start_work", {
-            manualRunner: !!session?.id && chosenRunnerThread.current === session?.id,
+          const message = {
             clientMessageId,
-            permissionMode: bot?.permission ?? permission,
-            projectId: project.id,
-            sessionId: session?.id || null,
             provider,
             prompt: draft.text,
-            attachments,
-            ...selection,
-            model: selection.model || null,
-            effort: selection.effort || null,
-            ...bot?.send,
+            sessionId: session?.id || null,
+          };
+          const meetingId = await projectMeeting(message, {
+            bots,
+            peers,
+            org: project.org,
+            projectId: project.id,
+            disabled: !!bot,
+            hasAttachments: !!attachments.length,
+            hasCustomProvider: !!selection.customProviderId,
+            model: selection.model,
           });
+          const sid =
+            meetingId ||
+            (await call("start_work", {
+              manualRunner: !!session?.id && chosenRunnerThread.current === session?.id,
+              ...message,
+              permissionMode: bot?.permission ?? permission,
+              projectId: project.id,
+              attachments,
+              ...selection,
+              model: selection.model || null,
+              effort: selection.effort || null,
+              ...bot?.send,
+            }));
           chosenRunnerThread.current = null;
           submission.landed(clientMessageId, sid);
           if (currentDraftKey.current === draftKey) {

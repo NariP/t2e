@@ -1,3 +1,4 @@
+pub use store::peer;
 pub mod google;
 pub mod mcp;
 pub mod oci;
@@ -60,6 +61,7 @@ fn without_per_language_names(bundle: &serde_json::Value) -> serde_json::Value {
 #[serde(untagged)]
 pub enum ArtifactLibraryReply {
     Items(Vec<store::Item>),
+    Peers(Vec<peer::PeerSummary>),
     Item(store::Item),
     Preview(manifest::Bundle),
     ExportPath(String),
@@ -233,19 +235,12 @@ pub fn fetch_result(
     }
     let action = HttpAction {
         own_server: true,
-        oracle_cli: false,
-        public_no_credentials: false,
-        url,
         organization: source.organization.clone(),
         connector_id: source.connector.clone(),
         account: source.account.clone(),
         requires_auth,
-        method: "GET",
-        etag: None,
-        body: None,
         auth,
-        response: Default::default(),
-        headers: vec![],
+        ..HttpAction::public_endpoint(url)
     };
     let credential = crate::organizations::connector::connector_secret(
         root,
@@ -286,4 +281,25 @@ pub async fn run_artifact_action(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+impl HttpAction {
+    pub(super) fn public_endpoint(url: url::Url) -> Self {
+        Self {
+            own_server: false,
+            oracle_cli: false,
+            public_no_credentials: false,
+            url,
+            organization: String::new(),
+            connector_id: String::new(),
+            account: None,
+            requires_auth: false,
+            method: "GET",
+            etag: None,
+            body: None,
+            auth: manifest::Auth::Bearer,
+            response: Default::default(),
+            headers: vec![],
+        }
+    }
 }
