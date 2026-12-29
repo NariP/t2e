@@ -172,3 +172,12 @@ test("turn-1 fixed prefix plus behavioral hint stays within 6,000 characters", (
     assert.ok(total <= 6000, `${provider} prefix exceeded 6000 chars: ${total}`);
   }
 });
+
+test("the final-answer rule names every task_result status and the quick call shows its fields", () => {
+  offer(toolNames, declared);
+  assert.match(
+    fixedRules({ provider: "claude" }),
+    /record task_result \(status completed\|incomplete\|needs_input\)/,
+  );
+  assert.match(description(), /task_result \{"status":"completed","summary":"","evidence":\[""\]/);
+});

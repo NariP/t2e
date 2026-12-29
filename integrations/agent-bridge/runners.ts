@@ -23,7 +23,7 @@ export const runners: Record<Provider, Runner> = {
     name: 'Claude',
     host: 'api.anthropic.com',
     behavioralHint:
-      'Model guidance (Claude): When requirements are clear, proceed directly with reasonable defaults instead of pausing for confirmation, and summarize assumptions briefly at the end. Keep tool calls focused and verify concrete results before reporting done.',
+      'Model guidance (Claude): When requirements are clear, proceed with reasonable defaults instead of pausing to confirm, and note assumptions at the end. Keep tool calls focused and verify concrete results before reporting done.',
     compaction: {
       env: (env): Record<string, string> => env.CLAUDE_CODE_AUTO_COMPACT_WINDOW || env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE ? {} : {CLAUDE_CODE_AUTO_COMPACT_WINDOW: budget},
       args: () => [],
