@@ -192,7 +192,11 @@ fn not_run(held: &Held, reason: &NotRun, language: Language) -> String {
         _ => None,
     };
     match reason {
-        Some(reason) => language.text(format!("{text} {reason}"), format!("{text} ({reason})")),
+        Some(reason) => language.fill(
+            "{text} {reason}",
+            "{text} ({reason})",
+            &[("text", &text), ("reason", &reason)],
+        ),
         None => text.into(),
     }
 }

@@ -87,8 +87,11 @@ pub fn summarize_reports(
             .map_err(err)?;
         match summary {
             Some(text) => {
-                let title = stored(&language)
-                    .text(format!("{name} daily report"), format!("{name} 일일 보고"));
+                let title = stored(&language).fill(
+                    "{name} daily report",
+                    "{name} 일일 보고",
+                    &[("name", &name)],
+                );
                 db.execute(
                     "UPDATE messages SET body=? WHERE id=?",
                     params![format!("**{title}**\n{}", text.trim()), message],
@@ -190,9 +193,15 @@ pub fn report_tick(db: &mut Connection, at: i64) -> Result<Option<i64>> {
                     }
                 };
                 let (done, stuck, next) = (line("done"), line("stuck"), line("next"));
-                let report = shown.text(
-                    format!("{name} · Completed — {done}\nBlocked — {stuck}\nNext — {next}"),
-                    format!("{name} · 오늘 한 일 — {done}\n막힌 일 — {stuck}\n이어 할 일 — {next}"),
+                let report = shown.fill(
+                    "{name} · Completed — {done}\nBlocked — {stuck}\nNext — {next}",
+                    "{name} · 오늘 한 일 — {done}\n막힌 일 — {stuck}\n이어 할 일 — {next}",
+                    &[
+                        ("name", &name),
+                        ("done", &done),
+                        ("stuck", &stuck),
+                        ("next", &next),
+                    ],
                 );
                 let space = "today";
                 tx.execute(

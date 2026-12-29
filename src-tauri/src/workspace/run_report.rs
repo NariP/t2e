@@ -242,9 +242,10 @@ pub(in crate::workspace) fn evidence_line(
         _ => return None,
     };
     let basis = outcome["basis"].as_str()?;
-    let base = language.text(
-        format!("Basis: {label} · {basis}"),
-        format!("근거: {label} · {basis}"),
+    let base = language.fill(
+        "Basis: {label} · {basis}",
+        "근거: {label} · {basis}",
+        &[("label", &label), ("basis", &basis)],
     );
     let caveats = outcome["caveats"]
         .as_array()
@@ -259,9 +260,10 @@ pub(in crate::workspace) fn evidence_line(
         Some(base)
     } else {
         let caveats = caveats.join("; ");
-        Some(language.text(
-            format!("{base} · Limits of the check: {caveats}"),
-            format!("{base} · 확인 한계: {caveats}"),
+        Some(language.fill(
+            "{base} · Limits of the check: {caveats}",
+            "{base} · 확인 한계: {caveats}",
+            &[("base", &base), ("caveats", &caveats)],
         ))
     }
 }

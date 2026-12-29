@@ -625,13 +625,10 @@ pub(crate) fn reset(db: &Connection, org: &str, bot: &str, opts: ResetOptions) -
         let tags = vec!["memory-backup".to_owned()];
         for (idx, chunk) in chunks.into_iter().enumerate() {
             let key = format!("memory-backup-{ts}-p{}", idx + 1);
-            let title = language.text(
-                format!(
-                    "Original memory backup before reset ({}/{})",
-                    idx + 1,
-                    total
-                ),
-                format!("메모리 리셋 전 원문 백업 ({}/{})", idx + 1, total),
+            let title = language.fill(
+                "Original memory backup before reset ({part}/{total})",
+                "메모리 리셋 전 원문 백업 ({part}/{total})",
+                &[("part", &(idx + 1)), ("total", &total)],
             );
             super::log::add(
                 db,

@@ -121,7 +121,7 @@ pub fn version(db: &Connection) -> Result<i64> {
 
 fn newer(language: Language, found: i64) -> String {
     match language {
-        Language::English => format!(
+        Language::English | Language::Pack(_) => format!(
             "This workspace was written by a newer version of the app. Please update the app. (Workspace version {found}, this app supports version {LATEST}.)"
         ),
         Language::Korean => format!(
@@ -301,7 +301,7 @@ fn apply_with_backup_format(
             "저장소를 새 형식으로 바꾸지 못해 열지 않았어요.",
         );
         let stage = match language {
-            Language::English => format!("Version {}", migration.version),
+            Language::English | Language::Pack(_) => format!("Version {}", migration.version),
             Language::Korean => format!("{}번", migration.version),
         };
         let kept = saved.as_ref().map_or_else(String::new, |path| {

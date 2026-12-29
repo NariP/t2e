@@ -18,15 +18,21 @@ function collectRust(file, source, sentences) {
     const fixed = value.exec(product);
     if (fixed) constants.set(match[1], fixed[1]);
   }
-  const translators = new Set(["Language::text", "\\.\\s*text"]);
+  const translators = new Set(["Language::(?:text|fill)", "\\.\\s*(?:text|fill)"]);
   const alias = /\blet\s+(\w+)\s*=\s*\|[^|]+\|\s*\w+\.text\(/gu;
   for (const match of shape.matchAll(alias)) translators.add(`\\b${match[1]}`);
   const start = new RegExp(`(?:${[...translators].join("|")})\\s*\\(`, "gu");
   const argument =
-    /\s*(?:(?:String::from|str::from|format!)\(\s*)?(?:r(#+)?"([\s\S]*?)"\1|"((?:[^"\\]|\\.)*)"|(\w+))\s*(?:\)|\.\w+\(\))?\s*,/uy;
+    /\s*(?:(?:String::from|str::from)\(\s*)?(?:r(#+)?"([\s\S]*?)"\1|"((?:[^"\\]|\\.)*)"|(\w+))\s*(?:\)|\.\w+\(\))?\s*,/uy;
   for (const match of shape.matchAll(start)) {
     argument.lastIndex = match.index + match[0].length;
+    const formatted = (offset) => /^\s*format\s*!\s*\(/u.test(shape.slice(offset));
+    const offset = argument.lastIndex;
     const first = argument.exec(product);
+    const fixed = first && (!first[4] || constants.has(first[4]));
+    if (formatted(offset) || (fixed && formatted(argument.lastIndex))) {
+      throw new Error(`${file}: use Language::fill with a fixed template and named values`);
+    }
     if (!first) continue;
     if (first[4]) {
       if (constants.has(first[4])) sentences.add(JSON.parse(`"${constants.get(first[4])}"`));

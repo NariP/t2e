@@ -4836,10 +4836,11 @@
     ]
   },
   "core": {
-    "\nCurrent files: {names} · {count} {} · {bytes} B": [
+    "\nCurrent files: {names} · {count} {unit} · {bytes} B": [
       "bytes",
       "count",
-      "names"
+      "names",
+      "unit"
     ],
     "\nDefault Git author: {selected}": [
       "selected"
@@ -4894,7 +4895,9 @@
     "Another Mac app control request is in progress.": [],
     "Another app uses this shortcut. Change it in the Tii Overlay menu.": [],
     "Another chat still shares this work folder.": [],
-    "Another definition already uses the ID {}.": [],
+    "Another definition already uses the ID {id}.": [
+      "id"
+    ],
     "Another organization uses this folder. Choose a different place.": [],
     "Another program is writing to the workspace.": [],
     "Another task was saving and run progress couldn't be saved, so check the chat and task history before trying again.": [],
@@ -5064,13 +5067,14 @@
       "login"
     ],
     "Connector": [],
-    "Copies the {name} skill from {source} to {target}. The original stays as it is.\n{count} {} · {kb}KB\n{list}": [
+    "Copies the {name} skill from {source} to {target}. The original stays as it is.\n{count} {unit} · {kb}KB\n{list}": [
       "count",
       "kb",
       "list",
       "name",
       "source",
-      "target"
+      "target",
+      "unit"
     ],
     "Could not confirm that it was sent. Check the window.": [],
     "Could not confirm that your last request arrived. Check the result and send it again.": [],
@@ -5125,7 +5129,10 @@
     "Deny deployment": [],
     "Deploy": [],
     "Description": [],
-    "Design check passed · {}\n{}": [],
+    "Design check passed · {task}\n{summary}": [
+      "summary",
+      "task"
+    ],
     "Desktop pet (show on desktop)": [],
     "Disconnect GitHub": [],
     "Disconnect project · {name}": [
@@ -5282,7 +5289,10 @@
     "Organizations using the account ({label})": [
       "label"
     ],
-    "Original memory backup before reset ({}/{})": [],
+    "Original memory backup before reset ({part}/{total})": [
+      "part",
+      "total"
+    ],
     "Personal terminals are turned off in an isolated profile.": [],
     "Privacy mode": [],
     "Private input": [],
@@ -5354,11 +5364,19 @@
     "Share ‘{name}’": [
       "name"
     ],
+    "Shared ‘{name}’ with 1 more place.": [
+      "name"
+    ],
+    "Shared ‘{name}’ with {added} more places.": [
+      "added",
+      "name"
+    ],
     "Someone is already signing in for this organization.": [],
     "Source of the selected existing deployment": [],
     "Stall warning (minutes)": [],
-    "Start cross-review · {count} {}": [
-      "count"
+    "Start cross-review · {count} {unit}": [
+      "count",
+      "unit"
     ],
     "Start remote access automatically": [],
     "Steps": [],
@@ -5366,8 +5384,9 @@
     "Stopped after repeating more than {max} times.": [
       "max"
     ],
-    "Stopped after {minutes} {}.": [
-      "minutes"
+    "Stopped after {minutes} {unit}.": [
+      "minutes",
+      "unit"
     ],
     "Stopped because the log grew too long.": [],
     "Stopped.": [],

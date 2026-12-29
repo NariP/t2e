@@ -45,7 +45,7 @@ pub(crate) struct Localized {
 }
 impl Localized {
     pub(crate) fn get(&self, language: Language) -> &str {
-        language.text(&self.en, &self.ko)
+        language.text(self.en.as_str(), self.ko.as_str())
     }
 }
 

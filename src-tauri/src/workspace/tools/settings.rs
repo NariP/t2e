@@ -219,22 +219,28 @@ fn catalog(
         let (id, name) = (adapter.name(), adapter.label());
         items.push(Item {
             key: format!("profile.{id}"),
-            label: language.text(
-                format!("{name} active profile"),
-                format!("{name} 활성 프로필"),
+            label: language.fill(
+                "{name} active profile",
+                "{name} 활성 프로필",
+                &[("name", &name)],
             ),
             choices: "profile ID or alias",
         });
         items.push(Item {
             key: format!("model.{id}"),
-            label: language.text(format!("{name} default model"), format!("{name} 기본 모델")),
+            label: language.fill(
+                "{name} default model",
+                "{name} 기본 모델",
+                &[("name", &name)],
+            ),
             choices: "model ID | default",
         });
         items.push(Item {
             key: format!("effort.{id}"),
-            label: language.text(
-                format!("{name} default effort"),
-                format!("{name} 기본 에포트"),
+            label: language.fill(
+                "{name} default effort",
+                "{name} 기본 에포트",
+                &[("name", &name)],
             ),
             choices: "default | none | minimal | low | medium | high | xhigh | max | ultra",
         });
@@ -242,9 +248,10 @@ fn catalog(
     for tier in TIERS {
         items.push(Item {
             key: format!("tier.{tier}.preferred"),
-            label: language.text(
-                format!("{tier} tier preferred AI"),
-                format!("{tier} 등급 우선 AI"),
+            label: language.fill(
+                "{tier} tier preferred AI",
+                "{tier} 등급 우선 AI",
+                &[("tier", &tier)],
             ),
             choices: &PREFERRED_CHOICES,
         });
@@ -253,17 +260,19 @@ fn catalog(
             let (id, name) = (adapter.name(), adapter.label());
             items.push(Item {
                 key: format!("tier.{tier}.{id}.model"),
-                label: language.text(
-                    format!("{tier} tier {name} model"),
-                    format!("{tier} 등급 {name} 모델"),
+                label: language.fill(
+                    "{tier} tier {name} model",
+                    "{tier} 등급 {name} 모델",
+                    &[("tier", &tier), ("name", &name)],
                 ),
                 choices: "model ID | default",
             });
             items.push(Item {
                 key: format!("tier.{tier}.{id}.effort"),
-                label: language.text(
-                    format!("{tier} tier {name} effort"),
-                    format!("{tier} 등급 {name} 에포트"),
+                label: language.fill(
+                    "{tier} tier {name} effort",
+                    "{tier} 등급 {name} 에포트",
+                    &[("tier", &tier), ("name", &name)],
                 ),
                 choices: "default | none | minimal | low | medium | high | xhigh | max | ultra",
             });
@@ -381,17 +390,19 @@ fn catalog(
         let name = org["name"].as_str().unwrap_or(id);
         items.push(Item {
             key: format!("org.{id}.name"),
-            label: language.text(
-                format!("Organization name ({name})"),
-                format!("조직 이름 ({name})"),
+            label: language.fill(
+                "Organization name ({name})",
+                "조직 이름 ({name})",
+                &[("name", &name)],
             ),
             choices: "text (1-120 characters)",
         });
         items.push(Item {
             key: format!("org.{id}.color"),
-            label: language.text(
-                format!("Organization color ({name})"),
-                format!("조직 색 ({name})"),
+            label: language.fill(
+                "Organization color ({name})",
+                "조직 색 ({name})",
+                &[("name", &name)],
             ),
             choices: "#RRGGBB",
         });
@@ -417,9 +428,10 @@ fn catalog(
         let label = account["label"].as_str().unwrap_or(id);
         items.push(Item {
             key: format!("account.{id}.organizations"),
-            label: language.text(
-                format!("Organizations using the account ({label})"),
-                format!("계정 사용 조직 ({label})"),
+            label: language.fill(
+                "Organizations using the account ({label})",
+                "계정 사용 조직 ({label})",
+                &[("label", &label)],
             ),
             choices: "organization IDs (comma-separated) | all | none",
         });

@@ -43,9 +43,10 @@ impl Cleanup {
             .collect::<Vec<_>>()
             .join(", ");
         let count = files.len();
-        self.warnings.push(language.text(
-            format!("{label} — {count} kept or local files and folders will be deleted, including {names}."),
-            format!("{label}에 보관했거나 따로 만든 파일·폴더 {count}개를 지워요. 예: {names}"),
+        self.warnings.push(language.fill(
+            "{label} — {count} kept or local files and folders will be deleted, including {names}.",
+            "{label}에 보관했거나 따로 만든 파일·폴더 {count}개를 지워요. 예: {names}",
+            &[("label", &label), ("count", &count), ("names", &names)],
         ));
         self.revisions.extend(
             files
@@ -81,9 +82,10 @@ impl Cleanup {
             ],
         )?;
         if count != "0" {
-            self.warnings.push(language.text(
-                format!("{label} — commits only on this conversation’s branch: {count}."),
-                format!("{label} — 이 대화의 브랜치에만 있는 커밋 {count}개를 지워요."),
+            self.warnings.push(language.fill(
+                "{label} — commits only on this conversation’s branch: {count}.",
+                "{label} — 이 대화의 브랜치에만 있는 커밋 {count}개를 지워요.",
+                &[("label", &label), ("count", &count)],
             ));
         }
         Ok(tip)
@@ -214,11 +216,10 @@ impl Cleanup {
                         .filter(|s| !s.is_empty())
                         .count();
                     let path = dir.display();
-                    self.warnings.push(language.text(
-                        format!(
-                            "{path} — {count} uncommitted changes or new files will be deleted."
-                        ),
-                        format!("{path}의 커밋하지 않은 변경·새 파일 {count}개를 지워요."),
+                    self.warnings.push(language.fill(
+                        "{path} — {count} uncommitted changes or new files will be deleted.",
+                        "{path}의 커밋하지 않은 변경·새 파일 {count}개를 지워요.",
+                        &[("path", &path), ("count", &count)],
                     ));
                     self.revisions
                         .push(String::from_utf8_lossy(&status).into_owned());

@@ -113,7 +113,11 @@ fn prepare(root: &Path, db: &Connection, origin: &Origin, args: &Value) -> Resul
             }
             None => (
                 json!({"org": org, "projectId": null}),
-                language.text(format!("All of {org_name}"), format!("{org_name} 전체")),
+                language.fill(
+                    "All of {org_name}",
+                    "{org_name} 전체",
+                    &[("org_name", &org_name)],
+                ),
             ),
         };
         if grants.contains(&grant) {
@@ -127,7 +131,7 @@ fn prepare(root: &Path, db: &Connection, origin: &Origin, args: &Value) -> Resul
         return Err("It is already shared with every target given.".into());
     }
     Ok(Draft {
-        title: language.text(format!("Share ‘{name}’"), format!("‘{name}’ 공유")),
+        title: language.fill("Share ‘{name}’", "‘{name}’ 공유", &[("name", &name)]),
         summary: Some(
             language
                 .text(
@@ -181,10 +185,19 @@ fn commit(env: &Env, _: &mut Connection, payload: &Value) -> Result<(String, Val
     )?;
     let name = payload["name"].as_str().unwrap_or("");
     let added = &payload["added"];
-    let message = match Language::read(env.root) {
-        Language::English if added == 1 => format!("Shared ‘{name}’ with 1 more place."),
-        Language::English => format!("Shared ‘{name}’ with {added} more places."),
-        Language::Korean => format!("‘{name}’을(를) {added}곳에 더 공유했어요."),
+    let language = Language::read(env.root);
+    let message = if added == 1 {
+        language.fill(
+            "Shared ‘{name}’ with 1 more place.",
+            "‘{name}’을(를) 1곳에 더 공유했어요.",
+            &[("name", &name)],
+        )
+    } else {
+        language.fill(
+            "Shared ‘{name}’ with {added} more places.",
+            "‘{name}’을(를) {added}곳에 더 공유했어요.",
+            &[("name", &name), ("added", &added)],
+        )
     };
     Ok((
         message,

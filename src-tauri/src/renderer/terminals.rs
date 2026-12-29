@@ -90,9 +90,10 @@ impl Terminals {
                 pixel_height: 0,
             })
             .map_err(|e| {
-                language.text(
-                    "The terminal couldn't be created.".to_owned(),
-                    format!("터미널 생성 실패: {e}"),
+                language.fill(
+                    "The terminal couldn't be created.",
+                    "터미널 생성 실패: {e}",
+                    &[("e", &e)],
                 )
             })?;
         let mut reader = pair.master.try_clone_reader().map_err(|_| {
@@ -108,9 +109,10 @@ impl Terminals {
             )
         })?;
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| {
-            language.text(
-                "The terminal couldn't start.".to_owned(),
-                format!("터미널 실행 실패: {e}"),
+            language.fill(
+                "The terminal couldn't start.",
+                "터미널 실행 실패: {e}",
+                &[("e", &e)],
             )
         })?;
         drop(pair.slave);

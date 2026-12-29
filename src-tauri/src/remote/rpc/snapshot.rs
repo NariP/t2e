@@ -207,9 +207,10 @@ impl Rpc<'_> {
                 };
                 let language = self.language();
                 item["details"] = json!(match status["account"].as_str() {
-                    Some(login) => language.text(
-                        format!("Connected · @{login}"),
-                        format!("연결됨 · @{login}"),
+                    Some(login) => language.fill(
+                        "Connected · @{login}",
+                        "연결됨 · @{login}",
+                        &[("login", &login)]
                     ),
                     None if org.is_empty() => language
                         .text("Choose an organization", "조직 선택 필요")

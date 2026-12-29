@@ -108,7 +108,12 @@ fn language_pack_reads_the_selected_profile_and_defaults_to_english() {
     std::fs::create_dir(&packs).unwrap();
     let data = json!({"code":"ja","name":"日本語","entries":{"Save":"保存"}});
     std::fs::write(packs.join("ja.json"), data.to_string()).unwrap();
-    assert_eq!(Language::read(dir.path()), Language::English);
+    assert_eq!(Language::read(dir.path()).base(), Language::English);
+    assert_eq!(Language::read(dir.path()).code(), "en");
+    assert_eq!(
+        window_language(&root),
+        (Language::English, Some("ja".into()))
+    );
     assert_eq!(serde_json::to_value(active_pack(&root)).unwrap(), data);
 }
 
@@ -136,4 +141,91 @@ fn language_pack_rejects_unsafe_missing_and_invalid_files() {
             assert_eq!(Language::read(dir.path()), Language::English);
         }
     }
+}
+
+fn selected_pack() -> (tempfile::TempDir, Language) {
+    let dir = profile(None);
+    let root = ProfileRoot(dir.path().into());
+    root.write("onboarding", &json!({"languagePack":"ja"}))
+        .unwrap();
+    let packs = dir.path().join("language-packs");
+    std::fs::create_dir(&packs).unwrap();
+    let file = packs.join("ja.json");
+    assert_eq!(Language::read(dir.path()).text("Save", "K"), "Save");
+    PARSES.set(0);
+    let data = json!({
+        "code":"ja",
+        "name":"Japanese",
+        "entries":{
+            "Save":"保存",
+            "{a} and {b}":"{b}/{a}",
+            "Missing {a}":"Missing",
+            "Extra {a}":"{a}{b}"
+        }
+    });
+    std::fs::write(file, data.to_string()).unwrap();
+    let lang = Language::read(dir.path());
+    assert_eq!(PARSES.get(), 1);
+    (dir, lang)
+}
+
+#[test]
+fn core_pack_lookup() {
+    let (dir, lang) = selected_pack();
+    let root = ProfileRoot(dir.path().into());
+    let file = dir.path().join("language-packs/ja.json");
+    let read = || Language::read(dir.path());
+    let save = |label: &str| {
+        std::fs::write(
+            &file,
+            json!({"code":"ja","name":"Japanese","entries":{"Save":label}}).to_string(),
+        )
+        .unwrap()
+    };
+    assert_eq!(lang.text("Save", "K"), "保存");
+    assert_eq!(lang.text("Other", "K"), "Other");
+    assert_eq!(Language::English.text("Save", "K"), "Save");
+    assert_eq!(Language::Korean.text("Save", "K"), "K");
+    let db = Connection::open(dir.path().join("work.db")).unwrap();
+    assert_eq!(Language::for_database(&db).text("Save", "K"), "保存");
+    assert_eq!(
+        lang.fill("{a} and {b}", "K", &[("a", &"{b}"), ("b", &2)]),
+        "2/{b}"
+    );
+    assert_eq!(lang.fill("Missing {a}", "K", &[("a", &1)]), "Missing 1");
+    assert_eq!(lang.fill("Extra {a}", "K", &[("a", &1)]), "Extra 1");
+    let first = PARSES.get();
+    assert_eq!(first, 1);
+    for _ in 0..50 {
+        assert_eq!(read(), lang);
+    }
+    assert_eq!(PARSES.get(), first);
+    save("New");
+    assert_eq!(read().text("Save", "K"), "New");
+    assert_eq!(lang.text("Save", "K"), "保存");
+    assert_eq!(PARSES.get(), 2);
+    std::fs::write(&file, "{").unwrap();
+    assert_eq!(read(), Language::English);
+    save("Back");
+    assert_eq!(read().text("Save", "K"), "Back");
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(read(), Language::English);
+    save("Again");
+    assert_eq!(read().text("Save", "K"), "Again");
+    root.write("onboarding", &json!({"language":"en"})).unwrap();
+    assert_eq!(read().text("Save", "K"), "Save");
+    assert_eq!(
+        Language::read(profile(Some("ko")).path()).text("Save", "K"),
+        "K"
+    );
+}
+
+pub(crate) fn enable_pack(root: &Path, entries: serde_json::Value) {
+    let packs = root.join("language-packs");
+    std::fs::create_dir_all(&packs).unwrap();
+    let pack = json!({"code":"ja","name":"Japanese","entries":entries});
+    std::fs::write(packs.join("ja.json"), pack.to_string()).unwrap();
+    ProfileRoot(root.into())
+        .write("onboarding", &json!({"languagePack":"ja"}))
+        .unwrap();
 }

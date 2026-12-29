@@ -222,7 +222,7 @@ pub(super) fn phone_reason(error: &str, language: Language) -> Option<&str> {
             .any(|word| word.len() >= 16);
     let is_sentence = match language {
         Language::Korean => korean,
-        Language::English => !korean && plain_english_sentence(error),
+        Language::English | Language::Pack(_) => !korean && plain_english_sentence(error),
     };
     (is_sentence && !private && error.chars().count() <= 200).then_some(error)
 }

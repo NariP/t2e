@@ -111,7 +111,9 @@ pub(super) fn unread(
             errors.insert(id, (group, place));
         } else {
             let body = if e.text.is_empty() && e.has_media {
-                language.text(&rules.media.en, &rules.media.ko).to_owned()
+                language
+                    .text(rules.media.en.as_str(), rules.media.ko.as_str())
+                    .to_owned()
             } else {
                 e.text.chars().take(60000).collect::<String>()
             };

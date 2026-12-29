@@ -87,9 +87,13 @@ fn explain_in(root: &Path, error: &std::io::Error, language: Language) -> StartF
     if let Some((at, path)) = &found {
         let at = chrono::DateTime::<chrono::Utc>::from(*at)
             .with_timezone(&crate::clock::user_zone(root))
-            .format(language.text("%Y-%m-%d %H:%M", "%Y년 %-m월 %-d일 %H:%M"));
+            .format(
+                language
+                    .base()
+                    .text("%Y-%m-%d %H:%M", "%Y년 %-m월 %-d일 %H:%M"),
+            );
         let instruction = match language {
-            Language::English => format!(
+            Language::English | Language::Pack(_) => format!(
                 "\n\nYou can restore the backup created at {at}. Conversations and records saved after that time will no longer appear. The current file will be kept in the backup folder.\nBackup location: {}",
                 path.display()
             ),

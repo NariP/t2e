@@ -2312,3 +2312,28 @@ fn waiting_message_conflicts_are_explained_in_the_display_language() {
         assert_eq!(queued.unwrap_err(), reused);
     }
 }
+
+#[test]
+fn core_pack_lookup_saved_message() {
+    use crate::test_support::{conversation, profile_database};
+    let (dir, mut db) = profile_database();
+    let thread = conversation(&mut db, "today", "Chat");
+    crate::language::enable_pack(
+        dir.path(),
+        serde_json::json!({
+            "Couldn't resume: {reason}":"{reason} · ResumeJP"
+        }),
+    );
+    resume_failed(dir.path(), &thread, "{reason}").unwrap();
+    crate::profile::ProfileRoot(dir.path().into())
+        .write("onboarding", &serde_json::json!({"language":"en"}))
+        .unwrap();
+    let saved: String = db
+        .query_row(
+            "SELECT body FROM messages WHERE thread_id=?",
+            [thread],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(saved, "{reason} · ResumeJP");
+}

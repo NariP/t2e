@@ -235,12 +235,16 @@ pub(super) fn call_with(
             let mut details = vec![];
             if let Some(body) = &input {
                 let body = body.to_string().chars().take(1500).collect::<String>();
-                details.push(language.text(format!("Input: {body}"), format!("입력: {body}")));
+                details.push(language.fill("Input: {body}", "입력: {body}", &[("body", &body)]));
             }
             if let Some(account) = &account {
                 let shown = account_label(&settings, account);
                 let shown = shown["label"].as_str().unwrap_or(account);
-                details.push(language.text(format!("Account: {shown}"), format!("계정: {shown}")));
+                details.push(language.fill(
+                    "Account: {shown}",
+                    "계정: {shown}",
+                    &[("shown", &shown)],
+                ));
             }
             let title = format!(
                 "{} · {}",

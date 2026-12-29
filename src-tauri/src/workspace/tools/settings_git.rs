@@ -34,9 +34,10 @@ fn summary(git: &Value, org: &str, language: Language) -> Value {
     let selected = default
         .map(author)
         .unwrap_or_else(|| language.text("None", "없음").into());
-    show.push_str(&language.text(
-        format!("\nDefault Git author: {selected}"),
-        format!("\n기본 Git 작성자: {selected}"),
+    show.push_str(&language.fill(
+        "\nDefault Git author: {selected}",
+        "\n기본 Git 작성자: {selected}",
+        &[("selected", &selected)],
     ));
     json!({"authors":authors,"default":default.map(|p|&p["id"]),"show":show})
 }
@@ -80,9 +81,10 @@ fn apply(git: &mut Value, org: &str, key: &str, raw: &str, language: Language) -
                 let row = json!({"id":uuid::Uuid::new_v4().to_string(),"org":org,"name":name,"email":email});
                 let label = author(&row);
                 git["profiles"].as_array_mut().ok_or(unreadable)?.push(row);
-                return Ok(language.text(
-                    format!("Add Git author {label}"),
-                    format!("Git 작성자 {label} 추가"),
+                return Ok(language.fill(
+                    "Add Git author {label}",
+                    "Git 작성자 {label} 추가",
+                    &[("label", &label)],
                 ));
             }
             Some("remove") => {
@@ -100,9 +102,10 @@ fn apply(git: &mut Value, org: &str, key: &str, raw: &str, language: Language) -
                     .as_array_mut()
                     .ok_or(unreadable)?
                     .retain(|b| b["org"] != org || b["profile"] != id);
-                return Ok(language.text(
-                    format!("Remove Git author {label} and its bindings"),
-                    format!("Git 작성자 {label} 및 연결된 지정 삭제"),
+                return Ok(language.fill(
+                    "Remove Git author {label} and its bindings",
+                    "Git 작성자 {label} 및 연결된 지정 삭제",
+                    &[("label", &label)],
                 ));
             }
             _ => return Err(action.into()),
@@ -116,9 +119,10 @@ fn apply(git: &mut Value, org: &str, key: &str, raw: &str, language: Language) -
     let bindings = git["bindings"].as_array_mut().ok_or(unreadable)?;
     bindings.retain(|b| b["org"] != org || !b["repository"].is_null());
     bindings.push(json!({"org":org,"repository":null,"profile":raw}));
-    Ok(language.text(
-        format!("Set {label} as the default Git author"),
-        format!("{label}을 기본 Git 작성자로 지정"),
+    Ok(language.fill(
+        "Set {label} as the default Git author",
+        "{label}을 기본 Git 작성자로 지정",
+        &[("label", &label)],
     ))
 }
 

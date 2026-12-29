@@ -95,14 +95,16 @@ pub(crate) fn settings(
     if let Some(change) = change {
         let (org, profile) = (&change.org, &change.profile_id);
         let show = if change.scope == "global" {
-            language.text(
-                format!("Links without an organization now open in the {org} · {profile} profile."),
-                format!("조직이 없는 링크는 이제 {org} · {profile} 프로필로 열어요."),
+            language.fill(
+                "Links without an organization now open in the {org} · {profile} profile.",
+                "조직이 없는 링크는 이제 {org} · {profile} 프로필로 열어요.",
+                &[("org", &org), ("profile", &profile)],
             )
         } else {
-            language.text(
-                format!("This organization's links now open in the {org} · {profile} profile."),
-                format!("이 조직의 링크는 이제 {org} · {profile} 프로필로 열어요."),
+            language.fill(
+                "This organization's links now open in the {org} · {profile} profile.",
+                "이 조직의 링크는 이제 {org} · {profile} 프로필로 열어요.",
+                &[("org", &org), ("profile", &profile)],
             )
         };
         data["show"] = json!(show);
@@ -187,4 +189,24 @@ pub(crate) fn guidance(error: &str, language: Language) -> Option<&'static str> 
         _ => return None,
     };
     Some(said)
+}
+
+#[test]
+fn core_pack_lookup_command() {
+    let root = tempfile::tempdir().unwrap();
+    crate::language::enable_pack(
+        root.path(),
+        json!({
+            "Choose a Chrome profile from an organization this chat can use.":"LinkJP"
+        }),
+    );
+    let change = LinkChange {
+        scope: "chat".into(),
+        org: "another".into(),
+        profile_id: "id".into(),
+    };
+    assert_eq!(
+        settings(root.path(), "mine", Some(change)).unwrap_err(),
+        "LinkJP"
+    );
 }

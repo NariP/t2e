@@ -132,9 +132,10 @@ pub fn import_connectors(
             .map_err(err)?;
         if let Some(old) = old {
             if serde_json::from_str::<serde_json::Value>(&old).map_err(err)? != serialized {
-                return Err(language.text(
-                    format!("Another definition already uses the ID {}.", c.id),
-                    format!("다른 정의가 등록된 ID입니다: {}", c.id),
+                return Err(language.fill(
+                    "Another definition already uses the ID {id}.",
+                    "다른 정의가 등록된 ID입니다: {id}",
+                    &[("id", &c.id)],
                 ));
             }
             continue;

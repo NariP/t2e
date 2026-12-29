@@ -54,23 +54,26 @@ impl Action {
             (Action::Archive, true) => {
                 language.text("Archive 1 chat".to_owned(), "대화 1개 보관".to_owned())
             }
-            (Action::Archive, false) => language.text(
-                format!("Archive {count} chats"),
-                format!("대화 {count}개 보관"),
+            (Action::Archive, false) => language.fill(
+                "Archive {count} chats",
+                "대화 {count}개 보관",
+                &[("count", &count)],
             ),
             (Action::Restore, true) => {
                 language.text("Restore 1 chat".to_owned(), "대화 1개 복원".to_owned())
             }
-            (Action::Restore, false) => language.text(
-                format!("Restore {count} chats"),
-                format!("대화 {count}개 복원"),
+            (Action::Restore, false) => language.fill(
+                "Restore {count} chats",
+                "대화 {count}개 복원",
+                &[("count", &count)],
             ),
             (Action::Delete, true) => {
                 language.text("Delete 1 chat".to_owned(), "대화 1개 삭제".to_owned())
             }
-            (Action::Delete, false) => language.text(
-                format!("Delete {count} chats"),
-                format!("대화 {count}개 삭제"),
+            (Action::Delete, false) => language.fill(
+                "Delete {count} chats",
+                "대화 {count}개 삭제",
+                &[("count", &count)],
             ),
         }
     }
@@ -81,25 +84,28 @@ impl Action {
                 "Archived 1 chat.".to_owned(),
                 "대화 1개를 보관했어요.".to_owned(),
             ),
-            (Action::Archive, false) => language.text(
-                format!("Archived {count} chats."),
-                format!("대화 {count}개를 보관했어요."),
+            (Action::Archive, false) => language.fill(
+                "Archived {count} chats.",
+                "대화 {count}개를 보관했어요.",
+                &[("count", &count)],
             ),
             (Action::Restore, true) => language.text(
                 "Restored 1 chat.".to_owned(),
                 "대화 1개를 복원했어요.".to_owned(),
             ),
-            (Action::Restore, false) => language.text(
-                format!("Restored {count} chats."),
-                format!("대화 {count}개를 복원했어요."),
+            (Action::Restore, false) => language.fill(
+                "Restored {count} chats.",
+                "대화 {count}개를 복원했어요.",
+                &[("count", &count)],
             ),
             (Action::Delete, true) => language.text(
                 "Deleted 1 chat.".to_owned(),
                 "대화 1개를 삭제했어요.".to_owned(),
             ),
-            (Action::Delete, false) => language.text(
-                format!("Deleted {count} chats."),
-                format!("대화 {count}개를 삭제했어요."),
+            (Action::Delete, false) => language.fill(
+                "Deleted {count} chats.",
+                "대화 {count}개를 삭제했어요.",
+                &[("count", &count)],
             ),
         }
     }
@@ -204,10 +210,13 @@ fn draft(
             for t in &targets {
                 if replying(root, &t.id)? {
                     let title = &t.title;
-                    warnings.push(language.text(
-                        format!("‘{title}’ is replying right now. If it's still replying when you confirm, it won't be archived."),
-                        format!("‘{title}’ 대화는 지금 응답 중이에요. 확정할 때도 응답 중이면 보관하지 않아요."),
-                    ));
+                    warnings.push(language.fill(
+"‘{title}’ is replying right now. If it's still replying when you confirm, it won't be archived.",
+"‘{title}’ 대화는 지금 응답 중이에요. 확정할 때도 응답 중이면 보관하지 않아요.",
+&[
+("title", &title),
+],
+));
                 }
             }
             language.text(
@@ -229,7 +238,11 @@ fn draft(
                     language
                         .text("Attachments deleted with them", "함께 지우는 첨부")
                         .into(),
-                    language.text(format!("{attachments}"), format!("{attachments}개")),
+                    language.fill(
+                        "{attachments}",
+                        "{attachments}개",
+                        &[("attachments", &attachments)],
+                    ),
                 ));
             }
             if let Some(losses) = review["warnings"].as_array() {
@@ -289,9 +302,10 @@ fn check(
         }
         if action == Action::Archive && replying(env.root, id)? {
             let title = &found.title;
-            return Err(language.text(
-                format!("‘{title}’ is replying. Check again after the reply finishes."),
-                format!("‘{title}’ 대화가 응답 중이에요. 응답이 끝난 뒤 다시 확인해 주세요."),
+            return Err(language.fill(
+                "‘{title}’ is replying. Check again after the reply finishes.",
+                "‘{title}’ 대화가 응답 중이에요. 응답이 끝난 뒤 다시 확인해 주세요.",
+                &[("title", &title)],
             ));
         }
     }

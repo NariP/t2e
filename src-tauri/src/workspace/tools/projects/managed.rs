@@ -86,14 +86,16 @@ pub(super) fn create(
         json!({"action":"create","org":org,"name":name,"targetPath":path,"botId":null}).to_string();
     let language = crate::language::Language::read(ctx.root);
     let shown_org = org.replace(char::is_control, " ");
-    let mut details = language.text(
-        format!("Organization: {shown_org}\nPath: {path}"),
-        format!("조직: {shown_org}\n경로: {path}"),
+    let mut details = language.fill(
+        "Organization: {shown_org}\nPath: {path}",
+        "조직: {shown_org}\n경로: {path}",
+        &[("shown_org", &shown_org), ("path", &path)],
     );
     let shown_name = name.replace(char::is_control, " ");
-    let title = language.text(
-        format!("Create work project · {shown_name}"),
-        format!("작업용 프로젝트 만들기 · {shown_name}"),
+    let title = language.fill(
+        "Create work project · {shown_name}",
+        "작업용 프로젝트 만들기 · {shown_name}",
+        &[("shown_name", &shown_name)],
     );
     if args.get("confirmToken").is_none_or(Value::is_null) {
         let files = transfer::inspect(&root, ctx.db, ctx.thread)?;
@@ -106,12 +108,15 @@ pub(super) fn create(
                 .collect::<Vec<_>>()
                 .join(", ");
             let (count, bytes) = (files.count, files.bytes);
-            details.push_str(&language.text(
-                format!(
-                    "\nCurrent files: {names} · {count} {} · {bytes} B",
-                    if count == 1 { "item" } else { "items" }
-                ),
-                format!("\n현재 파일: {names} · {count}개 · {bytes} B"),
+            details.push_str(&language.fill(
+                "\nCurrent files: {names} · {count} {unit} · {bytes} B",
+                "\n현재 파일: {names} · {count}개 · {bytes} B",
+                &[
+                    ("names", &names),
+                    ("count", &count),
+                    ("bytes", &bytes),
+                    ("unit", &if count == 1 { "item" } else { "items" }),
+                ],
             ));
         }
         if let Some(reason) = files.warning {

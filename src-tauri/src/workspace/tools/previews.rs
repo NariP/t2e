@@ -431,13 +431,15 @@ fn share(ctx: &Context, scope: &Scope, org: &str, args: &Value, host: &dyn Host)
     request_approval(
         ctx,
         &call_key,
-        language.text(
-            format!("Share preview · {name}"),
-            format!("미리보기 공유 · {name}"),
+        language.fill(
+            "Share preview · {name}",
+            "미리보기 공유 · {name}",
+            &[("name", &name)],
         ),
-        language.text(
-            format!("Organization: {org}\nTarget: {source}\nValid for: {minutes} min"),
-            format!("조직: {org}\n대상: {source}\n유효 시간: {minutes}분"),
+        language.fill(
+            "Organization: {org}\nTarget: {source}\nValid for: {minutes} min",
+            "조직: {org}\n대상: {source}\n유효 시간: {minutes}분",
+            &[("org", &org), ("source", &source), ("minutes", &minutes)],
         ),
         "create",
     )
@@ -476,13 +478,15 @@ fn remove(ctx: &Context, scope: &Scope, org: &str, args: &Value, host: &dyn Host
     request_approval(
         ctx,
         &call_key,
-        language.text(
-            format!("Delete preview · {name}"),
-            format!("미리보기 삭제 · {name}"),
+        language.fill(
+            "Delete preview · {name}",
+            "미리보기 삭제 · {name}",
+            &[("name", &name)],
         ),
-        language.text(
-            format!("Organization: {org}\nTarget: {source}"),
-            format!("조직: {org}\n대상: {source}"),
+        language.fill(
+            "Organization: {org}\nTarget: {source}",
+            "조직: {org}\n대상: {source}",
+            &[("org", &org), ("source", &source)],
         ),
         "delete",
     )

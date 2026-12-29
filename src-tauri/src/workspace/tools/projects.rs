@@ -274,13 +274,15 @@ fn connect(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
         ctx,
         args,
         &call_key,
-        language.text(
-            format!("Connect project · {display_name}"),
-            format!("프로젝트 연결 · {display_name}"),
+        language.fill(
+            "Connect project · {display_name}",
+            "프로젝트 연결 · {display_name}",
+            &[("display_name", &display_name)],
         ),
-        language.text(
-            format!("Organization: {org}\nFolder: {canonical}"),
-            format!("조직: {org}\n폴더: {canonical}"),
+        language.fill(
+            "Organization: {org}\nFolder: {canonical}",
+            "조직: {org}\n폴더: {canonical}",
+            &[("org", &org), ("canonical", &canonical)],
         ),
         "create",
     )? {
@@ -355,13 +357,15 @@ fn disconnect(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
         ctx,
         args,
         &call_key,
-        language.text(
-            format!("Disconnect project · {name}"),
-            format!("프로젝트 연결 해제 · {name}"),
+        language.fill(
+            "Disconnect project · {name}",
+            "프로젝트 연결 해제 · {name}",
+            &[("name", &name)],
         ),
-        language.text(
-            format!("Organization: {project_org}\nFolder: {path}"),
-            format!("조직: {project_org}\n폴더: {path}"),
+        language.fill(
+            "Organization: {project_org}\nFolder: {path}",
+            "조직: {project_org}\n폴더: {path}",
+            &[("project_org", &project_org), ("path", &path)],
         ),
         "delete",
     )? {

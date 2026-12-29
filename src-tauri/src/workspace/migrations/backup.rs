@@ -29,7 +29,7 @@ pub(super) fn ensure_room(need: u64, free: u64, language: Language) -> Result<()
     if free < need.saturating_add(SPARE_BYTES) {
         let missing = (need.saturating_add(SPARE_BYTES) - free).div_ceil(1024 * 1024);
         return Err(match language {
-            Language::English => format!(
+            Language::English | Language::Pack(_) => format!(
                 "There is not enough space to back up the workspace before upgrading. Free {missing} MB and open the app again."
             ),
             Language::Korean => format!(

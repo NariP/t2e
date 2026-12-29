@@ -133,14 +133,18 @@ fn trash_output(
         approval::Ask {
             tool: "deliverables",
             call: &call_key,
-            title: language.text(
-                format!("Move project output to the Trash · {name}"),
-                format!("프로젝트 산출물 휴지통으로 이동 · {name}"),
-            ),
-            details: language.text(
-                format!("Project: {project}\nFile: {name}\nKind: {kind}\nSize: {bytes} bytes\nVersion: {version}"),
-                format!("프로젝트: {project}\n파일: {name}\n종류: {kind}\n크기: {bytes} bytes\n버전: {version}"),
-            ),
+            title: language.fill("Move project output to the Trash · {name}","프로젝트 산출물 휴지통으로 이동 · {name}",&[("name", &name)]),
+            details: language.fill(
+"Project: {project}\nFile: {name}\nKind: {kind}\nSize: {bytes} bytes\nVersion: {version}",
+"프로젝트: {project}\n파일: {name}\n종류: {kind}\n크기: {bytes} bytes\n버전: {version}",
+&[
+("project", &project),
+("name", &name),
+("kind", &kind),
+("bytes", &bytes),
+("version", &version),
+],
+),
             operation: "delete",
         },
         None,

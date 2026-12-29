@@ -80,7 +80,7 @@ fn options(request: &Value, language: Language) -> String {
     let seconds = request["duration"]
         .as_i64()
         .filter(|n| request["kind"] == "video" && *n > 0)
-        .map(|n| language.text(format!("{n}s"), format!("{n}초")));
+        .map(|n| language.fill("{n}s", "{n}초", &[("n", &n)]));
     let resolution = request["resolution"]
         .as_str()
         .filter(|r| request["kind"] == "video" && !r.is_empty());
@@ -118,13 +118,18 @@ fn card(org: &str, review: &Value, language: Language) -> Draft {
     if references > 0 {
         rows.push((
             language.text("Reference files", "참고 파일").to_owned(),
-            language.text(format!("{references}"), format!("{references}개")),
+            language.fill(
+                "{references}",
+                "{references}개",
+                &[("references", &references)],
+            ),
         ));
     }
     Draft {
-        title: language.text(
-            format!("Generate with ‘{service}’"),
-            format!("‘{service}’로 생성"),
+        title: language.fill(
+            "Generate with ‘{service}’",
+            "‘{service}’로 생성",
+            &[("service", &service)],
         ),
         summary: None,
         rows,

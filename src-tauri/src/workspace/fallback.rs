@@ -370,9 +370,10 @@ pub(super) fn hand_up(
         original: options.clone(),
         next: Some((
             next,
-            language.text(
-                format!("Handing over to a larger model ({model}) to continue: {reason}"),
-                format!("더 큰 모델({model})로 넘겨 이어서 해요: {reason}"),
+            language.fill(
+                "Handing over to a larger model ({model}) to continue: {reason}",
+                "더 큰 모델({model})로 넘겨 이어서 해요: {reason}",
+                &[("model", &model), ("reason", &reason)],
             ),
         )),
         prompt: hand_up_prompt(language),

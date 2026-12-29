@@ -189,16 +189,20 @@ pub(super) enum Done<'a> {
 impl Done<'_> {
     pub(super) fn said(&self, language: Language) -> String {
         match self {
-            Self::Opened(name) => {
-                language.text(format!("Opened: {name}"), format!("바로 열었어요: {name}"))
-            }
-            Self::Waiting(name) => language.text(
-                format!("Waiting for the run button: {name}"),
-                format!("실행 버튼을 기다리고 있어요: {name}"),
+            Self::Opened(name) => language.fill(
+                "Opened: {name}",
+                "바로 열었어요: {name}",
+                &[("name", &name)],
             ),
-            Self::Sent { to, body } => language.text(
-                format!("Sent to {to}: {body}"),
-                format!("{to}에게 보냈어요: {body}"),
+            Self::Waiting(name) => language.fill(
+                "Waiting for the run button: {name}",
+                "실행 버튼을 기다리고 있어요: {name}",
+                &[("name", &name)],
+            ),
+            Self::Sent { to, body } => language.fill(
+                "Sent to {to}: {body}",
+                "{to}에게 보냈어요: {body}",
+                &[("to", &to), ("body", &body)],
             ),
         }
     }

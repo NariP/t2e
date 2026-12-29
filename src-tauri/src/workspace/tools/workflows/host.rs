@@ -127,7 +127,7 @@ fn code_review(
         input["code"]["hash"] = json!(hash);
         let file = source.file.unwrap_or_default();
         return Ok(Some(Outcome::Approval(json!({
-            "title":display.text(format!("Review changed code · {file}"), format!("바뀐 코드 확인 · {file}")),
+            "title":display.fill("Review changed code · {file}","바뀐 코드 확인 · {file}",&[("file", &file)]),
             "details":{"code":text,"input":item.input["input"]},
             "input":input,
         }))));

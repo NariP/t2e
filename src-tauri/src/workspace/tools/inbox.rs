@@ -118,13 +118,15 @@ fn reply(
     let ask = approval::Ask {
         tool: "inbox",
         call: &key,
-        title: language.text(
-            format!("Reply to notification · {source}"),
-            format!("알림 답장 · {source}"),
+        title: language.fill(
+            "Reply to notification · {source}",
+            "알림 답장 · {source}",
+            &[("source", &source)],
         ),
-        details: language.text(
-            format!("To: {target}\nMessage: {body}"),
-            format!("받는 곳: {target}\n본문: {body}"),
+        details: language.fill(
+            "To: {target}\nMessage: {body}",
+            "받는 곳: {target}\n본문: {body}",
+            &[("target", &target), ("body", &body)],
         ),
         operation: "create",
     };

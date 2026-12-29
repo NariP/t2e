@@ -121,17 +121,17 @@ fn post(db: &Connection, bot: &str, items: &[Value], reply: &str) -> Result<Stri
         ids.push(id);
         let sender = item["sender"].as_str().unwrap_or_default();
         let request = item["request"].as_str().unwrap_or_default();
-        lines.push(language.text(
-            format!("Notification #{id} · {sender} · {request}"),
-            format!("알림 #{id} · {sender} · {request}"),
+        lines.push(language.fill(
+            "Notification #{id} · {sender} · {request}",
+            "알림 #{id} · {sender} · {request}",
+            &[("id", &id), ("sender", &sender), ("request", &request)],
         ));
     }
     let lines = lines.join("\n").replace('`', "ˋ");
-    let mut text = language.text(
-        format!(
-            "{lines}\n\n{proposal}\n\nSending, posting and refunds wait for your confirmation."
-        ),
-        format!("{lines}\n\n{proposal}\n\n전송·게시·환불은 확인 후 진행합니다."),
+    let mut text = language.fill(
+        "{lines}\n\n{proposal}\n\nSending, posting and refunds wait for your confirmation.",
+        "{lines}\n\n{proposal}\n\n전송·게시·환불은 확인 후 진행합니다.",
+        &[("lines", &lines), ("proposal", &proposal)],
     );
     if !options.is_empty() {
         text.push_str(&format!(

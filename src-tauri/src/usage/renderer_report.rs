@@ -380,10 +380,13 @@ pub(super) fn report_at(
 
     let mut warnings = Vec::new();
     if skipped_lines > 0 {
-        warnings.push(language.text(
-            format!("Entries left out because they are still being written or in another format: {skipped_lines}."),
-            format!("기록 중이거나 형식이 다른 {skipped_lines}개 항목은 제외했습니다."),
-        ));
+        warnings.push(language.fill(
+"Entries left out because they are still being written or in another format: {skipped_lines}.",
+"기록 중이거나 형식이 다른 {skipped_lines}개 항목은 제외했습니다.",
+&[
+("skipped_lines", &skipped_lines),
+],
+));
     }
     Ok(Report {
         collected_at: now.to_rfc3339(),

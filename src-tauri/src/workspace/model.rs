@@ -1044,9 +1044,10 @@ pub fn resume_failed(root: &Path, thread: &str, reason: &str) -> Result<()> {
     crate::workspace::messages::append_system(
         &database(root)?,
         thread,
-        &Language::read(root).text(
-            format!("Couldn't resume: {reason}"),
-            format!("이어서 시작하지 못했어요: {reason}"),
+        &Language::read(root).fill(
+            "Couldn't resume: {reason}",
+            "이어서 시작하지 못했어요: {reason}",
+            &[("reason", &reason)],
         ),
     )
     .map_err(error)?;

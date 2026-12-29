@@ -169,14 +169,16 @@ pub fn choose(
     best.ok_or_else(|| match wanted {
         Some(wanted) => {
             let label = wanted.label;
-            display.text(
-                format!("{name} {label} is needed. Install it, then try again."),
-                format!("{name} {label}이(가) 필요해요. 설치한 뒤 다시 해 주세요."),
+            display.fill(
+                "{name} {label} is needed. Install it, then try again.",
+                "{name} {label}이(가) 필요해요. 설치한 뒤 다시 해 주세요.",
+                &[("name", &name), ("label", &label)],
             )
         }
-        None => display.text(
-            format!("{name} was not found. Install it, then try again."),
-            format!("{name}을(를) 찾지 못했어요. 설치한 뒤 다시 해 주세요."),
+        None => display.fill(
+            "{name} was not found. Install it, then try again.",
+            "{name}을(를) 찾지 못했어요. 설치한 뒤 다시 해 주세요.",
+            &[("name", &name)],
         ),
     })
 }

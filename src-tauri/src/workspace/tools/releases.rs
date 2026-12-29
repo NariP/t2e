@@ -75,13 +75,15 @@ fn install(
         approval::Ask {
             tool: "releases",
             call: &call_key,
-            title: language.text(
-                format!("Install app update · v{version}"),
-                format!("앱 업데이트 설치 · v{version}"),
+            title: language.fill(
+                "Install app update · v{version}",
+                "앱 업데이트 설치 · v{version}",
+                &[("version", &version)],
             ),
-            details: language.text(
-                format!("Version to install: {version}"),
-                format!("설치할 버전: {version}"),
+            details: language.fill(
+                "Version to install: {version}",
+                "설치할 버전: {version}",
+                &[("version", &version)],
             ),
             operation: "update",
         },

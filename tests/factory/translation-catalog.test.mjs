@@ -31,7 +31,7 @@ test("catalog collects fixed translator calls once by area and checks freshness"
   source("integrations/a.ts", 'text("Run","실행")');
   source(
     "src-tauri/src/a.rs",
-    'const LABEL: &str = "Ready"; lang.text(LABEL,"준비"); lang.text("Done","완료"); lang.text(\n"Go",\n"이동",\n); lang.text(format!("Hello {name}"), format!("안녕 {name}")); #[cfg(test)] mod tests { x.text("Skip","제외"); }',
+    'const LABEL: &str = "Ready"; lang.text(LABEL,"준비"); lang.text("Done","완료"); lang.text(\n"Go",\n"이동",\n); lang.fill("Hello {name}", "안녕 {name}", &[("name",&name)]); #[cfg(test)] mod tests { x.text("Skip","제외"); }',
   );
   source("src-tauri/src/a_tests.rs", 'x.text("Skip","제외")');
   source("desktop-ui/src/a.test.ts", 't("Skip","제외")');
@@ -54,4 +54,22 @@ test("catalog collects fixed translator calls once by area and checks freshness"
 test("the checked-in catalog matches product sources", () => {
   const result = run(process.cwd(), "--check");
   assert.equal(result.status, 0, result.stderr);
+});
+
+test("Rust sentences require templates before interpolation", (t) => {
+  const dir = mkdtempSync(resolve(".catalog-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const folder of ["desktop-ui/src/lib", "addons", "integrations", "src-tauri/src"]) {
+    mkdirSync(resolve(dir, folder), { recursive: true });
+  }
+  for (const source of [
+    'lang.text(format!("Hi {name}"), format!("Hello {name}"));',
+    'lang.text("Hi", format!("Hello {name}"));',
+    'lang.text(\nformat! ("Hi {name}"), "Hi");',
+  ]) {
+    writeFileSync(resolve(dir, "src-tauri/src/a.rs"), source);
+    const result = run(dir, "--write");
+    assert.equal(result.status, 1, source);
+    assert.match(result.stderr, /fixed template/u);
+  }
 });

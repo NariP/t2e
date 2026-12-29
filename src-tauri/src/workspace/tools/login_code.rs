@@ -774,7 +774,7 @@ pub(super) fn advise(ctx: &Context, org: &str, target: Value, found: &Value) -> 
                 .collect();
             if name.trim().is_empty() {
                 let n = i + 1;
-                name = language.text(format!("Input {n}"), format!("입력 {n}"));
+                name = language.fill("Input {n}", "입력 {n}", &[("n", &n)]);
             }
             if !names.insert(name.clone()) {
                 name = format!("{name} {}", i + 1);

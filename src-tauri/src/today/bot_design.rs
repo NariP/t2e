@@ -27,10 +27,13 @@ fn unclear(body: &str, status: &str, ended: Option<RunEnd>, language: Language) 
         ),
         _ => language.text("The check failed to run.", "점검 실행에 실패했어요."),
     };
-    let summary = language.text(
-        format!("The design document is done. It was checked once more, but whether the design has problems couldn't be confirmed. {reason} Go ahead without the check?"),
-        format!("설계서는 완성됐어요. 한 번 더 점검했지만 설계에 문제가 없는지 확인하지 못했어요. {reason} 점검 없이 진행할까요?"),
-    );
+    let summary = language.fill(
+"The design document is done. It was checked once more, but whether the design has problems couldn't be confirmed. {reason} Go ahead without the check?",
+"설계서는 완성됐어요. 한 번 더 점검했지만 설계에 문제가 없는지 확인하지 못했어요. {reason} 점검 없이 진행할까요?",
+&[
+("reason", &reason),
+],
+);
     json!({"verdict":"unclear","issues":[],"summary":summary})
 }
 
@@ -257,13 +260,10 @@ impl Gate {
                 key,
                 "done",
                 "design",
-                &Language::for_database(db).text(
-                    format!(
-                        "Design check passed · {}\n{}",
-                        clip(&task, 300),
-                        card["summary"]
-                    ),
-                    format!("설계 점검 통과 · {}\n{}", clip(&task, 300), card["summary"]),
+                &Language::for_database(db).fill(
+                    "Design check passed · {task}\n{summary}",
+                    "설계 점검 통과 · {task}\n{summary}",
+                    &[("task", &clip(&task, 300)), ("summary", &card["summary"])],
                 ),
             )?;
         }

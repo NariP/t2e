@@ -100,23 +100,26 @@ pub(super) fn label(key: &Key, bots: &[(String, String)], language: Language) ->
         Key::Bot(id) => {
             let name = bots.iter().find(|(bot, _)| bot == id).map(|(_, name)| name);
             let name = name.map_or(*id, String::as_str);
-            language.text(
-                format!("{name} bot tier table preset"),
-                format!("{name} 봇 등급표 프리셋"),
+            language.fill(
+                "{name} bot tier table preset",
+                "{name} 봇 등급표 프리셋",
+                &[("name", &name)],
             )
         }
         Key::Whole(name) => {
             let name = name.trim();
-            language.text(
-                format!("Tier table preset ({name})"),
-                format!("등급표 프리셋 ({name})"),
+            language.fill(
+                "Tier table preset ({name})",
+                "등급표 프리셋 ({name})",
+                &[("name", &name)],
             )
         }
         Key::Preferred { name, tier } => {
             let name = name.trim();
-            language.text(
-                format!("{name} preset {tier} tier preferred AI"),
-                format!("{name} 프리셋 {tier} 등급 우선 AI"),
+            language.fill(
+                "{name} preset {tier} tier preferred AI",
+                "{name} 프리셋 {tier} 등급 우선 AI",
+                &[("name", &name), ("tier", &tier)],
             )
         }
         Key::Cell {
@@ -126,9 +129,15 @@ pub(super) fn label(key: &Key, bots: &[(String, String)], language: Language) ->
             field,
         } => {
             let name = name.trim();
-            language.text(
-                format!("{name} preset {tier} tier {runner} {field}"),
-                format!("{name} 프리셋 {tier} 등급 {runner} {field}"),
+            language.fill(
+                "{name} preset {tier} tier {runner} {field}",
+                "{name} 프리셋 {tier} 등급 {runner} {field}",
+                &[
+                    ("name", &name),
+                    ("tier", &tier),
+                    ("runner", &runner),
+                    ("field", &field),
+                ],
             )
         }
     }

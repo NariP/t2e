@@ -153,15 +153,17 @@ fn located(
 ) -> Result<(PathBuf, String, String)> {
     let root = folder.canonicalize().map_err(err)?;
     let path = root.join(file).canonicalize().map_err(|_| {
-        display.text(
-            format!("The code file is missing: {file}"),
-            format!("코드 파일이 없어요: {file}"),
+        display.fill(
+            "The code file is missing: {file}",
+            "코드 파일이 없어요: {file}",
+            &[("file", &file)],
         )
     })?;
     if !path.starts_with(&root) || !path.is_file() {
-        return Err(display.text(
-            format!("Code outside the project is not run: {file}"),
-            format!("프로젝트 밖의 코드는 실행하지 않아요: {file}"),
+        return Err(display.fill(
+            "Code outside the project is not run: {file}",
+            "프로젝트 밖의 코드는 실행하지 않아요: {file}",
+            &[("file", &file)],
         ));
     }
     let text = fs::read_to_string(&path).map_err(err)?;
@@ -243,9 +245,10 @@ fn execute(job: &Job, cancel: &AtomicBool) -> Result<Value> {
         (None, Some(file)) => {
             let (path, hash, _) = located(&job.folder, file, display)?;
             if job.source.hash.as_ref() != Some(&hash) {
-                return Err(display.text(
-                    format!("The code changed after it was reviewed: {file}"),
-                    format!("확인한 뒤 코드가 바뀌었어요: {file}"),
+                return Err(display.fill(
+                    "The code changed after it was reviewed: {file}",
+                    "확인한 뒤 코드가 바뀌었어요: {file}",
+                    &[("file", &file)],
                 ));
             }
             path
@@ -305,12 +308,13 @@ fn execute(job: &Job, cancel: &AtomicBool) -> Result<Value> {
         }
         if Instant::now() >= deadline {
             let minutes = job.minutes;
-            return Err(display.text(
-                format!(
-                    "Stopped after {minutes} {}.",
-                    if minutes == 1 { "minute" } else { "minutes" }
-                ),
-                format!("{minutes}분이 지나 멈췄어요."),
+            return Err(display.fill(
+                "Stopped after {minutes} {unit}.",
+                "{minutes}분이 지나 멈췄어요.",
+                &[
+                    ("minutes", &minutes),
+                    ("unit", &if minutes == 1 { "minute" } else { "minutes" }),
+                ],
             ));
         }
         if fs::metadata(&log_path).is_ok_and(|m| m.len() > LOG) {

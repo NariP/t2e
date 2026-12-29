@@ -219,17 +219,24 @@ fn start(
         approval::Ask {
             tool: "review",
             call: &call_key,
-            title: language.text(
-                format!(
-                    "Start cross-review · {count} {}",
-                    if count == 1 { "file" } else { "files" }
-                ),
-                format!("상호 리뷰 시작 · {count}개 파일"),
-            ),
-            details: language.text(
-                format!("Files: {files}\nFirst reviewer: {first}\nSecond reviewer: {second}\nInstructions: {instruction}"),
-                format!("대상 파일: {files}\n첫 리뷰어: {first}\n두 번째 리뷰어: {second}\n지시사항: {instruction}"),
-            ),
+            title: language.fill(
+"Start cross-review · {count} {unit}",
+"상호 리뷰 시작 · {count}개 파일",
+&[
+("count", &count),
+("unit", &if count == 1 { "file" } else { "files" }),
+],
+),
+            details: language.fill(
+"Files: {files}\nFirst reviewer: {first}\nSecond reviewer: {second}\nInstructions: {instruction}",
+"대상 파일: {files}\n첫 리뷰어: {first}\n두 번째 리뷰어: {second}\n지시사항: {instruction}",
+&[
+("files", &files),
+("first", &first),
+("second", &second),
+("instruction", &instruction),
+],
+),
             operation: "create",
         },
         None,

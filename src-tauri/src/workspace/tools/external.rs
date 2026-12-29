@@ -140,13 +140,15 @@ fn import(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value> {
         approval::Ask {
             tool: "external",
             call: &call_key,
-            title: language.text(
-                format!("Import external chat · {name}"),
-                format!("외부 대화 가져오기 · {name}"),
+            title: language.fill(
+                "Import external chat · {name}",
+                "외부 대화 가져오기 · {name}",
+                &[("name", &name)],
             ),
-            details: language.text(
-                format!("Project: {space}\nFile: {canonical_str}"),
-                format!("프로젝트: {space}\n파일: {canonical_str}"),
+            details: language.fill(
+                "Project: {space}\nFile: {canonical_str}",
+                "프로젝트: {space}\n파일: {canonical_str}",
+                &[("space", &space), ("canonical_str", &canonical_str)],
             ),
             operation: "create",
         },

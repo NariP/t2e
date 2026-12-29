@@ -16,7 +16,7 @@ pub(super) struct Phrase {
 }
 impl Phrase {
     pub(super) fn read(&self, language: Language) -> String {
-        language.text(&self.en, &self.ko).clone()
+        language.text(self.en.as_str(), self.ko.as_str()).to_owned()
     }
     pub(super) fn with_status(&self, language: Language, status: u16) -> String {
         self.read(language).replace("{status}", &status.to_string())

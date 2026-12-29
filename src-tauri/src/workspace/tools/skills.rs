@@ -134,25 +134,32 @@ fn offer(ctx: &Context, name: &str, owner: &str) -> Result<Value> {
     let mut options = vec![
         reply(
             language.text("Use once", "이번만 쓰기").into(),
-            language.text(
-                format!("Use the {name} skill just this once and continue."),
-                format!("{name} 스킬을 이번만 써서 이어서 해 줘."),
+            language.fill(
+                "Use the {name} skill just this once and continue.",
+                "{name} 스킬을 이번만 써서 이어서 해 줘.",
+                &[("name", &name)],
             ),
         ),
         reply(
-            language.text(format!("Add to {mine}"), format!("{mine}에 추가")),
-            language.text(
-                format!("Add the {name} skill to {mine} and continue."),
-                format!("{name} 스킬을 {mine}에 추가하고 이어서 해 줘."),
+            language.fill("Add to {mine}", "{mine}에 추가", &[("mine", &mine)]),
+            language.fill(
+                "Add the {name} skill to {mine} and continue.",
+                "{name} 스킬을 {mine}에 추가하고 이어서 해 줘.",
+                &[("name", &name), ("mine", &mine)],
             ),
         ),
     ];
     if crate::today::bots::calls::this_bot(ctx.db, ctx.thread)?.is_some() {
         options.push(reply(
-            language.text(format!("Hand to {owner}"), format!("{owner}에게 맡기기")),
-            language.text(
-                format!("Hand this to {owner}, which has the {name} skill."),
-                format!("이 일은 {name} 스킬이 있는 {owner}에게 맡겨 줘."),
+            language.fill(
+                "Hand to {owner}",
+                "{owner}에게 맡기기",
+                &[("owner", &owner)],
+            ),
+            language.fill(
+                "Hand this to {owner}, which has the {name} skill.",
+                "이 일은 {name} 스킬이 있는 {owner}에게 맡겨 줘.",
+                &[("owner", &owner), ("name", &name)],
             ),
         ));
     }
@@ -197,18 +204,28 @@ fn add(
         package.bytes.div_ceil(1024),
         shown.join("\n"),
     );
-    let mut details = language.text(
-        format!(
-            "Copies the {name} skill from {source} to {target}. The original stays as it is.\n{count} {} · {kb}KB\n{list}",
-            if count == 1 { "file" } else { "files" }
-        ),
-        format!("{name} 스킬을 {source}에서 {target}로 복사해요. 원본은 그대로 둬요.\n파일 {count}개 · {kb}KB\n{list}"),
-    );
+    let mut details = language.fill(
+"Copies the {name} skill from {source} to {target}. The original stays as it is.\n{count} {unit} · {kb}KB\n{list}",
+"{name} 스킬을 {source}에서 {target}로 복사해요. 원본은 그대로 둬요.\n파일 {count}개 · {kb}KB\n{list}",
+&[
+("name", &name),
+("source", &source),
+("target", &target),
+("count", &count),
+("kb", &kb),
+("list", &list),
+("unit", &if count == 1 { "file" } else { "files" }),
+],
+);
     if more > 0 {
-        details.push_str(&language.text(format!("\n{more} more"), format!("\n외 {more}개")));
+        details.push_str(&language.fill("\n{more} more", "\n외 {more}개", &[("more", &more)]));
     }
     let call = json!({"add":folder,"from":from,"to":runner,"scope":place,"project":project,"digest":package.digest}).to_string();
-    let title = language.text(format!("Add skill · {name}"), format!("스킬 추가 · {name}"));
+    let title = language.fill(
+        "Add skill · {name}",
+        "스킬 추가 · {name}",
+        &[("name", &name)],
+    );
     let request = approval::Ask {
         tool: "skills",
         call: &call,

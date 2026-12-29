@@ -99,7 +99,12 @@ fn discover(service: &str, language: Language) -> Result<Discovery, String> {
     else {
         return Ok(Discovery{identities:vec![],message:language.text("Add the account for this service yourself. The app doesn't check browser sign-ins automatically.","이 서비스는 계정을 직접 등록해 주세요. 브라우저 로그인은 앱에서 자동으로 확인하지 않습니다.").into()});
     };
-    let status = |v: &Value| v[language.text("en", "ko")].as_str().unwrap().to_string();
+    let status = |v: &Value| {
+        v[language.base().text("en", "ko")]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
     let account = |name: String| Identity {
         identity: name.clone(),
         label: name,
@@ -186,7 +191,7 @@ fn parse_config_profiles(text: &str, language: Language, config: &Value) -> Vec<
                     identity: name.clone(),
                     label: name.clone(),
                     scope: tenancy.clone(),
-                    status: config["status"][language.text("en", "ko")]
+                    status: config["status"][language.base().text("en", "ko")]
                         .as_str()
                         .unwrap()
                         .into(),

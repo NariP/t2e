@@ -251,3 +251,25 @@ fn the_share_card_and_its_outcome_follow_the_display_language() {
         "‘Weekly report’을(를) 1곳에 더 공유했어요."
     );
 }
+
+#[test]
+fn core_pack_lookup_card() {
+    let f = fixture();
+    let id = workflow(&f);
+    crate::language::enable_pack(
+        f.profile.path(),
+        json!({
+            "Share ‘{name}’":"{name} · ShareJP",
+            "Workflow":"FlowJP"
+        }),
+    );
+    let made = call(
+        &f,
+        &f.mine,
+        "artifact_share",
+        json!({"artifactId":id,"targets":[{"org":"company"}]}),
+    );
+    let card = review(f.profile.path(), made["ticket"].as_str().unwrap()).unwrap();
+    assert_eq!(card["title"], "Weekly report · ShareJP");
+    assert_eq!(card["rows"][1]["value"], "FlowJP");
+}

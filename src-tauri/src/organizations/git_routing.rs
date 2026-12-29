@@ -339,9 +339,9 @@ pub fn clear_stale(root: &Path) -> std::io::Result<()> {
 fn notify(root: &Path, thread: &str) -> Result<()> {
     use crate::language::Language;
     let db = model::database(root)?;
-    let language = Language::read(root);
+    let language = Language::read(root).base();
     let other = match language {
-        Language::English => Language::Korean,
+        Language::English | Language::Pack(_) => Language::Korean,
         Language::Korean => Language::English,
     };
     db.execute(

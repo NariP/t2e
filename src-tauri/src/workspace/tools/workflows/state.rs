@@ -646,9 +646,10 @@ impl Run {
                     self.cursor = end;
                 } else if round.done >= rounds.max {
                     let max = rounds.max;
-                    return Err(language.text(
-                        format!("Stopped after repeating more than {max} times."),
-                        format!("{max}번을 넘겨 멈췄어요."),
+                    return Err(language.fill(
+                        "Stopped after repeating more than {max} times.",
+                        "{max}번을 넘겨 멈췄어요.",
+                        &[("max", &max)],
                     ));
                 } else {
                     self.cursor += 1;

@@ -183,9 +183,10 @@ pub(super) fn change(ctx: &Context, scope: &Scope, args: &Value) -> Result<Value
                 "기본 프로젝트 폴더 변경",
             )
             .into(),
-        language.text(
-            format!("Organization: {org}\nPath: {shown}"),
-            format!("조직: {org}\n경로: {shown}"),
+        language.fill(
+            "Organization: {org}\nPath: {shown}",
+            "조직: {org}\n경로: {shown}",
+            &[("org", &org), ("shown", &shown)],
         ),
         "update",
     )? {

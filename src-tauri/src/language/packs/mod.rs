@@ -52,17 +52,13 @@ static SOURCE: LazyLock<Source> = LazyLock::new(|| {
 static SENTENCES: LazyLock<Catalog> = LazyLock::new(|| SOURCE.clone().combined());
 
 pub(crate) fn attach_bridge_pack(path: &Path, message: &mut Value) {
-    let Some(pack) = active_pack(&ProfileRoot(path.to_owned())) else {
+    let Language::Pack(pack) = Language::read(path) else {
         return;
     };
     let entries: BTreeMap<_, _> = pack
         .entries
-        .into_iter()
-        .filter(|(key, value)| {
-            SOURCE.bridge.contains_key(key)
-                && !value.trim().is_empty()
-                && placeholders(key) == placeholders(value)
-        })
+        .iter()
+        .filter(|(key, _)| SOURCE.bridge.contains_key(*key))
         .collect();
     message["languagePack"] = json!(entries);
 }

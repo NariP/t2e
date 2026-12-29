@@ -11,10 +11,13 @@ pub fn hours(preferences: &serde_json::Value) -> i64 {
 }
 
 pub fn reason(hours: i64, language: crate::language::Language) -> String {
-    language.text(
-        format!("Closed as a stopped task after no progress for more than {hours} hours. Hand it over again if needed."),
-        format!("{hours}시간 넘게 진행이 없어 멈춘 작업으로 정리했어요. 필요하면 다시 맡겨 주세요."),
-    )
+    language.fill(
+"Closed as a stopped task after no progress for more than {hours} hours. Hand it over again if needed.",
+"{hours}시간 넘게 진행이 없어 멈춘 작업으로 정리했어요. 필요하면 다시 맡겨 주세요.",
+&[
+("hours", &hours),
+],
+)
 }
 
 const LIVE: &str = "EXISTS(SELECT 1 FROM deliveries d WHERE d.thread_id=k.child_thread_id AND d.state='submitted')

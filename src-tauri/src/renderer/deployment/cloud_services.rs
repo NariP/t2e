@@ -65,7 +65,7 @@ pub fn service(id: &str) -> Option<&'static CloudService> {
     services().iter().find(|s| s.id == id)
 }
 pub fn message(value: &Value, language: Language) -> &str {
-    value[language.text("en", "ko")]
+    value[language.code()]
         .as_str()
         .expect("Missing localized deployment text")
 }
