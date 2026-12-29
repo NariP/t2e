@@ -39,6 +39,11 @@ for (const language of ["en", "ko"] as const) {
     const label = language === "en" ? "External connection" : "외부 연결";
     await view.find(() => view.doc.querySelector('[role="switch"]:not(:disabled)'), "ready");
     assert.ok(view.doc.body.textContent?.includes(label));
+    const adminHint =
+      language === "en"
+        ? "Make sure HTTPS and Funnel are turned on in your Tailscale admin settings first."
+        : "먼저 Tailscale 관리자 설정(DNS · Access Controls)에서 HTTPS와 Funnel이 켜져 있는지 확인해 주세요.";
+    assert.ok(view.doc.body.textContent?.includes(adminHint));
     const toggle = language === "en" ? "Turn on external connection" : "외부 연결 켜기";
     await update(() => view.click(toggle));
     await view.find(() => view.doc.body.textContent?.includes("https://a.ts.net"), "address");

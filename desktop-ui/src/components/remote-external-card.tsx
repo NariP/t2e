@@ -31,8 +31,8 @@ export function RemoteExternalCard({ status, busy, act }: Props) {
           <h3>{t("External connection", "외부 연결")}</h3>
           <p className="settings-hint">
             {t(
-              "Tailscale Funnel publishes a public address for Poppy and MCP. The phone web screen stays private.",
-              "Tailscale Funnel로 Poppy와 MCP용 주소를 공개해요. 휴대폰 웹 화면은 비공개로 유지돼요.",
+              "Tailscale Funnel publishes a public address for Poppy and MCP while keeping the phone web screen private. Make sure HTTPS and Funnel are turned on in your Tailscale admin settings first.",
+              "Tailscale Funnel로 Poppy와 MCP용 주소를 공개하고 휴대폰 웹 화면은 비공개로 유지해요. 먼저 Tailscale 관리자 설정(DNS · Access Controls)에서 HTTPS와 Funnel이 켜져 있는지 확인해 주세요.",
             )}
           </p>
         </div>

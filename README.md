@@ -91,6 +91,8 @@ pnpm dev:profile
   Agents read connected Chrome tabs in the background and type, click, upload files, and publish. The built-in browser, iOS and Android simulators, and Mac app control through Accessibility work from the same chat.
 - **Continue on your phone**\
   Choose the organizations to share and pair a phone with a QR code or an 8-digit number. Continue chats, answer approval and confirmation cards, and preview results from the phone.
+- **External AI connection (Poppy and remote MCP)**\
+  Turn on **Connections and settings → Remote connection → External connection** to publish `/.well-known/poppy.json`, OAuth 2.1 PKCE, and `/mcp` over Tailscale Funnel (`:443`) with no extra server deployment while keeping the phone web screen private. Before turning it on for the first time, make sure HTTPS and Funnel are enabled in your Tailscale admin settings (DNS and Access Controls), then approve an external agent with an 8-digit 5-minute pairing code to work with projects and bots in the shared organizations.
 - **Image, video, and music generation**\
   Register generation services from a chat and ask a bot to create. ComfyUI connects to your own computer or a server you run. Follow running jobs and results in the **Generation status** panel.
 - **Parallel agents**\

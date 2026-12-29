@@ -3363,7 +3363,7 @@
       "name"
     ],
     "Tail": [],
-    "Tailscale Funnel publishes a public address for Poppy and MCP. The phone web screen stays private.": [],
+    "Tailscale Funnel publishes a public address for Poppy and MCP while keeping the phone web screen private. Make sure HTTPS and Funnel are turned on in your Tailscale admin settings first.": [],
     "Tailscale connection confirmed": [],
     "Tailscale is on. Press Connect to connect the remote address.": [],
     "Tailscale route": [],
