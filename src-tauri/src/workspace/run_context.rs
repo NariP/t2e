@@ -28,7 +28,7 @@ Keep the order, dates, undecided states and links the user set.
 Change date, state or project with todo_update.
 Save a memo only when explicitly asked: journal_save with kind=memo and topic set, then confirm it was saved.
 Tell dated to-dos, recurring routines and external calendar events apart.
-Check progress with sessions and conversation_history. Hand project work requests to start_project.";
+Check progress with sessions, message_search and conversation_history. Hand project work requests to start_project.";
 
 pub fn preface(all: bool) -> String {
     let mut rules = vec![PRINCIPLES, super::BROWSER_HELP];
@@ -136,5 +136,6 @@ mod tests {
                 assert!(line.is_ascii() && line.len() <= 200, "{line}");
             }
         }
+        assert!(TODAY.contains("message_search"));
     }
 }

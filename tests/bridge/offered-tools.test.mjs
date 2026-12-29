@@ -448,6 +448,29 @@ test("help is given once per run and the quick forms follow the offered actions"
   assert.doesNotMatch(description(), /bot_remember|memory_list \{/);
 });
 
+test("quick calls and one-line hints expose message_search, code_map, and symbol_impact only when offered", () => {
+  offerAsApp([
+    "sessions",
+    "message_search",
+    "code_map",
+    "symbol_impact",
+    "briefing",
+    "memory_list",
+    "journal_list",
+  ]);
+  const withTools = description();
+  assert.match(withTools, /message_search \{"query"/);
+  assert.match(withTools, /code_map \{\}/);
+  assert.match(withTools, /symbol_impact \{"symbol"/);
+  assert.match(withTools, /past chat text/);
+  assert.match(withTools, /callers and related tests/);
+
+  offerAsApp(["sessions", "briefing", "memory_list", "journal_list"]);
+  const withoutTools = description();
+  assert.doesNotMatch(withoutTools, /message_search|code_map|symbol_impact/);
+  assert.match(withoutTools, /memory_list finds memory/);
+});
+
 test("every run is told to start independent subtasks together and a bot chat how to wait once", () => {
   offer(["bots", "bot_run", "wait_for"], declared, true);
   const bot = fixedRules({ botChat: true });

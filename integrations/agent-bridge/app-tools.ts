@@ -94,7 +94,10 @@ Before first use of an action not under Quick calls, call help {"action":"name"}
 Quick calls:
 bots {}.
 sessions {"query":""}.
+message_search {"query":""}.
 conversation_history {"latest":true}.
+code_map {}.
+symbol_impact {"symbol":"NAME"}.
 bot_remember {"id":"BOT","add":["line"]}.
 bot_run {"requestId":"UUID","projectId":"ID","brief":{"title":"","question":"","goal":"","steps":[""]},"tier":"build","changes":["REPO"]}.
 wait_for {"kind":"session","target":"ID"}.
@@ -106,6 +109,7 @@ Show saved proposals only via returned show block; never write t2e-bot/t2e-flow 
 Repeated steps use skills; schedules use routines; persistent roles use bots (read bot_propose help first).
 Use session_inquiry with the real user message ID to ask/notify another project chat.
 briefing reads current work; memory_list finds memory; journal_list reads tasks (add only requested ones).
+message_search finds past chat text. code_map maps key files and signatures. symbol_impact traces callers and related tests.
 Use browser for isolated WebView. For existing Chrome login use browser_control. Use chrome_profile for pairing and tab groups. Use desktop for Mac Accessibility (no focus stealing). Check tool status before claiming unavailable.
 Register external media with creative_register.
 open_panel {"panel":"vault-add"} opens vault import/entry; never request credentials in chat or reveal secrets.
