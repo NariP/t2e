@@ -23,6 +23,16 @@ fn in_thread(
     thread: &str,
     args: Value,
 ) -> Value {
+    in_thread_as(db, root, thread, args, false)
+}
+
+fn in_thread_as(
+    db: &rusqlite::Connection,
+    root: &std::path::Path,
+    thread: &str,
+    args: Value,
+    read_only: bool,
+) -> Value {
     let options =
         serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
     crate::workspace::tools::call(
@@ -32,7 +42,7 @@ fn in_thread(
             thread,
             options: &options,
             notify: &|_| {},
-            read_only: false,
+            read_only,
         },
         "settings",
         &args,
@@ -1043,132 +1053,145 @@ fn typed_settings_use_both_languages_and_reject_similar_values() {
     }
 }
 
-fn pack_chat(action: &str, read_only: bool) {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let profile = crate::profile::ProfileRoot(root.into());
-    profile
-        .write("onboarding", &json!({"runner":"codex","language":"en"}))
-        .unwrap();
-    std::fs::create_dir(root.join("language-packs")).unwrap();
-    let file = root.join("language-packs/ja.json");
-    std::fs::write(
-        &file,
-        json!({"code":"ja","name":"Japanese","entries":{"Language":"Lang"}}).to_string(),
-    )
-    .unwrap();
-    let mut db = database(root).unwrap();
-    let space = model::mutate(
-        &mut db,
-        serde_json::from_value(json!({"kind":"connectProject","path":root,"org":"personal"}))
-            .unwrap(),
-    )
-    .unwrap();
-    let thread = model::new_thread(&db, space["id"].as_str().unwrap(), "Packs").unwrap();
-    let options =
-        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
-    let invoke = |args: Value| {
-        crate::workspace::tools::call(
-            &super::Context {
-                db: &db,
-                root,
-                thread: &thread,
-                options: &options,
-                notify: &|_| {},
-                read_only,
-            },
-            "settings",
-            &args,
+struct PackChat {
+    dir: tempfile::TempDir,
+    db: rusqlite::Connection,
+    thread: String,
+    read_only: bool,
+}
+
+impl PackChat {
+    fn new(read_only: bool) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        crate::profile::ProfileRoot(root.into())
+            .write("onboarding", &json!({"runner":"codex","language":"en"}))
+            .unwrap();
+        std::fs::create_dir(root.join("language-packs")).unwrap();
+        std::fs::write(
+            root.join("language-packs/ja.json"),
+            json!({"code":"ja","name":"Japanese","entries":{"Language":"Lang"}}).to_string(),
         )
-    };
-    let change = |v: &str| json!({"changes":[{"key":"language","value":v}]});
-    let list = || invoke(json!({"key":"language"}));
-    let approve = |v: &str| {
-        let mut args = change(v);
-        let ask = invoke(args.clone());
-        assert!(ask["approvalRequired"]["token"].is_string(), "{ask}");
-        assert!(file.exists());
-        args["confirmToken"] = ask["approvalRequired"]["token"].clone();
-        invoke(args)
-    };
-    match action {
-        "list" => {
-            let row = list()["settings"][0].clone();
-            for code in ["en", "ko", "ja", "Japanese"] {
-                assert!(row["choices"].as_str().unwrap().contains(code), "{row}");
-            }
-            assert_eq!(row["value"], "en");
-        }
-        "choose" => {
-            assert_eq!(invoke(change("ja"))["values"]["language"], "ja");
-            assert!(list()["show"].as_str().unwrap().contains("Japanese"));
-            assert_eq!(
-                profile.read("onboarding").unwrap().unwrap()["languagePack"],
-                "ja"
-            );
-            assert!(invoke(change("xx"))["error"]
-                .as_str()
-                .unwrap()
-                .contains("ja"));
-            for code in ["ko", "en"] {
-                assert_eq!(invoke(change(code))["values"]["language"], code);
-            }
-        }
-        "create" => {
-            let ask = invoke(change("create:French"));
-            assert!(
-                ask["approvalRequired"]["details"]
-                    .as_str()
-                    .is_some_and(|s| s.contains("AI usage")),
-                "{ask}"
-            );
-            assert!(list()["job"].is_null());
-            assert!(approve("create:French")["show"].is_string());
-            let state = list();
-            assert_eq!(state["job"]["code"], "fr");
-            assert_eq!(state["job"]["running"], true);
-            assert!(!state["settings"][0]["choices"]
-                .as_str()
-                .unwrap()
-                .contains("fr"));
-            assert!(invoke(change("cancel"))["show"].is_string());
-            assert_eq!(list()["job"]["running"], false);
-        }
-        "delete" => {
-            invoke(change("ja"));
-            assert_eq!(approve("delete:ja")["values"]["language"], "en");
-            assert!(!file.exists());
-        }
-        _ => {
-            for v in ["ko", "ja", "create:French", "delete:ja", "cancel"] {
-                let result = invoke(change(v));
-                assert!(
-                    result["error"]
-                        .as_str()
-                        .is_some_and(|s| s.contains("read-only")),
-                    "{result}"
-                );
-            }
+        .unwrap();
+        let mut db = database(root).unwrap();
+        let space = model::mutate(
+            &mut db,
+            serde_json::from_value(json!({"kind":"connectProject","path":root,"org":"personal"}))
+                .unwrap(),
+        )
+        .unwrap();
+        let thread = model::new_thread(&db, space["id"].as_str().unwrap(), "Packs").unwrap();
+        Self {
+            dir,
+            db,
+            thread,
+            read_only,
         }
     }
+
+    fn pack_file(&self) -> std::path::PathBuf {
+        self.dir.path().join("language-packs/ja.json")
+    }
+
+    fn invoke(&self, args: Value) -> Value {
+        in_thread_as(
+            &self.db,
+            self.dir.path(),
+            &self.thread,
+            args,
+            self.read_only,
+        )
+    }
+
+    fn set(&self, value: &str) -> Value {
+        self.invoke(json!({"changes":[{"key":"language","value":value}]}))
+    }
+
+    fn list(&self) -> Value {
+        self.invoke(json!({"key":"language"}))
+    }
+
+    fn approve(&self, value: &str) -> Value {
+        let mut args = json!({"changes":[{"key":"language","value":value}]});
+        let ask = self.invoke(args.clone());
+        assert!(ask["approvalRequired"]["token"].is_string(), "{ask}");
+        assert!(self.pack_file().exists());
+        args["confirmToken"] = ask["approvalRequired"]["token"].clone();
+        self.invoke(args)
+    }
 }
+
 #[test]
 fn the_language_setting_lists_english_korean_and_finished_packs() {
-    pack_chat("list", false)
+    let chat = PackChat::new(false);
+    let row = chat.list()["settings"][0].clone();
+    for code in ["en", "ko", "ja", "Japanese"] {
+        assert!(row["choices"].as_str().unwrap().contains(code), "{row}");
+    }
+    assert_eq!(row["value"], "en");
 }
+
 #[test]
 fn choosing_a_finished_pack_switches_and_an_unknown_code_is_refused() {
-    pack_chat("choose", false)
+    let chat = PackChat::new(false);
+    assert_eq!(chat.set("ja")["values"]["language"], "ja");
+    assert!(chat.list()["show"].as_str().unwrap().contains("Japanese"));
+    let profile = crate::profile::ProfileRoot(chat.dir.path().into());
+    assert_eq!(
+        profile.read("onboarding").unwrap().unwrap()["languagePack"],
+        "ja"
+    );
+    assert!(chat.set("xx")["error"].as_str().unwrap().contains("ja"));
+    for code in ["ko", "en"] {
+        assert_eq!(chat.set(code)["values"]["language"], code);
+    }
 }
+
 #[test]
 fn creating_a_pack_asks_first_and_a_running_creation_can_be_cancelled() {
-    pack_chat("create", false)
+    let chat = PackChat::new(false);
+    let ask = chat.set("create:French");
+    assert!(
+        ask["approvalRequired"]["details"]
+            .as_str()
+            .is_some_and(|s| s.contains("AI usage")),
+        "{ask}"
+    );
+    assert!(chat.list()["job"].is_null());
+    assert!(chat.approve("create:French")["show"].is_string());
+    let state = chat.list();
+    assert_eq!(state["job"]["code"], "fr");
+    assert_eq!(state["job"]["running"], true);
+    assert!(!state["settings"][0]["choices"]
+        .as_str()
+        .unwrap()
+        .contains("fr"));
+    assert!(chat.set("cancel")["show"].is_string());
+    assert_eq!(chat.list()["job"]["running"], false);
 }
+
 #[test]
 fn deleting_a_pack_asks_first_and_returns_to_english_when_it_was_in_use() {
-    pack_chat("delete", false)
+    let chat = PackChat::new(false);
+    chat.set("ja");
+    assert_eq!(chat.approve("delete:ja")["values"]["language"], "en");
+    assert!(!chat.pack_file().exists());
 }
+
 #[test]
 fn a_read_only_chat_can_only_look_at_the_language_and_packs() {
-    pack_chat("read", true)
+    let chat = PackChat::new(true);
+    let row = chat.list()["settings"][0].clone();
+    assert_eq!(row["value"], "en", "{row}");
+    assert!(row["choices"].as_str().unwrap().contains("ja"), "{row}");
+    for value in ["ko", "ja", "create:French", "delete:ja", "cancel"] {
+        let result = chat.set(value);
+        assert!(
+            result["error"]
+                .as_str()
+                .is_some_and(|s| s.contains("read-only")),
+            "{result}"
+        );
+    }
+    assert!(chat.pack_file().exists());
 }

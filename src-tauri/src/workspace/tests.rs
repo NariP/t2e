@@ -2325,9 +2325,6 @@ fn core_pack_lookup_saved_message() {
         }),
     );
     resume_failed(dir.path(), &thread, "{reason}").unwrap();
-    crate::profile::ProfileRoot(dir.path().into())
-        .write("onboarding", &serde_json::json!({"language":"en"}))
-        .unwrap();
     let saved: String = db
         .query_row(
             "SELECT body FROM messages WHERE thread_id=?",
