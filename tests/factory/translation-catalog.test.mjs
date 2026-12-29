@@ -29,19 +29,37 @@ test("catalog collects fixed translator calls once by area and checks freshness"
   source("addons/a.ts", 't("Save","저장"); t("Add","추가")');
   source("integrations/alias.ts", 'import {text as say} from "./language"; say("Start","시작");');
   source("integrations/a.ts", 'text("Run","실행")');
+  source("integrations/agent-bridge/src/dev-servers.ts", 'text("Serve","제공")');
   source(
     "src-tauri/src/a.rs",
     'const LABEL: &str = "Ready"; lang.text(LABEL,"준비"); lang.text("Done","완료"); lang.text(\n"Go",\n"이동",\n); lang.fill("Hello {name}", "안녕 {name}", &[("name",&name)]); #[cfg(test)] mod tests { x.text("Skip","제외"); }',
   );
   source("src-tauri/src/a_tests.rs", 'x.text("Skip","제외")');
+  source(
+    "src-tauri/native/SpeechInput.swift",
+    'speechText(locale, "Speak now", "말씀하세요"); speechText(locale, "Save", "저장")',
+  );
   source("desktop-ui/src/a.test.ts", 't("Skip","제외")');
   const write = run(dir, "--write");
   assert.equal(write.status, 0, write.stderr);
   assert.deepEqual(JSON.parse(readFileSync(resolve(dir, file), "utf8")), {
-    screens: { Add: [], Close: [], Open: [], Save: [], "{n} of {total}": ["n", "total"] },
-    bridge: { Run: [], Start: [] },
+    screens: {
+      Add: [],
+      Close: [],
+      Open: [],
+      Save: [],
+      "Speak now": [],
+      "{n} of {total}": ["n", "total"],
+    },
+    bridge: { Run: [], Serve: [], Start: [] },
     core: { Ready: [], Done: [], Go: [], "Hello {name}": ["name"] },
   });
+  assert.deepEqual(
+    JSON.parse(
+      readFileSync(resolve(dir, "integrations/agent-bridge/dev-servers.generated.json"), "utf8"),
+    ),
+    ["Serve"],
+  );
   assert.equal(run(dir).status, 0);
   source("addons/a.ts", 't("Edit","수정")');
   const stale = run(dir, "--check");
@@ -59,9 +77,16 @@ test("the checked-in catalog matches product sources", () => {
 test("Rust sentences require templates before interpolation", (t) => {
   const dir = mkdtempSync(resolve(".catalog-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  for (const folder of ["desktop-ui/src/lib", "addons", "integrations", "src-tauri/src"]) {
+  for (const folder of [
+    "desktop-ui/src/lib",
+    "addons",
+    "integrations",
+    "src-tauri/src",
+    "src-tauri/native",
+  ]) {
     mkdirSync(resolve(dir, folder), { recursive: true });
   }
+  writeFileSync(resolve(dir, "src-tauri/native/SpeechInput.swift"), "");
   for (const source of [
     'lang.text(format!("Hi {name}"), format!("Hello {name}"));',
     'lang.text("Hi", format!("Hello {name}"));',
