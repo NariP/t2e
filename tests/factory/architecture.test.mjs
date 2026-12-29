@@ -168,3 +168,17 @@ test("inspectBiomeIgnoreBudget enforces upper bound on biome-ignore directives",
   assert.equal(over.issues.length, 1);
   assert.match(over.issues[0], /biome-ignore budget exceeded \(2\/1/);
 });
+
+test("a feature file may import an existing shared lib module by relative path, and a missing one is reported", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "t2e-structure-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, "features", "area"), { recursive: true });
+  await mkdir(join(dir, "lib"));
+  await writeFile(join(dir, "lib", "words.ts"), "export const words = [];");
+  const list = join(dir, "features", "area", "list.ts");
+  await writeFile(list, 'import {words} from "../../lib/words.ts"; export const list = words;');
+  assert.deepEqual(await inspectSources(join(dir, "features")), []);
+  await writeFile(list, 'import {words} from "../../lib/missing.ts"; export const list = words;');
+  const faults = await inspectSources(join(dir, "features"));
+  assert.ok(faults.some((v) => v.includes("unresolved import ../../lib/missing.ts")));
+});
