@@ -71,6 +71,7 @@ type VaultAccountView = {
   identity: string;
   kind: string;
   archived: boolean;
+  needsReconnect: boolean;
   hasSecret: boolean;
 };
 

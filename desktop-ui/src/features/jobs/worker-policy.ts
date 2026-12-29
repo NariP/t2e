@@ -12,6 +12,7 @@ export type WorkerAccount = {
   service: string;
   label: string;
   archived?: boolean;
+  needsReconnect?: boolean;
 };
 
 export function cloudWorkerConnectors(items: readonly Connector[]): Connector[] {
@@ -55,7 +56,9 @@ export function workerAccountOptions(
   connectorId: string,
   noneLabel: string,
 ) {
-  const matching = accounts.filter((item) => !item.archived && item.service === connectorId);
+  const matching = accounts.filter(
+    (item) => !item.archived && !item.needsReconnect && item.service === connectorId,
+  );
   return [
     { value: "", label: noneLabel },
     ...matching.map((item) => ({ value: item.id, label: item.label || item.id })),

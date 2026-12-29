@@ -34,6 +34,27 @@ export interface Account extends ScopedResource {
   service: string;
 }
 
+export function vaultAccountView(account: Account) {
+  return {
+    id: account.id,
+    org: account.owner,
+    service: account.service,
+    label: account.label,
+    scope: account.serviceScope ?? "",
+    identity: account.identity ?? "",
+    kind: account.connectionKind ?? account.kind ?? "api-key",
+    archived: !!account.archived,
+    needsReconnect: !!account.needsReconnect,
+    hasSecret:
+      !account.needsReconnect &&
+      !!(
+        account.secretRef ||
+        account.kind === "oauth" ||
+        (account.kind === "session" && !account.connectionKind)
+      ),
+  };
+}
+
 export interface KeyDefault {
   org: string;
   service: string;

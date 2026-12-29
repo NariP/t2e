@@ -13,6 +13,7 @@ import {
   workerAccountOptions,
   workerConnectorOptions,
 } from "../src/features/jobs/worker-policy.ts";
+import { type Account, vaultAccountView } from "../src/features/organizations/policy.ts";
 import type { Connector } from "../src/lib/connector-spec.ts";
 import { textFor } from "../src/lib/translation.ts";
 
@@ -134,6 +135,34 @@ test("mergeWorkerSourceConnectors includes opted-in artifact connectors without 
   ]);
   const ids = cloudWorkerConnectors(merged).map((item) => item.id);
   assert.deepEqual(ids, ["gcp", "oci", "aws", "private-cloud"]);
+});
+
+test("the account picker offers only accounts the core accepts: neither archived nor waiting for reconnection", () => {
+  const saved = (id: string, extra: Partial<Account> = {}): Account => ({
+    id,
+    label: id,
+    owner: "personal",
+    scope: ["personal"],
+    service: "gcp",
+    ...extra,
+  });
+  const listed = [
+    saved("ready"),
+    saved("archived", { archived: true }),
+    saved("reconnect", { needsReconnect: true }),
+  ].map((account) => vaultAccountView(account));
+  assert.deepEqual(
+    listed.map(({ id, archived, needsReconnect }) => ({ id, archived, needsReconnect })),
+    [
+      { id: "ready", archived: false, needsReconnect: false },
+      { id: "archived", archived: true, needsReconnect: false },
+      { id: "reconnect", archived: false, needsReconnect: true },
+    ],
+  );
+  assert.deepEqual(workerAccountOptions(listed, "gcp", "None"), [
+    { value: "", label: "None" },
+    { value: "ready", label: "ready" },
+  ]);
 });
 
 test("workerAccountOptions filters active matching connector accounts and formatWorkerSource shows labels", () => {

@@ -1,5 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
-import { type Account, saveAccount, setArchived } from "../features/organizations/policy";
+import {
+  type Account,
+  saveAccount,
+  setArchived,
+  vaultAccountView,
+} from "../features/organizations/policy";
 import { readDirectory, updateDirectory } from "../features/organizations/store";
 import { ORGS } from "./orgs";
 import { textError } from "./translation.ts";
@@ -31,19 +36,7 @@ export async function accountCommand(command: string, args: Record<string, unkno
           visible.has(a.owner) &&
           (args.org === "all" || args.org === a.owner || a.scope.includes(String(args.org))),
       )
-      .map((a) => ({
-        id: a.id,
-        org: a.owner,
-        service: a.service,
-        label: a.label,
-        scope: a.serviceScope ?? "",
-        identity: a.identity ?? "",
-        kind: a.connectionKind ?? a.kind ?? "api-key",
-        archived: !!a.archived,
-        hasSecret:
-          !a.needsReconnect &&
-          !!(a.secretRef || a.kind === "oauth" || (a.kind === "session" && !a.connectionKind)),
-      }));
+      .map((a) => vaultAccountView(a));
   if (command === "archive_vault_account") {
     return updateDirectory((current) => {
       const a = current.accounts.find(
