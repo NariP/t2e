@@ -110,7 +110,7 @@ async function chooseOption(view, h, label, optionText, scope = view.doc) {
   item.click();
 }
 
-test("input-bar switcher shows active profile, switches manually, invalidates model catalog, and opens AI · 프로필 settings", async () => {
+test("input-bar switcher shows active profile, switches manually, invalidates model catalog, and opens the AI · Profiles settings", async () => {
   const code = await bundlePromise;
   const profiles = {
     claude: [
@@ -281,7 +281,7 @@ test("input-bar switcher shows active profile, switches manually, invalidates mo
   }
 });
 
-test("Settings AI · 프로필 tab supports add, in-app login with code, rename, logout, delete, and surfaces busy rejection", async () => {
+test("the AI · Profiles settings tab supports add, in-app login with code, rename, logout, delete, and surfaces busy rejection", async () => {
   const code = await bundlePromise;
   let profiles = [
     {

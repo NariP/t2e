@@ -2370,7 +2370,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/connector-cards.test.mjs",
-    "name": "AC-28 asking to connect an API opens a preview card without approval, closing it registers and calls nothing, 등록 saves one connector in the reviewed scope and a new conversation reads through it",
+    "name": "AC-28 asking to connect an API opens a preview card without approval, closing it registers and calls nothing, Register saves one connector in the reviewed scope and a new conversation reads through it",
     "ids": [
       "F08-07",
       "AC-28",
@@ -2590,7 +2590,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/storage.test.mjs",
-    "name": "/storage asks the agent in this conversation, the card lists only the chosen cache without busy files and 정리 removes just those once while outputs and sessions stay",
+    "name": "/storage asks the agent in this conversation, the card lists only the chosen cache without busy files and Clean up removes just those once while outputs and sessions stay",
     "ids": [
       "F01-22",
       "AC-36",
@@ -2933,7 +2933,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/addon-draft-cards.test.mjs",
-    "name": "AC-23 AC-26 an add-on asked for in chat opens a preview card, closing saves nothing, 저장 makes one original, 내보내기 writes the package and a later change shows what differs before it is saved",
+    "name": "AC-23 AC-26 an add-on asked for in chat opens a preview card, closing saves nothing, Save makes one original, Export writes the package and a later change shows what differs before it is saved",
     "ids": [
       "AC-23",
       "AC-26"
@@ -2950,7 +2950,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/addon-draft-cards.test.mjs",
-    "name": "AC-48 a personal workflow is shared with a company project only after 공유 on the confirmation card, that project then edits the same original, and a project outside the shared scope is refused",
+    "name": "AC-48 a personal workflow is shared with a company project only after Share on the confirmation card, that project then edits the same original, and a project outside the shared scope is refused",
     "ids": [
       "AC-48"
     ]
@@ -3772,7 +3772,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/runner-profiles.test.mjs",
-    "name": "input-bar switcher shows active profile, switches manually, invalidates model catalog, and opens AI · 프로필 settings",
+    "name": "input-bar switcher shows active profile, switches manually, invalidates model catalog, and opens the AI · Profiles settings",
     "ids": [
       "F15-03",
       "F10-02"
@@ -3781,7 +3781,7 @@
   {
     "suite": "node",
     "file": "tests/desktop/runner-profiles.test.mjs",
-    "name": "Settings AI · 프로필 tab supports add, in-app login with code, rename, logout, delete, and surfaces busy rejection",
+    "name": "the AI · Profiles settings tab supports add, in-app login with code, rename, logout, delete, and surfaces busy rejection",
     "ids": [
       "F15-03"
     ]

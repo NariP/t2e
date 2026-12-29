@@ -45,7 +45,7 @@ const ready = (view, index) =>
 const button = (card, name) =>
   [...card.querySelectorAll("button")].find((b) => b.textContent.trim() === name);
 
-test("/storage asks the agent in this conversation, the card lists only the chosen cache without busy files and 정리 removes just those once while outputs and sessions stay", async (t) => {
+test("/storage asks the agent in this conversation, the card lists only the chosen cache without busy files and Clean up removes just those once while outputs and sessions stay", async (t) => {
   const app = await openApp(t, { language: "ko", visible: true });
   await seed(app.root, {
     "cache/old.bin": "x".repeat(100),

@@ -69,7 +69,7 @@ async function openProject(app) {
   return { view, ui };
 }
 
-test("AC-28 asking to connect an API opens a preview card without approval, closing it registers and calls nothing, 등록 saves one connector in the reviewed scope and a new conversation reads through it", async (t) => {
+test("AC-28 asking to connect an API opens a preview card without approval, closing it registers and calls nothing, Register saves one connector in the reviewed scope and a new conversation reads through it", async (t) => {
   const api = await standIn(t);
   const app = await conversationApp(t);
   const { id: project } = await projectWith(app);

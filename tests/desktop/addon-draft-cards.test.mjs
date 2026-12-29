@@ -63,7 +63,7 @@ const addon = (headerTitle = "Sample list") => ({
   files: { "panels/list.json": { type: "list", items: ["First row", "Second row"] } },
 });
 
-test("AC-23 AC-26 an add-on asked for in chat opens a preview card, closing saves nothing, 저장 makes one original, 내보내기 writes the package and a later change shows what differs before it is saved", async (t) => {
+test("AC-23 AC-26 an add-on asked for in chat opens a preview card, closing saves nothing, Save makes one original, Export writes the package and a later change shows what differs before it is saved", async (t) => {
   const app = await conversationApp(t);
   const { id: project } = await projectWith(app);
   const scope = { organization: "personal", project };
@@ -258,7 +258,7 @@ test("AC-44 a workflow and a script made in chat become one original each, and n
   assert.deepEqual(problems(app), []);
 });
 
-test("AC-48 a personal workflow is shared with a company project only after 공유 on the confirmation card, that project then edits the same original, and a project outside the shared scope is refused", async (t) => {
+test("AC-48 a personal workflow is shared with a company project only after Share on the confirmation card, that project then edits the same original, and a project outside the shared scope is refused", async (t) => {
   const app = await conversationApp(t);
   const { id: mine } = await projectWith(app, "sample-app", "personal");
   const { id: marketing } = await projectWith(app, "marketing", "company");
