@@ -950,6 +950,22 @@ mod tests {
     }
 
     #[test]
+    fn substring_batch() {
+        let steps = [
+            step("s", "message_search", json!({"query":"fixture"})),
+            step(
+                "h",
+                "conversation_history",
+                json!({"sessionId":"$prev.s.matches.0.sessionId"}),
+            ),
+        ];
+        let (decision, calls) = run_recorded(&steps, BatchLimits::default(), |_, _| {
+            Ok(json!({"matches":[{"sessionId":"fixture"}]}))
+        });
+        assert_eq!(executed(decision).completed.len(), 2);
+        assert_eq!(calls[1].1["sessionId"], "fixture");
+    }
+    #[test]
     fn live_tools_chain_session_results_and_run_only_literal_read_selectors() {
         let steps = [
             step("s", "sessions", json!({})),

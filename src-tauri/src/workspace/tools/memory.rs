@@ -223,23 +223,51 @@ impl Filters {
         )?;
         Ok(())
     }
+}
 
-    fn search(&self) -> Result<String> {
-        if self.queries.len() > 3 {
-            return Err("Use up to three search phrases.".into());
-        }
+#[derive(Default)]
+pub(super) struct Search {
+    pub(super) terms: Vec<String>,
+    pub(super) patterns: Vec<Option<String>>,
+}
+
+impl Search {
+    pub(super) fn parse(args: &Value) -> Result<Self> {
+        let f = Filters::deserialize(args).map_err(error)?;
         let mut terms = Vec::new();
-        for term in self.query.iter().chain(&self.queries) {
+        for term in f.query.iter().chain(&f.queries) {
             let term = term.trim().to_lowercase();
             if !term.is_empty() && !terms.contains(&term) {
                 terms.push(term);
             }
         }
-        Ok(terms
-            .into_iter()
-            .map(|s| format!("\"{}\"", s.replace('"', "\"\"")))
-            .collect::<Vec<_>>()
-            .join(" OR "))
+        if terms.len() > 3 {
+            return Err("Use up to three search phrases.".into());
+        }
+        let mut patterns = Vec::new();
+        if terms.iter().any(|term| term.chars().count() < 3) {
+            for term in &terms {
+                patterns.push(Some(format!(
+                    "%{}%",
+                    term.replace('\\', "\\\\")
+                        .replace('%', "\\%")
+                        .replace('_', "\\_")
+                )));
+            }
+            patterns.resize(3, None);
+        } else if !terms.is_empty() {
+            patterns.push(Some(
+                terms
+                    .iter()
+                    .map(|s| format!("\"{}\"", s.replace('"', "\"\"")))
+                    .collect::<Vec<_>>()
+                    .join(" OR "),
+            ));
+        }
+        Ok(Self { terms, patterns })
+    }
+    pub(super) fn short(&self) -> bool {
+        self.patterns.len() == 3
     }
 }
 
@@ -249,13 +277,13 @@ pub(super) fn memory_list(ctx: &Context, scope: &Scope, args: &Value) -> Result<
     let access = Access::new(ctx, scope, args)?;
     let notice_scope = if access.inbox { NOTICE_SCOPE } else { "" };
     let query = if f.id.is_some() {
-        String::new()
+        Search::default()
     } else {
-        f.search()?
+        Search::parse(args)?
     };
     let candidates = if f.id.is_some() {
         "m.id=?5 AND "
-    } else if !query.is_empty() {
+    } else if !query.terms.is_empty() {
         ""
     } else if access.space.is_some() && f.scope_kind.as_deref() == Some("project") {
         "m.space_id=?4 AND "
@@ -264,11 +292,13 @@ pub(super) fn memory_list(ctx: &Context, scope: &Scope, args: &Value) -> Result<
     };
     const FROM_MEMORIES: &str = "FROM memories m JOIN spaces s ON s.id=m.space_id";
     const SEARCH: &str = "JOIN memories_fts ON memories_fts.rowid=m.id AND memories_fts MATCH ?9";
+    const SHORT: &str = r"JOIN memories_fts ON memories_fts.rowid=m.id AND (memories_fts.body LIKE ?9 ESCAPE '\' OR memories_fts.excerpt LIKE ?9 ESCAPE '\' OR memories_fts.body LIKE ?10 ESCAPE '\' OR memories_fts.excerpt LIKE ?10 ESCAPE '\' OR memories_fts.body LIKE ?11 ESCAPE '\' OR memories_fts.excerpt LIKE ?11 ESCAPE '\')";
     const FILTERS: &str = "AND (?6 IS NULL OR m.scope_kind=?6)
         AND (CASE WHEN ?7 IS NULL THEN (?5 IS NOT NULL OR m.namespace!='do_not') ELSE m.namespace=?7 END)
         AND (?8 OR m.archived=0)";
     const LIST_COLUMNS: &str = "m.id,m.scope_kind,m.namespace,m.certainty,m.category,m.source_ref,
         substr(coalesce(nullif(m.excerpt,''),m.body),1,120),m.archived,m.revision";
+    let search_filter = format!("WHERE {VISIBLE}{notice_scope} {FILTERS}");
     let filter = format!("WHERE {candidates}{VISIBLE}{notice_scope} {FILTERS}");
     let archived = f.include_archived.unwrap_or(false);
     let mut bindings = params![
@@ -282,14 +312,14 @@ pub(super) fn memory_list(ctx: &Context, scope: &Scope, args: &Value) -> Result<
         archived
     ]
     .to_vec();
-    if !query.is_empty() {
-        bindings.push(&query);
-    }
+    bindings.extend(query.patterns.iter().map(|p| p as &dyn rusqlite::ToSql));
     let offset = number(args, "offset", 0, i64::MAX);
     let limit = number(args, "limit", 12, 40).max(1);
     let tx = Transaction::new_unchecked(ctx.db, TransactionBehavior::Deferred).map_err(error)?;
     let total: i64 = if f.id.is_none() {
-        let count = if query.is_empty() {
+        let count = if query.short() {
+            format!("SELECT count(*) {FROM_MEMORIES} {SHORT} {search_filter}")
+        } else if query.terms.is_empty() {
             format!("SELECT count(*) {FROM_MEMORIES} {filter}")
         } else {
             format!("SELECT count(*) {FROM_MEMORIES} {SEARCH} {filter}")
@@ -301,7 +331,10 @@ pub(super) fn memory_list(ctx: &Context, scope: &Scope, args: &Value) -> Result<
     };
     let sql = if f.id.is_some() {
         format!("SELECT {LIST_COLUMNS},m.body {FROM_MEMORIES} {filter}")
-    } else if query.is_empty() {
+    } else if query.short() {
+        bindings.extend(params![limit, offset]);
+        format!("SELECT {LIST_COLUMNS},NULL AS body {FROM_MEMORIES} {SHORT} {search_filter} ORDER BY m.id DESC LIMIT ?12 OFFSET ?13")
+    } else if query.terms.is_empty() {
         bindings.extend(params![limit, offset]);
         format!(
             "SELECT {LIST_COLUMNS},NULL AS body {FROM_MEMORIES} {filter} ORDER BY m.id DESC LIMIT ?9 OFFSET ?10"
@@ -617,7 +650,41 @@ mod tests {
     }
 
     #[test]
-    fn ranked_search_merges_phrases_and_only_loads_content_by_id() {
+    fn short_search_before_inbox_setup() {
+        let w = Workspace::new();
+        w.db.execute_batch("DROP TABLE IF EXISTS notices").unwrap();
+        w.save("alpha", json!({"content":"short"}));
+        assert_eq!(w.list("alpha", json!({"query":"sh"}))["total"], 1);
+    }
+
+    #[test]
+    fn substring_memory() {
+        let w = Workspace::new();
+        for body in [
+            "환불을 요청함",
+            "환불했어요",
+            "부분환불 처리",
+            "myhobby refunds %_",
+        ] {
+            w.save("alpha", json!({"content":body}));
+        }
+        let unrelated = w.save("alpha", json!({"content":"전혀 다른 메모"}));
+        w.db.execute("UPDATE memories SET excerpt='' WHERE id=?", [unrelated])
+            .unwrap();
+        for (q, n) in [
+            ("환불", 3),
+            ("환불을", 1),
+            ("부분환불", 1),
+            ("hobby", 1),
+            ("refund", 1),
+            ("%", 1),
+            ("_", 1),
+        ] {
+            assert_eq!(w.list("alpha", json!({"query":q}))["total"], n, "{q}");
+        }
+    }
+    #[test]
+    fn mixed_search_merges_phrases_and_only_loads_content_by_id() {
         let w = Workspace::new();
         let id = w.save("alpha", json!({"kind":"decision","content":"결제 취소 refund","sourceRef":"msg:#11","excerpt":"환불","certainty":"inferred"}));
         w.save("alpha", json!({"content":"refund only"}));
@@ -629,6 +696,12 @@ mod tests {
         assert_eq!(first["total"], 2, "{first}");
         assert_eq!(first["nextOffset"], 1);
         let row = &first["memories"][0];
+        assert_eq!(row["id"], id + 1);
+        let second = w.list(
+            "alpha",
+            json!({"queries":["결제 취소","refund","환불"],"offset":1}),
+        );
+        let row = &second["memories"][0];
         assert_eq!(row["id"], id);
         assert_eq!(row["scopeKind"], "project");
         assert_eq!(row["category"], "decision");
@@ -730,6 +803,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(w.list("today", json!({"query":"shared"}))["total"], 1);
+        assert_eq!(w.list("today", json!({"query":"sh"}))["total"], 1);
         assert_eq!(w.list("alpha", json!({}))["total"], 1);
         for id in [bot, other, linked] {
             assert!(w.list("today", json!({"id":id}))["error"].is_string());
@@ -757,6 +831,7 @@ mod tests {
         );
         assert_eq!(changed["revision"], 2, "{changed}");
         assert_eq!(w.list("alpha", json!({"query":"old"}))["total"], 0);
+        assert_eq!(w.list("alpha", json!({"query":"ne"}))["total"], 1);
         let stale = w.call(
             "alpha",
             "memory_save",
@@ -774,6 +849,7 @@ mod tests {
             "memory_save",
             json!({"id":id,"revision":2,"archived":true}),
         );
+        assert_eq!(w.list("alpha", json!({"query":"ne"}))["total"], 0);
         assert_eq!(archived["revision"], 3);
         assert_eq!(w.list("alpha", json!({}))["total"], 0);
         assert!(w.list("alpha", json!({"id":id}))["error"].is_string());
@@ -957,6 +1033,7 @@ mod tests {
             json!({"sourceRef":"notice:5","content":"wrong"})
         )["error"]
             .is_string());
+        assert_eq!(w.list("alpha", json!({"query":"no"}))["total"], 1);
         w.db.execute("UPDATE inbox_sources SET org='other' WHERE id='feed'", [])
             .unwrap();
         assert_eq!(w.list("alpha", json!({"query":"notice"}))["total"], 0);

@@ -521,7 +521,7 @@ CREATE TABLE "memories" (
     archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)),
     revision INTEGER NOT NULL DEFAULT 1
 ) STRICT;
-CREATE VIRTUAL TABLE memories_fts USING fts5(body,excerpt,content='memories',content_rowid='id',tokenize='unicode61');
+CREATE VIRTUAL TABLE memories_fts USING fts5(body,excerpt,content='memories',content_rowid='id',tokenize='trigram');
 CREATE TABLE "memory_proposals" (
     decision_id TEXT PRIMARY KEY REFERENCES thread_decisions(id) ON DELETE CASCADE,
     space_id TEXT NOT NULL REFERENCES spaces(id),
@@ -540,6 +540,7 @@ CREATE TABLE "messages" (id INTEGER PRIMARY KEY, thread_id TEXT NOT NULL REFEREN
           request TEXT, run TEXT, internal INTEGER NOT NULL DEFAULT 0 CHECK(internal IN (0,1)),
           inbox_alert INTEGER NOT NULL DEFAULT 0 CHECK(inbox_alert IN (0,1)),
           created_at INTEGER DEFAULT (unixepoch())) STRICT;
+CREATE VIRTUAL TABLE messages_fts USING fts5(body,content='messages',content_rowid='id',tokenize='trigram');
 CREATE TABLE "migration_ids" (
     kind TEXT NOT NULL,
     source TEXT NOT NULL,
@@ -1314,6 +1315,16 @@ CREATE TRIGGER memories_au AFTER UPDATE ON memories BEGIN
             INSERT INTO memories_fts(memories_fts,rowid,body,excerpt) VALUES('delete',old.id,old.body,old.excerpt);
             INSERT INTO memories_fts(rowid,body,excerpt) VALUES(new.id,new.body,new.excerpt);
         END;
+CREATE TRIGGER messages_ad AFTER DELETE ON messages WHEN old.internal=0 BEGIN
+    INSERT INTO messages_fts(messages_fts,rowid,body) VALUES('delete',old.id,old.body);
+END;
+CREATE TRIGGER messages_ai AFTER INSERT ON messages WHEN new.internal=0 BEGIN
+    INSERT INTO messages_fts(rowid,body) VALUES(new.id,new.body);
+END;
+CREATE TRIGGER messages_au AFTER UPDATE OF body,internal ON messages BEGIN
+    INSERT INTO messages_fts(messages_fts,rowid,body) SELECT 'delete',old.id,old.body WHERE old.internal=0;
+    INSERT INTO messages_fts(rowid,body) SELECT new.id,new.body WHERE new.internal=0;
+END;
 CREATE TRIGGER renderer_thread_created AFTER INSERT ON threads BEGIN
            INSERT INTO thread_activity(thread_id,updated_at) VALUES(new.id,unixepoch());
          END;

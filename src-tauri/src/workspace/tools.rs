@@ -236,8 +236,9 @@ macro_rules! dispatch {
 }
 dispatch! { ctx, scope, action, args;
     "codemode_batch" => codemode_batch(ctx, args),
-    "sessions" => conversations::sessions(ctx.db, scope, args),
-    "conversation_history" | "session_messages" => conversations::history(ctx.db, scope, ctx.thread, args),
+    "sessions" => conversations::sessions(ctx, scope, args),
+    "message_search" => conversations::message_search(ctx,scope,args),
+    "conversation_history" | "session_messages" => conversations::history(ctx, scope, args),
     "memory_list" => memory::memory_list(ctx, scope, args),
     "memory_save" => memory::memory_save(ctx, scope, args),
     "memory_delete" => memory::memory_delete(ctx, scope, args),

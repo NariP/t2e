@@ -92,7 +92,7 @@ export const BUDGET = {
   largeTableScans: 5,
   ddlOutsideMigrations: 0,
   migrationGaps: 0,
-  triggers: 29,
+  triggers: 26,
   messageTriggers: 0,
   stateWriters: 0,
   implicitInsertColumns: 0,
@@ -223,10 +223,26 @@ export function inspectSchema(schema) {
     if (primaryKey.length === 1 && parent?.parent === "messages")
       found.messageExtensions.push(name);
   }
+  const indexes = new Set(
+    db
+      .prepare(
+        "SELECT name FROM sqlite_schema WHERE type='table' AND sql LIKE 'CREATE VIRTUAL%USING fts5(%'",
+      )
+      .all()
+      .map((row) => row.name.toLowerCase()),
+  );
   for (const trigger of db
     .prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger' ORDER BY rowid")
     .all()) {
-    found.triggers.push(trigger.name);
+    const body = /\bBEGIN\b([\s\S]*)\bEND\s*;?\s*$/iu.exec(trigger.sql)?.[1];
+    const statements = body?.split(";").filter((sql) => sql.trim());
+    const sync =
+      statements?.length &&
+      statements.every((sql) => {
+        const target = /^\s*INSERT\s+INTO\s+(\w+_fts)\b/iu.exec(sql)?.[1];
+        return target && indexes.has(target.toLowerCase());
+      });
+    if (!sync) found.triggers.push(trigger.name);
     if (/INSERT\s+(?:OR\s+\w+\s+)?INTO\s+messages\b/iu.test(trigger.sql))
       found.messageTriggers.push(trigger.name);
   }

@@ -2039,3 +2039,184 @@ fn an_overlay_conversation_is_told_in_english_that_other_tools_are_unavailable()
         "sessions is not available in the Tii Overlay. Actions that work there: desktop, wait, help."
     );
 }
+
+#[test]
+fn substring_messages() {
+    let f = fixture();
+    let search = |q: &str| {
+        call(
+            &f.db,
+            &f.thread,
+            "message_search",
+            &json!({"query":q,"limit":1}),
+        )
+    };
+    let body = format!("{}부분환불 hobby 프로필", "🙂".repeat(250));
+    f.db.execute(
+        "INSERT INTO messages(thread_id,role,body) VALUES(?,'user',?)",
+        [&f.thread, &body],
+    )
+    .unwrap();
+    let id = f.db.last_insert_rowid();
+    let hits = search("환불");
+    assert_eq!(hits["total"], 1, "{hits}");
+    assert_eq!(hits["matches"][0]["sessionId"], f.thread);
+    assert!(hits["matches"][0]["snippet"]
+        .as_str()
+        .unwrap()
+        .contains("환불"));
+    assert_eq!(search("hobby 프로필")["total"], 1);
+    assert_eq!(search("elsewhere")["total"], 0);
+    assert_eq!(search("plan")["nextOffset"], 1);
+    f.db.execute("UPDATE messages SET body='changed' WHERE id=?", [id])
+        .unwrap();
+    assert_eq!(search("hobby")["total"], 0);
+    for internal in [1, 0] {
+        f.db.execute("UPDATE messages SET internal=? WHERE id=?", [internal, id])
+            .unwrap();
+        assert_eq!(search("changed")["total"], 1 - internal);
+    }
+    f.db.execute("UPDATE threads SET archived=1 WHERE id=?", [&f.thread])
+        .unwrap();
+    assert_eq!(search("changed")["total"], 0);
+    assert_eq!(
+        call(
+            &f.db,
+            &f.thread,
+            "message_search",
+            &json!({"query":"changed","includeArchived":true})
+        )["total"],
+        1
+    );
+    f.db.execute("DELETE FROM messages WHERE id=?", [id])
+        .unwrap();
+    assert_eq!(
+        f.db.query_row(
+            "SELECT count(*) FROM messages_fts WHERE messages_fts MATCH 'changed'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn substring_visibility() {
+    let mut f = fixture();
+    f.db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('reader','bot','Reader','personal'),('private','bot','Private','personal'),('world','bot','World','other'),('hidden','bot','Hidden','hidden');
+INSERT OR IGNORE INTO spaces(id,kind,name,org) VALUES('today','bot','Today','');").unwrap();
+    let other = call(
+        &f.db,
+        &f.thread,
+        "message_search",
+        &json!({"query":"elsewhere","sessionId":f.foreign}),
+    );
+    assert!(other["error"].is_string());
+    let bot = conversation(&mut f.db, "reader", "Reader");
+    let today = conversation(&mut f.db, "today", "Today");
+    for space in ["private", "world", "hidden"] {
+        let id = conversation(&mut f.db, space, space);
+        f.db.execute(
+            "INSERT INTO messages(thread_id,role,body) VALUES(?,'user','elsewhere')",
+            [id],
+        )
+        .unwrap();
+    }
+    let ov = conversation(&mut f.db, crate::workspace::model::OVERLAY_SPACE, "Overlay");
+    f.db.execute(
+        "INSERT INTO messages(thread_id,role,body) VALUES(?,'user','elsewhere')",
+        [&ov],
+    )
+    .unwrap();
+    let hidden_bot_thread: String =
+        f.db.query_row(
+            "SELECT id FROM threads WHERE space_id='private' LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    crate::profile::ProfileRoot(f.profile.path().to_owned())
+        .write(
+            "preferences",
+            &json!({"privacy":{"enabled":true,"bots":["private"],"organizations":["hidden"]}}),
+        )
+        .unwrap();
+    let hidden_bot_hits = call(
+        &f.db,
+        &hidden_bot_thread,
+        "message_search",
+        &json!({"query":"elsewhere"}),
+    );
+    assert_eq!(hidden_bot_hits["total"], 1, "{hidden_bot_hits}");
+    assert!(call(
+        &f.db,
+        &hidden_bot_thread,
+        "conversation_history",
+        &json!({"sessionId":f.foreign})
+    )["error"]
+        .is_string());
+    assert_eq!(
+        call(
+            &f.db,
+            &hidden_bot_thread,
+            "conversation_history",
+            &json!({"sessionId":hidden_bot_thread})
+        )["total"],
+        1
+    );
+    assert_eq!(
+        call(
+            &f.db,
+            &today,
+            "message_search",
+            &json!({"query":"elsewhere","projectId":"","sessionId":""})
+        )["total"],
+        2
+    );
+    let filtered = call(
+        &f.db,
+        &today,
+        "message_search",
+        &json!({"query":"elsewhere","projectId":"world"}),
+    );
+    assert_eq!(filtered["total"], 1, "{filtered}");
+    assert!(call(
+        &f.db,
+        &bot,
+        "message_search",
+        &json!({"query":"elsewhere","org":"other"})
+    )["error"]
+        .is_string());
+    for (caller, n) in [(&bot, 1), (&today, 2)] {
+        let result = call(
+            &f.db,
+            caller,
+            "message_search",
+            &json!({"query":"elsewhere"}),
+        );
+        assert_eq!(result["total"], n, "{result}");
+        assert_eq!(
+            call(
+                &f.db,
+                caller,
+                "conversation_history",
+                &json!({"sessionId":f.foreign})
+            )["total"],
+            1
+        );
+        assert_eq!(
+            call(&f.db, caller, "sessions", &json!({"query":"Private notes"}))["total"],
+            1
+        );
+    }
+    assert_eq!(
+        call(
+            &f.db,
+            &today,
+            "message_search",
+            &json!({"query":"elsewhere","org":"personal"})
+        )["total"],
+        1
+    );
+}

@@ -1731,3 +1731,34 @@ fn version_8_drops_the_imported_project_marker_table_and_keeps_the_projects() {
     let new_install = model::database(fresh.path()).unwrap();
     assert!(!model::table_exists(&new_install, "imported_project_folders").unwrap());
 }
+
+#[test]
+fn substring_upgrade() {
+    let root = tempdir().unwrap();
+    let fresh = tempdir().unwrap();
+    let expected = shape(&model::database(fresh.path()).unwrap());
+    let mut db = old(&root);
+    apply(&mut db, root.path(), &MIGRATIONS[..10]).unwrap();
+    db.execute_batch("INSERT INTO spaces(id,kind,name,org) VALUES('fixture','project','Fixture','personal');
+INSERT INTO threads(id,space_id,title) VALUES('fixture','fixture','Fixture');
+INSERT INTO memories(space_id,category,body) VALUES('fixture','note','preexisting');
+INSERT INTO messages(thread_id,role,body,internal) VALUES('fixture','user','preexisting',0),('fixture','user','secret',1);
+PRAGMA user_version=10;").unwrap();
+    drop(db);
+    let db = model::database(root.path()).unwrap();
+    assert_same(&shape(&db), &expected);
+    assert_eq!(
+        strings(
+            &db,
+            "SELECT body FROM memories_fts WHERE memories_fts MATCH 'existing'"
+        ),
+        ["preexisting"]
+    );
+    assert_eq!(
+        strings(
+            &db,
+            "SELECT body FROM messages_fts WHERE messages_fts MATCH 'existing OR secret'"
+        ),
+        ["preexisting"]
+    );
+}

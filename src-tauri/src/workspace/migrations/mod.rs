@@ -118,6 +118,13 @@ pub const MIGRATIONS: &[Migration] = &[
         rebuilds: false,
         up: Up::Sql(include_str!("external_remote_access.sql")),
     },
+    Migration {
+        version: 11,
+        name: "substring_search",
+        destructive: true,
+        rebuilds: false,
+        up: Up::Sql(include_str!("substring_search.sql")),
+    },
 ];
 
 pub const LATEST: i64 = MIGRATIONS[MIGRATIONS.len() - 1].version;

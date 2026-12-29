@@ -496,3 +496,16 @@ test("S6 large table scan count is unchanged with 100,000 messages and jobs", as
   assert.equal(before.largeTableScans.length, BUDGET.largeTableScans);
   assert.deepEqual(populated.largeTableScans, before.largeTableScans);
 });
+
+test("only pure FTS sync is exempt", () => {
+  const found = inspectSchema(`${PARENTS}
+    CREATE VIRTUAL TABLE sample_fts USING fts5(body);
+    CREATE TRIGGER pure AFTER INSERT ON messages BEGIN
+      INSERT INTO sample_fts(body) VALUES(new.body);
+    END;
+    CREATE TRIGGER mixed AFTER INSERT ON messages BEGIN
+      INSERT INTO sample_fts(body) VALUES(new.body);
+      DELETE FROM threads;
+    END;`);
+  assert.deepEqual(found.triggers, ["mixed"]);
+});
