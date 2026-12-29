@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import {
+  CHROME_FOLDER,
   DEFAULT_APP_BINARY,
   DEV_PROFILE_SUBPATH,
   KEYCHAIN_SERVICE,
@@ -27,23 +28,25 @@ test("parseQaArgs supports --keep, --no-ssh, and --app", () => {
   assert.throws(() => parseQaArgs(["--app"]), /Pass a binary path/);
 });
 
-test("buildCleanEnv strips isolation variables and replaces HOME", () => {
+test("buildCleanEnv strips isolation variables and moves every home lookup to the temp home", () => {
   const env = buildCleanEnv(
     {
       PATH: "/usr/bin",
       HOME: "/Users/real",
+      CFFIXED_USER_HOME: "/Users/real",
       T2E_PROFILE_ROOT: "/tmp/old-profile",
       T2E_DEV_INSTANCE: "1",
     },
     "/tmp/qa-home",
   );
   assert.equal(env.HOME, "/tmp/qa-home");
+  assert.equal(env.CFFIXED_USER_HOME, "/tmp/qa-home");
   assert.equal(env.PATH, "/usr/bin");
   assert.equal("T2E_PROFILE_ROOT" in env, false);
   assert.equal("T2E_DEV_INSTANCE" in env, false);
 });
 
-test("prepareTempHome symlinks keychains, security plist, and optional .ssh only when present", async (t) => {
+test("prepareTempHome symlinks keychains, security plist, the Chrome profile list, and optional .ssh only when present", async (t) => {
   const fixture = await mkdtemp(join(tmpdir(), "t2e-qa-fixture-"));
   t.after(() => rm(fixture, { recursive: true, force: true }));
 
@@ -53,6 +56,8 @@ test("prepareTempHome symlinks keychains, security plist, and optional .ssh only
   await mkdir(join(realHome, "Library/Preferences"), { recursive: true });
   await writeFile(join(realHome, "Library/Preferences/com.apple.security.plist"), "plist");
   await mkdir(join(realHome, ".ssh"), { recursive: true });
+  await mkdir(join(realHome, CHROME_FOLDER), { recursive: true });
+  await writeFile(join(realHome, CHROME_FOLDER, "Local State"), "{}");
   await mkdir(baseDir, { recursive: true });
 
   const withSsh = await prepareTempHome({ realHome, baseDir, ssh: true });
@@ -65,6 +70,14 @@ test("prepareTempHome symlinks keychains, security plist, and optional .ssh only
     join(realHome, "Library/Preferences/com.apple.security.plist"),
   );
   assert.equal(await readlink(join(withSsh, ".ssh")), join(realHome, ".ssh"));
+  assert.equal(
+    await readlink(join(withSsh, CHROME_FOLDER, "Local State")),
+    join(realHome, CHROME_FOLDER, "Local State"),
+  );
+  assert.ok(
+    (await lstat(join(withSsh, CHROME_FOLDER))).isDirectory(),
+    "the Chrome folder itself stays in the temp home so host registration never reaches Chrome",
+  );
 
   const withoutSsh = await prepareTempHome({ realHome, baseDir, ssh: false });
   await assert.rejects(() => lstat(join(withoutSsh, ".ssh")), { code: "ENOENT" });
@@ -72,6 +85,11 @@ test("prepareTempHome symlinks keychains, security plist, and optional .ssh only
     await readlink(join(withoutSsh, "Library/Keychains")),
     join(realHome, "Library/Keychains"),
   );
+
+  const bareHome = join(fixture, "bare-home");
+  await mkdir(bareHome, { recursive: true });
+  const withoutChrome = await prepareTempHome({ realHome: bareHome, baseDir, ssh: true });
+  await assert.rejects(() => lstat(join(withoutChrome, CHROME_FOLDER)), { code: "ENOENT" });
 });
 
 test("cleanupTempHome removes temp dir and deletes matching keychain hash unless --keep is set", async (t) => {

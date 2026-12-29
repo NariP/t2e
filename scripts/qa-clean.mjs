@@ -2,7 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const REPO_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -12,6 +12,9 @@ export const DEFAULT_APP_BINARY = join(
 );
 export const KEYCHAIN_SERVICE = "app.t2e.vault.wrapping-key";
 export const DEV_PROFILE_SUBPATH = "Library/Application Support/app.t2e.desktop.dev";
+export const CHROME_FOLDER = "Library/Application Support/Google/Chrome";
+const CHROME_NOTICE =
+  "Chrome pairing cannot finish in this run: Chrome starts the T2E host with your own home folder, so the host reaches the installed app instead of this profile. Check a full pairing in a separate macOS user account.";
 
 export function parseQaArgs(argv) {
   let keep = false;
@@ -43,7 +46,7 @@ export function parseQaArgs(argv) {
 
 export function buildCleanEnv(baseEnv, tempHome) {
   const { T2E_PROFILE_ROOT: _profile, T2E_DEV_INSTANCE: _dev, ...rest } = baseEnv;
-  return { ...rest, HOME: tempHome };
+  return { ...rest, HOME: tempHome, CFFIXED_USER_HOME: tempHome };
 }
 
 export function keychainAccountHash(profilePath) {
@@ -70,18 +73,17 @@ export async function prepareTempHome({
   await mkdir(join(tempHome, "Library/Preferences"), { recursive: true });
 
   const links = [
-    ["Library/Keychains", "Library/Keychains"],
-    [
-      "Library/Preferences/com.apple.security.plist",
-      "Library/Preferences/com.apple.security.plist",
-    ],
+    "Library/Keychains",
+    "Library/Preferences/com.apple.security.plist",
+    join(CHROME_FOLDER, "Local State"),
   ];
-  if (ssh) links.push([".ssh", ".ssh"]);
+  if (ssh) links.push(".ssh");
 
-  for (const [sourceRel, targetRel] of links) {
-    const source = join(realHome, sourceRel);
+  for (const path of links) {
+    const source = join(realHome, path);
     if (await exists(source)) {
-      await symlink(source, join(tempHome, targetRel));
+      await mkdir(dirname(join(tempHome, path)), { recursive: true });
+      await symlink(source, join(tempHome, path));
     }
   }
   return tempHome;
@@ -117,7 +119,7 @@ export async function runQaClean(argv = process.argv.slice(2)) {
   }
   const tempHome = await prepareTempHome({ ssh: options.ssh });
   const env = buildCleanEnv(process.env, tempHome);
-  process.stdout.write(`Starting clean QA profile at ${tempHome}\n`);
+  process.stdout.write(`Starting clean QA profile at ${tempHome}\n${CHROME_NOTICE}\n`);
   try {
     await new Promise((done, reject) => {
       const child = spawn(options.app, [], { env, stdio: "inherit" });
