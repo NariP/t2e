@@ -12,6 +12,75 @@ use std::sync::{LazyLock, Mutex, MutexGuard};
 
 mod commands;
 pub use commands::*;
+
+impl PackStatus {
+    pub(crate) fn choices(&self) -> String {
+        let mut options = vec!["en (English)".to_owned(), "ko (Korean)".to_owned()];
+        options.extend(
+            self.packs
+                .iter()
+                .map(|pack| format!("{} ({})", pack.code, pack.name)),
+        );
+        options.join(" | ")
+    }
+
+    pub(crate) fn name(&self, code: &str) -> Option<&str> {
+        match code {
+            "en" => Some("English"),
+            "ko" => Some("Korean"),
+            _ => self
+                .packs
+                .iter()
+                .find(|p| p.code == code)
+                .map(|p| p.name.as_str()),
+        }
+    }
+
+    pub(crate) fn active_code(&self) -> &str {
+        &self.active
+    }
+    pub(crate) fn job(&self) -> Option<&PackJob> {
+        self.job.as_ref()
+    }
+}
+
+pub(crate) fn current_code(root: &ProfileRoot) -> String {
+    current(root).unwrap_or_else(|| Language::read(&root.0).code().to_owned())
+}
+
+pub(crate) fn chat_status(root: &ProfileRoot) -> Result<PackStatus, String> {
+    commands::manager().status(root, &SENTENCES, false)
+}
+
+pub(crate) fn chat_choose(root: &ProfileRoot, code: &str) -> Result<(), String> {
+    commands::manager().choose(root, code)?;
+    commands::choice();
+    Ok(())
+}
+
+pub(crate) fn chat_create(root: &ProfileRoot, name: &str) -> Result<String, String> {
+    let request = Request {
+        mode: "create".into(),
+        code: String::new(),
+        name: name.into(),
+    };
+    let pack = target(root, &request)?;
+    commands::start(root, commands::manager(), request)?;
+    Ok(pack.name)
+}
+
+pub(crate) fn chat_delete(root: &ProfileRoot, code: &str) -> Result<(), String> {
+    commands::manager().delete(root, code)?;
+    commands::choice();
+    Ok(())
+}
+
+pub(crate) fn chat_cancel(root: &ProfileRoot) -> Result<(), String> {
+    let jobs = commands::manager();
+    commands::stop(root, &jobs);
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "../pack_tests.rs"]
 mod tests;
@@ -107,7 +176,7 @@ pub struct PackJob {
     name: String,
     done: usize,
     total: usize,
-    running: bool,
+    pub(crate) running: bool,
 }
 #[derive(Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -125,7 +194,7 @@ pub struct PackStatus {
     connected: bool,
     active: String,
     total: usize,
-    error: Option<String>,
+    pub(crate) error: Option<String>,
 }
 
 #[derive(Default)]
@@ -325,7 +394,7 @@ impl Manager {
     ) -> Result<PackStatus, String> {
         let state = self.lock();
         let packs = list(root, catalog)?;
-        let active = current(root).unwrap_or_else(|| Language::read(&root.0).code().to_owned());
+        let active = current_code(root);
         let job = saved_work(root)?.map(|checkpoint| PackJob {
             name: checkpoint.pack.name,
             code: checkpoint.pack.code,

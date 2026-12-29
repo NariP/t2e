@@ -5036,6 +5036,7 @@
     "Bots that used this preset go back to the default preset": [],
     "Bots to hide": [],
     "Briefing": [],
+    "Cancellation requested.": [],
     "Cannot read Git author settings.": [],
     "Change Git authors": [],
     "Change Git settings separately.": [],
@@ -5106,6 +5107,12 @@
     "Choose an organization first.": [],
     "Choose an organization to run this task.": [],
     "Choose another deployment or check the console for the result because a run was already requested for this target.": [],
+    "Choose from {choices}.": [
+      "choices"
+    ],
+    "Choose one of these languages: {choices}.": [
+      "choices"
+    ],
     "Choose rollback or dismiss.": [],
     "Choose the Chrome profile to open links from this organization. This choice will be remembered.": [],
     "Choose the bot's organization or projects in that organization.": [],
@@ -5181,6 +5188,10 @@
     "Couldn't save the follow-up request.": [],
     "Couldn't save the waiting message.": [],
     "Couldn't start a Tii Overlay session.": [],
+    "Create language pack": [],
+    "Create the {name} language pack? This counts toward your light AI usage limit.": [
+      "name"
+    ],
     "Create work project · {shown_name}": [
       "shown_name"
     ],
@@ -5196,7 +5207,12 @@
     "Default Git author": [],
     "Delete": [],
     "Delete 1 chat": [],
+    "Delete language pack": [],
     "Delete preview · {name}": [
+      "name"
+    ],
+    "Delete the {name} language pack ({code})?": [
+      "code",
       "name"
     ],
     "Delete {count} chats": [
@@ -5204,6 +5220,9 @@
     ],
     "Deleted 1 chat.": [],
     "Deleted chats and attachments can't be restored.": [],
+    "Deleted the {code} language pack.": [
+      "code"
+    ],
     "Deleted {count} chats.": [
       "count"
     ],
@@ -5310,6 +5329,7 @@
     "No bots use it": [],
     "No chat is running.": [],
     "No check has run yet.": [],
+    "No language pack is being created.": [],
     "No task is running.": [],
     "None": [],
     "Not a Git repository.": [],
@@ -5465,6 +5485,9 @@
       "count"
     ],
     "Start remote access automatically": [],
+    "Started creating the {name} language pack.": [
+      "name"
+    ],
     "Steps": [],
     "Stop the running work before clearing it.": [],
     "Stopped after repeating more than {max} times.": [

@@ -107,7 +107,7 @@ fn main() {
         .manage(storage::Maintenance::default())
         .manage(t2e::simulator::Simulator::shared().clone())
         .manage(t2e::external_logs::Monitor::default())
-        .manage(std::sync::Arc::new(t2e::language::packs::Manager::default()))
+        .manage(t2e::language::packs::manager())
         .manage(t2e::desktop_pet::Pet::default())
         .manage(t2e::command_bar::CommandBar::default())
         .manage(remote::Remote::shared().clone())
@@ -143,6 +143,7 @@ fn main() {
             };
             t2e::simulator::install(&root.0).map_err(std::io::Error::other)?;
             t2e::simulator::use_resources(app.path().resource_dir()?.join("simulator"));
+            t2e::language::packs::attach(app.handle().clone());
             t2e::browser::attach(app.handle().clone());
             t2e::agent_desktop::use_binary(
                 app.path()

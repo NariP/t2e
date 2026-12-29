@@ -1042,3 +1042,133 @@ fn typed_settings_use_both_languages_and_reject_similar_values() {
         }
     }
 }
+
+fn pack_chat(action: &str, read_only: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let profile = crate::profile::ProfileRoot(root.into());
+    profile
+        .write("onboarding", &json!({"runner":"codex","language":"en"}))
+        .unwrap();
+    std::fs::create_dir(root.join("language-packs")).unwrap();
+    let file = root.join("language-packs/ja.json");
+    std::fs::write(
+        &file,
+        json!({"code":"ja","name":"Japanese","entries":{"Language":"Lang"}}).to_string(),
+    )
+    .unwrap();
+    let mut db = database(root).unwrap();
+    let space = model::mutate(
+        &mut db,
+        serde_json::from_value(json!({"kind":"connectProject","path":root,"org":"personal"}))
+            .unwrap(),
+    )
+    .unwrap();
+    let thread = model::new_thread(&db, space["id"].as_str().unwrap(), "Packs").unwrap();
+    let options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    let invoke = |args: Value| {
+        crate::workspace::tools::call(
+            &super::Context {
+                db: &db,
+                root,
+                thread: &thread,
+                options: &options,
+                notify: &|_| {},
+                read_only,
+            },
+            "settings",
+            &args,
+        )
+    };
+    let change = |v: &str| json!({"changes":[{"key":"language","value":v}]});
+    let list = || invoke(json!({"key":"language"}));
+    let approve = |v: &str| {
+        let mut args = change(v);
+        let ask = invoke(args.clone());
+        assert!(ask["approvalRequired"]["token"].is_string(), "{ask}");
+        assert!(file.exists());
+        args["confirmToken"] = ask["approvalRequired"]["token"].clone();
+        invoke(args)
+    };
+    match action {
+        "list" => {
+            let row = list()["settings"][0].clone();
+            for code in ["en", "ko", "ja", "Japanese"] {
+                assert!(row["choices"].as_str().unwrap().contains(code), "{row}");
+            }
+            assert_eq!(row["value"], "en");
+        }
+        "choose" => {
+            assert_eq!(invoke(change("ja"))["values"]["language"], "ja");
+            assert!(list()["show"].as_str().unwrap().contains("Japanese"));
+            assert_eq!(
+                profile.read("onboarding").unwrap().unwrap()["languagePack"],
+                "ja"
+            );
+            assert!(invoke(change("xx"))["error"]
+                .as_str()
+                .unwrap()
+                .contains("ja"));
+            for code in ["ko", "en"] {
+                assert_eq!(invoke(change(code))["values"]["language"], code);
+            }
+        }
+        "create" => {
+            let ask = invoke(change("create:French"));
+            assert!(
+                ask["approvalRequired"]["details"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("AI usage")),
+                "{ask}"
+            );
+            assert!(list()["job"].is_null());
+            assert!(approve("create:French")["show"].is_string());
+            let state = list();
+            assert_eq!(state["job"]["code"], "fr");
+            assert_eq!(state["job"]["running"], true);
+            assert!(!state["settings"][0]["choices"]
+                .as_str()
+                .unwrap()
+                .contains("fr"));
+            assert!(invoke(change("cancel"))["show"].is_string());
+            assert_eq!(list()["job"]["running"], false);
+        }
+        "delete" => {
+            invoke(change("ja"));
+            assert_eq!(approve("delete:ja")["values"]["language"], "en");
+            assert!(!file.exists());
+        }
+        _ => {
+            for v in ["ko", "ja", "create:French", "delete:ja", "cancel"] {
+                let result = invoke(change(v));
+                assert!(
+                    result["error"]
+                        .as_str()
+                        .is_some_and(|s| s.contains("read-only")),
+                    "{result}"
+                );
+            }
+        }
+    }
+}
+#[test]
+fn the_language_setting_lists_english_korean_and_finished_packs() {
+    pack_chat("list", false)
+}
+#[test]
+fn choosing_a_finished_pack_switches_and_an_unknown_code_is_refused() {
+    pack_chat("choose", false)
+}
+#[test]
+fn creating_a_pack_asks_first_and_a_running_creation_can_be_cancelled() {
+    pack_chat("create", false)
+}
+#[test]
+fn deleting_a_pack_asks_first_and_returns_to_english_when_it_was_in_use() {
+    pack_chat("delete", false)
+}
+#[test]
+fn a_read_only_chat_can_only_look_at_the_language_and_packs() {
+    pack_chat("read", true)
+}

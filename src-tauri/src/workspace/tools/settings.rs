@@ -1,7 +1,7 @@
 use super::{approval, error, Context, Result};
 use crate::artifacts::manifest::{Content, SettingKind};
-use crate::language::words;
 use crate::language::Language;
+use crate::language::{packs, words};
 use crate::onboarding::RunnerId;
 use crate::profile::ProfileRoot;
 use serde_json::{json, Map, Value};
@@ -319,7 +319,7 @@ fn catalog(
             ),
             "on | off",
         ),
-        item("language", text("Language", "언어"), "en | ko"),
+        item("language", text("Language", "언어"), ""),
         item(
             "remote.enabled",
             text("Remote access", "원격 연결"),
@@ -676,7 +676,7 @@ where
     language: Language,
     profile: ProfileRoot,
     preferences: Value,
-    onboarding: Value,
+    selected_language: String,
     organizations: Value,
     addon_settings: Value,
     addon_fields: Vec<AddonField>,
@@ -711,10 +711,7 @@ where
         } else {
             BTreeSet::new()
         };
-        let onboarding = profile
-            .read("onboarding")
-            .map_err(error)?
-            .unwrap_or(json!({}));
+        let selected_language = packs::current_code(&profile);
         let organizations = load_organizations(&profile)?;
         let addon_settings = profile
             .read("addon-settings")
@@ -732,7 +729,7 @@ where
             language: Language::read(ctx.root),
             profile,
             preferences,
-            onboarding,
+            selected_language,
             organizations,
             addon_settings,
             addon_fields,
@@ -856,10 +853,7 @@ where
             "privacy.organizations" => list_text(&p["privacy"]["organizations"]),
             "privacy.bots" => list_text(&p["privacy"]["bots"]),
             "privacy.shared" => on(p["privacy"]["shared"] != false),
-            "language" => match self.onboarding["language"].as_str() {
-                Some("ko") => "ko".into(),
-                _ => "en".into(),
-            },
+            "language" => self.selected_language.clone(),
             "addon.pet.window" => on(self.pet),
             "remote.enabled" => on(self.remote_connected()),
             "remote.restore" => on(match self.remote {
@@ -1174,16 +1168,18 @@ where
                 }
                 p["privacy"][key.trim_start_matches("privacy.")] = json!(ids);
             }
-            "language" => match raw {
-                "en" | "ko" => {
-                    self.onboarding["language"] = json!(raw);
-                    if let Some(settings) = self.onboarding.as_object_mut() {
-                        settings.remove("languagePack");
-                    }
-                    return Ok(Applied::GuideAndMenu);
+            "language" => {
+                let status = packs::chat_status(&self.profile)?;
+                if status.name(raw).is_none() {
+                    return Err(self.language.fill(
+                        "Choose one of these languages: {choices}.",
+                        "다음 언어 중 하나를 골라 주세요: {choices}.",
+                        &[("choices", &status.choices())],
+                    ));
                 }
-                _ => return Err("Use en or ko.".into()),
-            },
+                self.selected_language = raw.into();
+                return Ok(Applied::GuideAndMenu);
+            }
             "addon.pet.window" => {
                 self.pet = truth(raw)?;
                 return Ok(Applied::PetWindow);
@@ -1289,10 +1285,7 @@ where
                     .profile
                     .write("preferences", &self.preferences)
                     .map_err(error)?,
-                "onboarding" => self
-                    .profile
-                    .write("onboarding", &self.onboarding)
-                    .map_err(error)?,
+                "onboarding" => packs::chat_choose(&self.profile, &self.selected_language)?,
                 "organizations" => self
                     .profile
                     .write("organizations", &self.organizations)
@@ -1353,6 +1346,19 @@ pub(super) fn call_with_remote(
     remote_set: impl FnMut(&std::path::Path, bool) -> Result<()>,
 ) -> Result<Value> {
     let changes = requested(args);
+    for (key, value) in &changes {
+        if key == "language"
+            && (value.starts_with("create:") || value.starts_with("delete:") || value == "cancel")
+        {
+            if ctx.read_only {
+                return Err("This conversation is read-only; it cannot change settings.".into());
+            }
+            if changes.len() != 1 {
+                return Err("Submit each language pack action separately.".into());
+            }
+            return pack_action(ctx, args, value);
+        }
+    }
     if args["key"] == "chrome.links" || changes.iter().any(|(key, _)| key == "chrome.links") {
         if !changes.is_empty() && ctx.read_only {
             return Err("This conversation is read-only; it cannot change settings.".into());
@@ -1431,8 +1437,23 @@ pub(super) fn call_with_remote(
             .filter(|i| only.as_deref().is_none_or(|k| k == i.key))
         {
             let value = store.get(&i.key)?;
-            let choices = choices_for(&i.key, i.choices);
             show.push_str(&format!("\n- {} ({}): {}", i.label, i.key, value));
+            let choices = if i.key == "language" {
+                let status = packs::chat_status(&store.profile)?;
+                if let Some(name) = status.name(&value) {
+                    show.push_str(&format!(" · {name}"));
+                }
+                let choices = status.choices();
+                show.push_str(" · ");
+                show.push_str(&language.fill(
+                    "Choose from {choices}.",
+                    "{choices} 중에서 고를 수 있어요.",
+                    &[("choices", &choices)],
+                ));
+                choices
+            } else {
+                choices_for(&i.key, i.choices)
+            };
             rows.push(json!({"key":i.key,"label":i.label,"value":value,"choices":choices}));
         }
         if only.is_none() {
@@ -1456,7 +1477,13 @@ pub(super) fn call_with_remote(
         if rows.is_empty() {
             label(only.as_deref().unwrap_or(""))?;
         }
-        return Ok(json!({"settings":rows,"show":show}));
+        let mut result = json!({"settings":rows,"show":show});
+        if only.as_deref() == Some("language") || only.is_none() {
+            let status = packs::chat_status(&store.profile)?;
+            result["job"] = json!(status.job());
+            result["packError"] = json!(status.error);
+        }
+        return Ok(result);
     }
     if ctx.read_only {
         return Err("This conversation is read-only; it cannot change settings.".into());
@@ -1533,6 +1560,82 @@ pub(super) fn call_with_remote(
     store.save()?;
     Ok(json!({"changed":rows,"values":seen,"show":show}))
 }
+fn pack_action(ctx: &Context, args: &Value, value: &str) -> Result<Value> {
+    let root = ProfileRoot(ctx.root.into());
+    let language = Language::read(ctx.root);
+    let status = packs::chat_status(&root)?;
+    let show = if value == "cancel" {
+        if status.job().is_none_or(|job| !job.running) {
+            return Err(language
+                .text(
+                    "No language pack is being created.",
+                    "만드는 중인 언어팩이 없어요.",
+                )
+                .into());
+        }
+        packs::chat_cancel(&root)?;
+        language
+            .text("Cancellation requested.", "취소를 요청했어요.")
+            .to_owned()
+    } else {
+        let (action, key) = value.split_once(':').ok_or("Specify a language.")?;
+        let (title, details) = if action == "create" {
+            (
+                language.text("Create language pack", "언어팩 만들기"),
+                language.fill(
+                    "Create the {name} language pack? This counts toward your light AI usage limit.",
+                    "{name} 언어팩을 만들면 가벼움 등급 AI 사용량이 차감돼요.",
+                    &[("name", &key)],
+                ),
+            )
+        } else {
+            let name = status
+                .name(key)
+                .filter(|_| !matches!(key, "en" | "ko"))
+                .ok_or("Choose an installed language pack.")?;
+            (
+                language.text("Delete language pack", "언어팩 지우기"),
+                language.fill(
+                    "Delete the {name} language pack ({code})?",
+                    "{name} 언어팩({code})을 지울까요?",
+                    &[("name", &name), ("code", &key)],
+                ),
+            )
+        };
+        let call = json!({"language":value}).to_string();
+        if let Some(ask) = approval::granted(
+            ctx,
+            args,
+            approval::Ask {
+                tool: "settings",
+                call: &call,
+                title: title.into(),
+                details,
+                operation: "update",
+            },
+        )? {
+            return Ok(ask);
+        }
+        if action == "create" {
+            let name = packs::chat_create(&root, key)?;
+            language.fill(
+                "Started creating the {name} language pack.",
+                "{name} 언어팩을 만들기 시작했어요.",
+                &[("name", &name)],
+            )
+        } else {
+            packs::chat_delete(&root, key)?;
+            Language::read(ctx.root).fill(
+                "Deleted the {code} language pack.",
+                "{code} 언어팩을 지웠어요.",
+                &[("code", &key)],
+            )
+        }
+    };
+    let current = packs::chat_status(&root)?;
+    Ok(json!({"show":show,"values":{"language":current.active_code()},"job":current.job()}))
+}
+
 pub(super) fn call(ctx: &Context, args: &Value) -> Result<Value> {
     call_with_remote(
         ctx,

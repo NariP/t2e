@@ -3,6 +3,63 @@ use crate::workspace::model::fallback::{LocalRunnerReadiness, RunnerReadiness};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
 
+static APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+
+pub fn attach(app: AppHandle) {
+    let _ = APP.set(app);
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_JOBS: Arc<Manager> = Arc::default();
+    static PENDING: std::cell::RefCell<Option<Work>> = const { std::cell::RefCell::new(None) };
+}
+
+pub fn manager() -> Arc<Manager> {
+    #[cfg(test)]
+    {
+        TEST_JOBS.with(Arc::clone)
+    }
+    #[cfg(not(test))]
+    {
+        static JOBS: std::sync::LazyLock<Arc<Manager>> = std::sync::LazyLock::new(Arc::default);
+        Arc::clone(&JOBS)
+    }
+}
+
+pub(super) fn choice() {
+    if let Some(app) = APP.get() {
+        announce(app, "choice");
+    }
+}
+
+pub(super) fn start(
+    root: &ProfileRoot,
+    jobs: Arc<Manager>,
+    request: Request,
+) -> Result<(), String> {
+    #[cfg(test)]
+    {
+        let work = jobs.begin(root, &SENTENCES, request, true)?;
+        PENDING.with(|slot| slot.replace(Some(work)));
+        Ok(())
+    }
+    #[cfg(not(test))]
+    {
+        let app = APP.get().ok_or_else(|| connected_first(root))?;
+        launch(app.clone(), root, jobs, request)
+    }
+}
+
+pub(super) fn stop(root: &ProfileRoot, jobs: &Manager) {
+    jobs.cancel();
+    #[cfg(test)]
+    if let Some(work) = PENDING.with(|slot| slot.take()) {
+        let _ = jobs.process(root, work, |_, _| panic!("Unexpected AI request"), |_| {});
+    }
+    let _ = root;
+}
+
 fn announce(app: &AppHandle, kind: &str) {
     let _ = app.emit("t2e:language-packs", json!({"kind":kind}));
 }
@@ -26,7 +83,16 @@ pub fn start_language_pack(
     jobs: State<'_, Arc<Manager>>,
     request: Request,
 ) -> Result<(), String> {
-    let work = jobs.begin(&root, &SENTENCES, request, connected(&root))?;
+    launch(app, &root, jobs.inner().clone(), request)
+}
+
+fn launch(
+    app: AppHandle,
+    root: &ProfileRoot,
+    manager: Arc<Manager>,
+    request: Request,
+) -> Result<(), String> {
+    let work = manager.begin(root, &SENTENCES, request, connected(root))?;
     let job = PackJob {
         code: work.checkpoint.pack.code.clone(),
         name: work.checkpoint.pack.name.clone(),
@@ -35,7 +101,7 @@ pub fn start_language_pack(
         running: true,
     };
     let root = ProfileRoot(root.0.clone());
-    let manager = jobs.inner().clone();
+
     announce(&app, "started");
     std::thread::spawn(move || {
         let result = manager.process(
