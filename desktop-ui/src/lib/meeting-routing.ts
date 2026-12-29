@@ -2,7 +2,7 @@ import { type MentionOptions, type PeerMentionRow, matchMentionTargets } from ".
 import type { BotRow } from "./bots.ts";
 import { displayLanguage } from "./error-text.ts";
 
-export function findMentionedTargets(
+function findMentionedTargets(
   bots: readonly BotRow[],
   peers: readonly PeerMentionRow[],
   text: string,

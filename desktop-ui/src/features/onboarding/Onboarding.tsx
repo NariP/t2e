@@ -7,8 +7,7 @@ import { Label } from "@/components/ui/label";
 import { clearFailure, notifyFailure } from "@/components/ui/toast";
 import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
-import { displayLanguage } from "@/lib/error-text";
-import { ignoreOptional } from "@/lib/error-text";
+import { displayLanguage, ignoreOptional } from "@/lib/error-text";
 import { useHide } from "@/lib/hide-mode";
 import { useHostEvent } from "@/lib/host-events";
 import { usePacks } from "@/lib/language-packs";
@@ -129,7 +128,7 @@ export function BrowserConnections({ organization }: { organization?: string } =
 
 export function Onboarding({
   embedded = false,
-  language: displayLanguage = "en",
+  language: shownLanguage = "en",
   button: Action = Button,
   input: CodeInput = Input,
   providerIcon: ProviderIcon,
@@ -230,7 +229,7 @@ export function Onboarding({
     if (activeLoginRef.current?.id === payload.id) applyLoginEvent(payload);
   });
 
-  const selectedLanguage = state?.language ?? displayLanguage;
+  const selectedLanguage = state?.language ?? shownLanguage;
   const t = textFor(selectedLanguage);
   if (error != null)
     return (
@@ -411,9 +410,7 @@ export function Onboarding({
                   key={value}
                   variant="outline"
                   disabled={task.busy}
-                  aria-pressed={
-                    !state.languagePack && (state.language ?? displayLanguage) === value
-                  }
+                  aria-pressed={!state.languagePack && (state.language ?? shownLanguage) === value}
                   onClick={() => task.run(() => chooseLanguage(value))}
                 >
                   {LANGUAGE_NAMES[value]}
@@ -472,7 +469,7 @@ export function Onboarding({
           connect={() => selected && task.run(() => completeLogin(selected))}
           onContinueLanguage={() =>
             void task.run(async () => {
-              if (!state.language) await guide.language(displayLanguage);
+              if (!state.language) await guide.language(shownLanguage);
               setStep(3);
             })
           }

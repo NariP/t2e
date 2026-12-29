@@ -12,6 +12,8 @@ function botCoversProject(bot: BotRow, projectId?: string): boolean {
   return bot.scope.ids.includes(projectId);
 }
 
+const typedMention = (prompt: string) => /(?:^|\s)@([^\s@{}]*)$/.exec(prompt);
+
 export function matchMentionBots(
   bots: readonly BotRow[],
   prompt: string,
@@ -19,7 +21,7 @@ export function matchMentionBots(
   limit = 6,
 ): BotRow[] {
   if (options?.disabled) return [];
-  const mention = /(?:^|\s)@([^\s@{}]*)$/.exec(prompt)?.[1];
+  const mention = typedMention(prompt)?.[1];
   if (mention === undefined) return [];
   const query = mention.toLowerCase();
   const org = options?.org ?? "";
@@ -49,7 +51,7 @@ export type PeerMentionRow = {
 
 export type MentionOptions = { org?: string; projectId?: string; disabled?: boolean };
 
-export function peerCoversOrg(peer: PeerMentionRow, org?: string) {
+function peerCoversOrg(peer: PeerMentionRow, org?: string) {
   return !org || org === "all" || peer.org === org || !!peer.grants?.includes(org);
 }
 
@@ -60,7 +62,7 @@ export function matchMentionTargets(
   options?: MentionOptions,
   limit = 6,
 ) {
-  const query = /(?:^|\s)@([^\s@{}]*)$/.exec(prompt)?.[1]?.toLowerCase();
+  const query = typedMention(prompt)?.[1]?.toLowerCase();
   if (options?.disabled || query === undefined) return { bots: [], peers: [] };
   const org = options?.org === "all" ? "" : options?.org;
   return {
