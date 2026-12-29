@@ -8,6 +8,7 @@ type Definition<Id extends string> = {
   longName: string;
   onboardingName: string;
   program: string;
+  install: { command: string; docsUrl: string };
   login: string[];
   reviewer: Id;
   firstReviewer: Id;

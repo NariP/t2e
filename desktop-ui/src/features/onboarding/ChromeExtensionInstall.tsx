@@ -29,8 +29,8 @@ export function ChromeExtensionInstall({
       <summary>{t("Install the extension", "확장 설치")}</summary>
       <p className="text-[13px] leading-relaxed text-muted-foreground">
         {t(
-          "Extract the package if zipped, enable Developer mode in Chrome Extensions, then choose Load unpacked.",
-          "압축 파일이면 먼저 풀고, Chrome 확장 관리 화면에서 개발자 모드를 켜고 압축해제된 확장 프로그램을 로드하세요.",
+          "If the path is a .zip file, copy it out of the app and unzip it first. Then turn on Developer mode on Chrome's extensions page and choose Load unpacked.",
+          "경로가 .zip 파일이면 앱 밖으로 복사한 뒤 압축을 푸세요. 그다음 Chrome 확장 관리 화면에서 개발자 모드를 켜고 압축해제된 확장 프로그램을 로드하세요.",
         )}
       </p>
       <code>{packagePath}</code>

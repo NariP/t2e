@@ -1,31 +1,12 @@
 import { Button } from "@/components/ui/button";
-import { PROVIDERS } from "@/lib/providers";
+import { PROVIDERS, providerById } from "@/lib/providers";
 import { textFor } from "@/lib/translation";
 import type { RunnerId } from "./model";
 
-type InstallInfo = {
-  program: string;
-  command: string;
-  docsUrl: string;
-};
-
-const INSTALL_INFO: Record<RunnerId, InstallInfo> = {
-  claude: {
-    program: "Claude Code CLI (claude)",
-    command: "npm install -g @anthropic-ai/claude-code",
-    docsUrl: "https://docs.anthropic.com/en/docs/claude-code/overview",
-  },
-  codex: {
-    program: "Codex CLI (codex)",
-    command: "npm install -g @openai/codex",
-    docsUrl: "https://github.com/openai/codex",
-  },
-  gemini: {
-    program: "Gemini / Antigravity CLI (agy)",
-    command: "agy --version",
-    docsUrl: "https://ai.google.dev/gemini-api/docs",
-  },
-};
+function installTarget(id: RunnerId) {
+  const { onboardingName, program, install } = providerById[id];
+  return { name: `${onboardingName} CLI (${program})`, ...install };
+}
 
 export function CliInstallGuide({
   language,
@@ -58,10 +39,10 @@ export function CliInstallGuide({
       </p>
       <ul className="m-0 flex list-none flex-col gap-2 p-0">
         {targets.map((id) => {
-          const info = INSTALL_INFO[id];
+          const info = installTarget(id);
           return (
             <li key={id} className="flex flex-col gap-1">
-              <span className="font-medium text-foreground">{info.program}</span>
+              <span className="font-medium text-foreground">{info.name}</span>
               <code className="w-fit rounded bg-background px-2 py-0.5 text-[12px]">
                 {info.command}
               </code>

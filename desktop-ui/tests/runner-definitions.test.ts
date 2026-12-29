@@ -3,6 +3,27 @@ import { test } from "node:test";
 import * as providers from "../src/features/onboarding/runner-definitions.ts";
 import type { TierKey } from "../src/lib/model-tiers.ts";
 
+test("every runner declares the install command and guide the connection guide shows", () => {
+  assert.deepEqual(
+    providers.runnerDefinitions.map((d) => [d.id, d.install.command, d.install.docsUrl]),
+    [
+      [
+        "claude",
+        "npm install -g @anthropic-ai/claude-code",
+        "https://docs.anthropic.com/en/docs/claude-code/overview",
+      ],
+      ["codex", "npm install -g @openai/codex", "https://github.com/openai/codex"],
+      [
+        "gemini",
+        "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+        "https://antigravity.google/docs/getting-started?tab=cli",
+      ],
+    ],
+  );
+  for (const { program, install } of providers.runnerDefinitions)
+    assert.ok(!install.command.startsWith(`${program} `), "an install command installs the CLI");
+});
+
 test("runner order, names, login, reviewers and tier cells match the shipped values", () => {
   assert.deepEqual(providers.PROVIDERS, ["claude", "codex", "gemini"]);
   const expected = [

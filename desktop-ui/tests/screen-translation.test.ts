@@ -106,7 +106,7 @@ const expected = {
   "features/inbox/source-registration.ts": ["Choose a bound account for this source."],
   "features/onboarding/ChromeExtensionInstall.tsx": [
     "Install the extension",
-    "Extract the package if zipped, enable Developer mode in Chrome Extensions, then choose Load unpacked.",
+    "If the path is a .zip file, copy it out of the app and unzip it first. Then turn on Developer mode on Chrome's extensions page and choose Load unpacked.",
     "Open in Finder",
     "Copied",
     "Copy path",

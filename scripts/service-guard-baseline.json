@@ -21,7 +21,6 @@
     "desktop-ui/src/features/artifacts/GoogleAccount.tsx": 11,
     "desktop-ui/src/features/artifacts/TelegramAccount.tsx": 2,
     "desktop-ui/src/features/jobs/worker.ts": 2,
-    "desktop-ui/src/features/onboarding/CliInstallGuide.tsx": 2,
     "desktop-ui/src/features/onboarding/GuideStepper.tsx": 2,
     "desktop-ui/src/features/organizations/git-policy.ts": 5,
     "desktop-ui/src/features/organizations/GitHubLogin.tsx": 6,

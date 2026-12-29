@@ -114,6 +114,10 @@ test("the guide continues in the same dialog after the AI connects; choosing the
     .map((node) => node.textContent.trim())
     .find((text) => /^[A-Za-z0-9_-]{8,}$/.test(text));
   assert.ok(code);
+  assert.match(
+    dialog.querySelector("details").textContent,
+    /경로가 \.zip 파일이면 앱 밖으로 복사한 뒤 압축을 푸세요\./,
+  );
   const started = app.backend.calls.filter((call) => call.command === "chrome_pair_start");
   assert.deepEqual(JSON.parse(JSON.stringify(started.map((call) => call.args))), [
     { organizationId: "personal", profileId: "Profile 1" },

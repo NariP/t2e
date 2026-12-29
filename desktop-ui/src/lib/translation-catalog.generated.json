@@ -1511,7 +1511,6 @@
     "External peers": [],
     "External terminal": [],
     "Extra screens and action modules installed in this profile.": [],
-    "Extract the package if zipped, enable Developer mode in Chrome Extensions, then choose Load unpacked.": [],
     "Fact": [],
     "Failed": [],
     "Failed task": [],
@@ -1707,6 +1706,7 @@
     "If it fails or stops": [],
     "If it succeeds": [],
     "If missing or at the limit →": [],
+    "If the path is a .zip file, copy it out of the app and unzip it first. Then turn on Developer mode on Chrome's extensions page and choose Load unpacked.": [],
     "If {condition}": [
       "condition"
     ],

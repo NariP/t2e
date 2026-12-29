@@ -233,6 +233,21 @@ test("uninstalled CLIs are labeled separately and show install guidance instead 
   assert.equal(codex.querySelector(".guide-provider-status")?.textContent, "설치 필요");
   const guide = view.doc.querySelector(".connection-guide");
   assert.match(guide.textContent, /이 Mac에 설치된 AI CLI가 없어요/);
+  const commands = [...guide.querySelectorAll("code")].map((node) => node.textContent);
+  assert.deepEqual(commands, [
+    "npm install -g @anthropic-ai/claude-code",
+    "npm install -g @openai/codex",
+    "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+  ]);
+  assert.deepEqual(
+    [...guide.querySelectorAll("li a")].map((node) => node.getAttribute("href")),
+    [
+      "https://docs.anthropic.com/en/docs/claude-code/overview",
+      "https://github.com/openai/codex",
+      "https://antigravity.google/docs/getting-started?tab=cli",
+    ],
+  );
+  assert.match(guide.textContent, /Gemini \(Antigravity\) CLI \(agy\)/);
   await view.click("Codex");
   assert.ok(!view.calls.includes("onboarding_login_start"));
   assert.match(guide.textContent, /Codex CLI/);
