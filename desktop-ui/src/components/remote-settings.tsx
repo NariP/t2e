@@ -2,6 +2,7 @@ import { CopyButton } from "@/components/copy-button";
 import { ErrorLine } from "@/components/ui/error-line";
 import { useText } from "@/features/organizations/language";
 import { errorMessage, optionalRead } from "@/lib/error-text";
+import type { PairingCode } from "@/lib/ipc.generated";
 import { TAGS, tagLabel } from "@/lib/orgs";
 import { useAction } from "@/lib/use-action";
 import { useVisibleInterval } from "@/lib/use-event";
@@ -9,6 +10,7 @@ import { type Project, call, nativeWorkspace } from "@/lib/workspace";
 import { Check, Copy, Link2, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { RemoteDevices } from "./remote-devices";
+import { RemoteExternalCard } from "./remote-external-card";
 import { RemoteQrCode } from "./remote-qr-code";
 import {
   type RemoteStatus as Status,
@@ -16,13 +18,13 @@ import {
   remoteExecuteHelp,
   remoteToggleLabel,
   restoreHelp,
+  restoreLabel,
   toggleOrganization,
 } from "./remote-settings-policy";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import { Switch } from "./ui/switch";
 import "./remote.css";
-type PairCode = { id: string; code: string; expires: number };
 const failedRemote = {
   en: "Could not change remote access settings.",
   ko: "원격 연결 설정을 바꾸지 못했어요.",
@@ -33,7 +35,7 @@ export function RemoteSettings() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   const [execute, setExecute] = useState(false);
-  const [code, setCode] = useState<PairCode | null>(null);
+  const [code, setCode] = useState<PairingCode | null>(null);
   const [codeVisible, setCodeVisible] = useState(true);
   const [copied, setCopied] = useState(false);
   const [urlCopied, setUrlCopied] = useState(false);
@@ -108,13 +110,9 @@ export function RemoteSettings() {
   }
   const isConnected = Boolean(status?.enabled && status?.listening && status?.url);
   const hasSelection = selected.length > 0;
-  const canCreateCode = !busy && status?.enabled && hasSelection;
+  const canCreateCode = !busy && (status?.enabled || status?.externalEnabled) && hasSelection;
   const toggleLabel = remoteToggleLabel(t, Boolean(status?.enabled));
-  const executeHelp = remoteExecuteHelp(t, execute);
-  const autoStartLabel = t(
-    "Start remote access when the app opens",
-    "앱을 열 때 원격 연결 자동 시작",
-  );
+  const autoStartLabel = restoreLabel(t);
   return (
     <div className="remote-settings flex flex-col gap-9">
       <section className="settings-section">
@@ -188,7 +186,7 @@ export function RemoteSettings() {
               onChange={(enabled) =>
                 void act(async () => {
                   await call("remote_enable", { enabled });
-                  setCode(null);
+                  if (!status?.externalEnabled) setCode(null);
                 })
               }
             />
@@ -241,7 +239,7 @@ export function RemoteSettings() {
           </div>
         </div>
       </section>
-
+      <RemoteExternalCard status={status} busy={busy} act={act} />
       <section className="settings-section">
         <div className="settings-group-head">
           <div className="settings-head-group">
@@ -283,7 +281,7 @@ export function RemoteSettings() {
           <div className="settings-row">
             <div className="settings-label">
               <span>{t("Allow running tasks", "작업 실행 허용")}</span>
-              <small>{executeHelp}</small>
+              <small>{remoteExecuteHelp(t, execute)}</small>
             </div>
             <Switch
               label={t("Also allow running tasks", "작업 실행도 허용")}
@@ -386,7 +384,6 @@ export function RemoteSettings() {
           )}
         </div>
       </section>
-
       <RemoteDevices
         devices={status?.devices ?? []}
         projects={projects}

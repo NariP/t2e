@@ -286,6 +286,12 @@ if [ "$1" = status ]; then
   printf '{"BackendState":"%s","Self":{"DNSName":"local.example.ts.net."}}' "$state"
 elif [ "$1" = serve ] && [ "$2" = status ]; then
   if [ -e "$folder/route" ]; then cat "$folder/route"; else printf '{}'; fi
+elif [ "$1" = funnel ] && [ "$2" = --bg ]; then
+  echo "$*" >> "$folder/log"
+  printf '{"TCP":{"443":{"HTTPS":true}},"Web":{"local.example.ts.net:443":{"Handlers":{"/":{"Proxy":"%s"}}}},"AllowFunnel":{"local.example.ts.net:443":true}}' "$4" > "$folder/route"
+elif [ "$1" = funnel ] && [ "$3" = off ]; then
+  echo "$*" >> "$folder/log"
+  rm -f "$folder/route"
 elif [ "$1" = serve ] && [ "$2" = --bg ]; then
   echo "$*" >> "$folder/log"
   port=${3#--https=}
@@ -392,7 +398,7 @@ async fn enabling_remote_saves_restore_and_ports_and_disable_turns_off_only_our_
     std::fs::create_dir(&profile).unwrap();
     let _ = model::database(&profile).unwrap();
     let cli = fake_tailscale(dir.path());
-    let lock = std::sync::Mutex::new(None);
+    let lock = std::sync::Mutex::default();
     let control = |action| {
         super::control_with(
             Some(super::Host {
@@ -1151,7 +1157,7 @@ fn answering_an_expired_live_decision_from_phone_clears_it_and_reports_expiry() 
 async fn isolated_remote_enable_serves_on_loopback_without_tailscale_and_disable_stops_it() {
     let dir = tempdir().unwrap();
     let _ = model::database(dir.path()).unwrap();
-    let lock = std::sync::Mutex::new(None);
+    let lock = std::sync::Mutex::default();
     let resume = super::Host {
         answer: None,
         resume: std::sync::Arc::new(|_| {}),
@@ -1191,7 +1197,7 @@ async fn isolated_remote_enable_serves_on_loopback_without_tailscale_and_disable
 }
 
 fn remote_issue(root: &std::path::Path, request: serde_json::Value) -> Result<String, String> {
-    let lock = std::sync::Mutex::new(None);
+    let lock = std::sync::Mutex::default();
     let control = |action| {
         super::control_with(
             Some(super::Host {
@@ -1563,4 +1569,128 @@ fn the_tailscale_app_binary_is_asked_to_act_as_a_command() {
     let state = super::serve::status(fake.as_os_str(), &["status", "--json"]).unwrap();
 
     assert_eq!(state["BackendState"], "Running");
+}
+
+#[test]
+fn funnel_ownership_controls_registration_and_teardown() {
+    let target = "http://127.0.0.1:9000";
+    let mut config = json!({});
+    assert_eq!(
+        super::serve::funnel_owned(&config, "a.ts.net", target),
+        Ok(false)
+    );
+    config = json!({"TCP":{"443":{"HTTPS":true}},"Web":{"a.ts.net:443":{"Handlers":{"/":{"Proxy":target}}}},"AllowFunnel":{"a.ts.net:443":true}});
+    assert_eq!(
+        super::serve::funnel_owned(&config, "a.ts.net", target),
+        Ok(true)
+    );
+    assert!(super::serve::funnel_owned(&config, "a.ts.net", "other").is_err());
+    config["AllowFunnel"]["a.ts.net:443"] = json!(false);
+    assert!(super::serve::funnel_owned(&config, "a.ts.net", target).is_err());
+    assert!(super::serve::funnel_owned(
+        &json!({"TCP":{"443":{"TCPForward":"other"}}}),
+        "a.ts.net",
+        target
+    )
+    .is_err());
+}
+
+#[tokio::test]
+async fn independent_external_pairing_in_isolation() {
+    use super::Action::*;
+    let root = tempdir().unwrap();
+    let lock = std::sync::Mutex::default();
+    let run = |action| {
+        super::control_with(
+            Some(super::Host {
+                answer: None,
+                resume: std::sync::Arc::new(|_| {}),
+                app: None,
+            }),
+            &lock,
+            root.path().into(),
+            action,
+            None,
+        )
+    };
+    assert!(run(ExternalRestoreOnLaunch { enabled: true }).is_err());
+    let first = run(ExternalEnable).unwrap();
+    assert!(first["externalUrl"]
+        .as_str()
+        .unwrap()
+        .starts_with("http://127.0.0.1:"));
+    assert_eq!(first["externalRestoreOnLaunch"], false);
+    assert_eq!(
+        run(Issue {
+            organizations: None,
+            organization: Some("personal".into()),
+            writable: false
+        })
+        .unwrap()["code"]
+            .as_str()
+            .unwrap()
+            .len(),
+        8
+    );
+    let both = run(Enable).unwrap();
+    assert_ne!(both["url"], first["externalUrl"]);
+    assert_eq!(run(Disable).unwrap()["externalUrl"], first["externalUrl"]);
+    let phone = run(Enable).unwrap();
+    assert_eq!(run(ExternalDisable).unwrap()["url"], phone["url"]);
+    run(Disable).unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn funnel_restore_repair_and_safe_close() {
+    use super::Action::*;
+    use std::fs;
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("profile");
+    fs::create_dir(&root).unwrap();
+    let cli = fake_tailscale(dir.path());
+    let lock = std::sync::Mutex::default();
+    let run =
+        |action| super::control_with(None, &lock, root.clone(), action, Some(cli.as_os_str()));
+    let route = dir.path().join("route");
+    fs::write(&route, r#"{"TCP":{"443":{"TCPForward":"someone"}}}"#).unwrap();
+    assert_eq!(
+        run(ExternalEnable).unwrap_err(),
+        "Port 443 on Tailscale is already used by another service."
+    );
+    assert!(serve_log(dir.path()).is_empty());
+    fs::remove_file(&route).unwrap();
+    let enabled = run(ExternalEnable).unwrap();
+    assert_eq!(enabled["externalRestoreOnLaunch"], true);
+    assert_eq!(enabled["externalUrl"], "https://local.example.ts.net");
+    assert!(serve_log(dir.path())[0].starts_with("funnel --bg --https=443 http://127.0.0.1:"));
+    fs::remove_file(&route).unwrap();
+    assert!(lock
+        .lock()
+        .unwrap()
+        .external
+        .as_ref()
+        .unwrap()
+        .proxy
+        .ensure()
+        .unwrap());
+    let ours = fs::read_to_string(&route).unwrap();
+    fs::write(&route, ours.replace("127.0.0.1", "other")).unwrap();
+    run(ExternalDisable).unwrap();
+    assert!(route.exists());
+    fs::remove_file(&route).unwrap();
+    run(ExternalEnable).unwrap();
+    lock.lock().unwrap().external.take();
+    fs::remove_file(&route).unwrap();
+    fs::write(dir.path().join("down"), "").unwrap();
+    assert!(!super::external::restore_once(&root, &lock, cli.as_os_str()).unwrap());
+    assert!(run(Status).unwrap()["externalRestoreError"].is_string());
+    fs::remove_file(dir.path().join("down")).unwrap();
+    assert!(super::external::restore_once(&root, &lock, cli.as_os_str()).unwrap());
+    assert!(run(Status).unwrap()["externalRestoreError"].is_null());
+    run(ExternalDisable).unwrap();
+    assert_eq!(
+        serve_log(dir.path()).last().unwrap(),
+        "funnel --https=443 off"
+    );
 }

@@ -1023,6 +1023,7 @@
     "Copy answer": [],
     "Copy chat link": [],
     "Copy code": [],
+    "Copy external address": [],
     "Copy path": [],
     "Copy remote address": [],
     "Copy the address yourself.": [],
@@ -1494,6 +1495,7 @@
     "Exported folder: {folder}": [
       "folder"
     ],
+    "External connection": [],
     "External terminal": [],
     "Extra screens and action modules installed in this profile.": [],
     "Extract the package if zipped, enable Developer mode in Chrome Extensions, then choose Load unpacked.": [],
@@ -3255,6 +3257,7 @@
     "Start a new task": [],
     "Start condition": [],
     "Start cross-review": [],
+    "Start external connection when the app opens": [],
     "Start now": [],
     "Start remote access when the app opens": [],
     "Start time": [],
@@ -3360,6 +3363,7 @@
       "name"
     ],
     "Tail": [],
+    "Tailscale Funnel publishes a public address for Poppy and MCP. The phone web screen stays private.": [],
     "Tailscale connection confirmed": [],
     "Tailscale is on. Press Connect to connect the remote address.": [],
     "Tailscale route": [],
@@ -3640,6 +3644,7 @@
     "Turn it on or off any time with ⌘⇧H.": [],
     "Turn off": [],
     "Turn off collection": [],
+    "Turn off external connection": [],
     "Turn off remote access": [],
     "Turn off {name}": [
       "name"
@@ -3648,8 +3653,9 @@
       "name"
     ],
     "Turn on collection": [],
+    "Turn on external connection": [],
     "Turn on remote access": [],
-    "Turn on remote access first.": [],
+    "Turn on remote access or external connection first.": [],
     "Turn on the notification schedule": [],
     "Turn on {name}": [
       "name"
@@ -4850,6 +4856,7 @@
     ],
     "%Y-%m-%d %H:%M": [],
     "(none)": [],
+    "8-digit T2E pairing code (valid for 5 minutes)": [],
     "A built-in connector can't be replaced.": [],
     "A chat is replying, so nothing was archived.": [],
     "A connector ID appears more than once.": [],
@@ -4886,6 +4893,7 @@
     "All of {org_name}": [
       "org_name"
     ],
+    "Allow access": [],
     "Also hide what hidden bots did in other projects": [],
     "An improvement found in chat reactions.": [],
     "An isolated profile can't run your personal AI.": [],
@@ -5062,6 +5070,7 @@
     "Connect project · {display_name}": [
       "display_name"
     ],
+    "Connect to T2E": [],
     "Connected": [],
     "Connected · @{login}": [
       "login"
@@ -5134,6 +5143,7 @@
       "task"
     ],
     "Desktop pet (show on desktop)": [],
+    "Device name (optional)": [],
     "Disconnect GitHub": [],
     "Disconnect project · {name}": [
       "name"
@@ -5324,6 +5334,7 @@
     ],
     "Report": [],
     "Request the verification code to be sent again once, then open a new verification code card with ask_secret. Do not approve payments or transfers.": [],
+    "Requested scopes": [],
     "Restore": [],
     "Restore 1 chat": [],
     "Restore from Backup": [],
@@ -5498,6 +5509,7 @@
     "The page gave an invalid answer.": [],
     "The page script failed.": [],
     "The page took too long to answer.": [],
+    "The pairing code is invalid or expired.": [],
     "The parent chat was archived or deleted, so the design review was skipped.": [],
     "The previous run stopped at its usage limit, so a different runner continues. Don't repeat finished work. Check the chat and task history, then continue what is left.": [],
     "The private input card was filled. Don't read the values; continue the remaining work on the same screen.": [],

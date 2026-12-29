@@ -111,6 +111,13 @@ pub const MIGRATIONS: &[Migration] = &[
         rebuilds: false,
         up: Up::Sql(include_str!("dedupe_improvement_verifications.sql")),
     },
+    Migration {
+        version: 10,
+        name: "external_remote_access",
+        destructive: false,
+        rebuilds: false,
+        up: Up::Sql(include_str!("external_remote_access.sql")),
+    },
 ];
 
 pub const LATEST: i64 = MIGRATIONS[MIGRATIONS.len() - 1].version;

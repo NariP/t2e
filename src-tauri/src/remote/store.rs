@@ -120,42 +120,19 @@ pub fn pair(db: &mut Connection, code: &str, name: &str, time: i64) -> Result<St
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
-    let key = hash(&code);
-    let matched: Option<(String, bool)> = tx
-        .query_row(
-            "DELETE FROM remote_codes WHERE digest=? AND expires>? RETURNING org_ids,writable",
-            params![key, time],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()
-        .map_err(err)?;
-    let Some((org, writable)) = matched else {
-        tx.execute(
-            "UPDATE remote_codes SET attempts=attempts+1 WHERE expires>?",
-            [time],
-        )
-        .map_err(err)?;
-        tx.execute(
-            "DELETE FROM remote_codes WHERE attempts>=5 OR expires<=?",
-            [time],
-        )
-        .map_err(err)?;
+    let Some((org, writable)) = take_code(&tx, &code, time)? else {
         tx.commit().map_err(err)?;
         return Err("Invalid or expired code".into());
     };
     let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-    tx.execute(
-        "INSERT INTO remote_devices(id,digest,name,org_ids,writable,expires) VALUES(?,?,?,?,?,?)",
-        params![
-            Uuid::new_v4().to_string(),
-            hash(&token),
-            name.trim(),
-            encode_orgs(&decode_orgs(&org))?,
-            writable,
-            time + TTL
-        ],
-    )
-    .map_err(err)?;
+    insert_device(
+        &tx,
+        &hash(&token),
+        name.trim(),
+        &encode_orgs(&decode_orgs(&org))?,
+        writable,
+        time,
+    )?;
     tx.commit().map_err(err)?;
     Ok(token)
 }
@@ -273,9 +250,12 @@ pub(super) fn authenticate(db: &Connection, token: &str, time: i64) -> Result<De
     if token.len() != 64 {
         return Err("Device disconnected".into());
     }
+    authenticate_digest(db, &hash(token), time)
+}
+fn authenticate_digest(db: &Connection, digest: &str, time: i64) -> Result<Device> {
     let (raw,writable,id):(String,bool,String)=db.query_row(
         "UPDATE remote_devices SET expires=? WHERE digest=? AND expires>? RETURNING org_ids,writable,id",
-        params![time+TTL,hash(token),time],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))
+        params![time+TTL,digest,time],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))
     ).optional().map_err(err)?.ok_or("Device disconnected")?;
     let orgs = visible_orgs(db, &raw);
     if orgs.is_empty() {
@@ -399,4 +379,143 @@ pub fn access(db: &mut Connection, token: &str, command: Command, time: i64) -> 
         }
     }
     Ok(res)
+}
+
+fn take_code(tx: &Connection, code: &str, time: i64) -> Result<Option<(String, bool)>> {
+    let key = hash(code);
+    let matched: Option<(String, bool)> = tx
+        .query_row(
+            "DELETE FROM remote_codes WHERE digest=? AND expires>? RETURNING org_ids,writable",
+            params![key, time],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(err)?;
+    if matched.is_none() {
+        tx.execute(
+            "UPDATE remote_codes SET attempts=attempts+1 WHERE expires>?",
+            [time],
+        )
+        .map_err(err)?;
+        tx.execute(
+            "DELETE FROM remote_codes WHERE attempts>=5 OR expires<=?",
+            [time],
+        )
+        .map_err(err)?;
+    }
+    Ok(matched)
+}
+#[derive(Debug)]
+pub(super) struct ExternalDevice {
+    pub id: String,
+    pub orgs: Vec<String>,
+    pub writable: bool,
+}
+
+pub(super) fn consume_pairing_code(
+    db: &mut Connection,
+    code: &str,
+    now: i64,
+) -> Result<(Vec<String>, bool)> {
+    let normalized: String = code
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect();
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    let valid = normalized.len() == 8 && normalized.bytes().all(|c| c.is_ascii_digit());
+    let result = take_code(&tx, if valid { &normalized } else { "" }, now)?;
+    tx.commit().map_err(err)?;
+    let (raw, writable) = result.ok_or("Invalid or expired code")?;
+    let orgs = decode_orgs(&raw);
+    encode_orgs(&orgs)?;
+    Ok((orgs, writable))
+}
+
+pub(super) fn random_secret() -> Result<String> {
+    use base64::Engine;
+    let mut bytes = [0; 32];
+    getrandom::getrandom(&mut bytes).map_err(err)?;
+    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
+}
+
+fn external_digest(secret: &str, issuer: Option<&str>) -> Result<String> {
+    match issuer {
+        Some(iss) if iss.is_empty() || iss.contains('\0') => Err("Invalid issuer".into()),
+        Some(iss) => Ok(hash(&format!("poppy\0{iss}\0{secret}"))),
+        None => Ok(hash(&format!("mcp\0{secret}"))),
+    }
+}
+
+pub(super) fn issue_external_device(
+    db: &mut Connection,
+    name: &str,
+    orgs: &[String],
+    writable: bool,
+    poppy_issuer: Option<&str>,
+    now: i64,
+) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 80 {
+        return Err("Invalid label".into());
+    }
+    let secret = random_secret()?;
+    let prefix = if poppy_issuer.is_some() {
+        "t2e_p1_"
+    } else {
+        "t2e_m1_"
+    };
+    insert_device(
+        db,
+        &external_digest(&secret, poppy_issuer)?,
+        name,
+        &encode_orgs(orgs)?,
+        writable,
+        now,
+    )?;
+    Ok(format!("{prefix}{secret}"))
+}
+
+pub(super) fn verify_external_token(
+    db: &mut Connection,
+    raw_token: &str,
+    verified_poppy_issuer: Option<&str>,
+    now: i64,
+) -> Result<ExternalDevice> {
+    let digest = if let Some(secret) = raw_token.strip_prefix("t2e_p1_") {
+        external_digest(
+            secret,
+            Some(verified_poppy_issuer.ok_or("Missing session")?),
+        )?
+    } else if let Some(secret) = raw_token.strip_prefix("t2e_m1_") {
+        external_digest(secret, None)?
+    } else {
+        return Err("Invalid bearer".into());
+    };
+    let Device { id, orgs, writable } = authenticate_digest(db, &digest, now)?;
+    Ok(ExternalDevice { id, orgs, writable })
+}
+
+fn insert_device(
+    db: &Connection,
+    digest: &str,
+    name: &str,
+    encoded: &str,
+    writable: bool,
+    time: i64,
+) -> Result<()> {
+    db.execute(
+        "INSERT INTO remote_devices(id,digest,name,org_ids,writable,expires) VALUES(?,?,?,?,?,?)",
+        params![
+            Uuid::new_v4().to_string(),
+            digest,
+            name,
+            encoded,
+            writable,
+            time + TTL
+        ],
+    )
+    .map_err(err)?;
+    Ok(())
 }

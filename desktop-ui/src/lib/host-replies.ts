@@ -120,6 +120,8 @@ type RustCommandsThroughHost = {
   project_memories: Memory[];
   remote_code: PairingCode;
   provider_save: ProviderProfile[];
+  remote_external_enable: unknown;
+  remote_external_restore: unknown;
   remote_status: RemoteStatus;
   remote_tailscale: { connected: boolean };
   start_assistant: string;

@@ -701,7 +701,7 @@ CREATE TABLE "remote_preference" (
     error TEXT,
     local_port INTEGER,
     external_port INTEGER
-) STRICT;
+, external_restore INTEGER NOT NULL DEFAULT 0 CHECK(external_restore IN (0,1)), external_error TEXT, funnel_local_port INTEGER) STRICT;
 CREATE TABLE "renderer_connectors" (
     id TEXT PRIMARY KEY,
     body TEXT NOT NULL

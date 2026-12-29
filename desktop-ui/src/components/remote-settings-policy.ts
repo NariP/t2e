@@ -15,6 +15,10 @@ export type RemoteDevice = {
 
 export type RemoteStatus = {
   pendingCodeId: string | null;
+  externalEnabled?: boolean;
+  externalUrl?: string | null;
+  externalRestoreOnLaunch?: boolean;
+  externalRestoreError?: string | null;
   enabled: boolean;
   restoreOnLaunch: boolean;
   listening: boolean;
@@ -41,13 +45,21 @@ export function pairingHelp(
       "코드는 설치된 Mac 앱에서 만들 수 있어요.",
     );
   if (!status) return t("Checking remote access…", "원격 연결 상태 확인 중…");
-  if (!status.enabled) return t("Turn on remote access first.", "먼저 원격 연결을 켜 주세요.");
+  if (!status.enabled && !status.externalEnabled)
+    return t(
+      "Turn on remote access or external connection first.",
+      "먼저 원격 연결이나 외부 연결을 켜 주세요.",
+    );
   if (!hasSelection)
     return t(
       "Choose the organizations to share above to make a code.",
       "위에서 공유할 조직을 선택하면 코드를 만들 수 있어요.",
     );
   return t("A code works once, within 5 minutes.", "코드는 5분 동안 한 번만 사용할 수 있어요.");
+}
+
+export function restoreLabel(t: Text) {
+  return t("Start remote access when the app opens", "앱을 열 때 원격 연결 자동 시작");
 }
 
 export function restoreHelp(t: Text, status: RemoteStatus | null) {

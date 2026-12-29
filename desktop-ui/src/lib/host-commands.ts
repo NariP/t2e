@@ -311,10 +311,17 @@ export async function hostCommand(command: string, args: Record<string, unknown>
           expires: number;
         }[];
         pendingCodeId: string | null;
+        externalUrl?: string | null;
+        externalRestoreOnLaunch?: boolean;
+        externalRestoreError?: string | null;
         restoreOnLaunch?: boolean;
         restoreError?: string;
       }>("remote_control", { action: { kind: "status" } });
       return {
+        externalEnabled: !!s.externalUrl,
+        externalUrl: s.externalUrl ?? null,
+        externalRestoreOnLaunch: s.externalRestoreOnLaunch === true,
+        externalRestoreError: s.externalRestoreError ?? null,
         enabled: !!s.url,
         restoreOnLaunch: s.restoreOnLaunch === true,
         listening: !!s.url,
@@ -344,6 +351,14 @@ export async function hostCommand(command: string, args: Record<string, unknown>
         action: { kind: "issue", organizations, writable: args.execute === true },
       });
     }
+    case "remote_external_enable":
+      return invoke("remote_control", {
+        action: { kind: args.enabled ? "externalEnable" : "externalDisable" },
+      });
+    case "remote_external_restore":
+      return invoke("remote_control", {
+        action: { kind: "externalRestoreOnLaunch", enabled: args.enabled === true },
+      });
     case "remote_enable":
       return invoke("remote_control", { action: { kind: args.enabled ? "enable" : "disable" } });
     case "remote_restore":

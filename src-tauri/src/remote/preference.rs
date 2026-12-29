@@ -57,3 +57,34 @@ pub(super) fn save_ports(db: &Connection, local: u16, external: Option<u16>) -> 
     .map_err(err)?;
     Ok(())
 }
+
+pub(super) fn external(db: &Connection) -> Result<(bool, Option<String>, Option<u16>)> {
+    db.query_row("SELECT external_restore,external_error,funnel_local_port FROM remote_preference WHERE id=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get::<_,Option<i64>>(2)?.and_then(|p|u16::try_from(p).ok()).filter(|p|*p!=0)))).map_err(err)
+}
+pub(super) fn set_external(db: &Connection, enabled: bool, connected: bool) -> Result<()> {
+    if enabled && !connected && !external(db)?.0 {
+        return Err("Enable external connection before choosing automatic restoration.".into());
+    }
+    db.execute(
+        "UPDATE remote_preference SET external_restore=?,external_error=NULL WHERE id=1",
+        [enabled],
+    )
+    .map_err(err)?;
+    Ok(())
+}
+pub(super) fn funnel_port(db: &Connection, port: u16) -> Result<()> {
+    db.execute(
+        "UPDATE remote_preference SET funnel_local_port=? WHERE id=1",
+        [port],
+    )
+    .map_err(err)?;
+    Ok(())
+}
+pub(super) fn external_failure(db: &Connection, message: &str) -> Result<()> {
+    db.execute(
+        "UPDATE remote_preference SET external_error=? WHERE id=1 AND external_restore=1",
+        [message],
+    )
+    .map_err(err)?;
+    Ok(())
+}
