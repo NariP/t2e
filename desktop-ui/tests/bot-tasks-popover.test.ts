@@ -16,7 +16,12 @@ import {
   taskRows,
   trail,
 } from "../src/lib/task-list.ts";
-import { activityText, failureReason, progressLine } from "../src/lib/task-now.ts";
+import {
+  activityText,
+  failureReason,
+  lastActivityText,
+  progressLine,
+} from "../src/lib/task-now.ts";
 import { type Text, textFor } from "../src/lib/translation.ts";
 import type { Session } from "../src/lib/workspace.ts";
 
@@ -619,6 +624,13 @@ test("a running task described in words", () => {
     activityText(t, "WebSearch"),
     activityText(t, "T2E · journal_save"),
     activityText(t, "call_mcp_tool", '{"action":"todo_update"}'),
+    activityText(t, "mcp__t2e__t2e", '{"action":"task_result"}'),
+    activityText(t, "mcp__t2e__task_result", '{"status":"completed"}'),
+    lastActivityText(t, [
+      { text: "Read", detail: "{}" },
+      { text: "mcp__t2e__code_map", detail: "{}" },
+    ]),
+    lastActivityText(t, []),
     activityText(t, "Bash", '{"command":"git status"}'),
     progressLine(t, { text: "TodoWrite", steps: 1 }),
     failureReason(t, "empty reply"),
@@ -633,6 +645,10 @@ test("a running task described in words", () => {
     "웹 검색",
     "티투이 도구 journal_save",
     "티투이 도구 · todo_update",
+    "티투이 도구 · task_result",
+    "티투이 도구 · task_result",
+    "티투이 도구 · code_map",
+    "",
     "변경 내용 확인",
     "할 일 정리",
     "답이 비어 있었어요.",
@@ -647,6 +663,10 @@ test("a running task described in words", () => {
     "Search the web",
     "T2E tool journal_save",
     "T2E tool · todo_update",
+    "T2E tool · task_result",
+    "T2E tool · task_result",
+    "T2E tool · code_map",
+    "",
     "Review changes",
     "Update to-dos",
     "The reply was empty.",

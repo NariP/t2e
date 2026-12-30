@@ -25,6 +25,7 @@ import {
 } from "@/lib/session-status";
 import { signals } from "@/lib/signals";
 import { asksForWeather } from "@/lib/slash-commands";
+import { activityText, lastActivityText } from "@/lib/task-now";
 import { textFor } from "@/lib/translation";
 import { useUiRequest } from "@/lib/use-ui-request";
 import { ChatComposer } from "./chat-composer";
@@ -96,6 +97,7 @@ const briefing = perWorkspace((data) => {
       project: scope.projects.find((p) => p.id === s.projectId)?.name,
       statusKind: sessionStatusKind(s),
       last: s.activities.at(-1)?.text,
+      lastDetail: s.activities.at(-1)?.detail,
     })),
   };
 });
@@ -213,8 +215,12 @@ const useBriefing = (sessionId: string, onOpened: () => void) => {
     sessionId,
     onOpened,
   };
+  const readable = local.cards.map((c) => ({
+    ...c,
+    last: c.last ? activityText(t, c.last, c.lastDetail) : undefined,
+  }));
   if (!overview) {
-    const cards = local.cards
+    const cards = readable
       .slice(0, 5)
       .map((c) => ({ ...c, label: sessionStatusText(t, c.statusKind) }));
     return { ...local, ...shared, cards };
@@ -225,7 +231,7 @@ const useBriefing = (sessionId: string, onOpened: () => void) => {
   return {
     ...overview,
     ...shared,
-    cards: local.cards
+    cards: readable
       .map((c) => {
         const known = state.get(c.id) ?? "";
         return labels[known]
@@ -675,13 +681,12 @@ export function TodayWorkspace({
   const summary = useBriefing(current?.id || "", () => setHistoryId(""));
   const shouldShowStatus =
     assistant && shouldShowTodayStatus(assistant) && !submission.isPreviousFailure(assistant);
+  const lastActivity = lastActivityText(t, assistant?.activities);
   const transcriptMeta = shouldShowStatus ? (
     <div className="transcript-meta">
       <output className="muted">
         {sessionStatusLabel(assistant, t)}
-        {active && assistant.activities.at(-1)?.text
-          ? ` · ${assistant.activities.at(-1)?.text}`
-          : ""}
+        {active && lastActivity ? ` · ${lastActivity}` : ""}
       </output>
     </div>
   ) : undefined;

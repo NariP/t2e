@@ -83,6 +83,9 @@ function seedRun(app, thread, finished = false) {
     db.prepare(
       "INSERT INTO deliveries(request,thread_id,text,state) VALUES(?,?,?,'submitted')",
     ).run(`fixture-run-${thread}`, thread, "Build the release");
+    db.prepare(
+      "INSERT INTO run_activities(thread_id,request,text,detail,at) VALUES(?,?,?,?,?)",
+    ).run(thread, id, "mcp__t2e__task_result", '{"status":"completed"}', STARTED);
   } finally {
     db.close();
   }
@@ -145,6 +148,19 @@ test("Today greets with confirmation and running counts across every organizatio
   assert.match(cards()[0], /요청 확인하기/);
   assert.match(cards()[1], /Build release/);
   assert.match(cards()[1], /실행 중/);
+  await view.click("대화 이어가기");
+  await view.find(
+    () => view.doc.body.textContent.includes("작업 기록 1개"),
+    "the conversation's activity record",
+  );
+  await view.click("오늘");
+  await settle(
+    view,
+    () => cards()[1]?.includes("task_result"),
+    "the running card names its last activity",
+  );
+  assert.match(cards()[1], /티투이 도구 · task_result/);
+  assert.doesNotMatch(cards()[1], /mcp__/);
   seedRun(app, running, true);
   await view.click("프로젝트");
   await view.click("오늘");

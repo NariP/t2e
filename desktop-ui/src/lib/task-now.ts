@@ -111,8 +111,15 @@ export function activityDetail(t: Text, detail: string): string {
   return detail === COMMAND_START ? t("Running", "실행 중") : detail;
 }
 
+const APP_TOOL_PREFIX = "mcp__t2e__";
+function appToolAction(text: string): string {
+  return text.startsWith(APP_TOOL_PREFIX) && !tools[text] ? text.slice(APP_TOOL_PREFIX.length) : "";
+}
+
 export function activityText(t: Text, text: string, detail = ""): string {
   if (/^(\/bin\/)?(zsh|bash|sh) -l?c /.test(text)) return commandName(t, text);
+  const action = appToolAction(text);
+  if (action) return `${toolLabels(t).t2e} · ${action}`.slice(0, 120);
   const name = text.replace(/^T2E · /, "");
   const isNamedT2eTool = text.startsWith("T2E · ");
   const kind = isNamedT2eTool ? "t2e" : tools[name];
@@ -133,6 +140,14 @@ export function activityText(t: Text, text: string, detail = ""): string {
   });
   if (kind === "command" && target) return target.slice(0, 120);
   return (target ? `${tool} · ${target}` : tool).slice(0, 120);
+}
+
+export function lastActivityText(
+  t: Text,
+  activities: readonly { text: string; detail?: string }[] | undefined,
+): string {
+  const last = activities?.at(-1);
+  return last ? activityText(t, last.text, last.detail) : "";
 }
 
 const progressPrefix = new RegExp(
