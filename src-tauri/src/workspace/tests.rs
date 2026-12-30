@@ -1,4 +1,5 @@
 use super::*;
+use crate::workspace::messages;
 use tempfile::tempdir;
 
 fn action(db: &mut Connection, data: Value) -> Result<Value> {
@@ -649,13 +650,18 @@ fn performance_contract_message_delta_transfers_only_new_or_edited_rows_and_no_c
         .as_str()
         .unwrap()
         .to_owned();
-    for n in 0..500 {
-        db.execute(
-            "INSERT INTO messages(thread_id,role,body) VALUES(?,'assistant',?)",
-            params![id, format!("Message {n}")],
-        )
-        .unwrap();
-    }
+    let written = |db: &Connection, from: usize, count: usize| {
+        let before = db.total_changes();
+        for n in from..from + count {
+            messages::append_assistant(db, &id, &format!("Message {n}")).unwrap();
+        }
+        db.total_changes() - before
+    };
+    let while_short = written(&db, 0, 250);
+    let while_long = written(&db, 250, 250);
+    assert!(while_short < 250 * 16, "{while_short}");
+    assert!(while_long < 250 * 16, "{while_long}");
+    assert!(while_long < while_short * 2, "{while_short} {while_long}");
     let sync = |db: &Connection, cursor: &Value| {
         lookup(
             db,
@@ -669,12 +675,13 @@ fn performance_contract_message_delta_transfers_only_new_or_edited_rows_and_no_c
     assert_eq!(idle["messages"], json!([]));
     assert!(idle.to_string().len() < 200);
     let rows = db.total_changes();
-    db.execute(
-        "INSERT INTO messages(thread_id,role,body) VALUES(?,'assistant','One extra')",
-        [&id],
-    )
-    .unwrap();
+    let unsearched = messages::Fields {
+        internal: true,
+        ..Default::default()
+    };
+    messages::append_with(&db, &id, "assistant", "Kept out of search", unsearched).unwrap();
     assert_eq!(db.total_changes() - rows, 1);
+    messages::append_assistant(&db, &id, "One extra").unwrap();
     let delta = sync(&db, &idle["cursor"]);
     assert_eq!(delta["messages"].as_array().unwrap().len(), 1);
     assert!(delta.to_string().len() < 12000);
