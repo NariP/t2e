@@ -864,6 +864,15 @@ async fn phone_today_requires_every_visible_and_hidden_organization() {
         "data:image/png;base64,aW1hZ2U="
     );
     rpc(&router, &partial, "attachment_image", image, 403).await;
+    let asked = json!({"organization":"all","thread":"desktop","search":"","offset":0});
+    let listed = rpc(&router, &reader, "creative_index", asked.clone(), 200).await;
+    assert_eq!(listed["total"], 1);
+    assert_eq!(listed["items"][0]["name"], "image.png");
+    assert_eq!(listed["items"][0]["digest"], digest);
+    assert_eq!(
+        rpc(&router, &partial, "creative_index", asked, 200).await,
+        json!({"items":[],"total":0,"unavailable":[]})
+    );
     rpc(&router, &full, "answer_work", answer, 200).await;
     root.write(
         "preferences",

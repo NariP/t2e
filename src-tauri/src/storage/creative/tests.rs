@@ -54,7 +54,8 @@ fn studio_gallery_joins_conversation_media_project_outputs_and_filters_organizat
     assert!(visible["threads"].as_array().unwrap().is_empty());
 }
 #[test]
-fn a_file_made_in_the_shared_today_conversation_is_listed_for_the_organization_it_was_made_for() {
+fn files_of_the_shared_today_conversation_are_listed_for_the_organization_they_were_made_for_or_for_all(
+) {
     let (_dir, root, mut db) = fresh();
     root.write(
         "organizations",
@@ -120,12 +121,20 @@ fn a_file_made_in_the_shared_today_conversation_is_listed_for_the_organization_i
         [item("later.png", "a1", "attachment"), made.clone()]
     );
     assert_eq!(listed("personal", "MADE", None), [made]);
+    let attached = item("attached.png", "t1", "attachment");
+    assert_eq!(listed("all", "", None), [attached.clone()]);
+    assert_eq!(listed("all", "", Some("t1")), [attached.clone()]);
+    assert_eq!(listed("all", "ATTACH", None), [attached]);
+    assert!(listed("all", "made", None).is_empty());
+    assert!(listed("all", "", Some("a1")).is_empty());
+    assert!(results(&root, "nobody", "", 0, None, None).is_err());
     db.execute("UPDATE threads SET archived=1 WHERE id='t1'", [])
         .unwrap();
     assert_eq!(
         listed("personal", "", None),
         [item("later.png", "a1", "attachment")]
     );
+    assert!(listed("all", "", None).is_empty());
 }
 #[test]
 fn paid_generation_never_repeats_submit_and_archives_once_after_restart() {

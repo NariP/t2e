@@ -205,6 +205,54 @@ async function tick(s, until) {
   throw Error("Generation did not finish");
 }
 
+test("a file attached in the shared Today conversation is in its results and under every organization, not under one", async (t) => {
+  const app = await conversationApp(t, {
+    organizations: {
+      organizations: [
+        { id: "personal", name: "Personal", color: "#487b69" },
+        { id: "studio", name: "Studio", color: "#7b4869" },
+      ],
+      current: "personal",
+      accounts: [],
+      defaults: [],
+    },
+  });
+  const { id: thread } = await act(app, { kind: "newThread", space: "today", title: "Shared day" });
+  await act(app, { kind: "localExchange", id: thread, text: "Keep this picture", answer: "Kept" });
+  const upload = await app.backend.invoke("media_begin", { thread, name: "today-note.png" });
+  await app.backend.invoke("media_append", { id: upload, offset: 0, bytes: [...pixel] });
+  await app.backend.invoke("media_finish", { id: upload, size: pixel.length });
+  const view = await app.restart();
+  const h = dom(view);
+  h.w.URL.createObjectURL = () => "blob:fixture";
+  h.w.URL.revokeObjectURL = () => {};
+  await view.click("오늘");
+  await view.click("추가 메뉴");
+  const menu = await until(() => view.doc.querySelector(".composer-tools-popover"), "menu");
+  h.all("button", menu)
+    .find((b) => b.textContent.trim() === "생성 현황")
+    .click();
+  const panel = await until(() => view.doc.querySelector(".generation-panel"), "panel");
+  const scope = (name) => h.all("button", panel).find((b) => b.textContent.trim().startsWith(name));
+  const listed = () =>
+    h.all("li > button", panel).some((b) => b.textContent.trim() === "today-note.png");
+  const asked = () =>
+    app.backend.calls
+      .filter((c) => c.command === "creative_index")
+      .map((c) => `${c.args.organization}:${c.args.thread ?? ""}`);
+  await until(listed, "attached file in this chat");
+  assert.equal(scope("이 대화").getAttribute("aria-pressed"), "true");
+  assert.ok(asked().includes(`all:${thread}`) && asked().includes(`studio:${thread}`));
+  scope("모든 대화").click();
+  await until(() => asked().includes("all:") && listed(), "attached file across all chats");
+  const before = asked().filter((scope) => scope === "all:").length;
+  await h.choose("소재 조직", "Personal");
+  await until(() => !listed(), "not listed under one organization");
+  assert.equal(asked().filter((scope) => scope === "all:").length, before);
+  await h.choose("소재 조직", "모든 조직");
+  await until(listed, "listed again under every organization");
+});
+
 test("a new conversation selects a key, queues once and shows progress across conversations until results arrive", async (t) => {
   const s = await studio(t);
   const { h, view } = s;

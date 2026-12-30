@@ -47,6 +47,7 @@ function Thumbnail({ item, language }: { item: Item; language: Language }) {
     </span>
   );
 }
+const EVERY_ORGANIZATION = "all";
 type PanelProps = { thread: string; writable?: boolean; close?: () => void };
 export function GenerationPanel({ botId, ...props }: PanelProps & { botId?: string }) {
   const chat = useWorkspaceSelect(
@@ -61,14 +62,18 @@ function ConversationResults({ thread, writable = true, close }: PanelProps) {
   const hide = useHide();
   const organizations = useOrganizations().filter((o) => !hidesOrg(hide, o.id));
   const [all, choose] = useState(!thread);
-  const [org, filter] = useState("all");
-  const ids = organizations.filter((o) => !all || org === "all" || o.id === org).map((o) => o.id);
+  const [org, filter] = useState(EVERY_ORGANIZATION);
+  const ids = organizations
+    .filter((o) => !all || org === EVERY_ORGANIZATION || o.id === org)
+    .map((o) => o.id);
   const { rows, error, revision } = useProgress(ids);
   const here = rows.filter((row) => row.sessionId === thread);
   const [search, write] = useState("");
   const [kind, select] = useState("");
   const selected = all ? undefined : thread;
-  const filters = { organizations: ids, thread: selected, kind, search };
+  const isEveryOrganization = !all || org === EVERY_ORGANIZATION;
+  const scopes = isEveryOrganization ? [...ids, EVERY_ORGANIZATION] : ids;
+  const filters = { organizations: scopes, thread: selected, kind, search };
   return (
     <section className="generation-panel" aria-label={t("Creation status", "생성 현황")}>
       <div className="generation-controls">
@@ -100,7 +105,7 @@ function ConversationResults({ thread, writable = true, close }: PanelProps) {
           value={org}
           onValueChange={filter}
           options={[
-            { value: "all", label: t("All organizations", "모든 조직") },
+            { value: EVERY_ORGANIZATION, label: t("All organizations", "모든 조직") },
             ...organizations.map((o) => ({ value: o.id, label: o.name })),
           ]}
         />

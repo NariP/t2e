@@ -35,7 +35,11 @@ impl Rpc<'_> {
             }
             "creative_index" => {
                 let org = field(args, "organization")?;
-                self.org(org)?;
+                if org != creative::EVERY_ORGANIZATION {
+                    self.org(org)?;
+                } else if !self.shares_all()? {
+                    return Ok(json!({"items":[],"total":0,"unavailable":[]}));
+                }
                 let mut result = creative::results(
                     &self.root,
                     org,
