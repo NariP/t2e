@@ -1,6 +1,6 @@
 use super::{
     conversation::{self, Done},
-    notify, owner,
+    notify, owner, permission,
 };
 use crate::{
     agent_desktop::{Held, NotRun},
@@ -9,7 +9,7 @@ use crate::{
 };
 use serde::Serialize;
 use serde_json::Value;
-use std::sync::Mutex;
+use std::{path::Path, sync::Mutex};
 use tauri::{AppHandle, State, Webview};
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -34,6 +34,18 @@ struct Offered {
     pressed: Pressed,
     is_running: bool,
     shown: RunOffer,
+}
+
+impl Pressed {
+    fn run(&self, root: &Path) -> Result<(), NotRun> {
+        self.run_with(&|held| held.run(root, &self.org, &self.session))
+    }
+
+    fn run_with(&self, run: &dyn Fn(&Held) -> Result<(), NotRun>) -> Result<(), NotRun> {
+        let done = run(&self.held);
+        permission::observe_pressed(&self.session, &done);
+        done
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -154,7 +166,7 @@ pub fn command_bar_offer(
     let Some(pressed) = answered.map_err(|gone| gone.said(language))? else {
         return Ok(());
     };
-    let done = pressed.held.run(&root.0, &pressed.org, &pressed.session);
+    let done = pressed.run(&root.0);
     OFFERS
         .lock()
         .map_err(crate::err)?

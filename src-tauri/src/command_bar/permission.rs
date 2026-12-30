@@ -1,3 +1,4 @@
+use crate::agent_desktop::{NotRun, Snag};
 use serde_json::Value;
 use std::sync::Mutex;
 
@@ -10,6 +11,12 @@ impl Needed {
             .as_ref()
             .is_ok_and(crate::agent_desktop::permission_denied);
         if is_denied {
+            self.0 = Some(session.into());
+        }
+    }
+
+    fn observe_pressed(&mut self, session: &str, done: &Result<(), NotRun>) {
+        if matches!(done, Err(NotRun::Failed(Snag::AccessibilityDenied))) {
             self.0 = Some(session.into());
         }
     }
@@ -27,6 +34,12 @@ pub(crate) fn observe(session: &str, result: &Result<Value, String>) {
     }
 }
 
+pub(super) fn observe_pressed(session: &str, done: &Result<(), NotRun>) {
+    if let Ok(mut needed) = NEEDED.lock() {
+        needed.observe_pressed(session, done);
+    }
+}
+
 pub(crate) fn shown(session: Option<&str>) -> bool {
     NEEDED.lock().is_ok_and(|needed| needed.shown(session))
 }
@@ -35,6 +48,14 @@ pub(crate) fn clear() {
     if let Ok(mut needed) = NEEDED.lock() {
         needed.0 = None;
     }
+}
+
+#[cfg(test)]
+pub(crate) fn alone() -> std::sync::MutexGuard<'static, ()> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|held| held.into_inner())
 }
 
 #[cfg(test)]

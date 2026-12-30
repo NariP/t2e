@@ -224,6 +224,7 @@ pub async fn command_bar_submit(
                             Some(std::slice::from_ref(&turn.text)),
                         );
                         offer::observe("", &turn.id, &result);
+                        permission::observe(&turn.id, &result);
                         result
                     },
                 )?;
@@ -259,7 +260,9 @@ pub async fn command_bar_submit(
         }
         if remember {
             let open = |args: &serde_json::Value| {
-                crate::agent_desktop::run(&root.0, "", &turn.id, false, args)
+                let result = crate::agent_desktop::run(&root.0, "", &turn.id, false, args);
+                permission::observe(&turn.id, &result);
+                result
             };
             if conversation::replay(&root, &turn, &options, crate::clock::now(), &open)? {
                 return Ok(Submission::Opened(turn));

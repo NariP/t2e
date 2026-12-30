@@ -1010,6 +1010,7 @@ done
 #[test]
 fn a_mac_control_call_refused_for_accessibility_gives_a_chat_its_card_and_the_overlay_its_line() {
     let _one = fake_desktop();
+    let _alone = crate::command_bar::permission::alone();
     let mut f = fixture();
     let refused = json!({"action":"snapshot","app":"Refused"});
     let chat = call(&f.db, &f.thread, "desktop", &refused);

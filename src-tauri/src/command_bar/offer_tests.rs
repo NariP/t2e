@@ -82,6 +82,37 @@ fn the_newest_words_of_the_person_decide_and_the_next_run_learns_what_ran() {
 }
 
 #[test]
+fn a_pressed_action_refused_for_accessibility_shows_the_settings_line_in_its_conversation() {
+    let _alone = permission::alone();
+    permission::clear();
+    let pressed = {
+        let mut offers = Offers::default();
+        offers.observe("org", "one", &message());
+        let id = offers.shown(Some("one")).unwrap().id;
+        offers.answer(&id, true).unwrap().unwrap()
+    };
+    let others: [fn() -> Result<(), NotRun>; 4] = [
+        || Ok(()),
+        || Err(NotRun::Changed),
+        || Err(NotRun::Failed(Snag::Busy)),
+        || Err(NotRun::Failed(Snag::Unexplained)),
+    ];
+    for other in others {
+        let done = pressed.run_with(&|held| {
+            assert_eq!(held.name(), "Sam");
+            other()
+        });
+        assert_eq!(done, other());
+        assert!(!permission::shown(Some("one")));
+    }
+    let denied = || Err(NotRun::Failed(Snag::AccessibilityDenied));
+    assert_eq!(pressed.run_with(&|_| denied()), denied());
+    assert!(permission::shown(Some("one")));
+    assert!(!permission::shown(Some("two")) && !permission::shown(None));
+    permission::clear();
+}
+
+#[test]
 fn a_line_that_did_not_run_is_explained_in_the_display_language() {
     let korean = |text: &str| text.chars().any(|c| ('가'..='힣').contains(&c));
     assert!(korean(&Gone.said(Language::Korean)) && !korean(&Gone.said(Language::English)));
