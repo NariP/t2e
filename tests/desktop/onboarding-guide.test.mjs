@@ -4,6 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { ui } from "./addon-helpers.mjs";
 import { openApp } from "./app.mjs";
+import { conversationApp, dom, projectWith, until } from "./conversation-helpers.mjs";
 
 const runnerCalls = /^(workspace_run|today_dialogue|bot_flow|fixture_bot_turn)$/;
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -402,4 +403,34 @@ test("in-app sign-in shows profile status, waits for Continue when already signe
     "instant connect without progress UI",
   );
   assert.ok(!dialog2.querySelector(".guide-login-progress"));
+});
+
+test("a project's new chat starts on the runner connected in the guide", async (t) => {
+  const app = await conversationApp(t, {
+    onboarding: { runner: "codex", language: "ko", guideFinished: true },
+  });
+  await projectWith(app);
+  const view = await app.restart();
+  const h = dom(view);
+  const shown = () =>
+    h
+      .all(".desk-pane button")
+      .map((button) => button.getAttribute("aria-label") ?? "")
+      .filter((label) => label.startsWith("실행기 선택"));
+  await h.openProjects();
+  await h.click("sample-app");
+  await until(() => shown().join() === "실행기 선택: Codex", "a fresh tab starts on Codex");
+  await h.chooseRunner("Claude Code");
+  (
+    await until(
+      () => view.doc.querySelector('button[aria-label="sample-app 새 대화"]'),
+      "new chat button",
+    )
+  ).click();
+  await until(() => shown().length === 2, "a second chat next to the first");
+  assert.deepEqual(
+    shown().toSorted(),
+    ["실행기 선택: Claude Code", "실행기 선택: Codex"],
+    "the first chat keeps the runner picked by hand and the new chat starts on Codex",
+  );
 });

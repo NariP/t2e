@@ -24,6 +24,7 @@ import {
 import { useDisplayLanguage, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { captureSourceTarget } from "@/lib/capture-records";
+import { defaultRunner } from "@/lib/default-runner";
 import { errorMessage } from "@/lib/error-text";
 import { formatDate } from "@/lib/format";
 import { hidesOrg, setHide, useHide } from "@/lib/hide-mode";
@@ -382,7 +383,7 @@ function DesktopApp() {
   const todayRows = (report?.rows ?? []).filter((r) => r.date === report?.today);
   const startRequest = (text = "") => {
     navigate("home");
-    setWorkSeed({ prompt: text, provider: "claude", nonce: Date.now() });
+    setWorkSeed({ prompt: text, provider: defaultRunner(), nonce: Date.now() });
     navigate("projects");
   };
   const title =

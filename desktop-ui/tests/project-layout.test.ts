@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { defaultRunner, rememberGuideRunner } from "../src/lib/default-runner.ts";
 import { setDisplayLanguage } from "../src/lib/error-text.ts";
 import { newPane } from "../src/lib/project-layout.ts";
 import * as l from "../src/lib/project-layout.ts";
@@ -136,4 +137,21 @@ test("the title of a new pane", (t) => {
   assert.deepEqual(run(), "새 대화");
   setDisplayLanguage("en");
   assert.deepEqual(run(), "New chat");
+});
+
+test("a new panel starts on the runner connected in the guide and on Claude Code when there is none", () => {
+  rememberGuideRunner(null);
+  assert.equal(newPane().provider, "claude");
+  assert.equal(
+    l.openProject(l.fresh(), "a", "Project A").tabs.at(-1)?.panes[0]?.provider,
+    "claude",
+  );
+  rememberGuideRunner("codex");
+  assert.equal(defaultRunner(), "codex");
+  assert.equal(newPane().provider, "codex");
+  assert.equal(l.openProject(l.fresh(), "a", "Project A").tabs.at(-1)?.panes[0]?.provider, "codex");
+  assert.equal(newPane({ provider: "gemini" }).provider, "gemini");
+  rememberGuideRunner("not a runner");
+  assert.equal(newPane().provider, "claude");
+  rememberGuideRunner(null);
 });

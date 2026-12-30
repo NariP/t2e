@@ -5,6 +5,7 @@ import { useText } from "@/features/organizations/language";
 import { attemptSync, attempt as settle } from "@/lib/attempt";
 import { useBotRoute } from "@/lib/bot-route";
 import { answerWithRefresh } from "@/lib/decision-format";
+import { defaultRunner } from "@/lib/default-runner";
 import { hasDeploymentActivity } from "@/lib/deployment-activity";
 import { clearDraft, flushDraft, readDraft, saveDraft } from "@/lib/draft-storage";
 import { errorMessage } from "@/lib/error-text";
@@ -293,13 +294,13 @@ export function ProjectWorkspace({
   const chosenRunnerThread = useRef<string | null>(null);
   const onboardingRunner = useOnboardingRunner();
   const [seenOnboardingRunner, setSeenOnboardingRunner] = useState<Provider | null>(null);
-  const [chosenProvider, setProvider] = useState<Provider>(seed?.provider || "claude");
+  const [chosenProvider, setProvider] = useState<Provider>(seed?.provider || defaultRunner());
   const [prompt, setPrompt] = useState(seed?.prompt || "");
   const [model, setModel] = useState(
-    () => seed?.model ?? savedModelSelection(seed?.provider || "claude").model,
+    () => seed?.model ?? savedModelSelection(seed?.provider || defaultRunner()).model,
   );
   const [effort, setEffort] = useState(
-    () => seed?.effort ?? savedModelSelection(seed?.provider || "claude").effort,
+    () => seed?.effort ?? savedModelSelection(seed?.provider || defaultRunner()).effort,
   );
   const [pinned, setPinned] = useState<string[]>(() => {
     return attemptSync(

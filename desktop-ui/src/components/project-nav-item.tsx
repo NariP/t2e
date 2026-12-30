@@ -1,4 +1,5 @@
 import { useText } from "@/features/organizations/language";
+import { defaultRunner } from "@/lib/default-runner";
 import type { Project } from "@/lib/workspace";
 import { Plus, Unplug } from "lucide-react";
 import type { ReactNode } from "react";
@@ -62,7 +63,7 @@ export function ProjectNavItem({
           aria-label={t("New chat in {name}", "{name} 새 대화", { name })}
           onClick={(e) => {
             e.preventDefault();
-            onOpen({ projectId: id, provider: "claude", prompt: "", nonce: Date.now() });
+            onOpen({ projectId: id, provider: defaultRunner(), prompt: "", nonce: Date.now() });
           }}
         >
           <Plus />

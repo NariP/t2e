@@ -1,4 +1,5 @@
 import { attempt } from "@/lib/attempt";
+import { rememberGuideRunner } from "@/lib/default-runner";
 import { ignoreOptional, isMissingCommand, optionalRead } from "@/lib/error-text";
 import { fetchRunnerProfilesStatus } from "@/lib/runner-profiles";
 import { signals } from "@/lib/signals";
@@ -28,6 +29,7 @@ export const guide = createGuide({
   read: () => readProfileSection<GuideState>("onboarding"),
   async write(next) {
     await writeProfileSection("onboarding", next);
+    rememberGuideRunner(next.runner);
     signals.guideChange.send();
   },
   login: (runner) => native<void>("onboarding_connect", { runner }),
@@ -69,6 +71,7 @@ export function useOnboardingRunner(): RunnerId | null {
     const read = () => {
       ignoreOptional(
         guide.load().then((state) => {
+          rememberGuideRunner(state.runner);
           if (live) setRunner(state.runner);
         }),
       );

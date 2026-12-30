@@ -71,7 +71,7 @@ export async function openApp(
     }
   });
   const seed = { ...sections };
-  if (language) seed.onboarding ??= { runner: "codex", language, guideFinished: true, chrome: {} };
+  if (language) seed.onboarding ??= { runner: "claude", language, guideFinished: true, chrome: {} };
   await start(seed);
   return {
     root: profile,

@@ -3,6 +3,7 @@ import { attempt } from "@/lib/attempt";
 import { PROVIDERS, providerName } from "@/lib/providers";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { readProfileSection } from "../features/bridge/profile";
+import { rememberGuideRunner } from "./default-runner.ts";
 import { optionalRead } from "./error-text.ts";
 import { applyProfileLanguage } from "./profile-language";
 import { type Key, terms } from "./recognition.ts";
@@ -271,9 +272,10 @@ function applyStored(applying: { current: boolean }, map: Record<string, string>
 async function followProfile() {
   const shown = await optionalRead(call("desktop_pet_state"), null);
   const [guide, pet] = await Promise.all([
-    readProfileSection<{ language?: string; languagePack?: string }>("onboarding"),
+    readProfileSection<{ language?: string; languagePack?: string; runner?: string }>("onboarding"),
     readProfileSection<{ enabled?: boolean }>("desktop-pet"),
   ]);
+  rememberGuideRunner(guide?.runner ?? null);
   if (guide?.languagePack) await applyProfileLanguage(guide);
   else if (guide?.language === "en" || guide?.language === "ko") {
     await applyProfileLanguage(guide);

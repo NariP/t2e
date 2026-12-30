@@ -1,3 +1,4 @@
+import { defaultRunner } from "./default-runner.ts";
 import { PROVIDERS, type Provider } from "./providers.ts";
 import { currentText } from "./translation.ts";
 export type Pane = {
@@ -15,7 +16,13 @@ export type Desk = { tabs: DeskTab[]; active: string };
 const uid = () => crypto.randomUUID();
 export function newPane(source?: Partial<Pane>): Pane {
   const t = currentText();
-  return { id: uid(), provider: "claude", title: t("New chat", "새 대화"), weight: 1, ...source };
+  return {
+    id: uid(),
+    provider: defaultRunner(),
+    title: t("New chat", "새 대화"),
+    weight: 1,
+    ...source,
+  };
 }
 export function newTab(pane = newPane()): DeskTab {
   return { id: uid(), panes: [pane], focused: pane.id };
