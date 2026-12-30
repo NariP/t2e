@@ -111,15 +111,15 @@ pub(crate) fn results(
         let (id, title, space) = row.map_err(err)?;
         threads.push(json!({"id":id,"title":title,"space":space}));
     }
-    let mut st=db.prepare(&format!("SELECT l.thread_id,l.digest,l.name,o.size,EXISTS(SELECT 1 FROM creative_outputs g WHERE g.thread_id=l.thread_id AND g.name=l.name AND g.digest=l.digest) FROM media_links l JOIN media_store.media_objects o ON l.digest=o.digest WHERE l.thread_id IN(SELECT t.id {THREADS}) AND instr(lower(l.name),lower(?3))>0 AND (?4 IS NULL OR l.thread_id=?4) ORDER BY l.rowid DESC")).map_err(err)?;
+    let mut st=db.prepare(&format!("SELECT l.rowid,l.thread_id,l.digest,l.name,o.size,EXISTS(SELECT 1 FROM creative_outputs g WHERE g.thread_id=l.thread_id AND g.name=l.name AND g.digest=l.digest) FROM media_links l JOIN media_store.media_objects o ON l.digest=o.digest WHERE l.thread_id IN(SELECT t.id {THREADS}) AND instr(lower(l.name),lower(?3))>0 AND (?4 IS NULL OR l.thread_id=?4) UNION ALL SELECT l.rowid,l.thread_id,l.digest,l.name,o.size,1 FROM creative_jobs j JOIN threads t ON t.id=j.thread_id JOIN spaces s ON s.id=t.space_id JOIN creative_outputs g ON g.job=j.id JOIN media_links l ON l.thread_id=g.thread_id AND l.digest=g.digest AND l.name=g.name JOIN media_store.media_objects o ON l.digest=o.digest WHERE j.org=?1 AND s.id='today' AND s.org='' AND s.connected=1 AND t.archived=0 AND instr(lower(l.name),lower(?3))>0 AND (?4 IS NULL OR l.thread_id=?4) ORDER BY 1 DESC")).map_err(err)?;
     for row in st
         .query_map(params![org, bots, search, thread], |r| {
             Ok((
-                r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
-                r.get::<_, u32>(3)?,
-                r.get::<_, bool>(4)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, u32>(4)?,
+                r.get::<_, bool>(5)?,
             ))
         })
         .map_err(err)?

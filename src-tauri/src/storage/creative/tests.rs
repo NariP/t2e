@@ -54,6 +54,80 @@ fn studio_gallery_joins_conversation_media_project_outputs_and_filters_organizat
     assert!(visible["threads"].as_array().unwrap().is_empty());
 }
 #[test]
+fn a_file_made_in_the_shared_today_conversation_is_listed_for_the_organization_it_was_made_for() {
+    let (_dir, root, mut db) = fresh();
+    root.write(
+        "organizations",
+        &json!({"organizations":[{"id":"personal"},{"id":"work"}]}),
+    )
+    .unwrap();
+    let shared: String = db
+        .query_row("SELECT org FROM spaces WHERE id='today'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(shared, "");
+    db.execute(
+        "INSERT INTO threads(id,space_id,title) VALUES('t1','today','Shared')",
+        [],
+    )
+    .unwrap();
+    for (job, org, name) in [("j1", "personal", "made.png"), ("j2", "work", "other.png")] {
+        let file = super::super::media::store(&mut db, "t1", name, Cursor::new(name)).unwrap();
+        db.execute(
+            "INSERT INTO creative_jobs(id,thread_id,org,input,state,due,created_at) VALUES(?,'t1',?,'{}','done',0,0)",
+            [job, org],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO creative_outputs(job,thread_id,digest,name) VALUES(?,'t1',?,?)",
+            [job, file.digest.as_str(), name],
+        )
+        .unwrap();
+    }
+    super::super::media::store(&mut db, "t1", "attached.png", Cursor::new(b"attached")).unwrap();
+    let listed = |org: &str, search: &str, thread: Option<&str>| {
+        let list = results(&root, org, search, 0, thread, None).unwrap();
+        assert!(list["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|thread| thread["id"] != "t1"));
+        list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| {
+                let text = |key: &str| item[key].as_str().unwrap().to_owned();
+                (text("name"), text("thread"), text("category"))
+            })
+            .collect::<Vec<_>>()
+    };
+    let item = |name: &str, thread: &str, category: &str| {
+        (name.to_owned(), thread.to_owned(), category.to_owned())
+    };
+    let made = item("made.png", "t1", "generated");
+    assert_eq!(listed("personal", "", None), [made.clone()]);
+    assert_eq!(listed("personal", "", Some("t1")), [made.clone()]);
+    assert_eq!(
+        listed("work", "", Some("t1")),
+        [item("other.png", "t1", "generated")]
+    );
+    assert!(listed("personal", "", Some("a1")).is_empty());
+    super::super::media::store(&mut db, "a1", "later.png", Cursor::new(b"later")).unwrap();
+    assert_eq!(
+        listed("personal", "", None),
+        [item("later.png", "a1", "attachment"), made.clone()]
+    );
+    assert_eq!(listed("personal", "MADE", None), [made]);
+    db.execute("UPDATE threads SET archived=1 WHERE id='t1'", [])
+        .unwrap();
+    assert_eq!(
+        listed("personal", "", None),
+        [item("later.png", "a1", "attachment")]
+    );
+}
+#[test]
 fn paid_generation_never_repeats_submit_and_archives_once_after_restart() {
     let (_dir, root, db) = fresh();
     let manifest = music_manifest();
