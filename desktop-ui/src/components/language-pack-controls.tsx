@@ -106,16 +106,16 @@ function Finished({ pack, controls }: { pack: PackSummary; controls: Controls })
   );
 }
 
-function Idle({ controls, guide }: { controls: Controls; guide: boolean }) {
+function Idle({ controls, guide, runner }: { controls: Controls; guide: boolean; runner: string }) {
   const t = useText();
   const status = controls.status;
   if (!status) return null;
   const n = number(status.total);
   const help = guide
     ? t(
-        "Another language? A light AI model translates {n} sentences in a few minutes.",
-        "다른 언어가 필요하세요? 가벼움 등급 AI로 문장 {n}개를 번역해요. 몇 분 걸려요.",
-        { n },
+        "Another language? {runner} translates {n} sentences in a few minutes.",
+        "다른 언어가 필요하세요? 연결한 {runner}로 문장 {n}개를 번역해요. 몇 분 걸려요.",
+        { runner, n },
       )
     : t(
         "Use AI to create a language pack. {n} sentences take a few minutes.",
@@ -242,21 +242,26 @@ function Update({ pack, controls }: { pack: PackSummary; controls: Controls }) {
   );
 }
 
-function Contents({ controls, guide }: { controls: Controls; guide: boolean }) {
+function Contents({
+  controls,
+  guide,
+  runner,
+}: { controls: Controls; guide: boolean; runner: string }) {
   const t = useText();
   const job = controls.status?.job;
   if (controls.loading) return <output>{t("Loading…", "불러오는 중…")}</output>;
   if (job?.running) return <Running job={job} controls={controls} small={guide} />;
   if (job) return <Unfinished job={job} controls={controls} />;
   if (!controls.status) return <span>{t("Other languages", "다른 언어")}</span>;
-  return <Idle controls={controls} guide={guide} />;
+  return <Idle controls={controls} guide={guide} runner={runner} />;
 }
 
 export function PackRow({
   controls,
   guide = false,
   later = false,
-}: { controls: Controls; guide?: boolean; later?: boolean }) {
+  runner = "AI",
+}: { controls: Controls; guide?: boolean; later?: boolean; runner?: string }) {
   const t = useText();
   const { status, ready, error } = controls;
   const active = status?.packs.find((pack) => pack.code === status.active);
@@ -265,8 +270,8 @@ export function PackRow({
   if (later && !status?.job?.running) return null;
   const update = !guide && !status?.job && active && active.missing > 0;
   return (
-    <div className={guide ? "mt-2 grid w-full gap-1.5" : "settings-row flex-wrap"}>
-      <Contents controls={controls} guide={guide} />
+    <div className={guide ? "mt-4 grid w-full gap-2" : "settings-row flex-wrap"}>
+      <Contents controls={controls} guide={guide} runner={runner} />
       {update && (
         <div className="basis-full">
           <Update pack={active} controls={controls} />

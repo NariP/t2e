@@ -232,8 +232,9 @@
     "Analyze local sessions, tokens and cache hit rate": [],
     "Analyzing": [],
     "Another chat": [],
-    "Another language? A light AI model translates {n} sentences in a few minutes.": [
-      "n"
+    "Another language? {runner} translates {n} sentences in a few minutes.": [
+      "n",
+      "runner"
     ],
     "Answer": [],
     "Answer from {author}": [
@@ -327,6 +328,7 @@
     "August": [],
     "Author name": [],
     "Authorization code": [],
+    "Authorization code shown in your browser": [],
     "Auto": [],
     "Auto mode": [],
     "Auto · {profile}": [
@@ -664,7 +666,6 @@
     "Choose": [],
     "Choose AI runner": [],
     "Choose Chrome folder": [],
-    "Choose a Chrome profile to pair.": [],
     "Choose a GitHub connector.": [],
     "Choose a T2E playlist to add to": [],
     "Choose a board": [],
@@ -1054,7 +1055,6 @@
     "Could not change this routine. Refresh before trying again.": [],
     "Could not check for event updates.": [],
     "Could not clear the tasks.": [],
-    "Could not complete Chrome pairing.": [],
     "Could not complete the connection step.": [],
     "Could not complete the open thread.": [],
     "Could not connect to GitHub.": [],
@@ -1461,14 +1461,15 @@
     "Enter a whole number.": [],
     "Enter again": [],
     "Enter an http or https web address.": [],
-    "Enter code": [],
     "Enter manually": [],
     "Enter manually (advanced)": [],
     "Enter the API token from Project settings → Data export. Metrics cover the last 24 hours. Requests within three hours use saved results.": [],
-    "Enter the authorization code shown in your browser.": [],
     "Enter the claim time as a whole number of 1 second or more.": [],
     "Enter the pairing code made on your Mac.": [],
     "Enter the verification code shown in the browser below.": [],
+    "Enter this code in the T2E extension in {profile}.": [
+      "profile"
+    ],
     "Enter this one-time code on GitHub.": [],
     "Entry": [],
     "Environment": [],
@@ -1562,7 +1563,7 @@
     ],
     "Finish dictation": [],
     "Finish signing in in the browser…": [],
-    "Finish signing in in your browser…": [],
+    "Finish signing in in your browser to go to the next step.": [],
     "Finish the schedule on the Mac's Routines screen.": [],
     "Finished": [],
     "Finished media": [],
@@ -1699,6 +1700,7 @@
     "How much chat this task rereads on every request. Past half, the runner compacts it.": [],
     "How should it be fixed?": [],
     "How to add a key": [],
+    "How to install the extension": [],
     "How to use dictation": [],
     "How usage is counted": [],
     "IANA time zone": [],
@@ -1791,7 +1793,6 @@
     "Install an add-on that handles journal events to turn it on here.": [],
     "Install from a Git address or local folder": [],
     "Install guide": [],
-    "Install the extension": [],
     "Install the selected CLI first, then check again.": [],
     "Install {cli} with brew install gh or add a PAT in Accounts & Vault.": [
       "cli"
@@ -2396,9 +2397,6 @@
     "Open terminal": [],
     "Open terminals": [],
     "Open the HTTPS remote address shown in T2E settings.": [],
-    "Open the T2E extension in {profile} and enter this code.": [
-      "profile"
-    ],
     "Open the browser panel": [],
     "Open the collaboration board from an active project chat.": [],
     "Open the console for {name}": [
@@ -2406,6 +2404,7 @@
     ],
     "Open the file picker": [],
     "Open the flow in a bot chat in the Mac app.": [],
+    "Open the link again": [],
     "Open the model picker": [],
     "Open the new session panel": [],
     "Open the original": [],
@@ -2503,7 +2502,6 @@
     "Page reviewed": [],
     "Page scrolled": [],
     "Page width": [],
-    "Pair": [],
     "Paired Chrome profile": [],
     "Part of the chat history is missing.": [],
     "Passed": [],
@@ -3264,6 +3262,7 @@
     "Signed out of the '{label}' profile.": [
       "label"
     ],
+    "Signing in": [],
     "Signing in through the browser alone doesn't grant API collection access.": [],
     "Simulator": [],
     "Site to fill": [],
@@ -3317,7 +3316,6 @@
     "Start vault": [],
     "Starting": [],
     "Starting GitHub sign-in…": [],
-    "Starting sign-in…": [],
     "Starting the vault encrypts keys and passwords and saves them on this Mac.": [],
     "Starting…": [],
     "Starts after {steps}": [
@@ -3365,7 +3363,6 @@
     ],
     "Structure · root cause · plan → handoff document": [],
     "Subject contains": [],
-    "Submit": [],
     "Subscription connected": [],
     "Subscription limit": [],
     "Subscription sign-in confirmed": [],
@@ -3485,7 +3482,9 @@
     "The chosen period doesn't include today. Calendar events for other dates aren't shown yet.": [],
     "The chosen vault keys go into newly opened shells only, as environment variables, and are hidden in terminal output.": [],
     "The code expired. Get a new code above.": [],
-    "The code expired. Select the profile to try again.": [],
+    "The code ran out of time. Select the {profile} card again.": [
+      "profile"
+    ],
     "The connector account couldn't be changed.": [],
     "The connector couldn't be imported.": [],
     "The connector couldn't be registered.": [],
@@ -3802,9 +3801,6 @@
     "Uses the project's connections and tools · Asks permission per task": [],
     "Using its own sign-in home": [],
     "Using repository permissions": [],
-    "Valid for {seconds} seconds.": [
-      "seconds"
-    ],
     "Value": [],
     "Vault key alias (optional for local)": [],
     "Verification code": [],
@@ -3861,7 +3857,6 @@
     "Waiting for its turn…": [],
     "Waiting for review": [],
     "Waiting for the bot's task": [],
-    "Waiting for the code in the extension.": [],
     "Waiting for the runner's token report": [],
     "Waiting for your answer": [],
     "Waiting for your approval": [],
@@ -4306,9 +4301,6 @@
       "name"
     ],
     "{name} character": [
-      "name"
-    ],
-    "{name} connected": [
       "name"
     ],
     "{name} copy": [

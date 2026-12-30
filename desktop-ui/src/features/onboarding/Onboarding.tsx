@@ -3,7 +3,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ErrorLine } from "@/components/ui/error-line";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { clearFailure, notifyFailure } from "@/components/ui/toast";
 import { useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
@@ -22,17 +21,11 @@ import { GitStep } from "./GitStep";
 import { GuideActions, type GuideStep, GuideStepper } from "./GuideStepper";
 import { ProviderCards, providerChoices } from "./ProviderCards";
 import { guide } from "./bridge";
-import {
-  type EnginesStatus,
-  type GuideState,
-  type Language,
-  type LoginEvent,
-  type LoginState,
-  type RunnerId,
-  runnerChoices,
-} from "./model";
+import type { EnginesStatus, GuideState, Language, LoginEvent, RunnerId } from "./model";
+import { providerName } from "./runner-definitions";
 
 const LANGUAGE_NAMES: Record<Language, string> = { en: "English", ko: "한국어" };
+const TEXT_BUTTON = "h-auto p-0 text-[13px] text-foreground underline";
 
 function useGuideState() {
   const [state, setState] = useState<GuideState | null>(null);
@@ -137,16 +130,12 @@ export function Onboarding({
   language?: Language;
   button?: typeof Button;
   input?: React.ComponentType<
-    Pick<React.ComponentProps<"input">, "value" | "onChange" | "placeholder">
+    Pick<React.ComponentProps<"input">, "value" | "onChange" | "placeholder" | "aria-label">
   >;
   providerIcon?: React.ComponentType<{ provider: RunnerId }>;
 } = {}) {
   const { state, error } = useGuideState();
-  const failure = {
-    ko: "연결 작업을 마치지 못했어요.",
-    en: "Could not complete the connection step.",
-  };
-  const task = useTask("onboarding-action", failure);
+  const task = useTask();
   const [git, setGit] = useState({ ready: false, busy: false });
   const [gitOrg, setGitOrg] = useState("");
   const [gitDraft, setGitDraft] = useState<GitDraft>({ open: false, org: "", name: "", email: "" });
@@ -176,7 +165,6 @@ export function Onboarding({
     setLogin(null);
     setCode("");
     setLoginError(null);
-    clearFailure("onboarding-login");
   };
 
   const applyLoginEvent = useEffectEvent((payload: LoginEvent) => {
@@ -185,10 +173,6 @@ export function Onboarding({
         () => completeLogin(payload.runner),
         async (cause) => {
           setLoginError(cause);
-          notifyFailure("onboarding-login", cause, {
-            ko: "AI 연결 상태를 저장하지 못했어요.",
-            en: "Could not save the AI connection.",
-          });
         },
       );
       return;
@@ -203,12 +187,7 @@ export function Onboarding({
       activeLoginRef.current = null;
       setLogin(null);
       setCode("");
-      const cause = payload.message || "Sign-in did not complete.";
-      setLoginError(cause);
-      notifyFailure("onboarding-login", cause, {
-        ko: "AI 구독에 로그인하지 못했어요.",
-        en: "Could not sign in to the AI subscription.",
-      });
+      setLoginError(payload.message || "Sign-in did not complete.");
       return;
     }
     const next = { ...payload, url: payload.url ?? activeLoginRef.current?.url };
@@ -243,10 +222,9 @@ export function Onboarding({
       <output className="text-[13px] text-muted-foreground">{t("Loading…", "불러오는 중…")}</output>
     );
 
-  const runnerName = runnerChoices.find((item) => item.id === state.runner)?.name;
+  const runnerName = state.runner ? providerName(state.runner) : "";
   const startSignIn = async (runner: RunnerId) => {
     setLoginError(null);
-    clearFailure("onboarding-login");
     setCode("");
     startingRef.current = { runner, events: [] };
     const started = await attempt(
@@ -293,32 +271,20 @@ export function Onboarding({
     await guide.finish();
   }
   const { guideFinished: finished } = state;
-  const shouldShowRunner = !finished && currentStep !== 1 && currentStep !== 4 && !!runnerName;
   const saved = connected.find((choice) => choice.id === state.runner);
   const selected = selectedRunner ?? saved?.id ?? connected[0]?.id ?? state.runner;
   const canContinue = connected.some((choice) => choice.id === selected);
-  const isContinueDisabled = task.busy || !!login || !canContinue;
+  const needsCode = login?.state === "needs_code";
+  const isWaitingForBrowser = !!login && !needsCode;
+  const canSubmit = needsCode ? !!code.trim() : canContinue;
+  const isContinueDisabled = task.busy || isWaitingForBrowser || !canSubmit;
   const paired = Object.values(state.chrome ?? {}).some((profiles) => profiles.length > 0);
 
   const safeUrl = login?.url && /^https?:\/\//i.test(login.url) ? login.url : undefined;
-  const loginStatusText = (current: LoginState) => {
-    if (current === "starting") return t("Starting sign-in…", "로그인을 준비하고 있어요…");
-    if (current === "needs_code")
-      return t(
-        "Enter the authorization code shown in your browser.",
-        "브라우저에 표시된 인증 코드를 입력해 주세요.",
-      );
-    return t("Finish signing in in your browser…", "브라우저에서 로그인을 완료해 주세요…");
-  };
   const body = (
     <>
       {!finished && <GuideStepper step={currentStep} language={selectedLanguage} />}
       <div className="guide-body">
-        {shouldShowRunner && (
-          <output className="text-[13px] text-muted-foreground">
-            {t("{name} connected", "{name} 연결됨", { name: runnerName ?? "" })}
-          </output>
-        )}
         {shouldShowProviders && (
           <>
             {providers.nodeNotice && <output>{providers.nodeNotice}</output>}
@@ -328,6 +294,7 @@ export function Onboarding({
               providerIcon={ProviderIcon}
               language={selectedLanguage}
               selected={selected}
+              busy={login?.runner ?? null}
               disabled={task.busy || !!login}
               onSelect={(choice) => {
                 if (choice.signedIn) {
@@ -350,54 +317,65 @@ export function Onboarding({
                 providers.reset();
               }}
             />
-            {login && (
-              <div className="guide-login-progress flex flex-col gap-3 rounded-lg border border-border bg-secondary/40 p-3">
-                <output className="text-[13px] leading-relaxed text-foreground">
-                  {loginStatusText(login.state)}
-                </output>
-                {login.state === "needs_code" && (
-                  <form
-                    className="flex flex-wrap items-end gap-2"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      void task.run(submitCode);
-                    }}
-                  >
-                    <Label className="flex min-w-0 flex-1 flex-col gap-1.5 text-[13px] font-medium">
-                      {t("Authorization code", "인증 코드")}
-                      <CodeInput
-                        value={code}
-                        onChange={(e) => setCode(e.target.value)}
-                        placeholder={t("Enter code", "코드 입력")}
-                      />
-                    </Label>
-                    <Action type="submit" disabled={task.busy || !code.trim()}>
-                      {t("Submit", "확인")}
-                    </Action>
-                  </form>
-                )}
-                <div className="flex flex-wrap items-center gap-2">
-                  {safeUrl && (
-                    <Action
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => window.open(safeUrl, "_blank", "noopener,noreferrer")}
-                    >
-                      {t("Open link", "링크 열기")}
-                    </Action>
+            {isWaitingForBrowser && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-foreground">
+                <span>
+                  {t(
+                    "Finish signing in in your browser to go to the next step.",
+                    "브라우저에서 로그인을 마치면 다음 단계로 넘어가요.",
                   )}
+                </span>
+                {safeUrl && (
                   <Action
                     type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={task.busy}
-                    onClick={() => task.run(cancelSignIn)}
+                    variant="link"
+                    size="xs"
+                    className={TEXT_BUTTON}
+                    onClick={() => window.open(safeUrl, "_blank", "noopener,noreferrer")}
                   >
-                    {t("Cancel", "취소")}
+                    {t("Open the link again", "링크 다시 열기")}
                   </Action>
-                </div>
+                )}
+                <Action
+                  type="button"
+                  variant="link"
+                  size="xs"
+                  className={TEXT_BUTTON}
+                  disabled={task.busy}
+                  onClick={() => task.run(cancelSignIn)}
+                >
+                  {t("Cancel", "취소")}
+                </Action>
               </div>
+            )}
+            {needsCode && (
+              <form
+                className="flex items-center gap-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void task.run(submitCode);
+                }}
+              >
+                <CodeInput
+                  aria-label={t("Authorization code", "인증 코드")}
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  placeholder={t(
+                    "Authorization code shown in your browser",
+                    "브라우저에 표시된 인증 코드",
+                  )}
+                />
+                <Action
+                  type="button"
+                  variant="link"
+                  size="xs"
+                  className={TEXT_BUTTON}
+                  disabled={task.busy}
+                  onClick={() => task.run(cancelSignIn)}
+                >
+                  {t("Cancel", "취소")}
+                </Action>
+              </form>
             )}
           </>
         )}
@@ -428,7 +406,7 @@ export function Onboarding({
                 </Action>
               ))}
             </div>
-            <PackRow controls={packs} guide />
+            <PackRow controls={packs} guide runner={runnerName} />
           </>
         )}
         {!finished && currentStep > 2 && <PackRow controls={packs} guide later />}
@@ -466,7 +444,10 @@ export function Onboarding({
           paired={paired}
           ready={git.ready}
           go={setStep}
-          connect={() => selected && task.run(() => completeLogin(selected))}
+          connect={() => {
+            if (needsCode) return task.run(submitCode);
+            return selected && task.run(() => completeLogin(selected));
+          }}
           onContinueLanguage={() =>
             void task.run(async () => {
               if (!state.language) await guide.language(shownLanguage);

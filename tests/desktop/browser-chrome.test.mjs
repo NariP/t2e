@@ -217,9 +217,10 @@ test("F07-06 the browser screen pairs a Chrome profile to the chosen organizatio
   const status = (org) =>
     app.backend.invoke("chrome_pair_status", { organizationId: org, profileId: "Profile 1" });
   await view.find(async () => (await status("company-b")) === "paired", "extension paired");
-  (await inside("연결 확인")).click();
+  const connected = () => dialog.querySelector('li [data-state="paired"]');
+  await view.find(() => connected()?.textContent.includes("Work"), "the app notices the pairing");
   (await inside("연결 해제")).click();
-  await view.find(() => dialog.textContent.includes("연결된 Chrome 프로필이 없어요."), "unpaired");
+  await view.find(() => !connected(), "unpaired");
   assert.deepEqual(
     plain(app.backend.calls.filter((c) => c.command === "chrome_pair_revoke").map((c) => c.args)),
     [{ organizationId: "company-b", profileId: "Profile 1" }],

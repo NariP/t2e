@@ -1,38 +1,47 @@
+import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
 import { ErrorLine } from "@/components/ui/error-line";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
-import { clearFailure, notifyFailure } from "@/components/ui/toast";
-import { type Copy, errorMessage } from "@/lib/error-text";
+import { attempt } from "@/lib/attempt";
+import type { Copy } from "@/lib/error-text";
 import { textFor } from "@/lib/translation";
 import { useAction } from "@/lib/use-action";
-import { useCallback, useEffect, useState } from "react";
+import { useInterval } from "@/lib/use-event";
+import { useNow } from "@/lib/use-now";
+import { Clock, Copy as CopyIcon } from "lucide-react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useDirectory } from "../organizations/store";
 import { ChromeExtensionInstall } from "./ChromeExtensionInstall";
-import { ProfileRow } from "./ProfileRow";
+import { ProfileTile, type TileState } from "./ProfileTile";
 import { guide } from "./bridge";
 import type { ChromeProfile, GuideState, PairTicket } from "./model";
 
-export function useTask(failureId: string, fallback: Copy) {
+export function useTask() {
   const { busy, error, run } = useAction<unknown>(null);
   return {
     busy,
     error,
-    run: (task: () => Promise<void>) =>
-      run(
-        () => {
-          clearFailure(failureId);
-          return task();
-        },
-        (cause) => {
-          notifyFailure(failureId, cause, fallback);
-          return cause;
-        },
-      ),
+    run: (task: () => Promise<void>) => run(task, (cause) => cause),
   };
 }
 
-type PendingPair = { organization: string; profile: ChromeProfile; ticket: PairTicket };
+type PendingPair = { profile: ChromeProfile; ticket: PairTicket; until: number };
+type Problem = { cause: unknown; failed: Copy };
+const CHECK_EVERY_MS = 1500;
+const CENTERED = "justify-center text-center [&_summary]:mx-auto";
+const LIST_FAILED = {
+  ko: "Chrome 프로필 목록을 읽지 못했어요.",
+  en: "Could not read the Chrome profiles.",
+};
+const PAIR_FAILED = {
+  ko: "Chrome 프로필을 연결하지 못했어요.",
+  en: "Could not connect the Chrome profile.",
+};
+
+function remaining(seconds: number) {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
 
 export function ChromePicker({
   organization,
@@ -49,191 +58,226 @@ export function ChromePicker({
   const t = textFor(language);
   const [candidates, setCandidates] = useState<ChromeProfile[] | null>(null);
   const [pending, setPending] = useState<PendingPair | null>(null);
-  const [notice, setNotice] = useState("");
-  const task = useTask("onboarding-chrome", {
-    ko: "Chrome 프로필을 연결하지 못했어요.",
-    en: "Could not complete Chrome pairing.",
-  });
-  const profiles = state.chrome[organization] ?? [];
-  const available = candidates?.filter(({ id }) => !profiles.some((item) => item.id === id));
-  const open = useCallback(async () => {
-    setCandidates(await guide.profiles());
-    setNotice("");
-  }, []);
-  useEffect(() => {
-    if (!autoOpen) return;
-    let active = true;
-    guide.profiles().then(
-      (list) => {
-        if (active) setCandidates(list);
+  const [expired, setExpired] = useState<ChromeProfile | null>(null);
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const [showsInstall, setShowsInstall] = useState(false);
+  const checking = useRef(false);
+  const task = useTask();
+  const paired = state.chrome[organization] ?? [];
+  const now = useNow(1000, !!pending);
+  const total = pending?.ticket.expiresInSeconds ?? 0;
+  const left = pending ? Math.min(total, Math.max(0, Math.ceil((pending.until - now) / 1000))) : 0;
+  const act = (failed: Copy, work: () => Promise<void>) =>
+    task.run(async () => {
+      setProblem(null);
+      await attempt(work, (cause) => setProblem({ cause, failed }));
+    });
+  const list = () =>
+    act(LIST_FAILED, async () => {
+      setCandidates(await guide.profiles());
+    });
+  const stop = (profile: ChromeProfile | null) => {
+    setPending(null);
+    setShowsInstall(false);
+    setExpired(profile);
+  };
+  const begin = (profile: ChromeProfile) =>
+    act(PAIR_FAILED, async () => {
+      setExpired(null);
+      const ticket = await guide.beginPair(organization, profile);
+      setPending({ profile, ticket, until: Date.now() + ticket.expiresInSeconds * 1000 });
+    });
+  const check = useEffectEvent(async () => {
+    if (!pending || checking.current) return;
+    checking.current = true;
+    const { profile } = pending;
+    await attempt(
+      async () => {
+        const status = await guide.verifyPair(organization, profile);
+        if (status === "paired" || status === "paused") {
+          stop(null);
+          onPaired?.(organization);
+        } else if (status === "disconnected") stop(profile);
       },
       (cause) => {
-        if (active) {
-          const failed = {
-            ko: "Chrome 프로필을 찾지 못했어요.",
-            en: "Could not list Chrome profiles.",
-          };
-          setNotice(errorMessage(cause, failed, state.language ?? "en"));
-          notifyFailure("onboarding-chrome-profiles", cause, failed);
-        }
+        stop(null);
+        setProblem({ cause, failed: PAIR_FAILED });
+      },
+      () => {
+        checking.current = false;
       },
     );
-    return () => {
-      active = false;
-    };
-  }, [autoOpen, state.language]);
-  return (
-    <div>
-      {profiles.length === 0 ? (
-        <p className="text-[13px] leading-relaxed text-muted-foreground">
+  });
+  useInterval(() => void check(), CHECK_EVERY_MS, !!pending);
+  const isOutOfTime = !!pending && left === 0;
+  const expire = useEffectEvent(() => stop(pending?.profile ?? null));
+  useEffect(() => {
+    if (isOutOfTime) expire();
+  }, [isOutOfTime]);
+  const loadAtOnce = useEffectEvent(() => void list());
+  useEffect(() => {
+    if (autoOpen) loadAtOnce();
+  }, [autoOpen]);
+
+  const known = candidates ?? [];
+  const shown = [...known, ...paired.filter((item) => !known.some(({ id }) => id === item.id))];
+  const stateOf = (profile: ChromeProfile): TileState => {
+    if (pending?.profile.id === profile.id) return "pending";
+    if (paired.some(({ id }) => id === profile.id)) return "paired";
+    return expired?.id === profile.id ? "failed" : "idle";
+  };
+  const failure = problem && (
+    <ErrorLine
+      className={shown.length || candidates !== null ? undefined : CENTERED}
+      error={problem.cause}
+      failed={problem.failed}
+    />
+  );
+  if (!shown.length && candidates === null)
+    return (
+      <div className="flex min-h-28 w-full flex-1 flex-col items-center justify-center gap-2.5 rounded-xl bg-secondary p-4 text-center">
+        <span className="text-[13px] text-muted-foreground">
           {t("No Chrome profiles connected.", "연결된 Chrome 프로필이 없어요.")}
-        </p>
-      ) : (
-        <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-[13px]">
-          {profiles.map((profile) => (
-            <ProfileRow
-              key={profile.id}
+        </span>
+        <Button disabled={task.busy} onClick={() => void list()}>
+          {t("Connect a Chrome profile", "Chrome 프로필 연결")}
+        </Button>
+        {failure}
+      </div>
+    );
+  return (
+    <div className="flex w-full flex-col gap-2.5">
+      {pending && (
+        <div className="flex flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <output
+              data-inline
+              className="font-mono text-lg leading-6 font-semibold tracking-wider"
+            >
+              {pending.ticket.code}
+            </output>
+            <CopyButton
+              text={pending.ticket.code}
+              variant="ghost"
+              size="icon-xs"
+              aria-label={t("Copy code", "코드 복사")}
+              onFailure={(cause) =>
+                setProblem({
+                  cause,
+                  failed: { ko: "코드를 복사하지 못했어요.", en: "Could not copy the code." },
+                })
+              }
+            >
+              <CopyIcon />
+            </CopyButton>
+            <span
+              role="timer"
+              aria-label={t("Time left", "남은 시간")}
+              className="inline-flex items-center gap-1 text-[13px] text-muted-foreground tabular-nums"
+            >
+              <Clock className="size-3.5" />
+              {remaining(left)}
+            </span>
+            <span className="flex-1" />
+            <Button
+              variant="link"
+              size="xs"
+              className="px-1 text-[13px] text-foreground underline"
+              disabled={task.busy}
+              onClick={() =>
+                act(PAIR_FAILED, async () => {
+                  await guide.revoke(organization, pending.profile);
+                  stop(null);
+                })
+              }
+            >
+              {t("Cancel", "취소")}
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-2 text-[13px] text-muted-foreground">
+            <span>
+              {t(
+                "Enter this code in the T2E extension in {profile}.",
+                "{profile}의 티투이 확장에 이 코드를 넣으세요.",
+                { profile: pending.profile.name },
+              )}
+            </span>
+            <Button
+              variant="link"
+              size="xs"
+              className="h-auto p-0 text-[13px] text-foreground underline"
+              aria-expanded={showsInstall}
+              onClick={() => setShowsInstall((shows) => !shows)}
+            >
+              {t("How to install the extension", "확장 설치 방법")}
+            </Button>
+          </div>
+          {showsInstall && (
+            <ChromeExtensionInstall
+              language={language}
+              packagePath={pending.ticket.packagePath}
+              disabled={task.busy}
+              onError={(cause) =>
+                setProblem({
+                  cause,
+                  failed: {
+                    ko: "확장 경로를 열지 못했어요.",
+                    en: "Could not open the extension folder.",
+                  },
+                })
+              }
+            />
+          )}
+        </div>
+      )}
+      {candidates?.length === 0 && (
+        <span className="text-[13px] text-muted-foreground">
+          {t(
+            "No profiles found on this Mac. Create a profile in Chrome and try again.",
+            "이 Mac에서 Chrome 프로필을 찾지 못했어요. Chrome에서 프로필을 만든 뒤 다시 열어 주세요.",
+          )}
+        </span>
+      )}
+      <ul className="m-0 grid w-full list-none grid-cols-2 gap-1.5 p-0">
+        {shown.map((profile) => (
+          <li key={profile.id} className="min-w-0">
+            <ProfileTile
               profile={profile}
-              same={profiles}
-              action={t("Disconnect", "연결 해제")}
-              busy={task.busy}
-              onAction={() =>
-                task.run(async () => {
+              same={shown}
+              state={stateOf(profile)}
+              language={language}
+              disabled={task.busy || !!pending}
+              onConnect={() => void begin(profile)}
+              onDisconnect={() =>
+                act(PAIR_FAILED, async () => {
                   await guide.revoke(organization, profile);
                 })
               }
             />
-          ))}
-        </ul>
-      )}
-      {!pending && candidates === null && (
-        <Button disabled={task.busy} onClick={() => task.run(open)}>
+          </li>
+        ))}
+      </ul>
+      {candidates === null && (
+        <Button
+          className="self-start"
+          variant="outline"
+          size="sm"
+          disabled={task.busy}
+          onClick={() => void list()}
+        >
           {t("Connect a Chrome profile", "Chrome 프로필 연결")}
         </Button>
       )}
-      {!pending && candidates !== null && (
-        <div className="mt-2 flex flex-col gap-1.5 text-[13px]">
-          <p className="text-[13px] leading-relaxed text-muted-foreground">
-            {t("Choose a Chrome profile to pair.", "연결할 Chrome 프로필을 고르세요.")}
-          </p>
-          {!candidates.length && (
-            <p className="text-[13px] leading-relaxed text-muted-foreground">
-              {t(
-                "No profiles found on this Mac. Create a profile in Chrome and try again.",
-                "이 Mac에서 Chrome 프로필을 찾지 못했어요. Chrome에서 프로필을 만든 뒤 다시 열어 주세요.",
-              )}
-            </p>
+      {expired && (
+        <ErrorLine>
+          {t(
+            "The code ran out of time. Select the {profile} card again.",
+            "코드 시간이 지났어요. {profile} 카드를 다시 눌러 주세요.",
+            { profile: expired.name },
           )}
-          <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
-            {available?.map((profile) => (
-              <ProfileRow
-                key={profile.id}
-                profile={profile}
-                same={candidates}
-                action={t("Pair", "연결")}
-                busy={task.busy}
-                onAction={() =>
-                  task.run(async () => {
-                    const ticket = await guide.beginPair(organization, profile);
-                    setPending({ organization, profile, ticket });
-                  })
-                }
-              />
-            ))}
-          </ul>
-          <Button
-            className="self-start"
-            size="sm"
-            variant="ghost"
-            disabled={task.busy}
-            onClick={() => {
-              setCandidates(null);
-              setNotice("");
-            }}
-          >
-            {t("Cancel", "취소")}
-          </Button>
-        </div>
+        </ErrorLine>
       )}
-      {pending && (
-        <div>
-          <p className="text-[13px] leading-relaxed text-muted-foreground">
-            {t(
-              "Open the T2E extension in {profile} and enter this code.",
-              "{profile}에서 티투이 확장을 열고 코드를 입력하세요.",
-              { profile: pending.profile.name },
-            )}
-          </p>
-          <output className="text-[13px] text-muted-foreground">{pending.ticket.code}</output>
-          <p className="text-[13px] leading-relaxed text-muted-foreground">
-            {t("Valid for {seconds} seconds.", "유효 시간 {seconds}초", {
-              seconds: pending.ticket.expiresInSeconds,
-            })}
-          </p>
-          <ChromeExtensionInstall
-            language={language}
-            packagePath={pending.ticket.packagePath}
-            disabled={task.busy}
-            onError={(cause) =>
-              notifyFailure("onboarding-chrome-ext", cause, {
-                ko: "확장 경로를 열지 못했어요.",
-                en: "Could not open the extension folder.",
-              })
-            }
-          />
-          <Button
-            disabled={task.busy}
-            onClick={() =>
-              task.run(async () => {
-                const status = await guide.verifyPair(pending.organization, pending.profile);
-                if (status === "paired" || status === "paused") {
-                  setCandidates(null);
-                  setPending(null);
-                  setNotice("");
-                  onPaired?.(pending.organization);
-                } else if (status === "disconnected") {
-                  setPending(null);
-                  setNotice(
-                    t(
-                      "The code expired. Select the profile to try again.",
-                      "코드가 만료됐어요. 프로필을 다시 선택해 주세요.",
-                    ),
-                  );
-                } else
-                  setNotice(
-                    t(
-                      "Waiting for the code in the extension.",
-                      "확장에서 코드 입력을 기다리고 있어요.",
-                    ),
-                  );
-              })
-            }
-          >
-            {t("Check connection", "연결 확인")}
-          </Button>
-          <Button
-            variant="outline"
-            disabled={task.busy}
-            onClick={() =>
-              task.run(async () => {
-                await guide.revoke(pending.organization, pending.profile);
-                setPending(null);
-                setCandidates(null);
-                setNotice("");
-              })
-            }
-          >
-            {t("Cancel", "취소")}
-          </Button>
-        </div>
-      )}
-      {notice && <output className="text-[13px] text-muted-foreground">{notice}</output>}
-      {task.error != null && (
-        <ErrorLine
-          error={task.error}
-          failed={t("Could not complete Chrome pairing.", "Chrome 연결을 마치지 못했어요.")}
-        />
-      )}
+      {failure}
     </div>
   );
 }
@@ -267,7 +311,7 @@ export function ScopedChrome({
       ? (directory.organizations[0]?.id ?? selected)
       : selected);
   return (
-    <div>
+    <div className="flex min-h-0 w-full flex-1 flex-col gap-3">
       {!directory.current && directory.organizations.length > 1 && (
         <Label className="flex w-full flex-col gap-1.5 text-[13px] font-medium">
           {t("Organization", "조직")}{" "}

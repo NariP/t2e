@@ -89,7 +89,6 @@
   margin-top: auto;
   flex-shrink: 0;
   padding-top: .75rem;
-  border-top: 1px solid var(--border);
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
@@ -101,6 +100,9 @@
 }
 .connection-guide :is(p, output:not([data-inline], [data-block])) {
   color: var(--muted-foreground);
+}
+.connection-guide .error-line p {
+  color: var(--status-error);
 }
 .connection-guide .guide-providers {
   display: grid;
@@ -115,7 +117,7 @@
   text-align: center;
   height: auto;
   min-width: 0;
-  min-height: 8rem;
+  min-height: 7rem;
   padding: .75rem .5rem;
   gap: .375rem;
   white-space: normal;
@@ -128,7 +130,7 @@
   color: var(--accent-foreground);
 }
 .connection-guide .guide-provider-status,
-.connection-guide .guide-avatar-pill {
+.connection-guide .guide-provider-account {
   display: inline-flex;
   align-items: center;
   margin-top: auto;
@@ -138,25 +140,13 @@
   font-weight: 400;
   color: var(--muted-foreground);
 }
-.connection-guide .guide-avatar-pill {
-  gap: .375rem;
-  padding: .125rem .5rem .125rem .125rem;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--card);
-  color: var(--card-foreground);
+.connection-guide .guide-provider-account {
+  flex-direction: column;
+  justify-content: center;
+  line-height: 1.35;
 }
-@media (max-width: 35rem) {
-  .connection-guide .guide-avatar-pill {
-    gap: .25rem;
-    padding-inline-end: .375rem;
-    font-size: .6875rem;
-  }
-  .connection-guide [data-slot="avatar-group"] > :nth-child(n + 3) {
-    display: none;
-  }
-}
-.connection-guide .guide-avatar-hint {
+.connection-guide .guide-provider-email {
+  max-width: 100%;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -165,9 +155,6 @@
   width: 1.25rem;
   height: 1.25rem;
   object-fit: contain;
-}
-.connection-guide .guide-login-progress output {
-  color: var(--foreground);
 }
 .connection-guide [data-slot="button"]:not([data-variant]),
 .connection-guide select {
