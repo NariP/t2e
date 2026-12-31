@@ -38,7 +38,7 @@ fn single_folder(name: &str) -> bool {
 fn kept(db: &Connection, thread: &str) -> Result<Option<KeptBranches>> {
     let raw: Option<String> = db
         .query_row(
-            "SELECT kept_branches FROM project_worktrees WHERE thread_id=?1",
+            "SELECT kept_branches FROM project_features WHERE id=?1",
             [thread],
             |r| r.get(0),
         )
@@ -60,7 +60,7 @@ fn kept(db: &Connection, thread: &str) -> Result<Option<KeptBranches>> {
 
 pub(super) fn forget_branches(db: &Connection, thread: &str) -> Result<()> {
     db.execute(
-        "UPDATE project_worktrees SET kept_branches=NULL WHERE thread_id=?1",
+        "UPDATE project_features SET kept_branches=NULL WHERE id=?1",
         [thread],
     )
     .map_err(err)?;
@@ -89,13 +89,6 @@ fn open_elsewhere(repo: &Path, branch: &str) -> Option<String> {
         .find(|entry| entry.lines().any(|row| row == wanted))
         .and_then(|entry| entry.lines().find_map(|row| row.strip_prefix("worktree ")))
         .map(str::to_owned)
-}
-
-fn made_by_app(thread: &str) -> [String; 2] {
-    [
-        format!("bot/{}", &thread[..8]),
-        format!("bot/{}", &thread[..12]),
-    ]
 }
 
 fn within(base: &Path, name: &str) -> PathBuf {
@@ -230,7 +223,7 @@ pub(super) fn revive(db: &Connection, thread: &str, source: &Path, tree: &Path) 
                 command(&repo, &["worktree", "add", "--", dest, kept], 16384)?
             }
             None => {
-                let fresh = pick_branch(&repo, thread);
+                let fresh = pick_branch(&repo, thread)?;
                 command(
                     &repo,
                     &["worktree", "add", "-b", &fresh, "--", dest, "HEAD"],
@@ -249,8 +242,8 @@ pub(super) fn revive(db: &Connection, thread: &str, source: &Path, tree: &Path) 
     }
     if branches.is_some() {
         db.execute(
-            "UPDATE project_worktrees SET state=?2,kept_branches=NULL WHERE thread_id=?1",
-            params![thread, if restored { "active" } else { "source" }],
+            "UPDATE project_features SET state=?2,kept_branches=NULL WHERE id=?1",
+            params![thread, if restored { "active" } else { "parked" }],
         )
         .map_err(err)?;
     }
@@ -290,6 +283,11 @@ pub fn revive_for_run(db: &Connection, thread: &str) -> Result<()> {
         return Ok(());
     }
     let home = holder(db, thread)?;
+    if registered(db, &home)?.as_deref() == Some("active")
+        && connected_source(db, thread)?.is_some_and(|source| source.is_dir())
+    {
+        super::features::touch(db, &home)?;
+    }
     let Some(root) = db
         .path()
         .filter(|file| !file.is_empty())
@@ -325,38 +323,20 @@ fn open_branches(tree: &Path) -> Result<KeptBranches> {
         .collect()
 }
 
-fn named_after_the_thread(thread: &str, source: &Path) -> KeptBranches {
-    let own = |repo: &Path| {
-        made_by_app(thread)
-            .into_iter()
-            .find(|branch| branch_exists(repo, branch))
-    };
-    if is_repository(source) {
-        return BTreeMap::from([(WHOLE_PROJECT.to_owned(), own(source))]);
+fn recorded_branches(db: &Connection, id: &str, source: &Path) -> Result<KeptBranches> {
+    let data = super::features::metadata(db, id)?;
+    let mut result = KeptBranches::new();
+    for (key, info) in data.as_object().ok_or("Invalid repositories.")? {
+        if key != "." && !single_folder(key) {
+            return Err("Invalid repository.".into());
+        }
+        let branch = info["branch"]
+            .as_str()
+            .filter(|b| branch_exists(&within(source, key), b));
+        result.insert(key.clone(), branch.map(str::to_owned));
     }
-    super::members(source)
-        .into_iter()
-        .map(|(name, repo)| {
-            let branch = own(&repo);
-            (name, branch)
-        })
-        .collect()
+    Ok(result)
 }
-
-fn without_merged_branches(thread: &str, source: &Path, branches: KeptBranches) -> KeptBranches {
-    branches
-        .into_iter()
-        .map(|(name, branch)| {
-            let repo = within(source, &name);
-            for made in made_by_app(thread) {
-                let _ = command(&repo, &["branch", "-d", "--", &made], 16384);
-            }
-            let still_there = branch.filter(|kept| branch_exists(&repo, kept));
-            (name, still_there)
-        })
-        .collect()
-}
-
 fn serving_from(root: &Path, tree: &Path) -> bool {
     let Ok(records) = fs::read_dir(root.join("dev-servers")) else {
         return false;
@@ -398,26 +378,173 @@ fn in_use(db: &Connection, sharers: &[String], tree: &Path) -> Result<bool> {
     Ok(false)
 }
 
-fn still_open(db: &Connection, sharers: &[String]) -> Result<bool> {
-    for member in sharers {
-        let open: bool = db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM threads WHERE id=?1 AND archived=0)",
-                [member],
-                |r| r.get(0),
-            )
-            .map_err(err)?;
-        if open {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+fn idle(db: &Connection, id: &str, now: i64) -> Result<bool> {
+    db.query_row("SELECT state='removing' OR (state='active' AND last_active_at<=?2) FROM project_features WHERE id=?1",params![id,now-604800],|r|r.get(0)).map_err(err)
 }
 
+fn merged_tip(
+    repo: &Path,
+    entry: &serde_json::Value,
+    base: Option<&str>,
+    pr: bool,
+) -> Result<(String, bool)> {
+    let branch = entry["branch"].as_str().ok_or("Missing branch.")?;
+    let head = line(
+        repo,
+        &["rev-parse", "--verify", &format!("refs/heads/{branch}")],
+    )?;
+    if pr {
+        return Ok((head, true));
+    }
+    if entry["start_sha"].as_str() == Some(&head) {
+        return Ok((head, false));
+    }
+    let target = super::features::base(repo, base)?;
+    let merged = command(
+        repo,
+        &["merge-base", "--is-ancestor", &head, &target],
+        16384,
+    )
+    .is_ok()
+        || line(repo, &["cherry", &target, &head])
+            .is_ok_and(|out| !out.is_empty() && out.lines().all(|v| v.starts_with("- ")));
+    Ok((head, merged))
+}
+fn drop_caches(dir: &Path) -> Result<()> {
+    if !dir.is_dir() || dir.is_symlink() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(dir).map_err(err)? {
+        let child = entry.map_err(err)?.path();
+        if matches!(
+            child.file_name().and_then(OsStr::to_str),
+            Some(
+                "node_modules"
+                    | ".next"
+                    | "dist"
+                    | "build"
+                    | ".turbo"
+                    | "target"
+                    | ".venv"
+                    | ".cache"
+            )
+        ) && child.is_dir()
+            && !child.is_symlink()
+        {
+            fs::remove_dir_all(child).map_err(err)?;
+        } else {
+            drop_caches(&child)?;
+        }
+    }
+    Ok(())
+}
+
+fn finish_feature(
+    db: &Connection,
+    id: &str,
+    source: &Path,
+    tree: &Path,
+    now: i64,
+    close: bool,
+    pr: bool,
+) -> Result<Option<serde_json::Value>> {
+    let data = super::features::metadata(db, id)?;
+    let base: Option<String> = db
+        .query_row(
+            "SELECT base_branch FROM project_features WHERE id=?1",
+            [id],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    let mut tips = vec![];
+    let entries = data.as_object().ok_or("Invalid feature repositories.")?;
+    if entries.is_empty() && !close {
+        return Ok(None);
+    }
+    for (key, entry) in entries {
+        if key != "." && !single_folder(key) {
+            return Err("Invalid repository.".into());
+        }
+        let repo = within(source, key);
+        let branch = entry["branch"].as_str().ok_or("Missing branch.")?;
+        let (tip, merged) = merged_tip(&repo, entry, base.as_deref(), pr)?;
+        if !merged && !close {
+            return Ok(None);
+        }
+        if entry["app_owned"].as_bool() == Some(true) {
+            let pushed = close
+                && line(&repo, &["rev-list", "--count", &tip, "--not", "--remotes"]).as_deref()
+                    == Ok("0");
+            tips.push((repo, branch, tip, merged || pushed));
+        }
+    }
+    if tree.exists() {
+        mapped(tree, source)?;
+        if !removable(tree)? {
+            return Err("Keep or commit local files first.".into());
+        }
+        clear_out(source, tree)?;
+    }
+    let kept = shelf(tree)?;
+    if close && kept.exists() {
+        fs::remove_dir_all(&kept).map_err(err)?;
+    } else {
+        drop_caches(&kept)?;
+    }
+    let mut left = vec![];
+    for (repo, branch, tip, delete) in tips {
+        if !delete
+            || open_elsewhere(&repo, branch).is_some()
+            || command(
+                &repo,
+                &["update-ref", "-d", &format!("refs/heads/{branch}"), &tip],
+                16384,
+            )
+            .is_err()
+        {
+            left.push(branch);
+        }
+    }
+    db.execute(
+        "UPDATE project_features SET state=?2,kept_branches=NULL,merged_at=?3 WHERE id=?1",
+        params![
+            id,
+            if close { "closed" } else { "merged" },
+            (!close).then_some(now)
+        ],
+    )
+    .map_err(err)?;
+    fs::remove_file(tree.with_extension("lock")).map_err(err)?;
+    Ok(Some(serde_json::json!({"keptUnpushedBranches":left})))
+}
+pub(crate) fn close_feature(root: &Path, db: &Connection, id: &str) -> Result<serde_json::Value> {
+    usable_thread(id)?;
+    let parent = data_root(root)?;
+    let _lock = tree_lock(&parent, id)?;
+    let tree = parent.join(id);
+    let source:String=db.query_row("SELECT s.path FROM spaces s JOIN project_features f ON f.project_id=s.id WHERE f.id=?1 AND f.state IN ('active','parked')",[id],|r|r.get(0)).map_err(err)?;
+    if serving_from(root, &tree) || in_use(db, &sharing(db, id)?, &tree)? {
+        return Err("This feature is busy.".into());
+    }
+    finish_feature(
+        db,
+        id,
+        Path::new(&source),
+        &tree,
+        crate::clock::now(),
+        true,
+        false,
+    )?
+    .ok_or("Cannot close feature.".into())
+}
 fn record(db: &Connection, thread: &str, state: &str, branches: &KeptBranches) -> Result<()> {
     db.execute(
-        "UPDATE project_worktrees SET state=?2,kept_branches=?3 WHERE thread_id=?1",
-        params![thread, state, serde_json::to_string(branches).map_err(err)?],
+        "UPDATE project_features SET state=?2,kept_branches=?3 WHERE id=?1",
+        params![
+            thread,
+            if state == "source" { "parked" } else { state },
+            serde_json::to_string(branches).map_err(err)?
+        ],
     )
     .map_err(err)?;
     Ok(())
@@ -427,18 +554,19 @@ fn record(db: &Connection, thread: &str, state: &str, branches: &KeptBranches) -
 mod deletion;
 pub(crate) use deletion::{cleanup, Cleanup};
 
-fn park(root: &Path, db: &mut Connection, thread: &str) -> Result<Outcome> {
+fn park(root: &Path, db: &mut Connection, thread: &str, now: i64) -> Result<Outcome> {
     usable_thread(thread)?;
+    if registered(db, thread)?.as_deref() == Some("parked") && kept(db, thread)?.is_none() {
+        return Ok(Outcome::TryLater);
+    }
     let sharers = sharing(db, thread)?;
     if sharers[0] != thread {
         return Ok(Outcome::LeftInPlace);
     }
-    if still_open(db, &sharers)? {
-        return Ok(Outcome::TryLater);
-    }
+
     let raw = db
         .query_row(
-            "SELECT s.path FROM spaces s JOIN threads t ON t.space_id=s.id WHERE t.id=?1 AND s.kind='project'",
+            "SELECT s.path FROM spaces s JOIN project_features f ON f.project_id=s.id WHERE f.id=?1 AND s.kind='project'",
             [thread],
             |r| r.get::<_, Option<String>>(0),
         )
@@ -451,6 +579,25 @@ fn park(root: &Path, db: &mut Connection, thread: &str) -> Result<Outcome> {
     let parent = data_root(root)?;
     let tree = parent.join(thread);
     let _guard = tree_lock(&parent, thread)?;
+    if !matches!(
+        registered(db, thread)?.as_deref(),
+        Some("active" | "source" | "removing")
+    ) {
+        return Ok(Outcome::TryLater);
+    }
+    if serving_from(root, &tree) || in_use(db, &sharers, &tree)? {
+        super::features::touch(db, thread)?;
+        return Ok(Outcome::TryLater);
+    }
+    if registered(db, thread)?.as_deref() != Some("removing")
+        && (!tree.exists() || (mapped(&tree, &source).is_ok() && removable(&tree)?))
+        && finish_feature(db, thread, &source, &tree, now, false, false)?.is_some()
+    {
+        return Ok(Outcome::Parked);
+    }
+    if !idle(db, thread, now)? {
+        return Ok(Outcome::TryLater);
+    }
     let gone = !tree.try_exists().map_err(err)?;
     let interrupted = registered(db, thread)?.as_deref() == Some("removing");
     if interrupted && gone && kept(db, thread)?.is_some() {
@@ -466,7 +613,7 @@ fn park(root: &Path, db: &mut Connection, thread: &str) -> Result<Outcome> {
             db,
             thread,
             "source",
-            &named_after_the_thread(thread, &source),
+            &recorded_branches(db, thread, &source)?,
         )?;
         return Ok(Outcome::Parked);
     }
@@ -480,7 +627,7 @@ fn park(root: &Path, db: &mut Connection, thread: &str) -> Result<Outcome> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
-    if still_open(&tx, &sharers)? || in_use(&tx, &sharers, &tree)? {
+    if !idle(&tx, thread, now)? || in_use(&tx, &sharers, &tree)? {
         return Ok(Outcome::TryLater);
     }
     record(&tx, thread, "removing", &branches)?;
@@ -489,16 +636,14 @@ fn park(root: &Path, db: &mut Connection, thread: &str) -> Result<Outcome> {
         settle(db, thread, &source, &tree)?;
         return Ok(Outcome::LeftInPlace);
     }
-    record(
-        db,
-        thread,
-        "source",
-        &without_merged_branches(thread, &source, branches),
-    )?;
+    record(db, thread, "source", &branches)?;
     Ok(Outcome::Parked)
 }
 
 pub fn park_archived(root: &Path) -> Result<usize> {
+    sweep(root, crate::clock::now())
+}
+pub(super) fn sweep(root: &Path, now: i64) -> Result<usize> {
     let _one = ONE_SWEEP
         .get_or_init(Default::default)
         .lock()
@@ -506,8 +651,7 @@ pub fn park_archived(root: &Path) -> Result<usize> {
     let mut db = model::database(root)?;
     let waiting = db
         .prepare(
-            "SELECT w.thread_id FROM project_worktrees w JOIN threads t ON t.id=w.thread_id
-             WHERE t.archived=1 AND w.state IN ('active','removing') ORDER BY w.thread_id",
+            "SELECT id FROM project_features WHERE state IN ('active','parked','removing') ORDER BY id",
         )
         .map_err(err)?
         .query_map([], |r| r.get::<_, String>(0))
@@ -516,17 +660,28 @@ pub fn park_archived(root: &Path) -> Result<usize> {
         .map_err(err)?;
     let mut parked = 0;
     for thread in waiting {
-        let key = (root.to_path_buf(), thread.clone());
-        if left_in_place().lock().map_err(err)?.contains(&key) {
-            continue;
-        }
-        match park(root, &mut db, &thread) {
+        match park(root, &mut db, &thread, now) {
             Ok(Outcome::Parked) => parked += 1,
             Ok(Outcome::TryLater) => {}
-            Ok(Outcome::LeftInPlace) | Err(_) => {
-                left_in_place().lock().map_err(err)?.insert(key);
-            }
+            Ok(Outcome::LeftInPlace) | Err(_) => {}
         }
+    }
+    let expired = db
+        .prepare("SELECT id FROM project_features WHERE state='merged' AND merged_at<=?1")
+        .map_err(err)?
+        .query_map([now - 1209600], |r| r.get::<_, String>(0))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    for id in expired {
+        usable_thread(&id)?;
+        let parent = data_root(root)?;
+        let _lock = tree_lock(&parent, &id)?;
+        let kept = shelf(&parent.join(&id))?;
+        if kept.exists() {
+            fs::remove_dir_all(kept).map_err(err)?;
+        }
+        let _ = fs::remove_file(parent.join(format!("{id}.lock")));
     }
     Ok(parked)
 }
@@ -551,8 +706,7 @@ pub fn park_after_archive(db: &Connection) {
     };
     let waiting = db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM project_worktrees w JOIN threads t ON t.id=w.thread_id
-             WHERE t.archived=1 AND w.state IN ('active','removing'))",
+            "SELECT EXISTS(SELECT 1 FROM project_features WHERE state IN ('active','parked','removing'))",
             [],
             |r| r.get::<_, bool>(0),
         )

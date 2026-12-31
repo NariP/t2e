@@ -91,10 +91,7 @@ const SAMPLES = {
     valid: json({ org: "personal" }),
     invalid: [json({ org: "nobody" }), "unreadable"],
   },
-  "t2e-plan": {
-    valid: json({ botId: "bot-1", planId: "plan-1" }),
-    invalid: [json({ botId: "bot-1" }), "unreadable"],
-  },
+
   "t2e-handoff": { valid: json({ botId: "bot-1" }), invalid: ["{}", "unreadable"] },
   "t2e-git": {
     valid: json({ op: "status", result: "ok", state: { branch: "main", base: "main" } }),
@@ -144,6 +141,7 @@ async function mount(t) {
 
 test("F01-21 every registered chat card draws a card for a valid block and keeps its old answer for an invalid one", async (t) => {
   const { languages, show } = await mount(t);
+  assert.ok(!languages.includes("t2e-plan"));
   assert.deepEqual(
     [...languages].sort(),
     Object.keys(SAMPLES).sort(),

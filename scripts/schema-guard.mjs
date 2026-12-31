@@ -85,7 +85,7 @@ export const BUDGET = {
   threadRefWithoutFk: 0,
   foreignKeyColumnNames: 0,
   jsonKeyNames: 0,
-  threadExtensions: 12,
+  threadExtensions: 11,
   messageExtensions: 7,
   unusedTables: 0,
   deferredTransactions: 0,
@@ -99,7 +99,7 @@ export const BUDGET = {
   selectStars: 0,
   bindingMismatches: 0,
   workspaceUnpreparedSql: 0,
-  unexecutedSql: 20,
+  unexecutedSql: 19,
 };
 
 function open(schema) {

@@ -17,7 +17,6 @@
     " · {count} tracks": [
       "count"
     ],
-    "(no target)": [],
     "+ Add profile": [],
     "---\nname: my-skill\ndescription: Skill description\n---\n\nWrite the skill instructions.": [],
     "1 bot uses this preset.": [],
@@ -302,13 +301,6 @@
     "Asks the chosen chat's runner to compact its context. A short chat may not be compacted.": [],
     "Asset organization": [],
     "Asset type": [],
-    "Assign all tasks in the plan “{title}” whose dependencies are complete now.": [
-      "title"
-    ],
-    "Assign the next task": [],
-    "Assign the next {count} tasks": [
-      "count"
-    ],
     "Assign to a bot": [],
     "Assigned. Opening the task chat…": [],
     "Assigns the next task itself within its scope. Stops and asks after three in a row.": [],
@@ -402,11 +394,6 @@
     "Branch": [],
     "Branch or tag": [],
     "Branch or tag to run": [],
-    "Branch stack": [],
-    "Branch stacked {depth} levels deep": [
-      "depth"
-    ],
-    "Branches": [],
     "Browser": [],
     "Browser account": [],
     "Browser accounts keep only identifying details. Passwords and browser cookies are not copied.": [],
@@ -1123,7 +1110,6 @@
     "Couldn't find empty fields to fill. Fill in forms inside other frames or special fields yourself.": [],
     "Couldn't find the bot it was handed to.": [],
     "Couldn't find this bot. It's hidden or can't be viewed on this device.": [],
-    "Couldn't find this plan.": [],
     "Couldn't finish the Git operation.": [],
     "Couldn't finish the PR stack operation.": [],
     "Couldn't finish the browser action.": [],
@@ -1554,7 +1540,7 @@
     "Find place": [],
     "Find sign-ins": [],
     "Find tasks": [],
-    "Find tasks (title, stage, project)": [],
+    "Find tasks by title, stage, project, branch or plan": [],
     "Find tools": [],
     "Finding chats…": [],
     "Finding tracks…": [],
@@ -1643,7 +1629,6 @@
     "Go back": [],
     "Go back (⌘[)": [],
     "Go back to the tier table": [],
-    "Go check": [],
     "Go forward": [],
     "Go forward (⌘])": [],
     "Go to source {source}": [
@@ -1765,12 +1750,6 @@
     "In progress": [],
     "In use": [],
     "In use, so left out": [],
-    "In {repo}, merge PR #{number} ({branch} → {base}) after checking that the checks passed.": [
-      "base",
-      "branch",
-      "number",
-      "repo"
-    ],
     "Inactive": [],
     "Inbox": [],
     "Inbox organization": [],
@@ -1925,7 +1904,6 @@
     "Loading saved status…": [],
     "Loading the journal…": [],
     "Loading the memory…": [],
-    "Loading the plan…": [],
     "Loading the task board…": [],
     "Loading the work journal…": [],
     "Loading what to confirm…": [],
@@ -2030,9 +2008,6 @@
     "Menu": [],
     "Menu · Drag to move": [],
     "Merge": [],
-    "Merge PR #{number}": [
-      "number"
-    ],
     "Merge branches": [],
     "Merge target": [],
     "Message from {sender}": [
@@ -2296,7 +2271,6 @@
     "Not saved": [],
     "Not set (keeps the conversation's AI)": [],
     "Not started": [],
-    "Not started · Ready to assign": [],
     "Not yet": [],
     "Not yet confirmed": [],
     "Nothing done yet.": [],
@@ -2393,7 +2367,6 @@
     "Open sessions": [],
     "Open source": [],
     "Open task": [],
-    "Open task chat": [],
     "Open terminal": [],
     "Open terminals": [],
     "Open the HTTPS remote address shown in T2E settings.": [],
@@ -2489,15 +2462,6 @@
     "Output paths": [],
     "Outside providers need a vault key alias.": [],
     "Overdue": [],
-    "PR #{number} closed": [
-      "number"
-    ],
-    "PR #{number} merged": [
-      "number"
-    ],
-    "PR #{number} open": [
-      "number"
-    ],
     "Page": [],
     "Page reviewed": [],
     "Page scrolled": [],
@@ -2539,6 +2503,9 @@
     "Pinned memory": [],
     "Pinned profile in use": [],
     "Pinned session profile": [],
+    "Plan · {title}": [
+      "title"
+    ],
     "Plans and flows": [],
     "Play": [],
     "Play {title}": [
@@ -3321,6 +3288,9 @@
     "Starts after {steps}": [
       "steps"
     ],
+    "Starts in the same folder once {title} finishes": [
+      "title"
+    ],
     "Starts when the earlier task ({steps}) ends.": [
       "steps"
     ],
@@ -3420,9 +3390,6 @@
     "Take control": [],
     "Tap again to delete": [],
     "Target": [],
-    "Target branch {branch} is already merged · change the target": [
-      "branch"
-    ],
     "Targets": [],
     "Task": [],
     "Task ID": [],
@@ -3851,7 +3818,6 @@
     "Waiting for approval": [],
     "Waiting for approval or conditions": [],
     "Waiting for control": [],
-    "Waiting for earlier tasks": [],
     "Waiting for input": [],
     "Waiting for its turn": [],
     "Waiting for its turn…": [],
@@ -3861,6 +3827,9 @@
     "Waiting for your answer": [],
     "Waiting for your approval": [],
     "Waiting for your reply": [],
+    "Waiting for {title} (needs approval) to finish": [
+      "title"
+    ],
     "Waiting in line because the limit for running at once is reached…": [],
     "Waiting message": [],
     "Waiting to collect today's events": [],
@@ -4552,9 +4521,6 @@
       "title"
     ],
     "{title} preview": [
-      "title"
-    ],
-    "{title} progress": [
       "title"
     ],
     "{title} status": [

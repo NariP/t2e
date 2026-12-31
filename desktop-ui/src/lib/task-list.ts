@@ -1,6 +1,14 @@
 import type { Text } from "@/features/organizations/language";
 import { tierLabel } from "./model-tiers.ts";
-import type { Plan } from "./plan-view";
+export type PlanStep = {
+  id: string;
+  title: string;
+  after: string[];
+  sessionId?: string | null;
+  planId?: string;
+  planTitle?: string;
+};
+export type Plan = { id: string; title: string; createdAt: string; steps: PlanStep[] };
 import { terms } from "./recognition.ts";
 import { isInterrupted } from "./session-status.ts";
 import { activityText } from "./task-now.ts";
@@ -58,6 +66,11 @@ type Info = {
 };
 type BotLike = { sessionIds?: string[]; taskInfo?: Record<string, Info>; plans?: Plan[] };
 export type TaskRow = {
+  branch?: string;
+  planId?: string;
+  planTitle?: string;
+  planDone?: number;
+  planTotal?: number;
   id: string;
   title: string;
   stage: string;
@@ -77,6 +90,7 @@ export type TaskRow = {
 
 export function stateOf(s: Session, info?: Info): TaskState {
   const gate = info?.gate?.state;
+  if (s.waitingForFeature) return "wait";
   if (s.status === "waiting" || (s.approvals?.length ?? 0) > 0) return "warn";
   if (gate === "reviewing") return "review";
   if (gate === "fixing") return "fix";
@@ -196,6 +210,9 @@ export function taskRows(bot: BotLike, sessions: Session[], t: Text): TaskRows {
       stage: tierLabel(t, i.tier) || "",
       state,
       sessionId: sid,
+      branch: s.featureBranch || undefined,
+      planId: s.planId || undefined,
+      planTitle: s.planTitle || undefined,
       projectId: s.projectId,
       parentId: i.parent && info[i.parent] ? i.parent : undefined,
       depth: 0,
@@ -217,6 +234,15 @@ export function taskRows(bot: BotLike, sessions: Session[], t: Text): TaskRows {
       }
     }
   for (const plan of bot.plans || []) {
+    const fields = {
+      planId: plan.id,
+      planTitle: plan.title,
+      planTotal: plan.steps.length,
+      planDone: plan.steps.filter(
+        (step) => step.sessionId && index.get(step.sessionId)?.status === "completed",
+      ).length,
+    };
+    if (!plan.steps.some((step) => step.sessionId && rows.has(step.sessionId))) continue;
     const idOf = (stepId: string) => {
       const st = plan.steps.find((x) => x.id === stepId);
       return st?.sessionId && rows.has(st.sessionId) ? st.sessionId : `plan:${plan.id}:${stepId}`;
@@ -225,6 +251,7 @@ export function taskRows(bot: BotLike, sessions: Session[], t: Text): TaskRows {
       const id = idOf(st.id);
       const existing = rows.get(id);
       if (existing) {
+        Object.assign(existing, fields);
         existing.title = st.title;
         if (st.after[0] && !existing.parentId) existing.parentId = idOf(st.after[0]);
         continue;
@@ -232,6 +259,7 @@ export function taskRows(bot: BotLike, sessions: Session[], t: Text): TaskRows {
       const after = st.after.map((a) => plan.steps.find((x) => x.id === a)?.title || a);
       rows.set(id, {
         id,
+        ...fields,
         title: st.title,
         stage: after.length
           ? t("Starts after {steps}", "{steps} 끝나면 시작", { steps: after.join(", ") })
@@ -247,6 +275,22 @@ export function taskRows(bot: BotLike, sessions: Session[], t: Text): TaskRows {
             )
           : t("Not assigned yet.", "아직 맡기지 않았어요."),
       });
+    }
+  }
+  const assigned = [...rows.values()];
+  const counts = new Map<string, { done: number; total: number }>();
+  for (const row of assigned) {
+    if (!row.planId || row.planTotal) continue;
+    const count = counts.get(row.planId) ?? { done: 0, total: 0 };
+    count.total++;
+    if (row.state === "done") count.done++;
+    counts.set(row.planId, count);
+  }
+  for (const row of assigned) {
+    const count = row.planId && counts.get(row.planId);
+    if (count) {
+      row.planDone = count.done;
+      row.planTotal = count.total;
     }
   }
   const hasTask = (id: string, seen = new Set<string>()): boolean => {
@@ -353,7 +397,24 @@ export function dayBucketLabel(t: Text, bucket: DayBucket): string {
   }
 }
 
+export function featureWaiting(s: Pick<Session, "waitingForFeature">, t: Text) {
+  const wait = s.waitingForFeature;
+  if (!wait) return "";
+  const title = wait.title;
+  if (wait.awaitingApproval)
+    return t(
+      "Waiting for {title} (needs approval) to finish",
+      "앞 작업({title}, 확인 대기)이 끝나기를 기다리는 중",
+      { title },
+    );
+  return t(
+    "Starts in the same folder once {title} finishes",
+    "{title} 끝나면 같은 폴더에서 이어서 시작",
+    { title },
+  );
+}
 export function nowLine(s: Session, t: Text): string {
+  if (s.waitingForFeature) return featureWaiting(s, t);
   const ask = s.approvals?.[0];
   if (ask?.kind === "loginCode") return t("Waiting for input", "입력 기다림");
   if (ask)
@@ -371,4 +432,21 @@ export function nowLine(s: Session, t: Text): string {
   const last = s.activities?.at(-1);
   if (!last) return t("Starting…", "시작하는 중");
   return activityText(t, last.text, last.detail);
+}
+
+export function planGroups<T>(rows: T[], key: (row: T) => string | undefined) {
+  const groups: [T, ...T[]][] = [];
+  const seen = new Map<string, T[]>();
+  for (const row of rows) {
+    const id = key(row);
+    const group = id && seen.get(id);
+    if (group) {
+      group.push(row);
+      continue;
+    }
+    const next: [T, ...T[]] = [row];
+    groups.push(next);
+    if (id) seen.set(id, next);
+  }
+  return groups;
 }

@@ -1,7 +1,7 @@
 import type { BotAvatarSpec, BotMood } from "@/components/bot-avatar";
 import type { Text } from "@/features/organizations/language";
-import type { Plan } from "@/lib/plan-view";
 import type { Provider } from "@/lib/providers";
+import type { Plan } from "@/lib/task-list";
 import { useSyncExternalStore } from "react";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import { type StoreApi, createStore } from "zustand/vanilla";
@@ -308,14 +308,76 @@ function botView(data: Workspace, bot: BotRow | undefined, also?: string): BotVi
 }
 const sameView = (a: BotView, b: BotView) =>
   a.loaded === b.loaded && a.bot === b.bot && sameList(a.sessions, b.sessions);
-export function useBotView(botId: string): BotView {
-  return useWorkspaceSelect(
-    (data) => botView(data, botId ? data.bots?.find((b) => b.id === botId) : undefined),
-    sameView,
+const projectViews = new WeakMap<Workspace, Map<string, BotView>>();
+function projectTasks(data: Workspace, projectId: string): BotView {
+  const cache = projectViews.get(data) ?? new Map<string, BotView>();
+  projectViews.set(data, cache);
+  const prior = cache.get(projectId);
+  if (prior) return prior;
+  const project = data.projects.find((p) => p.id === projectId && !p.assistant);
+  const sessions = data.sessions.filter(
+    (s) => s.projectId === projectId && s.kind === "bot-task" && !s.archived,
   );
+  const selected = new Map((data.bots ?? []).map((b) => [b.id, b]));
+  const byTask = new Map(
+    (data.bots ?? []).flatMap((b) => b.sessionIds.map((id) => [id, b] as const)),
+  );
+  const origin = (s: Session) => selected.get(s.botId || "") ?? byTask.get(s.id);
+  const bot = sessions.map(origin).find((b) => !!b);
+  const taskInfo: Record<string, BotTaskInfo> = {};
+  for (const s of sessions) {
+    const info = origin(s)?.taskInfo?.[s.id];
+    taskInfo[s.id] = info ?? {
+      createdAt: s.updatedAt,
+      projectId,
+      requestId: s.id,
+      origin: s.botId || "",
+    };
+  }
+  const view: BotView = {
+    loaded: true,
+    sessions,
+    bot:
+      project && bot
+        ? {
+            ...bot,
+            id: projectId,
+            name: project.name,
+            projectId,
+            sessionIds: sessions.map((s) => s.id),
+            taskInfo,
+            plans: (data.bots ?? [])
+              .flatMap((b) => b.plans ?? [])
+              .filter((p) => p.steps.some((st) => st.sessionId && taskInfo[st.sessionId])),
+          }
+        : undefined,
+  };
+  cache.set(projectId, view);
+  return view;
 }
-export function useBotViewOfChat(sessionId: string): BotView {
+export function useBotView(botId: string, projectId?: string, sessionId?: string): BotView {
   return useWorkspaceSelect((data) => {
+    const session = sessionIndex(data.sessions).get(sessionId || "");
+    const id = botId || session?.botId;
+    if (
+      !botId &&
+      projectId &&
+      data.projects.some(
+        (p) => p.id === projectId && !p.assistant && !data.bots?.some((b) => b.id === projectId),
+      )
+    )
+      return projectTasks(data, projectId);
+    const chat = data.bots?.find(
+      (b) => b.id === id || b.id === projectId || (!!sessionId && b.chatSessionId === sessionId),
+    );
+    if (chat) return botView(data, chat);
+    if (session) return projectTasks(data, session.projectId);
+    return botView(data, undefined);
+  }, sameView);
+}
+export function useBotViewOfChat(sessionId: string, projectId?: string): BotView {
+  return useWorkspaceSelect((data) => {
+    if (projectId) return projectTasks(data, projectId);
     const chat = sessionIndex(data.sessions).get(sessionId);
     return botView(
       data,

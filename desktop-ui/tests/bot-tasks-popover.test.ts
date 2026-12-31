@@ -78,8 +78,9 @@ test("the floating task board uses the popover surface and bounded scrolling", a
 
 const mocks: Record<string, string> = {
   "@/lib/bots": `
-    export const useBotView = () => window.fixture;
-    export const useBotViewOfChat = id => id === "chat" ? window.fixture : { sessions: [] };
+    export const useBotView = (botId,projectId,sessionId) => {window.scope=[botId,projectId,sessionId];return window.fixture};
+ export const useSyncedProjects=()=>[{id:"web",name:"Web"}];
+    export const useBotViewOfChat = (id,project) => project||id==="chat"?window.fixture:{ sessions: [] };
     export const sessionIndex = rows => new Map(rows.map(row => [row.id, row]));
     export const refreshBots = () => window.refreshed = true;
     export const duration = () => "";
@@ -89,7 +90,8 @@ const mocks: Record<string, string> = {
     export const call = async (name, args) => window.answer = { name, ...args };
   `,
   "@/lib/capture-records": "export const openCaptureSource = () => {};",
-  "@/lib/task-panel": "export const showTaskPanel = target => window.target = target.botId;",
+  "@/lib/task-panel":
+    "export const useTaskPanelTarget=()=>({});export const showTaskPanel = target => window.target = target.botId||target.projectId;",
   "./bot-task-board": "export const TaskModelChip = () => null;",
   "../bot-avatar":
     "export const normalizeAvatar = () => null; export const BotAvatar = () => <canvas />;",
@@ -142,6 +144,7 @@ function mount(t: TestContext, code: string) {
   function render(
     rows: {
       status: string;
+      projectId?: string;
       archived?: boolean;
       interrupted?: boolean;
       approvals?: { id: string; title: string }[];
@@ -684,5 +687,98 @@ test("Progress prefixes require a separator in both languages", () => {
       progressLine(textFor(lang), { text: "Read", steps: 1, said: "In progress today" }),
       "In progress today",
     );
+  }
+});
+
+test("plan sections keep parallel feature branches and both waiting reasons", async (t) => {
+  const view = mount(
+    t,
+    await bundle(`
+ import {BotFlowsLive} from "./components/bot-flows-live";
+ window.render=()=>root.render(<BotFlowsLive sessionId="chat" embedded/>)
+ `),
+  );
+  const group = { planId: "plan", planTitle: "Release", featureBranch: "feat/share" };
+  const waiting = { title: "First", branch: "feat/share", awaitingApproval: true };
+  const tasks = [
+    { status: "completed", ...group },
+    { status: "running", ...group },
+    { status: "running", ...group, featureBranch: "fix/notes" },
+    { status: "queued", ...group, waitingForFeature: waiting },
+    { status: "running" },
+  ];
+  view.render(tasks);
+  await view.button("크게 보기");
+  await view.find(() => view.doc.querySelector(".bot-tasklist-section"), "plan header");
+  assert.equal(view.doc.querySelectorAll(".bot-tasklist-section").length, 1);
+  const header = view.doc.querySelector(".bot-tasklist-section");
+  assert.match(header?.textContent || "", /계획 · Release.*1\/4 완료/u);
+  assert.equal(view.doc.querySelectorAll(".task-line").length, 4);
+  assert.match(view.doc.body.textContent, /앞 작업\(First, 확인 대기\)/u);
+  const action = view.doc.querySelector(".task-line-row") as HTMLButtonElement;
+  action.click();
+  await view.button("대화 열기");
+  assert.ok(!view.doc.querySelector(".task-line-actions [aria-label='Close']"));
+  assert.match(view.doc.body.textContent, /feat\/share/u);
+  assert.match(view.doc.body.textContent, /fix\/notes/u);
+  assert.doesNotMatch(view.doc.body.textContent, /접힘|Parked/u);
+  const queued = tasks[3] as unknown as Session;
+  assert.equal(nowLine(queued, textFor("ko")), "앞 작업(First, 확인 대기)이 끝나기를 기다리는 중");
+  assert.equal(nowLine(queued, textFor("en")), "Waiting for First (needs approval) to finish");
+  const ready = { ...queued, waitingForFeature: { ...waiting, awaitingApproval: false } };
+  assert.equal(nowLine(ready, textFor("en")), "Starts in the same folder once First finishes");
+  assert.equal(nowLine(ready, textFor("ko")), "First 끝나면 같은 폴더에서 이어서 시작");
+});
+
+test("plans no longer register an inline card", () => {
+  assert.doesNotMatch(component("chat-blocks/cards.tsx"), /t2e-plan|ChatPlan/u);
+});
+
+test("project conversations offer task next to creation only for live work", async (t) => {
+  const view = mount(
+    t,
+    await bundle(`
+ import {BotTasksPopover} from "./components/bot-tasks-popover";
+ window.render=()=>root.render(<BotTasksPopover sessionId="project-chat" projectId="web" />)
+ `),
+  );
+  view.render([{ status: "running", projectId: "web" }]);
+  const trigger = await view.find(
+    () => view.doc.querySelector(".bot-tasks-bar button"),
+    "project tasks",
+  );
+  trigger.click();
+  const full = await view.button("크게 보기");
+  full.click();
+  await view.find(() => view.w.target === "web", "full project task panel");
+  view.render([{ status: "completed", projectId: "web" }]);
+  await view.find(() => !view.doc.querySelector(".bot-tasks-bar button"), "closed project tasks");
+});
+
+test("the project task panel finds plans and branches after restore and on phone", async (t) => {
+  const code = await bundle(`
+ import {TaskPanel} from "./components/task-list/panel";
+ window.render=()=>root.render(<TaskPanel scope="team:project:web:chat"/>)
+ `);
+  const view = mount(t, code);
+  view.render([
+    {
+      status: "running",
+      planId: "p",
+      planTitle: "Launch",
+      featureBranch: "feat/launch",
+      projectId: "web",
+    },
+    { status: "running", projectId: "web" },
+  ]);
+  await view.find(() => view.doc.querySelector(".bot-tasklist-section"), "plan group");
+  assert.deepEqual([...view.w.scope], ["", "web", "chat"]);
+  const input = view.doc.querySelector("input[type=search]") as HTMLInputElement;
+  for (const text of ["launch", "feat/launch"]) {
+    const w = view.doc.defaultView;
+    Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, "value")?.set?.call(input, text);
+    input.dispatchEvent(new w.Event("input", { bubbles: true }));
+    await view.find(() => view.doc.querySelectorAll(".task-line").length === 1, "filtered item");
+    assert.ok(!view.doc.querySelector(".bot-tasklist-section"));
   }
 });

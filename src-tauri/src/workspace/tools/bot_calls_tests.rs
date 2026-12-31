@@ -378,10 +378,8 @@ fn a_plan_is_saved_for_the_card_and_bot_run_links_its_step_to_the_task() {
     );
     let id = plan["planId"].as_str().unwrap().to_owned();
     assert_eq!(plan["steps"], json!(["s1", "s2"]));
-    assert_eq!(
-        plan["show"],
-        format!("```t2e-plan\n{}\n```", json!({"botId":"b","planId":id}))
-    );
+    assert!(plan.get("show").is_none());
+    assert!(plan["instruction"].as_str().unwrap().contains("planId"));
     let row = |db: &Connection| {
         roster(db)
             .unwrap()
@@ -428,6 +426,10 @@ fn bot_next_records_a_recommendation_only_inside_an_opted_in_review_turn() {
     let mut outside = next.clone();
     outside["project"] = json!(f.outside);
     refused(&call(&f.db, &review.turn.id, "bot_next", outside));
+    let mut write = next.clone();
+    write["changes"] = json!(["."]);
+    let choice = call(&f.db, &review.turn.id, "bot_next", write);
+    assert_eq!(choice["chooseFeature"], true, "{choice}");
     let saved = call(&f.db, &review.turn.id, "bot_next", next.clone());
     assert_eq!(saved["state"], "gated");
     assert!(autonomy::claim(&mut f.db).unwrap().is_none());
@@ -687,12 +689,12 @@ fn bot_run_isolates_only_build_and_reuses_the_original_delegation() {
         assert_eq!(result["started"], true, "{result}");
         assert!(result.get("worktree").is_none());
         assert_eq!(starts.borrow().last().unwrap().1, "Change code");
-        assert_eq!(count(&f.db, "SELECT count(*) FROM project_worktrees"), 0);
+        assert_eq!(count(&f.db, "SELECT count(*) FROM project_features"), 0);
     }
     let result = run("build");
     assert_eq!(result["started"], true, "{result}");
     let child = result["sessionId"].as_str().unwrap();
-    let branch = format!("bot/{}", &child[..8]);
+    let branch = format!("feat/task-{}", &child[..8]);
     let tree = f
         ._profile
         .path()
@@ -702,7 +704,7 @@ fn bot_run_isolates_only_build_and_reuses_the_original_delegation() {
         .join(child);
     assert_eq!(
         result["worktree"],
-        json!({"active":true,"branch":branch,"path":tree})
+        json!({"active":true,"branch":branch,"path":tree,"repositories":[]})
     );
     assert!(tree.join("example").is_file());
     let again = run("build");
@@ -1216,7 +1218,14 @@ fn bot_run_checks_out_only_what_the_task_says_it_changes() {
     assert_eq!(looked["started"], true, "{looked}");
     assert!(looked.get("worktree").is_none(), "{looked}");
     assert_eq!(starts.borrow().last().unwrap(), "Check the build");
-    assert_eq!(count(&f.db, "SELECT count(*) FROM project_worktrees"), 0);
+    assert_eq!(
+        count(
+            &f.db,
+            "SELECT count(*) FROM project_features WHERE branch<>''"
+        ),
+        0
+    );
+    assert!(!trees.join(looked["sessionId"].as_str().unwrap()).exists());
 
     for wrong in [json!({"changes":"app"}), json!({"changes":[1]})] {
         assert!(refused(&run("wrong", wrong)).contains("changes is a list"));
@@ -1232,13 +1241,88 @@ fn bot_run_checks_out_only_what_the_task_says_it_changes() {
         "a refused list starts nothing, so the same request can be sent again"
     );
 
-    let edited = run("edit", json!({"changes":["app"]}));
+    let choose = run("edit", json!({"changes":["app"]}));
+    assert_eq!(choose["chooseFeature"], true, "{choose}");
+    assert_eq!(
+        count(
+            &f.db,
+            "SELECT count(*) FROM project_features WHERE branch<>''"
+        ),
+        0
+    );
+    let edited = run(
+        "edit",
+        json!({"changes":["app"],"feature":{"new":{"title":"Share","kind":"feat","name":"share"}}}),
+    );
+    assert_eq!(edited["worktree"]["branch"], "feat/share");
+    let id = edited["featureId"].as_str().unwrap();
     let child = edited["sessionId"].as_str().unwrap();
+    let pending = "fa".repeat(16);
+    f.db.execute(
+        "INSERT INTO threads(id,space_id,title) VALUES(?1,?2,'Empty')",
+        rusqlite::params![pending, f.project],
+    )
+    .unwrap();
+    crate::organizations::project_git::open_workspace(f._profile.path(), &f.db, &pending).unwrap();
+    let pending_folder = trees.join(&pending);
+    assert!(pending_folder.exists());
+    let attached = call(
+        &f.db,
+        &pending,
+        "task_changes",
+        json!({"changes":["app"],"feature":{"id":id}}),
+    );
+    assert_eq!(attached["featureId"], id, "{attached}");
+    assert_eq!(attached["worktree"]["path"], edited["worktree"]["path"]);
+    assert!(!pending_folder.exists());
+
     assert!(trees.join(child).join("app/example").is_file(), "{edited}");
     assert!(!trees.join(child).join("docs").exists());
     assert!(edited.get("note").is_none(), "{edited}");
     assert!(starts.borrow().last().unwrap().contains(": app."));
 
+    let next = run(
+        "next",
+        json!({"changes":["docs"],"feature":{"id":id},"runner":"codex"}),
+    );
+    assert_eq!(
+        next["worktree"]["path"], edited["worktree"]["path"],
+        "{next}"
+    );
+    assert_eq!(next["worktree"]["branch"], "feat/share");
+    assert_eq!(
+        f.db.query_row(
+            "SELECT feature_id FROM threads WHERE id=?1",
+            [next["sessionId"].as_str().unwrap()],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        id
+    );
+    f.db.execute(
+        "UPDATE tasks SET state='done' WHERE request IN ('look','next')",
+        [],
+    )
+    .unwrap();
+    let follow = run("inherit", json!({"parentId":child,"changes":["app"]}));
+    assert_eq!(follow["featureId"], id, "{follow}");
+    let read = run("read", json!({"changes":[],"feature":{"id":id}}));
+    assert!(read.get("worktree").is_none());
+    assert_eq!(
+        f.db.query_row(
+            "SELECT writes_feature FROM threads WHERE id=?1 AND feature_id=?2",
+            rusqlite::params![read["sessionId"].as_str().unwrap(), id],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+
+    f.db.execute(
+        "UPDATE tasks SET state='done' WHERE request IN ('inherit','read')",
+        [],
+    )
+    .unwrap();
     let unnamed = run("unnamed", json!({}));
     let child = unnamed["sessionId"].as_str().unwrap();
     assert!(
@@ -1253,7 +1337,7 @@ fn bot_run_checks_out_only_what_the_task_says_it_changes() {
     let widened = tool(
         &ctx,
         "bot_run",
-        &json!({"requestId":"widen","projectId":f.project,"sessionId":looked["sessionId"],"prompt":"Now fix it","changes":["docs"]}),
+        &json!({"requestId":"widen","projectId":f.project,"sessionId":looked["sessionId"],"prompt":"Now fix it","changes":["docs"],"feature":{"new":{"title":"Fix","kind":"fix","name":"docs"}}}),
     );
     let child = looked["sessionId"].as_str().unwrap();
     assert!(
@@ -1365,13 +1449,24 @@ fn a_task_card_checks_out_what_its_option_says_the_task_changes() {
     assert!(unknown.contains("app, docs"), "{unknown}");
     let nothing = call(&f.db, &child, "task_changes", json!({"changes":[]}));
     assert_eq!(nothing["changes"], json!([]), "{nothing}");
-    let checked = call(&f.db, &child, "task_changes", json!({"changes":["docs"]}));
+    assert_eq!(
+        call(&f.db, &child, "task_changes", json!({"changes":["docs"]}))["chooseFeature"],
+        true
+    );
+    let checked = call(
+        &f.db,
+        &child,
+        "task_changes",
+        json!({"changes":["docs"],"feature":{"new":{"title":"Docs","kind":"docs","name":"guide"}}}),
+    );
     assert_eq!(
         checked["worktree"]["repositories"],
         json!(["docs"]),
         "{checked}"
     );
     assert!(checked["instruction"].as_str().unwrap().contains(": docs."));
+    assert_eq!(checked["featureId"], child);
+    let tree = std::path::Path::new(checked["worktree"]["path"].as_str().unwrap());
     assert!(tree.join("docs/example").is_file());
     assert!(!tree.join("app").exists());
 

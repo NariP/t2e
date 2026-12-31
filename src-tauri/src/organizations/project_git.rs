@@ -1,4 +1,8 @@
+#[path = "project_git_features.rs"]
+mod features;
 use crate::{profile::ProfileRoot, workspace::model};
+pub(crate) use features::{bind_feature, feature_id, list_features, selection};
+pub(crate) use parked::close_feature;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use rustix::fs::{flock, FlockOperation};
 use serde_json::{json, Value};
@@ -152,9 +156,12 @@ fn data_root(root: &Path) -> Result<PathBuf> {
     }
     Ok(parent)
 }
+pub(crate) fn migration_branch(path: &Path) -> Result<String> {
+    line(path, &["branch", "--show-current"])
+}
 fn registered(db: &Connection, thread: &str) -> Result<Option<String>> {
     db.query_row(
-        "SELECT state FROM project_worktrees WHERE thread_id=?1",
+        "SELECT CASE WHEN state='parked' THEN 'source' ELSE state END FROM project_features WHERE id=?1",
         [thread],
         |r| r.get(0),
     )
@@ -162,7 +169,26 @@ fn registered(db: &Connection, thread: &str) -> Result<Option<String>> {
     .map_err(err)
 }
 fn sharing(db: &Connection, thread: &str) -> Result<Vec<String>> {
-    let threads = crate::flows::folder_threads(db, thread)?;
+    let fid: Option<String> = db
+        .query_row(
+            "SELECT feature_id FROM threads WHERE id=?1",
+            [thread],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(err)?
+        .flatten();
+    let id = fid.as_deref().unwrap_or(thread);
+    let mut threads = vec![id.to_owned()];
+    threads.extend(
+        db.prepare("SELECT id FROM threads WHERE feature_id=?1 AND id<>?1")
+            .map_err(err)?
+            .query_map([id], |r| r.get::<_, String>(0))
+            .map_err(err)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(err)?,
+    );
+
     threads.iter().try_for_each(|id| usable_thread(id))?;
     Ok(threads)
 }
@@ -191,7 +217,13 @@ fn mapped_folder(tree: &Path, source: &Path) -> Result<PathBuf> {
 fn nothing_checked_out(tree: &Path) -> bool {
     tree.is_dir() && tree.join(".git").symlink_metadata().is_err()
 }
-fn check_out_in_place(source: &Path, tree: &Path, thread: &str) -> Result<String> {
+fn check_out_in_place(
+    source: &Path,
+    tree: &Path,
+    branch: &str,
+    start: &str,
+    local: bool,
+) -> Result<String> {
     let name = tree
         .file_name()
         .and_then(|name| name.to_str())
@@ -207,21 +239,13 @@ fn check_out_in_place(source: &Path, tree: &Path, thread: &str) -> Result<String
         );
         let _ = fs::remove_dir_all(&staging);
     }
-    let branch = pick_branch(source, thread);
-    command(
-        source,
-        &[
-            "worktree",
-            "add",
-            "--no-checkout",
-            "-b",
-            &branch,
-            "--",
-            staged,
-            "HEAD",
-        ],
-        16384,
-    )?;
+    let mut args = vec!["worktree", "add", "--no-checkout"];
+    if local {
+        args.extend(["--", staged, branch]);
+    } else {
+        args.extend(["--no-track", "-b", branch, "--", staged, start]);
+    }
+    command(source, &args, 16384)?;
     let filled = fs::rename(staging.join(".git"), tree.join(".git"))
         .map_err(err)
         .and_then(|()| {
@@ -246,7 +270,7 @@ fn check_out_in_place(source: &Path, tree: &Path, thread: &str) -> Result<String
         let _ = command(source, &["worktree", "prune"], 16384);
         return Err(reason);
     }
-    Ok(branch)
+    Ok(branch.to_owned())
 }
 fn mapped(tree: &Path, source: &Path) -> Result<PathBuf> {
     let source = source.canonicalize().map_err(err)?;
@@ -479,8 +503,32 @@ pub(super) fn read_scoped(root: &Path, rel: &str) -> Result<Option<String>> {
         .map(Some)
         .map_err(|_| "This file is not UTF-8 text.".into())
 }
-fn worktree_state(db: &Connection, thread: &str, state: &str) -> Result<()> {
-    db.execute("INSERT INTO project_worktrees(thread_id,state) VALUES(?1,?2) ON CONFLICT(thread_id) DO UPDATE SET state=excluded.state",params![thread,state]).map_err(err)?;
+pub(crate) fn worktree_state(db: &Connection, thread: &str, state: &str) -> Result<()> {
+    let now = crate::clock::now();
+    let guard = if db.is_autocommit() {
+        Some(
+            rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate)
+                .map_err(err)?,
+        )
+    } else {
+        None
+    };
+    let tx = guard.as_deref().unwrap_or(db);
+    let state = if state == "source" { "parked" } else { state };
+    tx.execute("INSERT INTO project_features(id,project_id,title,branch,state,created_at,last_active_at) SELECT id,space_id,title,'',?2,?3,?3 FROM threads WHERE id=?1 ON CONFLICT(id) DO UPDATE SET state=excluded.state,last_active_at=excluded.last_active_at",params![thread,state,now]).map_err(err)?;
+    tx.execute(
+        "UPDATE project_features SET state=?2,last_active_at=?3 WHERE id=?1",
+        params![thread, state, now],
+    )
+    .map_err(err)?;
+    tx.execute(
+        "UPDATE threads SET feature_id=?1,writes_feature=1 WHERE id=?1 AND feature_id IS NULL",
+        [thread],
+    )
+    .map_err(err)?;
+    if let Some(tx) = guard {
+        tx.commit().map_err(err)?;
+    }
     Ok(())
 }
 fn directory_state(db: &Connection, thread: &str, tree: &Path, source: &Path) -> Result<Value> {
@@ -629,31 +677,6 @@ fn add_members(
     mapped(tree, source).map(|_| ())
 }
 
-fn folder_branch(tree: &Path, repos: &[(String, PathBuf)], thread: &str) -> Result<String> {
-    if tree.try_exists().map_err(err)? {
-        for (_, dir) in tree_members(tree)? {
-            if let Ok(current) = line(&dir, &["branch", "--show-current"]) {
-                if !current.is_empty() {
-                    return Ok(current);
-                }
-            }
-        }
-    }
-    let first = format!("bot/{}", &thread[..8]);
-    let taken = repos.iter().any(|(_, repo)| {
-        line(
-            repo,
-            &["rev-parse", "--verify", &format!("refs/heads/{first}")],
-        )
-        .is_ok()
-    });
-    Ok(if taken {
-        format!("bot/{}", &thread[..12])
-    } else {
-        first
-    })
-}
-
 fn named_members(source: &Path, changes: Option<&[String]>) -> Result<Vec<(String, PathBuf)>> {
     let all = members(source);
     let Some(names) = changes else {
@@ -723,8 +746,8 @@ fn isolate_folder(
     if tree.try_exists().map_err(err)? {
         mapped(&tree, source)?;
     }
-    let branch = folder_branch(&tree, &repos, thread)?;
-    add_members(source, &tree, &repos, Some(&branch))?;
+    fs::create_dir_all(&tree).map_err(err)?;
+    let branch = features::checkout(root, db, thread, &repos, &tree, false)?;
     parked::put_back(&tree)?;
     for (_, dir) in tree_members(&tree)? {
         if line(&dir, &["branch", "--show-current"])?.is_empty() {
@@ -744,20 +767,13 @@ fn isolate_folder(
     }))
 }
 
-fn pick_branch(source: &Path, thread: &str) -> String {
-    let first = format!("bot/{}", &thread[..8]);
-    if line(
-        source,
-        &["rev-parse", "--verify", &format!("refs/heads/{first}")],
+fn pick_branch(source: &Path, thread: &str) -> Result<String> {
+    features::feature_name(
+        "feat",
+        &format!("task-{}", &thread[..8]),
+        &[(".".into(), source.to_owned())],
     )
-    .is_ok()
-    {
-        format!("bot/{}", &thread[..12])
-    } else {
-        first
-    }
 }
-
 pub fn isolate_for_task(
     root: &Path,
     db: &Connection,
@@ -798,7 +814,8 @@ pub fn scope_decided(db: &Connection, thread: &str) -> Result<bool> {
     if usable_thread(thread).is_err() {
         return Ok(false);
     }
-    Ok(registered(db, &holder(db, thread)?)?.is_some())
+    let empty:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM threads WHERE id=?1 AND feature_id IS NOT NULL AND writes_feature=0)",[thread],|r|r.get(0)).map_err(err)?;
+    Ok(empty || registered(db, &holder(db, thread)?)?.is_some())
 }
 
 pub fn existing_isolation(
@@ -936,12 +953,12 @@ pub fn apply_changes(
         None => isolate_for_task(root, db, thread),
         Some([]) => {
             usable_thread(thread)?;
-            db.execute(
-                "INSERT OR IGNORE INTO project_worktrees(thread_id,state) VALUES(?1,'source')",
-                [holder(db, thread)?],
-            )
-            .map_err(err)?;
-            existing_isolation(root, db, thread)
+            if feature_id(db, thread)?.is_none() {
+                worktree_state(db, thread, "source")?;
+            }
+            db.execute("UPDATE threads SET writes_feature=0 WHERE id=?1", [thread])
+                .map_err(err)?;
+            Ok(None)
         }
         Some(names) => isolate_changes(root, db, thread, names),
     }
@@ -990,23 +1007,31 @@ fn isolate(
     let tree = parent.join(thread);
     let _guard = tree_lock(&parent, thread)?;
     parked::revive(db, thread, &source, &tree)?;
-    if tree.try_exists().map_err(err)? && nothing_checked_out(&tree) {
-        check_out_in_place(&source, &tree, thread)?;
-    }
-    if !tree.try_exists().map_err(err)? {
-        let branch = pick_branch(&source, thread);
-        let name = tree.to_str().ok_or("Worktree path must be UTF-8.")?;
-        command(
-            &source,
-            &["worktree", "add", "-b", &branch, "--", name, "HEAD"],
-            16384,
+    if !tree.join(".git").exists() {
+        features::checkout(
+            root,
+            db,
+            thread,
+            &[(".".into(), source.clone())],
+            &tree,
+            tree.exists(),
         )?;
     }
     let cwd = mapped(&tree, &source)?;
     parked::put_back(&tree)?;
     let mut branch = line(&tree, &["branch", "--show-current"])?;
     if branch.is_empty() {
-        branch = pick_branch(&source, thread);
+        branch = pick_branch(&source, thread)?;
+        let sha = line(&tree, &["rev-parse", "HEAD"])?;
+        db.execute(
+            "UPDATE project_features SET branch=?2,worktrees=?3 WHERE id=?1",
+            params![
+                thread,
+                branch,
+                json!({".":{"branch":branch,"app_owned":true,"start_sha":sha}}).to_string()
+            ],
+        )
+        .map_err(err)?;
         command(&tree, &["checkout", "-b", &branch], 16384)?;
     }
     worktree_state(db, thread, "active")?;
@@ -1194,6 +1219,8 @@ pub(crate) fn brief_for_screen_task(
     if !model::delegation::starts_task(db, thread, request)? {
         return Ok(text.to_owned());
     }
+    if db.query_row("SELECT EXISTS(SELECT 1 FROM threads WHERE id=?1 AND feature_id IS NOT NULL AND writes_feature=0)",[thread],|r|r.get::<_,bool>(0)).map_err(err)?{return Ok(text.to_owned())}
+
     let placed = if scope_decided(db, thread)? {
         existing_isolation(root, db, thread)
     } else {
@@ -1249,7 +1276,7 @@ pub fn worktree_instruction_with_merge(info: &WorktreeIsolation, merge_allowed: 
              Include the branch in your completion report for review and user approval before merging."
         )
     };
-    format!("{place} Do not create other Git worktrees. {merge} This worktree is put away when the conversation is archived, so hand results over as commits on {branch}.")
+    format!("{place} Do not create other Git worktrees. {merge} Share this feature worktree across conversations. Commit on {branch}. The app cleans it up after merge into the base or parks it after seven idle days.")
 }
 
 pub fn handle(root: &Path, thread: &str, action: &str, rel: Option<&str>) -> Result<Value> {
@@ -1257,12 +1284,33 @@ pub fn handle(root: &Path, thread: &str, action: &str, rel: Option<&str>) -> Res
     let mut db = model::database(root)?;
     let raw:String=db.query_row("SELECT s.path FROM spaces s JOIN threads t ON t.space_id=s.id WHERE t.id=?1 AND s.kind='project' AND s.connected=1",[thread],|r|r.get(0)).map_err(|_|"Choose a connected project conversation.")?;
     let source = PathBuf::from(raw).canonicalize().map_err(err)?;
+    if action == "listFeatures" {
+        let project = model::thread_space(&db, thread).map_err(err)?;
+        let (_, path): (String, String) = db
+            .query_row(
+                "SELECT org,path FROM spaces WHERE id=? AND kind='project' AND connected=1",
+                [&project],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(err)?;
+        if Path::new(&path).canonicalize().map_err(err)? != source {
+            return Err("Project path changed.".into());
+        }
+        return Ok(json!(list_features(&db, &project)?));
+    }
     let parent = data_root(root)?;
     let sharers = sharing(&db, thread)?;
     let thread = sharers[0].as_str();
     let tree = parent.join(thread);
+    if action == "closeFeature" {
+        return parked::close_feature(root, &db, thread);
+    }
     let _guard = tree_lock(&parent, thread)?;
+    features::touch(&db, thread)?;
     let state = registered(&db, thread)?;
+    if matches!(state.as_deref(), Some("merged" | "closed")) {
+        return Err("Choose an open feature to continue.".into());
+    }
     if state.as_deref() == Some("removing") {
         worktree_state(&db, thread, if tree.exists() { "active" } else { "source" })?;
     }
@@ -1277,7 +1325,14 @@ pub fn handle(root: &Path, thread: &str, action: &str, rel: Option<&str>) -> Res
                 }
                 add_members(&source, &tree, &repos, None)?;
             } else if tree.try_exists().map_err(err)? && nothing_checked_out(&tree) {
-                check_out_in_place(&source, &tree, thread)?;
+                features::checkout(
+                    root,
+                    &db,
+                    thread,
+                    &[(".".into(), source.clone())],
+                    &tree,
+                    true,
+                )?;
             } else if !tree.try_exists().map_err(err)? {
                 let name = tree.to_str().ok_or("Worktree path must be UTF-8.")?;
                 command(

@@ -138,7 +138,7 @@ const panelRenderers: Record<RenderedPanelId, PanelRender> = {
     );
   },
   swarm: (p) => <BoardPanel scope={p.scope} />,
-  tasks: () => <TaskPanel />,
+  tasks: (p) => <TaskPanel scope={p.scope} botId={p.botId} />,
   changes: (p) => <CodeViewPanel projectId={p.scope.split(":")[2] || ""} />,
   memory: projectContext("memory"),
   artifacts: projectContext("artifacts"),

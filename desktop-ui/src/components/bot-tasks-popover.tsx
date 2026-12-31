@@ -5,16 +5,17 @@ import { ComposerStrip, type StripItem } from "./composer-strip";
 
 export function BotTasksPopover({
   sessionId,
+  projectId,
   production,
-}: { sessionId: string; production?: StripItem }) {
+}: { sessionId: string; projectId?: string; production?: StripItem }) {
   const t = useText();
-  const data = useBotViewOfChat(sessionId);
+  const data = useBotViewOfChat(sessionId, projectId);
   const {
     counts: { warn, failed, running, waiting },
   } = useBotTaskRows(data);
   const count = warn + failed + running + waiting;
   const items: StripItem[] = [];
-  if (data.bot) {
+  if (data.bot && (!projectId || count > 0)) {
     const counts = [
       { label: t("Running", "진행"), count: running },
       { label: t("Waiting", "대기"), count: waiting },
@@ -31,7 +32,9 @@ export function BotTasksPopover({
       triggerLabel: t("Tasks, {summary}", "task, {summary}", { summary }),
       panelLabel: t("{name} · Tasks", "{name} · task", { name: data.bot.name }),
       panelClass: "bot-tasks-popover",
-      content: (close) => <BotFlowsLive sessionId={sessionId} embedded onOpenFull={close} />,
+      content: (close) => (
+        <BotFlowsLive sessionId={sessionId} projectId={projectId} embedded onOpenFull={close} />
+      ),
     });
   }
   if (production) items.push(production);

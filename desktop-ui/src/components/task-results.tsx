@@ -1,5 +1,6 @@
 import { type Text, useText } from "@/features/organizations/language";
 import { isHandedNotification } from "@/lib/notice-timeline";
+import { featureWaiting } from "@/lib/task-list";
 import { currentText } from "@/lib/translation";
 import type { Session } from "@/lib/workspace";
 
@@ -34,10 +35,11 @@ export function TaskResults({ reports }: { reports?: Reports }) {
 }
 
 export function waitingLabel(
-  session: { status: string; reporting?: boolean },
+  session: { status: string; reporting?: boolean } & Pick<Session, "waitingForFeature">,
   last?: { internal?: boolean; text: string },
   t: Text = currentText(),
 ) {
+  if (session.waitingForFeature) return featureWaiting(session, t);
   return session.status === "queued"
     ? t(
         "Waiting in line because the limit for running at once is reached…",

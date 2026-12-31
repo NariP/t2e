@@ -160,6 +160,10 @@ test("BotTaskBoard exposes Subagent count and Worktree Build Lock state badges",
   try {
     const parentSession = {
       id: "sess-parent",
+      featureBranch: "feat/backend",
+      planId: "release",
+      planTitle: "Release",
+
       projectId: "proj-1",
       provider: "claude",
       title: "Implement feature",
@@ -178,7 +182,14 @@ test("BotTaskBoard exposes Subagent count and Worktree Build Lock state badges",
       context: "",
       usage: null,
     };
-    const childSession = { ...parentSession, id: "sess-child", activities: [] };
+    const childSession = {
+      ...parentSession,
+      id: "sess-child",
+      status: "queued",
+      activities: [],
+      featureBranch: "feat/frontend",
+      waitingForFeature: { title: "Compile", branch: "feat/frontend", awaitingApproval: false },
+    };
     const bot = {
       id: "bot-1",
       name: "ReleaseBot",
@@ -210,6 +221,23 @@ test("BotTaskBoard exposes Subagent count and Worktree Build Lock state badges",
     });
     const text = rootEl.textContent ?? "";
     assert.match(text, /Subagent 1/);
+    assert.match(text, /feat\/frontend/u);
+    assert.match(text, /feat\/backend/u);
+    assert.match(text, /Compile.*같은 폴더/u);
+    assert.equal(rootEl.querySelectorAll(".bot-tasklist-section").length, 1);
+    assert.match(rootEl.querySelector(".bot-tasklist-section")?.textContent || "", /Release/u);
+    const single = dom.window.document.createElement("div");
+    mod.renderInto(single, mod.BotTaskBoard, {
+      bot,
+      sessions: [parentSession, childSession],
+      projects: [],
+      only: ["sess-child"],
+      onOpen: () => {},
+    });
+    assert.equal(single.querySelectorAll(".bot-tasklist-section").length, 0);
+    assert.equal(single.querySelectorAll(".bot-board > li").length, 1);
+    assert.doesNotMatch(single.textContent || "", /feat\/backend/u);
+
     assert.match(text, /Worktree Build Lock 대기/);
   } finally {
     close();

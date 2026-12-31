@@ -125,7 +125,90 @@ pub const MIGRATIONS: &[Migration] = &[
         rebuilds: false,
         up: Up::Sql(include_str!("substring_search.sql")),
     },
+    Migration {
+        version: 12,
+        name: "project_features",
+        destructive: true,
+        rebuilds: false,
+        up: Up::RunProfile(features),
+    },
 ];
+
+fn features(tx: &Transaction, root: &Path) -> Result<()> {
+    tx.execute_batch(include_str!("features.sql"))
+        .map_err(err)?;
+    let mut stmt = tx
+        .prepare("SELECT thread_id,state,kept_branches FROM project_worktrees ORDER BY thread_id")
+        .map_err(err)?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    drop(stmt);
+    for (thread, state, raw) in rows {
+        let group = crate::flows::folder_threads(tx, &thread)?;
+        let id = &group[0];
+        let tree = root.join("worktrees").join(id);
+        let kept: serde_json::Value =
+            serde_json::from_str(raw.as_deref().unwrap_or("{}")).map_err(err)?;
+        let saved = kept.as_object().is_some_and(|b| !b.is_empty());
+        if state == "source" && !saved && !tree.exists() {
+            continue;
+        }
+        let state = if state == "source" {
+            if saved {
+                "parked"
+            } else {
+                "active"
+            }
+        } else {
+            &state
+        };
+        let mut branches = kept.as_object().cloned().unwrap_or_default();
+        let mut dirs = vec![(".".to_owned(), tree.clone())];
+        if !tree.join(".git").exists() {
+            dirs = std::fs::read_dir(&tree)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|d| (d.file_name().to_string_lossy().into_owned(), d.path()))
+                .collect();
+        }
+        for (key, path) in dirs {
+            if path.join(".git").is_file() {
+                if let Ok(name) = crate::organizations::project_git::migration_branch(&path) {
+                    branches.insert(key, name.into());
+                }
+            }
+        }
+        let mut data = serde_json::json!({});
+        let mut branch = String::new();
+        for (key, name) in branches {
+            if let Some(b) = name.as_str() {
+                branch = b.to_owned();
+                data[key] = serde_json::json!({"branch":b,"app_owned":([format!("bot/{}",id.get(..8).unwrap_or("")),format!("bot/{}",id.get(..12).unwrap_or(""))].contains(&branch)),"start_sha":null});
+            }
+        }
+        let now = crate::clock::now();
+        tx.execute("INSERT OR IGNORE INTO project_features(id,project_id,title,branch,state,worktrees,kept_branches,created_at,last_active_at) SELECT ?1,space_id,title,?2,?3,?4,?5,?6,?6 FROM threads WHERE id=?1",rusqlite::params![id,branch,state,data.to_string(),raw,now]).map_err(err)?;
+        for member in &group {
+            tx.execute(
+                "UPDATE threads SET feature_id=?1,writes_feature=1 WHERE id=?2",
+                rusqlite::params![id, member],
+            )
+            .map_err(err)?;
+        }
+    }
+    tx.execute_batch("DROP TABLE project_worktrees")
+        .map_err(err)
+}
 
 pub const LATEST: i64 = MIGRATIONS[MIGRATIONS.len() - 1].version;
 

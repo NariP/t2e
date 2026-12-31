@@ -371,6 +371,8 @@ fn plan(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Next {
+    #[serde(default)]
+    feature: Option<Value>,
     phase: String,
     text: String,
     recommendation: String,
@@ -390,11 +392,38 @@ fn next(db: &Connection, thread: &str, args: &Value) -> Result<Value> {
     let request = current_request(db, thread)?
         .ok_or("bot_next is only for a bot that is choosing its next task on its own.")?;
     let mut choice = json!({"phase":input.phase,"text":input.text,"recommendation":input.recommendation,"risk":input.risk});
+    if let Some(feature) = input.feature {
+        choice["feature"] = feature;
+    }
     if let Some(project) = input.project {
         choice["project"] = json!(project);
     }
     if let Some(changes) = input.changes {
         choice["changes"] = json!(changes);
+    }
+    if input.phase == "build" && choice["changes"].as_array().is_some_and(|v| !v.is_empty()) {
+        let project = choice["project"]
+            .as_str()
+            .map(str::to_owned)
+            .or(db
+                .query_row(
+                    "SELECT project_id FROM bot_auto WHERE id=?1 AND parent_thread_id=?2",
+                    rusqlite::params![request, thread],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(error)?)
+            .ok_or("Choose a project.")?;
+        let picked = crate::organizations::project_git::selection(
+            db,
+            &project,
+            thread,
+            &choice["feature"],
+            true,
+        )?;
+        if picked["chooseFeature"] == true {
+            return Ok(picked);
+        }
     }
     calls::next(db, thread, &request, &choice)
 }

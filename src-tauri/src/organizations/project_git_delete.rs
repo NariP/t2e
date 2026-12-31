@@ -92,6 +92,7 @@ impl Cleanup {
     }
 
     fn inspect(&mut self, db: &Connection, id: &str, ids: &[String]) -> Result<()> {
+        if db.query_row("SELECT EXISTS(SELECT 1 FROM project_features WHERE id=?1 AND (state IN ('active','parked') OR (SELECT count(*) FROM threads WHERE feature_id=?1)>1))",[id],|r|r.get::<_,bool>(0)).map_err(err)?{return Ok(())}
         let Some(state) = registered(db, id)? else {
             return Ok(());
         };
@@ -232,7 +233,7 @@ impl Cleanup {
             }
         }
         if branches.is_empty() && !present && state != "source" {
-            branches = named_after_the_thread(id, &source)
+            branches = recorded_branches(db, id, &source)?
         }
         let mut folder = Folder {
             _lock: lock,
@@ -243,7 +244,14 @@ impl Cleanup {
         };
         for (name, branch) in branches {
             let repo = within(&folder.source, &name);
-            let Some(branch) = branch.filter(|b| made_by_app(id).contains(b)) else {
+            let Some(branch) = branch.filter(|b| {
+                super::super::features::metadata(db, id).is_ok_and(|v| {
+                    v.as_object().is_some_and(|m| {
+                        m.values()
+                            .any(|e| e["branch"] == *b && e["app_owned"] == true)
+                    })
+                })
+            }) else {
                 continue;
             };
             if !repo.starts_with(&folder.source)

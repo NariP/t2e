@@ -15,12 +15,15 @@ import { OrganizationName } from "@/lib/orgs";
 import { providerName } from "@/lib/providers";
 import { useSessionGit } from "@/lib/session-git";
 import { interruptedLabel, isInterrupted } from "@/lib/session-status";
+import { featureWaiting } from "@/lib/task-list";
 import { call, nativeWorkspace } from "@/lib/workspace";
 import type { Project, Session } from "@/lib/workspace";
+import { Fragment } from "react";
 import { useMemo, useState } from "react";
 import { ApprovalCard } from "./approval-card";
 import { HandBackButton } from "./hand-back-button";
 import { SessionGitLine } from "./session-git-line";
+import { PlanHeader, WaitingSteps, boardSections, branchHint } from "./task-plan-header";
 import { Button } from "./ui/button";
 import { Item } from "./ui/rows";
 import { StatusBadge, type StatusTone } from "./ui/status-badge";
@@ -165,6 +168,10 @@ export function BotTaskBoard({
     return { tasks: (showDone ? live : open).slice(0, limit), done: live.length - open.length };
   }, [bot, sessions, projects, limit, onlyIds, showDone]);
   const [error, setError] = useState("");
+  const { waitingGroups, groups, rows, pending } = useMemo(
+    () => boardSections(bot, sessions, t, tasks, onlyIds),
+    [bot, sessions, t, tasks, onlyIds],
+  );
   const doneToggle = done > 0 && (
     <Button
       variant="ghost"
@@ -180,7 +187,7 @@ export function BotTaskBoard({
     tasks.slice(0, 12).map((t) => t.session.id),
     tasks.map((t) => t.session.status + t.session.updatedAt).join("|"),
   );
-  if (!tasks.length)
+  if (!tasks.length && !waitingGroups.length)
     return (
       <>
         <p className="bot-board-empty">
@@ -208,92 +215,111 @@ export function BotTaskBoard({
         className="bot-board"
         aria-label={t("{name} task board", "{name} 작업 보드", { name: bot.name })}
       >
-        {tasks.map(({ session: s, info, project, elapsed }) => {
-          const runtime = s as SessionRuntimeMeta;
-          const subagents = resolveSubagentCount(runtime, bot, sessions);
-          const buildLock = resolveWorktreeBuildLock(runtime);
-          const approvalTitle = s.approvals?.[0]?.title;
-          const lastActivity = s.activities?.at(-1)?.text;
-          const hasDetail = approvalTitle || lastActivity || s.error;
-          const status = statusView(t, s);
-          const canHandBack = isInterrupted(s) && !s.archived && !info?.parent;
-          const canShowApprovals = nativeWorkspace && !s.archived;
+        {waitingGroups.map((group) => (
+          <WaitingSteps key={group[0].id} rows={group} header />
+        ))}
+        {groups.map((group) => {
+          const row = rows.get(group[0].session.id);
           return (
-            <li key={s.id}>
-              <Item type="button" onClick={() => onOpen(s)}>
-                <span className="bot-board-head">
-                  <span
-                    className="bot-board-project"
-                    title={project ? `${project.name} · ${project.path}` : undefined}
-                  >
-                    {project?.org ? (
-                      <OrganizationName id={project.org} />
-                    ) : (
-                      t("Project", "프로젝트")
-                    )}
-                  </span>
-                  <strong>{s.title}</strong>
-                </span>
-                <SessionGitLine git={git[s.id]} link={false} />
-                <span className="bot-board-meta">
-                  <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
-                  <SubagentBadge count={subagents} />
-                  <WorktreeLockChip lock={buildLock} />
-                  <TaskModelChip session={s} />
-                  <TaskContext session={s} />
-                  <span>{duration(t, elapsed)}</span>
-                  <span>{relativeTime(t, s.updatedAt)}</span>
-                </span>
-                {hasDetail && (
-                  <span className="bot-board-line">
-                    {approvalTitle ||
-                      (s.status === "failed" && s.error
-                        ? errorMessage(s.error, {
-                            en: "Could not finish the assigned task.",
-                            ko: "맡긴 일을 마치지 못했어요.",
-                          })
-                        : lastActivity)}
-                  </span>
-                )}
-              </Item>
-              {canHandBack && (
-                <HandBackButton
-                  botId={bot.id}
-                  sessionId={s.id}
-                  projectId={s.projectId}
-                  title={s.title}
-                />
+            <Fragment key={group[0].session.id}>
+              {row?.planId && (
+                <li>
+                  <PlanHeader row={row} />
+                </li>
               )}
-              {canShowApprovals &&
-                s.approvals?.map((a) => (
-                  <ApprovalCard
-                    key={a.id}
-                    approval={a}
-                    onAnswer={async (allow, answers) => {
-                      setError("");
-                      await attempt(
-                        async () => {
-                          await call("answer_work", {
-                            sessionId: s.id,
-                            approvalId: a.id,
-                            allow,
-                            answers,
-                          });
-                          refreshBots();
-                        },
-                        (e) => {
-                          setError(
-                            errorMessage(e, {
-                              en: "Could not change the assigned task.",
-                              ko: "맡긴 일을 바꾸지 못했어요.",
-                            }),
-                          );
-                        },
-                      );
-                    }}
-                  />
-                ))}
-            </li>
+              {group.map(({ session: s, info, project, elapsed }) => {
+                const runtime = s as SessionRuntimeMeta;
+                const subagents = resolveSubagentCount(runtime, bot, sessions);
+                const buildLock = resolveWorktreeBuildLock(runtime);
+                const approvalTitle = featureWaiting(s, t) || s.approvals?.[0]?.title;
+                const lastActivity = s.activities?.at(-1)?.text;
+                const hasDetail = approvalTitle || lastActivity || s.error;
+                const status = statusView(t, s);
+                const canHandBack = isInterrupted(s) && !s.archived && !info?.parent;
+                const canShowApprovals = nativeWorkspace && !s.archived;
+                return (
+                  <li key={s.id}>
+                    <Item type="button" onClick={() => onOpen(s)}>
+                      <span className="bot-board-head">
+                        <span
+                          className="bot-board-project"
+                          title={project ? `${project.name} · ${project.path}` : undefined}
+                        >
+                          {project?.org ? (
+                            <OrganizationName id={project.org} />
+                          ) : (
+                            t("Project", "프로젝트")
+                          )}
+                        </span>
+                        <strong>{s.title}</strong>
+                      </span>
+                      <SessionGitLine
+                        git={git[s.id] === undefined ? branchHint(s.featureBranch) : git[s.id]}
+                        link={false}
+                      />
+                      <span className="bot-board-meta">
+                        <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+                        <SubagentBadge count={subagents} />
+                        <WorktreeLockChip lock={buildLock} />
+                        <TaskModelChip session={s} />
+                        <TaskContext session={s} />
+                        <span>{duration(t, elapsed)}</span>
+                        <span>{relativeTime(t, s.updatedAt)}</span>
+                      </span>
+                      {hasDetail && (
+                        <span className="bot-board-line">
+                          {approvalTitle ||
+                            (s.status === "failed" && s.error
+                              ? errorMessage(s.error, {
+                                  en: "Could not finish the assigned task.",
+                                  ko: "맡긴 일을 마치지 못했어요.",
+                                })
+                              : lastActivity)}
+                        </span>
+                      )}
+                    </Item>
+                    {canHandBack && (
+                      <HandBackButton
+                        botId={bot.id}
+                        sessionId={s.id}
+                        projectId={s.projectId}
+                        title={s.title}
+                      />
+                    )}
+                    {canShowApprovals &&
+                      s.approvals?.map((a) => (
+                        <ApprovalCard
+                          key={a.id}
+                          approval={a}
+                          onAnswer={async (allow, answers) => {
+                            setError("");
+                            await attempt(
+                              async () => {
+                                await call("answer_work", {
+                                  sessionId: s.id,
+                                  approvalId: a.id,
+                                  allow,
+                                  answers,
+                                });
+                                refreshBots();
+                              },
+                              (e) => {
+                                setError(
+                                  errorMessage(e, {
+                                    en: "Could not change the assigned task.",
+                                    ko: "맡긴 일을 바꾸지 못했어요.",
+                                  }),
+                                );
+                              },
+                            );
+                          }}
+                        />
+                      ))}
+                  </li>
+                );
+              })}
+              {row?.planId && <WaitingSteps rows={pending.get(row.planId) ?? []} />}
+            </Fragment>
           );
         })}
       </ul>

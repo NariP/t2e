@@ -96,7 +96,7 @@ pub fn prepare(db: &rusqlite::Transaction<'_>, choice: Choice) -> Result<Value> 
         return Ok(json!({"id":child,"request":key,"prompt":prompt,"state":state}));
     }
     let parent = if space == bot {
-        choice.thread
+        choice.thread.clone()
     } else {
         let title: String = prompt.chars().take(80).collect();
         db.query_row(
@@ -107,6 +107,17 @@ pub fn prepare(db: &rusqlite::Transaction<'_>, choice: Choice) -> Result<Value> 
         .map_err(error)?
     };
     let child = delegation::create_in_tx(db, &parent, project, prompt, &key)?;
+    if let Some(id) = child["id"].as_str() {
+        use crate::organizations::project_git;
+        let spec = project_git::selection(db, project, &choice.thread, &action["feature"], false)?;
+        project_git::bind_feature(
+            profile,
+            db,
+            id,
+            &spec,
+            changes.as_ref().is_none_or(|v| !v.is_empty()),
+        )?;
+    }
     if let (Some(names), Some(id)) = (&changes, child["id"].as_str()) {
         crate::organizations::project_git::apply_changes(profile, db, id, Some(names))?;
     }

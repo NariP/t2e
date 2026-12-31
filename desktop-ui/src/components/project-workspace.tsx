@@ -1170,6 +1170,7 @@ export function ProjectWorkspace({
                     )}
                     {!paused && session && project && (
                       <ConversationStrip
+                        projectId={project.id}
                         key={session.id}
                         sessionId={session.id}
                         org={project.org}

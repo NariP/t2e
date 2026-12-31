@@ -200,3 +200,23 @@ test("a chat's own code folder", () => {
   assert.deepEqual(run(textFor("ko")), "이 대화 폴더");
   assert.deepEqual(run(textFor("en")), "This chat's folder");
 });
+
+test("feature folders prefer the current task or the newest task before the limit", () => {
+  const rows = Array.from({ length: 10 }, (_, i) => ({
+    ...task(`a${i}`, String(i)),
+    featureId: "one",
+    featureBranch: "feat/share",
+  }));
+  const snapshot = { ...data, sessions: [...rows, task("legacy", "0")] } as unknown as Workspace;
+  const places = (id: string) =>
+    codePlaces(snapshot, "bot", id, textFor("en")).places.filter((p) => p.sessionId);
+  assert.deepEqual(
+    places("missing").map((p) => p.sessionId),
+    ["a9", "legacy"],
+  );
+  assert.equal(places("a0")[0]?.label, "Task a0 · feat/share · Web");
+  assert.deepEqual(
+    places("a0").map((p) => p.sessionId),
+    ["a0", "legacy"],
+  );
+});

@@ -148,7 +148,13 @@ fn folder_note(
     changes: Option<&[String]>,
 ) -> Result<String> {
     use crate::organizations::project_git;
-    let Some(info) = project_git::apply_changes(profile, db, child, changes)? else {
+    let resolved =
+        if tier != "build" && changes.is_none() && project_git::feature_id(db, child)?.is_some() {
+            project_git::existing_isolation(profile, db, child)?
+        } else {
+            project_git::apply_changes(profile, db, child, changes)?
+        };
+    let Some(info) = resolved else {
         return Ok(String::new());
     };
     let shared = "Every step of this flow works in this same worktree, so the earlier steps' changes are already there. Continue from them.";
@@ -382,6 +388,34 @@ pub(super) fn advance(
                 Kind::Review => "review",
                 _ => "build",
             };
+            let project = crate::workspace::model::thread_space(db, &turn.id).map_err(err)?;
+            let previous = folder_holder(&f, *i);
+            let step = &f.steps[*i];
+            let source = previous
+                .as_deref()
+                .or(step.folder.as_deref())
+                .unwrap_or(&turn.id);
+            let spec = step.seed.feature.clone().unwrap_or_default();
+            let inherited = crate::organizations::project_git::feature_id(db, source)?;
+            let requested = if inherited.is_some() {
+                Value::Null
+            } else {
+                spec
+            };
+            let choice = crate::organizations::project_git::selection(
+                db, &project, source, &requested, false,
+            )?;
+            let write = tier == "build"
+                && step
+                    .seed
+                    .changes
+                    .as_ref()
+                    .is_none_or(|repos| !repos.is_empty());
+            if let Some(fid) = crate::organizations::project_git::bind_feature(
+                profile, db, &turn.id, &choice, write,
+            )? {
+                f.steps[*i].folder = Some(fid);
+            }
             match folder_note(
                 profile,
                 db,
@@ -390,6 +424,10 @@ pub(super) fn advance(
                 f.steps[*i].seed.changes.as_deref(),
             ) {
                 Ok(note) => {
+                    if let Some(fid) = crate::organizations::project_git::feature_id(db, &turn.id)?
+                    {
+                        f.steps[*i].folder = Some(fid);
+                    }
                     turn.text.push_str(&note);
                     results.push(Ok(()));
                     let opts = opts.in_bot_preset(db, profile, thread);

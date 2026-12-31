@@ -1,3 +1,4 @@
+use rusqlite::OptionalExtension;
 #[path = "task_brief.rs"]
 mod task_brief;
 use super::{error, Context, Effect, Result, Scope};
@@ -128,6 +129,9 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
     }
     let request = args["requestId"].as_str().unwrap_or("");
     let project = args["projectId"].as_str().unwrap_or("");
+    if project.is_empty() {
+        return Err("Choose a projectId.".into());
+    }
     let brief = task_brief::read(args, crate::language::Language::for_database(ctx.db))?;
     let prompt = brief.text.as_str();
     super::write_paths::check(ctx.db, project, prompt)?;
@@ -140,6 +144,50 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
     if let Some(names) = &changes {
         project_git::check_changes(ctx.db, project, names)?;
     }
+    let target_org: String = ctx
+        .db
+        .query_row(
+            "SELECT org FROM spaces WHERE id=? AND kind='project' AND connected=1",
+            [project],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
+    if let Some((actor, org)) = crate::today::bots::calls::this_bot(ctx.db, ctx.thread)? {
+        if target_org != org || !crate::today::bots::covers(ctx.db, &actor, &org, project)? {
+            return Err("Choose a project within this bot's scope.".into());
+        }
+    }
+    let handoff:Option<String>=ctx.db.query_row("SELECT source_thread_id FROM bot_handoffs WHERE thread_id=?1 ORDER BY rowid DESC LIMIT 1",[ctx.thread],|r|r.get(0)).optional().map_err(error)?;
+    let source = args["sessionId"]
+        .as_str()
+        .or(args["parentId"].as_str())
+        .or(handoff.as_deref())
+        .unwrap_or(ctx.thread);
+    if let Some(parent) = args["parentId"].as_str() {
+        if !ctx.db.query_row("SELECT EXISTS(SELECT 1 FROM tasks a JOIN threads p ON p.id=a.parent_thread_id JOIN threads b ON b.id=?1 JOIN threads c ON c.id=a.child_thread_id WHERE a.child_thread_id=?2 AND p.space_id=b.space_id AND c.space_id=?3)",rusqlite::params![ctx.thread,parent,project],|r|r.get::<_,bool>(0)).map_err(error)?{return Err("Choose a parent task of this bot and project.".into())}
+    }
+    let mut wanted = args["feature"].clone();
+    if args["sessionId"].is_string() {
+        if let Some(prior) = project_git::feature_id(ctx.db, source)? {
+            if project_git::list_features(ctx.db, project)?
+                .iter()
+                .any(|spec| spec["id"] == prior)
+            {
+                wanted = json!({"id":prior});
+            }
+        }
+    }
+    let selection = project_git::selection(
+        ctx.db,
+        project,
+        source,
+        &wanted,
+        tier == "build" && changes.as_ref().is_some_and(|repos| !repos.is_empty()),
+    )?;
+    if selection["chooseFeature"] == true {
+        return Ok(selection);
+    }
+    let writes = tier == "build" && changes.as_ref().is_none_or(|v| !v.is_empty());
     let (effective_grants, merge_allowed) =
         resolve_task_grants(ctx.db, ctx.thread, brief.grants.as_deref())?;
     if let Some(session) = args.get("sessionId") {
@@ -150,6 +198,9 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
         let (bot, _) = crate::today::bots::calls::this_bot(&tx, ctx.thread)?
             .ok_or("Only the assigning bot can resume a task.")?;
         let mut result = delegation::resume_in_tx(&tx, &bot, project, child, prompt, request)?;
+        if !selection.is_null() {
+            project_git::bind_feature(ctx.root, &tx, child, &selection, writes)?;
+        }
         let named = changes.as_deref().filter(|names| !names.is_empty());
         if let (Some(names), Some(followup)) = (named, result["followupId"].as_i64()) {
             if let Some(info) = project_git::isolate_changes(ctx.root, &tx, child, names)? {
@@ -164,7 +215,7 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
                     ],
                 )
                 .map_err(error)?;
-                result["worktree"] = json!({"active":true,"branch":info.branch,"path":info.path});
+                result["worktree"] = json!({"active":true,"branch":info.branch,"path":info.path,"repositories":info.repositories});
             }
         }
         if brief.grants.is_some() || !brief.refs.is_empty() {
@@ -188,7 +239,16 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
         .map_err(error)?;
     let created = delegation::create(ctx.db, ctx.thread, project, prompt, request)?;
     let child = created["id"].as_str().ok_or("The task was not created.")?;
-    let isolation = if tier == "build" {
+    let fid = if known {
+        project_git::feature_id(ctx.db, child)?
+    } else {
+        project_git::bind_feature(ctx.root, ctx.db, child, &selection, writes)?
+    };
+
+    if !writes && changes.as_ref().is_some_and(Vec::is_empty) && fid.is_none() {
+        project_git::apply_changes(ctx.root, ctx.db, child, Some(&[]))?;
+    }
+    let isolation = if writes {
         let made = match &changes {
             Some(names) => project_git::isolate_changes(ctx.root, ctx.db, child, names),
             None => project_git::isolate_for_task(ctx.root, ctx.db, child),
@@ -245,8 +305,9 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
         "sessionId":child,
         "started":!known,
     });
+    result["featureId"] = json!(fid.or(project_git::feature_id(ctx.db, child)?));
     if let Some(info) = isolation {
-        result["worktree"] = json!({"active":true,"branch":info.branch,"path":info.path});
+        result["worktree"] = json!({"active":true,"branch":info.branch,"path":info.path,"repositories":info.repositories});
         if changes.is_none() && info.repositories.len() > 1 {
             result["note"] = json!(NAME_THE_CHANGES);
         }

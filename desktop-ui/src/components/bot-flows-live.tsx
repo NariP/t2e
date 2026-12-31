@@ -8,6 +8,7 @@ import {
   dayBucket,
   isOpen,
   noTasks,
+  planGroups,
   stateLabel,
   stateTone,
   taskRows,
@@ -20,10 +21,12 @@ import { useNow } from "@/lib/use-now";
 import { useTaskProgress } from "@/lib/use-task-progress";
 import type { Session } from "@/lib/workspace";
 import { ChevronDown } from "lucide-react";
+import { Fragment, type ReactNode } from "react";
 import { useMemo, useState } from "react";
 import { TaskModelChip } from "./bot-task-board";
 import { FailedTasks } from "./failed-tasks";
 import { OpenProjectFolder } from "./project-folders";
+import { PlanHeader } from "./task-plan-header";
 import { Fold } from "./ui/accordion";
 import { Button } from "./ui/button";
 import { Item } from "./ui/rows";
@@ -85,11 +88,12 @@ export function botTaskSummary(counts: BotTaskCounts, t: Text = currentText()) {
 
 export function BotFlowsLive({
   sessionId,
+  projectId,
   embedded = false,
   onOpenFull,
-}: { sessionId: string; embedded?: boolean; onOpenFull?: () => void }) {
+}: { sessionId: string; projectId?: string; embedded?: boolean; onOpenFull?: () => void }) {
   const t = useText();
-  const data = useBotViewOfChat(sessionId);
+  const data = useBotViewOfChat(sessionId, projectId);
   const bot = data.bot;
   const workbench = useWorkbench();
   const { open, done, warn, failed, busy, counts } = useBotTaskRows(data);
@@ -100,7 +104,8 @@ export function BotFlowsLive({
   if (!bot || (!embedded && !open.length && !failed.length && !counts.today)) return null;
   const toggleHidden = () => setHide(hidden ? "0" : "1");
   const openFull = () => {
-    showTaskPanel({ botId: bot.id });
+    if (projectId) showTaskPanel({ projectId });
+    else showTaskPanel({ botId: bot.id });
     workbench.open("tasks");
     onOpenFull?.();
   };
@@ -155,8 +160,7 @@ export function BotFlowsLive({
             <p className="bot-tasklist-empty">{t("No open tasks.", "열린 task가 없어요.")}</p>
           )}
           <FailedTasks rows={failed} bot={bot} onReply={onOpenFull} />
-          {warn.map((r) => row(r, true))}
-          {busy.map((r) => row(r))}
+          <OpenTaskLines rows={[...warn, ...busy]} line={(r) => row(r, r.state === "warn")} />
           {done.length > 0 && (
             <Fold
               className="bot-tasklist-fold"
@@ -218,7 +222,7 @@ export function TaskLine({
       : "";
   const flow = open ? trail(row, all, t) : "";
   const progress = useTaskProgress(row.sessionId, running);
-  const doing = progressLine(t, progress) || row.now;
+  const doing = session?.waitingForFeature ? row.now : progressLine(t, progress) || row.now;
   const isChild = row.depth > 0;
   const badgeText = rowBadgeLabel(t, row, session);
   const indentPx = isChild ? 50 + Math.min(row.depth, 3) * 14 : undefined;
@@ -236,6 +240,11 @@ export function TaskLine({
         <span className="task-line-text">
           <b title={row.title}>{row.title}</b>
           <span className="task-line-meta">
+            {row.branch && (
+              <small className="task-line-branch" title={row.branch}>
+                {row.branch} ·{" "}
+              </small>
+            )}
             {session ? <TaskModelChip session={session} modelOnly /> : <small>{row.stage}</small>}
             {running && !!progress?.steps && (
               <span className="task-step-chip">
@@ -259,15 +268,17 @@ export function TaskLine({
           </p>
           {session && (
             <div className="task-line-actions">
-              <OpenProjectFolder project={session.projectId} thread={session.id} />
+              <OpenProjectFolder
+                label={t("Open folder", "폴더 열기")}
+                project={session.projectId}
+                thread={session.id}
+              />
               <Button
                 size="sm"
                 variant="outline"
                 onClick={() => openCaptureSource({ sessionId: session.id, messageId: "" })}
               >
-                {row.state === "warn"
-                  ? t("Go check", "확인하러 가기")
-                  : t("Open task chat", "task 대화 열기")}
+                {row.state === "warn" ? t("Review", "확인하기") : t("Open chat", "대화 열기")}
               </Button>
             </div>
           )}
@@ -275,4 +286,16 @@ export function TaskLine({
       )}
     </div>
   );
+}
+
+export function OpenTaskLines({
+  rows,
+  line,
+}: { rows: TaskRow[]; line: (row: TaskRow) => ReactNode }) {
+  return planGroups(rows, (r) => r.planId).map((group) => (
+    <Fragment key={group[0].id}>
+      {group[0].planId && <PlanHeader row={group[0]} />}
+      {group.map((r) => line(r))}
+    </Fragment>
+  ));
 }

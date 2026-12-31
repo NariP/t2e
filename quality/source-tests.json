@@ -1823,9 +1823,15 @@
     ]
   },
   {
+    "file": "desktop-ui/tests/bot-tasks-popover.test.ts",
+    "suite": "node",
+    "name": "plan sections keep parallel feature branches and both waiting reasons",
+    "ids": ["F03-05","F03-08"]
+  },
+  {
     "suite": "node",
     "file": "tests/desktop/bot-plan-branches.test.mjs",
-    "name": "the plan card shows the branch of each handed step as steps under the branch they merge into",
+    "name": "the task popover groups assigned plan steps while keeping their branches separate",
     "ids": [
       "F03-05"
     ]

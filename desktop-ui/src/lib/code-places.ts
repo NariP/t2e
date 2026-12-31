@@ -35,9 +35,18 @@ export function codePlaces(
   const bot = owner(bots, projectId, current);
   const org = data.projects.find((p) => p.id === projectId)?.org ?? "all";
   const projects = bot ? inScope(bot, real) : real.filter((p) => org === "all" || p.org === org);
+  const ids = new Set<string>();
+  if (current?.kind === "bot-task" && current.featureId?.trim()) ids.add(current.featureId.trim());
   const tasks = data.sessions
     .filter((s) => bot && s.botId === bot.id && s.kind === "bot-task" && names.has(s.projectId))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .filter((s) => {
+      const key = s.featureId?.trim();
+      if (!key) return true;
+      if (ids.has(key)) return false;
+      ids.add(key);
+      return true;
+    })
     .slice(0, RECENT_TASKS);
   const opened = current && names.has(current.projectId) ? [current] : [];
   const sessions = [...new Map([...opened, ...tasks].map((s) => [s.id, s])).values()];
@@ -58,7 +67,9 @@ export function codePlaces(
       ...own,
       ...sessions.map((s) => ({
         value: `session:${s.id}`,
-        label: `${s.title} · ${names.get(s.projectId)}`,
+        label: [s.title, s.featureBranch?.trim(), names.get(s.projectId)]
+          .filter(Boolean)
+          .join(" · "),
         sessionId: s.id,
         projectId: s.projectId,
       })),

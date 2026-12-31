@@ -192,12 +192,20 @@ export function Progress({
 }
 
 export function ConversationStrip({
+  projectId,
   sessionId,
   org,
   bot,
   writable = true,
   onFull,
-}: { sessionId: string; org: string; bot: boolean; writable?: boolean; onFull?: () => void }) {
+}: {
+  sessionId: string;
+  org: string;
+  projectId?: string;
+  bot: boolean;
+  writable?: boolean;
+  onFull?: () => void;
+}) {
   const t = useText();
   const { open } = useWorkbench();
   const { rows } = useProgress([org], sessionId);
@@ -230,6 +238,13 @@ export function ConversationStrip({
         ),
       }
     : undefined;
-  if (bot) return <BotTasksPopover sessionId={sessionId} production={production} />;
+  if (bot || projectId)
+    return (
+      <BotTasksPopover
+        sessionId={sessionId}
+        projectId={bot ? undefined : projectId}
+        production={production}
+      />
+    );
   return <ComposerStrip className="bot-tasks-bar" items={production ? [production] : []} />;
 }

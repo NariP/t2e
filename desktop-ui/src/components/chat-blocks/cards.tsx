@@ -31,7 +31,6 @@ import { ChatGit, gitCardSchema } from "./git";
 import { ChatHandoff } from "./handoff";
 import { ChatNext, nextSchema } from "./next";
 import { ChatPermission, permissionSchema } from "./permission";
-import { ChatPlan } from "./plan";
 import { ChatPrStack, prStackSchema } from "./pr-stack";
 import { RepeatSuggestion } from "./repeat-suggestion";
 import { ChatReview, reviewSchema } from "./review";
@@ -43,10 +42,7 @@ import { SavedWorkflow, WorkflowCard } from "./workflow";
 const ChatAgentUi = lazy(() => import("./agent-ui").then((m) => ({ default: m.ChatAgentUi })));
 const ChatDiagram = lazy(() => import("./diagram"));
 const handoffSchema = z.object({ botId: z.string().min(1).max(100) });
-const planSchema = z.object({
-  botId: z.string().min(1).max(100),
-  planId: z.string().min(1).max(100),
-});
+
 const telegramSchema = z.object({ org: z.enum(TAGS) });
 
 export type BlockContext = {
@@ -176,19 +172,7 @@ export const CHAT_CARDS: readonly ChatCard[] = [
     (source) => parseBlock(telegramSchema, source).org,
     (org, { canExecute }) => <ChatTelegram org={org} canExecute={canExecute} />,
   ),
-  card(
-    "t2e-plan",
-    (source) => parseBlock(planSchema, source),
-    (plan, { sessionId, messageId, canExecute }) => (
-      <ChatPlan
-        botId={plan.botId}
-        planId={plan.planId}
-        sessionId={sessionId}
-        messageId={messageId}
-        canExecute={canExecute}
-      />
-    ),
-  ),
+
   card(
     "t2e-handoff",
     (source) => parseBlock(handoffSchema, source).botId,

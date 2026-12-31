@@ -9,7 +9,10 @@ import type { Provider } from "./providers";
 import type { DecisionRecord, Project, Session } from "./workspace";
 import type { SyncRequest, SyncResponse } from "./workspace-sync";
 
-type Thread = {
+type Thread = Pick<
+  Session,
+  "featureId" | "featureBranch" | "waitingForFeature" | "planId" | "planTitle"
+> & {
   taskParent?: string | null;
   taskRequest?: string | null;
   detailKey?: string;
@@ -184,6 +187,11 @@ function session(
   return {
     id: row.id,
     projectId: row.projectId,
+    featureId: row.featureId,
+    featureBranch: row.featureBranch,
+    waitingForFeature: row.waitingForFeature,
+    planId: row.planId,
+    planTitle: row.planTitle,
     title: row.title,
     archived: row.archived,
     provider: row.runner ?? "claude",

@@ -23,7 +23,8 @@ export function OpenProjectFolder({
   project,
   thread,
   name,
-}: { project: string; thread?: string; name?: string }) {
+  label,
+}: { project: string; thread?: string; name?: string; label?: string }) {
   const t = useText();
   const [error, setError] = useState("");
   if (!localFolders) return name ? <Folder size={14} /> : null;
@@ -46,7 +47,7 @@ export function OpenProjectFolder({
           );
         }}
       >
-        {name ? <Folder /> : t("Open in Finder", "Finder에서 열기")}
+        {name ? <Folder /> : label || t("Open in Finder", "Finder에서 열기")}
       </Button>
       <ErrorLine>{error}</ErrorLine>
     </>

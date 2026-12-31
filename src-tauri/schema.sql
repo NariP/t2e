@@ -603,6 +603,19 @@ CREATE TABLE "project_creations" (
     project_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
     PRIMARY KEY(thread_id,request)
 ) STRICT;
+CREATE TABLE project_features (
+ id TEXT PRIMARY KEY CHECK(length(id)=32 AND id NOT GLOB '*[^0-9a-f]*'),
+ project_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+ title TEXT NOT NULL,
+ branch TEXT NOT NULL,
+ base_branch TEXT,
+ state TEXT NOT NULL CHECK(state IN ('active','parked','removing','merged','closed')),
+ worktrees TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(worktrees)),
+ kept_branches TEXT CHECK(kept_branches IS NULL OR json_valid(kept_branches)),
+ created_at INTEGER NOT NULL,
+ last_active_at INTEGER NOT NULL,
+ merged_at INTEGER
+) STRICT;
 CREATE TABLE "project_folder_cards" (
     token TEXT PRIMARY KEY REFERENCES tool_approvals(token) ON DELETE CASCADE,
     decision TEXT NOT NULL UNIQUE,
@@ -620,10 +633,6 @@ CREATE TABLE "project_transfers" (
     project_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
     PRIMARY KEY(thread_id,entry)
 ) STRICT;
-CREATE TABLE "project_worktrees" (
-    thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
-    state TEXT NOT NULL CHECK(state IN ('active','source','removing'))
-, kept_branches TEXT CHECK(kept_branches IS NULL OR json_valid(kept_branches))) STRICT;
 CREATE TABLE "prompt_observations" (
     message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
     org TEXT NOT NULL,
@@ -1022,7 +1031,7 @@ CREATE TABLE "threads" (
     archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)),
     handoff INTEGER NOT NULL DEFAULT 0 CHECK(handoff IN (0,1)),
     compacted INTEGER NOT NULL DEFAULT 0 CHECK(compacted IN (0,1))
-) STRICT;
+, feature_id TEXT REFERENCES project_features(id) ON DELETE SET NULL, writes_feature INTEGER NOT NULL DEFAULT 0 CHECK(writes_feature IN (0,1))) STRICT;
 CREATE TABLE "tickets" (
     ticket TEXT PRIMARY KEY,
     thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
@@ -1193,6 +1202,7 @@ CREATE INDEX notices_pending ON relay_notices(thread_id,delivered,message_id);
 CREATE INDEX notices_todo ON notices(todo_id) WHERE todo_id IS NOT NULL;
 CREATE INDEX peer_reviews_by_thread ON peer_reviews(thread_id);
 CREATE INDEX pending_by_thread ON thread_decisions(thread_id,state);
+CREATE INDEX project_features_project_state ON project_features(project_id,state,last_active_at);
 CREATE INDEX proposal_activity_at ON proposal_activity(at);
 CREATE INDEX proposal_day ON proposal_details(day);
 CREATE INDEX proposal_tool_at ON proposal_tool(at);
@@ -1219,6 +1229,7 @@ CREATE INDEX task_continuations_child ON task_continuations(child_thread_id);
 CREATE INDEX tasks_finished ON tasks(state,finished);
 CREATE INDEX tasks_parent ON tasks(parent_thread_id);
 CREATE INDEX threads_by_space ON threads(space_id,archived);
+CREATE INDEX threads_feature ON threads(feature_id);
 CREATE INDEX tickets_by_thread ON tickets(thread_id);
 CREATE INDEX today_messages_at ON "today_briefing_messages"(at);
 CREATE INDEX usage_period ON usage_events(at);

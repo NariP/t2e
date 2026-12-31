@@ -298,7 +298,7 @@ fn bot_autonomy_isolates_build_work_but_not_design_or_reviews() {
         assert_eq!(turn.request, key);
         let active: i64 = db
             .query_row(
-                "SELECT count(*) FROM project_worktrees WHERE state='active'",
+                "SELECT count(*) FROM project_features WHERE state='active'",
                 [],
                 |r| r.get(0),
             )
@@ -314,7 +314,7 @@ fn bot_autonomy_isolates_build_work_but_not_design_or_reviews() {
             assert!(tree.join("example").is_file());
             assert!(turn.text.starts_with("Task\n\n"));
             assert!(turn.text.contains(tree.to_str().unwrap()));
-            assert!(turn.text.contains(&format!("bot/{}", &turn.id[..8])));
+            assert!(turn.text.contains(&format!("feat/task-{}", &turn.id[..8])));
             assert!(turn
                 .text
                 .contains("Do not merge directly into main or the base branch"));

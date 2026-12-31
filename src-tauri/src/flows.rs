@@ -42,6 +42,9 @@ struct Seed {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     changes: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "unknown"))]
+    feature: Option<Value>,
 }
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -62,6 +65,7 @@ pub(crate) struct Step {
     child: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
+    #[serde(alias = "folder", rename = "featureId")]
     folder: Option<String>,
     answer: Option<String>,
     #[serde(default)]
@@ -228,6 +232,7 @@ fn new_steps(db: &Connection, thread: &str, draft: &Draft) -> Result<Vec<Step>> 
                 base: None,
                 choices: vec![],
                 changes: None,
+                feature: seed.feature.clone(),
             }));
             result.push(step(Seed {
                 id: None,
@@ -239,6 +244,7 @@ fn new_steps(db: &Connection, thread: &str, draft: &Draft) -> Result<Vec<Step>> 
                 base: None,
                 choices: vec!["Continue to implementation".into(), "Stop here".into()],
                 changes: None,
+                feature: seed.feature.clone(),
             }));
         }
         ids.insert(key, result.len() - 1);

@@ -207,3 +207,29 @@ fn bot_chat_can_read_scoped_git_branches_and_log_but_cannot_mutate() {
         "{mutate}"
     );
 }
+
+#[test]
+fn git_features_respect_read_only_and_keep_private_commits() {
+    let f = fixture();
+    let git =
+        crate::organizations::project_git::isolate_for_task(f.profile.path(), &f.db, &f.thread)
+            .unwrap()
+            .unwrap();
+    let listing = run(&f, json!({"operation":"listFeatures"}), true);
+    assert_eq!(listing["features"][0]["branch"], git.branch, "{listing}");
+    let close = json!({"operation":"closeFeature","featureId":f.thread});
+    assert!(run(&f, close.clone(), true)["error"].is_string());
+    assert!(run(
+        &f,
+        json!({"operation":"closeFeature","featureId":f.thread,"projectId":"wrong"}),
+        false
+    )["error"]
+        .is_string());
+    assert!(std::path::Path::new(&git.path).exists());
+    let result = run(&f, close, false);
+    assert_eq!(
+        result["keptUnpushedBranches"],
+        json!([git.branch]),
+        "{result}"
+    );
+}

@@ -30,15 +30,31 @@ test("a bot plans steps, hands at most three at once to a project, reports a fin
   });
   const box = await s.openBot("Builder");
   await s.say(box, "계획을 세워 줘");
-  const plan = () => s.doc().querySelector('[aria-label="Site refresh 진척"]');
-  await until(() => plan(), "plan card");
-  await until(() => plan().textContent.includes("0/2 끝남"), "plan progress");
-  assert.match(plan().textContent, /Copy pass.*시작 전 · 맡길 수 있음/);
-  assert.match(plan().textContent, /Image pass.*앞 task 기다림/);
-  const [saved] = (await h.ask({ kind: "bots" })).find((b) => b.id === bot).plans;
+  const saved = await until(
+    async () => (await h.ask({ kind: "bots" })).find((b) => b.id === bot)?.plans?.[0],
+    "saved plan",
+  );
+  assert.deepEqual(
+    saved.steps.map((step) => [step.title, step.after]),
+    [
+      ["Copy pass", []],
+      ["Image pass", ["s1"]],
+    ],
+  );
+  assert.ok(!s.doc().querySelector(".plan-card"));
+  const plan = () =>
+    [...s.doc().querySelectorAll(".bot-board .bot-tasklist-section")].find((el) =>
+      el.textContent.includes("Site refresh"),
+    );
   const run = (requestId, prompt, extra = {}) => ({
     action: "bot_run",
-    args: { projectId: site, prompt, requestId, ...extra },
+    args: {
+      projectId: site,
+      prompt,
+      requestId,
+      changes: [],
+      ...extra,
+    },
   });
   await h.tools({
     "첫 단계를 맡겨 줘": [run("copy-pass", "Copy pass work", { planId: saved.id, stepId: "s1" })],
@@ -102,8 +118,12 @@ test("a bot plans steps, hands at most three at once to a project, reports a fin
       s.doc().querySelector(".bot-chat-pane")?.textContent.includes("Local runner response"),
     "result report on screen",
   );
-  await until(() => plan()?.textContent.includes("1/2 끝남"), "plan progress after the step");
-  assert.match(plan().textContent, /Image pass.*시작 전 · 맡길 수 있음/);
+  await until(() => plan()?.textContent.includes("1/2 완료"), "plan progress after the step");
+  assert.match(plan().closest(".bot-board").textContent, /Image pass/u);
+  assert.match(plan().textContent, /Site refresh/u);
+  const [updated] = (await h.ask({ kind: "bots" })).find((b) => b.id === bot).plans;
+  assert.equal(updated.steps[0].sessionId, first.id);
+  assert.equal(updated.steps[1].sessionId, null);
   await s.say(box, "남은 하나를 다시 맡겨 줘");
   await until(async () => (await tasks()).length === 4, "freed slot used");
   const two = (await tasks()).find((x) => x.name === "Extra two");

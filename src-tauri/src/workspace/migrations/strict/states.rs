@@ -135,8 +135,8 @@ frozen_migration_states! {
     OpenThreadsStatus (open_threads.status) {
         Open = "open", Resolved = "resolved"
     }
-    ProjectWorktreesState (project_worktrees.state) {
-        Active = "active", Source = "source", Removing = "removing"
+    FeatureState (project_features.state) {
+ Active="active",Parked="parked",Removing="removing",Merged="merged",Closed="closed"
     }
     RoutineRunsStatus (routine_runs.status) {
         Ready = "ready", Cancelled = "cancelled", Rejected = "rejected",

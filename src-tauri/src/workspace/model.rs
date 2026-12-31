@@ -534,7 +534,7 @@ pub fn conditional_query(
         Ok(json!({"revision":revision,"rows":rows}))
     }
 }
-pub(crate) const RENDERER_SESSIONS: &str = "SELECT json_object('id',t.id,'projectId',t.space_id,'org',s.org,'spaceKind',s.kind,'title',t.title,'archived',json(CASE WHEN t.archived THEN 'true' ELSE 'false' END),'runner',coalesce(json_extract(r.settings,'$.runner'),e.runner),'remoteId',e.remote_id,'reviewOnly',json(CASE WHEN EXISTS(SELECT 1 FROM peer_reviews pr WHERE pr.thread_id=t.id) OR EXISTS(SELECT 1 FROM bot_design_reviews br WHERE br.review_thread_id=t.id) THEN 'true' ELSE 'false' END),'model',json_extract(r.settings,'$.model'),'effort',json_extract(r.settings,'$.effort'),'botId',b.id,'taskParent',a.parent_thread_id,'taskRequest',a.request,'interrupted',json(CASE WHEN a.state='failed' AND a.interrupted THEN 'true' ELSE 'false' END),'runId',r.request,'runModel',(SELECT model FROM run_models WHERE run=r.request),'loginCodeStatus',(SELECT state FROM thread_decisions WHERE thread_id=t.id AND kind='loginCode' AND root=r.request ORDER BY rowid DESC LIMIT 1),'settingsHistory',json(CASE WHEN o.body IS NULL THEN '[]' ELSE json_array(json_object('event','task_outcome','runId',r.request,'at',coalesce(strftime('%Y-%m-%dT%H:%M:%fZ',activity.updated_at,'unixepoch'),''),'model',coalesce(json_extract(r.settings,'$.model'),''),'effort',coalesce(json_extract(r.settings,'$.effort'),''),'outcome',json(o.body))) END),'status',CASE WHEN EXISTS(SELECT 1 FROM thread_decisions td WHERE td.thread_id=t.id AND td.state='pending') THEN 'waiting' WHEN EXISTS(SELECT 1 FROM deliveries d WHERE d.thread_id=t.id AND d.state='submitted') THEN 'running' WHEN o.body IS NOT NULL AND EXISTS(SELECT 1 FROM deliveries d WHERE d.request=r.request AND d.state='done') THEN 'completed' ELSE a.state END,'updatedAt',strftime('%Y-%m-%dT%H:%M:%fZ',activity.updated_at,'unixepoch'),'permission',coalesce(perm.mode,'risky'))
+pub(crate) const RENDERER_SESSIONS: &str = "SELECT json_object('id',t.id,'projectId',t.space_id,'org',s.org,'spaceKind',s.kind,'title',t.title,'archived',json(CASE WHEN t.archived THEN 'true' ELSE 'false' END),'runner',coalesce(json_extract(r.settings,'$.runner'),e.runner),'remoteId',e.remote_id,'reviewOnly',json(CASE WHEN EXISTS(SELECT 1 FROM peer_reviews pr WHERE pr.thread_id=t.id) OR EXISTS(SELECT 1 FROM bot_design_reviews br WHERE br.review_thread_id=t.id) THEN 'true' ELSE 'false' END),'model',json_extract(r.settings,'$.model'),'effort',json_extract(r.settings,'$.effort'),'botId',b.id,'featureId',t.feature_id,'featureBranch',(SELECT nullif(branch,'') FROM project_features WHERE id=t.feature_id),'planId',(SELECT p.id FROM bot_plans p,json_each(p.body,'$.steps') step WHERE p.bot_id=b.id AND json_extract(step.value,'$.sessionId')=t.id LIMIT 1),'planTitle',(SELECT json_extract(p.body,'$.title') FROM bot_plans p,json_each(p.body,'$.steps') step WHERE p.bot_id=b.id AND json_extract(step.value,'$.sessionId')=t.id LIMIT 1),'taskParent',a.parent_thread_id,'taskRequest',a.request,'interrupted',json(CASE WHEN a.state='failed' AND a.interrupted THEN 'true' ELSE 'false' END),'runId',r.request,'runModel',(SELECT model FROM run_models WHERE run=r.request),'loginCodeStatus',(SELECT state FROM thread_decisions WHERE thread_id=t.id AND kind='loginCode' AND root=r.request ORDER BY rowid DESC LIMIT 1),'settingsHistory',json(CASE WHEN o.body IS NULL THEN '[]' ELSE json_array(json_object('event','task_outcome','runId',r.request,'at',coalesce(strftime('%Y-%m-%dT%H:%M:%fZ',activity.updated_at,'unixepoch'),''),'model',coalesce(json_extract(r.settings,'$.model'),''),'effort',coalesce(json_extract(r.settings,'$.effort'),''),'outcome',json(o.body))) END),'status',CASE WHEN EXISTS(SELECT 1 FROM thread_decisions td WHERE td.thread_id=t.id AND td.state='pending') THEN 'waiting' WHEN EXISTS(SELECT 1 FROM deliveries d WHERE d.thread_id=t.id AND d.state='submitted') THEN 'running' WHEN o.body IS NOT NULL AND EXISTS(SELECT 1 FROM deliveries d WHERE d.request=r.request AND d.state='done') THEN 'completed' ELSE a.state END,'updatedAt',strftime('%Y-%m-%dT%H:%M:%fZ',activity.updated_at,'unixepoch'),'permission',coalesce(perm.mode,'risky'))
               FROM threads t JOIN spaces s ON s.id=t.space_id AND s.connected=1 AND s.kind!='overlay' LEFT JOIN external_logs e ON e.thread_id=t.id LEFT JOIN thread_activity activity ON activity.thread_id=t.id LEFT JOIN permissions perm ON perm.thread_id=t.id
               LEFT JOIN thread_run_settings r ON r.thread_id=t.id
               LEFT JOIN run_outcomes o ON o.thread_id=t.id AND o.request=r.request
@@ -560,7 +560,12 @@ pub fn query(db: &Connection, q: Query) -> Result<Value> {
             let projects = query(&tx, Query::Projects)?;
             let mut bots = query(&tx, Query::Bots)?;
             bots.as_array_mut().ok_or("Invalid roster.")?.extend(crate::today::bots::creation::list(&tx,None,"pending")?);
-            let sessions = rows(&tx, RENDERER_SESSIONS, [])?;
+            let mut sessions = rows(&tx, RENDERER_SESSIONS, [])?;
+ for item in sessions.as_array_mut().into_iter().flatten(){
+ if let Some(id)=item["id"].as_str().filter(|_|item["featureId"].is_string()){
+ if let Some(wait)=crate::jobs::waiting_for_feature(&tx,id)?{item["waitingForFeature"]=wait;}
+ }
+ }
             let approvals = decisions::pending(&tx, None, None)?;
             tx.commit().map_err(error)?;
             Ok(json!({"projects": projects, "bots": bots, "sessions": sessions, "approvals": approvals}))
@@ -1303,7 +1308,7 @@ pub fn turn_with_options(
     let location = |conn: &Connection| {
         conn.query_row(
             "SELECT s.path,w.state,s.id,s.org,s.kind FROM threads t JOIN spaces s ON t.space_id=s.id
-             LEFT JOIN project_worktrees w ON w.thread_id=t.id
+             LEFT JOIN project_features w ON w.id=t.feature_id
              WHERE t.id=? AND s.connected=1 AND t.archived=0",
             [&request.id],
             |r| {
@@ -1637,6 +1642,7 @@ pub fn turn_with_options(
         tx.commit().map_err(error)?;
         return Err(crate::jobs::interruption::reason(Language::for_database(db)).into());
     }
+    tx.execute("UPDATE project_features SET last_active_at=?2 WHERE id=(SELECT feature_id FROM threads WHERE id=?1) AND state='active'",rusqlite::params![request.id,crate::clock::now()]).map_err(error)?;
     let fallback = prepared
         .map(|plan| plan.record(&tx, request))
         .transpose()?

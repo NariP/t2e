@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { type TestContext, test } from "node:test";
 import { renderComponent } from "../../tests/support/ui.mjs";
 
@@ -314,3 +315,10 @@ for (const language of ["en", "ko"] as const)
           ],
     );
   });
+
+test("plan progress stays out of the chat card registry", () => {
+  assert.doesNotMatch(
+    readFileSync(new URL("../src/components/chat-blocks/cards.tsx", import.meta.url), "utf8"),
+    /t2e-plan|ChatPlan/u,
+  );
+});

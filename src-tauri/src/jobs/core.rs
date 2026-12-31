@@ -264,6 +264,10 @@ fn close_left(db: &Connection, state: &str) -> Result<()> {
     }
     Ok(())
 }
+pub(crate) fn waiting_for_feature(db: &Connection, thread: &str) -> Result<Option<Value>> {
+    let busy=db.query_row("SELECT w.title,f.branch,j.id FROM threads t JOIN project_features f ON f.id=t.feature_id JOIN threads w ON w.feature_id=t.feature_id JOIN run_jobs j ON j.thread_id=w.id WHERE t.id=?1 AND t.writes_feature=1 AND w.writes_feature=1 AND w.id<>t.id AND j.state='running' LIMIT 1",[thread],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?))).optional().map_err(err)?;
+    Ok(busy.map(|(title,branch,id)|json!({"title":title,"branch":branch,"awaitingApproval":awaiting(&id)})))
+}
 pub(super) fn admit(db: &mut Connection, id: &str, time: i64) -> Result<Option<Job>> {
     let tx = match db.transaction_with_behavior(TransactionBehavior::Immediate) {
         Ok(tx) => tx,
@@ -275,6 +279,14 @@ pub(super) fn admit(db: &mut Connection, id: &str, time: i64) -> Result<Option<J
         return Err("Job is no longer queued".into());
     }
     let occupied: Vec<_> = active(&tx, time)?.into_iter().map(|(_, a)| a).collect();
+    let thread: String = tx
+        .query_row("SELECT thread_id FROM run_jobs WHERE id=?1", [id], |r| {
+            r.get(0)
+        })
+        .map_err(err)?;
+    if waiting_for_feature(&tx, &thread)?.is_some() {
+        return Ok(None);
+    }
     let allowed = Policy::default().permits(
         &occupied,
         serde_json::from_value(job.payload["runner"].clone()).map_err(err)?,

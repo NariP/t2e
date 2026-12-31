@@ -301,11 +301,7 @@ fn worktree_check_does_not_wait_for_workspace_writer() {
     let root = tempdir().unwrap();
     let mut db = database(root.path()).unwrap();
     let turn = conversation(&mut db);
-    db.execute(
-        "INSERT INTO project_worktrees(thread_id,state) VALUES(?,'active')",
-        [&turn.id],
-    )
-    .unwrap();
+    crate::organizations::project_git::worktree_state(&db, &turn.id, "active").unwrap();
     db.busy_timeout(Duration::ZERO).unwrap();
     let mut peer = database(root.path()).unwrap();
     let _lock = peer
@@ -422,4 +418,58 @@ fn interrupted_saves_do_not_block_the_next_message_or_replay_the_first() {
     .unwrap();
     assert_eq!(ran, ["queued"]);
     assert!(with_options(root.path(), &turn, &opts, false, || panic!("replayed")).is_err());
+}
+
+#[test]
+fn feature_writers_wait_across_runners_and_readers_do_not() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let owner = conversation(&mut db).id;
+    let next = conversation(&mut db).id;
+    let reader = conversation(&mut db).id;
+    crate::organizations::project_git::worktree_state(&db, &owner, "active").unwrap();
+    for (thread, key, runner, writes) in [
+        (&owner, "writer-one", crate::onboarding::RunnerId::Claude, 1),
+        (&next, "writer-two", crate::onboarding::RunnerId::Codex, 1),
+        (&reader, "observer", crate::onboarding::RunnerId::Codex, 0),
+    ] {
+        db.execute(
+            "UPDATE threads SET feature_id=?1,writes_feature=?2 WHERE id=?3",
+            rusqlite::params![owner, writes, thread],
+        )
+        .unwrap();
+        super::core::enroll(
+            &mut db,
+            &Turn {
+                id: thread.clone(),
+                request: key.into(),
+                text: "Task".into(),
+            },
+            runner,
+            true,
+            100,
+        )
+        .unwrap();
+    }
+    assert!(super::core::admit(&mut db, "writer-one", 100)
+        .unwrap()
+        .is_some());
+    super::core::awaiting_user("writer-one", true);
+    let blocked = super::core::admit(&mut db, "writer-two", 101).unwrap();
+    assert_eq!(
+        super::core::waiting_for_feature(&db, &next)
+            .unwrap()
+            .unwrap()["awaitingApproval"],
+        true
+    );
+    super::core::awaiting_user("writer-one", false);
+    assert!(blocked.is_none(), "an approval still holds the feature");
+    assert!(super::core::admit(&mut db, "observer", 101)
+        .unwrap()
+        .is_some());
+    db.execute("DELETE FROM run_jobs WHERE id='writer-one'", [])
+        .unwrap();
+    assert!(super::core::admit(&mut db, "writer-two", 102)
+        .unwrap()
+        .is_some());
 }

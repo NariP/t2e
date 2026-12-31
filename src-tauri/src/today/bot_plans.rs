@@ -45,7 +45,7 @@ pub(crate) fn save(db: &Connection, bot: &str, title: &str, steps: &[Step]) -> R
     Ok(json!({
         "planId":id,
         "steps":(1..=steps.len()).map(|n|format!("s{n}")).collect::<Vec<_>>(),
-        "show":format!("```t2e-plan\n{}\n```",json!({"botId":bot,"planId":id})),
+        "instruction":"Progress is shown automatically in the task bar above the composer. Delegate ready steps with bot_run planId and stepId together.",
     }))
 }
 
@@ -66,6 +66,7 @@ pub(crate) fn link(
         .map_err(err)?;
     let mut plan_body: Value =
         serde_json::from_str(&body.ok_or("planId is not a plan of this bot.")?).map_err(err)?;
+    let label = plan_body["title"].clone();
     let found = plan_body["steps"]
         .as_array_mut()
         .and_then(|steps| steps.iter_mut().find(|s| s["id"] == step))
@@ -74,6 +75,9 @@ pub(crate) fn link(
         return Ok(());
     };
     found["sessionId"] = json!(child);
+    found["planId"] = json!(plan);
+    found["planTitle"] = label;
+
     db.execute(
         "UPDATE bot_plans SET body=? WHERE id=?",
         params![plan_body.to_string(), plan],

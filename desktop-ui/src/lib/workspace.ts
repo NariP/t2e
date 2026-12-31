@@ -59,6 +59,11 @@ export type Approval = {
 export type DecisionRecord = RecentDecision;
 export type ModelChoice = RunnerModel;
 export type Session = {
+  featureId?: string | null;
+  featureBranch?: string | null;
+  waitingForFeature?: { title: string; branch: string; awaitingApproval: boolean } | null;
+  planId?: string | null;
+  planTitle?: string | null;
   summaryOnly?: boolean;
   loginCodeStatus?: string;
   reporting?: boolean;

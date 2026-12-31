@@ -221,10 +221,24 @@ pub fn provide(
     if let Some(names) = &changes {
         project_git::check_changes(db, project, names)?;
     }
-    let changes = changes
-        .map(|names| serde_json::to_string(&names))
-        .transpose()
-        .map_err(err)?;
+    let selected = project_git::selection(
+        db,
+        project,
+        thread,
+        &next["feature"],
+        phase == "build" && changes.as_ref().is_some_and(|items| !items.is_empty()),
+    )?;
+    if selected["chooseFeature"] == true {
+        return Err(selected.to_string());
+    }
+    let changes = if selected.is_null() {
+        changes
+            .map(|names| serde_json::to_string(&names))
+            .transpose()
+            .map_err(err)?
+    } else {
+        Some(serde_json::json!({"changes":changes,"selection":selected}).to_string())
+    };
     let is_auto: bool = db
         .query_row(
             "SELECT coalesce(json_extract(x.meta,'$.autonomy'),CASE WHEN c.autonomous=1 THEN 'auto' ELSE 'suggest' END)='auto'
@@ -515,10 +529,24 @@ fn begin_at(root: &Path, db: &mut Connection, first: bool, now: i64) -> Result<O
                 .optional()
                 .map_err(err)?
                 .flatten();
-            let named: Option<Vec<String>> = named
-                .map(|raw| serde_json::from_str(&raw))
+            let raw: Value = named
+                .map(|s| serde_json::from_str(&s))
                 .transpose()
-                .map_err(err)?;
+                .map_err(err)?
+                .unwrap_or_default();
+            let list = if raw.is_object() {
+                &raw["changes"]
+            } else {
+                &raw
+            };
+            let named = project_git::named_changes(list)?;
+            project_git::bind_feature(
+                root,
+                db,
+                &job.turn.id,
+                &raw["selection"],
+                named.as_ref().is_none_or(|v| !v.is_empty()),
+            )?;
             if let Some(info) =
                 project_git::apply_changes(root, db, &job.turn.id, named.as_deref())?
             {

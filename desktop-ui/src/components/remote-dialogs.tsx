@@ -56,7 +56,7 @@ function DialogBody({ kind, scope }: { kind: PhoneDialog; scope: Scope }) {
         />
       );
     case "tasks":
-      return <TaskPanel />;
+      return <TaskPanel projectId={scope.projectId} sessionId={scope.sessionId} />;
   }
 }
 

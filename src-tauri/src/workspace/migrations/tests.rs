@@ -1782,3 +1782,97 @@ fn startup_and_upgrade_messages_follow_the_pack() {
     assert_eq!(barrier::busy(language), "FR ");
     assert_eq!(version_label(language, 3), "FR 3");
 }
+
+#[test]
+fn feature_upgrade_preserves_holder_and_states() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = old(&root);
+    apply(&mut db, root.path(), &MIGRATIONS[..11]).unwrap();
+    db.execute("DELETE FROM project_worktrees", []).unwrap();
+    for (ch, state, branches, expected) in [
+        ("a", "active", None, "active"),
+        ("b", "source", Some(r#"{".":"bot/bbbbbbbb"}"#), "parked"),
+        ("c", "removing", None, "removing"),
+        ("d", "source", None, ""),
+    ] {
+        let id = ch.repeat(32);
+        db.execute(
+            "INSERT INTO threads(id,space_id,title) VALUES(?1,'p','task')",
+            [&id],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO project_worktrees(thread_id,state,kept_branches) VALUES(?1,?2,?3)",
+            rusqlite::params![id, state, branches],
+        )
+        .unwrap();
+        assert!(!expected.is_empty() || branches.is_none());
+    }
+    let owner = "a".repeat(32);
+    let sibling = "e".repeat(32);
+    let step = |child: &str| serde_json::json!({"kind":"work","title":"build","state":"done","child":child,"folder":owner});
+    let body = serde_json::json!({"id":uuid::Uuid::nil(),"rev":1,"state":"done","draft":{"title":"Flow","steps":[]},"steps":[step(&owner),step(&sibling)],"options":{"runner":"claude","model":""}});
+    db.execute(
+        "INSERT INTO threads(id,space_id,title) VALUES(?1,'p','sibling')",
+        [&sibling],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO bot_flows(id,thread_id,body) VALUES('flow',?1,?2)",
+        rusqlite::params![owner, body.to_string()],
+    )
+    .unwrap();
+    db.execute("INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt) VALUES('one',?1,?2,'build')",rusqlite::params![sibling,owner]).unwrap();
+    db.execute(
+        "INSERT INTO bot_flow_jobs(request,flow_id) VALUES('one','flow')",
+        [],
+    )
+    .unwrap();
+    db.pragma_update(None, "user_version", 11).unwrap();
+    apply(&mut db, root.path(), MIGRATIONS).unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT feature_id FROM threads WHERE id=?1",
+            [sibling],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        owner
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT json_extract(worktrees,'$.\".\".app_owned') FROM project_features WHERE id=?1",
+            ["b".repeat(32)],
+            |r| r.get::<_, bool>(0)
+        )
+        .unwrap(),
+        true
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT group_concat(state) FROM (SELECT state FROM project_features ORDER BY id)",
+            [],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "active,parked,removing"
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM threads WHERE id=feature_id AND writes_feature=1",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        3
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE name='project_worktrees'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+}

@@ -268,11 +268,7 @@ fn s4_report_keeps_completion_until_its_branch_is_checked() {
         .output()
         .unwrap();
     assert!(git.status.success());
-    db.execute(
-        "INSERT INTO project_worktrees(thread_id,state) VALUES(?,'active')",
-        [&second],
-    )
-    .unwrap();
+    crate::organizations::project_git::worktree_state(&db, &second, "active").unwrap();
 
     model::delegation::report(&db, &first, "first", "First done", "done").unwrap();
     let now = chrono::Utc::now().timestamp() + 5;
