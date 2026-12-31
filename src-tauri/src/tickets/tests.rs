@@ -457,7 +457,26 @@ fn deletion_fixture() -> (Fixture, std::path::PathBuf) {
     let tree = f.profile.path().join("worktrees").join(&f.sibling);
     f.db.execute("UPDATE threads SET archived=1 WHERE id=?", [&f.sibling])
         .unwrap();
+    f.db.execute(
+        "UPDATE project_features SET state='closed' WHERE id=?",
+        [&f.sibling],
+    )
+    .unwrap();
     (f, tree)
+}
+
+#[test]
+fn deleting_a_conversation_leaves_the_folder_of_a_feature_that_is_still_open() {
+    let (f, tree) = deletion_fixture();
+    f.db.execute(
+        "UPDATE project_features SET state='active' WHERE id=?",
+        [&f.sibling],
+    )
+    .unwrap();
+    let ticket = prepare(&f, "delete", &[&f.sibling]);
+    let result = commit(f.profile.path(), &ticket).unwrap();
+    assert_eq!(result["state"], "done", "{result}");
+    assert!(tree.exists());
 }
 
 #[test]
@@ -540,16 +559,17 @@ fn deletion_work_commit() {
         .status()
         .unwrap()
         .success());
-    crate::organizations::project_git::park_archived(f.profile.path()).unwrap();
+    f.db.execute(
+        "UPDATE project_features SET state='active' WHERE id=?",
+        [&f.sibling],
+    )
+    .unwrap();
+    crate::organizations::project_git::close_feature(f.profile.path(), &f.db, &f.sibling).unwrap();
     assert!(!tree.exists());
     let branch = f._folders[0]
         .path()
-        .join(".git/refs/heads/bot")
-        .join(&f.sibling[..8]);
+        .join(".git/refs/heads/feat")
+        .join(format!("task-{}", &f.sibling[..8]));
     verify_loss(&f, &branch, "only");
-    assert!(!f._folders[0]
-        .path()
-        .join(".git/refs/heads/bot")
-        .join(&f.sibling[..8])
-        .exists());
+    assert!(!branch.exists());
 }
