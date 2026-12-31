@@ -431,6 +431,18 @@ pub enum Document {
     },
 }
 
+const LOCAL_PEER_BASE_URL: &str = "stdio://local";
+const LOCAL_PEER_CREDENTIAL_URL: &str = "https://stdio.invalid";
+
+pub fn credential_url(base_url: &str) -> Result<Url, String> {
+    Url::parse(if base_url == LOCAL_PEER_BASE_URL {
+        LOCAL_PEER_CREDENTIAL_URL
+    } else {
+        base_url
+    })
+    .map_err(|_| "Invalid connector base URL".into())
+}
+
 pub fn identifier(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 120
@@ -585,7 +597,7 @@ impl Manifest {
                     {
                         return Err("Invalid peer declaration.".into());
                     }
-                    t.driver.validate()? && base_url == "stdio://local"
+                    t.driver.validate()? && base_url == LOCAL_PEER_BASE_URL
                 } else {
                     false
                 };
@@ -647,7 +659,7 @@ impl Manifest {
                     }
                 }
                 let base = Url::parse(if local {
-                    "https://stdio.invalid"
+                    LOCAL_PEER_CREDENTIAL_URL
                 } else {
                     base_url
                 })

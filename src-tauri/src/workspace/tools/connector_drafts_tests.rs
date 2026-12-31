@@ -125,6 +125,24 @@ fn a_template_draft_registers_once_with_its_account_only_when_the_user_presses_r
 }
 
 #[test]
+fn an_outside_agent_started_as_a_local_command_is_listed_once_registered_with_an_account() {
+    let f = fixture();
+    let made = draft(&f, json!({"template":"openpickle-peer"})).unwrap();
+    let id = made["draft"]["id"].as_str().unwrap().to_owned();
+    let context = json!({"organization":"personal","project":f.space});
+    let peers = || {
+        crate::artifacts::handle(
+            f.profile.path(),
+            json!({"op":"listPeers","orgs":["personal"],"projectId":f.space}),
+        )
+        .unwrap()
+    };
+    assert_eq!(peers(), json!([]));
+    decide(f.profile.path(), &id, "register", Some("key-1"), &context).unwrap();
+    assert_eq!(peers()[0]["packageId"], "openpickle-peer");
+}
+
+#[test]
 fn a_discarded_or_invalid_draft_registers_nothing() {
     let f = fixture();
     let context = json!({"organization":"personal","project":f.space});

@@ -274,8 +274,7 @@ fn bind(root: &Path, org: &str, artifact: &str, base_url: &str, account: &str) -
         .and_then(|a| a["service"].as_str())
         .ok_or("Choose an account available in this organization.")?
         .to_owned();
-    let origin = url::Url::parse(base_url)
-        .map_err(|_| "Invalid connector base URL")?
+    let origin = crate::artifacts::manifest::credential_url(base_url)?
         .origin()
         .ascii_serialization();
     let mut bindings: Vec<Value> = settings["connectorBindings"]

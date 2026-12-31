@@ -1,4 +1,4 @@
-use super::manifest::PeerDriver;
+use super::manifest::{credential_url, PeerDriver};
 use super::*;
 use crate::{organizations::connector, process_guard::ChildGuard, profile::ProfileRoot};
 use execution::HttpAction;
@@ -66,14 +66,6 @@ impl Default for PeerCallOptions {
     }
 }
 
-fn credential_url(base: &str) -> Result<Url, String> {
-    Url::parse(if base == "stdio://local" {
-        "https://stdio.invalid"
-    } else {
-        base
-    })
-    .map_err(crate::err)
-}
 pub fn list_peers(
     root: &Path,
     orgs: &[String],
