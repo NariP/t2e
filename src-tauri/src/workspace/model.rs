@@ -457,6 +457,9 @@ pub enum Mutation {
         id: String,
         archived: bool,
     },
+    SettleTask {
+        id: String,
+    },
     DeleteThread {
         id: String,
     },
@@ -561,11 +564,23 @@ pub fn query(db: &Connection, q: Query) -> Result<Value> {
             let mut bots = query(&tx, Query::Bots)?;
             bots.as_array_mut().ok_or("Invalid roster.")?.extend(crate::today::bots::creation::list(&tx,None,"pending")?);
             let mut sessions = rows(&tx, RENDERER_SESSIONS, [])?;
- for item in sessions.as_array_mut().into_iter().flatten(){
- if let Some(id)=item["id"].as_str().filter(|_|item["featureId"].is_string()){
- if let Some(wait)=crate::jobs::waiting_for_feature(&tx,id)?{item["waitingForFeature"]=wait;}
- }
- }
+            let waits = crate::jobs::feature_waits(&tx)?;
+            let left = delegation::leftovers(&tx)?;
+            let stopped = delegation::settled(&tx)?;
+            for item in sessions.as_array_mut().into_iter().flatten() {
+                let Some(id) = item["id"].as_str().map(str::to_owned) else {
+                    continue;
+                };
+                if let Some(wait) = waits.get(&id) {
+                    item["waitingForFeature"] = wait.clone();
+                }
+                if let Some(found) = left.get(&id) {
+                    item["leftover"] = found.clone();
+                }
+                if let Some(found) = stopped.get(&id) {
+                    item["settled"] = found.clone();
+                }
+            }
             let approvals = decisions::pending(&tx, None, None)?;
             tx.commit().map_err(error)?;
             Ok(json!({"projects": projects, "bots": bots, "sessions": sessions, "approvals": approvals}))
@@ -915,6 +930,10 @@ pub(super) fn mutate_data(db: &mut Connection, m: Mutation) -> Result<super::Mut
                 delegation::set_archived(&tx, delegation::Archive::Set { id: &id, archived })?
                     .changed,
             )?;
+            Reply::Empty
+        }
+        Mutation::SettleTask { id } => {
+            delegation::settle_in(&tx, &id, false, "")?;
             Reply::Empty
         }
         Mutation::DeleteThread { id } => {

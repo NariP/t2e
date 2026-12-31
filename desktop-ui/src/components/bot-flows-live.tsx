@@ -3,9 +3,11 @@ import { type BotView, duration, sessionIndex, useBotViewOfChat } from "@/lib/bo
 import { openCaptureSource } from "@/lib/capture-records";
 import { taskModel, tierLabel } from "@/lib/model-tiers";
 import { useStored } from "@/lib/stored";
+import { useTaskViewOnly } from "@/lib/task-access";
 import {
   type TaskRow,
   dayBucket,
+  isLeft,
   isOpen,
   noTasks,
   planGroups,
@@ -17,9 +19,10 @@ import {
 import { progressLine } from "@/lib/task-now";
 import { showTaskPanel } from "@/lib/task-panel";
 import { currentText } from "@/lib/translation";
+import { useAction } from "@/lib/use-action";
 import { useNow } from "@/lib/use-now";
 import { useTaskProgress } from "@/lib/use-task-progress";
-import type { Session } from "@/lib/workspace";
+import { type Session, call } from "@/lib/workspace";
 import { ChevronDown } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 import { useMemo, useState } from "react";
@@ -29,6 +32,7 @@ import { OpenProjectFolder } from "./project-folders";
 import { PlanHeader } from "./task-plan-header";
 import { Fold } from "./ui/accordion";
 import { Button } from "./ui/button";
+import { ErrorLine } from "./ui/error-line";
 import { Item } from "./ui/rows";
 import { StatusBadge } from "./ui/status-badge";
 import { useWorkbench } from "./workbench";
@@ -39,6 +43,7 @@ export type BotTaskCounts = {
   failed?: number;
   running: number;
   waiting: number;
+  left?: number;
   done: number;
   today: number;
 };
@@ -46,17 +51,18 @@ export type BotTaskCounts = {
 export function useBotTaskRows({ bot, sessions }: BotView) {
   const t = useText();
   const rows = useMemo(() => {
-    const { open, failed, done } = bot ? taskRows(bot, sessions, t) : noTasks;
+    const { open, failed, left, done } = bot ? taskRows(bot, sessions, t) : noTasks;
     const warn = open.filter((row) => row.state === "warn");
     const busy = open.filter((row) => row.state !== "warn");
     const waiting = busy.filter((row) => row.state === "wait").length;
-    return { open, done, warn, busy, waiting, failed };
+    return { open, done, warn, busy, waiting, failed, left };
   }, [bot, sessions, t]);
   const counts = {
     warn: rows.warn.length,
     failed: rows.failed.length,
     running: rows.busy.length - rows.waiting,
     waiting: rows.waiting,
+    left: rows.left.length,
     done: rows.done.length,
     today: rows.done.filter((row) => dayBucket(row.endedAt) === "today").length,
   };
@@ -64,7 +70,7 @@ export function useBotTaskRows({ bot, sessions }: BotView) {
 }
 
 export function botTaskParts(
-  { warn, failed = 0, running, waiting, done, today }: BotTaskCounts,
+  { warn, failed = 0, running, waiting, left = 0, done, today }: BotTaskCounts,
   t: Text = currentText(),
 ) {
   const parts = [];
@@ -72,6 +78,7 @@ export function botTaskParts(
   if (failed > 0) parts.push({ label: t("Failed", "실패"), count: failed });
   if (running > 0) parts.push({ label: t("In progress", "진행 중"), count: running });
   if (waiting > 0) parts.push({ label: t("Waiting", "대기"), count: waiting });
+  if (left > 0) parts.push({ label: t("Left over", "남은 일"), count: left });
   if (parts.length) return parts;
   if (today > 0) return [{ label: t("Done today", "오늘 완료"), count: today }];
   if (done > 0) return [{ label: t("Done", "완료"), count: done }];
@@ -96,20 +103,22 @@ export function BotFlowsLive({
   const data = useBotViewOfChat(sessionId, projectId);
   const bot = data.bot;
   const workbench = useWorkbench();
-  const { open, done, warn, failed, busy, counts } = useBotTaskRows(data);
+  const { open, done, warn, failed, busy, left, counts } = useBotTaskRows(data);
   const [hide, setHide] = useStored(HIDE_KEY);
   const hidden = !embedded && hide === "1";
   const [showDone, setShowDone] = useState(false);
+  const [showLeft, setShowLeft] = useState(true);
   const [picked, setPicked] = useState("");
-  if (!bot || (!embedded && !open.length && !failed.length && !counts.today)) return null;
+  if (!bot || (!embedded && !open.length && !failed.length && !left.length && !counts.today))
+    return null;
   const toggleHidden = () => setHide(hidden ? "0" : "1");
   const openFull = () => {
-    if (projectId) showTaskPanel({ projectId });
-    else showTaskPanel({ botId: bot.id });
+    if (projectId) showTaskPanel({ projectId, from: sessionId });
+    else showTaskPanel({ botId: bot.id, from: sessionId });
     workbench.open("tasks");
     onOpenFull?.();
   };
-  const all = [...open, ...failed, ...done];
+  const all = [...open, ...failed, ...left, ...done];
   const row = (r: TaskRow, flat = false) => (
     <TaskLine
       key={r.id}
@@ -156,11 +165,26 @@ export function BotFlowsLive({
       </div>
       {!hidden && (
         <>
-          {!open.length && !failed.length && !done.length && (
+          {!open.length && !failed.length && !left.length && !done.length && (
             <p className="bot-tasklist-empty">{t("No open tasks.", "열린 task가 없어요.")}</p>
           )}
           <FailedTasks rows={failed} bot={bot} onReply={onOpenFull} />
           <OpenTaskLines rows={[...warn, ...busy]} line={(r) => row(r, r.state === "warn")} />
+          {left.length > 0 && (
+            <Fold
+              className="bot-tasklist-fold bot-tasklist-left"
+              open={showLeft}
+              onOpenChange={setShowLeft}
+              title={
+                <span className="bot-tasklist-fold-title">
+                  <span>{t("Left over", "남은 일")}</span>
+                  <span className="bot-tasklist-count">{left.length}</span>
+                </span>
+              }
+            >
+              {left.map((r) => row(r, true))}
+            </Fold>
+          )}
           {done.length > 0 && (
             <Fold
               className="bot-tasklist-fold"
@@ -224,6 +248,8 @@ export function TaskLine({
   const progress = useTaskProgress(row.sessionId, running);
   const doing = session?.waitingForFeature ? row.now : progressLine(t, progress) || row.now;
   const isChild = row.depth > 0;
+  const leftover = isLeft(row.state);
+  const showsLine = running || leftover || row.state === "settled";
   const badgeText = rowBadgeLabel(t, row, session);
   const indentPx = isChild ? 50 + Math.min(row.depth, 3) * 14 : undefined;
   return (
@@ -252,7 +278,7 @@ export function TaskLine({
               </span>
             )}
           </span>
-          {running && session && doing && (
+          {showsLine && session && doing && (
             <small className="task-line-doing" title={doing}>
               {doing}
             </small>
@@ -263,9 +289,13 @@ export function TaskLine({
       {open && (
         <div className="task-line-detail">
           {flow && <p className="task-line-flow">{flow}</p>}
-          <p>
-            <b>{t("Now:", "지금:")}</b> {doing}
-          </p>
+          {leftover ? (
+            <LeftItems row={row} />
+          ) : (
+            <p>
+              <b>{t("Now:", "지금:")}</b> {doing}
+            </p>
+          )}
           {session && (
             <div className="task-line-actions">
               <OpenProjectFolder
@@ -280,11 +310,60 @@ export function TaskLine({
               >
                 {row.state === "warn" ? t("Review", "확인하기") : t("Open chat", "대화 열기")}
               </Button>
+              {leftover && <DropLeftover sessionId={session.id} />}
             </div>
           )}
         </div>
       )}
     </div>
+  );
+}
+
+function LeftItems({ row }: { row: TaskRow }) {
+  const t = useText();
+  const items = row.left ?? [];
+  const more = (row.leftCount ?? items.length) - items.length;
+  if (row.state === "unreported")
+    return <p>{t("It ended without a report.", "결과 보고 없이 끝났어요.")}</p>;
+  return (
+    <>
+      <p>
+        {row.state === "unchecked" ? (
+          t(
+            "It was reported as done, with these left unchecked.",
+            "완료라고 보고했지만 아래는 확인하지 못했다고 적었어요.",
+          )
+        ) : (
+          <b>{t("Left over", "남은 일")}</b>
+        )}
+      </p>
+      <ul className="task-line-left">
+        {items.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
+        {more > 0 && <li>{t("and {count} more", "외 {count}개", { count: more })}</li>}
+      </ul>
+    </>
+  );
+}
+
+function DropLeftover({ sessionId }: { sessionId: string }) {
+  const t = useText();
+  const viewOnly = useTaskViewOnly();
+  const { busy, error, run } = useAction("");
+  if (viewOnly) return null;
+  const drop = () =>
+    void run(
+      () => call("manage_session", { sessionId, settled: true }),
+      () => t("Could not drop the leftover work.", "남은 일을 그만두지 못했어요."),
+    );
+  return (
+    <>
+      <Button size="sm" variant="outline" disabled={busy} onClick={drop}>
+        {t("Drop it", "그만하기")}
+      </Button>
+      <ErrorLine>{error}</ErrorLine>
+    </>
   );
 }
 

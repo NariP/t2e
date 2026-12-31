@@ -34,14 +34,18 @@ function groupByDay(shownDone: TaskRow[]) {
   return days;
 }
 
+const NO_TARGET: { botId?: string; projectId?: string } = {};
 export function TaskPanel({
   scope = "",
   projectId,
   sessionId,
   botId,
 }: { scope?: string; projectId?: string; sessionId?: string; botId?: string } = {}) {
-  const target = useTaskPanelTarget();
+  const asked = useTaskPanelTarget();
   const [, kind, place, thread] = scope.split(":");
+  const here = sessionId || thread || "";
+  const placed = !!(scope || projectId || botId || sessionId);
+  const target = !placed || asked.from === here ? asked : NO_TARGET;
   const fallback = kind === "project" ? place : projectId;
   const data = useBotView(
     target.botId || (target.projectId || fallback ? "" : botId) || "",
@@ -51,7 +55,7 @@ export function TaskPanel({
   const bot = data.bot;
   const projects = useSyncedProjects();
   const t = useText();
-  const { open, failed, done } = useMemo(
+  const { open, failed, left, done } = useMemo(
     () => (bot ? taskRows(bot, data.sessions, t) : noTasks),
     [bot, data.sessions, t],
   );
@@ -67,7 +71,7 @@ export function TaskPanel({
         )}
       </p>
     );
-  const all = [...open, ...failed, ...done];
+  const all = [...open, ...failed, ...left, ...done];
   const q = query.trim().toLowerCase();
   const match = (r: TaskRow) =>
     !q ||
@@ -76,6 +80,7 @@ export function TaskPanel({
       .includes(q);
   const shownOpen = filter === "done" ? [] : open.filter(match);
   const shownFailed = filter === "done" ? [] : failed.filter(match);
+  const shownLeft = filter === "done" ? [] : left.filter(match);
   const shownDone = filter === "open" ? [] : done.filter(match);
   const line = (r: TaskRow, flat = false) => (
     <TaskLine
@@ -97,7 +102,7 @@ export function TaskPanel({
         <TabsList aria-label={t("Filter tasks", "task 거르기")}>
           <TabsTrigger value="open">
             <span>{t("In progress", "진행 중")}</span>
-            <span className="bot-tasklist-count">{open.length}</span>
+            <span className="bot-tasklist-count">{open.length + left.length}</span>
           </TabsTrigger>
           <TabsTrigger value="done">
             <span>{t("Done", "완료")}</span>
@@ -134,13 +139,19 @@ export function TaskPanel({
             )}
           </>
         )}
+        {shownLeft.length > 0 && (
+          <div className="bot-tasklist-left">
+            <p className="bot-tasklist-section">{t("Left over", "남은 일")}</p>
+            {shownLeft.map((r) => line(r, true))}
+          </div>
+        )}
         {days.map(([d, rows]) => (
           <div key={d}>
             <p className="bot-tasklist-section">{dayBucketLabel(t, d)}</p>
             {rows.map((r) => line(r, true))}
           </div>
         ))}
-        {!shownOpen.length && !shownFailed.length && !days.length && (
+        {!shownOpen.length && !shownFailed.length && !shownLeft.length && !days.length && (
           <p className="task-panel-empty">{getEmptyMessage(t, q, filter)}</p>
         )}
       </div>

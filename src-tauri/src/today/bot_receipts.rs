@@ -128,11 +128,37 @@ fn try_deliver(
         if !covers(db, &bot, &org, &space)? || watched(db, parent, &child, &key)? {
             continue;
         }
+        let report: Option<String> = db
+            .query_row(
+                "SELECT body FROM run_outcomes WHERE thread_id=? AND request=?",
+                params![child, key],
+                |r| r.get(0),
+            )
+            .optional()
+            .unwrap_or_default();
+        let outcome = report
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
+        let left = (status == "done")
+            .then(|| crate::workspace::model::delegation::Leftover::of(outcome.as_ref()))
+            .flatten();
         let (label, shown) = match status.as_str() {
             "done" => {
                 choose = auto;
                 project = space.clone();
-                ("Done", language.text("Done", "완료"))
+                use crate::workspace::model::delegation::Leftover;
+                match left.as_ref().map(|(kind, _)| *kind) {
+                    Some(Leftover::Unfinished) => {
+                        ("Unfinished", language.text("Unfinished", "미완료"))
+                    }
+                    Some(Leftover::Unreported) => {
+                        ("No report", language.text("No report", "보고 없음"))
+                    }
+                    Some(Leftover::Unchecked) => {
+                        ("Not checked", language.text("Not checked", "확인 안 됨"))
+                    }
+                    None => ("Done", language.text("Done", "완료")),
+                }
             }
             "waiting" => (
                 "Waiting for approval",
@@ -157,17 +183,8 @@ fn try_deliver(
         let handoff = branch
             .map(|b| format!("\nWorktree branch: {b} (ready for review and user-approved merge)"))
             .unwrap_or_default();
-        let report: Option<String> = db
-            .query_row(
-                "SELECT body FROM run_outcomes WHERE thread_id=? AND request=?",
-                params![child, key],
-                |r| r.get(0),
-            )
-            .optional()
-            .unwrap_or_default();
-        let digest_limit = if report
-            .as_deref()
-            .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+        let digest_limit = if outcome
+            .as_ref()
             .and_then(|v| v["summary"].as_str().map(|s| !s.trim().is_empty()))
             .unwrap_or(false)
         {
@@ -177,8 +194,15 @@ fn try_deliver(
         };
         let excerpt = crate::jobs::wire_packet(&child, status.as_str(), report.as_deref())
             .unwrap_or_else(|| crate::jobs::digest(&body, report.as_deref(), digest_limit));
+        let open = match left
+            .as_ref()
+            .and_then(|(_, items)| items.first().map(|first| (items.len(), first)))
+        {
+            Some((count, first)) => format!(" · {count} left: {first}"),
+            None => String::new(),
+        };
         lines.push(format!(
-            "{label} · {title} ({space}, {child})\n{excerpt}{handoff}"
+            "{label}{open} · {title} ({space}, {child})\n{excerpt}{handoff}"
         ));
         originals
             .push(json!({"title":title,"body":body,"branch":branch,"child":child,"status":shown}));
@@ -192,9 +216,9 @@ fn try_deliver(
         return Ok(true);
     }
     let (kind, instruction) = if choose {
-        ("review","Report the results. For a completed task only, use bot_next if needed with project, phase=design/review/build, text, recommendation and risk=read/publish/merge/send/delete-outside. Do not act on blocked tasks.")
+        ("review","Report the results. For a completed task only, use bot_next if needed with project, phase=design/review/build, text, recommendation and risk=read/publish/merge/send/delete-outside. Do not act on blocked tasks. For a task marked Unfinished, No report or Not checked, say what is left and ask the user whether to continue it or stop it.")
     } else {
-        ("report","Summarize the results and any pending decisions for the user. Do not start another task.")
+        ("report","Summarize the results and any pending decisions for the user. Do not start another task. For a task marked Unfinished, No report or Not checked, say what is left and ask the user whether to continue it or stop it.")
     };
     let tasks = if lines.len() == 1 { "task" } else { "tasks" };
     let text = format!(

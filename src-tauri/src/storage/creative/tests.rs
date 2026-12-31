@@ -531,3 +531,45 @@ fn a_stale_job_action_says_so_in_the_display_language() {
         .unwrap();
     assert_eq!(cancel(), "작업 상태가 바뀌었어요. 다시 확인해 주세요.");
 }
+
+#[test]
+fn outputs_of_an_archived_bot_task_stay_listed_while_the_bot_chat_that_assigned_it_is_live() {
+    let (dir, root, mut db) = fresh();
+    let site = dir.path().canonicalize().unwrap().join("Site");
+    std::fs::create_dir(&site).unwrap();
+    db.execute(
+        "INSERT INTO spaces(id,name,kind,org,path) VALUES('site','Site','project','personal',?)",
+        [site.to_str().unwrap()],
+    )
+    .unwrap();
+    db.execute_batch(
+        "INSERT INTO spaces(id,name,kind,org) VALUES('maker','Maker','bot','personal');
+         INSERT INTO threads(id,space_id,title) VALUES('lead','maker','Lead'),('job','site','Job');
+         INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt,state) VALUES('rq','lead','job','Make','archived');",
+    )
+    .unwrap();
+    super::super::media::store(&mut db, "job", "made.png", Cursor::new(b"made")).unwrap();
+    let names = || -> Vec<String> {
+        index(&root, "personal", "", 0).unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["thread"] == "job")
+            .map(|item| item["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(names(), ["made.png"]);
+    db.execute("UPDATE threads SET archived=1 WHERE id='job'", [])
+        .unwrap();
+    assert_eq!(names(), ["made.png"]);
+    root.write(
+        "preferences",
+        &json!({"privacy":{"enabled":true,"organizations":[],"bots":["maker"]}}),
+    )
+    .unwrap();
+    assert!(names().is_empty());
+    root.write("preferences", &json!({})).unwrap();
+    db.execute("UPDATE threads SET archived=1 WHERE id='lead'", [])
+        .unwrap();
+    assert!(names().is_empty());
+}

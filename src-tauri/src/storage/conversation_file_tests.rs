@@ -126,3 +126,22 @@ fn a_download_keeps_its_name_and_numbers_a_copy_that_already_exists() {
     assert_eq!(fs::read(&first).unwrap(), b"one");
     assert_eq!(fs::read(&second).unwrap(), b"two");
 }
+
+#[test]
+fn a_file_from_a_folded_work_folder_opens_from_its_kept_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    database(root).unwrap();
+    let kept = root.join("worktrees").join("abc.kept");
+    fs::create_dir_all(kept.join("out")).unwrap();
+    fs::write(kept.join("out/shot.png"), "kept").unwrap();
+    fs::write(root.join("private.png"), "private").unwrap();
+    std::os::unix::fs::symlink(root.join("private.png"), kept.join("out/link.png")).unwrap();
+    let open = |name: &str| {
+        let gone = root.join("worktrees/abc/out").join(name);
+        conversation_media(root, "p", None, gone.to_str().unwrap())
+    };
+    assert_eq!(open("shot.png").unwrap(), (b"kept".to_vec(), "image/png"));
+    assert!(open("link.png").is_err());
+    assert!(open("missing.png").is_err());
+}

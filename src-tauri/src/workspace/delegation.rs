@@ -101,7 +101,7 @@ pub(crate) fn set_state(tx: &Transaction<'_>, change: TaskChange<'_>) -> Result<
             "UPDATE tasks SET request=?1,state='ready',finished=NULL WHERE child_thread_id=?2 AND parent_thread_id=?3 AND state IN ('failed','uncertain')
              AND EXISTS(SELECT 1 FROM threads WHERE id=?2 AND space_id=?4 AND archived=0) RETURNING request,child_thread_id,state,interrupted=1,parent_thread_id,prompt", params![request,child,parent,project]),
         TaskChange::CloseRevision { key, state } => write(
-            "UPDATE tasks SET state=?2,finished=unixepoch() WHERE state='ready'
+            "UPDATE tasks SET state=?2,finished=unixepoch(),settled_at=NULL,settled_by_bot=0,settled_note='',leftover_tracked=1 WHERE state='ready'
              AND child_thread_id=(SELECT child_thread_id AS child FROM task_continuations WHERE delivery=?1)
              AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.thread_id=tasks.child_thread_id AND d.state='submitted')
              AND NOT EXISTS(SELECT 1 FROM task_continuations k JOIN followups f ON f.request=k.delivery
@@ -115,7 +115,7 @@ pub(crate) fn set_state(tx: &Transaction<'_>, change: TaskChange<'_>) -> Result<
             "UPDATE tasks SET state='cancelled',finished=unixepoch() WHERE parent_thread_id=? AND request=? AND state='ready'
              AND NOT EXISTS(SELECT 1 FROM deliveries WHERE deliveries.request=tasks.request) RETURNING request,child_thread_id,state,interrupted=1,parent_thread_id,prompt", params![parent,key]),
         TaskChange::Report { child, key, state } => write(
-            "UPDATE tasks SET state=CASE WHEN requeued THEN 'ready' ELSE ?1 END,finished=CASE WHEN requeued THEN NULL ELSE unixepoch() END
+            "UPDATE tasks SET state=CASE WHEN requeued THEN 'ready' ELSE ?1 END,finished=CASE WHEN requeued THEN NULL ELSE unixepoch() END,settled_at=NULL,settled_by_bot=0,settled_note='',leftover_tracked=1
              FROM (SELECT EXISTS(SELECT 1 FROM task_continuations k JOIN followups f ON f.request=k.delivery
                  WHERE k.child_thread_id=?3 AND f.state IN ('ready','sending','held')) AS requeued)
              WHERE child_thread_id=?3 AND state='ready' AND NOT EXISTS(
@@ -446,6 +446,123 @@ pub(crate) fn resume_in_tx(
 }
 pub fn relations(db: &Connection, id: &str) -> Result<Value> {
     rows(db,"SELECT json_object('request',a.request,'parent',a.parent_thread_id,'child',a.child_thread_id,'parentSpace',p.space_id,'childSpace',c.space_id,'parentTitle',p.title,'childTitle',c.title,'state',a.state) FROM tasks a JOIN threads p ON p.id=a.parent_thread_id JOIN threads c ON c.id=a.child_thread_id WHERE a.parent_thread_id=?1 OR a.child_thread_id=?1 ORDER BY a.rowid",[id])
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Leftover {
+    Unfinished,
+    Unreported,
+    Unchecked,
+}
+impl Leftover {
+    pub(crate) const fn code(self) -> &'static str {
+        match self {
+            Self::Unfinished => "unfinished",
+            Self::Unreported => "unreported",
+            Self::Unchecked => "unchecked",
+        }
+    }
+    pub(crate) fn of(outcome: Option<&Value>) -> Option<(Self, Vec<String>)> {
+        let items = |key: &str| {
+            outcome
+                .and_then(|body| body[key].as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(|item| item.chars().take(200).collect::<String>())
+                .collect::<Vec<_>>()
+        };
+        match outcome.and_then(|body| body["status"].as_str()) {
+            Some("incomplete" | "partial") => Some((Self::Unfinished, items("remaining"))),
+            Some("completed") => {
+                let unchecked = items("caveats");
+                (!unchecked.is_empty()).then_some((Self::Unchecked, unchecked))
+            }
+            Some("unverified") => Some((Self::Unreported, vec![])),
+            _ => None,
+        }
+    }
+}
+pub(crate) const LEFTOVER_TASKS: &str = "SELECT k.child_thread_id AS thread,k.parent_thread_id AS parent,o.body AS outcome FROM tasks k
+    LEFT JOIN (SELECT thread_id,body,row_number() OVER (PARTITION BY thread_id ORDER BY rowid DESC) n FROM run_outcomes) o ON o.thread_id=k.child_thread_id AND o.n=1
+    WHERE k.state IN ('done','archived') AND k.leftover_tracked=1 AND k.settled_at IS NULL";
+pub(crate) fn leftover(db: &Connection, child: &str) -> Result<Option<(Leftover, Vec<String>)>> {
+    let found: Option<Option<String>> = db
+        .query_row(
+            &format!("{LEFTOVER_TASKS} AND k.child_thread_id=?1"),
+            [child],
+            |r| r.get(2),
+        )
+        .optional()
+        .map_err(error)?;
+    Ok(found.and_then(|raw| {
+        let outcome = raw.and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+        Leftover::of(outcome.as_ref())
+    }))
+}
+pub(crate) fn leftovers(db: &Connection) -> Result<std::collections::HashMap<String, Value>> {
+    let mut stmt = db.prepare(LEFTOVER_TASKS).map_err(error)?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(2)?))
+        })
+        .map_err(error)?;
+    let mut found = std::collections::HashMap::new();
+    for row in rows {
+        let (thread, raw) = row.map_err(error)?;
+        let outcome = raw.and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+        if let Some((kind, items)) = Leftover::of(outcome.as_ref()) {
+            found.insert(
+                thread,
+                json!({"kind":kind.code(),"count":items.len(),"items":items.into_iter().take(6).collect::<Vec<_>>()}),
+            );
+        }
+    }
+    Ok(found)
+}
+pub(crate) fn settled(db: &Connection) -> Result<std::collections::HashMap<String, Value>> {
+    let mut stmt = db
+        .prepare(
+            "SELECT k.child_thread_id,k.settled_by_bot,k.settled_note,o.body FROM tasks k
+             LEFT JOIN (SELECT thread_id,body,row_number() OVER (PARTITION BY thread_id ORDER BY rowid DESC) n FROM run_outcomes) o ON o.thread_id=k.child_thread_id AND o.n=1
+             WHERE k.settled_at IS NOT NULL",
+        )
+        .map_err(error)?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, bool>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+            ))
+        })
+        .map_err(error)?;
+    let mut found = std::collections::HashMap::new();
+    for row in rows {
+        let (thread, by_bot, note, raw) = row.map_err(error)?;
+        let outcome = raw.and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+        if let Some((kind, _)) = Leftover::of(outcome.as_ref()) {
+            found.insert(
+                thread,
+                json!({"kind":kind.code(),"byBot":by_bot,"note":note}),
+            );
+        }
+    }
+    Ok(found)
+}
+pub(crate) fn settle_in(tx: &Connection, child: &str, by_bot: bool, note: &str) -> Result<()> {
+    if leftover(tx, child)?.is_none() {
+        return Err("This task has nothing left to stop.".into());
+    }
+    tx.execute(
+        "UPDATE tasks SET settled_at=?2,settled_by_bot=?3,settled_note=?4 WHERE child_thread_id=?1 AND state IN ('done','archived') AND settled_at IS NULL",
+        params![child, crate::clock::now(), by_bot, note],
+    )
+    .map_err(error)?;
+    Ok(())
+}
+pub(crate) fn settle(db: &Connection, child: &str, by_bot: bool, note: &str) -> Result<()> {
+    immediate(db, |tx| settle_in(tx, child, by_bot, note))
 }
 pub fn bot_tasks(db: &Connection, id: &str, org: &str, project: Option<&str>) -> Result<Value> {
     rows(

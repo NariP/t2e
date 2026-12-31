@@ -62,6 +62,8 @@ export type Session = {
   featureId?: string | null;
   featureBranch?: string | null;
   waitingForFeature?: { title: string; branch: string; awaitingApproval: boolean } | null;
+  leftover?: { kind: string; count: number; items: string[] } | null;
+  settled?: { kind: string; byBot: boolean; note: string } | null;
   planId?: string | null;
   planTitle?: string | null;
   summaryOnly?: boolean;

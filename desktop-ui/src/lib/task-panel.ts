@@ -3,6 +3,7 @@ export type TaskPanelTarget = {
   botId?: string;
   projectId?: string;
   groupId?: string;
+  from?: string;
   nonce: number;
 };
 const useTarget = create<TaskPanelTarget>(() => ({ nonce: 0 }));

@@ -198,7 +198,12 @@ pub(crate) fn conversation_media(
     let language = Language::read(root);
     let mut requested = PathBuf::from(path);
     if requested.is_absolute() {
-        return read_resolved(&requested, language);
+        return read_resolved(&requested, language).or_else(|missing| {
+            match kept_copy(root, &requested) {
+                Some(kept) => read_resolved(&kept, language),
+                None => Err(missing),
+            }
+        });
     }
     let folders = match thread {
         Some(thread) => conversation_folders(root, space, thread, &mut requested, language)?,
@@ -235,6 +240,32 @@ pub(crate) fn conversation_media(
         return read_resolved(&folder.join(relative), language);
     }
     read_media(folder, relative, language)
+}
+fn kept_copy(root: &Path, requested: &Path) -> Option<PathBuf> {
+    let trees = root.join("worktrees");
+    let real = trees.canonicalize().ok()?;
+    let inside = requested
+        .strip_prefix(&trees)
+        .or_else(|_| requested.strip_prefix(&real))
+        .ok()?;
+    let mut parts = inside.components();
+    let Component::Normal(id) = parts.next()? else {
+        return None;
+    };
+    let rest = parts.as_path();
+    if rest.as_os_str().is_empty()
+        || !rest
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+    {
+        return None;
+    }
+    let kept = real
+        .join(format!("{}.kept", id.to_str()?))
+        .canonicalize()
+        .ok()?;
+    let file = kept.join(rest).canonicalize().ok()?;
+    file.starts_with(&kept).then_some(file)
 }
 fn read_resolved(path: &Path, language: Language) -> Result<(Vec<u8>, &'static str)> {
     let deleted = language.text("The file was deleted.", "파일이 지워졌어요.");

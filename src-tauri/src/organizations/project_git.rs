@@ -1,7 +1,7 @@
 #[path = "project_git_features.rs"]
 mod features;
 use crate::{profile::ProfileRoot, workspace::model};
-pub(crate) use features::{bind_feature, feature_id, list_features, selection};
+pub(crate) use features::{bind_feature, feature_id, has_repository, list_features, selection};
 pub(crate) use parked::close_feature;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use rustix::fs::{flock, FlockOperation};

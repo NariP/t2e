@@ -981,7 +981,7 @@ CREATE TABLE "tasks" (
     state TEXT NOT NULL DEFAULT 'ready' CHECK(state IN ('ready','uncertain','failed','cancelled','done','archived')),
     finished INTEGER,
     interrupted INTEGER NOT NULL DEFAULT 0 CHECK(interrupted IN (0,1))
-) STRICT;
+, settled_at INTEGER, settled_by_bot INTEGER NOT NULL DEFAULT 0 CHECK(settled_by_bot IN (0,1)), settled_note TEXT NOT NULL DEFAULT '', leftover_tracked INTEGER NOT NULL DEFAULT 1 CHECK(leftover_tracked IN (0,1))) STRICT;
 CREATE TABLE "thread_activity" (
     thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
     updated_at INTEGER

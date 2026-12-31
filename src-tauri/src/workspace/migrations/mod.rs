@@ -132,6 +132,13 @@ pub const MIGRATIONS: &[Migration] = &[
         rebuilds: false,
         up: Up::RunProfile(features),
     },
+    Migration {
+        version: 13,
+        name: "task_leftovers",
+        destructive: false,
+        rebuilds: false,
+        up: Up::Sql(include_str!("leftovers.sql")),
+    },
 ];
 
 fn features(tx: &Transaction, root: &Path) -> Result<()> {

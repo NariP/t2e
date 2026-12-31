@@ -282,7 +282,9 @@ impl Rpc<'_> {
                 Ok(Value::Null)
             }
             "manage_session" => {
-                if let Some(archived) = args["archived"].as_bool() {
+                if args["settled"] == true {
+                    self.mutate(Mutation::SettleTask { id: id.into() })
+                } else if let Some(archived) = args["archived"].as_bool() {
                     self.mutate(Mutation::ArchiveThread {
                         id: id.into(),
                         archived,

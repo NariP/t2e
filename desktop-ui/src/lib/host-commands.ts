@@ -755,6 +755,7 @@ export async function hostCommand(command: string, args: Record<string, unknown>
     case "disconnect_project":
       return mutate({ kind: "disconnectProject", id: args.projectId });
     case "manage_session":
+      if (args.settled === true) return mutate({ kind: "settleTask", id: args.sessionId });
       if (typeof args.archived === "boolean")
         return mutate({ kind: "archiveThread", id: args.sessionId, archived: args.archived });
       if (typeof args.title === "string")

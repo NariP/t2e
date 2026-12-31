@@ -221,13 +221,12 @@ pub fn provide(
     if let Some(names) = &changes {
         project_git::check_changes(db, project, names)?;
     }
-    let selected = project_git::selection(
-        db,
-        project,
-        thread,
-        &next["feature"],
-        phase == "build" && changes.as_ref().is_some_and(|items| !items.is_empty()),
-    )?;
+    let choose = phase == "build"
+        && match &changes {
+            Some(items) => !items.is_empty(),
+            None => project_git::has_repository(db, project)?,
+        };
+    let selected = project_git::selection(db, project, thread, &next["feature"], choose)?;
     if selected["chooseFeature"] == true {
         return Err(selected.to_string());
     }

@@ -11,9 +11,9 @@ export function BotTasksPopover({
   const t = useText();
   const data = useBotViewOfChat(sessionId, projectId);
   const {
-    counts: { warn, failed, running, waiting },
+    counts: { warn, failed, running, waiting, left },
   } = useBotTaskRows(data);
-  const count = warn + failed + running + waiting;
+  const count = warn + failed + running + waiting + left;
   const items: StripItem[] = [];
   if (data.bot && (!projectId || count > 0)) {
     const counts = [
@@ -21,6 +21,7 @@ export function BotTasksPopover({
       { label: t("Waiting", "대기"), count: waiting },
       { label: t("Needs attention", "확인 필요"), count: warn },
       { label: t("Failed", "실패"), count: failed },
+      { label: t("Left over", "남은 일"), count: left },
     ].filter((row) => row.count);
     const summary =
       counts.map((row) => `${row.label} ${row.count}`).join(", ") ||

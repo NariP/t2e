@@ -7,6 +7,7 @@ import { useStoreWithEqualityFn } from "zustand/traditional";
 import { type StoreApi, createStore } from "zustand/vanilla";
 import { optionalSync } from "./error-text.ts";
 import { useHide, visibleWorkspace } from "./hide-mode";
+import { projectBot, projectTaskSessions } from "./project-tasks";
 import { lastReplyLine } from "./reply-line";
 import { signals } from "./signals";
 import { readStoredJson, writeStoredJson } from "./stored";
@@ -315,9 +316,7 @@ function projectTasks(data: Workspace, projectId: string): BotView {
   const prior = cache.get(projectId);
   if (prior) return prior;
   const project = data.projects.find((p) => p.id === projectId && !p.assistant);
-  const sessions = data.sessions.filter(
-    (s) => s.projectId === projectId && s.kind === "bot-task" && !s.archived,
-  );
+  const sessions = projectTaskSessions(data.sessions, projectId);
   const selected = new Map((data.bots ?? []).map((b) => [b.id, b]));
   const byTask = new Map(
     (data.bots ?? []).flatMap((b) => b.sessionIds.map((id) => [id, b] as const)),
@@ -337,20 +336,16 @@ function projectTasks(data: Workspace, projectId: string): BotView {
   const view: BotView = {
     loaded: true,
     sessions,
-    bot:
-      project && bot
-        ? {
-            ...bot,
-            id: projectId,
-            name: project.name,
-            projectId,
-            sessionIds: sessions.map((s) => s.id),
-            taskInfo,
-            plans: (data.bots ?? [])
-              .flatMap((b) => b.plans ?? [])
-              .filter((p) => p.steps.some((st) => st.sessionId && taskInfo[st.sessionId])),
-          }
-        : undefined,
+    bot: project
+      ? {
+          ...projectBot(project, bot),
+          sessionIds: sessions.map((s) => s.id),
+          taskInfo,
+          plans: (data.bots ?? [])
+            .flatMap((b) => b.plans ?? [])
+            .filter((p) => p.steps.some((st) => st.sessionId && taskInfo[st.sessionId])),
+        }
+      : undefined,
   };
   cache.set(projectId, view);
   return view;

@@ -335,7 +335,35 @@ pub(crate) fn open_threads(db: &Connection, bot: &str) -> Result<Value> {
             |r| r.get(0),
         )
         .map_err(err)?;
-    serde_json::from_str(&raw).map_err(err)
+    let mut items: Vec<Value> = serde_json::from_str(&raw).map_err(err)?;
+    let mut stmt = db
+        .prepare(&format!(
+            "SELECT l.thread,c.title,l.outcome FROM ({}) l JOIN threads p ON p.id=l.parent JOIN threads c ON c.id=l.thread WHERE p.space_id=?1 ORDER BY c.rowid DESC",
+            crate::workspace::model::delegation::LEFTOVER_TASKS
+        ))
+        .map_err(err)?;
+    let rows = stmt
+        .query_map([bot], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })
+        .map_err(err)?;
+    for row in rows {
+        let (id, title, raw) = row.map_err(err)?;
+        let outcome = raw.and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+        if items.len() >= 30 {
+            break;
+        }
+        if let Some((kind, left)) =
+            crate::workspace::model::delegation::Leftover::of(outcome.as_ref())
+        {
+            items.push(json!({"kind":kind.code(),"id":id,"title":title,"detail":left.first().cloned().unwrap_or_default(),"count":left.len()}));
+        }
+    }
+    Ok(Value::Array(items))
 }
 
 #[derive(Deserialize)]

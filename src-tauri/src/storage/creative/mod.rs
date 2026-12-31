@@ -67,7 +67,7 @@ fn privacy(root: &ProfileRoot, org: &str) -> Result<String> {
     }
     Ok(p["privacy"]["bots"].to_string())
 }
-const THREADS:&str=" FROM threads t JOIN spaces s ON t.space_id=s.id WHERE s.org=?1 AND s.connected=1 AND t.archived=0 AND NOT EXISTS(SELECT 1 FROM json_each(?2) WHERE value=s.id)";
+const THREADS:&str=" FROM threads t JOIN spaces s ON t.space_id=s.id WHERE s.org=?1 AND s.connected=1 AND (t.archived=0 OR EXISTS(SELECT 1 FROM tasks k JOIN threads p ON p.id=k.parent_thread_id JOIN spaces b ON b.id=p.space_id WHERE k.child_thread_id=t.id AND b.connected=1 AND p.archived=0 AND NOT EXISTS(SELECT 1 FROM json_each(?2) WHERE value=b.id))) AND NOT EXISTS(SELECT 1 FROM json_each(?2) WHERE value=s.id)";
 #[cfg(test)]
 pub fn index(root: &ProfileRoot, org: &str, search: &str, offset: u32) -> Result<Value> {
     results(root, org, search, offset, None, None)

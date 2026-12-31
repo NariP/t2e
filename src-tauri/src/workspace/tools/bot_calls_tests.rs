@@ -691,10 +691,20 @@ fn bot_run_isolates_only_build_and_reuses_the_original_delegation() {
         assert_eq!(starts.borrow().last().unwrap().1, "Change code");
         assert_eq!(count(&f.db, "SELECT count(*) FROM project_features"), 0);
     }
-    let result = run("build");
+    let asked = run("build");
+    assert_eq!(asked["chooseFeature"], true, "{asked}");
+    assert_eq!(
+        count(&f.db, "SELECT count(*) FROM tasks WHERE request='build'"),
+        0
+    );
+    let result = tool(
+        &ctx,
+        "bot_run",
+        &json!({"requestId":"build","projectId":f.project,"prompt":"Change code","tier":"build","feature":{"new":{"title":"Change","kind":"feat","name":"change"}}}),
+    );
     assert_eq!(result["started"], true, "{result}");
     let child = result["sessionId"].as_str().unwrap();
-    let branch = format!("feat/task-{}", &child[..8]);
+    let branch = "feat/change".to_owned();
     let tree = f
         ._profile
         .path()
@@ -773,7 +783,7 @@ fn bot_run_isolates_or_releases_the_slot_without_starting_in_the_source() {
         &f.db,
         "chat",
         "bot_run",
-        json!({"requestId":"blocked","projectId":f.project,"prompt":"Change code","tier":"build"}),
+        json!({"requestId":"blocked","projectId":f.project,"prompt":"Change code","tier":"build","feature":{"new":{"title":"Change","kind":"feat","name":"change"}}}),
     );
     assert!(result["error"].is_string(), "{result}");
     assert_eq!(
@@ -1103,7 +1113,7 @@ fn resuming_a_task_reports_followup_id_and_pending_ahead_and_merge_waiver_allows
     let started = tool(
         &ctx,
         "bot_run",
-        &json!({"requestId":"ff-1","projectId":f.project,"prompt":"Fix bug","tier":"build"}),
+        &json!({"requestId":"ff-1","projectId":f.project,"prompt":"Fix bug","tier":"build","feature":{"new":{"title":"Fix bug","kind":"fix","name":"bug"}}}),
     );
     assert_eq!(started["started"], true, "{started}");
     let child = started["sessionId"].as_str().unwrap();
@@ -1182,6 +1192,115 @@ fn resuming_a_task_reports_followup_id_and_pending_ahead_and_merge_waiver_allows
 }
 
 #[test]
+fn the_bot_report_names_work_that_ended_unfinished_unreported_or_unchecked() {
+    let mut f = fixture();
+    core::direct(&f.db);
+    let cases = [
+        (
+            "left",
+            r#"{"status":"incomplete","remaining":["Fix the spoon","Rebuild the clip"]}"#,
+            "Unfinished · 2 left: Fix the spoon · ",
+        ),
+        ("silent", r#"{"status":"unverified"}"#, "No report · "),
+        (
+            "loose",
+            r#"{"status":"completed","caveats":["390px was not checked"]}"#,
+            "Not checked · 1 left: 390px was not checked · ",
+        ),
+    ];
+    let children: Vec<String> = cases
+        .iter()
+        .map(|(key, _, _)| {
+            let made = call(
+                &f.db,
+                "chat",
+                "bot_run",
+                json!({"requestId":key,"projectId":f.project,"prompt":"Check the page","tier":"review"}),
+            );
+            made["sessionId"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{made}"))
+                .to_owned()
+        })
+        .collect();
+    for ((key, outcome, expected), child) in cases.into_iter().zip(children) {
+        let turn = model::Turn {
+            id: child.clone(),
+            request: key.into(),
+            text: "Check the page".into(),
+        };
+        model::turn(&mut f.db, &turn, |_| Ok("Answer".into())).unwrap();
+        f.db.execute(
+            "INSERT OR REPLACE INTO run_outcomes(thread_id,request,body) VALUES(?,?,?)",
+            rusqlite::params![child, key, outcome],
+        )
+        .unwrap();
+        let report = autonomy::claim(&mut f.db).unwrap().unwrap();
+        assert!(report.turn.text.contains(expected), "{}", report.turn.text);
+        assert!(
+            report
+                .turn
+                .text
+                .contains("ask the user whether to continue it or stop it"),
+            "{}",
+            report.turn.text
+        );
+        model::turn(&mut f.db, &report.turn, |_| Ok("Summary".into())).unwrap();
+        let index =
+            crate::workspace::model::query(&f.db, crate::workspace::model::Query::RendererIndex)
+                .unwrap();
+        let session = index["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == child.as_str())
+            .unwrap()
+            .clone();
+        assert!(session["leftover"]["kind"].is_string(), "{session}");
+        crate::workspace::model::mutate_data(
+            &mut f.db,
+            crate::workspace::model::Mutation::SettleTask { id: child.clone() },
+        )
+        .unwrap();
+        let index =
+            crate::workspace::model::query(&f.db, crate::workspace::model::Query::RendererIndex)
+                .unwrap();
+        let session = index["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == child.as_str())
+            .unwrap()
+            .clone();
+        assert!(session.get("leftover").is_none(), "{session}");
+        assert_eq!(session["settled"]["byBot"], false, "{session}");
+    }
+}
+
+#[test]
+fn a_build_task_without_a_list_works_in_place_in_a_folder_with_no_repository() {
+    let f = fixture();
+    core::direct(&f.db);
+    let options =
+        serde_json::from_value(json!({"runner":"claude","model":"","effort":null})).unwrap();
+    let ctx = Context {
+        db: &f.db,
+        root: f._profile.path(),
+        thread: "chat",
+        options: &options,
+        read_only: false,
+        notify: &|_| {},
+    };
+    let plain = tool(
+        &ctx,
+        "bot_run",
+        &json!({"requestId":"plain","projectId":f.project,"prompt":"Tidy the notes","tier":"build"}),
+    );
+    assert_eq!(plain["started"], true, "{plain}");
+    assert!(plain.get("chooseFeature").is_none(), "{plain}");
+}
+
+#[test]
 fn bot_run_checks_out_only_what_the_task_says_it_changes() {
     let f = fixture();
     core::direct(&f.db);
@@ -1249,6 +1368,13 @@ fn bot_run_checks_out_only_what_the_task_says_it_changes() {
             "SELECT count(*) FROM project_features WHERE branch<>''"
         ),
         0
+    );
+    let unlisted = run("unlisted", json!({}));
+    assert_eq!(unlisted["chooseFeature"], true, "{unlisted}");
+    assert_eq!(
+        count(&f.db, "SELECT count(*) FROM tasks WHERE request='unlisted'"),
+        0,
+        "a build task without a list still asks which feature it belongs to"
     );
     let edited = run(
         "edit",
@@ -1323,7 +1449,10 @@ fn bot_run_checks_out_only_what_the_task_says_it_changes() {
         [],
     )
     .unwrap();
-    let unnamed = run("unnamed", json!({}));
+    let unnamed = run(
+        "unnamed",
+        json!({"feature":{"new":{"title":"Everything","kind":"chore","name":"everything"}}}),
+    );
     let child = unnamed["sessionId"].as_str().unwrap();
     assert!(
         trees.join(child).join("docs/example").is_file(),

@@ -177,13 +177,21 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
             }
         }
     }
-    let selection = project_git::selection(
-        ctx.db,
-        project,
-        source,
-        &wanted,
-        tier == "build" && changes.as_ref().is_some_and(|repos| !repos.is_empty()),
-    )?;
+    let known: bool = ctx
+        .db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM tasks WHERE request=?)",
+            [request],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
+    let choose = !known
+        && tier == "build"
+        && match &changes {
+            Some(repos) => !repos.is_empty(),
+            None => project_git::has_repository(ctx.db, project)?,
+        };
+    let selection = project_git::selection(ctx.db, project, source, &wanted, choose)?;
     if selection["chooseFeature"] == true {
         return Ok(selection);
     }
@@ -229,20 +237,18 @@ pub(super) fn run(ctx: &Context, args: &Value) -> Result<Value> {
         }
         return Ok(result);
     }
-    let known: bool = ctx
-        .db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM tasks WHERE request=?)",
-            [request],
-            |r| r.get(0),
-        )
-        .map_err(error)?;
     let created = delegation::create(ctx.db, ctx.thread, project, prompt, request)?;
     let child = created["id"].as_str().ok_or("The task was not created.")?;
     let fid = if known {
         project_git::feature_id(ctx.db, child)?
     } else {
-        project_git::bind_feature(ctx.root, ctx.db, child, &selection, writes)?
+        match project_git::bind_feature(ctx.root, ctx.db, child, &selection, writes) {
+            Ok(fid) => fid,
+            Err(reason) => {
+                delegation::abandon(ctx.db, child, request, &reason)?;
+                return Err(reason);
+            }
+        }
     };
 
     if !writes && changes.as_ref().is_some_and(Vec::is_empty) && fid.is_none() {
@@ -326,6 +332,36 @@ pub(super) fn stop(ctx: &Context, args: &Value) -> Result<Value> {
     let _ = crate::workspace::cancel::stop_work(child.to_owned());
     super::login_code::close(ctx.db, child);
     Ok(json!({"droppedQueued":dropped,"sessionId":child,"stopped":true}))
+}
+
+pub(super) fn settle(ctx: &Context, args: &Value) -> Result<Value> {
+    if ctx.read_only {
+        return Err("This conversation is read-only; it cannot stop leftover work.".into());
+    }
+    let child = args["sessionId"].as_str().unwrap_or("");
+    let note = args["note"].as_str().unwrap_or("").trim();
+    if note.is_empty() || note.chars().count() > 200 {
+        return Err("Give note: the user's reason in 1 to 200 characters.".into());
+    }
+    let (bot, _) = crate::today::bots::calls::this_bot(ctx.db, ctx.thread)?
+        .ok_or("Only the assigning bot can stop leftover work.")?;
+    let owned: bool = ctx
+        .db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM tasks k JOIN threads p ON p.id=k.parent_thread_id WHERE k.child_thread_id=?1 AND p.space_id=?2)",
+            rusqlite::params![child, bot],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
+    if !owned {
+        return Err("Choose a task sessionId of this bot.".into());
+    }
+    super::bot_handoff::user_message(ctx.db, ctx.thread).map_err(|_| {
+        "Leftover work is stopped only when the user says so in a message they send in this conversation. Ask the user."
+            .to_owned()
+    })?;
+    delegation::settle(ctx.db, child, true, note)?;
+    Ok(json!({"sessionId":child,"settled":true}))
 }
 
 pub(super) fn revision(db: &rusqlite::Connection, bot: &str) -> Result<i64> {

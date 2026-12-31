@@ -315,6 +315,22 @@ pub(crate) fn selection(
     Ok(json!({"title":title,"branch":branch,"base":item["base"]}))
 }
 
+pub(crate) fn has_repository(db: &Connection, project: &str) -> Result<bool> {
+    let source: Option<String> = db
+        .query_row(
+            "SELECT path FROM spaces WHERE id=?1 AND connected=1 AND kind='project'",
+            [project],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .optional()
+        .map_err(err)?
+        .flatten();
+    Ok(source.is_some_and(|source| {
+        let path = Path::new(&source);
+        is_repository(path) || !members(path).is_empty()
+    }))
+}
+
 pub(crate) fn bind_feature(
     root: &Path,
     db: &Connection,

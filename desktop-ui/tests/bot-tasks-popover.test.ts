@@ -5,6 +5,7 @@ import { type TestContext, test } from "node:test";
 import { chromium } from "playwright-core";
 import { mountDesktop } from "../../tests/desktop/dom-fixture.mjs";
 import { buildUi as build } from "../../tests/support/ui.mjs";
+import { projectBot, projectTaskSessions } from "../src/lib/project-tasks.ts";
 import { withQuote } from "../src/lib/reply-quote.ts";
 import { interruptedLabel, sessionStatusLabel } from "../src/lib/session-status.ts";
 import {
@@ -13,6 +14,7 @@ import {
   nowLine,
   rowTitle,
   stateLabel,
+  stateOf,
   taskRows,
   trail,
 } from "../src/lib/task-list.ts";
@@ -99,7 +101,7 @@ const mocks: Record<string, string> = {
 };
 mocks["../workbench"] = mocks["./workbench"];
 
-async function bundle(entry: string) {
+async function bundle(entry: string, real: string[] = []) {
   const result = await build({
     stdin: {
       resolveDir: src,
@@ -115,7 +117,8 @@ async function bundle(entry: string) {
         name: "bot-fixtures",
         setup(builder) {
           builder.onResolve({ filter: /.*/ }, ({ path }) => {
-            if (Object.hasOwn(mocks, path)) return { path, namespace: "fixture" };
+            if (Object.hasOwn(mocks, path) && !real.includes(path))
+              return { path, namespace: "fixture" };
           });
           builder.onLoad({ filter: /.*/, namespace: "fixture" }, ({ path }) => ({
             resolveDir: src,
@@ -536,7 +539,7 @@ test("task states, day groups and what a task is doing", () => {
     rowTitle(session({ title: "[]", messages: [] }), t),
   ];
   assert.deepEqual(run(textFor("ko")), [
-    ["확인 필요", "분석 중", "점검 중", "진행 중", "수정 중", "대기", "실패", "멈춤", "완료"],
+    ["확인 필요", "분석 중", "점검 중", "진행 중", "수정 중", "대기", "실패", "중단됨", "완료"],
     ["오늘", "어제", "이번 주", "이전"],
     "입력 기다림",
     "확인 요청: Push",
@@ -728,6 +731,137 @@ test("plan sections keep parallel feature branches and both waiting reasons", as
   const ready = { ...queued, waitingForFeature: { ...waiting, awaitingApproval: false } };
   assert.equal(nowLine(ready, textFor("en")), "Starts in the same folder once First finishes");
   assert.equal(nowLine(ready, textFor("ko")), "First 끝나면 같은 폴더에서 이어서 시작");
+});
+
+test("a task that already ended is not shown as waiting for its feature", () => {
+  const wait = { title: "First", branch: "feat/share", awaitingApproval: false };
+  const state = (status: string) =>
+    stateOf({ status, waitingForFeature: wait } as unknown as Session);
+  assert.deepEqual(["completed", "failed", "stopped", "queued", "sleeping"].map(state), [
+    "done",
+    "fail",
+    "stopped",
+    "wait",
+    "wait",
+  ]);
+});
+
+test("work that ended unfinished, unreported or unchecked stays in the leftover group until it is dropped", async (t) => {
+  const done = (extra: object) => stateOf({ status: "completed", ...extra } as unknown as Session);
+  const left = (kind: string, items: string[]) => ({
+    leftover: { kind, count: items.length, items },
+  });
+  assert.deepEqual(
+    [
+      done(left("unfinished", ["a"])),
+      done(left("unreported", [])),
+      done(left("unchecked", ["a"])),
+      done({ settled: { kind: "unfinished", byBot: false, note: "" } }),
+      done({}),
+      stateOf({ status: "running", ...left("unfinished", ["a"]) } as unknown as Session),
+    ],
+    ["unfinished", "unreported", "unchecked", "settled", "done", "run"],
+  );
+  assert.deepEqual(
+    (["unfinished", "unreported", "unchecked", "settled"] as const).map((state) => [
+      stateLabel(textFor("ko"), state),
+      stateLabel(textFor("en"), state),
+    ]),
+    [
+      ["미완료", "Unfinished"],
+      ["보고 없음", "No report"],
+      ["확인 안 됨", "Not checked"],
+      ["그만둠", "Dropped"],
+    ],
+  );
+  const view = mount(
+    t,
+    await bundle(`
+ import {BotFlowsLive} from "./components/bot-flows-live";
+ window.render=()=>root.render(<BotFlowsLive sessionId="chat" embedded/>)
+ `),
+  );
+  view.render([
+    { status: "running" },
+    {
+      status: "completed",
+      ...left("unfinished", ["숟가락 위치 수정", "팔 관계 개선", "영상 다시 묶기"]),
+    },
+    { status: "completed", ...left("unreported", []) },
+    {
+      status: "completed",
+      ...left("unchecked", ["390px 화면은 검증하지 않음", "테스트는 실행하지 않음"]),
+    },
+    { status: "completed", settled: { kind: "unfinished", byBot: true, note: "컷 13은 뺌" } },
+    { status: "completed" },
+  ] as never);
+  const group = (await view.find(
+    () => view.doc.querySelector(".bot-tasklist-left"),
+    "left group",
+  )) as HTMLElement;
+  assert.match(view.doc.querySelector(".bot-tasklist-head")?.textContent || "", /남은 일\s*3/u);
+  assert.equal(group.querySelectorAll(".task-line").length, 3);
+  const text = group.textContent || "";
+  for (const expected of [
+    /미완료/u,
+    /보고 없음/u,
+    /확인 안 됨/u,
+    /남은 일 3개 · 숟가락 위치 수정 외 2개/u,
+    /결과 보고 없이 끝났어요/u,
+    /확인 안 된 것 2개 · 390px 화면은 검증하지 않음 외 1개/u,
+  ])
+    assert.match(text, expected);
+  assert.doesNotMatch(text, /그만둠/u);
+  const row = [...group.querySelectorAll(".task-line-row")].find((node) =>
+    /Task 1/u.test(node.textContent || ""),
+  ) as HTMLButtonElement;
+  row.click();
+  const stop = await view.button("그만하기");
+  assert.match(group.textContent || "", /팔 관계 개선/u);
+  stop.click();
+  await view.find(() => view.w.answer, "host call");
+  assert.deepEqual({ ...view.w.answer }, { name: "manage_session", sessionId: "1", settled: true });
+});
+
+test("the task panel follows the conversation it is in, not the last place Full view was pressed", async (t) => {
+  const view = mount(
+    t,
+    await bundle(
+      `
+ import {TaskPanel} from "./components/task-list/panel";
+ import {showTaskPanel} from "@/lib/task-panel";
+ window.show=showTaskPanel;
+ window.render=()=>root.render(<TaskPanel scope={window.place}/>)
+ `,
+      ["@/lib/task-panel"],
+    ),
+  );
+  view.w.place = "team:project:web:chat-b";
+  view.w.show({ botId: "bot-a", from: "chat-a" });
+  view.render([{ status: "running", projectId: "web" }]);
+  await view.find(() => view.w.scope, "panel view");
+  assert.deepEqual([...view.w.scope], ["", "web", "chat-b"]);
+  view.w.show({ botId: "bot-a", from: "chat-b" });
+  await view.find(() => view.w.scope[0] === "bot-a", "asked from this conversation");
+  assert.deepEqual([...view.w.scope], ["bot-a", undefined, "chat-b"]);
+});
+
+test("a project keeps its archived tasks and has its own view even with no task", () => {
+  const sessions = [
+    { id: "a", projectId: "web", kind: "bot-task", archived: true },
+    { id: "b", projectId: "web", kind: "bot-task", archived: false },
+    { id: "c", projectId: "web", kind: "chat", archived: false },
+    { id: "d", projectId: "other", kind: "bot-task", archived: false },
+  ] as unknown as Session[];
+  assert.deepEqual(
+    projectTaskSessions(sessions, "web").map((s) => s.id),
+    ["a", "b"],
+  );
+  const empty = projectBot({ id: "web", name: "Web" });
+  assert.deepEqual(
+    [empty.id, empty.name, empty.projectId, empty.sessionIds.length],
+    ["web", "Web", "web", 0],
+  );
 });
 
 test("plans no longer register an inline card", () => {

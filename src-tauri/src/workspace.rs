@@ -51,11 +51,11 @@ pub fn workspace_query(
         known.as_deref(),
     )
 }
-fn renderer_summary(root: &Path, known: Option<&str>) -> Result<Value, String> {
+pub(crate) fn renderer_summary(root: &Path, known: Option<&str>) -> Result<Value, String> {
     struct Cached {
         root: std::path::PathBuf,
         db: rusqlite::Connection,
-        version: i64,
+        version: (i64, u64),
         revision: Value,
     }
     static INDEX: std::sync::Mutex<Option<Cached>> = std::sync::Mutex::new(None);
@@ -64,15 +64,16 @@ fn renderer_summary(root: &Path, known: Option<&str>) -> Result<Value, String> {
         *guard = Some(Cached {
             root: root.into(),
             db: database(root)?,
-            version: -1,
+            version: (-1, 0),
             revision: Value::Null,
         });
     }
     let cached = guard.as_mut().ok_or("Workspace unavailable.")?;
-    let version: i64 = cached
+    let data_version: i64 = cached
         .db
         .query_row("PRAGMA data_version", [], |r| r.get(0))
         .map_err(|e| e.to_string())?;
+    let version = (data_version, crate::jobs::waiting_generation());
     let mut state = known
         .map(|key| {
             serde_json::from_str::<Value>(key)

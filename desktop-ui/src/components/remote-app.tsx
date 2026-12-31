@@ -25,6 +25,7 @@ import { linkedSession, remoteTarget, startTarget } from "@/lib/remote-session-l
 import { type PhoneCommand, matchPhoneCommands, phoneCommand } from "@/lib/remote-slash";
 import { forgetVisit, lastVisit, rememberVisit, returnTarget, useReturn } from "@/lib/remote-visit";
 import { signals } from "@/lib/signals";
+import { setTaskViewOnly } from "@/lib/task-access";
 import { useEngineCommands } from "@/lib/use-engine-commands";
 import { useDocumentEvent, useInterval, useWindowEvent } from "@/lib/use-event";
 import { useExternalSessionSync } from "@/lib/use-external-session-sync";
@@ -79,6 +80,7 @@ export default function RemoteApp() {
   const t = useText();
   const [voiceActive, setVoiceActive] = useState(false);
   const [identity, setIdentity] = useState<Identity | null>(null);
+  useEffect(() => setTaskViewOnly(!!identity && !identity.execute), [identity]);
   const [ready, setReady] = useState(false);
   const [code, setCode] = usePairingCode();
   const [name, setName] = useState(() => t("My phone", "나의 휴대폰"));

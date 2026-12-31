@@ -283,6 +283,192 @@ fn bot_tasks_leave_the_role_section_and_change_only_a_few_lines() {
 }
 
 #[test]
+fn work_that_ended_unfinished_stays_in_bot_tasks_until_it_is_finished_or_stopped() {
+    let f = fixture();
+    direct(&f.db);
+    let section = || -> String {
+        crate::today::bots::sections(&f.db, "chat")
+            .unwrap()
+            .into_iter()
+            .find(|(section, _)| *section == "bot_tasks")
+            .map(|(_, text)| text)
+            .unwrap_or_default()
+    };
+    let ended = |name: &str, key: &str, outcome: &str| -> String {
+        let id = delegation::create(&f.db, "chat", &f.project, name, key).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        f.db.execute(
+            "INSERT INTO run_outcomes(thread_id,request,body) VALUES(?,?,?)",
+            params![id, key, outcome],
+        )
+        .unwrap();
+        delegation::report(&f.db, &id, key, "done", "done").unwrap();
+        id
+    };
+    let unfinished = ended(
+        "cut-13",
+        "u",
+        r#"{"status":"incomplete","remaining":["Fix the spoon","Rebuild the clip"]}"#,
+    );
+    let unchecked = ended(
+        "narrow",
+        "c",
+        r#"{"status":"completed","caveats":["390px was not checked"]}"#,
+    );
+    let silent = ended("copy", "s", r#"{"status":"unverified"}"#);
+    for i in 0..12 {
+        ended(
+            &format!("later-{i:02}"),
+            &format!("l{i}"),
+            r#"{"status":"completed","caveats":[]}"#,
+        );
+    }
+    delegation::create(&f.db, "chat", &f.project, "running", "r").unwrap();
+    let text = section();
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines[0].contains("(ready, task:#"), "{text}");
+    assert!(
+        lines[1].contains(&format!("(unreported, task:#{silent})")),
+        "{text}"
+    );
+    assert!(
+        lines[2].contains(&format!(
+            "(unchecked, 1 left: 390px was not checked, task:#{unchecked})"
+        )),
+        "{text}"
+    );
+    assert!(
+        lines[3].contains(&format!(
+            "(unfinished, 2 left: Fix the spoon, task:#{unfinished})"
+        )),
+        "{text}"
+    );
+    assert!(lines[4].contains("later-11"), "{text}");
+    let open = crate::today::bots::memory::open_threads(&f.db, "b").unwrap();
+    let kinds: Vec<(&str, &str, u64)> = open
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["kind"] != "task")
+        .map(|item| {
+            (
+                item["kind"].as_str().unwrap(),
+                item["detail"].as_str().unwrap(),
+                item["count"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("unreported", "", 0),
+            ("unchecked", "390px was not checked", 1),
+            ("unfinished", "Fix the spoon", 2)
+        ]
+    );
+
+    let report = call(&f.db, "chat", "bot_settle", json!({"sessionId":unfinished}));
+    assert!(
+        report["error"].as_str().unwrap().contains("note"),
+        "{report}"
+    );
+    let stopped = call(
+        &f.db,
+        "chat",
+        "bot_settle",
+        json!({"sessionId":unfinished,"note":"Cut 13 is dropped from this episode"}),
+    );
+    assert_eq!(stopped["settled"], true, "{stopped}");
+    assert!(!section().contains("unfinished"));
+    let again = call(
+        &f.db,
+        "chat",
+        "bot_settle",
+        json!({"sessionId":unfinished,"note":"again"}),
+    );
+    assert!(again["error"].is_string(), "{again}");
+
+    f.db.execute(
+        "INSERT OR REPLACE INTO run_outcomes(thread_id,request,body) VALUES(?,'c2','{\"status\":\"completed\"}')",
+        [&unchecked],
+    )
+    .unwrap();
+    assert!(!section().contains("unchecked"));
+
+    let tx = f.db.unchecked_transaction().unwrap();
+    delegation::set_state(&tx, delegation::TaskChange::Reopen { child: &unfinished }).unwrap();
+    tx.commit().unwrap();
+    delegation::report(&f.db, &unfinished, "u", "done", "done").unwrap();
+    assert!(
+        section().contains("unfinished"),
+        "continuing a stopped task opens it again"
+    );
+}
+
+#[test]
+fn only_a_reply_to_the_users_own_message_can_stop_leftover_work() {
+    let f = fixture();
+    let child = delegation::create(&f.db, "chat", &f.project, "cut-13", "u").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    f.db.execute(
+        "INSERT INTO run_outcomes(thread_id,request,body) VALUES(?,'u','{\"status\":\"incomplete\",\"remaining\":[\"Fix the spoon\"]}')",
+        [&child],
+    )
+    .unwrap();
+    delegation::report(&f.db, &child, "u", "done", "done").unwrap();
+    let refused = call(
+        &f.db,
+        "chat",
+        "bot_settle",
+        json!({"sessionId":child,"note":"Dropped"}),
+    );
+    assert!(
+        refused["error"].as_str().unwrap().contains("Ask the user"),
+        "{refused}"
+    );
+    assert_eq!(
+        f.db.query_row(
+            "SELECT count(*) FROM tasks WHERE settled_at IS NOT NULL",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+    direct(&f.db);
+    let other = call(
+        &f.db,
+        "chat",
+        "bot_settle",
+        json!({"sessionId":"not-a-task","note":"Dropped"}),
+    );
+    assert!(
+        other["error"].as_str().unwrap().contains("this bot"),
+        "{other}"
+    );
+    let stopped = call(
+        &f.db,
+        "chat",
+        "bot_settle",
+        json!({"sessionId":child,"note":"Dropped"}),
+    );
+    assert_eq!(stopped["settled"], true, "{stopped}");
+    assert_eq!(
+        f.db.query_row(
+            "SELECT settled_by_bot||':'||settled_note FROM tasks WHERE child_thread_id=?",
+            [&child],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "1:Dropped"
+    );
+}
+
+#[test]
 fn p66_responsibility_accepts_six_thousand_characters_and_rejects_one_more() {
     let mut f = fixture();
     let save = |n, rev| json!({"kind":"rendererSettings","bot":"b","op":"save","revision":rev,"patch":{"responsibility":"가".repeat(n)}});

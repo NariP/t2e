@@ -256,3 +256,10 @@ span.bot-tasklist-section > span:last-child {
   flex-shrink: 0;
   font-weight: 400;
 }
+.task-line-left {
+  margin: 2px 0 8px 18px;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  list-style: disc;
+}

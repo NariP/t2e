@@ -235,6 +235,12 @@ pub struct RendererSession {
     waiting_for_feature: Option<FeatureWait>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
+    leftover: Option<TaskLeftover>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    settled: Option<TaskSettled>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     plan_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
@@ -537,4 +543,20 @@ pub struct FeatureWait {
     title: String,
     branch: String,
     awaiting_approval: bool,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize, Clone)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskLeftover {
+    kind: String,
+    count: usize,
+    items: Vec<String>,
+}
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Deserialize, Serialize, Clone)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskSettled {
+    kind: String,
+    by_bot: bool,
+    note: String,
 }

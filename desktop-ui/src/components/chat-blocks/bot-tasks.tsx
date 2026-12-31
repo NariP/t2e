@@ -39,7 +39,7 @@ export function ChatBotTasks({ id, sessionId: chatId }: { id: string; sessionId:
       })
     : [];
   const more = () => {
-    showTaskPanel({ botId: bot.id });
+    showTaskPanel({ botId: bot.id, from: chatId });
     workbench.open("tasks");
   };
   return (

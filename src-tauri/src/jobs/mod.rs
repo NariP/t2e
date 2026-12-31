@@ -1,6 +1,6 @@
 pub(crate) mod codemode_batch;
 mod core;
-pub(crate) use core::{desktop_run, interruption, waiting_for_feature};
+pub(crate) use core::{desktop_run, feature_waits, interruption, waiting_for_feature};
 mod policy;
 mod resume;
 pub(crate) mod swarm_board;
@@ -29,8 +29,8 @@ pub(crate) fn prepare_overview(db: &rusqlite::Connection) -> Result<()> {
     .map_err(crate::err)
 }
 pub use core::{
-    awaiting_user, close_left_parked, close_left_running, wake_waiting_runs, with_options,
-    with_slot,
+    awaiting_user, close_left_parked, close_left_running, waiting_generation, wake_waiting_runs,
+    with_options, with_slot,
 };
 pub(crate) use core::{
     cancel_waits, close_left_queued, decision_denied, forget_queued, left_queued, WaitFor,

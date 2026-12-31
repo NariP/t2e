@@ -1351,9 +1351,15 @@ pub(crate) fn run_with_tool(
     let made_media = |remote: &str| {
         let dir = profile_dir.as_deref().map(Path::new)?;
         let made = request.runner.adapter().made_media(remote);
-        crate::storage::made_media::MadeMedia::new(request.root, request.thread, dir, made)
+        crate::storage::made_media::MadeMedia::for_run(
+            request.root,
+            request.thread,
+            Some(dir),
+            made,
+        )
     };
-    let mut media = None;
+    let mut media =
+        crate::storage::made_media::MadeMedia::for_run(request.root, request.thread, None, None);
     let keep = |media: &Option<crate::storage::made_media::MadeMedia>, event: &Value| {
         let text = event["text"].as_str().unwrap_or("");
         media
@@ -1381,7 +1387,7 @@ pub(crate) fn run_with_tool(
                 crate::language::Language::for_database(&db),
             ));
         }
-        let event = match rx.recv_timeout(Duration::from_millis(100)) {
+        let mut event = match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(event) => event?,
             Err(mpsc::RecvTimeoutError::Timeout)
                 if child.0.try_wait().map_err(|e| e.to_string())?.is_none()
@@ -1410,10 +1416,15 @@ pub(crate) fn run_with_tool(
                 })
             }
         };
+        if let Some(kept) = media.as_ref().filter(|_| event["outcome"].is_object()) {
+            kept.keep_outcome(&mut event["outcome"]);
+        }
         match event["type"].as_str().unwrap_or("") {
             "session" if !custom => {
                 if let Some(remote) = event["id"].as_str().filter(|id| !id.is_empty()) {
-                    media = made_media(remote);
+                    if let Some(found) = made_media(remote) {
+                        media = Some(found);
+                    }
                     save_event(&db, |db| {
                         db.execute("INSERT INTO thread_sessions(thread_id,runner,remote,profile_id) VALUES(?,?,?,?) ON CONFLICT(thread_id) DO UPDATE SET runner=excluded.runner,remote=excluded.remote,profile_id=excluded.profile_id",params![request.thread,name(request.runner),remote,&profile_id]).map(|_| ()).map_err(crate::err)
                     })?;

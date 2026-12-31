@@ -27,9 +27,15 @@
     "1 file": [],
     "1 hour": [],
     "1 input": [],
+    "1 left · {first}": [
+      "first"
+    ],
     "1 line": [],
     "1 more connection is in the dashboard.": [],
     "1 more failed": [],
+    "1 not checked · {first}": [
+      "first"
+    ],
     "1 notification": [],
     "1 project": [],
     "1 proposed bot": [],
@@ -1047,6 +1053,7 @@
     "Could not connect to GitHub.": [],
     "Could not copy.": [],
     "Could not copy. Type the numbers yourself.": [],
+    "Could not drop the leftover work.": [],
     "Could not find the {runner} CLI on this Mac. Install the CLI to sign in.": [
       "runner"
     ],
@@ -1380,6 +1387,8 @@
     "Drag the title to move it. With the keyboard, press Option and the left or right arrow.": [],
     "Drawing the diagram...": [],
     "Drawing the flowchart…": [],
+    "Drop it": [],
+    "Dropped": [],
     "Due date": [],
     "Due soon": [],
     "Duplicate": [],
@@ -1791,7 +1800,10 @@
       "error"
     ],
     "Isolated profiles": [],
+    "It ended without a report": [],
+    "It ended without a report.": [],
     "It failed.": [],
+    "It was reported as done, with these left unchecked.": [],
     "It worked": [],
     "Item": [],
     "Items found": [],
@@ -1863,6 +1875,7 @@
     ],
     "Leave the ID empty to create a new board automatically. To set one yourself, use only letters, numbers, underscores and hyphens.": [],
     "Left out because in use": [],
+    "Left over": [],
     "Left tail": [],
     "Let the bot resolve": [],
     "Let's sort out today's to-dos together.": [],
@@ -2212,6 +2225,7 @@
     "No records yet.": [],
     "No remembered requests yet.": [],
     "No reply came from the Mac. Check the connection.": [],
+    "No report": [],
     "No response came back. Check whether it worked": [],
     "No results.": [],
     "No routines yet": [],
@@ -3710,6 +3724,7 @@
     ],
     "Undo": [],
     "Undo done": [],
+    "Unfinished": [],
     "Unit": [],
     "Unknown file action.": [],
     "Unknown organization": [],
@@ -3966,6 +3981,9 @@
     "after it fails or stops": [],
     "after it succeeds": [],
     "amend": [],
+    "and {count} more": [
+      "count"
+    ],
     "check the target chat": [],
     "chosen reference files": [],
     "closed": [],
@@ -4054,6 +4072,11 @@
     "{count} inputs": [
       "count"
     ],
+    "{count} left · {first} and {more} more": [
+      "count",
+      "first",
+      "more"
+    ],
     "{count} lines": [
       "count"
     ],
@@ -4072,6 +4095,11 @@
     ],
     "{count} more in Full view": [
       "count"
+    ],
+    "{count} not checked · {first} and {more} more": [
+      "count",
+      "first",
+      "more"
     ],
     "{count} notifications": [
       "count"
@@ -4182,6 +4210,13 @@
     ],
     "{kind} draft": [
       "kind"
+    ],
+    "{kind} · dropped by me": [
+      "kind"
+    ],
+    "{kind} · dropped in chat · {note}": [
+      "kind",
+      "note"
     ],
     "{kind} · {auth} authentication": [
       "auth",
@@ -5301,9 +5336,11 @@
     "No check has run yet.": [],
     "No independent conclusion was recorded.": [],
     "No language pack is being created.": [],
+    "No report": [],
     "No task is running.": [],
     "None": [],
     "Not a Git repository.": [],
+    "Not checked": [],
     "Not connected": [],
     "Not set (keeps the conversation's AI)": [],
     "Nothing is running.": [],
@@ -5722,6 +5759,7 @@
     "Turn on remote access first.": [],
     "Type": [],
     "Unconfirmed run: the app closed during the run, so the result couldn't be checked. Check the target's state yourself.": [],
+    "Unfinished": [],
     "Unknown organization": [],
     "Update after the background work in progress finishes.": [],
     "Use POST to generate and GET to check status.": [],

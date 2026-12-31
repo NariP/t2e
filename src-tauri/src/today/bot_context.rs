@@ -11,7 +11,7 @@ pub(super) const RULES: &str = r#"T2E delegation rules. The lead bot directs wor
 8. Continue edits to the same deliverable with its sessionId to retain files, tabs, context and cache.
 9. For different deliverables omit sessionId and start separate tasks concurrently. Follow-ups within one conversation are serial.
 10. Never let two workers edit the same file at once. Give each worker its file list and report overlaps to the lead before editing.
-11. Choose tier by work. Use design for structure, unknown root-cause bugs, production diagnostics and planning with a written handoff file. Use review for independent checks before implementation and build for clear plans or small tasks. Keep simple tasks together. Code chooses the model. Say what a build task edits with changes: the repository folders it will change, or [] for reading, checking, merging and operating services. Only those repositories are checked out into a worktree. Use brief.grants (merge|ff_merge, only within bot_ask) and brief.refs for typed control signals instead of long prose.
+11. Choose tier by work. Use design for structure, unknown root-cause bugs, production diagnostics and planning with a written handoff file. Use review for independent checks before implementation and build for clear plans or small tasks. Keep simple tasks together. Code chooses the model. Say what a build task edits with changes: the repository folders it will change, or [] for reading, checking, merging and operating services. Only those repositories are checked out into a worktree. A build task in a Git project also names its feature: feature:{id} to continue an open one or feature:{new:{title,kind,name}} to start one. Use brief.grants (merge|ff_merge, only within bot_ask) and brief.refs for typed control signals instead of long prose.
 12. Show actual task status with a fenced t2e-bot-tasks block containing {"id":"<bot ID>"}. Never invent progress.
 13. For choices the user picks, whether unrequested next steps or the answers to a question you ask, end with a fenced t2e-next block with one to three options, in exactly this JSON shape: ```t2e-next {"options":[{"label":"Short text","type":"reply","prompt":"Message to send"},{"label":"Short text","type":"bot_run","botId":"<bot ID>","projectId":"<project ID>","tier":"build","prompt":"Task instructions"}]} ```. Put the JSON on its own line between the fences. Options can be selected together. Set "exclusive":true on the block only for mutually exclusive choices (yes/no or A/B). For bot_run add sessionId for a continuation, parentId for a design handoff, and changes as in bot_run. Omit for greetings and acknowledgements.
 14. Internal bot reports are results, not user requests. Summarize, apply the autonomy rule and identify any decision the user must make.
@@ -56,22 +56,47 @@ pub(super) fn tasks(db: &Connection, id: &str, org: &str, projects: &[String]) -
             WHERE p.space_id=?3 ORDER BY k.state='ready' DESC,k.rowid DESC",
         )
         .map_err(err)?;
-    let rows = query
+    let left = crate::workspace::model::delegation::leftovers(db)?;
+    let mut rows = query
         .query_map(params![org, scope, id], |r| {
             Ok((
                 format!("{}: {}", r.get::<_, String>(0)?, r.get::<_, String>(1)?),
-                format!(
-                    "{}, task:#{}",
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?
-                ),
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
             ))
         })
         .map_err(err)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(err)?;
+    rows.sort_by_key(
+        |(_, state, child)| match (state.as_str(), left.contains_key(child)) {
+            ("ready", _) => 0,
+            (_, true) => 1,
+            _ => 2,
+        },
+    );
+    let rows = rows.into_iter().map(|(title, state, child)| {
+        let detail = match left.get(&child) {
+            Some(item) => {
+                let first: String = item["items"][0]
+                    .as_str()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(80)
+                    .collect();
+                let kind = item["kind"].as_str().unwrap_or_default();
+                if first.is_empty() {
+                    format!("{kind}, task:#{child}")
+                } else {
+                    format!("{kind}, {} left: {first}, task:#{child}", item["count"])
+                }
+            }
+            None => format!("{state}, task:#{child}"),
+        };
+        (title, detail)
+    });
     Ok(crate::workspace::bridge::item_lines(
-        rows.into_iter(),
+        rows,
         "read them with bots.",
     ))
 }

@@ -132,8 +132,12 @@ fn live(id: &str) -> bool {
 }
 static WAITING: std::sync::LazyLock<Mutex<std::collections::HashMap<String, usize>>> =
     std::sync::LazyLock::new(Mutex::default);
+static WAITING_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 fn awaiting(id: &str) -> bool {
     WAITING.lock().is_ok_and(|ids| ids.contains_key(id))
+}
+pub fn waiting_generation() -> u64 {
+    WAITING_GENERATION.load(std::sync::atomic::Ordering::Relaxed)
 }
 pub fn wake_waiting_runs() {
     CHANGED.1.notify_all();
@@ -150,6 +154,7 @@ pub fn awaiting_user(id: &str, waiting: bool) {
             ids.remove(id);
         }
     }
+    WAITING_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     CHANGED.1.notify_all();
 }
 pub(super) struct Running(String);
@@ -264,9 +269,38 @@ fn close_left(db: &Connection, state: &str) -> Result<()> {
     }
     Ok(())
 }
+const FEATURE_HOLDER: &str = "q.id,w.title,f.branch,j.id,EXISTS(SELECT 1 FROM thread_decisions d WHERE d.thread_id=w.id AND d.root=j.id AND d.state='pending') FROM threads q JOIN project_features f ON f.id=q.feature_id JOIN threads w ON w.feature_id=q.feature_id JOIN run_jobs j ON j.thread_id=w.id WHERE q.writes_feature=1 AND w.writes_feature=1 AND w.id<>q.id AND j.state='running'";
+fn feature_wait(row: &rusqlite::Row) -> rusqlite::Result<(String, Value)> {
+    let job: String = row.get(3)?;
+    let pending: bool = row.get(4)?;
+    Ok((
+        row.get(0)?,
+        json!({"title":row.get::<_,String>(1)?,"branch":row.get::<_,String>(2)?,"awaitingApproval":pending||awaiting(&job)}),
+    ))
+}
 pub(crate) fn waiting_for_feature(db: &Connection, thread: &str) -> Result<Option<Value>> {
-    let busy=db.query_row("SELECT w.title,f.branch,j.id FROM threads t JOIN project_features f ON f.id=t.feature_id JOIN threads w ON w.feature_id=t.feature_id JOIN run_jobs j ON j.thread_id=w.id WHERE t.id=?1 AND t.writes_feature=1 AND w.writes_feature=1 AND w.id<>t.id AND j.state='running' LIMIT 1",[thread],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?))).optional().map_err(err)?;
-    Ok(busy.map(|(title,branch,id)|json!({"title":title,"branch":branch,"awaitingApproval":awaiting(&id)})))
+    db.query_row(
+        &format!("SELECT {FEATURE_HOLDER} AND q.id=?1 LIMIT 1"),
+        [thread],
+        feature_wait,
+    )
+    .optional()
+    .map(|found| found.map(|(_, wait)| wait))
+    .map_err(err)
+}
+pub(crate) fn feature_waits(db: &Connection) -> Result<std::collections::HashMap<String, Value>> {
+    let mut stmt = db
+        .prepare(&format!(
+            "SELECT {FEATURE_HOLDER} AND EXISTS(SELECT 1 FROM run_jobs own WHERE own.thread_id=q.id AND own.state='queued')"
+        ))
+        .map_err(err)?;
+    let rows = stmt.query_map([], feature_wait).map_err(err)?;
+    let mut waits = std::collections::HashMap::new();
+    for row in rows {
+        let (thread, wait) = row.map_err(err)?;
+        waits.entry(thread).or_insert(wait);
+    }
+    Ok(waits)
 }
 pub(super) fn admit(db: &mut Connection, id: &str, time: i64) -> Result<Option<Job>> {
     let tx = match db.transaction_with_behavior(TransactionBehavior::Immediate) {

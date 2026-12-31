@@ -473,3 +473,75 @@ fn feature_writers_wait_across_runners_and_readers_do_not() {
         .unwrap()
         .is_some());
 }
+
+#[test]
+fn only_a_queued_writer_is_reported_as_waiting_and_an_approval_wait_refreshes_the_summary() {
+    let root = tempdir().unwrap();
+    let mut db = database(root.path()).unwrap();
+    let owner = conversation(&mut db).id;
+    let next = conversation(&mut db).id;
+    let finished = conversation(&mut db).id;
+    crate::organizations::project_git::worktree_state(&db, &owner, "active").unwrap();
+    for thread in [&owner, &next, &finished] {
+        db.execute(
+            "UPDATE threads SET feature_id=?1,writes_feature=1 WHERE id=?2",
+            rusqlite::params![owner, thread],
+        )
+        .unwrap();
+    }
+    for (thread, key, runner) in [
+        (&owner, "solo-writer", crate::onboarding::RunnerId::Claude),
+        (&next, "solo-next", crate::onboarding::RunnerId::Codex),
+    ] {
+        super::core::enroll(
+            &mut db,
+            &Turn {
+                id: thread.clone(),
+                request: key.into(),
+                text: "Task".into(),
+            },
+            runner,
+            true,
+            100,
+        )
+        .unwrap();
+    }
+    assert!(super::core::admit(&mut db, "solo-writer", 100)
+        .unwrap()
+        .is_some());
+    assert!(super::core::admit(&mut db, "solo-next", 101)
+        .unwrap()
+        .is_none());
+    let waits = super::core::feature_waits(&db).unwrap();
+    assert_eq!(waits.keys().collect::<Vec<_>>(), [&next]);
+    assert_eq!(waits[&next]["awaitingApproval"], false);
+    let first = crate::workspace::renderer_summary(root.path(), None).unwrap();
+    let revision = first["revision"].as_str().unwrap().to_owned();
+    let unchanged = crate::workspace::renderer_summary(root.path(), Some(&revision)).unwrap();
+    assert_eq!(unchanged, serde_json::json!({"revision":revision}));
+    let before = super::core::waiting_generation();
+    super::core::awaiting_user("solo-writer", true);
+    assert!(super::core::waiting_generation() > before);
+    assert_eq!(
+        super::core::feature_waits(&db).unwrap()[&next]["awaitingApproval"],
+        true
+    );
+    let changed = crate::workspace::renderer_summary(root.path(), Some(&revision)).unwrap();
+    assert_ne!(changed["revision"], revision);
+    super::core::awaiting_user("solo-writer", false);
+    db.execute(
+        "INSERT INTO thread_decisions(id,thread_id,source,root,kind,prompt,choices,options) VALUES('d1',?1,'s','solo-writer','approval','Run?','[]','{}')",
+        [&owner],
+    )
+    .unwrap();
+    assert_eq!(
+        super::core::feature_waits(&db).unwrap()[&next]["awaitingApproval"],
+        true
+    );
+    assert_eq!(
+        super::core::waiting_for_feature(&db, &next)
+            .unwrap()
+            .unwrap()["awaitingApproval"],
+        true
+    );
+}

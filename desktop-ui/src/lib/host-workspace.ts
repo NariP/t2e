@@ -11,7 +11,13 @@ import type { SyncRequest, SyncResponse } from "./workspace-sync";
 
 type Thread = Pick<
   Session,
-  "featureId" | "featureBranch" | "waitingForFeature" | "planId" | "planTitle"
+  | "featureId"
+  | "featureBranch"
+  | "waitingForFeature"
+  | "leftover"
+  | "settled"
+  | "planId"
+  | "planTitle"
 > & {
   taskParent?: string | null;
   taskRequest?: string | null;
@@ -190,6 +196,8 @@ function session(
     featureId: row.featureId,
     featureBranch: row.featureBranch,
     waitingForFeature: row.waitingForFeature,
+    leftover: row.leftover,
+    settled: row.settled,
     planId: row.planId,
     planTitle: row.planTitle,
     title: row.title,

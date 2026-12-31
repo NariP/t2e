@@ -140,6 +140,13 @@
     "botChat": true
   },
   {
+    "name": "bot_settle",
+    "batch": {"safety": "write"},
+    "mutating": false,
+    "description": "bot_settle:{sessionId:string,note:string} stops carrying one of this bot's tasks that ended unfinished, unreported or unchecked, so it leaves Bot tasks. note is the user's reason in 1 to 200 characters. It works only in a reply to a message the user sent in this conversation; in a report or an automatic run it is refused, so ask the user. Continuing the task later opens it again.",
+    "botChat": true
+  },
+  {
     "name": "swarm_board",
     "botChat": true,
     "mutating": false,

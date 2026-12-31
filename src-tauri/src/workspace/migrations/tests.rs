@@ -1876,3 +1876,34 @@ fn feature_upgrade_preserves_holder_and_states() {
         0
     );
 }
+
+#[test]
+fn tasks_that_ended_before_the_update_are_not_tracked_as_leftovers() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = old(&root);
+    apply(&mut db, root.path(), &MIGRATIONS[..12]).unwrap();
+    let ids = ["1", "2", "3"].map(|ch| ch.repeat(32));
+    for id in &ids {
+        db.execute(
+            "INSERT INTO threads(id,space_id,title) VALUES(?1,'p','task')",
+            [id],
+        )
+        .unwrap();
+    }
+    db.execute(
+        "INSERT INTO tasks(request,parent_thread_id,child_thread_id,prompt,state,finished) VALUES('ended',?1,?2,'ended','archived',5),('open',?1,?3,'open','ready',NULL)",
+        rusqlite::params![ids[0], ids[1], ids[2]],
+    )
+    .unwrap();
+    db.pragma_update(None, "user_version", 12).unwrap();
+    apply(&mut db, root.path(), MIGRATIONS).unwrap();
+    let tracked = |id: &str| {
+        db.query_row(
+            "SELECT leftover_tracked FROM tasks WHERE child_thread_id=?1 AND settled_at IS NULL",
+            [id],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap()
+    };
+    assert_eq!((tracked(&ids[1]), tracked(&ids[2])), (0, 1));
+}
