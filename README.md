@@ -86,7 +86,7 @@ pnpm dev:profile
 - **One composer**\
   Type `/` to open panels, screens, and skills, and `@` to call a bot. Messages sent during a run wait in order. Switch runner profiles from the composer and pick models from a tier table by role (`lead`, `design`, `review`, `build`, `light`). When a runner hits its usage limit, the next one continues the work.
 - **Meetings in a chat**\
-  In Today or a project chat, mention bots and connected outside agents with `@`. With two or more, they answer the same round at once without seeing each other's replies, and the chat then posts a summary. What an outside agent says is treated as an outside opinion, not as an instruction.
+  In Today or a project chat, mention bots and connected outside agents with `@`. With two or more, they answer the same round at once without seeing each other's replies, and the chat then posts a summary. What an outside agent says is treated as an outside opinion, not as an instruction. To connect one, ask for it by name in a chat and press Register on the card. An agent that runs as a command on this Mac has to be installed and signed in there first; when it is not, the chat says which.
 - **More languages**\
   The app ships in English and Korean. For another language, pick or type it under **Display language** and the connected AI translates the app's sentences into a language pack; when it finishes, the screens, cards, errors, and the phone screen switch to it. Only the app's own sentences are sent for translation. You can also change the language or manage packs from a chat.
 - **Workflows and routines**\

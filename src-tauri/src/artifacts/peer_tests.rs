@@ -10,6 +10,9 @@ fn template(id: &str) -> Bundle {
     )
     .unwrap()
 }
+fn bridge() -> Value {
+    json!({"manifest":{"schemaVersion":1,"packageId":"bridge-peer","name":"Bridge","names":{"en":"Bridge"},"version":"1.0.0","kind":"connector","baseUrl":"https://example.invalid","requiresAuth":true,"auth":"bearer","transport":{"driver":"mcp-bridge","tool":"ask","args":[],"trust":"external_untrusted","capabilities":{"canJoinMeeting":true,"supportsStreaming":true}},"actions":[{"id":"ask","title":"Ask peer","operation":"create","path":"/mcp"}]},"files":{}})
+}
 fn install(root: &Path, b: Bundle) -> Value {
     handle(
         root,
@@ -57,14 +60,14 @@ fn peer_list() {
         .write("onboarding", &json!({"language":"en"}))
         .unwrap();
     for id in ["openpickle-peer", "muse-peer"] {
-        let b = template(id);
+        let mut b = json!(template(id));
+        b["manifest"]["requiresAuth"] = json!(true);
         handle(root, json!({"op":"preview","bundle":b})).unwrap();
         handle(root,json!({"op":"install","origin":format!("local:bundled/{id}"),"context":{"org":"a"},"bundle":b})).unwrap();
     }
     let list = |org: &str| handle(root, json!({"op":"listPeers","orgs":[org]})).unwrap();
     assert_eq!(list("a"), json!([]));
     let mut b = json!(template("openpickle-peer"));
-    b["manifest"]["requiresAuth"] = json!(false);
     let item = install(root, serde_json::from_value(b.clone()).unwrap());
     assert_eq!(list("a")[0]["displayName"], "Pickle");
     profile
@@ -130,7 +133,7 @@ fn peer_mcp() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     fs::write(root.join("stub.cjs"), STUB).unwrap();
-    let mut b = json!(template("muse-peer"));
+    let mut b = bridge();
     let m = &mut b["manifest"];
     m["requiresAuth"] = json!(false);
     m["transport"]["command"] = json!("node");
@@ -166,10 +169,12 @@ fn peer_http() {
 #[test]
 fn peer_cleanup() {
     for malformed in [true, false] {
+        let folder = tempfile::tempdir().unwrap();
         let mut child = Process::start(
-            "node",
+            Path::new("node"),
             &["-e".into(), "process.stdin.resume()".into()],
             None,
+            folder.path(),
         )
         .unwrap();
         let id = child.0.id();
@@ -182,6 +187,7 @@ fn peer_cleanup() {
                 rx,
                 Instant::now(),
                 None,
+                folder.path(),
                 "hello",
                 PeerCallOptions {
                     first_token_timeout: Duration::ZERO,
@@ -223,7 +229,8 @@ fn peer_deadlines() {
         )
         .err()
         .unwrap();
-        assert_eq!(error, "Peer deadline exceeded.");
+        assert_eq!(error.kind, PeerFailureKind::Late);
+        assert_eq!(error.message(), "Peer deadline exceeded.");
     }
 }
 #[test]
@@ -251,7 +258,7 @@ fn peer_events() {
 fn peer_account_scope() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let item = install(root, template("muse-peer"));
+    let item = install(root, serde_json::from_value(bridge()).unwrap());
     let mut settings = json!({"organizations":[{"id":"a"}],"accounts":[{"id":"key","service":"peer","scope":["a"]}],"connectorBindings":[{"org":"a","origin":"https://example.invalid","connectorId":item["id"],"service":"peer","keyId":"key"}]});
     let profile = ProfileRoot(root.into());
     profile.write("organizations", &settings).unwrap();
@@ -268,7 +275,7 @@ fn peer_account_scope() {
 }
 #[test]
 fn peer_invalid_options() {
-    let b = json!(template("muse-peer"));
+    let b = bridge();
     for (key, val) in [
         ("unknown", json!(false)),
         ("tool", json!("bad tool")),
@@ -294,4 +301,123 @@ fn peer_invalid_options() {
         .unwrap()
         .validate()
         .unwrap();
+}
+
+#[test]
+fn the_shipped_peer_templates_start_a_local_command_and_need_no_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for (id, command, args) in [
+        ("openpickle-peer", "openpickle-acp", json!([])),
+        ("muse-peer", "mused", json!(["acp"])),
+    ] {
+        let b = template(id);
+        b.validate().unwrap();
+        let m = json!(b)["manifest"].clone();
+        assert_eq!(m["baseUrl"], "stdio://local");
+        assert_ne!(m["requiresAuth"], true);
+        assert_eq!(m["transport"]["driver"], "acp-stdio");
+        assert_eq!(m["transport"]["command"], command);
+        assert_eq!(m["transport"]["args"], args);
+        install(root, b);
+    }
+    let listed = handle(root, json!({"op":"listPeers","orgs":["a"]})).unwrap();
+    assert_eq!(listed.as_array().unwrap().len(), 2);
+}
+#[test]
+fn a_bare_peer_command_is_searched_for_and_a_written_path_is_used_as_written() {
+    let found = program("tool", |name| Ok(Path::new("/found").join(name))).unwrap();
+    assert_eq!(found, Path::new("/found/tool"));
+    let written = program("/opt/tools/tool", |_| panic!()).unwrap();
+    assert_eq!(written, Path::new("/opt/tools/tool"));
+    let missing = program("tool", |_| Err("missing".into())).unwrap_err();
+    assert_eq!(missing.kind, PeerFailureKind::NotInstalled);
+}
+fn fails(command: &str, args: &[String]) -> PeerFailure {
+    stdio(
+        command,
+        args,
+        None,
+        "hello",
+        None,
+        PeerCallOptions::default(),
+        &mut |_| panic!(),
+        &mut |_| panic!(),
+    )
+    .err()
+    .unwrap()
+}
+#[test]
+fn a_peer_command_that_is_not_installed_fails_as_not_installed() {
+    for command in [
+        "t2e-peer-command-that-is-not-installed",
+        "/nonexistent/t2e-peer-command",
+    ] {
+        let failure = fails(command, &[]);
+        assert_eq!(failure.kind, PeerFailureKind::NotInstalled);
+        assert_eq!(failure.command, command);
+        assert!(failure.message().contains(command));
+    }
+}
+const FOLDER_STUB: &str = r#"
+const fs=require('fs')
+const send=o=>console.log(JSON.stringify({jsonrpc:'2.0',...o}))
+require('readline').createInterface({input:process.stdin}).on('line',m=>{
+ const {id,method,params}=JSON.parse(m)
+ if(method==='initialize')send({id,result:{}})
+ else if(method==='session/new'){global.cwd=params.cwd;send({id,result:{sessionId:'s'}})}
+ else if(method==='session/prompt'){
+ const text=JSON.stringify({cwd:global.cwd,entries:fs.readdirSync(global.cwd).length,same:fs.realpathSync(global.cwd)===fs.realpathSync(process.cwd())})
+ send({method:'session/update',params:{update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text}}}})
+ send({id,result:{stopReason:'end_turn'}})
+ }
+})
+"#;
+#[test]
+fn a_local_peer_runs_in_an_empty_folder_made_for_the_call_and_removed_after_it() {
+    let reply = stdio(
+        "node",
+        &["-e".into(), FOLDER_STUB.into()],
+        None,
+        "hello",
+        None,
+        PeerCallOptions::default(),
+        &mut |_| {},
+        &mut |_| panic!(),
+    )
+    .unwrap();
+    let seen: Value = serde_json::from_str(&reply.text).unwrap();
+    let folder = Path::new(seen["cwd"].as_str().unwrap());
+    assert_eq!(seen["entries"], 0);
+    assert_eq!(seen["same"], true);
+    assert!(folder.is_absolute() && !folder.exists());
+    assert_ne!(folder, std::env::current_dir().unwrap());
+}
+const REFUSING_STUB: &str = r#"
+const send=o=>console.log(JSON.stringify({jsonrpc:'2.0',...o}))
+require('readline').createInterface({input:process.stdin}).on('line',m=>{
+ const {id,method}=JSON.parse(m)
+ if(method==='initialize')send({id,result:{}})
+ else if(method==='session/new')send({id,error:{code:process.argv[1]==='auth'?-32000:-32603,message:'Adapter words.'}})
+})
+"#;
+#[test]
+fn an_acp_peer_that_asks_for_sign_in_fails_as_sign_in_required() {
+    for (word, kind) in [
+        ("auth", PeerFailureKind::SignInRequired),
+        ("other", PeerFailureKind::Other),
+    ] {
+        let failure = fails("node", &["-e".into(), REFUSING_STUB.into(), word.into()]);
+        assert_eq!(failure.kind, kind);
+        assert_eq!(failure.command, "node");
+        assert!(!failure.message().contains("Adapter words."));
+    }
+}
+#[test]
+fn a_peer_that_exits_before_its_answer_ends_fails_as_stopped() {
+    let stub =
+        "require('readline').createInterface({input:process.stdin}).on('line',()=>process.exit(0))";
+    let failure = fails("node", &["-e".into(), stub.into()]);
+    assert_eq!(failure.kind, PeerFailureKind::Stopped);
+    assert_eq!(failure.message(), "Peer disconnected.");
 }

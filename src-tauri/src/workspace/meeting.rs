@@ -8,6 +8,7 @@ use super::{
     Options,
 };
 use crate::{
+    artifacts::peer::{PeerFailure, PeerFailureKind},
     language::Language,
     profile::ProfileRoot,
     today::dialogue::{self, Member, Request},
@@ -62,7 +63,7 @@ pub trait PeerBackend: Sync + Send {
         prompt: &str,
         on_delta: &mut dyn FnMut(&str),
         on_permission: &mut dyn FnMut(&str, &str) -> Result<bool>,
-    ) -> Result<String>;
+    ) -> std::result::Result<String, PeerFailure>;
 }
 struct ArtifactPeerBackend;
 impl PeerBackend for ArtifactPeerBackend {
@@ -97,7 +98,7 @@ impl PeerBackend for ArtifactPeerBackend {
         prompt: &str,
         on_delta: &mut dyn FnMut(&str),
         on_permission: &mut dyn FnMut(&str, &str) -> Result<bool>,
-    ) -> Result<String> {
+    ) -> std::result::Result<String, PeerFailure> {
         let id = Uuid::parse_str(&peer.id).map_err(err)?;
         let context =
             crate::artifacts::ArtifactContext::new(peer.org.clone(), project_id.map(str::to_owned));
@@ -437,7 +438,38 @@ fn permission(
 }
 enum Event {
     Chunk(usize, bool, String),
-    Done(usize, Result<String>),
+    Done(usize, std::result::Result<String, PeerFailure>),
+}
+fn skipped(l: Language, name: &str, failure: Option<&PeerFailure>) -> String {
+    let command = failure.map(|f| f.command.as_str()).unwrap_or_default();
+    let values: [(&str, &dyn std::fmt::Display); 2] = [("name", &name), ("command", &command)];
+    match failure.map(|f| f.kind) {
+        Some(PeerFailureKind::NotInstalled) => l.fill(
+            "{name}: skipped because `{command}` is not installed. Install it, then call again.",
+            "{name}: `{command}` 명령을 찾지 못해 건너뜀. 설치한 뒤 다시 불러 주세요.",
+            &values,
+        ),
+        Some(PeerFailureKind::SignInRequired) => l.fill(
+            "{name}: skipped because sign-in is required. Sign in with `{command}` in a terminal, then call again.",
+            "{name}: 로그인이 필요해 건너뜀. 터미널에서 `{command}` 명령으로 로그인한 뒤 다시 불러 주세요.",
+            &values,
+        ),
+        Some(PeerFailureKind::Stopped) => l.fill(
+            "{name}: skipped because the reply stopped before it finished.",
+            "{name}: 답이 끝나기 전에 끊겨 건너뜀.",
+            &values,
+        ),
+        Some(PeerFailureKind::Other) => l.fill(
+            "{name}: skipped because the call failed.",
+            "{name}: 호출에 실패해 건너뜀.",
+            &values,
+        ),
+        Some(PeerFailureKind::Late) | None => l.fill(
+            "{name}: skipped because the response was delayed.",
+            "{name}: 응답 지연으로 건너뜀.",
+            &values,
+        ),
+    }
 }
 fn isolated(text: &str) -> String {
     format!(
@@ -497,6 +529,7 @@ impl Meeting {
         let mut partial = vec![String::new(); count];
         let mut pending = vec![true; count];
         let mut replies = vec![None; count];
+        let mut failures: Vec<Option<PeerFailure>> = vec![None; count];
         let rule = if self.round > 1 {
             "Reply only with additions or rebuttals in up to 3 lines or exactly PASS. Give new user messages highest priority."
         } else if single && self.has_external {
@@ -525,7 +558,8 @@ impl Meeting {
                         let result = match p {
                             Participant::Internal(_) => (engine.answer)(&prompt, &|reset, s| {
                                 let _ = send.send(Event::Chunk(i, reset, s.into()));
-                            }),
+                            })
+                            .map_err(PeerFailure::from),
                             Participant::External(peer) => engine.peers.ask_peer(
                                 &path,
                                 &peer,
@@ -587,13 +621,22 @@ impl Meeting {
                 }
                 Ok(Event::Done(i, r)) if pending[i] => {
                     pending[i] = false;
-                    replies[i] = r.ok().filter(|s| !s.trim().is_empty());
+                    match r {
+                        Ok(text) => replies[i] = Some(text).filter(|s| !s.trim().is_empty()),
+                        Err(failure) => failures[i] = Some(failure),
+                    }
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 _ => {}
             }
         }
-        for ((p, id), reply) in self.participants.iter().zip(slots).zip(replies) {
+        for (((p, id), reply), failure) in self
+            .participants
+            .iter()
+            .zip(slots)
+            .zip(replies)
+            .zip(failures)
+        {
             let body = if let Some(text) = reply {
                 if self.round > 1 && text.trim().eq_ignore_ascii_case("PASS") {
                     db.execute("DELETE FROM messages WHERE id=?", [id])
@@ -614,11 +657,7 @@ impl Meeting {
                 outputs.push(json!({"name":p.name(),"opinion":if p.external(){isolated(&brief)}else{brief.clone()}}));
                 format!("{}\n{}", p.header(l), brief)
             } else {
-                l.fill(
-                    "{name}: skipped because the response was delayed.",
-                    "{name}: 응답 지연으로 건너뜀.",
-                    &[("name", &p.header(l))],
-                )
+                skipped(l, &p.header(l), failure.as_ref())
             };
             db.execute("UPDATE messages SET body=? WHERE id=?", params![body, id])
                 .map_err(err)?;

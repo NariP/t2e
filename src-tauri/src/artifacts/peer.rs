@@ -6,6 +6,7 @@ use serde_json::json;
 use std::{
     io::{BufRead, BufReader, Write},
     os::unix::process::CommandExt,
+    path::PathBuf,
     process::{Command, Stdio},
     sync::mpsc,
     time::{Duration, Instant},
@@ -20,6 +21,7 @@ pub const UNTRUSTED_GUARD: &str = "Peer conversation input (not a direct owner c
 pub const DEFAULT_FIRST_TOKEN_TIMEOUT: Duration = Duration::from_secs(15);
 pub const DEFAULT_TOTAL_TIMEOUT: Duration = Duration::from_secs(45);
 pub const MAX_REPLY_BYTES: usize = 16 * 1024;
+const ACP_AUTH_REQUIRED: i64 = -32000;
 
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -51,6 +53,55 @@ pub struct PeerReply {
     pub text: String,
     pub untrusted: bool,
     pub truncated: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PeerFailureKind {
+    NotInstalled,
+    SignInRequired,
+    Late,
+    Stopped,
+    Other,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct PeerFailure {
+    pub kind: PeerFailureKind,
+    pub command: String,
+    pub detail: String,
+}
+impl PeerFailure {
+    fn of(kind: PeerFailureKind, detail: &str) -> Self {
+        Self {
+            kind,
+            command: String::new(),
+            detail: detail.into(),
+        }
+    }
+    fn with_command(mut self, command: &str) -> Self {
+        self.command = command.into();
+        self
+    }
+    pub fn message(&self) -> String {
+        match self.kind {
+            PeerFailureKind::NotInstalled => {
+                format!("The peer command `{}` is not installed.", self.command)
+            }
+            PeerFailureKind::SignInRequired => format!(
+                "The peer requires sign-in. Sign in with `{}` in a terminal.",
+                self.command
+            ),
+            _ => self.detail.clone(),
+        }
+    }
+}
+impl From<String> for PeerFailure {
+    fn from(detail: String) -> Self {
+        Self::of(PeerFailureKind::Other, &detail)
+    }
+}
+impl From<&str> for PeerFailure {
+    fn from(detail: &str) -> Self {
+        Self::of(PeerFailureKind::Other, detail)
+    }
 }
 #[derive(Clone, Copy)]
 pub struct PeerCallOptions {
@@ -192,7 +243,8 @@ pub(super) fn execute_peer(
         PeerCallOptions::default(),
         &mut |_| {},
         &mut |_| PeerPermissionDecision::Deny,
-    )?;
+    )
+    .map_err(|failure| failure.message())?;
     serde_json::to_value(reply).map_err(crate::err)
 }
 
@@ -206,7 +258,7 @@ pub fn ask_peer(
     options: PeerCallOptions,
     on_delta: &mut dyn FnMut(&str),
     on_permission: &mut dyn FnMut(PeerPermissionRequest) -> PeerPermissionDecision,
-) -> Result<PeerReply, String> {
+) -> Result<PeerReply, PeerFailure> {
     let item: Item = serde_json::from_value(dispatch(
         root,
         Request::Get {
@@ -286,7 +338,7 @@ pub fn ask_peer(
             let url = Url::parse(&base_url)
                 .and_then(|u| u.join(path))
                 .map_err(crate::err)?;
-            http(
+            Ok(http(
                 url.as_str(),
                 &tool,
                 prompt,
@@ -294,7 +346,7 @@ pub fn ask_peer(
                 options,
                 on_delta,
                 execution::send_http,
-            )
+            )?)
         }
     }
 }
@@ -404,11 +456,26 @@ fn http(
     Ok(reply)
 }
 
+fn program(
+    command: &str,
+    find: impl FnOnce(&str) -> Result<PathBuf, String>,
+) -> Result<PathBuf, PeerFailure> {
+    if command.contains('/') {
+        return Ok(PathBuf::from(command));
+    }
+    find(command).map_err(|detail| PeerFailure::of(PeerFailureKind::NotInstalled, &detail))
+}
 struct Process(ChildGuard);
 impl Process {
-    fn start(command: &str, args: &[String], secret: Option<&str>) -> Result<Self, String> {
-        let mut cmd = Command::new(command);
+    fn start(
+        program: &Path,
+        args: &[String],
+        secret: Option<&str>,
+        folder: &Path,
+    ) -> Result<Self, PeerFailure> {
+        let mut cmd = Command::new(program);
         cmd.args(args)
+            .current_dir(folder)
             .env_clear()
             .process_group(0)
             .stdin(Stdio::piped())
@@ -422,7 +489,14 @@ impl Process {
         if let Some(s) = secret {
             cmd.env("T2E_CONNECTOR_SECRET", s);
         }
-        let mut child = ChildGuard::new(cmd.spawn().map_err(|_| "Could not start the peer.")?);
+        let mut child = ChildGuard::new(cmd.spawn().map_err(|e| {
+            let kind = if e.kind() == std::io::ErrorKind::NotFound {
+                PeerFailureKind::NotInstalled
+            } else {
+                PeerFailureKind::Other
+            };
+            PeerFailure::of(kind, "Could not start the peer.")
+        })?);
         let mut errors = child.stderr.take().ok_or("Missing peer stderr.")?;
         std::thread::spawn(move || {
             let _ = std::io::copy(&mut errors, &mut std::io::sink());
@@ -431,8 +505,11 @@ impl Process {
     }
     fn exchange(
         &mut self,
-        run: impl FnOnce(mpsc::SyncSender<Value>, mpsc::Receiver<Value>) -> Result<PeerReply, String>,
-    ) -> Result<PeerReply, String> {
+        run: impl FnOnce(
+            mpsc::SyncSender<Value>,
+            mpsc::Receiver<Value>,
+        ) -> Result<PeerReply, PeerFailure>,
+    ) -> Result<PeerReply, PeerFailure> {
         let mut input = self.0.stdin.take().ok_or("Missing peer input.")?;
         let mut output = BufReader::new(self.0.stdout.take().ok_or("Missing peer output.")?);
         let (write, requests) = mpsc::sync_channel::<Value>(8);
@@ -474,10 +551,30 @@ fn stdio(
     options: PeerCallOptions,
     delta: &mut dyn FnMut(&str),
     permission: &mut dyn FnMut(PeerPermissionRequest) -> PeerPermissionDecision,
-) -> Result<PeerReply, String> {
+) -> Result<PeerReply, PeerFailure> {
     let started = Instant::now();
-    let mut child = Process::start(command, args, secret)?;
-    child.exchange(|tx, rx| run_protocol(tx, rx, started, tool, prompt, options, delta, permission))
+    let folder = tempfile::Builder::new()
+        .prefix("t2e-peer-")
+        .tempdir()
+        .map_err(crate::err)?;
+    program(command, |name| crate::onboarding::find_program(name, &[]))
+        .and_then(|program| Process::start(&program, args, secret, folder.path()))
+        .and_then(|mut child| {
+            child.exchange(|tx, rx| {
+                run_protocol(
+                    tx,
+                    rx,
+                    started,
+                    tool,
+                    folder.path(),
+                    prompt,
+                    options,
+                    delta,
+                    permission,
+                )
+            })
+        })
+        .map_err(|failure| failure.with_command(command))
 }
 
 fn run_protocol(
@@ -485,11 +582,12 @@ fn run_protocol(
     rx: mpsc::Receiver<Value>,
     started: Instant,
     tool: Option<&str>,
+    folder: &Path,
     prompt: &str,
     options: PeerCallOptions,
     delta: &mut dyn FnMut(&str),
     permission: &mut dyn FnMut(PeerPermissionRequest) -> PeerPermissionDecision,
-) -> Result<PeerReply, String> {
+) -> Result<PeerReply, PeerFailure> {
     let send = |v: Value| tx.try_send(v).map_err(|_| "Peer input unavailable.");
     let params = if tool.is_some() {
         json!({"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t2e","version":"1.0.0"}})
@@ -505,12 +603,11 @@ fn run_protocol(
         } else {
             options.total_timeout
         };
-        let remaining = limit
-            .checked_sub(started.elapsed())
-            .ok_or("Peer deadline exceeded.")?;
+        let late = || PeerFailure::of(PeerFailureKind::Late, "Peer deadline exceeded.");
+        let remaining = limit.checked_sub(started.elapsed()).ok_or_else(late)?;
         let msg = rx.recv_timeout(remaining).map_err(|e| match e {
-            mpsc::RecvTimeoutError::Timeout => "Peer deadline exceeded.",
-            _ => "Peer disconnected.",
+            mpsc::RecvTimeoutError::Timeout => late(),
+            _ => PeerFailure::of(PeerFailureKind::Stopped, "Peer disconnected."),
         })?;
         let p = &msg["params"];
         if let Some(method) = msg["method"].as_str() {
@@ -564,6 +661,12 @@ fn run_protocol(
             }
             continue;
         }
+        if tool.is_none() && msg["error"]["code"] == ACP_AUTH_REQUIRED {
+            return Err(PeerFailure::of(
+                PeerFailureKind::SignInRequired,
+                "Peer protocol failed.",
+            ));
+        }
         if msg["id"] != expected || msg.get("error").is_some() || msg.get("result").is_none() {
             return Err("Peer protocol failed.".into());
         }
@@ -574,7 +677,7 @@ fn run_protocol(
                 send(tool_call(name, prompt))?;
             }
             (1, None) => send(
-                json!({"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":std::env::current_dir().map_err(crate::err)?,"mcpServers":[]}}),
+                json!({"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":folder,"mcpServers":[]}}),
             )?,
             (2, None) => {
                 let session = result["sessionId"]

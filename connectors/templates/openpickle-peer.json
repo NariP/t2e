@@ -9,8 +9,7 @@
   "version": "1.0.0",
   "kind": "connector",
   "baseUrl": "stdio://local",
-  "requiresAuth": true,
-  "auth": "bearer",
+  "requiresAuth": false,
   "transport": {
     "driver": "acp-stdio",
     "command": "openpickle-acp",

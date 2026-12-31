@@ -8,13 +8,12 @@
   },
   "version": "1.0.0",
   "kind": "connector",
-  "baseUrl": "https://example.invalid",
-  "requiresAuth": true,
-  "auth": "bearer",
+  "baseUrl": "stdio://local",
+  "requiresAuth": false,
   "transport": {
-    "driver": "mcp-bridge",
-    "tool": "ask",
-    "args": [],
+    "driver": "acp-stdio",
+    "command": "mused",
+    "args": ["acp"],
     "trust": "external_untrusted",
     "capabilities": {
       "canJoinMeeting": true,
@@ -26,7 +25,7 @@
       "id": "ask",
       "title": "Ask peer",
       "operation": "create",
-      "path": "/mcp"
+      "path": "/ask"
     }
   ]
 }

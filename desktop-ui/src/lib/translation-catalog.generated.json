@@ -5846,6 +5846,20 @@
       "next",
       "stuck"
     ],
+    "{name}: skipped because `{command}` is not installed. Install it, then call again.": [
+      "command",
+      "name"
+    ],
+    "{name}: skipped because sign-in is required. Sign in with `{command}` in a terminal, then call again.": [
+      "command",
+      "name"
+    ],
+    "{name}: skipped because the call failed.": [
+      "name"
+    ],
+    "{name}: skipped because the reply stopped before it finished.": [
+      "name"
+    ],
     "{name}: skipped because the response was delayed.": [
       "name"
     ],

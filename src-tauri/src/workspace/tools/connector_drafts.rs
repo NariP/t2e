@@ -39,6 +39,10 @@ pub(super) fn call_with(
                 if t["regions"].is_array() {
                     entry["regions"] = t["regions"].clone();
                 }
+                if t["manifest"]["transport"].is_object() {
+                    entry["peer"] = json!(true);
+                    entry["names"] = t["manifest"]["names"].clone();
+                }
                 entry
             })
             .collect();

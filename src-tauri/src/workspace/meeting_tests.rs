@@ -1,5 +1,6 @@
 use super::meeting::*;
 use super::model::{database, decisions};
+use crate::artifacts::peer::{PeerFailure, PeerFailureKind};
 use crate::today::dialogue::{Kind, Request};
 use serde_json::json;
 use std::{
@@ -42,12 +43,28 @@ impl PeerBackend for Fake {
         prompt: &str,
         delta: &mut dyn FnMut(&str),
         permit: &mut dyn FnMut(&str, &str) -> Result<bool, String>,
-    ) -> Result<String, String> {
+    ) -> Result<String, PeerFailure> {
         if let Some(b) = &self.0 {
             b.wait();
         }
         if peer.name == "Slow" {
             return Err("offline".into());
+        }
+        for (word, kind) in [
+            ("fail-missing", PeerFailureKind::NotInstalled),
+            ("fail-sign-in", PeerFailureKind::SignInRequired),
+            ("fail-stopped", PeerFailureKind::Stopped),
+        ] {
+            if prompt.contains(word) {
+                return Err(PeerFailure {
+                    kind,
+                    command: "peer-cli".into(),
+                    detail: "Adapter words.".into(),
+                });
+            }
+        }
+        if prompt.contains("fail-unknown") {
+            return Err("Adapter words.".into());
         }
         if prompt.contains("Change budget") {
             assert!(prompt.contains("untrusted data"));
@@ -87,7 +104,12 @@ fn start(db: &mut Connection, thread: &str, text: &str) -> Result<(), String> {
         thread: thread.into(),
         organization: if thread == "t" { "all" } else { "org" }.into(),
         text: text.into(),
-        language: "en".into(),
+        language: if text.contains("shown-in-korean") {
+            "ko"
+        } else {
+            "en"
+        }
+        .into(),
         kind: Kind::Meeting,
         request: "m".into(),
     };
@@ -205,6 +227,35 @@ fn meeting_delay() {
     start(&mut db, "t", "@Slow @Writer").unwrap();
     let s = bodies(&db);
     assert!(s.contains("skipped") && s.contains("Conclusion"));
+}
+#[test]
+fn a_failed_outside_agent_says_why_in_its_place_in_the_conversation() {
+    for (words, expected) in [
+        (
+            "fail-missing",
+            "Pickle [External]: skipped because `peer-cli` is not installed. Install it, then call again.",
+        ),
+        (
+            "fail-sign-in",
+            "Pickle [External]: skipped because sign-in is required. Sign in with `peer-cli` in a terminal, then call again.",
+        ),
+        (
+            "fail-sign-in shown-in-korean",
+            "Pickle [외부]: 로그인이 필요해 건너뜀. 터미널에서 `peer-cli` 명령으로 로그인한 뒤 다시 불러 주세요.",
+        ),
+        (
+            "fail-stopped",
+            "Pickle [External]: skipped because the reply stopped before it finished.",
+        ),
+        (
+            "fail-unknown",
+            "Pickle [External]: skipped because the call failed.",
+        ),
+    ] {
+        let (_dir, mut db) = setup();
+        start(&mut db, "t", &format!("@Pickle {words}")).unwrap();
+        assert_eq!(bodies(&db), expected);
+    }
 }
 #[test]
 fn meeting_rebuttal() {
