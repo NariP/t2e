@@ -571,6 +571,13 @@ pub fn query(db: &Connection, q: Query) -> Result<Value> {
                 let Some(id) = item["id"].as_str().map(str::to_owned) else {
                     continue;
                 };
+                if let Some(fields) = item.as_object_mut() {
+                    for key in ["featureId", "featureBranch", "planId", "planTitle"] {
+                        if fields.get(key).is_some_and(Value::is_null) {
+                            fields.remove(key);
+                        }
+                    }
+                }
                 if let Some(wait) = waits.get(&id) {
                     item["waitingForFeature"] = wait.clone();
                 }
