@@ -13,11 +13,13 @@ export function TagHighlights({
 }) {
   const layer = useRef<HTMLDivElement>(null);
   const shown = ranges.length > 0;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 초안이 바뀔 때마다 입력칸 크기와 스크롤을 다시 맞춘다
   useLayoutEffect(() => {
     const el = input.current;
     const box = layer.current;
     if (!shown || !el || !box) return;
+    const scroll = () => {
+      box.scrollTop = el.scrollTop;
+    };
     const sync = () => {
       const cs = getComputedStyle(el);
       Object.assign(box.style, {
@@ -32,24 +34,28 @@ export function TagHighlights({
         borderWidth: cs.borderWidth,
         tabSize: cs.tabSize,
       });
-      box.scrollTop = el.scrollTop;
+      scroll();
     };
     sync();
-    el.addEventListener("scroll", sync);
+    el.addEventListener("scroll", scroll);
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(sync);
     observer?.observe(el);
     return () => {
-      el.removeEventListener("scroll", sync);
+      el.removeEventListener("scroll", scroll);
       observer?.disconnect();
     };
+  }, [input, shown]);
+  useLayoutEffect(() => {
+    const el = input.current;
+    const box = layer.current;
+    if (shown && box && el && el.value === value) box.scrollTop = el.scrollTop;
   }, [input, shown, value]);
   if (!shown) return null;
   return (
     <div ref={layer} className="tag-highlights" aria-hidden="true">
-      {tagSegments(value, ranges).map((part, index) =>
+      {tagSegments(value, ranges).map((part) =>
         part.kind ? (
-          // biome-ignore lint/suspicious/noArrayIndexKey: 조각은 초안에서 매번 다시 만들고 자리로만 구분된다
-          <mark key={index} className="tag-mark" data-kind={part.kind}>
+          <mark key={part.start} className="tag-mark" data-kind={part.kind}>
             {part.text}
           </mark>
         ) : (

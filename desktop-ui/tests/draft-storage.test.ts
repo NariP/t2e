@@ -34,3 +34,50 @@ test("coalesces typing and never restores an already sent draft", (t) => {
   assert.equal(readDraft("session-a"), null);
   assert.equal(readDraft("session-b"), "other session");
 });
+
+test("draft subscriptions isolate keys and trimmed presence", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { JSDOM } = await import("jsdom");
+  const dom = new JSDOM("<div></div>");
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  const { createRoot } = await import("react-dom/client");
+
+  const { createElement, act } = await import("react");
+  const store = await import("../src/lib/draft-storage.ts");
+  const root = createRoot(document.body);
+  t.after(async () => {
+    await act(() => root.unmount());
+    dom.window.close();
+    Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT");
+    Reflect.deleteProperty(globalThis, "window");
+    Reflect.deleteProperty(globalThis, "document");
+  });
+  const seen: string[] = [];
+  const presence: boolean[] = [];
+  function Reader({ id }: { id: string }) {
+    seen.push(id + store.useDraftText(id));
+    return null;
+  }
+  function Presence() {
+    presence.push(store.useHasDraft("a"));
+    return null;
+  }
+  await act(() =>
+    root.render([
+      createElement(Reader, { id: "a", key: "a" }),
+      createElement(Reader, { id: "b", key: "b" }),
+      createElement(Presence, { key: "has" }),
+    ]),
+  );
+  await act(() => saveDraft("a", "x"));
+  await act(() => store.updateDraft("a", (v) => `${v}y`));
+  await act(() => saveDraft("a", "xy"));
+  await act(() => saveDraft("a", "z".repeat(50)));
+  await act(() => clearDraft("a"));
+  assert.deepEqual(seen, ["a", "b", "ax", "axy", `a${"z".repeat(50)}`, "a"]);
+  assert.deepEqual(presence, [false, true, false]);
+});

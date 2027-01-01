@@ -120,17 +120,20 @@ export function useSlashLauncher({
   }
   const [picked, setPicked] = useState("");
   const [typed, setTyped] = useState<string | null>(null);
-  if (typed !== value) {
-    setTyped(value);
+  const [position, setPosition] = useState<number | null>(null);
+  function resetInput(text: string, caret: number) {
+    setPosition(caret === text.length ? null : caret);
+    setTyped(text);
     setSelected(0);
-    setDismissed(value === picked);
+    setDismissed(text === picked);
     setError("");
   }
-  const [box, setBox] = useState<HTMLTextAreaElement | null>(null);
-  const [, setCaretMoved] = useState(0);
-  const caret = box && box.value === value ? box.selectionStart : value.length;
-  const searching = /^[/\$]/.test(value.trimStart());
-  const trigger = searching ? null : findTrigger(value, caret, mention ? "/$@" : "/$");
+  if (typed !== value) resetInput(value, value.length);
+  const box = useRef<HTMLTextAreaElement | null>(null);
+  const caret = position ?? value.length;
+  const searching = /^[/$]/.test(value.trimStart());
+  const chars = mention ? "/$@" : "/$";
+  const trigger = searching ? null : findTrigger(value, caret, chars);
   const midSlash = !!trigger && trigger.char !== "@" && !trigger.leading;
   const installedAddons = useInstalledAddons().items;
   const addonCommands = useMemo(() => addonSlashCommands(installedAddons), [installedAddons]);
@@ -141,7 +144,7 @@ export function useSlashLauncher({
   );
   const invocation = searching ? resolveEngineCommand(value, engineCommands) : null;
   const bots = useBots();
-  const targets = matchMentionTargets(bots, mention?.peers ?? [], value.slice(0, caret), mention);
+
   function replace(insert: string) {
     if (!trigger) return;
     const next = replaceTrigger(value, trigger, insert);
@@ -150,8 +153,8 @@ export function useSlashLauncher({
     setDismissed(true);
     setError("");
     requestAnimationFrame(() => {
-      box?.focus();
-      box?.setSelectionRange(next.caret, next.caret);
+      box.current?.focus();
+      box.current?.setSelectionRange(next.caret, next.caret);
     });
   }
   function entries(): Entry[] {
@@ -175,6 +178,7 @@ export function useSlashLauncher({
         }),
       );
     if (trigger?.char !== "@") return [];
+    const targets = matchMentionTargets(bots, mention?.peers ?? [], value.slice(0, caret), mention);
     return [
       ...targets.bots.map((bot) => ({
         item: {
@@ -197,8 +201,9 @@ export function useSlashLauncher({
       })),
     ];
   }
-  const matches = entries();
-  const visible = searching ? !dismissed && !invocation?.args : !dismissed && matches.length > 0;
+  const canOpen = !dismissed && ((searching && !invocation?.args) || !!trigger);
+  const matches = canOpen ? entries() : [];
+  const visible = canOpen && (searching || matches.length > 0);
   function run(command: SlashCommand) {
     if (command.name === "remote-control") setRemoteFor(session?.id ?? "");
     else if ("panel" in command) open(command.panel);
@@ -337,23 +342,32 @@ export function useSlashLauncher({
       <ErrorLine>{error}</ErrorLine>
     </>
   );
+  const names = useMemo(
+    () =>
+      mention && !mention.disabled
+        ? [...bots, ...(mention.peers ?? [])].map((row) => mentionOf(row.name))
+        : [],
+    [bots, mention],
+  );
   return {
     menu,
+    changeInput: (text: string, caret: number) => {
+      resetInput(text, caret);
+      onChange(text);
+    },
     onKeyDown,
     execute,
     prepare: (text: string) =>
       slashRequest(text) ?? resolveEngineCommand(text, engineCommands)?.text ?? text,
-    tags: tagRanges(
-      value,
-      cachedSkills(provider),
-      mention && !mention.disabled
-        ? [...bots, ...(mention.peers ?? [])].map((row) => mentionOf(row.name))
-        : [],
-    ),
+    tags: tagRanges(value, cachedSkills(provider), names),
     inputProps: {
       onSelect: (e: SyntheticEvent<HTMLTextAreaElement>) => {
-        setBox(e.currentTarget);
-        setCaretMoved(e.currentTarget.selectionStart);
+        box.current = e.currentTarget;
+        if (searching) return;
+        const next = e.currentTarget.selectionStart;
+        if (next === caret) return;
+        const token = findTrigger(value, next, chars);
+        if (token?.end !== trigger?.end) setPosition(next);
       },
       "aria-controls": visible ? id : undefined,
       "aria-expanded": visible,

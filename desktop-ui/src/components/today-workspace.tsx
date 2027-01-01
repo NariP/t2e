@@ -4,7 +4,7 @@ import { type Text, useText } from "@/features/organizations/language";
 import { attempt } from "@/lib/attempt";
 import { answerWithRefresh } from "@/lib/decision-format";
 import { hasDeploymentActivity } from "@/lib/deployment-activity";
-import { clearDraft, flushDraft, readDraft, saveDraft } from "@/lib/draft-storage";
+import { clearDraft, flushDraft, readDraft, updateDraft } from "@/lib/draft-storage";
 import { errorMessage } from "@/lib/error-text";
 import { shouldRouteInlineMeeting } from "@/lib/meeting-routing";
 import {
@@ -65,7 +65,7 @@ import { JournalPanel } from "./journal-panel";
 import { savedModelSelection, useChatRoute } from "./model-settings";
 import type { WorkSeed } from "./project-workspace";
 import { SettingsConfirmation } from "./settings-panel";
-import { useSlashLauncher } from "./slash-launcher";
+import type { useSlashLauncher } from "./slash-launcher";
 import { TodayBriefingPopover } from "./today-briefing-popover";
 import { NoticeGroups, useTodayNotices } from "./today-notices";
 import { StorageNotice } from "./today-storage-notice";
@@ -393,19 +393,6 @@ export function TodayWorkspace({
   const syncError = useWorkspaceError();
   const data = { assistantProjects, assistantSessions, error: syncError };
   const { open, setScope } = useWorkbench();
-  const [prompt, setPrompt] = useState(() => {
-    const draft = readDraft(draftKey) || "";
-    const botPrefix = (text: Text) => text("Create a bot: ", "봇 만들어 줘: ");
-    if (!composeBot) return draft;
-    const last = draft.split("\n\n").at(-1) ?? "";
-    if (last.startsWith(botPrefix(textFor("ko"))) || last.startsWith(botPrefix(textFor("en"))))
-      return draft;
-    const prefix = botPrefix(t);
-    return draft.trim() ? `${draft}\n\n${prefix}` : prefix;
-  });
-  useEffect(() => {
-    saveDraft(draftKey, prompt);
-  }, [draftKey, prompt]);
   const chosenRunnerThread = useRef<string | null>(null);
   const onboardingRunner = useOnboardingRunner();
   const [seenOnboardingRunner, setSeenOnboardingRunner] = useState<Provider | null>(null);
@@ -432,7 +419,7 @@ export function TodayWorkspace({
   const current = currentToday(data.assistantSessions, globalProject?.id);
   const history = data.assistantSessions.find((s) => s.id === historyId);
   const assistant = history ?? current;
-  useUiRequest(assistant?.projectId, assistant?.id, setPrompt);
+  useUiRequest(assistant?.projectId, assistant?.id, draftKey);
   const assistantId = assistant?.id || "";
   const assistantProject = history
     ? data.assistantProjects.find((p) => p.id === history.projectId)
@@ -483,10 +470,21 @@ export function TodayWorkspace({
   useLayoutEffect(() => {
     if (!composeBot || !input.current) return;
     const field = input.current;
+    updateDraft(draftKey, (draft) => {
+      const botPrefix = (text: Text) => text("Create a bot: ", "봇 만들어 줘: ");
+
+      const last = draft.split("\n\n").at(-1) ?? "";
+      if (last.startsWith(botPrefix(textFor("ko"))) || last.startsWith(botPrefix(textFor("en"))))
+        return draft;
+      const prefix = botPrefix(t);
+      return draft.trim() ? `${draft}\n\n${prefix}` : prefix;
+    });
+    const next = readDraft(draftKey) ?? "";
+    if (field.value !== next) field.value = next;
     field.focus({ preventScroll: true });
-    field.setSelectionRange(field.value.length, field.value.length);
+    field.setSelectionRange(next.length, next.length);
     onDraftOpened?.();
-  }, [composeBot, onDraftOpened]);
+  }, [composeBot, draftKey, t, onDraftOpened]);
   const bots = useBots();
   const peers = usePeerMentions(chatOrg);
   useAppToolEvents(assistant, true, open);
@@ -520,7 +518,10 @@ export function TodayWorkspace({
     if (!submission.claim()) return;
     const draft =
       typeof input === "string"
-        ? { text: withQuote(slash.prepare(input), quote), files: attachment.files }
+        ? {
+            text: withQuote(slash.current?.prepare(input) ?? input, quote),
+            files: attachment.files,
+          }
         : input;
     const { text } = draft;
     stick.current = true;
@@ -530,9 +531,8 @@ export function TodayWorkspace({
     const clientMessageId = submission.begin(draft, assistant);
     if (typeof input === "string") {
       if (assistant) setQuote(assistant.id, null);
-      setPrompt("");
-      attachment.clear();
       clearDraft(draftKey);
+      attachment.clear();
     }
     return await attempt(
       async () => {
@@ -607,23 +607,23 @@ export function TodayWorkspace({
   }
 
   const [modelRequest, setModelRequest] = useState(0);
-  const slash = useSlashLauncher({
+  const slash = useRef<ReturnType<typeof useSlashLauncher> | null>(null);
+  const launcher = {
     provider: engine,
     projectId: assistantProject?.id,
     session: assistant,
-    value: prompt,
-    onChange: setPrompt,
+
     mention: { peers, org: chatOrg, disabled: queueEdit.editing },
     onAttach: attachment.pick,
     onModel: () => setModelRequest((v) => v + 1),
     onNew: newAssistant,
-  });
+  };
   const launch = (text: string, projectId?: string, sessionId?: string, p = provider) => {
     if (queueEdit.editing) {
       void queueEdit.save();
       return;
     }
-    if (slash.execute(text)) return;
+    if (slash.current?.execute(text)) return;
     if (assistant && (active || assistant.followUps?.length) && !projectId && !sessionId) {
       void sendDraft(text);
       return;
@@ -632,7 +632,7 @@ export function TodayWorkspace({
     if (change !== null) {
       if (change.length) setPendingSettings(change);
       else open("settings");
-      setPrompt("");
+      clearDraft(draftKey);
       return;
     }
     if (!attachment.files.length && asksForWeather(text)) {
@@ -644,7 +644,7 @@ export function TodayWorkspace({
       : claimAddonText(readInstalledAddons(), text, org);
     if (claimed) {
       open(claimed);
-      setPrompt("");
+      clearDraft(draftKey);
       return;
     }
     if ((text.trim() || attachment.files.length) && !projectId && !sessionId) {
@@ -701,7 +701,7 @@ export function TodayWorkspace({
             <ErrorLine>{data.error}</ErrorLine>
             <StorageNotice
               onCleanup={(request) => {
-                setPrompt((draft) => {
+                updateDraft(draftKey, (draft) => {
                   if (draft.includes(request)) return draft;
                   return draft.trim() ? `${draft}\n\n${request}` : request;
                 });
@@ -792,12 +792,12 @@ export function TodayWorkspace({
             toolbarClass="today-composebar"
             label={t("Ask T2E", "T2E에게 요청")}
             placeholder={t("Tell T2E what to do", "T2E에게 할 일을 알려주세요")}
-            value={prompt}
-            onChange={setPrompt}
+            draftKey={draftKey}
             voiceActive={voiceActive}
-            onSend={() => launch(prompt)}
+            onSend={() => launch(readDraft(draftKey) ?? "")}
             deferSend={route.pending ? route.submitWhenReady : undefined}
-            slash={slash}
+            launcher={launcher}
+            commands={slash}
             header={<ErrorLine>{route.error}</ErrorLine>}
             beforeFiles={quote && assistant && <ReplyChip sessionId={assistant.id} quote={quote} />}
             tools={{

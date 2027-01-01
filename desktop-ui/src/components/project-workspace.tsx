@@ -7,7 +7,7 @@ import { useBotRoute } from "@/lib/bot-route";
 import { answerWithRefresh } from "@/lib/decision-format";
 import { defaultRunner } from "@/lib/default-runner";
 import { hasDeploymentActivity } from "@/lib/deployment-activity";
-import { clearDraft, flushDraft, readDraft, saveDraft } from "@/lib/draft-storage";
+import { clearDraft, flushDraft, readDraft, saveDraft, updateDraft } from "@/lib/draft-storage";
 import { errorMessage } from "@/lib/error-text";
 import { formatTime } from "@/lib/format";
 import { tagLabel, visibleIn } from "@/lib/orgs";
@@ -70,7 +70,7 @@ import { ProjectArtifacts } from "./project-artifacts";
 import { completedStatus, describeSetting, engineStatus } from "./project-workspace-text";
 import { Timed } from "./render-probe";
 import { SettingsConfirmation } from "./settings-panel";
-import { useSlashLauncher } from "./slash-launcher";
+import type { useSlashLauncher } from "./slash-launcher";
 import { useFailureToast } from "./ui/toast";
 import { VirtualMessages, useTranscriptFollow } from "./virtual-messages";
 import { useWorkbench } from "./workbench";
@@ -295,7 +295,7 @@ export function ProjectWorkspace({
   const onboardingRunner = useOnboardingRunner();
   const [seenOnboardingRunner, setSeenOnboardingRunner] = useState<Provider | null>(null);
   const [chosenProvider, setProvider] = useState<Provider>(seed?.provider || defaultRunner());
-  const [prompt, setPrompt] = useState(seed?.prompt || "");
+
   const [model, setModel] = useState(
     () => seed?.model ?? savedModelSelection(seed?.provider || defaultRunner()).model,
   );
@@ -322,18 +322,13 @@ export function ProjectWorkspace({
   const [handoffText, setHandoffText] = useState(() =>
     t("Review the handoff and continue the work.", "전달된 결과를 검토하고 이어서 진행해 주세요."),
   );
-  useUiRequest(projectId, sessionId, setPrompt);
   const draftKey = `t2e.draft:${projectId}:${sessionId || `new-${paneId}`}`;
+  useUiRequest(projectId, sessionId, draftKey);
   const attachment = useComposerAttachments(draftKey);
   const currentDraftKey = useRef(draftKey);
   useEffect(() => {
     currentDraftKey.current = draftKey;
   }, [draftKey]);
-  const [shownDraftKey, setShownDraftKey] = useState<string | null>(null);
-  if (shownDraftKey !== draftKey) {
-    setShownDraftKey(draftKey);
-    setPrompt(readDraft(draftKey) || "");
-  }
   signals.sessionsDeleted.useOn((ids) => {
     setSessionId((id) => (ids.includes(id) ? "" : id));
     setPinned((old) => old.filter((id) => !ids.includes(id)));
@@ -395,11 +390,7 @@ export function ProjectWorkspace({
     setSeenSeed(seed);
     if (seed) {
       const key = `t2e.draft:${seed.projectId || projectId}:${seed.sessionId || `new-${paneId}`}`;
-      if (seed.prompt) {
-        setSeedDraft({ key, text: seed.prompt });
-        setShownDraftKey(key);
-      }
-      setPrompt(seed.prompt || readDraft(key) || "");
+      if (seed.prompt) setSeedDraft({ key, text: seed.prompt });
       setProvider(seed.provider);
       setModel(seed.model ?? savedModelSelection(seed.provider).model);
       setEffort(seed.effort ?? savedModelSelection(seed.provider).effort);
@@ -409,7 +400,7 @@ export function ProjectWorkspace({
     }
   }
   useEffect(() => {
-    if (seedDraft) writeStored(seedDraft.key, seedDraft.text);
+    if (seedDraft) saveDraft(seedDraft.key, seedDraft.text);
   }, [seedDraft]);
   const botSpace = useWorkspaceSelect(
     (data) =>
@@ -452,6 +443,15 @@ export function ProjectWorkspace({
     (a, b) => a === b || (paused && sameWhilePaused(a, b)),
   );
   const session = ownSession && ownSession.projectId === shownProjectId ? ownSession : undefined;
+  const sessionExtras = session as
+    | (typeof session & {
+        skillPromotion?: SkillPromotionSuggestion | null;
+        skill_promotion?: SkillPromotionSuggestion | null;
+      })
+    | undefined;
+  const skillPromo = sessionExtras?.skillPromotion ?? sessionExtras?.skill_promotion ?? null;
+  const visibleSkillPromo =
+    skillPromo && !dismissedPromos.includes(skillPromo.id) ? skillPromo : null;
   const tabs = useWorkspaceSelect(
     (data) => {
       const index = sessionIndex(data.sessions);
@@ -617,15 +617,11 @@ export function ProjectWorkspace({
   const [modelRequest, setModelRequest] = useState(0);
   const bots = useBots();
   const peers = usePeerMentions(bot ? undefined : project?.org, project?.id);
-  const slash = useSlashLauncher({
+  const slash = useRef<ReturnType<typeof useSlashLauncher> | null>(null);
+  const launcher = {
     provider,
     projectId: project?.id,
     session: session,
-    value: prompt,
-    onChange: (v) => {
-      setPrompt(v);
-      saveDraft(draftKey, v);
-    },
     mention: {
       peers,
       org: project?.org,
@@ -635,29 +631,30 @@ export function ProjectWorkspace({
     onAttach: attachment.pick,
     onModel: () => setModelRequest((v) => v + 1),
     onNew: () => newSession(),
-  });
+  };
   const route = useChatRoute(session, provider, projectId);
   const selection = (!bot && route.selection) || { model, effort };
   const [sending, setSending] = useState(false);
   const sendDraft = async (retry?: FailedEntry, immediate = false) => {
+    const prompt = readDraft(draftKey) ?? "";
     if (voiceActive || (!active && route.pending) || route.error) return;
     if (!retry) {
       if (submission.sending() || (!prompt.trim() && !attachment.files.length)) return;
-      if (slash.execute(prompt)) return;
+      if (slash.current?.execute(prompt)) return;
       if (!active && !session?.followUps?.length) {
         const claimed = attachment.files.length
           ? null
           : claimAddonText(readInstalledAddons(), prompt, project?.org || org);
         if (claimed) {
           openPanel(claimed);
-          setPrompt("");
+          clearDraft(draftKey);
           return;
         }
         const settings = attachment.files.length ? null : settingRequest(prompt);
         if (settings !== null) {
           if (settings.length) setPendingSettings(settings);
           else openPanel("settings");
-          setPrompt("");
+          clearDraft(draftKey);
           return;
         }
       }
@@ -671,7 +668,7 @@ export function ProjectWorkspace({
     runError.clear();
     setError("");
     const draft = retry ?? {
-      text: withQuote(slash.prepare(prompt), quote),
+      text: withQuote(slash.current?.prepare(prompt) ?? prompt, quote),
       files: attachment.files,
     };
     const clientMessageId = submission.begin(draft, session);
@@ -679,9 +676,8 @@ export function ProjectWorkspace({
     setTab("chat");
     if (!retry) {
       if (session) setQuote(session.id, null);
-      setPrompt("");
-      attachment.clear();
       clearDraft(draftKey);
+      attachment.clear();
     }
     await settle(
       async () => {
@@ -734,7 +730,7 @@ export function ProjectWorkspace({
             submission.accepted(clientMessageId, nextKey);
             if (nextKey !== draftKey) {
               const nextText = readDraft(draftKey);
-              if (nextText) writeStored(nextKey, nextText);
+              if (nextText) saveDraft(nextKey, nextText);
               clearDraft(draftKey);
               moveAttachmentDraft(draftKey, nextKey);
             }
@@ -828,6 +824,50 @@ export function ProjectWorkspace({
   ]);
   useEffect(() => () => flushDraft(draftKey), [draftKey]);
 
+  const transcript = project && tab === "chat" && session && (
+    <Timed id="transcript">
+      <DecisionRenderer
+        value={(a, sessionId) => (
+          <ApprovalCard
+            key={a.id}
+            approval={a}
+            onAnswer={(allow, answers) =>
+              attempt(() =>
+                answerWithRefresh(
+                  () =>
+                    call("answer_work", {
+                      sessionId,
+                      approvalId: a.id,
+                      allow,
+                      answers,
+                    }),
+                  refresh,
+                ),
+              )
+            }
+          />
+        )}
+      >
+        <VirtualMessages
+          key={session.id}
+          session={session}
+          projectId={project.id}
+          name={providerName(session.provider, true)}
+          scrollRef={scroll}
+          beforeReply={transcriptMeta}
+        />
+      </DecisionRenderer>
+    </Timed>
+  );
+  const strip = project && tab === "chat" && !paused && session && (
+    <ConversationStrip
+      projectId={project.id}
+      key={session.id}
+      sessionId={session.id}
+      org={project.org}
+      bot={session.kind === "bot-chat"}
+    />
+  );
   return (
     <FollowupComposerContext.Provider value={queueEdit.context}>
       <div className="project-workspace">
@@ -998,7 +1038,7 @@ export function ProjectWorkspace({
           </details>
           <section className="work-main relative">
             {tab === "chat" && <ChatLoading session={session} />}
-            {!project ? (
+            {!project && (
               <div className="work-empty">
                 <FolderPlus size={28} />
                 <h2>{t("Connect a project folder", "프로젝트 폴더를 연결하세요")}</h2>
@@ -1012,270 +1052,206 @@ export function ProjectWorkspace({
                   {t("Connect folder", "폴더 연결")}
                 </Button>
               </div>
-            ) : (
-              <>
-                <div className="work-project-heading">
-                  <div>
-                    <p title={project.path ?? undefined}>
-                      {[tagLabel(project.org), project.path].filter(Boolean).join(" · ")}
-                    </p>
-                    {currentGit && <SessionGitLine git={currentGit} />}
-                    {session && currentGit && nativeWorkspace && (
-                      <GitActions
-                        git={currentGit}
-                        sessionId={session.id}
-                        running={session.status === "running" || session.status === "queued"}
-                      />
-                    )}
-                  </div>
-                  {active && (
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      className="running-link"
-                      onClick={() => selectSession(active)}
-                    >
-                      {sessionStatusLabel(active, t)}
-                      <ChevronRight size={14} />
-                    </Button>
+            )}
+            {project && (
+              <div className="work-project-heading">
+                <div>
+                  <p title={project.path ?? undefined}>
+                    {[tagLabel(project.org), project.path].filter(Boolean).join(" · ")}
+                  </p>
+                  {currentGit && <SessionGitLine git={currentGit} />}
+                  {session && currentGit && nativeWorkspace && (
+                    <GitActions
+                      git={currentGit}
+                      sessionId={session.id}
+                      running={session.status === "running" || session.status === "queued"}
+                    />
                   )}
                 </div>
-                {tab === "chat" && (
-                  <>
-                    {(() => {
-                      const sessionExtras = session as
-                        | (typeof session & {
-                            skillPromotion?: SkillPromotionSuggestion | null;
-                            skill_promotion?: SkillPromotionSuggestion | null;
-                          })
-                        | undefined;
-                      const skillPromo =
-                        sessionExtras?.skillPromotion ?? sessionExtras?.skill_promotion ?? null;
-                      const visibleSkillPromo =
-                        skillPromo && !dismissedPromos.includes(skillPromo.id) ? skillPromo : null;
-                      return (
-                        <>
-                          {session && !project.assistant && (
-                            <BuildLockBanner key={session.id} thread={session.id} />
-                          )}
-                          {visibleSkillPromo && (
-                            <SkillPromotionBanner
-                              suggestion={visibleSkillPromo}
-                              onPromote={(suggestion) => {
-                                dismissSkillPromo(suggestion.id);
-                                const instruction = t(
-                                  'Save this recurring instruction as the "{title}" skill ({orgScope}):\n{promptPattern}',
-                                  '다음 반복 지시를 "{title}" ({orgScope}) 스킬로 저장해 줘:\n{promptPattern}',
-                                  suggestion,
-                                );
-                                setPrompt((draft) =>
-                                  draft.trim() ? [draft, instruction].join("\n\n") : instruction,
-                                );
-                                openPanel("skills");
-                              }}
-                              onDismiss={(suggestion) => dismissSkillPromo(suggestion.id)}
-                            />
-                          )}
-                        </>
-                      );
-                    })()}
-                    <div className="work-transcript" ref={scroll} onScroll={follow.onScroll}>
-                      {!session && !submission.pending.length && !submission.failedItems.length && (
-                        <div className="chat-start">
-                          <img
-                            className="project-greeting-avatar"
-                            src="/brand/t2e-face-128.webp"
-                            alt={"T2E" as const}
-                          />
-                          <h3>
-                            {t("What should we do in {name}?", "{name}에서 무엇을 할까요?", {
-                              name: project.name,
-                            })}
-                          </h3>
-                          <p>
-                            {t(
-                              "The pinned memory and recent task records of this project are passed along.",
-                              "이 프로젝트의 고정 메모리와 최근 작업 기록을 전달합니다.",
-                            )}
-                          </p>
-                          <p>
-                            {t(
-                              "Tasks run in the connected folder. Check the changes in ‘Changed files’.",
-                              "작업은 연결된 폴더에서 실행됩니다. 변경 사항은 ‘변경 파일’에서 확인할 수 있습니다.",
-                            )}
-                          </p>
-                        </div>
-                      )}
-                      {session && (
-                        <Timed id="transcript">
-                          <DecisionRenderer
-                            value={(a, sessionId) => (
-                              <ApprovalCard
-                                key={a.id}
-                                approval={a}
-                                onAnswer={(allow, answers) =>
-                                  attempt(() =>
-                                    answerWithRefresh(
-                                      () =>
-                                        call("answer_work", {
-                                          sessionId,
-                                          approvalId: a.id,
-                                          allow,
-                                          answers,
-                                        }),
-                                      refresh,
-                                    ),
-                                  )
-                                }
-                              />
-                            )}
-                          >
-                            <VirtualMessages
-                              key={session.id}
-                              session={session}
-                              projectId={project.id}
-                              name={providerName(session.provider, true)}
-                              scrollRef={scroll}
-                              beforeReply={transcriptMeta}
-                            />
-                          </DecisionRenderer>
-                        </Timed>
-                      )}
-                      <SubmittedMessage
-                        drafts={submission.pending}
-                        failed={submission.failedItems}
-                        retryDisabled={sending || busy}
-                        onRetry={(item) => void sendDraft(item)}
-                        onDismiss={(id) => {
-                          submission.dismissFailed(id);
-                          setError("");
-                        }}
-                        projectId={project.id}
-                      />
-                      {hasDeploymentActivity(session) && <DeploymentChatCard session={session} />}
-                      {session?.error && !submission.isPreviousFailure(session) && (
-                        <ErrorLine>
-                          {errorMessage(
-                            session.error,
-                            t("Couldn't finish the chat action.", "대화 작업을 마치지 못했어요."),
-                          )}
-                        </ErrorLine>
-                      )}
-                    </div>
-                    {pendingSettings && (
-                      <SettingsConfirmation
-                        items={pendingSettings}
-                        onDone={() => setPendingSettings(null)}
-                      />
-                    )}
-                    {!paused && session && project && (
-                      <ConversationStrip
-                        projectId={project.id}
-                        key={session.id}
-                        sessionId={session.id}
-                        org={project.org}
-                        bot={session.kind === "bot-chat"}
-                      />
-                    )}
-                    <ChatComposer
-                      formRef={editForm}
-                      inputRef={composerInput}
-                      editor={queueEdit}
-                      attachment={attachment}
-                      className={`work-compose ${inputGroup}`}
-                      toolbarClass="work-compose-toolbar"
-                      label={t("Project task request", "프로젝트 작업 요청")}
-                      placeholder={
-                        session
-                          ? t("Ask a follow-up", "이어서 요청하세요")
-                          : t(
-                              "Type what to do in this project",
-                              "이 프로젝트에서 할 일을 입력하세요",
-                            )
-                      }
-                      value={prompt}
-                      onChange={(text) => {
-                        setPrompt(text);
-                        saveDraft(draftKey, text);
-                      }}
-                      voiceActive={voiceActive}
-                      onSend={() => void sendDraft()}
-                      deferSend={route.pending ? route.submitWhenReady : undefined}
-                      slash={slash}
-                      header={
-                        follow.away && (
-                          <LatestMessageButton
-                            className="transcript-latest"
-                            onClick={follow.latest}
-                          />
-                        )
-                      }
-                      afterFiles={
-                        quote && session && <ReplyChip sessionId={session.id} quote={quote} />
-                      }
-                      tools={{
-                        permission: bot
-                          ? undefined
-                          : {
-                              value: session?.reviewOnly ? "ask" : permission,
-                              onChange: setPermission,
-                              disabled: !!active || !!session?.reviewOnly,
-                            },
-                        runner: {
-                          onChooseRunner: () => {
-                            chosenRunnerThread.current = session?.id || null;
-                          },
-                          label: t("Choose runner", "실행기 선택"),
-                          provider,
-                          disabled: providerLocked,
-                          onChangeProvider: changeProvider,
-                          onFollowTable: bot?.pinned ? bot.reset : undefined,
-                        },
-                        context: session?.provider === provider ? session : undefined,
-                        model: bot
-                          ? { tier: { ...bot, openRequest: modelRequest } }
-                          : {
-                              openRequest: modelRequest,
-                              provider,
-                              ...selection,
-                              orgId: project.org || null,
-                              newChat: !session,
-                              disabled: providerLocked || route.pending,
-                              onChange: (next) => {
-                                route.choose(next);
-                                if (!next.customProviderId) {
-                                  setModel(next.model);
-                                  setEffort(next.effort);
-                                }
-                              },
-                            },
-                        voice: {
-                          scope: draftKey,
-                          onActiveChange: setVoiceActive,
-                          disabled: busy || sending || !!session?.reviewOnly,
-                        },
-                      }}
-                      actions={{
-                        running: !!active,
-                        busy: busy || sending,
-                        sendDisabled:
-                          !engines?.nodeFound || !hasProvider || route.pending || !!route.error,
-                        sendLabel: session ? t("Continue", "이어서 실행") : t("Run", "실행"),
-                        className: "work-send",
-                        stopDisabled: busy,
-                        ...stopControls,
-                        stopFill: "currentColor",
-                        onStop: () => {
-                          if (active)
-                            void attempt(async () => {
-                              await stopControls.stop();
-                              await refresh();
-                            });
-                        },
-                      }}
-                    />
-                  </>
+                {active && (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    className="running-link"
+                    onClick={() => selectSession(active)}
+                  >
+                    {sessionStatusLabel(active, t)}
+                    <ChevronRight size={14} />
+                  </Button>
                 )}
+              </div>
+            )}
+            {project && tab === "chat" && (
+              <>
+                {session && !project.assistant && (
+                  <BuildLockBanner key={session.id} thread={session.id} />
+                )}
+                {visibleSkillPromo && (
+                  <SkillPromotionBanner
+                    suggestion={visibleSkillPromo}
+                    onPromote={(suggestion) => {
+                      dismissSkillPromo(suggestion.id);
+                      const instruction = t(
+                        'Save this recurring instruction as the "{title}" skill ({orgScope}):\n{promptPattern}',
+                        '다음 반복 지시를 "{title}" ({orgScope}) 스킬로 저장해 줘:\n{promptPattern}',
+                        suggestion,
+                      );
+                      updateDraft(draftKey, (draft) =>
+                        draft.trim() ? [draft, instruction].join("\n\n") : instruction,
+                      );
+                      openPanel("skills");
+                    }}
+                    onDismiss={(suggestion) => dismissSkillPromo(suggestion.id)}
+                  />
+                )}
+                <div className="work-transcript" ref={scroll} onScroll={follow.onScroll}>
+                  {!session && !submission.pending.length && !submission.failedItems.length && (
+                    <div className="chat-start">
+                      <img
+                        className="project-greeting-avatar"
+                        src="/brand/t2e-face-128.webp"
+                        alt={"T2E" as const}
+                      />
+                      <h3>
+                        {t("What should we do in {name}?", "{name}에서 무엇을 할까요?", {
+                          name: project.name,
+                        })}
+                      </h3>
+                      <p>
+                        {t(
+                          "The pinned memory and recent task records of this project are passed along.",
+                          "이 프로젝트의 고정 메모리와 최근 작업 기록을 전달합니다.",
+                        )}
+                      </p>
+                      <p>
+                        {t(
+                          "Tasks run in the connected folder. Check the changes in ‘Changed files’.",
+                          "작업은 연결된 폴더에서 실행됩니다. 변경 사항은 ‘변경 파일’에서 확인할 수 있습니다.",
+                        )}
+                      </p>
+                    </div>
+                  )}
+                  {transcript}
+                  <SubmittedMessage
+                    drafts={submission.pending}
+                    failed={submission.failedItems}
+                    retryDisabled={sending || busy}
+                    onRetry={(item) => void sendDraft(item)}
+                    onDismiss={(id) => {
+                      submission.dismissFailed(id);
+                      setError("");
+                    }}
+                    projectId={project.id}
+                  />
+                  {hasDeploymentActivity(session) && <DeploymentChatCard session={session} />}
+                  {session?.error && !submission.isPreviousFailure(session) && (
+                    <ErrorLine>
+                      {errorMessage(
+                        session.error,
+                        t("Couldn't finish the chat action.", "대화 작업을 마치지 못했어요."),
+                      )}
+                    </ErrorLine>
+                  )}
+                </div>
+                {pendingSettings && (
+                  <SettingsConfirmation
+                    items={pendingSettings}
+                    onDone={() => setPendingSettings(null)}
+                  />
+                )}
+                {strip}
+              </>
+            )}
+            {project && tab === "chat" && (
+              <ChatComposer
+                formRef={editForm}
+                inputRef={composerInput}
+                editor={queueEdit}
+                attachment={attachment}
+                className={`work-compose ${inputGroup}`}
+                toolbarClass="work-compose-toolbar"
+                label={t("Project task request", "프로젝트 작업 요청")}
+                placeholder={
+                  session
+                    ? t("Ask a follow-up", "이어서 요청하세요")
+                    : t("Type what to do in this project", "이 프로젝트에서 할 일을 입력하세요")
+                }
+                draftKey={draftKey}
+                voiceActive={voiceActive}
+                onSend={() => void sendDraft()}
+                deferSend={route.pending ? route.submitWhenReady : undefined}
+                launcher={launcher}
+                commands={slash}
+                header={
+                  follow.away && (
+                    <LatestMessageButton className="transcript-latest" onClick={follow.latest} />
+                  )
+                }
+                afterFiles={quote && session && <ReplyChip sessionId={session.id} quote={quote} />}
+                tools={{
+                  permission: bot
+                    ? undefined
+                    : {
+                        value: session?.reviewOnly ? "ask" : permission,
+                        onChange: setPermission,
+                        disabled: !!active || !!session?.reviewOnly,
+                      },
+                  runner: {
+                    onChooseRunner: () => {
+                      chosenRunnerThread.current = session?.id || null;
+                    },
+                    label: t("Choose runner", "실행기 선택"),
+                    provider,
+                    disabled: providerLocked,
+                    onChangeProvider: changeProvider,
+                    onFollowTable: bot?.pinned ? bot.reset : undefined,
+                  },
+                  context: session?.provider === provider ? session : undefined,
+                  model: bot
+                    ? { tier: { ...bot, openRequest: modelRequest } }
+                    : {
+                        openRequest: modelRequest,
+                        provider,
+                        ...selection,
+                        orgId: project.org || null,
+                        newChat: !session,
+                        disabled: providerLocked || route.pending,
+                        onChange: (next) => {
+                          route.choose(next);
+                          if (!next.customProviderId) {
+                            setModel(next.model);
+                            setEffort(next.effort);
+                          }
+                        },
+                      },
+                  voice: {
+                    scope: draftKey,
+                    onActiveChange: setVoiceActive,
+                    disabled: busy || sending || !!session?.reviewOnly,
+                  },
+                }}
+                actions={{
+                  running: !!active,
+                  busy: busy || sending,
+                  sendDisabled:
+                    !engines?.nodeFound || !hasProvider || route.pending || !!route.error,
+                  sendLabel: session ? t("Continue", "이어서 실행") : t("Run", "실행"),
+                  className: "work-send",
+                  stopDisabled: busy,
+                  ...stopControls,
+                  stopFill: "currentColor",
+                  onStop: () => {
+                    if (active)
+                      void attempt(async () => {
+                        await stopControls.stop();
+                        await refresh();
+                      });
+                  },
+                }}
+              />
+            )}
+            {project && (
+              <>
                 {tab === "artifacts" && (
                   <div className="work-memory">
                     <ProjectArtifacts projectId={project.id} />

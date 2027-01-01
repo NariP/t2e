@@ -93,3 +93,10 @@ test("the highlight layer lies over the draft without taking clicks or joining t
   assert.deepEqual(placed(".row"), ["flex", "10px"]);
   assert.deepEqual(placed(".tag-highlights"), ["block", "0"]);
 });
+
+test("empty highlights share a frozen snapshot", () => {
+  const empty = tagRanges("", catalog);
+  for (const value of ["hello", "more prose", "/nope"])
+    assert.equal(tagRanges(value, catalog), empty);
+  assert.ok(Object.isFrozen(empty));
+});

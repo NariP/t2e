@@ -19,12 +19,13 @@ import { useDocumentEvent, useWindowEvent } from "@/lib/use-event";
 
 type Props = {
   scope: string;
-  value: string;
+  value: string | (() => string);
   onChange: (text: string) => void;
   onActiveChange: (active: boolean) => void;
   disabled?: boolean;
   driver?: SpeechDriver;
 };
+const latest = (value: Props["value"]) => (typeof value === "string" ? value : value());
 const recordingLabels = (text: Text): Partial<Record<SpeechEvent["state"], string>> => ({
   starting: text("Getting the microphone ready", "마이크 준비 중"),
   stopping: text("Finishing the sentence", "문장 마무리 중"),
@@ -91,7 +92,7 @@ export function VoiceInput({
   const stopAndKeepWords = () => {
     if (!run.current) return;
     cancel();
-    if (preview.trim()) onChange(appendDictation(value, preview));
+    if (preview.trim()) onChange(appendDictation(latest(value), preview));
   };
   useDocumentEvent("visibilitychange", () => {
     if (document.hidden && !isTauri()) stopAndKeepWords();
@@ -150,7 +151,9 @@ export function VoiceInput({
               current.current.onActiveChange(false);
               if (event.state === "done") {
                 if (event.text.trim())
-                  current.current.onChange(appendDictation(current.current.value, event.text));
+                  current.current.onChange(
+                    appendDictation(latest(current.current.value), event.text),
+                  );
                 else
                   setError(
                     text(
@@ -275,7 +278,7 @@ export function VoiceInput({
                 variant="outline"
                 size="sm"
                 onClick={() => {
-                  current.current.onChange(appendDictation(current.current.value, preview));
+                  current.current.onChange(appendDictation(latest(current.current.value), preview));
                   setPreview("");
                   setError("");
                 }}

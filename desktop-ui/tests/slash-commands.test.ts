@@ -152,3 +152,30 @@ for (const lang of ["en", "ko"] as const) {
       assert.ok(!asksForWeather(input));
   });
 }
+
+import { resolveEngineCommand } from "../src/lib/engine-commands.ts";
+
+test("large catalogs index aliases once and preserve longest matches", () => {
+  let reads = 0;
+  const all = Array.from({ length: 160 }, (_, i) => {
+    const name = i < 2 ? `team${i}:common` : `team:code-review-${i}`;
+    return {
+      get name() {
+        reads++;
+        return name;
+      },
+      insert: `/${name}`,
+      enabled: true,
+      description: "",
+    };
+  });
+  assert.equal(resolveEngineCommand("/team0:common", all)?.command, all[0]);
+  reads = 0;
+  assert.equal(resolveEngineCommand("/common", all), null);
+  assert.equal(resolveEngineCommand("$code-review-159", all)?.command, all[159]);
+  assert.equal(
+    resolveEngineCommand("/code review 159  run now", all)?.text,
+    "/team:code-review-159 run now",
+  );
+  assert.equal(reads, 0);
+});

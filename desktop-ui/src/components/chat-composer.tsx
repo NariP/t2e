@@ -1,9 +1,11 @@
 import { useText } from "@/features/organizations/language";
+import { readDraft, saveDraft, useDraftText, useHasDraft } from "@/lib/draft-storage";
 import { escapeAction } from "@/lib/stopping";
 import { useAutoGrow } from "@/lib/use-auto-grow";
 import { useHeldSubmit } from "@/lib/use-held-submit";
 import type { Session } from "@/lib/workspace";
 import { ArrowUp, Plus, Square } from "lucide-react";
+import { useImperativeHandle } from "react";
 import type { ComponentProps, KeyboardEvent, ReactNode, RefObject } from "react";
 import { BotTierButton } from "./bot-tier-button";
 import type { useComposerAttachments } from "./composer-attachments";
@@ -14,7 +16,7 @@ import { FollowupControls } from "./followup-controls";
 import { ModelSettings } from "./model-settings";
 import { PermissionControl } from "./permission-control";
 import { ProviderProfileSelect } from "./provider-profile-select";
-import type { useSlashLauncher } from "./slash-launcher";
+import { useSlashLauncher } from "./slash-launcher";
 import { TagHighlights } from "./tag-highlights";
 import { Button } from "./ui/button";
 import { Textarea } from "./ui/input";
@@ -50,8 +52,11 @@ type Props = {
   toolbarClass: string;
   label: string;
   placeholder: string;
-  value: string;
-  onChange: (value: string) => void;
+  draftKey?: string;
+  launcher?: Omit<Parameters<typeof useSlashLauncher>[0], "value" | "onChange">;
+  commands?: RefObject<ReturnType<typeof useSlashLauncher> | null>;
+  value?: string;
+  onChange?: (value: string, caret: number) => void;
   onSend: () => void;
   deferSend?: (form: HTMLFormElement) => void;
   voiceActive: boolean;
@@ -146,64 +151,34 @@ function ToolRow({ tools, pick }: { tools: Tools; pick: () => void }) {
   );
 }
 
-export function ChatComposer({
+type FieldProps = Props & { onEscape: (event: KeyboardEvent<HTMLTextAreaElement>) => void };
+function DraftField(
+  props: FieldProps & { draftKey: string; launcher: NonNullable<Props["launcher"]> },
+) {
+  const value = useDraftText(props.draftKey);
+  const onChange = (text: string) => saveDraft(props.draftKey, text);
+  const slash = useSlashLauncher({ ...props.launcher, value, onChange });
+  useImperativeHandle(props.commands, () => slash, [slash]);
+  return <ComposerField {...props} value={value} onChange={slash.changeInput} slash={slash} />;
+}
+function ComposerField({
   editor,
   attachment,
   slash,
-  actions,
-  tools,
-  value,
+  value = "",
   inputRef,
   afterFiles,
   beforeFiles,
-  className,
-  deferSend,
-  formRef,
-  header,
-  ignoreDrop,
   label,
   modifiedEnter,
   onChange,
-  onSend,
   placeholder,
   readOnly,
-  toolbarClass,
   voiceActive,
-}: Props) {
+  onEscape,
+}: FieldProps) {
   const draft = editor.value ?? value;
   useAutoGrow(inputRef, draft);
-  const hasDraft = !!value.trim() || attachment.files.length > 0;
-  const blocked = !!readOnly || voiceActive || actions.busy || attachment.loading;
-  const holdSubmit = useHeldSubmit(actions.busy, value);
-  const canDrop = !editor.editing && !ignoreDrop && !readOnly;
-  function submit(form: HTMLFormElement) {
-    if (voiceActive || readOnly) return;
-    if (editor.editing) return void editor.save();
-    if (!hasDraft) return;
-    if (blocked) {
-      if (!attachment.loading) holdSubmit(form);
-      return;
-    }
-    if (!actions.running && deferSend) return deferSend(form);
-    onSend();
-  }
-  function stop() {
-    if (actions.stopDisabled || actions.stopping) return;
-    if (!hasDraft && actions.lastSent) onChange(actions.lastSent);
-    actions.onStop();
-  }
-  function onEscape(event: KeyboardEvent<HTMLTextAreaElement>) {
-    const action = escapeAction({
-      composing: false,
-      menuOpen: false,
-      editing: editor.editing,
-      running: actions.running,
-    });
-    if (action === "ignore" || action === "menu") return;
-    event.preventDefault();
-    if (action === "cancelEdit") editor.cancel();
-    else stop();
-  }
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (!editor.editing && slash?.onKeyDown(event)) return;
@@ -214,17 +189,7 @@ export function ChatComposer({
     event.currentTarget.form?.requestSubmit();
   }
   return (
-    <form
-      ref={formRef}
-      data-slot="chat-composer"
-      className={`${className} ${attachment.dragging ? "attachment-dragging" : ""}`}
-      {...(canDrop ? attachment.events : {})}
-      onSubmit={(e) => {
-        e.preventDefault();
-        submit(e.currentTarget);
-      }}
-    >
-      {header}
+    <>
       {editor.editing ? (
         editor.header
       ) : (
@@ -253,17 +218,108 @@ export function ChatComposer({
         enterKeyHint={modifiedEnter ? "enter" : undefined}
         onChange={(e) => {
           if (editor.editing) editor.change(e.target.value);
-          else onChange(e.target.value);
+          else onChange?.(e.target.value, e.target.selectionStart);
         }}
         onKeyDown={onKeyDown}
       />
+    </>
+  );
+}
+function DraftAction({
+  draftKey,
+  files,
+  ...props
+}: Omit<ComponentProps<typeof SendAction>, "hasDraft"> & { draftKey?: string; files: boolean }) {
+  const present = useHasDraft(draftKey);
+  return <SendAction {...props} hasDraft={present || files} />;
+}
+export function ChatComposer(props: Props) {
+  const {
+    editor,
+    attachment,
+    actions,
+    tools,
+    value = "",
+    draftKey,
+    launcher,
+    className,
+    deferSend,
+    formRef,
+    header,
+    ignoreDrop,
+    onChange,
+    onSend,
+    readOnly,
+    toolbarClass,
+    voiceActive,
+  } = props;
+  const read = () => (draftKey === undefined ? value : (readDraft(draftKey) ?? ""));
+  const hasDraft = () => !!read().trim() || attachment.files.length > 0;
+  function change(text: string) {
+    if (draftKey !== undefined) saveDraft(draftKey, text);
+    else onChange?.(text, text.length);
+  }
+  const blocked = !!readOnly || voiceActive || actions.busy || attachment.loading;
+  const holdSubmit = useHeldSubmit(actions.busy, read);
+  const canDrop = !editor.editing && !ignoreDrop && !readOnly;
+  function submit(form: HTMLFormElement) {
+    if (voiceActive || readOnly) return;
+    if (editor.editing) return void editor.save();
+    if (!hasDraft()) return;
+    if (blocked) {
+      if (!attachment.loading) holdSubmit(form);
+      return;
+    }
+    if (!actions.running && deferSend) return deferSend(form);
+    onSend();
+  }
+  function stop() {
+    if (actions.stopDisabled || actions.stopping) return;
+    if (!hasDraft() && actions.lastSent) change(actions.lastSent);
+    actions.onStop();
+  }
+  function onEscape(event: KeyboardEvent<HTMLTextAreaElement>) {
+    const action = escapeAction({
+      composing: false,
+      menuOpen: false,
+      editing: editor.editing,
+      running: actions.running,
+    });
+    if (action === "ignore" || action === "menu") return;
+    event.preventDefault();
+    if (action === "cancelEdit") editor.cancel();
+    else stop();
+  }
+  return (
+    <form
+      ref={formRef}
+      data-slot="chat-composer"
+      className={`${className} ${attachment.dragging ? "attachment-dragging" : ""}`}
+      {...(canDrop ? attachment.events : {})}
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit(e.currentTarget);
+      }}
+    >
+      {header}
+      {draftKey !== undefined && launcher ? (
+        <DraftField {...props} draftKey={draftKey} launcher={launcher} onEscape={onEscape} />
+      ) : (
+        <ComposerField {...props} onEscape={onEscape} />
+      )}
       {editor.editing ? (
         editor.actions
       ) : (
         <div className={`${toolbarClass} compact-composebar`}>
           <ToolRow tools={tools} pick={attachment.pick} />
-          <VoiceInput {...tools.voice} value={value} onChange={onChange} />
-          <SendAction actions={actions} blocked={blocked} hasDraft={hasDraft} onStop={stop} />
+          <VoiceInput {...tools.voice} value={read} onChange={change} />
+          <DraftAction
+            actions={actions}
+            blocked={blocked}
+            draftKey={draftKey}
+            files={!!value.trim() || attachment.files.length > 0}
+            onStop={stop}
+          />
         </div>
       )}
     </form>
